@@ -24,7 +24,11 @@ const workspace: Workspace = {
   entitlements: MVP_ENTITLEMENTS,
 }
 
-function connection(id: string, position: number, caps: Parameters<typeof defineCapabilities>[0]): Connection {
+function connection(
+  id: string,
+  position: number,
+  caps: Parameters<typeof defineCapabilities>[0],
+): Connection {
   return {
     id,
     workspaceId: 'ws1',

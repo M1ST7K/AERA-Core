@@ -37,7 +37,12 @@ export function resolveStatus(
 ): StatusResolution {
   const state = profile?.statusMaps[type]?.[nativeStatus]
   if (profile && state) return { kind: 'mapped', state, mappingVersion: profile.version }
-  return { kind: 'unmapped', state: 'unknown', nativeStatus, mappingVersion: profile?.version ?? null }
+  return {
+    kind: 'unmapped',
+    state: 'unknown',
+    nativeStatus,
+    mappingVersion: profile?.version ?? null,
+  }
 }
 
 export function nextMappingVersion(

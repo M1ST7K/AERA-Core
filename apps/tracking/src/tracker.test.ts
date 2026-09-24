@@ -17,7 +17,7 @@ function fakeEnv(overrides: Partial<TrackerEnv> = {}) {
       return true
     },
     now: () => t,
-    random: () => ((seed = (seed * 16807) % 2147483647) / 2147483647),
+    random: () => (seed = (seed * 16807) % 2147483647) / 2147483647,
     schedule: (fn) => void timers.push(fn),
     ...overrides,
   }

@@ -29,7 +29,12 @@ export type TrackerEnv = {
   schedule(fn: () => void, ms: number): void
 }
 
-export type TrackerConfig = { siteKey: string; endpoint: string; maxRetries?: number; flushDelayMs?: number }
+export type TrackerConfig = {
+  siteKey: string
+  endpoint: string
+  maxRetries?: number
+  flushDelayMs?: number
+}
 
 const SESSION_KEY = 'aera_sid'
 const SESSION_TOUCH_KEY = 'aera_sid_ts'
@@ -109,14 +114,17 @@ export function createTracker(config: TrackerConfig, env: TrackerEnv) {
     if (flushing || queue.length === 0) return
     flushing = true
     const batch = queue.slice(0, 50)
-    const ok = await env.send(config.endpoint, JSON.stringify({ siteKey: config.siteKey, events: batch })).catch(() => false)
+    const ok = await env
+      .send(config.endpoint, JSON.stringify({ siteKey: config.siteKey, events: batch }))
+      .catch(() => false)
     flushing = false
     if (ok) {
       queue.splice(0, batch.length)
       if (queue.length) void flush()
       return
     }
-    if (attempt < maxRetries) env.schedule(() => void flush(attempt + 1), Math.min(30_000, 1_000 * 2 ** attempt))
+    if (attempt < maxRetries)
+      env.schedule(() => void flush(attempt + 1), Math.min(30_000, 1_000 * 2 ** attempt))
   }
 
   const scheduleFlush = () => {

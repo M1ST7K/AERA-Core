@@ -1,4 +1,9 @@
-import { attributionClassForMethod, type AttributionClass, type CanonicalRecord, type IdentityMethod } from '@aera/domain'
+import {
+  attributionClassForMethod,
+  type AttributionClass,
+  type CanonicalRecord,
+  type IdentityMethod,
+} from '@aera/domain'
 import type { IdentityGraph } from '@aera/identity'
 
 export const UNATTRIBUTED_CHANNEL = 'unattributed'
@@ -56,7 +61,11 @@ function attributeFromLinks(
   const candidates = links
     .map((l) => ({ ...l, session: graph.records.get(l.sessionId) }))
     .filter((l): l is typeof l & { session: CanonicalRecord } => l.session !== undefined)
-    .sort((a, b) => a.session.occurredAt.localeCompare(b.session.occurredAt) || a.session.id.localeCompare(b.session.id))
+    .sort(
+      (a, b) =>
+        a.session.occurredAt.localeCompare(b.session.occurredAt) ||
+        a.session.id.localeCompare(b.session.id),
+    )
   const first = candidates[0]
   if (!first) return unattributed(subjectId, 'no_deterministic_link')
   return {
@@ -77,12 +86,18 @@ export type AttributionIndex = {
 export function attribute(graph: IdentityGraph): AttributionIndex {
   const byCluster = new Map<string, Attribution>()
   for (const cluster of graph.clusters) {
-    byCluster.set(cluster.id, attributeFromLinks(graph, cluster.id, cluster.sessionLinks, cluster.ambiguous))
+    byCluster.set(
+      cluster.id,
+      attributeFromLinks(graph, cluster.id, cluster.sessionLinks, cluster.ambiguous),
+    )
   }
   const byLead = new Map<string, Attribution>()
   for (const record of graph.records.values()) {
     if (record.canonicalType !== 'lead' || record.deleted) continue
-    byLead.set(record.id, attributeFromLinks(graph, record.id, graph.leadSessionLinks.get(record.id) ?? [], false))
+    byLead.set(
+      record.id,
+      attributeFromLinks(graph, record.id, graph.leadSessionLinks.get(record.id) ?? [], false),
+    )
   }
   return { byCluster, byLead }
 }

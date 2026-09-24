@@ -12,7 +12,13 @@ import {
   type ConnectionKind,
   type MappingProfile,
 } from '@aera/domain'
-import { ingestEvents, processWebhook, runSync, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
+import {
+  ingestEvents,
+  processWebhook,
+  runSync,
+  type TenantStore,
+  type WorkspaceRepository,
+} from '@aera/ingestion'
 import { CredentialVault } from './vault'
 
 export type ConnectorResolver = (connection: Connection) => ConnectorDefinition
@@ -30,7 +36,12 @@ export class IntegrationRuntime {
   private readonly now: () => Date
   private readonly logger: ConnectorLogger
 
-  constructor(options: { store: TenantStore; vault?: CredentialVault; now?: () => Date; logger?: ConnectorLogger }) {
+  constructor(options: {
+    store: TenantStore
+    vault?: CredentialVault
+    now?: () => Date
+    logger?: ConnectorLogger
+  }) {
     this.store = options.store
     this.vault = options.vault ?? new CredentialVault()
     this.now = options.now ?? (() => new Date())
@@ -70,7 +81,10 @@ export class IntegrationRuntime {
       id: input.id ?? `conn_${randomUUID()}`,
       workspaceId: repo.workspaceId,
       kind,
-      position: kind === 'business' ? existing.filter((c) => c.kind === 'business').length + 1 : 100 + existing.length,
+      position:
+        kind === 'business'
+          ? existing.filter((c) => c.kind === 'business').length + 1
+          : 100 + existing.length,
       providerKey: input.connector.key,
       providerVersion: input.connector.version,
       displayName: input.displayName,
@@ -80,7 +94,15 @@ export class IntegrationRuntime {
       health: { status: 'syncing', errorCount: 0 },
       createdAt: at,
     }
-    this.vault.put({ workspaceId: repo.workspaceId, connectionId: connection.id, providerKey: connection.providerKey }, input.credentials, at)
+    this.vault.put(
+      {
+        workspaceId: repo.workspaceId,
+        connectionId: connection.id,
+        providerKey: connection.providerKey,
+      },
+      input.credentials,
+      at,
+    )
     await repo.saveConnection(connection)
     this.bindConnector(connection.id, input.connector)
     await repo.appendAudit({
@@ -95,16 +117,25 @@ export class IntegrationRuntime {
     return connection
   }
 
-  async removeConnection(repo: WorkspaceRepository, connectionId: string, actorId: string): Promise<void> {
+  async removeConnection(
+    repo: WorkspaceRepository,
+    connectionId: string,
+    actorId: string,
+  ): Promise<void> {
     const connector = this.connectors.get(connectionId)
     const connection = await repo.getConnection(connectionId)
     if (!connection) return
     if (connector?.unregisterWebhooks) {
-      await connector.unregisterWebhooks(await this.contextFor(repo, connection)).catch(() => undefined)
+      await connector
+        .unregisterWebhooks(await this.contextFor(repo, connection))
+        .catch(() => undefined)
     }
     this.vault.delete({ workspaceId: repo.workspaceId, connectionId })
     this.connectors.delete(connectionId)
-    await repo.saveConnection({ ...connection, health: { ...connection.health, status: 'disconnected' } })
+    await repo.saveConnection({
+      ...connection,
+      health: { ...connection.health, status: 'disconnected' },
+    })
     await repo.appendAudit({
       id: randomUUID(),
       actorId,
@@ -116,9 +147,18 @@ export class IntegrationRuntime {
     })
   }
 
-  async saveMapping(repo: WorkspaceRepository, profile: Omit<MappingProfile, 'id' | 'workspaceId' | 'createdAt'>, actorId: string) {
+  async saveMapping(
+    repo: WorkspaceRepository,
+    profile: Omit<MappingProfile, 'id' | 'workspaceId' | 'createdAt'>,
+    actorId: string,
+  ) {
     const at = this.now().toISOString()
-    await repo.saveMapping({ ...profile, id: randomUUID(), workspaceId: repo.workspaceId, createdAt: at })
+    await repo.saveMapping({
+      ...profile,
+      id: randomUUID(),
+      workspaceId: repo.workspaceId,
+      createdAt: at,
+    })
     await repo.appendAudit({
       id: randomUUID(),
       actorId,
@@ -153,7 +193,11 @@ export class IntegrationRuntime {
     }
   }
 
-  async sync(repo: WorkspaceRepository, connectionId: string, kind: 'initial' | 'incremental' | 'reconciliation' = 'incremental') {
+  async sync(
+    repo: WorkspaceRepository,
+    connectionId: string,
+    kind: 'initial' | 'incremental' | 'reconciliation' = 'incremental',
+  ) {
     return runSync(this.depsFor(repo, connectionId), connectionId, kind)
   }
 
@@ -162,15 +206,28 @@ export class IntegrationRuntime {
   }
 
   /** Tracking intake: events come from the public snippet, already validated by the API. */
-  async ingestTracking(repo: WorkspaceRepository, connectionId: string, events: readonly TrackingEvent[]) {
+  async ingestTracking(
+    repo: WorkspaceRepository,
+    connectionId: string,
+    events: readonly TrackingEvent[],
+  ) {
     const connection = await repo.getConnection(connectionId)
-    if (!connection || connection.providerKey !== aeraTrackingConnector.key) throw new Error('Not a tracking connection')
+    if (!connection || connection.providerKey !== aeraTrackingConnector.key)
+      throw new Error('Not a tracking connection')
     const stats = await ingestEvents(
       { repo, connection, connector: aeraTrackingConnector, now: this.now, newId: randomUUID },
       events.map(trackingEventToRaw),
     )
     const at = this.now().toISOString()
-    await repo.saveConnection({ ...connection, health: { ...connection.health, status: 'healthy', lastWebhookAt: at, lastIncrementalSyncAt: at } })
+    await repo.saveConnection({
+      ...connection,
+      health: {
+        ...connection.health,
+        status: 'healthy',
+        lastWebhookAt: at,
+        lastIncrementalSyncAt: at,
+      },
+    })
     return stats
   }
 }

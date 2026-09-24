@@ -1,4 +1,10 @@
-import { DIRECT_CHANNEL, UNATTRIBUTED_CHANNEL, channelOfSession, isAttributed, type AttributionIndex } from '@aera/attribution'
+import {
+  DIRECT_CHANNEL,
+  UNATTRIBUTED_CHANNEL,
+  channelOfSession,
+  isAttributed,
+  type AttributionIndex,
+} from '@aera/attribution'
 import {
   isConnectionDegrading,
   isInPeriod,
@@ -62,8 +68,13 @@ export type AnalysisInput = {
   now: Date
 }
 
-const hasOutcomes = (c: Connection) => c.capabilities.opportunities || c.capabilities.bookings || c.capabilities.orders
-const COMMITTED_OR_BEYOND: ReadonlySet<OutcomeState> = new Set(['committed', 'completed', 'refunded'])
+const hasOutcomes = (c: Connection) =>
+  c.capabilities.opportunities || c.capabilities.bookings || c.capabilities.orders
+const COMMITTED_OR_BEYOND: ReadonlySet<OutcomeState> = new Set([
+  'committed',
+  'completed',
+  'refunded',
+])
 const OPEN: ReadonlySet<OutcomeState> = new Set(['created', 'qualified', 'committed'])
 
 type Contributors = { connections: Connection[]; capability: string; sourceEntity: string }
@@ -111,7 +122,8 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   const calculatedAt = now.toISOString()
   const business = connections.filter((c) => c.kind === 'business')
   const recordsByConnection = new Map<string, number>()
-  for (const r of input.records) recordsByConnection.set(r.connectionId, (recordsByConnection.get(r.connectionId) ?? 0) + 1)
+  for (const r of input.records)
+    recordsByConnection.set(r.connectionId, (recordsByConnection.get(r.connectionId) ?? 0) + 1)
 
   const inPeriod = (iso: string) => isInPeriod(iso, period)
   const outcomes = resolution.outcomes.filter((o) => inPeriod(o.cluster.occurredAt))
@@ -119,14 +131,20 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     outcomes.filter((o) => (typeof states === 'string' ? o.state === states : states.has(o.state)))
   const unmappedOutcomeShare = outcomes.length ? byState('unknown').length / outcomes.length : 0
 
-  const contributors = (predicate: (c: Connection) => boolean, capability: string, sourceEntity: string): Contributors => ({
+  const contributors = (
+    predicate: (c: Connection) => boolean,
+    capability: string,
+    sourceEntity: string,
+  ): Contributors => ({
     connections: connections.filter(predicate),
     capability,
     sourceEntity,
   })
 
   const freshnessOf = (list: Connection[]) => {
-    const times = list.map((c) => c.health.lastIncrementalSyncAt ?? c.health.lastWebhookAt).filter((t): t is string => !!t)
+    const times = list
+      .map((c) => c.health.lastIncrementalSyncAt ?? c.health.lastWebhookAt)
+      .filter((t): t is string => !!t)
     if (times.length === 0) return null
     const oldest = times.reduce((min, t) => (t < min ? t : min))
     return Math.max(0, Math.round((now.getTime() - Date.parse(oldest)) / 1000))
@@ -143,17 +161,32 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     sources: Contributors[],
     baseTrust: TrustClass,
     compute: () => number | null,
-    extra: { revenueType?: RevenueType; coverage?: number; outcomeBased?: boolean; secondary?: Contributors[] } = {},
+    extra: {
+      revenueType?: RevenueType
+      coverage?: number
+      outcomeBased?: boolean
+      secondary?: Contributors[]
+    } = {},
   ): MetricResult => {
     const primary = sources.flatMap((s) => s.connections)
     const provenance: MetricProvenance[] = [
       ...sources.flatMap((s) =>
-        s.connections.map((c) => ({ connectionId: c.id, capability: s.capability, sourceEntity: s.sourceEntity, role: 'authoritative' as const })),
+        s.connections.map((c) => ({
+          connectionId: c.id,
+          capability: s.capability,
+          sourceEntity: s.sourceEntity,
+          role: 'authoritative' as const,
+        })),
       ),
       ...(extra.secondary ?? []).flatMap((s) =>
         s.connections
           .filter((c) => !primary.includes(c))
-          .map((c) => ({ connectionId: c.id, capability: s.capability, sourceEntity: s.sourceEntity, role: 'secondary_validation' as const })),
+          .map((c) => ({
+            connectionId: c.id,
+            capability: s.capability,
+            sourceEntity: s.sourceEntity,
+            role: 'secondary_validation' as const,
+          })),
       ),
     ]
     const base = {
@@ -167,21 +200,47 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     }
     const missingSource = sources.find((s) => s.connections.length === 0)
     if (missingSource) {
-      const reason: MetricUnavailableReason = business.length === 0 ? 'SOURCE_NOT_CONNECTED' : 'CAPABILITY_MISSING'
-      return { ...base, value: null, trust: 'UNAVAILABLE', availability: 'unavailable', unavailableReason: reason, dataFreshnessSeconds: null }
+      const reason: MetricUnavailableReason =
+        business.length === 0 ? 'SOURCE_NOT_CONNECTED' : 'CAPABILITY_MISSING'
+      return {
+        ...base,
+        value: null,
+        trust: 'UNAVAILABLE',
+        availability: 'unavailable',
+        unavailableReason: reason,
+        dataFreshnessSeconds: null,
+      }
     }
-    const neverSynced = primary.every((c) => !recordsByConnection.get(c.id) && !c.health.lastIncrementalSyncAt)
+    const neverSynced = primary.every(
+      (c) => !recordsByConnection.get(c.id) && !c.health.lastIncrementalSyncAt,
+    )
     if (neverSynced) {
-      return { ...base, value: null, trust: 'UNAVAILABLE', availability: 'unavailable', unavailableReason: 'AWAITING_FIRST_SYNC', dataFreshnessSeconds: null }
+      return {
+        ...base,
+        value: null,
+        trust: 'UNAVAILABLE',
+        availability: 'unavailable',
+        unavailableReason: 'AWAITING_FIRST_SYNC',
+        dataFreshnessSeconds: null,
+      }
     }
     const value = compute()
     const degraded =
       primary.some((c) => isConnectionDegrading(c.health.status) || isStale(c)) ||
       input.degradedMetricKeys.has(key) ||
       (extra.outcomeBased === true && unmappedOutcomeShare > UNMAPPED_DEGRADE_SHARE) ||
-      (unit === 'money' && extra.revenueType !== 'EXPECTED_REVENUE' && resolution.currencyMismatches.some((r) => inPeriod(r.occurredAt)))
+      (unit === 'money' &&
+        extra.revenueType !== 'EXPECTED_REVENUE' &&
+        resolution.currencyMismatches.some((r) => inPeriod(r.occurredAt)))
     if (value === null) {
-      return { ...base, value: null, trust: 'UNAVAILABLE', availability: 'unavailable', unavailableReason: 'INSUFFICIENT_DATA', dataFreshnessSeconds: freshnessOf(primary) }
+      return {
+        ...base,
+        value: null,
+        trust: 'UNAVAILABLE',
+        availability: 'unavailable',
+        unavailableReason: 'INSUFFICIENT_DATA',
+        dataFreshnessSeconds: freshnessOf(primary),
+      }
     }
     return {
       ...base,
@@ -197,7 +256,10 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   const leadSources = contributors((c) => c.capabilities.leads, 'leads', 'lead')
   const outcomeSources = contributors(hasOutcomes, 'outcomes', 'outcome')
   const paidSources = contributors(
-    (c) => c.capabilities.payments && c.capabilities.verifiedRevenue && input.policy.order.paid_revenue.includes(c.id),
+    (c) =>
+      c.capabilities.payments &&
+      c.capabilities.verifiedRevenue &&
+      input.policy.order.paid_revenue.includes(c.id),
     'payments',
     'payment',
   )
@@ -207,7 +269,11 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     'outcome',
   )
   const customerSources = contributors((c) => c.capabilities.customers, 'customers', 'customer')
-  const intentSources = contributors((c) => c.capabilities.leads || hasOutcomes(c), 'leads', 'lead_or_outcome')
+  const intentSources = contributors(
+    (c) => c.capabilities.leads || hasOutcomes(c),
+    'leads',
+    'lead_or_outcome',
+  )
 
   const sum = (values: Array<number | null>) => values.reduce<number>((s, v) => s + (v ?? 0), 0)
   const ratio = (a: number, b: number) => (b === 0 ? null : a / b)
@@ -216,23 +282,33 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   const refunds = resolution.refunds.filter((p) => inPeriod(p.record.occurredAt))
   const verifiedPaid = sum(payments.map((p) => p.amountBase))
   const refunded = sum(refunds.map((p) => p.amountBase))
-  const attributedPaid = sum(payments.filter((p) => isAttributed(p.attribution)).map((p) => p.amountBase))
+  const attributedPaid = sum(
+    payments.filter((p) => isAttributed(p.attribution)).map((p) => p.amountBase),
+  )
 
-  const leads = input.records.filter((r) => r.canonicalType === 'lead' && !r.deleted && inPeriod(r.occurredAt))
+  const leads = input.records.filter(
+    (r) => r.canonicalType === 'lead' && !r.deleted && inPeriod(r.occurredAt),
+  )
   const intentsWithoutLead = outcomes.filter((o) => o.cluster.leadIds.length === 0)
   const intents = leads.length + intentsWithoutLead.length
-  const qualified = leads.filter((l) => l.state && ['qualified', 'committed', 'completed'].includes(l.state)).length
+  const qualified = leads.filter(
+    (l) => l.state && ['qualified', 'committed', 'completed'].includes(l.state),
+  ).length
   const committed = byState(COMMITTED_OR_BEYOND).length
   const completed = byState('completed')
   const cancelled = byState('cancelled').length
   const lost = byState('lost').length
   const completedAttributed = completed.filter((o) => isAttributed(o.attribution)).length
-  const sessions = input.records.filter((r) => r.canonicalType === 'web_session' && !r.deleted && inPeriod(r.occurredAt))
+  const sessions = input.records.filter(
+    (r) => r.canonicalType === 'web_session' && !r.deleted && inPeriod(r.occurredAt),
+  )
 
   const repeatRate = () => {
     const completedAllTime = resolution.outcomes.filter((o) => o.state === 'completed')
     const countByCustomer = new Map<string, number>()
-    for (const o of completedAllTime) for (const c of o.cluster.customerIds) countByCustomer.set(c, (countByCustomer.get(c) ?? 0) + 1)
+    for (const o of completedAllTime)
+      for (const c of o.cluster.customerIds)
+        countByCustomer.set(c, (countByCustomer.get(c) ?? 0) + 1)
     const active = new Set(completed.flatMap((o) => o.cluster.customerIds))
     if (active.size === 0) return null
     return [...active].filter((c) => (countByCustomer.get(c) ?? 0) >= 2).length / active.size
@@ -241,24 +317,70 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   const verifiedTotal = verifiedPaid
   const metrics: Record<MetricKey, MetricResult> = {
     sessions: metric('sessions', 'count', [tracking], 'VERIFIED', () => sessions.length),
-    new_intents: metric('new_intents', 'count', [intentSources], 'VERIFIED', () => intents, { outcomeBased: true }),
+    new_intents: metric('new_intents', 'count', [intentSources], 'VERIFIED', () => intents, {
+      outcomeBased: true,
+    }),
     leads: metric('leads', 'count', [leadSources], 'VERIFIED', () => leads.length),
     qualified_leads: metric('qualified_leads', 'count', [leadSources], 'VERIFIED', () => qualified),
-    committed_outcomes: metric('committed_outcomes', 'count', [outcomeSources], 'VERIFIED', () => committed, { outcomeBased: true }),
-    completed_outcomes: metric('completed_outcomes', 'count', [outcomeSources], 'VERIFIED', () => completed.length, {
+    committed_outcomes: metric(
+      'committed_outcomes',
+      'count',
+      [outcomeSources],
+      'VERIFIED',
+      () => committed,
+      { outcomeBased: true },
+    ),
+    completed_outcomes: metric(
+      'completed_outcomes',
+      'count',
+      [outcomeSources],
+      'VERIFIED',
+      () => completed.length,
+      {
+        outcomeBased: true,
+        secondary: [paidSources],
+      },
+    ),
+    cancelled_outcomes: metric(
+      'cancelled_outcomes',
+      'count',
+      [outcomeSources],
+      'VERIFIED',
+      () => cancelled,
+      { outcomeBased: true },
+    ),
+    lost_outcomes: metric('lost_outcomes', 'count', [outcomeSources], 'VERIFIED', () => lost, {
       outcomeBased: true,
-      secondary: [paidSources],
     }),
-    cancelled_outcomes: metric('cancelled_outcomes', 'count', [outcomeSources], 'VERIFIED', () => cancelled, { outcomeBased: true }),
-    lost_outcomes: metric('lost_outcomes', 'count', [outcomeSources], 'VERIFIED', () => lost, { outcomeBased: true }),
-    verified_paid_revenue: metric('verified_paid_revenue', 'money', [paidSources], 'VERIFIED', () => verifiedPaid, {
-      revenueType: 'VERIFIED_PAID_REVENUE',
-      secondary: [outcomeSources],
-    }),
-    refunded_revenue: metric('refunded_revenue', 'money', [paidSources], 'VERIFIED', () => refunded, { revenueType: 'REFUNDED_REVENUE' }),
-    net_verified_revenue: metric('net_verified_revenue', 'money', [paidSources], 'DERIVED', () => verifiedPaid - refunded, {
-      revenueType: 'NET_VERIFIED_REVENUE',
-    }),
+    verified_paid_revenue: metric(
+      'verified_paid_revenue',
+      'money',
+      [paidSources],
+      'VERIFIED',
+      () => verifiedPaid,
+      {
+        revenueType: 'VERIFIED_PAID_REVENUE',
+        secondary: [outcomeSources],
+      },
+    ),
+    refunded_revenue: metric(
+      'refunded_revenue',
+      'money',
+      [paidSources],
+      'VERIFIED',
+      () => refunded,
+      { revenueType: 'REFUNDED_REVENUE' },
+    ),
+    net_verified_revenue: metric(
+      'net_verified_revenue',
+      'money',
+      [paidSources],
+      'DERIVED',
+      () => verifiedPaid - refunded,
+      {
+        revenueType: 'NET_VERIFIED_REVENUE',
+      },
+    ),
     expected_revenue: metric(
       'expected_revenue',
       'money',
@@ -272,14 +394,36 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'money',
       [expectedSources, outcomeSources],
       'DERIVED',
-      () => sum(outcomes.filter((o) => (o.state === 'committed' || o.state === 'completed') && o.payments.length === 0).map((o) => o.expectedValueBase)),
+      () =>
+        sum(
+          outcomes
+            .filter(
+              (o) =>
+                (o.state === 'committed' || o.state === 'completed') && o.payments.length === 0,
+            )
+            .map((o) => o.expectedValueBase),
+        ),
       { revenueType: 'COMMITTED_REVENUE', outcomeBased: true },
     ),
-    attributed_verified_revenue: metric('attributed_verified_revenue', 'money', [paidSources, tracking], 'ATTRIBUTED', () => attributedPaid, {
-      revenueType: 'ATTRIBUTED_VERIFIED_REVENUE',
-      ...(verifiedTotal > 0 ? { coverage: attributedPaid / verifiedTotal } : {}),
-    }),
-    repeat_customer_rate: metric('repeat_customer_rate', 'ratio', [customerSources, outcomeSources], 'DERIVED', repeatRate, { outcomeBased: true }),
+    attributed_verified_revenue: metric(
+      'attributed_verified_revenue',
+      'money',
+      [paidSources, tracking],
+      'ATTRIBUTED',
+      () => attributedPaid,
+      {
+        revenueType: 'ATTRIBUTED_VERIFIED_REVENUE',
+        ...(verifiedTotal > 0 ? { coverage: attributedPaid / verifiedTotal } : {}),
+      },
+    ),
+    repeat_customer_rate: metric(
+      'repeat_customer_rate',
+      'ratio',
+      [customerSources, outcomeSources],
+      'DERIVED',
+      repeatRate,
+      { outcomeBased: true },
+    ),
     avg_verified_revenue_per_completed: metric(
       'avg_verified_revenue_per_completed',
       'money',
@@ -288,16 +432,44 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       () => (completed.length ? Math.round(verifiedPaid / completed.length) : null),
       { outcomeBased: true },
     ),
-    lead_to_committed_rate: metric('lead_to_committed_rate', 'ratio', [intentSources, outcomeSources], 'DERIVED', () => ratio(committed, intents), {
-      outcomeBased: true,
-    }),
-    committed_to_completed_rate: metric('committed_to_completed_rate', 'ratio', [outcomeSources], 'DERIVED', () => ratio(completed.length, committed), {
-      outcomeBased: true,
-    }),
-    lead_to_completed_rate: metric('lead_to_completed_rate', 'ratio', [intentSources, outcomeSources], 'DERIVED', () => ratio(completed.length, intents), {
-      outcomeBased: true,
-    }),
-    cancellation_rate: metric('cancellation_rate', 'ratio', [outcomeSources], 'DERIVED', () => ratio(cancelled, outcomes.length), { outcomeBased: true }),
+    lead_to_committed_rate: metric(
+      'lead_to_committed_rate',
+      'ratio',
+      [intentSources, outcomeSources],
+      'DERIVED',
+      () => ratio(committed, intents),
+      {
+        outcomeBased: true,
+      },
+    ),
+    committed_to_completed_rate: metric(
+      'committed_to_completed_rate',
+      'ratio',
+      [outcomeSources],
+      'DERIVED',
+      () => ratio(completed.length, committed),
+      {
+        outcomeBased: true,
+      },
+    ),
+    lead_to_completed_rate: metric(
+      'lead_to_completed_rate',
+      'ratio',
+      [intentSources, outcomeSources],
+      'DERIVED',
+      () => ratio(completed.length, intents),
+      {
+        outcomeBased: true,
+      },
+    ),
+    cancellation_rate: metric(
+      'cancellation_rate',
+      'ratio',
+      [outcomeSources],
+      'DERIVED',
+      () => ratio(cancelled, outcomes.length),
+      { outcomeBased: true },
+    ),
     outcome_attribution_coverage: metric(
       'outcome_attribution_coverage',
       'ratio',
@@ -305,13 +477,24 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'DERIVED',
       () => ratio(completedAttributed, completed.length),
     ),
-    revenue_attribution_coverage: metric('revenue_attribution_coverage', 'ratio', [paidSources, tracking], 'DERIVED', () =>
-      ratio(attributedPaid, verifiedTotal),
+    revenue_attribution_coverage: metric(
+      'revenue_attribution_coverage',
+      'ratio',
+      [paidSources, tracking],
+      'DERIVED',
+      () => ratio(attributedPaid, verifiedTotal),
     ),
   }
 
   const funnel = buildFunnel(metrics, outcomes, connections)
-  const sources = buildSources(input, outcomes, leads, sessions, payments, tracking.connections.length > 0)
+  const sources = buildSources(
+    input,
+    outcomes,
+    leads,
+    sessions,
+    payments,
+    tracking.connections.length > 0,
+  )
   const revenue = buildRevenue(input, payments, refunds, resolution)
   return {
     period,
@@ -326,7 +509,11 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
 }
 
 /** Adaptive funnel: stages come from capabilities, never from a fixed template (blueprint §35). */
-function buildFunnel(metrics: Record<MetricKey, MetricResult>, outcomes: ResolvedOutcome[], connections: Connection[]): FunnelStage[] {
+function buildFunnel(
+  metrics: Record<MetricKey, MetricResult>,
+  outcomes: ResolvedOutcome[],
+  connections: Connection[],
+): FunnelStage[] {
   const stages: FunnelStage[] = []
   const push = (key: FunnelStage['key'], m: Pick<MetricResult, 'value' | 'trust'>) => {
     const previous = stages.at(-1)
@@ -339,8 +526,10 @@ function buildFunnel(metrics: Record<MetricKey, MetricResult>, outcomes: Resolve
   }
   if (connections.some((c) => c.capabilities.webSessions)) push('sessions', metrics.sessions)
   if (metrics.new_intents.availability !== 'unavailable') push('intents', metrics.new_intents)
-  if (metrics.committed_outcomes.availability !== 'unavailable') push('committed', metrics.committed_outcomes)
-  if (metrics.completed_outcomes.availability !== 'unavailable') push('completed', metrics.completed_outcomes)
+  if (metrics.committed_outcomes.availability !== 'unavailable')
+    push('committed', metrics.committed_outcomes)
+  if (metrics.completed_outcomes.availability !== 'unavailable')
+    push('completed', metrics.completed_outcomes)
   if (metrics.verified_paid_revenue.availability !== 'unavailable') {
     const paid = outcomes.filter((o) => o.state === 'completed' && o.payments.length > 0).length
     push('paid', { value: paid, trust: metrics.verified_paid_revenue.trust })
@@ -379,7 +568,8 @@ function buildSources(
     const r = row(channelOfSession(s).key)
     r.sessions = (r.sessions ?? 0) + 1
   }
-  for (const lead of leads) row(input.attribution.byLead.get(lead.id)?.channel.key ?? UNATTRIBUTED_CHANNEL).intents += 1
+  for (const lead of leads)
+    row(input.attribution.byLead.get(lead.id)?.channel.key ?? UNATTRIBUTED_CHANNEL).intents += 1
   for (const o of outcomes) {
     const channel = o.attribution?.channel.key ?? UNATTRIBUTED_CHANNEL
     const r = row(channel)
@@ -394,7 +584,8 @@ function buildSources(
   }
   for (const r of rows.values()) {
     r.leadToCompletedRate = r.intents ? r.completed / r.intents : null
-    r.revenuePerCompleted = r.completed && r.verifiedRevenue !== null ? Math.round(r.verifiedRevenue / r.completed) : null
+    r.revenuePerCompleted =
+      r.completed && r.verifiedRevenue !== null ? Math.round(r.verifiedRevenue / r.completed) : null
     if (r.channel === UNATTRIBUTED_CHANNEL) r.sessions = null
   }
   return [...rows.values()].sort((a, b) => {
@@ -421,7 +612,11 @@ function buildRevenue(
   for (const r of refunds) day(r.record.occurredAt).refunded += r.amountBase ?? 0
 
   const byConnection = new Map<string, number>()
-  for (const p of payments) byConnection.set(p.record.connectionId, (byConnection.get(p.record.connectionId) ?? 0) + (p.amountBase ?? 0))
+  for (const p of payments)
+    byConnection.set(
+      p.record.connectionId,
+      (byConnection.get(p.record.connectionId) ?? 0) + (p.amountBase ?? 0),
+    )
 
   const clusterById = new Map(resolution.outcomes.map((o) => [o.cluster.id, o]))
   const byProduct = new Map<string, number>()
@@ -430,7 +625,10 @@ function buildRevenue(
       const ref = member.relations.product
       if (!ref) continue
       const product = input.records.find(
-        (r) => r.connectionId === member.connectionId && r.source.providerEntityType === ref.providerEntityType && r.source.providerEntityId === ref.providerEntityId,
+        (r) =>
+          r.connectionId === member.connectionId &&
+          r.source.providerEntityType === ref.providerEntityType &&
+          r.source.providerEntityId === ref.providerEntityId,
       )
       if (product?.attributes.displayLabel) return product.attributes.displayLabel
     }
@@ -442,8 +640,15 @@ function buildRevenue(
   }
 
   return {
-    daily: [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, v]) => ({ date, ...v })),
-    byConnection: [...byConnection.entries()].map(([connectionId, verifiedPaid]) => ({ connectionId, verifiedPaid })),
-    byProduct: [...byProduct.entries()].map(([label, verifiedPaid]) => ({ label, verifiedPaid })).sort((a, b) => b.verifiedPaid - a.verifiedPaid),
+    daily: [...daily.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, v]) => ({ date, ...v })),
+    byConnection: [...byConnection.entries()].map(([connectionId, verifiedPaid]) => ({
+      connectionId,
+      verifiedPaid,
+    })),
+    byProduct: [...byProduct.entries()]
+      .map(([label, verifiedPaid]) => ({ label, verifiedPaid }))
+      .sort((a, b) => b.verifiedPaid - a.verifiedPaid),
   }
 }

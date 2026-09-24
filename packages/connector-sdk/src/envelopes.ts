@@ -58,12 +58,7 @@ export type RawIngestionEnvelope = {
 }
 
 export type NormalizedOperation =
-  | 'created'
-  | 'updated'
-  | 'deleted'
-  | 'state_changed'
-  | 'payment_recorded'
-  | 'refunded'
+  'created' | 'updated' | 'deleted' | 'state_changed' | 'payment_recorded' | 'refunded'
 
 export type RelationRole = 'customer' | 'lead' | 'outcome' | 'product' | 'staff' | 'location'
 

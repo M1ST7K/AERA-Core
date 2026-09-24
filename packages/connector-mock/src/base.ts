@@ -22,7 +22,10 @@ type MockConnectorSpec = ConnectorManifest & {
   ): NormalizedEnvelope[]
 }
 
-export function createMockConnector(spec: MockConnectorSpec, provider: FakeProvider): ConnectorDefinition {
+export function createMockConnector(
+  spec: MockConnectorSpec,
+  provider: FakeProvider,
+): ConnectorDefinition {
   const authenticate = (token: string | undefined) => {
     provider.authenticate(token)
     provider.call()
@@ -40,7 +43,11 @@ export function createMockConnector(spec: MockConnectorSpec, provider: FakeProvi
     async testConnection(ctx) {
       try {
         authenticate(ctx.credentials.accessToken)
-        return { ok: true, accountDescriptor: provider.accountName, capabilities: spec.capabilities }
+        return {
+          ok: true,
+          accountDescriptor: provider.accountName,
+          capabilities: spec.capabilities,
+        }
       } catch (error) {
         if (isConnectorError(error)) return { ok: false, code: error.code, message: error.message }
         throw error
@@ -68,7 +75,8 @@ export function createMockConnector(spec: MockConnectorSpec, provider: FakeProvi
 
     async handleWebhook(ctx, request): Promise<RawConnectorEvent[]> {
       const secret = ctx.credentials.webhookSecret
-      if (!secret) throw new ConnectorError('WEBHOOK_SIGNATURE_INVALID', 'No webhook secret configured')
+      if (!secret)
+        throw new ConnectorError('WEBHOOK_SIGNATURE_INVALID', 'No webhook secret configured')
       verifyWebhookSignature(secret, request)
       const body = JSON.parse(request.body) as {
         event_id: string
@@ -109,7 +117,11 @@ export function createMockConnector(spec: MockConnectorSpec, provider: FakeProvi
   })
 }
 
-export function money(payload: Record<string, unknown>, amountKey: string, currencyKey = 'currency') {
+export function money(
+  payload: Record<string, unknown>,
+  amountKey: string,
+  currencyKey = 'currency',
+) {
   const amount = payload[amountKey]
   const currency = payload[currencyKey]
   if (typeof amount !== 'number' || typeof currency !== 'string') return undefined

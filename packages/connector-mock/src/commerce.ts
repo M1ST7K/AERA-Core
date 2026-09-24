@@ -1,10 +1,23 @@
-import { buildEnvelope, presentFieldsOf, readString, type NormalizedEnvelope } from '@aera/connector-sdk'
+import {
+  buildEnvelope,
+  presentFieldsOf,
+  readString,
+  type NormalizedEnvelope,
+} from '@aera/connector-sdk'
 import { defineCapabilities } from '@aera/domain'
 import { createMockConnector, money } from './base'
 import type { FakeProvider } from './fake-provider'
 
 export const MOCK_COMMERCE_KEY = 'mock-commerce'
-export const MOCK_COMMERCE_ORDER_STATUSES = ['NEW', 'WAITING', 'PAID', 'SHIPPED', 'DONE', 'CANCELLED', 'RETURNED'] as const
+export const MOCK_COMMERCE_ORDER_STATUSES = [
+  'NEW',
+  'WAITING',
+  'PAID',
+  'SHIPPED',
+  'DONE',
+  'CANCELLED',
+  'RETURNED',
+] as const
 
 /** Mock B: an order/payment ERP-like model, structurally different from Mock A (blueprint §109). */
 export function createMockCommerceConnector(provider: FakeProvider) {
@@ -34,11 +47,25 @@ export function createMockCommerceConnector(provider: FakeProvider) {
         { providerEntityType: 'product', fields: ['label'] },
         {
           providerEntityType: 'order',
-          fields: ['state', 'sum', 'currency', 'counterparty_id', 'product_id', 'external_code', 'purchase_id'],
+          fields: [
+            'state',
+            'sum',
+            'currency',
+            'counterparty_id',
+            'product_id',
+            'external_code',
+            'purchase_id',
+          ],
           statuses: [...MOCK_COMMERCE_ORDER_STATUSES],
         },
-        { providerEntityType: 'payment_in', fields: ['sum', 'currency', 'order_id', 'counterparty_id', 'confirmed'] },
-        { providerEntityType: 'payment_out', fields: ['sum', 'currency', 'order_id', 'counterparty_id', 'confirmed'] },
+        {
+          providerEntityType: 'payment_in',
+          fields: ['sum', 'currency', 'order_id', 'counterparty_id', 'confirmed'],
+        },
+        {
+          providerEntityType: 'payment_out',
+          fields: ['sum', 'currency', 'order_id', 'counterparty_id', 'confirmed'],
+        },
       ],
       normalizeRecord(envelope, payload): NormalizedEnvelope[] {
         const presentFields = presentFieldsOf(payload)
@@ -52,7 +79,9 @@ export function createMockCommerceConnector(provider: FakeProvider) {
             return [
               buildEnvelope(envelope, {
                 canonicalType: 'customer',
-                attributes: { displayLabel: readString(payload, 'label') ?? `ERP ${envelope.providerEntityId}` },
+                attributes: {
+                  displayLabel: readString(payload, 'label') ?? `ERP ${envelope.providerEntityId}`,
+                },
                 presentFields,
               }),
             ]
@@ -60,7 +89,9 @@ export function createMockCommerceConnector(provider: FakeProvider) {
             return [
               buildEnvelope(envelope, {
                 canonicalType: 'product_or_service',
-                attributes: { displayLabel: readString(payload, 'label') ?? envelope.providerEntityId },
+                attributes: {
+                  displayLabel: readString(payload, 'label') ?? envelope.providerEntityId,
+                },
                 presentFields,
               }),
             ]
@@ -76,10 +107,14 @@ export function createMockCommerceConnector(provider: FakeProvider) {
                 nativeStatus: readString(payload, 'state') ?? '',
                 relations: {
                   ...(customer ? { customer } : {}),
-                  ...(productId ? { product: { providerEntityType: 'product', providerEntityId: productId } } : {}),
+                  ...(productId
+                    ? { product: { providerEntityType: 'product', providerEntityId: productId } }
+                    : {}),
                 },
                 identifiers: purchaseId ? [{ method: 'purchase_id', value: purchaseId }] : [],
-                crossReferences: externalCode ? [{ field: 'external_code', value: externalCode }] : [],
+                crossReferences: externalCode
+                  ? [{ field: 'external_code', value: externalCode }]
+                  : [],
                 presentFields,
               }),
             ]
@@ -93,12 +128,22 @@ export function createMockCommerceConnector(provider: FakeProvider) {
             return [
               buildEnvelope(envelope, {
                 canonicalType: 'payment',
-                attributes: { direction: refund ? 'refund' : 'incoming', amount, confirmed: payload.confirmed === true },
+                attributes: {
+                  direction: refund ? 'refund' : 'incoming',
+                  amount,
+                  confirmed: payload.confirmed === true,
+                },
                 operation:
-                  envelope.eventType === 'deleted' ? 'deleted' : refund ? 'refunded' : 'payment_recorded',
+                  envelope.eventType === 'deleted'
+                    ? 'deleted'
+                    : refund
+                      ? 'refunded'
+                      : 'payment_recorded',
                 relations: {
                   ...(customer ? { customer } : {}),
-                  ...(orderId ? { outcome: { providerEntityType: 'order', providerEntityId: orderId } } : {}),
+                  ...(orderId
+                    ? { outcome: { providerEntityType: 'order', providerEntityId: orderId } }
+                    : {}),
                 },
                 presentFields,
               }),

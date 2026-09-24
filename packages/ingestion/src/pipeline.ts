@@ -34,7 +34,11 @@ export const emptyStats = (): IngestStats => ({
   unmappedStatuses: 0,
 })
 
-export function canonicalIdFor(connectionId: string, providerEntityType: string, providerEntityId: string): string {
+export function canonicalIdFor(
+  connectionId: string,
+  providerEntityType: string,
+  providerEntityId: string,
+): string {
   return `rec_${sha256(`${connectionId}|${providerEntityType}|${providerEntityId}`).slice(0, 24)}`
 }
 
@@ -52,7 +56,10 @@ type IngestOptions = {
  * Idempotent ingest (blueprint §24): duplicate webhooks, duplicate pages and retries are safe.
  * Raw envelopes are deduplicated first; canonical records are upserted by external reference.
  */
-export async function ingestEvents(options: IngestOptions, events: readonly RawConnectorEvent[]): Promise<IngestStats> {
+export async function ingestEvents(
+  options: IngestOptions,
+  events: readonly RawConnectorEvent[],
+): Promise<IngestStats> {
   const { repo, connection, connector, now } = options
   const stats = emptyStats()
   const mapping = await repo.getMapping(connection.id)
@@ -110,12 +117,21 @@ export async function ingestEvents(options: IngestOptions, events: readonly RawC
 }
 
 function markProcessed(raw: RawIngestionEnvelope, now: () => Date): RawIngestionEnvelope {
-  return { ...raw, processingStatus: 'processed', processingAttempts: raw.processingAttempts + 1, processedAt: now().toISOString() }
+  return {
+    ...raw,
+    processingStatus: 'processed',
+    processingAttempts: raw.processingAttempts + 1,
+    processedAt: now().toISOString(),
+  }
 }
 
 function markFailed(raw: RawIngestionEnvelope, error: unknown): RawIngestionEnvelope {
   const attempts = raw.processingAttempts + 1
-  const message = isConnectorError(error) ? error.code : error instanceof Error ? error.name : 'UNKNOWN'
+  const message = isConnectorError(error)
+    ? error.code
+    : error instanceof Error
+      ? error.name
+      : 'UNKNOWN'
   return {
     ...raw,
     processingStatus: attempts >= MAX_NORMALIZATION_ATTEMPTS ? 'dead_lettered' : 'failed',
@@ -141,7 +157,8 @@ async function applyEnvelope(
   // Identifiers are immutable facts, so they are still merged.
   if (existing && existing.updatedAt > envelope.occurredAt) {
     const merged = mergeIdentifiers(existing.identifiers, envelope.identifiers)
-    if (merged.length !== existing.identifiers.length) await repo.saveRecord({ ...existing, identifiers: merged })
+    if (merged.length !== existing.identifiers.length)
+      await repo.saveRecord({ ...existing, identifiers: merged })
     return 'stale'
   }
 
@@ -156,7 +173,13 @@ async function applyEnvelope(
   }
 
   const record: CanonicalRecord = {
-    id: existing?.id ?? canonicalIdFor(connection.id, envelope.source.providerEntityType, envelope.source.providerEntityId),
+    id:
+      existing?.id ??
+      canonicalIdFor(
+        connection.id,
+        envelope.source.providerEntityType,
+        envelope.source.providerEntityId,
+      ),
     workspaceId: repo.workspaceId,
     connectionId: connection.id,
     canonicalType: envelope.canonicalType,
@@ -168,15 +191,21 @@ async function applyEnvelope(
       envelope.operation === 'deleted' && existing
         ? existing.attributes
         : (envelope.attributes as CanonicalRecord['attributes']),
-    relations: envelope.operation === 'deleted' && existing ? existing.relations : envelope.relations,
+    relations:
+      envelope.operation === 'deleted' && existing ? existing.relations : envelope.relations,
     identifiers: mergeIdentifiers(existing?.identifiers ?? [], envelope.identifiers),
-    crossReferences: envelope.crossReferences.length ? envelope.crossReferences : (existing?.crossReferences ?? []),
+    crossReferences: envelope.crossReferences.length
+      ? envelope.crossReferences
+      : (existing?.crossReferences ?? []),
     presentFields: envelope.presentFields,
     occurredAt: existing ? minIso(existing.occurredAt, envelope.occurredAt) : envelope.occurredAt,
     updatedAt: envelope.occurredAt,
     // Blueprint §106: deletion tombstones the link; financial history is decided by metrics.
     deleted: envelope.operation === 'deleted',
-    provenance: { provider: envelope.provenance.provider, connectorVersion: envelope.provenance.connectorVersion },
+    provenance: {
+      provider: envelope.provenance.provider,
+      connectorVersion: envelope.provenance.connectorVersion,
+    },
   }
   await repo.saveRecord(record)
 
@@ -190,7 +219,10 @@ async function applyEnvelope(
         connectionId: connection.id,
         affectedMetrics: ['completed_outcomes', 'committed_outcomes', 'lead_to_completed_rate'],
         messageKey: 'dq.unmappedStatus',
-        messageParams: { entityType: envelope.canonicalType, nativeStatus: envelope.nativeStatus ?? '' },
+        messageParams: {
+          entityType: envelope.canonicalType,
+          nativeStatus: envelope.nativeStatus ?? '',
+        },
         recommendedActionKey: 'dq.action.mapStatus',
       },
       at,
@@ -232,7 +264,8 @@ async function detectSchemaDrift(
 }
 
 function affectedMetricsForType(type: CanonicalRecord['canonicalType']): string[] {
-  if (type === 'payment') return ['verified_paid_revenue', 'net_verified_revenue', 'attributed_verified_revenue']
+  if (type === 'payment')
+    return ['verified_paid_revenue', 'net_verified_revenue', 'attributed_verified_revenue']
   if (isOutcomeBearing(type)) return ['expected_revenue', 'completed_outcomes']
   return []
 }

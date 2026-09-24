@@ -16,7 +16,10 @@ import {
   type WorkspaceMembership,
 } from '@aera/domain'
 
-export type DataQualityInput = Omit<DataQualityIssue, 'id' | 'firstSeenAt' | 'lastSeenAt' | 'occurrences' | 'workspaceId'>
+export type DataQualityInput = Omit<
+  DataQualityIssue,
+  'id' | 'firstSeenAt' | 'lastSeenAt' | 'occurrences' | 'workspaceId'
+>
 
 /**
  * All tenant data access goes through a repository bound to one workspace (blueprint §57).
@@ -127,9 +130,11 @@ export class MemoryTenantStore implements TenantStore {
 
       listConnections: async () =>
         [...d.connections.values()].sort((a, b) => a.position - b.position).map(clone),
-      getConnection: async (id) => (d.connections.has(id) ? clone(d.connections.get(id)!) : undefined),
+      getConnection: async (id) =>
+        d.connections.has(id) ? clone(d.connections.get(id)!) : undefined,
       saveConnection: async (connection) => {
-        if (connection.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        if (connection.workspaceId !== workspaceId)
+          throw new Error('Cross-workspace write rejected')
         d.connections.set(connection.id, clone(connection))
       },
       removeConnection: async (id) => {
@@ -178,7 +183,10 @@ export class MemoryTenantStore implements TenantStore {
       },
       saveRecord: async (record) => {
         if (record.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
-        d.records.set(externalReferenceKey({ connectionId: record.connectionId, ...record.source }), clone(record))
+        d.records.set(
+          externalReferenceKey({ connectionId: record.connectionId, ...record.source }),
+          clone(record),
+        )
       },
       listRecords: async () => [...d.records.values()].map(clone),
 
@@ -187,7 +195,14 @@ export class MemoryTenantStore implements TenantStore {
         const existing = d.issues.get(key)
         const issue: DataQualityIssue = existing
           ? { ...existing, ...input, lastSeenAt: at, occurrences: existing.occurrences + 1 }
-          : { ...input, id: nextIssueId(), workspaceId, firstSeenAt: at, lastSeenAt: at, occurrences: 1 }
+          : {
+              ...input,
+              id: nextIssueId(),
+              workspaceId,
+              firstSeenAt: at,
+              lastSeenAt: at,
+              occurrences: 1,
+            }
         d.issues.set(key, issue)
         return clone(issue)
       },

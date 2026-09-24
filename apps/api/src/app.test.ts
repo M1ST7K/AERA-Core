@@ -1,6 +1,14 @@
 import { MVP_ENTITLEMENTS } from '@aera/domain'
 import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID } from '@aera/integration-runtime'
-import type { ConnectionsDto, DashboardDto, DataQualityDto, MeDto, RevenueDto, SessionDto, SourcesDto } from '@aera/contracts'
+import type {
+  ConnectionsDto,
+  DashboardDto,
+  DataQualityDto,
+  MeDto,
+  RevenueDto,
+  SessionDto,
+  SourcesDto,
+} from '@aera/contracts'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 
@@ -9,7 +17,8 @@ let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
 let token: string
 
 const auth = () => ({ authorization: `Bearer ${token}` })
-const get = (path: string, headers: Record<string, string> = auth()) => ctx.app.request(`/v1${path}`, { headers })
+const get = (path: string, headers: Record<string, string> = auth()) =>
+  ctx.app.request(`/v1${path}`, { headers })
 
 beforeAll(async () => {
   ctx = await bootstrapDemoApi({ corsOrigins: [ORIGIN] })
@@ -49,17 +58,27 @@ describe('api: auth and tenancy', () => {
 
   it('viewers cannot trigger sync', async () => {
     const viewer = ctx.sessions.issue('user_viewer')
-    await ctx.runtime.store.addMembership({ workspaceId: DEMO_WORKSPACE_ID, userId: 'user_viewer', role: 'viewer' })
-    const res = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/connections/${DEMO_CONNECTIONS.crm}/sync`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${viewer.token}` },
+    await ctx.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'user_viewer',
+      role: 'viewer',
     })
+    const res = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/connections/${DEMO_CONNECTIONS.crm}/sync`,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${viewer.token}` },
+      },
+    )
     expect(res.status).toBe(403)
   })
 
   it('logout revokes the session', async () => {
     const s = ctx.sessions.issue('user_demo_owner')
-    await ctx.app.request('/v1/auth/logout', { method: 'POST', headers: { authorization: `Bearer ${s.token}` } })
+    await ctx.app.request('/v1/auth/logout', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${s.token}` },
+    })
     expect((await get('/me', { authorization: `Bearer ${s.token}` })).status).toBe(401)
   })
 })
@@ -102,7 +121,9 @@ describe('api: dashboard and analytics', () => {
   })
 
   it('connections report slots, freshness and staleness', async () => {
-    const dto = (await (await get(`/workspaces/${DEMO_WORKSPACE_ID}/connections`)).json()) as ConnectionsDto
+    const dto = (await (
+      await get(`/workspaces/${DEMO_WORKSPACE_ID}/connections`)
+    ).json()) as ConnectionsDto
     expect(dto.businessSlots).toEqual({ used: 3, max: 3 })
     const booking = dto.connections.find((c) => c.id === DEMO_CONNECTIONS.booking)
     expect(booking?.stale).toBe(true)
@@ -125,7 +146,9 @@ describe('api: dashboard and analytics', () => {
   })
 
   it('data quality exposes issues as message keys', async () => {
-    const dto = (await (await get(`/workspaces/${DEMO_WORKSPACE_ID}/data-quality`)).json()) as DataQualityDto
+    const dto = (await (
+      await get(`/workspaces/${DEMO_WORKSPACE_ID}/data-quality`)
+    ).json()) as DataQualityDto
     expect(dto.issues.length).toBeGreaterThan(0)
     expect(dto.issues.every((i) => i.messageKey.length > 0)).toBe(true)
     expect(dto.attributionCoverage.level).toBe('warning')
@@ -135,18 +158,29 @@ describe('api: dashboard and analytics', () => {
     expect((await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard?days=7`)).status).toBe(200)
     expect((await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard?days=13`)).status).toBe(400)
     expect((await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard?days=365`)).status).toBe(400)
-    expect((await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard?from=2026-01-02&to=2026-01-01`)).status).toBe(400)
+    expect(
+      (await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard?from=2026-01-02&to=2026-01-01`))
+        .status,
+    ).toBe(400)
   })
 })
 
 describe('api: webhooks', () => {
   it('rejects unsigned webhooks', async () => {
-    const res = await ctx.app.request(`/v1/webhooks/${DEMO_WORKSPACE_ID}/${DEMO_CONNECTIONS.crm}`, { method: 'POST', body: '{}' })
+    const res = await ctx.app.request(`/v1/webhooks/${DEMO_WORKSPACE_ID}/${DEMO_CONNECTIONS.crm}`, {
+      method: 'POST',
+      body: '{}',
+    })
     expect(res.status).toBe(401)
   })
 
   it('accepts a signed webhook once; the replay is a duplicate', async () => {
-    ctx.dataset.crm.upsert('deal', 'D-webhook-1', { status: 'new', price: 500_000, currency: 'RUB' }, { webhook: true })
+    ctx.dataset.crm.upsert(
+      'deal',
+      'D-webhook-1',
+      { status: 'new', price: 500_000, currency: 'RUB' },
+      { webhook: true },
+    )
     const [request] = ctx.dataset.crm.drainWebhooks()
     const send = () =>
       ctx.app.request(`/v1/webhooks/${DEMO_WORKSPACE_ID}/${DEMO_CONNECTIONS.crm}`, {

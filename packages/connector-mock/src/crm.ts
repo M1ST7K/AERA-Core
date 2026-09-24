@@ -1,4 +1,9 @@
-import { buildEnvelope, presentFieldsOf, readString, type NormalizedEnvelope } from '@aera/connector-sdk'
+import {
+  buildEnvelope,
+  presentFieldsOf,
+  readString,
+  type NormalizedEnvelope,
+} from '@aera/connector-sdk'
 import { defineCapabilities } from '@aera/domain'
 import { createMockConnector, money } from './base'
 import type { FakeProvider } from './fake-provider'
@@ -32,7 +37,11 @@ export function createMockCrmConnector(provider: FakeProvider) {
       }),
       schema: [
         { providerEntityType: 'contact', fields: ['label'] },
-        { providerEntityType: 'lead', fields: ['status', 'contact_id', 'aera_lead_id'], statuses: [...MOCK_CRM_LEAD_STATUSES] },
+        {
+          providerEntityType: 'lead',
+          fields: ['status', 'contact_id', 'aera_lead_id'],
+          statuses: [...MOCK_CRM_LEAD_STATUSES],
+        },
         {
           providerEntityType: 'deal',
           fields: ['status', 'price', 'currency', 'contact_id', 'lead_id', 'aera_lead_id'],
@@ -42,16 +51,22 @@ export function createMockCrmConnector(provider: FakeProvider) {
       normalizeRecord(envelope, payload): NormalizedEnvelope[] {
         const presentFields = presentFieldsOf(payload)
         const contactId = readString(payload, 'contact_id')
-        const customer = contactId ? { providerEntityType: 'contact', providerEntityId: contactId } : undefined
+        const customer = contactId
+          ? { providerEntityType: 'contact', providerEntityId: contactId }
+          : undefined
         const aeraLeadId = readString(payload, 'aera_lead_id')
-        const identifiers = aeraLeadId ? [{ method: 'aera_lead_id' as const, value: aeraLeadId }] : []
+        const identifiers = aeraLeadId
+          ? [{ method: 'aera_lead_id' as const, value: aeraLeadId }]
+          : []
 
         switch (envelope.providerEntityType) {
           case 'contact':
             return [
               buildEnvelope(envelope, {
                 canonicalType: 'customer',
-                attributes: { displayLabel: readString(payload, 'label') ?? `CRM ${envelope.providerEntityId}` },
+                attributes: {
+                  displayLabel: readString(payload, 'label') ?? `CRM ${envelope.providerEntityId}`,
+                },
                 presentFields,
               }),
             ]
@@ -76,7 +91,9 @@ export function createMockCrmConnector(provider: FakeProvider) {
                 nativeStatus: readString(payload, 'status') ?? '',
                 relations: {
                   ...(customer ? { customer } : {}),
-                  ...(leadId ? { lead: { providerEntityType: 'lead', providerEntityId: leadId } } : {}),
+                  ...(leadId
+                    ? { lead: { providerEntityType: 'lead', providerEntityId: leadId } }
+                    : {}),
                 },
                 identifiers,
                 presentFields,

@@ -1,6 +1,11 @@
 import type { CanonicalType } from '@aera/domain'
 import { operationFor } from './contract'
-import type { EntityRef, NormalizedEnvelope, NormalizedEnvelopeOf, RawIngestionEnvelope } from './envelopes'
+import type {
+  EntityRef,
+  NormalizedEnvelope,
+  NormalizedEnvelopeOf,
+  RawIngestionEnvelope,
+} from './envelopes'
 
 type BuildInput<T extends CanonicalType> = {
   canonicalType: T

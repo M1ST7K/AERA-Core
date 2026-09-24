@@ -31,7 +31,9 @@ function contextFor(deps: SyncDeps, connection: Connection): Promise<ConnectorCo
     connectionId: connection.id,
     credentials: deps.credentials,
     config: {},
-    historyFrom: new Date(deps.now().getTime() - workspace.entitlements.historyDays * 86_400_000).toISOString(),
+    historyFrom: new Date(
+      deps.now().getTime() - workspace.entitlements.historyDays * 86_400_000,
+    ).toISOString(),
     now: deps.now,
     logger: deps.logger,
   }))
@@ -51,7 +53,11 @@ const HEALTH_BY_ERROR: Record<string, { status: ConnectionHealth['status']; job:
  * Runs one sync job (incremental or reconciliation). Never silently stops: every exit path
  * records job state, cursor and connection health (blueprint §26).
  */
-export async function runSync(deps: SyncDeps, connectionId: string, kind: Exclude<SyncJobKind, 'webhook'>): Promise<SyncOutcome> {
+export async function runSync(
+  deps: SyncDeps,
+  connectionId: string,
+  kind: Exclude<SyncJobKind, 'webhook'>,
+): Promise<SyncOutcome> {
   const { repo, connector, now } = deps
   const connection = await repo.getConnection(connectionId)
   if (!connection) throw new Error('Connection not found in workspace')
@@ -97,7 +103,10 @@ export async function runSync(deps: SyncDeps, connectionId: string, kind: Exclud
       } catch (error) {
         attempt += 1
         const decision = decideRetry(error, attempt, maxAttempts, { baseMs: 0, maxMs: 0 })
-        if (decision.action === 'retry' && !(isConnectorError(error) && error.code === 'RATE_LIMITED')) {
+        if (
+          decision.action === 'retry' &&
+          !(isConnectorError(error) && error.code === 'RATE_LIMITED')
+        ) {
           job.retryCount += 1
           continue
         }
@@ -106,7 +115,10 @@ export async function runSync(deps: SyncDeps, connectionId: string, kind: Exclud
       attempt = 0
       pages += 1
       job.recordsFetched += batch.events.length
-      const pageStats = await ingestEvents({ repo, connection, connector, now, newId: deps.newId }, batch.events)
+      const pageStats = await ingestEvents(
+        { repo, connection, connector, now, newId: deps.newId },
+        batch.events,
+      )
       accumulate(stats, pageStats)
       cursor = batch.nextCursor
       if (kind !== 'reconciliation') await repo.setCursor(connectionId, cursorKind, cursor)
@@ -123,14 +135,18 @@ export async function runSync(deps: SyncDeps, connectionId: string, kind: Exclud
         : { lastIncrementalSyncAt: now().toISOString() }),
       errorCount: 0,
     }))
-    await repo.clearDataQualityIssues((i) => i.connectionId === connectionId && i.section === 'connection_health')
+    await repo.clearDataQualityIssues(
+      (i) => i.connectionId === connectionId && i.section === 'connection_health',
+    )
   } catch (error) {
     const code = isConnectorError(error) ? error.code : 'SYNC_FAILED'
     const mapped = HEALTH_BY_ERROR[code] ?? { status: 'degraded' as const, job: 'failed' as const }
     job.state = mapped.job
     job.errorCode = code
     if (code === 'RATE_LIMITED' && isConnectorError(error)) {
-      job.nextRetryAt = new Date(now().getTime() + (error.retryAfterSeconds ?? 60) * 1_000).toISOString()
+      job.nextRetryAt = new Date(
+        now().getTime() + (error.retryAfterSeconds ?? 60) * 1_000,
+      ).toISOString()
     }
     await updateHealth(repo, connection, now, (h) => ({
       ...h,
@@ -147,7 +163,8 @@ export async function runSync(deps: SyncDeps, connectionId: string, kind: Exclud
         affectedMetrics: [],
         messageKey: `dq.connection.${code}`,
         messageParams: { connection: connection.displayName },
-        recommendedActionKey: mapped.status === 'action_required' ? 'dq.action.reconnect' : 'dq.action.waitRetry',
+        recommendedActionKey:
+          mapped.status === 'action_required' ? 'dq.action.reconnect' : 'dq.action.waitRetry',
       },
       now().toISOString(),
     )

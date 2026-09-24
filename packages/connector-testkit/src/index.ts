@@ -36,7 +36,11 @@ export type ContractHarness = {
   }
 }
 
-export function toRawEnvelope(connector: ConnectorDefinition, ctx: ConnectorContext, event: RawConnectorEvent) {
+export function toRawEnvelope(
+  connector: ConnectorDefinition,
+  ctx: ConnectorContext,
+  event: RawConnectorEvent,
+) {
   return createRawEnvelope({
     id: `raw-${event.providerEntityType}-${event.providerEntityId}`,
     workspaceId: ctx.workspaceId,
@@ -50,12 +54,19 @@ export function toRawEnvelope(connector: ConnectorDefinition, ctx: ConnectorCont
   })
 }
 
-async function normalizeEvent(harness: ContractHarness, event: RawConnectorEvent): Promise<NormalizedEnvelope[]> {
+async function normalizeEvent(
+  harness: ContractHarness,
+  event: RawConnectorEvent,
+): Promise<NormalizedEnvelope[]> {
   const envelope = toRawEnvelope(harness.connector, harness.contexts.valid, event)
   return harness.connector.normalize({ envelope, payload: event.payload })
 }
 
-async function drainSync(connector: ConnectorDefinition, ctx: ConnectorContext, cursor: string | null) {
+async function drainSync(
+  connector: ConnectorDefinition,
+  ctx: ConnectorContext,
+  cursor: string | null,
+) {
   const batches = []
   let next = cursor
   for (let guard = 0; guard < 1_000; guard += 1) {
@@ -67,7 +78,11 @@ async function drainSync(connector: ConnectorDefinition, ctx: ConnectorContext, 
   return { batches, cursor: next, events: batches.flatMap((b) => b.events) }
 }
 
-async function expectConnectorError(promise: Promise<unknown>, code: ErrorCode, retryable?: boolean) {
+async function expectConnectorError(
+  promise: Promise<unknown>,
+  code: ErrorCode,
+  retryable?: boolean,
+) {
   const error = await promise.then(
     () => undefined,
     (e: unknown) => e,
@@ -81,7 +96,10 @@ async function expectConnectorError(promise: Promise<unknown>, code: ErrorCode, 
  * Blueprint §84: the mandatory contract suite. Every official connector must pass it.
  * Capability-gated sections are skipped only when the connector does not declare them.
  */
-export function describeConnectorContract(name: string, makeHarness: () => Promise<ContractHarness>) {
+export function describeConnectorContract(
+  name: string,
+  makeHarness: () => Promise<ContractHarness>,
+) {
   describe(`connector contract: ${name}`, () => {
     describe('AUTH', () => {
       it('accepts valid credentials', async () => {
@@ -101,7 +119,11 @@ export function describeConnectorContract(name: string, makeHarness: () => Promi
       it('refuses to sync with expired credentials and does not retry', async () => {
         const h = await makeHarness()
         if (!h.connector.capabilities.polling) return
-        await expectConnectorError(h.connector.runIncrementalSync(h.contexts.expired, null), 'AUTH_EXPIRED', false)
+        await expectConnectorError(
+          h.connector.runIncrementalSync(h.contexts.expired, null),
+          'AUTH_EXPIRED',
+          false,
+        )
       })
     })
 
@@ -120,7 +142,10 @@ export function describeConnectorContract(name: string, makeHarness: () => Promi
         const h = await makeHarness()
         for (const type of h.connector.emits) {
           const capability = CAPABILITY_FOR_TYPE[type]
-          if (capability) expect(h.connector.capabilities[capability], `${type} requires ${capability}`).toBe(true)
+          if (capability)
+            expect(h.connector.capabilities[capability], `${type} requires ${capability}`).toBe(
+              true,
+            )
         }
         await h.seed()
         if (!h.connector.capabilities.polling) return
@@ -159,14 +184,22 @@ export function describeConnectorContract(name: string, makeHarness: () => Promi
         const h = await makeHarness()
         if (!h.connector.capabilities.polling) return
         h.injectRateLimit()
-        await expectConnectorError(h.connector.runIncrementalSync(h.contexts.valid, null), 'RATE_LIMITED', true)
+        await expectConnectorError(
+          h.connector.runIncrementalSync(h.contexts.valid, null),
+          'RATE_LIMITED',
+          true,
+        )
       })
       it('surfaces transient network failures as retryable and recovers on retry', async () => {
         const h = await makeHarness()
         if (!h.connector.capabilities.polling) return
         await h.seed()
         h.injectTransientFailure()
-        await expectConnectorError(h.connector.runIncrementalSync(h.contexts.valid, null), 'PROVIDER_UNAVAILABLE', true)
+        await expectConnectorError(
+          h.connector.runIncrementalSync(h.contexts.valid, null),
+          'PROVIDER_UNAVAILABLE',
+          true,
+        )
         const retry = await h.connector.runIncrementalSync(h.contexts.valid, null)
         expect(retry.events.length).toBeGreaterThan(0)
       })
@@ -188,12 +221,18 @@ export function describeConnectorContract(name: string, makeHarness: () => Promi
         await h.mutate()
         const [request] = await h.webhooks.drain()
         const tampered = { ...request!, body: request!.body.replace(/}$/, ',"x":1}') }
-        await expectConnectorError(h.connector.handleWebhook(h.contexts.valid, tampered), 'WEBHOOK_SIGNATURE_INVALID')
+        await expectConnectorError(
+          h.connector.handleWebhook(h.contexts.valid, tampered),
+          'WEBHOOK_SIGNATURE_INVALID',
+        )
         const replayed = {
           ...request!,
           receivedAt: new Date(Date.parse(request!.receivedAt) + 3_600_000).toISOString(),
         }
-        await expectConnectorError(h.connector.handleWebhook(h.contexts.valid, replayed), 'WEBHOOK_SIGNATURE_INVALID')
+        await expectConnectorError(
+          h.connector.handleWebhook(h.contexts.valid, replayed),
+          'WEBHOOK_SIGNATURE_INVALID',
+        )
       })
       it('produces identical deduplication keys for duplicate deliveries', async () => {
         const h = await makeHarness()
@@ -215,7 +254,9 @@ export function describeConnectorContract(name: string, makeHarness: () => Promi
         const events = (
           await Promise.all(requests.map((r) => h.connector.handleWebhook!(h.contexts.valid, r)))
         ).flat()
-        const versions = events.filter((e) => e.providerEntityId === id).map((e) => e.providerVersion ?? e.occurredAt)
+        const versions = events
+          .filter((e) => e.providerEntityId === id)
+          .map((e) => e.providerVersion ?? e.occurredAt)
         expect(new Set(versions).size).toBe(versions.length)
       })
     })
@@ -239,7 +280,9 @@ export function describeConnectorContract(name: string, makeHarness: () => Promi
         const envelopes = await normalizeEvent(h, h.samples.unknownState)
         expect(envelopes.length).toBeGreaterThan(0)
         const status = envelopes[0]!.nativeStatus
-        expect(status).toBe(h.samples.unknownState.payload.status ?? h.samples.unknownState.payload.state)
+        expect(status).toBe(
+          h.samples.unknownState.payload.status ?? h.samples.unknownState.payload.state,
+        )
       })
       it('tolerates missing optional fields and null values', async () => {
         const h = await makeHarness()

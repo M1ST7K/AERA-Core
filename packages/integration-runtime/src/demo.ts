@@ -6,7 +6,13 @@ import {
   createMockCrmConnector,
   type DemoDataset,
 } from '@aera/connector-mock'
-import { MVP_ENTITLEMENTS, policyFromSuggestions, suggestAuthority, type RequiredFieldRule, type Workspace } from '@aera/domain'
+import {
+  MVP_ENTITLEMENTS,
+  policyFromSuggestions,
+  suggestAuthority,
+  type RequiredFieldRule,
+  type Workspace,
+} from '@aera/domain'
 import type { IntegrationRuntime } from './runtime'
 
 export const DEMO_WORKSPACE_ID = 'ws_demo'
@@ -21,14 +27,34 @@ export const DEMO_CONNECTIONS = {
 export const DEMO_MAPPINGS = {
   crm: {
     lead: { incoming: 'created', qualified: 'qualified', rejected: 'lost' },
-    opportunity: { new: 'created', negotiation: 'qualified', contract: 'committed', won: 'completed', lost: 'lost' },
+    opportunity: {
+      new: 'created',
+      negotiation: 'qualified',
+      contract: 'committed',
+      won: 'completed',
+      lost: 'lost',
+    },
   },
   commerce: {
-    order: { NEW: 'created', WAITING: 'qualified', PAID: 'committed', SHIPPED: 'committed', DONE: 'completed', CANCELLED: 'cancelled', RETURNED: 'refunded' },
+    order: {
+      NEW: 'created',
+      WAITING: 'qualified',
+      PAID: 'committed',
+      SHIPPED: 'committed',
+      DONE: 'completed',
+      CANCELLED: 'cancelled',
+      RETURNED: 'refunded',
+    },
   },
   booking: {
     // "waitlisted" is intentionally left unmapped to demonstrate the Data Quality flow.
-    booking: { booked: 'committed', confirmed: 'committed', arrived: 'completed', cancelled: 'cancelled', no_show: 'lost' },
+    booking: {
+      booked: 'committed',
+      confirmed: 'committed',
+      arrived: 'completed',
+      cancelled: 'cancelled',
+      no_show: 'lost',
+    },
   },
 } as const
 
@@ -56,7 +82,11 @@ export async function provisionDemoWorkspace(
     entitlements: MVP_ENTITLEMENTS,
   }
   await runtime.store.createWorkspace(workspace)
-  await runtime.store.addMembership({ workspaceId: workspace.id, userId: DEMO_USER_ID, role: 'owner' })
+  await runtime.store.addMembership({
+    workspaceId: workspace.id,
+    userId: DEMO_USER_ID,
+    role: 'owner',
+  })
   const repo = await runtime.store.forWorkspace(workspace.id)
   const dataset = buildDemoDataset({ now: options.now })
   const actorId = DEMO_USER_ID
@@ -102,16 +132,34 @@ export async function provisionDemoWorkspace(
       version: 1,
       createdBy: actorId,
       statusMaps: DEMO_MAPPINGS.crm,
-      requiredFields: [{ providerEntityType: 'deal', canonicalType: 'opportunity', fields: ['status', 'price'] }],
+      requiredFields: [
+        { providerEntityType: 'deal', canonicalType: 'opportunity', fields: ['status', 'price'] },
+      ],
     },
     actorId,
   )
   await runtime.saveMapping(
     repo,
-    { connectionId: commerce.id, version: 1, createdBy: actorId, statusMaps: DEMO_MAPPINGS.commerce, requiredFields: DEMO_COMMERCE_REQUIRED_FIELDS },
+    {
+      connectionId: commerce.id,
+      version: 1,
+      createdBy: actorId,
+      statusMaps: DEMO_MAPPINGS.commerce,
+      requiredFields: DEMO_COMMERCE_REQUIRED_FIELDS,
+    },
     actorId,
   )
-  await runtime.saveMapping(repo, { connectionId: booking.id, version: 1, createdBy: actorId, statusMaps: DEMO_MAPPINGS.booking, requiredFields: [] }, actorId)
+  await runtime.saveMapping(
+    repo,
+    {
+      connectionId: booking.id,
+      version: 1,
+      createdBy: actorId,
+      statusMaps: DEMO_MAPPINGS.booking,
+      requiredFields: [],
+    },
+    actorId,
+  )
 
   await repo.saveLinkRule({
     id: 'link_demo_order_deal',
@@ -135,7 +183,8 @@ export async function provisionDemoWorkspace(
     details: { version: policy.version, source: 'suggestion_confirmed' },
   })
 
-  for (const connection of [crm, commerce, booking]) await runtime.sync(repo, connection.id, 'initial')
+  for (const connection of [crm, commerce, booking])
+    await runtime.sync(repo, connection.id, 'initial')
   await runtime.ingestTracking(repo, tracking.id, dataset.tracking)
 
   // Demonstrate a stale source: the booking system has not synced for a few hours.

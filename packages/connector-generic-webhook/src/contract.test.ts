@@ -16,7 +16,10 @@ function context(status?: string, withSecret = true): ConnectorContext {
   return {
     workspaceId: 'ws',
     connectionId: 'conn',
-    credentials: { ...(withSecret ? { webhookSecret: secret } : {}), ...(status ? { status } : {}) },
+    credentials: {
+      ...(withSecret ? { webhookSecret: secret } : {}),
+      ...(status ? { status } : {}),
+    },
     config: {},
     historyFrom: '2026-01-01T00:00:00.000Z',
     now: () => now,
@@ -24,7 +27,11 @@ function context(status?: string, withSecret = true): ConnectorContext {
   }
 }
 
-const sample = (entity: string, id: string, payload: Record<string, unknown>): RawConnectorEvent => ({
+const sample = (
+  entity: string,
+  id: string,
+  payload: Record<string, unknown>,
+): RawConnectorEvent => ({
   providerEventId: `e-${id}`,
   providerEntityType: entity,
   providerEntityId: id,
@@ -39,7 +46,14 @@ describeConnectorContract('generic-webhook', async () => {
   const send = (event: GenericEvent) => {
     const body = JSON.stringify(event)
     const ts = String(Math.floor(now.getTime() / 1000))
-    outbox.push({ headers: { [AERA_SIGNATURE_HEADER]: signWebhookBody(secret, ts, body), [AERA_TIMESTAMP_HEADER]: ts }, body, receivedAt: now.toISOString() })
+    outbox.push({
+      headers: {
+        [AERA_SIGNATURE_HEADER]: signWebhookBody(secret, ts, body),
+        [AERA_TIMESTAMP_HEADER]: ts,
+      },
+      body,
+      receivedAt: now.toISOString(),
+    })
   }
   const mutate = async () => {
     version += 1
@@ -55,7 +69,12 @@ describeConnectorContract('generic-webhook', async () => {
   }
   return {
     connector: createGenericWebhookConnector({ entityTypes: ['customer', 'order', 'payment'] }),
-    contexts: { valid: context(), invalid: context(undefined, false), expired: context('expired'), revoked: context('revoked') },
+    contexts: {
+      valid: context(),
+      invalid: context(undefined, false),
+      expired: context('expired'),
+      revoked: context('revoked'),
+    },
     seed: async () => {},
     mutate,
     mutateSilently: mutate,
@@ -64,9 +83,18 @@ describeConnectorContract('generic-webhook', async () => {
     injectTransientFailure: () => {},
     webhooks: { drain: async () => outbox.splice(0, outbox.length) },
     samples: {
-      unknownState: sample('order', 'O-x', { status: 'CUSTOM_42', amount_minor: 100, currency: 'RUB' }),
+      unknownState: sample('order', 'O-x', {
+        status: 'CUSTOM_42',
+        amount_minor: 100,
+        currency: 'RUB',
+      }),
       missingOptional: sample('order', 'O-y', { status: 'NEW' }),
-      withMoney: sample('payment', 'P-1', { amount_minor: 27_000_00, currency: 'rub', outcome_id: 'O-1', confirmed: true }),
+      withMoney: sample('payment', 'P-1', {
+        amount_minor: 27_000_00,
+        currency: 'rub',
+        outcome_id: 'O-1',
+        confirmed: true,
+      }),
     },
   }
 })

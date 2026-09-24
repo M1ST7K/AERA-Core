@@ -43,7 +43,8 @@ class UnionFind {
   private readonly parent = new Map<string, string>()
   find(x: string): string {
     let root = x
-    while (this.parent.get(root) !== undefined && this.parent.get(root) !== root) root = this.parent.get(root)!
+    while (this.parent.get(root) !== undefined && this.parent.get(root) !== root)
+      root = this.parent.get(root)!
     this.parent.set(x, root)
     return root
   }
@@ -70,8 +71,21 @@ export function buildIdentityGraph(
   const records = new Map(allRecords.map((r) => [r.id, r]))
   const byRef = new Map(allRecords.map((r) => [refKey(r.connectionId, r.source), r]))
   const links: IdentityLink[] = []
-  const link = (left: CanonicalRecord, right: CanonicalRecord, method: IdentityMethod, sourceConnectionId: string | null) =>
-    links.push({ workspaceId: left.workspaceId, leftId: left.id, rightId: right.id, method, confidence: 1, sourceConnectionId, createdAt })
+  const link = (
+    left: CanonicalRecord,
+    right: CanonicalRecord,
+    method: IdentityMethod,
+    sourceConnectionId: string | null,
+  ) =>
+    links.push({
+      workspaceId: left.workspaceId,
+      leftId: left.id,
+      rightId: right.id,
+      method,
+      confidence: 1,
+      sourceConnectionId,
+      createdAt,
+    })
 
   const live = allRecords.filter((r) => !r.deleted)
   const uf = new UnionFind()
@@ -84,7 +98,10 @@ export function buildIdentityGraph(
       for (const rule of linkRules) {
         if (rule.fromConnectionId !== record.connectionId || rule.field !== xref.field) continue
         const target = byRef.get(
-          refKey(rule.toConnectionId, { providerEntityType: rule.toProviderEntityType, providerEntityId: xref.value }),
+          refKey(rule.toConnectionId, {
+            providerEntityType: rule.toProviderEntityType,
+            providerEntityId: xref.value,
+          }),
         )
         if (target && !target.deleted && isOutcomeBearing(target.canonicalType)) {
           uf.union(record.id, target.id)
@@ -165,7 +182,10 @@ export function buildIdentityGraph(
       paymentIds: [],
       sessionLinks: dedupeSessionLinks(sessionLinks),
       ambiguous,
-      occurredAt: members.reduce((min, m) => (m.occurredAt < min ? m.occurredAt : min), members[0]!.occurredAt),
+      occurredAt: members.reduce(
+        (min, m) => (m.occurredAt < min ? m.occurredAt : min),
+        members[0]!.occurredAt,
+      ),
     })
   }
 
@@ -187,7 +207,10 @@ export function buildIdentityGraph(
   for (const lead of live.filter((r) => r.canonicalType === 'lead')) {
     const found = sessionMatches(lead)
     if (!found.ambiguous && found.matches.length) {
-      leadSessionLinks.set(lead.id, found.matches.map((m) => ({ sessionId: m.session.id, method: m.method })))
+      leadSessionLinks.set(
+        lead.id,
+        found.matches.map((m) => ({ sessionId: m.session.id, method: m.method })),
+      )
     }
   }
 
@@ -196,6 +219,7 @@ export function buildIdentityGraph(
 
 function dedupeSessionLinks(links: OutcomeCluster['sessionLinks']) {
   const seen = new Map<string, OutcomeCluster['sessionLinks'][number]>()
-  for (const l of links) if (!seen.has(`${l.sessionId}:${l.method}`)) seen.set(`${l.sessionId}:${l.method}`, l)
+  for (const l of links)
+    if (!seen.has(`${l.sessionId}:${l.method}`)) seen.set(`${l.sessionId}:${l.method}`, l)
   return [...seen.values()]
 }

@@ -5,7 +5,10 @@ import type { Job, JobQueue } from './queue'
 
 export type JobHandler = (job: Job) => Promise<void>
 
-export const JOB_TYPES = { incrementalSync: 'sync.incremental', reconciliation: 'sync.reconciliation' } as const
+export const JOB_TYPES = {
+  incrementalSync: 'sync.incremental',
+  reconciliation: 'sync.reconciliation',
+} as const
 
 export type SyncPayload = { connectionId: string }
 
@@ -18,17 +21,24 @@ export class SyncFailedError extends Error {
 
 /** Sync job handlers. Sync outcomes that need a human (auth, mapping) are not retried. */
 export function syncHandlers(runtime: IntegrationRuntime): Record<string, JobHandler> {
-  const run = (kind: 'incremental' | 'reconciliation'): JobHandler => async (job) => {
-    const { connectionId } = job.payload as SyncPayload
-    const repo = await runtime.store.forWorkspace(job.workspaceId)
-    const { job: syncJob } = await runtime.sync(repo, connectionId, kind)
-    if (syncJob.state === 'failed') throw new SyncFailedError(syncJob.errorCode ?? 'SYNC_FAILED')
+  const run =
+    (kind: 'incremental' | 'reconciliation'): JobHandler =>
+    async (job) => {
+      const { connectionId } = job.payload as SyncPayload
+      const repo = await runtime.store.forWorkspace(job.workspaceId)
+      const { job: syncJob } = await runtime.sync(repo, connectionId, kind)
+      if (syncJob.state === 'failed') throw new SyncFailedError(syncJob.errorCode ?? 'SYNC_FAILED')
+    }
+  return {
+    [JOB_TYPES.incrementalSync]: run('incremental'),
+    [JOB_TYPES.reconciliation]: run('reconciliation'),
   }
-  return { [JOB_TYPES.incrementalSync]: run('incremental'), [JOB_TYPES.reconciliation]: run('reconciliation') }
 }
 
 const syncable = (c: Connection) =>
-  c.health.status !== 'disconnected' && c.health.status !== 'action_required' && (c.capabilities.polling || c.capabilities.incrementalSync)
+  c.health.status !== 'disconnected' &&
+  c.health.status !== 'action_required' &&
+  (c.capabilities.polling || c.capabilities.incrementalSync)
 
 /** Enqueues one incremental sync per syncable connection per interval bucket. */
 export async function scheduleSyncs(

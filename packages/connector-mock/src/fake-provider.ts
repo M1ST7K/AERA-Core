@@ -124,7 +124,11 @@ export class FakeProvider {
   }
 
   /** Incremental change feed. Cursor is the last seen change sequence. */
-  changesSince(cursor: string | null): { events: RawConnectorEvent[]; nextCursor: string; hasMore: boolean } {
+  changesSince(cursor: string | null): {
+    events: RawConnectorEvent[]
+    nextCursor: string
+    hasMore: boolean
+  } {
     const after = cursor ? Number(cursor) : 0
     if (!Number.isInteger(after) || after < 0) {
       throw new ConnectorError('SYNC_CURSOR_INVALID', `Invalid cursor ${cursor}`)
@@ -144,13 +148,20 @@ export class FakeProvider {
   }
 
   /** Full-state listing used by reconciliation. Cursor is an offset. */
-  snapshot(cursor: string | null): { events: RawConnectorEvent[]; nextCursor: string | null; hasMore: boolean } {
+  snapshot(cursor: string | null): {
+    events: RawConnectorEvent[]
+    nextCursor: string | null
+    hasMore: boolean
+  } {
     const offset = cursor ? Number(cursor) : 0
     const all = [...this.records.values()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
     const page = all.slice(offset, offset + this.pageSize)
     const hasMore = offset + page.length < all.length
     return {
-      events: page.map((r) => ({ ...this.toEvent(r), eventType: r.deleted ? 'deleted' : 'snapshot' })),
+      events: page.map((r) => ({
+        ...this.toEvent(r),
+        eventType: r.deleted ? 'deleted' : 'snapshot',
+      })),
       nextCursor: hasMore ? String(offset + page.length) : null,
       hasMore,
     }

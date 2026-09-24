@@ -1,7 +1,12 @@
 import { serve } from '@hono/node-server'
 import { bootstrapDemoApi } from './bootstrap'
 
-const DEFAULT_ORIGINS = ['http://localhost:1420', 'http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost']
+const DEFAULT_ORIGINS = [
+  'http://localhost:1420',
+  'http://tauri.localhost',
+  'https://tauri.localhost',
+  'tauri://localhost',
+]
 
 const port = Number(process.env['AERA_API_PORT'] ?? 8787)
 const corsOrigins = (process.env['AERA_API_CORS_ORIGINS'] ?? DEFAULT_ORIGINS.join(','))
@@ -10,8 +15,13 @@ const corsOrigins = (process.env['AERA_API_CORS_ORIGINS'] ?? DEFAULT_ORIGINS.joi
   .filter(Boolean)
 const credentialsKeyBase64 = process.env['AERA_CREDENTIALS_KEY']
 
-const { app } = await bootstrapDemoApi({ corsOrigins, ...(credentialsKeyBase64 ? { credentialsKeyBase64 } : {}) })
+const { app } = await bootstrapDemoApi({
+  corsOrigins,
+  ...(credentialsKeyBase64 ? { credentialsKeyBase64 } : {}),
+})
 
 serve({ fetch: app.fetch, port, hostname: process.env['AERA_API_HOST'] ?? '127.0.0.1' }, (info) => {
-  console.warn(`[api] AERA API listening on http://${info.address}:${info.port}/v1 (demo workspace provisioned)`)
+  console.warn(
+    `[api] AERA API listening on http://${info.address}:${info.port}/v1 (demo workspace provisioned)`,
+  )
 })

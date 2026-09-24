@@ -57,7 +57,11 @@ export function createApiClient(options: ApiClientOptions) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000)
     try {
-      const response = await doFetch(`${base}${path}`, { ...init, headers, signal: controller.signal })
+      const response = await doFetch(`${base}${path}`, {
+        ...init,
+        headers,
+        signal: controller.signal,
+      })
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as ApiErrorDto | null
         throw new ApiError(
@@ -79,18 +83,27 @@ export function createApiClient(options: ApiClientOptions) {
     health: () => request<HealthDto>('/health'),
     demoSession: () => request<SessionDto>('/auth/demo-session', { method: 'POST', body: '{}' }),
     me: () => request<MeDto>('/me'),
-    dashboard: (workspaceId: string, p: PeriodQuery = {}) => request<DashboardDto>(`${ws(workspaceId)}/dashboard${query(p)}`),
-    funnel: (workspaceId: string, p: PeriodQuery = {}) => request<FunnelDto>(`${ws(workspaceId)}/funnel${query(p)}`),
-    sources: (workspaceId: string, p: PeriodQuery = {}) => request<SourcesDto>(`${ws(workspaceId)}/sources${query(p)}`),
-    revenue: (workspaceId: string, p: PeriodQuery = {}) => request<RevenueDto>(`${ws(workspaceId)}/revenue${query(p)}`),
-    insights: (workspaceId: string, p: PeriodQuery = {}) => request<InsightsDto>(`${ws(workspaceId)}/insights${query(p)}`),
-    dataQuality: (workspaceId: string) => request<DataQualityDto>(`${ws(workspaceId)}/data-quality`),
+    dashboard: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<DashboardDto>(`${ws(workspaceId)}/dashboard${query(p)}`),
+    funnel: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<FunnelDto>(`${ws(workspaceId)}/funnel${query(p)}`),
+    sources: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<SourcesDto>(`${ws(workspaceId)}/sources${query(p)}`),
+    revenue: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<RevenueDto>(`${ws(workspaceId)}/revenue${query(p)}`),
+    insights: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<InsightsDto>(`${ws(workspaceId)}/insights${query(p)}`),
+    dataQuality: (workspaceId: string) =>
+      request<DataQualityDto>(`${ws(workspaceId)}/data-quality`),
     connections: (workspaceId: string) => request<ConnectionsDto>(`${ws(workspaceId)}/connections`),
     syncConnection: (workspaceId: string, connectionId: string) =>
-      request<{ jobId: string; state: string }>(`${ws(workspaceId)}/connections/${encodeURIComponent(connectionId)}/sync`, {
-        method: 'POST',
-        body: '{}',
-      }),
+      request<{ jobId: string; state: string }>(
+        `${ws(workspaceId)}/connections/${encodeURIComponent(connectionId)}/sync`,
+        {
+          method: 'POST',
+          body: '{}',
+        },
+      ),
   }
 }
 

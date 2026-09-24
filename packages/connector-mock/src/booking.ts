@@ -1,10 +1,21 @@
-import { buildEnvelope, presentFieldsOf, readString, type NormalizedEnvelope } from '@aera/connector-sdk'
+import {
+  buildEnvelope,
+  presentFieldsOf,
+  readString,
+  type NormalizedEnvelope,
+} from '@aera/connector-sdk'
 import { defineCapabilities } from '@aera/domain'
 import { createMockConnector, money } from './base'
 import type { FakeProvider } from './fake-provider'
 
 export const MOCK_BOOKING_KEY = 'mock-booking'
-export const MOCK_BOOKING_STATUSES = ['booked', 'confirmed', 'arrived', 'cancelled', 'no_show'] as const
+export const MOCK_BOOKING_STATUSES = [
+  'booked',
+  'confirmed',
+  'arrived',
+  'cancelled',
+  'no_show',
+] as const
 
 const REFERENCE_TYPES = {
   service: 'product_or_service',
@@ -42,7 +53,16 @@ export function createMockBookingConnector(provider: FakeProvider) {
         { providerEntityType: 'branch', fields: ['label'] },
         {
           providerEntityType: 'appointment',
-          fields: ['status', 'price', 'currency', 'client_id', 'service_id', 'specialist_id', 'branch_id', 'aera_lead_id'],
+          fields: [
+            'status',
+            'price',
+            'currency',
+            'client_id',
+            'service_id',
+            'specialist_id',
+            'branch_id',
+            'aera_lead_id',
+          ],
           statuses: [...MOCK_BOOKING_STATUSES],
         },
       ],
@@ -53,7 +73,9 @@ export function createMockBookingConnector(provider: FakeProvider) {
           return [
             buildEnvelope(envelope, {
               canonicalType: 'customer',
-              attributes: { displayLabel: readString(payload, 'label') ?? `Client ${envelope.providerEntityId}` },
+              attributes: {
+                displayLabel: readString(payload, 'label') ?? `Client ${envelope.providerEntityId}`,
+              },
               presentFields,
             }),
           ]
@@ -62,7 +84,9 @@ export function createMockBookingConnector(provider: FakeProvider) {
           return [
             buildEnvelope(envelope, {
               canonicalType: REFERENCE_TYPES[type as keyof typeof REFERENCE_TYPES],
-              attributes: { displayLabel: readString(payload, 'label') ?? envelope.providerEntityId },
+              attributes: {
+                displayLabel: readString(payload, 'label') ?? envelope.providerEntityId,
+              },
               presentFields,
             }),
           ]

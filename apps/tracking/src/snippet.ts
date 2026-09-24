@@ -26,7 +26,13 @@ function boot() {
     },
     send: async (url, body) => {
       if (navigator.sendBeacon?.(url, new Blob([body], { type: 'application/json' }))) return true
-      const res = await fetch(url, { method: 'POST', body, keepalive: true, headers: { 'content-type': 'application/json' }, credentials: 'omit' })
+      const res = await fetch(url, {
+        method: 'POST',
+        body,
+        keepalive: true,
+        headers: { 'content-type': 'application/json' },
+        credentials: 'omit',
+      })
       return res.ok
     },
     now: () => Date.now(),

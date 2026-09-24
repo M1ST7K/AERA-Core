@@ -22,7 +22,9 @@ export type BootstrapOptions = {
  */
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const now = options.now ?? (() => new Date())
-  const vault = new CredentialVault(options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {})
+  const vault = new CredentialVault(
+    options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {},
+  )
   const runtime = new IntegrationRuntime({ store: new MemoryTenantStore(), vault, now })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
   const sessions = new SessionStore(now)
@@ -31,7 +33,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     sessions,
     users: new Map([[DEMO_USER_ID, { displayName: 'Демо-владелец' }]]),
-    trackingSites: new Map([[dataset.siteKey, { workspaceId: DEMO_WORKSPACE_ID, connectionId: DEMO_CONNECTIONS.tracking }]]),
+    trackingSites: new Map([
+      [
+        dataset.siteKey,
+        { workspaceId: DEMO_WORKSPACE_ID, connectionId: DEMO_CONNECTIONS.tracking },
+      ],
+    ]),
     corsOrigins: options.corsOrigins ?? [],
     demoUserId: DEMO_USER_ID,
   })

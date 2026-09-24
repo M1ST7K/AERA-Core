@@ -15,7 +15,11 @@ export class SessionStore {
   ) {}
 
   issue(userId: string): Session {
-    const session = { token: randomBytes(32).toString('base64url'), userId, expiresAt: this.now().getTime() + this.ttlMs }
+    const session = {
+      token: randomBytes(32).toString('base64url'),
+      userId,
+      expiresAt: this.now().getTime() + this.ttlMs,
+    }
     this.sessions.set(session.token, session)
     return session
   }

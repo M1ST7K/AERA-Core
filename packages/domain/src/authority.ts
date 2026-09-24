@@ -63,7 +63,8 @@ export function suggestAuthority(connections: readonly Connection[]): AuthorityS
     {
       concept: 'paid_revenue',
       order: only((c) => c.capabilities.payments && c.capabilities.verifiedRevenue),
-      reason: 'Only sources with provider-confirmed payments can be authoritative for paid revenue.',
+      reason:
+        'Only sources with provider-confirmed payments can be authoritative for paid revenue.',
     },
     {
       concept: 'product_data',

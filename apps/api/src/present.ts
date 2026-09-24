@@ -74,13 +74,22 @@ export function metricsDto(analysis: WorkspaceAnalysis, keys: readonly string[])
 
 function lastSyncOf(connection: Connection): string | null {
   const h = connection.health
-  const candidates = [h.lastIncrementalSyncAt, h.lastWebhookAt, h.lastApiSuccessAt].filter((v): v is string => v !== undefined)
+  const candidates = [h.lastIncrementalSyncAt, h.lastWebhookAt, h.lastApiSuccessAt].filter(
+    (v): v is string => v !== undefined,
+  )
   return candidates.sort().at(-1) ?? null
 }
 
-export function connectionDto(connection: Connection, records: readonly CanonicalRecord[], now: Date): ConnectionDto {
+export function connectionDto(
+  connection: Connection,
+  records: readonly CanonicalRecord[],
+  now: Date,
+): ConnectionDto {
   const lastSyncAt = lastSyncOf(connection)
-  const freshnessSeconds = lastSyncAt === null ? null : Math.max(0, Math.round((now.getTime() - Date.parse(lastSyncAt)) / 1000))
+  const freshnessSeconds =
+    lastSyncAt === null
+      ? null
+      : Math.max(0, Math.round((now.getTime() - Date.parse(lastSyncAt)) / 1000))
   return {
     id: connection.id,
     kind: connection.kind,

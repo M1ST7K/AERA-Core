@@ -1,5 +1,9 @@
 import { attribute } from '@aera/attribution'
-import { buildDataQualityReport, degradedMetricKeys, type DataQualityReport } from '@aera/data-quality'
+import {
+  buildDataQualityReport,
+  degradedMetricKeys,
+  type DataQualityReport,
+} from '@aera/data-quality'
 import {
   policyFromSuggestions,
   suggestAuthority,
@@ -31,11 +35,17 @@ export function defaultPeriods(now: Date, days = 30): { period: Period; comparis
   const from = to - days * DAY_MS
   return {
     period: { from: new Date(from).toISOString(), to: new Date(to).toISOString() },
-    comparison: { from: new Date(from - days * DAY_MS).toISOString(), to: new Date(from).toISOString() },
+    comparison: {
+      from: new Date(from - days * DAY_MS).toISOString(),
+      to: new Date(from).toISOString(),
+    },
   }
 }
 
-export async function resolvePolicy(repo: WorkspaceRepository, connections: Connection[]): Promise<SourceAuthorityPolicy> {
+export async function resolvePolicy(
+  repo: WorkspaceRepository,
+  connections: Connection[],
+): Promise<SourceAuthorityPolicy> {
   const stored = await repo.getAuthority()
   if (stored) return stored
   return policyFromSuggestions(repo.workspaceId, suggestAuthority(connections))
@@ -49,8 +59,12 @@ export function selectHomeKpis(connections: readonly Connection[]): MetricKey[] 
   const active = connections.filter((c) => c.health.status !== 'disconnected')
   const has = (pick: (c: Connection) => boolean) => active.some(pick)
   const payments = has((c) => c.capabilities.payments && c.capabilities.verifiedRevenue)
-  const outcomes = has((c) => c.capabilities.opportunities || c.capabilities.bookings || c.capabilities.orders)
-  const intents = has((c) => c.capabilities.leads || c.capabilities.opportunities || c.capabilities.bookings)
+  const outcomes = has(
+    (c) => c.capabilities.opportunities || c.capabilities.bookings || c.capabilities.orders,
+  )
+  const intents = has(
+    (c) => c.capabilities.leads || c.capabilities.opportunities || c.capabilities.bookings,
+  )
   const sessions = has((c) => c.capabilities.webSessions)
   const expected = has((c) => c.capabilities.expectedValue)
 
@@ -63,7 +77,8 @@ export function selectHomeKpis(connections: readonly Connection[]): MetricKey[] 
   else if (payments && outcomes) picks.push('avg_verified_revenue_per_completed')
   else if (outcomes) picks.push('cancellation_rate')
   if (picks.length < 4 && intents) picks.push('new_intents')
-  if (picks.length < 4 && outcomes && !picks.includes('cancellation_rate')) picks.push('cancellation_rate')
+  if (picks.length < 4 && outcomes && !picks.includes('cancellation_rate'))
+    picks.push('cancellation_rate')
   return picks.slice(0, 4)
 }
 
@@ -97,7 +112,18 @@ export async function analyzeWorkspace(
   }
   const current = analyze(input, options.period)
   const comparison = analyze(input, options.comparison)
-  const dataQuality = buildDataQualityReport(persistedIssues, { workspaceId: workspace.id, connections, analysis: current, now: options.now })
-  const insights = evaluateInsights({ current, comparison, connections, issues: persistedIssues, now: options.now })
+  const dataQuality = buildDataQualityReport(persistedIssues, {
+    workspaceId: workspace.id,
+    connections,
+    analysis: current,
+    now: options.now,
+  })
+  const insights = evaluateInsights({
+    current,
+    comparison,
+    connections,
+    issues: persistedIssues,
+    now: options.now,
+  })
   return { workspace, connections, policy, current, comparison, dataQuality, insights }
 }

@@ -26,9 +26,13 @@ describe('demo workspace (blueprint §82)', () => {
     expect(m.sessions.value).toBeGreaterThan(500)
     expect(m.revenue_attribution_coverage.value).toBeGreaterThan(0.3)
     expect(m.revenue_attribution_coverage.value).toBeLessThan(0.8)
-    expect(result.current.resolution.conflicts.some((c) => c.concept === 'expected_vs_paid')).toBe(true)
+    expect(result.current.resolution.conflicts.some((c) => c.concept === 'expected_vs_paid')).toBe(
+      true,
+    )
     expect(result.dataQuality.issues.some((i) => i.code === 'MAPPING_REQUIRED')).toBe(true)
     expect(result.dataQuality.issues.some((i) => i.code === 'DATA_STALE')).toBe(true)
-    expect(result.insights.map((i) => i.type)).toEqual(expect.arrayContaining(['ATTRIBUTION_COVERAGE_LOW', 'CONNECTION_STALE']))
+    expect(result.insights.map((i) => i.type)).toEqual(
+      expect.arrayContaining(['ATTRIBUTION_COVERAGE_LOW', 'CONNECTION_STALE']),
+    )
   })
 })

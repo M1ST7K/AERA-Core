@@ -1,6 +1,11 @@
 import { ConnectorError } from '@aera/connector-sdk'
 import { MemoryTenantStore } from '@aera/ingestion'
-import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID, IntegrationRuntime, provisionDemoWorkspace } from '@aera/integration-runtime'
+import {
+  DEMO_CONNECTIONS,
+  DEMO_WORKSPACE_ID,
+  IntegrationRuntime,
+  provisionDemoWorkspace,
+} from '@aera/integration-runtime'
 import { describe, expect, it } from 'vitest'
 import { JobQueue } from './queue'
 import { JOB_TYPES, scheduleSyncs, syncHandlers, Worker } from './worker'
@@ -19,7 +24,13 @@ describe('worker queue', () => {
   it('retries retryable errors with backoff, then dead-letters', async () => {
     let t = 0
     const q = new JobQueue(() => t, noJitter)
-    const job = q.enqueue({ type: 'flaky', workspaceId: 'w', payload: {}, idempotencyKey: 'k', maxAttempts: 3 })
+    const job = q.enqueue({
+      type: 'flaky',
+      workspaceId: 'w',
+      payload: {},
+      idempotencyKey: 'k',
+      maxAttempts: 3,
+    })
     const worker = new Worker(q, {
       flaky: async () => {
         throw new ConnectorError('PROVIDER_UNAVAILABLE', 'down')
@@ -60,7 +71,9 @@ describe('worker sync scheduling', () => {
     expect(first).toBe(3)
     expect(again).toBe(0)
     expect(q.list().every((j) => j.type === JOB_TYPES.incrementalSync)).toBe(true)
-    expect(q.list().map((j) => (j.payload as { connectionId: string }).connectionId)).not.toContain(DEMO_CONNECTIONS.tracking)
+    expect(q.list().map((j) => (j.payload as { connectionId: string }).connectionId)).not.toContain(
+      DEMO_CONNECTIONS.tracking,
+    )
     await new Worker(q, syncHandlers(runtime)).tick()
     expect(q.stats().succeeded).toBe(3)
   })

@@ -106,9 +106,20 @@ export function createApp(options: ApiOptions) {
     c.header('x-request-id', c.get('requestId'))
   })
   app.use('*', secureHeaders())
-  app.use('*', bodyLimit({ maxSize: 256 * 1024, onError: () => { throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'errors.payloadTooLarge') } }))
+  app.use(
+    '*',
+    bodyLimit({
+      maxSize: 256 * 1024,
+      onError: () => {
+        throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'errors.payloadTooLarge')
+      },
+    }),
+  )
   // The public tracking intake accepts any origin but never credentials.
-  app.use('/tracking/*', cors({ origin: '*', allowMethods: ['POST'], allowHeaders: ['content-type'], maxAge: 86_400 }))
+  app.use(
+    '/tracking/*',
+    cors({ origin: '*', allowMethods: ['POST'], allowHeaders: ['content-type'], maxAge: 86_400 }),
+  )
   app.use('*', async (c, next) => {
     if (c.req.path.startsWith('/v1/tracking/')) return next()
     return cors({
@@ -123,13 +134,24 @@ export function createApp(options: ApiOptions) {
   app.onError((err, c) => {
     const requestId = c.get('requestId') ?? 'unknown'
     if (err instanceof HttpError) {
-      return c.json<ApiErrorDto>({ error: { code: err.code, messageKey: err.messageKey, requestId } }, err.status)
+      return c.json<ApiErrorDto>(
+        { error: { code: err.code, messageKey: err.messageKey, requestId } },
+        err.status,
+      )
     }
     console.error(`[api] ${requestId} unhandled`, err instanceof Error ? err.name : 'unknown')
-    return c.json<ApiErrorDto>({ error: { code: 'INTERNAL', messageKey: 'errors.internal', requestId } }, 500)
+    return c.json<ApiErrorDto>(
+      { error: { code: 'INTERNAL', messageKey: 'errors.internal', requestId } },
+      500,
+    )
   })
   app.notFound((c) =>
-    c.json<ApiErrorDto>({ error: { code: 'NOT_FOUND', messageKey: 'errors.notFound', requestId: c.get('requestId') } }, 404),
+    c.json<ApiErrorDto>(
+      {
+        error: { code: 'NOT_FOUND', messageKey: 'errors.notFound', requestId: c.get('requestId') },
+      },
+      404,
+    ),
   )
 
   const requireUser = (c: Context<Env>): string => {
@@ -140,35 +162,53 @@ export function createApp(options: ApiOptions) {
   }
 
   /** Membership is resolved server-side from the session; a workspace id alone grants nothing. */
-  const access = async (c: Context<Env>, minRole: WorkspaceRole = 'viewer'): Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }> => {
+  const access = async (
+    c: Context<Env>,
+    minRole: WorkspaceRole = 'viewer',
+  ): Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }> => {
     const userId = requireUser(c)
     const workspaceId = c.req.param('workspaceId')
-    const membership = (await store.listMemberships(userId)).find((m) => m.workspaceId === workspaceId)
-    if (!membership || !workspaceId) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    if (!roleAllows(membership.role, minRole)) throw new HttpError(403, 'FORBIDDEN', 'errors.forbidden')
+    const membership = (await store.listMemberships(userId)).find(
+      (m) => m.workspaceId === workspaceId,
+    )
+    if (!membership || !workspaceId)
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!roleAllows(membership.role, minRole))
+      throw new HttpError(403, 'FORBIDDEN', 'errors.forbidden')
     return { repo: await store.forWorkspace(workspaceId), role: membership.role }
   }
 
-  const analysisFor = async (c: Context<Env>, repo: WorkspaceRepository): Promise<WorkspaceAnalysis> => {
+  const analysisFor = async (
+    c: Context<Env>,
+    repo: WorkspaceRepository,
+  ): Promise<WorkspaceAnalysis> => {
     const workspace = await repo.getWorkspace()
     const at = now()
     try {
       const periods = parsePeriods(c.req.query(), at, workspace.entitlements.historyDays)
       return await analyzeWorkspace(repo, { ...periods, now: at })
     } catch (err) {
-      if (err instanceof PeriodError) throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
+      if (err instanceof PeriodError)
+        throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
       throw err
     }
   }
 
   app.get('/health', (c) =>
-    c.json<HealthDto>({ status: 'ok', version: API_BUILD_VERSION, uptimeSeconds: Math.round((now().getTime() - startedAt) / 1000) }),
+    c.json<HealthDto>({
+      status: 'ok',
+      version: API_BUILD_VERSION,
+      uptimeSeconds: Math.round((now().getTime() - startedAt) / 1000),
+    }),
   )
 
   app.post('/auth/demo-session', (c) => {
     if (!options.demoUserId) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     const session = sessions.issue(options.demoUserId)
-    return c.json<SessionDto>({ token: session.token, expiresAt: new Date(session.expiresAt).toISOString() })
+    return c.json<SessionDto>({
+      token: session.token,
+      expiresAt: new Date(session.expiresAt).toISOString(),
+    })
   })
 
   app.post('/auth/logout', (c) => {
@@ -181,9 +221,14 @@ export function createApp(options: ApiOptions) {
     const userId = requireUser(c)
     const memberships = await store.listMemberships(userId)
     const workspaces = await Promise.all(
-      memberships.map(async (m) => workspaceSummary(await (await store.forWorkspace(m.workspaceId)).getWorkspace(), m.role)),
+      memberships.map(async (m) =>
+        workspaceSummary(await (await store.forWorkspace(m.workspaceId)).getWorkspace(), m.role),
+      ),
     )
-    return c.json<MeDto>({ user: { id: userId, displayName: options.users.get(userId)?.displayName ?? userId }, workspaces })
+    return c.json<MeDto>({
+      user: { id: userId, displayName: options.users.get(userId)?.displayName ?? userId },
+      workspaces,
+    })
   })
 
   app.get('/workspaces/:workspaceId/dashboard', async (c) => {
@@ -200,7 +245,10 @@ export function createApp(options: ApiOptions) {
       topSources: analysis.current.sources.slice(0, 5).map(sourceRowDto),
       insights: insightDtos(analysis).slice(0, 3),
       connections: analysis.connections.map((conn) => connectionDto(conn, records, at)),
-      dataQuality: { bySeverity: analysis.dataQuality.bySeverity, openIssues: analysis.dataQuality.issues.length },
+      dataQuality: {
+        bySeverity: analysis.dataQuality.bySeverity,
+        openIssues: analysis.dataQuality.issues.length,
+      },
       generatedAt: at.toISOString(),
     })
   })
@@ -248,7 +296,11 @@ export function createApp(options: ApiOptions) {
   app.get('/workspaces/:workspaceId/insights', async (c) => {
     const { repo } = await access(c)
     const analysis = await analysisFor(c, repo)
-    return c.json<InsightsDto>({ period: analysis.current.period, comparison: analysis.comparison.period, insights: insightDtos(analysis) })
+    return c.json<InsightsDto>({
+      period: analysis.current.period,
+      comparison: analysis.comparison.period,
+      insights: insightDtos(analysis),
+    })
   })
 
   app.get('/workspaces/:workspaceId/data-quality', async (c) => {
@@ -258,9 +310,15 @@ export function createApp(options: ApiOptions) {
 
   app.get('/workspaces/:workspaceId/connections', async (c) => {
     const { repo } = await access(c)
-    const [workspace, connections, records] = await Promise.all([repo.getWorkspace(), repo.listConnections(), repo.listRecords()])
+    const [workspace, connections, records] = await Promise.all([
+      repo.getWorkspace(),
+      repo.listConnections(),
+      repo.listRecords(),
+    ])
     const at = now()
-    const business = connections.filter((conn) => conn.kind === 'business' && conn.health.status !== 'disconnected')
+    const business = connections.filter(
+      (conn) => conn.kind === 'business' && conn.health.status !== 'disconnected',
+    )
     return c.json<ConnectionsDto>({
       businessSlots: { used: business.length, max: workspace.entitlements.maxBusinessConnections },
       connections: connections.map((conn) => connectionDto(conn, records, at)),
@@ -270,7 +328,8 @@ export function createApp(options: ApiOptions) {
   app.post('/workspaces/:workspaceId/connections/:connectionId/sync', async (c) => {
     const { repo } = await access(c, 'admin')
     const connection = await repo.getConnection(c.req.param('connectionId'))
-    if (!connection || connection.health.status === 'disconnected') throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    if (!connection || connection.health.status === 'disconnected')
+      throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
     if (!connection.capabilities.polling && !connection.capabilities.incrementalSync) {
       throw new HttpError(400, 'SYNC_NOT_SUPPORTED', 'errors.syncNotSupported')
     }
@@ -290,9 +349,14 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     }
     const connection = await repo.getConnection(c.req.param('connectionId'))
-    if (!connection || connection.health.status === 'disconnected') throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    if (!connection || connection.health.status === 'disconnected')
+      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     try {
-      const stats = await options.runtime.webhook(repo, connection.id, { headers, body, receivedAt: now().toISOString() })
+      const stats = await options.runtime.webhook(repo, connection.id, {
+        headers,
+        body,
+        receivedAt: now().toISOString(),
+      })
       return c.json({ accepted: stats.normalized, duplicates: stats.duplicates })
     } catch (err) {
       if (err instanceof ConnectorError && err.code === 'WEBHOOK_SIGNATURE_INVALID') {
@@ -303,11 +367,16 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/tracking/collect', async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { siteKey?: unknown; events?: unknown } | null
+    const body = (await c.req.json().catch(() => null)) as {
+      siteKey?: unknown
+      events?: unknown
+    } | null
     const siteKey = typeof body?.siteKey === 'string' ? body.siteKey : undefined
     const site = siteKey ? options.trackingSites.get(siteKey) : undefined
-    if (!siteKey || !site || !Array.isArray(body?.events)) throw new HttpError(400, 'INVALID_TRACKING_BATCH', 'errors.invalidTracking')
-    if (!trackingLimiter.allow(siteKey)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    if (!siteKey || !site || !Array.isArray(body?.events))
+      throw new HttpError(400, 'INVALID_TRACKING_BATCH', 'errors.invalidTracking')
+    if (!trackingLimiter.allow(siteKey))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const raw = body.events.slice(0, MAX_TRACKING_EVENTS)
     const events: TrackingEvent[] = []
     for (const candidate of raw) {
@@ -318,7 +387,10 @@ export function createApp(options: ApiOptions) {
       const repo = await store.forWorkspace(site.workspaceId)
       await options.runtime.ingestTracking(repo, site.connectionId, events)
     }
-    return c.json<TrackingAcceptedDto>({ accepted: events.length, rejected: body.events.length - events.length }, 202)
+    return c.json<TrackingAcceptedDto>(
+      { accepted: events.length, rejected: body.events.length - events.length },
+      202,
+    )
   })
 
   return app

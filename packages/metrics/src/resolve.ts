@@ -67,9 +67,15 @@ export function resolve(
   const resolvedAt = now.toISOString()
 
   const eligiblePayment = (r: CanonicalRecord) =>
-    r.canonicalType === 'payment' && !r.deleted && r.attributes.confirmed === true && paidOrder.includes(r.connectionId)
+    r.canonicalType === 'payment' &&
+    !r.deleted &&
+    r.attributes.confirmed === true &&
+    paidOrder.includes(r.connectionId)
 
-  const toResolved = (record: CanonicalRecord, clusterId: string | null): ResolvedPayment | null => {
+  const toResolved = (
+    record: CanonicalRecord,
+    clusterId: string | null,
+  ): ResolvedPayment | null => {
     const amount = record.attributes.amount
     const amountBase = amount ? toBaseAmount(amount, base) : null
     if (amount && amountBase === null) {
@@ -95,7 +101,9 @@ export function resolve(
 
     const valued = cluster.members.filter((m) => m.attributes.expectedValue)
     const valueWinner = pickAuthoritative(policy, 'expected_value', valued)
-    const expectedValueBase = valueWinner ? toBaseAmount(valueWinner.attributes.expectedValue, base) : null
+    const expectedValueBase = valueWinner
+      ? toBaseAmount(valueWinner.attributes.expectedValue, base)
+      : null
 
     const clusterPayments = cluster.paymentIds
       .map((id) => graph.records.get(id)!)
@@ -104,8 +112,14 @@ export function resolve(
       .map((p) => p.connectionId)
       .sort((a, b) => paidOrder.indexOf(a) - paidOrder.indexOf(b))[0]
     const counted = clusterPayments.filter((p) => p.connectionId === bestConnection)
-    const inc = counted.filter((p) => p.attributes.direction === 'incoming').map((p) => toResolved(p, cluster.id)).filter(nonNull)
-    const ref = counted.filter((p) => p.attributes.direction === 'refund').map((p) => toResolved(p, cluster.id)).filter(nonNull)
+    const inc = counted
+      .filter((p) => p.attributes.direction === 'incoming')
+      .map((p) => toResolved(p, cluster.id))
+      .filter(nonNull)
+    const ref = counted
+      .filter((p) => p.attributes.direction === 'refund')
+      .map((p) => toResolved(p, cluster.id))
+      .filter(nonNull)
     payments.push(...inc)
     refunds.push(...ref)
 
@@ -138,7 +152,12 @@ export function resolve(
       })
     }
     const paidTotal = inc.reduce((s, p) => s + (p.amountBase ?? 0), 0)
-    if (valueWinner && expectedValueBase !== null && inc.length > 0 && isMaterialDifference(expectedValueBase, paidTotal)) {
+    if (
+      valueWinner &&
+      expectedValueBase !== null &&
+      inc.length > 0 &&
+      isMaterialDifference(expectedValueBase, paidTotal)
+    ) {
       conflicts.push({
         concept: 'expected_vs_paid',
         canonicalEntityId: cluster.id,

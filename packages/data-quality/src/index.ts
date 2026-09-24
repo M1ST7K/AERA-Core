@@ -13,7 +13,9 @@ const DEGRADING_SEVERITIES: ReadonlySet<DataQualitySeverity> = new Set(['critica
 
 /** Metrics explicitly degraded by open high/critical issues (e.g. a mapped field disappeared). */
 export function degradedMetricKeys(issues: readonly DataQualityIssue[]): Set<string> {
-  return new Set(issues.filter((i) => DEGRADING_SEVERITIES.has(i.severity)).flatMap((i) => i.affectedMetrics))
+  return new Set(
+    issues.filter((i) => DEGRADING_SEVERITIES.has(i.severity)).flatMap((i) => i.affectedMetrics),
+  )
 }
 
 export type DataQualityReport = {
@@ -33,11 +35,22 @@ type DerivedInput = {
  * Combines persisted pipeline issues with issues derived from the current analysis.
  * Derived issues are recomputed each time, so they disappear once the cause is fixed.
  */
-export function buildDataQualityReport(persisted: readonly DataQualityIssue[], input: DerivedInput): DataQualityReport {
+export function buildDataQualityReport(
+  persisted: readonly DataQualityIssue[],
+  input: DerivedInput,
+): DataQualityReport {
   const at = input.now.toISOString()
   const derived: DataQualityIssue[] = []
-  const add = (issue: Omit<DataQualityIssue, 'workspaceId' | 'firstSeenAt' | 'lastSeenAt' | 'occurrences'>) =>
-    derived.push({ ...issue, workspaceId: input.workspaceId, firstSeenAt: at, lastSeenAt: at, occurrences: 1 })
+  const add = (
+    issue: Omit<DataQualityIssue, 'workspaceId' | 'firstSeenAt' | 'lastSeenAt' | 'occurrences'>,
+  ) =>
+    derived.push({
+      ...issue,
+      workspaceId: input.workspaceId,
+      firstSeenAt: at,
+      lastSeenAt: at,
+      occurrences: 1,
+    })
 
   for (const c of input.connections) {
     const last = c.health.lastIncrementalSyncAt ?? c.health.lastWebhookAt
@@ -89,9 +102,13 @@ export function buildDataQualityReport(persisted: readonly DataQualityIssue[], i
     })
   }
 
-  const mismatches = resolution.currencyMismatches.filter((r) => r.occurredAt >= input.analysis.period.from && r.occurredAt < input.analysis.period.to)
+  const mismatches = resolution.currencyMismatches.filter(
+    (r) => r.occurredAt >= input.analysis.period.from && r.occurredAt < input.analysis.period.to,
+  )
   if (mismatches.length > 0) {
-    const currencies = [...new Set(mismatches.map((r) => r.attributes.amount?.currency ?? '?'))].join(', ')
+    const currencies = [
+      ...new Set(mismatches.map((r) => r.attributes.amount?.currency ?? '?')),
+    ].join(', ')
     add({
       id: 'derived:currency',
       section: 'invalid_currency',
@@ -105,7 +122,8 @@ export function buildDataQualityReport(persisted: readonly DataQualityIssue[], i
   }
 
   const conflictsByConcept = new Map<string, number>()
-  for (const conflict of resolution.conflicts) conflictsByConcept.set(conflict.concept, (conflictsByConcept.get(conflict.concept) ?? 0) + 1)
+  for (const conflict of resolution.conflicts)
+    conflictsByConcept.set(conflict.concept, (conflictsByConcept.get(conflict.concept) ?? 0) + 1)
   for (const [concept, count] of conflictsByConcept) {
     add({
       id: `derived:conflict:${concept}`,
@@ -115,14 +133,20 @@ export function buildDataQualityReport(persisted: readonly DataQualityIssue[], i
       affectedMetrics: concept === 'expected_vs_paid' ? [] : ['completed_outcomes'],
       messageKey: `dq.conflict.${concept}`,
       messageParams: { count },
-      recommendedActionKey: concept === 'expected_vs_paid' ? 'dq.action.none' : 'dq.action.reviewAuthority',
+      recommendedActionKey:
+        concept === 'expected_vs_paid' ? 'dq.action.none' : 'dq.action.reviewAuthority',
     })
   }
 
   const issues = [...persisted, ...derived].sort(
-    (a, b) => DATA_QUALITY_SEVERITIES.indexOf(a.severity) - DATA_QUALITY_SEVERITIES.indexOf(b.severity) || b.lastSeenAt.localeCompare(a.lastSeenAt),
+    (a, b) =>
+      DATA_QUALITY_SEVERITIES.indexOf(a.severity) - DATA_QUALITY_SEVERITIES.indexOf(b.severity) ||
+      b.lastSeenAt.localeCompare(a.lastSeenAt),
   )
-  const bySeverity = Object.fromEntries(DATA_QUALITY_SEVERITIES.map((s) => [s, 0])) as Record<DataQualitySeverity, number>
+  const bySeverity = Object.fromEntries(DATA_QUALITY_SEVERITIES.map((s) => [s, 0])) as Record<
+    DataQualitySeverity,
+    number
+  >
   const bySection: Partial<Record<DataQualitySection, number>> = {}
   for (const issue of issues) {
     bySeverity[issue.severity] += 1

@@ -30,11 +30,18 @@ export class CredentialVault {
     this.keyVersion = options.keyVersion ?? 1
   }
 
-  put(ref: { workspaceId: string; connectionId: string; providerKey: string }, credentials: ConnectorCredentials, at: string): void {
+  put(
+    ref: { workspaceId: string; connectionId: string; providerKey: string },
+    credentials: ConnectorCredentials,
+    at: string,
+  ): void {
     const iv = randomBytes(12)
     const cipher = createCipheriv('aes-256-gcm', this.key, iv)
     cipher.setAAD(Buffer.from(`${ref.workspaceId}:${ref.connectionId}`))
-    const ciphertext = Buffer.concat([cipher.update(JSON.stringify(credentials), 'utf8'), cipher.final()])
+    const ciphertext = Buffer.concat([
+      cipher.update(JSON.stringify(credentials), 'utf8'),
+      cipher.final(),
+    ])
     const previous = this.items.get(this.id(ref))
     this.items.set(this.id(ref), {
       ...ref,
@@ -54,7 +61,10 @@ export class CredentialVault {
     const decipher = createDecipheriv('aes-256-gcm', this.key, Buffer.from(item.iv, 'base64'))
     decipher.setAAD(Buffer.from(`${ref.workspaceId}:${ref.connectionId}`))
     decipher.setAuthTag(Buffer.from(item.tag, 'base64'))
-    const plain = Buffer.concat([decipher.update(Buffer.from(item.ciphertext, 'base64')), decipher.final()])
+    const plain = Buffer.concat([
+      decipher.update(Buffer.from(item.ciphertext, 'base64')),
+      decipher.final(),
+    ])
     return JSON.parse(plain.toString('utf8')) as ConnectorCredentials
   }
 

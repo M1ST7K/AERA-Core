@@ -1,4 +1,9 @@
-import type { CanonicalType, ConnectionCategory, ConnectorCapabilities, ErrorCode } from '@aera/domain'
+import type {
+  CanonicalType,
+  ConnectionCategory,
+  ConnectorCapabilities,
+  ErrorCode,
+} from '@aera/domain'
 import type {
   NormalizedEnvelope,
   NormalizedOperation,

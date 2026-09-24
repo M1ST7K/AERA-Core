@@ -23,7 +23,10 @@ export function isOutcomeBearing(type: CanonicalType): type is OutcomeBearingTyp
 }
 
 /** Which capability must be declared for a connection to emit a canonical type. */
-export const CAPABILITY_FOR_TYPE: Record<CanonicalType, keyof Omit<ConnectorCapabilities, 'writeBack'>> = {
+export const CAPABILITY_FOR_TYPE: Record<
+  CanonicalType,
+  keyof Omit<ConnectorCapabilities, 'writeBack'>
+> = {
   customer: 'customers',
   lead: 'leads',
   opportunity: 'opportunities',
@@ -128,12 +131,7 @@ export type ReferenceEntity = EntityBase & {
 }
 
 export type CanonicalEntity =
-  | CustomerEntity
-  | LeadEntity
-  | OutcomeEntity
-  | PaymentEntity
-  | WebSessionEntity
-  | ReferenceEntity
+  CustomerEntity | LeadEntity | OutcomeEntity | PaymentEntity | WebSessionEntity | ReferenceEntity
 
 /** Blueprint §105: one provider record maps to exactly one canonical record per connection. */
 export type ExternalEntityReference = {

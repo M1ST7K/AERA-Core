@@ -20,7 +20,11 @@ export async function reprocessMapping(
     const resolution = resolveStatus(mapping, record.canonicalType, record.nativeStatus ?? '')
     if (resolution.state !== record.state || resolution.mappingVersion !== record.mappingVersion) {
       changed += 1
-      await repo.saveRecord({ ...record, state: resolution.state, mappingVersion: resolution.mappingVersion })
+      await repo.saveRecord({
+        ...record,
+        state: resolution.state,
+        mappingVersion: resolution.mappingVersion,
+      })
     }
   }
   await repo.clearDataQualityIssues((issue) => {

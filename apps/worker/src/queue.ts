@@ -42,7 +42,9 @@ export class JobQueue {
 
   enqueue<P>(input: EnqueueInput<P>): Job<P> {
     const pending = [...this.jobs.values()].find(
-      (j) => j.idempotencyKey === input.idempotencyKey && (j.status === 'queued' || j.status === 'running'),
+      (j) =>
+        j.idempotencyKey === input.idempotencyKey &&
+        (j.status === 'queued' || j.status === 'running'),
     )
     if (pending) return pending as Job<P>
     const at = this.now()
@@ -86,7 +88,10 @@ export class JobQueue {
   fail(jobId: string, error: unknown): Job {
     const job = this.require(jobId)
     const decision = decideRetry(error, job.attempts, job.maxAttempts, this.backoff)
-    job.lastError = error instanceof Error ? (('code' in error && typeof error.code === 'string' && error.code) || error.name) : 'unknown'
+    job.lastError =
+      error instanceof Error
+        ? ('code' in error && typeof error.code === 'string' && error.code) || error.name
+        : 'unknown'
     if (decision.action === 'retry') {
       job.status = 'queued'
       job.runAt = this.now() + decision.delayMs
@@ -112,7 +117,13 @@ export class JobQueue {
   }
 
   stats(): Record<JobStatus, number> {
-    const out: Record<JobStatus, number> = { queued: 0, running: 0, succeeded: 0, failed: 0, dead_lettered: 0 }
+    const out: Record<JobStatus, number> = {
+      queued: 0,
+      running: 0,
+      succeeded: 0,
+      failed: 0,
+      dead_lettered: 0,
+    }
     for (const job of this.jobs.values()) out[job.status] += 1
     return out
   }

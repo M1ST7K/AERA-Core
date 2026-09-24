@@ -2,7 +2,11 @@ import { defineCapabilities, type Connection, type ConnectorCapabilities } from 
 import { describe, expect, it } from 'vitest'
 import { selectHomeKpis } from './index'
 
-function conn(id: string, capabilities: ConnectorCapabilities, kind: Connection['kind'] = 'business'): Connection {
+function conn(
+  id: string,
+  capabilities: ConnectorCapabilities,
+  kind: Connection['kind'] = 'business',
+): Connection {
   return {
     id,
     workspaceId: 'ws',
@@ -36,8 +40,17 @@ describe('selectHomeKpis', () => {
   })
 
   it('tracking adds attribution coverage', () => {
-    const kpis = selectHomeKpis([conn('a', crm), conn('b', commerce), conn('t', tracking, 'auxiliary')])
-    expect(kpis).toEqual(['verified_paid_revenue', 'completed_outcomes', 'lead_to_completed_rate', 'revenue_attribution_coverage'])
+    const kpis = selectHomeKpis([
+      conn('a', crm),
+      conn('b', commerce),
+      conn('t', tracking, 'auxiliary'),
+    ])
+    expect(kpis).toEqual([
+      'verified_paid_revenue',
+      'completed_outcomes',
+      'lead_to_completed_rate',
+      'revenue_attribution_coverage',
+    ])
   })
 
   it('no sources gives no KPIs rather than zeros', () => {

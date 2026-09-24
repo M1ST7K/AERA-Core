@@ -23,11 +23,33 @@ type Channel = {
 }
 
 const CHANNELS: Channel[] = [
-  { utm: { source: 'yandex', medium: 'cpc', campaign: 'brand' }, clickId: 'yclid', weight: 30, leadRate: 0.12, winRate: 0.5 },
-  { utm: { source: 'google', medium: 'cpc', campaign: 'generic' }, clickId: 'gclid', weight: 15, leadRate: 0.1, winRate: 0.45 },
-  { utm: { source: 'instagram', medium: 'social', campaign: 'reels' }, weight: 15, leadRate: 0.15, winRate: 0.2 },
+  {
+    utm: { source: 'yandex', medium: 'cpc', campaign: 'brand' },
+    clickId: 'yclid',
+    weight: 30,
+    leadRate: 0.12,
+    winRate: 0.5,
+  },
+  {
+    utm: { source: 'google', medium: 'cpc', campaign: 'generic' },
+    clickId: 'gclid',
+    weight: 15,
+    leadRate: 0.1,
+    winRate: 0.45,
+  },
+  {
+    utm: { source: 'instagram', medium: 'social', campaign: 'reels' },
+    weight: 15,
+    leadRate: 0.15,
+    winRate: 0.2,
+  },
   { utm: {}, weight: 20, leadRate: 0.08, winRate: 0.5 },
-  { utm: { source: 'newsletter', medium: 'email', campaign: 'autumn' }, weight: 10, leadRate: 0.16, winRate: 0.55 },
+  {
+    utm: { source: 'newsletter', medium: 'email', campaign: 'autumn' },
+    weight: 10,
+    leadRate: 0.16,
+    winRate: 0.55,
+  },
   { utm: {}, referrer: 'https://partner.example/', weight: 10, leadRate: 0.1, winRate: 0.45 },
 ]
 
@@ -85,7 +107,12 @@ export function buildDemoDataset({ now, days = 60, seed = 20260924 }: DemoOption
     booking.upsert('service', service, { label: service }, { webhook: false, at: iso(start) })
   }
   for (const specialist of ['Специалист 1', 'Специалист 2', 'Специалист 3']) {
-    booking.upsert('specialist', specialist, { label: specialist }, { webhook: false, at: iso(start) })
+    booking.upsert(
+      'specialist',
+      specialist,
+      { label: specialist },
+      { webhook: false, at: iso(start) },
+    )
   }
   booking.upsert('branch', 'north', { label: 'Филиал «Север»' }, { webhook: false, at: iso(start) })
   commerce.upsert('product', 'SKU-1', { label: 'Пакет услуг' }, { webhook: false, at: iso(start) })
@@ -108,20 +135,32 @@ export function buildDemoDataset({ now, days = 60, seed = 20260924 }: DemoOption
         landing_page: pick(['/', '/prices', '/services', '/promo']),
         ...(channel.referrer ? { referrer: channel.referrer } : {}),
         ...(channel.utm && Object.keys(channel.utm).length ? { utm: channel.utm } : {}),
-        ...(channel.clickId ? { click_ids: { [channel.clickId]: `${channel.clickId}_${sessionId}` } } : {}),
+        ...(channel.clickId
+          ? { click_ids: { [channel.clickId]: `${channel.clickId}_${sessionId}` } }
+          : {}),
       }
       tracking.push(base)
       if (!chance(channel.leadRate)) continue
 
       const aeraLeadId = `al_${sessionId}`
-      tracking.push({ ...base, event_id: id('ev'), type: 'form_submit', occurred_at: iso(at + 180_000), aera_lead_id: aeraLeadId })
+      tracking.push({
+        ...base,
+        event_id: id('ev'),
+        type: 'form_submit',
+        occurred_at: iso(at + 180_000),
+        aera_lead_id: aeraLeadId,
+      })
 
       // ~15% of form integrations drop the lead id: verified outcomes, but unattributed.
       const keepsLeadId = chance(0.85)
       if (chance(0.35)) {
         createBooking(at + 600_000, keepsLeadId ? aeraLeadId : undefined, recent)
       } else {
-        createCrmChain(at + 600_000, keepsLeadId ? aeraLeadId : undefined, channel.winRate * (recent ? 0.85 : 1))
+        createCrmChain(
+          at + 600_000,
+          keepsLeadId ? aeraLeadId : undefined,
+          channel.winRate * (recent ? 0.85 : 1),
+        )
       }
     }
 
@@ -137,12 +176,22 @@ export function buildDemoDataset({ now, days = 60, seed = 20260924 }: DemoOption
     const contact = reuse(contacts, 0.18, () => id('C'))
     const contactId = contact.id
     const leadId = id('L')
-    if (contact.fresh) crm.upsert('contact', contactId, { label: `Клиент ${contactId}` }, { webhook: false, at: iso(at) })
+    if (contact.fresh)
+      crm.upsert(
+        'contact',
+        contactId,
+        { label: `Клиент ${contactId}` },
+        { webhook: false, at: iso(at) },
+      )
     const qualified = chance(0.72)
     crm.upsert(
       'lead',
       leadId,
-      { status: qualified ? 'qualified' : pick(['incoming', 'rejected']), contact_id: contactId, ...(aeraLeadId ? { aera_lead_id: aeraLeadId } : {}) },
+      {
+        status: qualified ? 'qualified' : pick(['incoming', 'rejected']),
+        contact_id: contactId,
+        ...(aeraLeadId ? { aera_lead_id: aeraLeadId } : {}),
+      },
       { webhook: false, at: iso(at) },
     )
     if (!qualified || !chance(0.85)) return
@@ -150,12 +199,20 @@ export function buildDemoDataset({ now, days = 60, seed = 20260924 }: DemoOption
     const dealId = id('D')
     const price = between(15, 90) * 1_000_00
     const r = rand()
-    const status = r < winRate ? 'won' : r < winRate + 0.25 ? 'lost' : pick(['new', 'negotiation', 'contract'])
+    const status =
+      r < winRate ? 'won' : r < winRate + 0.25 ? 'lost' : pick(['new', 'negotiation', 'contract'])
     const dealAt = at + between(1, 5) * dayMs
     crm.upsert(
       'deal',
       dealId,
-      { status, price, currency: 'RUB', contact_id: contactId, lead_id: leadId, ...(aeraLeadId ? { aera_lead_id: aeraLeadId } : {}) },
+      {
+        status,
+        price,
+        currency: 'RUB',
+        contact_id: contactId,
+        lead_id: leadId,
+        ...(aeraLeadId ? { aera_lead_id: aeraLeadId } : {}),
+      },
       { webhook: false, at: iso(dealAt) },
     )
     if (status !== 'won' || !chance(0.92)) return
@@ -172,17 +229,38 @@ export function buildDemoDataset({ now, days = 60, seed = 20260924 }: DemoOption
     createOrder(at, id('C'), between(3, 25) * 1_000_00, chance(0.85) ? 'DONE' : 'CANCELLED')
   }
 
-  function createOrder(at: number, customerRef: string, sum: number, state: string, dealId?: string) {
+  function createOrder(
+    at: number,
+    customerRef: string,
+    sum: number,
+    state: string,
+    dealId?: string,
+  ) {
     const counterpartyId = `CP-${customerRef}`
     const orderId = id('O')
     // One foreign-currency order in the older half demonstrates CURRENCY_MISMATCH handling.
-    const currency = !usdPlaced && at < now.getTime() - 35 * dayMs && chance(0.05) ? ((usdPlaced = true), 'USD') : 'RUB'
+    const currency =
+      !usdPlaced && at < now.getTime() - 35 * dayMs && chance(0.05)
+        ? ((usdPlaced = true), 'USD')
+        : 'RUB'
     const amount = currency === 'USD' ? Math.round(sum / 90) : sum
-    commerce.upsert('counterparty', counterpartyId, { label: `Контрагент ${customerRef}` }, { webhook: false, at: iso(at) })
+    commerce.upsert(
+      'counterparty',
+      counterpartyId,
+      { label: `Контрагент ${customerRef}` },
+      { webhook: false, at: iso(at) },
+    )
     commerce.upsert(
       'order',
       orderId,
-      { state, sum: amount, currency, counterparty_id: counterpartyId, product_id: 'SKU-1', ...(dealId ? { external_code: dealId } : {}) },
+      {
+        state,
+        sum: amount,
+        currency,
+        counterparty_id: counterpartyId,
+        product_id: 'SKU-1',
+        ...(dealId ? { external_code: dealId } : {}),
+      },
       { webhook: false, at: iso(at) },
     )
     if (state === 'CANCELLED' || (state === 'SHIPPED' && chance(0.5))) return
@@ -190,14 +268,26 @@ export function buildDemoDataset({ now, days = 60, seed = 20260924 }: DemoOption
     commerce.upsert(
       'payment_in',
       id('P'),
-      { sum: amount, currency, order_id: orderId, counterparty_id: counterpartyId, confirmed: true },
+      {
+        sum: amount,
+        currency,
+        order_id: orderId,
+        counterparty_id: counterpartyId,
+        confirmed: true,
+      },
       { webhook: false, at: iso(paidAt) },
     )
     if (state === 'RETURNED') {
       commerce.upsert(
         'payment_out',
         id('R'),
-        { sum: amount, currency, order_id: orderId, counterparty_id: counterpartyId, confirmed: true },
+        {
+          sum: amount,
+          currency,
+          order_id: orderId,
+          counterparty_id: counterpartyId,
+          confirmed: true,
+        },
         { webhook: false, at: iso(paidAt + 3 * dayMs) },
       )
     }
@@ -206,12 +296,26 @@ export function buildDemoDataset({ now, days = 60, seed = 20260924 }: DemoOption
   function createBooking(at: number, aeraLeadId: string | undefined, recent: boolean) {
     const client = reuse(clients, 0.3, () => id('K'))
     const clientId = client.id
-    if (client.fresh) booking.upsert('client', clientId, { label: `Клиент ${clientId}` }, { webhook: false, at: iso(at) })
+    if (client.fresh)
+      booking.upsert(
+        'client',
+        clientId,
+        { label: `Клиент ${clientId}` },
+        { webhook: false, at: iso(at) },
+      )
     const lastWeek = at > now.getTime() - 7 * dayMs
     const cancelRate = lastWeek ? 0.32 : recent ? 0.14 : 0.12
     const r = rand()
     const status =
-      r < cancelRate ? 'cancelled' : r < cancelRate + 0.05 ? 'no_show' : r < cancelRate + 0.08 ? 'waitlisted' : at > now.getTime() - 2 * dayMs ? 'confirmed' : 'arrived'
+      r < cancelRate
+        ? 'cancelled'
+        : r < cancelRate + 0.05
+          ? 'no_show'
+          : r < cancelRate + 0.08
+            ? 'waitlisted'
+            : at > now.getTime() - 2 * dayMs
+              ? 'confirmed'
+              : 'arrived'
     booking.upsert(
       'appointment',
       id('A'),
