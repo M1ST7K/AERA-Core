@@ -133,18 +133,23 @@ export async function enqueueSyncJob(
   return repo.insertSyncJobUnlessPending(job)
 }
 
-function contextFor(deps: SyncDeps, connection: Connection): Promise<ConnectorContext> {
-  return deps.repo.getWorkspace().then((workspace) => ({
+async function contextFor(deps: SyncDeps, connection: Connection): Promise<ConnectorContext> {
+  const [workspace, mapping] = await Promise.all([
+    deps.repo.getWorkspace(),
+    deps.repo.getMapping(connection.id),
+  ])
+  return {
     workspaceId: deps.repo.workspaceId,
     connectionId: connection.id,
     credentials: deps.credentials,
-    config: {},
+    config: connection.config ?? {},
+    ...(mapping ? { mapping } : {}),
     historyFrom: new Date(
       deps.now().getTime() - workspace.entitlements.historyDays * 86_400_000,
     ).toISOString(),
     now: deps.now,
     logger: deps.logger,
-  }))
+  }
 }
 
 /** Outcomes that need a person to act (reconnect, fix mapping); retrying cannot fix them. */
@@ -335,6 +340,8 @@ async function executeLeasedSync(
       await renewLease()
       pages += 1
       job.recordsFetched += batch.events.length
+      for (const warning of batch.warnings ?? [])
+        if (!job.warnings.includes(warning)) job.warnings.push(warning)
       const pageStats = await ingestEvents(
         { repo, connection, connector, now, newId: deps.newId },
         batch.events,

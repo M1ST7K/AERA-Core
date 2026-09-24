@@ -220,6 +220,19 @@ importers:
         specifier: workspace:*
         version: link:../connector-testkit
 
+  packages/connector-rest:
+    dependencies:
+      '@aera/connector-sdk':
+        specifier: workspace:*
+        version: link:../connector-sdk
+      '@aera/domain':
+        specifier: workspace:*
+        version: link:../domain
+    devDependencies:
+      '@aera/connector-testkit':
+        specifier: workspace:*
+        version: link:../connector-testkit
+
   packages/connector-sdk:
     dependencies:
       '@aera/domain':

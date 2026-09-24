@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./rest-fixture": "./src/rest-fixture.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"

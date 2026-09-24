@@ -3,6 +3,7 @@ import type {
   ConnectionCategory,
   ConnectorCapabilities,
   ErrorCode,
+  MappingProfile,
 } from '@aera/domain'
 import type {
   NormalizedEnvelope,
@@ -36,6 +37,8 @@ export type ConnectorContext = {
   connectionId: string
   credentials: ConnectorCredentials
   config: Readonly<Record<string, unknown>>
+  /** Current mapping version, for connectors whose field mapping is user-defined. */
+  mapping?: MappingProfile
   /** Earliest history the workspace entitlement allows (blueprint §107). */
   historyFrom: string
   now(): Date
@@ -57,6 +60,8 @@ export type SyncBatch = {
   nextCursor: string | null
   hasMore: boolean
   rateLimit?: { remaining: number; resetAt: string }
+  /** Machine-readable warning codes (e.g. records skipped for a missing id); recorded on the job. */
+  warnings?: string[]
 }
 
 export type WebhookRegistration = { id: string; url: string; events: string[] }

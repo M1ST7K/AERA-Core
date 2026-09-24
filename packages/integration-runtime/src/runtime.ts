@@ -239,7 +239,7 @@ export class IntegrationRuntime {
         workspaceId: repo.workspaceId,
         connectionId: connection.id,
       }),
-      config: {},
+      config: connection.config ?? {},
       historyFrom: this.now().toISOString(),
       now: this.now,
       logger: this.logger,

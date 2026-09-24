@@ -1,0 +1,479 @@
+import { startRestFixture, type RestFixture } from '@aera/connector-testkit/rest-fixture'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { parseRestConfig, parseRestSecrets, resourceUrl } from './config'
+import { createRestConnector, restCapabilities } from './connector'
+import { diffMappings, requiredFieldsFor, validateMapping } from './mapping'
+import { parseFieldMaps, parseStatusMaps } from './mapping-input'
+import { toMinorUnits } from './money'
+import { discoverFields, parsePath, readPath } from './paths'
+import { DraftError, fetchRestSample, testRestConnection, validateRestDraft } from './probe'
+
+const resource = (overrides: Record<string, unknown> = {}) => ({
+  key: 'orders',
+  entityType: 'order',
+  path: '/orders',
+  idPath: 'id',
+  ...overrides,
+})
+
+describe('configuration validation', () => {
+  it('accepts a minimal valid configuration with bounded defaults', () => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://erp.example.com/api/',
+      auth: { kind: 'bearer' },
+      resources: [resource()],
+    })
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(parsed.value.baseUrl).toBe('https://erp.example.com/api')
+    expect(parsed.value.resources[0]).toMatchObject({ pageSize: 50, timeoutMs: 15_000 })
+    expect(resourceUrl(parsed.value, parsed.value.resources[0]!).toString()).toBe(
+      'https://erp.example.com/api/orders',
+    )
+  })
+
+  it.each([
+    [{ baseUrl: 'ftp://x.example.com' }, 'baseUrl', 'SCHEME_NOT_ALLOWED'],
+    [{ baseUrl: 'file:///etc' }, 'baseUrl', 'SCHEME_NOT_ALLOWED'],
+    [{ baseUrl: 'https://u:p@x.example.com' }, 'baseUrl', 'CREDENTIALS_IN_URL'],
+    [{ baseUrl: 'https://x.example.com/?token=1' }, 'baseUrl', 'QUERY_NOT_ALLOWED'],
+    [{ baseUrl: 'not a url' }, 'baseUrl', 'INVALID_URL'],
+    [{ auth: { kind: 'oauth2' } }, 'auth.kind', 'UNSUPPORTED'],
+    [
+      { auth: { kind: 'api_key_header', headerName: 'Authorization' } },
+      'auth.headerName',
+      'HEADER_NOT_ALLOWED',
+    ],
+    [
+      { auth: { kind: 'api_key_header', headerName: 'Cookie' } },
+      'auth.headerName',
+      'HEADER_NOT_ALLOWED',
+    ],
+    [
+      { staticHeaders: { Authorization: 'Bearer x' } },
+      'staticHeaders.Authorization',
+      'HEADER_NOT_ALLOWED',
+    ],
+    [
+      { staticHeaders: { 'X-Forwarded-For': '1.2.3.4' } },
+      'staticHeaders.X-Forwarded-For',
+      'HEADER_NOT_ALLOWED',
+    ],
+    [{ staticHeaders: { Host: 'internal' } }, 'staticHeaders.Host', 'HEADER_NOT_ALLOWED'],
+    [
+      { staticHeaders: { 'X-Tenant': 'a\r\nInjected: 1' } },
+      'staticHeaders.X-Tenant',
+      'INVALID_VALUE',
+    ],
+    [{ resources: [resource({ path: '//evil.example/x' })] }, 'resources.0.path', 'INVALID_PATH'],
+    [{ resources: [resource({ path: '/a/../../admin' })] }, 'resources.0.path', 'INVALID_PATH'],
+    [{ resources: [resource({ path: 'orders' })] }, 'resources.0.path', 'INVALID_PATH'],
+    [{ resources: [resource({ path: '/orders?x=1' })] }, 'resources.0.path', 'INVALID_PATH'],
+    [
+      { resources: [resource({ entityType: 'web_session' })] },
+      'resources.0.entityType',
+      'UNSUPPORTED_ENTITY_TYPE',
+    ],
+    [{ resources: [resource({ idPath: '' })] }, 'resources.0.idPath', 'MISSING_EXTERNAL_ID'],
+    [{ resources: [resource({ idPath: 'a.__proto__.b' })] }, 'resources.0.idPath', 'INVALID_PATH'],
+    [{ resources: [resource({ pageSize: 5_000 })] }, 'resources.0.pageSize', 'OUT_OF_RANGE'],
+    [{ resources: [resource({ timeoutMs: 120_000 })] }, 'resources.0.timeoutMs', 'OUT_OF_RANGE'],
+    [{ resources: [resource(), resource()] }, 'resources.1.key', 'DUPLICATE_KEY'],
+    [{ resources: [] }, 'resources', 'REQUIRED'],
+  ])('rejects %j at %s', (patch, field, code) => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://erp.example.com',
+      auth: { kind: 'bearer' },
+      resources: [resource()],
+      ...patch,
+    })
+    expect(parsed.ok).toBe(false)
+    if (!parsed.ok) expect(parsed.errors[field]).toBe(code)
+  })
+
+  it('requires the secret that matches the auth strategy', () => {
+    expect(parseRestSecrets({ kind: 'bearer' }, {}).ok).toBe(false)
+    expect(parseRestSecrets({ kind: 'bearer' }, { token: 't' })).toEqual({
+      ok: true,
+      value: { token: 't' },
+    })
+    expect(parseRestSecrets({ kind: 'basic' }, { username: 'a:b', password: 'p' }).ok).toBe(false)
+    expect(
+      parseRestSecrets({ kind: 'api_key_header', headerName: 'X-Key' }, { apiKey: 'k' }).ok,
+    ).toBe(true)
+  })
+})
+
+describe('paths and money', () => {
+  it('reads plain data paths only', () => {
+    const doc = { a: { b: [{ c: 7 }] }, list: [1, 2] }
+    expect(readPath(doc, 'a.b[0].c')).toBe(7)
+    expect(readPath(doc, 'list[1]')).toBe(2)
+    expect(readPath(doc, 'a.missing')).toBeUndefined()
+    expect(parsePath('constructor.prototype')).toBeNull()
+    expect(parsePath('a.b()')).toBeNull()
+    expect(parsePath('a[*]')).toBeNull()
+    expect(readPath(JSON.parse('{"__proto__":{"x":1}}'), '__proto__.x')).toBeUndefined()
+  })
+
+  it('converts amounts to integer minor units without float drift', () => {
+    expect(toMinorUnits('30000', 'major', 'RUB')).toBe(3_000_000)
+    expect(toMinorUnits(270.1, 'major', 'RUB')).toBe(27_010)
+    expect(toMinorUnits('1 234,56', 'major', 'RUB')).toBe(123_456)
+    expect(toMinorUnits(0.1 + 0.2, 'major', 'USD')).toBe(30)
+    expect(toMinorUnits('500', 'major', 'JPY')).toBe(500)
+    expect(toMinorUnits('1.234', 'major', 'KWD')).toBe(1_234)
+    expect(toMinorUnits(2_700_000, 'minor', 'RUB')).toBe(2_700_000)
+    expect(toMinorUnits('12.5', 'minor', 'RUB')).toBeUndefined()
+    expect(toMinorUnits('abc', 'major', 'RUB')).toBeUndefined()
+    expect(toMinorUnits({ value: 1 }, 'major', 'RUB')).toBeUndefined()
+  })
+
+  it('discovers scalar fields with presence and truncated examples', () => {
+    const fields = discoverFields([
+      { id: 1, total: { amount: '10.00' }, note: 'x'.repeat(200) },
+      { id: 2, total: { amount: null } },
+    ])
+    expect(fields.find((f) => f.path === 'total.amount')).toMatchObject({
+      type: 'string',
+      presence: 0.5,
+    })
+    expect(fields.find((f) => f.path === 'note')?.example).toHaveLength(80)
+  })
+})
+
+describe('mapping validation', () => {
+  const config = parseRestConfig({
+    baseUrl: 'https://erp.example.com',
+    auth: { kind: 'bearer' },
+    resources: [
+      resource({ createdAtPath: 'created' }),
+      {
+        key: 'payments',
+        entityType: 'payment',
+        path: '/payments',
+        idPath: 'id',
+        createdAtPath: 'paid_at',
+      },
+      { key: 'customers', entityType: 'customer', path: '/customers', idPath: 'id' },
+    ],
+  })
+  if (!config.ok) throw new Error('fixture config invalid')
+  const codes = (v: ReturnType<typeof validateMapping>) =>
+    v.issues.map((i) => `${i.resource}.${i.field}:${i.code}`)
+
+  it('catches missing ids, bad amounts, bad timestamps and duplicates in the sample', () => {
+    const v = validateMapping(
+      config.value,
+      {
+        orders: {
+          amount: { path: 'sum', unit: 'major' },
+          currency: { fixed: 'RUB' },
+          status: { path: 'state' },
+        },
+        payments: {
+          amount: { path: 'sum', unit: 'major' },
+          currency: { fixed: 'RUB' },
+          confirmed: { always: true },
+        },
+      },
+      { order: { paid: 'committed' } },
+      {
+        orders: [
+          { id: 'A', sum: '100', created: '2026-09-01', state: 'paid' },
+          { id: 'A', sum: 'lots', created: 'yesterday', state: 'weird' },
+          { sum: '1', created: '2026-09-02' },
+        ],
+        payments: [{ id: 'P', sum: '5', paid_at: '2026-09-03T10:00:00Z' }],
+        customers: [{ id: 'C' }],
+      },
+    )
+    expect(v.valid).toBe(false)
+    expect(codes(v)).toEqual(
+      expect.arrayContaining([
+        'orders.idPath:DUPLICATE_EXTERNAL_ID',
+        'orders.idPath:MISSING_EXTERNAL_ID',
+        'orders.amount:INVALID_AMOUNT_TYPE',
+        'orders.createdAtPath:UNPARSEABLE_TIMESTAMP',
+        'order.statusMaps.weird:STATUS_UNMAPPED',
+      ]),
+    )
+    expect(v.statuses.order).toEqual(['paid', 'weird'])
+    expect(v.preview[0]).toMatchObject({ externalId: 'A', amountMinor: 10_000, state: 'committed' })
+  })
+
+  it('requires explicit payment semantics and rejects impossible status mappings', () => {
+    const v = validateMapping(
+      config.value,
+      {
+        payments: { amount: { path: 'id', unit: 'major' } },
+        customers: { amount: { path: 'x', unit: 'major' }, currency: { fixed: 'RUB' } },
+        orders: {
+          relations: {
+            outcome: { path: 'x', target: 'orders' },
+            customer: { path: 'c', target: 'payments' },
+          },
+        },
+        ghosts: {},
+      },
+      {
+        order: { paid: 'refunded', open: 'qualified' },
+        payment: { ok: 'completed' },
+        lead: { a: 'created' },
+      },
+      { orders: [], payments: [], customers: [] },
+    )
+    expect(codes(v)).toEqual(
+      expect.arrayContaining([
+        'payments.confirmed:CONFIRMATION_RULE_REQUIRED',
+        'payments.currency:CURRENCY_REQUIRED',
+        'payments.amount:DUPLICATE_CRITICAL_MAPPING',
+        'customers.amount:FIELD_NOT_ALLOWED_FOR_TYPE',
+        'orders.relations.outcome:FIELD_NOT_ALLOWED_FOR_TYPE',
+        'orders.relations.customer:UNKNOWN_RELATION_TARGET',
+        'ghosts.resource:UNKNOWN_RESOURCE',
+        'payment.statusMaps.ok:UNSUPPORTED_STATUS_TRANSITION',
+        'lead.statusMaps:UNSUPPORTED_ENTITY_TYPE',
+      ]),
+    )
+    expect(codes(v)).not.toContain('order.statusMaps.paid:UNSUPPORTED_STATUS_TRANSITION')
+  })
+
+  it('derives capabilities and drift rules from what is actually mapped', () => {
+    const maps = {
+      orders: { amount: { path: 'sum', unit: 'major' as const }, currency: { fixed: 'RUB' } },
+      payments: {
+        amount: { path: 'sum', unit: 'major' as const },
+        currency: { path: 'cur' },
+        confirmed: { path: 'state', values: ['paid'] },
+      },
+    }
+    const caps = restCapabilities(config.value, maps)
+    expect(caps).toMatchObject({
+      orders: true,
+      payments: true,
+      customers: true,
+      expectedValue: true,
+      verifiedRevenue: true,
+      polling: true,
+    })
+    expect(restCapabilities(config.value, {}).verifiedRevenue).toBe(false)
+    expect(requiredFieldsFor(config.value, maps)).toEqual([
+      { providerEntityType: 'orders', canonicalType: 'order', fields: ['amount_minor'] },
+      {
+        providerEntityType: 'payments',
+        canonicalType: 'payment',
+        fields: ['amount_minor', 'currency'],
+      },
+    ])
+  })
+
+  it('parses untrusted mapping input strictly', () => {
+    expect(parseFieldMaps({ orders: { amount: { path: 'x', unit: 'cents' } } }).ok).toBe(false)
+    expect(parseFieldMaps({ orders: { script: 'return 1' } }).ok).toBe(false)
+    expect(parseFieldMaps({ orders: { confirmed: { path: 'state' } } }).ok).toBe(false)
+    expect(parseStatusMaps({ order: { paid: 'teleported' } }).ok).toBe(false)
+    expect(parseStatusMaps({ order: { paid: 'completed' } })).toEqual({
+      ok: true,
+      value: { order: { paid: 'completed' } },
+    })
+  })
+
+  it('diffs mapping versions rule by rule', () => {
+    const changes = diffMappings(
+      {
+        fieldMaps: { orders: { amount: { path: 'sum', unit: 'major' } } },
+        statusMaps: { order: { paid: 'committed' } },
+      },
+      {
+        fieldMaps: { orders: { amount: { path: 'sum', unit: 'minor' } } },
+        statusMaps: { order: { paid: 'completed', new: 'created' } },
+      },
+    )
+    expect(changes.map((c) => `${c.scope}:${c.resourceOrType}.${c.field}`)).toEqual([
+      'field:orders.amount',
+      'status:order.paid',
+      'status:order.new',
+    ])
+  })
+})
+
+describe('wizard probes and sync against a real HTTP API', () => {
+  let fixture: RestFixture
+  let policy: { allowlist: string[] }
+  const connection = () => ({ baseUrl: `${fixture.url}/v1`, auth: { kind: 'bearer' } })
+  const recent = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+
+  beforeAll(async () => {
+    fixture = await startRestFixture({
+      auth: { kind: 'bearer', token: 'live-token' },
+      resources: {
+        '/v1/orders': {
+          pagination: 'offset',
+          root: 'result.items',
+          records: Array.from({ length: 7 }, (_, i) => ({
+            id: 1000 + i,
+            state: i === 0 ? 'confirmed' : 'draft',
+            money: { value: '30000.00', code: 'RUB' },
+            created: recent(i + 1),
+          })),
+        },
+        '/v1/old': {
+          pagination: 'none',
+          root: '',
+          records: [
+            { id: 'recent', created: recent(3) },
+            { id: 'ancient', created: recent(400) },
+            { name: 'no id' },
+          ],
+        },
+      },
+    })
+    policy = { allowlist: [`127.0.0.1:${fixture.port}`] }
+  })
+
+  afterAll(async () => {
+    await fixture.close()
+  })
+
+  it('tests the connection and reports rejected credentials without echoing them', async () => {
+    const ok = await testRestConnection(
+      { connection: connection(), secrets: { token: 'live-token' }, path: '/orders' },
+      { policy },
+    )
+    expect(ok).toMatchObject({ reachable: true, authAccepted: true, code: 'OK' })
+    const bad = await testRestConnection(
+      { connection: connection(), secrets: { token: 'guess' }, path: '/orders' },
+      { policy },
+    )
+    expect(bad).toMatchObject({ reachable: true, authAccepted: false, code: 'AUTH_INVALID' })
+    expect(JSON.stringify(bad)).not.toContain('guess')
+    const blocked = await testRestConnection(
+      { connection: connection(), secrets: { token: 'live-token' } },
+      { policy: { allowlist: [] } },
+    )
+    expect(blocked).toMatchObject({ reachable: false, code: 'EGRESS_BLOCKED:SCHEME_NOT_ALLOWED' })
+    const lastHeaders = fixture.requests.at(-1)!.headers
+    expect(lastHeaders.cookie).toBeUndefined()
+  })
+
+  it('fetches a bounded sample and suggests the record array when the root is wrong', async () => {
+    const wrongRoot = await fetchRestSample(
+      {
+        connection: connection(),
+        resource: resource({ responseRoot: 'items' }),
+        secrets: { token: 'live-token' },
+      },
+      { policy },
+    )
+    expect(wrongRoot.records).toEqual([])
+    expect(wrongRoot.rootCandidates).toContain('result.items')
+    const sample = await fetchRestSample(
+      {
+        connection: connection(),
+        resource: resource({
+          responseRoot: 'result.items',
+          pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+          pageSize: 5,
+        }),
+        secrets: { token: 'live-token' },
+      },
+      { policy },
+    )
+    expect(sample.records).toHaveLength(5)
+    expect(sample.hasMore).toBe(true)
+    expect(sample.fields.map((f) => f.path)).toEqual(
+      expect.arrayContaining(['id', 'money.value', 'money.code', 'state']),
+    )
+  })
+
+  it('validates a draft against a fresh server-side sample', async () => {
+    const result = await validateRestDraft(
+      {
+        connection: connection(),
+        resources: [resource({ responseRoot: 'result.items', createdAtPath: 'created' })],
+        secrets: { token: 'live-token' },
+        fieldMaps: {
+          orders: {
+            amount: { path: 'money.value', unit: 'major' },
+            currency: { path: 'money.code' },
+            status: { path: 'state' },
+          },
+        },
+        statusMaps: { order: { confirmed: 'committed', draft: 'created' } },
+      },
+      { policy },
+    )
+    expect(result.valid).toBe(true)
+    expect(result.capabilities.expectedValue).toBe(true)
+    expect(result.preview[0]).toMatchObject({
+      externalId: '1000',
+      amountMinor: 3_000_000,
+      currency: 'RUB',
+      state: 'committed',
+    })
+    await expect(
+      validateRestDraft(
+        {
+          connection: connection(),
+          resources: [resource()],
+          secrets: {},
+          fieldMaps: {},
+          statusMaps: {},
+        },
+        { policy },
+      ),
+    ).rejects.toBeInstanceOf(DraftError)
+  })
+
+  it('syncs within the history window, skips records without an id, and resumes after a rate limit', async () => {
+    const parsed = parseRestConfig({
+      ...connection(),
+      resources: [
+        {
+          key: 'old',
+          entityType: 'customer',
+          path: '/old',
+          idPath: 'id',
+          createdAtPath: 'created',
+        },
+        resource({
+          responseRoot: 'result.items',
+          pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+          pageSize: 3,
+        }),
+      ],
+    })
+    if (!parsed.ok) throw new Error('config')
+    const connector = createRestConnector({ config: parsed.value, policy })
+    const ctx = {
+      workspaceId: 'ws',
+      connectionId: 'c',
+      credentials: { token: 'live-token' },
+      config: {},
+      historyFrom: recent(90),
+      now: () => new Date(),
+      logger: { info() {}, warn() {}, error() {} },
+    }
+    const first = await connector.runIncrementalSync(ctx, null)
+    expect(first.events.map((e) => e.providerEntityId)).toEqual(['recent'])
+    expect(first.warnings).toContain('RECORD_WITHOUT_EXTERNAL_ID')
+    expect(first.hasMore).toBe(true)
+    fixture.injectRateLimit(11)
+    const limited = await connector
+      .runIncrementalSync(ctx, first.nextCursor)
+      .catch((e: unknown) => e)
+    expect(limited).toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: 11, retryable: true })
+    const ids: string[] = []
+    let cursor = first.nextCursor
+    for (let i = 0; i < 10; i += 1) {
+      const batch = await connector.runIncrementalSync(ctx, cursor)
+      ids.push(...batch.events.map((e) => e.providerEntityId))
+      cursor = batch.nextCursor
+      if (!batch.hasMore) break
+    }
+    expect(ids).toEqual(['1000', '1001', '1002', '1003', '1004', '1005', '1006'])
+    const events = (await connector.runIncrementalSync(ctx, null)).events
+    expect(events[0]?.payload).toEqual({ created_at: expect.any(String) })
+  })
+})
