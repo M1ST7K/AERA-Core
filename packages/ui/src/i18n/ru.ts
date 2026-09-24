@@ -259,6 +259,9 @@ export const ru = {
   'errors.invalidPeriod': 'Некорректный период.',
   'errors.notFound': 'Не найдено.',
   'errors.syncNotSupported': 'Эта интеграция не поддерживает ручную синхронизацию.',
+  'errors.invalidTracking': 'Некорректный пакет событий аналитики.',
+  'errors.trackingOrigin': 'Этот домен не разрешён для отправки событий AERA.',
+  'errors.rateLimited': 'Слишком много запросов. Повторите позже.',
 } as const
 
 export type MessageKey = keyof typeof ru
