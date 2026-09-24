@@ -105,7 +105,8 @@ The rules are enforced by `no-restricted-imports` in `eslint.config.js`. CI fail
 - `apps/worker`: schedules incremental jobs into `sync_jobs` and executes claimed jobs
   (`FOR UPDATE SKIP LOCKED`). A partial unique index allows one active (queued, running or
   rate-limited) job per connection and kind. Claims hold a persisted lease, renewed after each
-  page and fenced by an owner token; a crashed worker's job is reclaimed when the lease expires.
+  page and by a periodic heartbeat (a third of the lease) while the job executes, and fenced by
+  an owner token; a crashed worker's job is reclaimed when the lease expires.
   Transient failures are retried with backoff, then dead-lettered; auth and mapping failures wait
   for a person.
   Connectors are rebuilt after restart from the stored `providerKey` via `ConnectorRegistry`.
