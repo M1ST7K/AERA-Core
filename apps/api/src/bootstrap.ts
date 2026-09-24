@@ -1,7 +1,7 @@
 import { createPostgresDb, DrizzleTenantStore } from '@aera/db'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
-  ConnectorRegistry,
+  createBuiltinConnectorRegistry,
   CredentialVault,
   DEMO_CONNECTIONS,
   DEMO_USER_ID,
@@ -67,7 +67,7 @@ export async function bootstrapProductionApi(options: {
   const now = options.now ?? (() => new Date())
   const pg = createPostgresDb(options.databaseUrl)
   const store = new DrizzleTenantStore(pg.db)
-  const registry = new ConnectorRegistry()
+  const registry = createBuiltinConnectorRegistry()
   const runtime = new IntegrationRuntime({
     store,
     vault: new CredentialVault({ keyBase64: options.credentialsKeyBase64 }),
