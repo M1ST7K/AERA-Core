@@ -63,7 +63,7 @@ jobs:
           VITE_AERA_API_URL: ${{ vars.AERA_API_URL }}
         shell: pwsh
         run: |
-          $config = @{ bundle = @{ windows = @{ certificateThumbprint = '${{ steps.cert.outputs.thumbprint }}'; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com' } } } | ConvertTo-Json -Depth 5 -Compress
+          $config = @{ bundle = @{ windows = @{ certificateThumbprint = '${{ steps.cert.outputs.thumbprint }}'; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com'; tsp = $true } } } | ConvertTo-Json -Depth 5 -Compress
           pnpm tauri build --bundles nsis --config $config
       - name: Verify signature
         shell: pwsh
