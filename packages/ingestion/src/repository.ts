@@ -77,7 +77,9 @@ export interface WorkspaceRepository {
   listAudit(): Promise<AuditEntry[]>
 
   saveSyncJob(job: SyncJob): Promise<void>
+  getSyncJob(jobId: string): Promise<SyncJob | undefined>
   listSyncJobs(connectionId?: string): Promise<SyncJob[]>
+  claimSyncJobs(limit: number, at: string): Promise<SyncJob[]>
   getCursor(connectionId: string, kind: SyncJobKind): Promise<string | null>
   setCursor(connectionId: string, kind: SyncJobKind, cursor: string | null): Promise<void>
 }
@@ -86,6 +88,7 @@ export interface TenantStore {
   createWorkspace(workspace: Workspace): Promise<void>
   addMembership(membership: WorkspaceMembership): Promise<void>
   listMemberships(userId: string): Promise<WorkspaceMembership[]>
+  listWorkspaceIds(): Promise<string[]>
   /** Membership is resolved server-side; callers never pass a trusted workspace id alone. */
   forWorkspace(workspaceId: string): Promise<WorkspaceRepository>
 }
@@ -136,6 +139,10 @@ export class MemoryTenantStore implements TenantStore {
 
   async listMemberships(userId: string): Promise<WorkspaceMembership[]> {
     return this.memberships.filter((m) => m.userId === userId).map((m) => ({ ...m }))
+  }
+
+  async listWorkspaceIds(): Promise<string[]> {
+    return [...this.data.keys()].sort()
   }
 
   async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
@@ -248,12 +255,32 @@ export class MemoryTenantStore implements TenantStore {
       listAudit: async () => d.audit.map(clone),
 
       saveSyncJob: async (job) => {
+        if (job.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
         const index = d.jobs.findIndex((j) => j.id === job.id)
         if (index === -1) d.jobs.push(clone(job))
         else d.jobs[index] = clone(job)
       },
+      getSyncJob: async (jobId) => {
+        const job = d.jobs.find((j) => j.id === jobId)
+        return job ? clone(job) : undefined
+      },
       listSyncJobs: async (connectionId) =>
         d.jobs.filter((j) => !connectionId || j.connectionId === connectionId).map(clone),
+      claimSyncJobs: async (limit, at) => {
+        const due = d.jobs
+          .filter(
+            (j) =>
+              j.state === 'queued' &&
+              (j.nextRetryAt === null || j.nextRetryAt <= at),
+          )
+          .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+          .slice(0, limit)
+        for (const job of due) {
+          job.state = 'running'
+          job.startedAt = at
+        }
+        return due.map(clone)
+      },
       getCursor: async (connectionId, kind) => d.cursors.get(`${connectionId}:${kind}`) ?? null,
       setCursor: async (connectionId, kind, cursor) => {
         d.cursors.set(`${connectionId}:${kind}`, cursor)
