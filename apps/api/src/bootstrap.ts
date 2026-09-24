@@ -1,5 +1,7 @@
+import { createPostgresDb, DrizzleTenantStore } from '@aera/db'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
+  ConnectorRegistry,
   CredentialVault,
   DEMO_CONNECTIONS,
   DEMO_USER_ID,
@@ -42,11 +44,44 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     trackingSites: new Map([
       [
         dataset.siteKey,
-        { workspaceId: DEMO_WORKSPACE_ID, connectionId: DEMO_CONNECTIONS.tracking },
+        {
+          workspaceId: DEMO_WORKSPACE_ID,
+          connectionId: DEMO_CONNECTIONS.tracking,
+          allowedOrigins: ['https://client-site.example'],
+        },
       ],
     ]),
     corsOrigins: options.corsOrigins ?? [],
     demoUserId: DEMO_USER_ID,
   })
   return { app, runtime, sessions, dataset }
+}
+
+
+export async function bootstrapProductionApi(options: {
+  databaseUrl: string
+  credentialsKeyBase64: string
+  corsOrigins: readonly string[]
+  now?: () => Date
+}) {
+  const now = options.now ?? (() => new Date())
+  const pg = createPostgresDb(options.databaseUrl)
+  const store = new DrizzleTenantStore(pg.db)
+  const registry = new ConnectorRegistry()
+  const runtime = new IntegrationRuntime({
+    store,
+    vault: new CredentialVault({ keyBase64: options.credentialsKeyBase64 }),
+    resolver: registry.resolve,
+    now,
+  })
+  const sessions = new SessionStore(now)
+  const app = createApp({
+    runtime,
+    now,
+    sessions,
+    users: new Map(),
+    trackingSites: new Map(),
+    corsOrigins: options.corsOrigins,
+  })
+  return { app, runtime, sessions, registry, close: pg.close }
 }
