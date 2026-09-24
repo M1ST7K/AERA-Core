@@ -73,6 +73,28 @@ export function assertConnectionUpdateAllowed(existing: Connection, next: Connec
   }
 }
 
+/** Checks the optional parts of a creation bundle; both stores run it before writing. */
+export function assertBundleExtras(
+  workspaceId: string,
+  connection: Connection,
+  mapping: MappingProfile | undefined,
+  linkRules: readonly CrossConnectionLinkRule[],
+): void {
+  if (mapping) {
+    if (mapping.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+    if (mapping.connectionId !== connection.id)
+      throw new Error('Mapping does not belong to the connection')
+    if (mapping.version !== 1) throw new Error('A new connection starts at mapping version 1')
+  }
+  for (const rule of linkRules) {
+    if (rule.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+    if (rule.fromConnectionId !== connection.id)
+      throw new Error('Link rule does not start at the new connection')
+    if (rule.toConnectionId === connection.id)
+      throw new Error('Link rule must point into another connection')
+  }
+}
+
 /**
  * The fields a claim resets. Results of a previous attempt (finishedAt, durationMs, errorCode,
  * nextRetryAt) must not survive into the new run. Reclaiming a job whose lease expired counts
@@ -107,6 +129,15 @@ export type ConnectionCreationBundle = {
   connection: Connection
   credential: StoredConnectorCredential
   audit: Omit<AuditEntry, 'workspaceId'>
+  /** First mapping version, committed with the connection so it never runs unmapped. */
+  mapping?: MappingProfile
+  /** Link rules from the new connection into existing ones. */
+  linkRules?: CrossConnectionLinkRule[]
+}
+
+export type WorkspaceSettingsPatch = {
+  name?: string
+  expectedBusinessSources?: number
 }
 
 export type StoredConnectorCredential = {
@@ -129,6 +160,8 @@ export type StoredConnectorCredential = {
 export interface WorkspaceRepository {
   readonly workspaceId: string
   getWorkspace(): Promise<Workspace>
+  /** Only display name and planning settings; entitlements and demo flag are immutable here. */
+  updateWorkspace(patch: WorkspaceSettingsPatch): Promise<Workspace>
 
   listConnections(): Promise<Connection[]>
   getConnection(connectionId: string): Promise<Connection | undefined>
@@ -209,6 +242,8 @@ export interface WorkspaceRepository {
 
 export interface TenantStore {
   createWorkspace(workspace: Workspace): Promise<void>
+  /** Creates a workspace and its owner membership as one write. */
+  createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void>
   addMembership(membership: WorkspaceMembership): Promise<void>
   listMemberships(userId: string): Promise<WorkspaceMembership[]>
   listWorkspaceIds(): Promise<string[]>
@@ -270,6 +305,11 @@ export class MemoryTenantStore implements TenantStore {
     })
   }
 
+  async createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void> {
+    await this.createWorkspace(workspace)
+    this.memberships.push({ workspaceId: workspace.id, userId: ownerUserId, role: 'owner' })
+  }
+
   async addMembership(membership: WorkspaceMembership): Promise<void> {
     this.memberships.push({ ...membership })
   }
@@ -297,6 +337,16 @@ export class MemoryTenantStore implements TenantStore {
     return {
       workspaceId,
       getWorkspace: async () => clone(d.workspace),
+      updateWorkspace: async (patch) => {
+        d.workspace = {
+          ...d.workspace,
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.expectedBusinessSources !== undefined
+            ? { expectedBusinessSources: patch.expectedBusinessSources }
+            : {}),
+        }
+        return clone(d.workspace)
+      },
 
       listConnections: async () =>
         [...d.connections.values()].sort((a, b) => a.position - b.position).map(clone),
@@ -324,7 +374,7 @@ export class MemoryTenantStore implements TenantStore {
           }),
         )
       },
-      createConnectionBundle: ({ connection, credential, audit }) => {
+      createConnectionBundle: ({ connection, credential, audit, mapping, linkRules = [] }) => {
         const write = async () => {
           if (connection.workspaceId !== workspaceId)
             throw new Error('Cross-workspace write rejected')
@@ -335,6 +385,10 @@ export class MemoryTenantStore implements TenantStore {
           if (d.connections.has(connection.id)) throw new Error('Connection already exists')
           if (connection.id !== credential.connectionId)
             throw new Error('Credential does not belong to the connection')
+          assertBundleExtras(workspaceId, connection, mapping, linkRules)
+          for (const rule of linkRules)
+            if (!d.connections.has(rule.toConnectionId))
+              throw new Error('Link rule target connection does not exist')
           let committed = connection
           if (connection.kind === 'business') {
             const business = [...d.connections.values()].filter((c) => c.kind === 'business')
@@ -349,6 +403,8 @@ export class MemoryTenantStore implements TenantStore {
           }
           d.connections.set(committed.id, clone(committed))
           d.credentials.set(credential.connectionId, clone(credential))
+          if (mapping) d.mappings.set(committed.id, [clone(mapping)])
+          for (const rule of linkRules) d.linkRules.set(rule.id, clone(rule))
           d.audit.push(Object.freeze({ ...clone(audit), workspaceId }))
           return clone(committed)
         }

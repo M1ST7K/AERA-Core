@@ -17,6 +17,7 @@ import {
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
+  assertBundleExtras,
   assertConnectionUpdateAllowed,
   claimedSyncJob,
   ConnectionUpdateError,
@@ -61,6 +62,9 @@ function toConnection(row: ConnectionRow): Connection {
     accountDescriptor: row.accountDescriptor,
     category: row.category as Connection['category'],
     capabilities: row.capabilities as Connection['capabilities'],
+    ...(Object.keys(row.config as object).length > 0
+      ? { config: row.config as Record<string, unknown> }
+      : {}),
     health: {
       status: row.status,
       errorCount: row.errorCount,
@@ -87,6 +91,7 @@ function connectionRow(c: Connection): typeof s.connections.$inferInsert {
     accountDescriptor: c.accountDescriptor,
     category: c.category,
     capabilities: c.capabilities,
+    config: c.config ?? {},
     status: c.health.status,
     lastApiSuccessAt: c.health.lastApiSuccessAt ?? null,
     lastWebhookAt: c.health.lastWebhookAt ?? null,
@@ -231,14 +236,15 @@ export class DrizzleTenantStore implements TenantStore {
   constructor(private readonly db: AeraDatabase) {}
 
   async createWorkspace(workspace: Workspace): Promise<void> {
-    await this.db.insert(s.workspaces).values({
-      id: workspace.id,
-      name: workspace.name,
-      baseCurrency: workspace.baseCurrency,
-      timezone: workspace.timezone,
-      locale: workspace.locale,
-      isDemo: workspace.isDemo,
-      ...workspace.entitlements,
+    await this.db.insert(s.workspaces).values(workspaceRow(workspace))
+  }
+
+  async createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx.insert(s.workspaces).values(workspaceRow(workspace))
+      await tx
+        .insert(s.workspaceMemberships)
+        .values({ workspaceId: workspace.id, userId: ownerUserId, role: 'owner' })
     })
   }
 
@@ -314,23 +320,21 @@ export class DrizzleTenantStore implements TenantStore {
       async getWorkspace() {
         const [row] = await db.select().from(s.workspaces).where(eq(s.workspaces.id, workspaceId))
         if (!row) throw new Error('Workspace not found')
-        return {
-          id: row.id,
-          name: row.name,
-          baseCurrency: row.baseCurrency,
-          timezone: row.timezone,
-          locale: row.locale,
-          isDemo: row.isDemo,
-          entitlements: {
-            maxBusinessConnections: row.maxBusinessConnections,
-            maxUsers: row.maxUsers,
-            maxLocations: row.maxLocations,
-            historyDays: row.historyDays,
-            aiEnabled: row.aiEnabled,
-            advancedInsights: row.advancedInsights,
-            exportEnabled: row.exportEnabled,
-          },
-        }
+        return toWorkspace(row)
+      },
+      async updateWorkspace(patch) {
+        const set: Partial<typeof s.workspaces.$inferInsert> = {}
+        if (patch.name !== undefined) set.name = patch.name
+        if (patch.expectedBusinessSources !== undefined)
+          set.expectedBusinessSources = patch.expectedBusinessSources
+        if (Object.keys(set).length === 0) return repo.getWorkspace()
+        const [row] = await db
+          .update(s.workspaces)
+          .set(set)
+          .where(eq(s.workspaces.id, workspaceId))
+          .returning()
+        if (!row) throw new Error('Workspace not found')
+        return toWorkspace(row)
       },
 
       async listConnections() {
@@ -381,11 +385,12 @@ export class DrizzleTenantStore implements TenantStore {
             throw new ConnectionUpdateError('CONNECTION_NOT_FOUND', 'Connection disappeared')
         })
       },
-      async createConnectionBundle({ connection, credential, audit }) {
+      async createConnectionBundle({ connection, credential, audit, mapping, linkRules = [] }) {
         rejectCrossWorkspace(workspaceId, connection.workspaceId)
         rejectCrossWorkspace(workspaceId, credential.workspaceId)
         if (connection.providerKey !== credential.providerKey)
           throw new Error('Credential providerKey does not match the connection')
+        assertBundleExtras(workspaceId, connection, mapping, linkRules)
         try {
           return await db.transaction(async (tx) => {
             let committed = connection
@@ -430,6 +435,15 @@ export class DrizzleTenantStore implements TenantStore {
               rotatedAt: credential.rotatedAt,
               expiresAt: credential.expiresAt,
             })
+            if (mapping) await tx.insert(s.mappingProfiles).values(mappingRow(workspaceId, mapping))
+            for (const rule of linkRules) {
+              const [target] = await tx
+                .select({ id: s.connections.id })
+                .from(s.connections)
+                .where(and(W(s.connections), eq(s.connections.id, rule.toConnectionId)))
+              if (!target) throw new Error('Link rule target connection does not exist')
+              await tx.insert(s.crossConnectionLinkRules).values(rule)
+            }
             await tx.insert(s.auditLog).values({ ...audit, workspaceId })
             return committed
           })
@@ -528,16 +542,7 @@ export class DrizzleTenantStore implements TenantStore {
         const latest = await repo.getMapping(profile.connectionId)
         if (latest && profile.version <= latest.version)
           throw new Error('Mapping versions are append-only')
-        await db.insert(s.mappingProfiles).values({
-          id: profile.id,
-          workspaceId,
-          connectionId: profile.connectionId,
-          version: profile.version,
-          statusMaps: profile.statusMaps,
-          requiredFields: profile.requiredFields,
-          createdBy: profile.createdBy,
-          createdAt: profile.createdAt,
-        })
+        await db.insert(s.mappingProfiles).values(mappingRow(workspaceId, profile))
       },
 
       async getAuthority() {
@@ -927,5 +932,59 @@ function toMapping(row: typeof s.mappingProfiles.$inferSelect): MappingProfile {
     createdBy: row.createdBy,
     statusMaps: row.statusMaps as MappingProfile['statusMaps'],
     requiredFields: row.requiredFields as MappingProfile['requiredFields'],
+    ...(Object.keys(row.fieldMaps as object).length > 0
+      ? { fieldMaps: row.fieldMaps as NonNullable<MappingProfile['fieldMaps']> }
+      : {}),
+  }
+}
+
+function mappingRow(
+  workspaceId: string,
+  profile: MappingProfile,
+): typeof s.mappingProfiles.$inferInsert {
+  return {
+    id: profile.id,
+    workspaceId,
+    connectionId: profile.connectionId,
+    version: profile.version,
+    statusMaps: profile.statusMaps,
+    requiredFields: profile.requiredFields,
+    fieldMaps: profile.fieldMaps ?? {},
+    createdBy: profile.createdBy,
+    createdAt: profile.createdAt,
+  }
+}
+
+function workspaceRow(workspace: Workspace): typeof s.workspaces.$inferInsert {
+  return {
+    id: workspace.id,
+    name: workspace.name,
+    baseCurrency: workspace.baseCurrency,
+    timezone: workspace.timezone,
+    locale: workspace.locale,
+    isDemo: workspace.isDemo,
+    ...workspace.entitlements,
+    expectedBusinessSources: workspace.expectedBusinessSources ?? null,
+  }
+}
+
+function toWorkspace(row: typeof s.workspaces.$inferSelect): Workspace {
+  return {
+    id: row.id,
+    name: row.name,
+    baseCurrency: row.baseCurrency,
+    timezone: row.timezone,
+    locale: row.locale,
+    isDemo: row.isDemo,
+    entitlements: {
+      maxBusinessConnections: row.maxBusinessConnections,
+      maxUsers: row.maxUsers,
+      maxLocations: row.maxLocations,
+      historyDays: row.historyDays,
+      aiEnabled: row.aiEnabled,
+      advancedInsights: row.advancedInsights,
+      exportEnabled: row.exportEnabled,
+    },
+    ...optional('expectedBusinessSources', row.expectedBusinessSources),
   }
 }

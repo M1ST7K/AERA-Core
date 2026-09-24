@@ -10,6 +10,7 @@ import {
   type Connection,
   type ConnectionCategory,
   type ConnectionKind,
+  type CrossConnectionLinkRule,
   type MappingProfile,
   type SyncJob,
 } from '@aera/domain'
@@ -81,6 +82,11 @@ export class IntegrationRuntime {
       credentials: Record<string, string>
       actorId: string
       id?: string
+      config?: Record<string, unknown>
+      /** Mapping version 1, committed atomically with the connection. */
+      mapping?: Pick<MappingProfile, 'statusMaps' | 'requiredFields'> &
+        Partial<Pick<MappingProfile, 'fieldMaps'>>
+      linkRules?: Array<Omit<CrossConnectionLinkRule, 'id' | 'workspaceId' | 'fromConnectionId'>>
     },
   ): Promise<Connection> {
     const workspace = await repo.getWorkspace()
@@ -104,6 +110,7 @@ export class IntegrationRuntime {
       capabilities: input.connector.capabilities,
       health: { status: 'syncing', errorCount: 0 },
       createdAt: at,
+      ...(input.config ? { config: input.config } : {}),
     }
     const credential = this.vault.seal(
       {
@@ -124,8 +131,32 @@ export class IntegrationRuntime {
         targetType: 'connection',
         targetId: connection.id,
         at,
-        details: { providerKey: connection.providerKey, kind },
+        details: {
+          providerKey: connection.providerKey,
+          kind,
+          mappingVersion: input.mapping ? 1 : null,
+          linkRules: input.linkRules?.length ?? 0,
+        },
       },
+      ...(input.mapping
+        ? {
+            mapping: {
+              ...input.mapping,
+              id: randomUUID(),
+              workspaceId: repo.workspaceId,
+              connectionId: connection.id,
+              version: 1,
+              createdAt: at,
+              createdBy: input.actorId,
+            },
+          }
+        : {}),
+      linkRules: (input.linkRules ?? []).map((rule) => ({
+        ...rule,
+        id: `link_${randomUUID()}`,
+        workspaceId: repo.workspaceId,
+        fromConnectionId: connection.id,
+      })),
     })
     this.bindConnector(created.id, input.connector)
     return created

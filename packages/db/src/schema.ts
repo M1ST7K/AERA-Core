@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import {
   bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -59,22 +60,69 @@ export const users = pgTable('users', {
   createdAt: tstz('created_at').notNull().defaultNow(),
 })
 
-export const workspaces = pgTable('workspaces', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  baseCurrency: text('base_currency').notNull(),
-  timezone: text('timezone').notNull(),
-  locale: text('locale').notNull(),
-  isDemo: boolean('is_demo').notNull().default(false),
-  maxBusinessConnections: integer('max_business_connections').notNull().default(3),
-  maxUsers: integer('max_users').notNull().default(5),
-  maxLocations: integer('max_locations').notNull().default(3),
-  historyDays: integer('history_days').notNull().default(90),
-  aiEnabled: boolean('ai_enabled').notNull().default(false),
-  advancedInsights: boolean('advanced_insights').notNull().default(false),
-  exportEnabled: boolean('export_enabled').notNull().default(false),
-  createdAt: tstz('created_at').notNull().defaultNow(),
+/** First-party password identity adapter. Only a memory-hard hash is stored. */
+export const passwordCredentials = pgTable('password_credentials', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  passwordHash: text('password_hash').notNull(),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
 })
+
+/**
+ * Desktop sessions. Tokens are stored as SHA-256 hashes only; the access token is short-lived
+ * and the refresh token rotates on every use (a replayed old refresh token revokes the session).
+ */
+export const authSessions = pgTable(
+  'auth_sessions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    accessHash: text('access_hash').notNull().unique(),
+    accessExpiresAt: tstz('access_expires_at').notNull(),
+    refreshHash: text('refresh_hash').notNull().unique(),
+    previousRefreshHash: text('previous_refresh_hash'),
+    refreshExpiresAt: tstz('refresh_expires_at').notNull(),
+    client: text('client').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    lastUsedAt: tstz('last_used_at').notNull(),
+    revokedAt: tstz('revoked_at'),
+    revokedReason: text('revoked_reason'),
+  },
+  (t) => [
+    index('auth_sessions_user_idx').on(t.userId),
+    index('auth_sessions_previous_refresh_idx').on(t.previousRefreshHash),
+  ],
+)
+
+export const workspaces = pgTable(
+  'workspaces',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    baseCurrency: text('base_currency').notNull(),
+    timezone: text('timezone').notNull(),
+    locale: text('locale').notNull(),
+    isDemo: boolean('is_demo').notNull().default(false),
+    maxBusinessConnections: integer('max_business_connections').notNull().default(3),
+    maxUsers: integer('max_users').notNull().default(5),
+    maxLocations: integer('max_locations').notNull().default(3),
+    historyDays: integer('history_days').notNull().default(90),
+    aiEnabled: boolean('ai_enabled').notNull().default(false),
+    advancedInsights: boolean('advanced_insights').notNull().default(false),
+    exportEnabled: boolean('export_enabled').notNull().default(false),
+    expectedBusinessSources: integer('expected_business_sources'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      'workspaces_expected_business_sources_range',
+      sql`${t.expectedBusinessSources} is null or (${t.expectedBusinessSources} >= 1 and ${t.expectedBusinessSources} <= ${t.maxBusinessConnections})`,
+    ),
+  ],
+)
 
 export const workspaceMemberships = pgTable(
   'workspace_memberships',
@@ -108,6 +156,10 @@ export const connections = pgTable(
     accountDescriptor: text('account_descriptor').notNull(),
     category: text('category').notNull(),
     capabilities: jsonb('capabilities').notNull(),
+    /** Non-secret connector configuration; credentials live in connector_credentials. */
+    config: jsonb('config')
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     status: connectionStatus('status').notNull(),
     lastApiSuccessAt: tstz('last_api_success_at'),
     lastWebhookAt: tstz('last_webhook_at'),
@@ -153,6 +205,9 @@ export const mappingProfiles = pgTable(
     version: integer('version').notNull(),
     statusMaps: jsonb('status_maps').notNull(),
     requiredFields: jsonb('required_fields').notNull(),
+    fieldMaps: jsonb('field_maps')
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     createdBy: text('created_by').notNull(),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },

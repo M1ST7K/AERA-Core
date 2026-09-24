@@ -31,6 +31,25 @@ export type Workspace = {
   /** Demo workspaces are fictional and must never mix with production data (blueprint §82). */
   isDemo: boolean
   entitlements: WorkspaceEntitlements
+  /**
+   * How many business systems the owner expects to connect (onboarding choice, editable).
+   * Planning only: the entitlement above stays the enforced limit.
+   */
+  expectedBusinessSources?: number
+}
+
+export const MIN_EXPECTED_BUSINESS_SOURCES = 1
+
+export function isValidExpectedBusinessSources(
+  value: unknown,
+  entitlements: WorkspaceEntitlements,
+): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= MIN_EXPECTED_BUSINESS_SOURCES &&
+    value <= entitlements.maxBusinessConnections
+  )
 }
 
 export type WorkspaceMembership = {
@@ -87,6 +106,11 @@ export type Connection = {
   capabilities: ConnectorCapabilities
   health: ConnectionHealth
   createdAt: string
+  /**
+   * Non-secret, connector-validated configuration (e.g. base URL and resource definitions of a
+   * user-configured API). Credentials never live here; they are sealed in the vault.
+   */
+  config?: Readonly<Record<string, unknown>>
 }
 
 /** Statuses that make metrics fed by this connection untrustworthy. */

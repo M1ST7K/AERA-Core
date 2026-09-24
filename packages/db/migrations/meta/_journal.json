@@ -36,6 +36,13 @@
       "when": 1790242978176,
       "tag": "0004_sync_job_fencing_active_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1790257707567,
+      "tag": "0005_real_product_auth_rest_config",
+      "breakpoints": true
     }
   ]
 }
