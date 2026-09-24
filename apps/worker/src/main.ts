@@ -75,4 +75,3 @@ async function shutdown() {
 
 process.once('SIGTERM', () => void shutdown())
 process.once('SIGINT', () => void shutdown())
-

@@ -83,6 +83,7 @@ export class CredentialVault {
   }
 
   private assertWorkspace(repo: WorkspaceRepository, workspaceId: string): void {
-    if (repo.workspaceId !== workspaceId) throw new Error('Cross-workspace credential access rejected')
+    if (repo.workspaceId !== workspaceId)
+      throw new Error('Cross-workspace credential access rejected')
   }
 }

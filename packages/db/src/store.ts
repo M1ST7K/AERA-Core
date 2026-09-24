@@ -334,10 +334,7 @@ export class DrizzleTenantStore implements TenantStore {
           .select()
           .from(s.connectorCredentials)
           .where(
-            and(
-              W(s.connectorCredentials),
-              eq(s.connectorCredentials.connectionId, connectionId),
-            ),
+            and(W(s.connectorCredentials), eq(s.connectorCredentials.connectionId, connectionId)),
           )
           .limit(1)
         if (!row) return undefined
@@ -388,10 +385,7 @@ export class DrizzleTenantStore implements TenantStore {
         await db
           .delete(s.connectorCredentials)
           .where(
-            and(
-              W(s.connectorCredentials),
-              eq(s.connectorCredentials.connectionId, connectionId),
-            ),
+            and(W(s.connectorCredentials), eq(s.connectorCredentials.connectionId, connectionId)),
           )
       },
 
@@ -685,9 +679,7 @@ export class DrizzleTenantStore implements TenantStore {
             .update(s.syncJobs)
             .set({ state: 'running', startedAt: at })
             .where(and(W(s.syncJobs), inArray(s.syncJobs.id, ids)))
-          return rows.map((row) =>
-            toSyncJob({ ...row, state: 'running', startedAt: at }),
-          )
+          return rows.map((row) => toSyncJob({ ...row, state: 'running', startedAt: at }))
         })
       },
       async getCursor(connectionId, kind) {

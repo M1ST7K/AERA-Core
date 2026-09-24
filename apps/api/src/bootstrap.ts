@@ -57,7 +57,6 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   return { app, runtime, sessions, dataset }
 }
 
-
 export async function bootstrapProductionApi(options: {
   databaseUrl: string
   credentialsKeyBase64: string

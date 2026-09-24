@@ -92,7 +92,6 @@ export class Worker {
   }
 }
 
-
 /**
  * Persistent sync scheduler. The deterministic id makes scheduling idempotent for one interval
  * bucket even across process restarts.

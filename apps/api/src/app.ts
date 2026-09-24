@@ -405,10 +405,7 @@ export function createApp(options: ApiOptions) {
     if (!siteKey || !site || !Array.isArray(body?.events))
       throw new HttpError(400, 'INVALID_TRACKING_BATCH', 'errors.invalidTracking')
     const origin = c.req.header('origin')
-    if (
-      site.allowedOrigins?.length &&
-      (!origin || !site.allowedOrigins.includes(origin))
-    )
+    if (site.allowedOrigins?.length && (!origin || !site.allowedOrigins.includes(origin)))
       throw new HttpError(403, 'TRACKING_ORIGIN_FORBIDDEN', 'errors.trackingOrigin')
     if (!trackingLimiter.allow(trackingClientKey(c, siteKey)))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
