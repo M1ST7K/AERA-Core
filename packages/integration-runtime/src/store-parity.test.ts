@@ -55,6 +55,20 @@ afterAll(async () => {
   await pg.close()
 })
 
+/** Counts rows across all tenants, bypassing the workspace-scoped repository. */
+async function rowCounts(connectionId: string) {
+  const count = async (table: 'connections' | 'connector_credentials', column: string) => {
+    const result = (await pg.db.execute(
+      sql`select count(*)::int as n from ${sql.identifier(table)} where ${sql.identifier(column)} = ${connectionId}`,
+    )) as unknown as { rows: Array<{ n: number }> }
+    return result.rows[0]?.n ?? -1
+  }
+  return {
+    connections: await count('connections', 'id'),
+    credentials: await count('connector_credentials', 'connection_id'),
+  }
+}
+
 describe('Postgres tenant store (PGlite)', () => {
   it('produces exactly the same analysis as the in-memory store', () => {
     expect(summarize(postgres)).toEqual(summarize(memory))
@@ -128,6 +142,55 @@ describe('Postgres tenant store (PGlite)', () => {
     const raw = await repo.getCredential(connection.id)
     expect(raw?.ciphertext).toBeTruthy()
     expect(JSON.stringify(raw)).not.toContain('secret-token')
+    expect(await rowCounts('conn_new')).toEqual({ connections: 1, credentials: 1 })
+    // A fresh vault with the same key (process restart) decrypts what was stored.
+    expect(
+      await new CredentialVault({ keyBase64: KEY }).get(repo, {
+        workspaceId: workspace.id,
+        connectionId: 'conn_new',
+      }),
+    ).toEqual({ accessToken: 'secret-token', webhookSecret: dataset.crm.webhookSecret })
+  })
+
+  it('a real database failure on the credential insert leaves no orphan connection', async () => {
+    const workspace = {
+      ...(await (await pgStore.forWorkspace(DEMO_WORKSPACE_ID)).getWorkspace()),
+      id: 'ws_connection_db_failure',
+      name: 'Connection DB failure',
+      isDemo: false,
+    }
+    await pgStore.createWorkspace(workspace)
+    const real = await pgStore.forWorkspace(workspace.id)
+    // The credential insert is pointed at a connection id that does not exist, so PostgreSQL
+    // itself rejects it with the connector_credentials -> connections FK violation.
+    const repo: typeof real = {
+      ...real,
+      saveCredential: (credential) =>
+        real.saveCredential({ ...credential, connectionId: 'conn_missing_parent' }),
+    }
+    const runtime = new IntegrationRuntime({
+      store: pgStore,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    const failure = await runtime
+      .addConnection(repo, {
+        id: 'conn_db_failure',
+        connector: createMockCrmConnector(buildDemoDataset({ now: NOW }).crm),
+        displayName: 'Broken source',
+        credentials: { accessToken: 'secret-token' },
+        actorId: 'owner',
+      })
+      .then(
+        () => undefined,
+        (error: { cause?: { code?: string } }) => error,
+      )
+    expect(failure?.cause?.code).toBe('23503')
+    expect(await rowCounts('conn_db_failure')).toEqual({ connections: 0, credentials: 0 })
+    expect(await rowCounts('conn_missing_parent')).toEqual({ connections: 0, credentials: 0 })
+    expect(
+      (await real.listAudit()).filter((entry) => entry.action === 'connection_created'),
+    ).toEqual([])
   })
 
   it('rolls back a just-created connection when credential persistence fails', async () => {
@@ -161,6 +224,7 @@ describe('Postgres tenant store (PGlite)', () => {
     ).rejects.toThrow(/secret-store failure/)
     expect(await repo.getConnection('conn_should_rollback')).toBeUndefined()
     expect(await repo.getCredential('conn_should_rollback')).toBeUndefined()
+    expect(await rowCounts('conn_should_rollback')).toEqual({ connections: 0, credentials: 0 })
   })
 
   it('survives a runtime restart: credentials persist and registry rebuilds the connector', async () => {
