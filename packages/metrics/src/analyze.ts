@@ -588,12 +588,17 @@ function buildSources(
       r.completed && r.verifiedRevenue !== null ? Math.round(r.verifiedRevenue / r.completed) : null
     if (r.channel === UNATTRIBUTED_CHANNEL) r.sessions = null
   }
-  return [...rows.values()].sort((a, b) => {
-    if (a.channel === UNATTRIBUTED_CHANNEL) return 1
-    if (b.channel === UNATTRIBUTED_CHANNEL) return -1
-    if (a.channel === DIRECT_CHANNEL && b.channel !== DIRECT_CHANNEL) return 1
-    return (b.verifiedRevenue ?? 0) - (a.verifiedRevenue ?? 0)
-  })
+  // Total order so results never depend on storage order: named channels by revenue, then
+  // direct, then unattributed last.
+  const rank = (r: SourceRow) =>
+    r.channel === UNATTRIBUTED_CHANNEL ? 2 : r.channel === DIRECT_CHANNEL ? 1 : 0
+  return [...rows.values()].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      (b.verifiedRevenue ?? 0) - (a.verifiedRevenue ?? 0) ||
+      b.intents - a.intents ||
+      a.channel.localeCompare(b.channel),
+  )
 }
 
 function buildRevenue(
@@ -643,12 +648,11 @@ function buildRevenue(
     daily: [...daily.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([date, v]) => ({ date, ...v })),
-    byConnection: [...byConnection.entries()].map(([connectionId, verifiedPaid]) => ({
-      connectionId,
-      verifiedPaid,
-    })),
+    byConnection: [...byConnection.entries()]
+      .map(([connectionId, verifiedPaid]) => ({ connectionId, verifiedPaid }))
+      .sort((a, b) => a.connectionId.localeCompare(b.connectionId)),
     byProduct: [...byProduct.entries()]
       .map(([label, verifiedPaid]) => ({ label, verifiedPaid }))
-      .sort((a, b) => b.verifiedPaid - a.verifiedPaid),
+      .sort((a, b) => b.verifiedPaid - a.verifiedPaid || a.label.localeCompare(b.label)),
   }
 }
