@@ -17,7 +17,9 @@ import {
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
+  assertConnectionUpdateAllowed,
   claimedSyncJob,
+  ConnectionUpdateError,
   PENDING_SYNC_STATES,
   type DataQualityInput,
   type StoredConnectorCredential,
@@ -348,12 +350,36 @@ export class DrizzleTenantStore implements TenantStore {
       },
       async saveConnection(connection) {
         rejectCrossWorkspace(workspaceId, connection.workspaceId)
-        const values = connectionRow(connection)
-        const { id: _id, workspaceId: _ws, createdAt: _c, ...update } = values
-        await db
-          .insert(s.connections)
-          .values(values)
-          .onConflictDoUpdate({ target: s.connections.id, set: update, setWhere: W(s.connections) })
+        await db.transaction(async (tx) => {
+          const [row] = await tx
+            .select()
+            .from(s.connections)
+            .where(and(W(s.connections), eq(s.connections.id, connection.id)))
+            .limit(1)
+            .for('update')
+          if (!row)
+            throw new ConnectionUpdateError(
+              'CONNECTION_NOT_FOUND',
+              'Connection does not exist; create new connections with createConnectionBundle',
+            )
+          assertConnectionUpdateAllowed(toConnection(row), connection)
+          const values = connectionRow(connection)
+          const {
+            id: _id,
+            workspaceId: _workspaceId,
+            kind: _kind,
+            providerKey: _providerKey,
+            createdAt: _createdAt,
+            ...update
+          } = values
+          const updated = await tx
+            .update(s.connections)
+            .set(update)
+            .where(and(W(s.connections), eq(s.connections.id, connection.id)))
+            .returning({ id: s.connections.id })
+          if (updated.length !== 1)
+            throw new ConnectionUpdateError('CONNECTION_NOT_FOUND', 'Connection disappeared')
+        })
       },
       async createConnectionBundle({ connection, credential, audit }) {
         rejectCrossWorkspace(workspaceId, connection.workspaceId)
