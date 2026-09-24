@@ -100,6 +100,69 @@ describe('Postgres tenant store (PGlite)', () => {
     expect(await dbError(sql`UPDATE mapping_profiles SET version = 99`)).toMatch(/append-only/)
   })
 
+
+
+  it('creates FK-bound encrypted credentials only after the connection exists', async () => {
+    const workspace = {
+      ...(await (await pgStore.forWorkspace(DEMO_WORKSPACE_ID)).getWorkspace()),
+      id: 'ws_connection_create',
+      name: 'Connection create',
+      isDemo: false,
+    }
+    await pgStore.createWorkspace(workspace)
+    const repo = await pgStore.forWorkspace(workspace.id)
+    const dataset = buildDemoDataset({ now: NOW })
+    const runtime = new IntegrationRuntime({
+      store: pgStore,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    const connection = await runtime.addConnection(repo, {
+      id: 'conn_new',
+      connector: createMockCrmConnector(dataset.crm),
+      displayName: 'New source',
+      credentials: { accessToken: 'secret-token', webhookSecret: dataset.crm.webhookSecret },
+      actorId: 'owner',
+    })
+    expect((await repo.getConnection(connection.id))?.id).toBe('conn_new')
+    const raw = await repo.getCredential(connection.id)
+    expect(raw?.ciphertext).toBeTruthy()
+    expect(JSON.stringify(raw)).not.toContain('secret-token')
+  })
+
+  it('rolls back a just-created connection when credential persistence fails', async () => {
+    const workspace = {
+      ...(await (await pgStore.forWorkspace(DEMO_WORKSPACE_ID)).getWorkspace()),
+      id: 'ws_connection_rollback',
+      name: 'Connection rollback',
+      isDemo: false,
+    }
+    await pgStore.createWorkspace(workspace)
+    const repo = await pgStore.forWorkspace(workspace.id)
+    const dataset = buildDemoDataset({ now: NOW })
+    class FailingVault extends CredentialVault {
+      override async put(..._args: Parameters<CredentialVault['put']>): Promise<void> {
+        throw new Error('simulated secret-store failure')
+      }
+    }
+    const runtime = new IntegrationRuntime({
+      store: pgStore,
+      vault: new FailingVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    await expect(
+      runtime.addConnection(repo, {
+        id: 'conn_should_rollback',
+        connector: createMockCrmConnector(dataset.crm),
+        displayName: 'Broken source',
+        credentials: { accessToken: 'secret-token' },
+        actorId: 'owner',
+      }),
+    ).rejects.toThrow(/secret-store failure/)
+    expect(await repo.getConnection('conn_should_rollback')).toBeUndefined()
+    expect(await repo.getCredential('conn_should_rollback')).toBeUndefined()
+  })
+
   it('survives a runtime restart: credentials persist and registry rebuilds the connector', async () => {
     const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
     const before = (await repo.listRecords()).length
