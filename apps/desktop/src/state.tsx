@@ -6,21 +6,33 @@ export type PeriodDays = (typeof PERIOD_OPTIONS)[number]
 
 type WorkspaceState = {
   workspace: WorkspaceSummaryDto
+  workspaces: WorkspaceSummaryDto[]
+  selectWorkspace: (id: string) => void
   days: PeriodDays
   setDays: (days: PeriodDays) => void
 }
 
 const WorkspaceContext = createContext<WorkspaceState | null>(null)
 
+/** Real workspaces first; the demo is only picked when it is the only one. */
+export function defaultWorkspace(list: WorkspaceSummaryDto[]): WorkspaceSummaryDto {
+  return list.find((w) => !w.isDemo) ?? list[0]!
+}
+
 export function WorkspaceProvider({
-  workspace,
+  workspaces,
   children,
 }: {
-  workspace: WorkspaceSummaryDto
+  workspaces: WorkspaceSummaryDto[]
   children: ReactNode
 }) {
+  const [selectedId, setSelectedId] = useState<string>(() => defaultWorkspace(workspaces).id)
   const [days, setDays] = useState<PeriodDays>(30)
-  const value = useMemo(() => ({ workspace, days, setDays }), [workspace, days])
+  const workspace = workspaces.find((w) => w.id === selectedId) ?? defaultWorkspace(workspaces)
+  const value = useMemo(
+    () => ({ workspace, workspaces, selectWorkspace: setSelectedId, days, setDays }),
+    [workspace, workspaces, days],
+  )
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }
 

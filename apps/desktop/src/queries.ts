@@ -1,6 +1,11 @@
+import type { ConnectionsDto, SyncUiState } from '@aera/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { useWorkspace } from './state'
+
+/** States in which the worker is still expected to change something soon. */
+export const IN_FLIGHT: ReadonlySet<SyncUiState> = new Set(['queued', 'syncing'])
+const POLL_MS = 2_000
 
 /** All server data goes through TanStack Query; the client computes no business metrics. */
 export function useDashboard() {
@@ -8,6 +13,8 @@ export function useDashboard() {
   return useQuery({
     queryKey: ['dashboard', workspace.id, days],
     queryFn: () => api.dashboard(workspace.id, { days }),
+    refetchInterval: (q) =>
+      q.state.data?.connections.some((c) => IN_FLIGHT.has(c.syncState)) ? POLL_MS : false,
   })
 }
 
@@ -51,11 +58,32 @@ export function useDataQuality() {
   })
 }
 
+const anyInFlight = (data: ConnectionsDto | undefined) =>
+  data?.connections.some((c) => IN_FLIGHT.has(c.syncState)) ?? false
+
 export function useConnections() {
   const { workspace } = useWorkspace()
   return useQuery({
     queryKey: ['connections', workspace.id],
     queryFn: () => api.connections(workspace.id),
+    refetchInterval: (q) => (anyInFlight(q.state.data) ? POLL_MS : false),
+  })
+}
+
+export function useConnection(connectionId: string) {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useQuery({
+    queryKey: ['connection', workspace.id, connectionId],
+    queryFn: async () => {
+      const detail = await api.connection(workspace.id, connectionId)
+      // A finished sync changes every derived view.
+      if (!IN_FLIGHT.has(detail.connection.syncState))
+        void client.invalidateQueries({ queryKey: ['dashboard', workspace.id] })
+      return detail
+    },
+    refetchInterval: (q) =>
+      q.state.data && IN_FLIGHT.has(q.state.data.connection.syncState) ? POLL_MS : false,
   })
 }
 

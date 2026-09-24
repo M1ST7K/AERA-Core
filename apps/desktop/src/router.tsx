@@ -7,6 +7,9 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router'
+import { useSyncExternalStore } from 'react'
+import { getSessionState, logout, subscribeSession } from './api'
+import { ConnectionDetailPage } from './pages/ConnectionDetail'
 import { CustomersPage } from './pages/Customers'
 import { DataQualityPage } from './pages/DataQuality'
 import { FunnelPage } from './pages/Funnel'
@@ -15,6 +18,7 @@ import { IntegrationsPage } from './pages/Integrations'
 import { OverviewPage } from './pages/Overview'
 import { RevenuePage } from './pages/Revenue'
 import { SettingsPage } from './pages/Settings'
+import { SourceWizardPage } from './pages/SourceWizard'
 import { SourcesPage } from './pages/Sources'
 import { PERIOD_OPTIONS, useWorkspace, type PeriodDays } from './state'
 
@@ -32,7 +36,8 @@ const NAV = [
 
 function Layout() {
   const { t } = useI18n()
-  const { workspace, days, setDays } = useWorkspace()
+  const { workspace, workspaces, selectWorkspace, days, setDays } = useWorkspace()
+  const session = useSyncExternalStore(subscribeSession, getSessionState)
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -47,13 +52,37 @@ function Layout() {
               to={item.to}
               className="nav__item"
               activeProps={{ className: 'nav__item is-active' }}
-              activeOptions={{ exact: true }}
+              activeOptions={{ exact: item.to === '/' }}
             >
               {t(item.key)}
             </Link>
           ))}
         </nav>
-        <div className="sidebar__foot aera-muted">{workspace.name}</div>
+        <div className="sidebar__foot">
+          {workspaces.length > 1 ? (
+            <select
+              aria-label={t('settings.workspace')}
+              value={workspace.id}
+              onChange={(e) => selectWorkspace(e.target.value)}
+            >
+              {workspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.isDemo ? `${w.name} · ${t('workspace.demo')}` : w.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="aera-muted">{workspace.name}</div>
+          )}
+          {session.status === 'signed_in' && (
+            <div className="sidebar__user">
+              <span className="aera-muted">{session.user.email ?? session.user.displayName}</span>
+              <button type="button" className="link-button" onClick={() => void logout()}>
+                {t('auth.logout')}
+              </button>
+            </div>
+          )}
+        </div>
       </aside>
       <div className="main">
         <header className="topbar">
@@ -81,6 +110,12 @@ function Layout() {
 const rootRoute = createRootRoute({ component: Layout })
 const getParentRoute = () => rootRoute
 
+export const connectionRoute = createRoute({
+  getParentRoute,
+  path: '/integrations/$connectionId',
+  component: ConnectionDetailPage,
+})
+
 const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute, path: '/', component: OverviewPage }),
   createRoute({ getParentRoute, path: '/funnel', component: FunnelPage }),
@@ -90,6 +125,8 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute, path: '/insights', component: InsightsPage }),
   createRoute({ getParentRoute, path: '/data-quality', component: DataQualityPage }),
   createRoute({ getParentRoute, path: '/integrations', component: IntegrationsPage }),
+  createRoute({ getParentRoute, path: '/integrations/new', component: SourceWizardPage }),
+  connectionRoute,
   createRoute({ getParentRoute, path: '/settings', component: SettingsPage }),
 ])
 

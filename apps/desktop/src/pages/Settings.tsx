@@ -1,8 +1,13 @@
+import { ApiError } from '@aera/api-client'
 import { Card, useI18n } from '@aera/ui'
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { API_URL } from '../api'
+import { API_URL, api } from '../api'
+import { hasSecureStore } from '../secure-store'
 import { useWorkspace } from '../state'
 import { PageHeader } from './common'
+import { ExpectedSourcesPicker } from './CreateWorkspace'
+import { FieldError } from './form'
 
 async function appVersion(): Promise<string | null> {
   if (!('__TAURI_INTERNALS__' in window)) return null
@@ -13,12 +18,30 @@ async function appVersion(): Promise<string | null> {
 export function SettingsPage() {
   const { t } = useI18n()
   const { workspace } = useWorkspace()
+  const client = useQueryClient()
   const [version, setVersion] = useState<string | null>(null)
+  const [expected, setExpected] = useState(workspace.expectedBusinessSources ?? 1)
+  const [error, setError] = useState<string | undefined>()
+  const [saved, setSaved] = useState(false)
   useEffect(() => {
     void appVersion()
       .then(setVersion)
       .catch(() => setVersion(null))
   }, [])
+  const saveExpected = async (n: number) => {
+    setExpected(n)
+    setSaved(false)
+    setError(undefined)
+    try {
+      await api.updateWorkspace(workspace.id, { expectedBusinessSources: n })
+      await client.invalidateQueries({ queryKey: ['me'] })
+      setSaved(true)
+    } catch (e) {
+      setError(
+        e instanceof ApiError ? (e.fields['expectedBusinessSources'] ?? e.code) : 'errors.generic',
+      )
+    }
+  }
   const rows: Array<[string, string]> = [
     [t('settings.workspace'), workspace.name],
     [t('settings.currency'), workspace.baseCurrency],
@@ -26,6 +49,10 @@ export function SettingsPage() {
     [t('settings.role'), t(`role.${workspace.role}`)],
     [t('settings.api'), API_URL],
     [t('settings.version'), version ?? 'web'],
+    [
+      t('settings.session'),
+      hasSecureStore() ? t('auth.persistence.desktop') : t('auth.persistence.browser'),
+    ],
   ]
   return (
     <div className="page">
@@ -42,6 +69,24 @@ export function SettingsPage() {
           </tbody>
         </table>
       </Card>
+      {!workspace.isDemo && (
+        <Card title={t('onboarding.expected')}>
+          {workspace.role === 'owner' ? (
+            <>
+              <ExpectedSourcesPicker
+                value={expected}
+                max={workspace.maxBusinessSources}
+                onChange={(n) => void saveExpected(n)}
+              />
+              <FieldError code={error} />
+              {saved && <p className="aera-muted">{t('settings.saved')}</p>}
+            </>
+          ) : (
+            <p>{workspace.expectedBusinessSources ?? '—'}</p>
+          )}
+          <p className="aera-muted note">{t('onboarding.expectedHint')}</p>
+        </Card>
+      )}
       <Card>
         <p className="note">{t('settings.security')}</p>
       </Card>

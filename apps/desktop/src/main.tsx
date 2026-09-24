@@ -3,29 +3,28 @@ import './app.css'
 import { Card, EmptyState, I18nProvider, Spinner, useI18n } from '@aera/ui'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
-import { StrictMode } from 'react'
+import { StrictMode, useEffect, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { API_URL, api, ensureSession } from './api'
+import { API_URL, api, getSessionState, restoreSession, subscribeSession } from './api'
+import { AuthScreen } from './pages/Auth'
+import { CreateWorkspaceScreen } from './pages/CreateWorkspace'
 import { router } from './router'
 import { WorkspaceProvider } from './state'
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 60_000, retry: 1, refetchOnWindowFocus: false } },
+  defaultOptions: { queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false } },
 })
 
-function Boot() {
+// Nothing from a previous account may stay in memory after sign-out.
+subscribeSession(() => {
+  if (getSessionState().status !== 'signed_in') queryClient.clear()
+})
+
+function WorkspaceGate({ userId }: { userId: string }) {
   const { t } = useI18n()
-  const me = useQuery({
-    queryKey: ['me'],
-    queryFn: async () => {
-      await ensureSession()
-      return api.me()
-    },
-    retry: 0,
-  })
+  const me = useQuery({ queryKey: ['me', userId], queryFn: () => api.me(), retry: 0 })
   if (me.isPending) return <Spinner label={t('app.loading')} />
-  const workspace = me.data?.workspaces[0]
-  if (me.isError || !workspace) {
+  if (me.isError) {
     return (
       <div className="boot-error">
         <Card>
@@ -42,18 +41,31 @@ function Boot() {
       </div>
     )
   }
+  if (me.data.workspaces.length === 0)
+    return <CreateWorkspaceScreen onCreated={() => void me.refetch()} />
   return (
-    <WorkspaceProvider workspace={workspace}>
+    <WorkspaceProvider workspaces={me.data.workspaces}>
       <RouterProvider router={router} />
     </WorkspaceProvider>
   )
+}
+
+function Root() {
+  const { t } = useI18n()
+  const session = useSyncExternalStore(subscribeSession, getSessionState)
+  useEffect(() => {
+    void restoreSession()
+  }, [])
+  if (session.status === 'restoring') return <Spinner label={t('auth.restoring')} />
+  if (session.status === 'signed_out') return <AuthScreen reason={session.reason} />
+  return <WorkspaceGate userId={session.user.id} />
 }
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <I18nProvider>
       <QueryClientProvider client={queryClient}>
-        <Boot />
+        <Root />
       </QueryClientProvider>
     </I18nProvider>
   </StrictMode>,

@@ -102,6 +102,9 @@ importers:
       '@aera/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@aera/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@aera/ui':
         specifier: workspace:*
         version: link:../../packages/ui

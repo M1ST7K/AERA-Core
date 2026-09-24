@@ -1,0 +1,346 @@
+import { ApiError } from '@aera/api-client'
+import type { MappingImpactDto, StatusMapsDto } from '@aera/contracts'
+import { MAPPABLE_STATES, type CanonicalType, type OutcomeState } from '@aera/domain'
+import { Card, SeverityBadge, StatusPill, formatAgo, useI18n } from '@aera/ui'
+import { useQueryClient } from '@tanstack/react-query'
+import { Link, useParams } from '@tanstack/react-router'
+import { useState } from 'react'
+import { api } from '../api'
+import { useConnection, useSyncConnection } from '../queries'
+import { useWorkspace } from '../state'
+import { PageHeader, QueryView, SyncStateBadge } from './common'
+import { FieldError } from './form'
+
+function StatusMappingEditor({
+  connectionId,
+  version,
+  fieldMaps,
+  statusMaps,
+}: {
+  connectionId: string
+  version: number
+  fieldMaps: NonNullable<Parameters<typeof api.previewMapping>[2]>['fieldMaps']
+  statusMaps: StatusMapsDto
+}) {
+  const { t } = useI18n()
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  const [draft, setDraft] = useState<StatusMapsDto>(statusMaps)
+  const [impact, setImpact] = useState<MappingImpactDto | null>(null)
+  const [confirmed, setConfirmed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
+
+  const natives = (type: string) =>
+    [
+      ...new Set([...Object.keys(draft[type] ?? {}), ...(impact?.validation.statuses[type] ?? [])]),
+    ].sort()
+  const types = [
+    ...new Set([...Object.keys(draft), ...Object.keys(impact?.validation.statuses ?? {})]),
+  ]
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await action()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.messageKey : 'errors.generic')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const preview = () =>
+    run(async () => {
+      setConfirmed(false)
+      setSaved(null)
+      setImpact(
+        await api.previewMapping(workspace.id, connectionId, { fieldMaps, statusMaps: draft }),
+      )
+    })
+
+  const save = () =>
+    run(async () => {
+      const result = await api.updateMapping(workspace.id, connectionId, {
+        baseVersion: version,
+        fieldMaps,
+        statusMaps: draft,
+        confirmHistoricalChange: confirmed,
+      })
+      setImpact(null)
+      setSaved(
+        result.reprocessJobId
+          ? t('mapping.savedReprocess', { version: result.version })
+          : t('mapping.saved', { version: result.version }),
+      )
+      await client.invalidateQueries()
+    })
+
+  return (
+    <div className="form">
+      {types.map((type) => (
+        <table className="aera-table" key={type}>
+          <thead>
+            <tr>
+              <th>
+                {t(`entity.${type}`)} · {t('map.nativeStatus')}
+              </th>
+              <th>{t('map.canonicalState')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {natives(type).map((native) => (
+              <tr key={native}>
+                <td>
+                  <code>{native}</code>
+                </td>
+                <td>
+                  <select
+                    value={draft[type]?.[native] ?? ''}
+                    onChange={(e) => {
+                      const byType = { ...(draft[type] ?? {}) }
+                      if (e.target.value) byType[native] = e.target.value as OutcomeState
+                      else delete byType[native]
+                      setDraft({ ...draft, [type]: byType })
+                      setImpact(null)
+                    }}
+                    data-testid={`edit-status-${type}-${native}`}
+                  >
+                    <option value="">{t('map.unmapped')}</option>
+                    {(MAPPABLE_STATES[type as CanonicalType] ?? []).map((s) => (
+                      <option key={s} value={s}>
+                        {t(`state.${s}`)}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ))}
+      <div className="row-gap">
+        <button
+          type="button"
+          className="aera-button aera-button--secondary"
+          onClick={() => void preview()}
+          disabled={busy}
+          data-testid="preview-mapping"
+        >
+          {t('mapping.preview')}
+        </button>
+      </div>
+      {impact && (
+        <div className="impact" data-testid="mapping-impact">
+          {impact.changes.length === 0 ? (
+            <p className="aera-muted">{t('mapping.noChanges')}</p>
+          ) : (
+            <>
+              <ul>
+                {impact.changes.map((c) => (
+                  <li key={`${c.scope}.${c.resourceOrType}.${c.field}`}>
+                    {c.scope === 'status'
+                      ? `${t(`entity.${c.resourceOrType}`)} «${c.field}»`
+                      : `${c.resourceOrType}.${c.field}`}
+                    : {c.before ? (c.scope === 'status' ? t(`state.${c.before}`) : c.before) : '—'}{' '}
+                    → {c.after ? (c.scope === 'status' ? t(`state.${c.after}`) : c.after) : '—'}
+                  </li>
+                ))}
+              </ul>
+              <p>{t('mapping.affected', { count: impact.affectedRecords })}</p>
+              {impact.validation.issues
+                .filter((i) => i.severity === 'error')
+                .map((i) => (
+                  <FieldError key={`${i.resource}${i.field}`} code={i.code} />
+                ))}
+              {impact.changesHistoricalSemantics && (
+                <label className="confirm">
+                  <input
+                    type="checkbox"
+                    checked={confirmed}
+                    onChange={(e) => setConfirmed(e.target.checked)}
+                    data-testid="confirm-historical"
+                  />
+                  {t('mapping.confirm', { count: impact.affectedRecords })}
+                </label>
+              )}
+              <button
+                type="button"
+                className="aera-button"
+                disabled={
+                  busy ||
+                  !impact.validation.valid ||
+                  (impact.changesHistoricalSemantics && !confirmed)
+                }
+                onClick={() => void save()}
+                data-testid="save-mapping"
+              >
+                {t('mapping.save', { version: version + 1 })}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {saved && <p className="test-result test-result--good">{saved}</p>}
+      {error && <div className="form-error">{t(error)}</div>}
+    </div>
+  )
+}
+
+export function ConnectionDetailPage() {
+  const { t } = useI18n()
+  const { connectionId } = useParams({ strict: false }) as { connectionId: string }
+  const { workspace } = useWorkspace()
+  const query = useConnection(connectionId)
+  const sync = useSyncConnection()
+  const canManage = workspace.role !== 'viewer'
+  return (
+    <QueryView query={query}>
+      {(d) => {
+        const c = d.connection
+        const now = new Date()
+        return (
+          <div className="page">
+            <PageHeader title={c.displayName}>
+              <Link to="/integrations" className="aera-button aera-button--secondary">
+                ← {t('nav.integrations')}
+              </Link>
+              {canManage && (
+                <button
+                  type="button"
+                  className="aera-button"
+                  onClick={() => sync.mutate(c.id)}
+                  disabled={sync.isPending}
+                  data-testid="sync-now"
+                >
+                  {t('integrations.syncNow')}
+                </button>
+              )}
+            </PageHeader>
+            <div className="grid-2">
+              <Card title={t('detail.health')}>
+                <div className="kv">
+                  <span>{t('detail.status')}</span>
+                  <span>
+                    <StatusPill status={c.status} stale={c.stale} />{' '}
+                    <SyncStateBadge state={c.syncState} />
+                  </span>
+                  <span>{t('detail.lastSync')}</span>
+                  <strong>{formatAgo(c.lastSyncAt, now, t) ?? t('integrations.never')}</strong>
+                  <span>{t('detail.records')}</span>
+                  <strong>{c.recordCount}</strong>
+                  <span>{t('detail.errors')}</span>
+                  <strong>
+                    {c.lastErrorCode
+                      ? `${c.errorCount} · ${t(`sync.error.${c.lastErrorCode}`)}`
+                      : '—'}
+                  </strong>
+                </div>
+                <p className="aera-muted note">{t(`sync.help.${c.syncState}`)}</p>
+              </Card>
+              {d.source && (
+                <Card title={t('detail.source')}>
+                  <div className="kv">
+                    <span>{t('wizard.baseUrl')}</span>
+                    <strong>{d.source.baseUrl}</strong>
+                    <span>{t('wizard.authKind')}</span>
+                    <strong>
+                      {t(`wizard.auth.${d.source.authKind}`)}
+                      {d.source.headerName ? ` (${d.source.headerName})` : ''} · ••••••
+                    </strong>
+                    <span>{t('wizard.step.resources')}</span>
+                    <strong>
+                      {d.source.resources
+                        .map((r) => `${r.key} (${t(`entity.${r.entityType}`)})`)
+                        .join(', ')}
+                    </strong>
+                    {d.linkRules.length > 0 && (
+                      <>
+                        <span>{t('map.links')}</span>
+                        <strong>
+                          {d.linkRules
+                            .map((l) => `${l.field} → ${l.toProviderEntityType}`)
+                            .join(', ')}
+                        </strong>
+                      </>
+                    )}
+                  </div>
+                  <p className="aera-muted note">{t('settings.security')}</p>
+                </Card>
+              )}
+            </div>
+            <Card title={t('detail.jobs')}>
+              <table className="aera-table" data-testid="jobs">
+                <thead>
+                  <tr>
+                    <th>{t('job.kind')}</th>
+                    <th>{t('job.state')}</th>
+                    <th className="num">{t('job.fetched')}</th>
+                    <th className="num">{t('job.normalized')}</th>
+                    <th>{t('job.warnings')}</th>
+                    <th>{t('job.finished')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.jobs.map((job) => (
+                    <tr key={job.id}>
+                      <td>{t(`job.kind.${job.kind}`)}</td>
+                      <td>
+                        {t(`job.state.${job.state}`)}
+                        {job.errorCode ? ` · ${t(`sync.error.${job.errorCode}`)}` : ''}
+                        {job.nextRetryAt
+                          ? ` · ${t('job.retryAt', { at: new Date(job.nextRetryAt).toLocaleTimeString('ru-RU') })}`
+                          : ''}
+                      </td>
+                      <td className="num">{job.recordsFetched}</td>
+                      <td className="num">{job.recordsNormalized}</td>
+                      <td>{job.warnings.map((w) => t(`warning.${w}`)).join(', ') || '—'}</td>
+                      <td>
+                        {job.finishedAt ? new Date(job.finishedAt).toLocaleString('ru-RU') : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Card>
+            {d.mapping && (
+              <Card title={t('detail.mapping', { version: d.mapping.version })}>
+                <p className="aera-muted note">
+                  {t('detail.mappingHistory')}:{' '}
+                  {d.mappingHistory
+                    .map((m) => `v${m.version} · ${new Date(m.createdAt).toLocaleString('ru-RU')}`)
+                    .join('; ')}
+                </p>
+                {canManage ? (
+                  <StatusMappingEditor
+                    key={d.mapping.version}
+                    connectionId={c.id}
+                    version={d.mapping.version}
+                    fieldMaps={d.mapping.fieldMaps}
+                    statusMaps={d.mapping.statusMaps}
+                  />
+                ) : (
+                  <pre className="raw-json">{JSON.stringify(d.mapping.statusMaps, null, 2)}</pre>
+                )}
+              </Card>
+            )}
+            {d.issues.length > 0 && (
+              <Card title={t('dq.title')}>
+                <ul className="issue-list">
+                  {d.issues.map((i) => (
+                    <li key={i.id}>
+                      <SeverityBadge severity={i.severity} /> {t(i.messageKey, i.messageParams)} ·{' '}
+                      <span className="aera-muted">{t(i.recommendedActionKey)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
+          </div>
+        )
+      }}
+    </QueryView>
+  )
+}

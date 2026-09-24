@@ -1,21 +1,133 @@
-import { createApiClient } from '@aera/api-client'
+import { ApiError, createApiClient } from '@aera/api-client'
+import type { AuthSessionDto, UserDto } from '@aera/contracts'
+import { clearRefreshToken, loadRefreshToken, saveRefreshToken } from './secure-store'
 
 export const API_URL: string = import.meta.env.VITE_AERA_API_URL ?? 'http://localhost:8787/v1'
+export const APP_CLIENT = `desktop/${import.meta.env.VITE_AERA_VERSION ?? '0.1.0'}`
 
-/**
- * The session token lives in memory only — never in localStorage (blueprint §58). Production
- * builds persist the refresh credential in the Windows Credential Manager via the shell.
- */
-let token: string | null = null
+export type SignedOutReason = 'expired' | 'revoked' | 'logged_out' | 'unavailable'
 
-export const api = createApiClient({ baseUrl: API_URL, getToken: () => token })
+export type SessionState =
+  | { status: 'restoring' }
+  | { status: 'signed_out'; reason: SignedOutReason | null }
+  | { status: 'signed_in'; user: UserDto }
 
-export async function ensureSession(): Promise<void> {
-  if (token) return
-  const session = await api.demoSession()
-  token = session.accessToken
+/** Access token: memory only. Refresh token: memory + OS credential store (see secure-store). */
+let accessToken: string | null = null
+let refreshToken: string | null = null
+let state: SessionState = { status: 'restoring' }
+const listeners = new Set<() => void>()
+let refreshing: Promise<boolean> | null = null
+
+function setState(next: SessionState) {
+  state = next
+  for (const listener of listeners) listener()
 }
 
-export function clearSession(): void {
-  token = null
+export function subscribeSession(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+export const getSessionState = (): SessionState => state
+
+async function adopt(session: AuthSessionDto): Promise<void> {
+  accessToken = session.accessToken
+  refreshToken = session.refreshToken
+  await saveRefreshToken(session.refreshToken)
+  setState({ status: 'signed_in', user: session.user })
+}
+
+async function signOut(reason: SignedOutReason | null): Promise<void> {
+  accessToken = null
+  refreshToken = null
+  await clearRefreshToken().catch(() => undefined)
+  setState({ status: 'signed_out', reason })
+}
+
+const reasonFor = (error: unknown): SignedOutReason =>
+  error instanceof ApiError
+    ? error.code === 'SESSION_REVOKED' || error.code === 'REFRESH_TOKEN_REUSED'
+      ? 'revoked'
+      : 'expired'
+    : 'unavailable'
+
+/** One refresh at a time: concurrent 401s wait for the same rotation. */
+function refreshSession(): Promise<boolean> {
+  refreshing ??= (async () => {
+    const token = refreshToken
+    if (!token) return false
+    try {
+      await adopt(await api.refresh(token))
+      return true
+    } catch (error) {
+      await signOut(reasonFor(error))
+      return false
+    } finally {
+      refreshing = null
+    }
+  })()
+  return refreshing
+}
+
+export const api = createApiClient({
+  baseUrl: API_URL,
+  client: APP_CLIENT,
+  getToken: () => accessToken,
+  onUnauthorized: async (error) => {
+    if (error.code === 'ACCESS_TOKEN_EXPIRED') return refreshSession()
+    await signOut(reasonFor(error))
+    return false
+  },
+})
+
+let restoring: Promise<void> | null = null
+
+/**
+ * App start: restore the session from the OS credential store, if one was kept. Idempotent
+ * while in flight, because presenting one refresh token twice would look like a replay.
+ */
+export function restoreSession(): Promise<void> {
+  if (state.status === 'signed_in') return Promise.resolve()
+  restoring ??= doRestore().finally(() => {
+    restoring = null
+  })
+  return restoring
+}
+
+async function doRestore(): Promise<void> {
+  const stored = await loadRefreshToken().catch(() => null)
+  if (!stored) {
+    setState({ status: 'signed_out', reason: null })
+    return
+  }
+  refreshToken = stored
+  try {
+    await adopt(await api.refresh(stored))
+  } catch (error) {
+    if (error instanceof ApiError) await signOut(reasonFor(error))
+    else {
+      // Server unreachable: keep the stored token for the next attempt.
+      refreshToken = null
+      accessToken = null
+      setState({ status: 'signed_out', reason: 'unavailable' })
+    }
+  }
+}
+
+export async function login(email: string, password: string): Promise<void> {
+  await adopt(await api.login({ email, password }))
+}
+
+export async function register(email: string, password: string, displayName: string) {
+  await adopt(await api.register({ email, password, displayName }))
+}
+
+export async function openDemo(): Promise<void> {
+  await adopt(await api.demoSession())
+}
+
+export async function logout(): Promise<void> {
+  await api.logout(refreshToken).catch(() => undefined)
+  await signOut('logged_out')
 }

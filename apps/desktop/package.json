@@ -12,6 +12,7 @@
   "dependencies": {
     "@aera/api-client": "workspace:*",
     "@aera/contracts": "workspace:*",
+    "@aera/domain": "workspace:*",
     "@aera/ui": "workspace:*",
     "@tanstack/react-query": "^5.103.2",
     "@tanstack/react-router": "^1.170.39",

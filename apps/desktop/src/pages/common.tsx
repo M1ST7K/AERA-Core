@@ -1,5 +1,5 @@
 import { ApiError } from '@aera/api-client'
-import type { InsightDto, SourceRowDto } from '@aera/contracts'
+import type { InsightDto, SourceRowDto, SyncUiState } from '@aera/contracts'
 import {
   Card,
   EmptyState,
@@ -40,6 +40,15 @@ export function QueryView<T>({
     )
   }
   return <>{children(query.data)}</>
+}
+
+export function SyncStateBadge({ state }: { state: SyncUiState }) {
+  const { t } = useI18n()
+  return (
+    <span className={`sync-state sync-state--${state}`} data-testid={`sync-state-${state}`}>
+      {t(`sync.${state}`)}
+    </span>
+  )
 }
 
 export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {

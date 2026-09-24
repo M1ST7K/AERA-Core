@@ -2,7 +2,11 @@ import { Card, MetricCard, useI18n } from '@aera/ui'
 import { useRevenue } from '../queries'
 import { PageHeader, QueryView } from './common'
 
-const CUSTOMER_METRICS = new Set(['repeat_customer_rate', 'avg_verified_revenue_per_completed'])
+const CUSTOMER_METRICS = new Set([
+  'customers',
+  'repeat_customer_rate',
+  'avg_verified_revenue_per_completed',
+])
 
 export function CustomersPage() {
   const { t } = useI18n()
