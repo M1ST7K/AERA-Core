@@ -34,7 +34,7 @@ export class IntegrationRuntime {
   readonly store: TenantStore
   readonly vault: CredentialVault
   private readonly connectors = new Map<string, ConnectorDefinition>()
-  private readonly resolver?: ConnectorResolver
+  private readonly resolver: ConnectorResolver | undefined
   private readonly now: () => Date
   private readonly logger: ConnectorLogger
 
@@ -101,17 +101,24 @@ export class IntegrationRuntime {
       health: { status: 'syncing', errorCount: 0 },
       createdAt: at,
     }
-    await this.vault.put(
-      repo,
-      {
-        workspaceId: repo.workspaceId,
-        connectionId: connection.id,
-        providerKey: connection.providerKey,
-      },
-      input.credentials,
-      at,
-    )
+    // The credential row references the connection row, so the connection is written first and
+    // rolled back if the credential cannot be stored.
     await repo.saveConnection(connection)
+    try {
+      await this.vault.put(
+        repo,
+        {
+          workspaceId: repo.workspaceId,
+          connectionId: connection.id,
+          providerKey: connection.providerKey,
+        },
+        input.credentials,
+        at,
+      )
+    } catch (error) {
+      await repo.removeConnection(connection.id)
+      throw error
+    }
     this.bindConnector(connection.id, input.connector)
     await repo.appendAudit({
       id: randomUUID(),
@@ -131,7 +138,9 @@ export class IntegrationRuntime {
     actorId: string,
   ): Promise<void> {
     const connection = await repo.getConnection(connectionId)
-    const connector = connection ? this.connectors.get(connectionId) ?? this.resolver?.(connection) : undefined
+    const connector = connection
+      ? (this.connectors.get(connectionId) ?? this.resolver?.(connection))
+      : undefined
     if (!connection) return
     if (connector?.unregisterWebhooks) {
       await connector
