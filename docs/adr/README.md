@@ -12,5 +12,7 @@
 - [ADR-010: PostgreSQL with workspace-scoped repositories](ADR-010-postgresql-tenancy.md)
 - [ADR-011: Read-only integrations in the MVP](ADR-011-read-only-mvp-integrations.md)
 - [ADR-012: Code signing and updater strategy](ADR-012-updater-signing-strategy.md)
+- [ADR-013: Universal REST Connector v1](ADR-013-universal-rest-connector.md)
+- [ADR-014: Rotating desktop sessions behind a vendor-neutral auth boundary](ADR-014-rotating-desktop-sessions.md)
 
 Every major deviation from the blueprint requires a new ADR.
