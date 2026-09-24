@@ -49,6 +49,7 @@
       "addConnectionPersistsConnectionThenCiphertext": "superseded by atomic bundle: raw-table counts 1/1/1, decrypts with a fresh vault",
       "addConnectionNoOrphanOnCredentialFailure": "superseded: mismatched sealed connectionId and encryption failure both leave 0/0/0 (connection, credential, audit)",
       "addConnectionAtomicBundle": "pass (PGlite + memory): seal then one transaction; duplicate id does not upsert; bindConnector only after commit",
+      "businessSourceSlotsAtomic": "pass: createConnectionBundle re-reads maxBusinessConnections under advisory lock, assigns next business position, throws ENTITLEMENT_EXCEEDED at 4/3; auxiliary unlimited; same provider twice allowed; PGlite+memory sequential; memory 20-way race; real PG two-pool 20-way race exactly one winner, positions {1,2,3}, no partial loser rows",
       "registryResolutionAfterRestart": "pass",
       "claimSyncJobsQueuedAndRateLimited": "pass",
       "enqueueDoesNotResetClaimedJob": "pass",
@@ -97,6 +98,8 @@
       "advisoryLockEnqueue": "restored pg_advisory_xact_lock per (workspace, connection, kind) before INSERT ... ON CONFLICT DO NOTHING; unique index kept as backstop",
       "ciRealPostgresSuite": "ci.yml checks job has a disposable postgres:16 service (db aera_ci_race, user aera_ci, pg_isready health check); pnpm test runs with AERA_TEST_DATABASE_URL + AERA_REQUIRE_REAL_PG=1 so the race suite cannot silently skip; PGlite migration step kept. Validated locally only (actionlint + CI env emulation); not yet run on GitHub (billing)",
       "atomicConnectionCreation": "pass: CredentialVault.seal then createConnectionBundle (one Postgres transaction / memory all-or-nothing); addConnection no compensating delete; bindConnector after commit; PGlite 1/1/1 success, 0/0/0 on mismatch and encryption failure, duplicate id not upserted; memory parity",
+      "businessSourceSlotRace": "pass: advisory lock aera:business-source-slots:<workspaceId>; DB count is authoritative; 20 concurrent creates from two pools after seeding 2 yield exactly 1 success and 3 business sources",
+      "verifyFoundationScript": "pnpm verify:foundation (scripts/verify-foundation.sh); --release / AERA_VERIFY_RELEASE=1 fails dirty worktree; AERA_TEST_DATABASE_URL sets AERA_REQUIRE_REAL_PG=1",
       "saveSyncJob": "unfenced by contract; no production callers; leased code uses renewSyncJobLease/updateLeasedSyncJob"
     },
     "lastLocalVerification": {
@@ -104,9 +107,9 @@
       "formatCheck": "ok",
       "lint": "ok",
       "typecheck": "ok",
-      "test": "15 files, 235 passed, 3 skipped (real-PG suite + CI guard)",
-      "testWithRealPostgres": "not re-run this pass; CI env emulation covers real PG",
-      "ciEnvEmulation": "AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race AERA_REQUIRE_REAL_PG=1 pnpm test on local PostgreSQL 16.15: 15 files, 238 passed, 0 skipped",
+      "test": "15 files, 238 passed, 4 skipped without AERA_TEST_DATABASE_URL",
+      "testWithRealPostgres": "covered by verify:foundation",
+      "ciEnvEmulation": "AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race pnpm verify:foundation: SHA ff0fafe56b58cbaecff2f56155de826601325f00 start/end; 15 files, 242 passed, 0 skipped; contracts 97",
       "actionlint": "1.7.12, clean on .github/workflows/*.yml",
       "contracts": "3 files, 97 passed",
       "buildDesktop": "ok",
@@ -114,7 +117,7 @@
       "freshPgliteMigrate": "ok (0000-0004)",
       "freshPostgresMigrate": "ok (5 migrations; lease_owner, sync_jobs_one_active_idx, sync_jobs_due_idx present)"
     },
-    "githubActions": "still blocked by billing: runs 35992264871 (CI) and 35992264988 (Desktop Windows build) after atomic-connection commits not started on 2026-09-24"
+    "githubActions": "still blocked by billing: runs 35995358651 (CI) and 35995358656 (Desktop Windows build) after business-slot commits not started on 2026-09-24"
   },
   "blockers": [
     {

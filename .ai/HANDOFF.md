@@ -8,29 +8,31 @@ including the additional checks from the second review comment (items 11–14) a
 production-queue requirements from the fourth (items 15–18) and the stale-worker fencing
 follow-up from the fifth on head `825442c` (items 19–20) and the periodic lease heartbeat from
 the sixth (item 21), the CI real-PostgreSQL service from the seventh (item 22), and atomic
-connection creation from the eighth (item 23). The earlier compensating-delete path (item 2)
-is replaced by a single transaction. Local verification is green; **GitHub Actions has not
-run** (see blockers).
+connection creation from the eighth (item 23), and atomic business-source slots from the
+ninth (item 24). The earlier compensating-delete path (item 2) is replaced by a single
+transaction that also enforces the 3-business-source entitlement. Local verification is
+green; **GitHub Actions has not run** (see blockers). Use `pnpm verify:foundation` (with
+`AERA_TEST_DATABASE_URL` set) as the local gate.
 
 ### Commands and results (local, Linux, Node 22, pnpm 10.33.3, Rust 1.98.1)
 
-| Command                                                                                                                            | Result                                                     |
-| ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `pnpm install --frozen-lockfile`                                                                                                   | ok, lockfile up to date                                    |
-| `pnpm format:check`                                                                                                                | ok (was failing on 10 files at `d85914b`)                  |
-| `pnpm lint`                                                                                                                        | ok, 0 warnings                                             |
-| `pnpm typecheck`                                                                                                                   | ok (was failing in `@aera/worker` at `d85914b`)            |
-| `pnpm test`                                                                                                                        | 15 files, 235 passed, 3 skipped (real-PG suite + CI guard) |
-| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)                                                 | not re-run this pass (CI env emulation below covers real PG) |
-| CI env emulation: `AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race AERA_REQUIRE_REAL_PG=1 pnpm test` | 15 files, 238 passed, 0 skipped                            |
-| `actionlint` 1.7.12 on `.github/workflows/*.yml`                                                                                   | clean                                                      |
-| `pnpm test:contracts`                                                                                                              | 3 files, 97 tests passed                                   |
-| `AERA_PGLITE_DIR=/tmp/fresh-… pnpm db:migrate` (fresh directory)                                                                   | ok, migrations 0000–0004 applied                           |
-| `DATABASE_URL=postgres://…/aera_fresh pnpm db:migrate` (fresh PostgreSQL 16.15 DB)                                                 | ok, 5 migrations; `lease_owner` + both new indexes         |
-| `pnpm build:desktop` / `pnpm build:tracking`                                                                                       | ok (`dist/aera.js` 2.9 kB)                                 |
-| client bundle secret grep (same pattern as `ci.yml`)                                                                               | clean                                                      |
-| `cargo fmt --check` / `cargo clippy --locked -- -D warnings` (in `src-tauri`)                                                      | ok                                                         |
-| `pnpm tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis`                                              | ok, unsigned `AERA_0.1.0_x64-setup.exe` (see STATE)        |
+| Command                                                                                                                          | Result                                                                                     |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `pnpm install --frozen-lockfile`                                                                                                 | ok, lockfile up to date                                                                    |
+| `pnpm format:check`                                                                                                              | ok (was failing on 10 files at `d85914b`)                                                  |
+| `pnpm lint`                                                                                                                      | ok, 0 warnings                                                                             |
+| `pnpm typecheck`                                                                                                                 | ok (was failing in `@aera/worker` at `d85914b`)                                            |
+| `pnpm test`                                                                                                                      | 15 files, 238 passed, 4 skipped (real-PG suite + CI guard)                                 |
+| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)                                               | not re-run this pass (covered by verify:foundation)                                        |
+| CI env emulation / `pnpm verify:foundation` with `AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race` | SHA `ff0fafe`; 15 files, 242 passed, 0 skipped; contracts 97; desktop + tracking builds ok |
+| `actionlint` 1.7.12 on `.github/workflows/*.yml`                                                                                 | clean                                                                                      |
+| `pnpm test:contracts`                                                                                                            | 3 files, 97 tests passed                                                                   |
+| `AERA_PGLITE_DIR=/tmp/fresh-… pnpm db:migrate` (fresh directory)                                                                 | ok, migrations 0000–0004 applied                                                           |
+| `DATABASE_URL=postgres://…/aera_fresh pnpm db:migrate` (fresh PostgreSQL 16.15 DB)                                               | ok, 5 migrations; `lease_owner` + both new indexes                                         |
+| `pnpm build:desktop` / `pnpm build:tracking`                                                                                     | ok (`dist/aera.js` 2.9 kB)                                                                 |
+| client bundle secret grep (same pattern as `ci.yml`)                                                                             | clean                                                                                      |
+| `cargo fmt --check` / `cargo clippy --locked -- -D warnings` (in `src-tauri`)                                                    | ok                                                                                         |
+| `pnpm tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis`                                            | ok, unsigned `AERA_0.1.0_x64-setup.exe` (see STATE)                                        |
 
 PGlite coverage requested in review (all in `packages/integration-runtime/src/store-parity.test.ts`
 and `apps/worker/src/worker.test.ts`):
@@ -264,6 +266,28 @@ renew or write, B completes` — A's renew is rejected, A's succeeded/retry/dead
       - encryption failure before the transaction: 0/0/0.
       - duplicate connection id: existing row is not overwritten; no extra credential/audit.
     - Queue reliability, connectors, and provider-agnostic boundaries were not changed.
+24. **Atomic business-source entitlement (ninth review).** `addConnection` still does a
+    fast `listConnections` + `assertCanAddBusinessConnection` check, but two concurrent
+    requests could both see 2/3 and both insert. The authoritative check is now inside
+    `createConnectionBundle`, in the same transaction as the connection, credential and
+    audit:
+    - Business creates take `pg_advisory_xact_lock(hashtext('aera:business-source-slots:' || workspace_id))`.
+    - After the lock, the workspace `maxBusinessConnections` is re-read and business
+      connections are counted. `count >= max` throws domain `EntitlementError`
+      (`ENTITLEMENT_EXCEEDED`) and rolls back all three rows.
+    - The committed business `position` is `max(existing business position)+1` under that
+      lock; the caller-computed position is ignored.
+    - Auxiliary connections do not take the lock or consume a slot. The same provider may
+      be connected more than once, within the slot limit.
+    - The memory store uses a per-workspace serial queue with the same checks.
+    - Tests: PGlite + memory sequential 0→1→2→3, 4th fails leaving 3/3/3, auxiliary still
+      allowed; memory 20-way race after seeding 2 yields exactly one winner at position 3;
+      real PostgreSQL two-pool 20-way race in `sync-jobs.test.ts` yields one winner, three
+      business rows, unique positions {1,2,3}, no partial loser rows.
+    - Local gate: `pnpm verify:foundation` runs format, lint, typecheck, test, contracts,
+      desktop and tracking builds, prints the git SHA at start and end, sets
+      `AERA_REQUIRE_REAL_PG=1` when `AERA_TEST_DATABASE_URL` is set, and refuses a dirty
+      worktree only with `--release` or `AERA_VERIFY_RELEASE=1`.
 
 Mutation checks (each change reverted after the run):
 
@@ -287,7 +311,7 @@ never provisions demo data.
 1. **GitHub Actions billing** — every job on PR #1 fails in 3–5 s with "recent account payments
    have failed or your spending limit needs to be increased" (re-checked 2026-09-24 on runs
    35983376331 / 35983376372, 35985145862 / 35985145999, 35986897127 / 35986897135, and
-   35992264871 / 35992264988 after the atomic-connection commits: unchanged). CI has **not** passed; the results above are local
+   35992264871 / 35992264988, and 35995358651 / 35995358656 after the business-slot commits: unchanged). CI has **not** passed; the results above are local
    (Cursor cloud VM) only. Fix in GitHub → Settings → Billing and plans, then re-run.
 2. **Code-signing certificate** — `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`.
 
