@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Connector contract suite
+        run: pnpm test:contracts
+      - name: Migrations apply cleanly (PGlite)
+        run: pnpm db:migrate
+        env:
+          AERA_PGLITE_DIR: ${{ runner.temp }}/pglite
+      - name: Build desktop frontend
+        run: pnpm --filter @aera/desktop build
+      - name: Build tracking snippet
+        run: pnpm --filter @aera/tracking build
+      - name: No secrets in client bundles
+        run: |
+          if grep -rEi "whsec_|demo-token|AERA_CREDENTIALS_KEY|BEGIN (RSA |EC )?PRIVATE KEY" apps/desktop/dist apps/tracking/dist; then
+            echo "Client bundle contains secret-like material" >&2
+            exit 1
+          fi
+
+  rust:
+    name: Tauri shell (fmt, clippy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @aera/desktop build
+      - run: cargo fmt --check
+        working-directory: apps/desktop/src-tauri
+      - run: cargo clippy --locked -- -D warnings
+        working-directory: apps/desktop/src-tauri
