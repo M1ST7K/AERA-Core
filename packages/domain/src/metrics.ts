@@ -12,6 +12,7 @@ export type RevenueType = (typeof REVENUE_TYPES)[number]
 /** Blueprint §32. */
 export const TRUST_CLASSES = [
   'VERIFIED',
+  'OBSERVED',
   'ATTRIBUTED',
   'DERIVED',
   'ESTIMATED',
