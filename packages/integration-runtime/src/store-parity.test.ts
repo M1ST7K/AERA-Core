@@ -8,6 +8,7 @@ import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
 import { createPgliteDb, DrizzleTenantStore, type PgliteDb } from '@aera/db'
 import { EntitlementError, MVP_ENTITLEMENTS, type SyncJob } from '@aera/domain'
 import {
+  ConnectionUpdateError,
   enqueueSyncJob,
   MemoryTenantStore,
   type TenantStore,
@@ -188,6 +189,40 @@ async function expectBusinessSourceSlots(
   })
   expect(auxiliary.kind).toBe('auxiliary')
   expect(await counts()).toMatchObject({ business: 3, connections: 4, credentials: 4, audits: 4 })
+}
+
+async function expectSaveConnectionUpdateGuard(
+  repo: WorkspaceRepository,
+  counts: () => Promise<CreationCounts>,
+) {
+  const connections = await repo.listConnections()
+  const auxiliary = connections.find((connection) => connection.kind === 'auxiliary')
+  const business = connections.find((connection) => connection.kind === 'business')
+  expect(auxiliary).toBeTruthy()
+  expect(business).toBeTruthy()
+
+  const before = await counts()
+  const missing = { ...business!, id: 'bypass_new_connection', position: 99 }
+  const missingError = await repo.saveConnection(missing).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(missingError).toBeInstanceOf(ConnectionUpdateError)
+  expect((missingError as ConnectionUpdateError).code).toBe('CONNECTION_NOT_FOUND')
+
+  const kindError = await repo.saveConnection({ ...auxiliary!, kind: 'business' }).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(kindError).toBeInstanceOf(ConnectionUpdateError)
+  expect((kindError as ConnectionUpdateError).code).toBe('IMMUTABLE_CONNECTION_FIELD')
+  expect(await counts()).toEqual(before)
+
+  await repo.saveConnection({
+    ...business!,
+    health: { ...business!.health, status: 'healthy', errorCount: 0 },
+  })
+  expect((await repo.getConnection(business!.id))?.health.status).toBe('healthy')
 }
 
 describe('Postgres tenant store (PGlite)', () => {
@@ -380,6 +415,17 @@ describe('Postgres tenant store (PGlite)', () => {
     await expectBusinessSourceSlots(runtime, repo, () => workspaceCreationCounts(repo.workspaceId))
   })
 
+  it('saveConnection is update-only and cannot bypass the business-source entitlement', async () => {
+    const repo = await newWorkspace('ws_update_guard', 'Update guard')
+    const runtime = new IntegrationRuntime({
+      store: pgStore,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    await expectBusinessSourceSlots(runtime, repo, () => workspaceCreationCounts(repo.workspaceId))
+    await expectSaveConnectionUpdateGuard(repo, () => workspaceCreationCounts(repo.workspaceId))
+  })
+
   it('survives a runtime restart: credentials persist and registry rebuilds the connector', async () => {
     const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
     const before = (await repo.listRecords()).length
@@ -410,6 +456,29 @@ describe('Postgres tenant store (PGlite)', () => {
     expect(m.expected_revenue.trust).not.toBe('VERIFIED')
     expect(m.verified_paid_revenue.value).toBe(memory.current.metrics.verified_paid_revenue.value)
     expect(m.expected_revenue.value).toBe(memory.current.metrics.expected_revenue.value)
+  })
+})
+
+describe('Memory tenant store connection update guard', () => {
+  it('matches the update-only connection contract', async () => {
+    const store = new MemoryTenantStore()
+    await store.createWorkspace({
+      id: 'ws_memory_update_guard',
+      name: 'Memory update guard',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: { ...MVP_ENTITLEMENTS },
+    })
+    const repo = await store.forWorkspace('ws_memory_update_guard')
+    const runtime = new IntegrationRuntime({
+      store,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    await expectBusinessSourceSlots(runtime, repo, () => repoCreationCounts(repo))
+    await expectSaveConnectionUpdateGuard(repo, () => repoCreationCounts(repo))
   })
 })
 
