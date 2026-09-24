@@ -64,6 +64,7 @@ fi
 
 if ! gh api "${ARGS[@]}" --jq .id >/dev/null; then
   echo "publish-commit-status: failed to POST ${CONTEXT} (${STATE}) for ${SHA:0:12} on ${REPO}" >&2
+  echo "publish-commit-status: the authenticated gh identity cannot write commit statuses (needs statuses:write). No status was published." >&2
   exit 1
 fi
 

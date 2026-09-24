@@ -298,7 +298,10 @@ renew or write, B completes` — A's renew is rejected, A's succeeded/retry/dead
       must already exist on GitHub (push first) and the worktree must be clean. `--release`
       also refuses a detached HEAD. `pnpm verify:foundation` stays usable without `gh`.
       Future HOME-PC native Tauri/NSIS smoke should use context `aera/windows-native`
-      (not implemented in this pass).
+      (not implemented in this pass). A Cursor cloud-agent `gh` session may be an
+      integration token without `statuses:write` (HTTP 403); the script then exits
+      before claiming a published result. Run the command from a user `gh` login
+      that can write commit statuses.
 
 Mutation checks (each change reverted after the run):
 
