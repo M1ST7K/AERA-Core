@@ -21,7 +21,7 @@ import {
 } from '@aera/ingestion'
 import { CredentialVault } from './vault'
 
-export type ConnectorResolver = (connection: Connection) => ConnectorDefinition
+export type ConnectorResolver = (connection: Connection) => ConnectorDefinition | undefined
 
 export const noopLogger: ConnectorLogger = { info() {}, warn() {}, error() {} }
 
@@ -33,17 +33,20 @@ export class IntegrationRuntime {
   readonly store: TenantStore
   readonly vault: CredentialVault
   private readonly connectors = new Map<string, ConnectorDefinition>()
+  private readonly resolver?: ConnectorResolver
   private readonly now: () => Date
   private readonly logger: ConnectorLogger
 
   constructor(options: {
     store: TenantStore
     vault?: CredentialVault
+    resolver?: ConnectorResolver
     now?: () => Date
     logger?: ConnectorLogger
   }) {
     this.store = options.store
     this.vault = options.vault ?? new CredentialVault()
+    this.resolver = options.resolver
     this.now = options.now ?? (() => new Date())
     this.logger = options.logger ?? noopLogger
   }
@@ -53,9 +56,12 @@ export class IntegrationRuntime {
     this.connectors.set(connectionId, connector)
   }
 
-  connectorFor(connectionId: string): ConnectorDefinition {
-    const connector = this.connectors.get(connectionId)
-    if (!connector) throw new Error(`No connector bound for connection ${connectionId}`)
+  connectorFor(connection: Connection): ConnectorDefinition {
+    const connector = this.connectors.get(connection.id) ?? this.resolver?.(connection)
+    if (!connector)
+      throw new Error(
+        `No connector registered for provider ${connection.providerKey} (connection ${connection.id})`,
+      )
     return connector
   }
 
@@ -94,7 +100,8 @@ export class IntegrationRuntime {
       health: { status: 'syncing', errorCount: 0 },
       createdAt: at,
     }
-    this.vault.put(
+    await this.vault.put(
+      repo,
       {
         workspaceId: repo.workspaceId,
         connectionId: connection.id,
@@ -122,15 +129,15 @@ export class IntegrationRuntime {
     connectionId: string,
     actorId: string,
   ): Promise<void> {
-    const connector = this.connectors.get(connectionId)
     const connection = await repo.getConnection(connectionId)
+    const connector = connection ? this.connectors.get(connectionId) ?? this.resolver?.(connection) : undefined
     if (!connection) return
     if (connector?.unregisterWebhooks) {
       await connector
         .unregisterWebhooks(await this.contextFor(repo, connection))
         .catch(() => undefined)
     }
-    this.vault.delete({ workspaceId: repo.workspaceId, connectionId })
+    await this.vault.delete(repo, { workspaceId: repo.workspaceId, connectionId })
     this.connectors.delete(connectionId)
     await repo.saveConnection({
       ...connection,
@@ -170,11 +177,13 @@ export class IntegrationRuntime {
     })
   }
 
-  private depsFor(repo: WorkspaceRepository, connectionId: string) {
+  private async depsFor(repo: WorkspaceRepository, connectionId: string) {
+    const connection = await repo.getConnection(connectionId)
+    if (!connection) throw new Error('Connection not found in workspace')
     return {
       repo,
-      connector: this.connectorFor(connectionId),
-      credentials: this.vault.get({ workspaceId: repo.workspaceId, connectionId }),
+      connector: this.connectorFor(connection),
+      credentials: await this.vault.get(repo, { workspaceId: repo.workspaceId, connectionId }),
       now: this.now,
       newId: randomUUID,
       logger: this.logger,
@@ -185,7 +194,10 @@ export class IntegrationRuntime {
     return {
       workspaceId: repo.workspaceId,
       connectionId: connection.id,
-      credentials: this.vault.get({ workspaceId: repo.workspaceId, connectionId: connection.id }),
+      credentials: await this.vault.get(repo, {
+        workspaceId: repo.workspaceId,
+        connectionId: connection.id,
+      }),
       config: {},
       historyFrom: this.now().toISOString(),
       now: this.now,
@@ -198,11 +210,11 @@ export class IntegrationRuntime {
     connectionId: string,
     kind: 'initial' | 'incremental' | 'reconciliation' = 'incremental',
   ) {
-    return runSync(this.depsFor(repo, connectionId), connectionId, kind)
+    return runSync(await this.depsFor(repo, connectionId), connectionId, kind)
   }
 
   async webhook(repo: WorkspaceRepository, connectionId: string, request: WebhookRequest) {
-    return processWebhook(this.depsFor(repo, connectionId), connectionId, request)
+    return processWebhook(await this.depsFor(repo, connectionId), connectionId, request)
   }
 
   /** Tracking intake: events come from the public snippet, already validated by the API. */
