@@ -189,15 +189,46 @@ export function buildIdentityGraph(
     })
   }
 
+  /**
+   * A payment recorded in one connection may reference an outcome held by another (e.g. a
+   * payment system quoting the order number). Only explicit link rules resolve it, and only
+   * when every reference points at the same outcome; otherwise the payment stays unmatched.
+   */
+  const crossConnectionOutcome = (payment: CanonicalRecord) => {
+    const targets = new Map<string, { record: CanonicalRecord; method: IdentityMethod }>()
+    for (const xref of payment.crossReferences) {
+      for (const rule of linkRules) {
+        if (rule.fromConnectionId !== payment.connectionId || rule.field !== xref.field) continue
+        const target = byRef.get(
+          refKey(rule.toConnectionId, {
+            providerEntityType: rule.toProviderEntityType,
+            providerEntityId: xref.value,
+          }),
+        )
+        if (target && !target.deleted && isOutcomeBearing(target.canonicalType))
+          targets.set(target.id, { record: target, method: rule.method })
+      }
+    }
+    const clustersHit = new Set([...targets.keys()].map((id) => clusterOfRecord.get(id)))
+    return clustersHit.size === 1 ? [...targets.values()][0] : undefined
+  }
+
   const clusterById = new Map(clusters.map((c) => [c.id, c]))
   const unmatchedPaymentIds: string[] = []
   for (const payment of allRecords.filter((r) => r.canonicalType === 'payment')) {
-    const outcome = resolveRelation(payment, 'outcome')
+    const sameConnection = resolveRelation(payment, 'outcome')
+    const crossConnection = sameConnection ? undefined : crossConnectionOutcome(payment)
+    const outcome = sameConnection ?? crossConnection?.record
     const clusterId = outcome ? clusterOfRecord.get(outcome.id) : undefined
     if (clusterId) {
       clusterById.get(clusterId)!.paymentIds.push(payment.id)
       clusterOfRecord.set(payment.id, clusterId)
-      link(payment, outcome!, 'provider_relationship', payment.connectionId)
+      link(
+        payment,
+        outcome!,
+        crossConnection?.method ?? 'provider_relationship',
+        payment.connectionId,
+      )
     } else if (!payment.deleted) {
       unmatchedPaymentIds.push(payment.id)
     }

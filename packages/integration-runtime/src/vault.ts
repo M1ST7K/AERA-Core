@@ -4,6 +4,11 @@ import type { StoredConnectorCredential, WorkspaceRepository } from '@aera/inges
 
 export type EncryptedCredential = StoredConnectorCredential
 
+/** A production credentials key: exactly 32 bytes, base64-encoded. */
+export function isValidCredentialsKey(value: string): boolean {
+  return /^[A-Za-z0-9+/]+={0,2}$/.test(value) && Buffer.from(value, 'base64').length === 32
+}
+
 /**
  * AES-256-GCM credential vault (blueprint §58).
  *

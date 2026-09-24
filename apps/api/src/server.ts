@@ -14,6 +14,7 @@ if (config.mode === 'production') {
 } else {
   const ctx = await bootstrapDemoApi({
     corsOrigins: config.corsOrigins,
+    restEgress: config.restEgress,
     ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}),
   })
   app = ctx.app

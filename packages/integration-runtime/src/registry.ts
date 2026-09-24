@@ -4,7 +4,14 @@ import {
   GENERIC_WEBHOOK_KEY,
   createGenericWebhookConnector,
 } from '@aera/connector-generic-webhook'
-import type { ConnectorDefinition } from '@aera/connector-sdk'
+import {
+  createRestConnector,
+  DEFAULT_EGRESS_POLICY,
+  parseRestConfig,
+  REST_CONNECTOR_KEY,
+  type EgressPolicy,
+} from '@aera/connector-rest'
+import { ConnectorError, type ConnectorDefinition } from '@aera/connector-sdk'
 import { CAPABILITY_FOR_TYPE, type Connection } from '@aera/domain'
 
 export type ConnectorFactory = (connection: Connection) => ConnectorDefinition
@@ -50,8 +57,25 @@ export class ConnectorRegistry {
   }
 }
 
-export function createBuiltinConnectorRegistry(): ConnectorRegistry {
+export type BuiltinRegistryOptions = {
+  /** Outbound policy for user-configured REST endpoints; defaults to public HTTPS only. */
+  restEgress?: EgressPolicy
+}
+
+export function createBuiltinConnectorRegistry(
+  options: BuiltinRegistryOptions = {},
+): ConnectorRegistry {
   const registry = new ConnectorRegistry().registerDefinition(aeraTrackingConnector)
+  registry.register(REST_CONNECTOR_KEY, (connection) => {
+    const parsed = parseRestConfig(connection.config ?? {})
+    if (!parsed.ok)
+      throw new ConnectorError('VALIDATION_FAILED', 'Stored REST configuration is invalid')
+    return createRestConnector({
+      config: parsed.value,
+      capabilities: connection.capabilities,
+      policy: options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    })
+  })
   registry.register(GENERIC_WEBHOOK_KEY, (connection) =>
     createGenericWebhookConnector({
       entityTypes: GENERIC_ENTITY_TYPES.filter(

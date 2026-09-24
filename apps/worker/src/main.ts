@@ -8,36 +8,32 @@ import {
   IntegrationRuntime,
   provisionDemoWorkspace,
 } from '@aera/integration-runtime'
+import { loadWorkerConfig } from './config'
 import { DurableSyncWorker, scheduleDurableSyncs } from './worker'
 
-const SYNC_INTERVAL_MS = Number(process.env['AERA_SYNC_INTERVAL_MS'] ?? 5 * 60_000)
+const config = loadWorkerConfig(process.env)
+const SYNC_INTERVAL_MS = config.syncIntervalMs
 const TICK_MS = 2_000
-const port = Number(process.env['AERA_WORKER_PORT'] ?? 8788)
-const environment = process.env['AERA_ENV'] ?? 'local'
-if (!['production', 'local', 'development', 'test'].includes(environment))
-  throw new Error(`Unknown AERA_ENV "${environment}"; refusing to start with demo data`)
-const production = environment === 'production'
+const port = config.port
+const production = config.mode === 'production'
 
 let store: TenantStore
 let closeDb: (() => Promise<void>) | undefined
 
 if (production) {
-  const databaseUrl = process.env['DATABASE_URL']
-  const credentialsKey = process.env['AERA_CREDENTIALS_KEY']
-  if (!databaseUrl) throw new Error('DATABASE_URL is required in production')
-  if (!credentialsKey) throw new Error('AERA_CREDENTIALS_KEY is required in production')
-  const pg = createPostgresDb(databaseUrl)
+  const pg = createPostgresDb(config.databaseUrl!)
   closeDb = pg.close
   store = new DrizzleTenantStore(pg.db)
 } else {
   store = new MemoryTenantStore()
 }
 
-const credentialsKey = process.env['AERA_CREDENTIALS_KEY']
-const registry = createBuiltinConnectorRegistry()
+const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress })
 const runtime = new IntegrationRuntime({
   store,
-  vault: new CredentialVault(credentialsKey ? { keyBase64: credentialsKey } : {}),
+  vault: new CredentialVault(
+    config.credentialsKeyBase64 ? { keyBase64: config.credentialsKeyBase64 } : {},
+  ),
   resolver: registry.resolve,
 })
 

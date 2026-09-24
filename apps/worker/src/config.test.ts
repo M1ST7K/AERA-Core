@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest'
+import { loadWorkerConfig } from './config'
+
+const KEY = Buffer.alloc(32, 1).toString('base64')
+
+describe('worker configuration', () => {
+  it('fails closed in production without a database or a real key', () => {
+    const complete = {
+      AERA_ENV: 'production',
+      DATABASE_URL: 'postgres://db/aera',
+      AERA_CREDENTIALS_KEY: KEY,
+    }
+    expect(loadWorkerConfig(complete).mode).toBe('production')
+    expect(() => loadWorkerConfig({ ...complete, DATABASE_URL: undefined })).toThrow(/DATABASE_URL/)
+    expect(() => loadWorkerConfig({ ...complete, AERA_CREDENTIALS_KEY: undefined })).toThrow(/KEY/)
+    expect(() => loadWorkerConfig({ ...complete, AERA_CREDENTIALS_KEY: 'short' })).toThrow(
+      /32 bytes/,
+    )
+    expect(() => loadWorkerConfig({ ...complete, AERA_REST_EGRESS_ALLOWLIST: '*' })).toThrow()
+    expect(() => loadWorkerConfig({ AERA_ENV: 'prod' })).toThrow(/Unknown AERA_ENV/)
+  })
+
+  it('keeps REST egress to public HTTPS unless an operator allowlists exact endpoints', () => {
+    expect(loadWorkerConfig({}).restEgress.allowlist).toEqual([])
+    expect(
+      loadWorkerConfig({ AERA_REST_EGRESS_ALLOWLIST: '127.0.0.1:9100' }).restEgress.allowlist,
+    ).toEqual(['127.0.0.1:9100'])
+  })
+})

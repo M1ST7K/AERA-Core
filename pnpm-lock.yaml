@@ -44,6 +44,9 @@ importers:
       '@aera/connector-aera-tracking':
         specifier: workspace:*
         version: link:../../packages/connector-aera-tracking
+      '@aera/connector-rest':
+        specifier: workspace:*
+        version: link:../../packages/connector-rest
       '@aera/connector-sdk':
         specifier: workspace:*
         version: link:../../packages/connector-sdk
@@ -142,6 +145,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@aera/connector-rest':
+        specifier: workspace:*
+        version: link:../../packages/connector-rest
       '@aera/connector-sdk':
         specifier: workspace:*
         version: link:../../packages/connector-sdk
@@ -337,6 +343,9 @@ importers:
       '@aera/connector-mock':
         specifier: workspace:*
         version: link:../connector-mock
+      '@aera/connector-rest':
+        specifier: workspace:*
+        version: link:../connector-rest
       '@aera/connector-sdk':
         specifier: workspace:*
         version: link:../connector-sdk

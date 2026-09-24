@@ -1,10 +1,14 @@
 import type {
+  ConnectionDetailDto,
   ConnectionDto,
   DataQualityDto,
   DataQualityIssueDto,
   InsightDto,
   MetricDto,
+  RestResourceDto,
   SourceRowDto,
+  SyncJobDto,
+  SyncUiState,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
 import {
@@ -13,6 +17,7 @@ import {
   type Connection,
   type DataQualityIssue,
   type MetricResult,
+  type SyncJob,
   type Workspace,
   type WorkspaceRole,
 } from '@aera/domain'
@@ -82,16 +87,77 @@ function lastSyncOf(connection: Connection): string | null {
   return candidates.sort().at(-1) ?? null
 }
 
+export function syncJobDto(job: SyncJob): SyncJobDto {
+  return {
+    id: job.id,
+    kind: job.kind,
+    state: job.state,
+    recordsFetched: job.recordsFetched,
+    recordsNormalized: job.recordsNormalized,
+    duplicates: job.duplicates,
+    warnings: job.warnings,
+    retryCount: job.retryCount,
+    nextRetryAt: job.nextRetryAt,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt,
+    errorCode: job.errorCode,
+  }
+}
+
+const JOB_UI_STATE: Record<SyncJob['state'], SyncUiState | null> = {
+  queued: 'queued',
+  running: 'syncing',
+  rate_limited: 'rate_limited',
+  auth_required: 'action_required',
+  mapping_required: 'mapping_required',
+  failed: 'failed',
+  dead_lettered: 'failed',
+  partial: 'partial',
+  succeeded: null,
+  cancelled: null,
+}
+
+export function syncUiState(
+  connection: Connection,
+  latest: SyncJob | undefined,
+  stale: boolean,
+): SyncUiState {
+  const fromJob = latest ? JOB_UI_STATE[latest.state] : null
+  if (fromJob) return fromJob
+  if (connection.health.status === 'action_required') return 'action_required'
+  if (connection.health.status === 'rate_limited') return 'rate_limited'
+  return stale ? 'stale' : 'succeeded'
+}
+
+/** Latest job per connection; the scheduler's jobs are included, so the state is current. */
+export function latestJobs(jobs: readonly SyncJob[]): Map<string, SyncJob> {
+  const latest = new Map<string, SyncJob>()
+  for (const job of jobs) {
+    const current = latest.get(job.connectionId)
+    if (!current || job.startedAt >= current.startedAt) latest.set(job.connectionId, job)
+  }
+  return latest
+}
+
+type StoredResource = RestResourceDto
+
+function resourcesOf(connection: Connection): StoredResource[] {
+  const resources = connection.config?.['resources']
+  return Array.isArray(resources) ? (resources as StoredResource[]) : []
+}
+
 export function connectionDto(
   connection: Connection,
   records: readonly CanonicalRecord[],
   now: Date,
+  latestJob?: SyncJob,
 ): ConnectionDto {
   const lastSyncAt = lastSyncOf(connection)
   const freshnessSeconds =
     lastSyncAt === null
       ? null
       : Math.max(0, Math.round((now.getTime() - Date.parse(lastSyncAt)) / 1000))
+  const stale = freshnessSeconds !== null && freshnessSeconds > STALE_AFTER_SECONDS
   return {
     id: connection.id,
     kind: connection.kind,
@@ -105,10 +171,27 @@ export function connectionDto(
     lastSyncAt,
     lastWebhookAt: connection.health.lastWebhookAt ?? null,
     freshnessSeconds,
-    stale: freshnessSeconds !== null && freshnessSeconds > STALE_AFTER_SECONDS,
+    stale,
     errorCount: connection.health.errorCount,
     lastErrorCode: connection.health.lastErrorCode ?? null,
     recordCount: records.filter((r) => r.connectionId === connection.id && !r.deleted).length,
+    syncState: syncUiState(connection, latestJob, stale),
+    lastJob: latestJob ? syncJobDto(latestJob) : null,
+    resources: resourcesOf(connection).map((r) => ({ key: r.key, entityType: r.entityType })),
+  }
+}
+
+/** Non-secret description of a user-configured source. Static header values are withheld. */
+export function sourceDescription(connection: Connection): ConnectionDetailDto['source'] {
+  const config = connection.config
+  if (!config || typeof config['baseUrl'] !== 'string') return null
+  const auth = (config['auth'] ?? {}) as { kind?: string; headerName?: string }
+  return {
+    baseUrl: config['baseUrl'],
+    authKind: (auth.kind ?? 'bearer') as NonNullable<ConnectionDetailDto['source']>['authKind'],
+    headerName: auth.headerName ?? null,
+    staticHeaderNames: Object.keys((config['staticHeaders'] ?? {}) as Record<string, string>),
+    resources: resourcesOf(connection),
   }
 }
 
@@ -143,7 +226,7 @@ export function insightDtos(analysis: WorkspaceAnalysis): InsightDto[] {
   }))
 }
 
-function issueDto(issue: DataQualityIssue): DataQualityIssueDto {
+export function issueDto(issue: DataQualityIssue): DataQualityIssueDto {
   return {
     id: issue.id,
     section: issue.section,

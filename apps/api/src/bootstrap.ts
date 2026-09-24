@@ -6,6 +6,7 @@ import {
   type ScryptParams,
 } from '@aera/auth'
 import { createPostgresDb, DrizzleAuthStore, DrizzleTenantStore, type AeraDatabase } from '@aera/db'
+import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
@@ -28,6 +29,7 @@ export type BootstrapOptions = {
   authStore?: AuthStore
   /** Tests lower the password hashing cost; production always uses the default. */
   scrypt?: ScryptParams
+  restEgress?: EgressPolicy
 }
 
 /**
@@ -39,7 +41,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const vault = new CredentialVault(
     options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {},
   )
-  const registry = createBuiltinConnectorRegistry()
+  const restEgress = options.restEgress ?? DEFAULT_EGRESS_POLICY
+  const registry = createBuiltinConnectorRegistry({ restEgress })
   const runtime = new IntegrationRuntime({
     store: options.store ?? new MemoryTenantStore(),
     vault,
@@ -93,6 +96,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     corsOrigins: options.corsOrigins ?? [],
     demoUserId: DEMO_USER_ID,
     onSyncEnqueued,
+    restEgress,
   })
   return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
 }
@@ -102,6 +106,7 @@ export type ProductionApiConfig = {
   credentialsKeyBase64: string
   corsOrigins: readonly string[]
   auth: { provider: 'password'; registrationOpen: boolean }
+  restEgress: EgressPolicy
 }
 
 /**
@@ -121,7 +126,7 @@ export async function bootstrapProductionApi(
   const pg = options.database ?? createPostgresDb(config.databaseUrl)
   const store = new DrizzleTenantStore(pg.db)
   const authStore = new DrizzleAuthStore(pg.db)
-  const registry = createBuiltinConnectorRegistry()
+  const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress })
   const runtime = new IntegrationRuntime({
     store,
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
@@ -144,6 +149,7 @@ export async function bootstrapProductionApi(
     // persisted; an in-memory map would silently change which sites are accepted on restart.
     trackingSites: new Map(),
     corsOrigins: config.corsOrigins,
+    restEgress: config.restEgress,
   })
   return { app, runtime, auth, registry, close: pg.close }
 }

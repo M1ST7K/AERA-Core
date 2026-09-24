@@ -2,6 +2,8 @@ import type { AuthError } from '@aera/auth'
 import { type AuthErrorCode } from '@aera/auth'
 import type { Context } from 'hono'
 
+export type Env = { Variables: { requestId: string; userId: string } }
+
 export type HttpStatus = 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 502
 
 export class HttpError extends Error {

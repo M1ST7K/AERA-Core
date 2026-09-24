@@ -10,8 +10,10 @@ import type {
   MetricProvenance,
   MetricUnavailableReason,
   MetricUnit,
+  OutcomeState,
   Period,
   RevenueType,
+  SyncJobState,
   TrustClass,
   WorkspaceRole,
 } from '@aera/domain'
@@ -104,6 +106,33 @@ export type MetricDto = {
   calculationVersion: number
 }
 
+/** What the desktop shows for a source's synchronization; never an endless spinner. */
+export type SyncUiState =
+  | 'queued'
+  | 'syncing'
+  | 'partial'
+  | 'succeeded'
+  | 'rate_limited'
+  | 'action_required'
+  | 'mapping_required'
+  | 'failed'
+  | 'stale'
+
+export type SyncJobDto = {
+  id: string
+  kind: 'initial' | 'incremental' | 'reconciliation' | 'webhook'
+  state: SyncJobState
+  recordsFetched: number
+  recordsNormalized: number
+  duplicates: number
+  warnings: string[]
+  retryCount: number
+  nextRetryAt: string | null
+  startedAt: string
+  finishedAt: string | null
+  errorCode: string | null
+}
+
 export type ConnectionDto = {
   id: string
   kind: ConnectionKind
@@ -121,6 +150,187 @@ export type ConnectionDto = {
   errorCount: number
   lastErrorCode: string | null
   recordCount: number
+  syncState: SyncUiState
+  lastJob: SyncJobDto | null
+  /** Configured resources of user-described sources (non-secret). */
+  resources: Array<{ key: string; entityType: string }>
+}
+
+export type RestAuthDto =
+  { kind: 'bearer' } | { kind: 'api_key_header'; headerName: string } | { kind: 'basic' }
+
+/** Sent to the API only; never returned and never stored on the desktop. */
+export type RestSecretsDto = {
+  token?: string
+  apiKey?: string
+  username?: string
+  password?: string
+}
+
+export type RestPaginationDto =
+  | { kind: 'none' }
+  | { kind: 'page'; pageParam: string; sizeParam?: string; firstPage: 0 | 1 }
+  | { kind: 'offset'; offsetParam: string; limitParam: string }
+  | { kind: 'cursor'; cursorParam: string; nextCursorPath: string; sizeParam?: string }
+
+export type RestResourceDto = {
+  key: string
+  entityType: string
+  path: string
+  query?: Record<string, string>
+  responseRoot?: string
+  pagination?: RestPaginationDto
+  pageSize?: number
+  timeoutMs?: number
+  idPath: string
+  createdAtPath?: string
+  updatedAtPath?: string
+  updatedSinceParam?: string
+}
+
+export type RestConnectionDto = {
+  baseUrl: string
+  auth: RestAuthDto
+  staticHeaders?: Record<string, string>
+}
+
+export type FieldRuleDto = { path: string }
+export type EntityFieldMapDto = {
+  amount?: { path: string; unit: 'major' | 'minor' }
+  currency?: { path: string } | { fixed: string }
+  status?: FieldRuleDto
+  label?: FieldRuleDto
+  relations?: Partial<Record<'customer' | 'lead' | 'outcome', { path: string; target: string }>>
+  confirmed?: { always: true } | { path: string; values: string[] }
+  refund?: { path: string; values: string[] }
+  crossReferences?: Array<{ field: string; path: string }>
+}
+export type StatusMapsDto = Partial<Record<string, Record<string, OutcomeState>>>
+
+export type LinkRuleDto = { field: string; toConnectionId: string; toProviderEntityType: string }
+
+export type RestTestRequestDto = {
+  connection: RestConnectionDto
+  secrets: RestSecretsDto
+  path?: string
+}
+export type RestTestResultDto = {
+  reachable: boolean
+  authAccepted: boolean | null
+  httpStatus: number | null
+  latencyMs: number | null
+  code: string
+}
+
+export type RestSampleRequestDto = {
+  connection: RestConnectionDto
+  resource: RestResourceDto
+  secrets: RestSecretsDto
+}
+export type DiscoveredFieldDto = {
+  path: string
+  type: 'string' | 'number' | 'boolean' | 'null' | 'object' | 'array'
+  example: string | null
+  presence: number
+}
+export type RestSampleResultDto = {
+  records: unknown[]
+  recordCount: number
+  hasMore: boolean
+  fields: DiscoveredFieldDto[]
+  rootCandidates: string[]
+}
+
+export type RestDraftDto = {
+  connection: RestConnectionDto
+  resources: RestResourceDto[]
+  secrets: RestSecretsDto
+  fieldMaps: Record<string, EntityFieldMapDto>
+  statusMaps: StatusMapsDto
+  links?: LinkRuleDto[]
+}
+
+export type MappingIssueDto = {
+  resource: string
+  field: string
+  code: string
+  severity: 'error' | 'warning'
+}
+
+export type MappingPreviewRowDto = {
+  resource: string
+  canonicalType: string
+  externalId: string | null
+  amountMinor: number | null
+  currency: string | null
+  nativeStatus: string | null
+  state: OutcomeState | null
+  occurredAt: string | null
+  confirmed: boolean | null
+  problems: string[]
+}
+
+export type RestValidationDto = {
+  valid: boolean
+  issues: MappingIssueDto[]
+  preview: MappingPreviewRowDto[]
+  statuses: Record<string, string[]>
+  capabilities: ConnectorCapabilities
+}
+
+export type ActivateRestSourceDto = RestDraftDto & { displayName: string }
+export type ActivatedSourceDto = {
+  connection: ConnectionDto
+  jobId: string
+  jobState: SyncJobState
+}
+
+export type MappingChangeDto = {
+  scope: 'field' | 'status'
+  resourceOrType: string
+  field: string
+  before: string | null
+  after: string | null
+}
+
+export type MappingImpactDto = {
+  currentVersion: number
+  changes: MappingChangeDto[]
+  affectedRecords: number
+  /** True when already-synced records would be reinterpreted; saving then needs confirmation. */
+  changesHistoricalSemantics: boolean
+  validation: RestValidationDto
+}
+
+export type UpdateMappingDto = {
+  baseVersion: number
+  fieldMaps: Record<string, EntityFieldMapDto>
+  statusMaps: StatusMapsDto
+  confirmHistoricalChange?: boolean
+}
+
+export type MappingUpdatedDto = { version: number; reprocessJobId: string | null }
+
+export type ConnectionDetailDto = {
+  connection: ConnectionDto
+  source: {
+    baseUrl: string
+    authKind: RestAuthDto['kind']
+    headerName: string | null
+    staticHeaderNames: string[]
+    resources: RestResourceDto[]
+  } | null
+  mapping: {
+    version: number
+    createdAt: string
+    createdBy: string
+    fieldMaps: Record<string, EntityFieldMapDto>
+    statusMaps: StatusMapsDto
+  } | null
+  mappingHistory: Array<{ version: number; createdAt: string; createdBy: string }>
+  jobs: SyncJobDto[]
+  linkRules: LinkRuleDto[]
+  issues: DataQualityIssueDto[]
 }
 
 export type ConnectionsDto = {

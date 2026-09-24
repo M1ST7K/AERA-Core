@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { AuthError, type AuthService, type AuthUser, type IssuedSession } from '@aera/auth'
 import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tracking'
+import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
   ApiErrorDto,
@@ -32,17 +33,27 @@ import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
 import { secureHeaders } from 'hono/secure-headers'
-import { bearer, clientLabel, HttpError, httpErrorFromAuth, jsonObject, stringField } from './http'
+import {
+  bearer,
+  clientLabel,
+  HttpError,
+  httpErrorFromAuth,
+  jsonObject,
+  stringField,
+  type Env,
+} from './http'
 import { parsePeriods, PeriodError } from './period'
 import {
   connectionDto,
   dataQualityDto,
   insightDtos,
+  latestJobs,
   metricsDto,
   sourceRowDto,
   workspaceSummary,
 } from './present'
 import { RateLimiter } from './rate-limit'
+import { registerSourceRoutes } from './sources'
 
 export const API_BUILD_VERSION = '0.1.0'
 
@@ -94,9 +105,9 @@ export type ApiOptions = {
    */
   onSyncEnqueued?: (workspaceId: string) => void
   now?: () => Date
+  /** Outbound policy for user-configured REST sources; defaults to public HTTPS only. */
+  restEgress?: EgressPolicy
 }
-
-type Env = { Variables: { requestId: string; userId: string } }
 
 const CURRENCY = /^[A-Z]{3}$/
 
@@ -401,7 +412,8 @@ export function createApp(options: ApiOptions) {
   app.get('/workspaces/:workspaceId/dashboard', async (c) => {
     const { repo, role } = await access(c)
     const analysis = await analysisFor(c, repo)
-    const records = await repo.listRecords()
+    const [records, jobs] = await Promise.all([repo.listRecords(), repo.listSyncJobs()])
+    const latest = latestJobs(jobs)
     const at = now()
     return c.json<DashboardDto>({
       period: analysis.current.period,
@@ -411,7 +423,9 @@ export function createApp(options: ApiOptions) {
       funnel: analysis.current.funnel,
       topSources: analysis.current.sources.slice(0, 5).map(sourceRowDto),
       insights: insightDtos(analysis).slice(0, 3),
-      connections: analysis.connections.map((conn) => connectionDto(conn, records, at)),
+      connections: analysis.connections
+        .filter((conn) => conn.health.status !== 'disconnected')
+        .map((conn) => connectionDto(conn, records, at, latest.get(conn.id))),
       dataQuality: {
         bySeverity: analysis.dataQuality.bySeverity,
         openIssues: analysis.dataQuality.issues.length,
@@ -477,18 +491,22 @@ export function createApp(options: ApiOptions) {
 
   app.get('/workspaces/:workspaceId/connections', async (c) => {
     const { repo } = await access(c)
-    const [workspace, connections, records] = await Promise.all([
+    const [workspace, connections, records, jobs] = await Promise.all([
       repo.getWorkspace(),
       repo.listConnections(),
       repo.listRecords(),
+      repo.listSyncJobs(),
     ])
+    const latest = latestJobs(jobs)
     const at = now()
     const business = connections.filter(
       (conn) => conn.kind === 'business' && conn.health.status !== 'disconnected',
     )
     return c.json<ConnectionsDto>({
       businessSlots: { used: business.length, max: workspace.entitlements.maxBusinessConnections },
-      connections: connections.map((conn) => connectionDto(conn, records, at)),
+      connections: connections
+        .filter((conn) => conn.health.status !== 'disconnected')
+        .map((conn) => connectionDto(conn, records, at, latest.get(conn.id))),
     })
   })
 
@@ -519,6 +537,14 @@ export function createApp(options: ApiOptions) {
     })
     if (created) options.onSyncEnqueued?.(repo.workspaceId)
     return c.json({ jobId: job.id, state: job.state }, 202)
+  })
+
+  registerSourceRoutes(app, {
+    runtime: options.runtime,
+    restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    now,
+    access,
+    ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
   })
 
   // Provider webhooks: authenticated by signature, never by session.

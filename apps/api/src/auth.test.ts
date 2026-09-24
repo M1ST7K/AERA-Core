@@ -18,6 +18,7 @@ const CONFIG: ProductionApiConfig = {
   credentialsKeyBase64: KEY,
   corsOrigins: ['tauri://localhost'],
   auth: { provider: 'password', registrationOpen: true },
+  restEgress: { allowlist: [] },
 }
 
 let clock = new Date('2026-09-24T10:00:00.000Z')
@@ -96,6 +97,13 @@ describe('production composition', () => {
     expect(() => loadApiConfig({ ...complete, AERA_AUTH_PROVIDER: 'demo' })).toThrow(ConfigError)
     expect(() => loadApiConfig({ ...complete, AERA_API_CORS_ORIGINS: '*' })).toThrow(ConfigError)
     expect(() => loadApiConfig({ AERA_ENV: 'staging' })).toThrow(/Unknown AERA_ENV/)
+    expect(() => loadApiConfig({ ...complete, AERA_REST_EGRESS_ALLOWLIST: '*' })).toThrow(
+      ConfigError,
+    )
+    const allow = loadApiConfig({ ...complete, AERA_REST_EGRESS_ALLOWLIST: 'erp.corp:8443' })
+    expect(allow.mode === 'production' && allow.production.restEgress.allowlist).toEqual([
+      'erp.corp:8443',
+    ])
   })
 })
 
