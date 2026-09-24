@@ -101,8 +101,8 @@ export class IntegrationRuntime {
       health: { status: 'syncing', errorCount: 0 },
       createdAt: at,
     }
-    // The credential row references the connection row, so the connection is written first and
-    // rolled back if the credential cannot be stored.
+    // The encrypted credential row has an FK to the connection. Persist the parent first,
+    // then roll it back if secret persistence fails so a half-configured integration is never left.
     await repo.saveConnection(connection)
     try {
       await this.vault.put(
@@ -116,7 +116,7 @@ export class IntegrationRuntime {
         at,
       )
     } catch (error) {
-      await repo.removeConnection(connection.id)
+      await repo.removeConnection(connection.id).catch(() => undefined)
       throw error
     }
     this.bindConnector(connection.id, input.connector)
