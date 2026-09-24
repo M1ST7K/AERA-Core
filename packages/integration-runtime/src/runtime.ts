@@ -105,34 +105,29 @@ export class IntegrationRuntime {
       health: { status: 'syncing', errorCount: 0 },
       createdAt: at,
     }
-    // The encrypted credential row has an FK to the connection. Persist the parent first,
-    // then roll it back if secret persistence fails so a half-configured integration is never left.
-    await repo.saveConnection(connection)
-    try {
-      await this.vault.put(
-        repo,
-        {
-          workspaceId: repo.workspaceId,
-          connectionId: connection.id,
-          providerKey: connection.providerKey,
-        },
-        input.credentials,
-        at,
-      )
-    } catch (error) {
-      await repo.removeConnection(connection.id).catch(() => undefined)
-      throw error
-    }
-    this.bindConnector(connection.id, input.connector)
-    await repo.appendAudit({
-      id: randomUUID(),
-      actorId: input.actorId,
-      action: 'connection_created',
-      targetType: 'connection',
-      targetId: connection.id,
+    const credential = this.vault.seal(
+      {
+        workspaceId: repo.workspaceId,
+        connectionId: connection.id,
+        providerKey: connection.providerKey,
+      },
+      input.credentials,
       at,
-      details: { providerKey: connection.providerKey, kind },
+    )
+    await repo.createConnectionBundle({
+      connection,
+      credential,
+      audit: {
+        id: randomUUID(),
+        actorId: input.actorId,
+        action: 'connection_created',
+        targetType: 'connection',
+        targetId: connection.id,
+        at,
+        details: { providerKey: connection.providerKey, kind },
+      },
     })
+    this.bindConnector(connection.id, input.connector)
     return connection
   }
 

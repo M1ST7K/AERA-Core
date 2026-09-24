@@ -1,6 +1,6 @@
 import { buildDemoDataset, createMockCrmConnector } from '@aera/connector-mock'
 import { createPgliteDb, DrizzleTenantStore, type PgliteDb } from '@aera/db'
-import type { SyncJob } from '@aera/domain'
+import { MVP_ENTITLEMENTS, type SyncJob } from '@aera/domain'
 import { enqueueSyncJob, MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import { analyzeWorkspace, defaultPeriods, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import { sql } from 'drizzle-orm'
@@ -63,10 +63,25 @@ async function rowCounts(connectionId: string) {
     )) as unknown as { rows: Array<{ n: number }> }
     return result.rows[0]?.n ?? -1
   }
+  const audits = (await pg.db.execute(
+    sql`select count(*)::int as n from audit_log where target_id = ${connectionId} and action = 'connection_created'`,
+  )) as unknown as { rows: Array<{ n: number }> }
   return {
     connections: await count('connections', 'id'),
     credentials: await count('connector_credentials', 'connection_id'),
+    audits: audits.rows[0]?.n ?? -1,
   }
+}
+
+async function newWorkspace(id: string, name: string) {
+  const workspace = {
+    ...(await (await pgStore.forWorkspace(DEMO_WORKSPACE_ID)).getWorkspace()),
+    id,
+    name,
+    isDemo: false,
+  }
+  await pgStore.createWorkspace(workspace)
+  return pgStore.forWorkspace(workspace.id)
 }
 
 describe('Postgres tenant store (PGlite)', () => {
@@ -116,15 +131,8 @@ describe('Postgres tenant store (PGlite)', () => {
     expect(await dbError(sql`UPDATE mapping_profiles SET version = 99`)).toMatch(/append-only/)
   })
 
-  it('creates FK-bound encrypted credentials only after the connection exists', async () => {
-    const workspace = {
-      ...(await (await pgStore.forWorkspace(DEMO_WORKSPACE_ID)).getWorkspace()),
-      id: 'ws_connection_create',
-      name: 'Connection create',
-      isDemo: false,
-    }
-    await pgStore.createWorkspace(workspace)
-    const repo = await pgStore.forWorkspace(workspace.id)
+  it('addConnection commits connection, ciphertext and audit atomically', async () => {
+    const repo = await newWorkspace('ws_connection_create', 'Connection create')
     const dataset = buildDemoDataset({ now: NOW })
     const runtime = new IntegrationRuntime({
       store: pgStore,
@@ -142,70 +150,64 @@ describe('Postgres tenant store (PGlite)', () => {
     const raw = await repo.getCredential(connection.id)
     expect(raw?.ciphertext).toBeTruthy()
     expect(JSON.stringify(raw)).not.toContain('secret-token')
-    expect(await rowCounts('conn_new')).toEqual({ connections: 1, credentials: 1 })
-    // A fresh vault with the same key (process restart) decrypts what was stored.
+    expect(await rowCounts('conn_new')).toEqual({ connections: 1, credentials: 1, audits: 1 })
+    expect(
+      (await repo.listAudit()).filter((entry) => entry.action === 'connection_created'),
+    ).toHaveLength(1)
     expect(
       await new CredentialVault({ keyBase64: KEY }).get(repo, {
-        workspaceId: workspace.id,
+        workspaceId: repo.workspaceId,
         connectionId: 'conn_new',
       }),
     ).toEqual({ accessToken: 'secret-token', webhookSecret: dataset.crm.webhookSecret })
   })
 
-  it('a real database failure on the credential insert leaves no orphan connection', async () => {
-    const workspace = {
-      ...(await (await pgStore.forWorkspace(DEMO_WORKSPACE_ID)).getWorkspace()),
-      id: 'ws_connection_db_failure',
-      name: 'Connection DB failure',
-      isDemo: false,
-    }
-    await pgStore.createWorkspace(workspace)
-    const real = await pgStore.forWorkspace(workspace.id)
-    // The credential insert is pointed at a connection id that does not exist, so PostgreSQL
-    // itself rejects it with the connector_credentials -> connections FK violation.
-    const repo: typeof real = {
-      ...real,
-      saveCredential: (credential) =>
-        real.saveCredential({ ...credential, connectionId: 'conn_missing_parent' }),
+  it('rolls back connection, credential and audit when the sealed credential is invalid', async () => {
+    const repo = await newWorkspace('ws_connection_db_failure', 'Connection DB failure')
+    class MismatchVault extends CredentialVault {
+      override seal(
+        ref: Parameters<CredentialVault['seal']>[0],
+        credentials: Parameters<CredentialVault['seal']>[1],
+        at: string,
+      ) {
+        const sealed = super.seal(ref, credentials, at)
+        return { ...sealed, connectionId: 'conn_missing_parent' }
+      }
     }
     const runtime = new IntegrationRuntime({
       store: pgStore,
-      vault: new CredentialVault({ keyBase64: KEY }),
+      vault: new MismatchVault({ keyBase64: KEY }),
       now: () => NOW,
     })
-    const failure = await runtime
-      .addConnection(repo, {
+    await expect(
+      runtime.addConnection(repo, {
         id: 'conn_db_failure',
         connector: createMockCrmConnector(buildDemoDataset({ now: NOW }).crm),
         displayName: 'Broken source',
         credentials: { accessToken: 'secret-token' },
         actorId: 'owner',
-      })
-      .then(
-        () => undefined,
-        (error: { cause?: { code?: string } }) => error,
-      )
-    expect(failure?.cause?.code).toBe('23503')
-    expect(await rowCounts('conn_db_failure')).toEqual({ connections: 0, credentials: 0 })
-    expect(await rowCounts('conn_missing_parent')).toEqual({ connections: 0, credentials: 0 })
+      }),
+    ).rejects.toThrow(/does not belong to the connection/)
+    expect(await rowCounts('conn_db_failure')).toEqual({
+      connections: 0,
+      credentials: 0,
+      audits: 0,
+    })
+    expect(await rowCounts('conn_missing_parent')).toEqual({
+      connections: 0,
+      credentials: 0,
+      audits: 0,
+    })
     expect(
-      (await real.listAudit()).filter((entry) => entry.action === 'connection_created'),
+      (await repo.listAudit()).filter((entry) => entry.action === 'connection_created'),
     ).toEqual([])
   })
 
-  it('rolls back a just-created connection when credential persistence fails', async () => {
-    const workspace = {
-      ...(await (await pgStore.forWorkspace(DEMO_WORKSPACE_ID)).getWorkspace()),
-      id: 'ws_connection_rollback',
-      name: 'Connection rollback',
-      isDemo: false,
-    }
-    await pgStore.createWorkspace(workspace)
-    const repo = await pgStore.forWorkspace(workspace.id)
-    const dataset = buildDemoDataset({ now: NOW })
+  it('does not open a transaction when encryption fails', async () => {
+    const repo = await newWorkspace('ws_connection_rollback', 'Connection rollback')
     class FailingVault extends CredentialVault {
-      override async put(..._args: Parameters<CredentialVault['put']>): Promise<void> {
-        throw new Error('simulated secret-store failure')
+      override seal(..._args: Parameters<CredentialVault['seal']>): never {
+        throw new Error('simulated encryption failure')
       }
     }
     const runtime = new IntegrationRuntime({
@@ -216,15 +218,50 @@ describe('Postgres tenant store (PGlite)', () => {
     await expect(
       runtime.addConnection(repo, {
         id: 'conn_should_rollback',
-        connector: createMockCrmConnector(dataset.crm),
+        connector: createMockCrmConnector(buildDemoDataset({ now: NOW }).crm),
         displayName: 'Broken source',
         credentials: { accessToken: 'secret-token' },
         actorId: 'owner',
       }),
-    ).rejects.toThrow(/secret-store failure/)
-    expect(await repo.getConnection('conn_should_rollback')).toBeUndefined()
-    expect(await repo.getCredential('conn_should_rollback')).toBeUndefined()
-    expect(await rowCounts('conn_should_rollback')).toEqual({ connections: 0, credentials: 0 })
+    ).rejects.toThrow(/simulated encryption failure/)
+    expect(await rowCounts('conn_should_rollback')).toEqual({
+      connections: 0,
+      credentials: 0,
+      audits: 0,
+    })
+  })
+
+  it('does not upsert or partially mutate on a duplicate connection id', async () => {
+    const repo = await newWorkspace('ws_connection_duplicate', 'Connection duplicate')
+    const dataset = buildDemoDataset({ now: NOW })
+    const runtime = new IntegrationRuntime({
+      store: pgStore,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    const input = {
+      id: 'conn_dup',
+      connector: createMockCrmConnector(dataset.crm),
+      displayName: 'Original',
+      credentials: { accessToken: 'first-secret' },
+      actorId: 'owner',
+    }
+    await runtime.addConnection(repo, input)
+    await expect(
+      runtime.addConnection(repo, {
+        ...input,
+        displayName: 'Overwrite attempt',
+        credentials: { accessToken: 'second-secret' },
+      }),
+    ).rejects.toThrow()
+    expect(await rowCounts('conn_dup')).toEqual({ connections: 1, credentials: 1, audits: 1 })
+    expect((await repo.getConnection('conn_dup'))?.displayName).toBe('Original')
+    expect(
+      await new CredentialVault({ keyBase64: KEY }).get(repo, {
+        workspaceId: repo.workspaceId,
+        connectionId: 'conn_dup',
+      }),
+    ).toEqual({ accessToken: 'first-secret' })
   })
 
   it('survives a runtime restart: credentials persist and registry rebuilds the connector', async () => {
@@ -509,5 +546,160 @@ describe('durable sync_jobs queue (PGlite)', () => {
     })
     await runDueSyncJobs(wrongKey, repo, { limit: 10, now: () => NOW })
     expect((await repo.getSyncJob('run_wrong_key'))?.state).toBe('failed')
+  })
+})
+
+describe('memory tenant store: atomic connection creation', () => {
+  async function memoryRepo(id = 'ws_memory_create') {
+    const store = new MemoryTenantStore()
+    await store.createWorkspace({
+      id,
+      name: 'Memory create',
+      baseCurrency: 'RUB',
+      timezone: 'UTC',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: MVP_ENTITLEMENTS,
+    })
+    return { store, repo: await store.forWorkspace(id) }
+  }
+
+  async function bundleCounts(
+    repo: Awaited<ReturnType<typeof memoryRepo>>['repo'],
+    connectionId: string,
+  ) {
+    const created = (await repo.listAudit()).filter(
+      (entry) => entry.action === 'connection_created' && entry.targetId === connectionId,
+    )
+    return {
+      connections: (await repo.getConnection(connectionId)) ? 1 : 0,
+      credentials: (await repo.getCredential(connectionId)) ? 1 : 0,
+      audits: created.length,
+    }
+  }
+
+  it('addConnection commits connection, ciphertext and audit atomically', async () => {
+    const { store, repo } = await memoryRepo()
+    const dataset = buildDemoDataset({ now: NOW })
+    const runtime = new IntegrationRuntime({
+      store,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    await runtime.addConnection(repo, {
+      id: 'conn_mem',
+      connector: createMockCrmConnector(dataset.crm),
+      displayName: 'Memory source',
+      credentials: { accessToken: 'secret-token' },
+      actorId: 'owner',
+    })
+    expect(await bundleCounts(repo, 'conn_mem')).toEqual({
+      connections: 1,
+      credentials: 1,
+      audits: 1,
+    })
+    expect(
+      await new CredentialVault({ keyBase64: KEY }).get(repo, {
+        workspaceId: repo.workspaceId,
+        connectionId: 'conn_mem',
+      }),
+    ).toEqual({ accessToken: 'secret-token' })
+  })
+
+  it('rolls back all three when the sealed credential is invalid', async () => {
+    const { store, repo } = await memoryRepo('ws_memory_mismatch')
+    class MismatchVault extends CredentialVault {
+      override seal(
+        ref: Parameters<CredentialVault['seal']>[0],
+        credentials: Parameters<CredentialVault['seal']>[1],
+        at: string,
+      ) {
+        return { ...super.seal(ref, credentials, at), connectionId: 'conn_missing_parent' }
+      }
+    }
+    const runtime = new IntegrationRuntime({
+      store,
+      vault: new MismatchVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    await expect(
+      runtime.addConnection(repo, {
+        id: 'conn_mem_fail',
+        connector: createMockCrmConnector(buildDemoDataset({ now: NOW }).crm),
+        displayName: 'Broken',
+        credentials: { accessToken: 'secret-token' },
+        actorId: 'owner',
+      }),
+    ).rejects.toThrow(/does not belong to the connection/)
+    expect(await bundleCounts(repo, 'conn_mem_fail')).toEqual({
+      connections: 0,
+      credentials: 0,
+      audits: 0,
+    })
+    expect(await repo.getCredential('conn_missing_parent')).toBeUndefined()
+  })
+
+  it('does not persist anything when encryption fails', async () => {
+    const { store, repo } = await memoryRepo('ws_memory_encrypt')
+    class FailingVault extends CredentialVault {
+      override seal(..._args: Parameters<CredentialVault['seal']>): never {
+        throw new Error('simulated encryption failure')
+      }
+    }
+    const runtime = new IntegrationRuntime({
+      store,
+      vault: new FailingVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    await expect(
+      runtime.addConnection(repo, {
+        id: 'conn_mem_encrypt',
+        connector: createMockCrmConnector(buildDemoDataset({ now: NOW }).crm),
+        displayName: 'Broken',
+        credentials: { accessToken: 'secret-token' },
+        actorId: 'owner',
+      }),
+    ).rejects.toThrow(/simulated encryption failure/)
+    expect(await bundleCounts(repo, 'conn_mem_encrypt')).toEqual({
+      connections: 0,
+      credentials: 0,
+      audits: 0,
+    })
+  })
+
+  it('does not upsert or partially mutate on a duplicate connection id', async () => {
+    const { store, repo } = await memoryRepo('ws_memory_dup')
+    const runtime = new IntegrationRuntime({
+      store,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    const input = {
+      id: 'conn_mem_dup',
+      connector: createMockCrmConnector(buildDemoDataset({ now: NOW }).crm),
+      displayName: 'Original',
+      credentials: { accessToken: 'first-secret' },
+      actorId: 'owner',
+    }
+    await runtime.addConnection(repo, input)
+    await expect(
+      runtime.addConnection(repo, {
+        ...input,
+        displayName: 'Overwrite attempt',
+        credentials: { accessToken: 'second-secret' },
+      }),
+    ).rejects.toThrow(/already exists/)
+    expect(await bundleCounts(repo, 'conn_mem_dup')).toEqual({
+      connections: 1,
+      credentials: 1,
+      audits: 1,
+    })
+    expect((await repo.getConnection('conn_mem_dup'))?.displayName).toBe('Original')
+    expect(
+      await new CredentialVault({ keyBase64: KEY }).get(repo, {
+        workspaceId: repo.workspaceId,
+        connectionId: 'conn_mem_dup',
+      }),
+    ).toEqual({ accessToken: 'first-secret' })
   })
 })

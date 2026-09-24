@@ -70,6 +70,12 @@ export type DataQualityInput = Omit<
   'id' | 'firstSeenAt' | 'lastSeenAt' | 'occurrences' | 'workspaceId'
 >
 
+export type ConnectionCreationBundle = {
+  connection: Connection
+  credential: StoredConnectorCredential
+  audit: Omit<AuditEntry, 'workspaceId'>
+}
+
 export type StoredConnectorCredential = {
   workspaceId: string
   connectionId: string
@@ -95,6 +101,11 @@ export interface WorkspaceRepository {
   getConnection(connectionId: string): Promise<Connection | undefined>
   saveConnection(connection: Connection): Promise<void>
   removeConnection(connectionId: string): Promise<void>
+  /**
+   * Inserts a new connection, its already-encrypted credential, and the creation audit
+   * as one all-or-nothing write. Does not upsert an existing connection.
+   */
+  createConnectionBundle(bundle: ConnectionCreationBundle): Promise<void>
 
   getCredential(connectionId: string): Promise<StoredConnectorCredential | undefined>
   saveCredential(credential: StoredConnectorCredential): Promise<void>
@@ -239,6 +250,20 @@ export class MemoryTenantStore implements TenantStore {
         if (connection.workspaceId !== workspaceId)
           throw new Error('Cross-workspace write rejected')
         d.connections.set(connection.id, clone(connection))
+      },
+      createConnectionBundle: async ({ connection, credential, audit }) => {
+        if (connection.workspaceId !== workspaceId)
+          throw new Error('Cross-workspace write rejected')
+        if (credential.workspaceId !== workspaceId)
+          throw new Error('Cross-workspace write rejected')
+        if (connection.providerKey !== credential.providerKey)
+          throw new Error('Credential providerKey does not match the connection')
+        if (d.connections.has(connection.id)) throw new Error('Connection already exists')
+        if (connection.id !== credential.connectionId)
+          throw new Error('Credential does not belong to the connection')
+        d.connections.set(connection.id, clone(connection))
+        d.credentials.set(credential.connectionId, clone(credential))
+        d.audit.push(Object.freeze({ ...clone(audit), workspaceId }))
       },
       removeConnection: async (id) => {
         d.connections.delete(id)

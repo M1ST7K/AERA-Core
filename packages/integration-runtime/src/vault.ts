@@ -21,13 +21,16 @@ export class CredentialVault {
     this.keyVersion = options.keyVersion ?? 1
   }
 
-  async put(
-    repo: WorkspaceRepository,
+  /**
+   * Encrypts credentials in memory. The result is ciphertext only; the key never leaves this
+   * process. Persistence is the caller's responsibility.
+   */
+  seal(
     ref: { workspaceId: string; connectionId: string; providerKey: string },
     credentials: ConnectorCredentials,
     at: string,
-  ): Promise<void> {
-    this.assertWorkspace(repo, ref.workspaceId)
+    previous?: StoredConnectorCredential | null,
+  ): StoredConnectorCredential {
     const iv = randomBytes(12)
     const cipher = createCipheriv('aes-256-gcm', this.key, iv)
     cipher.setAAD(Buffer.from(`${ref.workspaceId}:${ref.connectionId}`))
@@ -35,8 +38,7 @@ export class CredentialVault {
       cipher.update(JSON.stringify(credentials), 'utf8'),
       cipher.final(),
     ])
-    const previous = await repo.getCredential(ref.connectionId)
-    await repo.saveCredential({
+    return {
       ...ref,
       iv: iv.toString('base64'),
       tag: cipher.getAuthTag().toString('base64'),
@@ -45,7 +47,18 @@ export class CredentialVault {
       createdAt: previous?.createdAt ?? at,
       rotatedAt: previous ? at : null,
       expiresAt: previous?.expiresAt ?? null,
-    })
+    }
+  }
+
+  async put(
+    repo: WorkspaceRepository,
+    ref: { workspaceId: string; connectionId: string; providerKey: string },
+    credentials: ConnectorCredentials,
+    at: string,
+  ): Promise<void> {
+    this.assertWorkspace(repo, ref.workspaceId)
+    const previous = await repo.getCredential(ref.connectionId)
+    await repo.saveCredential(this.seal(ref, credentials, at, previous))
   }
 
   async get(

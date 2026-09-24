@@ -353,6 +353,35 @@ export class DrizzleTenantStore implements TenantStore {
           .values(values)
           .onConflictDoUpdate({ target: s.connections.id, set: update, setWhere: W(s.connections) })
       },
+      async createConnectionBundle({ connection, credential, audit }) {
+        rejectCrossWorkspace(workspaceId, connection.workspaceId)
+        rejectCrossWorkspace(workspaceId, credential.workspaceId)
+        if (connection.providerKey !== credential.providerKey)
+          throw new Error('Credential providerKey does not match the connection')
+        try {
+          await db.transaction(async (tx) => {
+            await tx.insert(s.connections).values(connectionRow(connection))
+            if (connection.id !== credential.connectionId)
+              throw new Error('Credential does not belong to the connection')
+            await tx.insert(s.connectorCredentials).values({
+              connectionId: credential.connectionId,
+              workspaceId,
+              providerKey: credential.providerKey,
+              keyVersion: credential.keyVersion,
+              iv: credential.iv,
+              authTag: credential.tag,
+              ciphertext: credential.ciphertext,
+              createdAt: credential.createdAt,
+              rotatedAt: credential.rotatedAt,
+              expiresAt: credential.expiresAt,
+            })
+            await tx.insert(s.auditLog).values({ ...audit, workspaceId })
+          })
+        } catch (error) {
+          if (pgErrorCode(error) === UNIQUE_VIOLATION) throw new Error('Connection already exists')
+          throw error
+        }
+      },
       async removeConnection(id) {
         await db.transaction(async (tx) => {
           await tx.execute(sql`SET LOCAL aera.tenant_purge = 'on'`)
