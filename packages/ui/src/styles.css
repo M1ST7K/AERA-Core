@@ -134,10 +134,16 @@ body {
   color: var(--aera-good);
 }
 
+.aera-trust--observed,
 .aera-trust--attributed,
 .aera-trust--derived {
   background: var(--aera-accent-soft);
   color: var(--aera-accent);
+}
+
+.aera-trust--estimated {
+  background: #eef0f4;
+  color: var(--aera-muted);
 }
 
 .aera-trust--degraded {
