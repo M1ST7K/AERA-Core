@@ -67,7 +67,10 @@ export type ApiOptions = {
   runtime: IntegrationRuntime
   users: ReadonlyMap<string, { displayName: string }>
   /** Maps a public tracking site key to the tracking connection that owns it. */
-  trackingSites: ReadonlyMap<string, { workspaceId: string; connectionId: string }>
+  trackingSites: ReadonlyMap<
+    string,
+    { workspaceId: string; connectionId: string; allowedOrigins?: readonly string[] }
+  >
   corsOrigins: readonly string[]
   /** When set, POST /auth/demo-session issues a session for this user (demo builds only). */
   demoUserId?: string
@@ -90,6 +93,17 @@ class HttpError extends Error {
 function bearer(header: string | undefined): string | undefined {
   if (!header?.startsWith('Bearer ')) return undefined
   return header.slice('Bearer '.length).trim() || undefined
+}
+
+function trackingClientKey(c: Context<Env>, siteKey: string): string {
+  const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
+  const address =
+    c.req.header('cf-connecting-ip') ??
+    c.req.header('x-real-ip') ??
+    forwarded ??
+    c.req.header('origin') ??
+    'unknown'
+  return `${siteKey}:${address}`
 }
 
 export function createApp(options: ApiOptions) {
@@ -390,7 +404,13 @@ export function createApp(options: ApiOptions) {
     const site = siteKey ? options.trackingSites.get(siteKey) : undefined
     if (!siteKey || !site || !Array.isArray(body?.events))
       throw new HttpError(400, 'INVALID_TRACKING_BATCH', 'errors.invalidTracking')
-    if (!trackingLimiter.allow(siteKey))
+    const origin = c.req.header('origin')
+    if (
+      site.allowedOrigins?.length &&
+      (!origin || !site.allowedOrigins.includes(origin))
+    )
+      throw new HttpError(403, 'TRACKING_ORIGIN_FORBIDDEN', 'errors.trackingOrigin')
+    if (!trackingLimiter.allow(trackingClientKey(c, siteKey)))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const raw = body.events.slice(0, MAX_TRACKING_EVENTS)
     const events: TrackingEvent[] = []
