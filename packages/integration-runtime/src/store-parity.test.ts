@@ -140,24 +140,25 @@ async function expectBusinessSourceSlots(
   runtime: IntegrationRuntime,
   repo: WorkspaceRepository,
   counts: () => Promise<CreationCounts>,
+  idPrefix = 'biz',
 ) {
   const dataset = buildDemoDataset({ now: NOW })
   const first = await runtime.addConnection(repo, {
-    id: 'biz_1',
+    id: `${idPrefix}_1`,
     connector: createMockCrmConnector(dataset.crm),
     displayName: 'CRM A',
     credentials: { accessToken: 'a' },
     actorId: 'owner',
   })
   const second = await runtime.addConnection(repo, {
-    id: 'biz_2',
+    id: `${idPrefix}_2`,
     connector: createMockCrmConnector(dataset.crm),
     displayName: 'CRM B',
     credentials: { accessToken: 'b' },
     actorId: 'owner',
   })
   const third = await runtime.addConnection(repo, {
-    id: 'biz_3',
+    id: `${idPrefix}_3`,
     connector: createMockCommerceConnector(dataset.commerce),
     displayName: 'Commerce',
     credentials: { accessToken: 'c' },
@@ -166,7 +167,7 @@ async function expectBusinessSourceSlots(
   expect([first.position, second.position, third.position]).toEqual([1, 2, 3])
   const fourth = await runtime
     .addConnection(repo, {
-      id: 'biz_4',
+      id: `${idPrefix}_4`,
       connector: createMockBookingConnector(dataset.booking),
       displayName: 'Booking',
       credentials: { accessToken: 'd' },
@@ -180,7 +181,7 @@ async function expectBusinessSourceSlots(
   expect((fourth as EntitlementError).code).toBe('ENTITLEMENT_EXCEEDED')
   expect(await counts()).toEqual({ business: 3, connections: 3, credentials: 3, audits: 3 })
   const auxiliary = await runtime.addConnection(repo, {
-    id: 'aux_1',
+    id: `${idPrefix}_aux`,
     kind: 'auxiliary',
     connector: aeraTrackingConnector,
     displayName: 'Tracking',
@@ -216,6 +217,17 @@ async function expectSaveConnectionUpdateGuard(
   )
   expect(kindError).toBeInstanceOf(ConnectionUpdateError)
   expect((kindError as ConnectionUpdateError).code).toBe('IMMUTABLE_CONNECTION_FIELD')
+
+  const createdAtError = await repo
+    .saveConnection({ ...business!, createdAt: '1999-01-01T00:00:00.000Z' })
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  expect(createdAtError).toBeInstanceOf(ConnectionUpdateError)
+  expect((createdAtError as ConnectionUpdateError).code).toBe('IMMUTABLE_CONNECTION_FIELD')
+  expect((await repo.getConnection(business!.id))?.createdAt).toBe(business!.createdAt)
+
   expect(await counts()).toEqual(before)
 
   await repo.saveConnection({
@@ -422,7 +434,12 @@ describe('Postgres tenant store (PGlite)', () => {
       vault: new CredentialVault({ keyBase64: KEY }),
       now: () => NOW,
     })
-    await expectBusinessSourceSlots(runtime, repo, () => workspaceCreationCounts(repo.workspaceId))
+    await expectBusinessSourceSlots(
+      runtime,
+      repo,
+      () => workspaceCreationCounts(repo.workspaceId),
+      'guard',
+    )
     await expectSaveConnectionUpdateGuard(repo, () => workspaceCreationCounts(repo.workspaceId))
   })
 

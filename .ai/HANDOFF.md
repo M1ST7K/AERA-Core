@@ -287,6 +287,14 @@ renew or write, B completes` — A's renew is rejected, A's succeeded/retry/dead
       allowed; memory 20-way race after seeding 2 yields exactly one winner at position 3;
       real PostgreSQL two-pool 20-way race in `sync-jobs.test.ts` yields one winner, three
       business rows, unique positions {1,2,3}, no partial loser rows.
+    - `saveConnection` is update-only (memory + Drizzle). A missing id throws
+      `ConnectionUpdateError` `CONNECTION_NOT_FOUND` and does not insert. id, workspaceId,
+      kind, providerKey and createdAt cannot change (`IMMUTABLE_CONNECTION_FIELD`), so an
+      auxiliary source cannot be flipped to business to bypass the slot check. Health and
+      display metadata updates used by sync still work. New connections must use
+      `createConnectionBundle`. PGlite + memory regression tests cover insert-bypass,
+      kind-flip, createdAt mutation, and a successful health write. **The 3-source
+      invariant is closed at the repository boundary.**
     - Local gate: `pnpm verify:foundation` runs format, lint, typecheck, test, contracts,
       desktop and tracking builds, prints the git SHA at start and end, sets
       `AERA_REQUIRE_REAL_PG=1` when `AERA_TEST_DATABASE_URL` is set, and refuses a dirty
@@ -297,8 +305,7 @@ renew or write, B completes` — A's renew is rejected, A's succeeded/retry/dead
       `repos/<owner>/<repo>/statuses/<sha>` (pending, then success/failure). The commit
       must already exist on GitHub (push first) and the worktree must be clean. The
       publisher always runs `verify:foundation --release` and refuses a detached HEAD.
-      `pnpm verify:foundation` stays usable without `gh`. `scripts/verify-foundation-status.sh`
-      is a thin wrapper to the same command.
+      `pnpm verify:foundation` stays usable without `gh`.
       Future HOME-PC native Tauri/NSIS smoke should use context `aera/windows-native`
       (not implemented in this pass). A Cursor cloud-agent `gh` session may be an
       integration token without `statuses:write` (HTTP 403); the script then exits

@@ -42,9 +42,7 @@ export class ActiveSyncJobExistsError extends Error {
   }
 }
 
-export type ConnectionUpdateErrorCode =
-  | 'CONNECTION_NOT_FOUND'
-  | 'IMMUTABLE_CONNECTION_FIELD'
+export type ConnectionUpdateErrorCode = 'CONNECTION_NOT_FOUND' | 'IMMUTABLE_CONNECTION_FIELD'
 
 export class ConnectionUpdateError extends Error {
   constructor(
@@ -62,10 +60,9 @@ export class ConnectionUpdateError extends Error {
  * cannot be bypassed.
  */
 export function assertConnectionUpdateAllowed(existing: Connection, next: Connection): void {
-  const immutable: Array<keyof Pick<
-    Connection,
-    'id' | 'workspaceId' | 'kind' | 'providerKey' | 'createdAt'
-  >> = ['id', 'workspaceId', 'kind', 'providerKey', 'createdAt']
+  const immutable: Array<
+    keyof Pick<Connection, 'id' | 'workspaceId' | 'kind' | 'providerKey' | 'createdAt'>
+  > = ['id', 'workspaceId', 'kind', 'providerKey', 'createdAt']
   for (const field of immutable) {
     if (existing[field] !== next[field]) {
       throw new ConnectionUpdateError(
@@ -135,6 +132,11 @@ export interface WorkspaceRepository {
 
   listConnections(): Promise<Connection[]>
   getConnection(connectionId: string): Promise<Connection | undefined>
+  /**
+   * Update-only. Rejects if the id is missing in this workspace (`CONNECTION_NOT_FOUND`).
+   * Never inserts a connection and never changes id, workspaceId, kind, providerKey, or
+   * createdAt (`IMMUTABLE_CONNECTION_FIELD`). New connections go through createConnectionBundle.
+   */
   saveConnection(connection: Connection): Promise<void>
   removeConnection(connectionId: string): Promise<void>
   /**
@@ -310,7 +312,17 @@ export class MemoryTenantStore implements TenantStore {
             'Connection does not exist; create new connections with createConnectionBundle',
           )
         assertConnectionUpdateAllowed(existing, connection)
-        d.connections.set(connection.id, clone(connection))
+        d.connections.set(
+          existing.id,
+          clone({
+            ...connection,
+            id: existing.id,
+            workspaceId: existing.workspaceId,
+            kind: existing.kind,
+            providerKey: existing.providerKey,
+            createdAt: existing.createdAt,
+          }),
+        )
       },
       createConnectionBundle: ({ connection, credential, audit }) => {
         const write = async () => {
