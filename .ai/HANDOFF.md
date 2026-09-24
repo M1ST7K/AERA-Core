@@ -2,7 +2,7 @@
 
 ## Latest: corrective verification pass on PR #1
 
-Verified head: `d85914b` (35 corrective commits by another author) plus the fixes below. Local
+Verified head: `cd0235f` (38 corrective commits by other authors, merged) plus the fixes below. The FK-ordering fix (item 2) landed independently on both sides; the merge keeps the remote version and its tests. Local
 verification is green; **GitHub Actions has not run** (see blockers).
 
 ### Commands and results (local, Linux, Node 22, pnpm 10.33.3, Rust 1.98.1)
@@ -13,7 +13,7 @@ verification is green; **GitHub Actions has not run** (see blockers).
 | `pnpm format:check`                                                                   | ok (was failing on 10 files at `d85914b`)           |
 | `pnpm lint`                                                                           | ok, 0 warnings                                      |
 | `pnpm typecheck`                                                                      | ok (was failing in `@aera/worker` at `d85914b`)     |
-| `pnpm test`                                                                           | 13 files, 186 tests passed (was 1 file failing)     |
+| `pnpm test`                                                                           | 13 files, 188 tests passed (was 1 file failing)     |
 | `pnpm test:contracts`                                                                 | 3 files, 97 tests passed                            |
 | `AERA_PGLITE_DIR=/tmp/x pnpm db:migrate`                                              | ok                                                  |
 | `pnpm build:desktop` / `pnpm build:tracking`                                          | ok (`dist/aera.js` 2.9 kB)                          |
