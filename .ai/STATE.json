@@ -88,8 +88,26 @@
       "databaseUniqueConstraint": "pass: raw inserts rejected with 23505 for queued/running/rate_limited",
       "realPostgresCrossProcessRace": "pass on local PostgreSQL 16.15: 40 concurrent enqueues from 2 pools -> 1 job; 12 concurrent claims from 2 pools -> disjoint",
       "mutationChecks": "dropping the unique index -> 40 jobs; removing fencing -> crash/stalled tests fail; removing heartbeat -> long-sync/stalled tests fail",
-      "mergedUpstream": "ad89386/825442c merged; code keeps the fenced per-page-lease implementation; upstream worker retry test ported (retryCount counts rescheduled attempts)"
-    }
+      "mergedUpstream": "ad89386/825442c merged; code keeps the fenced per-page-lease implementation; upstream worker retry test ported (retryCount counts rescheduled attempts)",
+      "staleClaimantFencing": "pass (PGlite + memory): A claims -> lease expires -> B reclaims -> A renew rejected; A succeeded/queued-retry/dead_lettered writes rejected, B's running row unchanged; runtime.sync with A's job throws SyncLeaseLostError without connector call or cursor move; B completes; A still fenced after",
+      "fencingMutationCheck": "removing lease_owner condition from renew/outcome writes fails the A/B fencing test",
+      "advisoryLockEnqueue": "restored pg_advisory_xact_lock per (workspace, connection, kind) before INSERT ... ON CONFLICT DO NOTHING; unique index kept as backstop",
+      "saveSyncJob": "unfenced by contract; no production callers; leased code uses renewSyncJobLease/updateLeasedSyncJob"
+    },
+    "lastLocalVerification": {
+      "where": "Cursor cloud VM (Linux, Node 22, pnpm 10.33.3, PostgreSQL 16.15), not GitHub Actions",
+      "formatCheck": "ok",
+      "lint": "ok",
+      "typecheck": "ok",
+      "test": "15 files, 222 passed, 2 skipped (real-PG suite)",
+      "testWithRealPostgres": "15 files, 224 passed",
+      "contracts": "3 files, 97 passed",
+      "buildDesktop": "ok",
+      "buildTracking": "ok",
+      "freshPgliteMigrate": "ok (0000-0004)",
+      "freshPostgresMigrate": "ok (5 migrations; lease_owner, sync_jobs_one_active_idx, sync_jobs_due_idx present)"
+    },
+    "githubActions": "still blocked by billing: runs 35983376331 (CI) and 35983376372 (Desktop Windows build) not started on 2026-09-24"
   },
   "blockers": [
     {

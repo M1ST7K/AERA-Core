@@ -5,7 +5,8 @@
 Verified head: this branch after merging `825442c` (upstream lease/retry commits `ad89386`,
 `825442c` and the earlier 38 corrective commits up to `cd0235f`), plus the fixes below,
 including the additional checks from the second review comment (items 11–14) and the
-production-queue requirements from the fourth (items 15–18). The FK-ordering fix (item 2) landed
+production-queue requirements from the fourth (items 15–18) and the stale-worker fencing
+follow-up from the fifth on head `825442c` (items 19–20). The FK-ordering fix (item 2) landed
 independently on both sides; the merge keeps the remote version and its tests. Local verification
 is green; **GitHub Actions has not run** (see blockers).
 
@@ -17,10 +18,11 @@ is green; **GitHub Actions has not run** (see blockers).
 | `pnpm format:check`                                                                   | ok (was failing on 10 files at `d85914b`)           |
 | `pnpm lint`                                                                           | ok, 0 warnings                                      |
 | `pnpm typecheck`                                                                      | ok (was failing in `@aera/worker` at `d85914b`)     |
-| `pnpm test`                                                                           | 15 files, 220 passed, 2 skipped (real-PG suite)     |
-| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)    | 15 files, 222 tests passed                          |
+| `pnpm test`                                                                           | 15 files, 222 passed, 2 skipped (real-PG suite)     |
+| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)    | 15 files, 224 tests passed                          |
 | `pnpm test:contracts`                                                                 | 3 files, 97 tests passed                            |
-| `AERA_PGLITE_DIR=/tmp/x pnpm db:migrate`                                              | ok                                                  |
+| `AERA_PGLITE_DIR=/tmp/fresh-… pnpm db:migrate` (fresh directory)                      | ok, migrations 0000–0004 applied                    |
+| `DATABASE_URL=postgres://…/aera_fresh pnpm db:migrate` (fresh PostgreSQL 16.15 DB)    | ok, 5 migrations; `lease_owner` + both new indexes  |
 | `pnpm build:desktop` / `pnpm build:tracking`                                          | ok (`dist/aera.js` 2.9 kB)                          |
 | client bundle secret grep (same pattern as `ci.yml`)                                  | clean                                               |
 | `cargo fmt --check` / `cargo clippy --locked -- -D warnings` (in `src-tauri`)         | ok                                                  |
@@ -180,9 +182,26 @@ ON CONFLICT DO NOTHING`, then it reads the conflicting job. If that job finished
     PostgreSQL suite (enabled by `AERA_TEST_DATABASE_URL`, run locally on PostgreSQL 16.15) covers
     40 concurrent enqueues from two connection pools → exactly 1 job, and 12 concurrent claims from
     two pools → no job handed out twice.
+19. **Stale-claimant fencing (fifth review, head `825442c`).** Each claim writes a fresh
+    `lease_owner` token (`${workerId}:${randomUUID()}`, column added by migration `0004`; `0003`
+    is kept unchanged). `renewSyncJobLease` and every outcome write (`updateLeasedSyncJob`:
+    succeeded, queued retry, dead_lettered, auth/mapping, rate_limited) are one conditional
+    `UPDATE … WHERE state='running' AND lease_owner=<token>`; zero rows → `false` →
+    `SyncLeaseLostError`. Reclaim needs an expired lease; there is no `startedAt` age rule. Test
+    (PGlite + memory): `fences a stale claimant: A claims, lease expires, B reclaims; A cannot
+renew or write, B completes` — A's renew is rejected, A's succeeded/retry/dead-letter writes
+    are rejected and B's running row is unchanged, `runtime.sync` with A's job throws
+    `SyncLeaseLostError` without calling the connector or moving the cursor, then B completes
+    and A is still fenced afterwards.
+20. **Advisory-lock enqueue coalescing restored.** The merge had dropped upstream's
+    `pg_advisory_xact_lock(hashtext('sync_jobs:<workspace>:<connection>:<kind>'))`. Enqueue now
+    takes that lock in its transaction before `INSERT … ON CONFLICT DO NOTHING`; the unique index
+    stays as the backstop. Covered by the burst test and the real-PG 40-enqueue race.
 
 Mutation checks (each change reverted after the run):
 
+- Removing `lease_owner = <token>` from renew and outcome writes fails the new A/B fencing test
+  on PGlite ("expected true to be false": the stale renew is accepted).
 - Dropping `sync_jobs_one_active_idx` makes the real-PG race create 40 jobs.
 - Removing the fencing condition fails the crash and stalled-worker tests.
 - Removing the per-page lease renewal fails the long-sync and stalled-worker tests.
@@ -196,8 +215,9 @@ never provisions demo data.
 ## Blocked on a human
 
 1. **GitHub Actions billing** — every job on PR #1 fails in 3–5 s with "recent account payments
-   have failed or your spending limit needs to be increased". CI has **not** passed; the results
-   above are local only. Fix in GitHub → Settings → Billing and plans, then re-run.
+   have failed or your spending limit needs to be increased" (re-checked 2026-09-24 on runs
+   35983376331 / 35983376372: unchanged). CI has **not** passed; the results above are local
+   (Cursor cloud VM) only. Fix in GitHub → Settings → Billing and plans, then re-run.
 2. **Code-signing certificate** — `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`.
 
 ## Known limitations (not defects in this scope)
@@ -210,6 +230,8 @@ never provisions demo data.
 - A single provider call that hangs longer than the lease (10 min) can be repeated by the worker
   that reclaims the job. The stalled worker's results are discarded by fencing, and ingestion is
   idempotent. The only overlap is the one page read from the provider twice.
+- `saveSyncJob` is an unfenced upsert for rows nobody holds (creation, tests, admin fixes). Code
+  running under a lease must use `renewSyncJobLease` / `updateLeasedSyncJob`.
 - The legacy in-memory `JobQueue` + `syncHandlers` path is kept for generic queue unit tests only;
   production runs `DurableSyncWorker`.
 - The real-PostgreSQL race suite is skipped unless `AERA_TEST_DATABASE_URL` is set; CI does not
