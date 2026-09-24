@@ -273,6 +273,7 @@ const job = (id: string, overrides: Partial<SyncJob> = {}): SyncJob => ({
   warnings: [],
   retryCount: 0,
   nextRetryAt: null,
+  leaseExpiresAt: null,
   startedAt: '2026-09-20T11:00:00.000Z',
   finishedAt: null,
   durationMs: null,
@@ -282,6 +283,7 @@ const job = (id: string, overrides: Partial<SyncJob> = {}): SyncJob => ({
 
 describe('durable sync_jobs queue (PGlite)', () => {
   const AT = '2026-09-20T12:00:00.000Z'
+  const LEASE = '2026-09-20T12:30:00.000Z'
 
   it('claims due queued and rate-limited jobs exactly once, and reclaims abandoned running jobs', async () => {
     const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
@@ -301,15 +303,23 @@ describe('durable sync_jobs queue (PGlite)', () => {
     )
     await repo.saveSyncJob(job('q_done', { state: 'succeeded' }))
     await repo.saveSyncJob(
-      job('q_stale', { state: 'running', startedAt: '2026-09-20T10:00:00.000Z' }),
+      job('q_stale', {
+        state: 'running',
+        startedAt: '2026-09-20T10:00:00.000Z',
+        leaseExpiresAt: '2026-09-20T11:00:00.000Z',
+      }),
     )
     await repo.saveSyncJob(
-      job('q_live', { state: 'running', startedAt: '2026-09-20T11:55:00.000Z' }),
+      job('q_live', {
+        state: 'running',
+        startedAt: '2026-09-20T11:55:00.000Z',
+        leaseExpiresAt: '2026-09-20T13:00:00.000Z',
+      }),
     )
 
     const [a, b] = await Promise.all([
-      repo.claimSyncJobs(2, AT, '2026-09-20T11:30:00.000Z'),
-      repo.claimSyncJobs(10, AT, '2026-09-20T11:30:00.000Z'),
+      repo.claimSyncJobs(2, AT, LEASE),
+      repo.claimSyncJobs(10, AT, LEASE),
     ])
     const claimed = [...a!, ...b!].map((j) => j.id)
     expect(new Set(claimed).size).toBe(claimed.length)
@@ -322,16 +332,29 @@ describe('durable sync_jobs queue (PGlite)', () => {
       durationMs: null,
       errorCode: null,
       nextRetryAt: null,
-      retryCount: 3,
+      retryCount: 2,
+      leaseExpiresAt: LEASE,
     }
     expect([...a!, ...b!].find((j) => j.id === 'q_rl_due')).toMatchObject(reclaimed)
     expect(await repo.getSyncJob('q_rl_due')).toMatchObject(reclaimed)
     expect((await repo.getSyncJob('q_due'))?.retryCount).toBe(0)
+    expect((await repo.getSyncJob('q_stale'))?.retryCount).toBe(1)
     expect((await repo.getSyncJob('q_rl_later'))?.state).toBe('rate_limited')
     expect((await repo.getSyncJob('q_live'))?.state).toBe('running')
-    expect(await repo.claimSyncJobs(10, AT, '2026-09-20T11:30:00.000Z')).toEqual([])
+    expect(await repo.claimSyncJobs(10, AT, LEASE)).toEqual([])
 
-    for (const id of ['q_due', 'q_rl_due', 'q_rl_later', 'q_stale', 'q_live'])
+    await repo.saveSyncJob(job('q_renew'))
+    const [renewed] = await repo.claimSyncJobs(1, AT, '2026-09-20T12:05:00.000Z')
+    expect(renewed?.id).toBe('q_renew')
+    await repo.renewSyncJobLease('q_renew', '2026-09-20T12:20:00.000Z')
+    expect(
+      await repo.claimSyncJobs(1, '2026-09-20T12:10:00.000Z', '2026-09-20T12:40:00.000Z'),
+    ).toEqual([])
+    expect(
+      (await repo.claimSyncJobs(1, '2026-09-20T12:21:00.000Z', '2026-09-20T12:51:00.000Z'))[0]?.id,
+    ).toBe('q_renew')
+
+    for (const id of ['q_due', 'q_rl_due', 'q_rl_later', 'q_stale', 'q_live', 'q_renew'])
       await repo.saveSyncJob(job(id, { state: 'succeeded' }))
   })
 
@@ -344,7 +367,7 @@ describe('durable sync_jobs queue (PGlite)', () => {
       at: AT,
     } as const
     await enqueueSyncJob(repo, input)
-    expect((await repo.claimSyncJobs(10, AT)).map((j) => j.id)).toEqual(['enq_once'])
+    expect((await repo.claimSyncJobs(10, AT, LEASE)).map((j) => j.id)).toEqual(['enq_once'])
     expect(await enqueueSyncJob(repo, input)).toMatchObject({
       created: false,
       job: { state: 'running' },
@@ -381,7 +404,7 @@ describe('durable sync_jobs queue (PGlite)', () => {
     expect(new Set(clicks.map((r) => r.job.id))).toEqual(new Set([first]))
 
     // Running, then rate-limited: still coalesced across later scheduler buckets.
-    await repo.claimSyncJobs(10, AT)
+    await repo.claimSyncJobs(10, AT, LEASE)
     expect(await enqueue('scheduled:b2')).toMatchObject({ created: false, job: { id: first } })
     const running = (await repo.getSyncJob(first))!
     await repo.saveSyncJob({

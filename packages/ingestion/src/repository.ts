@@ -27,7 +27,7 @@ export const isPendingSyncState = (state: SyncJobState): boolean =>
  * The fields a claim resets. Results of a previous attempt (finishedAt, durationMs, errorCode,
  * nextRetryAt) must not survive into the new run; a re-claim counts as a retry.
  */
-export function claimedSyncJob(job: SyncJob, at: string): SyncJob {
+export function claimedSyncJob(job: SyncJob, at: string, leaseUntil: string): SyncJob {
   return {
     ...job,
     state: 'running',
@@ -36,7 +36,8 @@ export function claimedSyncJob(job: SyncJob, at: string): SyncJob {
     durationMs: null,
     errorCode: null,
     nextRetryAt: null,
-    retryCount: job.state === 'queued' ? job.retryCount : job.retryCount + 1,
+    leaseExpiresAt: leaseUntil,
+    retryCount: job.state === 'running' ? job.retryCount + 1 : job.retryCount,
   }
 }
 
@@ -110,10 +111,11 @@ export interface WorkspaceRepository {
   getSyncJob(jobId: string): Promise<SyncJob | undefined>
   listSyncJobs(connectionId?: string): Promise<SyncJob[]>
   /**
-   * Atomically moves due queued/rate-limited jobs to running. Jobs still running since before
-   * `staleRunningBefore` are treated as abandoned by a crashed worker and reclaimed.
+   * Atomically moves due queued/rate-limited jobs to running under a persistent lease.
+   * Running jobs whose lease has expired are treated as abandoned and reclaimed.
    */
-  claimSyncJobs(limit: number, at: string, staleRunningBefore?: string): Promise<SyncJob[]>
+  claimSyncJobs(limit: number, at: string, leaseUntil: string): Promise<SyncJob[]>
+  renewSyncJobLease(jobId: string, leaseUntil: string): Promise<void>
   getCursor(connectionId: string, kind: SyncJobKind): Promise<string | null>
   setCursor(connectionId: string, kind: SyncJobKind, cursor: string | null): Promise<void>
 }
@@ -316,21 +318,23 @@ export class MemoryTenantStore implements TenantStore {
       },
       listSyncJobs: async (connectionId) =>
         d.jobs.filter((j) => !connectionId || j.connectionId === connectionId).map(clone),
-      claimSyncJobs: async (limit, at, staleRunningBefore) => {
+      claimSyncJobs: async (limit, at, leaseUntil) => {
         if (limit <= 0) return []
         const due = d.jobs
           .filter(
             (j) =>
               ((j.state === 'queued' || j.state === 'rate_limited') &&
                 (j.nextRetryAt === null || j.nextRetryAt <= at)) ||
-              (staleRunningBefore !== undefined &&
-                j.state === 'running' &&
-                j.startedAt <= staleRunningBefore),
+              (j.state === 'running' && j.leaseExpiresAt !== null && j.leaseExpiresAt <= at),
           )
           .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
           .slice(0, limit)
-        for (const job of due) Object.assign(job, claimedSyncJob(job, at))
+        for (const job of due) Object.assign(job, claimedSyncJob(job, at, leaseUntil))
         return due.map(clone)
+      },
+      renewSyncJobLease: async (jobId, leaseUntil) => {
+        const job = d.jobs.find((j) => j.id === jobId)
+        if (job?.state === 'running') job.leaseExpiresAt = leaseUntil
       },
       getCursor: async (connectionId, kind) => d.cursors.get(`${connectionId}:${kind}`) ?? null,
       setCursor: async (connectionId, kind, cursor) => {

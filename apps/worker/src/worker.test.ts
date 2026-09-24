@@ -1,11 +1,12 @@
 import { ConnectorError } from '@aera/connector-sdk'
 import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
-import { MemoryTenantStore } from '@aera/ingestion'
+import { enqueueSyncJob, MemoryTenantStore } from '@aera/ingestion'
 import {
   DEMO_CONNECTIONS,
   DEMO_WORKSPACE_ID,
   IntegrationRuntime,
   provisionDemoWorkspace,
+  runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { describe, expect, it } from 'vitest'
 import { JobQueue } from './queue'
@@ -123,7 +124,11 @@ describe('worker sync scheduling', () => {
       const repo = await runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
 
       // A worker claims one job and dies before finishing it.
-      const [orphan] = await repo.claimSyncJobs(1, new Date(t0).toISOString())
+      const [orphan] = await repo.claimSyncJobs(
+        1,
+        new Date(t0).toISOString(),
+        new Date(t0 + 60_000).toISOString(),
+      )
       expect(orphan?.state).toBe('running')
 
       const worker = new DurableSyncWorker(runtime, 4, () => new Date(t0 + 1_000), 60_000)
@@ -148,6 +153,43 @@ describe('worker sync scheduling', () => {
       await pg.close()
     }
   }, 60_000)
+
+  it('persistently retries transient failures and dead-letters after the durable limit', async () => {
+    let nowMs = 0
+    const runtime = new IntegrationRuntime({
+      store: new MemoryTenantStore(),
+      now: () => new Date(nowMs),
+    })
+    await provisionDemoWorkspace(runtime, { now: new Date(nowMs) })
+    const repo = await runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const connection = (await repo.getConnection(DEMO_CONNECTIONS.crm))!
+    const original = runtime.connectorFor(connection)
+    runtime.bindConnector(DEMO_CONNECTIONS.crm, {
+      ...original,
+      runIncrementalSync: async () => {
+        throw new ConnectorError('PROVIDER_UNAVAILABLE', 'down')
+      },
+    })
+    const { job } = await enqueueSyncJob(repo, {
+      id: 'durable_retry',
+      connectionId: DEMO_CONNECTIONS.crm,
+      kind: 'incremental',
+      at: new Date(nowMs).toISOString(),
+    })
+    const run = () =>
+      runDueSyncJobs(runtime, repo, {
+        limit: 1,
+        now: () => new Date(nowMs),
+        leaseMs: 60_000,
+        maxAttempts: 2,
+        random: () => 1,
+      })
+    expect(await run()).toBe(1)
+    expect(await repo.getSyncJob(job.id)).toMatchObject({ state: 'queued', retryCount: 1 })
+    nowMs = 1_000
+    expect(await run()).toBe(1)
+    expect(await repo.getSyncJob(job.id)).toMatchObject({ state: 'dead_lettered', retryCount: 2 })
+  })
 
   it('keeps the generic in-memory queue contract for non-sync unit jobs', async () => {
     const runtime = new IntegrationRuntime({ store: new MemoryTenantStore() })

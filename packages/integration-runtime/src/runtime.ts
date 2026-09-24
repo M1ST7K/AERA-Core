@@ -220,8 +220,14 @@ export class IntegrationRuntime {
     connectionId: string,
     kind: 'initial' | 'incremental' | 'reconciliation' = 'incremental',
     queuedJob?: SyncJob,
+    options: { maxAttempts?: number } = {},
   ) {
-    return runSync(await this.depsFor(repo, connectionId), connectionId, kind, queuedJob)
+    return runSync(
+      { ...(await this.depsFor(repo, connectionId)), ...options },
+      connectionId,
+      kind,
+      queuedJob,
+    )
   }
 
   async webhook(repo: WorkspaceRepository, connectionId: string, request: WebhookRequest) {

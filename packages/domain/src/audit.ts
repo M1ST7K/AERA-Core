@@ -32,6 +32,7 @@ export const SYNC_JOB_STATES = [
   'partial',
   'succeeded',
   'failed',
+  'dead_lettered',
   'rate_limited',
   'auth_required',
   'mapping_required',
@@ -55,6 +56,7 @@ export type SyncJob = {
   warnings: string[]
   retryCount: number
   nextRetryAt: string | null
+  leaseExpiresAt: string | null
   startedAt: string
   finishedAt: string | null
   durationMs: number | null

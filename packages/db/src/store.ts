@@ -201,6 +201,7 @@ function toSyncJob(row: typeof s.syncJobs.$inferSelect): SyncJob {
     kind: row.kind as SyncJob['kind'],
     warnings: row.warnings as string[],
     nextRetryAt: isoOrNull(row.nextRetryAt),
+    leaseExpiresAt: isoOrNull(row.leaseExpiresAt),
     startedAt: iso(row.startedAt),
     finishedAt: isoOrNull(row.finishedAt),
   }
@@ -688,21 +689,18 @@ export class DrizzleTenantStore implements TenantStore {
           .orderBy(asc(s.syncJobs.startedAt))
         return rows.map(toSyncJob)
       },
-      async claimSyncJobs(limit, at, staleRunningBefore) {
+      async claimSyncJobs(limit, at, leaseUntil) {
         if (limit <= 0) return []
         const due = and(
           inArray(s.syncJobs.state, ['queued', 'rate_limited']),
           or(isNull(s.syncJobs.nextRetryAt), lte(s.syncJobs.nextRetryAt, at)),
         )
-        const abandoned =
-          staleRunningBefore === undefined
-            ? undefined
-            : and(eq(s.syncJobs.state, 'running'), lte(s.syncJobs.startedAt, staleRunningBefore))
+        const abandoned = and(eq(s.syncJobs.state, 'running'), lte(s.syncJobs.leaseExpiresAt, at))
         return db.transaction(async (tx) => {
           const rows = await tx
             .select()
             .from(s.syncJobs)
-            .where(and(W(s.syncJobs), abandoned ? or(due, abandoned) : due))
+            .where(and(W(s.syncJobs), or(due, abandoned)))
             .orderBy(asc(s.syncJobs.startedAt))
             .limit(limit)
             .for('update', { skipLocked: true })
@@ -717,11 +715,18 @@ export class DrizzleTenantStore implements TenantStore {
               durationMs: null,
               errorCode: null,
               nextRetryAt: null,
-              retryCount: sql`case when ${s.syncJobs.state} = 'queued' then ${s.syncJobs.retryCount} else ${s.syncJobs.retryCount} + 1 end`,
+              leaseExpiresAt: leaseUntil,
+              retryCount: sql`case when ${s.syncJobs.state} = 'running' then ${s.syncJobs.retryCount} + 1 else ${s.syncJobs.retryCount} end`,
             })
             .where(and(W(s.syncJobs), inArray(s.syncJobs.id, ids)))
-          return rows.map((row) => claimedSyncJob(toSyncJob(row), at))
+          return rows.map((row) => claimedSyncJob(toSyncJob(row), at, leaseUntil))
         })
+      },
+      async renewSyncJobLease(jobId, leaseUntil) {
+        await db
+          .update(s.syncJobs)
+          .set({ leaseExpiresAt: leaseUntil })
+          .where(and(W(s.syncJobs), eq(s.syncJobs.id, jobId), eq(s.syncJobs.state, 'running')))
       },
       async getCursor(connectionId, kind) {
         const [row] = await db

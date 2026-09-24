@@ -51,6 +51,7 @@ export async function enqueueSyncJob(
     warnings: [],
     retryCount: 0,
     nextRetryAt: null,
+    leaseExpiresAt: null,
     startedAt: input.at,
     finishedAt: null,
     durationMs: null,
@@ -127,6 +128,7 @@ export async function runSync(
         warnings: [],
         retryCount: 0,
         nextRetryAt: null,
+        leaseExpiresAt: null,
         startedAt: startedAt.toISOString(),
         finishedAt: null,
         durationMs: null,
@@ -225,6 +227,7 @@ export async function runSync(
 
   job.recordsNormalized = stats.normalized
   job.duplicates = stats.duplicates
+  job.leaseExpiresAt = null
   job.finishedAt = now().toISOString()
   job.durationMs = now().getTime() - startedAt.getTime()
   await repo.saveSyncJob(job)
