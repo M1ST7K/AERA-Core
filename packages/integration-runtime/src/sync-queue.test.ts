@@ -5,6 +5,7 @@ import {
   ActiveSyncJobExistsError,
   enqueueSyncJob,
   MemoryTenantStore,
+  SyncLeaseLostError,
   type SyncPolicy,
   type TenantStore,
   type WorkspaceRepository,
@@ -289,6 +290,72 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
         await h.repo.updateLeasedSyncJob({ ...claimed!, state: 'failed' }, 'crashed-worker'),
       ).toBe(false)
       expect((await h.job('orphan'))?.state).toBe('succeeded')
+    }),
+    TIMEOUT,
+  )
+
+  it(
+    'fences a stale claimant: A claims, lease expires, B reclaims; A cannot renew or write, B completes',
+    withHarness(async (h) => {
+      h.script(() => page('written-by-b'))
+      await h.repo.setCursor(CRM, 'incremental', 'before')
+      await h.enqueue('fenced')
+      const claimAs = async (leaseOwner: string) => {
+        const at = h.now()
+        const [claimed] = await h.repo.claimSyncJobs({
+          limit: 1,
+          at: at.toISOString(),
+          leaseUntil: new Date(at.getTime() + LEASE_MS).toISOString(),
+          leaseOwner,
+        })
+        return claimed!
+      }
+
+      const jobA = await claimAs('worker-a')
+      expect(jobA).toMatchObject({ id: 'fenced', leaseOwner: 'worker-a', retryCount: 0 })
+      h.clock.t += LEASE_MS
+      const jobB = await claimAs('worker-b')
+      expect(jobB).toMatchObject({ id: 'fenced', leaseOwner: 'worker-b', retryCount: 1 })
+      const authoritative = await h.job('fenced')
+
+      // A's heartbeat is rejected and leaves B's lease untouched.
+      const later = new Date(h.clock.t + 10 * LEASE_MS).toISOString()
+      expect(await h.repo.renewSyncJobLease('fenced', 'worker-a', later)).toBe(false)
+
+      // A's terminal, retry and dead-letter writes are all rejected.
+      const done = { finishedAt: h.now().toISOString(), leaseOwner: null, leaseExpiresAt: null }
+      for (const write of [
+        { ...jobA, ...done, state: 'succeeded' as const },
+        { ...jobA, ...done, state: 'queued' as const, retryCount: 1, nextRetryAt: later },
+        { ...jobA, ...done, state: 'dead_lettered' as const, errorCode: 'PROVIDER_UNAVAILABLE' },
+      ])
+        expect(await h.repo.updateLeasedSyncJob(write, 'worker-a')).toBe(false)
+
+      // Running A through the real sync path stops before touching the job or the cursor.
+      await expect(h.runtime.sync(h.repo, CRM, 'incremental', jobA)).rejects.toBeInstanceOf(
+        SyncLeaseLostError,
+      )
+      expect(h.calls()).toBe(0)
+      expect(await h.job('fenced')).toEqual(authoritative)
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBe('before')
+
+      // B, the current holder, completes normally.
+      const { job } = await h.runtime.sync(h.repo, CRM, 'incremental', jobB)
+      expect(job.state).toBe('succeeded')
+      expect(await h.job('fenced')).toMatchObject({
+        state: 'succeeded',
+        retryCount: 1,
+        leaseOwner: null,
+        leaseExpiresAt: null,
+      })
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBe('written-by-b')
+
+      // A stays fenced after B has finished.
+      expect(await h.repo.renewSyncJobLease('fenced', 'worker-a', later)).toBe(false)
+      expect(
+        await h.repo.updateLeasedSyncJob({ ...jobA, ...done, state: 'failed' }, 'worker-a'),
+      ).toBe(false)
+      expect((await h.job('fenced'))?.state).toBe('succeeded')
     }),
     TIMEOUT,
   )
