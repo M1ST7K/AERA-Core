@@ -42,6 +42,40 @@ export class ActiveSyncJobExistsError extends Error {
   }
 }
 
+export type ConnectionUpdateErrorCode =
+  | 'CONNECTION_NOT_FOUND'
+  | 'IMMUTABLE_CONNECTION_FIELD'
+
+export class ConnectionUpdateError extends Error {
+  constructor(
+    readonly code: ConnectionUpdateErrorCode,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'ConnectionUpdateError'
+  }
+}
+
+/**
+ * Existing connections may be updated, but their identity/source semantics are immutable.
+ * New connections must use createConnectionBundle so entitlement + credential + audit invariants
+ * cannot be bypassed.
+ */
+export function assertConnectionUpdateAllowed(existing: Connection, next: Connection): void {
+  const immutable: Array<keyof Pick<
+    Connection,
+    'id' | 'workspaceId' | 'kind' | 'providerKey' | 'createdAt'
+  >> = ['id', 'workspaceId', 'kind', 'providerKey', 'createdAt']
+  for (const field of immutable) {
+    if (existing[field] !== next[field]) {
+      throw new ConnectionUpdateError(
+        'IMMUTABLE_CONNECTION_FIELD',
+        `Connection field "${field}" is immutable`,
+      )
+    }
+  }
+}
+
 /**
  * The fields a claim resets. Results of a previous attempt (finishedAt, durationMs, errorCode,
  * nextRetryAt) must not survive into the new run. Reclaiming a job whose lease expired counts
@@ -269,6 +303,13 @@ export class MemoryTenantStore implements TenantStore {
       saveConnection: async (connection) => {
         if (connection.workspaceId !== workspaceId)
           throw new Error('Cross-workspace write rejected')
+        const existing = d.connections.get(connection.id)
+        if (!existing)
+          throw new ConnectionUpdateError(
+            'CONNECTION_NOT_FOUND',
+            'Connection does not exist; create new connections with createConnectionBundle',
+          )
+        assertConnectionUpdateAllowed(existing, connection)
         d.connections.set(connection.id, clone(connection))
       },
       createConnectionBundle: ({ connection, credential, audit }) => {
