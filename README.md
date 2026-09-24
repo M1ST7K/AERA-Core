@@ -1,1 +1,98 @@
 # AERA
+
+AERA is a business intelligence layer that sits above a company's existing stack (CRM, commerce,
+booking, website). It connects 1–3 business sources, normalises them into one canonical model and
+shows verified revenue, funnel, attribution and data quality in a Windows desktop app.
+
+> AERA — слой бизнес-аналитики поверх существующих систем компании. Подключает 1–3 бизнес-источника,
+> приводит данные к единой модели и показывает подтверждённую выручку, воронку, атрибуцию и качество
+> данных в десктоп-приложении для Windows. Интерфейс — на русском.
+
+The shipped workspace is a **clearly labelled fictional demo** (mock CRM, mock commerce, website
+tracking). No real provider is connected yet.
+
+## Principles (non-negotiable)
+
+- Core packages never import connectors and never contain provider names.
+- Provider secrets live only on the server (encrypted vault). The desktop `.exe` never contains
+  them; session tokens are kept in memory only.
+- Unknown is never shown as `0` — it is `—` with a reason.
+- Expected revenue is never mixed with paid revenue.
+- Attribution is deterministic; every metric carries a trust class
+  (`VERIFIED`, `ATTRIBUTED`, `DERIVED`, `DEGRADED`, `UNAVAILABLE`).
+- Unsigned builds are never production releases.
+
+## Layout
+
+| Path                           | What                                                                    |
+| ------------------------------ | ----------------------------------------------------------------------- |
+| `packages/domain`              | Canonical entities, capabilities, mapping, authority, revenue, trust    |
+| `packages/connector-sdk`       | Connector contract, sync cursors, webhook signing                       |
+| `packages/connector-*`         | Mock CRM/commerce, generic webhook, AERA tracking connectors            |
+| `packages/connector-testkit`   | Contract tests every connector must pass                                |
+| `packages/ingestion`           | Idempotent ingestion pipeline, `TenantStore` interface, in-memory store |
+| `packages/identity`            | Identity graph (union-find, ambiguous → unattributed)                   |
+| `packages/attribution`         | Deterministic attribution                                               |
+| `packages/metrics`             | Metric computation over canonical records                               |
+| `packages/data-quality`        | Data quality rules                                                      |
+| `packages/insights`            | Explainable insights                                                    |
+| `packages/semantic-layer`      | Metric catalog, capability-driven KPI selection                         |
+| `packages/integration-runtime` | Wires connectors, vault, store and pipeline together                    |
+| `packages/db`                  | Drizzle schema, migrations, PostgreSQL tenant store                     |
+| `packages/contracts`           | API DTOs                                                                |
+| `packages/api-client`          | Typed client used by the desktop                                        |
+| `packages/ui`                  | Design system and Russian i18n messages                                 |
+| `apps/api`                     | Hono HTTP API (`/v1`)                                                   |
+| `apps/worker`                  | Sync job queue with retries and dead letters                            |
+| `apps/tracking`                | Browser tracking snippet (`dist/aera.js`)                               |
+| `apps/desktop`                 | Tauri 2 + React Windows app (NSIS installer)                            |
+| `docs/`                        | ADRs, architecture, connectors, security, metrics, runbooks             |
+
+See [docs/architecture/overview.md](docs/architecture/overview.md) for the diagram and data flow.
+
+## Quick start
+
+Requirements: Node 22+, pnpm 10, Rust stable (for the desktop shell). On Linux, Tauri also needs
+`libwebkit2gtk-4.1-dev` and friends; on Windows, WebView2 (preinstalled on Windows 10/11).
+
+```bash
+pnpm install
+cp .env.example .env          # optional, defaults work locally
+pnpm dev:api                  # API on http://localhost:8787/v1 with the demo workspace
+pnpm tauri dev                # desktop app (or `pnpm dev:desktop` for the browser at :1420)
+```
+
+Set `AERA_STORE=pglite` to run the API on in-process PostgreSQL with real migrations instead of
+the in-memory store. Set `DATABASE_URL` to use an external PostgreSQL for `pnpm db:migrate`.
+
+## Scripts
+
+| Script                                 | Purpose                                     |
+| -------------------------------------- | ------------------------------------------- |
+| `pnpm check`                           | lint + typecheck + tests                    |
+| `pnpm test` / `pnpm test:contracts`    | all tests / connector contract tests only   |
+| `pnpm format:check`                    | Prettier                                    |
+| `pnpm db:generate` / `pnpm db:migrate` | Drizzle migration generation / apply        |
+| `pnpm build:desktop`                   | Vite build of the desktop frontend          |
+| `pnpm build:tracking`                  | Build the tracking snippet                  |
+| `pnpm tauri build --bundles nsis`      | Windows installer (run on Windows or in CI) |
+
+## Windows installer and releases
+
+- `.github/workflows/desktop-windows-build.yml` builds the unsigned NSIS `.exe` on `windows-latest`
+  for every push and uploads it as an artifact `aera-windows-unsigned-<sha>`. Unsigned artifacts are
+  for testing only.
+- `.github/workflows/release-windows.yml` builds a **signed** release. It refuses to run without
+  the `WINDOWS_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD` repository secrets,
+  verifies the Authenticode signature and publishes a draft GitHub release.
+- Signing keys are never committed. See [docs/runbooks/release-windows.md](docs/runbooks/release-windows.md).
+
+## Documentation
+
+- [ADRs](docs/adr/README.md)
+- [Architecture](docs/architecture/overview.md)
+- [Connector authoring](docs/connectors/authoring.md), [generic webhook](docs/connectors/generic-webhook.md)
+- [Security](docs/security/overview.md)
+- [Metric catalog](docs/metrics/catalog.md)
+- [Runbooks](docs/runbooks/)
+- Agent rules: [AGENTS.md](AGENTS.md)
