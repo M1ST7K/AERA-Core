@@ -26,7 +26,7 @@ flowchart LR
   end
 
   subgraph Cloud["AERA cloud"]
-    API["apps/api (Hono)<br/>auth, membership, CORS,<br/>dashboard, webhooks, tracking intake"]
+    API["apps/api (Hono)<br/>auth, membership, CORS,<br/>dashboard, billing, webhooks, tracking intake"]
     WK["apps/worker<br/>scheduled sync, retries,<br/>dead-letter"]
     RT["@aera/integration-runtime<br/>composition root, credential vault"]
     CN["connectors<br/>connector-mock, generic-webhook,<br/>aera-tracking (SDK + testkit)"]
@@ -111,5 +111,7 @@ The rules are enforced by `no-restricted-imports` in `eslint.config.js`. CI fail
   for a person.
   Connectors are rebuilt after restart from the stored `providerKey` via `ConnectorRegistry`.
   Health endpoint on `:8788`.
+- Billing: public `GET /v1/pricing` is the catalog. Checkout is refused until a payment processor
+  is configured (ADR-013). Expired trials pause writes; data is kept.
 - `apps/desktop`: Tauri 2 shell that talks to the API over HTTPS. The CSP allows only the API
   origin.
