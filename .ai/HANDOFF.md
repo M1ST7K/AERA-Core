@@ -7,7 +7,7 @@ Do **not** merge until Windows NSIS install → real login → REST → mapping 
 restart → second source is demonstrated on an exact SHA (HOME-PC / native Windows).
 
 This pass completed the remaining desktop product surface on Linux (Vite + API), not the
-Windows installer:
+Windows installer. Verified JS gate SHA: `faef5e213e5ae4e0123c199e6d64f4bb295ca3a7`.
 
 - Production auth UI (register / login / logout / session restore path).
 - Refresh token: Windows Credential Manager via Tauri `session_*` commands; access token
