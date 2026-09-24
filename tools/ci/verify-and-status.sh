@@ -28,13 +28,10 @@ SHA="$(git rev-parse HEAD)"
 SHORT="${SHA:0:12}"
 echo "verify-and-status: commit ${SHA}"
 
-RELEASE=0
-VERIFY_ARGS=()
-if [[ "${1:-}" == "--release" || "${AERA_VERIFY_RELEASE:-}" == "1" ]]; then
-  RELEASE=1
-  VERIFY_ARGS+=(--release)
-  export AERA_VERIFY_RELEASE=1
-fi
+# Publishing a commit status is always a SHA-level claim: run the release worktree
+# checks inside verify:foundation as well.
+VERIFY_ARGS=(--release)
+export AERA_VERIFY_RELEASE=1
 
 DIRTY="$(git status --porcelain)"
 if [[ -n "$DIRTY" ]]; then
@@ -43,12 +40,9 @@ if [[ -n "$DIRTY" ]]; then
   exit 1
 fi
 
-if [[ "$RELEASE" == "1" ]]; then
-  BRANCH="$(git rev-parse --abbrev-ref HEAD)"
-  if [[ "$BRANCH" == "HEAD" ]]; then
-    echo "verify-and-status: release verification refuses a detached HEAD" >&2
-    exit 1
-  fi
+if [[ "$(git rev-parse --abbrev-ref HEAD)" == "HEAD" ]]; then
+  echo "verify-and-status: refuses a detached HEAD (status must attach to a branch commit)" >&2
+  exit 1
 fi
 
 REPO="${AERA_STATUS_REPO:-}"
