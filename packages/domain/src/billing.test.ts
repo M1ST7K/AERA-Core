@@ -64,12 +64,19 @@ describe('pricing catalog', () => {
     expect(canPurchaseAddon('pro', 'white_label')).toBe(true)
     expect(canPurchaseAddon('start', 'analytics_pro')).toBe(false)
     expect(canPurchaseAddon('start', 'white_label')).toBe(false)
-    expect(addonEffective('pro', {
-      ai_pro: false,
-      analytics_pro: false,
+    expect(
+      addonEffective('pro', {
+        ai_pro: false,
+        analytics_pro: false,
+        call_intelligence: false,
+        white_label: false,
+      }),
+    ).toMatchObject({
+      ai_pro: true,
+      analytics_pro: true,
       call_intelligence: false,
       white_label: false,
-    })).toMatchObject({ ai_pro: true, analytics_pro: true, call_intelligence: false, white_label: false })
+    })
   })
 })
 
@@ -106,9 +113,9 @@ describe('trial and pause', () => {
     }
     expect(writesAreAllowed(account, new Date('2026-09-15T00:00:00.000Z'))).toBe(true)
     expect(resolvedStatus(account, new Date('2026-10-01T00:00:00.000Z'))).toBe('canceled')
-    expect(
-      applyPeriodRollover(account, new Date('2026-10-01T00:00:00.000Z')).status,
-    ).toBe('canceled')
+    expect(applyPeriodRollover(account, new Date('2026-10-01T00:00:00.000Z')).status).toBe(
+      'canceled',
+    )
   })
 
   it('applies a scheduled downgrade only at period end', () => {
@@ -177,7 +184,13 @@ describe('quotes', () => {
 
   it('warns when a downgrade would exceed limits without deleting anything', () => {
     expect(
-      downgradeWarnings({ toPlan: 'business', users: 24, crmUsed: 1, crmPackageId: 'none', activeAutomations: 73 }),
+      downgradeWarnings({
+        toPlan: 'business',
+        users: 24,
+        crmUsed: 1,
+        crmPackageId: 'none',
+        activeAutomations: 73,
+      }),
     ).toEqual(['billing.warn.users', 'billing.warn.automations'])
   })
 })

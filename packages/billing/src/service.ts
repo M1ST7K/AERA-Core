@@ -77,7 +77,9 @@ export class BillingService {
       throw new BillingConflictError('billing.alreadyStarted')
     const account = emptyBillingAccount(workspaceId, at, retentionDays)
     await this.repo.saveAccount(account)
-    await this.event(workspaceId, 'trial_started', actorId, at, { retentionDays: account.retentionDays })
+    await this.event(workspaceId, 'trial_started', actorId, at, {
+      retentionDays: account.retentionDays,
+    })
     return account
   }
 
@@ -90,15 +92,27 @@ export class BillingService {
     if (!account) return null
     const entitlements = effectiveEntitlements(account, at)
     const usage = await this.currentUsage(account, at)
-    return { account, entitlements, usage, usageContext, invoices: await this.repo.listInvoices(workspaceId) }
+    return {
+      account,
+      entitlements,
+      usage,
+      usageContext,
+      invoices: await this.repo.listInvoices(workspaceId),
+    }
   }
 
-  async preview(workspaceId: string, request: CheckoutKind, at: Date, usageContext: {
-    users: number
-    crmUsed: number
-    activeAutomations: number
-  }): Promise<BillingQuote> {
+  async preview(
+    workspaceId: string,
+    request: CheckoutKind,
+    at: Date,
+    _usageContext: {
+      users: number
+      crmUsed: number
+      activeAutomations: number
+    },
+  ): Promise<BillingQuote> {
     const account = await this.requireAccount(workspaceId, at)
+    void _usageContext
     return this.quote(account, request, at)
   }
 
@@ -109,9 +123,10 @@ export class BillingService {
     urls: { successUrl: string; cancelUrl: string },
     usageContext: { users: number; crmUsed: number; activeAutomations: number },
   ): Promise<CheckoutSession> {
-    if (!this.provider.configured) throw new BillingProviderUnconfiguredError()
     const account = await this.requireAccount(workspaceId, at)
     this.assertMutable(account, request)
+    void usageContext
+    if (!this.provider.configured) throw new BillingProviderUnconfiguredError()
     const quote = this.quote(account, request, at)
     if (quote.warnings.includes('billing.quote.enterpriseCustom'))
       throw new BillingConflictError('billing.quote.enterpriseCustom')
@@ -127,7 +142,11 @@ export class BillingService {
   async scheduleCancel(workspaceId: string, actorId: string, at: Date) {
     const account = await this.requireAccount(workspaceId, at)
     if (account.exempt) throw new BillingConflictError('billing.demoExempt')
-    if (account.status !== 'active' && account.status !== 'past_due' && account.status !== 'canceling')
+    if (
+      account.status !== 'active' &&
+      account.status !== 'past_due' &&
+      account.status !== 'canceling'
+    )
       throw new BillingConflictError('billing.cannotCancel')
     const next = { ...account, status: 'canceling' as const, cancelAtPeriodEnd: true }
     await this.repo.saveAccount(next)
@@ -154,8 +173,10 @@ export class BillingService {
     usageContext: { users: number; crmUsed: number; activeAutomations: number },
   ) {
     const account = await this.requireAccount(workspaceId, at)
-    if (!account.planId || account.status !== 'active') throw new BillingConflictError('billing.cannotDowngrade')
-    if (rank(planId) >= rank(account.planId)) throw new BillingConflictError('billing.notADowngrade')
+    if (!account.planId || account.status !== 'active')
+      throw new BillingConflictError('billing.cannotDowngrade')
+    if (rank(planId) >= rank(account.planId))
+      throw new BillingConflictError('billing.notADowngrade')
     const warnings = downgradeWarnings({
       toPlan: planId,
       users: usageContext.users,
@@ -169,7 +190,10 @@ export class BillingService {
       scheduledInterval: account.interval,
     }
     await this.repo.saveAccount(next)
-    await this.event(workspaceId, 'downgrade_scheduled', actorId, at, { planId, warnings: warnings.join(',') })
+    await this.event(workspaceId, 'downgrade_scheduled', actorId, at, {
+      planId,
+      warnings: warnings.join(','),
+    })
     return { account: next, warnings }
   }
 
@@ -226,7 +250,11 @@ export class BillingService {
   ) {
     const account = await this.requireAccount(event.workspaceId, at)
     const request = event.request
-    let next = { ...account, providerCustomerId: event.customerId, providerSubscriptionId: event.subscriptionId ?? account.providerSubscriptionId }
+    let next = {
+      ...account,
+      providerCustomerId: event.customerId,
+      providerSubscriptionId: event.subscriptionId ?? account.providerSubscriptionId,
+    }
     if (request.kind === 'subscribe') {
       next = {
         ...next,
@@ -239,7 +267,9 @@ export class BillingService {
         currentPeriodEnd: nextPeriodEnd(at.toISOString(), request.interval),
         extraAiActions: 0,
       }
-      await this.event(event.workspaceId, 'subscription_started', null, at, { planId: request.planId })
+      await this.event(event.workspaceId, 'subscription_started', null, at, {
+        planId: request.planId,
+      })
     }
     if (request.kind === 'upgrade') {
       next = { ...next, status: 'active', planId: request.planId, scheduledPlanId: null }
@@ -254,11 +284,18 @@ export class BillingService {
     }
     if (request.kind === 'crm_package') {
       next = { ...next, crmPackageId: request.packageId }
-      await this.event(event.workspaceId, 'crm_package_changed', null, at, { packageId: request.packageId })
+      await this.event(event.workspaceId, 'crm_package_changed', null, at, {
+        packageId: request.packageId,
+      })
     }
     if (request.kind === 'ai_pack') {
-      next = { ...next, extraAiActions: next.extraAiActions + AI_PACKAGE_CATALOG[request.packageId].actions }
-      await this.event(event.workspaceId, 'ai_pack_purchased', null, at, { packageId: request.packageId })
+      next = {
+        ...next,
+        extraAiActions: next.extraAiActions + AI_PACKAGE_CATALOG[request.packageId].actions,
+      }
+      await this.event(event.workspaceId, 'ai_pack_purchased', null, at, {
+        packageId: request.packageId,
+      })
     }
     await this.repo.saveAccount(next)
     if (event.invoice) await this.repo.saveInvoice(event.invoice)
@@ -267,9 +304,15 @@ export class BillingService {
   private quote(account: BillingAccount, request: CheckoutKind, at: Date): BillingQuote {
     if (request.kind === 'subscribe') return quoteNewSubscription(request.planId, request.interval)
     if (request.kind === 'upgrade') {
-      if (!account.planId || !account.interval || !account.currentPeriodStart || !account.currentPeriodEnd)
+      if (
+        !account.planId ||
+        !account.interval ||
+        !account.currentPeriodStart ||
+        !account.currentPeriodEnd
+      )
         throw new BillingConflictError('billing.noPaidPlan')
-      if (rank(request.planId) <= rank(account.planId)) throw new BillingConflictError('billing.notAnUpgrade')
+      if (rank(request.planId) <= rank(account.planId))
+        throw new BillingConflictError('billing.notAnUpgrade')
       return quoteUpgrade({
         fromPlan: account.planId,
         toPlan: request.planId,
@@ -297,7 +340,10 @@ export class BillingService {
       if (!account.planId || !account.interval) throw new BillingConflictError('billing.noPaidPlan')
       if (request.enabled && !canPurchaseAddon(account.planId, request.addonId))
         throw new BillingConflictError('billing.addonNotAvailable')
-      const amount = account.interval === 'year' ? ADDON_CATALOG[request.addonId].yearlyMinor : ADDON_CATALOG[request.addonId].monthlyMinor
+      const amount =
+        account.interval === 'year'
+          ? ADDON_CATALOG[request.addonId].yearlyMinor
+          : ADDON_CATALOG[request.addonId].monthlyMinor
       return {
         currency: 'RUB',
         dueNowMinor: request.enabled ? amount : 0,
@@ -333,7 +379,12 @@ export class BillingService {
     if (account.exempt) throw new BillingConflictError('billing.demoExempt')
     if (request.kind === 'subscribe' && account.status === 'active')
       throw new BillingConflictError('billing.alreadySubscribed')
-    if (request.kind === 'upgrade' && account.status !== 'active' && account.status !== 'trialing' && account.status !== 'paused')
+    if (
+      request.kind === 'upgrade' &&
+      account.status !== 'active' &&
+      account.status !== 'trialing' &&
+      account.status !== 'paused'
+    )
       throw new BillingConflictError('billing.cannotUpgrade')
   }
 
@@ -412,7 +463,10 @@ export function memoryBillingRepository(): BillingRepository {
     },
     async saveInvoice(invoice) {
       const list = invoices.get(invoice.workspaceId) ?? []
-      invoices.set(invoice.workspaceId, [...list.filter((i) => i.id !== invoice.id), structuredClone(invoice)])
+      invoices.set(invoice.workspaceId, [
+        ...list.filter((i) => i.id !== invoice.id),
+        structuredClone(invoice),
+      ])
     },
     async appendEvent(event) {
       if (event.providerEventId && events.some((e) => e.providerEventId === event.providerEventId))
@@ -425,5 +479,3 @@ export function memoryBillingRepository(): BillingRepository {
     },
   }
 }
-
-export type { AddonId, AddonSelection, BillingInterval, CrmPackageId, PlanId }

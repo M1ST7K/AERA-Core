@@ -9,6 +9,7 @@ import * as schema from './schema'
 
 export * from './schema'
 export * from './store'
+export * from './billing'
 export { schema }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))

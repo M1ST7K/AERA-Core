@@ -12,6 +12,7 @@
     "migrate": "tsx src/migrate.ts"
   },
   "dependencies": {
+    "@aera/billing": "workspace:*",
     "@aera/connector-sdk": "workspace:*",
     "@aera/domain": "workspace:*",
     "@aera/ingestion": "workspace:*",

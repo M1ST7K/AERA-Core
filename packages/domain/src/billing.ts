@@ -73,7 +73,12 @@ export type PlanCatalogEntry = {
   historyDays: number | null
   apiAccess: boolean
   advancedRoles: boolean
-  includes: { aiPro: boolean; analyticsPro: boolean; callIntelligence: boolean; whiteLabel: boolean }
+  includes: {
+    aiPro: boolean
+    analyticsPro: boolean
+    callIntelligence: boolean
+    whiteLabel: boolean
+  }
 }
 
 export const PLAN_CATALOG: Record<PlanId, PlanCatalogEntry> = {
@@ -348,9 +353,18 @@ export function resolvedStatus(account: BillingAccount, at: Date): SubscriptionS
   const t = at.getTime()
   if (account.status === 'trialing' && account.trialEndsAt && t >= Date.parse(account.trialEndsAt))
     return 'paused'
-  if (account.status === 'canceling' && account.currentPeriodEnd && t >= Date.parse(account.currentPeriodEnd))
+  if (
+    account.status === 'canceling' &&
+    account.currentPeriodEnd &&
+    t >= Date.parse(account.currentPeriodEnd)
+  )
     return 'canceled'
-  if (account.status === 'active' && account.scheduledPlanId && account.currentPeriodEnd && t >= Date.parse(account.currentPeriodEnd))
+  if (
+    account.status === 'active' &&
+    account.scheduledPlanId &&
+    account.currentPeriodEnd &&
+    t >= Date.parse(account.currentPeriodEnd)
+  )
     return 'active'
   if (account.status === 'past_due' && account.pastDueSince) {
     if (t >= Date.parse(addDays(account.pastDueSince, FAILED_PAYMENT_GRACE_DAYS))) return 'paused'
@@ -435,7 +449,9 @@ export function planPriceMinor(planId: PlanId, interval: BillingInterval): numbe
   return interval === 'year' ? plan.yearlyMinor : plan.monthlyMinor
 }
 
-export function recurringAmountMinor(account: Pick<BillingAccount, 'planId' | 'interval' | 'crmPackageId' | 'addons'>): number | null {
+export function recurringAmountMinor(
+  account: Pick<BillingAccount, 'planId' | 'interval' | 'crmPackageId' | 'addons'>,
+): number | null {
   if (!account.planId || !account.interval) return null
   const base = planPriceMinor(account.planId, account.interval)
   if (base === null) return null
@@ -528,7 +544,9 @@ export function effectiveEntitlements(account: BillingAccount, at: Date): Effect
 export function writesAreAllowed(account: BillingAccount, at: Date): boolean {
   if (account.exempt) return true
   const status = resolvedStatus(account, at)
-  return status === 'trialing' || status === 'active' || status === 'canceling' || status === 'past_due'
+  return (
+    status === 'trialing' || status === 'active' || status === 'canceling' || status === 'past_due'
+  )
 }
 
 export function remainingFraction(periodStart: string, periodEnd: string, at: Date): number {
@@ -615,7 +633,10 @@ export function quoteCrmPackageChange(
   const toMinor = CRM_PACKAGE_CATALOG[to].monthlyMinor
   const fromAmount = interval === 'year' ? fromMinor * ANNUAL_MONTHS_CHARGED : fromMinor
   const toAmount = interval === 'year' ? toMinor * ANNUAL_MONTHS_CHARGED : toMinor
-  const dueNowMinor = Math.max(0, Math.round((toAmount - fromAmount) * remainingFraction(periodStart, periodEnd, at)))
+  const dueNowMinor = Math.max(
+    0,
+    Math.round((toAmount - fromAmount) * remainingFraction(periodStart, periodEnd, at)),
+  )
   return {
     currency: BILLING_CURRENCY,
     dueNowMinor,

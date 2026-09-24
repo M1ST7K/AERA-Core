@@ -59,7 +59,10 @@ describe('BillingService', () => {
     expect(session.quote.dueNowMinor).toBe(699_000)
     expect((await service.getAccount('ws1', T0))?.status).toBe('paused')
     const body = JSON.stringify(recordingCheckoutCompleted(session, 'inv_paid'))
-    const webhook = { headers: { 'x-aera-billing-signature': signBillingWebhook('secret', body) }, rawBody: body }
+    const webhook = {
+      headers: { 'x-aera-billing-signature': signBillingWebhook('secret', body) },
+      rawBody: body,
+    }
     await service.handleWebhook(webhook, T0)
     await service.handleWebhook(webhook, T0)
     const live = await service.getAccount('ws1', T0)
@@ -74,9 +77,9 @@ describe('BillingService', () => {
       event: () => 'e',
       invoice: () => 'i',
     })
-    await expect(
-      service.handleWebhook({ headers: {}, rawBody: '{}' }, T0),
-    ).rejects.toThrow(/webhook/)
+    await expect(service.handleWebhook({ headers: {}, rawBody: '{}' }, T0)).rejects.toThrow(
+      /webhook/,
+    )
   })
 
   it('keeps access after cancel until period end and allows reactivation', async () => {

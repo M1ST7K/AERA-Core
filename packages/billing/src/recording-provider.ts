@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import {
   BillingWebhookInvalidError,
   type BillingProvider,
+  type CheckoutKind,
   type CheckoutSession,
   type ProviderEvent,
   type ProviderWebhook,
@@ -54,7 +55,10 @@ export function recordingCheckoutCompleted(
     checkoutId: session.id,
     request: session.request,
     customerId: `cus_${session.workspaceId}`,
-    subscriptionId: session.request.kind === 'ai_pack' || session.request.kind === 'setup' ? null : `sub_${session.workspaceId}`,
+    subscriptionId:
+      session.request.kind === 'ai_pack' || session.request.kind === 'setup'
+        ? null
+        : `sub_${session.workspaceId}`,
     invoice: {
       id: invoiceId,
       workspaceId: session.workspaceId,

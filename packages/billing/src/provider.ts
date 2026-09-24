@@ -1,6 +1,5 @@
 import type {
   AddonId,
-  AddonSelection,
   AiPackageId,
   BillingAccount,
   BillingEventType,
@@ -10,6 +9,8 @@ import type {
   CrmPackageId,
   PlanId,
 } from '@aera/domain'
+
+export type { BillingUsage }
 
 export type BillingInvoice = {
   id: string

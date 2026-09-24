@@ -184,3 +184,93 @@ export type TrackingBatchDto = { siteKey: string; events: unknown[] }
 export type TrackingAcceptedDto = { accepted: number; rejected: number }
 
 export type HealthDto = { status: 'ok'; version: string; uptimeSeconds: number }
+
+export type PricingPlanDto = {
+  id: 'start' | 'business' | 'pro' | 'enterprise'
+  monthlyMinor: number | null
+  yearlyMinor: number | null
+  recommended: boolean
+  maxUsers: number | null
+  maxAiActionsPerPeriod: number | null
+  maxActiveAutomations: number | null
+  maxAutomationExecutionsPerPeriod: number | null
+  historyDays: number | null
+  apiAccess: boolean
+  includes: {
+    aiPro: boolean
+    analyticsPro: boolean
+    callIntelligence: boolean
+    whiteLabel: boolean
+  }
+}
+
+export type PricingCatalogDto = {
+  currency: 'RUB'
+  trialDays: number
+  cardRequiredForTrial: boolean
+  annualMessageKeys: readonly string[]
+  recommendedPlanId: 'business'
+  defaultInterval: 'year'
+  maxCrmConnections: number
+  includedCrmConnections: number
+  plans: PricingPlanDto[]
+  crmPackages: Array<{ id: string; extraSlots: number; monthlyMinor: number }>
+  addons: Array<{
+    id: string
+    monthlyMinor: number
+    yearlyMinor: number
+    availableOn: readonly string[]
+  }>
+  aiPackages: Array<{ id: string; actions: number; priceMinor: number }>
+  setupServices: Array<{ id: string; priceMinor: number | null }>
+  providerConfigured: boolean
+}
+
+export type BillingQuoteDto = {
+  currency: 'RUB'
+  dueNowMinor: number
+  recurringMinor: number
+  interval: 'month' | 'year' | null
+  lines: Array<{ code: string; amountMinor: number }>
+  warnings: string[]
+}
+
+export type BillingAccountDto = {
+  exempt: boolean
+  status: string
+  planId: string | null
+  interval: string | null
+  trialDaysRemaining: number | null
+  currentPeriodEnd: string | null
+  cancelAtPeriodEnd: boolean
+  scheduledPlanId: string | null
+  crm: { included: number; extra: number; used: number; max: number; packageId: string }
+  addons: Record<string, boolean>
+  autoTopUp: { enabled: boolean; packageId: string; thresholdPercent: number }
+  entitlements: {
+    writesAllowed: boolean
+    aiActionsAllowed: boolean
+    maxUsers: number
+    maxAiActions: number
+    aiPro: boolean
+    analyticsPro: boolean
+    callIntelligence: boolean
+    whiteLabel: boolean
+  }
+  usage: {
+    aiActionsUsed: number
+    aiActionsLimit: number
+    warning: 70 | 90 | 100 | null
+  }
+  invoices: Array<{
+    id: string
+    amountMinor: number
+    currency: 'RUB'
+    status: string
+    hostedUrl: string | null
+    createdAt: string
+  }>
+  paused: { automations: boolean; ai: boolean; sync: boolean } | null
+}
+
+export type CheckoutDto = { id: string; url: string | null; quote: BillingQuoteDto }
