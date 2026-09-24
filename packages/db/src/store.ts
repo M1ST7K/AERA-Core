@@ -677,22 +677,42 @@ export class DrizzleTenantStore implements TenantStore {
       },
       async insertSyncJobUnlessPending(job) {
         rejectCrossWorkspace(workspaceId, job.workspaceId)
-        // sync_jobs_one_active_idx makes the insert itself the arbiter between processes. If
-        // the conflicting job finishes before it can be read, the insert is simply retried.
+        // Enqueues for one connection+kind are serialised by an advisory lock; the unique index
+        // sync_jobs_one_active_idx is the backstop for any writer that bypasses it. If the
+        // conflicting job finishes before it can be read, the insert is simply retried.
+        const lockKey = `sync_jobs:${workspaceId}:${job.connectionId}:${job.kind}`
         for (let attempt = 0; attempt < 5; attempt += 1) {
-          const inserted = await db
-            .insert(s.syncJobs)
-            .values(job)
-            .onConflictDoNothing()
-            .returning({ id: s.syncJobs.id })
-          if (inserted.length > 0) return { job, created: true }
-          const [sameId] = await db
-            .select()
-            .from(s.syncJobs)
-            .where(and(W(s.syncJobs), eq(s.syncJobs.id, job.id)))
-            .limit(1)
-          const existing = sameId ?? (await activeSyncJob(job))
-          if (existing) return { job: toSyncJob(existing), created: false }
+          const result = await db.transaction(async (tx) => {
+            await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+            const inserted = await tx
+              .insert(s.syncJobs)
+              .values(job)
+              .onConflictDoNothing()
+              .returning({ id: s.syncJobs.id })
+            if (inserted.length > 0) return { job, created: true }
+            const [sameId] = await tx
+              .select()
+              .from(s.syncJobs)
+              .where(and(W(s.syncJobs), eq(s.syncJobs.id, job.id)))
+              .limit(1)
+            const [active] = sameId
+              ? []
+              : await tx
+                  .select()
+                  .from(s.syncJobs)
+                  .where(
+                    and(
+                      W(s.syncJobs),
+                      eq(s.syncJobs.connectionId, job.connectionId),
+                      eq(s.syncJobs.kind, job.kind),
+                      inArray(s.syncJobs.state, [...PENDING_SYNC_STATES]),
+                    ),
+                  )
+                  .limit(1)
+            const existing = sameId ?? active
+            return existing ? { job: toSyncJob(existing), created: false } : undefined
+          })
+          if (result) return result
         }
         throw new Error('Sync job enqueue did not settle under contention')
       },
