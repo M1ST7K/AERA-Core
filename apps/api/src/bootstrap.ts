@@ -1,4 +1,4 @@
-import { MemoryTenantStore } from '@aera/ingestion'
+import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   CredentialVault,
   DEMO_CONNECTIONS,
@@ -14,18 +14,24 @@ export type BootstrapOptions = {
   now?: () => Date
   corsOrigins?: readonly string[]
   credentialsKeyBase64?: string
+  /** Defaults to the in-memory store; pass a DrizzleTenantStore to run on PostgreSQL. */
+  store?: TenantStore
 }
 
 /**
- * Local/demo composition: in-memory tenant store with the fictional demo workspace provisioned
- * through the real connector pipeline. Production wires the Postgres store instead.
+ * Local/demo composition: the fictional demo workspace is provisioned through the real
+ * connector pipeline into the given tenant store (in-memory or PostgreSQL).
  */
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const now = options.now ?? (() => new Date())
   const vault = new CredentialVault(
     options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {},
   )
-  const runtime = new IntegrationRuntime({ store: new MemoryTenantStore(), vault, now })
+  const runtime = new IntegrationRuntime({
+    store: options.store ?? new MemoryTenantStore(),
+    vault,
+    now,
+  })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
   const sessions = new SessionStore(now)
   const app = createApp({

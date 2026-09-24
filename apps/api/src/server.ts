@@ -1,3 +1,4 @@
+import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
 import { serve } from '@hono/node-server'
 import { bootstrapDemoApi } from './bootstrap'
 
@@ -15,7 +16,14 @@ const corsOrigins = (process.env['AERA_API_CORS_ORIGINS'] ?? DEFAULT_ORIGINS.joi
   .filter(Boolean)
 const credentialsKeyBase64 = process.env['AERA_CREDENTIALS_KEY']
 
+// AERA_STORE=pglite runs the demo on an in-process PostgreSQL (PGlite) with real migrations.
+const store =
+  process.env['AERA_STORE'] === 'pglite'
+    ? new DrizzleTenantStore((await createPgliteDb()).db)
+    : undefined
+
 const { app } = await bootstrapDemoApi({
+  ...(store ? { store } : {}),
   corsOrigins,
   ...(credentialsKeyBase64 ? { credentialsKeyBase64 } : {}),
 })

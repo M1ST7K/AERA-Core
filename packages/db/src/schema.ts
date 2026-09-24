@@ -81,13 +81,15 @@ export const workspaceMemberships = pgTable(
     workspaceId: text('workspace_id')
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
-    userId: text('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    // Users are owned by the identity provider; a membership may precede the local profile row.
+    userId: text('user_id').notNull(),
     role: workspaceRole('role').notNull(),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.userId] }),
+    index('workspace_memberships_user_idx').on(t.userId),
+  ],
 )
 
 export const connections = pgTable(

@@ -17,5 +17,9 @@
     "@aera/domain": "workspace:*",
     "@aera/ingestion": "workspace:*",
     "@aera/semantic-layer": "workspace:*"
+  },
+  "devDependencies": {
+    "@aera/db": "workspace:*",
+    "drizzle-orm": "^0.45.3"
   }
 }

@@ -12,6 +12,7 @@
     "@aera/connector-aera-tracking": "workspace:*",
     "@aera/connector-sdk": "workspace:*",
     "@aera/contracts": "workspace:*",
+    "@aera/db": "workspace:*",
     "@aera/domain": "workspace:*",
     "@aera/ingestion": "workspace:*",
     "@aera/integration-runtime": "workspace:*",

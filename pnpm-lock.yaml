@@ -47,6 +47,9 @@ importers:
       '@aera/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@aera/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@aera/domain':
         specifier: workspace:*
         version: link:../../packages/domain
@@ -244,6 +247,15 @@ importers:
 
   packages/db:
     dependencies:
+      '@aera/connector-sdk':
+        specifier: workspace:*
+        version: link:../connector-sdk
+      '@aera/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@aera/ingestion':
+        specifier: workspace:*
+        version: link:../ingestion
       '@electric-sql/pglite':
         specifier: ^0.5.8
         version: 0.5.8
@@ -313,6 +325,13 @@ importers:
       '@aera/semantic-layer':
         specifier: workspace:*
         version: link:../semantic-layer
+    devDependencies:
+      '@aera/db':
+        specifier: workspace:*
+        version: link:../db
+      drizzle-orm:
+        specifier: ^0.45.3
+        version: 0.45.3(@electric-sql/pglite@0.5.8)(postgres@3.4.9)
 
   packages/metrics:
     dependencies:
