@@ -13,6 +13,7 @@ import type {
 import { ru } from '@aera/ui/messages'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
+import { RateLimiter } from './sessions'
 
 const ORIGIN = 'http://localhost:1420'
 let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
@@ -83,8 +84,9 @@ describe('api: auth and tenancy', () => {
     expect(res.status).toBe(202)
     const body = (await res.json()) as { jobId: string; state: string }
     expect(body.state).toBe('queued')
+    await ctx.syncIdle()
     const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
-    expect((await repo.getSyncJob(body.jobId))?.state).toBe('queued')
+    expect((await repo.getSyncJob(body.jobId))?.state).toBe('succeeded')
   })
 
   it('logout revokes the session', async () => {
@@ -266,6 +268,14 @@ describe('api: tracking intake', () => {
       body: JSON.stringify({ siteKey: ctx.dataset.siteKey, events: [event('evil-1')] }),
     })
     expect(res.status).toBe(403)
+  })
+
+  it('bounds rate-limit state so spoofed client keys cannot grow it', () => {
+    const limiter = new RateLimiter(() => new Date(0), 1, 60_000, 2)
+    expect(limiter.allow('a')).toBe(true)
+    expect(limiter.allow('a')).toBe(false)
+    expect(limiter.allow('b')).toBe(true)
+    expect(limiter.allow('spoofed-c')).toBe(false)
   })
 
   it('rejects unknown site keys', async () => {

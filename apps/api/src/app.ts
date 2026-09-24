@@ -74,6 +74,11 @@ export type ApiOptions = {
   corsOrigins: readonly string[]
   /** When set, POST /auth/demo-session issues a session for this user (demo builds only). */
   demoUserId?: string
+  /**
+   * Called after a sync job is persisted. Production leaves this unset (apps/worker executes
+   * the queue); the single-process demo uses it to run the job in-process.
+   */
+  onSyncEnqueued?: (workspaceId: string) => void
   now?: () => Date
   sessions?: SessionStore
 }
@@ -95,6 +100,10 @@ function bearer(header: string | undefined): string | undefined {
   return header.slice('Bearer '.length).trim() || undefined
 }
 
+/**
+ * Forwarding headers are client-controlled unless a trusted proxy overwrites them, so this key
+ * only narrows the limit; the per-site ceiling below is what spoofed headers cannot bypass.
+ */
 function trackingClientKey(c: Context<Env>, siteKey: string): string {
   const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
   const address =
@@ -111,6 +120,7 @@ export function createApp(options: ApiOptions) {
   const sessions = options.sessions ?? new SessionStore(now)
   const store: TenantStore = options.runtime.store
   const trackingLimiter = new RateLimiter(now, 600, 60_000)
+  const trackingSiteLimiter = new RateLimiter(now, 6_000, 60_000)
   const startedAt = now().getTime()
   const app = new Hono<Env>().basePath('/v1')
 
@@ -363,6 +373,7 @@ export function createApp(options: ApiOptions) {
       at,
       details: { jobId: job.id },
     })
+    options.onSyncEnqueued?.(repo.workspaceId)
     return c.json({ jobId: job.id, state: job.state }, 202)
   })
 
@@ -407,7 +418,10 @@ export function createApp(options: ApiOptions) {
     const origin = c.req.header('origin')
     if (site.allowedOrigins?.length && (!origin || !site.allowedOrigins.includes(origin)))
       throw new HttpError(403, 'TRACKING_ORIGIN_FORBIDDEN', 'errors.trackingOrigin')
-    if (!trackingLimiter.allow(trackingClientKey(c, siteKey)))
+    if (
+      !trackingSiteLimiter.allow(siteKey) ||
+      !trackingLimiter.allow(trackingClientKey(c, siteKey))
+    )
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const raw = body.events.slice(0, MAX_TRACKING_EVENTS)
     const events: TrackingEvent[] = []

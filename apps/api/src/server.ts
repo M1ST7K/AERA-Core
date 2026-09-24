@@ -13,7 +13,10 @@ const corsOrigins = (process.env['AERA_API_CORS_ORIGINS'] ?? DEFAULT_ORIGINS.joi
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean)
-const production = process.env['AERA_ENV'] === 'production'
+const environment = process.env['AERA_ENV'] ?? 'local'
+if (!['production', 'local', 'development', 'test'].includes(environment))
+  throw new Error(`Unknown AERA_ENV "${environment}"; refusing to start with demo data`)
+const production = environment === 'production'
 
 let close: (() => Promise<void>) | undefined
 let app

@@ -8,6 +8,7 @@ import {
   DEMO_WORKSPACE_ID,
   IntegrationRuntime,
   provisionDemoWorkspace,
+  runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
 import { SessionStore } from './sessions'
@@ -36,6 +37,20 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
   const sessions = new SessionStore(now)
+  // The demo has no separate worker process: queued jobs run in-process, one drain at a time.
+  let drain: Promise<unknown> = Promise.resolve()
+  const onSyncEnqueued = (workspaceId: string) => {
+    drain = drain
+      .then(async () =>
+        runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), {
+          limit: 4,
+          now,
+        }),
+      )
+      .catch((error: unknown) =>
+        console.error('[api] demo sync failed:', error instanceof Error ? error.message : error),
+      )
+  }
   const app = createApp({
     runtime,
     now,
@@ -53,8 +68,9 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ]),
     corsOrigins: options.corsOrigins ?? [],
     demoUserId: DEMO_USER_ID,
+    onSyncEnqueued,
   })
-  return { app, runtime, sessions, dataset }
+  return { app, runtime, sessions, dataset, syncIdle: () => drain }
 }
 
 export async function bootstrapProductionApi(options: {
