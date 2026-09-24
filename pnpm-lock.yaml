@@ -139,12 +139,12 @@ importers:
 
   apps/worker:
     dependencies:
-      '@aera/db':
-        specifier: workspace:*
-        version: link:../../packages/db
       '@aera/connector-sdk':
         specifier: workspace:*
         version: link:../../packages/connector-sdk
+      '@aera/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@aera/domain':
         specifier: workspace:*
         version: link:../../packages/domain
@@ -176,6 +176,12 @@ importers:
       '@aera/identity':
         specifier: workspace:*
         version: link:../identity
+
+  packages/billing:
+    dependencies:
+      '@aera/domain':
+        specifier: workspace:*
+        version: link:../domain
 
   packages/connector-aera-tracking:
     dependencies:
