@@ -1,0 +1,21 @@
+{
+  "name": "@aera/integration-runtime",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@aera/connector-aera-tracking": "workspace:*",
+    "@aera/connector-generic-webhook": "workspace:*",
+    "@aera/connector-mock": "workspace:*",
+    "@aera/connector-sdk": "workspace:*",
+    "@aera/domain": "workspace:*",
+    "@aera/ingestion": "workspace:*",
+    "@aera/semantic-layer": "workspace:*"
+  }
+}
