@@ -1,6 +1,7 @@
 {
   "updatedAt": "2026-09-24",
   "branch": "cursor/aera-foundation-42cc",
+  "verifiedBaseHead": "d85914b058b4b1b5e33a9010062b3ea8b5357f28",
   "phases": {
     "monorepo": "done",
     "adr_and_architecture": "done",
@@ -10,31 +11,63 @@
     "multi_source_tests": "done",
     "database": "done",
     "ingestion_worker": "done",
+    "durable_sync_queue": "done",
+    "persisted_credentials": "done",
+    "connector_registry": "done",
     "api": "done",
     "tracking": "done",
     "desktop_shell": "done",
-    "windows_installer": "done",
-    "ci": "written",
+    "windows_installer": "built locally (cross-compile); not yet built by CI",
+    "ci": "written, never executed (billing)",
     "docs": "done"
   },
   "verification": {
-    "tests": { "files": 13, "passed": 176, "failed": 0 },
-    "lint": "clean",
-    "typecheck": "clean",
-    "format": "clean",
-    "storeParity": "memory and PGlite produce identical results",
+    "scope": "local only",
+    "commands": {
+      "pnpm install --frozen-lockfile": "pass",
+      "pnpm format:check": "pass",
+      "pnpm lint": "pass",
+      "pnpm typecheck": "pass",
+      "pnpm test": "pass (13 files, 186 tests)",
+      "pnpm test:contracts": "pass (3 files, 97 tests)",
+      "pnpm db:migrate (PGlite)": "pass",
+      "pnpm build:desktop": "pass",
+      "pnpm build:tracking": "pass",
+      "client bundle secret grep": "pass",
+      "cargo fmt --check": "pass",
+      "cargo clippy --locked -- -D warnings": "pass"
+    },
+    "atVerifiedBaseHeadBeforeFixes": {
+      "pnpm format:check": "fail (10 files)",
+      "pnpm typecheck": "fail (@aera/worker, runtime.ts resolver type)",
+      "pnpm test": "fail (store-parity: connector_credentials FK violation)"
+    },
+    "pgliteScenarios": {
+      "credentialPersistenceAcrossRuntime": "pass",
+      "registryResolutionAfterRestart": "pass",
+      "claimSyncJobsQueuedAndRateLimited": "pass",
+      "enqueueDoesNotResetClaimedJob": "pass",
+      "abandonedRunningJobReclaimed": "pass",
+      "durableWorkerSchedulingAndExecution": "pass",
+      "expectedVsVerifiedRevenueSeparated": "pass",
+      "oneTwoThreeBusinessSourcesAcceptance": "pass (in-memory acceptance suite)"
+    },
+    "failClosedSmoke": {
+      "AERA_ENV=production without DATABASE_URL": "refuses to start (api, worker)",
+      "AERA_ENV=production without AERA_CREDENTIALS_KEY": "refuses to start (api)",
+      "AERA_ENV=staging|prod": "refuses to start (api, worker)"
+    },
     "windowsInstaller": {
       "file": "AERA_0.1.0_x64-setup.exe",
       "builtWith": "cargo-xwin cross-compile on Linux (x86_64-pc-windows-msvc, NSIS)",
       "signed": false,
-      "sha256": "e0a03c980ea00903662e113dd4eb2183d568b59b51e788710a48e99a73ced454"
-    },
-    "guiWalkthrough": "all 9 pages checked against the demo API"
+      "sha256": "558af8f0878068bf4717eddfb4c6ff175e464984be7b96dc98017376ce4e2f72"
+    }
   },
   "blockers": [
     {
       "id": "github-actions-billing",
-      "description": "GitHub Actions jobs do not start: account payment failed or spending limit reached.",
+      "description": "Every GitHub Actions job on PR #1 fails in 3-5 s without starting: account payment failed or spending limit reached. CI has not passed.",
       "owner": "human",
       "action": "Fix billing in GitHub Settings -> Billing and plans, then re-run CI."
     },
@@ -44,6 +77,14 @@
       "owner": "human",
       "action": "Buy an OV/EV Authenticode certificate and add both repository secrets."
     }
+  ],
+  "knownLimitations": [
+    "Tracking allowedOrigins optional per site; make mandatory when the site registry moves to the database",
+    "Sessions and rate limiters are per process",
+    "A sync running longer than the 30 min lease may run twice (idempotent ingestion)",
+    "Production API has no identity provider yet: workspace routes return 401",
+    "Migrations must be applied with pnpm db:migrate before production start",
+    "Credential key rotation needs a re-encrypt job"
   ],
   "next": [
     "Real authentication via an identity provider (replace demo sessions)",
