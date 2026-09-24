@@ -105,7 +105,7 @@ describe('sync_jobs constraints (PGlite)', () => {
   })
 })
 
-describe('migration 0003 on a database with legacy sync jobs', () => {
+describe('migration 0004 on a database with legacy sync jobs', () => {
   let dir: string
 
   beforeAll(async () => {
@@ -122,7 +122,7 @@ describe('migration 0003 on a database with legacy sync jobs', () => {
     const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {
       entries: Array<{ tag: string }>
     }
-    const upTo = journal.entries.findIndex((e) => e.tag.startsWith('0003_'))
+    const upTo = journal.entries.findIndex((e) => e.tag.startsWith('0004_'))
     await writeFile(
       journalPath,
       JSON.stringify({ ...journal, entries: journal.entries.slice(0, upTo) }),
@@ -145,6 +145,9 @@ describe('migration 0003 on a database with legacy sync jobs', () => {
           ('old_rate', 'ws_legacy', 'conn_legacy', 'incremental', 'rate_limited', '2026-09-20T09:00:00Z'),
           ('old_done', 'ws_legacy', 'conn_legacy', 'incremental', 'succeeded', '2026-09-20T08:00:00Z'),
           ('old_recon', 'ws_legacy', 'conn_legacy', 'reconciliation', 'queued', '2026-09-20T10:00:00Z');
+        insert into sync_jobs (id, workspace_id, connection_id, kind, state, started_at, lease_expires_at)
+          values ('leased_initial', 'ws_legacy', 'conn_legacy', 'initial', 'running',
+            '2026-09-20T11:00:00Z', '2026-09-20T11:05:00Z');
       `)
 
       await writeFile(journalPath, JSON.stringify(journal))
@@ -160,6 +163,7 @@ describe('migration 0003 on a database with legacy sync jobs', () => {
            from sync_jobs order by id`,
       )
       expect(rows).toEqual([
+        { id: 'leased_initial', state: 'running', error_code: null, lease: '11:05' },
         { id: 'old_done', state: 'succeeded', error_code: null, lease: null },
         { id: 'old_queued', state: 'cancelled', error_code: 'COALESCED', lease: null },
         { id: 'old_rate', state: 'cancelled', error_code: 'COALESCED', lease: null },

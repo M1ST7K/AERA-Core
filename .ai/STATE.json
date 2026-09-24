@@ -1,7 +1,7 @@
 {
   "updatedAt": "2026-09-24",
   "branch": "cursor/aera-foundation-42cc",
-  "verifiedBaseHead": "cd0235f",
+  "verifiedBaseHead": "825442c (merged)",
   "phases": {
     "monorepo": "done",
     "adr_and_architecture": "done",
@@ -28,7 +28,7 @@
       "pnpm format:check": "pass",
       "pnpm lint": "pass",
       "pnpm typecheck": "pass",
-      "pnpm test": "pass (15 files, 219 passed, 2 skipped without AERA_TEST_DATABASE_URL)",
+      "pnpm test": "pass (15 files, 220 passed, 2 skipped without AERA_TEST_DATABASE_URL)",
       "pnpm test:contracts": "pass (3 files, 97 tests)",
       "pnpm db:migrate (PGlite)": "pass",
       "pnpm build:desktop": "pass",
@@ -36,7 +36,8 @@
       "client bundle secret grep": "pass",
       "cargo fmt --check": "pass (no Rust changes since)",
       "cargo clippy --locked -- -D warnings": "pass (no Rust changes since)",
-      "AERA_TEST_DATABASE_URL=<local PostgreSQL 16.15> pnpm test": "pass (15 files, 221 tests)"
+      "AERA_TEST_DATABASE_URL=<local PostgreSQL 16.15> pnpm test": "pass (15 files, 222 tests)",
+      "DATABASE_URL=<local PostgreSQL 16.15> pnpm db:migrate": "pass (fresh database through 0004)"
     },
     "atVerifiedBaseHeadBeforeFixes": {
       "pnpm format:check": "fail (10 files)",
@@ -75,7 +76,7 @@
       "sha256": "558af8f0878068bf4717eddfb4c6ff175e464984be7b96dc98017376ce4e2f72"
     },
     "productionQueueReliability": {
-      "migration": "0003_sync_job_leases: lease_expires_at, lease_owner, dead_lettered state, partial unique index; backfills legacy running leases and cancels duplicate active rows (tested on PGlite)",
+      "migration": "0003_regular_wild_child (upstream, kept: dead_lettered, lease_expires_at) + 0004_sync_job_fencing_active_unique: lease_owner, partial unique index; backfills running rows without a lease and cancels duplicate active rows (tested on PGlite from a 0003-level database)",
       "crashAfterClaim": "pass: persisted lease + fencing token; reclaimed only after expiry; stale holder cannot renew or write (PGlite + memory)",
       "leaseHeartbeat": "pass: lease renewed after every page; long sync not reclaimed mid-run",
       "stalledWorkerFenced": "pass: lost lease -> SyncLeaseLostError, no cursor move, no overwrite",
@@ -86,7 +87,8 @@
       "oneActiveJobPerConnectionKind": "pass: enqueue, saveSyncJob and direct runtime.sync; 20 concurrent enqueues -> 1 job",
       "databaseUniqueConstraint": "pass: raw inserts rejected with 23505 for queued/running/rate_limited",
       "realPostgresCrossProcessRace": "pass on local PostgreSQL 16.15: 40 concurrent enqueues from 2 pools -> 1 job; 12 concurrent claims from 2 pools -> disjoint",
-      "mutationChecks": "dropping the unique index -> 40 jobs; removing fencing -> crash/stalled tests fail; removing heartbeat -> long-sync/stalled tests fail"
+      "mutationChecks": "dropping the unique index -> 40 jobs; removing fencing -> crash/stalled tests fail; removing heartbeat -> long-sync/stalled tests fail",
+      "mergedUpstream": "ad89386/825442c merged; code keeps the fenced per-page-lease implementation; upstream worker retry test ported (retryCount counts rescheduled attempts)"
     }
   },
   "blockers": [

@@ -2,7 +2,8 @@
 
 ## Latest: corrective verification pass on PR #1
 
-Verified head: `cd0235f` (38 corrective commits by other authors, merged) plus the fixes below,
+Verified head: this branch after merging `825442c` (upstream lease/retry commits `ad89386`,
+`825442c` and the earlier 38 corrective commits up to `cd0235f`), plus the fixes below,
 including the additional checks from the second review comment (items 11–14) and the
 production-queue requirements from the fourth (items 15–18). The FK-ordering fix (item 2) landed
 independently on both sides; the merge keeps the remote version and its tests. Local verification
@@ -16,8 +17,8 @@ is green; **GitHub Actions has not run** (see blockers).
 | `pnpm format:check`                                                                   | ok (was failing on 10 files at `d85914b`)           |
 | `pnpm lint`                                                                           | ok, 0 warnings                                      |
 | `pnpm typecheck`                                                                      | ok (was failing in `@aera/worker` at `d85914b`)     |
-| `pnpm test`                                                                           | 15 files, 219 passed, 2 skipped (real-PG suite)     |
-| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)    | 15 files, 221 tests passed                          |
+| `pnpm test`                                                                           | 15 files, 220 passed, 2 skipped (real-PG suite)     |
+| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)    | 15 files, 222 tests passed                          |
 | `pnpm test:contracts`                                                                 | 3 files, 97 tests passed                            |
 | `AERA_PGLITE_DIR=/tmp/x pnpm db:migrate`                                              | ok                                                  |
 | `pnpm build:desktop` / `pnpm build:tracking`                                          | ok (`dist/aera.js` 2.9 kB)                          |
@@ -119,11 +120,22 @@ due queued and rate-limited jobs…` PGlite test asserts the reset fields; the w
 
 ### Production queue reliability (fourth review comment)
 
-Schema: migration `0003_sync_job_leases` adds `sync_jobs.lease_expires_at`, `lease_owner`, state
-`dead_lettered`, the partial unique index `sync_jobs_one_active_idx` and a due-lookup index. For
-existing databases it first gives legacy `running` rows the previous implicit lease
-(`started_at + 30 min`) and cancels duplicate active rows (keeps a running one, else the oldest;
-the rest become `cancelled` / `COALESCED`), otherwise the unique index could not be built.
+Merged with the parallel upstream commits `ad89386` / `825442c`, which added a
+`lease_expires_at` column, a timer-based lease heartbeat and retry-then-dead-letter after the run.
+Upstream's migration `0003_regular_wild_child` (enum value `dead_lettered`, `lease_expires_at`) is
+kept byte-for-byte because it may already be applied somewhere. The code keeps this pass's
+implementation, which is a superset: a fencing token, per-page renewal instead of a timer, and
+the unique index. Upstream's worker retry test is ported to it. One semantic difference:
+`retryCount` counts rescheduled attempts, so a job dead-lettered on attempt 2 of 2 has
+`retryCount` 1; upstream's version also incremented it on dead-letter.
+
+Schema: migration `0004_sync_job_fencing_active_unique` adds `sync_jobs.lease_owner`, the partial
+unique index `sync_jobs_one_active_idx` and a due-lookup index. For existing databases it first
+gives `running` rows without a lease the previous implicit lease (`started_at + 30 min`); these
+include rows from direct runs, which had none under `0003`. It then cancels duplicate active rows
+(keeps a running one, else the oldest; the rest become `cancelled` / `COALESCED`), otherwise the
+unique index could not be built. Test: `migration 0004 on a database with legacy sync jobs`
+(migrates to `0003`, inserts legacy rows, then applies `0004`).
 
 15. **Crash after claim — persisted lease with heartbeat and fencing.** `claimSyncJobs({limit, at,
 leaseUntil, leaseOwner})` writes `lease_expires_at` and a per-claim fencing token

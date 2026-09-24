@@ -1,9 +1,9 @@
-ALTER TYPE "public"."sync_job_state" ADD VALUE 'dead_lettered';--> statement-breakpoint
-ALTER TABLE "sync_jobs" ADD COLUMN "lease_expires_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "sync_jobs" ADD COLUMN "lease_owner" text;--> statement-breakpoint
--- Rows claimed before leases existed get the previous implicit 30-minute lease.
-UPDATE "sync_jobs" SET "lease_expires_at" = "started_at" + interval '30 minutes' WHERE "state" = 'running';--> statement-breakpoint
--- The unique index below cannot be built while duplicates exist; keep the oldest active job.
+-- Running rows without a lease (claimed before leases existed, or direct runs that never had
+-- one) get the previous implicit 30-minute lease so they can be reclaimed.
+UPDATE "sync_jobs" SET "lease_expires_at" = "started_at" + interval '30 minutes' WHERE "state" = 'running' AND "lease_expires_at" IS NULL;--> statement-breakpoint
+-- The unique index below cannot be built while duplicates exist; keep a running job, else the
+-- oldest active one.
 UPDATE "sync_jobs" AS j SET "state" = 'cancelled', "error_code" = 'COALESCED', "lease_expires_at" = NULL
   FROM (
     SELECT "id", row_number() OVER (

@@ -1,6 +1,6 @@
 import { ConnectorError } from '@aera/connector-sdk'
 import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
-import { MemoryTenantStore } from '@aera/ingestion'
+import { enqueueSyncJob, MemoryTenantStore } from '@aera/ingestion'
 import {
   DEMO_CONNECTIONS,
   DEMO_WORKSPACE_ID,
@@ -156,6 +156,42 @@ describe('worker sync scheduling', () => {
       await pg.close()
     }
   }, 60_000)
+
+  it('persistently retries transient failures and dead-letters after the durable limit', async () => {
+    let nowMs = 0
+    const runtime = new IntegrationRuntime({
+      store: new MemoryTenantStore(),
+      now: () => new Date(nowMs),
+      syncPolicy: { maxAttempts: 2, leaseMs: 60_000, backoff: { baseMs: 1_000, random: () => 1 } },
+    })
+    await provisionDemoWorkspace(runtime, { now: new Date(nowMs) })
+    const repo = await runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const connection = (await repo.getConnection(DEMO_CONNECTIONS.crm))!
+    runtime.bindConnector(DEMO_CONNECTIONS.crm, {
+      ...runtime.connectorFor(connection),
+      runIncrementalSync: async () => {
+        throw new ConnectorError('PROVIDER_UNAVAILABLE', 'down')
+      },
+    })
+    const { job } = await enqueueSyncJob(repo, {
+      id: 'durable_retry',
+      connectionId: DEMO_CONNECTIONS.crm,
+      kind: 'incremental',
+      at: new Date(nowMs).toISOString(),
+    })
+    const worker = new DurableSyncWorker(runtime, 1, () => new Date(nowMs))
+    expect(await worker.tick()).toBe(1)
+    expect(await repo.getSyncJob(job.id)).toMatchObject({ state: 'queued', retryCount: 1 })
+    nowMs = 1_000
+    expect(await worker.tick()).toBe(1)
+    expect(await repo.getSyncJob(job.id)).toMatchObject({
+      state: 'dead_lettered',
+      retryCount: 1,
+      errorCode: 'PROVIDER_UNAVAILABLE',
+    })
+    nowMs = 3_600_000
+    expect(await worker.tick()).toBe(0)
+  })
 
   it('keeps the generic in-memory queue contract for non-sync unit jobs', async () => {
     const runtime = new IntegrationRuntime({ store: new MemoryTenantStore() })

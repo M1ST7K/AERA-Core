@@ -1,5 +1,5 @@
 {
-  "id": "ab9d1bcb-f13e-40c6-ad5f-cf7cc2d5bea2",
+  "id": "46b64960-c1cb-471b-ac57-a44f02c30def",
   "prevId": "5c5b225a-b497-4ea8-a979-9b8582a2b5f4",
   "version": "7",
   "dialect": "postgresql",
@@ -1616,6 +1616,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "lease_expires_at": {
+          "name": "lease_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "started_at": {
           "name": "started_at",
           "type": "timestamp with time zone",
@@ -1639,18 +1645,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "lease_expires_at": {
-          "name": "lease_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lease_owner": {
-          "name": "lease_owner",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -1671,61 +1665,6 @@
             },
             {
               "expression": "started_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "sync_jobs_one_active_idx": {
-          "name": "sync_jobs_one_active_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "connection_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"sync_jobs\".\"state\" in ('queued', 'running', 'rate_limited')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "sync_jobs_due_idx": {
-          "name": "sync_jobs_due_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "state",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "next_retry_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2053,11 +1992,11 @@
         "partial",
         "succeeded",
         "failed",
+        "dead_lettered",
         "rate_limited",
         "auth_required",
         "mapping_required",
-        "cancelled",
-        "dead_lettered"
+        "cancelled"
       ]
     },
     "public.workspace_role": {

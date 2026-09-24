@@ -32,11 +32,11 @@ export const SYNC_JOB_STATES = [
   'partial',
   'succeeded',
   'failed',
+  'dead_lettered',
   'rate_limited',
   'auth_required',
   'mapping_required',
   'cancelled',
-  'dead_lettered',
 ] as const
 export type SyncJobState = (typeof SYNC_JOB_STATES)[number]
 

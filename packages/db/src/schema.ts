@@ -44,11 +44,11 @@ export const syncJobState = pgEnum('sync_job_state', [
   'partial',
   'succeeded',
   'failed',
+  'dead_lettered',
   'rate_limited',
   'auth_required',
   'mapping_required',
   'cancelled',
-  'dead_lettered',
 ])
 export const dqSeverity = pgEnum('dq_severity', ['critical', 'high', 'medium', 'low', 'info'])
 
