@@ -102,8 +102,12 @@ The rules are enforced by `no-restricted-imports` in `eslint.config.js`. CI fail
 - `apps/api`: Node, Hono, `127.0.0.1:8787` by default. Outside production the demo workspace is
   provisioned at boot through the real connector pipeline; in production (`AERA_ENV=production`)
   it runs on PostgreSQL with no demo data. Manual sync persists a `sync_jobs` row and returns 202.
-- `apps/worker`: schedules one incremental job per connection per interval into `sync_jobs` and
-  executes claimed jobs (`FOR UPDATE SKIP LOCKED`); jobs left running past a lease are reclaimed.
+- `apps/worker`: schedules incremental jobs into `sync_jobs` and executes claimed jobs
+  (`FOR UPDATE SKIP LOCKED`). A partial unique index allows one active (queued, running or
+  rate-limited) job per connection and kind. Claims hold a persisted lease, renewed after each
+  page and fenced by an owner token; a crashed worker's job is reclaimed when the lease expires.
+  Transient failures are retried with backoff, then dead-lettered; auth and mapping failures wait
+  for a person.
   Connectors are rebuilt after restart from the stored `providerKey` via `ConnectorRegistry`.
   Health endpoint on `:8788`.
 - `apps/desktop`: Tauri 2 shell that talks to the API over HTTPS. The CSP allows only the API

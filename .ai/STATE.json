@@ -28,14 +28,15 @@
       "pnpm format:check": "pass",
       "pnpm lint": "pass",
       "pnpm typecheck": "pass",
-      "pnpm test": "pass (13 files, 195 tests)",
+      "pnpm test": "pass (15 files, 219 passed, 2 skipped without AERA_TEST_DATABASE_URL)",
       "pnpm test:contracts": "pass (3 files, 97 tests)",
       "pnpm db:migrate (PGlite)": "pass",
       "pnpm build:desktop": "pass",
       "pnpm build:tracking": "pass",
       "client bundle secret grep": "pass",
-      "cargo fmt --check": "pass",
-      "cargo clippy --locked -- -D warnings": "pass"
+      "cargo fmt --check": "pass (no Rust changes since)",
+      "cargo clippy --locked -- -D warnings": "pass (no Rust changes since)",
+      "AERA_TEST_DATABASE_URL=<local PostgreSQL 16.15> pnpm test": "pass (15 files, 221 tests)"
     },
     "atVerifiedBaseHeadBeforeFixes": {
       "pnpm format:check": "fail (10 files)",
@@ -49,18 +50,18 @@
       "registryResolutionAfterRestart": "pass",
       "claimSyncJobsQueuedAndRateLimited": "pass",
       "enqueueDoesNotResetClaimedJob": "pass",
-      "abandonedRunningJobReclaimed": "pass",
       "durableWorkerSchedulingAndExecution": "pass",
       "expectedVsVerifiedRevenueSeparated": "pass",
       "oneTwoThreeBusinessSourcesAcceptance": "pass (in-memory acceptance suite)",
       "pendingWorkCoalescedPerConnectionAndKind": "pass (PostgreSQL + memory)",
-      "reclaimClearsFinishedAtNextRetryAtErrorCode": "pass"
+      "reclaimClearsFinishedAtNextRetryAtErrorCode": "pass",
+      "expiredLeaseReclaimedLiveLeaseKept": "pass"
     },
     "additionalChecks": {
-      "schedulerNoOverlappingPendingJobsAcrossBuckets": "fixed: enqueue returns the existing queued/running/rate_limited job (advisory-locked in Postgres); tested over 10 buckets while rate_limited",
+      "schedulerNoOverlappingPendingJobsAcrossBuckets": "fixed: enqueue returns the existing queued/running/rate_limited job, enforced by unique index sync_jobs_one_active_idx; tested over 10 buckets while rate_limited",
       "repeatedManualSyncClicks": "fixed: pending job returned; 50 concurrent demo clicks -> 1 job",
       "trackingSitesAfterRestart": "fail-closed: production composes an empty site map (all site keys rejected); allowedOrigins now mandatory, empty list accepts no origin",
-      "rateLimitedReclaimStaleFields": "fixed: claim resets finishedAt, durationMs, errorCode, nextRetryAt and increments retryCount for re-claims"
+      "rateLimitedReclaimStaleFields": "fixed: claim resets finishedAt, durationMs, errorCode, nextRetryAt; retryCount counts transient failures and abandoned leases"
     },
     "failClosedSmoke": {
       "AERA_ENV=production without DATABASE_URL": "refuses to start (api, worker)",
@@ -72,6 +73,20 @@
       "builtWith": "cargo-xwin cross-compile on Linux (x86_64-pc-windows-msvc, NSIS)",
       "signed": false,
       "sha256": "558af8f0878068bf4717eddfb4c6ff175e464984be7b96dc98017376ce4e2f72"
+    },
+    "productionQueueReliability": {
+      "migration": "0003_sync_job_leases: lease_expires_at, lease_owner, dead_lettered state, partial unique index; backfills legacy running leases and cancels duplicate active rows (tested on PGlite)",
+      "crashAfterClaim": "pass: persisted lease + fencing token; reclaimed only after expiry; stale holder cannot renew or write (PGlite + memory)",
+      "leaseHeartbeat": "pass: lease renewed after every page; long sync not reclaimed mid-run",
+      "stalledWorkerFenced": "pass: lost lease -> SyncLeaseLostError, no cursor move, no overwrite",
+      "transientRetryBackoffDeadLetter": "pass: PROVIDER_UNAVAILABLE and unexpected errors -> queued with backoff, dead_lettered after maxAttempts",
+      "poisonJobDeadLettered": "pass: lease expired maxAttempts times -> dead_lettered (ABANDONED_BY_WORKER)",
+      "humanActionNotRetried": "pass: AUTH_EXPIRED/AUTH_REVOKED -> auth_required, MAPPING_REQUIRED -> mapping_required, never reclaimed",
+      "rateLimitDoesNotConsumeAttempts": "pass",
+      "oneActiveJobPerConnectionKind": "pass: enqueue, saveSyncJob and direct runtime.sync; 20 concurrent enqueues -> 1 job",
+      "databaseUniqueConstraint": "pass: raw inserts rejected with 23505 for queued/running/rate_limited",
+      "realPostgresCrossProcessRace": "pass on local PostgreSQL 16.15: 40 concurrent enqueues from 2 pools -> 1 job; 12 concurrent claims from 2 pools -> disjoint",
+      "mutationChecks": "dropping the unique index -> 40 jobs; removing fencing -> crash/stalled tests fail; removing heartbeat -> long-sync/stalled tests fail"
     }
   },
   "blockers": [
@@ -92,10 +107,11 @@
     "Production tracking intake disabled until site keys and origin allowlists are persisted",
     "A click during a running sync is coalesced into it; later events arrive with the next scheduled run",
     "Sessions and rate limiters are per process",
-    "A sync running longer than the 30 min lease may run twice (idempotent ingestion)",
     "Production API has no identity provider yet: workspace routes return 401",
     "Migrations must be applied with pnpm db:migrate before production start",
-    "Credential key rotation needs a re-encrypt job"
+    "Credential key rotation needs a re-encrypt job",
+    "A single provider call hanging longer than the 10 min lease may be repeated by the reclaiming worker; the stalled result is fenced out",
+    "Real-PostgreSQL race suite runs only when AERA_TEST_DATABASE_URL is set; CI does not set it yet"
   ],
   "next": [
     "Real authentication via an identity provider (replace demo sessions)",

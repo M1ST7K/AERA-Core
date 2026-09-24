@@ -3,8 +3,10 @@
 ## Latest: corrective verification pass on PR #1
 
 Verified head: `cd0235f` (38 corrective commits by other authors, merged) plus the fixes below,
-including the additional checks from the second review comment (items 11–14). The FK-ordering fix (item 2) landed independently on both sides; the merge keeps the remote version and its tests. Local
-verification is green; **GitHub Actions has not run** (see blockers).
+including the additional checks from the second review comment (items 11–14) and the
+production-queue requirements from the fourth (items 15–18). The FK-ordering fix (item 2) landed
+independently on both sides; the merge keeps the remote version and its tests. Local verification
+is green; **GitHub Actions has not run** (see blockers).
 
 ### Commands and results (local, Linux, Node 22, pnpm 10.33.3, Rust 1.98.1)
 
@@ -14,7 +16,8 @@ verification is green; **GitHub Actions has not run** (see blockers).
 | `pnpm format:check`                                                                   | ok (was failing on 10 files at `d85914b`)           |
 | `pnpm lint`                                                                           | ok, 0 warnings                                      |
 | `pnpm typecheck`                                                                      | ok (was failing in `@aera/worker` at `d85914b`)     |
-| `pnpm test`                                                                           | 13 files, 194 tests passed (was 1 file failing)     |
+| `pnpm test`                                                                           | 15 files, 219 passed, 2 skipped (real-PG suite)     |
+| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)    | 15 files, 221 tests passed                          |
 | `pnpm test:contracts`                                                                 | 3 files, 97 tests passed                            |
 | `AERA_PGLITE_DIR=/tmp/x pnpm db:migrate`                                              | ok                                                  |
 | `pnpm build:desktop` / `pnpm build:tracking`                                          | ok (`dist/aera.js` 2.9 kB)                          |
@@ -63,8 +66,8 @@ demo API `POST …/connections/conn_demo_1/sync` returns 202 `queued` and the jo
 4. **Queue race: double execution** — `enqueueSyncJob` did check-then-upsert; a concurrent
    scheduler could reset a claimed `running` job to `queued`. Now an insert-only path
    (superseded by the coalescing enqueue in item 11).
-5. **Jobs stuck in `running`** — a worker crash left claimed jobs running forever. `claimSyncJobs`
-   takes a lease cutoff (`DEFAULT_SYNC_LEASE_MS` = 30 min) and reclaims them. `startInitialSync`
+5. **Jobs stuck in `running`** — a worker crash left claimed jobs running forever. First fixed
+   with a `startedAt` cutoff; replaced by the persisted lease in item 15. `startInitialSync`
    failures are now recorded on the job instead of escaping.
 6. **Worker robustness** — overlapping ticks exceeded the concurrency limit; timer callbacks had
    unhandled promise rejections (a DB blip would crash the process). Failure `errorCode` was
@@ -85,10 +88,8 @@ demo API `POST …/connections/conn_demo_1/sync` returns 202 `queued` and the jo
     by `scheduled:<connection>:<bucket>`, so a rate-limited or slow connection gained one job per
     interval. Enqueue is now `insertSyncJobUnlessPending`: if the connection already has a
     `queued`, `running` or `rate_limited` job of the same kind, that job is returned
-    (`created: false`) and nothing is inserted. In Postgres the check and insert run in one
-    transaction under `pg_advisory_xact_lock(hashtext('sync_jobs:<ws>:<conn>:<kind>'))`, so
-    concurrent API and worker processes cannot both insert. Different kinds (incremental vs
-    reconciliation) stay independent.
+    (`created: false`) and nothing is inserted. The advisory lock used first is replaced by a
+    unique constraint (item 18). Different kinds (incremental vs reconciliation) stay independent.
     Tests: `%s: pending sync work for a connection is coalesced, never piled up` (PostgreSQL and
     memory), `a rate-limited connection gets no new job per interval…` (10 buckets → 0 new jobs),
     and the PostgreSQL worker test (later buckets add nothing while pending; only finished
@@ -111,10 +112,68 @@ allowlist accepts no origin`.
 14. **Stale fields on reclaimed jobs — fixed.** A claim only set `state` and `startedAt`; a
     reclaimed `rate_limited` job kept its old `finishedAt`, `durationMs`, `errorCode` and
     `nextRetryAt`, and `runSync` did not clear `nextRetryAt` either. Claiming now resets all four
-    (`claimedSyncJob`, same SQL in Postgres) and counts a re-claim of a `rate_limited` or
-    abandoned `running` job as a retry (`retryCount + 1`). Tests: the `claims due queued and
-rate-limited jobs…` PGlite test now asserts the reset fields and `retryCount` 2 → 3; the worker
-    test asserts the crash-reclaimed job has `retryCount` 1.
+    (`claimedSyncJob`, same SQL in Postgres). Since item 16, `retryCount` counts attempts that
+    failed transiently or were abandoned (a rate-limit pause is not counted). Tests: the `claims
+due queued and rate-limited jobs…` PGlite test asserts the reset fields; the worker test asserts
+    the crash-reclaimed job has `retryCount` 1.
+
+### Production queue reliability (fourth review comment)
+
+Schema: migration `0003_sync_job_leases` adds `sync_jobs.lease_expires_at`, `lease_owner`, state
+`dead_lettered`, the partial unique index `sync_jobs_one_active_idx` and a due-lookup index. For
+existing databases it first gives legacy `running` rows the previous implicit lease
+(`started_at + 30 min`) and cancels duplicate active rows (keeps a running one, else the oldest;
+the rest become `cancelled` / `COALESCED`), otherwise the unique index could not be built.
+
+15. **Crash after claim — persisted lease with heartbeat and fencing.** `claimSyncJobs({limit, at,
+leaseUntil, leaseOwner})` writes `lease_expires_at` and a per-claim fencing token
+    `lease_owner` (`<host>:<pid>:<uuid>` in the worker). Any worker reclaims a `running` job only
+    once its persisted lease has expired; no in-memory timer is involved. `runSync` renews the lease
+    after every provider page (`DEFAULT_SYNC_POLICY.leaseMs` = 10 min, per page rather than per
+    sync). Every write of a leased job is `updateLeasedSyncJob(job, owner)`, which only applies
+    `WHERE state = 'running' AND lease_owner = owner`. So a stalled worker that lost its lease stops
+    with `SyncLeaseLostError`, without ingesting its page, moving the cursor or overwriting the new
+    holder. Direct `runtime.sync` runs (demo provisioning) also hold a lease. Tests
+    (`sync-queue.test.ts`, PGlite and memory): `a worker that crashes after claiming does not leave
+the job running forever` (not reclaimed at lease − 1 ms, reclaimed at expiry, stale token
+    rejected), `a long sync renews its lease after every page…`, `a stalled worker that lost its
+lease cannot overwrite the new holder or move the cursor`; also the worker PGlite test.
+16. **Transient failures — durable retry with backoff, then dead-letter.** The in-run loop that
+    retried up to 5 times with zero delay is gone. On `PROVIDER_UNAVAILABLE` or an unexpected
+    (non-connector) error, the job goes back to `queued` with `retryCount + 1` and `nextRetryAt`
+    set by exponential backoff with jitter (`decideRetry`; 30 s base, 30 min cap). On attempt
+    `maxAttempts` (5) it becomes `dead_lettered`. A job whose lease expired `maxAttempts` times (a
+    poison job that keeps killing workers) is dead-lettered with warning `ABANDONED_BY_WORKER`
+    instead of being run again. `RATE_LIMITED` waits for Retry-After in `rate_limited` and does not
+    use up attempts. Auth (`AUTH_*`) and mapping (`MAPPING_*`) errors end in `auth_required` or
+    `mapping_required` with the connection `action_required`, and are never retried. A missing
+    connector or undecryptable credentials end in `failed` (configuration). Dead-lettered and failed
+    jobs are not active, so later scheduled or manual syncs are not blocked. Tests: `retries a
+transient provider failure with backoff, then dead-letters it`, `retries an unexpected error and
+a later attempt recovers`, `AUTH_EXPIRED / AUTH_REVOKED / MAPPING_REQUIRED needs a person…`,
+    `waits out rate limits without using up retry attempts`, `a job whose holders keep dying is
+dead-lettered…`.
+17. **One active sync per connection + kind, including manual clicks and direct runs.** This
+    covers enqueue (scheduler and API, from item 11), `saveSyncJob` (throws
+    `ActiveSyncJobExistsError`) and direct `runtime.sync` (throws instead of starting a parallel
+    run). Test: `keeps one active sync per connection and kind, including direct runs and bursts`
+    (20 concurrent enqueues from separate repositories → 1 job).
+18. **Cross-process races — unique constraint.** `sync_jobs_one_active_idx` is a unique index on
+    `(workspace_id, connection_id, kind) WHERE state IN ('queued','running','rate_limited')`, so
+    the database refuses a second active job regardless of application code. Enqueue is `INSERT …
+ON CONFLICT DO NOTHING`, then it reads the conflicting job. If that job finished in between,
+    the insert is retried. Claims stay `FOR UPDATE SKIP LOCKED`; lease renewals and outcome writes
+    are single conditional `UPDATE`s. Tests: `packages/db/src/sync-jobs.test.ts`. PGlite covers the
+    raw-SQL `23505` for each active state and the migration on legacy duplicate rows. A real
+    PostgreSQL suite (enabled by `AERA_TEST_DATABASE_URL`, run locally on PostgreSQL 16.15) covers
+    40 concurrent enqueues from two connection pools → exactly 1 job, and 12 concurrent claims from
+    two pools → no job handed out twice.
+
+Mutation checks (each change reverted after the run):
+
+- Dropping `sync_jobs_one_active_idx` makes the real-PG race create 40 jobs.
+- Removing the fencing condition fails the crash and stalled-worker tests.
+- Removing the per-page lease renewal fails the long-sync and stalled-worker tests.
 
 Reviewed with no change needed: tenant scoping of credentials/jobs (every query filters
 `workspace_id`, cross-workspace writes rejected, AES-GCM AAD binds workspace+connection); API
@@ -136,8 +195,13 @@ never provisions demo data.
 - Coalescing means a click during a running sync does not queue a follow-up run; events that
   arrive after the run started are picked up by the next scheduled incremental sync.
 - Sessions and rate limiters are per process; multiple API instances need a shared store.
-- A sync genuinely running longer than the lease can be executed twice; ingestion is idempotent,
-  so results are unaffected, but the lease should exceed the longest expected sync.
+- A single provider call that hangs longer than the lease (10 min) can be repeated by the worker
+  that reclaims the job. The stalled worker's results are discarded by fencing, and ingestion is
+  idempotent. The only overlap is the one page read from the provider twice.
+- The legacy in-memory `JobQueue` + `syncHandlers` path is kept for generic queue unit tests only;
+  production runs `DurableSyncWorker`.
+- The real-PostgreSQL race suite is skipped unless `AERA_TEST_DATABASE_URL` is set; CI does not
+  set it yet (CI is also billing-blocked).
 - Production API has no identity provider yet, so every workspace route returns 401 (fail closed).
 - Migrations are not applied at API start; run `pnpm db:migrate` with `DATABASE_URL` first.
 - The vault stores `keyVersion` but loads a single key; key rotation needs a re-encrypt job.
