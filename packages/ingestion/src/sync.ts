@@ -25,6 +25,43 @@ export type SyncDeps = {
 
 export type SyncOutcome = { job: SyncJob; stats: IngestStats }
 
+export async function enqueueSyncJob(
+  repo: WorkspaceRepository,
+  input: {
+    id: string
+    connectionId: string
+    kind: Exclude<SyncJobKind, 'webhook'>
+    at: string
+  },
+): Promise<SyncJob> {
+  const connection = await repo.getConnection(input.connectionId)
+  if (!connection || connection.health.status === 'disconnected')
+    throw new Error('Connection not found in workspace')
+  const existing = await repo.getSyncJob(input.id)
+  if (existing) return existing
+  const cursorKind = input.kind === 'reconciliation' ? 'reconciliation' : 'incremental'
+  const job: SyncJob = {
+    id: input.id,
+    workspaceId: repo.workspaceId,
+    connectionId: input.connectionId,
+    kind: input.kind,
+    state: 'queued',
+    cursor: await repo.getCursor(input.connectionId, cursorKind),
+    recordsFetched: 0,
+    recordsNormalized: 0,
+    duplicates: 0,
+    warnings: [],
+    retryCount: 0,
+    nextRetryAt: null,
+    startedAt: input.at,
+    finishedAt: null,
+    durationMs: null,
+    errorCode: null,
+  }
+  await repo.saveSyncJob(job)
+  return job
+}
+
 function contextFor(deps: SyncDeps, connection: Connection): Promise<ConnectorContext> {
   return deps.repo.getWorkspace().then((workspace) => ({
     workspaceId: deps.repo.workspaceId,
@@ -57,29 +94,46 @@ export async function runSync(
   deps: SyncDeps,
   connectionId: string,
   kind: Exclude<SyncJobKind, 'webhook'>,
+  queuedJob?: SyncJob,
 ): Promise<SyncOutcome> {
   const { repo, connector, now } = deps
   const connection = await repo.getConnection(connectionId)
   if (!connection) throw new Error('Connection not found in workspace')
   const startedAt = now()
-  const job: SyncJob = {
-    id: deps.newId(),
-    workspaceId: repo.workspaceId,
-    connectionId,
-    kind,
-    state: 'running',
-    cursor: await repo.getCursor(connectionId, kind === 'initial' ? 'incremental' : kind),
-    recordsFetched: 0,
-    recordsNormalized: 0,
-    duplicates: 0,
-    warnings: [],
-    retryCount: 0,
-    nextRetryAt: null,
-    startedAt: startedAt.toISOString(),
-    finishedAt: null,
-    durationMs: null,
-    errorCode: null,
-  }
+  if (
+    queuedJob &&
+    (queuedJob.workspaceId !== repo.workspaceId ||
+      queuedJob.connectionId !== connectionId ||
+      queuedJob.kind !== kind)
+  )
+    throw new Error('Queued sync job does not match execution context')
+  const job: SyncJob = queuedJob
+    ? {
+        ...queuedJob,
+        state: 'running',
+        startedAt: startedAt.toISOString(),
+        finishedAt: null,
+        durationMs: null,
+        errorCode: null,
+      }
+    : {
+        id: deps.newId(),
+        workspaceId: repo.workspaceId,
+        connectionId,
+        kind,
+        state: 'running',
+        cursor: await repo.getCursor(connectionId, kind === 'initial' ? 'incremental' : kind),
+        recordsFetched: 0,
+        recordsNormalized: 0,
+        duplicates: 0,
+        warnings: [],
+        retryCount: 0,
+        nextRetryAt: null,
+        startedAt: startedAt.toISOString(),
+        finishedAt: null,
+        durationMs: null,
+        errorCode: null,
+      }
   await repo.saveSyncJob(job)
   const stats = emptyStats()
   const ctx = await contextFor(deps, connection)
