@@ -1,30 +1,55 @@
 import { createServer } from 'node:http'
-import { MemoryTenantStore } from '@aera/ingestion'
+import { createPostgresDb, DrizzleTenantStore } from '@aera/db'
+import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
+  ConnectorRegistry,
+  CredentialVault,
   DEMO_WORKSPACE_ID,
   IntegrationRuntime,
   provisionDemoWorkspace,
 } from '@aera/integration-runtime'
-import { JobQueue } from './queue'
-import { scheduleSyncs, syncHandlers, Worker } from './worker'
+import { DurableSyncWorker, scheduleDurableSyncs } from './worker'
 
 const SYNC_INTERVAL_MS = Number(process.env['AERA_SYNC_INTERVAL_MS'] ?? 5 * 60_000)
 const TICK_MS = 2_000
 const port = Number(process.env['AERA_WORKER_PORT'] ?? 8788)
+const production = process.env['AERA_ENV'] === 'production'
 
-const runtime = new IntegrationRuntime({ store: new MemoryTenantStore() })
-await provisionDemoWorkspace(runtime, { now: new Date() })
-const queue = new JobQueue(() => Date.now())
-const worker = new Worker(queue, syncHandlers(runtime))
+let store: TenantStore
+let closeDb: (() => Promise<void>) | undefined
+
+if (production) {
+  const databaseUrl = process.env['DATABASE_URL']
+  const credentialsKey = process.env['AERA_CREDENTIALS_KEY']
+  if (!databaseUrl) throw new Error('DATABASE_URL is required in production')
+  if (!credentialsKey) throw new Error('AERA_CREDENTIALS_KEY is required in production')
+  const pg = createPostgresDb(databaseUrl)
+  closeDb = pg.close
+  store = new DrizzleTenantStore(pg.db)
+} else {
+  store = new MemoryTenantStore()
+}
+
+const credentialsKey = process.env['AERA_CREDENTIALS_KEY']
+const registry = new ConnectorRegistry()
+const runtime = new IntegrationRuntime({
+  store,
+  vault: new CredentialVault(credentialsKey ? { keyBase64: credentialsKey } : {}),
+  resolver: registry.resolve,
+})
+
+if (!production) await provisionDemoWorkspace(runtime, { now: new Date() })
+
+const worker = new DurableSyncWorker(runtime)
 const startedAt = Date.now()
 
-setInterval(
-  () => void scheduleSyncs(queue, runtime.store, [DEMO_WORKSPACE_ID], Date.now(), SYNC_INTERVAL_MS),
-  30_000,
-)
+setInterval(async () => {
+  const workspaceIds = await runtime.store.listWorkspaceIds()
+  await scheduleDurableSyncs(runtime.store, workspaceIds, Date.now(), SYNC_INTERVAL_MS)
+}, 30_000)
 setInterval(() => void worker.tick(), TICK_MS)
 
-createServer((req, res) => {
+const server = createServer((req, res) => {
   if (req.url !== '/health') {
     res.writeHead(404).end()
     return
@@ -33,10 +58,23 @@ createServer((req, res) => {
   res.end(
     JSON.stringify({
       status: 'ok',
+      environment: production ? 'production' : 'demo',
+      queue: 'persistent-sync-jobs',
       uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
-      jobs: queue.stats(),
     }),
   )
-}).listen(port, '127.0.0.1', () =>
+})
+
+server.listen(port, '127.0.0.1', () =>
   console.warn(`[worker] health on http://127.0.0.1:${port}/health`),
 )
+
+async function shutdown() {
+  server.close()
+  if (closeDb) await closeDb()
+}
+
+process.once('SIGTERM', () => void shutdown())
+process.once('SIGINT', () => void shutdown())
+
+void DEMO_WORKSPACE_ID
