@@ -2,7 +2,7 @@ import { ApiError, createApiClient } from '@aera/api-client'
 import type { AuthSessionDto, UserDto } from '@aera/contracts'
 import { clearRefreshToken, loadRefreshToken, saveRefreshToken } from './secure-store'
 
-export const API_URL: string = import.meta.env.VITE_AERA_API_URL ?? 'http://localhost:8787/v1'
+export const API_URL: string = import.meta.env.VITE_AERA_API_URL ?? 'http://127.0.0.1:8787/v1'
 export const APP_CLIENT = `desktop/${import.meta.env.VITE_AERA_VERSION ?? '0.1.0'}`
 
 export type SignedOutReason = 'expired' | 'revoked' | 'logged_out' | 'unavailable'

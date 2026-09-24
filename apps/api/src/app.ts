@@ -174,7 +174,14 @@ export function createApp(options: ApiOptions) {
     await next()
     c.header('x-request-id', c.get('requestId'))
   })
-  app.use('*', secureHeaders())
+  app.use(
+    '*',
+    secureHeaders({
+      // The desktop (Tauri / Vite) calls this API from another origin. CORP:same-origin
+      // would make fetch() fail even when CORS allows the Origin.
+      crossOriginResourcePolicy: false,
+    }),
+  )
   app.use(
     '*',
     bodyLimit({
@@ -193,8 +200,8 @@ export function createApp(options: ApiOptions) {
     if (c.req.path.startsWith('/v1/tracking/')) return next()
     return cors({
       origin: (origin) => (options.corsOrigins.includes(origin) ? origin : null),
-      allowMethods: ['GET', 'POST', 'PUT', 'DELETE'],
-      allowHeaders: ['authorization', 'content-type'],
+      allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+      allowHeaders: ['authorization', 'content-type', 'x-aera-client'],
       exposeHeaders: ['x-request-id'],
       maxAge: 600,
     })(c, next)

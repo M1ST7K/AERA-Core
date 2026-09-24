@@ -6,9 +6,13 @@
   "foundation_status": "merged",
   "sales_ready": false,
   "billing_status": "pricing documented; payment implementation deferred",
+  "desktop_status": "auth + REST wizard + mapping + empty real dashboard in Vite; Windows NSIS/session restore not yet demonstrated",
   "verification": {
     "github_hosted_actions_required": false,
-    "local_foundation_gate": true,
-    "windows_native_gate": true
+    "local_js_gate": true,
+    "local_js_gate_sha": "pending-handoff-commit",
+    "windows_native_gate": false,
+    "two_source_api_acceptance": true,
+    "notes": "406 tests passed on Linux at 3fa4123 plus a follow-up CORS fix. 4 tests skipped without PostgreSQL. NSIS not built in this VM."
   }
 }

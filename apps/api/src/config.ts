@@ -4,6 +4,7 @@ import type { ProductionApiConfig } from './bootstrap'
 
 export const LOCAL_DESKTOP_ORIGINS = [
   'http://localhost:1420',
+  'http://127.0.0.1:1420',
   'http://tauri.localhost',
   'https://tauri.localhost',
   'tauri://localhost',

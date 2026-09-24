@@ -1,6 +1,61 @@
 # Handoff
 
-## Latest: corrective verification pass on PR #1
+## Latest: v0.1 real product — desktop shell on PR #3
+
+Branch `cursor/aera-real-product-v01` (PR #3, base `main`). Canonical task: `.ai/TASK.md`.
+Do **not** merge until Windows NSIS install → real login → REST → mapping → durable sync →
+restart → second source is demonstrated on an exact SHA (HOME-PC / native Windows).
+
+This pass completed the remaining desktop product surface on Linux (Vite + API), not the
+Windows installer:
+
+- Production auth UI (register / login / logout / session restore path).
+- Refresh token: Windows Credential Manager via Tauri `session_*` commands; access token
+  memory-only; never `localStorage`. Non-Windows Tauri builds no-op the store.
+- Workspace onboarding with expected business sources 1–3, editable later by the owner.
+- Universal REST wizard (test → sample → map → statuses → review → activate) and connection
+  detail with versioned mapping impact + confirm.
+- Real dashboard empty-state when no business source is connected (no fictional KPIs).
+  Home `summary` always lists expected and verified paid revenue separately (`null` ≠ 0).
+- Russian catalog for the new flows; ADRs 013/014; ADR-001 amended.
+
+### Commands and results (local, Linux, Node 22, pnpm 10.33.3)
+
+| Command                                                                               | Result                                                                                                   |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `pnpm format:check`                                                                   | ok                                                                                                       |
+| `pnpm lint`                                                                           | ok, 0 warnings                                                                                           |
+| `pnpm typecheck`                                                                      | ok (24 packages)                                                                                         |
+| `pnpm test`                                                                           | 25 files, **406 passed**, 4 skipped (real-PostgreSQL + CI guard). Postgres was not listening on this VM. |
+| `pnpm test:contracts`                                                                 | 6 files, **216 passed**                                                                                  |
+| `pnpm build:desktop`                                                                  | ok (`dist/assets/index-*.js` 445 kB gzip 135 kB)                                                         |
+| `pnpm build:tracking`                                                                 | ok (`dist/aera.js` 2.9 kB)                                                                               |
+| client bundle secret grep (`ci.yml` pattern)                                          | clean                                                                                                    |
+| `cargo fmt --check` (src-tauri)                                                       | ok                                                                                                       |
+| `cargo clippy --locked`                                                               | not run here: Linux host lacks `gdk-3.0` / WebKit GTK. Windows NSIS/clippy belongs on HOME-PC.           |
+| `pnpm tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis` | **not run**. No `x86_64-pc-windows-msvc` target in this VM.                                              |
+
+Manual desktop smoke (Vite `http://127.0.0.1:1420` + `pnpm dev:api`): register/login,
+workspace «Салон на Ленина», empty overview (planned 2 sources, no demo numbers), REST
+wizard type + connection step, integrations empty, settings + security note. Chrome
+initially failed fetch until CORS allowed `x-aera-client`, PATCH, `http://127.0.0.1:1420`,
+and `Cross-Origin-Resource-Policy` was disabled on the API (desktop is a different origin).
+
+Two-source revenue separation remains covered by `apps/api/src/acceptance.test.ts` (30000 vs
+27000, never 57000) — API + worker, not yet a second live REST host from the Windows app.
+
+### Still required before v0.1 is sellable
+
+1. Native Windows NSIS build + install + launch on HOME-PC.
+2. End-to-end against a real HTTPS API: test connection, sample, mapping, durable initial
+   sync, dashboard reconcile, full app restart with Credential Manager session restore.
+3. Second source on that same install; expected vs verified never mixed.
+4. Real PostgreSQL concurrency suite (`AERA_TEST_DATABASE_URL`).
+5. Record the exact verified SHA after those steps. GitHub-hosted Actions stay manual-only.
+
+---
+
+## Previous: corrective verification pass on PR #1
 
 Verified head: this branch after merging `825442c` (upstream lease/retry commits `ad89386`,
 `825442c` and the earlier 38 corrective commits up to `cd0235f`), plus the fixes below,

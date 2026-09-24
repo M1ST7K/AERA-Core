@@ -131,8 +131,24 @@ describe('api: CORS', () => {
   it('allows configured desktop origins only', async () => {
     const ok = await ctx.app.request('/v1/health', { headers: { origin: ORIGIN } })
     expect(ok.headers.get('access-control-allow-origin')).toBe(ORIGIN)
+    expect(ok.headers.get('cross-origin-resource-policy')).toBeNull()
     const bad = await ctx.app.request('/v1/health', { headers: { origin: 'https://evil.example' } })
     expect(bad.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  it('preflights PATCH from the desktop origin', async () => {
+    const res = await ctx.app.request('/v1/workspaces/ws_x', {
+      method: 'OPTIONS',
+      headers: {
+        origin: ORIGIN,
+        'access-control-request-method': 'PATCH',
+        'access-control-request-headers': 'authorization,content-type,x-aera-client',
+      },
+    })
+    expect(res.status).toBe(204)
+    expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN)
+    expect(res.headers.get('access-control-allow-methods') ?? '').toMatch(/PATCH/)
+    expect(res.headers.get('access-control-allow-headers') ?? '').toMatch(/x-aera-client/)
   })
 })
 
