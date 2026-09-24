@@ -645,10 +645,15 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
 
   it('credentials are encrypted at rest and bound to their tenant', async () => {
     const s = await setup(['crm'])
-    const raw = s.runtime.vault.raw({ workspaceId: 'ws_test', connectionId: 'crm' })!
+    const raw = (await s.runtime.vault.raw(s.repo, {
+      workspaceId: 'ws_test',
+      connectionId: 'crm',
+    }))!
     expect(JSON.stringify(raw)).not.toContain('"t"')
     expect(raw.ciphertext).toBeTruthy()
-    expect(() => s.runtime.vault.get({ workspaceId: 'other', connectionId: 'crm' })).toThrow()
+    await expect(
+      s.runtime.vault.get(s.repo, { workspaceId: 'other', connectionId: 'crm' }),
+    ).rejects.toThrow(/Cross-workspace/)
     const connection = await s.repo.getConnection('crm')
     expect(JSON.stringify(connection)).not.toMatch(/accessToken|webhookSecret/)
   })
