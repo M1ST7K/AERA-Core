@@ -75,6 +75,18 @@ describe('api: auth and tenancy', () => {
     expect(res.status).toBe(403)
   })
 
+  it('owners enqueue sync instead of blocking on the provider', async () => {
+    const res = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/connections/${DEMO_CONNECTIONS.crm}/sync`,
+      { method: 'POST', headers: auth() },
+    )
+    expect(res.status).toBe(202)
+    const body = (await res.json()) as { jobId: string; state: string }
+    expect(body.state).toBe('queued')
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    expect((await repo.getSyncJob(body.jobId))?.state).toBe('queued')
+  })
+
   it('logout revokes the session', async () => {
     const s = ctx.sessions.issue('user_demo_owner')
     await ctx.app.request('/v1/auth/logout', {
@@ -235,7 +247,7 @@ describe('api: tracking intake', () => {
     utm: { source: 'newsletter', medium: 'email' },
   })
 
-  it('accepts valid events from any origin without credentials', async () => {
+  it('accepts valid events from the configured site origin without credentials', async () => {
     const res = await ctx.app.request('/v1/tracking/collect', {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: 'https://client-site.example' },
@@ -244,6 +256,15 @@ describe('api: tracking intake', () => {
     expect(res.status).toBe(202)
     expect(res.headers.get('access-control-allow-origin')).toBe('*')
     expect(await res.json()).toEqual({ accepted: 1, rejected: 1 })
+  })
+
+  it('rejects events from a domain outside the site allowlist', async () => {
+    const res = await ctx.app.request('/v1/tracking/collect', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
+      body: JSON.stringify({ siteKey: ctx.dataset.siteKey, events: [event('evil-1')] }),
+    })
+    expect(res.status).toBe(403)
   })
 
   it('rejects unknown site keys', async () => {
