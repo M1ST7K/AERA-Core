@@ -109,7 +109,7 @@
       "formatCheck": "ok",
       "lint": "ok",
       "typecheck": "ok",
-      "test": "15 files, 238 passed, 4 skipped without AERA_TEST_DATABASE_URL",
+      "test": "15 files, 240 passed, 4 skipped without AERA_TEST_DATABASE_URL (SHA 58beca35866d1824b96a885c528cac0b7c717a39)",
       "testWithRealPostgres": "covered by verify:foundation",
       "ciEnvEmulation": "AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race pnpm verify:foundation: SHA ff0fafe56b58cbaecff2f56155de826601325f00 start/end; 15 files, 242 passed, 0 skipped; contracts 97",
       "actionlint": "1.7.12, clean on .github/workflows/*.yml",
