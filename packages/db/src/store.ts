@@ -378,7 +378,8 @@ export class DrizzleTenantStore implements TenantStore {
             await tx.insert(s.auditLog).values({ ...audit, workspaceId })
           })
         } catch (error) {
-          if (pgErrorCode(error) === UNIQUE_VIOLATION) throw new Error('Connection already exists')
+          if (pgErrorCode(error) === UNIQUE_VIOLATION)
+            throw new Error('Connection already exists', { cause: error })
           throw error
         }
       },
