@@ -139,6 +139,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@aera/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@aera/connector-sdk':
         specifier: workspace:*
         version: link:../../packages/connector-sdk
