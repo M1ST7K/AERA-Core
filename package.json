@@ -25,7 +25,8 @@
     "check": "pnpm lint && pnpm typecheck && pnpm test",
     "build:desktop": "pnpm --filter @aera/desktop build",
     "build:tracking": "pnpm --filter @aera/tracking build",
-    "verify:foundation": "bash scripts/verify-foundation.sh"
+    "verify:foundation": "bash scripts/verify-foundation.sh",
+    "verify:foundation:status": "bash tools/ci/verify-and-status.sh"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

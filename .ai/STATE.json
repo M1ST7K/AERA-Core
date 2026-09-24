@@ -100,6 +100,7 @@
       "atomicConnectionCreation": "pass: CredentialVault.seal then createConnectionBundle (one Postgres transaction / memory all-or-nothing); addConnection no compensating delete; bindConnector after commit; PGlite 1/1/1 success, 0/0/0 on mismatch and encryption failure, duplicate id not upserted; memory parity",
       "businessSourceSlotRace": "pass: advisory lock aera:business-source-slots:<workspaceId>; DB count is authoritative; 20 concurrent creates from two pools after seeding 2 yield exactly 1 success and 3 business sources",
       "verifyFoundationScript": "pnpm verify:foundation (scripts/verify-foundation.sh); --release / AERA_VERIFY_RELEASE=1 fails dirty worktree; AERA_TEST_DATABASE_URL sets AERA_REQUIRE_REAL_PG=1",
+      "verifyFoundationStatus": "opt-in pnpm verify:foundation:status (tools/ci/verify-and-status.sh) posts GitHub commit status context aera/foundation-local via gh api; fails before publish if gh missing/unauthenticated or SHA not on GitHub; future context aera/windows-native documented only",
       "saveSyncJob": "unfenced by contract; no production callers; leased code uses renewSyncJobLease/updateLeasedSyncJob"
     },
     "lastLocalVerification": {

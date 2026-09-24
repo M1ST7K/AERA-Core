@@ -12,7 +12,9 @@ connection creation from the eighth (item 23), and atomic business-source slots 
 ninth (item 24). The earlier compensating-delete path (item 2) is replaced by a single
 transaction that also enforces the 3-business-source entitlement. Local verification is
 green; **GitHub Actions has not run** (see blockers). Use `pnpm verify:foundation` (with
-`AERA_TEST_DATABASE_URL` set) as the local gate.
+`AERA_TEST_DATABASE_URL` set) as the local gate. Optionally `pnpm verify:foundation:status`
+publishes that result as commit status `aera/foundation-local` (requires authenticated `gh`,
+does not replace Actions).
 
 ### Commands and results (local, Linux, Node 22, pnpm 10.33.3, Rust 1.98.1)
 
@@ -25,6 +27,7 @@ green; **GitHub Actions has not run** (see blockers). Use `pnpm verify:foundatio
 | `pnpm test`                                                                                                                      | 15 files, 238 passed, 4 skipped (real-PG suite + CI guard)                                 |
 | `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)                                               | not re-run this pass (covered by verify:foundation)                                        |
 | CI env emulation / `pnpm verify:foundation` with `AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race` | SHA `ff0fafe`; 15 files, 242 passed, 0 skipped; contracts 97; desktop + tracking builds ok |
+| `pnpm verify:foundation:status`                                                                                                  | opt-in; posts `aera/foundation-local` via `gh api`; see item 24                            |
 | `actionlint` 1.7.12 on `.github/workflows/*.yml`                                                                                 | clean                                                                                      |
 | `pnpm test:contracts`                                                                                                            | 3 files, 97 tests passed                                                                   |
 | `AERA_PGLITE_DIR=/tmp/fresh-… pnpm db:migrate` (fresh directory)                                                                 | ok, migrations 0000–0004 applied                                                           |
@@ -288,6 +291,14 @@ renew or write, B completes` — A's renew is rejected, A's succeeded/retry/dead
       desktop and tracking builds, prints the git SHA at start and end, sets
       `AERA_REQUIRE_REAL_PG=1` when `AERA_TEST_DATABASE_URL` is set, and refuses a dirty
       worktree only with `--release` or `AERA_VERIFY_RELEASE=1`.
+    - Opt-in GitHub status (billing-independent PR check): `pnpm verify:foundation:status`
+      (`tools/ci/verify-and-status.sh`). Requires an authenticated `gh` CLI **before**
+      any status is posted. It publishes context `aera/foundation-local` on
+      `repos/<owner>/<repo>/statuses/<sha>` (pending, then success/failure). The commit
+      must already exist on GitHub (push first) and the worktree must be clean. `--release`
+      also refuses a detached HEAD. `pnpm verify:foundation` stays usable without `gh`.
+      Future HOME-PC native Tauri/NSIS smoke should use context `aera/windows-native`
+      (not implemented in this pass).
 
 Mutation checks (each change reverted after the run):
 
