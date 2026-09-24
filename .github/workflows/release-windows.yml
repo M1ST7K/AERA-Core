@@ -61,9 +61,22 @@ jobs:
         working-directory: apps/desktop
         env:
           VITE_AERA_API_URL: ${{ vars.AERA_API_URL }}
+          VITE_AERA_RELEASE: '1'
         shell: pwsh
         run: |
-          $config = @{ bundle = @{ windows = @{ certificateThumbprint = '${{ steps.cert.outputs.thumbprint }}'; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com'; tsp = $true } } } | ConvertTo-Json -Depth 5 -Compress
+          if ([string]::IsNullOrWhiteSpace($env:VITE_AERA_API_URL)) {
+            throw 'AERA_API_URL production variable is required.'
+          }
+          $api = [Uri]$env:VITE_AERA_API_URL
+          if ($api.Scheme -ne 'https' -or $api.Host -in @('localhost', '127.0.0.1', '::1')) {
+            throw 'Production desktop releases require a non-local HTTPS AERA_API_URL.'
+          }
+          $origin = $api.GetLeftPart([System.UriPartial]::Authority)
+          $csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost $origin; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'"
+          $config = @{
+            app = @{ security = @{ csp = $csp } }
+            bundle = @{ windows = @{ certificateThumbprint = '${{ steps.cert.outputs.thumbprint }}'; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com'; tsp = $true } }
+          } | ConvertTo-Json -Depth 6 -Compress
           pnpm tauri build --bundles nsis --config $config
       - name: Verify signature
         shell: pwsh
