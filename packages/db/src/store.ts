@@ -672,7 +672,7 @@ export class DrizzleTenantStore implements TenantStore {
             .where(
               and(
                 W(s.syncJobs),
-                eq(s.syncJobs.state, 'queued'),
+                inArray(s.syncJobs.state, ['queued', 'rate_limited']),
                 or(isNull(s.syncJobs.nextRetryAt), lte(s.syncJobs.nextRetryAt, at)),
               ),
             )
