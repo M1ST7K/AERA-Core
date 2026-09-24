@@ -1,5 +1,5 @@
 import type { Connection } from '@aera/domain'
-import type { TenantStore } from '@aera/ingestion'
+import { enqueueSyncJob, type TenantStore } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import type { Job, JobQueue } from './queue'
 
@@ -89,5 +89,80 @@ export class Worker {
       }),
     )
     return jobs.length
+  }
+}
+
+
+/**
+ * Persistent sync scheduler. The deterministic id makes scheduling idempotent for one interval
+ * bucket even across process restarts.
+ */
+export async function scheduleDurableSyncs(
+  store: TenantStore,
+  workspaceIds: readonly string[],
+  now: number,
+  intervalMs: number,
+): Promise<number> {
+  const bucket = Math.floor(now / intervalMs)
+  let enqueued = 0
+  const at = new Date(now).toISOString()
+  for (const workspaceId of workspaceIds) {
+    const repo = await store.forWorkspace(workspaceId)
+    for (const connection of (await repo.listConnections()).filter(syncable)) {
+      const id = `scheduled:${connection.id}:${bucket}`
+      if (await repo.getSyncJob(id)) continue
+      await enqueueSyncJob(repo, {
+        id,
+        connectionId: connection.id,
+        kind: 'incremental',
+        at,
+      })
+      enqueued += 1
+    }
+  }
+  return enqueued
+}
+
+/**
+ * Production sync worker backed by WorkspaceRepository.sync_jobs.
+ *
+ * claimSyncJobs() is atomic in the PostgreSQL store, so a job survives restart and is not
+ * executed by two workers at the same time. The old in-memory JobQueue remains useful for
+ * generic retry unit tests but is not the production sync queue.
+ */
+export class DurableSyncWorker {
+  constructor(
+    private readonly runtime: IntegrationRuntime,
+    private readonly concurrency = 4,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  async tick(): Promise<number> {
+    let remaining = this.concurrency
+    let attempted = 0
+    const workspaceIds = await this.runtime.store.listWorkspaceIds()
+    for (const workspaceId of workspaceIds) {
+      if (remaining <= 0) break
+      const repo = await this.runtime.store.forWorkspace(workspaceId)
+      const jobs = await repo.claimSyncJobs(remaining, this.now().toISOString())
+      attempted += jobs.length
+      remaining -= jobs.length
+      await Promise.all(
+        jobs.map(async (job) => {
+          try {
+            if (job.kind === 'webhook') throw new Error('Webhook jobs use the webhook intake path')
+            await this.runtime.sync(repo, job.connectionId, job.kind, job)
+          } catch (error) {
+            await repo.saveSyncJob({
+              ...job,
+              state: 'failed',
+              finishedAt: this.now().toISOString(),
+              errorCode: error instanceof Error ? error.name : 'SYNC_FAILED',
+            })
+          }
+        }),
+      )
+    }
+    return attempted
   }
 }
