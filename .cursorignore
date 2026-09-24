@@ -1,0 +1,70 @@
+# AERA — Cursor AI context exclusions
+# Keep real source, tests, docs and .ai task files available.
+# Exclude generated/vendor/build metadata that only wastes retrieval context.
+
+# Dependencies / package manager caches
+**/node_modules/
+**/.pnpm-store/
+**/.yarn/
+**/.npm/
+
+# Build output / caches
+**/dist/
+**/build/
+**/out/
+**/coverage/
+**/.turbo/
+**/.cache/
+**/.vite/
+**/.vitest/
+**/.parcel-cache/
+**/.eslintcache
+
+# Rust / Tauri generated output
+**/target/
+apps/desktop/src-tauri/gen/schemas/
+
+# Drizzle generated migration metadata snapshots.
+# SQL migrations and packages/db/src/schema.ts remain visible.
+packages/db/migrations/meta/*.json
+
+# Local databases / test state
+**/.pglite/
+**/*.sqlite
+**/*.sqlite3
+**/*.db
+**/*.dump
+
+# Logs / temporary artifacts
+**/*.log
+**/*.tmp
+**/*.bak
+**/tmp/
+**/temp/
+artifacts/
+screenshots/
+reports/generated/
+
+# Binary/build artifacts
+**/*.exe
+**/*.msi
+**/*.dll
+**/*.pdb
+**/*.rmeta
+**/*.rlib
+**/*.map
+
+# Secrets / credentials — defense in depth in addition to .gitignore
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.p12
+**/credentials.*
+**/secrets.*
+
+# OS / IDE noise
+**/.DS_Store
+**/.idea/
