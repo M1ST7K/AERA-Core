@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@aera/connector-sdk": "workspace:*",
+    "@aera/db": "workspace:*",
     "@aera/domain": "workspace:*",
     "@aera/ingestion": "workspace:*",
     "@aera/integration-runtime": "workspace:*"
