@@ -4,7 +4,6 @@ import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   ConnectorRegistry,
   CredentialVault,
-  DEMO_WORKSPACE_ID,
   IntegrationRuntime,
   provisionDemoWorkspace,
 } from '@aera/integration-runtime'
@@ -77,4 +76,3 @@ async function shutdown() {
 process.once('SIGTERM', () => void shutdown())
 process.once('SIGINT', () => void shutdown())
 
-void DEMO_WORKSPACE_ID
