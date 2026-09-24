@@ -178,9 +178,18 @@ describe('migration 0004 on a database with legacy sync jobs', () => {
 
 const DATABASE_URL = process.env['AERA_TEST_DATABASE_URL']
 
+// CI sets AERA_REQUIRE_REAL_PG so that losing the database URL fails the run instead of
+// silently skipping the concurrency guarantee.
+describe.runIf(process.env['AERA_REQUIRE_REAL_PG'] === '1')('real PostgreSQL requirement', () => {
+  it('AERA_TEST_DATABASE_URL is set', () => {
+    expect(DATABASE_URL, 'AERA_TEST_DATABASE_URL must point at a disposable database').toBeTruthy()
+  })
+})
+
 /**
  * PGlite has a single connection, so it cannot show two processes racing. This suite runs
  * against a real PostgreSQL server when AERA_TEST_DATABASE_URL points at a disposable database.
+ * It drops and recreates the `public` and `drizzle` schemas, so never point it at real data.
  */
 describe.skipIf(!DATABASE_URL)('sync_jobs across concurrent processes (PostgreSQL)', () => {
   const processes: Array<{ db: AeraDatabase; close: () => Promise<void> }> = []
