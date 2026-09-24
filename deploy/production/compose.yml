@@ -11,37 +11,40 @@ services:
     volumes:
       - aera_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U aera -d aera"]
+      test: ['CMD-SHELL', 'pg_isready -U aera -d aera']
       interval: 5s
       timeout: 3s
       retries: 20
     networks: [aera]
 
   migrate:
-    image: ${AERA_IMAGE:-aera-app:local}
+    image: aera-app:prod
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
     env_file: /etc/aera/aera.env
-    command: ["pnpm", "db:migrate"]
+    command: ['pnpm', 'db:migrate']
     depends_on:
       db:
         condition: service_healthy
-    restart: "no"
+    restart: 'no'
     networks: [aera]
-
   api:
-    image: ${AERA_IMAGE:-aera-app:local}
+    image: aera-app:prod
     restart: unless-stopped
     env_file: /etc/aera/aera.env
+    command: ['pnpm', '--filter', '@aera/api', 'start']
     ports:
-      - "127.0.0.1:8787:8787"
+      - '127.0.0.1:8787:8787'
     depends_on:
       migrate:
         condition: service_completed_successfully
     healthcheck:
       test:
         [
-          "CMD",
-          "node",
-          "-e",
+          'CMD',
+          'node',
+          '-e',
           "fetch('http://127.0.0.1:8787/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 10s
@@ -50,19 +53,19 @@ services:
     networks: [aera]
 
   worker:
-    image: ${AERA_IMAGE:-aera-app:local}
+    image: aera-app:prod
     restart: unless-stopped
     env_file: /etc/aera/aera.env
-    command: ["pnpm", "--filter", "@aera/worker", "start"]
+    command: ['pnpm', '--filter', '@aera/worker', 'start']
     depends_on:
       migrate:
         condition: service_completed_successfully
     healthcheck:
       test:
         [
-          "CMD",
-          "node",
-          "-e",
+          'CMD',
+          'node',
+          '-e',
           "fetch('http://127.0.0.1:8788/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 10s
