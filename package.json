@@ -24,7 +24,8 @@
     "db:migrate": "pnpm --filter @aera/db migrate",
     "check": "pnpm lint && pnpm typecheck && pnpm test",
     "build:desktop": "pnpm --filter @aera/desktop build",
-    "build:tracking": "pnpm --filter @aera/tracking build"
+    "build:tracking": "pnpm --filter @aera/tracking build",
+    "verify:foundation": "bash scripts/verify-foundation.sh"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -98,6 +98,19 @@ export class EntitlementError extends Error {
   readonly code = 'ENTITLEMENT_EXCEEDED'
 }
 
+export function assertBusinessSourceSlotAvailable(used: number, max: number): void {
+  if (used >= max) {
+    throw new EntitlementError(`Business source limit reached (${used}/${max})`)
+  }
+}
+
+/** Next 1-based business position; ignores auxiliary connections. */
+export function nextBusinessConnectionPosition(
+  existingBusinessPositions: readonly number[],
+): number {
+  return (existingBusinessPositions.length === 0 ? 0 : Math.max(...existingBusinessPositions)) + 1
+}
+
 export function assertCanAddBusinessConnection(
   workspace: Workspace,
   existing: readonly Connection[],
@@ -105,9 +118,5 @@ export function assertCanAddBusinessConnection(
   const used = existing.filter(
     (c) => c.workspaceId === workspace.id && c.kind === 'business',
   ).length
-  if (used >= workspace.entitlements.maxBusinessConnections) {
-    throw new EntitlementError(
-      `Business source limit reached (${used}/${workspace.entitlements.maxBusinessConnections})`,
-    )
-  }
+  assertBusinessSourceSlotAvailable(used, workspace.entitlements.maxBusinessConnections)
 }

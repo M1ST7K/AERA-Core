@@ -114,7 +114,7 @@ export class IntegrationRuntime {
       input.credentials,
       at,
     )
-    await repo.createConnectionBundle({
+    const created = await repo.createConnectionBundle({
       connection,
       credential,
       audit: {
@@ -127,8 +127,8 @@ export class IntegrationRuntime {
         details: { providerKey: connection.providerKey, kind },
       },
     })
-    this.bindConnector(connection.id, input.connector)
-    return connection
+    this.bindConnector(created.id, input.connector)
+    return created
   }
 
   async removeConnection(

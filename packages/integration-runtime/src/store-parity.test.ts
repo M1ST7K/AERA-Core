@@ -1,7 +1,18 @@
-import { buildDemoDataset, createMockCrmConnector } from '@aera/connector-mock'
+import {
+  buildDemoDataset,
+  createMockBookingConnector,
+  createMockCommerceConnector,
+  createMockCrmConnector,
+} from '@aera/connector-mock'
+import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
 import { createPgliteDb, DrizzleTenantStore, type PgliteDb } from '@aera/db'
-import { MVP_ENTITLEMENTS, type SyncJob } from '@aera/domain'
-import { enqueueSyncJob, MemoryTenantStore, type TenantStore } from '@aera/ingestion'
+import { EntitlementError, MVP_ENTITLEMENTS, type SyncJob } from '@aera/domain'
+import {
+  enqueueSyncJob,
+  MemoryTenantStore,
+  type TenantStore,
+  type WorkspaceRepository,
+} from '@aera/ingestion'
 import { analyzeWorkspace, defaultPeriods, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -82,6 +93,101 @@ async function newWorkspace(id: string, name: string) {
   }
   await pgStore.createWorkspace(workspace)
   return pgStore.forWorkspace(workspace.id)
+}
+
+type CreationCounts = {
+  business: number
+  connections: number
+  credentials: number
+  audits: number
+}
+
+async function workspaceCreationCounts(workspaceId: string): Promise<CreationCounts> {
+  const n = async (statement: ReturnType<typeof sql>) => {
+    const result = (await pg.db.execute(statement)) as unknown as { rows: Array<{ n: number }> }
+    return result.rows[0]?.n ?? -1
+  }
+  return {
+    business: await n(
+      sql`select count(*)::int as n from connections where workspace_id = ${workspaceId} and kind = 'business'`,
+    ),
+    connections: await n(
+      sql`select count(*)::int as n from connections where workspace_id = ${workspaceId}`,
+    ),
+    credentials: await n(
+      sql`select count(*)::int as n from connector_credentials where workspace_id = ${workspaceId}`,
+    ),
+    audits: await n(
+      sql`select count(*)::int as n from audit_log where workspace_id = ${workspaceId} and action = 'connection_created'`,
+    ),
+  }
+}
+
+async function repoCreationCounts(repo: WorkspaceRepository): Promise<CreationCounts> {
+  const connections = await repo.listConnections()
+  const credentials = await Promise.all(connections.map((c) => repo.getCredential(c.id)))
+  const audits = (await repo.listAudit()).filter((entry) => entry.action === 'connection_created')
+  return {
+    business: connections.filter((c) => c.kind === 'business').length,
+    connections: connections.length,
+    credentials: credentials.filter(Boolean).length,
+    audits: audits.length,
+  }
+}
+
+async function expectBusinessSourceSlots(
+  runtime: IntegrationRuntime,
+  repo: WorkspaceRepository,
+  counts: () => Promise<CreationCounts>,
+) {
+  const dataset = buildDemoDataset({ now: NOW })
+  const first = await runtime.addConnection(repo, {
+    id: 'biz_1',
+    connector: createMockCrmConnector(dataset.crm),
+    displayName: 'CRM A',
+    credentials: { accessToken: 'a' },
+    actorId: 'owner',
+  })
+  const second = await runtime.addConnection(repo, {
+    id: 'biz_2',
+    connector: createMockCrmConnector(dataset.crm),
+    displayName: 'CRM B',
+    credentials: { accessToken: 'b' },
+    actorId: 'owner',
+  })
+  const third = await runtime.addConnection(repo, {
+    id: 'biz_3',
+    connector: createMockCommerceConnector(dataset.commerce),
+    displayName: 'Commerce',
+    credentials: { accessToken: 'c' },
+    actorId: 'owner',
+  })
+  expect([first.position, second.position, third.position]).toEqual([1, 2, 3])
+  const fourth = await runtime
+    .addConnection(repo, {
+      id: 'biz_4',
+      connector: createMockBookingConnector(dataset.booking),
+      displayName: 'Booking',
+      credentials: { accessToken: 'd' },
+      actorId: 'owner',
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  expect(fourth).toBeInstanceOf(EntitlementError)
+  expect((fourth as EntitlementError).code).toBe('ENTITLEMENT_EXCEEDED')
+  expect(await counts()).toEqual({ business: 3, connections: 3, credentials: 3, audits: 3 })
+  const auxiliary = await runtime.addConnection(repo, {
+    id: 'aux_1',
+    kind: 'auxiliary',
+    connector: aeraTrackingConnector,
+    displayName: 'Tracking',
+    credentials: {},
+    actorId: 'owner',
+  })
+  expect(auxiliary.kind).toBe('auxiliary')
+  expect(await counts()).toMatchObject({ business: 3, connections: 4, credentials: 4, audits: 4 })
 }
 
 describe('Postgres tenant store (PGlite)', () => {
@@ -262,6 +368,16 @@ describe('Postgres tenant store (PGlite)', () => {
         connectionId: 'conn_dup',
       }),
     ).toEqual({ accessToken: 'first-secret' })
+  })
+
+  it('enforces the 3 business-source entitlement and ignores auxiliary sources', async () => {
+    const repo = await newWorkspace('ws_business_slots', 'Business slots')
+    const runtime = new IntegrationRuntime({
+      store: pgStore,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    await expectBusinessSourceSlots(runtime, repo, () => workspaceCreationCounts(repo.workspaceId))
   })
 
   it('survives a runtime restart: credentials persist and registry rebuilds the connector', async () => {
@@ -701,5 +817,67 @@ describe('memory tenant store: atomic connection creation', () => {
         connectionId: 'conn_mem_dup',
       }),
     ).toEqual({ accessToken: 'first-secret' })
+  })
+
+  it('enforces the 3 business-source entitlement and ignores auxiliary sources', async () => {
+    const { store, repo } = await memoryRepo('ws_memory_slots')
+    const runtime = new IntegrationRuntime({
+      store,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    await expectBusinessSourceSlots(runtime, repo, () => repoCreationCounts(repo))
+  })
+
+  it('serializes concurrent business-source creates so the fourth slot is taken once', async () => {
+    const { store, repo } = await memoryRepo('ws_memory_slot_race')
+    const dataset = buildDemoDataset({ now: NOW })
+    const runtime = new IntegrationRuntime({
+      store,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      now: () => NOW,
+    })
+    await runtime.addConnection(repo, {
+      id: 'seed_1',
+      connector: createMockCrmConnector(dataset.crm),
+      displayName: 'Seed 1',
+      credentials: { accessToken: '1' },
+      actorId: 'owner',
+    })
+    await runtime.addConnection(repo, {
+      id: 'seed_2',
+      connector: createMockCommerceConnector(dataset.commerce),
+      displayName: 'Seed 2',
+      credentials: { accessToken: '2' },
+      actorId: 'owner',
+    })
+    const attempts = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        runtime
+          .addConnection(repo, {
+            id: `race_${i}`,
+            connector: createMockBookingConnector(dataset.booking),
+            displayName: `Race ${i}`,
+            credentials: { accessToken: String(i) },
+            actorId: 'owner',
+          })
+          .then(
+            (connection) => ({ ok: true as const, connection }),
+            (error: unknown) => ({ ok: false as const, error }),
+          ),
+      ),
+    )
+    const wins = attempts.filter((result) => result.ok)
+    expect(wins).toHaveLength(1)
+    expect(wins[0]?.connection.position).toBe(3)
+    const business = (await repo.listConnections()).filter((c) => c.kind === 'business')
+    expect(business).toHaveLength(3)
+    expect(new Set(business.map((c) => c.position)).size).toBe(3)
+    expect(await repoCreationCounts(repo)).toEqual({
+      business: 3,
+      connections: 3,
+      credentials: 3,
+      audits: 3,
+    })
   })
 })

@@ -2,7 +2,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
-import type { SyncJob } from '@aera/domain'
+import { EntitlementError, defineCapabilities, type Connection, type SyncJob } from '@aera/domain'
 import { enqueueSyncJob, type WorkspaceRepository } from '@aera/ingestion'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
@@ -261,5 +261,110 @@ describe.skipIf(!DATABASE_URL)('sync_jobs across concurrent processes (PostgreSQ
     expect(ids).toHaveLength(7)
     for (const j of claimed)
       expect((await repos[0]!.getSyncJob(j.id))?.leaseOwner).toBe(j.leaseOwner)
+  })
+
+  describe('business source slots', () => {
+    let slotRepos: WorkspaceRepository[]
+
+    const sealed = (connectionId: string, providerKey: string) => ({
+      workspaceId: 'ws_slots',
+      connectionId,
+      providerKey,
+      iv: 'AA==',
+      tag: 'AA==',
+      ciphertext: 'AA==',
+      keyVersion: 1,
+      createdAt: AT,
+      rotatedAt: null,
+      expiresAt: null,
+    })
+
+    const business = (id: string, providerKey: string, position: number): Connection => ({
+      id,
+      workspaceId: 'ws_slots',
+      kind: 'business',
+      position,
+      providerKey,
+      providerVersion: '1',
+      displayName: id,
+      accountDescriptor: id,
+      category: 'crm',
+      capabilities: defineCapabilities({}),
+      health: { status: 'syncing', errorCount: 0 },
+      createdAt: AT,
+    })
+
+    const bundle = (id: string, providerKey: string, position: number) =>
+      slotRepos[0]!.createConnectionBundle({
+        connection: business(id, providerKey, position),
+        credential: sealed(id, providerKey),
+        audit: {
+          id: `aud_${id}`,
+          actorId: 'owner',
+          action: 'connection_created',
+          targetType: 'connection',
+          targetId: id,
+          at: AT,
+          details: { providerKey },
+        },
+      })
+
+    beforeAll(async () => {
+      await processes[0]!.db.insert(schema.workspaces).values(workspace('ws_slots'))
+      slotRepos = await Promise.all(
+        processes.map((p) => new DrizzleTenantStore(p.db).forWorkspace('ws_slots')),
+      )
+      await bundle('slot_seed_1', 'mock-crm', 99)
+      await bundle('slot_seed_2', 'mock-commerce', 99)
+    })
+
+    it('lets exactly one of 20 concurrent creates take the last business slot', async () => {
+      const attempts = await Promise.all(
+        Array.from({ length: 20 }, (_, i) => {
+          const id = `slot_race_${i}`
+          return slotRepos[i % 2]!.createConnectionBundle({
+            connection: business(id, `provider_${i}`, 99),
+            credential: sealed(id, `provider_${i}`),
+            audit: {
+              id: `aud_${id}`,
+              actorId: 'owner',
+              action: 'connection_created',
+              targetType: 'connection',
+              targetId: id,
+              at: AT,
+              details: {},
+            },
+          }).then(
+            (connection) => ({ ok: true as const, connection }),
+            (error: unknown) => ({ ok: false as const, error }),
+          )
+        }),
+      )
+      const wins = attempts.filter((result) => result.ok)
+      const losses = attempts.filter((result) => !result.ok)
+      expect(wins).toHaveLength(1)
+      expect(losses).toHaveLength(19)
+      for (const loss of losses) {
+        if (!loss.ok) expect(loss.error).toBeInstanceOf(EntitlementError)
+      }
+      const winner = wins[0]!.connection
+      expect(winner.position).toBe(3)
+      const listed = await slotRepos[0]!.listConnections()
+      const businessRows = listed.filter((c) => c.kind === 'business')
+      expect(businessRows).toHaveLength(3)
+      expect(new Set(businessRows.map((c) => c.position)).size).toBe(3)
+      expect(new Set(businessRows.map((c) => c.position))).toEqual(new Set([1, 2, 3]))
+      expect(await slotRepos[0]!.getCredential(winner.id)).toBeTruthy()
+      const created = (await slotRepos[0]!.listAudit()).filter(
+        (entry) => entry.action === 'connection_created',
+      )
+      expect(created).toHaveLength(3)
+      for (let i = 0; i < 20; i += 1) {
+        const id = `slot_race_${i}`
+        if (id === winner.id) continue
+        expect(await slotRepos[0]!.getConnection(id)).toBeUndefined()
+        expect(await slotRepos[0]!.getCredential(id)).toBeUndefined()
+      }
+    })
   })
 })

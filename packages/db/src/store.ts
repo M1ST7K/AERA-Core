@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
   dataQualityIssueKey,
+  assertBusinessSourceSlotAvailable,
+  nextBusinessConnectionPosition,
   type AuditEntry,
   type CanonicalRecord,
   type Connection,
@@ -22,7 +24,7 @@ import {
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
 
@@ -359,10 +361,37 @@ export class DrizzleTenantStore implements TenantStore {
         if (connection.providerKey !== credential.providerKey)
           throw new Error('Credential providerKey does not match the connection')
         try {
-          await db.transaction(async (tx) => {
-            await tx.insert(s.connections).values(connectionRow(connection))
-            if (connection.id !== credential.connectionId)
+          return await db.transaction(async (tx) => {
+            let committed = connection
+            if (connection.kind === 'business') {
+              const lockKey = `aera:business-source-slots:${workspaceId}`
+              await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+              const [workspace] = await tx
+                .select({ maxBusinessConnections: s.workspaces.maxBusinessConnections })
+                .from(s.workspaces)
+                .where(eq(s.workspaces.id, workspaceId))
+              if (!workspace) throw new Error('Workspace not found')
+              const [slot] = await tx
+                .select({
+                  used: count(),
+                  maxPosition: max(s.connections.position),
+                })
+                .from(s.connections)
+                .where(and(W(s.connections), eq(s.connections.kind, 'business')))
+              const used = Number(slot?.used ?? 0)
+              assertBusinessSourceSlotAvailable(used, workspace.maxBusinessConnections)
+              committed = {
+                ...connection,
+                position: nextBusinessConnectionPosition(
+                  slot?.maxPosition === null || slot?.maxPosition === undefined
+                    ? []
+                    : [slot.maxPosition],
+                ),
+              }
+            }
+            if (committed.id !== credential.connectionId)
               throw new Error('Credential does not belong to the connection')
+            await tx.insert(s.connections).values(connectionRow(committed))
             await tx.insert(s.connectorCredentials).values({
               connectionId: credential.connectionId,
               workspaceId,
@@ -376,6 +405,7 @@ export class DrizzleTenantStore implements TenantStore {
               expiresAt: credential.expiresAt,
             })
             await tx.insert(s.auditLog).values({ ...audit, workspaceId })
+            return committed
           })
         } catch (error) {
           if (pgErrorCode(error) === UNIQUE_VIOLATION)

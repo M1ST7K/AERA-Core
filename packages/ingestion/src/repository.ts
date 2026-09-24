@@ -1,7 +1,9 @@
 import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
+  assertBusinessSourceSlotAvailable,
   dataQualityIssueKey,
   externalReferenceKey,
+  nextBusinessConnectionPosition,
   type AuditEntry,
   type CanonicalRecord,
   type Connection,
@@ -103,9 +105,11 @@ export interface WorkspaceRepository {
   removeConnection(connectionId: string): Promise<void>
   /**
    * Inserts a new connection, its already-encrypted credential, and the creation audit
-   * as one all-or-nothing write. Does not upsert an existing connection.
+   * as one all-or-nothing write. Does not upsert an existing connection. For business
+   * sources, the workspace entitlement is re-checked and the position assigned inside
+   * this write; the returned connection is the committed row.
    */
-  createConnectionBundle(bundle: ConnectionCreationBundle): Promise<void>
+  createConnectionBundle(bundle: ConnectionCreationBundle): Promise<Connection>
 
   getCredential(connectionId: string): Promise<StoredConnectorCredential | undefined>
   saveCredential(credential: StoredConnectorCredential): Promise<void>
@@ -193,9 +197,23 @@ type WorkspaceData = {
 
 const clone = <T>(value: T): T => structuredClone(value)
 
+class SerialQueue {
+  private chain = Promise.resolve()
+
+  enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.chain.then(fn, fn)
+    this.chain = result.then(
+      () => undefined,
+      () => undefined,
+    )
+    return result
+  }
+}
+
 export class MemoryTenantStore implements TenantStore {
   private readonly data = new Map<string, WorkspaceData>()
   private readonly memberships: WorkspaceMembership[] = []
+  private readonly slotQueues = new Map<string, SerialQueue>()
   private issueSeq = 0
 
   async createWorkspace(workspace: Workspace): Promise<void> {
@@ -231,6 +249,8 @@ export class MemoryTenantStore implements TenantStore {
   async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
     const d = this.data.get(workspaceId)
     if (!d) throw new Error('Workspace not found')
+    const slotQueue = this.slotQueues.get(workspaceId) ?? new SerialQueue()
+    this.slotQueues.set(workspaceId, slotQueue)
     const nextIssueId = () => `dq_${(this.issueSeq += 1)}`
     const activeJobFor = (job: SyncJob) =>
       d.jobs.find(
@@ -251,19 +271,35 @@ export class MemoryTenantStore implements TenantStore {
           throw new Error('Cross-workspace write rejected')
         d.connections.set(connection.id, clone(connection))
       },
-      createConnectionBundle: async ({ connection, credential, audit }) => {
-        if (connection.workspaceId !== workspaceId)
-          throw new Error('Cross-workspace write rejected')
-        if (credential.workspaceId !== workspaceId)
-          throw new Error('Cross-workspace write rejected')
-        if (connection.providerKey !== credential.providerKey)
-          throw new Error('Credential providerKey does not match the connection')
-        if (d.connections.has(connection.id)) throw new Error('Connection already exists')
-        if (connection.id !== credential.connectionId)
-          throw new Error('Credential does not belong to the connection')
-        d.connections.set(connection.id, clone(connection))
-        d.credentials.set(credential.connectionId, clone(credential))
-        d.audit.push(Object.freeze({ ...clone(audit), workspaceId }))
+      createConnectionBundle: ({ connection, credential, audit }) => {
+        const write = async () => {
+          if (connection.workspaceId !== workspaceId)
+            throw new Error('Cross-workspace write rejected')
+          if (credential.workspaceId !== workspaceId)
+            throw new Error('Cross-workspace write rejected')
+          if (connection.providerKey !== credential.providerKey)
+            throw new Error('Credential providerKey does not match the connection')
+          if (d.connections.has(connection.id)) throw new Error('Connection already exists')
+          if (connection.id !== credential.connectionId)
+            throw new Error('Credential does not belong to the connection')
+          let committed = connection
+          if (connection.kind === 'business') {
+            const business = [...d.connections.values()].filter((c) => c.kind === 'business')
+            assertBusinessSourceSlotAvailable(
+              business.length,
+              d.workspace.entitlements.maxBusinessConnections,
+            )
+            committed = {
+              ...connection,
+              position: nextBusinessConnectionPosition(business.map((c) => c.position)),
+            }
+          }
+          d.connections.set(committed.id, clone(committed))
+          d.credentials.set(credential.connectionId, clone(credential))
+          d.audit.push(Object.freeze({ ...clone(audit), workspaceId }))
+          return clone(committed)
+        }
+        return connection.kind === 'business' ? slotQueue.enqueue(write) : write()
       },
       removeConnection: async (id) => {
         d.connections.delete(id)
