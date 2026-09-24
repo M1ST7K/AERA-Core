@@ -78,7 +78,9 @@
     "productionQueueReliability": {
       "migration": "0003_regular_wild_child (upstream, kept: dead_lettered, lease_expires_at) + 0004_sync_job_fencing_active_unique: lease_owner, partial unique index; backfills running rows without a lease and cancels duplicate active rows (tested on PGlite from a 0003-level database)",
       "crashAfterClaim": "pass: persisted lease + fencing token; reclaimed only after expiry; stale holder cannot renew or write (PGlite + memory)",
-      "leaseHeartbeat": "pass: lease renewed after every page; long sync not reclaimed mid-run",
+      "leaseHeartbeat": "pass: lease renewed after every page and by a periodic owner-fenced heartbeat (leaseHeartbeatMs = leaseMs/3, floor 1 s, cap leaseMs/2); long sync not reclaimed mid-run",
+      "periodicHeartbeat": "pass (PGlite + memory): one provider call spanning 4 beats (> leaseMs) keeps the lease, a claim after the original deadline gets nothing, run then succeeds; a stale beat after reclaim is rejected, is sticky, does not extend the new holder's lease, and the run stops at the next boundary; timer cleared on success and failure",
+      "heartbeatMutationChecks": "no-op heartbeat -> both heartbeat run tests fail; unfenced renew -> stale-heartbeat test fails; timer not cleared -> long-call and failed-run tests fail",
       "stalledWorkerFenced": "pass: lost lease -> SyncLeaseLostError, no cursor move, no overwrite",
       "transientRetryBackoffDeadLetter": "pass: PROVIDER_UNAVAILABLE and unexpected errors -> queued with backoff, dead_lettered after maxAttempts",
       "poisonJobDeadLettered": "pass: lease expired maxAttempts times -> dead_lettered (ABANDONED_BY_WORKER)",
@@ -99,15 +101,15 @@
       "formatCheck": "ok",
       "lint": "ok",
       "typecheck": "ok",
-      "test": "15 files, 222 passed, 2 skipped (real-PG suite)",
-      "testWithRealPostgres": "15 files, 224 passed",
+      "test": "15 files, 230 passed, 2 skipped (real-PG suite)",
+      "testWithRealPostgres": "15 files, 232 passed",
       "contracts": "3 files, 97 passed",
       "buildDesktop": "ok",
       "buildTracking": "ok",
       "freshPgliteMigrate": "ok (0000-0004)",
       "freshPostgresMigrate": "ok (5 migrations; lease_owner, sync_jobs_one_active_idx, sync_jobs_due_idx present)"
     },
-    "githubActions": "still blocked by billing: runs 35983376331 (CI) and 35983376372 (Desktop Windows build) not started on 2026-09-24"
+    "githubActions": "still blocked by billing: runs 35983376331/35983376372 and, after the heartbeat change, 35985145862/35985145999 (CI, Desktop Windows build) not started on 2026-09-24"
   },
   "blockers": [
     {
@@ -130,7 +132,7 @@
     "Production API has no identity provider yet: workspace routes return 401",
     "Migrations must be applied with pnpm db:migrate before production start",
     "Credential key rotation needs a re-encrypt job",
-    "A single provider call hanging longer than the 10 min lease may be repeated by the reclaiming worker; the stalled result is fenced out",
+    "A worker whose event loop is blocked or whose database is unreachable for longer than the 10 min lease loses the job; the reclaiming worker repeats that page and the stale result is fenced out. Connectors have no request timeout (would need an SDK change)",
     "Real-PostgreSQL race suite runs only when AERA_TEST_DATABASE_URL is set; CI does not set it yet"
   ],
   "next": [

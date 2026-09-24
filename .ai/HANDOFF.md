@@ -6,7 +6,8 @@ Verified head: this branch after merging `825442c` (upstream lease/retry commits
 `825442c` and the earlier 38 corrective commits up to `cd0235f`), plus the fixes below,
 including the additional checks from the second review comment (items 11–14) and the
 production-queue requirements from the fourth (items 15–18) and the stale-worker fencing
-follow-up from the fifth on head `825442c` (items 19–20). The FK-ordering fix (item 2) landed
+follow-up from the fifth on head `825442c` (items 19–20) and the periodic lease heartbeat from
+the sixth (item 21). The FK-ordering fix (item 2) landed
 independently on both sides; the merge keeps the remote version and its tests. Local verification
 is green; **GitHub Actions has not run** (see blockers).
 
@@ -18,8 +19,8 @@ is green; **GitHub Actions has not run** (see blockers).
 | `pnpm format:check`                                                                   | ok (was failing on 10 files at `d85914b`)           |
 | `pnpm lint`                                                                           | ok, 0 warnings                                      |
 | `pnpm typecheck`                                                                      | ok (was failing in `@aera/worker` at `d85914b`)     |
-| `pnpm test`                                                                           | 15 files, 222 passed, 2 skipped (real-PG suite)     |
-| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)    | 15 files, 224 tests passed                          |
+| `pnpm test`                                                                           | 15 files, 230 passed, 2 skipped (real-PG suite)     |
+| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)    | 15 files, 232 tests passed                          |
 | `pnpm test:contracts`                                                                 | 3 files, 97 tests passed                            |
 | `AERA_PGLITE_DIR=/tmp/fresh-… pnpm db:migrate` (fresh directory)                      | ok, migrations 0000–0004 applied                    |
 | `DATABASE_URL=postgres://…/aera_fresh pnpm db:migrate` (fresh PostgreSQL 16.15 DB)    | ok, 5 migrations; `lease_owner` + both new indexes  |
@@ -142,9 +143,9 @@ unique index could not be built. Test: `migration 0004 on a database with legacy
 15. **Crash after claim — persisted lease with heartbeat and fencing.** `claimSyncJobs({limit, at,
 leaseUntil, leaseOwner})` writes `lease_expires_at` and a per-claim fencing token
     `lease_owner` (`<host>:<pid>:<uuid>` in the worker). Any worker reclaims a `running` job only
-    once its persisted lease has expired; no in-memory timer is involved. `runSync` renews the lease
-    after every provider page (`DEFAULT_SYNC_POLICY.leaseMs` = 10 min, per page rather than per
-    sync). Every write of a leased job is `updateLeasedSyncJob(job, owner)`, which only applies
+    once its persisted lease has expired; the persisted lease is the only source of truth. `runSync`
+    renews the lease after every provider page (`DEFAULT_SYNC_POLICY.leaseMs` = 10 min) and, since
+    item 21, also on a heartbeat timer. Every write of a leased job is `updateLeasedSyncJob(job, owner)`, which only applies
     `WHERE state = 'running' AND lease_owner = owner`. So a stalled worker that lost its lease stops
     with `SyncLeaseLostError`, without ingesting its page, moving the cursor or overwriting the new
     holder. Direct `runtime.sync` runs (demo provisioning) also hold a lease. Tests
@@ -197,6 +198,31 @@ renew or write, B completes` — A's renew is rejected, A's succeeded/retry/dead
     `pg_advisory_xact_lock(hashtext('sync_jobs:<workspace>:<connection>:<kind>'))`. Enqueue now
     takes that lock in its transaction before `INSERT … ON CONFLICT DO NOTHING`; the unique index
     stays as the backstop. Covered by the burst test and the real-PG 40-enqueue race.
+21. **Periodic fenced lease heartbeat (sixth review).** Connectors have no request timeout or
+    `AbortSignal`, so with per-page renewal only, one healthy provider call (or ingestion of one
+    page) longer than `leaseMs` let another worker reclaim a job whose worker was alive. While a
+    claimed job executes, `runSync` now also renews every `leaseHeartbeatMs(leaseMs)` =
+    `leaseMs / 3`, floor 1 s, capped at `leaseMs / 2` (200 s for the 10 min default).
+    - The beat calls the same `renewSyncJobLease(jobId, leaseOwner, until)`, so it cannot extend a
+      newer holder's lease. Beats never overlap.
+    - A renewal answering "not yours" marks the run lost (sticky) and stops the timer. The run
+      stops with `SyncLeaseLostError` at the next safe boundary: after the provider call, before
+      the cursor moves, before a failure is recorded on the connection, before the outcome write.
+    - A renewal that throws (database blip) is logged and retried on the next beat; the persisted
+      lease decides.
+    - The timer is `unref`'d, stopped and awaited before the outcome write, and cleared again in
+      `finally` on every exit path. Process death stops renewal, so the lease expires and the job
+      is reclaimed as before.
+    - No SDK or provider API changed.
+      Tests (`sync-queue.test.ts`, PGlite and memory, fake `setInterval` only):
+    - `keeps the lease of a live worker through one provider call longer than leaseMs`: one call
+      spans 4 beats (80 s > 60 s lease); a claim by `w2` after the original deadline gets nothing;
+      the original run then succeeds and moves the cursor; no timer is left.
+    - `a heartbeat after reclaim does not extend the new holder's lease and the run stops`: `w2`
+      reclaims, `w1`'s beat is rejected, no further beats, the page boundary stops without another
+      renewal, `w2`'s lease and the cursor are unchanged.
+    - `clears the heartbeat when the run fails`, and the interval formula.
+    - The stale-owner fencing tests from items 15 and 19 are unchanged and pass.
 
 Mutation checks (each change reverted after the run):
 
@@ -205,6 +231,9 @@ Mutation checks (each change reverted after the run):
 - Dropping `sync_jobs_one_active_idx` makes the real-PG race create 40 jobs.
 - Removing the fencing condition fails the crash and stalled-worker tests.
 - Removing the per-page lease renewal fails the long-sync and stalled-worker tests.
+- Making the heartbeat callback a no-op fails both heartbeat run tests (PGlite and memory).
+- Removing `lease_owner = <token>` from `renewSyncJobLease` fails the stale-heartbeat test.
+- Not clearing the heartbeat timer fails the long-call and failed-run tests (timer left behind).
 
 Reviewed with no change needed: tenant scoping of credentials/jobs (every query filters
 `workspace_id`, cross-workspace writes rejected, AES-GCM AAD binds workspace+connection); API
@@ -216,7 +245,7 @@ never provisions demo data.
 
 1. **GitHub Actions billing** — every job on PR #1 fails in 3–5 s with "recent account payments
    have failed or your spending limit needs to be increased" (re-checked 2026-09-24 on runs
-   35983376331 / 35983376372: unchanged). CI has **not** passed; the results above are local
+   35983376331 / 35983376372 and 35985145862 / 35985145999: unchanged). CI has **not** passed; the results above are local
    (Cursor cloud VM) only. Fix in GitHub → Settings → Billing and plans, then re-run.
 2. **Code-signing certificate** — `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`.
 
@@ -227,9 +256,11 @@ never provisions demo data.
 - Coalescing means a click during a running sync does not queue a follow-up run; events that
   arrive after the run started are picked up by the next scheduled incremental sync.
 - Sessions and rate limiters are per process; multiple API instances need a shared store.
-- A single provider call that hangs longer than the lease (10 min) can be repeated by the worker
-  that reclaims the job. The stalled worker's results are discarded by fencing, and ingestion is
-  idempotent. The only overlap is the one page read from the provider twice.
+- A worker whose event loop is blocked, or which cannot reach the database, for longer than the
+  lease (10 min) loses the job to another worker, which repeats that page. The first worker's
+  results are discarded by fencing and ingestion is idempotent. A slow but live provider call no
+  longer causes this (item 21). Connectors still have no request timeout; adding one would change
+  the SDK, which was out of scope.
 - `saveSyncJob` is an unfenced upsert for rows nobody holds (creation, tests, admin fixes). Code
   running under a lease must use `renewSyncJobLease` / `updateLeasedSyncJob`.
 - The legacy in-memory `JobQueue` + `syncHandlers` path is kept for generic queue unit tests only;
