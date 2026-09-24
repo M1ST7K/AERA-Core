@@ -1,0 +1,14 @@
+[[permission]]
+identifier = "allow-session-load"
+description = "Read the AERA refresh token from the operating system credential store."
+commands.allow = ["session_load"]
+
+[[permission]]
+identifier = "allow-session-save"
+description = "Write the AERA refresh token to the operating system credential store."
+commands.allow = ["session_save"]
+
+[[permission]]
+identifier = "allow-session-clear"
+description = "Delete the AERA refresh token from the operating system credential store."
+commands.allow = ["session_clear"]
