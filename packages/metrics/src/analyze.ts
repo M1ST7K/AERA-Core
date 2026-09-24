@@ -316,7 +316,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
 
   const verifiedTotal = verifiedPaid
   const metrics: Record<MetricKey, MetricResult> = {
-    sessions: metric('sessions', 'count', [tracking], 'VERIFIED', () => sessions.length),
+    sessions: metric('sessions', 'count', [tracking], 'OBSERVED', () => sessions.length),
     new_intents: metric('new_intents', 'count', [intentSources], 'VERIFIED', () => intents, {
       outcomeBased: true,
     }),
