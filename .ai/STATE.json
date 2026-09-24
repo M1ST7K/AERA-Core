@@ -46,8 +46,9 @@
     },
     "pgliteScenarios": {
       "credentialPersistenceAcrossRuntime": "pass",
-      "addConnectionPersistsConnectionThenCiphertext": "pass (raw-table counts 1/1, decrypts with a fresh vault)",
-      "addConnectionNoOrphanOnCredentialFailure": "pass (real FK violation 23503 and vault failure both leave 0 rows, no audit entry)",
+      "addConnectionPersistsConnectionThenCiphertext": "superseded by atomic bundle: raw-table counts 1/1/1, decrypts with a fresh vault",
+      "addConnectionNoOrphanOnCredentialFailure": "superseded: mismatched sealed connectionId and encryption failure both leave 0/0/0 (connection, credential, audit)",
+      "addConnectionAtomicBundle": "pass (PGlite + memory): seal then one transaction; duplicate id does not upsert; bindConnector only after commit",
       "registryResolutionAfterRestart": "pass",
       "claimSyncJobsQueuedAndRateLimited": "pass",
       "enqueueDoesNotResetClaimedJob": "pass",
@@ -95,6 +96,7 @@
       "fencingMutationCheck": "removing lease_owner condition from renew/outcome writes fails the A/B fencing test",
       "advisoryLockEnqueue": "restored pg_advisory_xact_lock per (workspace, connection, kind) before INSERT ... ON CONFLICT DO NOTHING; unique index kept as backstop",
       "ciRealPostgresSuite": "ci.yml checks job has a disposable postgres:16 service (db aera_ci_race, user aera_ci, pg_isready health check); pnpm test runs with AERA_TEST_DATABASE_URL + AERA_REQUIRE_REAL_PG=1 so the race suite cannot silently skip; PGlite migration step kept. Validated locally only (actionlint + CI env emulation); not yet run on GitHub (billing)",
+      "atomicConnectionCreation": "pass: CredentialVault.seal then createConnectionBundle (one Postgres transaction / memory all-or-nothing); addConnection no compensating delete; bindConnector after commit; PGlite 1/1/1 success, 0/0/0 on mismatch and encryption failure, duplicate id not upserted; memory parity",
       "saveSyncJob": "unfenced by contract; no production callers; leased code uses renewSyncJobLease/updateLeasedSyncJob"
     },
     "lastLocalVerification": {
@@ -102,9 +104,9 @@
       "formatCheck": "ok",
       "lint": "ok",
       "typecheck": "ok",
-      "test": "15 files, 230 passed, 3 skipped (real-PG suite + CI guard)",
-      "testWithRealPostgres": "15 files, 232 passed, 1 skipped (CI guard)",
-      "ciEnvEmulation": "AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race AERA_REQUIRE_REAL_PG=1 pnpm test on local PostgreSQL 16.15: 15 files, 233 passed, 0 skipped; guard fails when the URL is missing",
+      "test": "15 files, 235 passed, 3 skipped (real-PG suite + CI guard)",
+      "testWithRealPostgres": "not re-run this pass; CI env emulation covers real PG",
+      "ciEnvEmulation": "AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race AERA_REQUIRE_REAL_PG=1 pnpm test on local PostgreSQL 16.15: 15 files, 238 passed, 0 skipped",
       "actionlint": "1.7.12, clean on .github/workflows/*.yml",
       "contracts": "3 files, 97 passed",
       "buildDesktop": "ok",
@@ -112,7 +114,7 @@
       "freshPgliteMigrate": "ok (0000-0004)",
       "freshPostgresMigrate": "ok (5 migrations; lease_owner, sync_jobs_one_active_idx, sync_jobs_due_idx present)"
     },
-    "githubActions": "still blocked by billing: runs 35983376331/35983376372 and, after the heartbeat change, 35985145862/35985145999 and 35986897127/35986897135 (CI, Desktop Windows build) not started on 2026-09-24"
+    "githubActions": "still blocked by billing: runs 35992264871 (CI) and 35992264988 (Desktop Windows build) after atomic-connection commits not started on 2026-09-24"
   },
   "blockers": [
     {

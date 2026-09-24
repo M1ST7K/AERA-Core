@@ -7,9 +7,10 @@ Verified head: this branch after merging `825442c` (upstream lease/retry commits
 including the additional checks from the second review comment (items 11–14) and the
 production-queue requirements from the fourth (items 15–18) and the stale-worker fencing
 follow-up from the fifth on head `825442c` (items 19–20) and the periodic lease heartbeat from
-the sixth (item 21), and the CI real-PostgreSQL service from the seventh (item 22). The FK-ordering fix (item 2) landed
-independently on both sides; the merge keeps the remote version and its tests. Local verification
-is green; **GitHub Actions has not run** (see blockers).
+the sixth (item 21), the CI real-PostgreSQL service from the seventh (item 22), and atomic
+connection creation from the eighth (item 23). The earlier compensating-delete path (item 2)
+is replaced by a single transaction. Local verification is green; **GitHub Actions has not
+run** (see blockers).
 
 ### Commands and results (local, Linux, Node 22, pnpm 10.33.3, Rust 1.98.1)
 
@@ -19,9 +20,9 @@ is green; **GitHub Actions has not run** (see blockers).
 | `pnpm format:check`                                                                                                                | ok (was failing on 10 files at `d85914b`)                  |
 | `pnpm lint`                                                                                                                        | ok, 0 warnings                                             |
 | `pnpm typecheck`                                                                                                                   | ok (was failing in `@aera/worker` at `d85914b`)            |
-| `pnpm test`                                                                                                                        | 15 files, 230 passed, 3 skipped (real-PG suite + CI guard) |
-| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)                                                 | 15 files, 232 passed, 1 skipped (CI guard)                 |
-| CI env emulation: `AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race AERA_REQUIRE_REAL_PG=1 pnpm test` | 15 files, 233 passed, 0 skipped                            |
+| `pnpm test`                                                                                                                        | 15 files, 235 passed, 3 skipped (real-PG suite + CI guard) |
+| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)                                                 | not re-run this pass (CI env emulation below covers real PG) |
+| CI env emulation: `AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race AERA_REQUIRE_REAL_PG=1 pnpm test` | 15 files, 238 passed, 0 skipped                            |
 | `actionlint` 1.7.12 on `.github/workflows/*.yml`                                                                                   | clean                                                      |
 | `pnpm test:contracts`                                                                                                              | 3 files, 97 tests passed                                   |
 | `AERA_PGLITE_DIR=/tmp/fresh-… pnpm db:migrate` (fresh directory)                                                                   | ok, migrations 0000–0004 applied                           |
@@ -243,6 +244,26 @@ renew or write, B completes` — A's renew is rejected, A's succeeded/retry/dead
       0 skipped. With `AERA_REQUIRE_REAL_PG=1` and no URL, the guard fails as intended.
     - **Not validated on GitHub:** the service container itself has not started on a real runner,
       because Actions is still billing-blocked.
+23. **Atomic connection creation (eighth review, final foundation hardening).** Compensating
+    `saveConnection` → `vault.put` → `removeConnection` closed ordinary failures but left a
+    crash window after the connection insert. Creation is now one repository operation.
+    - `CredentialVault.seal` encrypts in memory (AES-256-GCM, AAD bound to workspace+connection)
+      and returns a `StoredConnectorCredential`. The key never enters the DB or logs.
+      `put` reuses `seal` for later rotation.
+    - `WorkspaceRepository.createConnectionBundle` inserts the connection (plain INSERT, no
+      upsert), the sealed credential, and the `connection_created` audit under the repository
+      workspace. Tenant checks apply to connection and credential; `providerKey` must match;
+      `connection.id` must equal `credential.connectionId`. Drizzle does this in one
+      `db.transaction`. The memory store has the same all-or-nothing contract.
+    - `IntegrationRuntime.addConnection` seals first, then calls only `createConnectionBundle`,
+      then `bindConnector`. There is no compensating-delete path.
+    - Tests in `store-parity.test.ts` (PGlite raw SQL counts and memory parity):
+      - success: exactly 1 connection + 1 credential + 1 `connection_created` audit; a fresh
+        vault decrypts.
+      - sealed credential with a mismatched `connectionId`: transaction rolls back, 0/0/0.
+      - encryption failure before the transaction: 0/0/0.
+      - duplicate connection id: existing row is not overwritten; no extra credential/audit.
+    - Queue reliability, connectors, and provider-agnostic boundaries were not changed.
 
 Mutation checks (each change reverted after the run):
 
@@ -265,7 +286,8 @@ never provisions demo data.
 
 1. **GitHub Actions billing** — every job on PR #1 fails in 3–5 s with "recent account payments
    have failed or your spending limit needs to be increased" (re-checked 2026-09-24 on runs
-   35983376331 / 35983376372 and 35985145862 / 35985145999 and 35986897127 / 35986897135: unchanged). CI has **not** passed; the results above are local
+   35983376331 / 35983376372, 35985145862 / 35985145999, 35986897127 / 35986897135, and
+   35992264871 / 35992264988 after the atomic-connection commits: unchanged). CI has **not** passed; the results above are local
    (Cursor cloud VM) only. Fix in GitHub → Settings → Billing and plans, then re-run.
 2. **Code-signing certificate** — `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`.
 
