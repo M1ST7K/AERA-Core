@@ -6,13 +6,16 @@
   "foundation_status": "merged",
   "sales_ready": false,
   "billing_status": "pricing documented; payment implementation deferred",
-  "desktop_status": "auth + REST wizard + mapping + empty real dashboard in Vite; Windows NSIS/session restore not yet demonstrated",
+  "desktop_status": "auth + REST wizard + mapping + empty real dashboard in Vite; unsigned NSIS cross-built; install/launch and Credential Manager restore not yet demonstrated on Windows",
   "verification": {
     "github_hosted_actions_required": false,
     "local_js_gate": true,
     "local_js_gate_sha": "faef5e213e5ae4e0123c199e6d64f4bb295ca3a7",
+    "windows_nsis_cross_build": true,
+    "windows_nsis_sha256": "9ecd188f8b95e458f16d9d5036432ba6fc0253c422b05768e653829052e9713f",
+    "windows_nsis_source_sha": "c0b1275d3f707ccec6aa0ccd16c4612ccc812e86",
     "windows_native_gate": false,
     "two_source_api_acceptance": true,
-    "notes": "406 tests passed on Linux. 4 tests skipped without PostgreSQL. CORS/CORP fix is faef5e2. NSIS not built in this VM."
+    "notes": "406 tests passed on Linux. 4 tests skipped without PostgreSQL. Unsigned NSIS produced via cargo-xwin. HOME-PC install/launch remaining. Context-efficiency files preserved."
   }
 }

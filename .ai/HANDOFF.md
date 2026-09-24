@@ -21,19 +21,19 @@ Windows installer. Verified JS gate SHA: `faef5e213e5ae4e0123c199e6d64f4bb295ca3
 
 ### Commands and results (local, Linux, Node 22, pnpm 10.33.3)
 
-| Command                                                                               | Result                                                                                                   |
-| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `pnpm format:check`                                                                   | ok                                                                                                       |
-| `pnpm lint`                                                                           | ok, 0 warnings                                                                                           |
-| `pnpm typecheck`                                                                      | ok (24 packages)                                                                                         |
-| `pnpm test`                                                                           | 25 files, **406 passed**, 4 skipped (real-PostgreSQL + CI guard). Postgres was not listening on this VM. |
-| `pnpm test:contracts`                                                                 | 6 files, **216 passed**                                                                                  |
-| `pnpm build:desktop`                                                                  | ok (`dist/assets/index-*.js` 445 kB gzip 135 kB)                                                         |
-| `pnpm build:tracking`                                                                 | ok (`dist/aera.js` 2.9 kB)                                                                               |
-| client bundle secret grep (`ci.yml` pattern)                                          | clean                                                                                                    |
-| `cargo fmt --check` (src-tauri)                                                       | ok                                                                                                       |
-| `cargo clippy --locked`                                                               | not run here: Linux host lacks `gdk-3.0` / WebKit GTK. Windows NSIS/clippy belongs on HOME-PC.           |
-| `pnpm tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis` | **not run**. No `x86_64-pc-windows-msvc` target in this VM.                                              |
+| Command                                                                               | Result                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm format:check`                                                                   | ok                                                                                                                                                                                                 |
+| `pnpm lint`                                                                           | ok, 0 warnings                                                                                                                                                                                     |
+| `pnpm typecheck`                                                                      | ok (24 packages)                                                                                                                                                                                   |
+| `pnpm test`                                                                           | 25 files, **406 passed**, 4 skipped (real-PostgreSQL + CI guard). Postgres was not listening on this VM.                                                                                           |
+| `pnpm test:contracts`                                                                 | 6 files, **216 passed**                                                                                                                                                                            |
+| `pnpm build:desktop`                                                                  | ok (`dist/assets/index-*.js` 445 kB gzip 135 kB)                                                                                                                                                   |
+| `pnpm build:tracking`                                                                 | ok (`dist/aera.js` 2.9 kB)                                                                                                                                                                         |
+| client bundle secret grep (`ci.yml` pattern)                                          | clean                                                                                                                                                                                              |
+| `cargo fmt --check` (src-tauri)                                                       | ok                                                                                                                                                                                                 |
+| `cargo clippy --locked` (Linux host)                                                  | not run: this VM lacks `gdk-3.0` / WebKit GTK.                                                                                                                                                     |
+| `pnpm tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis` | **ok**, unsigned `AERA_0.1.0_x64-setup.exe` (1.3 MiB). SHA-256 `9ecd188f8b95e458f16d9d5036432ba6fc0253c422b05768e653829052e9713f`. Source SHA `c0b1275`. Not signed; install/launch still HOME-PC. |
 
 Manual desktop smoke (Vite `http://127.0.0.1:1420` + `pnpm dev:api`): register/login,
 workspace «Салон на Ленина», empty overview (planned 2 sources, no demo numbers), REST
@@ -46,7 +46,7 @@ Two-source revenue separation remains covered by `apps/api/src/acceptance.test.t
 
 ### Still required before v0.1 is sellable
 
-1. Native Windows NSIS build + install + launch on HOME-PC.
+1. Install + launch the unsigned NSIS build on HOME-PC (cross-build exists; signing is out of scope).
 2. End-to-end against a real HTTPS API: test connection, sample, mapping, durable initial
    sync, dashboard reconcile, full app restart with Credential Manager session restore.
 3. Second source on that same install; expected vs verified never mixed.
