@@ -1,0 +1,55 @@
+{
+  "updatedAt": "2026-09-24",
+  "branch": "cursor/aera-foundation-42cc",
+  "phases": {
+    "monorepo": "done",
+    "adr_and_architecture": "done",
+    "domain": "done",
+    "connector_sdk": "done",
+    "mock_providers": "done",
+    "multi_source_tests": "done",
+    "database": "done",
+    "ingestion_worker": "done",
+    "api": "done",
+    "tracking": "done",
+    "desktop_shell": "done",
+    "windows_installer": "done",
+    "ci": "written",
+    "docs": "done"
+  },
+  "verification": {
+    "tests": { "files": 13, "passed": 176, "failed": 0 },
+    "lint": "clean",
+    "typecheck": "clean",
+    "format": "clean",
+    "storeParity": "memory and PGlite produce identical results",
+    "windowsInstaller": {
+      "file": "AERA_0.1.0_x64-setup.exe",
+      "builtWith": "cargo-xwin cross-compile on Linux (x86_64-pc-windows-msvc, NSIS)",
+      "signed": false,
+      "sha256": "e0a03c980ea00903662e113dd4eb2183d568b59b51e788710a48e99a73ced454"
+    },
+    "guiWalkthrough": "all 9 pages checked against the demo API"
+  },
+  "blockers": [
+    {
+      "id": "github-actions-billing",
+      "description": "GitHub Actions jobs do not start: account payment failed or spending limit reached.",
+      "owner": "human",
+      "action": "Fix billing in GitHub Settings -> Billing and plans, then re-run CI."
+    },
+    {
+      "id": "code-signing-certificate",
+      "description": "Signed releases need WINDOWS_CERTIFICATE and WINDOWS_CERTIFICATE_PASSWORD secrets.",
+      "owner": "human",
+      "action": "Buy an OV/EV Authenticode certificate and add both repository secrets."
+    }
+  ],
+  "next": [
+    "Real authentication via an identity provider (replace demo sessions)",
+    "First real provider connectors behind the connector SDK",
+    "CSV import connector",
+    "Tauri updater with signed update manifests",
+    "Hosted PostgreSQL + worker deployment"
+  ]
+}
