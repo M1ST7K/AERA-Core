@@ -414,6 +414,11 @@ export type DashboardDto = PeriodsDto & {
   workspace: WorkspaceSummaryDto
   /** Up to four KPIs selected from what the connected sources can actually support. */
   kpis: MetricDto[]
+  /**
+   * Business summary from normalized data only. Expected and verified revenue are always
+   * separate entries; a metric the sources cannot support is present with value null.
+   */
+  summary: MetricDto[]
   funnel: FunnelStageDto[]
   topSources: SourceRowDto[]
   insights: InsightDto[]

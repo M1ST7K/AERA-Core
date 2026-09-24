@@ -375,6 +375,15 @@ describe('v0.1 acceptance: two REST sources, durable sync, restart, revenue sepa
     expect(dashboard.body.workspace.isDemo).toBe(false)
     expect(metric(dashboard.body.kpis, 'expected_revenue')?.value).toBe(3_000_000)
     expect(metric(dashboard.body.kpis, 'completed_outcomes')?.value).toBe(1)
+    expect(dashboard.body.summary.map((m) => [m.key, m.value])).toEqual([
+      ['customers', 2],
+      ['new_intents', 3],
+      ['completed_outcomes', 1],
+      ['lead_to_completed_rate', 1 / 3],
+      ['expected_revenue', 3_000_000],
+      ['verified_paid_revenue', null],
+      ['repeat_customer_rate', 0],
+    ])
   })
 
   it('5. after an API restart the desktop session restores and sees the same persisted data', async () => {

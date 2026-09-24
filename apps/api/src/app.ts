@@ -80,7 +80,21 @@ const REVENUE_METRICS = [
   'attributed_verified_revenue',
   'avg_verified_revenue_per_completed',
   'repeat_customer_rate',
+  'customers',
 ] as const
+
+const SUMMARY_METRICS = [
+  'customers',
+  'new_intents',
+  'completed_outcomes',
+  'lead_to_completed_rate',
+  'expected_revenue',
+  'verified_paid_revenue',
+  'repeat_customer_rate',
+  'revenue_attribution_coverage',
+] as const
+/** Shown whenever a business source exists, so the revenue separation is always explicit. */
+const ALWAYS_SHOWN = new Set<string>(['expected_revenue', 'verified_paid_revenue'])
 
 const MAX_TRACKING_EVENTS = 50
 
@@ -420,6 +434,16 @@ export function createApp(options: ApiOptions) {
       comparison: analysis.comparison.period,
       workspace: workspaceSummary(analysis.workspace, role),
       kpis: metricsDto(analysis, selectHomeKpis(analysis.connections)),
+      summary: analysis.connections.some(
+        (conn) => conn.kind === 'business' && conn.health.status !== 'disconnected',
+      )
+        ? metricsDto(analysis, SUMMARY_METRICS).filter(
+            (m) =>
+              m.availability !== 'unavailable' ||
+              ALWAYS_SHOWN.has(m.key) ||
+              m.unavailableReason === 'AWAITING_FIRST_SYNC',
+          )
+        : [],
       funnel: analysis.current.funnel,
       topSources: analysis.current.sources.slice(0, 5).map(sourceRowDto),
       insights: insightDtos(analysis).slice(0, 3),

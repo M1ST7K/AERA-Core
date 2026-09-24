@@ -230,6 +230,7 @@ describe('api: i18n coverage', () => {
       ]),
       ...insights.insights.flatMap((i) => [i.titleKey, `severity.${i.severity}`]),
       ...dashboard.kpis.flatMap((k) => [`metric.${k.key}`, `trust.${k.trust}`]),
+      ...dashboard.summary.flatMap((k) => [`metric.${k.key}`, `trust.${k.trust}`]),
       ...dashboard.funnel.map((s) => `funnel.${s.key}`),
       ...dashboard.connections.map((c) => `status.${c.status}`),
     ]

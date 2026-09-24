@@ -46,6 +46,7 @@ export const METRIC_KEYS = [
   'committed_revenue',
   'attributed_verified_revenue',
   'repeat_customer_rate',
+  'customers',
   'avg_verified_revenue_per_completed',
   'lead_to_committed_rate',
   'committed_to_completed_rate',
@@ -415,6 +416,17 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
         revenueType: 'ATTRIBUTED_VERIFIED_REVENUE',
         ...(verifiedTotal > 0 ? { coverage: attributedPaid / verifiedTotal } : {}),
       },
+    ),
+    customers: metric(
+      'customers',
+      'count',
+      [customerSources],
+      'VERIFIED',
+      () =>
+        // Point-in-time snapshot at the end of the period, so the comparison shows growth.
+        input.records.filter(
+          (r) => r.canonicalType === 'customer' && !r.deleted && r.occurredAt <= period.to,
+        ).length,
     ),
     repeat_customer_rate: metric(
       'repeat_customer_rate',
