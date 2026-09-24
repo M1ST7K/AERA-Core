@@ -6,15 +6,15 @@ import type {
   DataQualityDto,
   InsightsDto,
   MeDto,
+  AuthSessionDto,
   RevenueDto,
-  SessionDto,
   SourcesDto,
 } from '@aera/contracts'
 import { ru } from '@aera/ui/messages'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createApp } from './app'
 import { bootstrapDemoApi } from './bootstrap'
-import { RateLimiter } from './sessions'
+import { RateLimiter } from './rate-limit'
 
 const ORIGIN = 'http://localhost:1420'
 let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
@@ -27,7 +27,7 @@ const get = (path: string, headers: Record<string, string> = auth()) =>
 beforeAll(async () => {
   ctx = await bootstrapDemoApi({ corsOrigins: [ORIGIN] })
   const res = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
-  token = ((await res.json()) as SessionDto).token
+  token = ((await res.json()) as AuthSessionDto).accessToken
 })
 
 describe('api: auth and tenancy', () => {
@@ -61,7 +61,7 @@ describe('api: auth and tenancy', () => {
   })
 
   it('viewers cannot trigger sync', async () => {
-    const viewer = ctx.sessions.issue('user_viewer')
+    const viewer = await ctx.auth.issueSession('user_viewer', 'test')
     await ctx.runtime.store.addMembership({
       workspaceId: DEMO_WORKSPACE_ID,
       userId: 'user_viewer',
@@ -71,7 +71,7 @@ describe('api: auth and tenancy', () => {
       `/v1/workspaces/${DEMO_WORKSPACE_ID}/connections/${DEMO_CONNECTIONS.crm}/sync`,
       {
         method: 'POST',
-        headers: { authorization: `Bearer ${viewer.token}` },
+        headers: { authorization: `Bearer ${viewer.accessToken}` },
       },
     )
     expect(res.status).toBe(403)
@@ -94,8 +94,7 @@ describe('api: auth and tenancy', () => {
     // No in-process drain: models production, where only the worker executes jobs.
     const app = createApp({
       runtime: ctx.runtime,
-      sessions: ctx.sessions,
-      users: new Map(),
+      auth: ctx.auth,
       trackingSites: new Map(),
       corsOrigins: [],
     })
@@ -119,12 +118,12 @@ describe('api: auth and tenancy', () => {
   })
 
   it('logout revokes the session', async () => {
-    const s = ctx.sessions.issue('user_demo_owner')
+    const s = await ctx.auth.issueSession('user_demo_owner', 'test')
     await ctx.app.request('/v1/auth/logout', {
       method: 'POST',
-      headers: { authorization: `Bearer ${s.token}` },
+      headers: { authorization: `Bearer ${s.accessToken}` },
     })
-    expect((await get('/me', { authorization: `Bearer ${s.token}` })).status).toBe(401)
+    expect((await get('/me', { authorization: `Bearer ${s.accessToken}` })).status).toBe(401)
   })
 })
 
@@ -310,8 +309,7 @@ describe('api: tracking intake', () => {
   it('without persisted site configuration (production), tracking intake stays closed', async () => {
     const app = createApp({
       runtime: ctx.runtime,
-      sessions: ctx.sessions,
-      users: new Map(),
+      auth: ctx.auth,
       trackingSites: new Map(),
       corsOrigins: [],
     })
@@ -326,8 +324,7 @@ describe('api: tracking intake', () => {
   it('a site with an empty origin allowlist accepts no origin', async () => {
     const app = createApp({
       runtime: ctx.runtime,
-      sessions: ctx.sessions,
-      users: new Map(),
+      auth: ctx.auth,
       trackingSites: new Map([
         [
           ctx.dataset.siteKey,

@@ -13,7 +13,7 @@ export const api = createApiClient({ baseUrl: API_URL, getToken: () => token })
 export async function ensureSession(): Promise<void> {
   if (token) return
   const session = await api.demoSession()
-  token = session.token
+  token = session.accessToken
 }
 
 export function clearSession(): void {

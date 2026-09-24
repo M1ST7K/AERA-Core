@@ -28,6 +28,8 @@ export type ApiErrorDto = {
     code: string
     messageKey: string
     requestId: string
+    /** Field-level validation codes, keyed by field name. */
+    fields?: Record<string, string>
   }
 }
 
@@ -39,14 +41,48 @@ export type WorkspaceSummaryDto = {
   baseCurrency: string
   timezone: string
   locale: string
+  /** Onboarding plan (1..maxBusinessSources); null until chosen. */
+  expectedBusinessSources: number | null
+  maxBusinessSources: number
 }
 
+export type UserDto = { id: string; email: string | null; displayName: string }
+
 export type MeDto = {
-  user: { id: string; displayName: string }
+  user: UserDto
   workspaces: WorkspaceSummaryDto[]
 }
 
-export type SessionDto = { token: string; expiresAt: string }
+export type AuthConfigDto = {
+  registrationOpen: boolean
+  /** Local development only; production never offers the demo workspace. */
+  demoAvailable: boolean
+}
+
+export type RegisterDto = { email: string; password: string; displayName: string }
+export type LoginDto = { email: string; password: string }
+export type RefreshDto = { refreshToken: string }
+
+/**
+ * The refresh token is returned once per rotation. Desktop keeps it only in the OS credential
+ * store (never localStorage); the access token lives in memory.
+ */
+export type AuthSessionDto = {
+  accessToken: string
+  accessExpiresAt: string
+  refreshToken: string
+  refreshExpiresAt: string
+  user: UserDto
+}
+
+export type CreateWorkspaceDto = {
+  name: string
+  baseCurrency: string
+  timezone: string
+  expectedBusinessSources: number
+}
+
+export type UpdateWorkspaceDto = { name?: string; expectedBusinessSources?: number }
 
 export type MetricDto = {
   key: string

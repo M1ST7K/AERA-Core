@@ -33,6 +33,8 @@ export function workspaceSummary(workspace: Workspace, role: WorkspaceRole): Wor
     baseCurrency: workspace.baseCurrency,
     timezone: workspace.timezone,
     locale: workspace.locale,
+    expectedBusinessSources: workspace.expectedBusinessSources ?? null,
+    maxBusinessSources: workspace.entitlements.maxBusinessConnections,
   }
 }
 

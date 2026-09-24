@@ -1,5 +1,6 @@
 import type {
   ApiErrorDto,
+  AuthSessionDto,
   ConnectionsDto,
   DashboardDto,
   DataQualityDto,
@@ -8,7 +9,6 @@ import type {
   InsightsDto,
   MeDto,
   RevenueDto,
-  SessionDto,
   SourcesDto,
 } from '@aera/contracts'
 
@@ -81,7 +81,8 @@ export function createApiClient(options: ApiClientOptions) {
 
   return {
     health: () => request<HealthDto>('/health'),
-    demoSession: () => request<SessionDto>('/auth/demo-session', { method: 'POST', body: '{}' }),
+    demoSession: () =>
+      request<AuthSessionDto>('/auth/demo-session', { method: 'POST', body: '{}' }),
     me: () => request<MeDto>('/me'),
     dashboard: (workspaceId: string, p: PeriodQuery = {}) =>
       request<DashboardDto>(`${ws(workspaceId)}/dashboard${query(p)}`),

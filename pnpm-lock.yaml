@@ -38,6 +38,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@aera/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@aera/connector-aera-tracking':
         specifier: workspace:*
         version: link:../../packages/connector-aera-tracking

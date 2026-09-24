@@ -1,4 +1,11 @@
-import { createPostgresDb, DrizzleTenantStore } from '@aera/db'
+import {
+  AuthService,
+  MemoryAuthStore,
+  PasswordIdentityProvider,
+  type AuthStore,
+  type ScryptParams,
+} from '@aera/auth'
+import { createPostgresDb, DrizzleAuthStore, DrizzleTenantStore, type AeraDatabase } from '@aera/db'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
@@ -11,7 +18,6 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
-import { SessionStore } from './sessions'
 
 export type BootstrapOptions = {
   now?: () => Date
@@ -19,24 +25,43 @@ export type BootstrapOptions = {
   credentialsKeyBase64?: string
   /** Defaults to the in-memory store; pass a DrizzleTenantStore to run on PostgreSQL. */
   store?: TenantStore
+  authStore?: AuthStore
+  /** Tests lower the password hashing cost; production always uses the default. */
+  scrypt?: ScryptParams
 }
 
 /**
  * Local/demo composition: the fictional demo workspace is provisioned through the real
- * connector pipeline into the given tenant store (in-memory or PostgreSQL).
+ * connector pipeline, and real accounts can be registered next to it.
  */
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const now = options.now ?? (() => new Date())
   const vault = new CredentialVault(
     options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {},
   )
+  const registry = createBuiltinConnectorRegistry()
   const runtime = new IntegrationRuntime({
     store: options.store ?? new MemoryTenantStore(),
     vault,
+    resolver: registry.resolve,
     now,
   })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
-  const sessions = new SessionStore(now)
+  const authStore = options.authStore ?? new MemoryAuthStore()
+  await authStore.ensureUser({
+    id: DEMO_USER_ID,
+    email: 'demo-owner@aera.invalid',
+    displayName: 'Демо-владелец',
+    createdAt: now().toISOString(),
+  })
+  const auth = new AuthService(
+    new PasswordIdentityProvider(authStore, {
+      now,
+      ...(options.scrypt ? { scrypt: options.scrypt } : {}),
+    }),
+    authStore,
+    { now, registrationOpen: true },
+  )
   // The demo has no separate worker process: queued jobs run in-process, one drain at a time.
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
@@ -53,9 +78,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   }
   const app = createApp({
     runtime,
+    auth,
     now,
-    sessions,
-    users: new Map([[DEMO_USER_ID, { displayName: 'Демо-владелец' }]]),
     trackingSites: new Map([
       [
         dataset.siteKey,
@@ -70,35 +94,56 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     demoUserId: DEMO_USER_ID,
     onSyncEnqueued,
   })
-  return { app, runtime, sessions, dataset, syncIdle: () => drain }
+  return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
 }
 
-export async function bootstrapProductionApi(options: {
+export type ProductionApiConfig = {
   databaseUrl: string
   credentialsKeyBase64: string
   corsOrigins: readonly string[]
-  now?: () => Date
-}) {
+  auth: { provider: 'password'; registrationOpen: boolean }
+}
+
+/**
+ * Production composition: PostgreSQL for tenants, identities and sessions; no demo data, no
+ * demo session route, no in-process sync. apps/worker executes the durable queue.
+ */
+export async function bootstrapProductionApi(
+  config: ProductionApiConfig,
+  options: {
+    now?: () => Date
+    scrypt?: ScryptParams
+    /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
+    database?: { db: AeraDatabase; close: () => Promise<void> }
+  } = {},
+) {
   const now = options.now ?? (() => new Date())
-  const pg = createPostgresDb(options.databaseUrl)
+  const pg = options.database ?? createPostgresDb(config.databaseUrl)
   const store = new DrizzleTenantStore(pg.db)
+  const authStore = new DrizzleAuthStore(pg.db)
   const registry = createBuiltinConnectorRegistry()
   const runtime = new IntegrationRuntime({
     store,
-    vault: new CredentialVault({ keyBase64: options.credentialsKeyBase64 }),
+    vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
     resolver: registry.resolve,
     now,
   })
-  const sessions = new SessionStore(now)
+  const auth = new AuthService(
+    new PasswordIdentityProvider(authStore, {
+      now,
+      ...(options.scrypt ? { scrypt: options.scrypt } : {}),
+    }),
+    authStore,
+    { now, registrationOpen: config.auth.registrationOpen },
+  )
   const app = createApp({
     runtime,
+    auth,
     now,
-    sessions,
-    users: new Map(),
     // Tracking intake stays disabled in production until site keys and origin allowlists are
     // persisted; an in-memory map would silently change which sites are accepted on restart.
     trackingSites: new Map(),
-    corsOrigins: options.corsOrigins,
+    corsOrigins: config.corsOrigins,
   })
-  return { app, runtime, sessions, registry, close: pg.close }
+  return { app, runtime, auth, registry, close: pg.close }
 }

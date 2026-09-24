@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { AuthError, type AuthService, type AuthUser, type IssuedSession } from '@aera/auth'
 import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tracking'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
   ApiErrorDto,
+  AuthConfigDto,
+  AuthSessionDto,
   ConnectionsDto,
   DashboardDto,
   DataQualityDto,
@@ -11,11 +14,17 @@ import type {
   InsightsDto,
   MeDto,
   RevenueDto,
-  SessionDto,
   SourcesDto,
   TrackingAcceptedDto,
+  WorkspaceSummaryDto,
 } from '@aera/contracts'
-import { roleAllows, type WorkspaceRole } from '@aera/domain'
+import {
+  isValidExpectedBusinessSources,
+  MVP_ENTITLEMENTS,
+  roleAllows,
+  type Workspace,
+  type WorkspaceRole,
+} from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -23,6 +32,7 @@ import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
 import { secureHeaders } from 'hono/secure-headers'
+import { bearer, clientLabel, HttpError, httpErrorFromAuth, jsonObject, stringField } from './http'
 import { parsePeriods, PeriodError } from './period'
 import {
   connectionDto,
@@ -32,7 +42,7 @@ import {
   sourceRowDto,
   workspaceSummary,
 } from './present'
-import { RateLimiter, SessionStore } from './sessions'
+import { RateLimiter } from './rate-limit'
 
 export const API_BUILD_VERSION = '0.1.0'
 
@@ -65,7 +75,7 @@ const MAX_TRACKING_EVENTS = 50
 
 export type ApiOptions = {
   runtime: IntegrationRuntime
-  users: ReadonlyMap<string, { displayName: string }>
+  auth: AuthService
   /**
    * Maps a public tracking site key to the tracking connection that owns it. Unknown keys are
    * rejected and a site with an empty allowlist accepts no origin, so an empty map (production
@@ -76,7 +86,7 @@ export type ApiOptions = {
     { workspaceId: string; connectionId: string; allowedOrigins: readonly string[] }
   >
   corsOrigins: readonly string[]
-  /** When set, POST /auth/demo-session issues a session for this user (demo builds only). */
+  /** Local composition only: POST /auth/demo-session issues a session for this user. */
   demoUserId?: string
   /**
    * Called after a sync job is persisted. Production leaves this unset (apps/worker executes
@@ -84,24 +94,29 @@ export type ApiOptions = {
    */
   onSyncEnqueued?: (workspaceId: string) => void
   now?: () => Date
-  sessions?: SessionStore
 }
 
 type Env = { Variables: { requestId: string; userId: string } }
 
-class HttpError extends Error {
-  constructor(
-    readonly status: 400 | 401 | 403 | 404 | 413 | 429,
-    readonly code: string,
-    readonly messageKey: string,
-  ) {
-    super(code)
+const CURRENCY = /^[A-Z]{3}$/
+
+function isTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value })
+    return true
+  } catch {
+    return false
   }
 }
 
-function bearer(header: string | undefined): string | undefined {
-  if (!header?.startsWith('Bearer ')) return undefined
-  return header.slice('Bearer '.length).trim() || undefined
+function sessionDto(user: AuthUser, session: IssuedSession): AuthSessionDto {
+  return {
+    accessToken: session.accessToken,
+    accessExpiresAt: session.accessExpiresAt,
+    refreshToken: session.refreshToken,
+    refreshExpiresAt: session.refreshExpiresAt,
+    user: { id: user.id, email: user.email, displayName: user.displayName },
+  }
 }
 
 /**
@@ -121,8 +136,9 @@ function trackingClientKey(c: Context<Env>, siteKey: string): string {
 
 export function createApp(options: ApiOptions) {
   const now = options.now ?? (() => new Date())
-  const sessions = options.sessions ?? new SessionStore(now)
+  const auth = options.auth
   const store: TenantStore = options.runtime.store
+  const loginLimiter = new RateLimiter(now, 10, 15 * 60_000)
   const trackingLimiter = new RateLimiter(now, 600, 60_000)
   const trackingSiteLimiter = new RateLimiter(now, 6_000, 60_000)
   const startedAt = now().getTime()
@@ -161,10 +177,18 @@ export function createApp(options: ApiOptions) {
 
   app.onError((err, c) => {
     const requestId = c.get('requestId') ?? 'unknown'
-    if (err instanceof HttpError) {
+    const http = err instanceof AuthError ? httpErrorFromAuth(err) : err
+    if (http instanceof HttpError) {
       return c.json<ApiErrorDto>(
-        { error: { code: err.code, messageKey: err.messageKey, requestId } },
-        err.status,
+        {
+          error: {
+            code: http.code,
+            messageKey: http.messageKey,
+            requestId,
+            ...(http.fields ? { fields: http.fields } : {}),
+          },
+        },
+        http.status,
       )
     }
     console.error(`[api] ${requestId} unhandled`, err instanceof Error ? err.name : 'unknown')
@@ -182,11 +206,10 @@ export function createApp(options: ApiOptions) {
     ),
   )
 
-  const requireUser = (c: Context<Env>): string => {
-    const session = sessions.resolve(bearer(c.req.header('authorization')))
-    if (!session) throw new HttpError(401, 'UNAUTHENTICATED', 'errors.unauthenticated')
-    c.set('userId', session.userId)
-    return session.userId
+  const requireUser = async (c: Context<Env>): Promise<string> => {
+    const { userId } = await auth.resolveAccess(bearer(c.req.header('authorization')))
+    c.set('userId', userId)
+    return userId
   }
 
   /** Membership is resolved server-side from the session; a workspace id alone grants nothing. */
@@ -194,7 +217,7 @@ export function createApp(options: ApiOptions) {
     c: Context<Env>,
     minRole: WorkspaceRole = 'viewer',
   ): Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }> => {
-    const userId = requireUser(c)
+    const userId = await requireUser(c)
     const workspaceId = c.req.param('workspaceId')
     const membership = (await store.listMemberships(userId)).find(
       (m) => m.workspaceId === workspaceId,
@@ -230,33 +253,149 @@ export function createApp(options: ApiOptions) {
     }),
   )
 
-  app.post('/auth/demo-session', (c) => {
-    if (!options.demoUserId) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
-    const session = sessions.issue(options.demoUserId)
-    return c.json<SessionDto>({
-      token: session.token,
-      expiresAt: new Date(session.expiresAt).toISOString(),
-    })
+  app.get('/auth/config', (c) =>
+    c.json<AuthConfigDto>({
+      registrationOpen: auth.registrationOpen,
+      demoAvailable: options.demoUserId !== undefined,
+    }),
+  )
+
+  app.post('/auth/register', async (c) => {
+    const body = await jsonObject(c)
+    const { user, session } = await auth.register(
+      {
+        email: stringField(body, 'email', { max: 254 })!,
+        password: stringField(body, 'password', { max: 256 })!,
+        displayName: stringField(body, 'displayName', { max: 120 })!,
+      },
+      clientLabel(c),
+    )
+    return c.json<AuthSessionDto>(sessionDto(user, session), 201)
   })
 
-  app.post('/auth/logout', (c) => {
-    const token = bearer(c.req.header('authorization'))
-    if (token) sessions.revoke(token)
+  app.post('/auth/login', async (c) => {
+    const body = await jsonObject(c)
+    const email = stringField(body, 'email', { max: 254 })!
+    const password = stringField(body, 'password', { max: 256 })!
+    if (!loginLimiter.allow(`email:${email.trim().toLowerCase()}`))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const { user, session } = await auth.login({ email, password }, clientLabel(c))
+    return c.json<AuthSessionDto>(sessionDto(user, session))
+  })
+
+  app.post('/auth/refresh', async (c) => {
+    const body = await jsonObject(c)
+    const session = await auth.refresh(stringField(body, 'refreshToken', { max: 512 }))
+    const user = await auth.store.getUser(session.userId)
+    if (!user) throw new AuthError('UNAUTHENTICATED')
+    return c.json<AuthSessionDto>(sessionDto(user, session))
+  })
+
+  app.post('/auth/demo-session', async (c) => {
+    if (!options.demoUserId) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    const user = await auth.store.getUser(options.demoUserId)
+    if (!user) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    return c.json<AuthSessionDto>(
+      sessionDto(user, await auth.issueSession(user.id, clientLabel(c))),
+    )
+  })
+
+  app.post('/auth/logout', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { refreshToken?: unknown }
+    const accessToken = bearer(c.req.header('authorization'))
+    await auth.logout({
+      ...(accessToken ? { accessToken } : {}),
+      ...(typeof body.refreshToken === 'string' ? { refreshToken: body.refreshToken } : {}),
+    })
     return c.body(null, 204)
   })
 
   app.get('/me', async (c) => {
-    const userId = requireUser(c)
+    const userId = await requireUser(c)
     const memberships = await store.listMemberships(userId)
     const workspaces = await Promise.all(
       memberships.map(async (m) =>
         workspaceSummary(await (await store.forWorkspace(m.workspaceId)).getWorkspace(), m.role),
       ),
     )
+    const user = await auth.store.getUser(userId)
     return c.json<MeDto>({
-      user: { id: userId, displayName: options.users.get(userId)?.displayName ?? userId },
+      user: { id: userId, email: user?.email ?? null, displayName: user?.displayName ?? userId },
       workspaces,
     })
+  })
+
+  app.post('/workspaces', async (c) => {
+    const userId = await requireUser(c)
+    const body = await jsonObject(c)
+    const name = stringField(body, 'name', { max: 120 })!.trim()
+    const baseCurrency = stringField(body, 'baseCurrency', { max: 16 })!.toUpperCase()
+    const timezone = stringField(body, 'timezone', { max: 64 })!
+    const expected = body['expectedBusinessSources']
+    const fields: Record<string, string> = {}
+    if (name.length === 0) fields['name'] = 'REQUIRED'
+    if (!CURRENCY.test(baseCurrency)) fields['baseCurrency'] = 'INVALID'
+    if (!isTimeZone(timezone)) fields['timezone'] = 'INVALID'
+    if (!isValidExpectedBusinessSources(expected, MVP_ENTITLEMENTS))
+      fields['expectedBusinessSources'] = 'OUT_OF_RANGE'
+    if (Object.keys(fields).length > 0)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', fields)
+    const workspace: Workspace = {
+      id: `ws_${randomUUID()}`,
+      name,
+      baseCurrency,
+      timezone,
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: MVP_ENTITLEMENTS,
+      expectedBusinessSources: expected as number,
+    }
+    await store.createOwnedWorkspace(workspace, userId)
+    const repo = await store.forWorkspace(workspace.id)
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: userId,
+      action: 'workspace_changed',
+      targetType: 'workspace',
+      targetId: workspace.id,
+      at: now().toISOString(),
+      details: {
+        created: true,
+        expectedBusinessSources: workspace.expectedBusinessSources ?? null,
+      },
+    })
+    return c.json<WorkspaceSummaryDto>(workspaceSummary(workspace, 'owner'), 201)
+  })
+
+  app.patch('/workspaces/:workspaceId', async (c) => {
+    const { repo, role } = await access(c, 'owner')
+    const body = await jsonObject(c)
+    const current = await repo.getWorkspace()
+    const name = stringField(body, 'name', { max: 120, optional: true })?.trim()
+    const expected = body['expectedBusinessSources']
+    if (name !== undefined && name.length === 0)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { name: 'REQUIRED' })
+    if (expected !== undefined && !isValidExpectedBusinessSources(expected, current.entitlements))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        expectedBusinessSources: 'OUT_OF_RANGE',
+      })
+    const updated = await repo.updateWorkspace({
+      ...(name !== undefined ? { name } : {}),
+      ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
+    })
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: c.get('userId'),
+      action: 'workspace_changed',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at: now().toISOString(),
+      details: {
+        ...(name !== undefined ? { name } : {}),
+        ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
+      },
+    })
+    return c.json<WorkspaceSummaryDto>(workspaceSummary(updated, role))
   })
 
   app.get('/workspaces/:workspaceId/dashboard', async (c) => {
