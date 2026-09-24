@@ -270,7 +270,7 @@ export class MemoryTenantStore implements TenantStore {
         const due = d.jobs
           .filter(
             (j) =>
-              j.state === 'queued' &&
+              (j.state === 'queued' || j.state === 'rate_limited') &&
               (j.nextRetryAt === null || j.nextRetryAt <= at),
           )
           .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
