@@ -8,7 +8,14 @@ import {
 } from '@aera/integration-runtime'
 import { describe, expect, it } from 'vitest'
 import { JobQueue } from './queue'
-import { JOB_TYPES, scheduleSyncs, syncHandlers, Worker } from './worker'
+import {
+  DurableSyncWorker,
+  JOB_TYPES,
+  scheduleDurableSyncs,
+  scheduleSyncs,
+  syncHandlers,
+  Worker,
+} from './worker'
 
 const noJitter = { random: () => 1, baseMs: 1_000 }
 
@@ -62,7 +69,31 @@ describe('worker queue', () => {
 })
 
 describe('worker sync scheduling', () => {
-  it('schedules one sync per syncable connection per bucket and runs them', async () => {
+  it('durably schedules sync jobs and a restarted worker can claim and run them', async () => {
+    const runtime = new IntegrationRuntime({ store: new MemoryTenantStore() })
+    await provisionDemoWorkspace(runtime, { now: new Date() })
+    const first = await scheduleDurableSyncs(
+      runtime.store,
+      [DEMO_WORKSPACE_ID],
+      0,
+      60_000,
+    )
+    const again = await scheduleDurableSyncs(
+      runtime.store,
+      [DEMO_WORKSPACE_ID],
+      1,
+      60_000,
+    )
+    expect(first).toBe(3)
+    expect(again).toBe(0)
+    const repo = await runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    expect((await repo.listSyncJobs()).filter((j) => j.state === 'queued')).toHaveLength(3)
+    const restartedWorker = new DurableSyncWorker(runtime, 4, () => new Date(2))
+    expect(await restartedWorker.tick()).toBe(3)
+    expect((await repo.listSyncJobs()).filter((j) => j.state === 'succeeded').length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('keeps the generic in-memory queue contract for non-sync unit jobs', async () => {
     const runtime = new IntegrationRuntime({ store: new MemoryTenantStore() })
     await provisionDemoWorkspace(runtime, { now: new Date() })
     const q = new JobQueue(() => Date.now())
