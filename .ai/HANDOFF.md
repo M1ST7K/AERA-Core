@@ -2,7 +2,8 @@
 
 ## Latest: corrective verification pass on PR #1
 
-Verified head: `cd0235f` (38 corrective commits by other authors, merged) plus the fixes below. The FK-ordering fix (item 2) landed independently on both sides; the merge keeps the remote version and its tests. Local
+Verified head: `cd0235f` (38 corrective commits by other authors, merged) plus the fixes below,
+including the additional checks from the second review comment (items 11–14). The FK-ordering fix (item 2) landed independently on both sides; the merge keeps the remote version and its tests. Local
 verification is green; **GitHub Actions has not run** (see blockers).
 
 ### Commands and results (local, Linux, Node 22, pnpm 10.33.3, Rust 1.98.1)
@@ -13,7 +14,7 @@ verification is green; **GitHub Actions has not run** (see blockers).
 | `pnpm format:check`                                                                   | ok (was failing on 10 files at `d85914b`)           |
 | `pnpm lint`                                                                           | ok, 0 warnings                                      |
 | `pnpm typecheck`                                                                      | ok (was failing in `@aera/worker` at `d85914b`)     |
-| `pnpm test`                                                                           | 13 files, 188 tests passed (was 1 file failing)     |
+| `pnpm test`                                                                           | 13 files, 194 tests passed (was 1 file failing)     |
 | `pnpm test:contracts`                                                                 | 3 files, 97 tests passed                            |
 | `AERA_PGLITE_DIR=/tmp/x pnpm db:migrate`                                              | ok                                                  |
 | `pnpm build:desktop` / `pnpm build:tracking`                                          | ok (`dist/aera.js` 2.9 kB)                          |
@@ -47,8 +48,8 @@ demo API `POST …/connections/conn_demo_1/sync` returns 202 `queued` and the jo
    connection row it references. Now connection first, credential second, rollback on failure.
 3. **Prettier** — 10 files unformatted.
 4. **Queue race: double execution** — `enqueueSyncJob` did check-then-upsert; a concurrent
-   scheduler could reset a claimed `running` job to `queued`. Now `insertSyncJob`
-   (`ON CONFLICT DO NOTHING`).
+   scheduler could reset a claimed `running` job to `queued`. Now an insert-only path
+   (superseded by the coalescing enqueue in item 11).
 5. **Jobs stuck in `running`** — a worker crash left claimed jobs running forever. `claimSyncJobs`
    takes a lease cutoff (`DEFAULT_SYNC_LEASE_MS` = 30 min) and reclaims them. `startInitialSync`
    failures are now recorded on the job instead of escaping.
@@ -65,6 +66,43 @@ demo API `POST …/connections/conn_demo_1/sync` returns 202 `queued` and the jo
 10. **Docs** — `AERA_STORE=pglite` was removed from the API by the corrective commits but still
     documented; README, runbook, architecture and `.env.example` updated.
 
+### Additional checks (second review comment)
+
+11. **Scheduler accumulated jobs across buckets — fixed.** `scheduleDurableSyncs` only deduplicated
+    by `scheduled:<connection>:<bucket>`, so a rate-limited or slow connection gained one job per
+    interval. Enqueue is now `insertSyncJobUnlessPending`: if the connection already has a
+    `queued`, `running` or `rate_limited` job of the same kind, that job is returned
+    (`created: false`) and nothing is inserted. In Postgres the check and insert run in one
+    transaction under `pg_advisory_xact_lock(hashtext('sync_jobs:<ws>:<conn>:<kind>'))`, so
+    concurrent API and worker processes cannot both insert. Different kinds (incremental vs
+    reconciliation) stay independent.
+    Tests: `%s: pending sync work for a connection is coalesced, never piled up` (PostgreSQL and
+    memory), `a rate-limited connection gets no new job per interval…` (10 buckets → 0 new jobs),
+    and the PostgreSQL worker test (later buckets add nothing while pending; only finished
+    connections get the next bucket's job).
+12. **Repeated manual Sync clicks — fixed by the same change.** Each click used to insert a new
+    `manual_<uuid>` job. Now a click while a sync is pending returns the pending job id (audited
+    with `coalesced: true`), and only a newly created job triggers the demo in-process drain.
+    Tests: `repeated sync clicks while a sync is pending return the same job` (2 sequential + 3
+    concurrent clicks → one job). An in-process burst of 50 concurrent clicks against the demo API
+    created exactly 1 job. Live against `pnpm dev:api`, clicks spaced apart each get a new job
+    only because the previous one already finished (the demo drains within milliseconds).
+13. **Tracking sites after restart — kept fail-closed, allowlist made mandatory.** Production
+    composes `trackingSites: new Map()`, so every site key is rejected (400) before any database
+    access, including after a restart; nothing is derived from memory. The gap was that a site
+    without `allowedOrigins` accepted every origin; `allowedOrigins` is now required and an empty
+    list accepts no origin (403, also for requests without `Origin`). Production tracking stays
+    disabled until site keys and allowlists are persisted. Tests: `without persisted site
+configuration (production), tracking intake stays closed`, `a site with an empty origin
+allowlist accepts no origin`.
+14. **Stale fields on reclaimed jobs — fixed.** A claim only set `state` and `startedAt`; a
+    reclaimed `rate_limited` job kept its old `finishedAt`, `durationMs`, `errorCode` and
+    `nextRetryAt`, and `runSync` did not clear `nextRetryAt` either. Claiming now resets all four
+    (`claimedSyncJob`, same SQL in Postgres) and counts a re-claim of a `rate_limited` or
+    abandoned `running` job as a retry (`retryCount + 1`). Tests: the `claims due queued and
+rate-limited jobs…` PGlite test now asserts the reset fields and `retryCount` 2 → 3; the worker
+    test asserts the crash-reclaimed job has `retryCount` 1.
+
 Reviewed with no change needed: tenant scoping of credentials/jobs (every query filters
 `workspace_id`, cross-workspace writes rejected, AES-GCM AAD binds workspace+connection); API
 error handler returns no internal messages; no provider names in core packages (lint boundary
@@ -80,8 +118,10 @@ never provisions demo data.
 
 ## Known limitations (not defects in this scope)
 
-- Tracking `allowedOrigins` is optional per site; production has no tracking sites wired yet. When
-  the site registry moves to the database, make the allowlist mandatory.
+- Production tracking intake is disabled (empty site map) until site keys and origin allowlists
+  are persisted; that persistence is a feature for a later phase, not part of this pass.
+- Coalescing means a click during a running sync does not queue a follow-up run; events that
+  arrive after the run started are picked up by the next scheduled incremental sync.
 - Sessions and rate limiters are per process; multiple API instances need a shared store.
 - A sync genuinely running longer than the lease can be executed twice; ingestion is idempotent,
   so results are unaffected, but the lease should exceed the longest expected sync.

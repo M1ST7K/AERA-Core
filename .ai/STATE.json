@@ -28,7 +28,7 @@
       "pnpm format:check": "pass",
       "pnpm lint": "pass",
       "pnpm typecheck": "pass",
-      "pnpm test": "pass (13 files, 188 tests)",
+      "pnpm test": "pass (13 files, 194 tests)",
       "pnpm test:contracts": "pass (3 files, 97 tests)",
       "pnpm db:migrate (PGlite)": "pass",
       "pnpm build:desktop": "pass",
@@ -50,7 +50,15 @@
       "abandonedRunningJobReclaimed": "pass",
       "durableWorkerSchedulingAndExecution": "pass",
       "expectedVsVerifiedRevenueSeparated": "pass",
-      "oneTwoThreeBusinessSourcesAcceptance": "pass (in-memory acceptance suite)"
+      "oneTwoThreeBusinessSourcesAcceptance": "pass (in-memory acceptance suite)",
+      "pendingWorkCoalescedPerConnectionAndKind": "pass (PostgreSQL + memory)",
+      "reclaimClearsFinishedAtNextRetryAtErrorCode": "pass"
+    },
+    "additionalChecks": {
+      "schedulerNoOverlappingPendingJobsAcrossBuckets": "fixed: enqueue returns the existing queued/running/rate_limited job (advisory-locked in Postgres); tested over 10 buckets while rate_limited",
+      "repeatedManualSyncClicks": "fixed: pending job returned; 50 concurrent demo clicks -> 1 job",
+      "trackingSitesAfterRestart": "fail-closed: production composes an empty site map (all site keys rejected); allowedOrigins now mandatory, empty list accepts no origin",
+      "rateLimitedReclaimStaleFields": "fixed: claim resets finishedAt, durationMs, errorCode, nextRetryAt and increments retryCount for re-claims"
     },
     "failClosedSmoke": {
       "AERA_ENV=production without DATABASE_URL": "refuses to start (api, worker)",
@@ -79,7 +87,8 @@
     }
   ],
   "knownLimitations": [
-    "Tracking allowedOrigins optional per site; make mandatory when the site registry moves to the database",
+    "Production tracking intake disabled until site keys and origin allowlists are persisted",
+    "A click during a running sync is coalesced into it; later events arrive with the next scheduled run",
     "Sessions and rate limiters are per process",
     "A sync running longer than the 30 min lease may run twice (idempotent ingestion)",
     "Production API has no identity provider yet: workspace routes return 401",
