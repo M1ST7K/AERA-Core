@@ -1,4 +1,5 @@
-import { AuthError, AuthService, PasswordIdentityProvider } from '@aera/auth'
+import type { AuthError} from '@aera/auth';
+import { AuthService, PasswordIdentityProvider } from '@aera/auth'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DrizzleAuthStore } from './auth-store'
