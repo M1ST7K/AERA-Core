@@ -8,6 +8,7 @@ import tseslint from 'typescript-eslint'
  * Only the integration composition layer may import connector implementations.
  */
 const CORE_PACKAGES = [
+  'packages/auth',
   'packages/domain',
   'packages/contracts',
   'packages/identity',

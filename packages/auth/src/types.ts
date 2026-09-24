@@ -1,0 +1,93 @@
+export type AuthUser = {
+  id: string
+  /** Lower-cased; unique. */
+  email: string
+  displayName: string
+  createdAt: string
+}
+
+/** A desktop session. Only SHA-256 hashes of the tokens are ever persisted. */
+export type StoredSession = {
+  id: string
+  userId: string
+  accessHash: string
+  accessExpiresAt: string
+  refreshHash: string
+  /** The refresh hash this one replaced; presenting it again means the token was replayed. */
+  previousRefreshHash: string | null
+  refreshExpiresAt: string
+  client: string
+  createdAt: string
+  lastUsedAt: string
+  revokedAt: string | null
+  revokedReason: string | null
+}
+
+export type SessionRotation = Pick<
+  StoredSession,
+  | 'accessHash'
+  | 'accessExpiresAt'
+  | 'refreshHash'
+  | 'previousRefreshHash'
+  | 'refreshExpiresAt'
+  | 'lastUsedAt'
+>
+
+/**
+ * Persistence port for identities and sessions. PostgreSQL in production; the memory
+ * implementation exists for tests and the local demo only.
+ */
+export interface AuthStore {
+  /** Inserts the user and their password hash together; throws EmailTakenError on conflict. */
+  createPasswordUser(user: AuthUser, passwordHash: string): Promise<void>
+  /** Local/demo seeding only: inserts the user when missing. */
+  ensureUser(user: AuthUser): Promise<void>
+  findUserByEmail(email: string): Promise<AuthUser | undefined>
+  getUser(userId: string): Promise<AuthUser | undefined>
+  getPasswordHash(userId: string): Promise<string | undefined>
+
+  insertSession(session: StoredSession): Promise<void>
+  findSessionByAccessHash(accessHash: string): Promise<StoredSession | undefined>
+  findSessionByRefreshHash(refreshHash: string): Promise<StoredSession | undefined>
+  findSessionByPreviousRefreshHash(refreshHash: string): Promise<StoredSession | undefined>
+  /**
+   * Compare-and-swap rotation: applies only while the session is not revoked and still holds
+   * `expectedRefreshHash`. Returns false when another request rotated or revoked it first.
+   */
+  rotateSession(
+    sessionId: string,
+    expectedRefreshHash: string,
+    next: SessionRotation,
+  ): Promise<boolean>
+  revokeSession(sessionId: string, at: string, reason: string): Promise<void>
+}
+
+export const AUTH_ERROR_CODES = [
+  'INVALID_CREDENTIALS',
+  'EMAIL_TAKEN',
+  'INVALID_EMAIL',
+  'WEAK_PASSWORD',
+  'INVALID_DISPLAY_NAME',
+  'UNAUTHENTICATED',
+  'ACCESS_TOKEN_EXPIRED',
+  'SESSION_EXPIRED',
+  'SESSION_REVOKED',
+  'REFRESH_TOKEN_REUSED',
+  'REFRESH_CONFLICT',
+  'REGISTRATION_CLOSED',
+] as const
+export type AuthErrorCode = (typeof AUTH_ERROR_CODES)[number]
+
+export class AuthError extends Error {
+  constructor(readonly code: AuthErrorCode) {
+    super(code)
+    this.name = 'AuthError'
+  }
+}
+
+export class EmailTakenError extends AuthError {
+  constructor() {
+    super('EMAIL_TAKEN')
+    this.name = 'EmailTakenError'
+  }
+}

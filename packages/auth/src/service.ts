@@ -1,0 +1,248 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { DEFAULT_SCRYPT, hashPassword, verifyPassword, type ScryptParams } from './password'
+import { AuthError, type AuthStore, type AuthUser, type StoredSession } from './types'
+
+/**
+ * Identity adapter boundary. The session lifecycle below never depends on how a person proved
+ * who they are; a hosted identity provider (OIDC via the system browser) implements this same
+ * interface and hands the verified user to `AuthService.issueSession`.
+ */
+export interface IdentityProvider {
+  readonly kind: string
+  register(input: { email: string; password: string; displayName: string }): Promise<AuthUser>
+  authenticate(input: { email: string; password: string }): Promise<AuthUser | null>
+}
+
+export const PASSWORD_MIN_LENGTH = 10
+export const PASSWORD_MAX_LENGTH = 256
+const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase()
+}
+
+/** First-party email + password identity, stored as memory-hard scrypt hashes. */
+export class PasswordIdentityProvider implements IdentityProvider {
+  readonly kind = 'password'
+  private dummyHash: Promise<string> | undefined
+
+  constructor(
+    private readonly store: AuthStore,
+    private readonly options: { now?: () => Date; scrypt?: ScryptParams } = {},
+  ) {}
+
+  async register(input: {
+    email: string
+    password: string
+    displayName: string
+  }): Promise<AuthUser> {
+    const email = normalizeEmail(input.email)
+    if (!EMAIL_PATTERN.test(email) || email.length > 254) throw new AuthError('INVALID_EMAIL')
+    if (input.password.length < PASSWORD_MIN_LENGTH || input.password.length > PASSWORD_MAX_LENGTH)
+      throw new AuthError('WEAK_PASSWORD')
+    const displayName = input.displayName.trim()
+    if (displayName.length < 1 || displayName.length > 120)
+      throw new AuthError('INVALID_DISPLAY_NAME')
+    const user: AuthUser = {
+      id: `usr_${randomUUID()}`,
+      email,
+      displayName,
+      createdAt: (this.options.now?.() ?? new Date()).toISOString(),
+    }
+    await this.store.createPasswordUser(user, await hashPassword(input.password, this.scrypt()))
+    return user
+  }
+
+  async authenticate(input: { email: string; password: string }): Promise<AuthUser | null> {
+    if (input.password.length > PASSWORD_MAX_LENGTH) return null
+    const user = await this.store.findUserByEmail(normalizeEmail(input.email))
+    const stored = user ? await this.store.getPasswordHash(user.id) : undefined
+    // Unknown accounts still pay for one hash so response time does not reveal them.
+    const valid = await verifyPassword(input.password, stored ?? (await this.dummy()))
+    return user && stored && valid ? user : null
+  }
+
+  private scrypt(): ScryptParams {
+    return this.options.scrypt ?? DEFAULT_SCRYPT
+  }
+
+  private dummy(): Promise<string> {
+    this.dummyHash ??= hashPassword(randomUUID(), this.scrypt())
+    return this.dummyHash
+  }
+}
+
+export type AuthServiceOptions = {
+  now?: () => Date
+  accessTtlMs?: number
+  refreshTtlMs?: number
+  /** Hard ceiling on a session's life regardless of refreshes. */
+  absoluteTtlMs?: number
+  registrationOpen: boolean
+}
+
+export type IssuedSession = {
+  sessionId: string
+  userId: string
+  accessToken: string
+  accessExpiresAt: string
+  refreshToken: string
+  refreshExpiresAt: string
+}
+
+export type ResolvedAccess = { userId: string; sessionId: string }
+
+const MINUTE = 60_000
+const DAY = 86_400_000
+
+export const DEFAULT_ACCESS_TTL_MS = 15 * MINUTE
+export const DEFAULT_REFRESH_TTL_MS = 30 * DAY
+export const DEFAULT_ABSOLUTE_TTL_MS = 90 * DAY
+
+export function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex')
+}
+
+const newToken = (prefix: string) => `${prefix}_${randomBytes(32).toString('base64url')}`
+
+/**
+ * Vendor-neutral session lifecycle: short-lived opaque access tokens, rotating refresh tokens
+ * with replay detection, immediate server-side revocation. Tokens carry no claims and never
+ * any provider secret; workspace membership is resolved per request from the tenant store.
+ */
+export class AuthService {
+  private readonly now: () => Date
+  private readonly accessTtlMs: number
+  private readonly refreshTtlMs: number
+  private readonly absoluteTtlMs: number
+
+  constructor(
+    readonly identity: IdentityProvider,
+    readonly store: AuthStore,
+    private readonly options: AuthServiceOptions,
+  ) {
+    this.now = options.now ?? (() => new Date())
+    this.accessTtlMs = options.accessTtlMs ?? DEFAULT_ACCESS_TTL_MS
+    this.refreshTtlMs = options.refreshTtlMs ?? DEFAULT_REFRESH_TTL_MS
+    this.absoluteTtlMs = options.absoluteTtlMs ?? DEFAULT_ABSOLUTE_TTL_MS
+  }
+
+  get registrationOpen(): boolean {
+    return this.options.registrationOpen
+  }
+
+  async register(
+    input: { email: string; password: string; displayName: string },
+    client: string,
+  ): Promise<{ user: AuthUser; session: IssuedSession }> {
+    if (!this.options.registrationOpen) throw new AuthError('REGISTRATION_CLOSED')
+    const user = await this.identity.register(input)
+    return { user, session: await this.issueSession(user.id, client) }
+  }
+
+  async login(
+    input: { email: string; password: string },
+    client: string,
+  ): Promise<{ user: AuthUser; session: IssuedSession }> {
+    const user = await this.identity.authenticate(input)
+    if (!user) throw new AuthError('INVALID_CREDENTIALS')
+    return { user, session: await this.issueSession(user.id, client) }
+  }
+
+  async issueSession(userId: string, client: string): Promise<IssuedSession> {
+    const at = this.now()
+    const accessToken = newToken('aat')
+    const refreshToken = newToken('art')
+    const session: StoredSession = {
+      id: `ses_${randomUUID()}`,
+      userId,
+      accessHash: hashToken(accessToken),
+      accessExpiresAt: new Date(at.getTime() + this.accessTtlMs).toISOString(),
+      refreshHash: hashToken(refreshToken),
+      previousRefreshHash: null,
+      refreshExpiresAt: new Date(
+        at.getTime() + Math.min(this.refreshTtlMs, this.absoluteTtlMs),
+      ).toISOString(),
+      client: client.slice(0, 64),
+      createdAt: at.toISOString(),
+      lastUsedAt: at.toISOString(),
+      revokedAt: null,
+      revokedReason: null,
+    }
+    await this.store.insertSession(session)
+    return {
+      sessionId: session.id,
+      userId,
+      accessToken,
+      accessExpiresAt: session.accessExpiresAt,
+      refreshToken,
+      refreshExpiresAt: session.refreshExpiresAt,
+    }
+  }
+
+  async resolveAccess(accessToken: string | undefined): Promise<ResolvedAccess> {
+    if (!accessToken) throw new AuthError('UNAUTHENTICATED')
+    const session = await this.store.findSessionByAccessHash(hashToken(accessToken))
+    if (!session) throw new AuthError('UNAUTHENTICATED')
+    const at = this.now().toISOString()
+    if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
+    if (session.refreshExpiresAt <= at) throw new AuthError('SESSION_EXPIRED')
+    if (session.accessExpiresAt <= at) throw new AuthError('ACCESS_TOKEN_EXPIRED')
+    return { userId: session.userId, sessionId: session.id }
+  }
+
+  async refresh(refreshToken: string | undefined): Promise<IssuedSession> {
+    if (!refreshToken) throw new AuthError('UNAUTHENTICATED')
+    const presented = hashToken(refreshToken)
+    const at = this.now()
+    const session = await this.store.findSessionByRefreshHash(presented)
+    if (!session) {
+      const replayed = await this.store.findSessionByPreviousRefreshHash(presented)
+      if (replayed && !replayed.revokedAt) {
+        await this.store.revokeSession(replayed.id, at.toISOString(), 'refresh_token_reused')
+        throw new AuthError('REFRESH_TOKEN_REUSED')
+      }
+      throw new AuthError(replayed ? 'SESSION_REVOKED' : 'UNAUTHENTICATED')
+    }
+    if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
+    if (session.refreshExpiresAt <= at.toISOString()) throw new AuthError('SESSION_EXPIRED')
+
+    const accessToken = newToken('aat')
+    const nextRefresh = newToken('art')
+    const absoluteEnd = Date.parse(session.createdAt) + this.absoluteTtlMs
+    const rotation = {
+      accessHash: hashToken(accessToken),
+      accessExpiresAt: new Date(at.getTime() + this.accessTtlMs).toISOString(),
+      refreshHash: hashToken(nextRefresh),
+      previousRefreshHash: presented,
+      refreshExpiresAt: new Date(
+        Math.min(at.getTime() + this.refreshTtlMs, absoluteEnd),
+      ).toISOString(),
+      lastUsedAt: at.toISOString(),
+    }
+    if (!(await this.store.rotateSession(session.id, presented, rotation)))
+      throw new AuthError('REFRESH_CONFLICT')
+    return {
+      sessionId: session.id,
+      userId: session.userId,
+      accessToken,
+      accessExpiresAt: rotation.accessExpiresAt,
+      refreshToken: nextRefresh,
+      refreshExpiresAt: rotation.refreshExpiresAt,
+    }
+  }
+
+  /** Revokes the session identified by either token. Unknown tokens are ignored. */
+  async logout(tokens: { accessToken?: string; refreshToken?: string }): Promise<void> {
+    const at = this.now().toISOString()
+    const byAccess = tokens.accessToken
+      ? await this.store.findSessionByAccessHash(hashToken(tokens.accessToken))
+      : undefined
+    const byRefresh = tokens.refreshToken
+      ? await this.store.findSessionByRefreshHash(hashToken(tokens.refreshToken))
+      : undefined
+    const live = [byAccess, byRefresh].filter((s): s is StoredSession => !!s && !s.revokedAt)
+    for (const id of new Set(live.map((s) => s.id)))
+      await this.store.revokeSession(id, at, 'logout')
+  }
+}
