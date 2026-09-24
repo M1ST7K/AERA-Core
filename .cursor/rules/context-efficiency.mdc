@@ -1,0 +1,95 @@
+---
+description: Keep AERA agent context narrow and avoid repeated repository-wide scans
+alwaysApply: true
+---
+
+# AERA context-efficiency rules
+
+AERA is a pnpm monorepo. Do not repeatedly rediscover the entire repository.
+
+## Default retrieval behavior
+
+- Read `.ai/TASK.md`, `.ai/STATE.json` and `.ai/HANDOFF.md` once at the start of a substantial task.
+- Re-read those files only when they changed or when a later decision specifically depends on them.
+- Never begin a scoped task with recursive reads of every app/package.
+- Never enumerate or inspect `node_modules`, build output, Rust `target`, generated migration metadata, binaries or caches.
+- Prefer targeted grep/search terms and exact compiler/test paths over broad directory scans.
+- Use `git diff`, `git status`, changed-file lists and failing-test output to decide what to open next.
+- Do not open every test file just to understand one implementation file.
+- Do not re-open unchanged large files multiple times in the same task unless necessary.
+
+## Phase-first scope
+
+Start with only the directories relevant to the active phase.
+
+### Production auth
+Initial scope:
+- `apps/api/`
+- `apps/desktop/`
+- `packages/db/`
+- `packages/domain/`
+- `packages/contracts/`
+- `packages/api-client/`
+- auth-specific package(s) if present
+
+### Universal REST connector / SSRF / mapping
+Initial scope:
+- `packages/connector-rest/`
+- `packages/connector-sdk/`
+- `packages/connector-testkit/`
+- `packages/integration-runtime/`
+- `packages/ingestion/`
+- `packages/domain/`
+- `packages/contracts/`
+- `apps/api/`
+- `apps/desktop/` only when implementing the wizard/UI
+
+### Sync / persistence
+Initial scope:
+- `packages/integration-runtime/`
+- `packages/ingestion/`
+- `packages/db/`
+- `apps/worker/`
+- relevant connector package
+
+### Dashboard / UI
+Initial scope:
+- `apps/desktop/`
+- `packages/ui/`
+- `packages/api-client/`
+- `packages/contracts/`
+- API/metrics files directly used by the affected screen
+
+Broaden beyond the initial scope only when:
+- an import/dependency requires it;
+- a compiler/test error identifies another package;
+- a documented cross-cutting invariant requires it.
+
+## Test discipline
+
+- During implementation, run the smallest relevant test/project first.
+- Do not run the full monorepo suite after every small edit.
+- Run full `format:check + lint + typecheck + test + contracts + builds` only at phase checkpoints and final verification.
+- Preserve the existing billing-independent verification gate.
+
+## Large files
+
+Treat these as expensive context:
+- `.ai/HANDOFF.md`
+- large UI pages such as `SourceWizard.tsx`
+- `packages/db/src/store.ts`
+- large acceptance/reliability tests
+
+Open only relevant ranges/sections where tooling allows it.
+
+## Non-negotiable
+
+Context efficiency must never justify:
+- skipping required tests;
+- ignoring a security boundary;
+- bypassing tenant isolation;
+- hiding provenance/trust semantics;
+- weakening expected-vs-verified revenue separation;
+- changing the max-3 Business Source invariant.
+
+The goal is less redundant context, not less correctness.
