@@ -67,3 +67,42 @@ export function useSyncConnection() {
     onSuccess: () => client.invalidateQueries(),
   })
 }
+
+export function usePricing() {
+  return useQuery({ queryKey: ['pricing'], queryFn: () => api.pricing() })
+}
+
+export function useBilling() {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['billing', workspace.id],
+    queryFn: () => api.billing(workspace.id),
+  })
+}
+
+export function useCheckout() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: unknown) => api.billingCheckout(workspace.id, body),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['billing'] }),
+  })
+}
+
+export function useBillingCancel() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.billingCancel(workspace.id),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['billing'] }),
+  })
+}
+
+export function useBillingReactivate() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.billingReactivate(workspace.id),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['billing'] }),
+  })
+}

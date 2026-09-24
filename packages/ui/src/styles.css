@@ -382,3 +382,84 @@ body {
     transform: rotate(360deg);
   }
 }
+
+.aera-pricing {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.aera-pricing__card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+}
+
+.aera-pricing__card.is-recommended {
+  border-color: var(--aera-accent);
+  box-shadow: 0 0 0 1px var(--aera-accent-soft);
+}
+
+.aera-pricing__badge {
+  align-self: flex-start;
+  background: var(--aera-accent-soft);
+  color: var(--aera-accent);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.aera-pricing__price {
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+
+.aera-toggle {
+  display: inline-flex;
+  border: 1px solid var(--aera-border);
+  border-radius: 999px;
+  padding: 3px;
+  gap: 2px;
+  background: var(--aera-surface);
+}
+
+.aera-toggle button {
+  border: 0;
+  background: transparent;
+  padding: 6px 12px;
+  border-radius: 999px;
+  color: var(--aera-muted);
+  cursor: pointer;
+}
+
+.aera-toggle button.is-on {
+  background: var(--aera-accent-soft);
+  color: var(--aera-text);
+}
+
+.aera-banner {
+  border: 1px solid var(--aera-border);
+  background: var(--aera-surface);
+  border-radius: var(--aera-radius);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.aera-faq {
+  display: grid;
+  gap: 12px;
+}
+
+.aera-faq h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+@media (max-width: 720px) {
+  .aera-pricing {
+    grid-template-columns: 1fr;
+  }
+}
