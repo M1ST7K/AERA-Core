@@ -638,6 +638,15 @@ export class DrizzleTenantStore implements TenantStore {
           .values(job)
           .onConflictDoUpdate({ target: s.syncJobs.id, set: update })
       },
+      async insertSyncJob(job) {
+        rejectCrossWorkspace(workspaceId, job.workspaceId)
+        const inserted = await db
+          .insert(s.syncJobs)
+          .values(job)
+          .onConflictDoNothing({ target: s.syncJobs.id })
+          .returning({ id: s.syncJobs.id })
+        return inserted.length > 0
+      },
       async getSyncJob(jobId) {
         const [row] = await db
           .select()
@@ -657,19 +666,21 @@ export class DrizzleTenantStore implements TenantStore {
           .orderBy(asc(s.syncJobs.startedAt))
         return rows.map(toSyncJob)
       },
-      async claimSyncJobs(limit, at) {
+      async claimSyncJobs(limit, at, staleRunningBefore) {
         if (limit <= 0) return []
+        const due = and(
+          inArray(s.syncJobs.state, ['queued', 'rate_limited']),
+          or(isNull(s.syncJobs.nextRetryAt), lte(s.syncJobs.nextRetryAt, at)),
+        )
+        const abandoned =
+          staleRunningBefore === undefined
+            ? undefined
+            : and(eq(s.syncJobs.state, 'running'), lte(s.syncJobs.startedAt, staleRunningBefore))
         return db.transaction(async (tx) => {
           const rows = await tx
             .select()
             .from(s.syncJobs)
-            .where(
-              and(
-                W(s.syncJobs),
-                inArray(s.syncJobs.state, ['queued', 'rate_limited']),
-                or(isNull(s.syncJobs.nextRetryAt), lte(s.syncJobs.nextRetryAt, at)),
-              ),
-            )
+            .where(and(W(s.syncJobs), abandoned ? or(due, abandoned) : due))
             .orderBy(asc(s.syncJobs.startedAt))
             .limit(limit)
             .for('update', { skipLocked: true })

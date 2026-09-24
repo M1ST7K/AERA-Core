@@ -58,8 +58,8 @@ export async function enqueueSyncJob(
     durationMs: null,
     errorCode: null,
   }
-  await repo.saveSyncJob(job)
-  return job
+  if (await repo.insertSyncJob(job)) return job
+  return (await repo.getSyncJob(input.id)) ?? job
 }
 
 function contextFor(deps: SyncDeps, connection: Connection): Promise<ConnectorContext> {
@@ -142,11 +142,11 @@ export async function runSync(
   const maxPages = deps.maxPages ?? 10_000
 
   let cursor = kind === 'reconciliation' ? null : job.cursor
-  if (kind === 'initial') cursor = (await connector.startInitialSync(ctx)).cursor
 
   let attempt = 0
   let pages = 0
   try {
+    if (kind === 'initial') cursor = (await connector.startInitialSync(ctx)).cursor
     while (pages < maxPages) {
       let batch
       try {

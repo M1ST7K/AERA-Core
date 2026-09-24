@@ -77,9 +77,15 @@ export interface WorkspaceRepository {
   listAudit(): Promise<AuditEntry[]>
 
   saveSyncJob(job: SyncJob): Promise<void>
+  /** Inserts only if no job with this id exists; returns false when it already existed. */
+  insertSyncJob(job: SyncJob): Promise<boolean>
   getSyncJob(jobId: string): Promise<SyncJob | undefined>
   listSyncJobs(connectionId?: string): Promise<SyncJob[]>
-  claimSyncJobs(limit: number, at: string): Promise<SyncJob[]>
+  /**
+   * Atomically moves due queued/rate-limited jobs to running. Jobs still running since before
+   * `staleRunningBefore` are treated as abandoned by a crashed worker and reclaimed.
+   */
+  claimSyncJobs(limit: number, at: string, staleRunningBefore?: string): Promise<SyncJob[]>
   getCursor(connectionId: string, kind: SyncJobKind): Promise<string | null>
   setCursor(connectionId: string, kind: SyncJobKind, cursor: string | null): Promise<void>
 }
@@ -260,18 +266,28 @@ export class MemoryTenantStore implements TenantStore {
         if (index === -1) d.jobs.push(clone(job))
         else d.jobs[index] = clone(job)
       },
+      insertSyncJob: async (job) => {
+        if (job.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        if (d.jobs.some((j) => j.id === job.id)) return false
+        d.jobs.push(clone(job))
+        return true
+      },
       getSyncJob: async (jobId) => {
         const job = d.jobs.find((j) => j.id === jobId)
         return job ? clone(job) : undefined
       },
       listSyncJobs: async (connectionId) =>
         d.jobs.filter((j) => !connectionId || j.connectionId === connectionId).map(clone),
-      claimSyncJobs: async (limit, at) => {
+      claimSyncJobs: async (limit, at, staleRunningBefore) => {
+        if (limit <= 0) return []
         const due = d.jobs
           .filter(
             (j) =>
-              (j.state === 'queued' || j.state === 'rate_limited') &&
-              (j.nextRetryAt === null || j.nextRetryAt <= at),
+              ((j.state === 'queued' || j.state === 'rate_limited') &&
+                (j.nextRetryAt === null || j.nextRetryAt <= at)) ||
+              (staleRunningBefore !== undefined &&
+                j.state === 'running' &&
+                j.startedAt <= staleRunningBefore),
           )
           .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
           .slice(0, limit)
