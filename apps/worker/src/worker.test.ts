@@ -1,0 +1,67 @@
+import { ConnectorError } from '@aera/connector-sdk'
+import { MemoryTenantStore } from '@aera/ingestion'
+import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID, IntegrationRuntime, provisionDemoWorkspace } from '@aera/integration-runtime'
+import { describe, expect, it } from 'vitest'
+import { JobQueue } from './queue'
+import { JOB_TYPES, scheduleSyncs, syncHandlers, Worker } from './worker'
+
+const noJitter = { random: () => 1, baseMs: 1_000 }
+
+describe('worker queue', () => {
+  it('deduplicates pending jobs by idempotency key', () => {
+    const q = new JobQueue(() => 0)
+    const a = q.enqueue({ type: 't', workspaceId: 'w', payload: {}, idempotencyKey: 'k' })
+    const b = q.enqueue({ type: 't', workspaceId: 'w', payload: {}, idempotencyKey: 'k' })
+    expect(a.id).toBe(b.id)
+    expect(q.list()).toHaveLength(1)
+  })
+
+  it('retries retryable errors with backoff, then dead-letters', async () => {
+    let t = 0
+    const q = new JobQueue(() => t, noJitter)
+    const job = q.enqueue({ type: 'flaky', workspaceId: 'w', payload: {}, idempotencyKey: 'k', maxAttempts: 3 })
+    const worker = new Worker(q, {
+      flaky: async () => {
+        throw new ConnectorError('PROVIDER_UNAVAILABLE', 'down')
+      },
+    })
+    await worker.tick()
+    expect(q.list('queued')[0]?.runAt).toBe(1_000)
+    expect(await worker.tick()).toBe(0)
+    t = 1_000
+    await worker.tick()
+    t = 10_000
+    await worker.tick()
+    expect(q.list('dead_lettered').map((j) => j.id)).toEqual([job.id])
+    expect(q.list('dead_lettered')[0]?.lastError).toBe('PROVIDER_UNAVAILABLE')
+    q.replay(job.id)
+    expect(q.list('queued')).toHaveLength(1)
+  })
+
+  it('does not retry errors that need a human', async () => {
+    const q = new JobQueue(() => 0)
+    q.enqueue({ type: 'auth', workspaceId: 'w', payload: {}, idempotencyKey: 'k' })
+    await new Worker(q, {
+      auth: async () => {
+        throw new ConnectorError('AUTH_EXPIRED', 'expired')
+      },
+    }).tick()
+    expect(q.stats().failed).toBe(1)
+  })
+})
+
+describe('worker sync scheduling', () => {
+  it('schedules one sync per syncable connection per bucket and runs them', async () => {
+    const runtime = new IntegrationRuntime({ store: new MemoryTenantStore() })
+    await provisionDemoWorkspace(runtime, { now: new Date() })
+    const q = new JobQueue(() => Date.now())
+    const first = await scheduleSyncs(q, runtime.store, [DEMO_WORKSPACE_ID], 0, 60_000)
+    const again = await scheduleSyncs(q, runtime.store, [DEMO_WORKSPACE_ID], 1, 60_000)
+    expect(first).toBe(3)
+    expect(again).toBe(0)
+    expect(q.list().every((j) => j.type === JOB_TYPES.incrementalSync)).toBe(true)
+    expect(q.list().map((j) => (j.payload as { connectionId: string }).connectionId)).not.toContain(DEMO_CONNECTIONS.tracking)
+    await new Worker(q, syncHandlers(runtime)).tick()
+    expect(q.stats().succeeded).toBe(3)
+  })
+})

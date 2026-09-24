@@ -11,7 +11,7 @@ import {
 import { buildIdentityGraph } from '@aera/identity'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { evaluateInsights, type Insight } from '@aera/insights'
-import { analyze, type Analysis } from '@aera/metrics'
+import { analyze, type Analysis, type MetricKey } from '@aera/metrics'
 
 export type WorkspaceAnalysis = {
   workspace: Workspace
@@ -39,6 +39,32 @@ export async function resolvePolicy(repo: WorkspaceRepository, connections: Conn
   const stored = await repo.getAuthority()
   if (stored) return stored
   return policyFromSuggestions(repo.workspaceId, suggestAuthority(connections))
+}
+
+/**
+ * Home KPIs are chosen from what the connected sources can support (blueprint §33): the
+ * dashboard never shows a KPI slot whose data cannot exist for this workspace.
+ */
+export function selectHomeKpis(connections: readonly Connection[]): MetricKey[] {
+  const active = connections.filter((c) => c.health.status !== 'disconnected')
+  const has = (pick: (c: Connection) => boolean) => active.some(pick)
+  const payments = has((c) => c.capabilities.payments && c.capabilities.verifiedRevenue)
+  const outcomes = has((c) => c.capabilities.opportunities || c.capabilities.bookings || c.capabilities.orders)
+  const intents = has((c) => c.capabilities.leads || c.capabilities.opportunities || c.capabilities.bookings)
+  const sessions = has((c) => c.capabilities.webSessions)
+  const expected = has((c) => c.capabilities.expectedValue)
+
+  const picks: MetricKey[] = []
+  if (payments) picks.push('verified_paid_revenue')
+  else if (expected) picks.push('expected_revenue')
+  if (outcomes) picks.push('completed_outcomes')
+  if (intents && outcomes) picks.push('lead_to_completed_rate')
+  if (sessions && payments) picks.push('revenue_attribution_coverage')
+  else if (payments && outcomes) picks.push('avg_verified_revenue_per_completed')
+  else if (outcomes) picks.push('cancellation_rate')
+  if (picks.length < 4 && intents) picks.push('new_intents')
+  if (picks.length < 4 && outcomes && !picks.includes('cancellation_rate')) picks.push('cancellation_rate')
+  return picks.slice(0, 4)
 }
 
 /**
