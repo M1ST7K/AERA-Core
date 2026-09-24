@@ -4,13 +4,14 @@ import type { ErrorCode, SyncJob } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
   enqueueSyncJob,
+  leaseHeartbeatMs,
   MemoryTenantStore,
   SyncLeaseLostError,
   type SyncPolicy,
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID, provisionDemoWorkspace } from './demo'
 import { runDueSyncJobs } from './jobs'
 import { IntegrationRuntime } from './runtime'
@@ -415,6 +416,121 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
     }),
     TIMEOUT,
   )
+
+  describe('periodic lease heartbeat', () => {
+    const BEAT = leaseHeartbeatMs(LEASE_MS)
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+    /** Advances wall clock and heartbeat timer together, then waits for the renewal to land. */
+    const beat = async (h: Harness, id: string, expected: (t: number) => string | null) => {
+      h.clock.t += BEAT
+      await vi.advanceTimersByTimeAsync(BEAT)
+      await vi.waitFor(async () =>
+        expect((await h.job(id))?.leaseExpiresAt).toBe(expected(h.clock.t)),
+      )
+    }
+    const claimAt = (h: Harness, leaseOwner: string) => {
+      const at = h.now()
+      return h.repo.claimSyncJobs({
+        limit: 10,
+        at: at.toISOString(),
+        leaseUntil: new Date(at.getTime() + LEASE_MS).toISOString(),
+        leaseOwner,
+      })
+    }
+
+    it('fires well inside the lease, with a sane floor', () => {
+      expect(BEAT).toBe(LEASE_MS / 3)
+      expect(leaseHeartbeatMs(10 * 60_000)).toBe(200_000)
+      expect(leaseHeartbeatMs(2_400)).toBe(1_000)
+      expect(leaseHeartbeatMs(1_500)).toBe(750)
+    })
+
+    it(
+      'keeps the lease of a live worker through one provider call longer than leaseMs',
+      withHarness(async (h) => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        let stolen: SyncJob[] | undefined
+        h.script(async () => {
+          // One provider call spanning 4 heartbeats (> leaseMs); the event loop stays alive.
+          for (let i = 0; i < 4; i += 1)
+            await beat(h, 'slow', (t) => new Date(t + LEASE_MS).toISOString())
+          expect(h.clock.t - T0).toBeGreaterThan(LEASE_MS)
+          stolen = await claimAt(h, 'w2')
+          return page('slow-done')
+        })
+        await h.enqueue('slow')
+        expect(await h.tick('w1')).toBe(1)
+        expect(stolen).toEqual([])
+        expect(h.calls()).toBe(1)
+        expect(await h.job('slow')).toMatchObject({
+          state: 'succeeded',
+          retryCount: 0,
+          leaseOwner: null,
+          leaseExpiresAt: null,
+        })
+        expect(await h.repo.getCursor(CRM, 'incremental')).toBe('slow-done')
+        expect(vi.getTimerCount()).toBe(0)
+      }),
+      TIMEOUT,
+    )
+
+    it(
+      "a heartbeat after reclaim does not extend the new holder's lease and the run stops",
+      withHarness(async (h) => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        await h.repo.setCursor(CRM, 'incremental', 'before')
+        const renew = vi.spyOn(h.repo, 'renewSyncJobLease')
+        let newLease: string | null | undefined
+        h.script(async () => {
+          // w1 missed its beats (e.g. database unreachable); w2 reclaims after expiry.
+          h.clock.t += LEASE_MS + 1
+          const [reclaimed] = await claimAt(h, 'w2')
+          newLease = reclaimed?.leaseExpiresAt
+          h.clock.t += BEAT
+          await vi.advanceTimersByTimeAsync(BEAT)
+          await vi.waitFor(() => expect(renew).toHaveBeenCalledTimes(1))
+          expect(await renew.mock.results[0]!.value).toBe(false)
+          // Lost is sticky: the heartbeat stops instead of retrying.
+          await vi.advanceTimersByTimeAsync(3 * BEAT)
+          expect(renew).toHaveBeenCalledTimes(1)
+          return page('stale-cursor')
+        })
+        await h.enqueue('reclaimed')
+        await h.tick('w1')
+        // The page boundary stopped on the heartbeat's verdict without another renewal.
+        expect(renew).toHaveBeenCalledTimes(1)
+        expect(renew.mock.calls[0]![1]).not.toBe('w2')
+        expect(newLease).toBe(new Date(T0 + 2 * LEASE_MS + 1).toISOString())
+        expect(await h.job('reclaimed')).toMatchObject({
+          state: 'running',
+          leaseOwner: 'w2',
+          leaseExpiresAt: newLease,
+          retryCount: 1,
+        })
+        expect(await h.repo.getCursor(CRM, 'incremental')).toBe('before')
+        expect(vi.getTimerCount()).toBe(0)
+      }),
+      TIMEOUT,
+    )
+
+    it(
+      'clears the heartbeat when the run fails',
+      withHarness(async (h) => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        h.script(() => {
+          expect(vi.getTimerCount()).toBe(1)
+          throw new ConnectorError('PROVIDER_UNAVAILABLE', 'Upstream 503')
+        })
+        await h.enqueue('failing')
+        await h.tick()
+        expect((await h.job('failing'))?.state).toBe('queued')
+        expect(vi.getTimerCount()).toBe(0)
+      }),
+      TIMEOUT,
+    )
+  })
 
   it(
     'a stalled worker that lost its lease cannot overwrite the new holder or move the cursor',
