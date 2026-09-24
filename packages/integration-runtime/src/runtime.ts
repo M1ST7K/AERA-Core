@@ -101,17 +101,24 @@ export class IntegrationRuntime {
       health: { status: 'syncing', errorCount: 0 },
       createdAt: at,
     }
-    await this.vault.put(
-      repo,
-      {
-        workspaceId: repo.workspaceId,
-        connectionId: connection.id,
-        providerKey: connection.providerKey,
-      },
-      input.credentials,
-      at,
-    )
+    // The encrypted credential row has an FK to the connection. Persist the parent first,
+    // then roll it back if secret persistence fails so a half-configured integration is never left.
     await repo.saveConnection(connection)
+    try {
+      await this.vault.put(
+        repo,
+        {
+          workspaceId: repo.workspaceId,
+          connectionId: connection.id,
+          providerKey: connection.providerKey,
+        },
+        input.credentials,
+        at,
+      )
+    } catch (error) {
+      await repo.removeConnection(connection.id).catch(() => undefined)
+      throw error
+    }
     this.bindConnector(connection.id, input.connector)
     await repo.appendAudit({
       id: randomUUID(),
