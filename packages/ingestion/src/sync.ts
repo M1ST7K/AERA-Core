@@ -13,8 +13,9 @@ import { emptyStats, ingestEvents, type IngestStats } from './pipeline'
 import { ActiveSyncJobExistsError, type WorkspaceRepository } from './repository'
 
 /**
- * Durable retry policy for sync jobs. The lease is renewed after every page, so it only has
- * to outlast one provider call plus ingestion of one page.
+ * Durable retry policy for sync jobs. While a job executes, its lease is renewed after every
+ * page and by a periodic heartbeat, so a live worker keeps it even through a slow provider
+ * call; a dead worker stops renewing and the lease expires.
  */
 export type SyncPolicy = {
   /** Executions of one job before a transient failure or repeated abandonment dead-letters it. */
@@ -34,6 +35,51 @@ export class SyncLeaseLostError extends Error {
   constructor(readonly jobId: string) {
     super('Sync job lease lost')
     this.name = 'SyncLeaseLostError'
+  }
+}
+
+const MIN_HEARTBEAT_MS = 1_000
+
+/** Heartbeat period: a third of the lease, at least 1 s, and never above half the lease. */
+export function leaseHeartbeatMs(leaseMs: number): number {
+  return Math.min(Math.max(MIN_HEARTBEAT_MS, Math.floor(leaseMs / 3)), Math.floor(leaseMs / 2))
+}
+
+type LeaseHeartbeat = { readonly lost: boolean; stop: () => Promise<void> }
+
+/**
+ * Renews the persisted lease on a timer. The timer only extends a lease this run still owns
+ * (`renew` is fenced on the lease owner); it never decides ownership. Once a renewal reports the
+ * lease gone, `lost` stays true and the timer stops.
+ */
+function startLeaseHeartbeat(
+  intervalMs: number,
+  renew: () => Promise<boolean>,
+  onError: (error: unknown) => void,
+): LeaseHeartbeat {
+  let lost = false
+  let inflight: Promise<void> | undefined
+  const timer = setInterval(() => {
+    if (lost || inflight) return
+    inflight = renew()
+      .then((owned) => {
+        if (owned) return
+        lost = true
+        clearInterval(timer)
+      }, onError)
+      .finally(() => {
+        inflight = undefined
+      })
+  }, intervalMs)
+  ;(timer as { unref?: () => void }).unref?.()
+  return {
+    get lost() {
+      return lost
+    },
+    stop: async () => {
+      clearInterval(timer)
+      await inflight
+    },
   }
 }
 
@@ -159,10 +205,11 @@ function classifyFailure(
  * path records job state, cursor and connection health (blueprint §26).
  *
  * The job is held under a lease for the whole run. Without `queuedJob` a new job is created
- * under a fresh lease; with it, the job must already be claimed. The lease is renewed after
- * every provider page and every job write is fenced on it, so if this run stalls past its
- * lease and another worker reclaims the job, this run stops with SyncLeaseLostError instead
- * of overwriting the new holder's state.
+ * under a fresh lease; with it, the job must already be claimed. The lease is renewed by a
+ * heartbeat while the run executes and after every provider page, and every renewal and job
+ * write is fenced on the lease owner. If this run still loses the lease (event loop blocked,
+ * database unreachable) and another worker reclaims the job, it stops with SyncLeaseLostError
+ * at the next page, cursor or outcome boundary instead of overwriting the new holder's state.
  */
 export async function runSync(
   deps: SyncDeps,
@@ -170,7 +217,7 @@ export async function runSync(
   kind: Exclude<SyncJobKind, 'webhook'>,
   queuedJob?: SyncJob,
 ): Promise<SyncOutcome> {
-  const { repo, connector, now } = deps
+  const { repo, now } = deps
   const policy: SyncPolicy = { ...DEFAULT_SYNC_POLICY, ...deps.policy }
   const connection = await repo.getConnection(connectionId)
   if (!connection) throw new Error('Connection not found in workspace')
@@ -223,10 +270,50 @@ export async function runSync(
     const inserted = await repo.insertSyncJobUnlessPending(job)
     if (!inserted.created) throw new ActiveSyncJobExistsError(inserted.job.id)
   }
+  const heartbeat = startLeaseHeartbeat(
+    leaseHeartbeatMs(policy.leaseMs),
+    async () => {
+      const until = leaseUntil()
+      const owned = await repo.renewSyncJobLease(job.id, leaseOwner, until)
+      if (owned) job.leaseExpiresAt = until
+      return owned
+    },
+    // A failed renewal is retried on the next beat; the persisted lease stays authoritative.
+    (error) =>
+      deps.logger.warn('sync lease heartbeat failed', {
+        jobId: job.id,
+        error: error instanceof Error ? error.name : 'unknown',
+      }),
+  )
+  try {
+    return await executeLeasedSync(deps, policy, connection, kind, job, leaseOwner, heartbeat)
+  } finally {
+    await heartbeat.stop()
+  }
+}
+
+async function executeLeasedSync(
+  deps: SyncDeps,
+  policy: SyncPolicy,
+  connection: Connection,
+  kind: Exclude<SyncJobKind, 'webhook'>,
+  job: SyncJob,
+  leaseOwner: string,
+  heartbeat: LeaseHeartbeat,
+): Promise<SyncOutcome> {
+  const { repo, connector, now } = deps
+  const connectionId = connection.id
+  const startedAt = new Date(job.startedAt)
+  const leaseUntil = () => new Date(now().getTime() + policy.leaseMs).toISOString()
+  const assertLease = () => {
+    if (heartbeat.lost) throw new SyncLeaseLostError(job.id)
+  }
   const renewLease = async () => {
-    job.leaseExpiresAt = leaseUntil()
-    if (!(await repo.renewSyncJobLease(job.id, leaseOwner, job.leaseExpiresAt)))
+    assertLease()
+    const until = leaseUntil()
+    if (!(await repo.renewSyncJobLease(job.id, leaseOwner, until)))
       throw new SyncLeaseLostError(job.id)
+    job.leaseExpiresAt = until
   }
 
   const stats = emptyStats()
@@ -254,6 +341,7 @@ export async function runSync(
       )
       accumulate(stats, pageStats)
       cursor = batch.nextCursor
+      assertLease()
       if (kind !== 'reconciliation') await repo.setCursor(connectionId, cursorKind, cursor)
       if (!batch.hasMore) break
     }
@@ -273,6 +361,8 @@ export async function runSync(
     )
   } catch (error) {
     if (error instanceof SyncLeaseLostError) throw error
+    // The new holder owns the job's outcome and the connection's health from here on.
+    assertLease()
     const code = isConnectorError(error) ? error.code : 'SYNC_FAILED'
     const outcome = classifyFailure(error, code, job.retryCount + 1, policy, now())
     job.state = outcome.state
@@ -317,6 +407,8 @@ export async function runSync(
   job.duplicates = stats.duplicates
   job.finishedAt = now().toISOString()
   job.durationMs = now().getTime() - startedAt.getTime()
+  await heartbeat.stop()
+  assertLease()
   job.leaseExpiresAt = null
   job.leaseOwner = null
   if (!(await repo.updateLeasedSyncJob(job, leaseOwner))) throw new SyncLeaseLostError(job.id)
