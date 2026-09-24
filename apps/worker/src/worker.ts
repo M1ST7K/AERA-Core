@@ -1,3 +1,4 @@
+import type { BillingService } from '@aera/billing'
 import type { Connection } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore } from '@aera/ingestion'
 import { runDueSyncJobs, type IntegrationRuntime } from '@aera/integration-runtime'
@@ -103,18 +104,31 @@ export async function scheduleDurableSyncs(
   workspaceIds: readonly string[],
   now: number,
   intervalMs: number,
+  billing?: BillingService,
 ): Promise<number> {
   const bucket = Math.floor(now / intervalMs)
   let enqueued = 0
-  const at = new Date(now).toISOString()
+  const at = new Date(now)
+  const atIso = at.toISOString()
   for (const workspaceId of workspaceIds) {
+    if (billing) {
+      const account = await billing.getAccount(workspaceId, at)
+      if (account && !account.exempt) {
+        const overview = await billing.overview(workspaceId, at, {
+          users: 1,
+          crmUsed: 0,
+          activeAutomations: 0,
+        })
+        if (overview && !overview.entitlements.writesAllowed) continue
+      }
+    }
     const repo = await store.forWorkspace(workspaceId)
     for (const connection of (await repo.listConnections()).filter(syncable)) {
       const { created } = await enqueueSyncJob(repo, {
         id: `scheduled:${connection.id}:${bucket}`,
         connectionId: connection.id,
         kind: 'incremental',
-        at,
+        at: atIso,
       })
       if (created) enqueued += 1
     }

@@ -9,6 +9,7 @@
     "start": "tsx src/main.ts"
   },
   "dependencies": {
+    "@aera/billing": "workspace:*",
     "@aera/connector-sdk": "workspace:*",
     "@aera/db": "workspace:*",
     "@aera/domain": "workspace:*",
