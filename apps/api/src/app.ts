@@ -16,7 +16,7 @@ import type {
   TrackingAcceptedDto,
 } from '@aera/contracts'
 import { roleAllows, type WorkspaceRole } from '@aera/domain'
-import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
+import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import { Hono, type Context } from 'hono'
@@ -333,8 +333,23 @@ export function createApp(options: ApiOptions) {
     if (!connection.capabilities.polling && !connection.capabilities.incrementalSync) {
       throw new HttpError(400, 'SYNC_NOT_SUPPORTED', 'errors.syncNotSupported')
     }
-    const { job } = await options.runtime.sync(repo, connection.id, 'incremental')
-    return c.json({ jobId: job.id, state: job.state })
+    const at = now().toISOString()
+    const job = await enqueueSyncJob(repo, {
+      id: `manual_${randomUUID()}`,
+      connectionId: connection.id,
+      kind: 'incremental',
+      at,
+    })
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: c.get('userId'),
+      action: 'manual_sync',
+      targetType: 'connection',
+      targetId: connection.id,
+      at,
+      details: { jobId: job.id },
+    })
+    return c.json({ jobId: job.id, state: job.state }, 202)
   })
 
   // Provider webhooks: authenticated by signature, never by session.
