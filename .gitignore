@@ -18,3 +18,4 @@ apps/desktop/src-tauri/gen/schemas/
 *.p12
 *.key
 *.pem
+.pglite/
