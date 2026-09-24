@@ -11,6 +11,7 @@ import {
   type ConnectionCategory,
   type ConnectionKind,
   type MappingProfile,
+  type SyncJob,
 } from '@aera/domain'
 import {
   ingestEvents,
@@ -209,8 +210,9 @@ export class IntegrationRuntime {
     repo: WorkspaceRepository,
     connectionId: string,
     kind: 'initial' | 'incremental' | 'reconciliation' = 'incremental',
+    queuedJob?: SyncJob,
   ) {
-    return runSync(await this.depsFor(repo, connectionId), connectionId, kind)
+    return runSync(await this.depsFor(repo, connectionId), connectionId, kind, queuedJob)
   }
 
   async webhook(repo: WorkspaceRepository, connectionId: string, request: WebhookRequest) {
