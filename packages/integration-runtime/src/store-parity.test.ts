@@ -105,7 +105,8 @@ describe('Postgres tenant store (PGlite)', () => {
     const before = (await repo.listRecords()).length
     const crm = buildDemoDataset({ now: NOW }).crm
     runtime.bindConnector(DEMO_CONNECTIONS.crm, createMockCrmConnector(crm))
-    runtime.vault.put(
+    await runtime.vault.put(
+      repo,
       {
         workspaceId: DEMO_WORKSPACE_ID,
         connectionId: DEMO_CONNECTIONS.crm,
