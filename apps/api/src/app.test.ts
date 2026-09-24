@@ -307,6 +307,52 @@ describe('api: tracking intake', () => {
     expect(limiter.allow('spoofed-c')).toBe(false)
   })
 
+  it('without persisted site configuration (production), tracking intake stays closed', async () => {
+    const app = createApp({
+      runtime: ctx.runtime,
+      sessions: ctx.sessions,
+      users: new Map(),
+      trackingSites: new Map(),
+      corsOrigins: [],
+    })
+    const res = await app.request('/v1/tracking/collect', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://client-site.example' },
+      body: JSON.stringify({ siteKey: ctx.dataset.siteKey, events: [event('after-restart')] }),
+    })
+    expect(res.status).toBe(400)
+  })
+
+  it('a site with an empty origin allowlist accepts no origin', async () => {
+    const app = createApp({
+      runtime: ctx.runtime,
+      sessions: ctx.sessions,
+      users: new Map(),
+      trackingSites: new Map([
+        [
+          ctx.dataset.siteKey,
+          {
+            workspaceId: DEMO_WORKSPACE_ID,
+            connectionId: DEMO_CONNECTIONS.tracking,
+            allowedOrigins: [],
+          },
+        ],
+      ]),
+      corsOrigins: [],
+    })
+    for (const headers of [
+      { 'content-type': 'application/json', origin: 'https://client-site.example' },
+      { 'content-type': 'application/json' },
+    ]) {
+      const res = await app.request('/v1/tracking/collect', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ siteKey: ctx.dataset.siteKey, events: [event('open-1')] }),
+      })
+      expect(res.status).toBe(403)
+    }
+  })
+
   it('rejects unknown site keys', async () => {
     const res = await ctx.app.request('/v1/tracking/collect', {
       method: 'POST',

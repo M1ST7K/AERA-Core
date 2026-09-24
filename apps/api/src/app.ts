@@ -66,10 +66,14 @@ const MAX_TRACKING_EVENTS = 50
 export type ApiOptions = {
   runtime: IntegrationRuntime
   users: ReadonlyMap<string, { displayName: string }>
-  /** Maps a public tracking site key to the tracking connection that owns it. */
+  /**
+   * Maps a public tracking site key to the tracking connection that owns it. Unknown keys are
+   * rejected and a site with an empty allowlist accepts no origin, so an empty map (production
+   * until persistent site configuration exists) keeps tracking intake closed.
+   */
   trackingSites: ReadonlyMap<
     string,
-    { workspaceId: string; connectionId: string; allowedOrigins?: readonly string[] }
+    { workspaceId: string; connectionId: string; allowedOrigins: readonly string[] }
   >
   corsOrigins: readonly string[]
   /** When set, POST /auth/demo-session issues a session for this user (demo builds only). */
@@ -417,7 +421,7 @@ export function createApp(options: ApiOptions) {
     if (!siteKey || !site || !Array.isArray(body?.events))
       throw new HttpError(400, 'INVALID_TRACKING_BATCH', 'errors.invalidTracking')
     const origin = c.req.header('origin')
-    if (site.allowedOrigins?.length && (!origin || !site.allowedOrigins.includes(origin)))
+    if (!origin || !site.allowedOrigins.includes(origin))
       throw new HttpError(403, 'TRACKING_ORIGIN_FORBIDDEN', 'errors.trackingOrigin')
     if (
       !trackingSiteLimiter.allow(siteKey) ||

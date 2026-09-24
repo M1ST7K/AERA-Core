@@ -95,6 +95,8 @@ export async function bootstrapProductionApi(options: {
     now,
     sessions,
     users: new Map(),
+    // Tracking intake stays disabled in production until site keys and origin allowlists are
+    // persisted; an in-memory map would silently change which sites are accepted on restart.
     trackingSites: new Map(),
     corsOrigins: options.corsOrigins,
   })
