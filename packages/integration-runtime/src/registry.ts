@@ -1,5 +1,11 @@
+import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
+import {
+  GENERIC_ENTITY_TYPES,
+  GENERIC_WEBHOOK_KEY,
+  createGenericWebhookConnector,
+} from '@aera/connector-generic-webhook'
 import type { ConnectorDefinition } from '@aera/connector-sdk'
-import type { Connection } from '@aera/domain'
+import { CAPABILITY_FOR_TYPE, type Connection } from '@aera/domain'
 
 export type ConnectorFactory = (connection: Connection) => ConnectorDefinition
 
@@ -42,4 +48,17 @@ export class ConnectorRegistry {
   keys(): string[] {
     return [...this.factories.keys()].sort()
   }
+}
+
+
+export function createBuiltinConnectorRegistry(): ConnectorRegistry {
+  const registry = new ConnectorRegistry().registerDefinition(aeraTrackingConnector)
+  registry.register(GENERIC_WEBHOOK_KEY, (connection) =>
+    createGenericWebhookConnector({
+      entityTypes: GENERIC_ENTITY_TYPES.filter(
+        (type) => connection.capabilities[CAPABILITY_FOR_TYPE[type]],
+      ),
+    }),
+  )
+  return registry
 }
