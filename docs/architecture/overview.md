@@ -99,9 +99,12 @@ The rules are enforced by `no-restricted-imports` in `eslint.config.js`. CI fail
 
 ## Runtime topology (MVP)
 
-- `apps/api`: Node, Hono, `127.0.0.1:8787` by default. The demo workspace is provisioned at boot
-  through the real connector pipeline (`AERA_STORE=memory|pglite`).
-- `apps/worker`: interval scheduler plus a job queue with backoff and a dead-letter list; health
-  endpoint on `:8788`.
+- `apps/api`: Node, Hono, `127.0.0.1:8787` by default. Outside production the demo workspace is
+  provisioned at boot through the real connector pipeline; in production (`AERA_ENV=production`)
+  it runs on PostgreSQL with no demo data. Manual sync persists a `sync_jobs` row and returns 202.
+- `apps/worker`: schedules one incremental job per connection per interval into `sync_jobs` and
+  executes claimed jobs (`FOR UPDATE SKIP LOCKED`); jobs left running past a lease are reclaimed.
+  Connectors are rebuilt after restart from the stored `providerKey` via `ConnectorRegistry`.
+  Health endpoint on `:8788`.
 - `apps/desktop`: Tauri 2 shell that talks to the API over HTTPS. The CSP allows only the API
   origin.

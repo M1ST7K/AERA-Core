@@ -62,8 +62,10 @@ pnpm dev:api                  # API on http://localhost:8787/v1 with the demo wo
 pnpm tauri dev                # desktop app (or `pnpm dev:desktop` for the browser at :1420)
 ```
 
-Set `AERA_STORE=pglite` to run the API on in-process PostgreSQL with real migrations instead of
-the in-memory store. Set `DATABASE_URL` to use an external PostgreSQL for `pnpm db:migrate`.
+Locally the API and worker run the demo on an in-memory store. `AERA_ENV=production` switches to
+PostgreSQL (`DATABASE_URL`, `AERA_CREDENTIALS_KEY` required), disables all demo provisioning and
+refuses to start if either is missing; unknown `AERA_ENV` values are rejected. See
+[docs/runbooks/local-development.md](docs/runbooks/local-development.md).
 
 ## Scripts
 

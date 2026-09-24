@@ -9,14 +9,15 @@ pnpm tauri dev        # desktop window; Vite dev server on :1420
 ```
 
 `pnpm dev:worker` starts the sync worker (health on `:8788`). The demo API performs the initial
-sync itself, so the worker is optional locally.
+sync and executes manual syncs in-process, so the worker is optional locally.
 
-## Store
+## Environments
 
-| `AERA_STORE`       | Behaviour                                                       |
-| ------------------ | --------------------------------------------------------------- |
-| `memory` (default) | In-memory tenant store, reset on restart                        |
-| `pglite`           | In-process PostgreSQL, migrations applied on start (`.pglite/`) |
+| `AERA_ENV`                            | Behaviour                                                                                                                        |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| unset, `local`, `development`, `test` | Fictional demo workspace in an in-memory store, demo sessions enabled                                                            |
+| `production`                          | Requires `DATABASE_URL` and `AERA_CREDENTIALS_KEY`; no demo data, no demo sessions; sync jobs are executed only by `apps/worker` |
+| anything else                         | API and worker refuse to start                                                                                                   |
 
 `pnpm db:migrate` applies migrations to `DATABASE_URL`, or to PGlite at `AERA_PGLITE_DIR`
 (default `.pglite`) when `DATABASE_URL` is empty.
