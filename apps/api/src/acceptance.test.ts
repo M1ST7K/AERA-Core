@@ -7,6 +7,7 @@ import type {
   DashboardDto,
   MappingImpactDto,
   MappingUpdatedDto,
+  ConnectionMutationDto,
   MeDto,
   MetricDto,
   RestDraftDto,
@@ -615,7 +616,57 @@ describe('v0.1 acceptance: two REST sources, durable sync, restart, revenue sepa
     expect(history.body.mappingHistory.map((m) => m.version)).toEqual([1, 2])
   })
 
-  it('10. no provider credential appears in any API response or in plaintext in the database', async () => {
+  it('10. full field-mapping edit previews, confirms, versions and reprocesses', async () => {
+    const detail = await call<ConnectionDetailDto>(
+      api.app,
+      'GET',
+      `/workspaces/${workspace.id}/connections/${sourceA.connection.id}`,
+      { token: session.accessToken },
+    )
+    const fieldMaps = structuredClone(detail.body.mapping!.fieldMaps)
+    fieldMaps['deals'] = { ...fieldMaps['deals'], label: { path: 'id' } }
+    const body = { fieldMaps, statusMaps: detail.body.mapping!.statusMaps }
+    const preview = await call<MappingImpactDto>(
+      api.app,
+      'POST',
+      `/workspaces/${workspace.id}/connections/${sourceA.connection.id}/mapping/preview`,
+      { token: session.accessToken, body },
+    )
+    expect(preview.body.changes).toContainEqual({
+      scope: 'field',
+      resourceOrType: 'deals',
+      field: 'label',
+      before: null,
+      after: '{"path":"id"}',
+    })
+    expect(preview.body.changesHistoricalSemantics).toBe(true)
+    const saved = await call<MappingUpdatedDto>(
+      api.app,
+      'PUT',
+      `/workspaces/${workspace.id}/connections/${sourceA.connection.id}/mapping`,
+      {
+        token: session.accessToken,
+        body: {
+          ...body,
+          baseVersion: detail.body.mapping!.version,
+          confirmHistoricalChange: true,
+        },
+      },
+    )
+    expect(saved.body.version).toBe(detail.body.mapping!.version + 1)
+    expect(saved.body.reprocessJobId).toBeTruthy()
+    await runWorker(workspace.id)
+    const after = await call<ConnectionDetailDto>(
+      api.app,
+      'GET',
+      `/workspaces/${workspace.id}/connections/${sourceA.connection.id}`,
+      { token: session.accessToken },
+    )
+    expect(after.body.mapping!.fieldMaps['deals']?.label).toEqual({ path: 'id' })
+    expect(after.body.mappingHistory.at(-1)?.version).toBe(saved.body.version)
+  })
+
+  it('11. no provider credential appears in any API response or in plaintext in the database', async () => {
     for (const body of responses) {
       expect(body).not.toContain(CRM_TOKEN)
       expect(body).not.toContain(PAY_KEY)
@@ -635,5 +686,121 @@ describe('v0.1 acceptance: two REST sources, durable sync, restart, revenue sepa
       expect(JSON.stringify(request.headers)).not.toContain(session.accessToken)
       expect(request.headers.cookie).toBeUndefined()
     }
+  })
+
+  it('12. rotating credentials recovers an Action Required source', async () => {
+    const repo = await api.runtime.store.forWorkspace(workspace.id)
+    const current = (await repo.getConnection(sourceA.connection.id))!
+    await api.runtime.vault.put(
+      repo,
+      {
+        workspaceId: workspace.id,
+        connectionId: current.id,
+        providerKey: current.providerKey,
+      },
+      { token: 'expired-token' },
+      new Date().toISOString(),
+    )
+    await call(api.app, 'POST', `/workspaces/${workspace.id}/connections/${current.id}/sync`, {
+      token: session.accessToken,
+    })
+    await runWorker(workspace.id)
+    const broken = await call<ConnectionDetailDto>(
+      api.app,
+      'GET',
+      `/workspaces/${workspace.id}/connections/${current.id}`,
+      { token: session.accessToken },
+    )
+    expect(broken.body.connection.syncState).toBe('action_required')
+
+    const rotated = await call<ConnectionMutationDto>(
+      api.app,
+      'PUT',
+      `/workspaces/${workspace.id}/connections/${current.id}/credentials`,
+      { token: session.accessToken, body: { secrets: { token: CRM_TOKEN } } },
+    )
+    expect(rotated.status).toBe(200)
+    expect(rotated.body.connection.status).toBe('syncing')
+    expect(rotated.body.jobId).toBeTruthy()
+    const rawCredential = await api.runtime.vault.raw(repo, {
+      workspaceId: workspace.id,
+      connectionId: current.id,
+    })
+    expect(rawCredential?.rotatedAt).toBeTruthy()
+    await runWorker(workspace.id)
+    expect((await repo.getConnection(current.id))?.health.status).toBe('healthy')
+  })
+
+  it('13. config editing, explicit recovery and disconnect are complete lifecycle operations', async () => {
+    const repo = await api.runtime.store.forWorkspace(workspace.id)
+    const detail = await call<ConnectionDetailDto>(
+      api.app,
+      'GET',
+      `/workspaces/${workspace.id}/connections/${sourceA.connection.id}`,
+      { token: session.accessToken },
+    )
+    const resources = detail.body.source!.resources.map((r, i) =>
+      i === 0 ? { ...r, pageSize: 25 } : r,
+    )
+    const updated = await call<ConnectionMutationDto>(
+      api.app,
+      'PUT',
+      `/workspaces/${workspace.id}/connections/${sourceA.connection.id}/config`,
+      {
+        token: session.accessToken,
+        body: {
+          displayName: 'CRM Updated',
+          connection: { baseUrl: detail.body.source!.baseUrl, auth: { kind: 'bearer' } },
+          resources,
+        },
+      },
+    )
+    expect(updated.status).toBe(200)
+    expect(updated.body.connection.displayName).toBe('CRM Updated')
+    expect(updated.body.jobId).toBeTruthy()
+    await runWorker(workspace.id)
+
+    const current = (await repo.getConnection(sourceA.connection.id))!
+    await repo.saveConnection({
+      ...current,
+      health: {
+        ...current.health,
+        status: 'action_required',
+        errorCount: 1,
+        lastErrorCode: 'AUTH_EXPIRED',
+      },
+    })
+    const recovered = await call<ConnectionMutationDto>(
+      api.app,
+      'POST',
+      `/workspaces/${workspace.id}/connections/${sourceA.connection.id}/recover`,
+      { token: session.accessToken, body: {} },
+    )
+    expect(recovered.body.connection.status).toBe('syncing')
+    expect(recovered.body.jobId).toBeTruthy()
+    await runWorker(workspace.id)
+    expect((await repo.getConnection(sourceA.connection.id))?.health.status).toBe('healthy')
+
+    const disconnected = await call(
+      api.app,
+      'DELETE',
+      `/workspaces/${workspace.id}/connections/${sourceB.connection.id}`,
+      { token: session.accessToken },
+    )
+    expect(disconnected.status).toBe(204)
+    expect(
+      await api.runtime.vault.raw(repo, {
+        workspaceId: workspace.id,
+        connectionId: sourceB.connection.id,
+      }),
+    ).toBeUndefined()
+    const list = await call<ConnectionsDto>(
+      api.app,
+      'GET',
+      `/workspaces/${workspace.id}/connections`,
+      { token: session.accessToken },
+    )
+    expect(list.body.businessSlots).toEqual({ used: 1, max: 3 })
+    expect(list.body.connections.map((c) => c.id)).not.toContain(sourceB.connection.id)
   })
 })

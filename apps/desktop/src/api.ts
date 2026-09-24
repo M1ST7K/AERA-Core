@@ -2,7 +2,26 @@ import { ApiError, createApiClient } from '@aera/api-client'
 import type { AuthSessionDto, UserDto } from '@aera/contracts'
 import { clearRefreshToken, loadRefreshToken, saveRefreshToken } from './secure-store'
 
-export const API_URL: string = import.meta.env.VITE_AERA_API_URL ?? 'http://127.0.0.1:8787/v1'
+const configuredApiUrl = import.meta.env.VITE_AERA_API_URL
+const officialRelease = import.meta.env.VITE_AERA_RELEASE === '1'
+
+function resolveApiUrl(): string {
+  const raw = configuredApiUrl ?? 'http://127.0.0.1:8787/v1'
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error('VITE_AERA_API_URL must be an absolute URL')
+  }
+  if (officialRelease) {
+    const localHosts = new Set(['localhost', '127.0.0.1', '::1'])
+    if (!configuredApiUrl || url.protocol !== 'https:' || localHosts.has(url.hostname))
+      throw new Error('Official AERA releases require an explicit non-local HTTPS API URL')
+  }
+  return raw.replace(/\/$/, '')
+}
+
+export const API_URL: string = resolveApiUrl()
 export const APP_CLIENT = `desktop/${import.meta.env.VITE_AERA_VERSION ?? '0.1.0'}`
 
 export type SignedOutReason = 'expired' | 'revoked' | 'logged_out' | 'unavailable'
@@ -129,5 +148,10 @@ export async function openDemo(): Promise<void> {
 
 export async function logout(): Promise<void> {
   await api.logout(refreshToken).catch(() => undefined)
+  await signOut('logged_out')
+}
+
+export async function disableAccount(): Promise<void> {
+  await api.disableAccount()
   await signOut('logged_out')
 }

@@ -58,6 +58,7 @@ export const users = pgTable('users', {
   email: text('email').notNull().unique(),
   displayName: text('display_name').notNull(),
   createdAt: tstz('created_at').notNull().defaultNow(),
+  disabledAt: tstz('disabled_at'),
 })
 
 /** First-party password identity adapter. Only a memory-hard hash is stored. */

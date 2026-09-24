@@ -25,5 +25,10 @@ describe('worker configuration', () => {
     expect(
       loadWorkerConfig({ AERA_REST_EGRESS_ALLOWLIST: '127.0.0.1:9100' }).restEgress.allowlist,
     ).toEqual(['127.0.0.1:9100'])
+    expect(
+      loadWorkerConfig({
+        AERA_REST_EGRESS_NAT64_PREFIXES: '2606:4700:1234:5678::/64',
+      }).restEgress.nat64Prefixes,
+    ).toEqual(['2606:4700:1234:5678::/64'])
   })
 })

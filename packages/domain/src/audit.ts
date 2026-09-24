@@ -2,6 +2,7 @@ export const AUDIT_ACTIONS = [
   'login',
   'logout',
   'connection_created',
+  'connection_config_changed',
   'connection_removed',
   'credential_changed',
   'mapping_changed',

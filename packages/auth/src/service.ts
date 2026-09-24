@@ -48,6 +48,7 @@ export class PasswordIdentityProvider implements IdentityProvider {
       email,
       displayName,
       createdAt: (this.options.now?.() ?? new Date()).toISOString(),
+      disabledAt: null,
     }
     await this.store.createPasswordUser(user, await hashPassword(input.password, this.scrypt()))
     return user
@@ -59,7 +60,8 @@ export class PasswordIdentityProvider implements IdentityProvider {
     const stored = user ? await this.store.getPasswordHash(user.id) : undefined
     // Unknown accounts still pay for one hash so response time does not reveal them.
     const valid = await verifyPassword(input.password, stored ?? (await this.dummy()))
-    return user && stored && valid ? user : null
+    // Disabled accounts deliberately look like bad credentials to unauthenticated callers.
+    return user && stored && valid && !user.disabledAt ? user : null
   }
 
   private scrypt(): ScryptParams {
@@ -150,6 +152,8 @@ export class AuthService {
   }
 
   async issueSession(userId: string, client: string): Promise<IssuedSession> {
+    const user = await this.store.getUser(userId)
+    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
     const at = this.now()
     const accessToken = newToken('aat')
     const refreshToken = newToken('art')
@@ -184,6 +188,8 @@ export class AuthService {
     if (!accessToken) throw new AuthError('UNAUTHENTICATED')
     const session = await this.store.findSessionByAccessHash(hashToken(accessToken))
     if (!session) throw new AuthError('UNAUTHENTICATED')
+    const user = await this.store.getUser(session.userId)
+    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
     const at = this.now().toISOString()
     if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
     if (session.refreshExpiresAt <= at) throw new AuthError('SESSION_EXPIRED')
@@ -204,6 +210,8 @@ export class AuthService {
       }
       throw new AuthError(replayed ? 'SESSION_REVOKED' : 'UNAUTHENTICATED')
     }
+    const user = await this.store.getUser(session.userId)
+    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
     if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
     if (session.refreshExpiresAt <= at.toISOString()) throw new AuthError('SESSION_EXPIRED')
 
@@ -230,6 +238,12 @@ export class AuthService {
       refreshToken: nextRefresh,
       refreshExpiresAt: rotation.refreshExpiresAt,
     }
+  }
+
+  /** Disables an account and invalidates every desktop session immediately. */
+  async disableUser(userId: string): Promise<void> {
+    if (!(await this.store.disableUser(userId, this.now().toISOString())))
+      throw new AuthError('UNAUTHENTICATED')
   }
 
   /** Revokes the session identified by either token. Unknown tokens are ignored. */

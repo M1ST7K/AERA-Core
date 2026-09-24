@@ -2,7 +2,7 @@ import { ApiError } from '@aera/api-client'
 import { Card, useI18n } from '@aera/ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { API_URL, api } from '../api'
+import { API_URL, api, disableAccount } from '../api'
 import { hasSecureStore } from '../secure-store'
 import { useWorkspace } from '../state'
 import { PageHeader } from './common'
@@ -23,6 +23,7 @@ export function SettingsPage() {
   const [expected, setExpected] = useState(workspace.expectedBusinessSources ?? 1)
   const [error, setError] = useState<string | undefined>()
   const [saved, setSaved] = useState(false)
+  const [disabling, setDisabling] = useState(false)
   useEffect(() => {
     void appVersion()
       .then(setVersion)
@@ -90,6 +91,24 @@ export function SettingsPage() {
       <Card>
         <p className="note">{t('settings.security')}</p>
       </Card>
+      {!workspace.isDemo && (
+        <Card title={t('settings.accountDanger')}>
+          <p className="aera-muted note">{t('settings.disableAccountHint')}</p>
+          <button
+            type="button"
+            className="aera-button aera-button--secondary"
+            disabled={disabling}
+            onClick={() => {
+              if (!window.confirm(t('settings.disableAccountConfirm'))) return
+              setDisabling(true)
+              void disableAccount().catch(() => setDisabling(false))
+            }}
+            data-testid="disable-account"
+          >
+            {t('settings.disableAccount')}
+          </button>
+        </Card>
+      )}
     </div>
   )
 }

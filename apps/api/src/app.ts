@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { AuthError, type AuthService, type AuthUser, type IssuedSession } from '@aera/auth'
+import {
+  AuthError,
+  normalizeEmail,
+  type AuthService,
+  type AuthUser,
+  type IssuedSession,
+} from '@aera/auth'
 import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tracking'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
@@ -164,6 +170,10 @@ export function createApp(options: ApiOptions) {
   const auth = options.auth
   const store: TenantStore = options.runtime.store
   const loginLimiter = new RateLimiter(now, 10, 15 * 60_000)
+  // Registration performs memory-hard password hashing. Bound both repeated-email abuse and
+  // random-email CPU exhaustion; the global ceiling cannot be bypassed with spoofed headers.
+  const registrationEmailLimiter = new RateLimiter(now, 5, 15 * 60_000)
+  const registrationGlobalLimiter = new RateLimiter(now, 30, 5 * 60_000, 1)
   const trackingLimiter = new RateLimiter(now, 600, 60_000)
   const trackingSiteLimiter = new RateLimiter(now, 6_000, 60_000)
   const startedAt = now().getTime()
@@ -294,9 +304,15 @@ export function createApp(options: ApiOptions) {
 
   app.post('/auth/register', async (c) => {
     const body = await jsonObject(c)
+    const email = stringField(body, 'email', { max: 254 })!
+    if (
+      !registrationGlobalLimiter.allow('all') ||
+      !registrationEmailLimiter.allow(normalizeEmail(email))
+    )
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const { user, session } = await auth.register(
       {
-        email: stringField(body, 'email', { max: 254 })!,
+        email,
         password: stringField(body, 'password', { max: 256 })!,
         displayName: stringField(body, 'displayName', { max: 120 })!,
       },
@@ -355,6 +371,12 @@ export function createApp(options: ApiOptions) {
       user: { id: userId, email: user?.email ?? null, displayName: user?.displayName ?? userId },
       workspaces,
     })
+  })
+
+  app.delete('/me', async (c) => {
+    const userId = await requireUser(c)
+    await auth.disableUser(userId)
+    return c.body(null, 204)
   })
 
   app.post('/workspaces', async (c) => {

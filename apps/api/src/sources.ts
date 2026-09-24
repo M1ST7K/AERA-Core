@@ -24,6 +24,7 @@ import { isConnectorError } from '@aera/connector-sdk'
 import type {
   ActivatedSourceDto,
   ConnectionDetailDto,
+  ConnectionMutationDto,
   LinkRuleDto,
   MappingImpactDto,
   MappingUpdatedDto,
@@ -89,6 +90,40 @@ function storedConfig(connection: Connection): RestConfig {
   if (connection.providerKey !== REST_CONNECTOR_KEY || !parsed.ok)
     throw new HttpError(400, 'NOT_A_REST_SOURCE', 'errors.notRestSource')
   return parsed.value
+}
+
+function sameResourceIdentity(before: RestConfig, after: RestConfig): boolean {
+  if (before.resources.length !== after.resources.length) return false
+  const next = new Map(after.resources.map((r) => [r.key, r.entityType]))
+  return before.resources.every((r) => next.get(r.key) === r.entityType)
+}
+
+/** Marks a repaired source runnable again and durably queues the verification sync. */
+async function enqueueRecovery(
+  repo: WorkspaceRepository,
+  connection: Connection,
+  deps: SourceRouteDeps,
+  kind: 'initial' | 'incremental' | 'reconciliation' = 'incremental',
+) {
+  const { lastErrorCode: _lastErrorCode, ...previousHealth } = connection.health
+  const recovered: Connection = {
+    ...connection,
+    health: {
+      ...previousHealth,
+      status: 'syncing',
+      errorCount: 0,
+    },
+  }
+  await repo.saveConnection(recovered)
+  const at = deps.now().toISOString()
+  const { job } = await enqueueSyncJob(repo, {
+    id: `recovery_${randomUUID()}`,
+    connectionId: connection.id,
+    kind,
+    at,
+  })
+  deps.onSyncEnqueued?.(repo.workspaceId)
+  return { connection: recovered, job }
 }
 
 /** Records whose meaning would change under the new mapping version. */
@@ -319,6 +354,189 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     })
   })
 
+  app.put('/workspaces/:workspaceId/connections/:connectionId/credentials', async (c) => {
+    const { repo, body } = await probe(c)
+    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const config = storedConfig(connection)
+    const parsed = parseRestSecrets(config.auth, body['secrets'])
+    if (!parsed.ok)
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', parsed.errors)
+    const credentials = secretsForVault(parsed.value)
+    const first = config.resources[0]
+    if (!first) throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
+    await createRestClient({ config, policy }).fetchPage(first, credentials, null).catch(draftError)
+    const at = now().toISOString()
+    await runtime.vault.put(
+      repo,
+      {
+        workspaceId: repo.workspaceId,
+        connectionId: connection.id,
+        providerKey: connection.providerKey,
+      },
+      credentials,
+      at,
+    )
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: c.get('userId'),
+      action: 'credential_changed',
+      targetType: 'connection',
+      targetId: connection.id,
+      at,
+      details: {},
+    })
+    const recovery = await enqueueRecovery(repo, connection, deps)
+    return c.json<ConnectionMutationDto>({
+      connection: connectionDto(recovery.connection, await repo.listRecords(), now(), recovery.job),
+      jobId: recovery.job.id,
+    })
+  })
+
+  app.put('/workspaces/:workspaceId/connections/:connectionId/config', async (c) => {
+    const { repo, body } = await probe(c)
+    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const currentConfig = storedConfig(connection)
+    const rawConnection = body['connection']
+    if (!rawConnection || typeof rawConnection !== 'object' || Array.isArray(rawConnection))
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { connection: 'INVALID' })
+    const connectionInput = { ...(rawConnection as Record<string, unknown>) }
+    if (!Object.prototype.hasOwnProperty.call(connectionInput, 'staticHeaders'))
+      connectionInput['staticHeaders'] = currentConfig.staticHeaders
+    const parsedConfig = parseRestConfig({ ...connectionInput, resources: body['resources'] })
+    if (!parsedConfig.ok)
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', parsedConfig.errors)
+    if (!sameResourceIdentity(currentConfig, parsedConfig.value))
+      throw new HttpError(422, 'RESOURCE_IDENTITY_IMMUTABLE', 'errors.resourceIdentityImmutable')
+    const displayName = typeof body['displayName'] === 'string' ? body['displayName'].trim() : ''
+    if (!displayName || displayName.length > 80)
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', {
+        displayName: 'REQUIRED',
+      })
+    const mapping = await repo.getMapping(connection.id)
+    if (!mapping) throw new HttpError(409, 'MAPPING_MISSING', 'errors.mappingMissing')
+    const storedCredentials = await runtime.vault.get(repo, {
+      workspaceId: repo.workspaceId,
+      connectionId: connection.id,
+    })
+    const rawSecrets = body['secrets'] === undefined ? storedCredentials : body['secrets']
+    const parsedSecrets = parseRestSecrets(parsedConfig.value.auth, rawSecrets)
+    if (!parsedSecrets.ok)
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', parsedSecrets.errors)
+    const draft = await validateRestDraft(
+      {
+        connection: connectionInput,
+        resources: body['resources'],
+        secrets: parsedSecrets.value,
+        fieldMaps: mapping.fieldMaps ?? {},
+        statusMaps: mapping.statusMaps,
+      },
+      { policy },
+    ).catch(draftError)
+    if (!draft.valid)
+      throw new HttpError(
+        422,
+        'MAPPING_INVALID',
+        'errors.mappingInvalid',
+        Object.fromEntries(
+          draft.issues
+            .filter((i) => i.severity === 'error')
+            .map((i) => [`${i.resource}.${i.field}`, i.code]),
+        ),
+      )
+    const at = now().toISOString()
+    if (body['secrets'] !== undefined)
+      await runtime.vault.put(
+        repo,
+        {
+          workspaceId: repo.workspaceId,
+          connectionId: connection.id,
+          providerKey: connection.providerKey,
+        },
+        secretsForVault(parsedSecrets.value),
+        at,
+      )
+    const updated: Connection = {
+      ...connection,
+      displayName,
+      accountDescriptor: new URL(draft.config.baseUrl).host,
+      config: draft.config as unknown as Record<string, unknown>,
+      capabilities: draft.capabilities,
+    }
+    await repo.saveConnection(updated)
+    runtime.bindConnector(
+      updated.id,
+      createRestConnector({ config: draft.config, capabilities: draft.capabilities, policy }),
+    )
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: c.get('userId'),
+      action: 'connection_config_changed',
+      targetType: 'connection',
+      targetId: updated.id,
+      at,
+      details: { credentialsRotated: body['secrets'] !== undefined },
+    })
+    const recovery = await enqueueRecovery(repo, updated, deps, 'initial')
+    return c.json<ConnectionMutationDto>({
+      connection: connectionDto(recovery.connection, await repo.listRecords(), now(), recovery.job),
+      jobId: recovery.job.id,
+    })
+  })
+
+  app.post('/workspaces/:workspaceId/connections/:connectionId/recover', async (c) => {
+    const { repo } = await probe(c)
+    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const config = storedConfig(connection)
+    const mapping = await repo.getMapping(connection.id)
+    if (!mapping) throw new HttpError(409, 'MAPPING_MISSING', 'errors.mappingMissing')
+    const credentials = await runtime.vault.get(repo, {
+      workspaceId: repo.workspaceId,
+      connectionId: connection.id,
+    })
+    const draft = await validateRestDraft(
+      {
+        connection: {
+          baseUrl: config.baseUrl,
+          auth: config.auth,
+          staticHeaders: config.staticHeaders,
+        },
+        resources: config.resources,
+        secrets: credentials,
+        fieldMaps: mapping.fieldMaps ?? {},
+        statusMaps: mapping.statusMaps,
+      },
+      { policy },
+    ).catch(draftError)
+    if (!draft.valid) throw new HttpError(422, 'MAPPING_INVALID', 'errors.mappingInvalid')
+    runtime.bindConnector(
+      connection.id,
+      createRestConnector({ config, capabilities: draft.capabilities, policy }),
+    )
+    const at = now().toISOString()
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: c.get('userId'),
+      action: 'manual_sync',
+      targetType: 'connection',
+      targetId: connection.id,
+      at,
+      details: { recovery: true },
+    })
+    const recovery = await enqueueRecovery(repo, connection, deps)
+    return c.json<ConnectionMutationDto>({
+      connection: connectionDto(recovery.connection, await repo.listRecords(), now(), recovery.job),
+      jobId: recovery.job.id,
+    })
+  })
+
+  app.delete('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
+    const { repo } = await access(c, 'admin')
+    const connection = await restConnection(repo, c.req.param('connectionId'))
+    storedConfig(connection)
+    await runtime.removeConnection(repo, connection.id, c.get('userId'))
+    return c.body(null, 204)
+  })
+
   /** Impact of a proposed mapping version, checked against a fresh sample with stored credentials. */
   const impactOf = async (
     repo: WorkspaceRepository,
@@ -391,8 +609,16 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
             .map((i) => [`${i.resource}.${i.field}`, i.code]),
         ),
       )
-    if (impact.changes.length === 0)
-      return c.json<MappingUpdatedDto>({ version: current.version, reprocessJobId: null })
+    if (impact.changes.length === 0) {
+      const recovery =
+        connection.health.status === 'action_required'
+          ? await enqueueRecovery(repo, connection, deps)
+          : null
+      return c.json<MappingUpdatedDto>({
+        version: current.version,
+        reprocessJobId: recovery?.job.id ?? null,
+      })
+    }
     if (impact.changesHistoricalSemantics && body['confirmHistoricalChange'] !== true)
       throw new HttpError(
         409,
@@ -409,21 +635,17 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       requiredFields: requiredFieldsFor(config, next.fieldMaps),
     }
     await runtime.saveMapping(repo, profile, actorId)
-    await repo.saveConnection({
+    const updatedConnection: Connection = {
       ...connection,
       capabilities: restCapabilities(config, next.fieldMaps),
-    })
+    }
+    await repo.saveConnection(updatedConnection)
     let reprocessJobId: string | null = null
     if (impact.changesHistoricalSemantics) {
       const at = now().toISOString()
       // Bounded reprocessing: a full scan of the history window re-normalizes under the new
       // version (the mapping version is part of each record's provider version).
-      const { job } = await enqueueSyncJob(repo, {
-        id: `reprocess_${randomUUID()}`,
-        connectionId: connection.id,
-        kind: 'initial',
-        at,
-      })
+      const { job } = await enqueueRecovery(repo, updatedConnection, deps, 'initial')
       reprocessJobId = job.id
       await repo.appendAudit({
         id: randomUUID(),
@@ -440,7 +662,8 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
           jobId: job.id,
         },
       })
-      deps.onSyncEnqueued?.(repo.workspaceId)
+    } else if (connection.health.status === 'action_required') {
+      reprocessJobId = (await enqueueRecovery(repo, updatedConnection, deps)).job.id
     }
     return c.json<MappingUpdatedDto>({ version: profile.version, reprocessJobId })
   })

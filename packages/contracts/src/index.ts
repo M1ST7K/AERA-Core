@@ -285,6 +285,16 @@ export type ActivatedSourceDto = {
   jobState: SyncJobState
 }
 
+export type RotateRestCredentialsDto = { secrets: RestSecretsDto }
+export type UpdateRestSourceDto = {
+  displayName: string
+  connection: RestConnectionDto
+  resources: RestResourceDto[]
+  /** Required when the authentication scheme changes; otherwise omitted to preserve credentials. */
+  secrets?: RestSecretsDto
+}
+export type ConnectionMutationDto = { connection: ConnectionDto; jobId: string | null }
+
 export type MappingChangeDto = {
   scope: 'field' | 'status'
   resourceOrType: string

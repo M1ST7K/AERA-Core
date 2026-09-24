@@ -49,6 +49,8 @@ describe('address classification', () => {
     ['::ffff:10.0.0.1', 'private'],
     ['64:ff9b::a9fe:a9fe', 'forbidden'],
     ['64:ff9b::127.0.0.1', 'loopback'],
+    ['64:ff9b:1::1', 'forbidden'],
+    ['64:ff9b:1:abcd::1', 'forbidden'],
     ['::127.0.0.1', 'loopback'],
     ['8.8.8.8', 'public'],
     ['172.32.0.1', 'public'],
@@ -56,6 +58,27 @@ describe('address classification', () => {
     ['not-an-ip', 'forbidden'],
   ])('%s is %s', (ip, expected) => {
     expect(classifyAddress(ip)).toBe(expected)
+  })
+})
+
+describe('configured RFC 6052 NAT64 prefixes', () => {
+  it.each([
+    ['2606:4700::/32', '2606:4700:a9fe:a9fe::'],
+    ['2606:4700:1200::/40', '2606:4700:12a9:fea9:fe::'],
+    ['2606:4700:1234::/48', '2606:4700:1234:a9fe:a9:fe00::'],
+    ['2606:4700:1234:5600::/56', '2606:4700:1234:56a9:fe:a9fe::'],
+    ['2606:4700:1234:5678::/64', '2606:4700:1234:5678:a9:fea9:fe00:0'],
+    ['2606:4700:1234:5678:9abc:def0::/96', '2606:4700:1234:5678:9abc:def0:a9fe:a9fe'],
+  ])('%s blocks embedded metadata IPv4', (prefix, address) => {
+    expect(classifyAddress(address, [prefix])).toBe('forbidden')
+  })
+
+  it('keeps public embedded IPv4 public', () => {
+    expect(
+      classifyAddress('2606:4700:1234:5678:9abc:def0:808:808', [
+        '2606:4700:1234:5678:9abc:def0::/96',
+      ]),
+    ).toBe('public')
   })
 })
 
@@ -103,9 +126,14 @@ describe('URL policy (SSRF)', () => {
     expect(denial('https://metadata.google.internal/', metadata)).toBe('HOST_NOT_ALLOWED')
   })
 
-  it('rejects malformed allowlist entries', () => {
+  it('rejects malformed allowlist and NAT64 prefix entries', () => {
     expect(() => parseEgressAllowlist('*')).toThrow()
     expect(() => parseEgressAllowlist('http://x:1')).toThrow()
+    expect(() => parseEgressAllowlist(undefined, '2606:4700::/36')).toThrow()
+    expect(() => parseEgressAllowlist(undefined, '2606:4700::1/32')).toThrow()
+    expect(parseEgressAllowlist(undefined, '2606:4700:1234:5678::/64').nat64Prefixes).toEqual([
+      '2606:4700:1234:5678::/64',
+    ])
   })
 })
 
@@ -162,6 +190,15 @@ describe('connect-time enforcement', () => {
       expect(error, JSON.stringify(answer)).toBeInstanceOf(RestHttpError)
       expect((error as RestHttpError).failure).toBe('EGRESS_BLOCKED')
     }
+  })
+
+  it('blocks metadata hidden inside the deployment NAT64 prefix during DNS lookup', async () => {
+    const policy = parseEgressAllowlist(undefined, '2606:4700:1234:5678:9abc:def0::/96')
+    const error = await get('https://dns64.example/v1/customers', policy, async () => [
+      { address: '2606:4700:1234:5678:9abc:def0:a9fe:a9fe', family: 6 },
+    ])
+    expect(error).toBeInstanceOf(RestHttpError)
+    expect((error as RestHttpError).failure).toBe('EGRESS_BLOCKED')
   })
 
   it('follows same-origin redirects only', async () => {

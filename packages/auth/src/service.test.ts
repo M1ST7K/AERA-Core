@@ -146,6 +146,19 @@ describe('auth service', () => {
     expect((await restarted.resolveAccess(restored.accessToken)).userId).toBe(user.id)
   })
 
+  it('disabling an account revokes access, refresh and future password login', async () => {
+    const { auth, store } = setup()
+    const { user, session } = await auth.register(OWNER, 'desktop')
+    await auth.disableUser(user.id)
+    expect((await store.getUser(user.id))?.disabledAt).toBeTruthy()
+    await expectAuthError(auth.resolveAccess(session.accessToken), 'ACCOUNT_DISABLED')
+    await expectAuthError(auth.refresh(session.refreshToken), 'ACCOUNT_DISABLED')
+    await expectAuthError(
+      auth.login({ email: OWNER.email, password: OWNER.password }, 'desktop'),
+      'INVALID_CREDENTIALS',
+    )
+  })
+
   it('concurrent refreshes of one token let exactly one win', async () => {
     const { auth } = setup()
     const { session } = await auth.register(OWNER, 'desktop')

@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+dist
+**/dist
+build
+coverage
+.git
+.github
+.pglite
+*.log
+.env
+.env.*
+apps/desktop
+apps/tracking
+**/target

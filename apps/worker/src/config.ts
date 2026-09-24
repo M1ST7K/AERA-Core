@@ -22,7 +22,10 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
   const environment = env['AERA_ENV'] ?? 'local'
   if (!KNOWN_ENVIRONMENTS.includes(environment))
     throw new Error(`Unknown AERA_ENV "${environment}"; refusing to start with demo data`)
-  const restEgress = parseEgressAllowlist(env['AERA_REST_EGRESS_ALLOWLIST'])
+  const restEgress = parseEgressAllowlist(
+    env['AERA_REST_EGRESS_ALLOWLIST'],
+    env['AERA_REST_EGRESS_NAT64_PREFIXES'],
+  )
   const syncIntervalMs = Number(env['AERA_SYNC_INTERVAL_MS'] ?? 5 * 60_000)
   if (!Number.isInteger(syncIntervalMs) || syncIntervalMs < 30_000)
     throw new Error('AERA_SYNC_INTERVAL_MS must be an integer of at least 30000')

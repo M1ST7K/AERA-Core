@@ -1,0 +1,78 @@
+name: aera-production
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    env_file: /etc/aera/aera.env
+    environment:
+      POSTGRES_DB: aera
+      POSTGRES_USER: aera
+    volumes:
+      - aera_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aera -d aera"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [aera]
+
+  migrate:
+    image: ${AERA_IMAGE:-aera-app:local}
+    env_file: /etc/aera/aera.env
+    command: ["pnpm", "db:migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    networks: [aera]
+
+  api:
+    image: ${AERA_IMAGE:-aera-app:local}
+    restart: unless-stopped
+    env_file: /etc/aera/aera.env
+    ports:
+      - "127.0.0.1:8787:8787"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    networks: [aera]
+
+  worker:
+    image: ${AERA_IMAGE:-aera-app:local}
+    restart: unless-stopped
+    env_file: /etc/aera/aera.env
+    command: ["pnpm", "--filter", "@aera/worker", "start"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8788/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    networks: [aera]
+
+networks:
+  aera:
+    driver: bridge
+
+volumes:
+  aera_pgdata:

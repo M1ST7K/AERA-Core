@@ -4,7 +4,7 @@ import { parseRestConfig, parseRestSecrets, resourceUrl } from './config'
 import { createRestConnector, restCapabilities } from './connector'
 import { diffMappings, requiredFieldsFor, validateMapping } from './mapping'
 import { parseFieldMaps, parseStatusMaps } from './mapping-input'
-import { toMinorUnits } from './money'
+import { currencyExponent, toMinorUnits } from './money'
 import { discoverFields, parsePath, readPath } from './paths'
 import { DraftError, fetchRestSample, testRestConnection, validateRestDraft } from './probe'
 
@@ -127,6 +127,62 @@ describe('paths and money', () => {
     expect(toMinorUnits('12.5', 'minor', 'RUB')).toBeUndefined()
     expect(toMinorUnits('abc', 'major', 'RUB')).toBeUndefined()
     expect(toMinorUnits({ value: 1 }, 'major', 'RUB')).toBeUndefined()
+  })
+
+  it('covers every current ISO 4217 exceptional minor-unit exponent', () => {
+    const zero = [
+      'BIF',
+      'CLP',
+      'DJF',
+      'GNF',
+      'ISK',
+      'JPY',
+      'KMF',
+      'KRW',
+      'PYG',
+      'RWF',
+      'UGX',
+      'UYI',
+      'VND',
+      'VUV',
+      'XAF',
+      'XOF',
+      'XPF',
+    ]
+    const three = ['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND']
+    for (const code of zero) expect(currencyExponent(code), code).toBe(0)
+    for (const code of three) expect(currencyExponent(code), code).toBe(3)
+    expect(currencyExponent('CLF')).toBe(4)
+    expect(currencyExponent('UYW')).toBe(4)
+    expect(currencyExponent('USD')).toBe(2)
+    expect(currencyExponent('XAD')).toBe(2)
+    expect(currencyExponent('XCG')).toBe(2)
+    expect(currencyExponent('ZWG')).toBe(2)
+    // Removed and made-up codes must not silently fall back to two decimals.
+    expect(currencyExponent('BGN')).toBeUndefined()
+    expect(currencyExponent('ZZZ')).toBeUndefined()
+    expect(toMinorUnits('1', 'major', 'BGN')).toBeUndefined()
+    expect(toMinorUnits('1', 'major', 'ZZZ')).toBeUndefined()
+    for (const code of [
+      'XAG',
+      'XAU',
+      'XBA',
+      'XBB',
+      'XBC',
+      'XBD',
+      'XDR',
+      'XPD',
+      'XPT',
+      'XSU',
+      'XTS',
+      'XUA',
+      'XXX',
+    ]) {
+      expect(currencyExponent(code), code).toBeUndefined()
+      expect(toMinorUnits('1', 'major', code), code).toBeUndefined()
+    }
+    expect(toMinorUnits('1.23456', 'major', 'CLF')).toBe(12_346)
+    expect(toMinorUnits('1.6', 'major', 'UYI')).toBe(2)
   })
 
   it('discovers scalar fields with presence and truncated examples', () => {

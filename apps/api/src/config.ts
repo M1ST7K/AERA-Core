@@ -63,7 +63,10 @@ export function loadApiConfig(env: Env): ApiConfig {
     throw new ConfigError('AERA_API_PORT must be a TCP port')
   let restEgress: EgressPolicy
   try {
-    restEgress = parseEgressAllowlist(env['AERA_REST_EGRESS_ALLOWLIST'])
+    restEgress = parseEgressAllowlist(
+      env['AERA_REST_EGRESS_ALLOWLIST'],
+      env['AERA_REST_EGRESS_NAT64_PREFIXES'],
+    )
   } catch (error) {
     throw new ConfigError((error as Error).message)
   }

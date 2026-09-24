@@ -10,8 +10,9 @@ import { useConnection, useSyncConnection } from '../queries'
 import { useWorkspace } from '../state'
 import { PageHeader, QueryView, SyncStateBadge } from './common'
 import { FieldError } from './form'
+import { SourceManagement } from './SourceManagement'
 
-function StatusMappingEditor({
+function MappingEditor({
   connectionId,
   version,
   fieldMaps,
@@ -26,6 +27,7 @@ function StatusMappingEditor({
   const { workspace } = useWorkspace()
   const client = useQueryClient()
   const [draft, setDraft] = useState<StatusMapsDto>(statusMaps)
+  const [fieldText, setFieldText] = useState(() => JSON.stringify(fieldMaps, null, 2))
   const [impact, setImpact] = useState<MappingImpactDto | null>(null)
   const [confirmed, setConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -39,6 +41,18 @@ function StatusMappingEditor({
   const types = [
     ...new Set([...Object.keys(draft), ...Object.keys(impact?.validation.statuses ?? {})]),
   ]
+
+  const fieldDraft = () => {
+    try {
+      const value: unknown = JSON.parse(fieldText)
+      if (value && typeof value === 'object' && !Array.isArray(value))
+        return value as typeof fieldMaps
+    } catch {
+      // handled below
+    }
+    setError('errors.invalidMappingJson')
+    return null
+  }
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true)
@@ -54,18 +68,25 @@ function StatusMappingEditor({
 
   const preview = () =>
     run(async () => {
+      const fields = fieldDraft()
+      if (!fields) return
       setConfirmed(false)
       setSaved(null)
       setImpact(
-        await api.previewMapping(workspace.id, connectionId, { fieldMaps, statusMaps: draft }),
+        await api.previewMapping(workspace.id, connectionId, {
+          fieldMaps: fields,
+          statusMaps: draft,
+        }),
       )
     })
 
   const save = () =>
     run(async () => {
+      const fields = fieldDraft()
+      if (!fields) return
       const result = await api.updateMapping(workspace.id, connectionId, {
         baseVersion: version,
-        fieldMaps,
+        fieldMaps: fields,
         statusMaps: draft,
         confirmHistoricalChange: confirmed,
       })
@@ -80,6 +101,21 @@ function StatusMappingEditor({
 
   return (
     <div className="form">
+      <details className="advanced" open>
+        <summary>{t('mapping.fieldMaps')}</summary>
+        <p className="aera-muted note">{t('mapping.fieldMapsHint')}</p>
+        <textarea
+          rows={14}
+          value={fieldText}
+          onChange={(e) => {
+            setFieldText(e.target.value)
+            setImpact(null)
+            setSaved(null)
+          }}
+          spellCheck={false}
+          data-testid="field-mapping-json"
+        />
+      </details>
       {types.map((type) => (
         <table className="aera-table" key={type}>
           <thead>
@@ -271,6 +307,7 @@ export function ConnectionDetailPage() {
                 </Card>
               )}
             </div>
+            {d.source && canManage && <SourceManagement connection={c} source={d.source} />}
             <Card title={t('detail.jobs')}>
               <table className="aera-table" data-testid="jobs">
                 <thead>
@@ -314,7 +351,7 @@ export function ConnectionDetailPage() {
                     .join('; ')}
                 </p>
                 {canManage ? (
-                  <StatusMappingEditor
+                  <MappingEditor
                     key={d.mapping.version}
                     connectionId={c.id}
                     version={d.mapping.version}

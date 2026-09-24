@@ -20,7 +20,7 @@ export class HttpError extends Error {
 
 const AUTH_STATUS: Record<AuthErrorCode, HttpStatus> = {
   INVALID_CREDENTIALS: 401,
-  EMAIL_TAKEN: 409,
+  EMAIL_TAKEN: 400,
   INVALID_EMAIL: 400,
   WEAK_PASSWORD: 400,
   INVALID_DISPLAY_NAME: 400,
@@ -31,9 +31,13 @@ const AUTH_STATUS: Record<AuthErrorCode, HttpStatus> = {
   REFRESH_TOKEN_REUSED: 401,
   REFRESH_CONFLICT: 401,
   REGISTRATION_CLOSED: 403,
+  ACCOUNT_DISABLED: 401,
 }
 
 export function httpErrorFromAuth(error: AuthError): HttpError {
+  // A public registration response must not reveal whether an address already exists.
+  if (error.code === 'EMAIL_TAKEN')
+    return new HttpError(400, 'REGISTRATION_FAILED', 'errors.auth.REGISTRATION_FAILED')
   return new HttpError(AUTH_STATUS[error.code], error.code, `errors.auth.${error.code}`)
 }
 

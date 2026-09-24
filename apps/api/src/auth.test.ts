@@ -155,6 +155,41 @@ describe('auth over HTTP (PostgreSQL)', () => {
     expect(after.body.error.code).toBe('SESSION_REVOKED')
   })
 
+  it('does not expose duplicate-email registration and rate-limits repeated attempts', async () => {
+    await register(api.app, 'private@example.com')
+    const duplicate = (await register(api.app, 'PRIVATE@example.com')) as unknown as {
+      status: number
+      body: ApiErrorDto
+    }
+    expect(duplicate.status).toBe(400)
+    expect(duplicate.body.error.code).toBe('REGISTRATION_FAILED')
+    expect(JSON.stringify(duplicate.body)).not.toContain('EMAIL_TAKEN')
+    for (let i = 0; i < 3; i++) await register(api.app, 'private@example.com')
+    const limited = (await register(api.app, 'private@example.com')) as unknown as {
+      status: number
+      body: ApiErrorDto
+    }
+    expect(limited.status).toBe(429)
+    expect(limited.body.error.code).toBe('RATE_LIMITED')
+  })
+
+  it('disabling the current account revokes every session and blocks login', async () => {
+    const { body: session } = await register(api.app, 'disabled@example.com')
+    expect((await call(api.app, 'DELETE', '/me', { token: session.accessToken })).status).toBe(204)
+    const access = await call<ApiErrorDto>(api.app, 'GET', '/me', { token: session.accessToken })
+    expect(access.status).toBe(401)
+    expect(access.body.error.code).toBe('ACCOUNT_DISABLED')
+    const refresh = await call<ApiErrorDto>(api.app, 'POST', '/auth/refresh', {
+      body: { refreshToken: session.refreshToken },
+    })
+    expect(refresh.status).toBe(401)
+    expect(refresh.body.error.code).toBe('ACCOUNT_DISABLED')
+    const login = await call<ApiErrorDto>(api.app, 'POST', '/auth/login', {
+      body: { email: 'disabled@example.com', password: 'long enough password' },
+    })
+    expect(login.body.error.code).toBe('INVALID_CREDENTIALS')
+  })
+
   it('logout revokes both tokens', async () => {
     const { body: session } = await register(api.app, 'logout@example.com')
     expect(

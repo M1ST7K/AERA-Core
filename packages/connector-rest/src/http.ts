@@ -59,6 +59,7 @@ const systemResolve = (hostname: string) =>
  */
 function guardedLookup(
   allowlisted: boolean,
+  policy: EgressPolicy,
   resolve: (hostname: string) => Promise<LookupAddress[]>,
 ): LookupFunction {
   return (hostname, options, callback) => {
@@ -66,7 +67,7 @@ function guardedLookup(
       (addresses) => {
         try {
           if (addresses.length === 0) throw new EgressError('ADDRESS_NOT_ALLOWED')
-          for (const a of addresses) assertAddressAllowed(a.address, allowlisted)
+          for (const a of addresses) assertAddressAllowed(a.address, allowlisted, policy)
         } catch (error) {
           callback(error as NodeJS.ErrnoException, '', 0)
           return
@@ -97,7 +98,7 @@ function once(
   const options: RequestOptions = {
     method: 'GET',
     headers: { ...input.headers, 'accept-encoding': 'identity', connection: 'close' },
-    lookup: guardedLookup(allowlisted, input.resolve ?? systemResolve),
+    lookup: guardedLookup(allowlisted, input.policy, input.resolve ?? systemResolve),
     agent: false,
   }
   const send = url.protocol === 'https:' ? httpsRequest : httpRequest

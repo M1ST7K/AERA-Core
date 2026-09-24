@@ -5,6 +5,7 @@ import type {
   AuthConfigDto,
   AuthSessionDto,
   ConnectionDetailDto,
+  ConnectionMutationDto,
   ConnectionsDto,
   CreateWorkspaceDto,
   DashboardDto,
@@ -24,8 +25,10 @@ import type {
   RestTestResultDto,
   RestValidationDto,
   RevenueDto,
+  RotateRestCredentialsDto,
   SourcesDto,
   UpdateMappingDto,
+  UpdateRestSourceDto,
   UpdateWorkspaceDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
@@ -137,6 +140,7 @@ export function createApiClient(options: ApiClientOptions) {
       send<void>('/auth/logout', post(refreshToken ? { refreshToken } : {}), true),
     demoSession: () => publicRequest<AuthSessionDto>('/auth/demo-session', post({})),
     me: () => request<MeDto>('/me'),
+    disableAccount: () => request<void>('/me', { method: 'DELETE' }),
 
     createWorkspace: (body: CreateWorkspaceDto) =>
       request<WorkspaceSummaryDto>('/workspaces', post(body)),
@@ -166,6 +170,24 @@ export function createApiClient(options: ApiClientOptions) {
         `${conn(workspaceId, connectionId)}/sync`,
         post({}),
       ),
+    rotateRestCredentials: (
+      workspaceId: string,
+      connectionId: string,
+      body: RotateRestCredentialsDto,
+    ) =>
+      request<ConnectionMutationDto>(`${conn(workspaceId, connectionId)}/credentials`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+    updateRestSource: (workspaceId: string, connectionId: string, body: UpdateRestSourceDto) =>
+      request<ConnectionMutationDto>(`${conn(workspaceId, connectionId)}/config`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+    recoverConnection: (workspaceId: string, connectionId: string) =>
+      request<ConnectionMutationDto>(`${conn(workspaceId, connectionId)}/recover`, post({})),
+    disconnectConnection: (workspaceId: string, connectionId: string) =>
+      request<void>(conn(workspaceId, connectionId), { method: 'DELETE' }),
 
     testRestSource: (workspaceId: string, body: RestTestRequestDto) =>
       request<RestTestResultDto>(`${ws(workspaceId)}/sources/rest/test`, post(body)),

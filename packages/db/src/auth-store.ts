@@ -18,6 +18,7 @@ function toUser(row: typeof s.users.$inferSelect): AuthUser {
     email: row.email,
     displayName: row.displayName,
     createdAt: iso(row.createdAt),
+    disabledAt: isoOrNull(row.disabledAt),
   }
 }
 
@@ -122,5 +123,21 @@ export class DrizzleAuthStore implements AuthStore {
       .update(s.authSessions)
       .set({ revokedAt: at, revokedReason: reason })
       .where(and(eq(s.authSessions.id, sessionId), isNull(s.authSessions.revokedAt)))
+  }
+
+  async disableUser(userId: string, at: string): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const users = await tx
+        .update(s.users)
+        .set({ disabledAt: at })
+        .where(eq(s.users.id, userId))
+        .returning({ id: s.users.id })
+      if (users.length !== 1) return false
+      await tx
+        .update(s.authSessions)
+        .set({ revokedAt: at, revokedReason: 'account_disabled' })
+        .where(and(eq(s.authSessions.userId, userId), isNull(s.authSessions.revokedAt)))
+      return true
+    })
   }
 }

@@ -283,9 +283,15 @@ export const ru = {
   'errors.mappingMissing': 'Сопоставление ещё не создано.',
   'errors.mappingVersionConflict': 'Сопоставление уже изменили. Обновите страницу.',
   'errors.mappingInvalid': 'Сопоставление нельзя сохранить: есть ошибки.',
+  'errors.resourceIdentityImmutable':
+    'Нельзя менять ключ или тип уже подключённого ресурса. Создайте новый источник для другой сущности.',
+  'errors.invalidMappingJson': 'Проверьте JSON сопоставления полей.',
+  'errors.invalidConfigJson': 'Проверьте JSON конфигурации источника.',
   'errors.webhookSignature': 'Подпись вебхука не совпала.',
   'errors.auth.INVALID_CREDENTIALS': 'Неверный email или пароль.',
-  'errors.auth.EMAIL_TAKEN': 'Этот email уже зарегистрирован.',
+  'errors.auth.EMAIL_TAKEN': 'Не удалось завершить регистрацию.',
+  'errors.auth.REGISTRATION_FAILED':
+    'Не удалось завершить регистрацию. Проверьте данные или войдите.',
   'errors.auth.INVALID_EMAIL': 'Укажите корректный email.',
   'errors.auth.WEAK_PASSWORD': 'Пароль слишком короткий. Минимум 10 символов.',
   'errors.auth.INVALID_DISPLAY_NAME': 'Укажите, как к вам обращаться.',
@@ -297,6 +303,8 @@ export const ru = {
     'Сессия отозвана из‑за повторного использования. Войдите снова.',
   'errors.auth.REFRESH_CONFLICT': 'Не удалось обновить сессию. Войдите снова.',
   'errors.auth.REGISTRATION_CLOSED': 'Регистрация сейчас закрыта.',
+  'errors.auth.ACCOUNT_DISABLED':
+    'Аккаунт отключён. Войдите в другой аккаунт или обратитесь в поддержку.',
   'errors.source.AUTH_EXPIRED': 'Срок доступа к системе истёк.',
   'errors.source.AUTH_REVOKED': 'Доступ к системе отозван.',
   'errors.source.AUTH_SCOPE_MISSING': 'Недостаточно прав доступа к системе.',
@@ -346,6 +354,12 @@ export const ru = {
 
   'settings.session': 'Сессия',
   'settings.saved': 'Сохранено.',
+  'settings.accountDanger': 'Аккаунт',
+  'settings.disableAccount': 'Отключить аккаунт',
+  'settings.disableAccountHint':
+    'Доступ будет отключён сразу на всех устройствах, а активные сессии — отозваны.',
+  'settings.disableAccountConfirm':
+    'Отключить аккаунт и завершить все активные сессии? Это действие потребует обращения в поддержку для повторной активации.',
 
   'integrations.addSource': 'Добавить источник',
   'integrations.planned': 'в плане: {count}',
@@ -638,6 +652,23 @@ export const ru = {
   'field.HOST_NOT_ALLOWED': 'Этот хост нельзя вызывать.',
   'field.ADDRESS_NOT_ALLOWED': 'Этот адрес нельзя вызывать.',
 
+  'sourceManagement.title': 'Управление источником',
+  'sourceManagement.resources': 'Ресурсы REST API',
+  'sourceManagement.headersHint':
+    'Сохранённые значения заголовков скрыты. Сейчас настроены: {names}. Оставьте поле пустым, чтобы сохранить их без изменений, или укажите полный JSON для замены.',
+  'sourceManagement.secretHint':
+    'Секреты не отображаются после сохранения. Заполните поля только для ротации или при смене типа авторизации.',
+  'sourceManagement.saveConfig': 'Сохранить конфигурацию',
+  'sourceManagement.rotateCredentials': 'Обновить доступ',
+  'sourceManagement.recover': 'Проверить и восстановить',
+  'sourceManagement.disconnect': 'Отключить источник',
+  'sourceManagement.disconnectConfirm':
+    'Отключить источник? Его история останется для аудита, но доступ будет удалён и слот освободится.',
+  'sourceManagement.saved': 'Конфигурация сохранена. Запущена проверочная синхронизация.',
+  'sourceManagement.credentialsRotated':
+    'Данные доступа обновлены. Запущена проверочная синхронизация.',
+  'sourceManagement.recoveryQueued': 'Проверка пройдена. Восстановительная синхронизация запущена.',
+
   'detail.health': 'Состояние',
   'detail.status': 'Статус',
   'detail.lastSync': 'Последняя синхронизация',
@@ -648,6 +679,9 @@ export const ru = {
   'detail.mapping': 'Сопоставление v{version}',
   'detail.mappingHistory': 'История версий',
 
+  'mapping.fieldMaps': 'Сопоставление полей',
+  'mapping.fieldMapsHint':
+    'Расширенный режим: редактируйте полную структуру fieldMaps. Перед сохранением AERA покажет влияние на уже загруженные данные.',
   'mapping.preview': 'Показать влияние',
   'mapping.noChanges': 'Изменений нет.',
   'mapping.affected': 'Затронуто записей: {count}.',

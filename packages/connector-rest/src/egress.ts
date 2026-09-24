@@ -10,9 +10,11 @@ import { isIP } from 'node:net'
  */
 export type EgressPolicy = {
   allowlist: readonly string[]
+  /** RFC 6052 network-specific NAT64 prefixes used by this deployment's resolver/network. */
+  nat64Prefixes?: readonly string[]
 }
 
-export const DEFAULT_EGRESS_POLICY: EgressPolicy = { allowlist: [] }
+export const DEFAULT_EGRESS_POLICY: EgressPolicy = { allowlist: [], nat64Prefixes: [] }
 
 export type AddressClass = 'public' | 'private' | 'loopback' | 'forbidden'
 
@@ -74,7 +76,46 @@ function ipv6Hextets(ip: string): number[] | null {
   return [...hextets, ...tail]
 }
 
-function classifyV6(ip: string): AddressClass {
+const NAT64_PREFIX_LENGTHS = new Set([32, 40, 48, 56, 64, 96])
+
+function ipv6Bytes(ip: string): number[] | null {
+  const h = ipv6Hextets(ip)
+  if (!h || h.length !== 8) return null
+  return h.flatMap((value) => [value >> 8, value & 255])
+}
+
+function parseNat64Prefix(value: string): { bytes: number[]; length: number } | null {
+  const slash = value.lastIndexOf('/')
+  if (slash <= 0) return null
+  const address = value.slice(0, slash)
+  const length = Number(value.slice(slash + 1))
+  if (!NAT64_PREFIX_LENGTHS.has(length) || isIP(address) !== 6) return null
+  const bytes = ipv6Bytes(address)
+  if (!bytes) return null
+  const prefixBytes = length / 8
+  if (!bytes.slice(prefixBytes).every((byte) => byte === 0)) return null
+  return { bytes, length }
+}
+
+function rfc6052EmbeddedV4(ip: string, prefixes: readonly string[]): string | null {
+  const bytes = ipv6Bytes(ip)
+  if (!bytes) return null
+  for (const value of prefixes) {
+    const prefix = parseNat64Prefix(value)
+    if (!prefix) continue
+    const prefixBytes = prefix.length / 8
+    if (!bytes.slice(0, prefixBytes).every((byte, i) => byte === prefix.bytes[i])) continue
+    if (prefix.length === 96) return bytes.slice(12, 16).join('.')
+    // RFC 6052 reserves bits 64..71 (the u octet); an invalid encoding is blocked below.
+    if (bytes[8] !== 0) return 'invalid'
+    const beforeU = (64 - prefix.length) / 8
+    const v4 = [...bytes.slice(prefixBytes, 8), ...bytes.slice(9, 9 + (4 - beforeU))]
+    return v4.length === 4 ? v4.join('.') : 'invalid'
+  }
+  return null
+}
+
+function classifyV6(ip: string, nat64Prefixes: readonly string[] = []): AddressClass {
   const h = ipv6Hextets(ip)
   if (!h || h.length !== 8) return 'forbidden'
   const embeddedV4 = () => `${h[6]! >> 8}.${h[6]! & 255}.${h[7]! >> 8}.${h[7]! & 255}`
@@ -86,6 +127,12 @@ function classifyV6(ip: string): AddressClass {
     return classifyV4(embeddedV4())
   if (h[0] === 0x64 && h[1] === 0xff9b && h.slice(2, 6).every((x) => x === 0))
     return classifyV4(embeddedV4())
+  // RFC 8215 reserves 64:ff9b:1::/48 for local translation. Its embedding syntax is not
+  // fixed, so public REST egress must treat the entire local-use range as non-public.
+  if (h[0] === 0x64 && h[1] === 0xff9b && h[2] === 1) return 'forbidden'
+  const translated = rfc6052EmbeddedV4(ip, nat64Prefixes)
+  if (translated === 'invalid') return 'forbidden'
+  if (translated) return classifyV4(translated)
   const first = h[0]!
   if ((first & 0xfe00) === 0xfc00) return 'private'
   if ((first & 0xffc0) === 0xfe80) return 'forbidden'
@@ -97,10 +144,10 @@ function classifyV6(ip: string): AddressClass {
   return 'public'
 }
 
-export function classifyAddress(ip: string): AddressClass {
+export function classifyAddress(ip: string, nat64Prefixes: readonly string[] = []): AddressClass {
   const family = isIP(ip.split('%')[0]!)
   if (family === 4) return classifyV4(ip)
-  if (family === 6) return classifyV6(ip)
+  if (family === 6) return classifyV6(ip, nat64Prefixes)
   return 'forbidden'
 }
 
@@ -145,18 +192,28 @@ export function assertUrlAllowed(url: URL, policy: EgressPolicy): void {
   if (FORBIDDEN_HOSTNAMES.some((p) => p.test(host))) throw new EgressError('HOST_NOT_ALLOWED')
   if (!allowlisted && LOCAL_HOSTNAMES.some((p) => p.test(host)))
     throw new EgressError('HOST_NOT_ALLOWED')
-  if (isIP(host)) assertAddressAllowed(host, allowlisted)
+  if (isIP(host)) assertAddressAllowed(host, allowlisted, policy)
 }
 
 /** Checked for every resolved address at connect time, so DNS rebinding cannot slip through. */
-export function assertAddressAllowed(address: string, allowlisted: boolean): void {
-  const cls = classifyAddress(address)
+export function assertAddressAllowed(
+  address: string,
+  allowlisted: boolean,
+  policy: EgressPolicy = DEFAULT_EGRESS_POLICY,
+): void {
+  const cls = classifyAddress(address, policy.nat64Prefixes ?? [])
   if (cls === 'public') return
   if (cls === 'forbidden' || !allowlisted) throw new EgressError('ADDRESS_NOT_ALLOWED')
 }
 
-/** `AERA_REST_EGRESS_ALLOWLIST=erp.corp.local:8443,127.0.0.1:9100` → policy. */
-export function parseEgressAllowlist(raw: string | undefined): EgressPolicy {
+/**
+ * Parses outbound policy. NAT64 prefixes are operator-known RFC 6052 network-specific prefixes;
+ * the well-known prefix is always recognized without configuration.
+ */
+export function parseEgressAllowlist(
+  raw: string | undefined,
+  rawNat64Prefixes?: string,
+): EgressPolicy {
   const allowlist = (raw ?? '')
     .split(',')
     .map((entry) => entry.trim().toLowerCase())
@@ -164,5 +221,17 @@ export function parseEgressAllowlist(raw: string | undefined): EgressPolicy {
   for (const entry of allowlist)
     if (!/^[a-z0-9.-]+:\d{1,5}$|^\[?[0-9a-f:.]+\]?:\d{1,5}$/.test(entry))
       throw new Error(`Invalid egress allowlist entry "${entry}" (expected host:port)`)
-  return { allowlist: allowlist.map((e) => e.replace(/^\[(.*)\](:\d+)$/, '$1$2')) }
+  const nat64Prefixes = (rawNat64Prefixes ?? '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean)
+  for (const prefix of nat64Prefixes)
+    if (!parseNat64Prefix(prefix))
+      throw new Error(
+        `Invalid NAT64 prefix "${prefix}" (expected canonical IPv6 /32,/40,/48,/56,/64,/96)`,
+      )
+  return {
+    allowlist: allowlist.map((e) => e.replace(/^\[(.*)\](:\d+)$/, '$1$2')),
+    nat64Prefixes,
+  }
 }

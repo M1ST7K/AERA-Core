@@ -73,4 +73,14 @@ export class MemoryAuthStore implements AuthStore {
     if (session && !session.revokedAt)
       Object.assign(session, { revokedAt: at, revokedReason: reason })
   }
+
+  async disableUser(userId: string, at: string): Promise<boolean> {
+    const user = this.users.get(userId)
+    if (!user) return false
+    user.disabledAt = at
+    for (const session of this.sessions.values())
+      if (session.userId === userId && !session.revokedAt)
+        Object.assign(session, { revokedAt: at, revokedReason: 'account_disabled' })
+    return true
+  }
 }

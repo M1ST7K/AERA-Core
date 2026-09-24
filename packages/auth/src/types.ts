@@ -4,6 +4,8 @@ export type AuthUser = {
   email: string
   displayName: string
   createdAt: string
+  /** Null/absent while active. Disabled accounts cannot authenticate or refresh sessions. */
+  disabledAt?: string | null
 }
 
 /** A desktop session. Only SHA-256 hashes of the tokens are ever persisted. */
@@ -60,6 +62,8 @@ export interface AuthStore {
     next: SessionRotation,
   ): Promise<boolean>
   revokeSession(sessionId: string, at: string, reason: string): Promise<void>
+  /** Disables the account and revokes every live session. Returns false when it does not exist. */
+  disableUser(userId: string, at: string): Promise<boolean>
 }
 
 export const AUTH_ERROR_CODES = [
@@ -75,6 +79,7 @@ export const AUTH_ERROR_CODES = [
   'REFRESH_TOKEN_REUSED',
   'REFRESH_CONFLICT',
   'REGISTRATION_CLOSED',
+  'ACCOUNT_DISABLED',
 ] as const
 export type AuthErrorCode = (typeof AUTH_ERROR_CODES)[number]
 
