@@ -28,7 +28,7 @@
       "pnpm format:check": "pass",
       "pnpm lint": "pass",
       "pnpm typecheck": "pass",
-      "pnpm test": "pass (15 files, 220 passed, 2 skipped without AERA_TEST_DATABASE_URL)",
+      "pnpm test": "pass (see lastLocalVerification)",
       "pnpm test:contracts": "pass (3 files, 97 tests)",
       "pnpm db:migrate (PGlite)": "pass",
       "pnpm build:desktop": "pass",
@@ -94,6 +94,7 @@
       "staleClaimantFencing": "pass (PGlite + memory): A claims -> lease expires -> B reclaims -> A renew rejected; A succeeded/queued-retry/dead_lettered writes rejected, B's running row unchanged; runtime.sync with A's job throws SyncLeaseLostError without connector call or cursor move; B completes; A still fenced after",
       "fencingMutationCheck": "removing lease_owner condition from renew/outcome writes fails the A/B fencing test",
       "advisoryLockEnqueue": "restored pg_advisory_xact_lock per (workspace, connection, kind) before INSERT ... ON CONFLICT DO NOTHING; unique index kept as backstop",
+      "ciRealPostgresSuite": "ci.yml checks job has a disposable postgres:16 service (db aera_ci_race, user aera_ci, pg_isready health check); pnpm test runs with AERA_TEST_DATABASE_URL + AERA_REQUIRE_REAL_PG=1 so the race suite cannot silently skip; PGlite migration step kept. Validated locally only (actionlint + CI env emulation); not yet run on GitHub (billing)",
       "saveSyncJob": "unfenced by contract; no production callers; leased code uses renewSyncJobLease/updateLeasedSyncJob"
     },
     "lastLocalVerification": {
@@ -101,15 +102,17 @@
       "formatCheck": "ok",
       "lint": "ok",
       "typecheck": "ok",
-      "test": "15 files, 230 passed, 2 skipped (real-PG suite)",
-      "testWithRealPostgres": "15 files, 232 passed",
+      "test": "15 files, 230 passed, 3 skipped (real-PG suite + CI guard)",
+      "testWithRealPostgres": "15 files, 232 passed, 1 skipped (CI guard)",
+      "ciEnvEmulation": "AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race AERA_REQUIRE_REAL_PG=1 pnpm test on local PostgreSQL 16.15: 15 files, 233 passed, 0 skipped; guard fails when the URL is missing",
+      "actionlint": "1.7.12, clean on .github/workflows/*.yml",
       "contracts": "3 files, 97 passed",
       "buildDesktop": "ok",
       "buildTracking": "ok",
       "freshPgliteMigrate": "ok (0000-0004)",
       "freshPostgresMigrate": "ok (5 migrations; lease_owner, sync_jobs_one_active_idx, sync_jobs_due_idx present)"
     },
-    "githubActions": "still blocked by billing: runs 35983376331/35983376372 and, after the heartbeat change, 35985145862/35985145999 (CI, Desktop Windows build) not started on 2026-09-24"
+    "githubActions": "still blocked by billing: runs 35983376331/35983376372 and, after the heartbeat change, 35985145862/35985145999 and 35986897127/35986897135 (CI, Desktop Windows build) not started on 2026-09-24"
   },
   "blockers": [
     {
@@ -133,7 +136,7 @@
     "Migrations must be applied with pnpm db:migrate before production start",
     "Credential key rotation needs a re-encrypt job",
     "A worker whose event loop is blocked or whose database is unreachable for longer than the 10 min lease loses the job; the reclaiming worker repeats that page and the stale result is fenced out. Connectors have no request timeout (would need an SDK change)",
-    "Real-PostgreSQL race suite runs only when AERA_TEST_DATABASE_URL is set; CI does not set it yet"
+    "Locally the real-PostgreSQL race suite runs only when AERA_TEST_DATABASE_URL is set; CI sets and requires it (postgres:16 service) but has not run yet because of billing"
   ],
   "next": [
     "Real authentication via an identity provider (replace demo sessions)",

@@ -7,27 +7,29 @@ Verified head: this branch after merging `825442c` (upstream lease/retry commits
 including the additional checks from the second review comment (items 11–14) and the
 production-queue requirements from the fourth (items 15–18) and the stale-worker fencing
 follow-up from the fifth on head `825442c` (items 19–20) and the periodic lease heartbeat from
-the sixth (item 21). The FK-ordering fix (item 2) landed
+the sixth (item 21), and the CI real-PostgreSQL service from the seventh (item 22). The FK-ordering fix (item 2) landed
 independently on both sides; the merge keeps the remote version and its tests. Local verification
 is green; **GitHub Actions has not run** (see blockers).
 
 ### Commands and results (local, Linux, Node 22, pnpm 10.33.3, Rust 1.98.1)
 
-| Command                                                                               | Result                                              |
-| ------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `pnpm install --frozen-lockfile`                                                      | ok, lockfile up to date                             |
-| `pnpm format:check`                                                                   | ok (was failing on 10 files at `d85914b`)           |
-| `pnpm lint`                                                                           | ok, 0 warnings                                      |
-| `pnpm typecheck`                                                                      | ok (was failing in `@aera/worker` at `d85914b`)     |
-| `pnpm test`                                                                           | 15 files, 230 passed, 2 skipped (real-PG suite)     |
-| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)    | 15 files, 232 tests passed                          |
-| `pnpm test:contracts`                                                                 | 3 files, 97 tests passed                            |
-| `AERA_PGLITE_DIR=/tmp/fresh-… pnpm db:migrate` (fresh directory)                      | ok, migrations 0000–0004 applied                    |
-| `DATABASE_URL=postgres://…/aera_fresh pnpm db:migrate` (fresh PostgreSQL 16.15 DB)    | ok, 5 migrations; `lease_owner` + both new indexes  |
-| `pnpm build:desktop` / `pnpm build:tracking`                                          | ok (`dist/aera.js` 2.9 kB)                          |
-| client bundle secret grep (same pattern as `ci.yml`)                                  | clean                                               |
-| `cargo fmt --check` / `cargo clippy --locked -- -D warnings` (in `src-tauri`)         | ok                                                  |
-| `pnpm tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis` | ok, unsigned `AERA_0.1.0_x64-setup.exe` (see STATE) |
+| Command                                                                                                                            | Result                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `pnpm install --frozen-lockfile`                                                                                                   | ok, lockfile up to date                                    |
+| `pnpm format:check`                                                                                                                | ok (was failing on 10 files at `d85914b`)                  |
+| `pnpm lint`                                                                                                                        | ok, 0 warnings                                             |
+| `pnpm typecheck`                                                                                                                   | ok (was failing in `@aera/worker` at `d85914b`)            |
+| `pnpm test`                                                                                                                        | 15 files, 230 passed, 3 skipped (real-PG suite + CI guard) |
+| `AERA_TEST_DATABASE_URL=postgres://…/aera_race pnpm test` (local PostgreSQL 16.15)                                                 | 15 files, 232 passed, 1 skipped (CI guard)                 |
+| CI env emulation: `AERA_TEST_DATABASE_URL=postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race AERA_REQUIRE_REAL_PG=1 pnpm test` | 15 files, 233 passed, 0 skipped                            |
+| `actionlint` 1.7.12 on `.github/workflows/*.yml`                                                                                   | clean                                                      |
+| `pnpm test:contracts`                                                                                                              | 3 files, 97 tests passed                                   |
+| `AERA_PGLITE_DIR=/tmp/fresh-… pnpm db:migrate` (fresh directory)                                                                   | ok, migrations 0000–0004 applied                           |
+| `DATABASE_URL=postgres://…/aera_fresh pnpm db:migrate` (fresh PostgreSQL 16.15 DB)                                                 | ok, 5 migrations; `lease_owner` + both new indexes         |
+| `pnpm build:desktop` / `pnpm build:tracking`                                                                                       | ok (`dist/aera.js` 2.9 kB)                                 |
+| client bundle secret grep (same pattern as `ci.yml`)                                                                               | clean                                                      |
+| `cargo fmt --check` / `cargo clippy --locked -- -D warnings` (in `src-tauri`)                                                      | ok                                                         |
+| `pnpm tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis`                                              | ok, unsigned `AERA_0.1.0_x64-setup.exe` (see STATE)        |
 
 PGlite coverage requested in review (all in `packages/integration-runtime/src/store-parity.test.ts`
 and `apps/worker/src/worker.test.ts`):
@@ -223,6 +225,24 @@ renew or write, B completes` — A's renew is rejected, A's succeeded/retry/dead
       renewal, `w2`'s lease and the cursor are unchanged.
     - `clears the heartbeat when the run fails`, and the interval formula.
     - The stale-owner fencing tests from items 15 and 19 are unchanged and pass.
+22. **CI runs the real-PostgreSQL race suite (seventh review).** `ci.yml` `checks` had run
+    `pnpm test` without `AERA_TEST_DATABASE_URL`, so `packages/db/src/sync-jobs.test.ts` skipped
+    the two-pool race suite and CI would never have exercised the database-level concurrency
+    guarantee.
+    - The job now has a `postgres:16` service container: job-scoped and discarded after the run,
+      no secrets, no paid infrastructure. Its dedicated database `aera_ci_race` (user
+      `aera_ci`) exists only for this suite, which drops and recreates `public` and `drizzle`.
+      Health check: `pg_isready -U aera_ci -d aera_ci_race` every 5 s, up to 20 retries; the job
+      timeout goes from 20 to 25 min.
+    - The normal `pnpm test` step runs with `AERA_TEST_DATABASE_URL` pointing at the service and
+      `AERA_REQUIRE_REAL_PG=1`. The new guard test `real PostgreSQL requirement` fails the run if
+      the URL is missing, so the suite cannot be skipped silently again.
+    - The PGlite `db:migrate` step is unchanged.
+    - Local validation: `actionlint` 1.7.12 is clean on all workflows. The CI environment was
+      reproduced on local PostgreSQL 16.15 (same role, database and variables): 233 passed,
+      0 skipped. With `AERA_REQUIRE_REAL_PG=1` and no URL, the guard fails as intended.
+    - **Not validated on GitHub:** the service container itself has not started on a real runner,
+      because Actions is still billing-blocked.
 
 Mutation checks (each change reverted after the run):
 
@@ -245,7 +265,7 @@ never provisions demo data.
 
 1. **GitHub Actions billing** — every job on PR #1 fails in 3–5 s with "recent account payments
    have failed or your spending limit needs to be increased" (re-checked 2026-09-24 on runs
-   35983376331 / 35983376372 and 35985145862 / 35985145999: unchanged). CI has **not** passed; the results above are local
+   35983376331 / 35983376372 and 35985145862 / 35985145999 and 35986897127 / 35986897135: unchanged). CI has **not** passed; the results above are local
    (Cursor cloud VM) only. Fix in GitHub → Settings → Billing and plans, then re-run.
 2. **Code-signing certificate** — `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`.
 
@@ -265,8 +285,8 @@ never provisions demo data.
   running under a lease must use `renewSyncJobLease` / `updateLeasedSyncJob`.
 - The legacy in-memory `JobQueue` + `syncHandlers` path is kept for generic queue unit tests only;
   production runs `DurableSyncWorker`.
-- The real-PostgreSQL race suite is skipped unless `AERA_TEST_DATABASE_URL` is set; CI does not
-  set it yet (CI is also billing-blocked).
+- Locally, the real-PostgreSQL race suite still runs only when `AERA_TEST_DATABASE_URL` is set.
+  CI sets it and requires it (item 22), but CI has not run yet because of billing.
 - Production API has no identity provider yet, so every workspace route returns 401 (fail closed).
 - Migrations are not applied at API start; run `pnpm db:migrate` with `DATABASE_URL` first.
 - The vault stores `keyVersion` but loads a single key; key rotation needs a re-encrypt job.
