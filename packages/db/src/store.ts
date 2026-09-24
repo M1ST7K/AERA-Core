@@ -13,11 +13,13 @@ import {
   type Workspace,
   type WorkspaceMembership,
 } from '@aera/domain'
-import type {
-  DataQualityInput,
-  StoredConnectorCredential,
-  TenantStore,
-  WorkspaceRepository,
+import {
+  claimedSyncJob,
+  PENDING_SYNC_STATES,
+  type DataQualityInput,
+  type StoredConnectorCredential,
+  type TenantStore,
+  type WorkspaceRepository,
 } from '@aera/ingestion'
 import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
@@ -638,14 +640,34 @@ export class DrizzleTenantStore implements TenantStore {
           .values(job)
           .onConflictDoUpdate({ target: s.syncJobs.id, set: update })
       },
-      async insertSyncJob(job) {
+      async insertSyncJobUnlessPending(job) {
         rejectCrossWorkspace(workspaceId, job.workspaceId)
-        const inserted = await db
-          .insert(s.syncJobs)
-          .values(job)
-          .onConflictDoNothing({ target: s.syncJobs.id })
-          .returning({ id: s.syncJobs.id })
-        return inserted.length > 0
+        return db.transaction(async (tx) => {
+          // Serialises enqueues for one connection+kind across processes; released at commit.
+          const lockKey = `sync_jobs:${workspaceId}:${job.connectionId}:${job.kind}`
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+          const [existing] = await tx
+            .select()
+            .from(s.syncJobs)
+            .where(
+              and(
+                W(s.syncJobs),
+                or(
+                  eq(s.syncJobs.id, job.id),
+                  and(
+                    eq(s.syncJobs.connectionId, job.connectionId),
+                    eq(s.syncJobs.kind, job.kind),
+                    inArray(s.syncJobs.state, [...PENDING_SYNC_STATES]),
+                  ),
+                ),
+              ),
+            )
+            .orderBy(sql`${s.syncJobs.id} = ${job.id} desc`, asc(s.syncJobs.startedAt))
+            .limit(1)
+          if (existing) return { job: toSyncJob(existing), created: false }
+          await tx.insert(s.syncJobs).values(job)
+          return { job, created: true }
+        })
       },
       async getSyncJob(jobId) {
         const [row] = await db
@@ -688,9 +710,17 @@ export class DrizzleTenantStore implements TenantStore {
           const ids = rows.map((row) => row.id)
           await tx
             .update(s.syncJobs)
-            .set({ state: 'running', startedAt: at })
+            .set({
+              state: 'running',
+              startedAt: at,
+              finishedAt: null,
+              durationMs: null,
+              errorCode: null,
+              nextRetryAt: null,
+              retryCount: sql`case when ${s.syncJobs.state} = 'queued' then ${s.syncJobs.retryCount} else ${s.syncJobs.retryCount} + 1 end`,
+            })
             .where(and(W(s.syncJobs), inArray(s.syncJobs.id, ids)))
-          return rows.map((row) => toSyncJob({ ...row, state: 'running', startedAt: at }))
+          return rows.map((row) => claimedSyncJob(toSyncJob(row), at))
         })
       },
       async getCursor(connectionId, kind) {

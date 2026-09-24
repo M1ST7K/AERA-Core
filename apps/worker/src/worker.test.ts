@@ -86,6 +86,29 @@ describe('worker sync scheduling', () => {
     ).toBeGreaterThanOrEqual(3)
   })
 
+  it('a rate-limited connection gets no new job per interval until its retry is done', async () => {
+    const runtime = new IntegrationRuntime({ store: new MemoryTenantStore() })
+    await provisionDemoWorkspace(runtime, { now: new Date() })
+    const repo = await runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    expect(await scheduleDurableSyncs(runtime.store, [DEMO_WORKSPACE_ID], 0, 60_000)).toBe(3)
+    const crmJob = (await repo.listSyncJobs(DEMO_CONNECTIONS.crm)).find(
+      (j) => j.state === 'queued',
+    )!
+    await repo.saveSyncJob({
+      ...crmJob,
+      state: 'rate_limited',
+      nextRetryAt: new Date(3_600_000).toISOString(),
+    })
+    for (let bucket = 1; bucket <= 10; bucket += 1)
+      expect(
+        await scheduleDurableSyncs(runtime.store, [DEMO_WORKSPACE_ID], bucket * 60_000, 60_000),
+      ).toBe(0)
+    const pending = (await repo.listSyncJobs(DEMO_CONNECTIONS.crm)).filter((j) =>
+      ['queued', 'running', 'rate_limited'].includes(j.state),
+    )
+    expect(pending.map((j) => j.id)).toEqual([crmJob.id])
+  })
+
   it('on PostgreSQL: schedules once per bucket, executes, and reclaims jobs of a crashed worker', async () => {
     const pg = await createPgliteDb()
     try {
@@ -95,6 +118,8 @@ describe('worker sync scheduling', () => {
       const ids = await runtime.store.listWorkspaceIds()
       expect(await scheduleDurableSyncs(runtime.store, ids, t0, 60_000)).toBe(3)
       expect(await scheduleDurableSyncs(runtime.store, ids, t0 + 1, 60_000)).toBe(0)
+      // Later buckets add nothing while the previous jobs are still pending.
+      expect(await scheduleDurableSyncs(runtime.store, ids, t0 + 60_000, 60_000)).toBe(0)
       const repo = await runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
 
       // A worker claims one job and dies before finishing it.
@@ -105,10 +130,20 @@ describe('worker sync scheduling', () => {
       expect(await worker.tick()).toBe(2)
       expect((await repo.getSyncJob(orphan!.id))?.state).toBe('running')
 
+      // Finished connections get the next bucket's job; the orphan's connection does not.
+      expect(await scheduleDurableSyncs(runtime.store, ids, t0 + 61_000, 60_000)).toBe(2)
+      const pendingFor = async (connectionId: string) =>
+        (await repo.listSyncJobs(connectionId)).filter((j) =>
+          ['queued', 'running', 'rate_limited'].includes(j.state),
+        )
+      expect(await pendingFor(orphan!.connectionId)).toHaveLength(1)
+
       const later = new DurableSyncWorker(runtime, 4, () => new Date(t0 + 120_000), 60_000)
-      expect(await later.tick()).toBe(1)
+      expect(await later.tick()).toBe(3)
       const scheduled = (await repo.listSyncJobs()).filter((j) => j.id.startsWith('scheduled:'))
-      expect(scheduled.map((j) => j.state)).toEqual(['succeeded', 'succeeded', 'succeeded'])
+      expect(scheduled).toHaveLength(5)
+      expect(scheduled.every((j) => j.state === 'succeeded')).toBe(true)
+      expect((await repo.getSyncJob(orphan!.id))?.retryCount).toBe(1)
     } finally {
       await pg.close()
     }

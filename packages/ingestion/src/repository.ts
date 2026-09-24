@@ -12,9 +12,33 @@ import {
   type SourceAuthorityPolicy,
   type SyncJob,
   type SyncJobKind,
+  type SyncJobState,
   type Workspace,
   type WorkspaceMembership,
 } from '@aera/domain'
+
+/** Job states that still represent outstanding work for a connection. */
+export const PENDING_SYNC_STATES = ['queued', 'running', 'rate_limited'] as const
+
+export const isPendingSyncState = (state: SyncJobState): boolean =>
+  (PENDING_SYNC_STATES as readonly string[]).includes(state)
+
+/**
+ * The fields a claim resets. Results of a previous attempt (finishedAt, durationMs, errorCode,
+ * nextRetryAt) must not survive into the new run; a re-claim counts as a retry.
+ */
+export function claimedSyncJob(job: SyncJob, at: string): SyncJob {
+  return {
+    ...job,
+    state: 'running',
+    startedAt: at,
+    finishedAt: null,
+    durationMs: null,
+    errorCode: null,
+    nextRetryAt: null,
+    retryCount: job.state === 'queued' ? job.retryCount : job.retryCount + 1,
+  }
+}
 
 export type DataQualityInput = Omit<
   DataQualityIssue,
@@ -77,8 +101,12 @@ export interface WorkspaceRepository {
   listAudit(): Promise<AuditEntry[]>
 
   saveSyncJob(job: SyncJob): Promise<void>
-  /** Inserts only if no job with this id exists; returns false when it already existed. */
-  insertSyncJob(job: SyncJob): Promise<boolean>
+  /**
+   * Atomically inserts `job` unless a job with the same id, or a pending job (queued, running,
+   * rate_limited) for the same connection and kind, already exists. In that case the existing
+   * job is returned with `created: false`, so pending sync work never piles up.
+   */
+  insertSyncJobUnlessPending(job: SyncJob): Promise<{ job: SyncJob; created: boolean }>
   getSyncJob(jobId: string): Promise<SyncJob | undefined>
   listSyncJobs(connectionId?: string): Promise<SyncJob[]>
   /**
@@ -266,11 +294,21 @@ export class MemoryTenantStore implements TenantStore {
         if (index === -1) d.jobs.push(clone(job))
         else d.jobs[index] = clone(job)
       },
-      insertSyncJob: async (job) => {
+      insertSyncJobUnlessPending: async (job) => {
         if (job.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
-        if (d.jobs.some((j) => j.id === job.id)) return false
+        const existing =
+          d.jobs.find((j) => j.id === job.id) ??
+          d.jobs
+            .filter(
+              (j) =>
+                j.connectionId === job.connectionId &&
+                j.kind === job.kind &&
+                isPendingSyncState(j.state),
+            )
+            .sort((a, b) => a.startedAt.localeCompare(b.startedAt))[0]
+        if (existing) return { job: clone(existing), created: false }
         d.jobs.push(clone(job))
-        return true
+        return { job: clone(job), created: true }
       },
       getSyncJob: async (jobId) => {
         const job = d.jobs.find((j) => j.id === jobId)
@@ -291,10 +329,7 @@ export class MemoryTenantStore implements TenantStore {
           )
           .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
           .slice(0, limit)
-        for (const job of due) {
-          job.state = 'running'
-          job.startedAt = at
-        }
+        for (const job of due) Object.assign(job, claimedSyncJob(job, at))
         return due.map(clone)
       },
       getCursor: async (connectionId, kind) => d.cursors.get(`${connectionId}:${kind}`) ?? null,

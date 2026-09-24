@@ -12,6 +12,7 @@ import type {
 } from '@aera/contracts'
 import { ru } from '@aera/ui/messages'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { createApp } from './app'
 import { bootstrapDemoApi } from './bootstrap'
 import { RateLimiter } from './sessions'
 
@@ -87,6 +88,34 @@ describe('api: auth and tenancy', () => {
     await ctx.syncIdle()
     const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
     expect((await repo.getSyncJob(body.jobId))?.state).toBe('succeeded')
+  })
+
+  it('repeated sync clicks while a sync is pending return the same job', async () => {
+    // No in-process drain: models production, where only the worker executes jobs.
+    const app = createApp({
+      runtime: ctx.runtime,
+      sessions: ctx.sessions,
+      users: new Map(),
+      trackingSites: new Map(),
+      corsOrigins: [],
+    })
+    const click = async () =>
+      (await (
+        await app.request(
+          `/v1/workspaces/${DEMO_WORKSPACE_ID}/connections/${DEMO_CONNECTIONS.crm}/sync`,
+          { method: 'POST', headers: auth() },
+        )
+      ).json()) as { jobId: string; state: string }
+    const sequential = [await click(), await click()]
+    const concurrent = await Promise.all([click(), click(), click()])
+    const jobIds = new Set([...sequential, ...concurrent].map((r) => r.jobId))
+    expect(jobIds.size).toBe(1)
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const pending = (await repo.listSyncJobs(DEMO_CONNECTIONS.crm)).filter(
+      (j) => j.state === 'queued',
+    )
+    expect(pending.map((j) => j.id)).toEqual([...jobIds])
+    await repo.saveSyncJob({ ...pending[0]!, state: 'succeeded' })
   })
 
   it('logout revokes the session', async () => {

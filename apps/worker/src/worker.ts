@@ -98,7 +98,9 @@ export class Worker {
 
 /**
  * Persistent sync scheduler. The deterministic id makes scheduling idempotent for one interval
- * bucket even across process restarts.
+ * bucket even across process restarts, and a connection that still has a queued, running or
+ * rate-limited incremental job gets no new one, so slow or throttled sources do not accumulate
+ * a job per interval.
  */
 export async function scheduleDurableSyncs(
   store: TenantStore,
@@ -112,15 +114,13 @@ export async function scheduleDurableSyncs(
   for (const workspaceId of workspaceIds) {
     const repo = await store.forWorkspace(workspaceId)
     for (const connection of (await repo.listConnections()).filter(syncable)) {
-      const id = `scheduled:${connection.id}:${bucket}`
-      if (await repo.getSyncJob(id)) continue
-      await enqueueSyncJob(repo, {
-        id,
+      const { created } = await enqueueSyncJob(repo, {
+        id: `scheduled:${connection.id}:${bucket}`,
         connectionId: connection.id,
         kind: 'incremental',
         at,
       })
-      enqueued += 1
+      if (created) enqueued += 1
     }
   }
   return enqueued

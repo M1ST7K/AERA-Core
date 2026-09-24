@@ -33,12 +33,10 @@ export async function enqueueSyncJob(
     kind: Exclude<SyncJobKind, 'webhook'>
     at: string
   },
-): Promise<SyncJob> {
+): Promise<{ job: SyncJob; created: boolean }> {
   const connection = await repo.getConnection(input.connectionId)
   if (!connection || connection.health.status === 'disconnected')
     throw new Error('Connection not found in workspace')
-  const existing = await repo.getSyncJob(input.id)
-  if (existing) return existing
   const cursorKind = input.kind === 'reconciliation' ? 'reconciliation' : 'incremental'
   const job: SyncJob = {
     id: input.id,
@@ -58,8 +56,7 @@ export async function enqueueSyncJob(
     durationMs: null,
     errorCode: null,
   }
-  if (await repo.insertSyncJob(job)) return job
-  return (await repo.getSyncJob(input.id)) ?? job
+  return repo.insertSyncJobUnlessPending(job)
 }
 
 function contextFor(deps: SyncDeps, connection: Connection): Promise<ConnectorContext> {
@@ -115,6 +112,7 @@ export async function runSync(
         finishedAt: null,
         durationMs: null,
         errorCode: null,
+        nextRetryAt: null,
       }
     : {
         id: deps.newId(),

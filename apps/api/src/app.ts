@@ -358,7 +358,8 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(400, 'SYNC_NOT_SUPPORTED', 'errors.syncNotSupported')
     }
     const at = now().toISOString()
-    const job = await enqueueSyncJob(repo, {
+    // Repeated clicks while a sync is pending return the pending job instead of adding another.
+    const { job, created } = await enqueueSyncJob(repo, {
       id: `manual_${randomUUID()}`,
       connectionId: connection.id,
       kind: 'incremental',
@@ -371,9 +372,9 @@ export function createApp(options: ApiOptions) {
       targetType: 'connection',
       targetId: connection.id,
       at,
-      details: { jobId: job.id },
+      details: { jobId: job.id, coalesced: !created },
     })
-    options.onSyncEnqueued?.(repo.workspaceId)
+    if (created) options.onSyncEnqueued?.(repo.workspaceId)
     return c.json({ jobId: job.id, state: job.state }, 202)
   })
 

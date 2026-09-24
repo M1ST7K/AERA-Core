@@ -222,7 +222,16 @@ describe('durable sync_jobs queue (PGlite)', () => {
   it('claims due queued and rate-limited jobs exactly once, and reclaims abandoned running jobs', async () => {
     const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
     await repo.saveSyncJob(job('q_due'))
-    await repo.saveSyncJob(job('q_rl_due', { state: 'rate_limited', nextRetryAt: AT }))
+    await repo.saveSyncJob(
+      job('q_rl_due', {
+        state: 'rate_limited',
+        nextRetryAt: AT,
+        finishedAt: '2026-09-20T11:01:00.000Z',
+        durationMs: 60_000,
+        errorCode: 'RATE_LIMITED',
+        retryCount: 2,
+      }),
+    )
     await repo.saveSyncJob(
       job('q_rl_later', { state: 'rate_limited', nextRetryAt: '2026-09-20T13:00:00.000Z' }),
     )
@@ -242,6 +251,18 @@ describe('durable sync_jobs queue (PGlite)', () => {
     expect(new Set(claimed).size).toBe(claimed.length)
     expect(claimed.sort()).toEqual(['q_due', 'q_rl_due', 'q_stale'])
     expect((await repo.getSyncJob('q_due'))?.state).toBe('running')
+    const reclaimed = {
+      state: 'running',
+      startedAt: AT,
+      finishedAt: null,
+      durationMs: null,
+      errorCode: null,
+      nextRetryAt: null,
+      retryCount: 3,
+    }
+    expect([...a!, ...b!].find((j) => j.id === 'q_rl_due')).toMatchObject(reclaimed)
+    expect(await repo.getSyncJob('q_rl_due')).toMatchObject(reclaimed)
+    expect((await repo.getSyncJob('q_due'))?.retryCount).toBe(0)
     expect((await repo.getSyncJob('q_rl_later'))?.state).toBe('rate_limited')
     expect((await repo.getSyncJob('q_live'))?.state).toBe('running')
     expect(await repo.claimSyncJobs(10, AT, '2026-09-20T11:30:00.000Z')).toEqual([])
@@ -260,9 +281,77 @@ describe('durable sync_jobs queue (PGlite)', () => {
     } as const
     await enqueueSyncJob(repo, input)
     expect((await repo.claimSyncJobs(10, AT)).map((j) => j.id)).toEqual(['enq_once'])
-    expect((await enqueueSyncJob(repo, input)).state).toBe('running')
+    expect(await enqueueSyncJob(repo, input)).toMatchObject({
+      created: false,
+      job: { state: 'running' },
+    })
     expect((await repo.getSyncJob('enq_once'))?.state).toBe('running')
     await repo.saveSyncJob(job('enq_once', { state: 'succeeded' }))
+  })
+
+  it.each([
+    ['PostgreSQL', () => Promise.resolve(pgStore as TenantStore)],
+    [
+      'memory',
+      async () => {
+        const store = new MemoryTenantStore()
+        await provisionDemoWorkspace(new IntegrationRuntime({ store, now: () => NOW }), {
+          now: NOW,
+        })
+        return store as TenantStore
+      },
+    ],
+  ])('%s: pending sync work for a connection is coalesced, never piled up', async (_, getStore) => {
+    const repo = await (await getStore()).forWorkspace(DEMO_WORKSPACE_ID)
+    const enqueue = (id: string, at = AT) =>
+      enqueueSyncJob(repo, { id, connectionId: DEMO_CONNECTIONS.crm, kind: 'incremental', at })
+    const pendingCrm = async () =>
+      (await repo.listSyncJobs(DEMO_CONNECTIONS.crm)).filter((j) =>
+        ['queued', 'running', 'rate_limited'].includes(j.state),
+      )
+
+    // Concurrent clicks: exactly one job is created, all callers get it back.
+    const clicks = await Promise.all(['c1', 'c2', 'c3', 'c4', 'c5'].map((id) => enqueue(id)))
+    expect(clicks.filter((r) => r.created)).toHaveLength(1)
+    const first = clicks.find((r) => r.created)!.job.id
+    expect(new Set(clicks.map((r) => r.job.id))).toEqual(new Set([first]))
+
+    // Running, then rate-limited: still coalesced across later scheduler buckets.
+    await repo.claimSyncJobs(10, AT)
+    expect(await enqueue('scheduled:b2')).toMatchObject({ created: false, job: { id: first } })
+    const running = (await repo.getSyncJob(first))!
+    await repo.saveSyncJob({
+      ...running,
+      state: 'rate_limited',
+      nextRetryAt: '2026-09-20T12:30:00.000Z',
+      finishedAt: AT,
+      errorCode: 'RATE_LIMITED',
+    })
+    expect(await enqueue('scheduled:b3')).toMatchObject({
+      created: false,
+      job: { id: first, state: 'rate_limited' },
+    })
+    expect(await pendingCrm()).toHaveLength(1)
+
+    // A different kind is independent work.
+    expect(
+      (
+        await enqueueSyncJob(repo, {
+          id: 'recon',
+          connectionId: DEMO_CONNECTIONS.crm,
+          kind: 'reconciliation',
+          at: AT,
+        })
+      ).created,
+    ).toBe(true)
+
+    // Once the job finishes, new work can be queued again.
+    await repo.saveSyncJob({ ...running, state: 'succeeded', finishedAt: AT })
+    await repo.saveSyncJob(job('recon', { kind: 'reconciliation', state: 'succeeded' }))
+    const next = await enqueue('scheduled:b4')
+    expect(next.created).toBe(true)
+    await repo.saveSyncJob({ ...next.job, state: 'succeeded' })
+    expect(await pendingCrm()).toEqual([])
   })
 
   it('a restarted runtime executes queued jobs via the registry and never leaves them running', async () => {
