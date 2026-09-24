@@ -34,7 +34,7 @@ export class IntegrationRuntime {
   readonly store: TenantStore
   readonly vault: CredentialVault
   private readonly connectors = new Map<string, ConnectorDefinition>()
-  private readonly resolver?: ConnectorResolver
+  private readonly resolver: ConnectorResolver | undefined
   private readonly now: () => Date
   private readonly logger: ConnectorLogger
 
@@ -138,7 +138,9 @@ export class IntegrationRuntime {
     actorId: string,
   ): Promise<void> {
     const connection = await repo.getConnection(connectionId)
-    const connector = connection ? this.connectors.get(connectionId) ?? this.resolver?.(connection) : undefined
+    const connector = connection
+      ? (this.connectors.get(connectionId) ?? this.resolver?.(connection))
+      : undefined
     if (!connection) return
     if (connector?.unregisterWebhooks) {
       await connector

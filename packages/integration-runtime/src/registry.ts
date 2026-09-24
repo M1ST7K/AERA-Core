@@ -50,7 +50,6 @@ export class ConnectorRegistry {
   }
 }
 
-
 export function createBuiltinConnectorRegistry(): ConnectorRegistry {
   const registry = new ConnectorRegistry().registerDefinition(aeraTrackingConnector)
   registry.register(GENERIC_WEBHOOK_KEY, (connection) =>

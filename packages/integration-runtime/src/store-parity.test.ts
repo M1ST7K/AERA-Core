@@ -100,8 +100,6 @@ describe('Postgres tenant store (PGlite)', () => {
     expect(await dbError(sql`UPDATE mapping_profiles SET version = 99`)).toMatch(/append-only/)
   })
 
-
-
   it('creates FK-bound encrypted credentials only after the connection exists', async () => {
     const workspace = {
       ...(await (await pgStore.forWorkspace(DEMO_WORKSPACE_ID)).getWorkspace()),
