@@ -16,7 +16,23 @@ jobs:
   checks:
     name: Lint, typecheck, test, build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    services:
+      # Disposable, job-scoped database for the real-PostgreSQL race suite, which drops and
+      # recreates its schemas. Nothing else uses it.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: aera_ci
+          POSTGRES_PASSWORD: aera_ci
+          POSTGRES_DB: aera_ci_race
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aera_ci -d aera_ci_race"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -28,7 +44,11 @@ jobs:
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      - name: Tests (PGlite, memory and real PostgreSQL race suite)
+        run: pnpm test
+        env:
+          AERA_TEST_DATABASE_URL: postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race
+          AERA_REQUIRE_REAL_PG: '1'
       - name: Connector contract suite
         run: pnpm test:contracts
       - name: Migrations apply cleanly (PGlite)
