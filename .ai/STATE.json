@@ -1,7 +1,7 @@
 {
   "updatedAt": "2026-09-24",
   "branch": "cursor/aera-foundation-42cc",
-  "verifiedBaseHead": "cd0235f",
+  "verifiedBaseHead": "ad89386",
   "phases": {
     "monorepo": "done",
     "adr_and_architecture": "done",
@@ -22,15 +22,15 @@
     "docs": "done"
   },
   "verification": {
-    "scope": "local only",
+    "scope": "combined evidence: latest macOS reliability gate plus prior Cursor/Linux Rust and Windows build verification",
     "commands": {
       "pnpm install --frozen-lockfile": "pass",
       "pnpm format:check": "pass",
       "pnpm lint": "pass",
       "pnpm typecheck": "pass",
-      "pnpm test": "pass (13 files, 195 tests)",
+      "pnpm test": "pass (13 files, 196 tests)",
       "pnpm test:contracts": "pass (3 files, 97 tests)",
-      "pnpm db:migrate (PGlite)": "pass",
+      "pnpm db:migrate (PGlite)": "pass (fresh PGlite including migration 0003)",
       "pnpm build:desktop": "pass",
       "pnpm build:tracking": "pass",
       "client bundle secret grep": "pass",
@@ -54,13 +54,19 @@
       "expectedVsVerifiedRevenueSeparated": "pass",
       "oneTwoThreeBusinessSourcesAcceptance": "pass (in-memory acceptance suite)",
       "pendingWorkCoalescedPerConnectionAndKind": "pass (PostgreSQL + memory)",
-      "reclaimClearsFinishedAtNextRetryAtErrorCode": "pass"
+      "reclaimClearsFinishedAtNextRetryAtErrorCode": "pass",
+      "renewableLeasePreventsLiveJobReclaim": "pass",
+      "expiredLeaseReclaimedAfterWorkerCrash": "pass",
+      "transientFailureRetriesThenDeadLetters": "pass",
+      "migration0003LeaseAndDeadLetter": "pass"
     },
     "additionalChecks": {
       "schedulerNoOverlappingPendingJobsAcrossBuckets": "fixed: enqueue returns the existing queued/running/rate_limited job (advisory-locked in Postgres); tested over 10 buckets while rate_limited",
       "repeatedManualSyncClicks": "fixed: pending job returned; 50 concurrent demo clicks -> 1 job",
       "trackingSitesAfterRestart": "fail-closed: production composes an empty site map (all site keys rejected); allowedOrigins now mandatory, empty list accepts no origin",
-      "rateLimitedReclaimStaleFields": "fixed: claim resets finishedAt, durationMs, errorCode, nextRetryAt and increments retryCount for re-claims"
+      "rateLimitedReclaimStaleFields": "fixed: claim resets finishedAt, durationMs, errorCode and nextRetryAt; a due rate-limited claim does not increment retryCount by itself",
+      "renewableSyncLease": "fixed: lease_expires_at persisted and heartbeat-renewed; reclaim only after expiry",
+      "durableTransientRetry": "fixed: retryable provider failures persist backoff/retry count and dead-letter at limit; configuration failures require intervention"
     },
     "failClosedSmoke": {
       "AERA_ENV=production without DATABASE_URL": "refuses to start (api, worker)",
@@ -72,6 +78,18 @@
       "builtWith": "cargo-xwin cross-compile on Linux (x86_64-pc-windows-msvc, NSIS)",
       "signed": false,
       "sha256": "558af8f0878068bf4717eddfb4c6ff175e464984be7b96dc98017376ce4e2f72"
+    },
+    "latestMacReliabilityGate": {
+      "head": "ad89386",
+      "format": "pass",
+      "lint": "pass",
+      "typecheck": "pass",
+      "tests": "pass (13 files, 196 tests)",
+      "connectorContracts": "pass (3 files, 97 tests)",
+      "desktopBuild": "pass",
+      "trackingBuild": "pass (2.9 kB)",
+      "freshPgliteMigration": "pass",
+      "rust": "not re-run on Mac: cargo unavailable; prior Linux/Cursor Rust checks passed"
     }
   },
   "blockers": [
@@ -92,7 +110,7 @@
     "Production tracking intake disabled until site keys and origin allowlists are persisted",
     "A click during a running sync is coalesced into it; later events arrive with the next scheduled run",
     "Sessions and rate limiters are per process",
-    "A sync running longer than the 30 min lease may run twice (idempotent ingestion)",
+    "Renewable leases prevent normal long-running sync reclaim; idempotent ingestion remains the final guard against rare distributed duplicate execution after lease loss",
     "Production API has no identity provider yet: workspace routes return 401",
     "Migrations must be applied with pnpm db:migrate before production start",
     "Credential key rotation needs a re-encrypt job"

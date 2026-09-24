@@ -2,11 +2,9 @@
 
 ## Latest: corrective verification pass on PR #1
 
-Verified head: `cd0235f` (38 corrective commits by other authors, merged) plus the fixes below,
-including the additional checks from the second review comment (items 11–14). The FK-ordering fix (item 2) landed independently on both sides; the merge keeps the remote version and its tests. Local
-verification is green; **GitHub Actions has not run** (see blockers).
+Verified head: `ad89386` on branch `cursor/aera-foundation-42cc`. This includes the prior Cursor corrective pass plus the renewable-lease / durable-retry hardening described in item 15 below. Local verification is green; **GitHub Actions has not run** (see blockers).
 
-### Commands and results (local, Linux, Node 22, pnpm 10.33.3, Rust 1.98.1)
+### Prior Cursor/Linux verification (Node 22, pnpm 10.33.3, Rust 1.98.1)
 
 | Command                                                                               | Result                                              |
 | ------------------------------------------------------------------------------------- | --------------------------------------------------- |
@@ -14,7 +12,7 @@ verification is green; **GitHub Actions has not run** (see blockers).
 | `pnpm format:check`                                                                   | ok (was failing on 10 files at `d85914b`)           |
 | `pnpm lint`                                                                           | ok, 0 warnings                                      |
 | `pnpm typecheck`                                                                      | ok (was failing in `@aera/worker` at `d85914b`)     |
-| `pnpm test`                                                                           | 13 files, 194 tests passed (was 1 file failing)     |
+| `pnpm test`                                                                           | 13 files, 195 tests passed at the prior Cursor head |
 | `pnpm test:contracts`                                                                 | 3 files, 97 tests passed                            |
 | `AERA_PGLITE_DIR=/tmp/x pnpm db:migrate`                                              | ok                                                  |
 | `pnpm build:desktop` / `pnpm build:tracking`                                          | ok (`dist/aera.js` 2.9 kB)                          |
@@ -108,19 +106,29 @@ demo API `POST …/connections/conn_demo_1/sync` returns 202 `queued` and the jo
     disabled until site keys and allowlists are persisted. Tests: `without persisted site
 configuration (production), tracking intake stays closed`, `a site with an empty origin
 allowlist accepts no origin`.
-14. **Stale fields on reclaimed jobs — fixed.** A claim only set `state` and `startedAt`; a
-    reclaimed `rate_limited` job kept its old `finishedAt`, `durationMs`, `errorCode` and
-    `nextRetryAt`, and `runSync` did not clear `nextRetryAt` either. Claiming now resets all four
-    (`claimedSyncJob`, same SQL in Postgres) and counts a re-claim of a `rate_limited` or
-    abandoned `running` job as a retry (`retryCount + 1`). Tests: the `claims due queued and
-rate-limited jobs…` PGlite test now asserts the reset fields and `retryCount` 2 → 3; the worker
-    test asserts the crash-reclaimed job has `retryCount` 1.
+14. **Stale fields on reclaimed jobs — fixed.** Claiming resets stale `finishedAt`, `durationMs`, `errorCode` and `nextRetryAt`. Retry accounting is now split correctly: a due rate-limited job does not gain a retry merely by being claimed; an abandoned `running` job gains a crash-retry when reclaimed.
+
+15. **Renewable leases + durable retry/dead-letter — fixed in `ad89386`.** `sync_jobs` now stores `lease_expires_at`; a live worker renews the lease while the provider call is running, so a legitimate long sync is not reclaimed merely because its original `startedAt` is old. If the worker dies, heartbeats stop and another worker can reclaim only after lease expiry. Each queued execution performs one provider attempt; retryable provider failures are persisted with backoff and eventually enter `dead_lettered` after the durable attempt limit, while configuration failures such as an unregistered connector or an undecryptable credential remain `failed` and require intervention. Migration `0003_regular_wild_child.sql` adds the lease column and `dead_lettered` job state. Regression coverage includes lease renewal, expired-lease reclaim and transient failure → retry → dead-letter.
 
 Reviewed with no change needed: tenant scoping of credentials/jobs (every query filters
 `workspace_id`, cross-workspace writes rejected, AES-GCM AAD binds workspace+connection); API
 error handler returns no internal messages; no provider names in core packages (lint boundary
 green); production composition registers only built-in generic webhook + tracking connectors and
 never provisions demo data.
+
+### Latest Mac reliability gate (`ad89386`)
+
+On the independently cloned branch under `/tmp/aera-audit` on macOS:
+
+- `pnpm format:check` — pass
+- `pnpm lint` — pass, zero warnings
+- `pnpm typecheck` — pass across 22 workspace projects
+- `pnpm test` — **13 files / 196 tests passed**
+- `pnpm test:contracts` — **3 files / 97 tests passed**
+- `pnpm --filter @aera/desktop build` — pass
+- `pnpm --filter @aera/tracking build` — pass (`dist/aera.js` 2.9 kB)
+- fresh PGlite `pnpm --filter @aera/db migrate` — pass including migration `0003`
+- Rust was **not re-run on this Mac** because `cargo` is not installed. The previous Linux/Cursor verification recorded `cargo fmt --check` and `cargo clippy --locked -- -D warnings` as passing, and this reliability change does not touch Rust files.
 
 ## Blocked on a human
 
@@ -136,8 +144,7 @@ never provisions demo data.
 - Coalescing means a click during a running sync does not queue a follow-up run; events that
   arrive after the run started are picked up by the next scheduled incremental sync.
 - Sessions and rate limiters are per process; multiple API instances need a shared store.
-- A sync genuinely running longer than the lease can be executed twice; ingestion is idempotent,
-  so results are unaffected, but the lease should exceed the longest expected sync.
+- Sync execution is protected by a renewable persistent lease. Duplicate execution is still theoretically possible under distributed failure modes after lease loss, so ingestion remains idempotent by design.
 - Production API has no identity provider yet, so every workspace route returns 401 (fail closed).
 - Migrations are not applied at API start; run `pnpm db:migrate` with `DATABASE_URL` first.
 - The vault stores `keyVersion` but loads a single key; key rotation needs a re-encrypt job.
