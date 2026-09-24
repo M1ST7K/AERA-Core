@@ -3,17 +3,9 @@ name: Desktop Windows build
 # Builds an UNSIGNED development installer (.exe, NSIS) for testing. Production releases go
 # through release-windows.yml, which refuses to publish without code signing.
 
+# Billing-independent Windows verification will run on HOME-PC/self-hosted infrastructure.
+# Keep this GitHub-hosted build as an explicit/manual fallback only.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    paths:
-      - 'apps/desktop/**'
-      - 'packages/ui/**'
-      - 'packages/api-client/**'
-      - 'packages/contracts/**'
-      - '.github/workflows/desktop-windows-build.yml'
-      - 'pnpm-lock.yaml'
   workflow_dispatch:
 
 permissions:
