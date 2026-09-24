@@ -78,12 +78,18 @@ importers:
         specifier: ^4.13.9
         version: 4.13.9
     devDependencies:
+      '@aera/connector-testkit':
+        specifier: workspace:*
+        version: link:../../packages/connector-testkit
       '@aera/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@types/node':
         specifier: ^26.6.2
         version: 26.6.2
+      drizzle-orm:
+        specifier: ^0.45.3
+        version: 0.45.3(@electric-sql/pglite@0.5.8)(postgres@3.4.9)
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
