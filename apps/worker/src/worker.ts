@@ -1,6 +1,10 @@
 import type { Connection } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore } from '@aera/ingestion'
-import type { IntegrationRuntime } from '@aera/integration-runtime'
+import {
+  DEFAULT_SYNC_LEASE_MS,
+  runDueSyncJobs,
+  type IntegrationRuntime,
+} from '@aera/integration-runtime'
 import type { Job, JobQueue } from './queue'
 
 export type JobHandler = (job: Job) => Promise<void>
@@ -130,38 +134,36 @@ export async function scheduleDurableSyncs(
  * generic retry unit tests but is not the production sync queue.
  */
 export class DurableSyncWorker {
+  private inFlight = false
+
   constructor(
     private readonly runtime: IntegrationRuntime,
     private readonly concurrency = 4,
     private readonly now: () => Date = () => new Date(),
+    private readonly leaseMs = DEFAULT_SYNC_LEASE_MS,
   ) {}
 
+  /** Overlapping ticks are skipped so the concurrency limit holds when a tick runs long. */
   async tick(): Promise<number> {
-    let remaining = this.concurrency
-    let attempted = 0
-    const workspaceIds = await this.runtime.store.listWorkspaceIds()
-    for (const workspaceId of workspaceIds) {
-      if (remaining <= 0) break
-      const repo = await this.runtime.store.forWorkspace(workspaceId)
-      const jobs = await repo.claimSyncJobs(remaining, this.now().toISOString())
-      attempted += jobs.length
-      remaining -= jobs.length
-      await Promise.all(
-        jobs.map(async (job) => {
-          try {
-            if (job.kind === 'webhook') throw new Error('Webhook jobs use the webhook intake path')
-            await this.runtime.sync(repo, job.connectionId, job.kind, job)
-          } catch (error) {
-            await repo.saveSyncJob({
-              ...job,
-              state: 'failed',
-              finishedAt: this.now().toISOString(),
-              errorCode: error instanceof Error ? error.name : 'SYNC_FAILED',
-            })
-          }
-        }),
-      )
+    if (this.inFlight) return 0
+    this.inFlight = true
+    try {
+      let remaining = this.concurrency
+      let attempted = 0
+      for (const workspaceId of await this.runtime.store.listWorkspaceIds()) {
+        if (remaining <= 0) break
+        const repo = await this.runtime.store.forWorkspace(workspaceId)
+        const claimed = await runDueSyncJobs(this.runtime, repo, {
+          limit: remaining,
+          now: this.now,
+          leaseMs: this.leaseMs,
+        })
+        attempted += claimed
+        remaining -= claimed
+      }
+      return attempted
+    } finally {
+      this.inFlight = false
     }
-    return attempted
   }
 }

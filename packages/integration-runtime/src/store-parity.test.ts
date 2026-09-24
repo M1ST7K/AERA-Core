@@ -1,12 +1,14 @@
 import { buildDemoDataset, createMockCrmConnector } from '@aera/connector-mock'
 import { createPgliteDb, DrizzleTenantStore, type PgliteDb } from '@aera/db'
-import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
+import type { SyncJob } from '@aera/domain'
+import { enqueueSyncJob, MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import { analyzeWorkspace, defaultPeriods, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ConnectorRegistry } from './registry'
 import { CredentialVault } from './vault'
 import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID, provisionDemoWorkspace } from './demo'
+import { runDueSyncJobs } from './jobs'
 import { IntegrationRuntime } from './runtime'
 
 const NOW = new Date('2026-09-20T12:00:00.000Z')
@@ -120,5 +122,138 @@ describe('Postgres tenant store (PGlite)', () => {
     const { job } = await restarted.sync(repo, DEMO_CONNECTIONS.crm, 'reconciliation')
     expect(job.state).toBe('succeeded')
     expect((await repo.listRecords()).length).toBe(before)
+  })
+
+  it('keeps expected and verified paid revenue separate in the database', () => {
+    const m = postgres.current.metrics
+    expect(m.verified_paid_revenue).toMatchObject({ trust: 'VERIFIED' })
+    expect(m.verified_paid_revenue.revenueType).toBe('VERIFIED_PAID_REVENUE')
+    expect(m.expected_revenue.revenueType).toBe('EXPECTED_REVENUE')
+    expect(m.expected_revenue.trust).not.toBe('VERIFIED')
+    expect(m.verified_paid_revenue.value).toBe(memory.current.metrics.verified_paid_revenue.value)
+    expect(m.expected_revenue.value).toBe(memory.current.metrics.expected_revenue.value)
+  })
+})
+
+const job = (id: string, overrides: Partial<SyncJob> = {}): SyncJob => ({
+  id,
+  workspaceId: DEMO_WORKSPACE_ID,
+  connectionId: DEMO_CONNECTIONS.crm,
+  kind: 'incremental',
+  state: 'queued',
+  cursor: null,
+  recordsFetched: 0,
+  recordsNormalized: 0,
+  duplicates: 0,
+  warnings: [],
+  retryCount: 0,
+  nextRetryAt: null,
+  startedAt: '2026-09-20T11:00:00.000Z',
+  finishedAt: null,
+  durationMs: null,
+  errorCode: null,
+  ...overrides,
+})
+
+describe('durable sync_jobs queue (PGlite)', () => {
+  const AT = '2026-09-20T12:00:00.000Z'
+
+  it('claims due queued and rate-limited jobs exactly once, and reclaims abandoned running jobs', async () => {
+    const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
+    await repo.saveSyncJob(job('q_due'))
+    await repo.saveSyncJob(job('q_rl_due', { state: 'rate_limited', nextRetryAt: AT }))
+    await repo.saveSyncJob(
+      job('q_rl_later', { state: 'rate_limited', nextRetryAt: '2026-09-20T13:00:00.000Z' }),
+    )
+    await repo.saveSyncJob(job('q_done', { state: 'succeeded' }))
+    await repo.saveSyncJob(
+      job('q_stale', { state: 'running', startedAt: '2026-09-20T10:00:00.000Z' }),
+    )
+    await repo.saveSyncJob(
+      job('q_live', { state: 'running', startedAt: '2026-09-20T11:55:00.000Z' }),
+    )
+
+    const [a, b] = await Promise.all([
+      repo.claimSyncJobs(2, AT, '2026-09-20T11:30:00.000Z'),
+      repo.claimSyncJobs(10, AT, '2026-09-20T11:30:00.000Z'),
+    ])
+    const claimed = [...a!, ...b!].map((j) => j.id)
+    expect(new Set(claimed).size).toBe(claimed.length)
+    expect(claimed.sort()).toEqual(['q_due', 'q_rl_due', 'q_stale'])
+    expect((await repo.getSyncJob('q_due'))?.state).toBe('running')
+    expect((await repo.getSyncJob('q_rl_later'))?.state).toBe('rate_limited')
+    expect((await repo.getSyncJob('q_live'))?.state).toBe('running')
+    expect(await repo.claimSyncJobs(10, AT, '2026-09-20T11:30:00.000Z')).toEqual([])
+
+    for (const id of ['q_due', 'q_rl_due', 'q_rl_later', 'q_stale', 'q_live'])
+      await repo.saveSyncJob(job(id, { state: 'succeeded' }))
+  })
+
+  it('re-enqueueing an existing id never resets a claimed job to queued', async () => {
+    const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
+    const input = {
+      id: 'enq_once',
+      connectionId: DEMO_CONNECTIONS.crm,
+      kind: 'incremental',
+      at: AT,
+    } as const
+    await enqueueSyncJob(repo, input)
+    expect((await repo.claimSyncJobs(10, AT)).map((j) => j.id)).toEqual(['enq_once'])
+    expect((await enqueueSyncJob(repo, input)).state).toBe('running')
+    expect((await repo.getSyncJob('enq_once'))?.state).toBe('running')
+    await repo.saveSyncJob(job('enq_once', { state: 'succeeded' }))
+  })
+
+  it('a restarted runtime executes queued jobs via the registry and never leaves them running', async () => {
+    const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
+    const dataset = buildDemoDataset({ now: NOW })
+    const restarted = new IntegrationRuntime({
+      store: pgStore,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      resolver: new ConnectorRegistry().register('mock-crm', () =>
+        createMockCrmConnector(dataset.crm),
+      ).resolve,
+      now: () => NOW,
+    })
+    await enqueueSyncJob(repo, {
+      id: 'run_crm',
+      connectionId: DEMO_CONNECTIONS.crm,
+      kind: 'incremental',
+      at: AT,
+    })
+    await enqueueSyncJob(repo, {
+      id: 'run_unregistered',
+      connectionId: DEMO_CONNECTIONS.commerce,
+      kind: 'incremental',
+      at: AT,
+    })
+    expect(await runDueSyncJobs(restarted, repo, { limit: 10, now: () => NOW })).toBe(2)
+    expect((await repo.getSyncJob('run_crm'))?.state).toBe('succeeded')
+    expect(await repo.getSyncJob('run_unregistered')).toMatchObject({
+      state: 'failed',
+      errorCode: 'SYNC_FAILED',
+    })
+    expect((await repo.listSyncJobs()).filter((j) => j.state === 'running')).toEqual([])
+  })
+
+  it('a wrong credential key fails the job instead of leaking or hanging', async () => {
+    const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
+    const dataset = buildDemoDataset({ now: NOW })
+    const wrongKey = new IntegrationRuntime({
+      store: pgStore,
+      vault: new CredentialVault({ keyBase64: Buffer.alloc(32, 9).toString('base64') }),
+      resolver: new ConnectorRegistry().register('mock-crm', () =>
+        createMockCrmConnector(dataset.crm),
+      ).resolve,
+      now: () => NOW,
+    })
+    await enqueueSyncJob(repo, {
+      id: 'run_wrong_key',
+      connectionId: DEMO_CONNECTIONS.crm,
+      kind: 'incremental',
+      at: AT,
+    })
+    await runDueSyncJobs(wrongKey, repo, { limit: 10, now: () => NOW })
+    expect((await repo.getSyncJob('run_wrong_key'))?.state).toBe('failed')
   })
 })

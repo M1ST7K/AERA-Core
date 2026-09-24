@@ -12,7 +12,10 @@ import { DurableSyncWorker, scheduleDurableSyncs } from './worker'
 const SYNC_INTERVAL_MS = Number(process.env['AERA_SYNC_INTERVAL_MS'] ?? 5 * 60_000)
 const TICK_MS = 2_000
 const port = Number(process.env['AERA_WORKER_PORT'] ?? 8788)
-const production = process.env['AERA_ENV'] === 'production'
+const environment = process.env['AERA_ENV'] ?? 'local'
+if (!['production', 'local', 'development', 'test'].includes(environment))
+  throw new Error(`Unknown AERA_ENV "${environment}"; refusing to start with demo data`)
+const production = environment === 'production'
 
 let store: TenantStore
 let closeDb: (() => Promise<void>) | undefined
@@ -42,11 +45,16 @@ if (!production) await provisionDemoWorkspace(runtime, { now: new Date() })
 const worker = new DurableSyncWorker(runtime)
 const startedAt = Date.now()
 
-setInterval(async () => {
-  const workspaceIds = await runtime.store.listWorkspaceIds()
-  await scheduleDurableSyncs(runtime.store, workspaceIds, Date.now(), SYNC_INTERVAL_MS)
+const logFailure = (what: string) => (error: unknown) =>
+  console.error(`[worker] ${what} failed:`, error instanceof Error ? error.message : error)
+
+setInterval(() => {
+  runtime.store
+    .listWorkspaceIds()
+    .then((ids) => scheduleDurableSyncs(runtime.store, ids, Date.now(), SYNC_INTERVAL_MS))
+    .catch(logFailure('scheduling'))
 }, 30_000)
-setInterval(() => void worker.tick(), TICK_MS)
+setInterval(() => worker.tick().catch(logFailure('tick')), TICK_MS)
 
 const server = createServer((req, res) => {
   if (req.url !== '/health') {

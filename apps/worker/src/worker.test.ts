@@ -1,4 +1,5 @@
 import { ConnectorError } from '@aera/connector-sdk'
+import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
 import { MemoryTenantStore } from '@aera/ingestion'
 import {
   DEMO_CONNECTIONS,
@@ -84,6 +85,34 @@ describe('worker sync scheduling', () => {
       (await repo.listSyncJobs()).filter((j) => j.state === 'succeeded').length,
     ).toBeGreaterThanOrEqual(3)
   })
+
+  it('on PostgreSQL: schedules once per bucket, executes, and reclaims jobs of a crashed worker', async () => {
+    const pg = await createPgliteDb()
+    try {
+      const t0 = Date.parse('2026-09-20T12:00:00.000Z')
+      const runtime = new IntegrationRuntime({ store: new DrizzleTenantStore(pg.db) })
+      await provisionDemoWorkspace(runtime, { now: new Date(t0) })
+      const ids = await runtime.store.listWorkspaceIds()
+      expect(await scheduleDurableSyncs(runtime.store, ids, t0, 60_000)).toBe(3)
+      expect(await scheduleDurableSyncs(runtime.store, ids, t0 + 1, 60_000)).toBe(0)
+      const repo = await runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+
+      // A worker claims one job and dies before finishing it.
+      const [orphan] = await repo.claimSyncJobs(1, new Date(t0).toISOString())
+      expect(orphan?.state).toBe('running')
+
+      const worker = new DurableSyncWorker(runtime, 4, () => new Date(t0 + 1_000), 60_000)
+      expect(await worker.tick()).toBe(2)
+      expect((await repo.getSyncJob(orphan!.id))?.state).toBe('running')
+
+      const later = new DurableSyncWorker(runtime, 4, () => new Date(t0 + 120_000), 60_000)
+      expect(await later.tick()).toBe(1)
+      const scheduled = (await repo.listSyncJobs()).filter((j) => j.id.startsWith('scheduled:'))
+      expect(scheduled.map((j) => j.state)).toEqual(['succeeded', 'succeeded', 'succeeded'])
+    } finally {
+      await pg.close()
+    }
+  }, 60_000)
 
   it('keeps the generic in-memory queue contract for non-sync unit jobs', async () => {
     const runtime = new IntegrationRuntime({ store: new MemoryTenantStore() })
