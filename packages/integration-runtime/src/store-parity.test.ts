@@ -4,6 +4,7 @@ import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import { analyzeWorkspace, defaultPeriods, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ConnectorRegistry } from './registry'
 import { CredentialVault } from './vault'
 import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID, provisionDemoWorkspace } from './demo'
 import { IntegrationRuntime } from './runtime'
@@ -99,23 +100,24 @@ describe('Postgres tenant store (PGlite)', () => {
     expect(await dbError(sql`UPDATE mapping_profiles SET version = 99`)).toMatch(/append-only/)
   })
 
-  it('re-running a sync is idempotent in the database', async () => {
-    const runtime = new IntegrationRuntime({ store: pgStore, now: () => NOW })
+  it('survives a runtime restart: credentials persist and registry rebuilds the connector', async () => {
     const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
     const before = (await repo.listRecords()).length
     const crm = buildDemoDataset({ now: NOW }).crm
-    runtime.bindConnector(DEMO_CONNECTIONS.crm, createMockCrmConnector(crm))
-    await runtime.vault.put(
-      repo,
-      {
-        workspaceId: DEMO_WORKSPACE_ID,
-        connectionId: DEMO_CONNECTIONS.crm,
-        providerKey: 'mock-crm',
-      },
-      { accessToken: 'demo-token', webhookSecret: crm.webhookSecret },
-      NOW.toISOString(),
-    )
-    const { job } = await runtime.sync(repo, DEMO_CONNECTIONS.crm, 'reconciliation')
+    const registry = new ConnectorRegistry().register('mock-crm', () => createMockCrmConnector(crm))
+    const restarted = new IntegrationRuntime({
+      store: pgStore,
+      vault: new CredentialVault({ keyBase64: KEY }),
+      resolver: registry.resolve,
+      now: () => NOW,
+    })
+    const raw = await restarted.vault.raw(repo, {
+      workspaceId: DEMO_WORKSPACE_ID,
+      connectionId: DEMO_CONNECTIONS.crm,
+    })
+    expect(raw?.ciphertext).toBeTruthy()
+    expect(JSON.stringify(raw)).not.toContain('demo-token')
+    const { job } = await restarted.sync(repo, DEMO_CONNECTIONS.crm, 'reconciliation')
     expect(job.state).toBe('succeeded')
     expect((await repo.listRecords()).length).toBe(before)
   })
