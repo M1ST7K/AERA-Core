@@ -1,0 +1,15 @@
+{
+  "name": "@aera/tracking",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "esbuild src/snippet.ts --bundle --minify --format=iife --target=es2019 --outfile=dist/aera.js"
+  },
+  "devDependencies": {
+    "@aera/connector-aera-tracking": "workspace:*",
+    "@types/node": "^26.6.2",
+    "esbuild": "^0.28.2"
+  }
+}

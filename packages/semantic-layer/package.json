@@ -1,0 +1,21 @@
+{
+  "name": "@aera/semantic-layer",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@aera/attribution": "workspace:*",
+    "@aera/data-quality": "workspace:*",
+    "@aera/domain": "workspace:*",
+    "@aera/identity": "workspace:*",
+    "@aera/ingestion": "workspace:*",
+    "@aera/insights": "workspace:*",
+    "@aera/metrics": "workspace:*"
+  }
+}

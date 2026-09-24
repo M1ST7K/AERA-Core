@@ -1,0 +1,85 @@
+name: Release Windows
+
+# Production release. Signing material exists only as GitHub Actions secrets; it is never
+# committed, never written to the workspace, and removed from the runner after use.
+#   WINDOWS_CERTIFICATE           base64-encoded .pfx (code signing certificate)
+#   WINDOWS_CERTIFICATE_PASSWORD  .pfx password
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  gate:
+    name: Signing gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse unsigned production releases
+        env:
+          CERT: ${{ secrets.WINDOWS_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$CERT" ] || [ -z "$CERT_PASSWORD" ]; then
+            echo "::error::Code signing secrets are not configured. Unsigned production releases are not allowed."
+            exit 1
+          fi
+
+  release:
+    name: Build, sign, publish
+    needs: gate
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment: production
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - name: Import signing certificate
+        id: cert
+        shell: pwsh
+        env:
+          CERT: ${{ secrets.WINDOWS_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'aera-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT))
+          $secure = ConvertTo-SecureString -String $env:CERT_PASSWORD -Force -AsPlainText
+          $imported = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $secure
+          Remove-Item $pfx -Force
+          "thumbprint=$($imported.Thumbprint)" >> $env:GITHUB_OUTPUT
+      - name: Build signed installer
+        working-directory: apps/desktop
+        env:
+          VITE_AERA_API_URL: ${{ vars.AERA_API_URL }}
+        shell: pwsh
+        run: |
+          $config = @{ bundle = @{ windows = @{ certificateThumbprint = '${{ steps.cert.outputs.thumbprint }}'; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com'; tsp = $true } } } | ConvertTo-Json -Depth 5 -Compress
+          pnpm tauri build --bundles nsis --config $config
+      - name: Verify signature
+        shell: pwsh
+        run: |
+          Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis/*.exe | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_.FullName
+            if ($sig.Status -ne 'Valid') { throw "Installer $($_.Name) is not validly signed: $($sig.Status)" }
+          }
+      - name: Remove signing certificate
+        if: always()
+        shell: pwsh
+        run: |
+          $thumb = '${{ steps.cert.outputs.thumbprint }}'
+          if ($thumb) { Remove-Item "Cert:\CurrentUser\My\$thumb" -ErrorAction SilentlyContinue }
+      - name: Publish draft release
+        uses: softprops/action-gh-release@v3
+        with:
+          draft: true
+          files: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe

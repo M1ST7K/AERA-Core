@@ -1,0 +1,20 @@
+# ADR-004: One to three business sources; auxiliary sources are separate
+
+- Status: Accepted
+- Date: 2026-09-24
+
+## Context
+
+The MVP entitlement allows up to three business systems per workspace. Slots must not be pre-typed ("slot 1 = CRM").
+
+## Decision
+
+- A `Connection` has `kind: business | auxiliary` and a user-orderable `position`. `assertCanAddBusinessConnection` enforces `maxBusinessConnections` (3).
+- Auxiliary sources (AERA tracking, web analytics, ad spend) never consume a slot.
+- The same provider can be connected twice. Connections are keyed by id, never by provider.
+- Behaviour comes from declared **capabilities**, never from category or provider name (ADR-006).
+
+## Consequences
+
+- Acceptance tests cover workspaces with 1, 2 and 3 sources, the same provider twice, and degraded sources (`acceptance.test.ts`).
+- Home KPIs are chosen from the available capabilities (`selectHomeKpis`), so a pipeline-only workspace never shows a "paid revenue" slot.

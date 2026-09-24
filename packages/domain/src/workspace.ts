@@ -1,0 +1,122 @@
+import type { ConnectionCategory, ConnectorCapabilities } from './capabilities'
+
+export type WorkspaceRole = 'owner' | 'admin' | 'viewer'
+
+export type WorkspaceEntitlements = {
+  maxBusinessConnections: number
+  maxUsers: number
+  maxLocations: number
+  historyDays: number
+  aiEnabled: boolean
+  advancedInsights: boolean
+  exportEnabled: boolean
+}
+
+export const MVP_ENTITLEMENTS: WorkspaceEntitlements = {
+  maxBusinessConnections: 3,
+  maxUsers: 5,
+  maxLocations: 3,
+  historyDays: 90,
+  aiEnabled: false,
+  advancedInsights: false,
+  exportEnabled: false,
+}
+
+export type Workspace = {
+  id: string
+  name: string
+  baseCurrency: string
+  timezone: string
+  locale: string
+  /** Demo workspaces are fictional and must never mix with production data (blueprint §82). */
+  isDemo: boolean
+  entitlements: WorkspaceEntitlements
+}
+
+export type WorkspaceMembership = {
+  workspaceId: string
+  userId: string
+  role: WorkspaceRole
+}
+
+const ROLE_RANK: Record<WorkspaceRole, number> = { viewer: 0, admin: 1, owner: 2 }
+
+export function roleAllows(actual: WorkspaceRole, required: WorkspaceRole): boolean {
+  return ROLE_RANK[actual] >= ROLE_RANK[required]
+}
+
+/**
+ * Business sources consume one of the (entitlement-limited) slots.
+ * Auxiliary sources (web analytics, AERA tracking, ad spend) never do (blueprint §44).
+ */
+export type ConnectionKind = 'business' | 'auxiliary'
+
+export const CONNECTION_STATUSES = [
+  'healthy',
+  'degraded',
+  'action_required',
+  'syncing',
+  'rate_limited',
+  'disconnected',
+] as const
+export type ConnectionStatus = (typeof CONNECTION_STATUSES)[number]
+
+export type ConnectionHealth = {
+  status: ConnectionStatus
+  lastApiSuccessAt?: string
+  lastWebhookAt?: string
+  lastIncrementalSyncAt?: string
+  lastReconciliationAt?: string
+  tokenExpiresAt?: string
+  errorCount: number
+  lastErrorCode?: string
+}
+
+export type Connection = {
+  id: string
+  workspaceId: string
+  kind: ConnectionKind
+  /** 1-based user-configurable ordering. Not a type: slot 1 is not "the CRM". */
+  position: number
+  providerKey: string
+  providerVersion: string
+  displayName: string
+  /** Human account descriptor, e.g. "Sales — Branch B". Connections are never keyed by provider. */
+  accountDescriptor: string
+  category: ConnectionCategory
+  capabilities: ConnectorCapabilities
+  health: ConnectionHealth
+  createdAt: string
+}
+
+/** Statuses that make metrics fed by this connection untrustworthy. */
+export function isConnectionDegrading(status: ConnectionStatus): boolean {
+  return status !== 'healthy' && status !== 'syncing'
+}
+
+export class EntitlementError extends Error {
+  readonly code = 'ENTITLEMENT_EXCEEDED'
+}
+
+export function assertBusinessSourceSlotAvailable(used: number, max: number): void {
+  if (used >= max) {
+    throw new EntitlementError(`Business source limit reached (${used}/${max})`)
+  }
+}
+
+/** Next 1-based business position; ignores auxiliary connections. */
+export function nextBusinessConnectionPosition(
+  existingBusinessPositions: readonly number[],
+): number {
+  return (existingBusinessPositions.length === 0 ? 0 : Math.max(...existingBusinessPositions)) + 1
+}
+
+export function assertCanAddBusinessConnection(
+  workspace: Workspace,
+  existing: readonly Connection[],
+): void {
+  const used = existing.filter(
+    (c) => c.workspaceId === workspace.id && c.kind === 'business',
+  ).length
+  assertBusinessSourceSlotAvailable(used, workspace.entitlements.maxBusinessConnections)
+}
