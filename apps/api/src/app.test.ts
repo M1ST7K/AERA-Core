@@ -119,6 +119,7 @@ describe('api: dashboard and analytics', () => {
     ])
     expect(dto.kpis[0]?.trust).toBe('VERIFIED')
     expect(dto.kpis[0]?.revenueType).toBe('VERIFIED_PAID_REVENUE')
+    expect(dto.funnel.find((stage) => stage.key === 'sessions')?.trust).toBe('OBSERVED')
     expect(dto.connections).toHaveLength(4)
     expect(dto.insights.length).toBeGreaterThan(0)
     expect(dto.insights.length).toBeLessThanOrEqual(3)
