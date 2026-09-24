@@ -45,7 +45,20 @@ demo API `POST …/connections/conn_demo_1/sync` returns 202 `queued` and the jo
 1. **Typecheck** — `IntegrationRuntime.resolver` optional field violated
    `exactOptionalPropertyTypes`.
 2. **FK violation (every PGlite test failed)** — `addConnection` stored the credential before the
-   connection row it references. Now connection first, credential second, rollback on failure.
+   connection row it references. Now connection first, credential second, rollback on failure
+   (fixed independently here and upstream in `527ec30`; the merge keeps the upstream code).
+   PGlite regression tests in `store-parity.test.ts`, checked against raw tables across all
+   tenants, not only through the workspace-scoped repository:
+   - `creates FK-bound encrypted credentials only after the connection exists`: a new connection
+     through `IntegrationRuntime.addConnection` leaves exactly 1 `connections` row and 1
+     `connector_credentials` row, the ciphertext does not contain the secret, and a fresh vault
+     with the same key decrypts it.
+   - `a real database failure on the credential insert leaves no orphan connection`: PostgreSQL
+     rejects the credential insert (FK violation `23503`); afterwards there are 0 connection rows,
+     0 credential rows and no `connection_created` audit entry.
+   - `rolls back a just-created connection when credential persistence fails`: a vault-level
+     failure leaves 0 rows as well.
+   - With the old ordering restored, the suite fails at demo provisioning with the FK violation.
 3. **Prettier** — 10 files unformatted.
 4. **Queue race: double execution** — `enqueueSyncJob` did check-then-upsert; a concurrent
    scheduler could reset a claimed `running` job to `queued`. Now an insert-only path

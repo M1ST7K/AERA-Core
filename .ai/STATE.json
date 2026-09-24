@@ -28,7 +28,7 @@
       "pnpm format:check": "pass",
       "pnpm lint": "pass",
       "pnpm typecheck": "pass",
-      "pnpm test": "pass (13 files, 194 tests)",
+      "pnpm test": "pass (13 files, 195 tests)",
       "pnpm test:contracts": "pass (3 files, 97 tests)",
       "pnpm db:migrate (PGlite)": "pass",
       "pnpm build:desktop": "pass",
@@ -44,6 +44,8 @@
     },
     "pgliteScenarios": {
       "credentialPersistenceAcrossRuntime": "pass",
+      "addConnectionPersistsConnectionThenCiphertext": "pass (raw-table counts 1/1, decrypts with a fresh vault)",
+      "addConnectionNoOrphanOnCredentialFailure": "pass (real FK violation 23503 and vault failure both leave 0 rows, no audit entry)",
       "registryResolutionAfterRestart": "pass",
       "claimSyncJobsQueuedAndRateLimited": "pass",
       "enqueueDoesNotResetClaimedJob": "pass",
