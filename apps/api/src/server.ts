@@ -1,6 +1,5 @@
-import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
 import { serve } from '@hono/node-server'
-import { bootstrapDemoApi } from './bootstrap'
+import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 
 const DEFAULT_ORIGINS = [
   'http://localhost:1420',
@@ -14,22 +13,47 @@ const corsOrigins = (process.env['AERA_API_CORS_ORIGINS'] ?? DEFAULT_ORIGINS.joi
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean)
-const credentialsKeyBase64 = process.env['AERA_CREDENTIALS_KEY']
+const production = process.env['AERA_ENV'] === 'production'
 
-// AERA_STORE=pglite runs the demo on an in-process PostgreSQL (PGlite) with real migrations.
-const store =
-  process.env['AERA_STORE'] === 'pglite'
-    ? new DrizzleTenantStore((await createPgliteDb()).db)
-    : undefined
+let close: (() => Promise<void>) | undefined
+let app
 
-const { app } = await bootstrapDemoApi({
-  ...(store ? { store } : {}),
-  corsOrigins,
-  ...(credentialsKeyBase64 ? { credentialsKeyBase64 } : {}),
-})
+if (production) {
+  const databaseUrl = process.env['DATABASE_URL']
+  const credentialsKeyBase64 = process.env['AERA_CREDENTIALS_KEY']
+  if (!databaseUrl) throw new Error('DATABASE_URL is required in production')
+  if (!credentialsKeyBase64) throw new Error('AERA_CREDENTIALS_KEY is required in production')
+  const ctx = await bootstrapProductionApi({
+    databaseUrl,
+    credentialsKeyBase64,
+    corsOrigins,
+  })
+  app = ctx.app
+  close = ctx.close
+} else {
+  const credentialsKeyBase64 = process.env['AERA_CREDENTIALS_KEY']
+  const ctx = await bootstrapDemoApi({
+    corsOrigins,
+    ...(credentialsKeyBase64 ? { credentialsKeyBase64 } : {}),
+  })
+  app = ctx.app
+}
 
-serve({ fetch: app.fetch, port, hostname: process.env['AERA_API_HOST'] ?? '127.0.0.1' }, (info) => {
-  console.warn(
-    `[api] AERA API listening on http://${info.address}:${info.port}/v1 (demo workspace provisioned)`,
-  )
-})
+const server = serve(
+  { fetch: app.fetch, port, hostname: process.env['AERA_API_HOST'] ?? '127.0.0.1' },
+  (info) => {
+    console.warn(
+      `[api] AERA API listening on http://${info.address}:${info.port}/v1 (${
+        production ? 'production, no demo session' : 'demo workspace'
+      })`,
+    )
+  },
+)
+
+async function shutdown() {
+  server.close()
+  if (close) await close()
+}
+
+process.once('SIGTERM', () => void shutdown())
+process.once('SIGINT', () => void shutdown())
