@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { createPostgresDb, DrizzleTenantStore } from '@aera/db'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
-  ConnectorRegistry,
+  createBuiltinConnectorRegistry,
   CredentialVault,
   IntegrationRuntime,
   provisionDemoWorkspace,
@@ -30,7 +30,7 @@ if (production) {
 }
 
 const credentialsKey = process.env['AERA_CREDENTIALS_KEY']
-const registry = new ConnectorRegistry()
+const registry = createBuiltinConnectorRegistry()
 const runtime = new IntegrationRuntime({
   store,
   vault: new CredentialVault(credentialsKey ? { keyBase64: credentialsKey } : {}),
