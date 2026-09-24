@@ -4,11 +4,13 @@ import type {
   ConnectionsDto,
   DashboardDto,
   DataQualityDto,
+  InsightsDto,
   MeDto,
   RevenueDto,
   SessionDto,
   SourcesDto,
 } from '@aera/contracts'
+import { ru } from '@aera/ui/messages'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 
@@ -162,6 +164,34 @@ describe('api: dashboard and analytics', () => {
       (await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard?from=2026-01-02&to=2026-01-01`))
         .status,
     ).toBe(400)
+  })
+})
+
+describe('api: i18n coverage', () => {
+  it('every message key the API emits exists in the Russian catalog', async () => {
+    const dq = (await (
+      await get(`/workspaces/${DEMO_WORKSPACE_ID}/data-quality`)
+    ).json()) as DataQualityDto
+    const insights = (await (
+      await get(`/workspaces/${DEMO_WORKSPACE_ID}/insights`)
+    ).json()) as InsightsDto
+    const dashboard = (await (
+      await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard`)
+    ).json()) as DashboardDto
+    const keys = [
+      ...dq.issues.flatMap((i) => [
+        i.messageKey,
+        i.recommendedActionKey,
+        `dq.section.${i.section}`,
+        `severity.${i.severity}`,
+      ]),
+      ...insights.insights.flatMap((i) => [i.titleKey, `severity.${i.severity}`]),
+      ...dashboard.kpis.flatMap((k) => [`metric.${k.key}`, `trust.${k.trust}`]),
+      ...dashboard.funnel.map((s) => `funnel.${s.key}`),
+      ...dashboard.connections.map((c) => `status.${c.status}`),
+    ]
+    const missing = [...new Set(keys)].filter((k) => !(k in ru))
+    expect(missing).toEqual([])
   })
 })
 

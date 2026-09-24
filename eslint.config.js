@@ -104,8 +104,25 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/tracking/src/client/**/*.ts'],
+    files: ['apps/tracking/src/**/*.ts'],
     languageOptions: { globals: { ...globals.browser } },
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@aera/*', 'node:*'],
+              message: 'The tracking snippet ships to client sites and must stay dependency-free.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['apps/tracking/src/**/*.test.ts'],
+    rules: { 'no-restricted-imports': 'off' },
   },
   {
     files: ['**/*.test.ts', '**/*.test.tsx', 'scripts/**'],
