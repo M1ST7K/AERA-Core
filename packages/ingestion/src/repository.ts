@@ -21,6 +21,19 @@ export type DataQualityInput = Omit<
   'id' | 'firstSeenAt' | 'lastSeenAt' | 'occurrences' | 'workspaceId'
 >
 
+export type StoredConnectorCredential = {
+  workspaceId: string
+  connectionId: string
+  providerKey: string
+  iv: string
+  tag: string
+  ciphertext: string
+  keyVersion: number
+  createdAt: string
+  rotatedAt: string | null
+  expiresAt: string | null
+}
+
 /**
  * All tenant data access goes through a repository bound to one workspace (blueprint §57).
  * There is deliberately no API that accepts a workspace id per call.
@@ -33,6 +46,10 @@ export interface WorkspaceRepository {
   getConnection(connectionId: string): Promise<Connection | undefined>
   saveConnection(connection: Connection): Promise<void>
   removeConnection(connectionId: string): Promise<void>
+
+  getCredential(connectionId: string): Promise<StoredConnectorCredential | undefined>
+  saveCredential(credential: StoredConnectorCredential): Promise<void>
+  deleteCredential(connectionId: string): Promise<void>
 
   getMapping(connectionId: string): Promise<MappingProfile | undefined>
   listMappingVersions(connectionId: string): Promise<MappingProfile[]>
@@ -76,6 +93,7 @@ export interface TenantStore {
 type WorkspaceData = {
   workspace: Workspace
   connections: Map<string, Connection>
+  credentials: Map<string, StoredConnectorCredential>
   mappings: Map<string, MappingProfile[]>
   authority: SourceAuthorityPolicy | undefined
   linkRules: Map<string, CrossConnectionLinkRule>
@@ -99,6 +117,7 @@ export class MemoryTenantStore implements TenantStore {
     this.data.set(workspace.id, {
       workspace: clone(workspace),
       connections: new Map(),
+      credentials: new Map(),
       mappings: new Map(),
       authority: undefined,
       linkRules: new Map(),
@@ -139,6 +158,18 @@ export class MemoryTenantStore implements TenantStore {
       },
       removeConnection: async (id) => {
         d.connections.delete(id)
+        d.credentials.delete(id)
+      },
+
+      getCredential: async (connectionId) =>
+        d.credentials.has(connectionId) ? clone(d.credentials.get(connectionId)!) : undefined,
+      saveCredential: async (credential) => {
+        if (credential.workspaceId !== workspaceId)
+          throw new Error('Cross-workspace write rejected')
+        d.credentials.set(credential.connectionId, clone(credential))
+      },
+      deleteCredential: async (connectionId) => {
+        d.credentials.delete(connectionId)
       },
 
       getMapping: async (connectionId) => {
