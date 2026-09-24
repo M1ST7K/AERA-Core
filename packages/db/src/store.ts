@@ -19,7 +19,7 @@ import type {
   TenantStore,
   WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
 
@@ -239,6 +239,11 @@ export class DrizzleTenantStore implements TenantStore {
       .from(s.workspaceMemberships)
       .where(eq(s.workspaceMemberships.userId, userId))
     return rows.map((r) => ({ workspaceId: r.workspaceId, userId: r.userId, role: r.role }))
+  }
+
+  async listWorkspaceIds(): Promise<string[]> {
+    const rows = await this.db.select({ id: s.workspaces.id }).from(s.workspaces)
+    return rows.map((r) => r.id).sort()
   }
 
   async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
@@ -639,6 +644,14 @@ export class DrizzleTenantStore implements TenantStore {
           .values(job)
           .onConflictDoUpdate({ target: s.syncJobs.id, set: update })
       },
+      async getSyncJob(jobId) {
+        const [row] = await db
+          .select()
+          .from(s.syncJobs)
+          .where(and(W(s.syncJobs), eq(s.syncJobs.id, jobId)))
+          .limit(1)
+        return row ? toSyncJob(row) : undefined
+      },
       async listSyncJobs(connectionId) {
         const where = connectionId
           ? and(W(s.syncJobs), eq(s.syncJobs.connectionId, connectionId))
@@ -649,6 +662,33 @@ export class DrizzleTenantStore implements TenantStore {
           .where(where)
           .orderBy(asc(s.syncJobs.startedAt))
         return rows.map(toSyncJob)
+      },
+      async claimSyncJobs(limit, at) {
+        if (limit <= 0) return []
+        return db.transaction(async (tx) => {
+          const rows = await tx
+            .select()
+            .from(s.syncJobs)
+            .where(
+              and(
+                W(s.syncJobs),
+                eq(s.syncJobs.state, 'queued'),
+                or(isNull(s.syncJobs.nextRetryAt), lte(s.syncJobs.nextRetryAt, at)),
+              ),
+            )
+            .orderBy(asc(s.syncJobs.startedAt))
+            .limit(limit)
+            .for('update', { skipLocked: true })
+          if (rows.length === 0) return []
+          const ids = rows.map((row) => row.id)
+          await tx
+            .update(s.syncJobs)
+            .set({ state: 'running', startedAt: at })
+            .where(and(W(s.syncJobs), inArray(s.syncJobs.id, ids)))
+          return rows.map((row) =>
+            toSyncJob({ ...row, state: 'running', startedAt: at }),
+          )
+        })
       },
       async getCursor(connectionId, kind) {
         const [row] = await db
