@@ -36,6 +36,7 @@ export const SYNC_JOB_STATES = [
   'auth_required',
   'mapping_required',
   'cancelled',
+  'dead_lettered',
 ] as const
 export type SyncJobState = (typeof SYNC_JOB_STATES)[number]
 
@@ -53,8 +54,13 @@ export type SyncJob = {
   recordsNormalized: number
   duplicates: number
   warnings: string[]
+  /** Attempts that ended in a transient failure or were abandoned by a crashed worker. */
   retryCount: number
   nextRetryAt: string | null
+  /** A running job whose lease has expired is considered abandoned and may be reclaimed. */
+  leaseExpiresAt: string | null
+  /** Fencing token of the current claim; only its holder may renew or finish the job. */
+  leaseOwner: string | null
   startedAt: string
   finishedAt: string | null
   durationMs: number | null

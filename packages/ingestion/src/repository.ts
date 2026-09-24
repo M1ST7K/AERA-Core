@@ -23,22 +23,47 @@ export const PENDING_SYNC_STATES = ['queued', 'running', 'rate_limited'] as cons
 export const isPendingSyncState = (state: SyncJobState): boolean =>
   (PENDING_SYNC_STATES as readonly string[]).includes(state)
 
+export type SyncJobClaim = {
+  limit: number
+  at: string
+  /** Lease expiry written to every claimed job; renewed by the holder while it makes progress. */
+  leaseUntil: string
+  /** Fencing token for this claim. */
+  leaseOwner: string
+}
+
+/** Thrown when a write would create a second active job for one connection and kind. */
+export class ActiveSyncJobExistsError extends Error {
+  constructor(readonly existingJobId: string) {
+    super('An active sync job already exists for this connection and kind')
+    this.name = 'ActiveSyncJobExistsError'
+  }
+}
+
 /**
  * The fields a claim resets. Results of a previous attempt (finishedAt, durationMs, errorCode,
- * nextRetryAt) must not survive into the new run; a re-claim counts as a retry.
+ * nextRetryAt) must not survive into the new run. Reclaiming a job whose lease expired counts
+ * as a retry, because its previous holder crashed or stalled mid-run.
  */
-export function claimedSyncJob(job: SyncJob, at: string): SyncJob {
+export function claimedSyncJob(job: SyncJob, claim: SyncJobClaim): SyncJob {
   return {
     ...job,
     state: 'running',
-    startedAt: at,
+    startedAt: claim.at,
     finishedAt: null,
     durationMs: null,
     errorCode: null,
     nextRetryAt: null,
-    retryCount: job.state === 'queued' ? job.retryCount : job.retryCount + 1,
+    retryCount: job.state === 'running' ? job.retryCount + 1 : job.retryCount,
+    leaseExpiresAt: claim.leaseUntil,
+    leaseOwner: claim.leaseOwner,
   }
 }
+
+export const isClaimableSyncJob = (job: SyncJob, at: string): boolean =>
+  ((job.state === 'queued' || job.state === 'rate_limited') &&
+    (job.nextRetryAt === null || job.nextRetryAt <= at)) ||
+  (job.state === 'running' && (job.leaseExpiresAt === null || job.leaseExpiresAt <= at))
 
 export type DataQualityInput = Omit<
   DataQualityIssue,
@@ -100,20 +125,33 @@ export interface WorkspaceRepository {
   appendAudit(entry: Omit<AuditEntry, 'workspaceId'>): Promise<void>
   listAudit(): Promise<AuditEntry[]>
 
+  /**
+   * Unfenced upsert, for jobs nobody holds a lease on. Rejects with ActiveSyncJobExistsError
+   * when it would create a second active job for the same connection and kind.
+   */
   saveSyncJob(job: SyncJob): Promise<void>
   /**
    * Atomically inserts `job` unless a job with the same id, or a pending job (queued, running,
    * rate_limited) for the same connection and kind, already exists. In that case the existing
-   * job is returned with `created: false`, so pending sync work never piles up.
+   * job is returned with `created: false`, so pending sync work never piles up. Enforced by a
+   * unique constraint, so concurrent processes cannot both insert.
    */
   insertSyncJobUnlessPending(job: SyncJob): Promise<{ job: SyncJob; created: boolean }>
   getSyncJob(jobId: string): Promise<SyncJob | undefined>
   listSyncJobs(connectionId?: string): Promise<SyncJob[]>
   /**
-   * Atomically moves due queued/rate-limited jobs to running. Jobs still running since before
-   * `staleRunningBefore` are treated as abandoned by a crashed worker and reclaimed.
+   * Atomically moves due queued/rate-limited jobs, and running jobs whose lease has expired,
+   * to running under a new lease held by `claim.leaseOwner`.
    */
-  claimSyncJobs(limit: number, at: string, staleRunningBefore?: string): Promise<SyncJob[]>
+  claimSyncJobs(claim: SyncJobClaim): Promise<SyncJob[]>
+  /** Extends the lease if `leaseOwner` still holds it. Returns false when the lease was lost. */
+  renewSyncJobLease(jobId: string, leaseOwner: string, leaseUntil: string): Promise<boolean>
+  /**
+   * Fenced write of a running job's progress or outcome. Applies only while `leaseOwner` still
+   * holds the job's lease and returns false otherwise, so a stalled worker whose job has been
+   * reclaimed can never overwrite the new holder's state.
+   */
+  updateLeasedSyncJob(job: SyncJob, leaseOwner: string): Promise<boolean>
   getCursor(connectionId: string, kind: SyncJobKind): Promise<string | null>
   setCursor(connectionId: string, kind: SyncJobKind, cursor: string | null): Promise<void>
 }
@@ -183,6 +221,11 @@ export class MemoryTenantStore implements TenantStore {
     const d = this.data.get(workspaceId)
     if (!d) throw new Error('Workspace not found')
     const nextIssueId = () => `dq_${(this.issueSeq += 1)}`
+    const activeJobFor = (job: SyncJob) =>
+      d.jobs.find(
+        (j) =>
+          j.connectionId === job.connectionId && j.kind === job.kind && isPendingSyncState(j.state),
+      )
 
     return {
       workspaceId,
@@ -290,22 +333,16 @@ export class MemoryTenantStore implements TenantStore {
 
       saveSyncJob: async (job) => {
         if (job.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        const active = activeJobFor(job)
+        if (active && active.id !== job.id && isPendingSyncState(job.state))
+          throw new ActiveSyncJobExistsError(active.id)
         const index = d.jobs.findIndex((j) => j.id === job.id)
         if (index === -1) d.jobs.push(clone(job))
         else d.jobs[index] = clone(job)
       },
       insertSyncJobUnlessPending: async (job) => {
         if (job.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
-        const existing =
-          d.jobs.find((j) => j.id === job.id) ??
-          d.jobs
-            .filter(
-              (j) =>
-                j.connectionId === job.connectionId &&
-                j.kind === job.kind &&
-                isPendingSyncState(j.state),
-            )
-            .sort((a, b) => a.startedAt.localeCompare(b.startedAt))[0]
+        const existing = d.jobs.find((j) => j.id === job.id) ?? activeJobFor(job)
         if (existing) return { job: clone(existing), created: false }
         d.jobs.push(clone(job))
         return { job: clone(job), created: true }
@@ -316,21 +353,29 @@ export class MemoryTenantStore implements TenantStore {
       },
       listSyncJobs: async (connectionId) =>
         d.jobs.filter((j) => !connectionId || j.connectionId === connectionId).map(clone),
-      claimSyncJobs: async (limit, at, staleRunningBefore) => {
-        if (limit <= 0) return []
+      claimSyncJobs: async (claim) => {
+        if (claim.limit <= 0) return []
         const due = d.jobs
-          .filter(
-            (j) =>
-              ((j.state === 'queued' || j.state === 'rate_limited') &&
-                (j.nextRetryAt === null || j.nextRetryAt <= at)) ||
-              (staleRunningBefore !== undefined &&
-                j.state === 'running' &&
-                j.startedAt <= staleRunningBefore),
-          )
+          .filter((j) => isClaimableSyncJob(j, claim.at))
           .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
-          .slice(0, limit)
-        for (const job of due) Object.assign(job, claimedSyncJob(job, at))
+          .slice(0, claim.limit)
+        for (const job of due) Object.assign(job, claimedSyncJob(job, claim))
         return due.map(clone)
+      },
+      renewSyncJobLease: async (jobId, leaseOwner, leaseUntil) => {
+        const job = d.jobs.find((j) => j.id === jobId)
+        if (!job || job.state !== 'running' || job.leaseOwner !== leaseOwner) return false
+        job.leaseExpiresAt = leaseUntil
+        return true
+      },
+      updateLeasedSyncJob: async (job, leaseOwner) => {
+        if (job.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        const index = d.jobs.findIndex((j) => j.id === job.id)
+        const current = d.jobs[index]
+        if (!current || current.state !== 'running' || current.leaseOwner !== leaseOwner)
+          return false
+        d.jobs[index] = clone(job)
+        return true
       },
       getCursor: async (connectionId, kind) => d.cursors.get(`${connectionId}:${kind}`) ?? null,
       setCursor: async (connectionId, kind, cursor) => {

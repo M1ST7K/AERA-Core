@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { hostname } from 'node:os'
 import { createPostgresDb, DrizzleTenantStore } from '@aera/db'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
@@ -42,7 +43,7 @@ const runtime = new IntegrationRuntime({
 
 if (!production) await provisionDemoWorkspace(runtime, { now: new Date() })
 
-const worker = new DurableSyncWorker(runtime)
+const worker = new DurableSyncWorker(runtime, 4, undefined, `${hostname()}:${process.pid}`)
 const startedAt = Date.now()
 
 const logFailure = (what: string) => (error: unknown) =>

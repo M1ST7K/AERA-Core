@@ -17,6 +17,7 @@ import {
   ingestEvents,
   processWebhook,
   runSync,
+  type SyncPolicy,
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
@@ -37,6 +38,7 @@ export class IntegrationRuntime {
   private readonly resolver: ConnectorResolver | undefined
   private readonly now: () => Date
   private readonly logger: ConnectorLogger
+  readonly syncPolicy: Partial<SyncPolicy>
 
   constructor(options: {
     store: TenantStore
@@ -44,12 +46,14 @@ export class IntegrationRuntime {
     resolver?: ConnectorResolver
     now?: () => Date
     logger?: ConnectorLogger
+    syncPolicy?: Partial<SyncPolicy>
   }) {
     this.store = options.store
     this.vault = options.vault ?? new CredentialVault()
     this.resolver = options.resolver
     this.now = options.now ?? (() => new Date())
     this.logger = options.logger ?? noopLogger
+    this.syncPolicy = options.syncPolicy ?? {}
   }
 
   /** Connectors are bound per connection (the same provider may be connected several times). */
@@ -197,6 +201,7 @@ export class IntegrationRuntime {
       now: this.now,
       newId: randomUUID,
       logger: this.logger,
+      policy: this.syncPolicy,
     }
   }
 

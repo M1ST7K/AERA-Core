@@ -113,7 +113,10 @@ describe('worker sync scheduling', () => {
     const pg = await createPgliteDb()
     try {
       const t0 = Date.parse('2026-09-20T12:00:00.000Z')
-      const runtime = new IntegrationRuntime({ store: new DrizzleTenantStore(pg.db) })
+      const runtime = new IntegrationRuntime({
+        store: new DrizzleTenantStore(pg.db),
+        syncPolicy: { leaseMs: 60_000 },
+      })
       await provisionDemoWorkspace(runtime, { now: new Date(t0) })
       const ids = await runtime.store.listWorkspaceIds()
       expect(await scheduleDurableSyncs(runtime.store, ids, t0, 60_000)).toBe(3)
@@ -123,10 +126,15 @@ describe('worker sync scheduling', () => {
       const repo = await runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
 
       // A worker claims one job and dies before finishing it.
-      const [orphan] = await repo.claimSyncJobs(1, new Date(t0).toISOString())
+      const [orphan] = await repo.claimSyncJobs({
+        limit: 1,
+        at: new Date(t0).toISOString(),
+        leaseUntil: new Date(t0 + 60_000).toISOString(),
+        leaseOwner: 'crashed-worker',
+      })
       expect(orphan?.state).toBe('running')
 
-      const worker = new DurableSyncWorker(runtime, 4, () => new Date(t0 + 1_000), 60_000)
+      const worker = new DurableSyncWorker(runtime, 4, () => new Date(t0 + 1_000))
       expect(await worker.tick()).toBe(2)
       expect((await repo.getSyncJob(orphan!.id))?.state).toBe('running')
 
@@ -138,7 +146,7 @@ describe('worker sync scheduling', () => {
         )
       expect(await pendingFor(orphan!.connectionId)).toHaveLength(1)
 
-      const later = new DurableSyncWorker(runtime, 4, () => new Date(t0 + 120_000), 60_000)
+      const later = new DurableSyncWorker(runtime, 4, () => new Date(t0 + 120_000))
       expect(await later.tick()).toBe(3)
       const scheduled = (await repo.listSyncJobs()).filter((j) => j.id.startsWith('scheduled:'))
       expect(scheduled).toHaveLength(5)

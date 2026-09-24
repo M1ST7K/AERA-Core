@@ -1,10 +1,6 @@
 import type { Connection } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore } from '@aera/ingestion'
-import {
-  DEFAULT_SYNC_LEASE_MS,
-  runDueSyncJobs,
-  type IntegrationRuntime,
-} from '@aera/integration-runtime'
+import { runDueSyncJobs, type IntegrationRuntime } from '@aera/integration-runtime'
 import type { Job, JobQueue } from './queue'
 
 export type JobHandler = (job: Job) => Promise<void>
@@ -129,9 +125,11 @@ export async function scheduleDurableSyncs(
 /**
  * Production sync worker backed by WorkspaceRepository.sync_jobs.
  *
- * claimSyncJobs() is atomic in the PostgreSQL store, so a job survives restart and is not
- * executed by two workers at the same time. The old in-memory JobQueue remains useful for
- * generic retry unit tests but is not the production sync queue.
+ * Jobs are claimed atomically under a persisted lease, renewed while the sync makes progress.
+ * A job survives restart; if this worker dies mid-run, another reclaims it once the lease
+ * expires. Transient failures are retried with backoff and dead-lettered after the policy's
+ * attempts; auth and mapping failures wait for a person. The in-memory JobQueue is only for
+ * generic retry unit tests, not the production sync queue.
  */
 export class DurableSyncWorker {
   private inFlight = false
@@ -140,7 +138,7 @@ export class DurableSyncWorker {
     private readonly runtime: IntegrationRuntime,
     private readonly concurrency = 4,
     private readonly now: () => Date = () => new Date(),
-    private readonly leaseMs = DEFAULT_SYNC_LEASE_MS,
+    private readonly workerId = 'worker',
   ) {}
 
   /** Overlapping ticks are skipped so the concurrency limit holds when a tick runs long. */
@@ -156,7 +154,7 @@ export class DurableSyncWorker {
         const claimed = await runDueSyncJobs(this.runtime, repo, {
           limit: remaining,
           now: this.now,
-          leaseMs: this.leaseMs,
+          workerId: this.workerId,
         })
         attempted += claimed
         remaining -= claimed

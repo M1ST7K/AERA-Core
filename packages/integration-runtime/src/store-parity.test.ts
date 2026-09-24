@@ -277,17 +277,28 @@ const job = (id: string, overrides: Partial<SyncJob> = {}): SyncJob => ({
   finishedAt: null,
   durationMs: null,
   errorCode: null,
+  leaseExpiresAt: null,
+  leaseOwner: null,
   ...overrides,
 })
 
 describe('durable sync_jobs queue (PGlite)', () => {
   const AT = '2026-09-20T12:00:00.000Z'
 
-  it('claims due queued and rate-limited jobs exactly once, and reclaims abandoned running jobs', async () => {
+  const claim = (limit: number, leaseOwner: string) => ({
+    limit,
+    at: AT,
+    leaseUntil: '2026-09-20T12:10:00.000Z',
+    leaseOwner,
+  })
+
+  it('claims due queued and rate-limited jobs exactly once, and reclaims expired leases', async () => {
     const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
+    const { crm, commerce, booking } = DEMO_CONNECTIONS
     await repo.saveSyncJob(job('q_due'))
     await repo.saveSyncJob(
       job('q_rl_due', {
+        connectionId: commerce,
         state: 'rate_limited',
         nextRetryAt: AT,
         finishedAt: '2026-09-20T11:01:00.000Z',
@@ -297,42 +308,71 @@ describe('durable sync_jobs queue (PGlite)', () => {
       }),
     )
     await repo.saveSyncJob(
-      job('q_rl_later', { state: 'rate_limited', nextRetryAt: '2026-09-20T13:00:00.000Z' }),
+      job('q_rl_later', {
+        kind: 'reconciliation',
+        state: 'rate_limited',
+        nextRetryAt: '2026-09-20T13:00:00.000Z',
+      }),
     )
-    await repo.saveSyncJob(job('q_done', { state: 'succeeded' }))
+    await repo.saveSyncJob(job('q_done', { connectionId: booking, state: 'succeeded' }))
     await repo.saveSyncJob(
-      job('q_stale', { state: 'running', startedAt: '2026-09-20T10:00:00.000Z' }),
+      job('q_expired', {
+        connectionId: commerce,
+        kind: 'reconciliation',
+        state: 'running',
+        startedAt: '2026-09-20T10:00:00.000Z',
+        leaseExpiresAt: '2026-09-20T11:59:59.000Z',
+        leaseOwner: 'dead-worker',
+      }),
     )
     await repo.saveSyncJob(
-      job('q_live', { state: 'running', startedAt: '2026-09-20T11:55:00.000Z' }),
+      job('q_live', {
+        connectionId: crm,
+        kind: 'initial',
+        state: 'running',
+        startedAt: '2026-09-20T09:00:00.000Z',
+        leaseExpiresAt: '2026-09-20T12:00:01.000Z',
+        leaseOwner: 'live-worker',
+      }),
     )
 
     const [a, b] = await Promise.all([
-      repo.claimSyncJobs(2, AT, '2026-09-20T11:30:00.000Z'),
-      repo.claimSyncJobs(10, AT, '2026-09-20T11:30:00.000Z'),
+      repo.claimSyncJobs(claim(2, 'owner-a')),
+      repo.claimSyncJobs(claim(10, 'owner-b')),
     ])
-    const claimed = [...a!, ...b!].map((j) => j.id)
-    expect(new Set(claimed).size).toBe(claimed.length)
-    expect(claimed.sort()).toEqual(['q_due', 'q_rl_due', 'q_stale'])
-    expect((await repo.getSyncJob('q_due'))?.state).toBe('running')
-    const reclaimed = {
+    const claimed = [...a!, ...b!]
+    const ids = claimed.map((j) => j.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids.sort()).toEqual(['q_due', 'q_expired', 'q_rl_due'])
+    for (const [batch, owner] of [
+      [a!, 'owner-a'],
+      [b!, 'owner-b'],
+    ] as const)
+      for (const j of batch) {
+        expect(j).toMatchObject({ leaseOwner: owner, leaseExpiresAt: '2026-09-20T12:10:00.000Z' })
+        expect(await repo.getSyncJob(j.id)).toMatchObject({ leaseOwner: owner })
+      }
+    const reset = {
       state: 'running',
       startedAt: AT,
       finishedAt: null,
       durationMs: null,
       errorCode: null,
       nextRetryAt: null,
-      retryCount: 3,
     }
-    expect([...a!, ...b!].find((j) => j.id === 'q_rl_due')).toMatchObject(reclaimed)
-    expect(await repo.getSyncJob('q_rl_due')).toMatchObject(reclaimed)
+    expect(claimed.find((j) => j.id === 'q_rl_due')).toMatchObject({ ...reset, retryCount: 2 })
+    expect(await repo.getSyncJob('q_rl_due')).toMatchObject({ ...reset, retryCount: 2 })
     expect((await repo.getSyncJob('q_due'))?.retryCount).toBe(0)
+    expect((await repo.getSyncJob('q_expired'))?.retryCount).toBe(1)
     expect((await repo.getSyncJob('q_rl_later'))?.state).toBe('rate_limited')
-    expect((await repo.getSyncJob('q_live'))?.state).toBe('running')
-    expect(await repo.claimSyncJobs(10, AT, '2026-09-20T11:30:00.000Z')).toEqual([])
+    expect(await repo.getSyncJob('q_live')).toMatchObject({
+      state: 'running',
+      leaseOwner: 'live-worker',
+    })
+    expect(await repo.claimSyncJobs(claim(10, 'owner-c'))).toEqual([])
 
-    for (const id of ['q_due', 'q_rl_due', 'q_rl_later', 'q_stale', 'q_live'])
-      await repo.saveSyncJob(job(id, { state: 'succeeded' }))
+    for (const id of ['q_due', 'q_rl_due', 'q_rl_later', 'q_expired', 'q_live'])
+      await repo.saveSyncJob({ ...(await repo.getSyncJob(id))!, state: 'succeeded' })
   })
 
   it('re-enqueueing an existing id never resets a claimed job to queued', async () => {
@@ -344,7 +384,7 @@ describe('durable sync_jobs queue (PGlite)', () => {
       at: AT,
     } as const
     await enqueueSyncJob(repo, input)
-    expect((await repo.claimSyncJobs(10, AT)).map((j) => j.id)).toEqual(['enq_once'])
+    expect((await repo.claimSyncJobs(claim(10, 'w'))).map((j) => j.id)).toEqual(['enq_once'])
     expect(await enqueueSyncJob(repo, input)).toMatchObject({
       created: false,
       job: { state: 'running' },
@@ -381,7 +421,7 @@ describe('durable sync_jobs queue (PGlite)', () => {
     expect(new Set(clicks.map((r) => r.job.id))).toEqual(new Set([first]))
 
     // Running, then rate-limited: still coalesced across later scheduler buckets.
-    await repo.claimSyncJobs(10, AT)
+    await repo.claimSyncJobs(claim(10, 'w'))
     expect(await enqueue('scheduled:b2')).toMatchObject({ created: false, job: { id: first } })
     const running = (await repo.getSyncJob(first))!
     await repo.saveSyncJob({

@@ -14,6 +14,7 @@ import {
   type WorkspaceMembership,
 } from '@aera/domain'
 import {
+  ActiveSyncJobExistsError,
   claimedSyncJob,
   PENDING_SYNC_STATES,
   type DataQualityInput,
@@ -203,7 +204,19 @@ function toSyncJob(row: typeof s.syncJobs.$inferSelect): SyncJob {
     nextRetryAt: isoOrNull(row.nextRetryAt),
     startedAt: iso(row.startedAt),
     finishedAt: isoOrNull(row.finishedAt),
+    leaseExpiresAt: isoOrNull(row.leaseExpiresAt),
   }
+}
+
+const UNIQUE_VIOLATION = '23505'
+
+/** Drivers surface the SQLSTATE directly or on the wrapped cause. */
+function pgErrorCode(error: unknown): string | undefined {
+  for (let e: unknown = error; e && typeof e === 'object'; e = (e as { cause?: unknown }).cause) {
+    const code = (e as { code?: unknown }).code
+    if (typeof code === 'string') return code
+  }
+  return undefined
 }
 
 /**
@@ -257,6 +270,22 @@ export class DrizzleTenantStore implements TenantStore {
     if (!ws) throw new Error('Workspace not found')
     const W = <T extends { workspaceId: unknown }>(table: T) =>
       eq(table.workspaceId as never, workspaceId)
+
+    const activeSyncJob = async (job: Pick<SyncJob, 'connectionId' | 'kind'>) => {
+      const [row] = await db
+        .select()
+        .from(s.syncJobs)
+        .where(
+          and(
+            W(s.syncJobs),
+            eq(s.syncJobs.connectionId, job.connectionId),
+            eq(s.syncJobs.kind, job.kind),
+            inArray(s.syncJobs.state, [...PENDING_SYNC_STATES]),
+          ),
+        )
+        .limit(1)
+      return row
+    }
 
     const identifiersFor = async (recordIds?: string[]) => {
       const where = recordIds
@@ -635,39 +664,37 @@ export class DrizzleTenantStore implements TenantStore {
       async saveSyncJob(job) {
         rejectCrossWorkspace(workspaceId, job.workspaceId)
         const { id: _id, workspaceId: _ws, ...update } = job
-        await db
-          .insert(s.syncJobs)
-          .values(job)
-          .onConflictDoUpdate({ target: s.syncJobs.id, set: update })
+        try {
+          await db
+            .insert(s.syncJobs)
+            .values(job)
+            .onConflictDoUpdate({ target: s.syncJobs.id, set: update, setWhere: W(s.syncJobs) })
+        } catch (error) {
+          if (pgErrorCode(error) !== UNIQUE_VIOLATION) throw error
+          const active = await activeSyncJob(job)
+          throw new ActiveSyncJobExistsError(active?.id ?? 'unknown')
+        }
       },
       async insertSyncJobUnlessPending(job) {
         rejectCrossWorkspace(workspaceId, job.workspaceId)
-        return db.transaction(async (tx) => {
-          // Serialises enqueues for one connection+kind across processes; released at commit.
-          const lockKey = `sync_jobs:${workspaceId}:${job.connectionId}:${job.kind}`
-          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
-          const [existing] = await tx
+        // sync_jobs_one_active_idx makes the insert itself the arbiter between processes. If
+        // the conflicting job finishes before it can be read, the insert is simply retried.
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          const inserted = await db
+            .insert(s.syncJobs)
+            .values(job)
+            .onConflictDoNothing()
+            .returning({ id: s.syncJobs.id })
+          if (inserted.length > 0) return { job, created: true }
+          const [sameId] = await db
             .select()
             .from(s.syncJobs)
-            .where(
-              and(
-                W(s.syncJobs),
-                or(
-                  eq(s.syncJobs.id, job.id),
-                  and(
-                    eq(s.syncJobs.connectionId, job.connectionId),
-                    eq(s.syncJobs.kind, job.kind),
-                    inArray(s.syncJobs.state, [...PENDING_SYNC_STATES]),
-                  ),
-                ),
-              ),
-            )
-            .orderBy(sql`${s.syncJobs.id} = ${job.id} desc`, asc(s.syncJobs.startedAt))
+            .where(and(W(s.syncJobs), eq(s.syncJobs.id, job.id)))
             .limit(1)
+          const existing = sameId ?? (await activeSyncJob(job))
           if (existing) return { job: toSyncJob(existing), created: false }
-          await tx.insert(s.syncJobs).values(job)
-          return { job, created: true }
-        })
+        }
+        throw new Error('Sync job enqueue did not settle under contention')
       },
       async getSyncJob(jobId) {
         const [row] = await db
@@ -688,23 +715,23 @@ export class DrizzleTenantStore implements TenantStore {
           .orderBy(asc(s.syncJobs.startedAt))
         return rows.map(toSyncJob)
       },
-      async claimSyncJobs(limit, at, staleRunningBefore) {
-        if (limit <= 0) return []
+      async claimSyncJobs(claim) {
+        if (claim.limit <= 0) return []
         const due = and(
           inArray(s.syncJobs.state, ['queued', 'rate_limited']),
-          or(isNull(s.syncJobs.nextRetryAt), lte(s.syncJobs.nextRetryAt, at)),
+          or(isNull(s.syncJobs.nextRetryAt), lte(s.syncJobs.nextRetryAt, claim.at)),
         )
-        const abandoned =
-          staleRunningBefore === undefined
-            ? undefined
-            : and(eq(s.syncJobs.state, 'running'), lte(s.syncJobs.startedAt, staleRunningBefore))
+        const abandoned = and(
+          eq(s.syncJobs.state, 'running'),
+          or(isNull(s.syncJobs.leaseExpiresAt), lte(s.syncJobs.leaseExpiresAt, claim.at)),
+        )
         return db.transaction(async (tx) => {
           const rows = await tx
             .select()
             .from(s.syncJobs)
-            .where(and(W(s.syncJobs), abandoned ? or(due, abandoned) : due))
+            .where(and(W(s.syncJobs), or(due, abandoned)))
             .orderBy(asc(s.syncJobs.startedAt))
-            .limit(limit)
+            .limit(claim.limit)
             .for('update', { skipLocked: true })
           if (rows.length === 0) return []
           const ids = rows.map((row) => row.id)
@@ -712,16 +739,50 @@ export class DrizzleTenantStore implements TenantStore {
             .update(s.syncJobs)
             .set({
               state: 'running',
-              startedAt: at,
+              startedAt: claim.at,
               finishedAt: null,
               durationMs: null,
               errorCode: null,
               nextRetryAt: null,
-              retryCount: sql`case when ${s.syncJobs.state} = 'queued' then ${s.syncJobs.retryCount} else ${s.syncJobs.retryCount} + 1 end`,
+              retryCount: sql`case when ${s.syncJobs.state} = 'running' then ${s.syncJobs.retryCount} + 1 else ${s.syncJobs.retryCount} end`,
+              leaseExpiresAt: claim.leaseUntil,
+              leaseOwner: claim.leaseOwner,
             })
             .where(and(W(s.syncJobs), inArray(s.syncJobs.id, ids)))
-          return rows.map((row) => claimedSyncJob(toSyncJob(row), at))
+          return rows.map((row) => claimedSyncJob(toSyncJob(row), claim))
         })
+      },
+      async renewSyncJobLease(jobId, leaseOwner, leaseUntil) {
+        const rows = await db
+          .update(s.syncJobs)
+          .set({ leaseExpiresAt: leaseUntil })
+          .where(
+            and(
+              W(s.syncJobs),
+              eq(s.syncJobs.id, jobId),
+              eq(s.syncJobs.state, 'running'),
+              eq(s.syncJobs.leaseOwner, leaseOwner),
+            ),
+          )
+          .returning({ id: s.syncJobs.id })
+        return rows.length > 0
+      },
+      async updateLeasedSyncJob(job, leaseOwner) {
+        rejectCrossWorkspace(workspaceId, job.workspaceId)
+        const { id: _id, workspaceId: _ws, ...update } = job
+        const rows = await db
+          .update(s.syncJobs)
+          .set(update)
+          .where(
+            and(
+              W(s.syncJobs),
+              eq(s.syncJobs.id, job.id),
+              eq(s.syncJobs.state, 'running'),
+              eq(s.syncJobs.leaseOwner, leaseOwner),
+            ),
+          )
+          .returning({ id: s.syncJobs.id })
+        return rows.length > 0
       },
       async getCursor(connectionId, kind) {
         const [row] = await db

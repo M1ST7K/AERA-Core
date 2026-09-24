@@ -48,6 +48,7 @@ export const syncJobState = pgEnum('sync_job_state', [
   'auth_required',
   'mapping_required',
   'cancelled',
+  'dead_lettered',
 ])
 export const dqSeverity = pgEnum('dq_severity', ['critical', 'high', 'medium', 'low', 'info'])
 
@@ -364,8 +365,17 @@ export const syncJobs = pgTable(
     finishedAt: tstz('finished_at'),
     durationMs: integer('duration_ms'),
     errorCode: text('error_code'),
+    leaseExpiresAt: tstz('lease_expires_at'),
+    leaseOwner: text('lease_owner'),
   },
-  (t) => [index('sync_jobs_connection_idx').on(t.workspaceId, t.connectionId, t.startedAt)],
+  (t) => [
+    index('sync_jobs_connection_idx').on(t.workspaceId, t.connectionId, t.startedAt),
+    // At most one active job per connection and kind, whichever process inserts it.
+    uniqueIndex('sync_jobs_one_active_idx')
+      .on(t.workspaceId, t.connectionId, t.kind)
+      .where(sql`${t.state} in ('queued', 'running', 'rate_limited')`),
+    index('sync_jobs_due_idx').on(t.workspaceId, t.state, t.nextRetryAt),
+  ],
 )
 
 export const syncCursors = pgTable(
