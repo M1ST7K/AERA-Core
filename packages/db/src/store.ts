@@ -13,7 +13,12 @@ import {
   type Workspace,
   type WorkspaceMembership,
 } from '@aera/domain'
-import type { DataQualityInput, TenantStore, WorkspaceRepository } from '@aera/ingestion'
+import type {
+  DataQualityInput,
+  StoredConnectorCredential,
+  TenantStore,
+  WorkspaceRepository,
+} from '@aera/ingestion'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
@@ -317,6 +322,72 @@ export class DrizzleTenantStore implements TenantStore {
           await tx.execute(sql`SET LOCAL aera.tenant_purge = 'on'`)
           await tx.delete(s.connections).where(and(W(s.connections), eq(s.connections.id, id)))
         })
+      },
+
+      async getCredential(connectionId) {
+        const [row] = await db
+          .select()
+          .from(s.connectorCredentials)
+          .where(
+            and(
+              W(s.connectorCredentials),
+              eq(s.connectorCredentials.connectionId, connectionId),
+            ),
+          )
+          .limit(1)
+        if (!row) return undefined
+        const credential: StoredConnectorCredential = {
+          workspaceId: row.workspaceId,
+          connectionId: row.connectionId,
+          providerKey: row.providerKey,
+          iv: row.iv,
+          tag: row.authTag,
+          ciphertext: row.ciphertext,
+          keyVersion: row.keyVersion,
+          createdAt: iso(row.createdAt),
+          rotatedAt: isoOrNull(row.rotatedAt),
+          expiresAt: isoOrNull(row.expiresAt),
+        }
+        return credential
+      },
+      async saveCredential(credential) {
+        rejectCrossWorkspace(workspaceId, credential.workspaceId)
+        await db
+          .insert(s.connectorCredentials)
+          .values({
+            connectionId: credential.connectionId,
+            workspaceId,
+            providerKey: credential.providerKey,
+            keyVersion: credential.keyVersion,
+            iv: credential.iv,
+            authTag: credential.tag,
+            ciphertext: credential.ciphertext,
+            createdAt: credential.createdAt,
+            rotatedAt: credential.rotatedAt,
+            expiresAt: credential.expiresAt,
+          })
+          .onConflictDoUpdate({
+            target: s.connectorCredentials.connectionId,
+            set: {
+              providerKey: credential.providerKey,
+              keyVersion: credential.keyVersion,
+              iv: credential.iv,
+              authTag: credential.tag,
+              ciphertext: credential.ciphertext,
+              rotatedAt: credential.rotatedAt,
+              expiresAt: credential.expiresAt,
+            },
+          })
+      },
+      async deleteCredential(connectionId) {
+        await db
+          .delete(s.connectorCredentials)
+          .where(
+            and(
+              W(s.connectorCredentials),
+              eq(s.connectorCredentials.connectionId, connectionId),
+            ),
+          )
       },
 
       async getMapping(connectionId) {
