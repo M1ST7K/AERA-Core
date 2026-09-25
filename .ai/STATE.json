@@ -16,6 +16,7 @@
     "windows_nsis_source_sha": "c0b1275d3f707ccec6aa0ccd16c4612ccc812e86",
     "windows_native_gate": false,
     "windows_native_credential_store_sha": "09af21a6ed699ff65acfff5ca0ea843bbc273465",
+    "windows_native_ci_gate_sha": "43d0c5e9ccbad4629db4765d035ccaafc9c9d924",
     "two_source_api_acceptance": true,
     "notes": "Foundation gate at 738a789 passed 448/448 tests with real PostgreSQL and 0 skipped, plus 227/227 connector tests and both builds. Unsigned NSIS install/launch is verified on HOME-PC. Native Credential Manager save/load/clear primitive is verified at 09af21a with an isolated synthetic target. Real production login, authenticated restart restore, REST sync, second source, signed release, and deployment of AERA_BUILD_SHA health traceability remain open."
   }
