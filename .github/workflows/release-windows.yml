@@ -44,6 +44,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - name: Native Windows gate
+        run: pnpm verify:windows-native
       - name: Import signing certificate
         id: cert
         shell: pwsh

@@ -32,6 +32,8 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
       - run: pnpm install --frozen-lockfile
+      - name: Native Windows gate
+        run: pnpm verify:windows-native
       - name: Build installer
         working-directory: apps/desktop
         env:

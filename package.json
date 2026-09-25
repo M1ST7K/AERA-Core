@@ -26,7 +26,9 @@
     "build:desktop": "pnpm --filter @aera/desktop build",
     "build:tracking": "pnpm --filter @aera/tracking build",
     "verify:foundation": "bash scripts/verify-foundation.sh",
-    "verify:foundation:status": "bash tools/ci/verify-and-status.sh --release"
+    "verify:foundation:status": "bash tools/ci/verify-and-status.sh --release",
+    "verify:windows-native": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci/verify-windows-native.ps1",
+    "verify:windows-native:release": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci/verify-windows-native.ps1 -Release"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
