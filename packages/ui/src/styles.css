@@ -44,6 +44,41 @@ body {
   color: var(--aera-muted);
 }
 
+.aera-input,
+.aera-select {
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid var(--aera-border);
+  border-radius: 10px;
+  background: var(--aera-surface);
+  color: var(--aera-text);
+  font: inherit;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    background 140ms ease;
+}
+
+.aera-input {
+  padding: 9px 11px;
+}
+
+.aera-select {
+  padding: 8px 30px 8px 10px;
+}
+
+.aera-input:hover,
+.aera-select:hover {
+  border-color: var(--aera-border-strong);
+}
+
+.aera-input:focus,
+.aera-select:focus {
+  border-color: var(--aera-accent);
+  outline: 0;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--aera-accent) 8%, transparent);
+}
+
 .aera-card {
   background: var(--aera-surface);
   border: 1px solid var(--aera-border);
@@ -368,6 +403,11 @@ body {
   font-size: 12px;
 }
 
+.aera-chart-wrap {
+  position: relative;
+  width: 100%;
+}
+
 .aera-chart {
   width: 100%;
   display: block;
@@ -376,10 +416,60 @@ body {
 .aera-chart__bar {
   fill: var(--aera-accent);
   opacity: 0.85;
+  transition: opacity 140ms ease;
 }
 
-.aera-chart__bar:hover {
+.aera-chart__bar:hover,
+.aera-chart__bar.is-active {
   opacity: 1;
+}
+
+.aera-chart-hit {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: crosshair;
+}
+
+.aera-chart-hit:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--aera-accent) 44%, transparent);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+.aera-tooltip {
+  position: absolute;
+  z-index: 6;
+  min-width: 104px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #121a2a;
+  color: #f8fbff;
+  box-shadow: 0 10px 28px rgba(15, 25, 44, 0.18);
+  pointer-events: none;
+}
+
+.aera-tooltip strong,
+.aera-tooltip span {
+  display: block;
+}
+
+.aera-tooltip strong {
+  font-size: 11px;
+  font-weight: 690;
+}
+
+.aera-tooltip span {
+  margin-top: 2px;
+  color: #b9c6db;
+  font-size: 9.5px;
+}
+
+.aera-chart-tooltip {
+  transform: translate(-50%, calc(-100% - 10px));
 }
 
 .aera-table {

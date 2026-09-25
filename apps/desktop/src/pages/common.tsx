@@ -60,7 +60,7 @@ export function PageHeader({ title, children }: { title: string; children?: Reac
   )
 }
 
-const VIEW_PATH: Record<InsightDto['nextView'], string> = {
+export const INSIGHT_VIEW_PATH: Record<InsightDto['nextView'], string> = {
   funnel: '/funnel',
   sources: '/sources',
   revenue: '/revenue',
@@ -68,7 +68,13 @@ const VIEW_PATH: Record<InsightDto['nextView'], string> = {
   integrations: '/integrations',
 }
 
-export function InsightItem({ insight }: { insight: InsightDto }) {
+export function InsightItem({
+  insight,
+  showLink = true,
+}: {
+  insight: InsightDto
+  showLink?: boolean
+}) {
   const { t } = useI18n()
   return (
     <div className="insight" data-testid={`insight-${insight.type}`}>
@@ -77,9 +83,11 @@ export function InsightItem({ insight }: { insight: InsightDto }) {
         <TrustBadge trust={insight.trust} />
       </div>
       <div className="insight__title">{t(insight.titleKey, insight.params)}</div>
-      <Link to={VIEW_PATH[insight.nextView]} className="insight__link">
-        {t('insights.open')} →
-      </Link>
+      {showLink && (
+        <Link to={INSIGHT_VIEW_PATH[insight.nextView]} className="insight__link">
+          {t('insights.open')} →
+        </Link>
+      )}
     </div>
   )
 }

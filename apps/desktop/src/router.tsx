@@ -102,7 +102,7 @@ function Layout() {
 
   return (
     <div className="shell" data-theme="pearl">
-      <aside className="sidebar">
+      <aside className="sidebar aera-pearl-surface">
         <AeraFlowField className="sidebar__pearl-flow" variant="pearl" />
         <div className="brand">
           <span className="brand__mark" aria-hidden="true">

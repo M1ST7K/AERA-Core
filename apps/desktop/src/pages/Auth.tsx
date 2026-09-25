@@ -1,5 +1,5 @@
 import { ApiError } from '@aera/api-client'
-import { Card, useI18n } from '@aera/ui'
+import { Button, Card, Input, useI18n } from '@aera/ui'
 import { useQuery } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { api, login, openDemo, register, restoreSession, type SignedOutReason } from '../api'
@@ -52,13 +52,9 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
           <div className={`auth-reason auth-reason--${reason}`} role="status">
             {t(`auth.reason.${reason}`)}
             {reason === 'unavailable' && (
-              <button
-                type="button"
-                className="aera-button aera-button--secondary"
-                onClick={() => void restoreSession()}
-              >
+              <Button type="button" variant="secondary" onClick={() => void restoreSession()}>
                 {t('app.retry')}
-              </button>
+              </Button>
             )}
           </div>
         )}
@@ -84,7 +80,7 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
           {mode === 'register' && (
             <label className="field">
               <span>{t('auth.displayName')}</span>
-              <input
+              <Input
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 autoComplete="name"

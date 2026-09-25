@@ -1,19 +1,22 @@
 import type { DashboardDto, DashboardWidgetLayoutDto, MetricDto, RevenueDto } from '@aera/contracts'
 import {
   Card,
+  ChartTooltip,
   EmptyState,
   MetricCard,
   SeverityBadge,
   StatusPill,
   formatAgo,
   formatChange,
+  formatCount,
   formatMetricValue,
   formatMoneyMinor,
+  formatRatio,
   useI18n,
 } from '@aera/ui'
 import { Link } from '@tanstack/react-router'
 import { Component, useState, type ErrorInfo, type ReactNode } from 'react'
-import { InsightItem } from '../pages/common'
+import { INSIGHT_VIEW_PATH, InsightItem } from '../pages/common'
 import { AeraFlowField } from '../visual/AeraFlowField'
 import { widgetPresentation } from './layout'
 
@@ -104,14 +107,13 @@ function PulseChart({
         />
       ))}
       {active && !compact && (
-        <div
+        <ChartTooltip
           className="overview-chart-tooltip"
+          value={formatMoneyMinor(active.point.verifiedPaid, currency, locale)}
+          label={dateLabel(active.point.date)}
           style={{ left: `${active.x}%`, top: `${active.y}%` }}
           role="status"
-        >
-          <strong>{formatMoneyMinor(active.point.verifiedPaid, currency, locale)}</strong>
-          <span>{dateLabel(active.point.date)}</span>
-        </div>
+        />
       )}
       {!compact && (
         <div className="overview-pulse-dates" aria-hidden="true">
@@ -223,22 +225,51 @@ function ActionRequiredWidget({ dashboard, widget, presentation }: WidgetProps) 
 }
 
 function IntelligenceWidget({ dashboard, widget, presentation }: WidgetProps) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const mode = presentation ?? widgetPresentation(widget)
+  const insight = dashboard.insights[0]
+  const signal = insight?.evidence.find((item) => item.current !== null && item.unit !== 'text')
+  const signalValue = signal
+    ? signal.unit === 'money'
+      ? formatMoneyMinor(signal.current, dashboard.workspace.baseCurrency, locale)
+      : signal.unit === 'ratio'
+        ? formatRatio(signal.current, locale)
+        : formatCount(signal.current, locale)
+    : null
+
   return (
-    <Card className={`overview-ai-card overview-widget-surface widget-mode--${mode}`}>
+    <Card
+      variant="intelligence"
+      className={`overview-ai-card overview-widget-surface widget-mode--${mode}`}
+    >
       <AeraFlowField className="overview-ai-card__flow" variant="intelligence" />
       <div className="overview-ai-card__mark" aria-hidden="true">
         ✦
       </div>
       <div className="overview-ai-card__copy">
         <span className="overview-eyebrow">{t('overview.intelligence')}</span>
-        {dashboard.insights[0] ? (
-          <InsightItem insight={dashboard.insights[0]} />
+        {insight ? (
+          <InsightItem insight={insight} showLink={false} />
         ) : (
           <p>{t('insights.empty')}</p>
         )}
       </div>
+      {insight && (
+        <div className="overview-ai-card__signal">
+          {signalValue && signal && (
+            <div className="overview-ai-card__impact">
+              <strong>{signalValue}</strong>
+              <span>{t(`metric.${signal.metricKey}`)}</span>
+            </div>
+          )}
+          <Link
+            to={INSIGHT_VIEW_PATH[insight.nextView]}
+            className="aera-button overview-ai-card__cta"
+          >
+            {t('insights.open')} →
+          </Link>
+        </div>
+      )}
     </Card>
   )
 }

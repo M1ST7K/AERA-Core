@@ -54,7 +54,7 @@ export function SettingsPage() {
   return (
     <div className="page settings-page">
       <PageHeader title={t('settings.title')} />
-      <Card className="settings-hero">
+      <Card variant="premium" className="settings-hero">
         <div className="settings-hero__top">
           <div className="settings-workspace-mark" aria-hidden="true">
             {workspaceMark}

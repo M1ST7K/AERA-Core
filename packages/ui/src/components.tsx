@@ -1,5 +1,12 @@
 import type { ConnectionDto, FunnelStageDto, MetricDto } from '@aera/contracts'
-import type { ReactNode } from 'react'
+import {
+  useState,
+  type ButtonHTMLAttributes,
+  type CSSProperties,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+} from 'react'
 import { formatAgo, formatChange, formatMetricValue, formatRatio } from './format'
 import { useI18n } from './i18n/context'
 
@@ -107,14 +114,18 @@ export function Card({
   actions,
   children,
   className,
+  variant = 'default',
 }: {
   title?: ReactNode
   actions?: ReactNode
   children: ReactNode
   className?: string
+  variant?: 'default' | 'pearl' | 'intelligence' | 'premium'
 }) {
   return (
-    <section className={cx('aera-card', className)}>
+    <section
+      className={cx('aera-card', variant !== 'default' && `aera-${variant}-surface`, className)}
+    >
       {(title || actions) && (
         <header className="aera-card__head">
           {title && <h2 className="aera-card__title">{title}</h2>}
@@ -123,6 +134,101 @@ export function Card({
       )}
       {children}
     </section>
+  )
+}
+
+export function Surface({
+  children,
+  className,
+  variant = 'primary',
+}: {
+  children: ReactNode
+  className?: string
+  variant?: 'primary' | 'pearl' | 'intelligence' | 'premium'
+}) {
+  return (
+    <section
+      className={cx('aera-surface', variant !== 'primary' && `aera-${variant}-surface`, className)}
+    >
+      {children}
+    </section>
+  )
+}
+
+export function Button({
+  className,
+  variant = 'primary',
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: 'primary' | 'secondary' | 'danger'
+}) {
+  return (
+    <button
+      className={cx(
+        'aera-button',
+        variant === 'secondary' && 'aera-button--secondary',
+        variant === 'danger' && 'aera-button--danger',
+        className,
+      )}
+      {...props}
+    />
+  )
+}
+
+export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+  return <input className={cx('aera-input', className)} {...props} />
+}
+
+export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <select className={cx('aera-select', className)} {...props}>
+      {children}
+    </select>
+  )
+}
+
+export function Tooltip({
+  value,
+  label,
+  className,
+  style,
+  role = 'tooltip',
+}: {
+  value: ReactNode
+  label?: ReactNode
+  className?: string
+  style?: CSSProperties
+  role?: 'tooltip' | 'status'
+}) {
+  return (
+    <div className={cx('aera-tooltip', className)} style={style} role={role}>
+      <strong>{value}</strong>
+      {label !== undefined && <span>{label}</span>}
+    </div>
+  )
+}
+
+export function ChartTooltip({
+  value,
+  label,
+  className,
+  style,
+  role = 'tooltip',
+}: {
+  value: ReactNode
+  label?: ReactNode
+  className?: string
+  style?: CSSProperties
+  role?: 'tooltip' | 'status'
+}) {
+  return (
+    <Tooltip
+      value={value}
+      label={label}
+      className={cx('aera-chart-tooltip', className)}
+      {...(style ? { style } : {})}
+      role={role}
+    />
   )
 }
 
@@ -280,33 +386,65 @@ export function BarChart({
   format: (v: number) => string
   height?: number
 }) {
+  const [hovered, setHovered] = useState<number | null>(null)
   const max = Math.max(1, ...data.map((d) => d.value))
   const barWidth = 100 / Math.max(1, data.length)
+  const active = hovered === null ? null : data[hovered]
+  const activeHeight = active ? (active.value / max) * (height - 4) : 0
+
   return (
-    <svg
-      className="aera-chart"
-      viewBox={`0 0 100 ${height}`}
-      preserveAspectRatio="none"
-      role="img"
-      style={{ height }}
-    >
-      {data.map((d, i) => {
-        const h = (d.value / max) * (height - 4)
-        return (
-          <rect
-            key={d.label}
-            x={i * barWidth + barWidth * 0.15}
-            width={barWidth * 0.7}
-            y={height - h}
-            height={h}
-            rx={0.6}
-            className="aera-chart__bar"
-          >
-            <title>{`${d.label}: ${format(d.value)}`}</title>
-          </rect>
-        )
-      })}
-    </svg>
+    <div className="aera-chart-wrap" style={{ height }}>
+      <svg
+        className="aera-chart"
+        viewBox={`0 0 100 ${height}`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label="Bar chart"
+        style={{ height }}
+      >
+        {data.map((d, i) => {
+          const h = (d.value / max) * (height - 4)
+          return (
+            <rect
+              key={d.label}
+              x={i * barWidth + barWidth * 0.15}
+              width={barWidth * 0.7}
+              y={height - h}
+              height={h}
+              rx={0.6}
+              className={cx('aera-chart__bar', hovered === i && 'is-active')}
+              aria-hidden="true"
+            />
+          )
+        })}
+      </svg>
+      {data.map((d, i) => (
+        <button
+          key={`hit-${d.label}`}
+          type="button"
+          className="aera-chart-hit"
+          style={{
+            left: `${i * barWidth}%`,
+            width: `${barWidth}%`,
+          }}
+          aria-label={`${d.label}: ${format(d.value)}`}
+          onMouseEnter={() => setHovered(i)}
+          onMouseLeave={() => setHovered(null)}
+          onFocus={() => setHovered(i)}
+          onBlur={() => setHovered(null)}
+        />
+      ))}
+      {active && (
+        <ChartTooltip
+          value={format(active.value)}
+          label={active.label}
+          style={{
+            left: `${(hovered! + 0.5) * barWidth}%`,
+            top: `${Math.max(8, ((height - activeHeight) / height) * 100)}%`,
+          }}
+        />
+      )}
+    </div>
   )
 }
 

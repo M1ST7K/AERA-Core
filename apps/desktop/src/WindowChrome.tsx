@@ -12,8 +12,9 @@ export function WindowChrome() {
         data-tauri-drag-region
         onDoubleClick={() => void desktopWindow.toggleMaximize()}
       >
-        <span className="window-chrome__mark" data-tauri-drag-region>
-          A
+        <span className="window-chrome__brand-mark" data-tauri-drag-region aria-hidden="true">
+          <i className="window-chrome__diamond window-chrome__diamond--a" />
+          <i className="window-chrome__diamond window-chrome__diamond--b" />
         </span>
         <span className="window-chrome__name" data-tauri-drag-region>
           AERA
