@@ -6,6 +6,14 @@ Branch `cursor/aera-real-product-v01` (PR #3, base `main`). Canonical task: `.ai
 Do **not** merge until Windows NSIS install → real login → REST → mapping → durable sync →
 restart → second source is demonstrated on an exact SHA (HOME-PC / native Windows).
 
+### HOME-PC verification update — 2026-09-25
+
+- **NSIS install → launch: complete.** The unsigned Windows installer built from the current desktop application tree installed successfully with exit code 0 into the isolated smoke path `E:\AERA-tools\AERA-installed-smoke`. The installed `aera-desktop.exe` launched from that path, opened an AERA WebView2 window, and remained responsive against the production HTTPS configuration. Evidence: `docs/ui-screenshots/2026-09-25/14-nsis-installed-production.png`.
+- **Foundation release gate with real PostgreSQL: complete at `d48bccd`.** `scripts/verify-foundation.sh --release` ran with a fresh disposable PostgreSQL database on `127.0.0.1:55432`: format, lint, typecheck, **448/448 tests with 0 skipped**, **227/227 connector tests**, desktop build, and tracking build all passed.
+- **Desktop bundle secret scan: clean.** The exact CI pattern found no `whsec_`, `demo-token`, `AERA_CREDENTIALS_KEY`, or PEM private-key material in `apps/desktop/dist` or `apps/tracking/dist`.
+- **Route splitting is verified.** Secondary desktop routes load on demand; the initial JS chunk is ~446 kB instead of ~599 kB, while canonical route capture and 55 viewport checks remain green.
+- **Still open:** real production login through the installed app, Windows Credential Manager restore after a full process restart, REST test/sample/mapping/activation, durable sync/reconcile, and the second live source on the same native install. Remote automation currently refuses credential-entry actions, so these steps have not been claimed as verified.
+
 This pass completed the remaining desktop product surface on Linux (Vite + API), not the
 Windows installer. Verified JS gate SHA: `faef5e213e5ae4e0123c199e6d64f4bb295ca3a7`.
 
@@ -46,12 +54,14 @@ Two-source revenue separation remains covered by `apps/api/src/acceptance.test.t
 
 ### Still required before v0.1 is sellable
 
-1. Install + launch the unsigned NSIS build on HOME-PC (cross-build exists; signing is out of scope).
-2. End-to-end against a real HTTPS API: test connection, sample, mapping, durable initial
-   sync, dashboard reconcile, full app restart with Credential Manager session restore.
-3. Second source on that same install; expected vs verified never mixed.
-4. Real PostgreSQL concurrency suite (`AERA_TEST_DATABASE_URL`).
-5. Record the exact verified SHA after those steps. GitHub-hosted Actions stay manual-only.
+1. ✅ Install + launch the unsigned NSIS build on HOME-PC — completed on the isolated installed smoke copy.
+2. End-to-end against the real HTTPS API: real login, test connection, sample, mapping, durable
+   initial sync, dashboard reconcile, and a full app restart with Credential Manager session restore.
+3. Second source on that same native install; expected vs verified revenue must remain separate.
+4. ✅ Real PostgreSQL concurrency suite (`AERA_TEST_DATABASE_URL`) — completed in the `d48bccd`
+   foundation gate with 448/448 tests and zero skipped tests.
+5. Record the exact E2E-verified product SHA after steps 2–3. GitHub-hosted Actions stay manual-only.
+6. Produce and verify a signed Windows release before calling the installer production-ready.
 
 ---
 

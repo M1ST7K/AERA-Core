@@ -91,3 +91,9 @@ The following image was captured directly from the freshly built Windows `aera-d
 ### Native Windows login
 
 ![Native production login](13-native-production.png)
+
+### NSIS-installed Windows login
+
+This screenshot was captured from the executable installed by the freshly built NSIS installer into an isolated HOME-PC smoke directory. The installed process path was `E:\AERA-tools\AERA-installed-smoke\aera-desktop.exe`, the window was responsive, and the client was built against the production HTTPS API. The production auth configuration correctly hides the development demo entry point.
+
+![NSIS-installed production login](14-nsis-installed-production.png)
