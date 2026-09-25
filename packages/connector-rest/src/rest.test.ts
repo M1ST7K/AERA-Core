@@ -54,6 +54,17 @@ describe('configuration validation', () => {
       'staticHeaders.Authorization',
       'HEADER_NOT_ALLOWED',
     ],
+    [{ staticHeaders: { 'X-Api-Key': 'x' } }, 'staticHeaders.X-Api-Key', 'HEADER_NOT_ALLOWED'],
+    [
+      { staticHeaders: { 'X-Auth-Token': 'x' } },
+      'staticHeaders.X-Auth-Token',
+      'HEADER_NOT_ALLOWED',
+    ],
+    [
+      { staticHeaders: { 'X-Client-Secret': 'x' } },
+      'staticHeaders.X-Client-Secret',
+      'HEADER_NOT_ALLOWED',
+    ],
     [
       { staticHeaders: { 'X-Forwarded-For': '1.2.3.4' } },
       'staticHeaders.X-Forwarded-For',

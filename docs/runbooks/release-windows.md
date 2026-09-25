@@ -2,10 +2,13 @@
 
 ## Unsigned test build
 
-Every push runs `desktop-windows-build.yml` on `windows-latest`:
-`pnpm tauri build --bundles nsis`. The installer is uploaded as the artifact
-`aera-windows-unsigned-<sha>`. It is **not** a release: SmartScreen will warn, and it must not be
-distributed to customers.
+`desktop-windows-build.yml` is a manual GitHub Actions fallback. It runs the native Windows gate,
+builds an unsigned NSIS installer and uploads it as `aera-windows-unsigned-<sha>`. It is **not** a
+release: SmartScreen will warn, and it must not be distributed to customers.
+
+For a local production-shaped smoke build, set a non-local HTTPS `VITE_AERA_API_URL` and run
+`pnpm build:desktop:release`. The release builder validates the URL and injects the production CSP.
+Without `AERA_WINDOWS_CERT_THUMBPRINT` it intentionally produces an unsigned smoke artifact only.
 
 ### Cross-building on Linux (optional)
 

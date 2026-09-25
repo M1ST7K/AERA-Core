@@ -70,6 +70,8 @@ const SAFE_VALUE = /^[\x20-\x7e]{0,512}$/
  * Headers AERA always sets itself or that could smuggle identity, routing or cookies.
  * Authentication headers are constructed server-side from the vault, never from config.
  */
+const SENSITIVE_STATIC_HEADER = /(^|-)(auth|api-?key|token|secret|credential|password|passwd)(-|$)/i
+
 const RESERVED_HEADERS = new Set([
   'authorization',
   'proxy-authorization',
@@ -161,7 +163,8 @@ function parseHeaders(raw: unknown, auth: RestAuth | undefined, errors: ConfigEr
   }
   for (const [name, value] of Object.entries(raw)) {
     const field = `staticHeaders.${name}`
-    if (!HEADER_NAME.test(name) || isReservedHeader(name)) errors[field] = 'HEADER_NOT_ALLOWED'
+    if (!HEADER_NAME.test(name) || isReservedHeader(name) || SENSITIVE_STATIC_HEADER.test(name))
+      errors[field] = 'HEADER_NOT_ALLOWED'
     else if (
       auth?.kind === 'api_key_header' &&
       name.toLowerCase() === auth.headerName.toLowerCase()

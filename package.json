@@ -24,6 +24,7 @@
     "db:migrate": "pnpm --filter @aera/db migrate",
     "check": "pnpm lint && pnpm typecheck && pnpm test",
     "build:desktop": "pnpm --filter @aera/desktop build",
+    "build:desktop:release": "node tools/ci/build-desktop-release.mjs",
     "build:tracking": "pnpm --filter @aera/tracking build",
     "verify:foundation": "bash scripts/verify-foundation.sh",
     "verify:foundation:status": "bash tools/ci/verify-and-status.sh --release",

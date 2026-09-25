@@ -13,6 +13,11 @@
    `retryAfterSeconds`, `PROVIDER_UNAVAILABLE`, …). Retries and health states are handled by
    the platform.
 4. Never log payloads or credentials. Use `redactSecrets` for any diagnostic output.
+   - Universal REST `staticHeaders` are **non-secret configuration only** (for example tenant IDs,
+     API versions, or feature flags). Their values are stored with connection configuration.
+   - Authentication material must use the connector auth strategy and `CredentialVault`; the REST
+     validator rejects reserved and secret-like static header names such as `Authorization`,
+     `X-Api-Key`, `X-Auth-Token`, and `X-Client-Secret`.
 5. Add `src/contract.test.ts`:
 
 ```ts
