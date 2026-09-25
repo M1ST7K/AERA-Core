@@ -6,23 +6,34 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   useNavigate,
 } from '@tanstack/react-router'
 import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import { getSessionState, logout, subscribeSession } from './api'
-import { ConnectionDetailPage } from './pages/ConnectionDetail'
-import { CustomersPage } from './pages/Customers'
-import { DataQualityPage } from './pages/DataQuality'
-import { FunnelPage } from './pages/Funnel'
-import { InsightsPage } from './pages/Insights'
-import { IntegrationsPage } from './pages/Integrations'
 import { OverviewPage } from './pages/Overview'
-import { RevenuePage } from './pages/Revenue'
-import { SettingsPage } from './pages/Settings'
-import { SourceWizardPage } from './pages/SourceWizard'
-import { SourcesPage } from './pages/Sources'
 import { PERIOD_OPTIONS, useWorkspace, type PeriodDays } from './state'
 import { AeraFlowField } from './visual/AeraFlowField'
+
+const FunnelPage = lazyRouteComponent(() => import('./pages/Funnel'), 'FunnelPage')
+const SourcesPage = lazyRouteComponent(() => import('./pages/Sources'), 'SourcesPage')
+const RevenuePage = lazyRouteComponent(() => import('./pages/Revenue'), 'RevenuePage')
+const CustomersPage = lazyRouteComponent(() => import('./pages/Customers'), 'CustomersPage')
+const InsightsPage = lazyRouteComponent(() => import('./pages/Insights'), 'InsightsPage')
+const DataQualityPage = lazyRouteComponent(() => import('./pages/DataQuality'), 'DataQualityPage')
+const IntegrationsPage = lazyRouteComponent(
+  () => import('./pages/Integrations'),
+  'IntegrationsPage',
+)
+const SourceWizardPage = lazyRouteComponent(
+  () => import('./pages/SourceWizard'),
+  'SourceWizardPage',
+)
+const ConnectionDetailPage = lazyRouteComponent(
+  () => import('./pages/ConnectionDetail'),
+  'ConnectionDetailPage',
+)
+const SettingsPage = lazyRouteComponent(() => import('./pages/Settings'), 'SettingsPage')
 
 const NAV = [
   { to: '/', key: 'nav.overview', icon: 'overview' },
