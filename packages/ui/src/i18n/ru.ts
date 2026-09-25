@@ -57,6 +57,7 @@ export const ru = {
   'unavailable.SPEND_SOURCE_NOT_CONNECTED': 'Не подключён источник рекламных расходов',
 
   'metric.sessions': 'Визиты на сайт',
+  'metric.intents': 'Обращения',
   'metric.new_intents': 'Новые обращения',
   'metric.leads': 'Заявки',
   'metric.qualified_leads': 'Квалифицированные заявки',
@@ -70,6 +71,7 @@ export const ru = {
   'metric.expected_revenue': 'Ожидаемая выручка',
   'metric.committed_revenue': 'Подтверждённая к оплате',
   'metric.attributed_verified_revenue': 'Выручка с известным источником',
+  'metric.unattributed_verified_revenue': 'Выручка без известного источника',
   'metric.customers': 'Клиенты',
   'metric.repeat_customer_rate': 'Доля повторных клиентов',
   'metric.avg_verified_revenue_per_completed': 'Средний чек (оплачено)',
@@ -126,6 +128,7 @@ export const ru = {
   'conflict.web_source': 'Разный источник визита',
 
   'customers.title': 'Клиенты',
+  'customers.profileTitle': 'Карточки клиентов',
   'customers.note':
     'Карточки клиентов появятся после подключения источника с данными о клиентах. Сейчас показаны агрегированные показатели.',
 
@@ -353,8 +356,12 @@ export const ru = {
   'workspace.demo': 'демо',
 
   'settings.session': 'Сессия',
+  'settings.sourceLimit': 'Лимит бизнес-источников',
+  'settings.planTitle': 'План подключений',
+  'settings.securityTitle': 'Данные и безопасность',
+  'settings.appTitle': 'Приложение и подключение',
   'settings.saved': 'Сохранено.',
-  'settings.accountDanger': 'Аккаунт',
+  'settings.accountDanger': 'Управление аккаунтом',
   'settings.disableAccount': 'Отключить аккаунт',
   'settings.disableAccountHint':
     'Доступ будет отключён сразу на всех устройствах, а активные сессии — отозваны.',

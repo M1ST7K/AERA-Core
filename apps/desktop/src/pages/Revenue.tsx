@@ -2,6 +2,12 @@ import { BarChart, Card, EmptyState, MetricCard, formatMoneyMinor, useI18n } fro
 import { useConnections, useRevenue } from '../queries'
 import { PageHeader, QueryView } from './common'
 
+const PRIMARY_REVENUE_METRICS = new Set([
+  'verified_paid_revenue',
+  'net_verified_revenue',
+  'expected_revenue',
+])
+
 export function RevenuePage() {
   const { t, locale } = useI18n()
   const query = useRevenue()
@@ -16,15 +22,24 @@ export function RevenuePage() {
           new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(
             new Date(`${value}T00:00:00`),
           )
+        const primaryMetrics = d.metrics.filter((m) => PRIMARY_REVENUE_METRICS.has(m.key))
+        const secondaryMetrics = d.metrics.filter((m) => !PRIMARY_REVENUE_METRICS.has(m.key))
         return (
-          <div className="page">
+          <div className="page revenue-page">
             <PageHeader title={t('nav.revenue')} />
-            <p className="aera-muted note">{t('revenue.separationNote')}</p>
-            <div className="metric-grid">
-              {d.metrics.map((m) => (
-                <MetricCard key={m.key} metric={m} currency={d.currency} compact />
+            <p className="aera-muted note revenue-note">{t('revenue.separationNote')}</p>
+            <div className="revenue-primary-grid">
+              {primaryMetrics.map((m) => (
+                <MetricCard key={m.key} metric={m} currency={d.currency} />
               ))}
             </div>
+            {secondaryMetrics.length > 0 && (
+              <div className="revenue-secondary-grid">
+                {secondaryMetrics.map((m) => (
+                  <MetricCard key={m.key} metric={m} currency={d.currency} compact />
+                ))}
+              </div>
+            )}
             <Card title={t('revenue.daily')}>
               {d.daily.length === 0 ? (
                 <EmptyState title={t('unavailable.INSUFFICIENT_DATA')} />

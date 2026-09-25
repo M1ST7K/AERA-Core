@@ -29,6 +29,7 @@ export function SettingsPage() {
       .then(setVersion)
       .catch(() => setVersion(null))
   }, [])
+
   const saveExpected = async (n: number) => {
     setExpected(n)
     setSaved(false)
@@ -43,35 +44,46 @@ export function SettingsPage() {
       )
     }
   }
-  const rows: Array<[string, string]> = [
-    [t('settings.workspace'), workspace.name],
-    [t('settings.currency'), workspace.baseCurrency],
-    [t('settings.timezone'), workspace.timezone],
-    [t('settings.role'), t(`role.${workspace.role}`)],
-    [t('settings.api'), API_URL],
-    [t('settings.version'), version ?? 'web'],
-    [
-      t('settings.session'),
-      hasSecureStore() ? t('auth.persistence.desktop') : t('auth.persistence.browser'),
-    ],
-  ]
+
+  const sessionText = hasSecureStore()
+    ? t('auth.persistence.desktop')
+    : t('auth.persistence.browser')
+  const role = t(`role.${workspace.role}`)
+  const workspaceMark = workspace.name.trim().charAt(0).toUpperCase() || 'A'
+
   return (
-    <div className="page">
+    <div className="page settings-page">
       <PageHeader title={t('settings.title')} />
-      <Card>
-        <table className="aera-table">
-          <tbody>
-            {rows.map(([k, v]) => (
-              <tr key={k}>
-                <td className="aera-muted">{k}</td>
-                <td>{v}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <Card className="settings-hero">
+        <div className="settings-hero__top">
+          <div className="settings-workspace-mark" aria-hidden="true">
+            {workspaceMark}
+          </div>
+          <div className="settings-hero__identity">
+            <div className="settings-eyebrow">{t('settings.workspace')}</div>
+            <h2>{workspace.name}</h2>
+            <p>{role}</p>
+          </div>
+          {workspace.isDemo && <span className="settings-demo-pill">{t('workspace.demo')}</span>}
+        </div>
+        <dl className="settings-facts">
+          <div>
+            <dt>{t('settings.currency')}</dt>
+            <dd>{workspace.baseCurrency}</dd>
+          </div>
+          <div>
+            <dt>{t('settings.timezone')}</dt>
+            <dd>{workspace.timezone}</dd>
+          </div>
+          <div>
+            <dt>{t('settings.sourceLimit')}</dt>
+            <dd>{workspace.maxBusinessSources}</dd>
+          </div>
+        </dl>
       </Card>
+
       {!workspace.isDemo && (
-        <Card title={t('onboarding.expected')}>
+        <Card className="settings-card" title={t('settings.planTitle')}>
           {workspace.role === 'owner' ? (
             <>
               <ExpectedSourcesPicker
@@ -80,20 +92,49 @@ export function SettingsPage() {
                 onChange={(n) => void saveExpected(n)}
               />
               <FieldError code={error} />
-              {saved && <p className="aera-muted">{t('settings.saved')}</p>}
+              {saved && <p className="settings-saved">{t('settings.saved')}</p>}
             </>
           ) : (
-            <p>{workspace.expectedBusinessSources ?? '—'}</p>
+            <div className="settings-readonly-value">
+              {workspace.expectedBusinessSources ?? '—'}
+            </div>
           )}
           <p className="aera-muted note">{t('onboarding.expectedHint')}</p>
         </Card>
       )}
-      <Card>
-        <p className="note">{t('settings.security')}</p>
-      </Card>
+
+      <div className="settings-grid">
+        <Card className="settings-card settings-card--security" title={t('settings.securityTitle')}>
+          <p className="settings-card__lead">{t('settings.security')}</p>
+          <div className="settings-security-item">
+            <span className="settings-security-dot" aria-hidden="true" />
+            <div>
+              <strong>{t('settings.session')}</strong>
+              <p>{sessionText}</p>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="settings-card" title={t('settings.appTitle')}>
+          <dl className="settings-tech-list">
+            <div>
+              <dt>{t('settings.api')}</dt>
+              <dd>{API_URL}</dd>
+            </div>
+            <div>
+              <dt>{t('settings.version')}</dt>
+              <dd>{version ?? 'web'}</dd>
+            </div>
+          </dl>
+        </Card>
+      </div>
+
       {!workspace.isDemo && (
-        <Card title={t('settings.accountDanger')}>
-          <p className="aera-muted note">{t('settings.disableAccountHint')}</p>
+        <Card className="settings-card settings-danger" title={t('settings.accountDanger')}>
+          <div className="settings-danger__copy">
+            <strong>{t('settings.disableAccount')}</strong>
+            <p>{t('settings.disableAccountHint')}</p>
+          </div>
           <button
             type="button"
             className="aera-button aera-button--danger"

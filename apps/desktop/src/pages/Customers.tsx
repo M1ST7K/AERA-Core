@@ -14,17 +14,23 @@ export function CustomersPage() {
   return (
     <QueryView query={query}>
       {(d) => (
-        <div className="page">
+        <div className="page customers-page">
           <PageHeader title={t('customers.title')} />
-          <div className="kpi-grid kpi-grid--narrow">
+          <div className="customers-summary-grid">
             {d.metrics
               .filter((m) => CUSTOMER_METRICS.has(m.key))
               .map((m) => (
                 <MetricCard key={m.key} metric={m} currency={d.currency} />
               ))}
           </div>
-          <Card>
-            <p className="aera-muted note">{t('customers.note')}</p>
+          <Card className="customer-placeholder">
+            <div className="customer-placeholder__mark" aria-hidden="true">
+              C
+            </div>
+            <div>
+              <h2>{t('customers.profileTitle')}</h2>
+              <p>{t('customers.note')}</p>
+            </div>
           </Card>
         </div>
       )}
