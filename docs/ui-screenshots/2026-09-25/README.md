@@ -83,3 +83,11 @@ The set uses the live demo workspace and real application routes. No mock screen
 ### Connection Detail
 
 ![Connection Detail](12-connection-detail.png)
+
+## Native production smoke
+
+The following image was captured directly from the freshly built Windows `aera-desktop.exe` window, using the production HTTPS API configuration. This is not a browser mock or detached render.
+
+### Native Windows login
+
+![Native production login](13-native-production.png)
