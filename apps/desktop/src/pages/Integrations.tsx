@@ -49,30 +49,36 @@ export function IntegrationsPage() {
                 />
               ) : (
                 <div className="connection-grid">
-                  {business.map((c) => (
-                    <div key={c.id} className="connection-tile">
-                      <ConnectionCard
-                        connection={c}
-                        now={now}
-                        syncing={sync.isPending && sync.variables === c.id}
-                        {...(canManage && c.capabilities.polling
-                          ? { onSync: () => sync.mutate(c.id) }
-                          : {})}
-                      />
-                      <div className="connection-tile__foot">
-                        <SyncStateBadge state={c.syncState} />
-                        {c.resources.length > 0 && (
-                          <Link
-                            to="/integrations/$connectionId"
-                            params={{ connectionId: c.id }}
-                            className="insight__link"
-                          >
-                            {t('integrations.details')} →
-                          </Link>
+                  {business.map((c) => {
+                    const showSyncState = c.syncState !== 'succeeded' && c.syncState !== 'stale'
+                    const showDetails = c.resources.length > 0
+                    return (
+                      <div key={c.id} className="connection-tile">
+                        <ConnectionCard
+                          connection={c}
+                          now={now}
+                          syncing={sync.isPending && sync.variables === c.id}
+                          {...(canManage && c.capabilities.polling
+                            ? { onSync: () => sync.mutate(c.id) }
+                            : {})}
+                        />
+                        {(showSyncState || showDetails) && (
+                          <div className="connection-tile__foot">
+                            {showSyncState && <SyncStateBadge state={c.syncState} />}
+                            {showDetails && (
+                              <Link
+                                to="/integrations/$connectionId"
+                                params={{ connectionId: c.id }}
+                                className="insight__link"
+                              >
+                                {t('integrations.details')} →
+                              </Link>
+                            )}
+                          </div>
                         )}
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </Card>

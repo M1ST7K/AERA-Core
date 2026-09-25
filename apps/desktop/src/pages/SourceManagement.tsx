@@ -141,151 +141,157 @@ export function SourceManagement({
 
   return (
     <Card title={t('sourceManagement.title')}>
-      <div className="form">
-        <div className="form-row">
-          <label>
-            <span>{t('wizard.displayName')}</span>
-            <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-          </label>
-          <label>
-            <span>{t('wizard.baseUrl')}</span>
-            <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} inputMode="url" />
-          </label>
-        </div>
-        <div className="form-row">
-          <label>
-            <span>{t('wizard.authKind')}</span>
-            <select
-              value={authKind}
-              onChange={(e) => {
-                setAuthKind(e.target.value as RestAuthDto['kind'])
-                setSecrets({})
-              }}
-            >
-              <option value="bearer">{t('wizard.auth.bearer')}</option>
-              <option value="api_key_header">{t('wizard.auth.api_key_header')}</option>
-              <option value="basic">{t('wizard.auth.basic')}</option>
-            </select>
-          </label>
-          {authKind === 'api_key_header' && (
+      <details className="management-panel">
+        <summary>
+          <span>{t('sourceManagement.openEditor')}</span>
+          <span className="aera-muted">{t('sourceManagement.openEditorHint')}</span>
+        </summary>
+        <div className="form management-panel__body">
+          <div className="form-row">
             <label>
-              <span>{t('wizard.headerName')}</span>
-              <input value={headerName} onChange={(e) => setHeaderName(e.target.value)} />
+              <span>{t('wizard.displayName')}</span>
+              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
             </label>
-          )}
-        </div>
-        <label>
-          <span>{t('sourceManagement.resources')}</span>
-          <textarea
-            rows={12}
-            value={resourcesText}
-            onChange={(e) => setResourcesText(e.target.value)}
-            spellCheck={false}
-            data-testid="source-resources-json"
-          />
-        </label>
-        <details className="advanced">
-          <summary>{t('wizard.staticHeaders')}</summary>
-          <p className="aera-muted note">
-            {t('sourceManagement.headersHint', {
-              names: source.staticHeaderNames.join(', ') || '—',
-            })}
-          </p>
-          <textarea
-            rows={5}
-            value={headersText}
-            onChange={(e) => setHeadersText(e.target.value)}
-            placeholder='{"X-Tenant":"branch-a"}'
-            spellCheck={false}
-          />
-        </details>
-        <div className="form-row">
-          {authKind === 'bearer' && (
             <label>
-              <span>{t('wizard.secret.token')}</span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={secrets.token ?? ''}
-                onChange={(e) => setSecrets({ token: e.target.value })}
-              />
+              <span>{t('wizard.baseUrl')}</span>
+              <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} inputMode="url" />
             </label>
-          )}
-          {authKind === 'api_key_header' && (
+          </div>
+          <div className="form-row">
             <label>
-              <span>{t('wizard.secret.apiKey')}</span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={secrets.apiKey ?? ''}
-                onChange={(e) => setSecrets({ apiKey: e.target.value })}
-              />
+              <span>{t('wizard.authKind')}</span>
+              <select
+                value={authKind}
+                onChange={(e) => {
+                  setAuthKind(e.target.value as RestAuthDto['kind'])
+                  setSecrets({})
+                }}
+              >
+                <option value="bearer">{t('wizard.auth.bearer')}</option>
+                <option value="api_key_header">{t('wizard.auth.api_key_header')}</option>
+                <option value="basic">{t('wizard.auth.basic')}</option>
+              </select>
             </label>
-          )}
-          {authKind === 'basic' && (
-            <>
+            {authKind === 'api_key_header' && (
               <label>
-                <span>{t('wizard.secret.username')}</span>
-                <input
-                  autoComplete="off"
-                  value={secrets.username ?? ''}
-                  onChange={(e) => setSecrets({ ...secrets, username: e.target.value })}
-                />
+                <span>{t('wizard.headerName')}</span>
+                <input value={headerName} onChange={(e) => setHeaderName(e.target.value)} />
               </label>
+            )}
+          </div>
+          <label>
+            <span>{t('sourceManagement.resources')}</span>
+            <textarea
+              rows={12}
+              value={resourcesText}
+              onChange={(e) => setResourcesText(e.target.value)}
+              spellCheck={false}
+              data-testid="source-resources-json"
+            />
+          </label>
+          <details className="advanced">
+            <summary>{t('wizard.staticHeaders')}</summary>
+            <p className="aera-muted note">
+              {t('sourceManagement.headersHint', {
+                names: source.staticHeaderNames.join(', ') || '—',
+              })}
+            </p>
+            <textarea
+              rows={5}
+              value={headersText}
+              onChange={(e) => setHeadersText(e.target.value)}
+              placeholder='{"X-Tenant":"branch-a"}'
+              spellCheck={false}
+            />
+          </details>
+          <div className="form-row">
+            {authKind === 'bearer' && (
               <label>
-                <span>{t('wizard.secret.password')}</span>
+                <span>{t('wizard.secret.token')}</span>
                 <input
                   type="password"
                   autoComplete="off"
-                  value={secrets.password ?? ''}
-                  onChange={(e) => setSecrets({ ...secrets, password: e.target.value })}
+                  value={secrets.token ?? ''}
+                  onChange={(e) => setSecrets({ token: e.target.value })}
                 />
               </label>
-            </>
-          )}
+            )}
+            {authKind === 'api_key_header' && (
+              <label>
+                <span>{t('wizard.secret.apiKey')}</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={secrets.apiKey ?? ''}
+                  onChange={(e) => setSecrets({ apiKey: e.target.value })}
+                />
+              </label>
+            )}
+            {authKind === 'basic' && (
+              <>
+                <label>
+                  <span>{t('wizard.secret.username')}</span>
+                  <input
+                    autoComplete="off"
+                    value={secrets.username ?? ''}
+                    onChange={(e) => setSecrets({ ...secrets, username: e.target.value })}
+                  />
+                </label>
+                <label>
+                  <span>{t('wizard.secret.password')}</span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={secrets.password ?? ''}
+                    onChange={(e) => setSecrets({ ...secrets, password: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
+          </div>
+          <p className="aera-muted note">{t('sourceManagement.secretHint')}</p>
+          <div className="row-gap">
+            <button
+              type="button"
+              className="aera-button"
+              disabled={busy}
+              onClick={() => void saveConfig()}
+              data-testid="save-source-config"
+            >
+              {t('sourceManagement.saveConfig')}
+            </button>
+            <button
+              type="button"
+              className="aera-button aera-button--secondary"
+              disabled={busy}
+              onClick={() => void rotateCredentials()}
+              data-testid="rotate-credentials"
+            >
+              {t('sourceManagement.rotateCredentials')}
+            </button>
+            <button
+              type="button"
+              className="aera-button aera-button--secondary"
+              disabled={busy}
+              onClick={() => void recover()}
+              data-testid="recover-source"
+            >
+              {t('sourceManagement.recover')}
+            </button>
+            <button
+              type="button"
+              className="link-button link-button--danger"
+              disabled={busy}
+              onClick={disconnect}
+              data-testid="disconnect-source"
+            >
+              {t('sourceManagement.disconnect')}
+            </button>
+          </div>
+          {message && <p className="test-result test-result--good">{message}</p>}
+          {error && <p className="form-error">{t(error)}</p>}
         </div>
-        <p className="aera-muted note">{t('sourceManagement.secretHint')}</p>
-        <div className="row-gap">
-          <button
-            type="button"
-            className="aera-button"
-            disabled={busy}
-            onClick={() => void saveConfig()}
-            data-testid="save-source-config"
-          >
-            {t('sourceManagement.saveConfig')}
-          </button>
-          <button
-            type="button"
-            className="aera-button aera-button--secondary"
-            disabled={busy}
-            onClick={() => void rotateCredentials()}
-            data-testid="rotate-credentials"
-          >
-            {t('sourceManagement.rotateCredentials')}
-          </button>
-          <button
-            type="button"
-            className="aera-button aera-button--secondary"
-            disabled={busy}
-            onClick={() => void recover()}
-            data-testid="recover-source"
-          >
-            {t('sourceManagement.recover')}
-          </button>
-          <button
-            type="button"
-            className="link-button"
-            disabled={busy}
-            onClick={disconnect}
-            data-testid="disconnect-source"
-          >
-            {t('sourceManagement.disconnect')}
-          </button>
-        </div>
-        {message && <p className="test-result test-result--good">{message}</p>}
-        {error && <p className="form-error">{t(error)}</p>}
-      </div>
+      </details>
     </Card>
   )
 }

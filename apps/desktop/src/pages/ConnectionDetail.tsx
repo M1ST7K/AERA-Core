@@ -101,7 +101,7 @@ function MappingEditor({
 
   return (
     <div className="form">
-      <details className="advanced" open>
+      <details className="advanced">
         <summary>{t('mapping.fieldMaps')}</summary>
         <p className="aera-muted note">{t('mapping.fieldMapsHint')}</p>
         <textarea

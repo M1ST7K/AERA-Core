@@ -653,6 +653,9 @@ export const ru = {
   'field.ADDRESS_NOT_ALLOWED': 'Этот адрес нельзя вызывать.',
 
   'sourceManagement.title': 'Управление источником',
+  'sourceManagement.openEditor': 'Изменить параметры подключения',
+  'sourceManagement.openEditorHint':
+    'URL, авторизация, ресурсы и служебные заголовки. Секреты остаются скрыты.',
   'sourceManagement.resources': 'Ресурсы REST API',
   'sourceManagement.headersHint':
     'Сохранённые значения заголовков скрыты. Сейчас настроены: {names}. Оставьте поле пустым, чтобы сохранить их без изменений, или укажите полный JSON для замены.',

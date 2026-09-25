@@ -96,7 +96,7 @@ export function SettingsPage() {
           <p className="aera-muted note">{t('settings.disableAccountHint')}</p>
           <button
             type="button"
-            className="aera-button aera-button--secondary"
+            className="aera-button aera-button--danger"
             disabled={disabling}
             onClick={() => {
               if (!window.confirm(t('settings.disableAccountConfirm'))) return
