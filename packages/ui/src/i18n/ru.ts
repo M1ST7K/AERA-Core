@@ -5,6 +5,7 @@ export const ru = {
   'app.demoBanner': 'Демо-пространство: все данные вымышлены и сгенерированы для примера.',
   'app.loading': 'Загрузка…',
   'app.retry': 'Повторить',
+  'app.search': 'Поиск по разделам…',
   'app.apiUnavailable.title': 'Сервер AERA недоступен',
   'app.apiUnavailable.body':
     'Не удалось подключиться к {url}. Проверьте подключение к сети или запустите локальный API.',
@@ -377,6 +378,18 @@ export const ru = {
     'Подключите REST API своей системы. Официальные коннекторы появятся позже и не имитируются.',
   'integrations.details': 'Открыть',
 
+  'overview.welcome': 'Добрый день',
+  'overview.welcomeBody': 'Вот что происходит в «{workspace}» прямо сейчас.',
+  'overview.welcomeEmpty': 'Подключите первый источник, чтобы AERA начала собирать бизнес-пульс.',
+  'overview.systems': 'Источники в норме: {healthy} из {total}',
+  'overview.updatedShort': 'Обновлено {ago}',
+  'overview.businessPulse': 'Бизнес-пульс',
+  'overview.actionRequired': 'Требует внимания',
+  'overview.intelligence': 'AERA Intelligence',
+  'overview.sourceHealth': 'Состояние источников',
+  'overview.recentActivity': 'Последняя активность',
+  'overview.syncActivity': 'Данные синхронизированы',
+  'overview.performance': 'Производительность',
   'overview.empty.title': 'Нет данных для обзора',
   'overview.empty.body':
     'Подключите хотя бы один бизнес-источник. В плане: {count}. Пока не будет вымышленных цифр.',

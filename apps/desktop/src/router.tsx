@@ -6,8 +6,9 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  useNavigate,
 } from '@tanstack/react-router'
-import { useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import { getSessionState, logout, subscribeSession } from './api'
 import { ConnectionDetailPage } from './pages/ConnectionDetail'
 import { CustomersPage } from './pages/Customers'
@@ -23,30 +24,93 @@ import { SourcesPage } from './pages/Sources'
 import { PERIOD_OPTIONS, useWorkspace, type PeriodDays } from './state'
 
 const NAV = [
-  { to: '/', key: 'nav.overview' },
-  { to: '/funnel', key: 'nav.funnel' },
-  { to: '/sources', key: 'nav.sources' },
-  { to: '/revenue', key: 'nav.revenue' },
-  { to: '/customers', key: 'nav.customers' },
-  { to: '/insights', key: 'nav.insights' },
-  { to: '/data-quality', key: 'nav.dataQuality' },
-  { to: '/integrations', key: 'nav.integrations' },
-  { to: '/settings', key: 'nav.settings' },
+  { to: '/', key: 'nav.overview', icon: 'overview' },
+  { to: '/insights', key: 'nav.insights', icon: 'insights' },
+  { to: '/funnel', key: 'nav.funnel', icon: 'funnel' },
+  { to: '/sources', key: 'nav.sources', icon: 'sources' },
+  { to: '/revenue', key: 'nav.revenue', icon: 'revenue' },
+  { to: '/customers', key: 'nav.customers', icon: 'customers' },
+  { to: '/data-quality', key: 'nav.dataQuality', icon: 'quality' },
+  { to: '/integrations', key: 'nav.integrations', icon: 'integrations' },
+  { to: '/settings', key: 'nav.settings', icon: 'settings' },
 ] as const
+
+type NavIconName = (typeof NAV)[number]['icon']
+
+function NavIcon({ name }: { name: NavIconName }) {
+  const paths: Record<NavIconName, string[]> = {
+    overview: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z'],
+    insights: [
+      'm12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3Z',
+      'm18 14 .8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14Z',
+    ],
+    funnel: ['M4 5h16', 'M7 10h10', 'M10 15h4', 'M12 15v4'],
+    sources: ['M5 5h14v4H5z', 'M5 15h14v4H5z', 'M8 9v6', 'M16 9v6'],
+    revenue: ['M7 7h8a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h8', 'M12 3v18'],
+    customers: [
+      'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z',
+      'M3 21v-2a6 6 0 0 1 12 0v2',
+      'M16 8a3 3 0 1 1 0 6',
+      'M17 17a5 5 0 0 1 4 4',
+    ],
+    quality: ['m12 3 7 3v5c0 4.8-2.8 8-7 10-4.2-2-7-5.2-7-10V6l7-3Z', 'm9 12 2 2 4-5'],
+    integrations: ['M8 8h8v8H8z', 'M3 12h5', 'M16 12h5', 'M12 3v5', 'M12 16v5'],
+    settings: [
+      'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+      'M12 2v3',
+      'M12 19v3',
+      'M2 12h3',
+      'M19 12h3',
+      'm4.9 4.9 2.1 2.1',
+      'm17 17 2.1 2.1',
+      'm19.1 4.9-2.1 2.1',
+      'm7 17-2.1 2.1',
+    ],
+  }
+  return (
+    <svg className="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
+      {paths[name].map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  )
+}
 
 function Layout() {
   const { t } = useI18n()
+  const navigate = useNavigate()
   const { workspace, workspaces, selectWorkspace, days, setDays } = useWorkspace()
   const session = useSyncExternalStore(subscribeSession, getSessionState)
+  const [search, setSearch] = useState('')
+
+  const submitSearch = (event: FormEvent) => {
+    event.preventDefault()
+    const query = search.trim().toLocaleLowerCase('ru')
+    if (!query) return
+    const match = NAV.find((item) => t(item.key).toLocaleLowerCase('ru').includes(query))
+    if (match) {
+      void navigate({ to: match.to })
+      setSearch('')
+    }
+  }
+
+  const userName =
+    session.status === 'signed_in'
+      ? (session.user.displayName ?? session.user.email?.split('@')[0] ?? 'AERA')
+      : 'AERA'
+
   return (
-    <div className="shell">
+    <div className="shell" data-theme="pearl">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand__mark">A</span>
+          <span className="brand__mark" aria-hidden="true">
+            <i className="brand__diamond brand__diamond--a" />
+            <i className="brand__diamond brand__diamond--b" />
+          </span>
           <span className="brand__name">{t('app.name')}</span>
         </div>
         <nav className="nav">
-          {NAV.map((item) => (
+          {NAV.filter((item) => item.to !== '/settings').map((item) => (
             <Link
               key={item.to}
               to={item.to}
@@ -54,41 +118,62 @@ function Layout() {
               activeProps={{ className: 'nav__item is-active' }}
               activeOptions={{ exact: item.to === '/' }}
             >
-              {t(item.key)}
+              <NavIcon name={item.icon} />
+              <span>{t(item.key)}</span>
             </Link>
           ))}
         </nav>
         <div className="sidebar__foot">
-          {workspaces.length > 1 ? (
-            <select
-              aria-label={t('settings.workspace')}
-              value={workspace.id}
-              onChange={(e) => selectWorkspace(e.target.value)}
-            >
-              {workspaces.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.isDemo ? `${w.name} · ${t('workspace.demo')}` : w.name}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <div className="aera-muted">{workspace.name}</div>
-          )}
-          {session.status === 'signed_in' && (
-            <div className="sidebar__user">
-              <span className="aera-muted">{session.user.email ?? session.user.displayName}</span>
-              <button type="button" className="link-button" onClick={() => void logout()}>
-                {t('auth.logout')}
-              </button>
+          <Link to="/settings" className="sidebar-settings-link">
+            <NavIcon name="settings" />
+            <span>{t('nav.settings')}</span>
+          </Link>
+          <div className="workspace-card">
+            <div className="workspace-card__avatar">{workspace.name.slice(0, 1).toUpperCase()}</div>
+            <div className="workspace-card__copy">
+              <strong>{workspace.name}</strong>
+              <span>
+                {workspace.role === 'owner' ? t('role.owner') : t(`role.${workspace.role}`)}
+              </span>
             </div>
-          )}
+          </div>
         </div>
       </aside>
       <div className="main">
         <header className="topbar">
-          <div className="topbar__title">{workspace.name}</div>
+          <div className="topbar__workspace">
+            {workspaces.length > 1 ? (
+              <select
+                aria-label={t('settings.workspace')}
+                value={workspace.id}
+                onChange={(e) => selectWorkspace(e.target.value)}
+              >
+                {workspaces.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.isDemo ? `${w.name} · ${t('workspace.demo')}` : w.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span>{workspace.name}</span>
+            )}
+          </div>
+          <form className="topbar-search" onSubmit={submitSearch} role="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="6.5" />
+              <path d="m16 16 4 4" />
+            </svg>
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t('app.search')}
+              aria-label={t('app.search')}
+            />
+          </form>
           <label className="period">
-            <span className="aera-muted">{t('period.label')}</span>
+            <span className="period__icon" aria-hidden="true">
+              ▣
+            </span>
             <select value={days} onChange={(e) => setDays(Number(e.target.value) as PeriodDays)}>
               {PERIOD_OPTIONS.map((d) => (
                 <option key={d} value={d}>
@@ -97,6 +182,30 @@ function Layout() {
               ))}
             </select>
           </label>
+          <div className="topbar-profile">
+            <div className="topbar-profile__avatar">{userName.slice(0, 1).toUpperCase()}</div>
+            <div className="topbar-profile__copy">
+              <strong>{userName}</strong>
+              <span>
+                {workspace.role === 'owner' ? t('role.owner') : t(`role.${workspace.role}`)}
+              </span>
+            </div>
+            {session.status === 'signed_in' && (
+              <button
+                type="button"
+                className="topbar-profile__logout"
+                aria-label={t('auth.logout')}
+                title={t('auth.logout')}
+                onClick={() => void logout()}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M10 5H6v14h4" />
+                  <path d="M14 8l4 4-4 4" />
+                  <path d="M18 12H9" />
+                </svg>
+              </button>
+            )}
+          </div>
         </header>
         <main className="content">
           {workspace.isDemo && <DemoBanner />}
