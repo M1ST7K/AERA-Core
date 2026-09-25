@@ -89,9 +89,9 @@ an operator can verify which code is actually running.
 
 ## Windows installer and releases
 
-- `.github/workflows/desktop-windows-build.yml` builds the unsigned NSIS `.exe` on `windows-latest`
-  for every push and uploads it as an artifact `aera-windows-unsigned-<sha>`. Unsigned artifacts are
-  for testing only.
+- `.github/workflows/desktop-windows-build.yml` is a manual fallback that builds the unsigned
+  NSIS `.exe` on `windows-latest` and uploads it as `aera-windows-unsigned-<sha>`. Unsigned artifacts
+  are for testing only.
 - `.github/workflows/release-windows.yml` builds a **signed** release. It refuses to run without
   the `WINDOWS_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD` repository secrets,
   verifies the Authenticode signature and publishes a draft GitHub release.
@@ -99,6 +99,8 @@ an operator can verify which code is actually running.
 
 ## Documentation
 
+- [Production VPS deploy](docs/runbooks/production-deploy.md)
+- [Windows release](docs/runbooks/release-windows.md)
 - [ADRs](docs/adr/README.md)
 - [Architecture](docs/architecture/overview.md)
 - [Connector authoring](docs/connectors/authoring.md), [generic webhook](docs/connectors/generic-webhook.md)
