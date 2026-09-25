@@ -1,5 +1,7 @@
 FROM node:22-bookworm-slim
 
+ARG AERA_BUILD_SHA=""
+ENV AERA_BUILD_SHA=$AERA_BUILD_SHA
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable

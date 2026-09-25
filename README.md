@@ -79,6 +79,14 @@ refuses to start if either is missing; unknown `AERA_ENV` values are rejected. S
 | `pnpm build:tracking`                  | Build the tracking snippet                  |
 | `pnpm tauri build --bundles nsis`      | Windows installer (run on Windows or in CI) |
 
+## Production server image
+
+Production API and worker processes require `AERA_BUILD_SHA` to be the exact 7–40 character Git
+commit for the deployed image. The production Compose file fails before build if it is missing.
+Set it from the commit being deployed, for example `AERA_BUILD_SHA=$(git rev-parse HEAD)`, then run
+the production Compose build/up flow. `/v1/health` and the worker health endpoint expose that SHA so
+an operator can verify which code is actually running.
+
 ## Windows installer and releases
 
 - `.github/workflows/desktop-windows-build.yml` builds the unsigned NSIS `.exe` on `windows-latest`

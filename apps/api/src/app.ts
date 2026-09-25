@@ -109,6 +109,8 @@ const MAX_TRACKING_EVENTS = 50
 export type ApiOptions = {
   runtime: IntegrationRuntime
   auth: AuthService
+  /** Exact deployed Git commit when supplied by the release image. */
+  buildSha?: string
   /**
    * Maps a public tracking site key to the tracking connection that owns it. Unknown keys are
    * rejected and a site with an empty allowlist accepts no origin, so an empty map (production
@@ -293,6 +295,7 @@ export function createApp(options: ApiOptions) {
     c.json<HealthDto>({
       status: 'ok',
       version: API_BUILD_VERSION,
+      commitSha: options.buildSha ?? null,
       uptimeSeconds: Math.round((now().getTime() - startedAt) / 1000),
     }),
   )

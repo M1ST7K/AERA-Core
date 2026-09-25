@@ -451,4 +451,9 @@ export type InsightsDto = PeriodsDto & { insights: InsightDto[] }
 export type TrackingBatchDto = { siteKey: string; events: unknown[] }
 export type TrackingAcceptedDto = { accepted: number; rejected: number }
 
-export type HealthDto = { status: 'ok'; version: string; uptimeSeconds: number }
+export type HealthDto = {
+  status: 'ok'
+  version: string
+  commitSha: string | null
+  uptimeSeconds: number
+}

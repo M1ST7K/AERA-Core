@@ -7,10 +7,20 @@ describe('worker configuration', () => {
   it('fails closed in production without a database or a real key', () => {
     const complete = {
       AERA_ENV: 'production',
+      AERA_BUILD_SHA: 'abcdef1234567',
       DATABASE_URL: 'postgres://db/aera',
       AERA_CREDENTIALS_KEY: KEY,
     }
     expect(loadWorkerConfig(complete).mode).toBe('production')
+    expect(loadWorkerConfig({ ...complete, AERA_BUILD_SHA: 'ABCDEF1234567' }).buildSha).toBe(
+      'abcdef1234567',
+    )
+    expect(() => loadWorkerConfig({ ...complete, AERA_BUILD_SHA: 'latest' })).toThrow(
+      /AERA_BUILD_SHA/,
+    )
+    expect(() => loadWorkerConfig({ ...complete, AERA_BUILD_SHA: undefined })).toThrow(
+      /AERA_BUILD_SHA/,
+    )
     expect(() => loadWorkerConfig({ ...complete, DATABASE_URL: undefined })).toThrow(/DATABASE_URL/)
     expect(() => loadWorkerConfig({ ...complete, AERA_CREDENTIALS_KEY: undefined })).toThrow(/KEY/)
     expect(() => loadWorkerConfig({ ...complete, AERA_CREDENTIALS_KEY: 'short' })).toThrow(

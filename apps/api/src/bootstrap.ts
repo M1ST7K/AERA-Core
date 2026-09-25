@@ -22,6 +22,7 @@ import { createApp } from './app'
 
 export type BootstrapOptions = {
   now?: () => Date
+  buildSha?: string
   corsOrigins?: readonly string[]
   credentialsKeyBase64?: string
   /** Defaults to the in-memory store; pass a DrizzleTenantStore to run on PostgreSQL. */
@@ -83,6 +84,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     runtime,
     auth,
     now,
+    ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     trackingSites: new Map([
       [
         dataset.siteKey,
@@ -117,6 +119,7 @@ export async function bootstrapProductionApi(
   config: ProductionApiConfig,
   options: {
     now?: () => Date
+    buildSha?: string
     scrypt?: ScryptParams
     /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
     database?: { db: AeraDatabase; close: () => Promise<void> }
@@ -145,6 +148,7 @@ export async function bootstrapProductionApi(
     runtime,
     auth,
     now,
+    ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     // Tracking intake stays disabled in production until site keys and origin allowlists are
     // persisted; an in-memory map would silently change which sites are accepted on restart.
     trackingSites: new Map(),

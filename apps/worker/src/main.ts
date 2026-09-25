@@ -63,6 +63,7 @@ const server = createServer((req, res) => {
     JSON.stringify({
       status: 'ok',
       environment: production ? 'production' : 'demo',
+      commitSha: config.buildSha,
       queue: 'persistent-sync-jobs',
       uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
     }),

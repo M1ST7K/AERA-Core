@@ -22,6 +22,8 @@ services:
     build:
       context: ../..
       dockerfile: deploy/Dockerfile
+      args:
+        AERA_BUILD_SHA: ${AERA_BUILD_SHA:?set AERA_BUILD_SHA to the deployed Git commit}
     env_file: /etc/aera/aera.env
     command: ['pnpm', 'db:migrate']
     depends_on:

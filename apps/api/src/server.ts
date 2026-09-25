@@ -8,11 +8,14 @@ let close: (() => Promise<void>) | undefined
 let app
 
 if (config.mode === 'production') {
-  const ctx = await bootstrapProductionApi(config.production)
+  const ctx = await bootstrapProductionApi(config.production, {
+    ...(config.buildSha ? { buildSha: config.buildSha } : {}),
+  })
   app = ctx.app
   close = ctx.close
 } else {
   const ctx = await bootstrapDemoApi({
+    ...(config.buildSha ? { buildSha: config.buildSha } : {}),
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
     ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}),

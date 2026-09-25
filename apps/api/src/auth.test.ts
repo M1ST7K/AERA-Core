@@ -81,13 +81,17 @@ describe('production composition', () => {
   it('fails closed when production configuration is missing', () => {
     const complete = {
       AERA_ENV: 'production',
+      AERA_BUILD_SHA: 'abcdef1234567',
       DATABASE_URL: 'postgres://db/aera',
       AERA_CREDENTIALS_KEY: KEY,
       AERA_AUTH_PROVIDER: 'password',
       AERA_AUTH_REGISTRATION: 'open',
       AERA_API_CORS_ORIGINS: 'tauri://localhost,https://tauri.localhost',
     }
-    expect(loadApiConfig(complete).mode).toBe('production')
+    const traced = loadApiConfig({ ...complete, AERA_BUILD_SHA: 'ABCDEF1234567' })
+    expect(traced.mode).toBe('production')
+    expect(traced.buildSha).toBe('abcdef1234567')
+    expect(() => loadApiConfig({ ...complete, AERA_BUILD_SHA: 'latest' })).toThrow(/AERA_BUILD_SHA/)
     for (const key of Object.keys(complete).filter((k) => k !== 'AERA_ENV')) {
       expect(() => loadApiConfig({ ...complete, [key]: undefined }), key).toThrow(ConfigError)
     }

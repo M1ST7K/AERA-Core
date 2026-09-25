@@ -15,6 +15,7 @@ import type {
   InsightsDto,
   MeDto,
   AuthSessionDto,
+  HealthDto,
   RevenueDto,
   SourcesDto,
 } from '@aera/contracts'
@@ -59,14 +60,20 @@ function canonicalOverviewLayout() {
 }
 
 beforeAll(async () => {
-  ctx = await bootstrapDemoApi({ corsOrigins: [ORIGIN] })
+  ctx = await bootstrapDemoApi({ corsOrigins: [ORIGIN], buildSha: 'abcdef1' })
   const res = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
   token = ((await res.json()) as AuthSessionDto).accessToken
 })
 
 describe('api: auth and tenancy', () => {
-  it('health is public', async () => {
-    expect((await ctx.app.request('/v1/health')).status).toBe(200)
+  it('health is public and identifies the exact build when supplied', async () => {
+    const response = await ctx.app.request('/v1/health')
+    expect(response.status).toBe(200)
+    expect((await response.json()) as HealthDto).toMatchObject({
+      status: 'ok',
+      version: '0.1.0',
+      commitSha: 'abcdef1',
+    })
   })
 
   it('rejects requests without a session', async () => {

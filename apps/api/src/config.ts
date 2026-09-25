@@ -13,12 +13,19 @@ export const LOCAL_DESKTOP_ORIGINS = [
 export type Env = Readonly<Record<string, string | undefined>>
 
 export type ApiConfig =
-  | { mode: 'production'; production: ProductionApiConfig; host: string; port: number }
+  | {
+      mode: 'production'
+      production: ProductionApiConfig
+      buildSha: string | null
+      host: string
+      port: number
+    }
   | {
       mode: 'local'
       corsOrigins: string[]
       credentialsKeyBase64?: string
       restEgress: EgressPolicy
+      buildSha: string | null
       host: string
       port: number
     }
@@ -31,6 +38,14 @@ export class ConfigError extends Error {
 }
 
 const KNOWN_ENVIRONMENTS = ['production', 'local', 'development', 'test']
+const GIT_SHA = /^[0-9a-f]{7,40}$/i
+
+function buildSha(env: Env): string | null {
+  const value = env['AERA_BUILD_SHA']?.trim()
+  if (!value) return null
+  if (!GIT_SHA.test(value)) throw new ConfigError('AERA_BUILD_SHA must be a 7-40 character Git SHA')
+  return value.toLowerCase()
+}
 
 function origins(raw: string): string[] {
   return raw
@@ -59,6 +74,7 @@ export function loadApiConfig(env: Env): ApiConfig {
     throw new ConfigError(`Unknown AERA_ENV "${environment}"; refusing to start with demo data`)
   const host = env['AERA_API_HOST'] ?? '127.0.0.1'
   const port = Number(env['AERA_API_PORT'] ?? 8787)
+  const commitSha = buildSha(env)
   if (!Number.isInteger(port) || port < 1 || port > 65_535)
     throw new ConfigError('AERA_API_PORT must be a TCP port')
   let restEgress: EgressPolicy
@@ -78,12 +94,14 @@ export function loadApiConfig(env: Env): ApiConfig {
       corsOrigins: origins(env['AERA_API_CORS_ORIGINS'] ?? LOCAL_DESKTOP_ORIGINS.join(',')),
       ...(key ? { credentialsKeyBase64: key } : {}),
       restEgress,
+      buildSha: commitSha,
       host,
       port,
     }
   }
 
   const missing = (name: string) => new ConfigError(`${name} is required in production`)
+  if (!commitSha) throw missing('AERA_BUILD_SHA')
   const databaseUrl = env['DATABASE_URL']
   if (!databaseUrl) throw missing('DATABASE_URL')
   const credentialsKeyBase64 = env['AERA_CREDENTIALS_KEY']
@@ -112,6 +130,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       auth: { provider, registrationOpen: registration === 'open' },
       restEgress,
     },
+    buildSha: commitSha,
     host,
     port,
   }
