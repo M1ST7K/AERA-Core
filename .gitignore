@@ -8,6 +8,7 @@ coverage/
 .env.*
 !.env.example
 .DS_Store
+.tmp-chrome*/
 
 # Tauri / Rust
 apps/desktop/src-tauri/target/

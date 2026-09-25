@@ -22,6 +22,7 @@ import { SettingsPage } from './pages/Settings'
 import { SourceWizardPage } from './pages/SourceWizard'
 import { SourcesPage } from './pages/Sources'
 import { PERIOD_OPTIONS, useWorkspace, type PeriodDays } from './state'
+import { AeraFlowField } from './visual/AeraFlowField'
 
 const NAV = [
   { to: '/', key: 'nav.overview', icon: 'overview' },
@@ -102,6 +103,7 @@ function Layout() {
   return (
     <div className="shell" data-theme="pearl">
       <aside className="sidebar">
+        <AeraFlowField className="sidebar__pearl-flow" variant="pearl" />
         <div className="brand">
           <span className="brand__mark" aria-hidden="true">
             <i className="brand__diamond brand__diamond--a" />

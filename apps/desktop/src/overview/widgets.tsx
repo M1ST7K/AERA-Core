@@ -12,8 +12,9 @@ import {
   useI18n,
 } from '@aera/ui'
 import { Link } from '@tanstack/react-router'
-import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { Component, useState, type ErrorInfo, type ReactNode } from 'react'
 import { InsightItem } from '../pages/common'
+import { AeraFlowField } from '../visual/AeraFlowField'
 import { widgetPresentation } from './layout'
 
 type WidgetProps = {
@@ -33,7 +34,9 @@ function PulseChart({
   compact: boolean
 }) {
   const { locale } = useI18n()
+  const [hovered, setHovered] = useState<number | null>(null)
   if (data.length < 2) return <div className="overview-pulse-empty" />
+
   const values = data.map((point) => point.verifiedPaid)
   const max = Math.max(...values, 1)
   const min = Math.min(...values, 0)
@@ -49,6 +52,7 @@ function PulseChart({
     new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(
       new Date(`${value}T00:00:00`),
     )
+  const active = hovered === null ? null : coords[hovered]
 
   return (
     <div className="overview-pulse-chart-wrap">
@@ -67,23 +71,48 @@ function PulseChart({
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
         role="img"
+        aria-label="Business pulse"
       >
         <defs>
           <linearGradient id="pulseFillWidget" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.2" />
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.16" />
             <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
           </linearGradient>
         </defs>
         <polygon points={area} fill="url(#pulseFillWidget)" />
-        <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.8" />
-        {coords.map(({ point, x, y }) => (
-          <circle key={point.date} cx={x} cy={y} r="1.2" className="overview-pulse-point">
-            <title>
-              {`${dateLabel(point.date)}: ${formatMoneyMinor(point.verifiedPaid, currency, locale)}`}
-            </title>
-          </circle>
-        ))}
+        <polyline
+          points={points}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          vectorEffect="non-scaling-stroke"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </svg>
+      {coords.map(({ point, x, y }, index) => (
+        <button
+          key={point.date}
+          type="button"
+          className="overview-pulse-hit"
+          style={{ left: `${x}%`, top: `${y}%` }}
+          aria-label={`${dateLabel(point.date)}: ${formatMoneyMinor(point.verifiedPaid, currency, locale)}`}
+          onMouseEnter={() => setHovered(index)}
+          onMouseLeave={() => setHovered(null)}
+          onFocus={() => setHovered(index)}
+          onBlur={() => setHovered(null)}
+        />
+      ))}
+      {active && !compact && (
+        <div
+          className="overview-chart-tooltip"
+          style={{ left: `${active.x}%`, top: `${active.y}%` }}
+          role="status"
+        >
+          <strong>{formatMoneyMinor(active.point.verifiedPaid, currency, locale)}</strong>
+          <span>{dateLabel(active.point.date)}</span>
+        </div>
+      )}
       {!compact && (
         <div className="overview-pulse-dates" aria-hidden="true">
           <span>{dateLabel(data[0]!.date)}</span>
@@ -198,6 +227,7 @@ function IntelligenceWidget({ dashboard, widget, presentation }: WidgetProps) {
   const mode = presentation ?? widgetPresentation(widget)
   return (
     <Card className={`overview-ai-card overview-widget-surface widget-mode--${mode}`}>
+      <AeraFlowField className="overview-ai-card__flow" variant="intelligence" />
       <div className="overview-ai-card__mark" aria-hidden="true">
         ✦
       </div>
