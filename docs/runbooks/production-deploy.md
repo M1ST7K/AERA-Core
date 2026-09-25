@@ -25,8 +25,8 @@ git pull --ff-only origin cursor/aera-real-product-v01
 bash deploy/production/deploy.sh
 ```
 
-The helper derives `AERA_BUILD_SHA` from `git rev-parse HEAD`. To deploy a specific already
-checked-out SHA explicitly, set `AERA_BUILD_SHA=<sha>`.
+The helper always derives the full 40-character `AERA_BUILD_SHA` from `git rev-parse HEAD`. If an
+operator pre-sets `AERA_BUILD_SHA`, it must match `HEAD` exactly or the deploy is refused.
 The default public verification endpoint is:
 
 ```text
@@ -40,7 +40,8 @@ AERA_PUBLIC_HEALTH_URL=https://api.example.com/v1/health \
   bash deploy/production/deploy.sh
 ```
 
-Success requires `status: ok` and `commitSha` exactly equal to the deployed SHA.
+Success requires the API and worker containers to report `healthy`, plus public `status: ok` and
+`commitSha` exactly equal to the deployed SHA.
 
 ## Failure and rollback safety
 

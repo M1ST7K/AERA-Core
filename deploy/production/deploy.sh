@@ -22,9 +22,14 @@ if [[ -n "$dirty" ]]; then
   fail "refusing production deploy from a dirty worktree"
 fi
 
-sha="${AERA_BUILD_SHA:-$(git rev-parse HEAD)}"
-[[ "$sha" =~ ^[0-9a-fA-F]{7,40}$ ]] || fail "AERA_BUILD_SHA must be a 7-40 character Git SHA"
-sha="$(printf '%s' "$sha" | tr 'A-F' 'a-f')"
+head_sha="$(git rev-parse HEAD | tr 'A-F' 'a-f')"
+[[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || fail "git HEAD is not a full 40-character SHA"
+if [[ -n "${AERA_BUILD_SHA:-}" ]]; then
+  requested_sha="$(printf '%s' "$AERA_BUILD_SHA" | tr 'A-F' 'a-f')"
+  [[ "$requested_sha" == "$head_sha" ]] ||
+    fail "AERA_BUILD_SHA must exactly match git HEAD ($head_sha)"
+fi
+sha="$head_sha"
 export AERA_BUILD_SHA="$sha"
 
 docker compose version >/dev/null
@@ -43,18 +48,30 @@ docker compose -f "$COMPOSE_FILE" build --pull migrate
 printf 'deploy: starting production stack\n'
 docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
 
+service_health() {
+  local service="$1" container_id
+  container_id="$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)"
+  [[ -n "$container_id" ]] || return 0
+  docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container_id" 2>/dev/null || true
+}
+
 attempts=$(( (WAIT_SECONDS + 1) / 2 ))
 last_health=""
+api_health=""
+worker_health=""
 for ((attempt = 1; attempt <= attempts; attempt += 1)); do
+  api_health="$(service_health api)"
+  worker_health="$(service_health worker)"
   last_health="$(curl --fail --silent --show-error --max-time 5 "$PUBLIC_HEALTH_URL" 2>/dev/null || true)"
-  if [[ "$last_health" == *'"status":"ok"'* && "$last_health" == *"\"commitSha\":\"$sha\""* ]]; then
-    printf 'deploy: verified public health commitSha=%s\n' "$sha"
+  if [[ "$api_health" == "healthy" && "$worker_health" == "healthy" &&
+    "$last_health" == *'"status":"ok"'* && "$last_health" == *"\"commitSha\":\"$sha\""* ]]; then
+    printf 'deploy: api=healthy worker=healthy commitSha=%s\n' "$sha"
     docker compose -f "$COMPOSE_FILE" ps
     exit 0
   fi
   sleep 2
 done
-printf 'deploy: public health did not converge to %s within %ss\n' "$sha" "$WAIT_SECONDS" >&2
+printf 'deploy: health did not converge to %s within %ss (api=%s worker=%s)\n' "$sha" "$WAIT_SECONDS" "${api_health:-missing}" "${worker_health:-missing}" >&2
 if [[ -n "$last_health" ]]; then
   printf 'deploy: last health payload: %s\n' "$last_health" >&2
 fi
