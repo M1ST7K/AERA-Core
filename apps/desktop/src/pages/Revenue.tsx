@@ -12,6 +12,10 @@ export function RevenuePage() {
     <QueryView query={query}>
       {(d) => {
         const money = (v: number) => formatMoneyMinor(v, d.currency, locale)
+        const day = (value: string) =>
+          new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(
+            new Date(`${value}T00:00:00`),
+          )
         return (
           <div className="page">
             <PageHeader title={t('nav.revenue')} />
@@ -25,10 +29,17 @@ export function RevenuePage() {
               {d.daily.length === 0 ? (
                 <EmptyState title={t('unavailable.INSUFFICIENT_DATA')} />
               ) : (
-                <BarChart
-                  data={d.daily.map((p) => ({ label: p.date, value: p.verifiedPaid }))}
-                  format={money}
-                />
+                <div className="revenue-chart">
+                  <BarChart
+                    data={d.daily.map((p) => ({ label: p.date, value: p.verifiedPaid }))}
+                    format={money}
+                    height={176}
+                  />
+                  <div className="revenue-chart__range" aria-hidden="true">
+                    <span>{day(d.daily[0]!.date)}</span>
+                    <span>{day(d.daily[d.daily.length - 1]!.date)}</span>
+                  </div>
+                </div>
               )}
             </Card>
             <div className="grid-2">

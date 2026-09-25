@@ -1,4 +1,4 @@
-import { Card, ConnectionCard, EmptyState, useI18n } from '@aera/ui'
+import { ConnectionCard, EmptyState, useI18n } from '@aera/ui'
 import { Link } from '@tanstack/react-router'
 import { useConnections, useSyncConnection } from '../queries'
 import { useWorkspace } from '../state'
@@ -41,7 +41,13 @@ export function IntegrationsPage() {
             {full && canManage && !workspace.isDemo && (
               <p className="aera-muted note">{t('integrations.slotsFull')}</p>
             )}
-            <Card title={t('integrations.business')}>
+            <section className="integration-section">
+              <div className="integration-section__head">
+                <h2>{t('integrations.business')}</h2>
+                <span className="integration-section__count">
+                  {business.length}/{d.businessSlots.max}
+                </span>
+              </div>
               {business.length === 0 ? (
                 <EmptyState
                   title={t('integrations.empty.title')}
@@ -81,15 +87,19 @@ export function IntegrationsPage() {
                   })}
                 </div>
               )}
-            </Card>
+            </section>
             {auxiliary.length > 0 && (
-              <Card title={t('integrations.auxiliary')}>
+              <section className="integration-section integration-section--secondary">
+                <div className="integration-section__head">
+                  <h2>{t('integrations.auxiliary')}</h2>
+                  <span className="integration-section__count">{auxiliary.length}</span>
+                </div>
                 <div className="connection-grid">
                   {auxiliary.map((c) => (
                     <ConnectionCard key={c.id} connection={c} now={now} />
                   ))}
                 </div>
-              </Card>
+              </section>
             )}
           </div>
         )

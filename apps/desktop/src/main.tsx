@@ -10,6 +10,7 @@ import { AuthScreen } from './pages/Auth'
 import { CreateWorkspaceScreen } from './pages/CreateWorkspace'
 import { router } from './router'
 import { WorkspaceProvider } from './state'
+import { WindowChrome } from './WindowChrome'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false } },
@@ -61,11 +62,22 @@ function Root() {
   return <WorkspaceGate userId={session.user.id} />
 }
 
+function AppFrame() {
+  return (
+    <div className="app-frame">
+      <WindowChrome />
+      <div className="app-frame__content">
+        <Root />
+      </div>
+    </div>
+  )
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <I18nProvider>
       <QueryClientProvider client={queryClient}>
-        <Root />
+        <AppFrame />
       </QueryClientProvider>
     </I18nProvider>
   </StrictMode>,
