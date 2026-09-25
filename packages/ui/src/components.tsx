@@ -177,6 +177,9 @@ export function ConnectionCard({
   const caps = (Object.entries(connection.capabilities) as Array<[string, unknown]>)
     .filter(([key, v]) => v === true && t(`capability.${key}`) !== `capability.${key}`)
     .map(([key]) => t(`capability.${key}`))
+  const authError = connection.lastErrorCode?.startsWith('AUTH_')
+    ? t(`sync.error.${connection.lastErrorCode}`)
+    : null
   return (
     <div className="aera-connection" data-testid={`connection-${connection.id}`}>
       <div className="aera-connection__head">
@@ -186,14 +189,36 @@ export function ConnectionCard({
         </div>
         <StatusPill status={connection.status} stale={connection.stale} />
       </div>
-      <div className="aera-connection__meta">
-        <span>
-          {t('integrations.lastSync', {
-            ago: formatAgo(connection.lastSyncAt, now, t) ?? t('integrations.never'),
-          })}
-        </span>
-        <span>{t('integrations.records', { count: connection.recordCount })}</span>
-      </div>
+      <dl className="aera-connection__facts">
+        <div>
+          <dt>{t('integrations.type')}</dt>
+          <dd>{t(`integrations.type.${connection.kind}`)}</dd>
+        </div>
+        <div>
+          <dt>{t('integrations.lastSyncLabel')}</dt>
+          <dd>{formatAgo(connection.lastSyncAt, now, t) ?? t('integrations.never')}</dd>
+        </div>
+        <div>
+          <dt>{t('integrations.recordsLabel')}</dt>
+          <dd>{connection.recordCount.toLocaleString('ru-RU')}</dd>
+        </div>
+        <div>
+          <dt>{t('integrations.syncState')}</dt>
+          <dd>{t(`sync.${connection.syncState}`)}</dd>
+        </div>
+        <div>
+          <dt>{t('integrations.errors')}</dt>
+          <dd className={connection.errorCount > 0 ? 'is-danger' : undefined}>
+            {connection.errorCount || '—'}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('integrations.auth')}</dt>
+          <dd className={authError ? 'is-danger' : undefined}>
+            {authError ?? t('integrations.auth.ok')}
+          </dd>
+        </div>
+      </dl>
       {caps.length > 0 && (
         <div className="aera-connection__caps">
           <span className="aera-muted">{t('integrations.capabilities')}:</span> {caps.join(', ')}

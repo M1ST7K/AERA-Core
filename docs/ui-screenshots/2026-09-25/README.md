@@ -1,0 +1,48 @@
+# AERA UI — canonical working screens — 2026-09-25
+
+These screenshots were captured from the running AERA desktop webview at the canonical **1584×905** desktop viewport after the 2026-09-25 product UI pass.
+
+The set uses the live demo workspace and real application routes. No mock screenshots or detached design renders are included.
+
+## Auth
+
+### Login
+![Login](00-login.png)
+
+### Registration
+![Registration](01-register.png)
+
+## Product
+
+### Overview
+![Overview](02-overview.png)
+
+### Insights
+![Insights](03-insights.png)
+
+### Funnel
+![Funnel](04-funnel.png)
+
+### Channels
+![Channels](05-channels.png)
+
+### Revenue
+![Revenue](06-revenue.png)
+
+### Customers
+![Customers](07-customers.png)
+
+### Data Quality
+![Data Quality](08-data-quality.png)
+
+### Connections
+![Connections](09-connections.png)
+
+### Connection Wizard
+![Connection Wizard](10-connection-wizard.png)
+
+### Settings
+![Settings](11-settings.png)
+
+### Connection Detail
+![Connection Detail](12-connection-detail.png)

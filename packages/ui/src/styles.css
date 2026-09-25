@@ -440,3 +440,41 @@ body {
     transform: rotate(360deg);
   }
 }
+
+.aera-connection__facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  border-top: 1px solid var(--aera-border);
+  border-bottom: 1px solid var(--aera-border);
+}
+
+.aera-connection__facts > div {
+  min-width: 0;
+  padding: 10px 10px 10px 0;
+}
+
+.aera-connection__facts dt {
+  color: var(--aera-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.aera-connection__facts dd {
+  margin: 3px 0 0;
+  color: var(--aera-text);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.aera-connection__facts dd.is-danger {
+  color: var(--aera-bad);
+}
+
+@media (max-width: 900px) {
+  .aera-connection__facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

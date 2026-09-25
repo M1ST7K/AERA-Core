@@ -2,7 +2,7 @@ import { ApiError } from '@aera/api-client'
 import { Card, useI18n } from '@aera/ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { API_URL, api, disableAccount } from '../api'
+import { api, disableAccount } from '../api'
 import { hasSecureStore } from '../secure-store'
 import { useWorkspace } from '../state'
 import { PageHeader } from './common'
@@ -118,12 +118,15 @@ export function SettingsPage() {
         <Card className="settings-card" title={t('settings.appTitle')}>
           <dl className="settings-tech-list">
             <div>
-              <dt>{t('settings.api')}</dt>
-              <dd>{API_URL}</dd>
+              <dt>{t('settings.connection')}</dt>
+              <dd className="settings-connection-state">
+                <span className="settings-security-dot" aria-hidden="true" />
+                {t('settings.connectionActive')}
+              </dd>
             </div>
             <div>
               <dt>{t('settings.version')}</dt>
-              <dd>{version ?? 'web'}</dd>
+              <dd>{version ?? t('settings.browserClient')}</dd>
             </div>
           </dl>
         </Card>

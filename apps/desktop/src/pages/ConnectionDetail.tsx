@@ -8,7 +8,7 @@ import { useState } from 'react'
 import { api } from '../api'
 import { useConnection, useSyncConnection } from '../queries'
 import { useWorkspace } from '../state'
-import { PageHeader, QueryView, SyncStateBadge } from './common'
+import { QueryView, SyncStateBadge } from './common'
 import { FieldError } from './form'
 import { SourceManagement } from './SourceManagement'
 
@@ -232,139 +232,239 @@ export function ConnectionDetailPage() {
   const query = useConnection(connectionId)
   const sync = useSyncConnection()
   const canManage = workspace.role !== 'viewer'
+
   return (
     <QueryView query={query}>
       {(d) => {
         const c = d.connection
         const now = new Date()
+        const lastSync = formatAgo(c.lastSyncAt, now, t) ?? t('integrations.never')
+        const mappingVersion = d.mapping ? `v${d.mapping.version}` : '—'
+        const showSyncState = c.syncState !== 'succeeded' && c.syncState !== 'stale'
+
         return (
-          <div className="page">
-            <PageHeader title={c.displayName}>
-              <Link to="/integrations" className="aera-button aera-button--secondary">
-                ← {t('nav.integrations')}
-              </Link>
-              {canManage && (
-                <button
-                  type="button"
-                  className="aera-button"
-                  onClick={() => sync.mutate(c.id)}
-                  disabled={sync.isPending}
-                  data-testid="sync-now"
-                >
-                  {t('integrations.syncNow')}
-                </button>
-              )}
-            </PageHeader>
-            <div className="grid-2">
-              <Card title={t('detail.health')}>
-                <div className="kv">
-                  <span>{t('detail.status')}</span>
-                  <span>
-                    <StatusPill status={c.status} stale={c.stale} />{' '}
-                    <SyncStateBadge state={c.syncState} />
-                  </span>
-                  <span>{t('detail.lastSync')}</span>
-                  <strong>{formatAgo(c.lastSyncAt, now, t) ?? t('integrations.never')}</strong>
-                  <span>{t('detail.records')}</span>
-                  <strong>{c.recordCount}</strong>
-                  <span>{t('detail.errors')}</span>
-                  <strong>
-                    {c.lastErrorCode
-                      ? `${c.errorCount} · ${t(`sync.error.${c.lastErrorCode}`)}`
-                      : '—'}
-                  </strong>
+          <div className="page connection-detail-page">
+            <header className="connection-detail-hero">
+              <div className="connection-detail-hero__copy">
+                <Link to="/integrations" className="connection-detail-back">
+                  ← {t('nav.integrations')}
+                </Link>
+                <div className="connection-detail-title-row">
+                  <h1>{c.displayName}</h1>
+                  <StatusPill status={c.status} stale={c.stale} />
+                  {showSyncState && <SyncStateBadge state={c.syncState} />}
                 </div>
-                <p className="aera-muted note">{t(`sync.help.${c.syncState}`)}</p>
-              </Card>
-              {d.source && (
-                <Card title={t('detail.source')}>
-                  <div className="kv">
-                    <span>{t('wizard.baseUrl')}</span>
-                    <strong>{d.source.baseUrl}</strong>
-                    <span>{t('wizard.authKind')}</span>
-                    <strong>
-                      {t(`wizard.auth.${d.source.authKind}`)}
-                      {d.source.headerName ? ` (${d.source.headerName})` : ''} · ••••••
-                    </strong>
-                    <span>{t('wizard.step.resources')}</span>
-                    <strong>
-                      {d.source.resources
-                        .map((r) => `${r.key} (${t(`entity.${r.entityType}`)})`)
-                        .join(', ')}
-                    </strong>
-                    {d.linkRules.length > 0 && (
-                      <>
-                        <span>{t('map.links')}</span>
-                        <strong>
-                          {d.linkRules
-                            .map((l) => `${l.field} → ${l.toProviderEntityType}`)
-                            .join(', ')}
-                        </strong>
-                      </>
-                    )}
-                  </div>
-                  <p className="aera-muted note">{t('settings.security')}</p>
-                </Card>
-              )}
-            </div>
-            {d.source && canManage && <SourceManagement connection={c} source={d.source} />}
-            <Card title={t('detail.jobs')}>
-              <table className="aera-table" data-testid="jobs">
-                <thead>
-                  <tr>
-                    <th>{t('job.kind')}</th>
-                    <th>{t('job.state')}</th>
-                    <th className="num">{t('job.fetched')}</th>
-                    <th className="num">{t('job.normalized')}</th>
-                    <th>{t('job.warnings')}</th>
-                    <th>{t('job.finished')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {d.jobs.map((job) => (
-                    <tr key={job.id}>
-                      <td>{t(`job.kind.${job.kind}`)}</td>
-                      <td>
-                        {t(`job.state.${job.state}`)}
-                        {job.errorCode ? ` · ${t(`sync.error.${job.errorCode}`)}` : ''}
-                        {job.nextRetryAt
-                          ? ` · ${t('job.retryAt', { at: new Date(job.nextRetryAt).toLocaleTimeString('ru-RU') })}`
-                          : ''}
-                      </td>
-                      <td className="num">{job.recordsFetched}</td>
-                      <td className="num">{job.recordsNormalized}</td>
-                      <td>{job.warnings.map((w) => t(`warning.${w}`)).join(', ') || '—'}</td>
-                      <td>
-                        {job.finishedAt ? new Date(job.finishedAt).toLocaleString('ru-RU') : '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </Card>
-            {d.mapping && (
-              <Card title={t('detail.mapping', { version: d.mapping.version })}>
-                <p className="aera-muted note">
-                  {t('detail.mappingHistory')}:{' '}
-                  {d.mappingHistory
-                    .map((m) => `v${m.version} · ${new Date(m.createdAt).toLocaleString('ru-RU')}`)
-                    .join('; ')}
-                </p>
-                {canManage ? (
-                  <MappingEditor
-                    key={d.mapping.version}
-                    connectionId={c.id}
-                    version={d.mapping.version}
-                    fieldMaps={d.mapping.fieldMaps}
-                    statusMaps={d.mapping.statusMaps}
-                  />
-                ) : (
-                  <pre className="raw-json">{JSON.stringify(d.mapping.statusMaps, null, 2)}</pre>
+                <p>{t(`sync.help.${c.syncState}`)}</p>
+              </div>
+              <div className="connection-detail-hero__actions">
+                {canManage && (
+                  <button
+                    type="button"
+                    className="aera-button"
+                    onClick={() => sync.mutate(c.id)}
+                    disabled={sync.isPending}
+                    data-testid="sync-now"
+                  >
+                    {t('integrations.syncNow')}
+                  </button>
                 )}
-              </Card>
+              </div>
+            </header>
+
+            <section className="connection-summary-strip" aria-label={t('detail.health')}>
+              <div>
+                <span>{t('detail.lastSync')}</span>
+                <strong>{lastSync}</strong>
+              </div>
+              <div>
+                <span>{t('detail.records')}</span>
+                <strong>{c.recordCount.toLocaleString('ru-RU')}</strong>
+              </div>
+              <div>
+                <span>{t('detail.errors')}</span>
+                <strong className={c.errorCount > 0 ? 'is-danger' : undefined}>
+                  {c.lastErrorCode
+                    ? `${c.errorCount} · ${t(`sync.error.${c.lastErrorCode}`)}`
+                    : '—'}
+                </strong>
+              </div>
+              <div>
+                <span>{t('detail.mappingSummary')}</span>
+                <strong>{mappingVersion}</strong>
+              </div>
+            </section>
+
+            <nav className="connection-section-nav" aria-label={t('detail.sections')}>
+              <a href="#connection-overview">{t('detail.overview')}</a>
+              {d.mapping && <a href="#connection-field-mapping">{t('mapping.fieldMaps')}</a>}
+              {d.mapping && <a href="#connection-status-mapping">{t('wizard.step.statuses')}</a>}
+              <a href="#connection-sync-history">{t('detail.jobs')}</a>
+              {d.source && <a href="#connection-configuration">{t('detail.configuration')}</a>}
+            </nav>
+
+            <section id="connection-overview" className="connection-detail-section">
+              <div className="connection-detail-section__head">
+                <div>
+                  <span className="connection-detail-eyebrow">{t('detail.overview')}</span>
+                  <h2>{t('detail.health')}</h2>
+                </div>
+              </div>
+              <div className="connection-overview-grid">
+                <Card className="connection-health-panel">
+                  <div className="connection-health-panel__state">
+                    <StatusPill status={c.status} stale={c.stale} />
+                    {showSyncState && <SyncStateBadge state={c.syncState} />}
+                  </div>
+                  <dl className="connection-facts">
+                    <div>
+                      <dt>{t('detail.lastSync')}</dt>
+                      <dd>{lastSync}</dd>
+                    </div>
+                    <div>
+                      <dt>{t('detail.records')}</dt>
+                      <dd>{c.recordCount.toLocaleString('ru-RU')}</dd>
+                    </div>
+                    <div>
+                      <dt>{t('detail.errors')}</dt>
+                      <dd>{c.errorCount || '—'}</dd>
+                    </div>
+                  </dl>
+                  <p className="aera-muted note">{t(`sync.help.${c.syncState}`)}</p>
+                </Card>
+
+                {d.source && (
+                  <Card className="connection-source-panel">
+                    <dl className="connection-facts connection-facts--source">
+                      <div>
+                        <dt>{t('wizard.baseUrl')}</dt>
+                        <dd className="connection-breakable">{d.source.baseUrl}</dd>
+                      </div>
+                      <div>
+                        <dt>{t('wizard.authKind')}</dt>
+                        <dd>
+                          {t(`wizard.auth.${d.source.authKind}`)}
+                          {d.source.headerName ? ` (${d.source.headerName})` : ''} · ••••••
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>{t('wizard.step.resources')}</dt>
+                        <dd>
+                          {d.source.resources
+                            .map((r) => `${r.key} (${t(`entity.${r.entityType}`)})`)
+                            .join(', ')}
+                        </dd>
+                      </div>
+                      {d.linkRules.length > 0 && (
+                        <div>
+                          <dt>{t('map.links')}</dt>
+                          <dd>
+                            {d.linkRules
+                              .map((l) => `${l.field} → ${l.toProviderEntityType}`)
+                              .join(', ')}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+                  </Card>
+                )}
+              </div>
+            </section>
+
+            {d.mapping && (
+              <section className="connection-detail-section connection-mapping-section">
+                <div className="connection-detail-section__head" id="connection-field-mapping">
+                  <div>
+                    <span className="connection-detail-eyebrow">
+                      {t('detail.mappingHistory')} · {mappingVersion}
+                    </span>
+                    <h2>{t('detail.mapping', { version: d.mapping.version })}</h2>
+                  </div>
+                  <span className="aera-muted connection-version-history">
+                    {d.mappingHistory
+                      .map(
+                        (m) => `v${m.version} · ${new Date(m.createdAt).toLocaleString('ru-RU')}`,
+                      )
+                      .join(' · ')}
+                  </span>
+                </div>
+                <div id="connection-status-mapping" className="connection-mapping-body">
+                  {canManage ? (
+                    <MappingEditor
+                      key={d.mapping.version}
+                      connectionId={c.id}
+                      version={d.mapping.version}
+                      fieldMaps={d.mapping.fieldMaps}
+                      statusMaps={d.mapping.statusMaps}
+                    />
+                  ) : (
+                    <pre className="raw-json">{JSON.stringify(d.mapping.statusMaps, null, 2)}</pre>
+                  )}
+                </div>
+              </section>
             )}
+
+            <section id="connection-sync-history" className="connection-detail-section">
+              <div className="connection-detail-section__head">
+                <div>
+                  <span className="connection-detail-eyebrow">{t('detail.syncHistory')}</span>
+                  <h2>{t('detail.jobs')}</h2>
+                </div>
+              </div>
+              <div className="connection-table-wrap">
+                <table className="aera-table" data-testid="jobs">
+                  <thead>
+                    <tr>
+                      <th>{t('job.kind')}</th>
+                      <th>{t('job.state')}</th>
+                      <th className="num">{t('job.fetched')}</th>
+                      <th className="num">{t('job.normalized')}</th>
+                      <th>{t('job.warnings')}</th>
+                      <th>{t('job.finished')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.jobs.map((job) => (
+                      <tr key={job.id}>
+                        <td>{t(`job.kind.${job.kind}`)}</td>
+                        <td>
+                          {t(`job.state.${job.state}`)}
+                          {job.errorCode ? ` · ${t(`sync.error.${job.errorCode}`)}` : ''}
+                          {job.nextRetryAt
+                            ? ` · ${t('job.retryAt', {
+                                at: new Date(job.nextRetryAt).toLocaleTimeString('ru-RU'),
+                              })}`
+                            : ''}
+                        </td>
+                        <td className="num">{job.recordsFetched}</td>
+                        <td className="num">{job.recordsNormalized}</td>
+                        <td>{job.warnings.map((w) => t(`warning.${w}`)).join(', ') || '—'}</td>
+                        <td>
+                          {job.finishedAt ? new Date(job.finishedAt).toLocaleString('ru-RU') : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {d.source && canManage && (
+              <section id="connection-configuration" className="connection-detail-section">
+                <div className="connection-detail-section__head">
+                  <div>
+                    <span className="connection-detail-eyebrow">{t('detail.configuration')}</span>
+                    <h2>{t('detail.source')}</h2>
+                  </div>
+                </div>
+                <SourceManagement connection={c} source={d.source} />
+              </section>
+            )}
+
             {d.issues.length > 0 && (
-              <Card title={t('dq.title')}>
+              <section className="connection-detail-section connection-issues-section">
+                <div className="connection-detail-section__head">
+                  <h2>{t('dq.title')}</h2>
+                </div>
                 <ul className="issue-list">
                   {d.issues.map((i) => (
                     <li key={i.id}>
@@ -373,7 +473,7 @@ export function ConnectionDetailPage() {
                     </li>
                   ))}
                 </ul>
-              </Card>
+              </section>
             )}
           </div>
         )

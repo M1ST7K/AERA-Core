@@ -7,6 +7,7 @@ import {
   formatAgo,
   formatChange,
   formatMetricValue,
+  formatMoneyMinor,
   useI18n,
 } from '@aera/ui'
 import type { MetricDto } from '@aera/contracts'
@@ -15,30 +16,66 @@ import { useDashboard, useRevenue } from '../queries'
 import { useWorkspace } from '../state'
 import { InsightItem, QueryView, SyncStateBadge } from './common'
 
-function PulseChart({ values }: { values: number[] }) {
-  if (values.length < 2) return <div className="overview-pulse-empty" />
+function PulseChart({
+  data,
+  currency,
+}: {
+  data: Array<{ date: string; verifiedPaid: number }>
+  currency: string
+}) {
+  const { locale } = useI18n()
+  if (data.length < 2) return <div className="overview-pulse-empty" />
+  const values = data.map((point) => point.verifiedPaid)
   const max = Math.max(...values, 1)
   const min = Math.min(...values, 0)
   const span = Math.max(1, max - min)
-  const points = values
-    .map((value, index) => {
-      const x = (index / Math.max(1, values.length - 1)) * 100
-      const y = 88 - ((value - min) / span) * 68
-      return `${x.toFixed(2)},${y.toFixed(2)}`
-    })
-    .join(' ')
-  const area = `0,96 ${points} 100,96`
+  const coords = data.map((point, index) => ({
+    point,
+    x: 8 + (index / Math.max(1, data.length - 1)) * 88,
+    y: 82 - ((point.verifiedPaid - min) / span) * 62,
+  }))
+  const points = coords.map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ')
+  const area = `8,86 ${points} 96,86`
+  const dateLabel = (value: string) =>
+    new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(
+      new Date(`${value}T00:00:00`),
+    )
+
   return (
-    <svg className="overview-pulse-chart" viewBox="0 0 100 100" preserveAspectRatio="none">
-      <defs>
-        <linearGradient id="pulseFill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.2" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <polygon points={area} fill="url(#pulseFill)" />
-      <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.8" />
-    </svg>
+    <div className="overview-pulse-chart-wrap">
+      <span className="overview-pulse-axis overview-pulse-axis--max">
+        {formatMoneyMinor(max, currency, locale)}
+      </span>
+      <span className="overview-pulse-axis overview-pulse-axis--min">
+        {formatMoneyMinor(min, currency, locale)}
+      </span>
+      <svg
+        className="overview-pulse-chart"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        role="img"
+      >
+        <defs>
+          <linearGradient id="pulseFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.2" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <polygon points={area} fill="url(#pulseFill)" />
+        <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.8" />
+        {coords.map(({ point, x, y }) => (
+          <circle key={point.date} cx={x} cy={y} r="1.2" className="overview-pulse-point">
+            <title>
+              {`${dateLabel(point.date)}: ${formatMoneyMinor(point.verifiedPaid, currency, locale)}`}
+            </title>
+          </circle>
+        ))}
+      </svg>
+      <div className="overview-pulse-dates" aria-hidden="true">
+        <span>{dateLabel(data[0]!.date)}</span>
+        <span>{dateLabel(data[data.length - 1]!.date)}</span>
+      </div>
+    </div>
   )
 }
 
@@ -107,7 +144,7 @@ export function OverviewPage() {
           d.summary.find((m) => m.key === 'verified_paid_revenue') ??
           d.summary.find((m) => m.unit === 'money') ??
           d.kpis[0]
-        const dailyValues = revenue.data?.daily.map((point) => point.verifiedPaid) ?? []
+        const dailyRevenue = revenue.data?.daily ?? []
         const actionItems = d.insights.slice(0, 3)
         const healthyCount = d.connections.filter((c) => c.status === 'healthy' && !c.stale).length
         const activity = [...d.connections]
@@ -170,7 +207,7 @@ export function OverviewPage() {
                   </Link>
                 </div>
                 <div className="overview-pulse-visual">
-                  <PulseChart values={dailyValues} />
+                  <PulseChart data={dailyRevenue} currency={d.workspace.baseCurrency} />
                 </div>
               </Card>
 

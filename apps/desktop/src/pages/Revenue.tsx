@@ -22,17 +22,52 @@ export function RevenuePage() {
           new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(
             new Date(`${value}T00:00:00`),
           )
-        const primaryMetrics = d.metrics.filter((m) => PRIMARY_REVENUE_METRICS.has(m.key))
+        const paidMetric = d.metrics.find((m) => m.key === 'verified_paid_revenue')
+        const primarySupportMetrics = d.metrics.filter(
+          (m) => PRIMARY_REVENUE_METRICS.has(m.key) && m.key !== 'verified_paid_revenue',
+        )
         const secondaryMetrics = d.metrics.filter((m) => !PRIMARY_REVENUE_METRICS.has(m.key))
         return (
           <div className="page revenue-page">
             <PageHeader title={t('nav.revenue')} />
             <p className="aera-muted note revenue-note">{t('revenue.separationNote')}</p>
-            <div className="revenue-primary-grid">
-              {primaryMetrics.map((m) => (
-                <MetricCard key={m.key} metric={m} currency={d.currency} />
-              ))}
+            <div className="revenue-hero-grid">
+              <div className="revenue-hero-metric">
+                {paidMetric ? (
+                  <MetricCard metric={paidMetric} currency={d.currency} />
+                ) : (
+                  <Card>
+                    <EmptyState title={t('unavailable.INSUFFICIENT_DATA')} />
+                  </Card>
+                )}
+              </div>
+              <Card title={t('revenue.daily')} className="revenue-chart-panel">
+                {d.daily.length === 0 ? (
+                  <EmptyState title={t('unavailable.INSUFFICIENT_DATA')} />
+                ) : (
+                  <div className="revenue-chart">
+                    <BarChart
+                      data={d.daily.map((p) => ({ label: p.date, value: p.verifiedPaid }))}
+                      format={money}
+                      height={176}
+                    />
+                    <div className="revenue-chart__range" aria-hidden="true">
+                      <span>{day(d.daily[0]!.date)}</span>
+                      <span>{day(d.daily[d.daily.length - 1]!.date)}</span>
+                    </div>
+                  </div>
+                )}
+              </Card>
             </div>
+
+            {primarySupportMetrics.length > 0 && (
+              <div className="revenue-primary-support">
+                {primarySupportMetrics.map((m) => (
+                  <MetricCard key={m.key} metric={m} currency={d.currency} />
+                ))}
+              </div>
+            )}
+
             {secondaryMetrics.length > 0 && (
               <div className="revenue-secondary-grid">
                 {secondaryMetrics.map((m) => (
@@ -40,23 +75,6 @@ export function RevenuePage() {
                 ))}
               </div>
             )}
-            <Card title={t('revenue.daily')}>
-              {d.daily.length === 0 ? (
-                <EmptyState title={t('unavailable.INSUFFICIENT_DATA')} />
-              ) : (
-                <div className="revenue-chart">
-                  <BarChart
-                    data={d.daily.map((p) => ({ label: p.date, value: p.verifiedPaid }))}
-                    format={money}
-                    height={176}
-                  />
-                  <div className="revenue-chart__range" aria-hidden="true">
-                    <span>{day(d.daily[0]!.date)}</span>
-                    <span>{day(d.daily[d.daily.length - 1]!.date)}</span>
-                  </div>
-                </div>
-              )}
-            </Card>
             <div className="grid-2">
               <Card title={t('revenue.byConnection')}>
                 <table className="aera-table">
