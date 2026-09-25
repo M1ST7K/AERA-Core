@@ -2708,3 +2708,18 @@ a.aera-button.is-disabled {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* Auth keeps its standalone mark; sidebar logo geometry must not leak here. */
+.auth-screen .auth-brand > .brand__mark {
+  position: static;
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #3478f6, #245edb);
+  color: #fff;
+  font-size: 20px;
+  font-weight: 760;
+  box-shadow: 0 12px 28px rgba(37, 99, 235, 0.2);
+}
