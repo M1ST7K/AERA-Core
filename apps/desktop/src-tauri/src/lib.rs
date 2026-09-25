@@ -15,9 +15,9 @@ mod store {
         value.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    pub fn load() -> Result<Option<String>, String> {
+    fn load_for(target_name: &str) -> Result<Option<String>, String> {
         unsafe {
-            let target = wide(TARGET);
+            let target = wide(target_name);
             let mut cred = std::ptr::null_mut::<CREDENTIALW>();
             if CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred) == 0 {
                 let err = GetLastError();
@@ -37,8 +37,8 @@ mod store {
         }
     }
 
-    pub fn save(token: &str) -> Result<(), String> {
-        let mut target = wide(TARGET);
+    fn save_for(target_name: &str, token: &str) -> Result<(), String> {
+        let mut target = wide(target_name);
         let mut user = wide("aera");
         let mut blob = token.as_bytes().to_vec();
         unsafe {
@@ -56,8 +56,8 @@ mod store {
         Ok(())
     }
 
-    pub fn clear() -> Result<(), String> {
-        let target = wide(TARGET);
+    fn clear_for(target_name: &str) -> Result<(), String> {
+        let target = wide(target_name);
         unsafe {
             if CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) == 0
                 && GetLastError() != ERROR_NOT_FOUND
@@ -66,6 +66,52 @@ mod store {
             }
         }
         Ok(())
+    }
+
+    pub fn load() -> Result<Option<String>, String> {
+        load_for(TARGET)
+    }
+
+    pub fn save(token: &str) -> Result<(), String> {
+        save_for(TARGET, token)
+    }
+
+    pub fn clear() -> Result<(), String> {
+        clear_for(TARGET)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{clear_for, load_for, save_for};
+
+        struct Cleanup(String);
+
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = clear_for(&self.0);
+            }
+        }
+
+        #[test]
+        fn windows_credential_manager_roundtrip_uses_isolated_target() {
+            let target = format!("app.aera.desktop/test-refresh-token-{}", std::process::id());
+            let _cleanup = Cleanup(target.clone());
+
+            clear_for(&target).expect("test credential should start cleared");
+            assert_eq!(load_for(&target).expect("empty load should succeed"), None);
+
+            save_for(&target, "aera-native-smoke-token").expect("test credential should save");
+            assert_eq!(
+                load_for(&target).expect("saved credential should load"),
+                Some("aera-native-smoke-token".to_string())
+            );
+
+            clear_for(&target).expect("test credential should clear");
+            assert_eq!(
+                load_for(&target).expect("cleared load should succeed"),
+                None
+            );
+        }
     }
 }
 
