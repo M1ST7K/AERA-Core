@@ -6,16 +6,17 @@
   "foundation_status": "merged",
   "sales_ready": false,
   "billing_status": "pricing documented; payment implementation deferred",
-  "desktop_status": "auth + REST wizard + mapping + empty real dashboard in Vite; unsigned NSIS cross-built; install/launch and Credential Manager restore not yet demonstrated on Windows",
+  "desktop_status": "auth + REST wizard + mapping + empty real dashboard; unsigned NSIS install/launch verified on HOME-PC; Windows Credential Manager primitive roundtrip verified natively; real HTTPS login/session restore and two-source native E2E still pending",
   "verification": {
     "github_hosted_actions_required": false,
     "local_js_gate": true,
-    "local_js_gate_sha": "faef5e213e5ae4e0123c199e6d64f4bb295ca3a7",
+    "local_js_gate_sha": "738a7893df39e61360e5084395f8fe16b0f1fef6",
     "windows_nsis_cross_build": true,
     "windows_nsis_sha256": "9ecd188f8b95e458f16d9d5036432ba6fc0253c422b05768e653829052e9713f",
     "windows_nsis_source_sha": "c0b1275d3f707ccec6aa0ccd16c4612ccc812e86",
     "windows_native_gate": false,
+    "windows_native_credential_store_sha": "09af21a6ed699ff65acfff5ca0ea843bbc273465",
     "two_source_api_acceptance": true,
-    "notes": "406 tests passed on Linux. 4 tests skipped without PostgreSQL. Unsigned NSIS produced via cargo-xwin. HOME-PC install/launch remaining. Context-efficiency files preserved."
+    "notes": "Foundation gate at 738a789 passed 448/448 tests with real PostgreSQL and 0 skipped, plus 227/227 connector tests and both builds. Unsigned NSIS install/launch is verified on HOME-PC. Native Credential Manager save/load/clear primitive is verified at 09af21a with an isolated synthetic target. Real production login, authenticated restart restore, REST sync, second source, signed release, and deployment of AERA_BUILD_SHA health traceability remain open."
   }
 }

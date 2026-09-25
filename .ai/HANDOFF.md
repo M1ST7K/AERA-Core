@@ -9,13 +9,15 @@ restart → second source is demonstrated on an exact SHA (HOME-PC / native Wind
 ### HOME-PC verification update — 2026-09-25
 
 - **NSIS install → launch: complete.** The unsigned Windows installer built from the current desktop application tree installed successfully with exit code 0 into the isolated smoke path `E:\AERA-tools\AERA-installed-smoke`. The installed `aera-desktop.exe` launched from that path, opened an AERA WebView2 window, and remained responsive against the production HTTPS configuration. Evidence: `docs/ui-screenshots/2026-09-25/14-nsis-installed-production.png`.
-- **Foundation release gate with real PostgreSQL: complete at `d48bccd`.** `scripts/verify-foundation.sh --release` ran with a fresh disposable PostgreSQL database on `127.0.0.1:55432`: format, lint, typecheck, **448/448 tests with 0 skipped**, **227/227 connector tests**, desktop build, and tracking build all passed.
+- **Foundation release gate with real PostgreSQL: complete at `738a789`.** `scripts/verify-foundation.sh --release` ran with fresh disposable PostgreSQL database `aera_gate_738a789_realpg` on `127.0.0.1:55432`: format, lint, typecheck, **448/448 tests with 0 skipped**, **227/227 connector tests**, desktop build, and tracking build all passed.
+- **Windows Credential Manager primitive: verified natively at `09af21a`.** HOME-PC ran `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, and the Windows-only `windows_credential_manager_roundtrip_uses_isolated_target` test. The test writes/reads/deletes a synthetic token using the same `CredWriteW` / `CredReadW` / `CredDeleteW` path as the app, but under a PID-scoped test target so the real refresh-token target is untouched; cleanup left 0 test targets.
 - **Desktop bundle secret scan: clean.** The exact CI pattern found no `whsec_`, `demo-token`, `AERA_CREDENTIALS_KEY`, or PEM private-key material in `apps/desktop/dist` or `apps/tracking/dist`.
 - **Route splitting is verified.** Secondary desktop routes load on demand; the initial JS chunk is ~446 kB instead of ~599 kB, while canonical route capture and 55 viewport checks remain green.
-- **Still open:** real production login through the installed app, Windows Credential Manager restore after a full process restart, REST test/sample/mapping/activation, durable sync/reconcile, and the second live source on the same native install. Remote automation currently refuses credential-entry actions, so these steps have not been claimed as verified.
+- **Still open:** real production login through the installed app, refresh-token restore after a real authenticated full process restart, REST test/sample/mapping/activation, durable sync/reconcile, and the second live source on the same native install. The underlying Windows Credential Manager primitive is now verified independently, but remote automation still refuses credential-entry actions, so the authenticated E2E steps are not claimed as verified.
+- **Production build traceability hardening is committed at `738a789` but not yet deployed to the VPS.** Production API/worker now require `AERA_BUILD_SHA` and expose the deployed commit in health. The currently reachable HTTPS API still returns the older health payload without `commitSha`; HOME-PC has no working SSH credential for `213.171.12.246`, so no deployment claim was made.
 
-This pass completed the remaining desktop product surface on Linux (Vite + API), not the
-Windows installer. Verified JS gate SHA: `faef5e213e5ae4e0123c199e6d64f4bb295ca3a7`.
+Current verified JS/foundation gate SHA: `738a7893df39e61360e5084395f8fe16b0f1fef6`.
+The Windows installer install/launch smoke is complete; authenticated native E2E is still open.
 
 - Production auth UI (register / login / logout / session restore path).
 - Refresh token: Windows Credential Manager via Tauri `session_*` commands; access token
@@ -58,7 +60,7 @@ Two-source revenue separation remains covered by `apps/api/src/acceptance.test.t
 2. End-to-end against the real HTTPS API: real login, test connection, sample, mapping, durable
    initial sync, dashboard reconcile, and a full app restart with Credential Manager session restore.
 3. Second source on that same native install; expected vs verified revenue must remain separate.
-4. ✅ Real PostgreSQL concurrency suite (`AERA_TEST_DATABASE_URL`) — completed in the `d48bccd`
+4. ✅ Real PostgreSQL concurrency suite (`AERA_TEST_DATABASE_URL`) — re-verified in the `738a789`
    foundation gate with 448/448 tests and zero skipped tests.
 5. Record the exact E2E-verified product SHA after steps 2–3. GitHub-hosted Actions stay manual-only.
 6. Produce and verify a signed Windows release before calling the installer production-ready.
