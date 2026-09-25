@@ -1,4 +1,6 @@
 import '@aera/ui/styles.css'
+import 'react-grid-layout/css/styles.css'
+import 'react-resizable/css/styles.css'
 import './app.css'
 import { Card, EmptyState, I18nProvider, Spinner, useI18n } from '@aera/ui'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'

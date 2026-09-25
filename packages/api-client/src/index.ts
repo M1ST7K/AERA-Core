@@ -8,6 +8,7 @@ import type {
   ConnectionMutationDto,
   ConnectionsDto,
   CreateWorkspaceDto,
+  DashboardLayoutResponseDto,
   DashboardDto,
   DataQualityDto,
   FunnelDto,
@@ -27,6 +28,7 @@ import type {
   RevenueDto,
   RotateRestCredentialsDto,
   SourcesDto,
+  UpdateDashboardLayoutDto,
   UpdateMappingDto,
   UpdateRestSourceDto,
   UpdateWorkspaceDto,
@@ -150,6 +152,13 @@ export function createApiClient(options: ApiClientOptions) {
         body: JSON.stringify(body),
       }),
 
+    dashboardLayout: (workspaceId: string) =>
+      request<DashboardLayoutResponseDto>(`${ws(workspaceId)}/dashboard-layouts/overview`),
+    updateDashboardLayout: (workspaceId: string, body: UpdateDashboardLayoutDto) =>
+      request<DashboardLayoutResponseDto>(`${ws(workspaceId)}/dashboard-layouts/overview`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
     dashboard: (workspaceId: string, p: PeriodQuery = {}) =>
       request<DashboardDto>(`${ws(workspaceId)}/dashboard${query(p)}`),
     funnel: (workspaceId: string, p: PeriodQuery = {}) =>

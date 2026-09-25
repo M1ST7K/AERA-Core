@@ -4,6 +4,7 @@ import {
   canonicalRecords,
   connections,
   createPgliteDb,
+  dashboardLayouts,
   mappingProfiles,
   rawIngestionEnvelopes,
   TENANT_TABLES,
@@ -126,6 +127,27 @@ describe('@aera/db migrations', () => {
         and(eq(canonicalRecords.workspaceId, 'ws_a'), eq(canonicalRecords.providerEntityId, 'd1')),
       )
     expect(rows.map((r) => r.id)).toEqual(['rec_1'])
+  })
+
+  it('stores personal dashboard layouts separately inside the same workspace', async () => {
+    const base = {
+      workspaceId: 'ws_a',
+      dashboardId: 'overview',
+      schemaVersion: 1,
+      layout: { widgets: [] },
+    }
+    await db.insert(dashboardLayouts).values({ ...base, userId: 'user_a' })
+    await db.insert(dashboardLayouts).values({ ...base, userId: 'user_b' })
+
+    const rows = await db
+      .select()
+      .from(dashboardLayouts)
+      .where(eq(dashboardLayouts.workspaceId, 'ws_a'))
+    expect(rows.map((row) => row.userId).sort()).toEqual(['user_a', 'user_b'])
+
+    await expect(
+      db.insert(dashboardLayouts).values({ ...base, userId: 'user_a' }),
+    ).rejects.toThrow()
   })
 
   it('money stays in integer minor units', async () => {

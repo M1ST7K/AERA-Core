@@ -8,6 +8,7 @@ import {
   type CanonicalRecord,
   type Connection,
   type CrossConnectionLinkRule,
+  type DashboardLayout,
   type DataQualityIssue,
   type MappingProfile,
   type SourceAuthorityPolicy,
@@ -335,6 +336,61 @@ export class DrizzleTenantStore implements TenantStore {
           .returning()
         if (!row) throw new Error('Workspace not found')
         return toWorkspace(row)
+      },
+      async getDashboardLayout(userId, dashboardId) {
+        const [row] = await db
+          .select()
+          .from(s.dashboardLayouts)
+          .where(
+            and(
+              W(s.dashboardLayouts),
+              eq(s.dashboardLayouts.userId, userId),
+              eq(s.dashboardLayouts.dashboardId, dashboardId),
+            ),
+          )
+          .limit(1)
+        if (!row) return undefined
+        const payload = row.layout as Pick<DashboardLayout, 'widgets'>
+        return {
+          dashboardId: row.dashboardId as DashboardLayout['dashboardId'],
+          schemaVersion: row.schemaVersion,
+          widgets: payload.widgets,
+          updatedAt: iso(row.updatedAt),
+        }
+      },
+      async saveDashboardLayout(userId, layout) {
+        const now = new Date().toISOString()
+        const [row] = await db
+          .insert(s.dashboardLayouts)
+          .values({
+            workspaceId,
+            userId,
+            dashboardId: layout.dashboardId,
+            schemaVersion: layout.schemaVersion,
+            layout: { widgets: layout.widgets },
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: [
+              s.dashboardLayouts.workspaceId,
+              s.dashboardLayouts.userId,
+              s.dashboardLayouts.dashboardId,
+            ],
+            set: {
+              schemaVersion: layout.schemaVersion,
+              layout: { widgets: layout.widgets },
+              updatedAt: now,
+            },
+          })
+          .returning()
+        if (!row) throw new Error('Dashboard layout save failed')
+        return {
+          dashboardId: row.dashboardId as DashboardLayout['dashboardId'],
+          schemaVersion: row.schemaVersion,
+          widgets: (row.layout as Pick<DashboardLayout, 'widgets'>).widgets,
+          updatedAt: iso(row.updatedAt),
+        }
       },
 
       async listConnections() {

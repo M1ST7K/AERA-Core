@@ -142,6 +142,25 @@ export const workspaceMemberships = pgTable(
   ],
 )
 
+export const dashboardLayouts = pgTable(
+  'dashboard_layouts',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull(),
+    dashboardId: text('dashboard_id').notNull(),
+    schemaVersion: integer('schema_version').notNull(),
+    layout: jsonb('layout').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.userId, t.dashboardId] }),
+    index('dashboard_layouts_user_idx').on(t.userId, t.dashboardId),
+  ],
+)
+
 export const connections = pgTable(
   'connections',
   {
@@ -472,6 +491,7 @@ export const metricFacts = pgTable(
 
 export const TENANT_TABLES = [
   workspaceMemberships,
+  dashboardLayouts,
   connections,
   connectorCredentials,
   mappingProfiles,

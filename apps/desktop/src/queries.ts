@@ -1,4 +1,4 @@
-import type { ConnectionsDto, SyncUiState } from '@aera/contracts'
+import type { ConnectionsDto, SyncUiState, UpdateDashboardLayoutDto } from '@aera/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { useWorkspace } from './state'
@@ -8,6 +8,26 @@ export const IN_FLIGHT: ReadonlySet<SyncUiState> = new Set(['queued', 'syncing']
 const POLL_MS = 2_000
 
 /** All server data goes through TanStack Query; the client computes no business metrics. */
+export function useDashboardLayout() {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['dashboard-layout', workspace.id, 'overview'],
+    queryFn: () => api.dashboardLayout(workspace.id),
+    staleTime: 60_000,
+  })
+}
+
+export function useSaveDashboardLayout() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (layout: UpdateDashboardLayoutDto) =>
+      api.updateDashboardLayout(workspace.id, layout),
+    onSuccess: (result) =>
+      client.setQueryData(['dashboard-layout', workspace.id, 'overview'], result),
+  })
+}
+
 export function useDashboard() {
   const { workspace, days } = useWorkspace()
   return useQuery({

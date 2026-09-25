@@ -14,6 +14,7 @@ import type {
   AuthConfigDto,
   AuthSessionDto,
   ConnectionsDto,
+  DashboardLayoutResponseDto,
   DashboardDto,
   DataQualityDto,
   FunnelDto,
@@ -48,6 +49,7 @@ import {
   stringField,
   type Env,
 } from './http'
+import { parseOverviewDashboardLayout } from './dashboard-layout'
 import { parsePeriods, PeriodError } from './period'
 import {
   connectionDto,
@@ -450,6 +452,24 @@ export function createApp(options: ApiOptions) {
       },
     })
     return c.json<WorkspaceSummaryDto>(workspaceSummary(updated, role))
+  })
+
+  app.get('/workspaces/:workspaceId/dashboard-layouts/overview', async (c) => {
+    const { repo } = await access(c)
+    const userId = c.get('userId')
+    const layout = await repo.getDashboardLayout(userId, 'overview')
+    return c.json<DashboardLayoutResponseDto>({ layout: layout ?? null })
+  })
+
+  app.put('/workspaces/:workspaceId/dashboard-layouts/overview', async (c) => {
+    const { repo } = await access(c)
+    const body: unknown = await c.req.json().catch(() => undefined)
+    const parsed = parseOverviewDashboardLayout(body)
+    const layout = await repo.saveDashboardLayout(c.get('userId'), {
+      ...parsed,
+      updatedAt: null,
+    })
+    return c.json<DashboardLayoutResponseDto>({ layout })
   })
 
   app.get('/workspaces/:workspaceId/dashboard', async (c) => {

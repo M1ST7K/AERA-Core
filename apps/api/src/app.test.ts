@@ -1,8 +1,16 @@
-import { MVP_ENTITLEMENTS } from '@aera/domain'
+import {
+  DASHBOARD_LAYOUT_SCHEMA_VERSION,
+  MVP_ENTITLEMENTS,
+  OVERVIEW_KPI_METRIC_KEYS,
+  OVERVIEW_WIDGET_INSTANCE_IDS,
+  OVERVIEW_WIDGET_LAYOUT_CONTRACTS,
+  OVERVIEW_WIDGET_TYPES,
+} from '@aera/domain'
 import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID } from '@aera/integration-runtime'
 import type {
   ConnectionsDto,
   DashboardDto,
+  DashboardLayoutResponseDto,
   DataQualityDto,
   InsightsDto,
   MeDto,
@@ -23,6 +31,32 @@ let token: string
 const auth = () => ({ authorization: `Bearer ${token}` })
 const get = (path: string, headers: Record<string, string> = auth()) =>
   ctx.app.request(`/v1${path}`, { headers })
+
+function canonicalOverviewLayout() {
+  return {
+    dashboardId: 'overview' as const,
+    schemaVersion: DASHBOARD_LAYOUT_SCHEMA_VERSION,
+    widgets: OVERVIEW_WIDGET_TYPES.map((type) => {
+      const contract = OVERVIEW_WIDGET_LAYOUT_CONTRACTS[type]
+      return {
+        id: OVERVIEW_WIDGET_INSTANCE_IDS[type],
+        type,
+        x: contract.defaultX,
+        y: contract.defaultY,
+        w: contract.defaultW,
+        h: contract.defaultH,
+        visible: true,
+        config:
+          type === 'kpi_strip'
+            ? { metricKeys: OVERVIEW_KPI_METRIC_KEYS.slice(0, 4) }
+            : type === 'connection_health' || type === 'recent_activity'
+              ? { maxRows: 5 }
+              : {},
+        widgetVersion: contract.version,
+      }
+    }),
+  }
+}
 
 beforeAll(async () => {
   ctx = await bootstrapDemoApi({ corsOrigins: [ORIGIN] })
@@ -124,6 +158,107 @@ describe('api: auth and tenancy', () => {
       headers: { authorization: `Bearer ${s.accessToken}` },
     })
     expect((await get('/me', { authorization: `Bearer ${s.accessToken}` })).status).toBe(401)
+  })
+})
+
+describe('api: personal dashboard layouts', () => {
+  it('starts empty, persists the authenticated user layout, and returns it again', async () => {
+    const path = `/workspaces/${DEMO_WORKSPACE_ID}/dashboard-layouts/overview`
+    const empty = (await (await get(path)).json()) as DashboardLayoutResponseDto
+    expect(empty.layout).toBeNull()
+
+    const layout = canonicalOverviewLayout()
+    layout.widgets.find((item) => item.type === 'performance')!.visible = false
+    const savedResponse = await ctx.app.request(`/v1${path}`, {
+      method: 'PUT',
+      headers: { ...auth(), 'content-type': 'application/json' },
+      body: JSON.stringify(layout),
+    })
+    expect(savedResponse.status).toBe(200)
+    const saved = (await savedResponse.json()) as DashboardLayoutResponseDto
+    expect(saved.layout?.widgets.find((item) => item.type === 'performance')?.visible).toBe(false)
+    expect(saved.layout?.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+
+    const reloaded = (await (await get(path)).json()) as DashboardLayoutResponseDto
+    expect(reloaded.layout).toEqual(saved.layout)
+  })
+
+  it('isolates layouts by user inside the same workspace', async () => {
+    const viewer = await ctx.auth.issueSession('user_layout_viewer', 'test')
+    await ctx.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'user_layout_viewer',
+      role: 'viewer',
+    })
+    const path = `/v1/workspaces/${DEMO_WORKSPACE_ID}/dashboard-layouts/overview`
+    const headers = { authorization: `Bearer ${viewer.accessToken}` }
+
+    const initial = (await (
+      await ctx.app.request(path, { headers })
+    ).json()) as DashboardLayoutResponseDto
+    expect(initial.layout).toBeNull()
+
+    const personal = canonicalOverviewLayout()
+    personal.widgets.find((item) => item.type === 'recent_activity')!.visible = false
+    const saved = await ctx.app.request(path, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(personal),
+    })
+    expect(saved.status).toBe(200)
+
+    const owner = (await (
+      await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard-layouts/overview`)
+    ).json()) as DashboardLayoutResponseDto
+    expect(owner.layout?.widgets.find((item) => item.type === 'recent_activity')?.visible).toBe(
+      true,
+    )
+  })
+
+  it('keeps the same user layout isolated between workspaces', async () => {
+    const workspaceId = 'ws_layout_other'
+    await ctx.runtime.store.createWorkspace({
+      id: workspaceId,
+      name: 'Layout Other',
+      baseCurrency: 'RUB',
+      timezone: 'UTC',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: MVP_ENTITLEMENTS,
+    })
+    await ctx.runtime.store.addMembership({
+      workspaceId,
+      userId: 'user_demo_owner',
+      role: 'owner',
+    })
+
+    const otherLayout = canonicalOverviewLayout()
+    otherLayout.widgets.find((item) => item.type === 'data_quality')!.visible = false
+    const otherPath = `/v1/workspaces/${workspaceId}/dashboard-layouts/overview`
+    const saved = await ctx.app.request(otherPath, {
+      method: 'PUT',
+      headers: { ...auth(), 'content-type': 'application/json' },
+      body: JSON.stringify(otherLayout),
+    })
+    expect(saved.status).toBe(200)
+
+    const demo = (await (
+      await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard-layouts/overview`)
+    ).json()) as DashboardLayoutResponseDto
+    const other = (await (
+      await ctx.app.request(otherPath, { headers: auth() })
+    ).json()) as DashboardLayoutResponseDto
+
+    expect(demo.layout?.widgets.find((item) => item.type === 'data_quality')?.visible).toBe(true)
+    expect(other.layout?.widgets.find((item) => item.type === 'data_quality')?.visible).toBe(false)
+  })
+
+  it('does not accept another workspace id without membership', async () => {
+    const response = await ctx.app.request('/v1/workspaces/ws_other/dashboard-layouts/overview', {
+      method: 'GET',
+      headers: auth(),
+    })
+    expect(response.status).toBe(404)
   })
 })
 

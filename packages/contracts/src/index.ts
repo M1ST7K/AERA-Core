@@ -5,6 +5,8 @@ import type {
   ConnectorCapabilities,
   CoverageLevel,
   DataQualitySection,
+  DashboardLayout,
+  DashboardWidgetLayout,
   DataQualitySeverity,
   MetricAvailability,
   MetricProvenance,
@@ -76,6 +78,11 @@ export type AuthSessionDto = {
   refreshExpiresAt: string
   user: UserDto
 }
+
+export type DashboardWidgetLayoutDto = DashboardWidgetLayout
+export type DashboardLayoutDto = DashboardLayout
+export type DashboardLayoutResponseDto = { layout: DashboardLayoutDto | null }
+export type UpdateDashboardLayoutDto = Omit<DashboardLayout, 'updatedAt'>
 
 export type CreateWorkspaceDto = {
   name: string

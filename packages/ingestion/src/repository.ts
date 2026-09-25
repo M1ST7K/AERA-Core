@@ -8,6 +8,7 @@ import {
   type CanonicalRecord,
   type Connection,
   type CrossConnectionLinkRule,
+  type DashboardLayout,
   type DataQualityIssue,
   type MappingProfile,
   type ProviderRef,
@@ -163,6 +164,9 @@ export interface WorkspaceRepository {
   /** Only display name and planning settings; entitlements and demo flag are immutable here. */
   updateWorkspace(patch: WorkspaceSettingsPatch): Promise<Workspace>
 
+  getDashboardLayout(userId: string, dashboardId: string): Promise<DashboardLayout | undefined>
+  saveDashboardLayout(userId: string, layout: DashboardLayout): Promise<DashboardLayout>
+
   listConnections(): Promise<Connection[]>
   getConnection(connectionId: string): Promise<Connection | undefined>
   /**
@@ -264,6 +268,7 @@ type WorkspaceData = {
   audit: AuditEntry[]
   jobs: SyncJob[]
   cursors: Map<string, string | null>
+  dashboardLayouts: Map<string, DashboardLayout>
 }
 
 const clone = <T>(value: T): T => structuredClone(value)
@@ -302,6 +307,7 @@ export class MemoryTenantStore implements TenantStore {
       audit: [],
       jobs: [],
       cursors: new Map(),
+      dashboardLayouts: new Map(),
     })
   }
 
@@ -346,6 +352,15 @@ export class MemoryTenantStore implements TenantStore {
             : {}),
         }
         return clone(d.workspace)
+      },
+      getDashboardLayout: async (userId, dashboardId) => {
+        const layout = d.dashboardLayouts.get(`${userId}:${dashboardId}`)
+        return layout ? clone(layout) : undefined
+      },
+      saveDashboardLayout: async (userId, layout) => {
+        const saved = { ...clone(layout), updatedAt: new Date().toISOString() }
+        d.dashboardLayouts.set(`${userId}:${layout.dashboardId}`, saved)
+        return clone(saved)
       },
 
       listConnections: async () =>

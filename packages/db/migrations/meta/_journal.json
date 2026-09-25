@@ -50,6 +50,13 @@
       "when": 1790273920169,
       "tag": "0006_smart_enchantress",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1790335703221,
+      "tag": "0007_dark_ares",
+      "breakpoints": true
     }
   ]
 }

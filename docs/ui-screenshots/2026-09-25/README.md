@@ -7,42 +7,79 @@ The set uses the live demo workspace and real application routes. No mock screen
 ## Auth
 
 ### Login
+
 ![Login](00-login.png)
 
 ### Registration
+
 ![Registration](01-register.png)
 
 ## Product
 
 ### Overview
+
 ![Overview](02-overview.png)
 
+### Overview — Edit Mode
+
+![Overview Edit Mode](02a-overview-edit-mode.png)
+
+### Overview — Drag Preview
+
+![Overview Drag Preview](02b-overview-drag-preview.png)
+
+### Overview — Resized Widget
+
+![Overview Resized](02c-overview-resized.png)
+
+### Overview — Widget Library
+
+![Overview Widget Library](02d-overview-widget-library.png)
+
+### Overview — Widget Configuration
+
+![Overview Widget Configuration](02e-overview-widget-config.png)
+
+### Overview — Customized and Saved
+
+![Overview Customized Saved](02f-overview-customized-saved.png)
+
 ### Insights
+
 ![Insights](03-insights.png)
 
 ### Funnel
+
 ![Funnel](04-funnel.png)
 
 ### Channels
+
 ![Channels](05-channels.png)
 
 ### Revenue
+
 ![Revenue](06-revenue.png)
 
 ### Customers
+
 ![Customers](07-customers.png)
 
 ### Data Quality
+
 ![Data Quality](08-data-quality.png)
 
 ### Connections
+
 ![Connections](09-connections.png)
 
 ### Connection Wizard
+
 ![Connection Wizard](10-connection-wizard.png)
 
 ### Settings
+
 ![Settings](11-settings.png)
 
 ### Connection Detail
+
 ![Connection Detail](12-connection-detail.png)
