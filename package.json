@@ -20,6 +20,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:contracts": "vitest run --project connectors",
+    "test:deploy-contract": "node tools/ci/run-production-deploy-test.mjs",
     "db:generate": "pnpm --filter @aera/db generate",
     "db:migrate": "pnpm --filter @aera/db migrate",
     "check": "pnpm lint && pnpm typecheck && pnpm test",

@@ -34,6 +34,7 @@ fi
 pnpm format:check
 pnpm lint
 pnpm typecheck
+pnpm test:deploy-contract
 pnpm test
 pnpm test:contracts
 pnpm --filter @aera/desktop build
