@@ -76,6 +76,42 @@ describe('api: auth and tenancy', () => {
     })
   })
 
+  it('exposes a public synthetic REST fixture without tenant data or secrets', async () => {
+    const response = await ctx.app.request('/v1/self-test/orders', {
+      headers: { authorization: 'Bearer deliberately-not-a-session' },
+    })
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      source: string
+      synthetic: boolean
+      items: Array<Record<string, unknown>>
+    }
+    expect(body.source).toBe('aera-self-test')
+    expect(body.synthetic).toBe(true)
+    expect(body.items).toHaveLength(8)
+    expect(body.items.map((item) => item['id'])).toEqual([
+      'aera-order-001',
+      'aera-order-002',
+      'aera-order-003',
+      'aera-order-004',
+      'aera-order-005',
+      'aera-order-006',
+      'aera-order-007',
+      'aera-order-008',
+    ])
+    for (const item of body.items) {
+      expect(item).toMatchObject({
+        synthetic: true,
+        currency: 'RUB',
+      })
+      expect(typeof item['amount']).toBe('number')
+      expect(typeof item['status']).toBe('string')
+      expect(typeof item['created_at']).toBe('string')
+      expect(typeof item['updated_at']).toBe('string')
+      expect(JSON.stringify(item)).not.toMatch(/token|secret|password|access[_-]?key/i)
+    }
+  })
+
   it('rejects requests without a session', async () => {
     expect((await get('/me', {})).status).toBe(401)
     expect((await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard`, {})).status).toBe(401)

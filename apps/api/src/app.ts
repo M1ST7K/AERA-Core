@@ -106,6 +106,112 @@ const ALWAYS_SHOWN = new Set<string>(['expected_revenue', 'verified_paid_revenue
 
 const MAX_TRACKING_EVENTS = 50
 
+function selfTestOrders(at: Date) {
+  const anchor = new Date(at)
+  anchor.setUTCHours(12, 0, 0, 0)
+  const daysAgo = (days: number) =>
+    new Date(anchor.getTime() - days * 24 * 60 * 60 * 1000).toISOString()
+
+  return [
+    {
+      id: 'aera-order-001',
+      order_number: 'AERA-1001',
+      amount: 12990,
+      currency: 'RUB',
+      status: 'completed',
+      customer_id: 'aera-customer-001',
+      customer_label: 'Synthetic Customer 01',
+      created_at: daysAgo(8),
+      updated_at: daysAgo(7),
+      synthetic: true,
+    },
+    {
+      id: 'aera-order-002',
+      order_number: 'AERA-1002',
+      amount: 7490,
+      currency: 'RUB',
+      status: 'completed',
+      customer_id: 'aera-customer-002',
+      customer_label: 'Synthetic Customer 02',
+      created_at: daysAgo(7),
+      updated_at: daysAgo(6),
+      synthetic: true,
+    },
+    {
+      id: 'aera-order-003',
+      order_number: 'AERA-1003',
+      amount: 21900,
+      currency: 'RUB',
+      status: 'committed',
+      customer_id: 'aera-customer-003',
+      customer_label: 'Synthetic Customer 03',
+      created_at: daysAgo(6),
+      updated_at: daysAgo(3),
+      synthetic: true,
+    },
+    {
+      id: 'aera-order-004',
+      order_number: 'AERA-1004',
+      amount: 4990,
+      currency: 'RUB',
+      status: 'cancelled',
+      customer_id: 'aera-customer-004',
+      customer_label: 'Synthetic Customer 04',
+      created_at: daysAgo(5),
+      updated_at: daysAgo(4),
+      synthetic: true,
+    },
+    {
+      id: 'aera-order-005',
+      order_number: 'AERA-1005',
+      amount: 15900,
+      currency: 'RUB',
+      status: 'completed',
+      customer_id: 'aera-customer-005',
+      customer_label: 'Synthetic Customer 05',
+      created_at: daysAgo(4),
+      updated_at: daysAgo(2),
+      synthetic: true,
+    },
+    {
+      id: 'aera-order-006',
+      order_number: 'AERA-1006',
+      amount: 9900,
+      currency: 'RUB',
+      status: 'created',
+      customer_id: 'aera-customer-006',
+      customer_label: 'Synthetic Customer 06',
+      created_at: daysAgo(3),
+      updated_at: daysAgo(3),
+      synthetic: true,
+    },
+    {
+      id: 'aera-order-007',
+      order_number: 'AERA-1007',
+      amount: 34900,
+      currency: 'RUB',
+      status: 'committed',
+      customer_id: 'aera-customer-007',
+      customer_label: 'Synthetic Customer 07',
+      created_at: daysAgo(2),
+      updated_at: daysAgo(1),
+      synthetic: true,
+    },
+    {
+      id: 'aera-order-008',
+      order_number: 'AERA-1008',
+      amount: 18900,
+      currency: 'RUB',
+      status: 'completed',
+      customer_id: 'aera-customer-008',
+      customer_label: 'Synthetic Customer 08',
+      created_at: daysAgo(1),
+      updated_at: daysAgo(0),
+      synthetic: true,
+    },
+  ]
+}
+
 export type ApiOptions = {
   runtime: IntegrationRuntime
   auth: AuthService
@@ -297,6 +403,16 @@ export function createApp(options: ApiOptions) {
       version: API_BUILD_VERSION,
       commitSha: options.buildSha ?? null,
       uptimeSeconds: Math.round((now().getTime() - startedAt) / 1000),
+    }),
+  )
+
+  // Public synthetic fixture for the Universal REST wizard. It exposes no tenant data, secrets,
+  // credentials or identifiers from production storage and is safe to use as an end-to-end smoke source.
+  app.get('/self-test/orders', (c) =>
+    c.json({
+      source: 'aera-self-test',
+      synthetic: true,
+      items: selfTestOrders(now()),
     }),
   )
 

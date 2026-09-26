@@ -304,6 +304,8 @@ export const ru = {
   'time.days': '{n} дн. назад',
 
   'errors.generic': 'Что-то пошло не так. Попробуйте ещё раз.',
+  'errors.apiVersionMismatch':
+    'Сервер AERA не поддерживает этот мастер подключения. Обновите backend до той же версии, что и приложение.',
   'errors.internal': 'Ошибка сервера. Мы уже разбираемся.',
   'errors.unauthenticated': 'Сессия истекла. Войдите снова.',
   'errors.forbidden': 'Недостаточно прав для этого действия.',

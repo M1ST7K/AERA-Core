@@ -92,8 +92,11 @@ function newResource(): ResourceDraft {
 }
 
 function errorMap(error: unknown): Record<string, string> {
-  if (error instanceof ApiError)
+  if (error instanceof ApiError) {
+    if (error.status === 404 && error.code === 'NOT_FOUND')
+      return { _: 'errors.apiVersionMismatch' }
     return Object.keys(error.fields).length ? error.fields : { _: error.messageKey }
+  }
   return { _: 'errors.generic' }
 }
 
