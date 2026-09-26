@@ -13,7 +13,6 @@ import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import { getSessionState, logout, subscribeSession } from './api'
 import { OverviewPage } from './pages/Overview'
 import { PERIOD_OPTIONS, useWorkspace, type PeriodDays } from './state'
-import { AeraFlowField } from './visual/AeraFlowField'
 
 const FunnelPage = lazyRouteComponent(() => import('./pages/Funnel'), 'FunnelPage')
 const SourcesPage = lazyRouteComponent(() => import('./pages/Sources'), 'SourcesPage')
@@ -113,8 +112,7 @@ function Layout() {
 
   return (
     <div className="shell" data-theme="pearl">
-      <aside className="sidebar aera-pearl-surface">
-        <AeraFlowField className="sidebar__pearl-flow" variant="pearl" />
+      <aside className="sidebar aera-pearl-surface liquid-glass liquid-glass--sidebar">
         <div className="brand">
           <span className="brand__mark" aria-hidden="true">
             <i className="brand__diamond brand__diamond--a" />
@@ -171,7 +169,11 @@ function Layout() {
               <span>{workspace.name}</span>
             )}
           </div>
-          <form className="topbar-search" onSubmit={submitSearch} role="search">
+          <form
+            className="topbar-search liquid-glass liquid-glass--search"
+            onSubmit={submitSearch}
+            role="search"
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="11" cy="11" r="6.5" />
               <path d="m16 16 4 4" />
