@@ -1,3 +1,4 @@
+import { rejectForeign } from '../../deploy/production/isolation.mjs'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -15,6 +16,8 @@ try {
 } catch {
   throw new Error('VITE_AERA_API_URL must be an absolute URL')
 }
+
+rejectForeign(api.hostname)
 
 const localHosts = new Set(['localhost', '127.0.0.1', '::1'])
 if (

@@ -20,7 +20,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:contracts": "vitest run --project connectors",
-    "test:deploy-contract": "node tools/ci/run-production-deploy-test.mjs",
+    "test:deploy-contract": "pnpm test:isolation && node tools/ci/run-production-deploy-test.mjs",
     "db:generate": "pnpm --filter @aera/db generate",
     "db:migrate": "pnpm --filter @aera/db migrate",
     "check": "pnpm lint && pnpm typecheck && pnpm test",
@@ -30,7 +30,8 @@
     "verify:foundation": "bash scripts/verify-foundation.sh",
     "verify:foundation:status": "bash tools/ci/verify-and-status.sh --release",
     "verify:windows-native": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci/verify-windows-native.ps1",
-    "verify:windows-native:release": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci/verify-windows-native.ps1 -Release"
+    "verify:windows-native:release": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci/verify-windows-native.ps1 -Release",
+    "test:isolation": "node --test tools/ci/isolation.test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

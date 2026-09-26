@@ -35,8 +35,10 @@ EOF
 cat >"$BIN/docker" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$MOCK_DOCKER_LOG"
+[[ "$1" == "--host" && "$2" == "unix:///var/run/docker.sock" ]] || exit 9
+shift 2
 
-if [[ "$1 $2" == "compose version" ]]; then exit 0; fi
+if [[ "$1" == "compose" && "${@: -1}" == "version" ]]; then exit 0; fi
 if [[ "$1 $2" == "image inspect" ]]; then
   printf '%s\n' 'sha256:previous'
   exit 0
@@ -60,6 +62,23 @@ exit 2
 EOF
 
 chmod +x "$BIN/git" "$BIN/curl" "$BIN/docker"
+
+# Real guard on this unprovisioned test host must reject BEFORE any Docker call.
+: >"$LOG"
+set +e
+PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" bash "$DEPLOY" >"$TEMP/blocked.log" 2>&1
+blocked_code=$?
+set -e
+[[ "$blocked_code" -ne 0 ]] || fail "unprovisioned host accepted"
+grep -q 'AERA isolation preflight failed' "$TEMP/blocked.log" || fail "real preflight was not reached"
+[[ ! -s "$LOG" ]] || fail "Docker was called on unprovisioned host"
+
+# Mock ONLY for the subsequent health/SHA contract scenarios.
+cat >"$BIN/node" <<'EOF'
+#!/usr/bin/env bash
+printf '%s' 'https://aera.test/v1/health'
+EOF
+chmod +x "$BIN/node"
 
 run_deploy() {
   PATH="$BIN:$PATH"   MOCK_DOCKER_LOG="$LOG"   AERA_DEPLOY_WAIT_SECONDS=1   "$DEPLOY"

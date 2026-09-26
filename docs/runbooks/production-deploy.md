@@ -1,60 +1,53 @@
 # Runbook: production VPS deploy
 
-AERA production is deployed with `deploy/production/compose.yml`. The deploy helper refuses a
-dirty Git worktree, injects the exact Git SHA into the image as `AERA_BUILD_SHA`, preserves the
-previous `aera-app:prod` image under a timestamped rollback tag, starts the stack, and waits until
-the public API reports that exact SHA.
+Deployment is BLOCKED until a dedicated AERA VPS has been provisioned and verified.
+See [isolation audit and provisioning checklist](infrastructure-isolation.md).
+Never use Cosmoexpert servers, SSH identities, accounts, environments, databases, networks or volumes.
+The legacy server is denied, including its sslip hostname. There is no default production endpoint.
 
 ## Prerequisites
 
-- Run on the VPS from a clean AERA checkout at the commit you intend to deploy.
-- Docker with Compose v2 and `curl` must be installed.
-- `/etc/aera/aera.env` must already contain the production database, credential-key, auth, and
-  other runtime settings required by `deploy/production/compose.yml`.
-- The public DNS/TLS endpoint must resolve to the VPS.
+- Dedicated AERA-only VPS, `aera-deploy` account and clean checkout at `/srv/aera`.
+- Node.js 22+, Git, Docker Compose v2 and curl installed on that VPS.
+- Provider-console verification of VPS identity and exclusivity, followed by root-owned,
+  non-group/world-writable `/etc/aera/isolation.json` completed from
+  `deploy/production/isolation.example.json`. The template deliberately fails validation.
+- Fresh `/etc/aera/aera.env`, no shared/copied secrets. Set `AERA_ENV=production`,
+  `POSTGRES_PASSWORD` to a new random password of at least 32 characters and
+  `DATABASE_URL=postgresql://aera:<URL_ENCODED_NEW_PASSWORD>@db:5432/aera`.
+  Include the fresh runtime vault/auth settings described in `.env.example`.
+- Dedicated DNS/TLS: API origin resolves exclusively to the VPS public IPv4 on a local interface.
+  Configure nginx for `aera-api.5-23-54-14.sslip.io` only after verifying that public DNS resolves exclusively to the dedicated AERA VPS IPv4 `5.23.54.14`.
+- AERA-only SSH public key installed, server host fingerprint verified out of band.
 
-## Deploy
+## Supported deployment command
 
-From a trusted Mac or other operator machine, first update the checkout on the VPS using the
-existing SSH access. Then run the deploy helper inside that checkout:
+As `aera-deploy`, inside the clean `/srv/aera` checkout at the reviewed commit:
 
 ```bash
-git fetch origin
-git checkout cursor/aera-real-product-v01
-git pull --ff-only origin cursor/aera-real-product-v01
 bash deploy/production/deploy.sh
 ```
 
-The helper always derives the full 40-character `AERA_BUILD_SHA` from `git rev-parse HEAD`. If an
-operator pre-sets `AERA_BUILD_SHA`, it must match `HEAD` exactly or the deploy is refused.
-The default public verification endpoint is:
+The helper validates isolation BEFORE tagging, building, starting containers or running migrations.
+It pins the local Docker socket, fixed Compose file and project, and disables Compose dotenv loading.
+Remote Docker contexts and Compose overrides are rejected. All application DB URLs must reference
+only the dedicated `db` container, database/user `aera`, without connection-option overrides.
+Do not run raw `docker compose up`, migration commands, or alternative deploy scripts in production;
+those bypass this deployment boundary.
 
-```text
-https://aera-api.213-171-12-246.sslip.io/v1/health
-```
+The helper derives `AERA_BUILD_SHA` from Git HEAD and rejects mismatches. It preserves the previous
+image under a timestamped rollback tag. Success requires healthy API/worker and public
+`/v1/health` reporting the exact SHA. The health URL comes from the verified identity record.
 
-Override it only when intentionally deploying another environment:
+## Failure
 
-```bash
-AERA_PUBLIC_HEALTH_URL=https://api.example.com/v1/health \
-  bash deploy/production/deploy.sh
-```
+Isolation failure stops the helper with a generic message so Docker environment secrets cannot leak.
+Inspect identity, DNS, account, env and resolved Compose locally without publishing credentials.
+If deployment fails after migrations, assess schema compatibility before using the preserved image;
+never automatically roll back application code across unknown schema changes.
 
-Success requires the API and worker containers to report `healthy`, plus public `status: ok` and
-`commitSha` exactly equal to the deployed SHA.
+## Current status
 
-## Failure and rollback safety
-
-Before rebuilding, the helper tags the previous `aera-app:prod` image as
-`aera-app:rollback-<UTC timestamp>`. It deliberately does **not** automatically restore that image
-after a failed health check because the migration step may already have changed the database schema.
-
-On failure:
-
-1. Inspect `docker compose -f deploy/production/compose.yml ps` and service logs.
-2. Check migration/schema compatibility before restoring an older image.
-3. If rollback is safe, retag the preserved rollback image as `aera-app:prod` and recreate only
-   the application services.
-4. Re-check both internal service health and the public `/v1/health` response.
-
-Never claim a deploy complete until the public health payload reports the expected `commitSha`.
+Only local guardrails, tests, templates and a new Windows SSH identity are prepared.
+No dedicated VPS has been verified and nothing was deployed. Existing applications and server-side
+resources were not modified. See the audit for evidence and required provisioning information.

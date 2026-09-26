@@ -6,7 +6,7 @@ It contains only generated records and never reads tenant data, credentials or p
 ## Connection
 
 - Display name: `AERA Self Test`
-- Base URL: `https://aera-api.213-171-12-246.sslip.io/v1`
+- Base URL: `https://<VERIFIED_AERA_API_DOMAIN>/v1`
 - Auth: Bearer token
 - Token: any non-empty synthetic value, for example `aera-self-test`
 - Test path: `/self-test/orders`

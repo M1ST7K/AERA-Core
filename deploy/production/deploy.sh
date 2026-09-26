@@ -2,8 +2,8 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-COMPOSE_FILE="${AERA_COMPOSE_FILE:-$ROOT/deploy/production/compose.yml}"
-PUBLIC_HEALTH_URL="${AERA_PUBLIC_HEALTH_URL:-https://aera-api.213-171-12-246.sslip.io/v1/health}"
+COMPOSE_FILE="$ROOT/deploy/production/compose.yml"
+PUBLIC_HEALTH_URL=""
 WAIT_SECONDS="${AERA_DEPLOY_WAIT_SECONDS:-120}"
 
 fail() {
@@ -11,7 +11,7 @@ fail() {
   exit 1
 }
 
-for command_name in git docker curl; do
+for command_name in git docker curl node; do
   command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"
 done
 
@@ -32,7 +32,12 @@ fi
 sha="$head_sha"
 export AERA_BUILD_SHA="$sha"
 
-docker compose version >/dev/null
+# Fail closed before any Docker mutation, migration or HTTP request.
+PUBLIC_HEALTH_URL="$(node "$ROOT/deploy/production/isolation.mjs" "$ROOT")" || fail "dedicated infrastructure verification failed"
+# Pin every call to the local daemon; never inherit a remote Docker context.
+docker() { command docker --host unix:///var/run/docker.sock "$@"; }
+compose() { docker compose --project-name aera-production --env-file /dev/null -f "$COMPOSE_FILE" "$@"; }
+compose version >/dev/null
 [[ -f "$COMPOSE_FILE" ]] || fail "compose file not found: $COMPOSE_FILE"
 
 rollback_tag=""
@@ -43,14 +48,14 @@ if [[ -n "$old_image_id" ]]; then
   printf 'deploy: preserved previous image as %s\n' "$rollback_tag"
 fi
 printf 'deploy: building %s at %s\n' "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-docker compose -f "$COMPOSE_FILE" build --pull migrate
+compose build --pull migrate
 
 printf 'deploy: starting production stack\n'
-docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
+compose up -d --remove-orphans
 
 service_health() {
   local service="$1" container_id
-  container_id="$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)"
+  container_id="$(compose ps -q "$service" 2>/dev/null || true)"
   [[ -n "$container_id" ]] || return 0
   docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container_id" 2>/dev/null || true
 }
@@ -66,7 +71,7 @@ for ((attempt = 1; attempt <= attempts; attempt += 1)); do
   if [[ "$api_health" == "healthy" && "$worker_health" == "healthy" &&
     "$last_health" == *'"status":"ok"'* && "$last_health" == *"\"commitSha\":\"$sha\""* ]]; then
     printf 'deploy: api=healthy worker=healthy commitSha=%s\n' "$sha"
-    docker compose -f "$COMPOSE_FILE" ps
+    compose ps
     exit 0
   fi
   sleep 2
@@ -75,7 +80,7 @@ printf 'deploy: health did not converge to %s within %ss (api=%s worker=%s)\n' "
 if [[ -n "$last_health" ]]; then
   printf 'deploy: last health payload: %s\n' "$last_health" >&2
 fi
-docker compose -f "$COMPOSE_FILE" ps >&2 || true
+compose ps >&2 || true
 
 if [[ -n "$rollback_tag" ]]; then
   printf 'deploy: previous image is preserved as %s\n' "$rollback_tag" >&2
