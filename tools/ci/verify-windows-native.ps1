@@ -21,6 +21,30 @@ function Invoke-Checked {
   }
 }
 
+$cargoCommand = Get-Command cargo.exe -ErrorAction SilentlyContinue
+if (-not $cargoCommand) {
+  $driveRoot = [System.IO.Path]::GetPathRoot($root.Path)
+  $bootstrapCandidates = @(
+    $env:AERA_BUILD_ENV_CMD,
+    $(if ($driveRoot) { Join-Path $driveRoot 'AERA-tools\aera-build-env.cmd' })
+  ) | Where-Object { $_ -and (Test-Path $_) }
+
+  $bootstrap = $bootstrapCandidates | Select-Object -First 1
+  if ($bootstrap) {
+    & cmd.exe /d /s /c "call `"$bootstrap`" >nul && set" | ForEach-Object {
+      if ($_ -match '^([^=]+)=(.*)$') {
+        [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+      }
+    }
+    $cargoCommand = Get-Command cargo.exe -ErrorAction SilentlyContinue
+  }
+}
+
+if (-not $cargoCommand) {
+  throw 'cargo.exe was not found. Install Rust or set AERA_BUILD_ENV_CMD to a toolchain bootstrap .cmd.'
+}
+$cargo = $cargoCommand.Source
+
 $gitCommand = Get-Command git.exe -ErrorAction SilentlyContinue
 $gitCandidates = @(
   $(if ($gitCommand) { $gitCommand.Source }),
@@ -52,9 +76,9 @@ Invoke-Checked 'pnpm' @('--filter', '@aera/desktop', 'build')
 
 Push-Location 'apps/desktop/src-tauri'
 try {
-  Invoke-Checked 'cargo' @('fmt', '--check')
-  Invoke-Checked 'cargo' @('clippy', '--locked', '--all-targets', '--', '-D', 'warnings')
-  Invoke-Checked 'cargo' @('test', '--locked')
+  Invoke-Checked $cargo @('fmt', '--check')
+  Invoke-Checked $cargo @('clippy', '--locked', '--all-targets', '--', '-D', 'warnings')
+  Invoke-Checked $cargo @('test', '--locked')
 } finally {
   Pop-Location
 }
