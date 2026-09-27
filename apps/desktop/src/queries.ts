@@ -8,6 +8,14 @@ export const IN_FLIGHT: ReadonlySet<SyncUiState> = new Set(['queued', 'syncing']
 const POLL_MS = 2_000
 
 /** All server data goes through TanStack Query; the client computes no business metrics. */
+export function useIntegrationCatalog() {
+  return useQuery({
+    queryKey: ['integration-catalog'],
+    queryFn: () => api.integrationCatalog(),
+    staleTime: 5 * 60_000,
+  })
+}
+
 export function useDashboardLayout() {
   const { workspace } = useWorkspace()
   return useQuery({
