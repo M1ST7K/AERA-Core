@@ -4578,3 +4578,117 @@ button.source-type:not(:disabled):hover {
     display: none;
   }
 }
+
+
+/* Integration catalog extends the existing connections screen without changing its visual system. */
+.integration-catalog__toolbar {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(190px, 240px);
+  gap: 10px;
+}
+
+.integration-catalog__search,
+.integration-catalog__category {
+  width: 100%;
+  min-height: 40px;
+  padding: 9px 12px;
+  border: 1px solid var(--aera-border);
+  border-radius: 10px;
+  background: var(--aera-surface);
+  color: var(--aera-text);
+  font: inherit;
+}
+
+.integration-catalog__search:focus,
+.integration-catalog__category:focus {
+  outline: 2px solid var(--aera-accent-soft);
+  outline-offset: 1px;
+  border-color: var(--aera-accent);
+}
+
+.connector-catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.connector-catalog-card {
+  display: flex;
+  min-height: 164px;
+  flex-direction: column;
+  gap: 14px;
+  padding: 17px;
+  border: 1px solid var(--aera-border);
+  border-radius: 14px;
+  background: var(--aera-surface);
+  box-shadow: 0 6px 20px rgba(16, 24, 40, 0.03);
+}
+
+.connector-catalog-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.connector-catalog-card__head strong {
+  display: block;
+  font-size: 15px;
+}
+
+.connector-catalog-card__key {
+  margin-top: 3px;
+  color: var(--aera-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.connector-catalog-card__categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.connector-catalog-card__categories span,
+.connector-catalog-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--aera-bg);
+  color: var(--aera-muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.connector-catalog-status--production {
+  background: var(--aera-good-soft);
+  color: var(--aera-good);
+}
+
+.connector-catalog-status--beta,
+.connector-catalog-status--development {
+  background: var(--aera-accent-soft);
+  color: var(--aera-accent);
+}
+
+.connector-catalog-status--planned {
+  background: var(--aera-warn-soft);
+  color: var(--aera-warn);
+}
+
+.connector-catalog-card__foot {
+  display: flex;
+  min-height: 36px;
+  align-items: flex-end;
+  margin-top: auto;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+@media (max-width: 760px) {
+  .integration-catalog__toolbar {
+    grid-template-columns: 1fr;
+  }
+}
