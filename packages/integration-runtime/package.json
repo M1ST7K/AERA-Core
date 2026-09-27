@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./demo": "./src/demo.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"
@@ -12,7 +13,6 @@
   "dependencies": {
     "@aera/connector-aera-tracking": "workspace:*",
     "@aera/connector-generic-webhook": "workspace:*",
-    "@aera/connector-mock": "workspace:*",
     "@aera/connector-rest": "workspace:*",
     "@aera/connector-sdk": "workspace:*",
     "@aera/domain": "workspace:*",
@@ -20,6 +20,7 @@
     "@aera/semantic-layer": "workspace:*"
   },
   "devDependencies": {
+    "@aera/connector-mock": "workspace:*",
     "@aera/db": "workspace:*",
     "drizzle-orm": "^0.45.3"
   }

@@ -14,7 +14,8 @@ import {
 import { MemoryTenantStore, reprocessMapping, type WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace } from '@aera/semantic-layer'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DEMO_COMMERCE_REQUIRED_FIELDS, DEMO_MAPPINGS, IntegrationRuntime } from './index'
+import { DEMO_COMMERCE_REQUIRED_FIELDS, DEMO_MAPPINGS } from './demo'
+import { IntegrationRuntime } from './index'
 
 const NOW = new Date('2026-09-24T12:00:00.000Z')
 const PERIOD = { from: '2026-09-01T00:00:00.000Z', to: '2026-10-01T00:00:00.000Z' }

@@ -11,6 +11,9 @@ coverage/
 .tmp-chrome*/
 .local/
 artifacts/
+.ai/state/
+.ai/tasks/
+.ai/tmp/
 
 # Tauri / Rust
 apps/desktop/src-tauri/target/

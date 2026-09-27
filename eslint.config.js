@@ -131,7 +131,7 @@ export default tseslint.config(
     rules: { 'no-restricted-imports': 'off' },
   },
   {
-    files: ['**/*.test.ts', '**/*.test.tsx', 'scripts/**'],
+    files: ['**/*.test.ts', '**/*.test.tsx', 'tooling/**'],
     rules: { 'no-console': 'off' },
   },
 )

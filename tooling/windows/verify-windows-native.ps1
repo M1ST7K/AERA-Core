@@ -25,7 +25,7 @@ $cargoCommand = Get-Command cargo.exe -ErrorAction SilentlyContinue
 if (-not $cargoCommand) {
   $bootstrapCandidates = @(
     $env:AERA_BUILD_ENV_CMD,
-    (Join-Path $root.Path 'tools\windows\aera-build-env.cmd')
+    (Join-Path $root.Path 'tooling\windows\aera-build-env.cmd')
   ) | Where-Object { $_ -and (Test-Path $_) }
 
   $bootstrap = $bootstrapCandidates | Select-Object -First 1

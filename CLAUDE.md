@@ -1,8 +1,6 @@
 # CLAUDE.md
 
-All agent rules live in [AGENTS.md](AGENTS.md) — follow them exactly. Orchestration protocol and
-current state: [.ai/ORCHESTRATION.md](.ai/ORCHESTRATION.md), [.ai/STATE.json](.ai/STATE.json),
-[.ai/HANDOFF.md](.ai/HANDOFF.md).
+All agent rules live in [AGENTS.md](AGENTS.md) and [.ai/rules.md](.ai/rules.md).
 
 Quick reminders:
 

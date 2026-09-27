@@ -56,7 +56,7 @@ services:
     image: aera-app:prod
     build:
       context: ../..
-      dockerfile: deploy/Dockerfile
+      dockerfile: infra/docker/Dockerfile
       args:
         AERA_BUILD_SHA: ${AERA_BUILD_SHA:?set AERA_BUILD_SHA to the deployed Git commit}
     env_file: /etc/aera/aera.env

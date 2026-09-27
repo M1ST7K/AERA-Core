@@ -1,12 +1,12 @@
 import { ConnectorError } from '@aera/connector-sdk'
 import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
 import { enqueueSyncJob, MemoryTenantStore } from '@aera/ingestion'
+import { IntegrationRuntime } from '@aera/integration-runtime'
 import {
   DEMO_CONNECTIONS,
   DEMO_WORKSPACE_ID,
-  IntegrationRuntime,
   provisionDemoWorkspace,
-} from '@aera/integration-runtime'
+} from '@aera/integration-runtime/demo'
 import { describe, expect, it } from 'vitest'
 import { JobQueue } from './queue'
 import {

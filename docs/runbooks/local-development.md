@@ -1,9 +1,15 @@
 # Runbook: local development
 
+The repository owns source code and project-specific generated state. Keep shared Rust, MSVC,
+PostgreSQL binaries and the pnpm store outside `E:\AERA`. On this Windows workstation,
+`tooling/windows/aera-build-env.cmd` uses `E:\DevTools\Rust` and `E:\DevTools\MSVC` by default;
+set `AERA_DEVTOOLS` if those shared tools live elsewhere. Rust build output stays in ignored
+`.local/aera-target`. The pnpm default global store also stays outside the repository.
+
 ## Start
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm dev:api          # http://localhost:8787/v1, demo workspace preloaded
 pnpm tauri dev        # desktop window; Vite dev server on :1420
 ```
@@ -25,7 +31,7 @@ sync and executes manual syncs in-process, so the worker is optional locally.
 ## Checks before pushing
 
 ```bash
-pnpm format:check && pnpm check && pnpm test:contracts
+pnpm format:check && pnpm test:repo && pnpm check && pnpm test:contracts
 cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 

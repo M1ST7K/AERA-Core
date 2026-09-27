@@ -11,11 +11,7 @@ import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
   CredentialVault,
-  DEMO_CONNECTIONS,
-  DEMO_USER_ID,
-  DEMO_WORKSPACE_ID,
   IntegrationRuntime,
-  provisionDemoWorkspace,
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
@@ -38,6 +34,8 @@ export type BootstrapOptions = {
  * connector pipeline, and real accounts can be registered next to it.
  */
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
+  const { DEMO_CONNECTIONS, DEMO_USER_ID, DEMO_WORKSPACE_ID, provisionDemoWorkspace } =
+    await import('@aera/integration-runtime/demo')
   const now = options.now ?? (() => new Date())
   const vault = new CredentialVault(
     options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {},

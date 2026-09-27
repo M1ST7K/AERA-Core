@@ -6,7 +6,7 @@ import type {
   MeDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
-import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime'
+import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { bootstrapProductionApi, type ProductionApiConfig } from './bootstrap'
 import { ConfigError, loadApiConfig } from './config'

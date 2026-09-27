@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-COMPOSE_FILE="$ROOT/deploy/production/compose.yml"
+COMPOSE_FILE="$ROOT/infra/docker/compose.yml"
 PUBLIC_HEALTH_URL=""
 WAIT_SECONDS="${AERA_DEPLOY_WAIT_SECONDS:-120}"
 
@@ -33,7 +33,7 @@ sha="$head_sha"
 export AERA_BUILD_SHA="$sha"
 
 # Fail closed before any Docker mutation, migration or HTTP request.
-PUBLIC_HEALTH_URL="$(node "$ROOT/deploy/production/isolation.mjs" "$ROOT")" || fail "dedicated infrastructure verification failed"
+PUBLIC_HEALTH_URL="$(node "$ROOT/infra/isolation/isolation.mjs" "$ROOT")" || fail "dedicated infrastructure verification failed"
 # Pin every call to the local daemon; never inherit a remote Docker context.
 docker() { command docker --host unix:///var/run/docker.sock "$@"; }
 compose() { docker compose --project-name aera-production --env-file /dev/null -f "$COMPOSE_FILE" "$@"; }

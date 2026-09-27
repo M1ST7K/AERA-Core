@@ -6,7 +6,6 @@ import {
   createBuiltinConnectorRegistry,
   CredentialVault,
   IntegrationRuntime,
-  provisionDemoWorkspace,
 } from '@aera/integration-runtime'
 import { loadWorkerConfig } from './config'
 import { DurableSyncWorker, scheduleDurableSyncs } from './worker'
@@ -37,7 +36,10 @@ const runtime = new IntegrationRuntime({
   resolver: registry.resolve,
 })
 
-if (!production) await provisionDemoWorkspace(runtime, { now: new Date() })
+if (!production) {
+  const { provisionDemoWorkspace } = await import('@aera/integration-runtime/demo')
+  await provisionDemoWorkspace(runtime, { now: new Date() })
+}
 
 const worker = new DurableSyncWorker(runtime, 4, undefined, `${hostname()}:${process.pid}`)
 const startedAt = Date.now()

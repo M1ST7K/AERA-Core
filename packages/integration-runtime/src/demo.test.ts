@@ -1,7 +1,8 @@
 import { MemoryTenantStore } from '@aera/ingestion'
 import { analyzeWorkspace, defaultPeriods } from '@aera/semantic-layer'
 import { describe, expect, it } from 'vitest'
-import { DEMO_WORKSPACE_ID, IntegrationRuntime, provisionDemoWorkspace } from './index'
+import { DEMO_WORKSPACE_ID, provisionDemoWorkspace } from './demo'
+import { IntegrationRuntime } from './index'
 
 describe('demo workspace (blueprint §82)', () => {
   it('demonstrates 3 sources, trust badges, conflicts, attribution warning and a data quality issue', async () => {

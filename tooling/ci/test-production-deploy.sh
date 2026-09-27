@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-DEPLOY="$ROOT/deploy/production/deploy.sh"
+DEPLOY="$ROOT/infra/deploy/deploy.sh"
 FAKE_SHA="0123456789abcdef0123456789abcdef01234567"
 TEMP="$(mktemp -d)"
 BIN="$TEMP/bin"

@@ -5,7 +5,7 @@ import {
   validateInventory,
   validateIdentity,
   validateCompose,
-} from '../../deploy/production/isolation.mjs'
+} from '../../infra/isolation/isolation.mjs'
 
 const identity = () => ({
   dedicated: true,

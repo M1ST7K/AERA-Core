@@ -1,8 +1,7 @@
 # AGENTS.md — rules for coding agents
 
 Read this before changing anything. Architecture: [docs/architecture/overview.md](docs/architecture/overview.md).
-Decisions: [docs/adr/](docs/adr/README.md). Current state: [.ai/STATE.json](.ai/STATE.json),
-[.ai/HANDOFF.md](.ai/HANDOFF.md).
+Decisions: [docs/adr/](docs/adr/README.md). Durable agent guidance: [.ai/rules.md](.ai/rules.md).
 
 ## Hard rules
 
@@ -42,7 +41,7 @@ Decisions: [docs/adr/](docs/adr/README.md). Current state: [.ai/STATE.json](.ai/
   `@aera/connector-testkit` contract tests.
 - New metric → add to the semantic layer catalog and [docs/metrics/catalog.md](docs/metrics/catalog.md),
   with its trust class and unavailable conditions.
-- One logical change per commit. Update `.ai/STATE.json` and `.ai/HANDOFF.md` at the end of a task.
+- One logical change per commit. Keep mutable task state in ignored `.ai/state/` or `.ai/tasks/`.
 
 ## Code style
 

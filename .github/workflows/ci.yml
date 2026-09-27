@@ -1,9 +1,8 @@
 name: CI
 
-# GitHub-hosted runners are intentionally opt-in: this repository uses the billing-independent
-# local gate (pnpm verify:foundation) and an external commit status. Re-enable automatic hosted
-# CI only if GitHub-hosted billing becomes usable.
 on:
+  push:
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -43,6 +42,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
+      - run: pnpm test:repo
       - run: pnpm test:deploy-contract
       - run: pnpm lint
       - run: pnpm typecheck

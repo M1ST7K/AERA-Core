@@ -2,16 +2,17 @@
 set "AERA_ROOT=%~dp0..\.."
 for %%I in ("%AERA_ROOT%") do set "AERA_ROOT=%%~fI"
 set "AERA_LOCAL=%AERA_ROOT%\.local"
-set "RUSTUP_HOME=%AERA_LOCAL%\rustup"
-set "CARGO_HOME=%AERA_LOCAL%\cargo"
+if not defined AERA_DEVTOOLS set "AERA_DEVTOOLS=E:\DevTools"
+set "RUSTUP_HOME=%AERA_DEVTOOLS%\Rust\rustup"
+set "CARGO_HOME=%AERA_DEVTOOLS%\Rust\cargo"
 set "CARGO_TARGET_DIR=%AERA_LOCAL%\aera-target"
-set "AERA_MSVC_ROOT=%AERA_LOCAL%\VSBuildTools\VC\Tools\MSVC"
+set "AERA_MSVC_ROOT=%AERA_DEVTOOLS%\MSVC\VC\Tools\MSVC"
 set "AERA_MSVC_VERSION="
 for /f "delims=" %%V in ('dir /b /ad /o-n "%AERA_MSVC_ROOT%" 2^>nul') do (
   if not defined AERA_MSVC_VERSION set "AERA_MSVC_VERSION=%%V"
 )
 if not defined AERA_MSVC_VERSION (
-  echo AERA local MSVC toolchain not found under "%AERA_MSVC_ROOT%". 1>&2
+  echo AERA MSVC toolchain not found under "%AERA_MSVC_ROOT%". 1>&2
   exit /b 1
 )
 set "AERA_MSVC=%AERA_MSVC_ROOT%\%AERA_MSVC_VERSION%"

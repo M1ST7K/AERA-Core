@@ -29,7 +29,7 @@ flowchart LR
     API["apps/api (Hono)<br/>auth, membership, CORS,<br/>dashboard, webhooks, tracking intake"]
     WK["apps/worker<br/>scheduled sync, retries,<br/>dead-letter"]
     RT["@aera/integration-runtime<br/>composition root, credential vault"]
-    CN["connectors<br/>connector-mock, generic-webhook,<br/>aera-tracking (SDK + testkit)"]
+    CN["connectors<br/>generic-webhook, aera-tracking<br/>mock only in local demo"]
     ING["@aera/ingestion<br/>raw envelope → dedup → drift check →<br/>normalize → out-of-order-safe upsert"]
     SEM["@aera/semantic-layer"]
     ENG["identity graph → deterministic attribution →<br/>metrics (trust classes) → data quality → insights"]
@@ -53,13 +53,13 @@ flowchart LR
 
 ## Layers and dependency rules
 
-| Layer       | Packages                                                                                                           | May import                           |
-| ----------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| Domain      | `@aera/domain`                                                                                                     | nothing from `@aera/*`               |
-| Core engine | `ingestion`, `identity`, `attribution`, `metrics`, `data-quality`, `insights`, `semantic-layer`, `db`, `contracts` | domain, `connector-sdk`, each other  |
-| Connectors  | `connector-*`                                                                                                      | `connector-sdk`, domain              |
-| Composition | `integration-runtime`, `apps/api`, `apps/worker`                                                                   | everything                           |
-| Client      | `apps/desktop`, `@aera/ui`, `@aera/api-client`                                                                     | `contracts`, `api-client`, `ui` only |
+| Layer       | Packages                                                                                                           | May import                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| Domain      | `@aera/domain`                                                                                                     | nothing from `@aera/*`                             |
+| Core engine | `ingestion`, `identity`, `attribution`, `metrics`, `data-quality`, `insights`, `semantic-layer`, `db`, `contracts` | domain, `connector-sdk`, each other                |
+| Connectors  | `connector-*`                                                                                                      | `connector-sdk`, domain                            |
+| Composition | `integration-runtime`, `apps/api`, `apps/worker`                                                                   | server modules; mock only via the demo entry point |
+| Client      | `apps/desktop`, `@aera/ui`, `@aera/api-client`                                                                     | `contracts`, `api-client`, `ui` only               |
 
 The rules are enforced by `no-restricted-imports` in `eslint.config.js`. CI fails on a violation.
 

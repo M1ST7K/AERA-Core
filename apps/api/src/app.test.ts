@@ -6,7 +6,7 @@ import {
   OVERVIEW_WIDGET_LAYOUT_CONTRACTS,
   OVERVIEW_WIDGET_TYPES,
 } from '@aera/domain'
-import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID } from '@aera/integration-runtime'
+import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import type {
   ConnectionsDto,
   DashboardDto,

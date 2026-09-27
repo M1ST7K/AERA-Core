@@ -4,7 +4,7 @@
 # to also refuse a dirty worktree.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
 SHA="$(git rev-parse HEAD)"
@@ -32,6 +32,7 @@ else
 fi
 
 pnpm format:check
+pnpm test:repo
 pnpm lint
 pnpm typecheck
 pnpm test:deploy-contract

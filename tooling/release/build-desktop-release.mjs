@@ -1,4 +1,4 @@
-import { rejectForeign } from '../../deploy/production/isolation.mjs'
+import { rejectForeign } from '../../infra/isolation/isolation.mjs'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'

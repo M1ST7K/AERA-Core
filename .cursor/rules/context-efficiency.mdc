@@ -9,7 +9,7 @@ AERA is a pnpm monorepo. Do not repeatedly rediscover the entire repository.
 
 ## Default retrieval behavior
 
-- Read `.ai/TASK.md`, `.ai/STATE.json` and `.ai/HANDOFF.md` once at the start of a substantial task.
+- Read `AGENTS.md` and `.ai/rules.md` once at the start of a substantial task.
 - Re-read those files only when they changed or when a later decision specifically depends on them.
 - Never begin a scoped task with recursive reads of every app/package.
 - Never enumerate or inspect `node_modules`, build output, Rust `target`, generated migration metadata, binaries or caches.
@@ -75,7 +75,7 @@ Broaden beyond the initial scope only when:
 ## Large files
 
 Treat these as expensive context:
-- `.ai/HANDOFF.md`
+- project handoff notes in ignored `.ai/state/`
 - large UI pages such as `SourceWizard.tsx`
 - `packages/db/src/store.ts`
 - large acceptance/reliability tests

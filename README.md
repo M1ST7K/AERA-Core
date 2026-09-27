@@ -46,9 +46,13 @@ tracking). No real provider is connected yet.
 | `apps/worker`                  | Sync job queue with retries and dead letters                            |
 | `apps/tracking`                | Browser tracking snippet (`dist/aera.js`)                               |
 | `apps/desktop`                 | Tauri 2 + React Windows app (NSIS installer)                            |
+| `infra/`                       | Docker, nginx, deployment and infrastructure isolation                  |
+| `tooling/`                     | CI, release and Windows build automation                                |
 | `docs/`                        | ADRs, architecture, connectors, security, metrics, runbooks             |
 
-See [docs/architecture/overview.md](docs/architecture/overview.md) for the diagram and data flow.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the architecture entry point,
+[CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow, and
+[SECURITY.md](SECURITY.md) for security reporting.
 
 ## Quick start
 
@@ -56,7 +60,7 @@ Requirements: Node 22+, pnpm 10, Rust stable (for the desktop shell). On Linux, 
 `libwebkit2gtk-4.1-dev` and friends; on Windows, WebView2 (preinstalled on Windows 10/11).
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 cp .env.example .env          # optional, defaults work locally
 pnpm dev:api                  # API on http://localhost:8787/v1 with the demo workspace
 pnpm tauri dev                # desktop app (or `pnpm dev:desktop` for the browser at :1420)
@@ -72,6 +76,7 @@ refuses to start if either is missing; unknown `AERA_ENV` values are rejected. S
 | Script                                 | Purpose                                     |
 | -------------------------------------- | ------------------------------------------- |
 | `pnpm check`                           | lint + typecheck + tests                    |
+| `pnpm test:repo`                       | root, size and dependency boundary checks   |
 | `pnpm test` / `pnpm test:contracts`    | all tests / connector contract tests only   |
 | `pnpm format:check`                    | Prettier                                    |
 | `pnpm db:generate` / `pnpm db:migrate` | Drizzle migration generation / apply        |

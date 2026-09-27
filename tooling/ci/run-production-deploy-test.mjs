@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const script = join(root, 'tools', 'ci', 'test-production-deploy.sh')
+const script = join(root, 'tooling', 'ci', 'test-production-deploy.sh')
 
 const candidates =
   process.platform === 'win32'

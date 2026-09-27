@@ -5,6 +5,9 @@ dist
 build
 coverage
 .git
+.local
+artifacts
+.ai
 .github
 .pglite
 *.log

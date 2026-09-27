@@ -11,8 +11,8 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
 CONTEXT="aera/foundation-local"
-PUBLISH="${ROOT}/tools/ci/publish-commit-status.sh"
-VERIFY="${ROOT}/scripts/verify-foundation.sh"
+PUBLISH="${ROOT}/tooling/ci/publish-commit-status.sh"
+VERIFY="${ROOT}/tooling/ci/verify-foundation.sh"
 
 if ! type -P gh >/dev/null 2>&1; then
   echo "verify-and-status: gh CLI is not installed; no status was published" >&2

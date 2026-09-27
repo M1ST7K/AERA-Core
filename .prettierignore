@@ -7,4 +7,3 @@ apps/desktop/src-tauri/gen
 packages/db/migrations/meta
 # Owner-authored planning sources; preserved byte-for-byte.
 docs/product/PRICING.md
-.ai/TASK.md

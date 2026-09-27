@@ -255,7 +255,7 @@ export async function preflight(root) {
       '--env-file',
       '/dev/null',
       '-f',
-      `${root}/deploy/production/compose.yml`,
+      `${root}/infra/docker/compose.yml`,
       'config',
       '--format',
       'json',

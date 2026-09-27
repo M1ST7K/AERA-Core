@@ -11,7 +11,7 @@ The legacy server is denied, including its sslip hostname. There is no default p
 - Node.js 22+, Git, Docker Compose v2 and curl installed on that VPS.
 - Provider-console verification of VPS identity and exclusivity, followed by root-owned,
   non-group/world-writable `/etc/aera/isolation.json` completed from
-  `deploy/production/isolation.example.json`. The template deliberately fails validation.
+  `infra/isolation/isolation.example.json`. The template deliberately fails validation.
 - Fresh `/etc/aera/aera.env`, generated only for this VPS, root-owned and mode 0640 with group
   `aera-deploy`. Set `AERA_ENV=production`, a new `POSTGRES_PASSWORD` of at least 32
   characters, the matching `DATABASE_URL=postgresql://aera:<PASSWORD>@db:5432/aera`, and fresh
@@ -27,7 +27,7 @@ The legacy server is denied, including its sslip hostname. There is no default p
 As `aera-deploy`, inside the clean `/srv/aera` checkout at the reviewed commit:
 
 ```bash
-bash deploy/production/deploy.sh
+bash infra/deploy/deploy.sh
 ```
 
 The helper validates isolation BEFORE tagging, building, starting containers or running migrations.
