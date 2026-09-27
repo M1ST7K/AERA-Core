@@ -20,6 +20,7 @@ import type {
   FunnelDto,
   HealthDto,
   InsightsDto,
+  IntegrationCatalogDto,
   MeDto,
   RevenueDto,
   SourcesDto,
@@ -34,7 +35,7 @@ import {
   type WorkspaceRole,
 } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
-import type { IntegrationRuntime } from '@aera/integration-runtime'
+import { integrationCatalog, type IntegrationRuntime } from '@aera/integration-runtime'
 import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -491,6 +492,13 @@ export function createApp(options: ApiOptions) {
     return c.json<MeDto>({
       user: { id: userId, email: user?.email ?? null, displayName: user?.displayName ?? userId },
       workspaces,
+    })
+  })
+
+  app.get('/integrations/catalog', async (c) => {
+    await requireUser(c)
+    return c.json<IntegrationCatalogDto>({
+      providers: integrationCatalog().map((entry) => ({ ...entry })),
     })
   })
 

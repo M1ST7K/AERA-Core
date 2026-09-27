@@ -13,6 +13,7 @@ import type {
   DashboardLayoutResponseDto,
   DataQualityDto,
   InsightsDto,
+  IntegrationCatalogDto,
   MeDto,
   AuthSessionDto,
   HealthDto,
@@ -121,6 +122,22 @@ describe('api: auth and tenancy', () => {
     const me = (await (await get('/me')).json()) as MeDto
     expect(me.workspaces.map((w) => w.id)).toEqual([DEMO_WORKSPACE_ID])
     expect(me.workspaces[0]?.isDemo).toBe(true)
+  })
+
+  it('exposes an authenticated connector catalog without fake production claims', async () => {
+    const response = await get('/integrations/catalog')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as IntegrationCatalogDto
+    expect(body.providers.filter((item) => item.wave === 'phase1-business')).toHaveLength(20)
+    expect(body.providers.find((item) => item.providerKey === 'hubspot')).toMatchObject({
+      implementationStatus: 'planned',
+      connectable: false,
+      liveVerification: 'required',
+    })
+    expect(body.providers.find((item) => item.providerKey === 'aera-tracking')).toMatchObject({
+      implementationStatus: 'production',
+      connectable: true,
+    })
   })
 
   it('a workspace id without membership grants nothing', async () => {

@@ -355,6 +355,34 @@ export type ConnectionsDto = {
   connections: ConnectionDto[]
 }
 
+export type IntegrationCatalogEntryDto = {
+  providerKey: string
+  displayName: string
+  categories: ConnectionCategory[]
+  wave: 'builtin' | 'phase1-business' | 'phase1-observability'
+  implementationStatus: 'production' | 'beta' | 'development' | 'planned'
+  connectable: boolean
+  liveVerification: 'verified' | 'required' | 'not_applicable'
+  apiVersion: string | null
+  authMethods: string[]
+  supportedObjects: string[]
+  supportedMetrics: string[]
+  supportedDimensions: string[]
+  sync: {
+    initial: boolean
+    incremental: boolean
+    scheduled: boolean
+    manual: boolean
+    historicalBackfill: boolean
+    webhookTriggered: boolean
+  }
+  writeActionsEnabled: boolean
+  availabilityNotes: string[]
+  setupNotes: string[]
+}
+
+export type IntegrationCatalogDto = { providers: IntegrationCatalogEntryDto[] }
+
 export type FunnelStageDto = {
   key: 'sessions' | 'intents' | 'committed' | 'completed' | 'paid'
   value: number | null
