@@ -1,5 +1,5 @@
 import { Card, FunnelBars, MetricCard, TrustBadge, formatRatio, useI18n } from '@aera/ui'
-import { useFunnel } from '../queries'
+import { useConnections, useFunnel } from '../queries'
 import { useWorkspace } from '../state'
 import { PageHeader, QueryView } from './common'
 
@@ -14,6 +14,7 @@ export function FunnelPage() {
   const { t, locale } = useI18n()
   const { workspace } = useWorkspace()
   const query = useFunnel()
+  const connections = useConnections()
   return (
     <QueryView query={query}>
       {(d) => {
@@ -58,12 +59,24 @@ export function FunnelPage() {
 
             <div className="funnel-primary-grid">
               {primaryMetrics.map((m) => (
-                <MetricCard key={m.key} metric={m} currency={workspace.baseCurrency} compact />
+                <MetricCard
+                  key={m.key}
+                  metric={m}
+                  currency={workspace.baseCurrency}
+                  connections={connections.data?.connections}
+                  compact
+                />
               ))}
             </div>
             <div className="funnel-secondary-grid">
               {secondaryMetrics.map((m) => (
-                <MetricCard key={m.key} metric={m} currency={workspace.baseCurrency} compact />
+                <MetricCard
+                  key={m.key}
+                  metric={m}
+                  currency={workspace.baseCurrency}
+                  connections={connections.data?.connections}
+                  compact
+                />
               ))}
             </div>
           </div>

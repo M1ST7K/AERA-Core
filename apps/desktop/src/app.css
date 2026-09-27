@@ -941,10 +941,7 @@ a.aera-button.is-disabled {
 }
 
 .integration-section .aera-connection__caps {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  display: block;
 }
 
 .integration-section .aera-button--secondary {
@@ -2660,6 +2657,23 @@ a.aera-button.is-disabled {
 }
 
 @media (max-width: 1180px) {
+  .shell {
+    min-width: 0;
+  }
+
+  .sidebar {
+    overflow-y: auto;
+  }
+
+  .topbar-profile__copy {
+    display: none;
+  }
+
+  .topbar-profile {
+    min-width: 0;
+    flex: 0 0 auto;
+  }
+
   .overview-primary-grid,
   .overview-secondary-grid {
     grid-template-columns: 1fr;

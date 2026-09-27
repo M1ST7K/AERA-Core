@@ -76,7 +76,7 @@ export function OverviewGrid({
     <ResponsiveGrid
       className={`overview-layout-grid ${editMode ? 'is-editing' : ''}`}
       layouts={layouts}
-      breakpoints={{ xl: 1600, l: 1440, m: 1200, s: 1024, xs: 0 }}
+      breakpoints={{ xl: 1600, l: 1440, m: 1100, s: 720, xs: 0 }}
       cols={{ xl: 12, l: 12, m: 12, s: 12, xs: 1 }}
       rowHeight={32}
       margin={{ xl: [14, 14], l: [14, 14], m: [12, 12], s: [10, 10], xs: [10, 10] }}

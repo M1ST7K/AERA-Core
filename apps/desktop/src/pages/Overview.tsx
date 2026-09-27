@@ -1,7 +1,6 @@
 import { Card, EmptyState, Spinner, formatAgo, useI18n } from '@aera/ui'
 import type { UpdateDashboardLayoutDto } from '@aera/contracts'
 import type { OverviewWidgetType } from '@aera/domain'
-import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { useDashboard, useDashboardLayout, useRevenue, useSaveDashboardLayout } from '../queries'
@@ -19,7 +18,6 @@ import {
   updateWidgetConfig,
 } from '../overview/layout'
 import { WidgetConfigPanel, WidgetLibrary } from '../overview/panels'
-import { connectSelfTestSource } from '../self-test-source'
 
 function sameLayout(a: UpdateDashboardLayoutDto, b: UpdateDashboardLayoutDto): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
@@ -32,7 +30,6 @@ export function OverviewPage() {
   const revenue = useRevenue()
   const layoutQuery = useDashboardLayout()
   const saveLayout = useSaveDashboardLayout()
-  const queryClient = useQueryClient()
 
   const serverLayout = reconcileOverviewLayout(layoutQuery.data?.layout)
   const [draftLayout, setDraftLayout] = useState<UpdateDashboardLayoutDto>(() =>
@@ -47,8 +44,6 @@ export function OverviewPage() {
   const [feedback, setFeedback] = useState<string | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
   const [resetConfirm, setResetConfirm] = useState(false)
-  const [selfTestBusy, setSelfTestBusy] = useState(false)
-  const [selfTestError, setSelfTestError] = useState(false)
   const addWidgetRef = useRef<HTMLButtonElement>(null)
 
   const dirty = editMode && !sameLayout(draftLayout, baselineLayout)
@@ -94,23 +89,6 @@ export function OverviewPage() {
       setFeedback(t('overview.edit.saved'))
     } catch {
       setSaveFailed(true)
-    }
-  }
-
-  const connectTestData = async () => {
-    setSelfTestBusy(true)
-    setSelfTestError(false)
-    try {
-      await connectSelfTestSource(workspace.id)
-      await queryClient.invalidateQueries({ queryKey: ['connections', workspace.id] })
-      await queryClient.invalidateQueries({ queryKey: ['revenue', workspace.id] })
-      await queryClient.invalidateQueries({ queryKey: ['dashboard', workspace.id] })
-      await dashboardQuery.refetch()
-    } catch (error) {
-      console.error('[overview] self-test source activation failed', error)
-      setSelfTestError(true)
-    } finally {
-      setSelfTestBusy(false)
     }
   }
 
@@ -164,30 +142,13 @@ export function OverviewPage() {
             action={
               workspace.role !== 'viewer' ? (
                 <div className="overview-empty-actions">
-                  <button
-                    type="button"
-                    className="aera-button"
-                    disabled={selfTestBusy}
-                    onClick={() => void connectTestData()}
-                    data-testid="overview-connect-self-test"
-                  >
-                    {selfTestBusy
-                      ? t('overview.empty.testConnecting')
-                      : t('overview.empty.testConnect')}
-                  </button>
                   <Link
                     to="/integrations/new"
-                    className="aera-button aera-button--secondary"
+                    className="aera-button"
                     data-testid="overview-add-source"
                   >
                     {t('integrations.addSource')}
                   </Link>
-                  <small>{t('overview.empty.testHint')}</small>
-                  {selfTestError && (
-                    <span className="form-error" role="alert">
-                      {t('overview.empty.testFailed')}
-                    </span>
-                  )}
                 </div>
               ) : undefined
             }

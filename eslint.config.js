@@ -39,6 +39,8 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/dist/**',
       '**/coverage/**',
+      '.local/**',
+      'artifacts/**',
       'apps/desktop/src-tauri/**',
       'packages/db/migrations/**',
     ],

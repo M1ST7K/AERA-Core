@@ -38,10 +38,12 @@ export function MetricCard({
   metric,
   currency,
   compact = false,
+  connections = [],
 }: {
   metric: MetricDto
   currency: string
   compact?: boolean
+  connections?: ConnectionDto[] | undefined
 }) {
   const { t, locale } = useI18n()
   const change = formatChange(metric.change, locale)
@@ -53,6 +55,34 @@ export function MetricCard({
         : metric.change > 0
   const hintKey = `metric.hint.${metric.key}`
   const hint = t(hintKey)
+  const sourceNames = [
+    ...new Set(
+      metric.provenance.map(
+        ({ connectionId }) =>
+          connections.find((connection) => connection.id === connectionId)?.displayName ??
+          t('metric.details.sourceUnknown'),
+      ),
+    ),
+  ]
+  const synthetic = metric.provenance.some(({ connectionId }) =>
+    connections
+      .find((connection) => connection.id === connectionId)
+      ?.displayName.startsWith('AERA Self-Test'),
+  )
+  const freshnessMinutes =
+    metric.dataFreshnessSeconds === null
+      ? null
+      : Math.max(0, Math.round(metric.dataFreshnessSeconds / 60))
+  const freshness =
+    freshnessMinutes === null
+      ? t('metric.details.freshnessUnknown')
+      : freshnessMinutes < 1
+        ? t('time.justNow')
+        : freshnessMinutes < 60
+          ? t('time.minutes', { n: freshnessMinutes })
+          : freshnessMinutes < 2880
+            ? t('time.hours', { n: Math.round(freshnessMinutes / 60) })
+            : t('time.days', { n: Math.round(freshnessMinutes / 1440) })
   return (
     <div
       className={cx('aera-metric', compact && 'aera-metric--compact')}
@@ -89,6 +119,30 @@ export function MetricCard({
           <span className="aera-muted">· {formatRatio(metric.coverage, locale, 0)}</span>
         )}
       </div>
+      {synthetic && <span className="aera-metric__synthetic">{t('metric.details.synthetic')}</span>}
+      <details className="aera-metric__details">
+        <summary>{t('metric.details.title')}</summary>
+        <dl>
+          <div>
+            <dt>{t('metric.details.sources')}</dt>
+            <dd>{sourceNames.length ? sourceNames.join(', ') : t('metric.details.noSources')}</dd>
+          </div>
+          <div>
+            <dt>{t('metric.details.freshness')}</dt>
+            <dd>{freshness}</dd>
+          </div>
+          <div>
+            <dt>{t('metric.details.trust')}</dt>
+            <dd>{t(`trust.${metric.trust}`)}</dd>
+          </div>
+          {metric.unavailableReason && (
+            <div>
+              <dt>{t('metric.details.reason')}</dt>
+              <dd>{t(`unavailable.${metric.unavailableReason}`)}</dd>
+            </div>
+          )}
+        </dl>
+      </details>
     </div>
   )
 }
@@ -326,9 +380,10 @@ export function ConnectionCard({
         </div>
       </dl>
       {caps.length > 0 && (
-        <div className="aera-connection__caps">
-          <span className="aera-muted">{t('integrations.capabilities')}:</span> {caps.join(', ')}
-        </div>
+        <details className="aera-connection__caps">
+          <summary>{t('integrations.capabilities')}</summary>
+          <p>{caps.join(', ')}</p>
+        </details>
       )}
       {onSync && (
         <button

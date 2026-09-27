@@ -34,7 +34,11 @@ export function RevenuePage() {
             <div className="revenue-hero-grid">
               <div className="revenue-hero-metric">
                 {paidMetric ? (
-                  <MetricCard metric={paidMetric} currency={d.currency} />
+                  <MetricCard
+                    metric={paidMetric}
+                    currency={d.currency}
+                    connections={connections.data?.connections}
+                  />
                 ) : (
                   <Card>
                     <EmptyState title={t('unavailable.INSUFFICIENT_DATA')} />
@@ -63,7 +67,12 @@ export function RevenuePage() {
             {primarySupportMetrics.length > 0 && (
               <div className="revenue-primary-support">
                 {primarySupportMetrics.map((m) => (
-                  <MetricCard key={m.key} metric={m} currency={d.currency} />
+                  <MetricCard
+                    key={m.key}
+                    metric={m}
+                    currency={d.currency}
+                    connections={connections.data?.connections}
+                  />
                 ))}
               </div>
             )}
@@ -71,7 +80,13 @@ export function RevenuePage() {
             {secondaryMetrics.length > 0 && (
               <div className="revenue-secondary-grid">
                 {secondaryMetrics.map((m) => (
-                  <MetricCard key={m.key} metric={m} currency={d.currency} compact />
+                  <MetricCard
+                    key={m.key}
+                    metric={m}
+                    currency={d.currency}
+                    connections={connections.data?.connections}
+                    compact
+                  />
                 ))}
               </div>
             )}

@@ -31,6 +31,8 @@
     "verify:foundation:status": "bash tools/ci/verify-and-status.sh --release",
     "verify:windows-native": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci/verify-windows-native.ps1",
     "verify:windows-native:release": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci/verify-windows-native.ps1 -Release",
+    "clean:local": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows/clean-local.ps1",
+    "clean:local:dry": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows/clean-local.ps1 -DryRun",
     "test:isolation": "node --test tools/ci/isolation.test.mjs"
   },
   "devDependencies": {

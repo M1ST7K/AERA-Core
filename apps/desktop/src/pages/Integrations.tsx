@@ -27,13 +27,8 @@ export function IntegrationsPage() {
                 {workspace.expectedBusinessSources !== null &&
                   ` · ${t('integrations.planned', { count: workspace.expectedBusinessSources })}`}
               </span>
-              {canManage && !workspace.isDemo && (
-                <Link
-                  to="/integrations/new"
-                  className={`aera-button${full ? ' is-disabled' : ''}`}
-                  disabled={full}
-                  data-testid="add-source"
-                >
+              {canManage && !workspace.isDemo && !full && (
+                <Link to="/integrations/new" className="aera-button" data-testid="add-source">
                   {t('integrations.addSource')}
                 </Link>
               )}

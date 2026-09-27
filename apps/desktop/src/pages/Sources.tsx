@@ -1,6 +1,6 @@
 import { Card, MetricCard, channelLabel, formatRatio, useI18n } from '@aera/ui'
 import { useState } from 'react'
-import { useSources } from '../queries'
+import { useConnections, useSources } from '../queries'
 import { useWorkspace } from '../state'
 import { PageHeader, QueryView, SourcesTable } from './common'
 
@@ -10,6 +10,7 @@ export function SourcesPage() {
   const { t, locale } = useI18n()
   const { workspace } = useWorkspace()
   const query = useSources()
+  const connections = useConnections()
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<ChannelSort>('revenue')
 
@@ -37,12 +38,20 @@ export function SourcesPage() {
           <div className="page channels-page">
             <PageHeader title={t('nav.sources')} />
             <div className="channels-summary-row">
-              <MetricCard metric={d.coverage} currency={workspace.baseCurrency} />
+              <MetricCard
+                metric={d.coverage}
+                currency={workspace.baseCurrency}
+                connections={connections.data?.connections}
+              />
               <div className="channels-summary-copy">
                 <span>{t('sources.coverageTitle')}</span>
                 <strong>{formatRatio(d.coverage.value, locale, 0)}</strong>
                 <p>
-                  {t('sources.coverageNote', { percent: formatRatio(d.coverage.value, locale, 0) })}
+                  {d.coverage.value === null
+                    ? t('sources.coverageUnavailable')
+                    : t('sources.coverageNote', {
+                        percent: formatRatio(d.coverage.value, locale, 0),
+                      })}
                 </p>
               </div>
             </div>

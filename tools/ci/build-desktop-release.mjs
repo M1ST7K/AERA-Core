@@ -1,8 +1,9 @@
 import { rejectForeign } from '../../deploy/production/isolation.mjs'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const rawApiUrl = process.env.VITE_AERA_API_URL?.trim()
@@ -106,3 +107,33 @@ try {
 
 if (result.error) throw result.error
 if (result.status !== 0) process.exit(result.status ?? 1)
+
+const hashFile = (path) =>
+  createHash('sha256').update(readFileSync(path)).digest('hex').toUpperCase()
+const configuredTarget = process.env.CARGO_TARGET_DIR?.trim()
+const targetDir = configuredTarget
+  ? isAbsolute(configuredTarget)
+    ? configuredTarget
+    : resolve(desktopDir, configuredTarget)
+  : join(desktopDir, 'src-tauri', 'target')
+const releaseDir = join(targetDir, 'release')
+const releaseExe = join(releaseDir, 'aera-desktop.exe')
+const nsisDir = join(releaseDir, 'bundle', 'nsis')
+const setup = existsSync(nsisDir)
+  ? readdirSync(nsisDir)
+      .filter((name) => name.toLowerCase().endsWith('-setup.exe'))
+      .sort()
+      .at(-1)
+  : undefined
+
+if (existsSync(releaseExe)) {
+  process.stdout.write(
+    `build:desktop:release final-exe path=${releaseExe} sha256=${hashFile(releaseExe)}\n`,
+  )
+}
+if (setup) {
+  const setupPath = join(nsisDir, setup)
+  process.stdout.write(
+    `build:desktop:release installer path=${setupPath} sha256=${hashFile(setupPath)}\n`,
+  )
+}

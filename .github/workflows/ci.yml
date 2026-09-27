@@ -43,6 +43,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
+      - run: pnpm test:deploy-contract
       - run: pnpm lint
       - run: pnpm typecheck
       - name: Tests (PGlite, memory and real PostgreSQL race suite)

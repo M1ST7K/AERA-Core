@@ -23,10 +23,9 @@ function Invoke-Checked {
 
 $cargoCommand = Get-Command cargo.exe -ErrorAction SilentlyContinue
 if (-not $cargoCommand) {
-  $driveRoot = [System.IO.Path]::GetPathRoot($root.Path)
   $bootstrapCandidates = @(
     $env:AERA_BUILD_ENV_CMD,
-    $(if ($driveRoot) { Join-Path $driveRoot 'AERA-tools\aera-build-env.cmd' })
+    (Join-Path $root.Path 'tools\windows\aera-build-env.cmd')
   ) | Where-Object { $_ -and (Test-Path $_) }
 
   $bootstrap = $bootstrapCandidates | Select-Object -First 1

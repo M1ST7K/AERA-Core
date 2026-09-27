@@ -5,7 +5,8 @@ export const ru = {
   'app.demoBanner': 'Демо-пространство: все данные вымышлены и сгенерированы для примера.',
   'app.loading': 'Загрузка…',
   'app.retry': 'Повторить',
-  'app.search': 'Поиск по разделам…',
+  'app.search': 'Перейти к разделу…',
+  'app.searchEmpty': 'Раздел не найден',
   'app.apiUnavailable.title': 'Сервер AERA недоступен',
   'app.apiUnavailable.body':
     'Не удалось подключиться к {url}. Проверьте подключение к сети или запустите локальный API.',
@@ -124,6 +125,10 @@ export const ru = {
   'sources.count': 'Каналов: {count}',
   'sources.coverageNote':
     'Источник известен для {percent} оплаченной выручки. Остальное показано отдельной строкой.',
+  'sources.coverageUnavailable':
+    'Покрытие пока недоступно. Подключите данные об оплатах и источниках обращений.',
+  'workspace.syntheticDataWarning':
+    'В этом пространстве есть AERA Self-Test. Показатели могут содержать синтетические данные и не подходят для бизнес-решений.',
 
   'revenue.title': 'Выручка',
   'revenue.daily': 'Оплаты по дням',
@@ -141,8 +146,10 @@ export const ru = {
 
   'customers.title': 'Клиенты',
   'customers.profileTitle': 'Карточки клиентов',
-  'customers.note':
-    'Карточки клиентов появятся после подключения источника с данными о клиентах. Сейчас показаны агрегированные показатели.',
+  'customers.noteAggregated':
+    'Агрегированная метрика доступна, но список отдельных клиентов этот экран пока не показывает.',
+  'customers.noteEmpty':
+    'Подключите источник с данными о клиентах, чтобы увидеть показатели. Список отдельных клиентов пока недоступен.',
 
   'insights.title': 'Инсайты',
   'insights.workspaceHint':
@@ -184,6 +191,8 @@ export const ru = {
   'dq.openConnection': 'Открыть подключение',
   'dq.noMetricImpact': 'Нет прямого влияния на метрику',
   'dq.empty': 'Проблем с данными не обнаружено.',
+  'dq.noSources': 'Нет данных для проверки',
+  'dq.noSourcesBody': 'Подключите бизнес-источник, чтобы AERA могла оценить качество данных.',
   'dq.coverage': 'Покрытие атрибуции',
   'dq.coverage.normal': 'в норме',
   'dq.coverage.warning': 'ниже рекомендуемого',
@@ -291,6 +300,10 @@ export const ru = {
   'settings.api': 'Сервер',
   'settings.connection': 'Подключение к AERA',
   'settings.connectionActive': 'Подключено',
+  'settings.apiConnection': 'Доступность сервера AERA',
+  'settings.apiAvailable': 'Сервер отвечает',
+  'settings.apiUnavailable': 'Сервер недоступен',
+  'settings.disableAccountFailed': 'Не удалось отключить аккаунт. Повторите попытку.',
   'settings.browserClient': 'Браузерная версия',
   'settings.security':
     'Ключи доступа к вашим системам хранятся только на сервере в зашифрованном виде и никогда не попадают в приложение.',
@@ -769,15 +782,39 @@ export const ru = {
   'field.ADDRESS_NOT_ALLOWED': 'Этот адрес нельзя вызывать.',
 
   'sourceManagement.title': 'Управление источником',
+  'metric.details.title': 'Источник и качество',
+  'metric.details.sources': 'Источники',
+  'metric.details.noSources': 'Нет подключённого источника',
+  'metric.details.sourceUnknown': 'Название источника недоступно',
+  'metric.details.freshness': 'Последнее обновление',
+  'metric.details.freshnessUnknown': 'Время обновления неизвестно',
+  'metric.details.trust': 'Достоверность',
+  'metric.details.reason': 'Причина',
+  'metric.details.synthetic': 'Возможны тестовые данные',
   'sourceManagement.openEditor': 'Изменить параметры подключения',
   'sourceManagement.openEditorHint':
     'URL, авторизация, ресурсы и служебные заголовки. Секреты остаются скрыты.',
   'sourceManagement.resources': 'Ресурсы REST API',
+  'sourceManagement.resourceKey': 'Ключ ресурса',
+  'sourceManagement.externalId': 'Поле внешнего ID',
+  'sourceManagement.createdAt': 'Поле даты создания',
+  'sourceManagement.updatedAt': 'Поле даты обновления',
+  'sourceManagement.updatedSince': 'Параметр изменений с даты',
+  'sourceManagement.timeout': 'Тайм-аут, мс',
+  'sourceManagement.firstPage': 'Первая страница',
+  'sourceManagement.advancedResource': 'Дополнительные поля ресурса',
+  'sourceManagement.resourceRequired':
+    'Заполните ключ, путь и поле внешнего ID для каждого ресурса.',
+  'sourceManagement.identityLocked':
+    'Ключ и тип уже синхронизированного ресурса изменить нельзя. Для другой сущности создайте новое подключение.',
   'sourceManagement.headersHint':
     'Сохранённые значения заголовков скрыты. Сейчас настроены: {names}. Оставьте поле пустым, чтобы сохранить их без изменений, или укажите полный JSON для замены.',
   'sourceManagement.secretHint':
     'Секреты не отображаются после сохранения. Заполните поля только для ротации или при смене типа авторизации.',
   'sourceManagement.saveConfig': 'Сохранить конфигурацию',
+  'sourceManagement.historyImpact':
+    'Я понимаю: изменение пути или полей идентификации может изменить данные и показатели после повторной синхронизации. Перед сохранением нужно сверить источник и сопоставление.',
+  'sourceManagement.impactRequired': 'Подтвердите влияние изменения на данные и показатели.',
   'sourceManagement.rotateCredentials': 'Обновить доступ',
   'sourceManagement.recover': 'Проверить и восстановить',
   'sourceManagement.disconnect': 'Отключить источник',

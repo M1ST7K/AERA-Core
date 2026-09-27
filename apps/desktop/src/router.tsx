@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-router'
 import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import { getSessionState, logout, subscribeSession } from './api'
+import { useConnections } from './queries'
 import { OverviewPage } from './pages/Overview'
 import { PERIOD_OPTIONS, useWorkspace, type PeriodDays } from './state'
 
@@ -92,7 +93,14 @@ function Layout() {
   const navigate = useNavigate()
   const { workspace, workspaces, selectWorkspace, days, setDays } = useWorkspace()
   const session = useSyncExternalStore(subscribeSession, getSessionState)
+  const connections = useConnections()
   const [search, setSearch] = useState('')
+  const [searchFocused, setSearchFocused] = useState(false)
+  const searchMatches = search.trim()
+    ? NAV.filter((item) =>
+        t(item.key).toLocaleLowerCase('ru').includes(search.trim().toLocaleLowerCase('ru')),
+      )
+    : []
 
   const submitSearch = (event: FormEvent) => {
     event.preventDefault()
@@ -102,6 +110,7 @@ function Layout() {
     if (match) {
       void navigate({ to: match.to })
       setSearch('')
+      setSearchFocused(false)
     }
   }
 
@@ -113,6 +122,49 @@ function Layout() {
   return (
     <div className="shell" data-theme="pearl">
       <aside className="sidebar aera-pearl-surface liquid-glass liquid-glass--sidebar">
+        <svg
+          className="sidebar__liquid-art"
+          viewBox="0 0 220 900"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="sidebar-liquid-ribbon" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0" stopColor="#a7b8ff" stopOpacity="0.58" />
+              <stop offset="0.42" stopColor="#d5c5ff" stopOpacity="0.35" />
+              <stop offset="1" stopColor="#a8e4ff" stopOpacity="0.12" />
+            </linearGradient>
+            <linearGradient id="sidebar-liquid-glint" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0" stopColor="#ffffff" stopOpacity="0.12" />
+              <stop offset="0.55" stopColor="#ffffff" stopOpacity="0.82" />
+              <stop offset="1" stopColor="#ffffff" stopOpacity="0.16" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M-65 900C-30 730 2 655 48 553c43-96 124-153 181-298l55 645Z"
+            fill="url(#sidebar-liquid-ribbon)"
+          />
+          <path
+            d="M-36 900C-5 736 29 660 69 559c42-106 119-173 175-310"
+            fill="none"
+            stroke="url(#sidebar-liquid-glint)"
+            strokeWidth="2.5"
+          />
+          <path
+            d="M-9 900c27-144 59-226 94-318 44-117 112-190 159-311"
+            fill="none"
+            stroke="url(#sidebar-liquid-glint)"
+            strokeWidth="1.4"
+            opacity="0.75"
+          />
+          <path
+            d="M20 900c29-129 54-215 87-300 41-107 96-184 137-298"
+            fill="none"
+            stroke="url(#sidebar-liquid-glint)"
+            strokeWidth="1"
+            opacity="0.56"
+          />
+        </svg>
         <div className="brand">
           <span className="brand__mark" aria-hidden="true">
             <i className="brand__diamond brand__diamond--a" />
@@ -169,22 +221,58 @@ function Layout() {
               <span>{workspace.name}</span>
             )}
           </div>
-          <form
-            className="topbar-search liquid-glass liquid-glass--search"
-            onSubmit={submitSearch}
-            role="search"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="11" cy="11" r="6.5" />
-              <path d="m16 16 4 4" />
-            </svg>
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t('app.search')}
-              aria-label={t('app.search')}
-            />
-          </form>
+          <div className="topbar-search-wrap">
+            <form
+              className="topbar-search liquid-glass liquid-glass--search"
+              onSubmit={submitSearch}
+              role="search"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5" />
+                <path d="m16 16 4 4" />
+              </svg>
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => window.setTimeout(() => setSearchFocused(false), 120)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearch('')
+                    setSearchFocused(false)
+                  }
+                }}
+                placeholder={t('app.search')}
+                aria-label={t('app.search')}
+                aria-controls="section-search-results"
+                aria-expanded={searchFocused && search.trim().length > 0}
+              />
+            </form>
+            {searchFocused && search.trim() && (
+              <div className="topbar-search-results" id="section-search-results" role="listbox">
+                {searchMatches.length ? (
+                  searchMatches.map((item) => (
+                    <button
+                      key={item.to}
+                      type="button"
+                      role="option"
+                      aria-selected="false"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        void navigate({ to: item.to })
+                        setSearch('')
+                        setSearchFocused(false)
+                      }}
+                    >
+                      {t(item.key)}
+                    </button>
+                  ))
+                ) : (
+                  <span>{t('app.searchEmpty')}</span>
+                )}
+              </div>
+            )}
+          </div>
           <label className="period">
             <span className="period__icon" aria-hidden="true">
               ▣
@@ -224,6 +312,14 @@ function Layout() {
         </header>
         <main className="content">
           {workspace.isDemo && <DemoBanner />}
+          {!workspace.isDemo &&
+            connections.data?.connections.some((connection) =>
+              connection.displayName.startsWith('AERA Self-Test'),
+            ) && (
+              <div className="synthetic-data-banner" role="status">
+                {t('workspace.syntheticDataWarning')}
+              </div>
+            )}
           <Outlet />
         </main>
       </div>

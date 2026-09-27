@@ -1,11 +1,12 @@
 import { Card, EmptyState, SeverityBadge, formatAgo, formatRatio, useI18n } from '@aera/ui'
 import { Link } from '@tanstack/react-router'
-import { useDataQuality } from '../queries'
+import { useConnections, useDataQuality } from '../queries'
 import { PageHeader, QueryView } from './common'
 
 export function DataQualityPage() {
   const { t, locale } = useI18n()
   const query = useDataQuality()
+  const connections = useConnections()
 
   return (
     <QueryView query={query}>
@@ -48,7 +49,14 @@ export function DataQualityPage() {
 
             {d.issues.length === 0 ? (
               <Card>
-                <EmptyState title={t('dq.empty')} />
+                <EmptyState
+                  title={t(
+                    connections.data?.businessSlots.used === 0 ? 'dq.noSources' : 'dq.empty',
+                  )}
+                  {...(connections.data?.businessSlots.used === 0
+                    ? { body: t('dq.noSourcesBody') }
+                    : {})}
+                />
               </Card>
             ) : (
               <Card className="dq-issues-card">

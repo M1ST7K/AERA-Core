@@ -1,5 +1,5 @@
 import { Card, MetricCard, useI18n } from '@aera/ui'
-import { useRevenue } from '../queries'
+import { useConnections, useRevenue } from '../queries'
 import { PageHeader, QueryView } from './common'
 
 const CUSTOMER_METRICS = new Set([
@@ -11,6 +11,7 @@ const CUSTOMER_METRICS = new Set([
 export function CustomersPage() {
   const { t } = useI18n()
   const query = useRevenue()
+  const connections = useConnections()
   return (
     <QueryView query={query}>
       {(d) => (
@@ -20,7 +21,12 @@ export function CustomersPage() {
             {d.metrics
               .filter((m) => CUSTOMER_METRICS.has(m.key))
               .map((m) => (
-                <MetricCard key={m.key} metric={m} currency={d.currency} />
+                <MetricCard
+                  key={m.key}
+                  metric={m}
+                  currency={d.currency}
+                  connections={connections.data?.connections}
+                />
               ))}
           </div>
           <Card className="customer-placeholder">
@@ -29,7 +35,11 @@ export function CustomersPage() {
             </div>
             <div>
               <h2>{t('customers.profileTitle')}</h2>
-              <p>{t('customers.note')}</p>
+              <p>
+                {d.metrics.some((metric) => metric.key === 'customers' && metric.value !== null)
+                  ? t('customers.noteAggregated')
+                  : t('customers.noteEmpty')}
+              </p>
             </div>
           </Card>
         </div>

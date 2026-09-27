@@ -1,6 +1,6 @@
 import { ApiError } from '@aera/api-client'
 import { Card, useI18n } from '@aera/ui'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api, disableAccount } from '../api'
 import { hasSecureStore } from '../secure-store'
@@ -19,11 +19,19 @@ export function SettingsPage() {
   const { t } = useI18n()
   const { workspace } = useWorkspace()
   const client = useQueryClient()
+  const apiHealth = useQuery({
+    queryKey: ['api-health'],
+    queryFn: () => api.health(),
+    retry: 0,
+    refetchInterval: 30_000,
+  })
   const [version, setVersion] = useState<string | null>(null)
   const [expected, setExpected] = useState(workspace.expectedBusinessSources ?? 1)
   const [error, setError] = useState<string | undefined>()
   const [saved, setSaved] = useState(false)
   const [disabling, setDisabling] = useState(false)
+  const [disableConfirm, setDisableConfirm] = useState(false)
+  const [disableError, setDisableError] = useState(false)
   useEffect(() => {
     void appVersion()
       .then(setVersion)
@@ -118,10 +126,17 @@ export function SettingsPage() {
         <Card className="settings-card" title={t('settings.appTitle')}>
           <dl className="settings-tech-list">
             <div>
-              <dt>{t('settings.connection')}</dt>
+              <dt>{t('settings.apiConnection')}</dt>
               <dd className="settings-connection-state">
-                <span className="settings-security-dot" aria-hidden="true" />
-                {t('settings.connectionActive')}
+                <span
+                  className={`settings-security-dot${apiHealth.isError ? ' is-danger' : ''}`}
+                  aria-hidden="true"
+                />
+                {apiHealth.isPending
+                  ? t('app.loading')
+                  : apiHealth.isError
+                    ? t('settings.apiUnavailable')
+                    : t('settings.apiAvailable')}
               </dd>
             </div>
             <div>
@@ -143,15 +158,57 @@ export function SettingsPage() {
             className="aera-button aera-button--danger"
             disabled={disabling}
             onClick={() => {
-              if (!window.confirm(t('settings.disableAccountConfirm'))) return
-              setDisabling(true)
-              void disableAccount().catch(() => setDisabling(false))
+              setDisableError(false)
+              setDisableConfirm(true)
             }}
             data-testid="disable-account"
           >
             {t('settings.disableAccount')}
           </button>
+          {disableError && (
+            <p className="form-error" role="alert">
+              {t('settings.disableAccountFailed')}
+            </p>
+          )}
         </Card>
+      )}
+      {disableConfirm && (
+        <div className="overview-confirm-backdrop" role="presentation">
+          <div
+            className="overview-confirm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="disable-account-title"
+          >
+            <h2 id="disable-account-title">{t('settings.disableAccount')}</h2>
+            <p>{t('settings.disableAccountConfirm')}</p>
+            <div>
+              <button
+                type="button"
+                className="aera-button aera-button--secondary"
+                disabled={disabling}
+                onClick={() => setDisableConfirm(false)}
+              >
+                {t('overview.edit.cancel')}
+              </button>
+              <button
+                type="button"
+                className="aera-button aera-button--danger"
+                disabled={disabling}
+                onClick={() => {
+                  setDisabling(true)
+                  void disableAccount().catch(() => {
+                    setDisabling(false)
+                    setDisableConfirm(false)
+                    setDisableError(true)
+                  })
+                }}
+              >
+                {disabling ? t('app.loading') : t('settings.disableAccount')}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

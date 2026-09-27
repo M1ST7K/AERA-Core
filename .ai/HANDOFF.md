@@ -1,5 +1,37 @@
 # Handoff
 
+## Timeweb AERA VPS — 2026-09-26
+
+User authorized a replacement in SPB-3 at 1,575 RUB/month. `aera-spb-01`
+(ID `9203861`, IPv4 `83.222.9.76`) was ordered with Ubuntu 24.04,
+1 vCPU, 2 GB RAM, 30 GB NVMe, public IPv4, and the AERA-only SSH public key.
+It also reached provider status **Ошибка при запуске**; SSH host key scan closed
+before key exchange. For a short time finance listed both servers at **2,915
+RUB/month**. During subsequent browser checks a deletion notice appeared for
+`aera-spb-01` and it disappeared from both server and paid-service lists. Finance
+returned to **1,340 RUB/month** for the Amsterdam server, with 1,339 RUB balance.
+The user explicitly chose to keep the Amsterdam server pending Timeweb's answer.
+No SSH identity/host check, OS setup, database, DNS, or application deployment
+occurred on the SPB server. Provider ticket `12724375` concerns the Amsterdam
+fault; request provider resolution and billing adjustment before another order.
+
+Account `wh975503`, project `2968327`, server `aera-dev-01` (ID `9203671`)
+was paid and provisioned in Amsterdam at IPv4 `5.129.224.16`. Configuration: Ubuntu 24.04,
+1 vCPU, 2 GB RAM, 30 GB NVMe, public IPv4, 1,340 RUB/month. New AERA SSH public key
+is shown in provider history as added. Provider status is **Ошибка при запуске**;
+TCP/22 opens but SSH closes before key exchange. Provider reboot/reinstall controls are disabled.
+No SSH session, account setup, Docker installation, database, endpoint or AERA deployment
+has occurred. Resolve provider VM start faults before proceeding. Avoid ordering
+another server while both remain billed.
+
+## Infrastructure isolation — 2026-09-26 (supersedes earlier deploy instructions)
+
+Deployment is blocked pending a verified dedicated AERA VPS. Legacy IP is forbidden.
+New Windows AERA-only key and inactive SSH template created; no old private keys read,
+no server connection, no deploy, and no Cosmoexpert changes. Guarded deploy now requires
+root-owned VPS identity, account/path/DNS and isolated resolved Compose checks.
+See [audit and provisioning requirements](../docs/runbooks/infrastructure-isolation.md).
+
 ## Latest: v0.1 real product — desktop shell on PR #3
 
 Branch `cursor/aera-real-product-v01` (PR #3, base `main`). Canonical task: `.ai/TASK.md`.
@@ -429,5 +461,13 @@ never provisions demo data.
 - The vault stores `keyVersion` but loads a single key; key rotation needs a re-encrypt job.
 
 ## Next
+
+### AERA UI and functional audit, 2026-09-27
+
+See `AERA_AUDIT_2026-09-27.txt` for observed behavior, fixed items, and remaining acceptance work. The current working tree contains frontend corrections for empty states, source capacity, synthetic self-test entry, connection status, search, account disable dialog, REST source forms and impact acknowledgement, and legibility. Local desktop build, format, lint, typecheck, and 230 connector contract tests passed. The full `pnpm check` reached the general Vitest run without a result and was stopped; it is not a green full test gate. These changes have not been installed as a signed native build. The existing `.ai` and CI changes were present before this audit work and have been preserved.
+
+Additional UI work: KPI cards disclose source names, freshness, trust and unavailable reason; metrics tied to a legacy AERA Self-Test name get a provisional synthetic warning. The shell no longer clips at 910 CSS px (1366×768 at 150% equivalent), and sidebar navigation scrolls. Browser UI verified the dashboard disclosure, overview layout, settings navigation and connection cards at that size. API acceptance passed 13/13 and sequential core tests passed 218 with 4 skipped. A separate browser REST fixture run was blocked by the local API CORS origin; automatic review rejected extending that origin, so it was not counted as UI acceptance.
+
+The overview edit grid no longer switches to one column at a 1011 CSS px content width: its narrow breakpoint is now 720 px. Browser inspection showed side-by-side widget positions unchanged when opening the widget library. Sidebar material now uses translucent glass CSS and an inline SVG light ribbon, visually checked on the running demo overview. Desktop build, lint and typecheck passed after this change; native EXE remains old.
 
 See `next` in [STATE.json](STATE.json).

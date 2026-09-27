@@ -36,7 +36,7 @@ function PulseChart({
   currency: string
   compact: boolean
 }) {
-  const { locale } = useI18n()
+  const { t, locale } = useI18n()
   const [hovered, setHovered] = useState<number | null>(null)
   if (data.length < 2) return <div className="overview-pulse-empty" />
 
@@ -74,7 +74,7 @@ function PulseChart({
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
         role="img"
-        aria-label="Business pulse"
+        aria-label={t('overview.businessPulse')}
       >
         <defs>
           <linearGradient id="pulseFillWidget" x1="0" y1="0" x2="0" y2="1">
@@ -162,6 +162,7 @@ function KpiWidget({ dashboard, widget }: WidgetProps) {
           key={metric.key}
           metric={metric}
           currency={dashboard.workspace.baseCurrency}
+          connections={dashboard.connections}
           compact
         />
       ))}
@@ -209,7 +210,7 @@ function ActionRequiredWidget({ dashboard, widget, presentation }: WidgetProps) 
     <Card className={`overview-action-card overview-widget-surface widget-mode--${mode}`}>
       <div className="overview-panel-head">
         <h2>{t('overview.actionRequired')}</h2>
-        <span className="overview-count-badge">{dashboard.dataQuality.openIssues}</span>
+        <span className="overview-count-badge">{dashboard.insights.length}</span>
       </div>
       {items.length === 0 ? (
         <EmptyState title={t('insights.empty')} />

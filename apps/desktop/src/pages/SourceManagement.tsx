@@ -2,6 +2,7 @@ import { ApiError } from '@aera/api-client'
 import type {
   ConnectionDetailDto,
   RestAuthDto,
+  RestPaginationDto,
   RestResourceDto,
   RestSecretsDto,
 } from '@aera/contracts'
@@ -25,16 +26,6 @@ function jsonObject(text: string): Record<string, string> | null {
   }
   return null
 }
-function jsonResources(text: string): RestResourceDto[] | null {
-  try {
-    const value: unknown = JSON.parse(text)
-    if (Array.isArray(value)) return value as RestResourceDto[]
-  } catch {
-    // reported by the caller
-  }
-  return null
-}
-
 function authValue(kind: RestAuthDto['kind'], headerName: string): RestAuthDto {
   return kind === 'api_key_header' ? { kind, headerName } : { kind }
 }
@@ -60,14 +51,34 @@ export function SourceManagement({
   const [baseUrl, setBaseUrl] = useState(source.baseUrl)
   const [authKind, setAuthKind] = useState<RestAuthDto['kind']>(source.authKind)
   const [headerName, setHeaderName] = useState(source.headerName ?? 'X-Api-Key')
-  const [resourcesText, setResourcesText] = useState(() =>
-    JSON.stringify(source.resources, null, 2),
-  )
+  const [resources, setResources] = useState<RestResourceDto[]>(() => source.resources)
   const [headersText, setHeadersText] = useState('')
   const [secrets, setSecrets] = useState<RestSecretsDto>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [impactAcknowledged, setImpactAcknowledged] = useState(false)
+  const changesHistory = resources.some((resource, index) => {
+    const original = source.resources[index]
+    if (!original) return true
+    return (
+      resource.path !== original.path ||
+      resource.responseRoot !== original.responseRoot ||
+      resource.idPath !== original.idPath ||
+      resource.createdAtPath !== original.createdAtPath ||
+      resource.updatedAtPath !== original.updatedAtPath
+    )
+  })
+
+  const updateResource = (index: number, patch: Partial<RestResourceDto>) =>
+    setResources((current) =>
+      current.map((resource, position) =>
+        position === index ? { ...resource, ...patch } : resource,
+      ),
+    )
+
+  const updatePagination = (index: number, pagination: RestPaginationDto) =>
+    updateResource(index, { pagination })
 
   const refresh = async () => {
     await client.invalidateQueries({ queryKey: ['connection', workspace.id, connection.id] })
@@ -89,9 +100,15 @@ export function SourceManagement({
 
   const saveConfig = () =>
     run(async () => {
-      const resources = jsonResources(resourcesText)
-      if (!resources) {
-        setError('errors.invalidConfigJson')
+      if (
+        resources.length === 0 ||
+        resources.some((resource) => !resource.key || !resource.path || !resource.idPath)
+      ) {
+        setError('sourceManagement.resourceRequired')
+        return
+      }
+      if (changesHistory && !impactAcknowledged) {
+        setError('sourceManagement.impactRequired')
         return
       }
       const staticHeaders = headersText.trim() ? jsonObject(headersText) : undefined
@@ -179,16 +196,263 @@ export function SourceManagement({
               </label>
             )}
           </div>
-          <label>
-            <span>{t('sourceManagement.resources')}</span>
-            <textarea
-              rows={12}
-              value={resourcesText}
-              onChange={(e) => setResourcesText(e.target.value)}
-              spellCheck={false}
-              data-testid="source-resources-json"
-            />
-          </label>
+          <div className="source-resource-editor">
+            <h3>{t('sourceManagement.resources')}</h3>
+            <p className="aera-muted note">{t('sourceManagement.identityLocked')}</p>
+            {resources.map((resource, index) => {
+              const pagination = resource.pagination ?? { kind: 'none' }
+              return (
+                <fieldset className="source-resource-card" key={index}>
+                  <legend>{resource.key || t('wizard.newResource')}</legend>
+                  <div className="form-row">
+                    <label>
+                      <span>{t('sourceManagement.resourceKey')}</span>
+                      <input value={resource.key} readOnly />
+                    </label>
+                    <label>
+                      <span>{t('wizard.entityType')}</span>
+                      <select value={resource.entityType} disabled>
+                        {[
+                          'customer',
+                          'lead',
+                          'opportunity',
+                          'booking',
+                          'order',
+                          'payment',
+                          'product_or_service',
+                          'staff_member',
+                          'location',
+                        ].map((type) => (
+                          <option value={type} key={type}>
+                            {t(`entity.${type}`)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      <span>{t('wizard.resourcePath')}</span>
+                      <input
+                        value={resource.path}
+                        onChange={(event) => updateResource(index, { path: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="form-row">
+                    <label>
+                      <span>{t('wizard.responseRoot')}</span>
+                      <input
+                        value={resource.responseRoot ?? ''}
+                        onChange={(event) =>
+                          updateResource(index, { responseRoot: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      <span>{t('sourceManagement.externalId')}</span>
+                      <input
+                        value={resource.idPath}
+                        onChange={(event) => updateResource(index, { idPath: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <span>{t('sourceManagement.updatedAt')}</span>
+                      <input
+                        value={resource.updatedAtPath ?? ''}
+                        onChange={(event) =>
+                          updateResource(index, { updatedAtPath: event.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div className="form-row">
+                    <label>
+                      <span>{t('wizard.pagination')}</span>
+                      <select
+                        value={pagination.kind}
+                        onChange={(event) => {
+                          const kind = event.target.value as RestPaginationDto['kind']
+                          updatePagination(
+                            index,
+                            kind === 'page'
+                              ? { kind, pageParam: 'page', sizeParam: 'per_page', firstPage: 1 }
+                              : kind === 'offset'
+                                ? { kind, offsetParam: 'offset', limitParam: 'limit' }
+                                : kind === 'cursor'
+                                  ? { kind, cursorParam: 'cursor', nextCursorPath: 'next_cursor' }
+                                  : { kind: 'none' },
+                          )
+                        }}
+                      >
+                        {(['none', 'page', 'offset', 'cursor'] as const).map((kind) => (
+                          <option key={kind} value={kind}>
+                            {t(`wizard.pagination.${kind}`)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      <span>{t('wizard.pageSize')}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={resource.pageSize ?? 50}
+                        onChange={(event) =>
+                          updateResource(index, { pageSize: Number(event.target.value) })
+                        }
+                      />
+                    </label>
+                    <label>
+                      <span>{t('sourceManagement.timeout')}</span>
+                      <input
+                        type="number"
+                        min={1000}
+                        max={60000}
+                        value={resource.timeoutMs ?? 10000}
+                        onChange={(event) =>
+                          updateResource(index, { timeoutMs: Number(event.target.value) })
+                        }
+                      />
+                    </label>
+                  </div>
+                  {pagination.kind === 'page' && (
+                    <div className="form-row">
+                      <label>
+                        <span>{t('wizard.param.page')}</span>
+                        <input
+                          value={pagination.pageParam}
+                          onChange={(event) =>
+                            updatePagination(index, {
+                              ...pagination,
+                              pageParam: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        <span>{t('wizard.param.size')}</span>
+                        <input
+                          value={pagination.sizeParam ?? ''}
+                          onChange={(event) =>
+                            updatePagination(index, {
+                              ...pagination,
+                              sizeParam: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        <span>{t('sourceManagement.firstPage')}</span>
+                        <select
+                          value={pagination.firstPage}
+                          onChange={(event) =>
+                            updatePagination(index, {
+                              ...pagination,
+                              firstPage: Number(event.target.value) as 0 | 1,
+                            })
+                          }
+                        >
+                          <option value={0}>0</option>
+                          <option value={1}>1</option>
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                  {pagination.kind === 'offset' && (
+                    <div className="form-row">
+                      <label>
+                        <span>{t('wizard.param.offset')}</span>
+                        <input
+                          value={pagination.offsetParam}
+                          onChange={(event) =>
+                            updatePagination(index, {
+                              ...pagination,
+                              offsetParam: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        <span>{t('wizard.param.limit')}</span>
+                        <input
+                          value={pagination.limitParam}
+                          onChange={(event) =>
+                            updatePagination(index, {
+                              ...pagination,
+                              limitParam: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  )}
+                  {pagination.kind === 'cursor' && (
+                    <div className="form-row">
+                      <label>
+                        <span>{t('wizard.param.cursor')}</span>
+                        <input
+                          value={pagination.cursorParam}
+                          onChange={(event) =>
+                            updatePagination(index, {
+                              ...pagination,
+                              cursorParam: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        <span>{t('wizard.param.nextCursor')}</span>
+                        <input
+                          value={pagination.nextCursorPath}
+                          onChange={(event) =>
+                            updatePagination(index, {
+                              ...pagination,
+                              nextCursorPath: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        <span>{t('wizard.param.size')}</span>
+                        <input
+                          value={pagination.sizeParam ?? ''}
+                          onChange={(event) =>
+                            updatePagination(index, {
+                              ...pagination,
+                              sizeParam: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  )}
+                  <details className="advanced">
+                    <summary>{t('sourceManagement.advancedResource')}</summary>
+                    <div className="form-row">
+                      <label>
+                        <span>{t('sourceManagement.createdAt')}</span>
+                        <input
+                          value={resource.createdAtPath ?? ''}
+                          onChange={(event) =>
+                            updateResource(index, { createdAtPath: event.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        <span>{t('sourceManagement.updatedSince')}</span>
+                        <input
+                          value={resource.updatedSinceParam ?? ''}
+                          onChange={(event) =>
+                            updateResource(index, { updatedSinceParam: event.target.value })
+                          }
+                        />
+                      </label>
+                    </div>
+                  </details>
+                </fieldset>
+              )
+            })}
+          </div>
           <details className="advanced">
             <summary>{t('wizard.staticHeaders')}</summary>
             <p className="aera-muted note">
@@ -250,6 +514,16 @@ export function SourceManagement({
             )}
           </div>
           <p className="aera-muted note">{t('sourceManagement.secretHint')}</p>
+          {changesHistory && (
+            <label className="source-impact-acknowledgement">
+              <input
+                type="checkbox"
+                checked={impactAcknowledged}
+                onChange={(event) => setImpactAcknowledged(event.target.checked)}
+              />
+              <span>{t('sourceManagement.historyImpact')}</span>
+            </label>
+          )}
           <div className="row-gap">
             <button
               type="button"
