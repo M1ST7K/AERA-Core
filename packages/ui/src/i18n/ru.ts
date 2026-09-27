@@ -433,6 +433,12 @@ export const ru = {
   'overview.empty.title': 'Нет данных для обзора',
   'overview.empty.body':
     'Подключите хотя бы один бизнес-источник. В плане: {count}. Пока не будет вымышленных цифр.',
+  'overview.empty.testConnect': 'Подключить тестовые данные',
+  'overview.empty.testConnecting': 'Подключаем тестовые данные…',
+  'overview.empty.testHint':
+    'Безопасный встроенный self-test AERA: 8 синтетических заказов, реальная синхронизация и расчёт виджетов.',
+  'overview.empty.testFailed':
+    'Не удалось подключить тестовый источник. Проверьте production API и повторите.',
   'overview.freshness': 'Данные от {ago}',
   'overview.syncing': 'Идёт синхронизация: {names}',
   'overview.editWidgets': 'Изменить виджеты',

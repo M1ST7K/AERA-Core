@@ -1733,3 +1733,158 @@ button.source-type:not(:disabled):hover {
     background: rgba(243, 247, 253, 0.96);
   }
 }
+
+/* -------------------------------------------------------------------------- */
+/* Liquid Glass v5 — corrected optical stack + search focus artifact fix.      */
+/* -------------------------------------------------------------------------- */
+.liquid-glass--sidebar {
+  --lg-blur: 28px;
+  --lg-sat: 148%;
+  --lg-contrast: 102%;
+  isolation: isolate;
+  border-color: rgba(214, 225, 242, 0.68);
+  background:
+    radial-gradient(125% 86% at -12% -4%, rgba(255, 255, 255, 0.9), transparent 54%),
+    radial-gradient(94% 66% at 112% 14%, rgba(222, 234, 255, 0.42), transparent 62%),
+    linear-gradient(
+      160deg,
+      rgba(255, 255, 255, 0.66),
+      rgba(246, 250, 255, 0.42) 52%,
+      rgba(238, 245, 255, 0.34)
+    );
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast));
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 1px 0 0 rgba(255, 255, 255, 0.62),
+    inset -1px 0 0 rgba(146, 170, 211, 0.1),
+    0 24px 60px rgba(43, 62, 98, 0.075);
+}
+
+.liquid-glass--sidebar::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      122deg,
+      rgba(255, 255, 255, 0.52) 0%,
+      rgba(255, 255, 255, 0.12) 23%,
+      transparent 43%
+    ),
+    radial-gradient(80% 26% at 14% 0%, rgba(255, 255, 255, 0.72), transparent 74%);
+  opacity: 0.78;
+}
+
+.liquid-glass--sidebar::after {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 1px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: calc(24px - 1px);
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(110, 150, 228, 0.025),
+    transparent 30%,
+    rgba(120, 164, 235, 0.035)
+  );
+}
+
+.liquid-glass--search {
+  --lg-blur: 20px;
+  --lg-sat: 142%;
+  --lg-contrast: 102%;
+  isolation: isolate;
+  overflow: hidden;
+  border-color: rgba(197, 212, 235, 0.62);
+  background:
+    radial-gradient(110% 180% at 0% 0%, rgba(255, 255, 255, 0.72), transparent 56%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.52), rgba(237, 244, 255, 0.38));
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast));
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 rgba(94, 122, 172, 0.06),
+    0 8px 22px rgba(42, 64, 104, 0.035);
+}
+
+.liquid-glass--search::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(112deg, rgba(255, 255, 255, 0.42), transparent 34%);
+}
+
+.liquid-glass--search > * {
+  position: relative;
+  z-index: 1;
+}
+
+.liquid-glass--search:hover {
+  border-color: rgba(179, 200, 232, 0.72);
+  background:
+    radial-gradient(110% 180% at 0% 0%, rgba(255, 255, 255, 0.78), transparent 56%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.58), rgba(239, 246, 255, 0.42));
+}
+
+.liquid-glass--search:focus-within {
+  border-color: rgba(94, 139, 235, 0.58);
+  background:
+    radial-gradient(85% 190% at 4% 0%, rgba(255, 255, 255, 0.82), transparent 58%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.66), rgba(238, 245, 255, 0.46));
+  box-shadow:
+    0 0 0 2px rgba(58, 112, 235, 0.12),
+    0 12px 30px rgba(49, 86, 165, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+.liquid-glass--search input,
+.liquid-glass--search input:focus,
+.liquid-glass--search input:focus-visible {
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+.liquid-glass--search input {
+  color: #182338;
+  caret-color: var(--shell-accent);
+  text-shadow: none;
+}
+
+.liquid-glass--search input::placeholder {
+  color: #7a869c;
+  opacity: 0.92;
+}
+
+.overview-empty-actions {
+  display: flex;
+  max-width: 620px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.overview-empty-actions small {
+  flex-basis: 100%;
+  color: var(--aera-text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.overview-empty-actions .form-error {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: center;
+}
