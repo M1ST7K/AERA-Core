@@ -13,6 +13,7 @@ import type {
   DashboardLayoutResponseDto,
   DataQualityDto,
   InsightsDto,
+  IntegrationCatalogDto,
   MeDto,
   AuthSessionDto,
   HealthDto,
@@ -73,6 +74,32 @@ describe('api: auth and tenancy', () => {
       status: 'ok',
       version: '0.1.0',
       commitSha: 'abcdef1',
+    })
+  })
+
+  it('exposes honest integration readiness without fake connected providers', async () => {
+    const response = await ctx.app.request('/v1/integrations/catalog')
+    expect(response.status).toBe(200)
+    const dto = (await response.json()) as IntegrationCatalogDto
+    expect(dto.providers.filter((provider) => provider.wave === 'phase1-business')).toHaveLength(20)
+
+    const hubspot = dto.providers.find((provider) => provider.providerKey === 'hubspot')
+    expect(hubspot).toMatchObject({
+      implementationStatus: 'planned',
+      connectable: false,
+      liveVerification: 'required',
+      apiVersion: null,
+      authMethods: [],
+      supportedObjects: [],
+      supportedMetrics: [],
+      writeActionsEnabled: false,
+    })
+
+    const rest = dto.providers.find((provider) => provider.providerKey === 'rest-api')
+    expect(rest).toMatchObject({
+      implementationStatus: 'beta',
+      connectable: true,
+      liveVerification: 'not_applicable',
     })
   })
 
