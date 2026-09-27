@@ -16,8 +16,8 @@ import {
 } from '@aera/ui'
 import { Link } from '@tanstack/react-router'
 import { Component, useState, type ErrorInfo, type ReactNode } from 'react'
-import { INSIGHT_VIEW_PATH, InsightItem } from '../pages/common'
-import { AeraFlowField } from '../visual/AeraFlowField'
+import { INSIGHT_VIEW_PATH, InsightItem } from '../../pages/common'
+import { AeraFlowField } from '../../visual/AeraFlowField'
 import { widgetPresentation } from './layout'
 
 type WidgetProps = {

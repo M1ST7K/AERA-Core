@@ -1,8 +1,8 @@
 import { Card, MetricCard, channelLabel, formatRatio, useI18n } from '@aera/ui'
 import { useState } from 'react'
-import { useConnections, useSources } from '../queries'
-import { useWorkspace } from '../state'
-import { PageHeader, QueryView, SourcesTable } from './common'
+import { useConnections, useSources } from '../../queries'
+import { useWorkspace } from '../../state'
+import { PageHeader, QueryView, SourcesTable } from '../../pages/common'
 
 type ChannelSort = 'revenue' | 'conversion' | 'completed' | 'name'
 

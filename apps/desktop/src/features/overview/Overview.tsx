@@ -3,11 +3,11 @@ import type { UpdateDashboardLayoutDto } from '@aera/contracts'
 import type { OverviewWidgetType } from '@aera/domain'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { useDashboard, useDashboardLayout, useRevenue, useSaveDashboardLayout } from '../queries'
-import { useWorkspace } from '../state'
-import { SyncStateBadge } from './common'
-import { DefaultOverviewComposition } from '../overview/DefaultOverviewComposition'
-import { OverviewGrid } from '../overview/OverviewGrid'
+import { useDashboard, useDashboardLayout, useRevenue, useSaveDashboardLayout } from '../../queries'
+import { useWorkspace } from '../../state'
+import { SyncStateBadge } from '../../pages/common'
+import { DefaultOverviewComposition } from './DefaultOverviewComposition'
+import { OverviewGrid } from './OverviewGrid'
 import {
   cloneOverviewLayout,
   createDefaultOverviewLayout,
@@ -16,8 +16,8 @@ import {
   reconcileOverviewLayout,
   showWidget,
   updateWidgetConfig,
-} from '../overview/layout'
-import { WidgetConfigPanel, WidgetLibrary } from '../overview/panels'
+} from './layout'
+import { WidgetConfigPanel, WidgetLibrary } from './panels'
 
 function sameLayout(a: UpdateDashboardLayoutDto, b: UpdateDashboardLayoutDto): boolean {
   return JSON.stringify(a) === JSON.stringify(b)

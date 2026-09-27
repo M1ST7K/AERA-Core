@@ -19,11 +19,11 @@ import { MAPPABLE_STATES, type CanonicalType, type OutcomeState } from '@aera/do
 import { Card, useI18n } from '@aera/ui'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
-import { api } from '../api'
-import { useConnection, useConnections } from '../queries'
-import { useWorkspace } from '../state'
-import { PageHeader, SyncStateBadge } from './common'
-import { Field, FieldError } from './form'
+import { api } from '../../api'
+import { useConnection, useConnections } from '../../queries'
+import { useWorkspace } from '../../state'
+import { PageHeader, SyncStateBadge } from '../../pages/common'
+import { Field, FieldError } from '../../pages/form'
 
 export const ENTITY_TYPES = [
   'customer',

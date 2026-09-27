@@ -12,25 +12,28 @@ import {
 import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import { getSessionState, logout, subscribeSession } from './api'
 import { useConnections } from './queries'
-import { OverviewPage } from './pages/Overview'
+import { OverviewPage } from './features/overview/Overview'
 import { PERIOD_OPTIONS, useWorkspace, type PeriodDays } from './state'
 
 const FunnelPage = lazyRouteComponent(() => import('./pages/Funnel'), 'FunnelPage')
-const SourcesPage = lazyRouteComponent(() => import('./pages/Sources'), 'SourcesPage')
+const SourcesPage = lazyRouteComponent(
+  () => import('./features/connections/Sources'),
+  'SourcesPage',
+)
 const RevenuePage = lazyRouteComponent(() => import('./pages/Revenue'), 'RevenuePage')
 const CustomersPage = lazyRouteComponent(() => import('./pages/Customers'), 'CustomersPage')
 const InsightsPage = lazyRouteComponent(() => import('./pages/Insights'), 'InsightsPage')
 const DataQualityPage = lazyRouteComponent(() => import('./pages/DataQuality'), 'DataQualityPage')
 const IntegrationsPage = lazyRouteComponent(
-  () => import('./pages/Integrations'),
+  () => import('./features/connections/Integrations'),
   'IntegrationsPage',
 )
 const SourceWizardPage = lazyRouteComponent(
-  () => import('./pages/SourceWizard'),
+  () => import('./features/connections/SourceWizard'),
   'SourceWizardPage',
 )
 const ConnectionDetailPage = lazyRouteComponent(
-  () => import('./pages/ConnectionDetail'),
+  () => import('./features/connections/ConnectionDetail'),
   'ConnectionDetailPage',
 )
 const SettingsPage = lazyRouteComponent(() => import('./pages/Settings'), 'SettingsPage')

@@ -10,8 +10,8 @@ import { Card, useI18n } from '@aera/ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
-import { api } from '../api'
-import { useWorkspace } from '../state'
+import { api } from '../../api'
+import { useWorkspace } from '../../state'
 
 type Source = NonNullable<ConnectionDetailDto['source']>
 type Connection = ConnectionDetailDto['connection']

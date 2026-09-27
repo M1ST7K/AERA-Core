@@ -1,8 +1,8 @@
 import { ConnectionCard, EmptyState, useI18n } from '@aera/ui'
 import { Link } from '@tanstack/react-router'
-import { useConnections, useSyncConnection } from '../queries'
-import { useWorkspace } from '../state'
-import { PageHeader, QueryView, SyncStateBadge } from './common'
+import { useConnections, useSyncConnection } from '../../queries'
+import { useWorkspace } from '../../state'
+import { PageHeader, QueryView, SyncStateBadge } from '../../pages/common'
 
 export function IntegrationsPage() {
   const { t } = useI18n()
