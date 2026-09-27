@@ -14,6 +14,7 @@ import type {
   FunnelDto,
   HealthDto,
   InsightsDto,
+  IntegrationCatalogDto,
   LoginDto,
   MappingImpactDto,
   MappingUpdatedDto,
@@ -133,6 +134,7 @@ export function createApiClient(options: ApiClientOptions) {
 
   return {
     health: () => publicRequest<HealthDto>('/health'),
+    integrationCatalog: () => publicRequest<IntegrationCatalogDto>('/integrations/catalog'),
     authConfig: () => publicRequest<AuthConfigDto>('/auth/config'),
     register: (body: RegisterDto) => publicRequest<AuthSessionDto>('/auth/register', post(body)),
     login: (body: LoginDto) => publicRequest<AuthSessionDto>('/auth/login', post(body)),
