@@ -108,8 +108,18 @@ try {
 if (result.error) throw result.error
 if (result.status !== 0) process.exit(result.status ?? 1)
 
-const hashFile = (path) =>
-  createHash('sha256').update(readFileSync(path)).digest('hex').toUpperCase()
+const sha256 = (data) => createHash('sha256').update(data).digest('hex').toUpperCase()
+const hashFile = (path) => sha256(readFileSync(path))
+const nsisPatchedExeHash = (path) => {
+  const source = readFileSync(path)
+  const marker = Buffer.from('__TAURI_BUNDLE_TYPE_VAR_UNK')
+  const replacement = Buffer.from('__TAURI_BUNDLE_TYPE_VAR_NSS')
+  const index = source.indexOf(marker)
+  if (index < 0) throw new Error('Tauri bundle marker not found in restored release executable')
+  const patched = Buffer.from(source)
+  replacement.copy(patched, index)
+  return sha256(patched)
+}
 const configuredTarget = process.env.CARGO_TARGET_DIR?.trim()
 const targetDir = configuredTarget
   ? isAbsolute(configuredTarget)
@@ -128,7 +138,10 @@ const setup = existsSync(nsisDir)
 
 if (existsSync(releaseExe)) {
   process.stdout.write(
-    `build:desktop:release final-exe path=${releaseExe} sha256=${hashFile(releaseExe)}\n`,
+    `build:desktop:release restored-exe path=${releaseExe} sha256=${hashFile(releaseExe)}\n`,
+  )
+  process.stdout.write(
+    `build:desktop:release nsis-installed-exe expected-sha256=${nsisPatchedExeHash(releaseExe)}\n`,
   )
 }
 if (setup) {
