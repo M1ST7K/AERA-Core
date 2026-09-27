@@ -11,6 +11,7 @@ import {
   type DashboardLayout,
   type DataQualityIssue,
   type MappingProfile,
+  type OAuthTransaction,
   type SourceAuthorityPolicy,
   type SyncJob,
   type Workspace,
@@ -28,7 +29,7 @@ import {
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
 
@@ -272,6 +273,38 @@ export class DrizzleTenantStore implements TenantStore {
     return rows.map((r) => r.id).sort()
   }
 
+  async consumeOAuthTransaction(input: {
+    providerKey: string
+    stateHash: string
+    at: string
+  }): Promise<OAuthTransaction | undefined> {
+    const [row] = await this.db
+      .update(s.oauthTransactions)
+      .set({ consumedAt: input.at })
+      .where(
+        and(
+          eq(s.oauthTransactions.providerKey, input.providerKey),
+          eq(s.oauthTransactions.stateHash, input.stateHash),
+          isNull(s.oauthTransactions.consumedAt),
+          gt(s.oauthTransactions.expiresAt, input.at),
+        ),
+      )
+      .returning()
+    if (!row) return undefined
+    return {
+      id: row.id,
+      workspaceId: row.workspaceId,
+      providerKey: row.providerKey,
+      actorId: row.actorId,
+      connectionKind: row.connectionKind,
+      stateHash: row.stateHash,
+      requestedScopes: row.requestedScopes as string[],
+      createdAt: iso(row.createdAt),
+      expiresAt: iso(row.expiresAt),
+      consumedAt: isoOrNull(row.consumedAt),
+    }
+  }
+
   async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
     const db = this.db
     const [ws] = await db
@@ -391,6 +424,21 @@ export class DrizzleTenantStore implements TenantStore {
           widgets: (row.layout as Pick<DashboardLayout, 'widgets'>).widgets,
           updatedAt: iso(row.updatedAt),
         }
+      },
+      async saveOAuthTransaction(transaction) {
+        rejectCrossWorkspace(workspaceId, transaction.workspaceId)
+        await db.insert(s.oauthTransactions).values({
+          id: transaction.id,
+          workspaceId,
+          providerKey: transaction.providerKey,
+          actorId: transaction.actorId,
+          connectionKind: transaction.connectionKind,
+          stateHash: transaction.stateHash,
+          requestedScopes: transaction.requestedScopes,
+          createdAt: transaction.createdAt,
+          expiresAt: transaction.expiresAt,
+          consumedAt: transaction.consumedAt,
+        })
       },
 
       async listConnections() {

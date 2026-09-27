@@ -58,6 +58,20 @@ export type WorkspaceMembership = {
   role: WorkspaceRole
 }
 
+/** One-time server-side OAuth authorization state. Raw state is never persisted. */
+export type OAuthTransaction = {
+  id: string
+  workspaceId: string
+  providerKey: string
+  actorId: string
+  connectionKind: ConnectionKind
+  stateHash: string
+  requestedScopes: string[]
+  createdAt: string
+  expiresAt: string
+  consumedAt: string | null
+}
+
 const ROLE_RANK: Record<WorkspaceRole, number> = { viewer: 0, admin: 1, owner: 2 }
 
 export function roleAllows(actual: WorkspaceRole, required: WorkspaceRole): boolean {

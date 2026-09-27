@@ -26,6 +26,7 @@ export type ApiConfig =
       credentialsKeyBase64?: string
       restEgress: EgressPolicy
       hubSpotOAuth?: { clientId: string; clientSecret: string }
+      oauthRedirectUris: Readonly<Record<string, string>>
       buildSha: string | null
       host: string
       port: number
@@ -76,6 +77,21 @@ function hubSpotOAuth(env: Env): { clientId: string; clientSecret: string } | un
   return { clientId, clientSecret }
 }
 
+function oauthRedirectUri(env: Env, provider: string): string {
+  const name = `AERA_${provider.toUpperCase()}_REDIRECT_URI`
+  const value = env[name]?.trim()
+  if (!value) throw new ConfigError(`${name} is required when ${provider} OAuth is configured`)
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw new ConfigError(`${name} must be an absolute URL`)
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:')
+    throw new ConfigError(`${name} must use http or https`)
+  return value
+}
+
 /**
  * Production starts only with explicit configuration and fails closed otherwise: no default
  * origins, no generated encryption key, no implicit auth provider, no demo data.
@@ -100,6 +116,14 @@ export function loadApiConfig(env: Env): ApiConfig {
   }
 
   const hubSpot = hubSpotOAuth(env)
+  const hubSpotRedirectUri = hubSpot ? oauthRedirectUri(env, 'hubspot') : undefined
+  const oauthRedirectUris = hubSpotRedirectUri ? { hubspot: hubSpotRedirectUri } : {}
+  if (
+    environment === 'production' &&
+    hubSpotRedirectUri &&
+    !hubSpotRedirectUri.startsWith('https://')
+  )
+    throw new ConfigError('AERA_HUBSPOT_REDIRECT_URI must use https in production')
   if (environment !== 'production') {
     const key = env['AERA_CREDENTIALS_KEY']
     return {
@@ -108,6 +132,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       ...(key ? { credentialsKeyBase64: key } : {}),
       restEgress,
       ...(hubSpot ? { hubSpotOAuth: hubSpot } : {}),
+      oauthRedirectUris,
       buildSha: commitSha,
       host,
       port,
@@ -144,6 +169,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       auth: { provider, registrationOpen: registration === 'open' },
       restEgress,
       ...(hubSpot ? { hubSpotOAuth: hubSpot } : {}),
+      oauthRedirectUris,
     },
     buildSha: commitSha,
     host,

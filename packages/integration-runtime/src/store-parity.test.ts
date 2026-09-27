@@ -250,6 +250,39 @@ describe('Postgres tenant store (PGlite)', () => {
     expect(await pgStore.listMemberships('someone_else')).toEqual([])
   })
 
+  it('persists OAuth state server-side and consumes it exactly once', async () => {
+    const repo = await newWorkspace('ws_oauth_state', 'OAuth state')
+    await repo.saveOAuthTransaction({
+      id: 'oauth_tx_1',
+      workspaceId: repo.workspaceId,
+      providerKey: 'provider',
+      actorId: 'owner',
+      connectionKind: 'business',
+      stateHash: 'state-hash',
+      requestedScopes: ['read'],
+      createdAt: '2026-09-20T12:00:00.000Z',
+      expiresAt: '2026-09-20T12:10:00.000Z',
+      consumedAt: null,
+    })
+    const first = await pgStore.consumeOAuthTransaction({
+      providerKey: 'provider',
+      stateHash: 'state-hash',
+      at: '2026-09-20T12:01:00.000Z',
+    })
+    expect(first).toMatchObject({
+      id: 'oauth_tx_1',
+      workspaceId: repo.workspaceId,
+      consumedAt: '2026-09-20T12:01:00.000Z',
+    })
+    expect(
+      await pgStore.consumeOAuthTransaction({
+        providerKey: 'provider',
+        stateHash: 'state-hash',
+        at: '2026-09-20T12:02:00.000Z',
+      }),
+    ).toBeUndefined()
+  })
+
   it('rejects cross-workspace writes through a bound repository', async () => {
     const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
     const connection = (await repo.getConnection(DEMO_CONNECTIONS.crm))!

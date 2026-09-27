@@ -20,6 +20,7 @@ import {
 
 export const HUBSPOT_CONNECTOR_KEY = 'hubspot'
 export const HUBSPOT_CONNECTOR_VERSION = '0.1.0'
+export const HUBSPOT_AUTHORIZATION_URL = 'https://app.hubspot.com/oauth/authorize'
 export const HUBSPOT_REQUIRED_SCOPES = [
   'oauth',
   'crm.objects.contacts.read',
@@ -171,6 +172,59 @@ export function createHubSpotConnector(
     emits: ['customer', 'opportunity'],
     authStrategy: { kind: 'oauth2', scopes: [...HUBSPOT_REQUIRED_SCOPES] },
     capabilities: HUBSPOT_CAPABILITIES,
+
+    getAuthorizationUrl(input) {
+      if (!options.oauth)
+        throw new ConnectorError('AUTH_INVALID', 'HubSpot OAuth app credentials are not configured')
+      const url = new URL(HUBSPOT_AUTHORIZATION_URL)
+      url.searchParams.set('client_id', options.oauth.clientId)
+      url.searchParams.set('redirect_uri', input.redirectUri)
+      url.searchParams.set('scope', HUBSPOT_REQUIRED_SCOPES.join(' '))
+      url.searchParams.set('state', input.state)
+      return url.toString()
+    },
+
+    async exchangeAuthorizationCode(input) {
+      if (!options.oauth)
+        throw new ConnectorError('AUTH_INVALID', 'HubSpot OAuth app credentials are not configured')
+      const response = await client.exchangeAuthorizationCode({
+        clientId: options.oauth.clientId,
+        clientSecret: options.oauth.clientSecret,
+        redirectUri: input.redirectUri,
+        code: input.code,
+      })
+      if (!response.refresh_token)
+        throw new ConnectorError(
+          'PROVIDER_SCHEMA_CHANGED',
+          'HubSpot OAuth response has no refresh token',
+        )
+      const grantedScopes = response.scopes ?? []
+      const missing = HUBSPOT_REQUIRED_SCOPES.filter((scope) => !grantedScopes.includes(scope))
+      if (missing.length > 0)
+        throw new ConnectorError(
+          'AUTH_SCOPE_MISSING',
+          'HubSpot authorization did not grant required scopes',
+        )
+      const account = await client.account(response.access_token)
+      const accountCurrency =
+        typeof account.companyCurrency === 'string' && /^[A-Za-z]{3}$/.test(account.companyCurrency)
+          ? account.companyCurrency.toUpperCase()
+          : undefined
+      return {
+        credentials: {
+          accessToken: response.access_token,
+          refreshToken: response.refresh_token,
+        },
+        expiresAt: new Date(input.now().getTime() + response.expires_in * 1_000).toISOString(),
+        grantedScopes,
+        accountDescriptor: `HubSpot ${account.portalId}`,
+        config: {
+          hubId: account.portalId,
+          ...(accountCurrency ? { accountCurrency } : {}),
+          grantedScopes,
+        },
+      }
+    },
 
     async testConnection(ctx) {
       try {

@@ -37,6 +37,7 @@ const runtime = new IntegrationRuntime({
     config.credentialsKeyBase64 ? { keyBase64: config.credentialsKeyBase64 } : {},
   ),
   resolver: registry.resolve,
+  providerResolver: registry.definition,
 })
 
 if (!production) {

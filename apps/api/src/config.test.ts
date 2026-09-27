@@ -20,10 +20,15 @@ describe('api configuration', () => {
     const local = loadApiConfig({
       AERA_HUBSPOT_CLIENT_ID: 'client',
       AERA_HUBSPOT_CLIENT_SECRET: 'secret',
+      AERA_HUBSPOT_REDIRECT_URI: 'http://localhost:8787/v1/integrations/oauth/hubspot/callback',
     })
     expect(local.mode).toBe('local')
-    if (local.mode === 'local')
+    if (local.mode === 'local') {
       expect(local.hubSpotOAuth).toEqual({ clientId: 'client', clientSecret: 'secret' })
+      expect(local.oauthRedirectUris.hubspot).toBe(
+        'http://localhost:8787/v1/integrations/oauth/hubspot/callback',
+      )
+    }
   })
 
   it('passes the HubSpot app secret only through production server configuration', () => {
@@ -31,6 +36,7 @@ describe('api configuration', () => {
       ...PRODUCTION,
       AERA_HUBSPOT_CLIENT_ID: 'client',
       AERA_HUBSPOT_CLIENT_SECRET: 'secret',
+      AERA_HUBSPOT_REDIRECT_URI: 'https://api.example/v1/integrations/oauth/hubspot/callback',
     })
     expect(config.mode).toBe('production')
     if (config.mode === 'production')
@@ -40,5 +46,13 @@ describe('api configuration', () => {
       })
     expect(JSON.stringify(config)).not.toContain('accessToken')
     expect(JSON.stringify(config)).not.toContain('refreshToken')
+    expect(() =>
+      loadApiConfig({
+        ...PRODUCTION,
+        AERA_HUBSPOT_CLIENT_ID: 'client',
+        AERA_HUBSPOT_CLIENT_SECRET: 'secret',
+        AERA_HUBSPOT_REDIRECT_URI: 'http://api.example/v1/integrations/oauth/hubspot/callback',
+      }),
+    ).toThrow(/https/)
   })
 })

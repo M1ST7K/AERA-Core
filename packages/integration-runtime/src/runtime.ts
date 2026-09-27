@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
   aeraTrackingConnector,
   trackingEventToRaw,
@@ -13,6 +13,7 @@ import {
 } from '@aera/connector-sdk'
 import {
   assertCanAddBusinessConnection,
+  roleAllows,
   type Connection,
   type ConnectionCategory,
   type ConnectionKind,
@@ -21,6 +22,7 @@ import {
   type SyncJob,
 } from '@aera/domain'
 import {
+  enqueueSyncJob,
   ingestEvents,
   processWebhook,
   runSync,
@@ -31,10 +33,13 @@ import {
 import { CredentialVault } from './vault'
 
 export type ConnectorResolver = (connection: Connection) => ConnectorDefinition | undefined
+export type ProviderConnectorResolver = (providerKey: string) => ConnectorDefinition | undefined
 
 export const noopLogger: ConnectorLogger = { info() {}, warn() {}, error() {} }
 
 const CREDENTIAL_REFRESH_SKEW_MS = 2 * 60_000
+const OAUTH_STATE_TTL_MS = 10 * 60_000
+const oauthStateHash = (state: string) => createHash('sha256').update(state).digest('hex')
 
 /**
  * Composition root for integrations. This is the only layer (with apps/worker) allowed to
@@ -45,6 +50,7 @@ export class IntegrationRuntime {
   readonly vault: CredentialVault
   private readonly connectors = new Map<string, ConnectorDefinition>()
   private readonly resolver: ConnectorResolver | undefined
+  private readonly providerResolver: ProviderConnectorResolver | undefined
   private readonly now: () => Date
   private readonly logger: ConnectorLogger
   readonly syncPolicy: Partial<SyncPolicy>
@@ -53,6 +59,7 @@ export class IntegrationRuntime {
     store: TenantStore
     vault?: CredentialVault
     resolver?: ConnectorResolver
+    providerResolver?: ProviderConnectorResolver
     now?: () => Date
     logger?: ConnectorLogger
     syncPolicy?: Partial<SyncPolicy>
@@ -60,6 +67,7 @@ export class IntegrationRuntime {
     this.store = options.store
     this.vault = options.vault ?? new CredentialVault()
     this.resolver = options.resolver
+    this.providerResolver = options.providerResolver
     this.now = options.now ?? (() => new Date())
     this.logger = options.logger ?? noopLogger
     this.syncPolicy = options.syncPolicy ?? {}
@@ -77,6 +85,132 @@ export class IntegrationRuntime {
         `No connector registered for provider ${connection.providerKey} (connection ${connection.id})`,
       )
     return connector
+  }
+
+  private providerConnector(providerKey: string): ConnectorDefinition {
+    const connector = this.providerResolver?.(providerKey)
+    if (!connector) throw new Error(`No provider connector registered for ${providerKey}`)
+    return connector
+  }
+
+  async beginOAuth(
+    repo: WorkspaceRepository,
+    input: {
+      providerKey: string
+      actorId: string
+      redirectUri: string
+      connectionKind?: ConnectionKind
+    },
+  ) {
+    const connector = this.providerConnector(input.providerKey)
+    if (
+      connector.authStrategy.kind !== 'oauth2' ||
+      !connector.getAuthorizationUrl ||
+      !connector.exchangeAuthorizationCode
+    )
+      throw new ConnectorError('AUTH_INVALID', 'Connector does not support OAuth connection flow')
+    const kind = input.connectionKind ?? 'business'
+    if (kind === 'business')
+      assertCanAddBusinessConnection(await repo.getWorkspace(), await repo.listConnections())
+    const state = randomBytes(32).toString('base64url')
+    const createdAt = this.now()
+    const expiresAt = new Date(createdAt.getTime() + OAUTH_STATE_TTL_MS)
+    const authorizationUrl = connector.getAuthorizationUrl({
+      redirectUri: input.redirectUri,
+      state,
+    })
+    await repo.saveOAuthTransaction({
+      id: `oauth_${randomUUID()}`,
+      workspaceId: repo.workspaceId,
+      providerKey: input.providerKey,
+      actorId: input.actorId,
+      connectionKind: kind,
+      stateHash: oauthStateHash(state),
+      requestedScopes: [...connector.authStrategy.scopes],
+      createdAt: createdAt.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      consumedAt: null,
+    })
+    return { authorizationUrl, expiresAt: expiresAt.toISOString() }
+  }
+
+  async completeOAuth(input: {
+    providerKey: string
+    state: string
+    code: string
+    redirectUri: string
+  }) {
+    const at = this.now().toISOString()
+    const transaction = await this.store.consumeOAuthTransaction({
+      providerKey: input.providerKey,
+      stateHash: oauthStateHash(input.state),
+      at,
+    })
+    if (!transaction)
+      throw new ConnectorError('AUTH_INVALID', 'OAuth state is invalid, expired, or already used')
+
+    const membership = (await this.store.listMemberships(transaction.actorId)).find(
+      (item) => item.workspaceId === transaction.workspaceId,
+    )
+    if (!membership || !roleAllows(membership.role, 'admin'))
+      throw new ConnectorError('AUTH_INVALID', 'OAuth initiator no longer has integration access')
+
+    const connector = this.providerConnector(input.providerKey)
+    if (connector.authStrategy.kind !== 'oauth2' || !connector.exchangeAuthorizationCode)
+      throw new ConnectorError('AUTH_INVALID', 'Connector does not support OAuth connection flow')
+
+    const missingRequested = connector.authStrategy.scopes.filter(
+      (scope) => !transaction.requestedScopes.includes(scope),
+    )
+    if (missingRequested.length > 0)
+      throw new ConnectorError('AUTH_SCOPE_MISSING', 'OAuth connector scope contract changed')
+
+    const grant = await connector.exchangeAuthorizationCode({
+      code: input.code,
+      redirectUri: input.redirectUri,
+      now: this.now,
+    })
+    const missingGranted = transaction.requestedScopes.filter(
+      (scope) => !grant.grantedScopes.includes(scope),
+    )
+    if (missingGranted.length > 0)
+      throw new ConnectorError('AUTH_SCOPE_MISSING', 'OAuth grant is missing required scopes')
+
+    const repo = await this.store.forWorkspace(transaction.workspaceId)
+    const connection = await this.addConnection(repo, {
+      connector,
+      kind: transaction.connectionKind,
+      displayName: connector.displayName,
+      accountDescriptor: grant.accountDescriptor,
+      credentials: { ...grant.credentials },
+      credentialExpiresAt: grant.expiresAt,
+      actorId: transaction.actorId,
+      config: {
+        ...(grant.config ?? {}),
+        requestedScopes: transaction.requestedScopes,
+        grantedScopes: grant.grantedScopes,
+      },
+    })
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: transaction.actorId,
+      action: 'oauth_authorized',
+      targetType: 'connection',
+      targetId: connection.id,
+      at,
+      details: {
+        providerKey: input.providerKey,
+        requestedScopes: transaction.requestedScopes.join(' '),
+        grantedScopes: grant.grantedScopes.join(' '),
+      },
+    })
+    const { job } = await enqueueSyncJob(repo, {
+      id: `initial_${randomUUID()}`,
+      connectionId: connection.id,
+      kind: 'initial',
+      at,
+    })
+    return { connection, job }
   }
 
   async addConnection(

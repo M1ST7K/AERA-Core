@@ -161,6 +161,32 @@ export const dashboardLayouts = pgTable(
   ],
 )
 
+export const oauthTransactions = pgTable(
+  'oauth_transactions',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    providerKey: text('provider_key').notNull(),
+    actorId: text('actor_id').notNull(),
+    connectionKind: connectionKind('connection_kind').notNull(),
+    stateHash: text('state_hash').notNull(),
+    requestedScopes: jsonb('requested_scopes').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    consumedAt: tstz('consumed_at'),
+  },
+  (t) => [
+    uniqueIndex('oauth_transactions_state_uq').on(t.stateHash),
+    index('oauth_transactions_workspace_provider_idx').on(
+      t.workspaceId,
+      t.providerKey,
+      t.expiresAt,
+    ),
+  ],
+)
+
 export const connections = pgTable(
   'connections',
   {
@@ -492,6 +518,7 @@ export const metricFacts = pgTable(
 export const TENANT_TABLES = [
   workspaceMemberships,
   dashboardLayouts,
+  oauthTransactions,
   connections,
   connectorCredentials,
   mappingProfiles,

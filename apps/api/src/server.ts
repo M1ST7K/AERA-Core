@@ -18,6 +18,7 @@ if (config.mode === 'production') {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
+    oauthRedirectUris: config.oauthRedirectUris,
     ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}),
     ...(config.hubSpotOAuth ? { hubSpotOAuth: config.hubSpotOAuth } : {}),
   })

@@ -98,11 +98,10 @@ export class HubSpotClient {
     }
   }
 
-  async refreshToken(input: {
-    clientId: string
-    clientSecret: string
-    refreshToken: string
-  }): Promise<HubSpotTokenResponse> {
+  private async tokenRequest(
+    params: Record<string, string>,
+    invalidGrantCode: 'AUTH_INVALID' | 'AUTH_REVOKED',
+  ): Promise<HubSpotTokenResponse> {
     let response: Response
     try {
       response = await this.fetchFn(`${this.baseUrl}/oauth/${HUBSPOT_OAUTH_VERSION}/token`, {
@@ -111,15 +110,10 @@ export class HubSpotClient {
           accept: 'application/json',
           'content-type': 'application/x-www-form-urlencoded',
         },
-        body: new URLSearchParams({
-          grant_type: 'refresh_token',
-          client_id: input.clientId,
-          client_secret: input.clientSecret,
-          refresh_token: input.refreshToken,
-        }).toString(),
+        body: new URLSearchParams(params).toString(),
       })
     } catch {
-      throw new ConnectorError('PROVIDER_UNAVAILABLE', 'HubSpot OAuth refresh failed')
+      throw new ConnectorError('PROVIDER_UNAVAILABLE', 'HubSpot OAuth token request failed')
     }
     if (!response.ok) {
       const body = (await response.json().catch(() => ({}))) as { error?: unknown }
@@ -127,17 +121,17 @@ export class HubSpotClient {
         const retryAfter = retryAfterSeconds(response)
         throw new ConnectorError(
           'RATE_LIMITED',
-          'HubSpot OAuth refresh was rate limited',
+          'HubSpot OAuth token request was rate limited',
           retryAfter === undefined ? {} : { retryAfterSeconds: retryAfter },
         )
       }
       if (body.error === 'invalid_grant')
-        throw new ConnectorError('AUTH_REVOKED', 'HubSpot refresh token is no longer valid')
+        throw new ConnectorError(invalidGrantCode, 'HubSpot OAuth grant is no longer valid')
       if (body.error === 'invalid_client' || response.status === 401)
         throw new ConnectorError('AUTH_INVALID', 'HubSpot OAuth client credentials are invalid')
       if (response.status >= 500)
         throw new ConnectorError('PROVIDER_UNAVAILABLE', 'HubSpot OAuth service is unavailable')
-      throw new ConnectorError('AUTH_INVALID', 'HubSpot OAuth refresh was rejected')
+      throw new ConnectorError('AUTH_INVALID', 'HubSpot OAuth token request was rejected')
     }
     const body = (await response.json().catch(() => null)) as HubSpotTokenResponse | null
     if (
@@ -149,6 +143,40 @@ export class HubSpotClient {
     )
       throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'HubSpot OAuth response is invalid')
     return body
+  }
+
+  exchangeAuthorizationCode(input: {
+    clientId: string
+    clientSecret: string
+    redirectUri: string
+    code: string
+  }): Promise<HubSpotTokenResponse> {
+    return this.tokenRequest(
+      {
+        grant_type: 'authorization_code',
+        client_id: input.clientId,
+        client_secret: input.clientSecret,
+        redirect_uri: input.redirectUri,
+        code: input.code,
+      },
+      'AUTH_INVALID',
+    )
+  }
+
+  refreshToken(input: {
+    clientId: string
+    clientSecret: string
+    refreshToken: string
+  }): Promise<HubSpotTokenResponse> {
+    return this.tokenRequest(
+      {
+        grant_type: 'refresh_token',
+        client_id: input.clientId,
+        client_secret: input.clientSecret,
+        refresh_token: input.refreshToken,
+      },
+      'AUTH_REVOKED',
+    )
   }
 
   account(accessToken: string): Promise<HubSpotAccount> {

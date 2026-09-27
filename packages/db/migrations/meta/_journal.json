@@ -57,6 +57,13 @@
       "when": 1790335703221,
       "tag": "0007_dark_ares",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1790543729780,
+      "tag": "0008_rainy_scorpion",
+      "breakpoints": true
     }
   ]
 }

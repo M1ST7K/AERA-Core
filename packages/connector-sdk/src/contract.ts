@@ -55,6 +55,12 @@ export type CredentialRefreshResult = {
   grantedScopes?: string[]
 }
 
+export type OAuthAuthorizationGrant = Omit<CredentialRefreshResult, 'grantedScopes'> & {
+  accountDescriptor: string
+  grantedScopes: string[]
+  config?: Record<string, unknown>
+}
+
 export type SyncPlan = {
   cursor: string | null
   historyFrom: string
@@ -100,6 +106,13 @@ export type ConnectorDefinition = ConnectorManifest & {
   capabilities: ConnectorCapabilities
 
   testConnection(ctx: ConnectorContext): Promise<ConnectionTestResult>
+  /** Optional OAuth install flow. Client secret remains captured server-side by the connector. */
+  getAuthorizationUrl?(input: { redirectUri: string; state: string }): string
+  exchangeAuthorizationCode?(input: {
+    code: string
+    redirectUri: string
+    now: () => Date
+  }): Promise<OAuthAuthorizationGrant>
   /** Optional provider-specific token renewal; runtime persists returned secrets atomically. */
   refreshCredentials?(ctx: ConnectorContext): Promise<CredentialRefreshResult>
 

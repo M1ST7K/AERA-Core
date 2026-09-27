@@ -11,6 +11,7 @@ import {
   type DashboardLayout,
   type DataQualityIssue,
   type MappingProfile,
+  type OAuthTransaction,
   type ProviderRef,
   type SourceAuthorityPolicy,
   type SyncJob,
@@ -167,6 +168,8 @@ export interface WorkspaceRepository {
   getDashboardLayout(userId: string, dashboardId: string): Promise<DashboardLayout | undefined>
   saveDashboardLayout(userId: string, layout: DashboardLayout): Promise<DashboardLayout>
 
+  saveOAuthTransaction(transaction: OAuthTransaction): Promise<void>
+
   listConnections(): Promise<Connection[]>
   getConnection(connectionId: string): Promise<Connection | undefined>
   /**
@@ -251,6 +254,12 @@ export interface TenantStore {
   addMembership(membership: WorkspaceMembership): Promise<void>
   listMemberships(userId: string): Promise<WorkspaceMembership[]>
   listWorkspaceIds(): Promise<string[]>
+  /** OAuth callback bridge: consumes one high-entropy state exactly once across workspaces. */
+  consumeOAuthTransaction(input: {
+    providerKey: string
+    stateHash: string
+    at: string
+  }): Promise<OAuthTransaction | undefined>
   /** Membership is resolved server-side; callers never pass a trusted workspace id alone. */
   forWorkspace(workspaceId: string): Promise<WorkspaceRepository>
 }
@@ -269,6 +278,7 @@ type WorkspaceData = {
   jobs: SyncJob[]
   cursors: Map<string, string | null>
   dashboardLayouts: Map<string, DashboardLayout>
+  oauthTransactions: Map<string, OAuthTransaction>
 }
 
 const clone = <T>(value: T): T => structuredClone(value)
@@ -308,6 +318,7 @@ export class MemoryTenantStore implements TenantStore {
       jobs: [],
       cursors: new Map(),
       dashboardLayouts: new Map(),
+      oauthTransactions: new Map(),
     })
   }
 
@@ -326,6 +337,27 @@ export class MemoryTenantStore implements TenantStore {
 
   async listWorkspaceIds(): Promise<string[]> {
     return [...this.data.keys()].sort()
+  }
+
+  async consumeOAuthTransaction(input: {
+    providerKey: string
+    stateHash: string
+    at: string
+  }): Promise<OAuthTransaction | undefined> {
+    for (const data of this.data.values()) {
+      const transaction = [...data.oauthTransactions.values()].find(
+        (item) =>
+          item.providerKey === input.providerKey &&
+          item.stateHash === input.stateHash &&
+          item.consumedAt === null &&
+          item.expiresAt > input.at,
+      )
+      if (!transaction) continue
+      const consumed = { ...transaction, consumedAt: input.at }
+      data.oauthTransactions.set(consumed.id, clone(consumed))
+      return clone(consumed)
+    }
+    return undefined
   }
 
   async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
@@ -361,6 +393,15 @@ export class MemoryTenantStore implements TenantStore {
         const saved = { ...clone(layout), updatedAt: new Date().toISOString() }
         d.dashboardLayouts.set(`${userId}:${layout.dashboardId}`, saved)
         return clone(saved)
+      },
+      saveOAuthTransaction: async (transaction) => {
+        if (transaction.workspaceId !== workspaceId)
+          throw new Error('Cross-workspace write rejected')
+        if (
+          [...d.oauthTransactions.values()].some((item) => item.stateHash === transaction.stateHash)
+        )
+          throw new Error('OAuth state already exists')
+        d.oauthTransactions.set(transaction.id, clone(transaction))
       },
 
       listConnections: async () =>

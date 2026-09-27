@@ -28,6 +28,7 @@ export type BootstrapOptions = {
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
   hubSpotOAuth?: { clientId: string; clientSecret: string }
+  oauthRedirectUris?: Readonly<Record<string, string>>
 }
 
 /**
@@ -50,6 +51,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     store: options.store ?? new MemoryTenantStore(),
     vault,
     resolver: registry.resolve,
+    providerResolver: registry.definition,
     now,
   })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
@@ -101,6 +103,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     demoUserId: DEMO_USER_ID,
     onSyncEnqueued,
     restEgress,
+    oauthRedirectUris: options.oauthRedirectUris ?? {},
   })
   return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
 }
@@ -112,6 +115,7 @@ export type ProductionApiConfig = {
   auth: { provider: 'password'; registrationOpen: boolean }
   restEgress: EgressPolicy
   hubSpotOAuth?: { clientId: string; clientSecret: string }
+  oauthRedirectUris?: Readonly<Record<string, string>>
 }
 
 /**
@@ -140,6 +144,7 @@ export async function bootstrapProductionApi(
     store,
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
     resolver: registry.resolve,
+    providerResolver: registry.definition,
     now,
   })
   const auth = new AuthService(
@@ -160,6 +165,7 @@ export async function bootstrapProductionApi(
     trackingSites: new Map(),
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
+    oauthRedirectUris: config.oauthRedirectUris ?? {},
   })
   return { app, runtime, auth, registry, close: pg.close }
 }

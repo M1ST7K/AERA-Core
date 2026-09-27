@@ -1,12 +1,15 @@
 import {
   DASHBOARD_LAYOUT_SCHEMA_VERSION,
+  defineCapabilities,
   MVP_ENTITLEMENTS,
   OVERVIEW_KPI_METRIC_KEYS,
   OVERVIEW_WIDGET_INSTANCE_IDS,
   OVERVIEW_WIDGET_LAYOUT_CONTRACTS,
   OVERVIEW_WIDGET_TYPES,
 } from '@aera/domain'
-import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import { defineConnector } from '@aera/connector-sdk'
+import { IntegrationRuntime } from '@aera/integration-runtime'
+import { DEMO_CONNECTIONS, DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import type {
   ConnectionsDto,
   DashboardDto,
@@ -138,6 +141,102 @@ describe('api: auth and tenancy', () => {
     expect(body.providers.find((item) => item.providerKey === 'aera-tracking')).toMatchObject({
       implementationStatus: 'production',
       connectable: true,
+    })
+  })
+
+  it('runs the OAuth HTTP flow without exposing tokens and rejects callback replay', async () => {
+    const workspaceId = 'ws_oauth_api'
+    await ctx.runtime.store.createOwnedWorkspace(
+      {
+        id: workspaceId,
+        name: 'OAuth API',
+        baseCurrency: 'RUB',
+        timezone: 'UTC',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: MVP_ENTITLEMENTS,
+      },
+      DEMO_USER_ID,
+    )
+    const connector = defineConnector({
+      key: 'oauth-api-test',
+      displayName: 'OAuth API test',
+      version: '1.0.0',
+      categories: ['crm'],
+      emits: [],
+      authStrategy: { kind: 'oauth2', scopes: ['crm.read'] },
+      capabilities: defineCapabilities({ polling: true, incrementalSync: true }),
+      getAuthorizationUrl({ redirectUri, state }) {
+        const url = new URL('https://provider.example/authorize')
+        url.searchParams.set('redirect_uri', redirectUri)
+        url.searchParams.set('state', state)
+        return url.toString()
+      },
+      async exchangeAuthorizationCode() {
+        return {
+          credentials: { accessToken: 'api-access-secret', refreshToken: 'api-refresh-secret' },
+          expiresAt: '2026-09-28T01:00:00.000Z',
+          grantedScopes: ['crm.read'],
+          accountDescriptor: 'API Portal',
+        }
+      },
+      async testConnection() {
+        return { ok: true, accountDescriptor: 'API Portal', capabilities: this.capabilities }
+      },
+      async startInitialSync(ctx) {
+        return { cursor: null, historyFrom: ctx.historyFrom, resources: [] }
+      },
+      async runIncrementalSync() {
+        return { events: [], nextCursor: null, hasMore: false }
+      },
+      async normalize() {
+        return []
+      },
+    })
+    const runtime = new IntegrationRuntime({
+      store: ctx.runtime.store,
+      providerResolver: (key) => (key === connector.key ? connector : undefined),
+    })
+    const redirectUri = 'https://api.example/v1/integrations/oauth/oauth-api-test/callback'
+    const app = createApp({
+      runtime,
+      auth: ctx.auth,
+      trackingSites: new Map(),
+      corsOrigins: [],
+      oauthRedirectUris: { [connector.key]: redirectUri },
+    })
+
+    const started = await app.request(
+      `/v1/workspaces/${workspaceId}/integrations/${connector.key}/oauth/start`,
+      { method: 'POST', headers: auth() },
+    )
+    expect(started.status).toBe(201)
+    const startedBody = (await started.json()) as { authorizationUrl: string }
+    const state = new URL(startedBody.authorizationUrl).searchParams.get('state')
+    expect(state).toBeTruthy()
+
+    const callbackPath = `/v1/integrations/oauth/${connector.key}/callback?state=${encodeURIComponent(state!)}&code=one-time-code`
+    const callback = await app.request(callbackPath)
+    expect(callback.status).toBe(200)
+    const callbackText = await callback.text()
+    expect(callbackText).not.toMatch(/api-access-secret|api-refresh-secret/)
+    const callbackBody = JSON.parse(callbackText) as {
+      connection: { id: string; providerKey: string }
+      jobState: string
+    }
+    expect(callbackBody.connection.providerKey).toBe(connector.key)
+    expect(callbackBody.jobState).toBe('queued')
+    const repo = await runtime.store.forWorkspace(workspaceId)
+    const raw = await runtime.vault.raw(repo, {
+      workspaceId,
+      connectionId: callbackBody.connection.id,
+    })
+    expect(JSON.stringify(raw)).not.toMatch(/api-access-secret|api-refresh-secret/)
+
+    const replay = await app.request(callbackPath)
+    expect(replay.status).toBe(400)
+    expect((await replay.json()) as { error: { code: string } }).toMatchObject({
+      error: { code: 'AUTH_INVALID' },
     })
   })
 

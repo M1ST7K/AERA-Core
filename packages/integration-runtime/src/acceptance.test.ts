@@ -739,6 +739,122 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
     expect(JSON.stringify(audit)).not.toMatch(/access-new|refresh-new|refresh-old/)
   })
 
+  it('completes OAuth once, encrypts tokens, records scopes, and queues initial sync', async () => {
+    const store = new MemoryTenantStore()
+    await store.createOwnedWorkspace(
+      {
+        id: 'ws_install',
+        name: 'OAuth install',
+        baseCurrency: 'RUB',
+        timezone: 'UTC',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: MVP_ENTITLEMENTS,
+      },
+      'owner',
+    )
+    const expiry = new Date(NOW.getTime() + 30 * 60_000).toISOString()
+    const connector = defineConnector({
+      key: 'oauth-install-test',
+      displayName: 'OAuth install test',
+      version: '1.0.0',
+      categories: ['crm'],
+      emits: [],
+      authStrategy: { kind: 'oauth2', scopes: ['crm.read'] },
+      capabilities: defineCapabilities({ polling: true, incrementalSync: true }),
+      getAuthorizationUrl({ redirectUri, state }) {
+        const url = new URL('https://provider.example/authorize')
+        url.searchParams.set('redirect_uri', redirectUri)
+        url.searchParams.set('state', state)
+        return url.toString()
+      },
+      async exchangeAuthorizationCode({ code, redirectUri }) {
+        expect(code).toBe('auth-code')
+        expect(redirectUri).toBe(
+          'https://api.example/v1/integrations/oauth/oauth-install-test/callback',
+        )
+        return {
+          credentials: { accessToken: 'access-secret', refreshToken: 'refresh-secret' },
+          expiresAt: expiry,
+          grantedScopes: ['crm.read'],
+          accountDescriptor: 'Portal 42',
+          config: { externalAccountId: '42' },
+        }
+      },
+      async testConnection() {
+        return { ok: true, accountDescriptor: 'Portal 42', capabilities: this.capabilities }
+      },
+      async startInitialSync(ctx) {
+        return { cursor: null, historyFrom: ctx.historyFrom, resources: [] }
+      },
+      async runIncrementalSync() {
+        return { events: [], nextCursor: null, hasMore: false }
+      },
+      async normalize() {
+        return []
+      },
+    })
+    const runtime = new IntegrationRuntime({
+      store,
+      now: () => NOW,
+      providerResolver: (key) => (key === connector.key ? connector : undefined),
+    })
+    const repo = await store.forWorkspace('ws_install')
+    const redirectUri = 'https://api.example/v1/integrations/oauth/oauth-install-test/callback'
+    const started = await runtime.beginOAuth(repo, {
+      providerKey: connector.key,
+      actorId: 'owner',
+      redirectUri,
+    })
+    const state = new URL(started.authorizationUrl).searchParams.get('state')
+    expect(state).toBeTruthy()
+
+    const completed = await runtime.completeOAuth({
+      providerKey: connector.key,
+      state: state!,
+      code: 'auth-code',
+      redirectUri,
+    })
+    expect(completed.connection).toMatchObject({
+      providerKey: connector.key,
+      accountDescriptor: 'Portal 42',
+      health: { tokenExpiresAt: expiry },
+    })
+    expect(completed.job.state).toBe('queued')
+    expect(
+      await runtime.vault.get(repo, {
+        workspaceId: repo.workspaceId,
+        connectionId: completed.connection.id,
+      }),
+    ).toEqual({ accessToken: 'access-secret', refreshToken: 'refresh-secret' })
+    const raw = await runtime.vault.raw(repo, {
+      workspaceId: repo.workspaceId,
+      connectionId: completed.connection.id,
+    })
+    expect(JSON.stringify(raw)).not.toMatch(/access-secret|refresh-secret/)
+    expect(completed.connection.config).toMatchObject({
+      externalAccountId: '42',
+      requestedScopes: ['crm.read'],
+      grantedScopes: ['crm.read'],
+    })
+    const audit = (await repo.listAudit()).find((item) => item.action === 'oauth_authorized')
+    expect(audit?.details).toMatchObject({
+      providerKey: connector.key,
+      requestedScopes: 'crm.read',
+      grantedScopes: 'crm.read',
+    })
+    expect(JSON.stringify(audit)).not.toMatch(/access-secret|refresh-secret/)
+
+    await expect(
+      runtime.completeOAuth({
+        providerKey: connector.key,
+        state: state!,
+        code: 'auth-code',
+        redirectUri,
+      }),
+    ).rejects.toMatchObject({ code: 'AUTH_INVALID' })
+  })
+
   it('invalid webhook signatures are rejected', async () => {
     const s = await setup(['commerce'])
     s.providers.commerce!.upsert('order', 'O1', { state: 'NEW', sum: 1, currency: 'RUB' })

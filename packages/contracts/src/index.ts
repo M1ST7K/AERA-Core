@@ -383,6 +383,17 @@ export type IntegrationCatalogEntryDto = {
 
 export type IntegrationCatalogDto = { providers: IntegrationCatalogEntryDto[] }
 
+export type OAuthStartDto = {
+  authorizationUrl: string
+  expiresAt: string
+}
+
+export type OAuthCallbackDto = {
+  connection: ConnectionDto
+  jobId: string
+  jobState: SyncJobState
+}
+
 export type FunnelStageDto = {
   key: 'sessions' | 'intents' | 'committed' | 'completed' | 'paid'
   value: number | null

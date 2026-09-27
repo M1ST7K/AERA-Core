@@ -22,12 +22,15 @@ import type {
   InsightsDto,
   IntegrationCatalogDto,
   MeDto,
+  OAuthCallbackDto,
+  OAuthStartDto,
   RevenueDto,
   SourcesDto,
   TrackingAcceptedDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
 import {
+  EntitlementError,
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
   roleAllows,
@@ -238,6 +241,8 @@ export type ApiOptions = {
   now?: () => Date
   /** Outbound policy for user-configured REST sources; defaults to public HTTPS only. */
   restEgress?: EgressPolicy
+  /** Exact provider callback URLs registered with OAuth providers. */
+  oauthRedirectUris?: Readonly<Record<string, string>>
 }
 
 const CURRENCY = /^[A-Z]{3}$/
@@ -398,6 +403,21 @@ export function createApp(options: ApiOptions) {
     }
   }
 
+  const oauthFailure = (error: unknown): never => {
+    if (error instanceof EntitlementError)
+      throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
+    if (error instanceof ConnectorError) {
+      if (error.code === 'RATE_LIMITED') throw new HttpError(429, error.code, 'errors.rateLimited')
+      if (error.code === 'PROVIDER_UNAVAILABLE')
+        throw new HttpError(502, error.code, 'errors.internal')
+      if (error.code === 'AUTH_SCOPE_MISSING')
+        throw new HttpError(403, error.code, 'errors.forbidden')
+      if (['AUTH_INVALID', 'AUTH_EXPIRED', 'AUTH_REVOKED'].includes(error.code))
+        throw new HttpError(400, error.code, 'errors.validation')
+    }
+    throw error
+  }
+
   app.get('/health', (c) =>
     c.json<HealthDto>({
       status: 'ok',
@@ -500,6 +520,48 @@ export function createApp(options: ApiOptions) {
     return c.json<IntegrationCatalogDto>({
       providers: integrationCatalog().map((entry) => ({ ...entry })),
     })
+  })
+
+  app.post('/workspaces/:workspaceId/integrations/:provider/oauth/start', async (c) => {
+    const { repo } = await access(c, 'admin')
+    const providerKey = c.req.param('provider')
+    const redirectUri = options.oauthRedirectUris?.[providerKey]
+    if (!redirectUri) throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.validation')
+    try {
+      const started = await options.runtime.beginOAuth(repo, {
+        providerKey,
+        actorId: c.get('userId'),
+        redirectUri,
+      })
+      return c.json<OAuthStartDto>(started, 201)
+    } catch (error) {
+      return oauthFailure(error)
+    }
+  })
+
+  app.get('/integrations/oauth/:provider/callback', async (c) => {
+    const providerKey = c.req.param('provider')
+    const redirectUri = options.oauthRedirectUris?.[providerKey]
+    if (!redirectUri) throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.validation')
+    const state = c.req.query('state')
+    const code = c.req.query('code')
+    if (!state || !code) throw new HttpError(400, 'OAUTH_CALLBACK_INVALID', 'errors.validation')
+    try {
+      const completed = await options.runtime.completeOAuth({
+        providerKey,
+        state,
+        code,
+        redirectUri,
+      })
+      options.onSyncEnqueued?.(completed.connection.workspaceId)
+      return c.json<OAuthCallbackDto>({
+        connection: connectionDto(completed.connection, [], now(), completed.job),
+        jobId: completed.job.id,
+        jobState: completed.job.state,
+      })
+    } catch (error) {
+      return oauthFailure(error)
+    }
   })
 
   app.delete('/me', async (c) => {

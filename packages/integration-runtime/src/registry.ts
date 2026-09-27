@@ -26,6 +26,7 @@ export type ConnectorFactory = (connection: Connection) => ConnectorDefinition
  */
 export class ConnectorRegistry {
   private readonly factories = new Map<string, ConnectorFactory>()
+  private readonly definitions = new Map<string, ConnectorDefinition>()
 
   register(providerKey: string, factory: ConnectorFactory): this {
     if (this.factories.has(providerKey))
@@ -35,8 +36,13 @@ export class ConnectorRegistry {
   }
 
   registerDefinition(definition: ConnectorDefinition): this {
-    return this.register(definition.key, () => definition)
+    this.register(definition.key, () => definition)
+    this.definitions.set(definition.key, definition)
+    return this
   }
+
+  definition = (providerKey: string): ConnectorDefinition | undefined =>
+    this.definitions.get(providerKey)
 
   resolve = (connection: Connection): ConnectorDefinition | undefined => {
     const factory = this.factories.get(connection.providerKey)

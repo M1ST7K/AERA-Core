@@ -6,7 +6,7 @@ import {
   type RawConnectorEvent,
 } from '@aera/connector-sdk'
 import { describeConnectorContract, type ContractHarness } from '@aera/connector-testkit'
-import { createHubSpotConnector, HUBSPOT_CONNECTOR_KEY } from './connector'
+import { createHubSpotConnector, HUBSPOT_CONNECTOR_KEY, HUBSPOT_REQUIRED_SCOPES } from './connector'
 import {
   HUBSPOT_API_VERSION,
   HUBSPOT_OAUTH_VERSION,
@@ -261,6 +261,62 @@ describe('HubSpot provider contract', () => {
     expect(withoutCurrency[0]?.canonicalType).toBe('opportunity')
     if (withoutCurrency[0]?.canonicalType === 'opportunity')
       expect(withoutCurrency[0].attributes.expectedValue).toBeUndefined()
+  })
+
+  it('builds a state-bound install URL and exchanges an authorization code server-side', async () => {
+    const api = new FakeHubSpotApi()
+    const requests: Array<{ url: string; init?: RequestInit }> = []
+    const fetchFn: HubSpotFetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      requests.push({ url, ...(init ? { init } : {}) })
+      if (url.endsWith(`/oauth/${HUBSPOT_OAUTH_VERSION}/token`))
+        return Response.json({
+          access_token: 'access-secret',
+          refresh_token: 'refresh-secret',
+          expires_in: 1800,
+          scopes: [...HUBSPOT_REQUIRED_SCOPES],
+        })
+      if (url.endsWith('/account-info/v3/details'))
+        return Response.json({ portalId: 424242, companyCurrency: 'usd' })
+      return Response.json({ status: 'error' }, { status: 404 })
+    }
+    const connector = createHubSpotConnector({
+      fetchFn,
+      oauth: { clientId: 'client-id', clientSecret: 'client-secret' },
+    })
+    const redirectUri = 'https://api.example/v1/integrations/oauth/hubspot/callback'
+    const authorizationUrl = new URL(
+      connector.getAuthorizationUrl!({ redirectUri, state: 'opaque-state' }),
+    )
+    expect(authorizationUrl.origin + authorizationUrl.pathname).toBe(
+      'https://app.hubspot.com/oauth/authorize',
+    )
+    expect(authorizationUrl.searchParams.get('client_id')).toBe('client-id')
+    expect(authorizationUrl.searchParams.get('redirect_uri')).toBe(redirectUri)
+    expect(authorizationUrl.searchParams.get('state')).toBe('opaque-state')
+    expect(authorizationUrl.searchParams.get('scope')?.split(' ').sort()).toEqual(
+      [...HUBSPOT_REQUIRED_SCOPES].sort(),
+    )
+
+    const grant = await connector.exchangeAuthorizationCode!({
+      code: 'one-time-code',
+      redirectUri,
+      now: () => new Date(api.now),
+    })
+    const tokenRequest = requests[0]!
+    expect(tokenRequest.url).toBe(`https://api.hubapi.com/oauth/${HUBSPOT_OAUTH_VERSION}/token`)
+    expect(tokenRequest.url).not.toMatch(/client-secret|one-time-code/)
+    const body = new URLSearchParams(String(tokenRequest.init?.body))
+    expect(body.get('grant_type')).toBe('authorization_code')
+    expect(body.get('client_secret')).toBe('client-secret')
+    expect(body.get('code')).toBe('one-time-code')
+    expect(grant).toMatchObject({
+      credentials: { accessToken: 'access-secret', refreshToken: 'refresh-secret' },
+      expiresAt: '2026-09-27T18:30:00.000Z',
+      grantedScopes: HUBSPOT_REQUIRED_SCOPES,
+      accountDescriptor: 'HubSpot 424242',
+      config: { hubId: 424242, accountCurrency: 'USD' },
+    })
   })
 
   it('refreshes OAuth tokens through the date-versioned endpoint and never puts secrets in the URL', async () => {
