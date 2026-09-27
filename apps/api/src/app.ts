@@ -20,6 +20,7 @@ import type {
   FunnelDto,
   HealthDto,
   InsightsDto,
+  IntegrationCatalogDto,
   MeDto,
   RevenueDto,
   SourcesDto,
@@ -34,7 +35,7 @@ import {
   type WorkspaceRole,
 } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
-import type { IntegrationRuntime } from '@aera/integration-runtime'
+import { integrationCatalog, type IntegrationRuntime } from '@aera/integration-runtime'
 import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -404,6 +405,10 @@ export function createApp(options: ApiOptions) {
       commitSha: options.buildSha ?? null,
       uptimeSeconds: Math.round((now().getTime() - startedAt) / 1000),
     }),
+  )
+
+  app.get('/integrations/catalog', (c) =>
+    c.json<IntegrationCatalogDto>({ providers: [...integrationCatalog()] }),
   )
 
   // Public synthetic fixture for the Universal REST wizard. It exposes no tenant data, secrets,
