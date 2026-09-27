@@ -3,6 +3,7 @@ import type {
   ActivatedSourceDto,
   DiscoveredFieldDto,
   EntityFieldMapDto,
+  IntegrationCatalogEntryDto,
   LinkRuleDto,
   MappingIssueDto,
   RestAuthDto,
@@ -17,10 +18,11 @@ import type {
 } from '@aera/contracts'
 import { MAPPABLE_STATES, type CanonicalType, type OutcomeState } from '@aera/domain'
 import { Card, useI18n } from '@aera/ui'
-import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
 import { api } from '../../api'
-import { useConnection, useConnections } from '../../queries'
+import { openOAuthUrl } from '../../external'
+import { useConnection, useConnections, useIntegrationCatalog } from '../../queries'
 import { useWorkspace } from '../../state'
 import { PageHeader, SyncStateBadge } from '../../pages/common'
 import { Field, FieldError } from '../../pages/form'
@@ -194,8 +196,20 @@ function Progress({ activated }: { activated: ActivatedSourceDto }) {
 
 export function SourceWizardPage() {
   const { t } = useI18n()
+  const navigate = useNavigate()
   const { workspace } = useWorkspace()
   const connections = useConnections()
+  const catalog = useIntegrationCatalog()
+  const connectionRows = connections.data?.connections
+  const refetchConnections = connections.refetch
+  const [providerSearch, setProviderSearch] = useState('')
+  const [oauthBusy, setOauthBusy] = useState<string | null>(null)
+  const [oauthError, setOauthError] = useState<string | null>(null)
+  const [oauthWaiting, setOauthWaiting] = useState<{
+    providerKey: string
+    displayName: string
+    existingIds: string[]
+  } | null>(null)
   const [step, setStep] = useState<Step>('type')
   const [displayName, setDisplayName] = useState('')
   const [baseUrl, setBaseUrl] = useState('https://')
@@ -214,6 +228,58 @@ export function SourceWizardPage() {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [activated, setActivated] = useState<ActivatedSourceDto | null>(null)
+
+  const officialProviders = (catalog.data?.providers ?? [])
+    .filter((provider) => provider.wave === 'phase1-business')
+    .filter((provider) =>
+      providerSearch.trim()
+        ? provider.displayName
+            .toLocaleLowerCase('ru')
+            .includes(providerSearch.trim().toLocaleLowerCase('ru'))
+        : true,
+    )
+
+  const startOfficialOAuth = async (provider: IntegrationCatalogEntryDto) => {
+    setOauthBusy(provider.providerKey)
+    setOauthError(null)
+    try {
+      const existingIds = (connections.data?.connections ?? [])
+        .filter((connection) => connection.providerKey === provider.providerKey)
+        .map((connection) => connection.id)
+      const started = await api.startIntegrationOAuth(workspace.id, provider.providerKey)
+      await openOAuthUrl(started.authorizationUrl)
+      setOauthWaiting({
+        providerKey: provider.providerKey,
+        displayName: provider.displayName,
+        existingIds,
+      })
+    } catch (error) {
+      const mapped = errorMap(error)
+      setOauthError(mapped['_'] ?? 'errors.generic')
+    } finally {
+      setOauthBusy(null)
+    }
+  }
+
+  useEffect(() => {
+    if (!oauthWaiting) return
+    const existing = new Set(oauthWaiting.existingIds)
+    const connected = connectionRows?.find(
+      (connection) =>
+        connection.providerKey === oauthWaiting.providerKey && !existing.has(connection.id),
+    )
+    if (connected) {
+      void navigate({
+        to: '/integrations/$connectionId',
+        params: { connectionId: connected.id },
+      })
+      return
+    }
+    const timer = window.setInterval(() => {
+      void refetchConnections()
+    }, 2_000)
+    return () => window.clearInterval(timer)
+  }, [connectionRows, navigate, oauthWaiting, refetchConnections])
 
   const connection = () => ({
     baseUrl: baseUrl.trim(),
@@ -379,22 +445,106 @@ export function SourceWizardPage() {
       )}
 
       {step === 'type' && (
-        <div className="source-types">
-          <button
-            type="button"
-            className="source-type"
-            onClick={() => setStep('connection')}
-            disabled={slotsFull}
-            data-testid="source-type-rest"
-          >
-            <strong>{t('wizard.type.rest')}</strong>
-            <span className="aera-muted">{t('wizard.type.restBody')}</span>
-          </button>
-          <div className="source-type is-disabled" aria-disabled="true">
-            <strong>{t('wizard.type.official')}</strong>
-            <span className="aera-muted">{t('wizard.type.officialBody')}</span>
-            <span className="badge">{t('wizard.comingLater')}</span>
+        <div className="provider-catalog">
+          <div className="provider-catalog__toolbar">
+            <div>
+              <strong>{t('wizard.catalog.title')}</strong>
+              <p className="aera-muted">{t('wizard.catalog.body')}</p>
+            </div>
+            <input
+              type="search"
+              value={providerSearch}
+              onChange={(event) => setProviderSearch(event.target.value)}
+              placeholder={t('wizard.catalog.search')}
+              aria-label={t('wizard.catalog.search')}
+            />
           </div>
+
+          {oauthError && (
+            <div className="form-error" role="alert">
+              {t(oauthError)}
+            </div>
+          )}
+
+          {oauthWaiting && (
+            <div className="oauth-waiting" role="status">
+              <span className="oauth-waiting__pulse" aria-hidden="true" />
+              <div>
+                <strong>
+                  {t('wizard.oauthWaiting.title', { name: oauthWaiting.displayName })}
+                </strong>
+                <p>{t('wizard.oauthWaiting.body')}</p>
+              </div>
+              <button
+                type="button"
+                className="aera-button aera-button--secondary"
+                onClick={() => setOauthWaiting(null)}
+              >
+                {t('wizard.oauthWaiting.stop')}
+              </button>
+            </div>
+          )}
+
+          <div className="source-types source-types--catalog">
+            <button
+              type="button"
+              className="source-type source-type--rest"
+              onClick={() => setStep('connection')}
+              disabled={slotsFull || oauthWaiting !== null}
+              data-testid="source-type-rest"
+            >
+              <strong>{t('wizard.type.rest')}</strong>
+              <span className="aera-muted">{t('wizard.type.restBody')}</span>
+              <span className="badge">{t('wizard.catalog.universal')}</span>
+            </button>
+
+            {officialProviders.map((provider) => {
+              const oauth = provider.authMethods.includes('oauth2')
+              const available = provider.connectable && oauth && !slotsFull
+              const disabled = !available || oauthBusy !== null || oauthWaiting !== null
+              return (
+                <button
+                  key={provider.providerKey}
+                  type="button"
+                  className={`source-type source-type--provider${available ? '' : ' is-disabled'}`}
+                  data-provider-code={provider.displayName.slice(0, 3).toUpperCase()}
+                  disabled={disabled}
+                  onClick={() => void startOfficialOAuth(provider)}
+                  data-testid={`provider-${provider.providerKey}`}
+                >
+                  <strong>{provider.displayName}</strong>
+                  <span className="aera-muted">
+                    {provider.supportedObjects.length > 0
+                      ? provider.supportedObjects.slice(0, 3).join(' · ')
+                      : provider.categories.join(' · ')}
+                  </span>
+                  <span className="provider-card__meta">
+                    <span className="badge">
+                      {provider.connectable
+                        ? t('wizard.catalog.beta')
+                        : provider.implementationStatus === 'planned'
+                          ? t('wizard.catalog.planned')
+                          : t('wizard.catalog.setupRequired')}
+                    </span>
+                    {provider.liveVerification === 'required' && (
+                      <span className="provider-card__verification">
+                        {t('wizard.catalog.liveVerification')}
+                      </span>
+                    )}
+                  </span>
+                  {oauthBusy === provider.providerKey && (
+                    <span className="provider-card__action">{t('wizard.catalog.opening')}</span>
+                  )}
+                  {available && oauthBusy !== provider.providerKey && (
+                    <span className="provider-card__action">{t('wizard.catalog.connect')} →</span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+
+          {catalog.isLoading && <p className="aera-muted">{t('wizard.catalog.loading')}</p>}
+          {catalog.isError && <p className="form-error">{t('errors.generic')}</p>}
           {slotsFull && <p className="form-error">{t('integrations.slotsFull')}</p>}
         </div>
       )}

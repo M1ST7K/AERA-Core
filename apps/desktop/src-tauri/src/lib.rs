@@ -147,12 +147,61 @@ fn session_clear() -> Result<(), String> {
     store::clear()
 }
 
+fn allowed_external_url(url: &str) -> bool {
+    url.len() <= 4096
+        && url.starts_with("https://app.hubspot.com/oauth/authorize?")
+        && !url.chars().any(|ch| ch.is_control())
+}
+
+#[cfg(test)]
+mod external_url_tests {
+    use super::allowed_external_url;
+
+    #[test]
+    fn oauth_browser_allowlist_rejects_non_hubspot_and_injection() {
+        assert!(allowed_external_url(
+            "https://app.hubspot.com/oauth/authorize?client_id=x&state=y"
+        ));
+        assert!(!allowed_external_url(
+            "https://evil.example/oauth/authorize?state=y"
+        ));
+        assert!(!allowed_external_url(
+            "http://app.hubspot.com/oauth/authorize?state=y"
+        ));
+        assert!(!allowed_external_url(
+            "https://app.hubspot.com/oauth/authorize?state=y\nhttps://evil.example"
+        ));
+    }
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    if !allowed_external_url(&url) {
+        return Err("external URL is not an approved OAuth destination".into());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32.exe")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(&url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("open browser: {error}"))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+        Err("external OAuth browser launch is supported by the Windows desktop build".into())
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             session_load,
             session_save,
-            session_clear
+            session_clear,
+            open_external_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running AERA");

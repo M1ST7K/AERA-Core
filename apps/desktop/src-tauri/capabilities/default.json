@@ -11,6 +11,7 @@
     "core:window:allow-start-dragging",
     "allow-session-load",
     "allow-session-save",
-    "allow-session-clear"
+    "allow-session-clear",
+    "allow-open-external-url"
   ]
 }

@@ -81,6 +81,14 @@ export function useDataQuality() {
 const anyInFlight = (data: ConnectionsDto | undefined) =>
   data?.connections.some((c) => IN_FLIGHT.has(c.syncState)) ?? false
 
+export function useIntegrationCatalog() {
+  return useQuery({
+    queryKey: ['integration-catalog'],
+    queryFn: () => api.integrationCatalog(),
+    staleTime: 60_000,
+  })
+}
+
 export function useConnections() {
   const { workspace } = useWorkspace()
   return useQuery({

@@ -12,3 +12,8 @@ commands.allow = ["session_save"]
 identifier = "allow-session-clear"
 description = "Delete the AERA refresh token from the operating system credential store."
 commands.allow = ["session_clear"]
+
+[[permission]]
+identifier = "allow-open-external-url"
+description = "Open an allowlisted OAuth authorization URL in the system browser."
+commands.allow = ["open_external_url"]

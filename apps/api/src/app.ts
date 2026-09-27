@@ -518,7 +518,13 @@ export function createApp(options: ApiOptions) {
   app.get('/integrations/catalog', async (c) => {
     await requireUser(c)
     return c.json<IntegrationCatalogDto>({
-      providers: integrationCatalog().map((entry) => ({ ...entry })),
+      providers: integrationCatalog().map((entry) => ({
+        ...entry,
+        connectable:
+          entry.connectable &&
+          (!entry.authMethods.includes('oauth2') ||
+            options.oauthRedirectUris?.[entry.providerKey] !== undefined),
+      })),
     })
   })
 
@@ -554,6 +560,23 @@ export function createApp(options: ApiOptions) {
         redirectUri,
       })
       options.onSyncEnqueued?.(completed.connection.workspaceId)
+      if ((c.req.header('accept') ?? '').includes('text/html')) {
+        return c.html(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+  <title>AERA connection complete</title>
+</head>
+<body style="font:16px system-ui;background:#f7f9fc;color:#152033;display:grid;place-items:center;min-height:100vh;margin:0">
+  <main style="max-width:520px;padding:32px;text-align:center">
+    <h1 style="font-size:24px;margin:0 0 10px">Connection complete</h1>
+    <p style="color:#667085;line-height:1.55">Return to AERA. The desktop app will detect the new integration automatically.</p>
+  </main>
+</body>
+</html>`)
+      }
       return c.json<OAuthCallbackDto>({
         connection: connectionDto(completed.connection, [], now(), completed.job),
         jobId: completed.job.id,

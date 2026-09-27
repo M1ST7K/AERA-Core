@@ -14,7 +14,9 @@ import type {
   FunnelDto,
   HealthDto,
   InsightsDto,
+  IntegrationCatalogDto,
   LoginDto,
+  OAuthStartDto,
   MappingImpactDto,
   MappingUpdatedDto,
   MeDto,
@@ -171,6 +173,12 @@ export function createApiClient(options: ApiClientOptions) {
       request<InsightsDto>(`${ws(workspaceId)}/insights${query(p)}`),
     dataQuality: (workspaceId: string) =>
       request<DataQualityDto>(`${ws(workspaceId)}/data-quality`),
+    integrationCatalog: () => request<IntegrationCatalogDto>('/integrations/catalog'),
+    startIntegrationOAuth: (workspaceId: string, providerKey: string) =>
+      request<OAuthStartDto>(
+        `${ws(workspaceId)}/integrations/${encodeURIComponent(providerKey)}/oauth/start`,
+        post({}),
+      ),
     connections: (workspaceId: string) => request<ConnectionsDto>(`${ws(workspaceId)}/connections`),
     connection: (workspaceId: string, connectionId: string) =>
       request<ConnectionDetailDto>(conn(workspaceId, connectionId)),

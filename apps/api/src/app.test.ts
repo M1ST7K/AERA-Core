@@ -133,7 +133,7 @@ describe('api: auth and tenancy', () => {
     const body = (await response.json()) as IntegrationCatalogDto
     expect(body.providers.filter((item) => item.wave === 'phase1-business')).toHaveLength(20)
     expect(body.providers.find((item) => item.providerKey === 'hubspot')).toMatchObject({
-      implementationStatus: 'development',
+      implementationStatus: 'beta',
       connectable: false,
       liveVerification: 'required',
       apiVersion: '2026-09',
