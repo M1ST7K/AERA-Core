@@ -18,9 +18,15 @@ const identity = () => ({
   apiOrigin: 'https://aera.test',
 })
 const compose = () => {
-  const environment = {
-    AERA_ENV: 'production',
-    DATABASE_URL: `postgresql://aera:${'x'.repeat(32)}@db:5432/aera`,
+  const password = 'x'.repeat(32)
+  const databaseUrl = `postgresql://aera:${password}@db:5432/aera`
+  const hardened = {
+    image: 'aera-app:prod',
+    read_only: true,
+    cap_drop: ['ALL'],
+    security_opt: ['no-new-privileges:true'],
+    pids_limit: 256,
+    networks: { aera: {} },
   }
   return {
     name: 'aera-production',
@@ -32,17 +38,35 @@ const compose = () => {
         environment: {
           POSTGRES_DB: 'aera',
           POSTGRES_USER: 'aera',
-          POSTGRES_PASSWORD: 'x'.repeat(32),
+          POSTGRES_PASSWORD: password,
         },
+        pids_limit: 256,
         networks: { aera: {} },
         volumes: [{ type: 'volume', source: 'aera_pgdata', target: '/var/lib/postgresql/data' }],
       },
-      ...Object.fromEntries(
-        ['api', 'migrate', 'worker'].map((name) => [
-          name,
-          { image: 'aera-app:prod', environment: { ...environment }, networks: { aera: {} } },
-        ]),
-      ),
+      migrate: {
+        ...hardened,
+        environment: { DATABASE_URL: databaseUrl },
+      },
+      api: {
+        ...hardened,
+        environment: {
+          AERA_ENV: 'production',
+          DATABASE_URL: databaseUrl,
+          AERA_CREDENTIALS_KEY: Buffer.alloc(32, 7).toString('base64'),
+          AERA_AUTH_PROVIDER: 'password',
+          AERA_AUTH_REGISTRATION: 'open',
+          AERA_API_CORS_ORIGINS: 'tauri://localhost',
+        },
+      },
+      worker: {
+        ...hardened,
+        environment: {
+          AERA_ENV: 'production',
+          DATABASE_URL: databaseUrl,
+          AERA_CREDENTIALS_KEY: Buffer.alloc(32, 7).toString('base64'),
+        },
+      },
     },
   }
 }
@@ -156,6 +180,36 @@ for (const [name, mutate] of [
     'unexpected service',
     (c) => {
       c.services.other = {}
+    },
+  ],
+  [
+    'app writable root filesystem',
+    (c) => {
+      c.services.api.read_only = false
+    },
+  ],
+  [
+    'app default Linux capabilities',
+    (c) => {
+      c.services.worker.cap_drop = []
+    },
+  ],
+  [
+    'database receives application encryption key',
+    (c) => {
+      c.services.db.environment.AERA_CREDENTIALS_KEY = Buffer.alloc(32, 1).toString('base64')
+    },
+  ],
+  [
+    'worker receives API auth configuration',
+    (c) => {
+      c.services.worker.environment.AERA_AUTH_PROVIDER = 'password'
+    },
+  ],
+  [
+    'migration receives application credentials key',
+    (c) => {
+      c.services.migrate.environment.AERA_CREDENTIALS_KEY = Buffer.alloc(32, 2).toString('base64')
     },
   ],
   [

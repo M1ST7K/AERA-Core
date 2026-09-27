@@ -58,65 +58,121 @@ export function validateCompose(c) {
       !c.volumes.aera_pgdata.driver_opts,
     'dedicated volume required',
   )
-  for (const [name, s] of Object.entries(c.services)) {
+
+  const validateDbUrl = (service, dbPassword) => {
+    const db = new URL(service.environment.DATABASE_URL)
     requireSafe(
-      !s.privileged &&
-        !s.network_mode &&
-        !s.pid &&
-        !s.devices &&
-        !s.extra_hosts &&
-        !s.external_links &&
-        !s.volumes_from &&
-        !s.container_name &&
-        !s.cap_add,
+      ['postgres:', 'postgresql:'].includes(db.protocol) &&
+        db.hostname === 'db' &&
+        (!db.port || db.port === '5432') &&
+        db.username === 'aera' &&
+        db.pathname === '/aera' &&
+        !db.search &&
+        !db.hash,
+      'database must be aera@db:5432/aera without overrides',
+    )
+    requireSafe(
+      decodeURIComponent(db.password).length >= 32 &&
+        decodeURIComponent(db.password) === dbPassword,
+      'fresh matching database credentials required',
+    )
+  }
+
+  for (const [name, service] of Object.entries(c.services)) {
+    requireSafe(
+      !service.privileged &&
+        !service.network_mode &&
+        !service.pid &&
+        !service.devices &&
+        !service.extra_hosts &&
+        !service.external_links &&
+        !service.volumes_from &&
+        !service.container_name &&
+        !service.cap_add,
       'unsafe container options',
     )
-    requireSafe(Object.keys(s.networks).join() === 'aera', 'unexpected container network')
+    requireSafe(Object.keys(service.networks).join() === 'aera', 'unexpected container network')
     requireSafe(
-      !s.ports?.length ||
+      !service.ports?.length ||
         (name === 'api' &&
-          s.ports.length === 1 &&
-          s.ports[0].host_ip === '127.0.0.1' &&
-          +s.ports[0].target === 8787 &&
-          +s.ports[0].published === 8787),
+          service.ports.length === 1 &&
+          service.ports[0].host_ip === '127.0.0.1' &&
+          +service.ports[0].target === 8787 &&
+          +service.ports[0].published === 8787),
       'unexpected published port',
     )
+
     if (name === 'db') {
       requireSafe(
-        s.image === 'postgres:17-alpine' &&
-          s.environment.POSTGRES_DB === 'aera' &&
-          s.environment.POSTGRES_USER === 'aera',
+        service.image === 'postgres:17-alpine' &&
+          service.environment.POSTGRES_DB === 'aera' &&
+          service.environment.POSTGRES_USER === 'aera',
         'dedicated PostgreSQL required',
       )
       requireSafe(
-        s.volumes?.length === 1 &&
-          s.volumes[0].type === 'volume' &&
-          s.volumes[0].source === 'aera_pgdata' &&
-          s.volumes[0].target === '/var/lib/postgresql/data',
+        typeof service.environment.POSTGRES_PASSWORD === 'string' &&
+          service.environment.POSTGRES_PASSWORD.length >= 32,
+        'fresh PostgreSQL password required',
+      )
+      requireSafe(
+        !service.environment.DATABASE_URL &&
+          !service.environment.AERA_CREDENTIALS_KEY &&
+          !service.environment.AERA_AUTH_PROVIDER,
+        'database must not receive application secrets',
+      )
+      requireSafe(
+        service.volumes?.length === 1 &&
+          service.volumes[0].type === 'volume' &&
+          service.volumes[0].source === 'aera_pgdata' &&
+          service.volumes[0].target === '/var/lib/postgresql/data',
         'unexpected PostgreSQL volume',
       )
-    } else {
+      requireSafe(+service.pids_limit === 256, 'PostgreSQL pid limit required')
+      continue
+    }
+
+    requireSafe(
+      service.image === 'aera-app:prod' && !service.volumes?.length,
+      'unexpected app image or mount',
+    )
+    requireSafe(
+      service.read_only === true &&
+        Array.isArray(service.cap_drop) &&
+        service.cap_drop.includes('ALL') &&
+        Array.isArray(service.security_opt) &&
+        service.security_opt.some((x) => String(x).startsWith('no-new-privileges')) &&
+        +service.pids_limit === 256,
+      'application container hardening required',
+    )
+    requireSafe(
+      !service.environment.POSTGRES_PASSWORD,
+      'application must not receive raw DB password',
+    )
+    validateDbUrl(service, c.services.db.environment.POSTGRES_PASSWORD)
+
+    if (name === 'migrate') {
       requireSafe(
-        s.image === 'aera-app:prod' && !s.volumes?.length,
-        'unexpected app image or mount',
+        !service.environment.AERA_CREDENTIALS_KEY &&
+          !service.environment.AERA_AUTH_PROVIDER &&
+          !service.environment.AERA_API_CORS_ORIGINS,
+        'migration container must receive database credentials only',
       )
-      const db = new URL(s.environment.DATABASE_URL)
+      continue
+    }
+
+    requireSafe(service.environment.AERA_ENV === 'production', 'production environment required')
+    requireSafe(
+      typeof service.environment.AERA_CREDENTIALS_KEY === 'string' &&
+        Buffer.from(service.environment.AERA_CREDENTIALS_KEY, 'base64').length === 32,
+      'application credentials key required',
+    )
+    if (name === 'worker') {
       requireSafe(
-        ['postgres:', 'postgresql:'].includes(db.protocol) &&
-          db.hostname === 'db' &&
-          (!db.port || db.port === '5432') &&
-          db.username === 'aera' &&
-          db.pathname === '/aera' &&
-          !db.search &&
-          !db.hash,
-        'database must be aera@db:5432/aera without overrides',
+        !service.environment.AERA_AUTH_PROVIDER &&
+          !service.environment.AERA_AUTH_REGISTRATION &&
+          !service.environment.AERA_API_CORS_ORIGINS,
+        'worker must not receive API authentication configuration',
       )
-      requireSafe(
-        decodeURIComponent(db.password).length >= 32 &&
-          decodeURIComponent(db.password) === c.services.db.environment.POSTGRES_PASSWORD,
-        'fresh matching database credentials required',
-      )
-      requireSafe(s.environment.AERA_ENV === 'production', 'production environment required')
     }
   }
 }

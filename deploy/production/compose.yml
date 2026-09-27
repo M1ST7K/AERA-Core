@@ -1,10 +1,30 @@
 name: aera-production
 
+x-app-hardening: &app-hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 256
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
+
+x-service-logging: &service-logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
 services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
-    env_file: /etc/aera/aera.env
+    env_file: /etc/aera/db.env
     environment:
       POSTGRES_DB: aera
       POSTGRES_USER: aera
@@ -15,26 +35,31 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    pids_limit: 256
+    logging: *service-logging
     networks: [aera]
 
   migrate:
+    <<: *app-hardening
     image: aera-app:prod
     build:
       context: ../..
       dockerfile: deploy/Dockerfile
       args:
         AERA_BUILD_SHA: ${AERA_BUILD_SHA:?set AERA_BUILD_SHA to the deployed Git commit}
-    env_file: /etc/aera/aera.env
+    env_file: /etc/aera/migrate.env
     command: ['pnpm', 'db:migrate']
     depends_on:
       db:
         condition: service_healthy
     restart: 'no'
     networks: [aera]
+
   api:
+    <<: *app-hardening
     image: aera-app:prod
     restart: unless-stopped
-    env_file: /etc/aera/aera.env
+    env_file: /etc/aera/api.env
     command: ['pnpm', '--filter', '@aera/api', 'start']
     ports:
       - '127.0.0.1:8787:8787'
@@ -55,9 +80,10 @@ services:
     networks: [aera]
 
   worker:
+    <<: *app-hardening
     image: aera-app:prod
     restart: unless-stopped
-    env_file: /etc/aera/aera.env
+    env_file: /etc/aera/worker.env
     command: ['pnpm', '--filter', '@aera/worker', 'start']
     depends_on:
       migrate:
