@@ -13,6 +13,7 @@
   "dependencies": {
     "@aera/connector-aera-tracking": "workspace:*",
     "@aera/connector-generic-webhook": "workspace:*",
+    "@aera/connector-hubspot": "workspace:*",
     "@aera/connector-rest": "workspace:*",
     "@aera/connector-sdk": "workspace:*",
     "@aera/domain": "workspace:*",

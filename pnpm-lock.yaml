@@ -225,6 +225,19 @@ importers:
         specifier: workspace:*
         version: link:../connector-testkit
 
+  packages/connector-hubspot:
+    dependencies:
+      '@aera/connector-sdk':
+        specifier: workspace:*
+        version: link:../connector-sdk
+      '@aera/domain':
+        specifier: workspace:*
+        version: link:../domain
+    devDependencies:
+      '@aera/connector-testkit':
+        specifier: workspace:*
+        version: link:../connector-testkit
+
   packages/connector-mock:
     dependencies:
       '@aera/connector-aera-tracking':
@@ -355,6 +368,9 @@ importers:
       '@aera/connector-generic-webhook':
         specifier: workspace:*
         version: link:../connector-generic-webhook
+      '@aera/connector-hubspot':
+        specifier: workspace:*
+        version: link:../connector-hubspot
       '@aera/connector-rest':
         specifier: workspace:*
         version: link:../connector-rest

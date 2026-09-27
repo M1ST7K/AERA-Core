@@ -34,4 +34,16 @@ describe('integration catalog', () => {
       if (entry.connectable) expect(registry.has(entry.providerKey)).toBe(true)
     }
   })
+
+  it('registers the HubSpot adapter while keeping user connection disabled until OAuth is complete', () => {
+    const registry = createBuiltinConnectorRegistry()
+    const hubspot = integrationCatalog().find((item) => item.providerKey === 'hubspot')
+    expect(registry.has('hubspot')).toBe(true)
+    expect(hubspot).toMatchObject({
+      implementationStatus: 'development',
+      connectable: false,
+      liveVerification: 'required',
+      apiVersion: '2026-09',
+    })
+  })
 })

@@ -4,6 +4,7 @@ import {
   GENERIC_WEBHOOK_KEY,
   createGenericWebhookConnector,
 } from '@aera/connector-generic-webhook'
+import { hubSpotConnector } from '@aera/connector-hubspot'
 import {
   createRestConnector,
   DEFAULT_EGRESS_POLICY,
@@ -65,7 +66,9 @@ export type BuiltinRegistryOptions = {
 export function createBuiltinConnectorRegistry(
   options: BuiltinRegistryOptions = {},
 ): ConnectorRegistry {
-  const registry = new ConnectorRegistry().registerDefinition(aeraTrackingConnector)
+  const registry = new ConnectorRegistry()
+    .registerDefinition(aeraTrackingConnector)
+    .registerDefinition(hubSpotConnector)
   registry.register(REST_CONNECTOR_KEY, (connection) => {
     const parsed = parseRestConfig(connection.config ?? {})
     if (!parsed.ok)
