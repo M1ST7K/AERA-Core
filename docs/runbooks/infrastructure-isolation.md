@@ -2,7 +2,7 @@
 
 ## Verified dedicated infrastructure
 
-- Repository: `E:\\AERA` on HOME-PC; production checkout: `/srv/aera`.
+- Repository: `E:\AERA` on HOME-PC; production checkout: `/srv/aera`.
 - Dedicated Timeweb Cloud server ID `9205569`, IPv4 `5.23.54.14`, hostname `spb-3-vm-wj2p`.
 - Production API origin: `https://aera-api.5-23-54-14.sslip.io`; TLS is terminated by nginx.
 - Dedicated system account: `aera-deploy`; production Docker project: `aera-production`.
@@ -17,9 +17,9 @@
 The supported deploy helper fails closed before Docker mutations, migrations and HTTP checks. It
 verifies a root-owned VPS identity record, OS machine-id, local IPv4, dedicated system account/path,
 DNS, local Docker socket, container inventory, resolved Compose configuration, service-scoped
-secrets, database location and container hardening. It rejects foreign infrastructure references,
-remote Docker overrides, shared/external storage/network configuration, bind mounts, host networking,
-public PostgreSQL, unexpected services and mismatched credentials.
+runtime environments, database location and container hardening. It rejects foreign infrastructure
+references, remote Docker overrides, shared/external storage/network configuration, bind mounts,
+host networking, public PostgreSQL, unexpected services and mismatched credentials.
 
 These checks prevent deployment accidents; they are not an OS sandbox against an administrator
 deliberately bypassing the helper. Raw Docker or manual SQL can bypass repository checks. The
@@ -28,17 +28,18 @@ access is root-equivalent.
 
 ## Production secret scoping
 
-Provision four root-owned, 0640 files under `/etc/aera`, group-readable only by `aera-deploy`:
+The single source file `/etc/aera/aera.env` is root-owned, mode 0640, group-readable by
+`aera-deploy`, and contains only fresh AERA credentials generated for this VPS. Compose uses it as
+the source but explicitly unsets variables that each container does not require:
 
-1. `db.env`: only `POSTGRES_PASSWORD`.
-2. `migrate.env`: only `DATABASE_URL`.
-3. `api.env`: API/runtime settings, `DATABASE_URL`, and `AERA_CREDENTIALS_KEY`.
-4. `worker.env`: worker/runtime settings, `DATABASE_URL`, and `AERA_CREDENTIALS_KEY`.
+1. PostgreSQL receives its database password but no application encryption/auth/runtime secrets.
+2. Migration receives `DATABASE_URL` but no application encryption/auth/runtime secrets.
+3. API receives its DB URL, encryption key and API/auth settings, but not raw `POSTGRES_PASSWORD`
+   or worker-only scheduling settings.
+4. Worker receives its DB URL, encryption key and worker/egress settings, but not raw
+   `POSTGRES_PASSWORD` or API-only auth/CORS settings.
 
-Do not provide PostgreSQL with the application encryption key or authentication configuration. Do
-not provide the migration container with runtime/auth secrets, and do not provide the worker with
-API-only authentication/CORS configuration. Generate all production credentials specifically for
-this VPS; never copy Cosmoexpert secrets or an old VM environment.
+Never copy Cosmoexpert secrets or an old VM environment into this file.
 
 ## Runtime hardening
 

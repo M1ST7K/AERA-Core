@@ -12,13 +12,11 @@ The legacy server is denied, including its sslip hostname. There is no default p
 - Provider-console verification of VPS identity and exclusivity, followed by root-owned,
   non-group/world-writable `/etc/aera/isolation.json` completed from
   `deploy/production/isolation.example.json`. The template deliberately fails validation.
-- Fresh, service-scoped environment files under `/etc/aera`, no shared/copied secrets:
-  `db.env` contains only `POSTGRES_PASSWORD`; `migrate.env` contains only `DATABASE_URL`;
-  `api.env` contains API/auth/runtime settings plus `DATABASE_URL` and `AERA_CREDENTIALS_KEY`;
-  `worker.env` contains worker/runtime settings plus `DATABASE_URL` and `AERA_CREDENTIALS_KEY`.
-  Generate a new database password of at least 32 characters and use the same URL-encoded value
-  inside each required `DATABASE_URL=postgresql://aera:<PASSWORD>@db:5432/aera`. All files are
-  root-owned, group-readable only by `aera-deploy` (0640), and must never be committed.
+- Fresh `/etc/aera/aera.env`, generated only for this VPS, root-owned and mode 0640 with group
+  `aera-deploy`. Set `AERA_ENV=production`, a new `POSTGRES_PASSWORD` of at least 32
+  characters, the matching `DATABASE_URL=postgresql://aera:<PASSWORD>@db:5432/aera`, and fresh
+  runtime/auth secrets described in `.env.example`. Compose explicitly removes variables that
+  each service does not need before creating containers.
 - Dedicated DNS/TLS: API origin resolves exclusively to the VPS public IPv4 on a local interface.
   Configure nginx for `aera-api.5-23-54-14.sslip.io` only after verifying that public DNS resolves
   exclusively to the dedicated AERA VPS IPv4 `5.23.54.14`.
@@ -36,10 +34,10 @@ The helper validates isolation BEFORE tagging, building, starting containers or 
 It pins the local Docker socket, fixed Compose file and project, and disables Compose dotenv loading.
 Remote Docker contexts and Compose overrides are rejected. All application DB URLs must reference
 only the dedicated `db` container, database/user `aera`, without connection-option overrides.
-The isolation guard also requires service-scoped secrets and least-privilege runtime settings for
-application containers: read-only root filesystems, all Linux capabilities dropped, no-new-privileges
-and a PID limit. Do not run raw `docker compose up`, migration commands, or alternative deploy
-scripts in production; those bypass this deployment boundary.
+The isolation guard also requires service-scoped runtime environments and least-privilege controls:
+read-only root filesystems, all Linux capabilities dropped, no-new-privileges and a PID limit for
+application containers. Do not run raw `docker compose up`, migration commands, or alternative
+deploy scripts in production; those bypass this deployment boundary.
 
 The helper derives `AERA_BUILD_SHA` from Git HEAD and rejects mismatches. It preserves the previous
 image under a timestamped rollback tag. Success requires healthy API/worker and public

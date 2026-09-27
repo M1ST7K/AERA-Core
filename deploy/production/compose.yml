@@ -24,10 +24,22 @@ services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
-    env_file: /etc/aera/db.env
+    env_file: /etc/aera/aera.env
     environment:
       POSTGRES_DB: aera
       POSTGRES_USER: aera
+      DATABASE_URL:
+      AERA_CREDENTIALS_KEY:
+      AERA_ENV:
+      AERA_API_HOST:
+      AERA_API_PORT:
+      AERA_WORKER_PORT:
+      AERA_AUTH_PROVIDER:
+      AERA_AUTH_REGISTRATION:
+      AERA_API_CORS_ORIGINS:
+      AERA_REST_EGRESS_ALLOWLIST:
+      AERA_REST_EGRESS_NAT64_PREFIXES:
+      AERA_SYNC_INTERVAL_MS:
     volumes:
       - aera_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -47,7 +59,20 @@ services:
       dockerfile: deploy/Dockerfile
       args:
         AERA_BUILD_SHA: ${AERA_BUILD_SHA:?set AERA_BUILD_SHA to the deployed Git commit}
-    env_file: /etc/aera/migrate.env
+    env_file: /etc/aera/aera.env
+    environment:
+      POSTGRES_PASSWORD:
+      AERA_CREDENTIALS_KEY:
+      AERA_ENV:
+      AERA_API_HOST:
+      AERA_API_PORT:
+      AERA_WORKER_PORT:
+      AERA_AUTH_PROVIDER:
+      AERA_AUTH_REGISTRATION:
+      AERA_API_CORS_ORIGINS:
+      AERA_REST_EGRESS_ALLOWLIST:
+      AERA_REST_EGRESS_NAT64_PREFIXES:
+      AERA_SYNC_INTERVAL_MS:
     command: ['pnpm', 'db:migrate']
     depends_on:
       db:
@@ -59,7 +84,11 @@ services:
     <<: *app-hardening
     image: aera-app:prod
     restart: unless-stopped
-    env_file: /etc/aera/api.env
+    env_file: /etc/aera/aera.env
+    environment:
+      POSTGRES_PASSWORD:
+      AERA_WORKER_PORT:
+      AERA_SYNC_INTERVAL_MS:
     command: ['pnpm', '--filter', '@aera/api', 'start']
     ports:
       - '127.0.0.1:8787:8787'
@@ -83,7 +112,14 @@ services:
     <<: *app-hardening
     image: aera-app:prod
     restart: unless-stopped
-    env_file: /etc/aera/worker.env
+    env_file: /etc/aera/aera.env
+    environment:
+      POSTGRES_PASSWORD:
+      AERA_API_HOST:
+      AERA_API_PORT:
+      AERA_AUTH_PROVIDER:
+      AERA_AUTH_REGISTRATION:
+      AERA_API_CORS_ORIGINS:
     command: ['pnpm', '--filter', '@aera/worker', 'start']
     depends_on:
       migrate:
