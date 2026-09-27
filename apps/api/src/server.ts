@@ -19,6 +19,7 @@ if (config.mode === 'production') {
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
     ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}),
+    ...(config.hubSpotOAuth ? { hubSpotOAuth: config.hubSpotOAuth } : {}),
   })
   app = ctx.app
 }

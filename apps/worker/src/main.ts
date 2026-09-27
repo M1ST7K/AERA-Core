@@ -27,7 +27,10 @@ if (production) {
   store = new MemoryTenantStore()
 }
 
-const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress })
+const registry = createBuiltinConnectorRegistry({
+  restEgress: config.restEgress,
+  ...(config.hubSpotOAuth ? { hubSpotOAuth: config.hubSpotOAuth } : {}),
+})
 const runtime = new IntegrationRuntime({
   store,
   vault: new CredentialVault(

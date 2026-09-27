@@ -4,7 +4,13 @@ import {
   trackingEventToRaw,
   type TrackingEvent,
 } from '@aera/connector-aera-tracking'
-import type { ConnectorDefinition, ConnectorLogger, WebhookRequest } from '@aera/connector-sdk'
+import {
+  ConnectorError,
+  type ConnectorCredentials,
+  type ConnectorDefinition,
+  type ConnectorLogger,
+  type WebhookRequest,
+} from '@aera/connector-sdk'
 import {
   assertCanAddBusinessConnection,
   type Connection,
@@ -27,6 +33,8 @@ import { CredentialVault } from './vault'
 export type ConnectorResolver = (connection: Connection) => ConnectorDefinition | undefined
 
 export const noopLogger: ConnectorLogger = { info() {}, warn() {}, error() {} }
+
+const CREDENTIAL_REFRESH_SKEW_MS = 2 * 60_000
 
 /**
  * Composition root for integrations. This is the only layer (with apps/worker) allowed to
@@ -80,6 +88,7 @@ export class IntegrationRuntime {
       accountDescriptor?: string
       category?: ConnectionCategory
       credentials: Record<string, string>
+      credentialExpiresAt?: string
       actorId: string
       id?: string
       config?: Record<string, unknown>
@@ -108,7 +117,11 @@ export class IntegrationRuntime {
       accountDescriptor: input.accountDescriptor ?? input.displayName,
       category: input.category ?? input.connector.categories[0] ?? 'other',
       capabilities: input.connector.capabilities,
-      health: { status: 'syncing', errorCount: 0 },
+      health: {
+        status: 'syncing',
+        errorCount: 0,
+        ...(input.credentialExpiresAt ? { tokenExpiresAt: input.credentialExpiresAt } : {}),
+      },
       createdAt: at,
       ...(input.config ? { config: input.config } : {}),
     }
@@ -120,6 +133,8 @@ export class IntegrationRuntime {
       },
       input.credentials,
       at,
+      undefined,
+      { expiresAt: input.credentialExpiresAt ?? null },
     )
     const created = await repo.createConnectionBundle({
       connection,
@@ -217,13 +232,79 @@ export class IntegrationRuntime {
     })
   }
 
+  private async credentialsFor(
+    repo: WorkspaceRepository,
+    connection: Connection,
+    connector: ConnectorDefinition,
+  ): Promise<ConnectorCredentials> {
+    const ref = { workspaceId: repo.workspaceId, connectionId: connection.id }
+    let stored
+    let credentials: ConnectorCredentials
+    try {
+      ;[stored, credentials] = await Promise.all([
+        this.vault.raw(repo, ref),
+        this.vault.get(repo, ref),
+      ])
+    } catch {
+      throw new ConnectorError(
+        'CREDENTIAL_DECRYPT_FAILED',
+        'Stored connector credentials could not be decrypted',
+      )
+    }
+    if (!stored?.expiresAt || !connector.refreshCredentials) return credentials
+    const expiresAt = Date.parse(stored.expiresAt)
+    if (Number.isFinite(expiresAt) && expiresAt - this.now().getTime() > CREDENTIAL_REFRESH_SKEW_MS)
+      return credentials
+
+    const refreshed = await connector.refreshCredentials({
+      workspaceId: repo.workspaceId,
+      connectionId: connection.id,
+      credentials,
+      config: connection.config ?? {},
+      historyFrom: this.now().toISOString(),
+      now: this.now,
+      logger: this.logger,
+    })
+    if (!Number.isFinite(Date.parse(refreshed.expiresAt)))
+      throw new Error('Connector returned an invalid credential expiry')
+    const at = this.now().toISOString()
+    await this.vault.put(
+      repo,
+      { ...ref, providerKey: connection.providerKey },
+      refreshed.credentials,
+      at,
+      { expiresAt: refreshed.expiresAt },
+    )
+    await repo.saveConnection({
+      ...connection,
+      health: { ...connection.health, tokenExpiresAt: refreshed.expiresAt },
+    })
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: 'system',
+      action: 'token_refreshed',
+      targetType: 'connection',
+      targetId: connection.id,
+      at,
+      details: {
+        providerKey: connection.providerKey,
+        expiresAt: refreshed.expiresAt,
+        grantedScopes: refreshed.grantedScopes?.join(' ') ?? '',
+      },
+    })
+    return refreshed.credentials
+  }
+
   private async depsFor(repo: WorkspaceRepository, connectionId: string) {
     const connection = await repo.getConnection(connectionId)
     if (!connection) throw new Error('Connection not found in workspace')
+    const connector = this.connectorFor(connection)
     return {
       repo,
-      connector: this.connectorFor(connection),
-      credentials: await this.vault.get(repo, { workspaceId: repo.workspaceId, connectionId }),
+      connector,
+      // Resolve/refresh after the sync job owns a lease so provider auth/rate-limit failures
+      // flow through the normal durable job classification and health path.
+      credentials: () => this.credentialsFor(repo, connection, connector),
       now: this.now,
       newId: randomUUID,
       logger: this.logger,

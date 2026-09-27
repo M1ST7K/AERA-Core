@@ -35,6 +35,7 @@ export class CredentialVault {
     credentials: ConnectorCredentials,
     at: string,
     previous?: StoredConnectorCredential | null,
+    metadata: { expiresAt?: string | null } = {},
   ): StoredConnectorCredential {
     const iv = randomBytes(12)
     const cipher = createCipheriv('aes-256-gcm', this.key, iv)
@@ -51,7 +52,7 @@ export class CredentialVault {
       keyVersion: this.keyVersion,
       createdAt: previous?.createdAt ?? at,
       rotatedAt: previous ? at : null,
-      expiresAt: previous?.expiresAt ?? null,
+      expiresAt: metadata.expiresAt ?? previous?.expiresAt ?? null,
     }
   }
 
@@ -60,10 +61,11 @@ export class CredentialVault {
     ref: { workspaceId: string; connectionId: string; providerKey: string },
     credentials: ConnectorCredentials,
     at: string,
+    metadata: { expiresAt?: string | null } = {},
   ): Promise<void> {
     this.assertWorkspace(repo, ref.workspaceId)
     const previous = await repo.getCredential(ref.connectionId)
-    await repo.saveCredential(this.seal(ref, credentials, at, previous))
+    await repo.saveCredential(this.seal(ref, credentials, at, previous, metadata))
   }
 
   async get(

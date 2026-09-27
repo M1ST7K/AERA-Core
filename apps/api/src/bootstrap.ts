@@ -27,6 +27,7 @@ export type BootstrapOptions = {
   /** Tests lower the password hashing cost; production always uses the default. */
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
+  hubSpotOAuth?: { clientId: string; clientSecret: string }
 }
 
 /**
@@ -41,7 +42,10 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {},
   )
   const restEgress = options.restEgress ?? DEFAULT_EGRESS_POLICY
-  const registry = createBuiltinConnectorRegistry({ restEgress })
+  const registry = createBuiltinConnectorRegistry({
+    restEgress,
+    ...(options.hubSpotOAuth ? { hubSpotOAuth: options.hubSpotOAuth } : {}),
+  })
   const runtime = new IntegrationRuntime({
     store: options.store ?? new MemoryTenantStore(),
     vault,
@@ -107,6 +111,7 @@ export type ProductionApiConfig = {
   corsOrigins: readonly string[]
   auth: { provider: 'password'; registrationOpen: boolean }
   restEgress: EgressPolicy
+  hubSpotOAuth?: { clientId: string; clientSecret: string }
 }
 
 /**
@@ -127,7 +132,10 @@ export async function bootstrapProductionApi(
   const pg = options.database ?? createPostgresDb(config.databaseUrl)
   const store = new DrizzleTenantStore(pg.db)
   const authStore = new DrizzleAuthStore(pg.db)
-  const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress })
+  const registry = createBuiltinConnectorRegistry({
+    restEgress: config.restEgress,
+    ...(config.hubSpotOAuth ? { hubSpotOAuth: config.hubSpotOAuth } : {}),
+  })
   const runtime = new IntegrationRuntime({
     store,
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),

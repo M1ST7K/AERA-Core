@@ -5,6 +5,7 @@ export const AUDIT_ACTIONS = [
   'connection_config_changed',
   'connection_removed',
   'credential_changed',
+  'token_refreshed',
   'mapping_changed',
   'authority_changed',
   'manual_sync',

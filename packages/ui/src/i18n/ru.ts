@@ -227,6 +227,8 @@ export const ru = {
   'dq.connection.AUTH_EXPIRED': '«{connection}»: срок доступа истёк',
   'dq.connection.AUTH_REVOKED': '«{connection}»: доступ отозван',
   'dq.connection.AUTH_INVALID': '«{connection}»: неверные учётные данные',
+  'dq.connection.CREDENTIAL_DECRYPT_FAILED':
+    '«{connection}»: не удалось расшифровать сохранённые учётные данные',
   'dq.connection.AUTH_SCOPE_MISSING': '«{connection}»: недостаточно прав доступа',
   'dq.connection.RATE_LIMITED': '«{connection}»: превышен лимит запросов',
   'dq.connection.PROVIDER_UNAVAILABLE': '«{connection}»: система временно недоступна',

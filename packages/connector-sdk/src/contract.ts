@@ -49,6 +49,12 @@ export type ConnectionTestResult =
   | { ok: true; accountDescriptor: string; capabilities: ConnectorCapabilities }
   | { ok: false; code: ErrorCode; message: string }
 
+export type CredentialRefreshResult = {
+  credentials: ConnectorCredentials
+  expiresAt: string
+  grantedScopes?: string[]
+}
+
 export type SyncPlan = {
   cursor: string | null
   historyFrom: string
@@ -94,6 +100,8 @@ export type ConnectorDefinition = ConnectorManifest & {
   capabilities: ConnectorCapabilities
 
   testConnection(ctx: ConnectorContext): Promise<ConnectionTestResult>
+  /** Optional provider-specific token renewal; runtime persists returned secrets atomically. */
+  refreshCredentials?(ctx: ConnectorContext): Promise<CredentialRefreshResult>
 
   startInitialSync(ctx: ConnectorContext): Promise<SyncPlan>
   runIncrementalSync(ctx: ConnectorContext, cursor: string | null): Promise<SyncBatch>

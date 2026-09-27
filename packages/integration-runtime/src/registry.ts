@@ -4,7 +4,7 @@ import {
   GENERIC_WEBHOOK_KEY,
   createGenericWebhookConnector,
 } from '@aera/connector-generic-webhook'
-import { hubSpotConnector } from '@aera/connector-hubspot'
+import { createHubSpotConnector } from '@aera/connector-hubspot'
 import {
   createRestConnector,
   DEFAULT_EGRESS_POLICY,
@@ -61,6 +61,8 @@ export class ConnectorRegistry {
 export type BuiltinRegistryOptions = {
   /** Outbound policy for user-configured REST endpoints; defaults to public HTTPS only. */
   restEgress?: EgressPolicy
+  /** Server-side HubSpot app credentials; never persisted in a connection or sent to desktop. */
+  hubSpotOAuth?: { clientId: string; clientSecret: string }
 }
 
 export function createBuiltinConnectorRegistry(
@@ -68,7 +70,9 @@ export function createBuiltinConnectorRegistry(
 ): ConnectorRegistry {
   const registry = new ConnectorRegistry()
     .registerDefinition(aeraTrackingConnector)
-    .registerDefinition(hubSpotConnector)
+    .registerDefinition(
+      createHubSpotConnector(options.hubSpotOAuth ? { oauth: options.hubSpotOAuth } : {}),
+    )
   registry.register(REST_CONNECTOR_KEY, (connection) => {
     const parsed = parseRestConfig(connection.config ?? {})
     if (!parsed.ok)

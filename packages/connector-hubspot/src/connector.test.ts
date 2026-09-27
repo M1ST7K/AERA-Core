@@ -9,6 +9,7 @@ import { describeConnectorContract, type ContractHarness } from '@aera/connector
 import { createHubSpotConnector, HUBSPOT_CONNECTOR_KEY } from './connector'
 import {
   HUBSPOT_API_VERSION,
+  HUBSPOT_OAUTH_VERSION,
   type HubSpotFetch,
   type HubSpotObjectType,
   type HubSpotRecord,
@@ -260,5 +261,54 @@ describe('HubSpot provider contract', () => {
     expect(withoutCurrency[0]?.canonicalType).toBe('opportunity')
     if (withoutCurrency[0]?.canonicalType === 'opportunity')
       expect(withoutCurrency[0].attributes.expectedValue).toBeUndefined()
+  })
+
+  it('refreshes OAuth tokens through the date-versioned endpoint and never puts secrets in the URL', async () => {
+    const api = new FakeHubSpotApi()
+    const requests: Array<{ url: string; init?: RequestInit }> = []
+    const fetchFn: HubSpotFetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      requests.push({ url, ...(init ? { init } : {}) })
+      return Response.json({
+        access_token: 'rotated-access',
+        refresh_token: 'rotated-refresh',
+        expires_in: 1800,
+        scopes: ['oauth', 'crm.objects.contacts.read', 'crm.objects.deals.read'],
+      })
+    }
+    const connector = createHubSpotConnector({
+      fetchFn,
+      oauth: { clientId: 'client-id', clientSecret: 'client-secret' },
+    })
+    const result = await connector.refreshCredentials!(
+      context(api, { accessToken: 'old-access', refreshToken: 'old-refresh' }),
+    )
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0]!.url).toBe(`https://api.hubapi.com/oauth/${HUBSPOT_OAUTH_VERSION}/token`)
+    expect(requests[0]!.url).not.toMatch(/client-secret|old-refresh/)
+    const body = new URLSearchParams(String(requests[0]!.init?.body))
+    expect(body.get('grant_type')).toBe('refresh_token')
+    expect(body.get('client_id')).toBe('client-id')
+    expect(body.get('client_secret')).toBe('client-secret')
+    expect(body.get('refresh_token')).toBe('old-refresh')
+    expect(result.credentials).toEqual({
+      accessToken: 'rotated-access',
+      refreshToken: 'rotated-refresh',
+    })
+    expect(result.expiresAt).toBe('2026-09-27T18:30:00.000Z')
+  })
+
+  it('maps an invalid refresh grant to reconnect-required auth failure', async () => {
+    const api = new FakeHubSpotApi()
+    const connector = createHubSpotConnector({
+      fetchFn: async () => Response.json({ error: 'invalid_grant' }, { status: 400 }),
+      oauth: { clientId: 'client-id', clientSecret: 'client-secret' },
+    })
+    await expect(
+      connector.refreshCredentials!(
+        context(api, { accessToken: 'old-access', refreshToken: 'revoked-refresh' }),
+      ),
+    ).rejects.toMatchObject({ code: 'AUTH_REVOKED', retryable: false })
   })
 })

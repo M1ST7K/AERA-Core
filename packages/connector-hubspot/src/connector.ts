@@ -11,6 +11,7 @@ import {
 import { defineCapabilities } from '@aera/domain'
 import {
   HUBSPOT_API_VERSION,
+  HUBSPOT_OAUTH_VERSION,
   HubSpotClient,
   type HubSpotFetch,
   type HubSpotObjectType,
@@ -24,6 +25,11 @@ export const HUBSPOT_REQUIRED_SCOPES = [
   'crm.objects.contacts.read',
   'crm.objects.deals.read',
 ] as const
+
+export type HubSpotOAuthApp = {
+  clientId: string
+  clientSecret: string
+}
 
 const HUBSPOT_CAPABILITIES = defineCapabilities({
   customers: true,
@@ -153,7 +159,7 @@ function accountCurrency(ctx: ConnectorContext): string | undefined {
 }
 
 export function createHubSpotConnector(
-  options: { fetchFn?: HubSpotFetch; baseUrl?: string } = {},
+  options: { fetchFn?: HubSpotFetch; baseUrl?: string; oauth?: HubSpotOAuthApp } = {},
 ): ConnectorDefinition {
   const client = new HubSpotClient(options)
 
@@ -178,6 +184,27 @@ export function createHubSpotConnector(
         if (error instanceof ConnectorError)
           return { ok: false, code: error.code, message: error.message }
         return { ok: false, code: 'PROVIDER_UNAVAILABLE', message: 'HubSpot validation failed' }
+      }
+    },
+
+    async refreshCredentials(ctx) {
+      if (!options.oauth)
+        throw new ConnectorError('AUTH_INVALID', 'HubSpot OAuth app credentials are not configured')
+      const refreshToken = ctx.credentials.refreshToken
+      if (!refreshToken)
+        throw new ConnectorError('AUTH_REVOKED', 'HubSpot refresh token is missing')
+      const response = await client.refreshToken({
+        clientId: options.oauth.clientId,
+        clientSecret: options.oauth.clientSecret,
+        refreshToken,
+      })
+      return {
+        credentials: {
+          accessToken: response.access_token,
+          refreshToken: response.refresh_token ?? refreshToken,
+        },
+        expiresAt: new Date(ctx.now().getTime() + response.expires_in * 1_000).toISOString(),
+        ...(response.scopes ? { grantedScopes: response.scopes } : {}),
       }
     },
 
@@ -305,6 +332,6 @@ export const hubSpotConnector = createHubSpotConnector()
 
 export const HUBSPOT_PROVIDER_METADATA = {
   apiVersion: HUBSPOT_API_VERSION,
-  oauthTokenApiVersion: '2026-03',
+  oauthTokenApiVersion: HUBSPOT_OAUTH_VERSION,
   requiredScopes: [...HUBSPOT_REQUIRED_SCOPES],
 } as const

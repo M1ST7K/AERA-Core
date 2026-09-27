@@ -2,6 +2,7 @@ import { ConnectorError } from '@aera/connector-sdk'
 
 export const HUBSPOT_API_VERSION = '2026-09'
 export const HUBSPOT_API_BASE_URL = 'https://api.hubapi.com'
+export const HUBSPOT_OAUTH_VERSION = '2026-03'
 export const HUBSPOT_PAGE_SIZE = 100
 
 export type HubSpotObjectType = 'contacts' | 'deals'
@@ -24,6 +25,15 @@ export type HubSpotAccount = {
   accountType?: string
   timeZone?: string
   companyCurrency?: string
+}
+
+export type HubSpotTokenResponse = {
+  access_token: string
+  refresh_token?: string
+  expires_in: number
+  token_type?: string
+  hub_id?: number
+  scopes?: string[]
 }
 
 export type HubSpotFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
@@ -86,6 +96,59 @@ export class HubSpotClient {
     } catch {
       throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'HubSpot returned invalid JSON')
     }
+  }
+
+  async refreshToken(input: {
+    clientId: string
+    clientSecret: string
+    refreshToken: string
+  }): Promise<HubSpotTokenResponse> {
+    let response: Response
+    try {
+      response = await this.fetchFn(`${this.baseUrl}/oauth/${HUBSPOT_OAUTH_VERSION}/token`, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: input.clientId,
+          client_secret: input.clientSecret,
+          refresh_token: input.refreshToken,
+        }).toString(),
+      })
+    } catch {
+      throw new ConnectorError('PROVIDER_UNAVAILABLE', 'HubSpot OAuth refresh failed')
+    }
+    if (!response.ok) {
+      const body = (await response.json().catch(() => ({}))) as { error?: unknown }
+      if (response.status === 429) {
+        const retryAfter = retryAfterSeconds(response)
+        throw new ConnectorError(
+          'RATE_LIMITED',
+          'HubSpot OAuth refresh was rate limited',
+          retryAfter === undefined ? {} : { retryAfterSeconds: retryAfter },
+        )
+      }
+      if (body.error === 'invalid_grant')
+        throw new ConnectorError('AUTH_REVOKED', 'HubSpot refresh token is no longer valid')
+      if (body.error === 'invalid_client' || response.status === 401)
+        throw new ConnectorError('AUTH_INVALID', 'HubSpot OAuth client credentials are invalid')
+      if (response.status >= 500)
+        throw new ConnectorError('PROVIDER_UNAVAILABLE', 'HubSpot OAuth service is unavailable')
+      throw new ConnectorError('AUTH_INVALID', 'HubSpot OAuth refresh was rejected')
+    }
+    const body = (await response.json().catch(() => null)) as HubSpotTokenResponse | null
+    if (
+      !body ||
+      typeof body.access_token !== 'string' ||
+      body.access_token.length === 0 ||
+      !Number.isFinite(body.expires_in) ||
+      body.expires_in <= 0
+    )
+      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'HubSpot OAuth response is invalid')
+    return body
   }
 
   account(accessToken: string): Promise<HubSpotAccount> {

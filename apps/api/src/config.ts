@@ -25,6 +25,7 @@ export type ApiConfig =
       corsOrigins: string[]
       credentialsKeyBase64?: string
       restEgress: EgressPolicy
+      hubSpotOAuth?: { clientId: string; clientSecret: string }
       buildSha: string | null
       host: string
       port: number
@@ -64,6 +65,17 @@ function isOrigin(value: string): boolean {
   }
 }
 
+function hubSpotOAuth(env: Env): { clientId: string; clientSecret: string } | undefined {
+  const clientId = env['AERA_HUBSPOT_CLIENT_ID']?.trim()
+  const clientSecret = env['AERA_HUBSPOT_CLIENT_SECRET']?.trim()
+  if (!clientId && !clientSecret) return undefined
+  if (!clientId || !clientSecret)
+    throw new ConfigError(
+      'AERA_HUBSPOT_CLIENT_ID and AERA_HUBSPOT_CLIENT_SECRET must be set together',
+    )
+  return { clientId, clientSecret }
+}
+
 /**
  * Production starts only with explicit configuration and fails closed otherwise: no default
  * origins, no generated encryption key, no implicit auth provider, no demo data.
@@ -87,6 +99,7 @@ export function loadApiConfig(env: Env): ApiConfig {
     throw new ConfigError((error as Error).message)
   }
 
+  const hubSpot = hubSpotOAuth(env)
   if (environment !== 'production') {
     const key = env['AERA_CREDENTIALS_KEY']
     return {
@@ -94,6 +107,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       corsOrigins: origins(env['AERA_API_CORS_ORIGINS'] ?? LOCAL_DESKTOP_ORIGINS.join(',')),
       ...(key ? { credentialsKeyBase64: key } : {}),
       restEgress,
+      ...(hubSpot ? { hubSpotOAuth: hubSpot } : {}),
       buildSha: commitSha,
       host,
       port,
@@ -129,6 +143,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       corsOrigins,
       auth: { provider, registrationOpen: registration === 'open' },
       restEgress,
+      ...(hubSpot ? { hubSpotOAuth: hubSpot } : {}),
     },
     buildSha: commitSha,
     host,

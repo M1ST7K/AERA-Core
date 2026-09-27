@@ -9,6 +9,7 @@ export type WorkerConfig = {
   databaseUrl?: string
   credentialsKeyBase64?: string
   restEgress: EgressPolicy
+  hubSpotOAuth?: { clientId: string; clientSecret: string }
   syncIntervalMs: number
   port: number
 }
@@ -36,6 +37,11 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     env['AERA_REST_EGRESS_NAT64_PREFIXES'],
   )
   const commitSha = buildSha(env)
+  const clientId = env['AERA_HUBSPOT_CLIENT_ID']?.trim()
+  const clientSecret = env['AERA_HUBSPOT_CLIENT_SECRET']?.trim()
+  if ((clientId && !clientSecret) || (!clientId && clientSecret))
+    throw new Error('AERA_HUBSPOT_CLIENT_ID and AERA_HUBSPOT_CLIENT_SECRET must be set together')
+  const hubSpotOAuth = clientId && clientSecret ? { clientId, clientSecret } : undefined
   const syncIntervalMs = Number(env['AERA_SYNC_INTERVAL_MS'] ?? 5 * 60_000)
   if (!Number.isInteger(syncIntervalMs) || syncIntervalMs < 30_000)
     throw new Error('AERA_SYNC_INTERVAL_MS must be an integer of at least 30000')
@@ -46,6 +52,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
       mode: 'local',
       buildSha: commitSha,
       restEgress,
+      ...(hubSpotOAuth ? { hubSpotOAuth } : {}),
       syncIntervalMs,
       port,
       ...(key ? { credentialsKeyBase64: key } : {}),
@@ -62,6 +69,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     databaseUrl,
     credentialsKeyBase64: key,
     restEgress,
+    ...(hubSpotOAuth ? { hubSpotOAuth } : {}),
     syncIntervalMs,
     port,
   }

@@ -87,7 +87,7 @@ export type SyncDeps = {
   repo: WorkspaceRepository
   connector: ConnectorDefinition
   /** Resolved server-side from the encrypted credential store just before use. */
-  credentials: ConnectorCredentials
+  credentials: ConnectorCredentials | (() => Promise<ConnectorCredentials>)
   now: () => Date
   newId: () => string
   logger: ConnectorLogger
@@ -134,14 +134,15 @@ export async function enqueueSyncJob(
 }
 
 async function contextFor(deps: SyncDeps, connection: Connection): Promise<ConnectorContext> {
-  const [workspace, mapping] = await Promise.all([
+  const [workspace, mapping, credentials] = await Promise.all([
     deps.repo.getWorkspace(),
     deps.repo.getMapping(connection.id),
+    typeof deps.credentials === 'function' ? deps.credentials() : Promise.resolve(deps.credentials),
   ])
   return {
     workspaceId: deps.repo.workspaceId,
     connectionId: connection.id,
-    credentials: deps.credentials,
+    credentials,
     config: connection.config ?? {},
     ...(mapping ? { mapping } : {}),
     historyFrom: new Date(
@@ -322,13 +323,13 @@ async function executeLeasedSync(
   }
 
   const stats = emptyStats()
-  const ctx = await contextFor(deps, connection)
   const cursorKind = kind === 'reconciliation' ? 'reconciliation' : 'incremental'
   const maxPages = deps.maxPages ?? 10_000
 
   let cursor = kind === 'reconciliation' ? null : job.cursor
   let pages = 0
   try {
+    const ctx = await contextFor(deps, connection)
     if (kind === 'initial') cursor = (await connector.startInitialSync(ctx)).cursor
     while (pages < maxPages) {
       const batch =

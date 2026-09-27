@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+import { ConfigError, loadApiConfig } from './config'
+
+const KEY = Buffer.alloc(32, 1).toString('base64')
+const PRODUCTION = {
+  AERA_ENV: 'production',
+  AERA_BUILD_SHA: 'abcdef1234567',
+  DATABASE_URL: 'postgres://db/aera',
+  AERA_CREDENTIALS_KEY: KEY,
+  AERA_AUTH_PROVIDER: 'password',
+  AERA_AUTH_REGISTRATION: 'open',
+  AERA_API_CORS_ORIGINS: 'https://app.example',
+} as const
+
+describe('api configuration', () => {
+  it('requires HubSpot client id and secret as one server-side pair', () => {
+    expect(() => loadApiConfig({ AERA_HUBSPOT_CLIENT_ID: 'client' })).toThrow(ConfigError)
+    expect(() => loadApiConfig({ AERA_HUBSPOT_CLIENT_SECRET: 'secret' })).toThrow(ConfigError)
+
+    const local = loadApiConfig({
+      AERA_HUBSPOT_CLIENT_ID: 'client',
+      AERA_HUBSPOT_CLIENT_SECRET: 'secret',
+    })
+    expect(local.mode).toBe('local')
+    if (local.mode === 'local')
+      expect(local.hubSpotOAuth).toEqual({ clientId: 'client', clientSecret: 'secret' })
+  })
+
+  it('passes the HubSpot app secret only through production server configuration', () => {
+    const config = loadApiConfig({
+      ...PRODUCTION,
+      AERA_HUBSPOT_CLIENT_ID: 'client',
+      AERA_HUBSPOT_CLIENT_SECRET: 'secret',
+    })
+    expect(config.mode).toBe('production')
+    if (config.mode === 'production')
+      expect(config.production.hubSpotOAuth).toEqual({
+        clientId: 'client',
+        clientSecret: 'secret',
+      })
+    expect(JSON.stringify(config)).not.toContain('accessToken')
+    expect(JSON.stringify(config)).not.toContain('refreshToken')
+  })
+})

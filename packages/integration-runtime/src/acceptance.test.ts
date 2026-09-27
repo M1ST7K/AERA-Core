@@ -1,4 +1,5 @@
 import { aeraTrackingConnector, type TrackingEvent } from '@aera/connector-aera-tracking'
+import { defineConnector } from '@aera/connector-sdk'
 import {
   FakeProvider,
   createMockBookingConnector,
@@ -7,6 +8,7 @@ import {
 } from '@aera/connector-mock'
 import {
   MVP_ENTITLEMENTS,
+  defineCapabilities,
   policyFromSuggestions,
   suggestAuthority,
   type Workspace,
@@ -657,6 +659,84 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
     ).rejects.toThrow(/Cross-workspace/)
     const connection = await s.repo.getConnection('crm')
     expect(JSON.stringify(connection)).not.toMatch(/accessToken|webhookSecret/)
+  })
+
+  it('refreshes expiring OAuth credentials inside the durable sync lifecycle', async () => {
+    const store = new MemoryTenantStore()
+    await store.createWorkspace({
+      id: 'ws_oauth',
+      name: 'OAuth',
+      baseCurrency: 'RUB',
+      timezone: 'UTC',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: MVP_ENTITLEMENTS,
+    })
+    const runtime = new IntegrationRuntime({ store, now: () => NOW })
+    const repo = await store.forWorkspace('ws_oauth')
+    const rotatedExpiry = new Date(NOW.getTime() + 30 * 60_000).toISOString()
+    let refreshes = 0
+    const connector = defineConnector({
+      key: 'oauth-refresh-test',
+      displayName: 'OAuth refresh test',
+      version: '1.0.0',
+      categories: ['crm'],
+      emits: [],
+      authStrategy: { kind: 'oauth2', scopes: ['read'] },
+      capabilities: defineCapabilities({ polling: true, incrementalSync: true }),
+      async testConnection() {
+        return { ok: true, accountDescriptor: 'test', capabilities: this.capabilities }
+      },
+      async refreshCredentials(ctx) {
+        refreshes += 1
+        expect(ctx.credentials.refreshToken).toBe('refresh-old')
+        return {
+          credentials: { accessToken: 'access-new', refreshToken: 'refresh-new' },
+          expiresAt: rotatedExpiry,
+          grantedScopes: ['read'],
+        }
+      },
+      async startInitialSync(ctx) {
+        return { cursor: null, historyFrom: ctx.historyFrom, resources: [] }
+      },
+      async runIncrementalSync(ctx) {
+        if (ctx.credentials.accessToken !== 'access-new')
+          throw new Error('stale token reached sync')
+        return { events: [], nextCursor: null, hasMore: false }
+      },
+      async normalize() {
+        return []
+      },
+    })
+    await runtime.addConnection(repo, {
+      id: 'oauth',
+      connector,
+      displayName: 'OAuth',
+      credentials: { accessToken: 'access-old', refreshToken: 'refresh-old' },
+      credentialExpiresAt: new Date(NOW.getTime() - 1_000).toISOString(),
+      actorId: 'u',
+    })
+
+    const { job } = await runtime.sync(repo, 'oauth')
+    expect(job.state).toBe('succeeded')
+    expect(refreshes).toBe(1)
+    expect(
+      await runtime.vault.get(repo, { workspaceId: 'ws_oauth', connectionId: 'oauth' }),
+    ).toEqual({
+      accessToken: 'access-new',
+      refreshToken: 'refresh-new',
+    })
+    expect(
+      (await runtime.vault.raw(repo, { workspaceId: 'ws_oauth', connectionId: 'oauth' }))
+        ?.expiresAt,
+    ).toBe(rotatedExpiry)
+    expect((await repo.getConnection('oauth'))?.health.tokenExpiresAt).toBe(rotatedExpiry)
+    const audit = (await repo.listAudit()).find((entry) => entry.action === 'token_refreshed')
+    expect(audit?.details).toMatchObject({
+      providerKey: 'oauth-refresh-test',
+      expiresAt: rotatedExpiry,
+    })
+    expect(JSON.stringify(audit)).not.toMatch(/access-new|refresh-new|refresh-old/)
   })
 
   it('invalid webhook signatures are rejected', async () => {
