@@ -1,7 +1,7 @@
 import { ApiError } from '@aera/api-client'
 import { Button, Card, Input, useI18n } from '@aera/ui'
 import { useQuery } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, login, openDemo, register, restoreSession, type SignedOutReason } from '../api'
 import { hasSecureStore } from '../secure-store'
 import { FieldError } from './form'
@@ -17,7 +17,27 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
   const [showPassword, setShowPassword] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ApiError | null>(null)
+  const autoDemoStarted = useRef(false)
   const config = useQuery({ queryKey: ['auth-config'], queryFn: () => api.authConfig(), retry: 0 })
+
+  useEffect(() => {
+    if (
+      import.meta.env.VITE_AERA_AUTO_DEMO !== '1' ||
+      !config.data?.demoAvailable ||
+      autoDemoStarted.current
+    )
+      return
+    autoDemoStarted.current = true
+    setBusy(true)
+    void openDemo()
+      .catch((cause) => {
+        autoDemoStarted.current = false
+        setError(
+          cause instanceof ApiError ? cause : new ApiError(0, 'NETWORK', 'auth.networkError', null),
+        )
+      })
+      .finally(() => setBusy(false))
+  }, [config.data?.demoAvailable])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()

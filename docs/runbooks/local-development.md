@@ -35,6 +35,14 @@ pnpm format:check && pnpm test:repo && pnpm check && pnpm test:contracts
 cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
+## Demo desktop build
+
+An unsigned QA build can target the local fictional demo API and enter the demo workspace
+automatically. Start `pnpm dev:api`, then build with
+`VITE_AERA_API_URL=http://127.0.0.1:8787/v1` and `VITE_AERA_AUTO_DEMO=1`. This flag is rejected
+when `VITE_AERA_RELEASE=1`, so an official release cannot accidentally enable demo login. The QA
+executable remains a client and requires the local API to be running.
+
 ## Troubleshooting
 
 - Desktop shows "Сервер AERA недоступен": the API is not running or `VITE_AERA_API_URL` points elsewhere.
