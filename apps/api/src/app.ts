@@ -10,6 +10,7 @@ import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tra
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
+  AnalyticsQueryResultDto,
   ApiErrorDto,
   AuthConfigDto,
   AuthSessionDto,
@@ -22,6 +23,7 @@ import type {
   InsightsDto,
   IntegrationCatalogDto,
   MeDto,
+  MetricCatalogDto,
   OAuthCallbackDto,
   OAuthStartDto,
   RevenueDto,
@@ -39,7 +41,14 @@ import {
 } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import { integrationCatalog, type IntegrationRuntime } from '@aera/integration-runtime'
-import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
+import { metricDefinitions } from '@aera/metrics'
+import {
+  AnalyticsQueryError,
+  analyzeWorkspace,
+  queryAnalytics,
+  selectHomeKpis,
+  type WorkspaceAnalysis,
+} from '@aera/semantic-layer'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
@@ -526,6 +535,65 @@ export function createApp(options: ApiOptions) {
             options.oauthRedirectUris?.[entry.providerKey] !== undefined),
       })),
     })
+  })
+
+  app.get('/metrics/catalog', async (c) => {
+    await requireUser(c)
+    return c.json<MetricCatalogDto>({
+      metrics: metricDefinitions().map((definition) => ({ ...definition })),
+    })
+  })
+
+  app.post('/workspaces/:workspaceId/analytics/query', async (c) => {
+    const { repo } = await access(c)
+    const body = await jsonObject(c)
+    const metricKey = stringField(body, 'metricKey', { max: 96 })!
+    const rawDimensions = body['dimensions']
+    if (
+      rawDimensions !== undefined &&
+      (!Array.isArray(rawDimensions) ||
+        rawDimensions.some((item) => item !== 'acquisition_channel'))
+    )
+      throw new HttpError(422, 'ANALYTICS_DIMENSION_INVALID', 'errors.validation', {
+        dimensions: 'INVALID',
+      })
+    const dimensions = (rawDimensions ?? []) as Array<'acquisition_channel'>
+    const workspace = await repo.getWorkspace()
+    const at = now()
+    let periods
+    try {
+      periods = parsePeriods(
+        {
+          ...(typeof body['days'] === 'number' ? { days: String(body['days']) } : {}),
+          ...(typeof body['from'] === 'string' ? { from: body['from'] } : {}),
+          ...(typeof body['to'] === 'string' ? { to: body['to'] } : {}),
+        },
+        at,
+        workspace.entitlements.historyDays,
+      )
+    } catch (error) {
+      if (error instanceof PeriodError)
+        throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
+      throw error
+    }
+    const analysis = await analyzeWorkspace(repo, { ...periods, now: at })
+    try {
+      const result = queryAnalytics(analysis, { metricKey, dimensions })
+      const [metric] = metricsDto(analysis, [result.definition.key])
+      if (!metric) throw new Error(`Metric result missing: ${result.definition.key}`)
+      return c.json<AnalyticsQueryResultDto>({
+        definition: { ...result.definition },
+        period: analysis.current.period,
+        comparison: analysis.comparison.period,
+        metric,
+        data: result.rows,
+        warnings: result.warnings,
+      })
+    } catch (error) {
+      if (error instanceof AnalyticsQueryError)
+        throw new HttpError(422, error.code, 'errors.validation')
+      throw error
+    }
   })
 
   app.post('/workspaces/:workspaceId/integrations/:provider/oauth/start', async (c) => {

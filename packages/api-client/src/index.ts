@@ -1,6 +1,8 @@
 import type {
   ActivatedSourceDto,
   ActivateRestSourceDto,
+  AnalyticsQueryDto,
+  AnalyticsQueryResultDto,
   ApiErrorDto,
   AuthConfigDto,
   AuthSessionDto,
@@ -16,6 +18,7 @@ import type {
   InsightsDto,
   IntegrationCatalogDto,
   LoginDto,
+  MetricCatalogDto,
   OAuthStartDto,
   MappingImpactDto,
   MappingUpdatedDto,
@@ -174,6 +177,9 @@ export function createApiClient(options: ApiClientOptions) {
     dataQuality: (workspaceId: string) =>
       request<DataQualityDto>(`${ws(workspaceId)}/data-quality`),
     integrationCatalog: () => request<IntegrationCatalogDto>('/integrations/catalog'),
+    metricCatalog: () => request<MetricCatalogDto>('/metrics/catalog'),
+    analyticsQuery: (workspaceId: string, query: AnalyticsQueryDto) =>
+      request<AnalyticsQueryResultDto>(`${ws(workspaceId)}/analytics/query`, post(query)),
     startIntegrationOAuth: (workspaceId: string, providerKey: string) =>
       request<OAuthStartDto>(
         `${ws(workspaceId)}/integrations/${encodeURIComponent(providerKey)}/oauth/start`,

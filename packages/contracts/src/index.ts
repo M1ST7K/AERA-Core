@@ -113,6 +113,53 @@ export type MetricDto = {
   calculationVersion: number
 }
 
+export type MetricDefinitionDto = {
+  key: string
+  displayName: string
+  description: string
+  category: 'traffic' | 'pipeline' | 'revenue' | 'customer' | 'attribution'
+  unit: MetricUnit
+  currencyBehavior: 'none' | 'workspace_base'
+  aggregation: 'count' | 'sum' | 'ratio' | 'average' | 'snapshot'
+  formula: string
+  sourceRequirements: string[]
+  allowedDimensions: Array<'acquisition_channel'>
+  timeGrains: Array<'period' | 'day'>
+  nullBehavior: 'unavailable'
+  freshness: 'source_driven'
+  crossSource: boolean
+  version: number
+  owner: 'aera'
+}
+
+export type MetricCatalogDto = { metrics: MetricDefinitionDto[] }
+
+export type AnalyticsQueryDto = {
+  metricKey: string
+  days?: 7 | 14 | 30 | 90
+  from?: string
+  to?: string
+  dimensions?: Array<'acquisition_channel'>
+}
+
+export type AnalyticsQueryRowDto = {
+  dimensions: Record<string, string>
+  value: number | null
+  comparisonValue: number | null
+  change: number | null
+  trust: TrustClass
+  availability: MetricAvailability
+}
+
+export type AnalyticsQueryResultDto = {
+  definition: MetricDefinitionDto
+  period: Period
+  comparison: Period
+  metric: MetricDto
+  data: AnalyticsQueryRowDto[]
+  warnings: string[]
+}
+
 /** What the desktop shows for a source's synchronization; never an endless spinner. */
 export type SyncUiState =
   | 'queued'

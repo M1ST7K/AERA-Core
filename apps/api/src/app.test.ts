@@ -11,6 +11,7 @@ import { defineConnector } from '@aera/connector-sdk'
 import { IntegrationRuntime } from '@aera/integration-runtime'
 import { DEMO_CONNECTIONS, DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import type {
+  AnalyticsQueryResultDto,
   ConnectionsDto,
   DashboardDto,
   DashboardLayoutResponseDto,
@@ -18,6 +19,7 @@ import type {
   InsightsDto,
   IntegrationCatalogDto,
   MeDto,
+  MetricCatalogDto,
   AuthSessionDto,
   HealthDto,
   RevenueDto,
@@ -464,6 +466,81 @@ describe('api: dashboard and analytics', () => {
     expect(dto.connections).toHaveLength(4)
     expect(dto.insights.length).toBeGreaterThan(0)
     expect(dto.insights.length).toBeLessThanOrEqual(3)
+  })
+
+  it('publishes the canonical metric registry instead of provider metric names', async () => {
+    const response = await get('/metrics/catalog')
+    expect(response.status).toBe(200)
+    const dto = (await response.json()) as MetricCatalogDto
+    expect(dto.metrics).toHaveLength(23)
+    expect(new Set(dto.metrics.map((metric) => metric.key)).size).toBe(23)
+    expect(dto.metrics.find((metric) => metric.key === 'verified_paid_revenue')).toMatchObject({
+      unit: 'money',
+      currencyBehavior: 'workspace_base',
+      nullBehavior: 'unavailable',
+      crossSource: true,
+    })
+    expect(
+      dto.metrics.find((metric) => metric.key === 'revenue_attribution_coverage'),
+    ).toMatchObject({
+      unit: 'ratio',
+      crossSource: true,
+      allowedDimensions: [],
+    })
+  })
+
+  it('queries a canonical metric through the same semantic result used by the dashboard', async () => {
+    const dashboard = (await (
+      await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard?days=30`)
+    ).json()) as DashboardDto
+    const response = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/analytics/query`, {
+      method: 'POST',
+      headers: { ...auth(), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        metricKey: 'verified_paid_revenue',
+        days: 30,
+        dimensions: ['acquisition_channel'],
+      }),
+    })
+    expect(response.status).toBe(200)
+    const dto = (await response.json()) as AnalyticsQueryResultDto
+    expect(dto.definition).toMatchObject({
+      key: 'verified_paid_revenue',
+      currencyBehavior: 'workspace_base',
+      crossSource: true,
+    })
+    const dashboardMetric = dashboard.summary.find(
+      (metric) => metric.key === 'verified_paid_revenue',
+    )
+    expect(dashboardMetric).toBeDefined()
+    expect({ ...dto.metric, calculatedAt: '<ignored>' }).toEqual({
+      ...dashboardMetric,
+      calculatedAt: '<ignored>',
+    })
+    expect(dto.data.length).toBeGreaterThan(0)
+    expect(dto.data.every((row) => typeof row.dimensions['acquisition_channel'] === 'string')).toBe(
+      true,
+    )
+    expect(dto.warnings).toContain('UNATTRIBUTED_DATA_PRESENT')
+  })
+
+  it('rejects unknown metrics and unsupported dimensions instead of guessing', async () => {
+    const query = (body: unknown) =>
+      ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/analytics/query`, {
+        method: 'POST',
+        headers: { ...auth(), 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    expect((await query({ metricKey: 'provider_magic_revenue', days: 30 })).status).toBe(422)
+    expect(
+      (
+        await query({
+          metricKey: 'customers',
+          days: 30,
+          dimensions: ['acquisition_channel'],
+        })
+      ).status,
+    ).toBe(422)
   })
 
   it('never leaks credentials or provider identifiers', async () => {
