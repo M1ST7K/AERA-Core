@@ -77,6 +77,9 @@ importers:
       hono:
         specifier: ^4.13.9
         version: 4.13.9
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
     devDependencies:
       '@aera/connector-testkit':
         specifier: workspace:*
@@ -90,9 +93,6 @@ importers:
       drizzle-orm:
         specifier: ^0.45.3
         version: 0.45.3(@electric-sql/pglite@0.5.8)(postgres@3.4.9)
-      tsx:
-        specifier: ^4.23.15
-        version: 4.23.15
 
   apps/desktop:
     dependencies:
@@ -178,13 +178,13 @@ importers:
       '@aera/integration-runtime':
         specifier: workspace:*
         version: link:../../packages/integration-runtime
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
     devDependencies:
       '@types/node':
         specifier: ^26.6.2
         version: 26.6.2
-      tsx:
-        specifier: ^4.23.15
-        version: 4.23.15
 
   packages/api-client:
     dependencies:
@@ -310,13 +310,13 @@ importers:
       postgres:
         specifier: ^3.4.9
         version: 3.4.9
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
     devDependencies:
       drizzle-kit:
         specifier: ^0.31.11
         version: 0.31.11
-      tsx:
-        specifier: ^4.23.15
-        version: 4.23.15
 
   packages/domain: {}
 
