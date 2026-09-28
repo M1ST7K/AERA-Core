@@ -637,6 +637,7 @@ export const ru = {
   'wizard.baseUrlHint':
     'Только HTTPS на публичный адрес. Внутренние и loopback-хосты по умолчанию запрещены.',
   'wizard.authKind': 'Способ входа',
+  'wizard.auth.none': 'Без авторизации',
   'wizard.auth.bearer': 'Bearer-токен',
   'wizard.auth.api_key_header': 'API-ключ в заголовке',
   'wizard.auth.basic': 'Basic-аутентификация',

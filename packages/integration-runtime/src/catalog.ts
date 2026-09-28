@@ -97,7 +97,7 @@ const BUILTINS: ConnectorCatalogEntry[] = [
     connectable: true,
     liveVerification: 'not_applicable',
     apiVersion: null,
-    authMethods: ['bearer', 'api_key_header', 'basic'],
+    authMethods: ['none', 'bearer', 'api_key_header', 'basic'],
     supportedObjects: [
       'customer',
       'lead',

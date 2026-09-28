@@ -104,6 +104,18 @@ describe('configuration validation', () => {
     if (!parsed.ok) expect(parsed.errors[field]).toBe(code)
   })
 
+  it('supports explicitly public APIs without inventing credentials', () => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://public.example.com',
+      auth: { kind: 'none' },
+      resources: [resource()],
+    })
+    expect(parsed.ok).toBe(true)
+    expect(parseRestSecrets({ kind: 'none' }, {})).toEqual({ ok: true, value: {} })
+    if (parsed.ok)
+      expect(createRestConnector({ config: parsed.value }).authStrategy).toEqual({ kind: 'none' })
+  })
+
   it('requires the secret that matches the auth strategy', () => {
     expect(parseRestSecrets({ kind: 'bearer' }, {}).ok).toBe(false)
     expect(parseRestSecrets({ kind: 'bearer' }, { token: 't' })).toEqual({

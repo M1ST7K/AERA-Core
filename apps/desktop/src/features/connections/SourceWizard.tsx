@@ -603,6 +603,7 @@ export function SourceWizardPage() {
                 }}
                 data-testid="auth-kind"
               >
+                <option value="none">{t('wizard.auth.none')}</option>
                 <option value="bearer">{t('wizard.auth.bearer')}</option>
                 <option value="api_key_header">{t('wizard.auth.api_key_header')}</option>
                 <option value="basic">{t('wizard.auth.basic')}</option>
@@ -1595,7 +1596,10 @@ export function SourceWizardPage() {
             <span>{t('wizard.baseUrl')}</span>
             <strong>{baseUrl}</strong>
             <span>{t('wizard.authKind')}</span>
-            <strong>{t(`wizard.auth.${auth.kind}`)} · ••••••</strong>
+            <strong>
+              {t(`wizard.auth.${auth.kind}`)}
+              {auth.kind === 'none' ? '' : ' · ••••••'}
+            </strong>
             <span>{t('wizard.step.resources')}</span>
             <strong>
               {resources.map((r) => `${r.key} → ${t(`entity.${r.entityType}`)}`).join(', ')}

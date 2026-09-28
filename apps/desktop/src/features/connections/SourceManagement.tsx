@@ -31,6 +31,7 @@ function authValue(kind: RestAuthDto['kind'], headerName: string): RestAuthDto {
 }
 
 function hasSecretInput(kind: RestAuthDto['kind'], value: RestSecretsDto): boolean {
+  if (kind === 'none') return false
   if (kind === 'bearer') return !!value.token
   if (kind === 'api_key_header') return !!value.apiKey
   return !!value.username || !!value.password
@@ -184,6 +185,7 @@ export function SourceManagement({
                   setSecrets({})
                 }}
               >
+                <option value="none">{t('wizard.auth.none')}</option>
                 <option value="bearer">{t('wizard.auth.bearer')}</option>
                 <option value="api_key_header">{t('wizard.auth.api_key_header')}</option>
                 <option value="basic">{t('wizard.auth.basic')}</option>
@@ -534,15 +536,17 @@ export function SourceManagement({
             >
               {t('sourceManagement.saveConfig')}
             </button>
-            <button
-              type="button"
-              className="aera-button aera-button--secondary"
-              disabled={busy}
-              onClick={() => void rotateCredentials()}
-              data-testid="rotate-credentials"
-            >
-              {t('sourceManagement.rotateCredentials')}
-            </button>
+            {authKind !== 'none' && (
+              <button
+                type="button"
+                className="aera-button aera-button--secondary"
+                disabled={busy}
+                onClick={() => void rotateCredentials()}
+                data-testid="rotate-credentials"
+              >
+                {t('sourceManagement.rotateCredentials')}
+              </button>
+            )}
             <button
               type="button"
               className="aera-button aera-button--secondary"

@@ -281,7 +281,10 @@ export type ConnectionDto = {
 }
 
 export type RestAuthDto =
-  { kind: 'bearer' } | { kind: 'api_key_header'; headerName: string } | { kind: 'basic' }
+  | { kind: 'none' }
+  | { kind: 'bearer' }
+  | { kind: 'api_key_header'; headerName: string }
+  | { kind: 'basic' }
 
 /** Sent to the API only; never returned and never stored on the desktop. */
 export type RestSecretsDto = {

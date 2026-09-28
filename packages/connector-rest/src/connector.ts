@@ -344,15 +344,18 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
     version: REST_CONNECTOR_VERSION,
     categories: ['custom_api'],
     emits: [...new Set(config.resources.map((r) => r.entityType))] as CanonicalType[],
-    authStrategy: {
-      kind: 'static_token',
-      fields:
-        config.auth.kind === 'bearer'
-          ? ['token']
-          : config.auth.kind === 'api_key_header'
-            ? ['apiKey']
-            : ['username', 'password'],
-    },
+    authStrategy:
+      config.auth.kind === 'none'
+        ? { kind: 'none' }
+        : {
+            kind: 'static_token',
+            fields:
+              config.auth.kind === 'bearer'
+                ? ['token']
+                : config.auth.kind === 'api_key_header'
+                  ? ['apiKey']
+                  : ['username', 'password'],
+          },
     capabilities,
 
     async testConnection(ctx) {

@@ -20,7 +20,10 @@ export type RestEntityType = (typeof REST_ENTITY_TYPES)[number]
 
 /** Secrets are never part of the config; they live in the vault under these field names. */
 export type RestAuth =
-  { kind: 'bearer' } | { kind: 'api_key_header'; headerName: string } | { kind: 'basic' }
+  | { kind: 'none' }
+  | { kind: 'bearer' }
+  | { kind: 'api_key_header'; headerName: string }
+  | { kind: 'basic' }
 
 export type RestSecrets = { token?: string; apiKey?: string; username?: string; password?: string }
 
@@ -141,6 +144,7 @@ function parseAuth(raw: unknown, errors: ConfigErrors): RestAuth | undefined {
     errors['auth.kind'] = 'REQUIRED'
     return undefined
   }
+  if (raw['kind'] === 'none') return { kind: 'none' }
   if (raw['kind'] === 'bearer') return { kind: 'bearer' }
   if (raw['kind'] === 'basic') return { kind: 'basic' }
   if (raw['kind'] === 'api_key_header') {
@@ -338,6 +342,7 @@ export function parseRestSecrets(auth: RestAuth, raw: unknown): ParseResult<Rest
   }
   const errors: ConfigErrors = {}
   const secrets: RestSecrets = {}
+  if (auth.kind === 'none') return { ok: true, value: secrets }
   if (auth.kind === 'bearer') {
     const token = secret('token')
     if (token) secrets.token = token
@@ -360,6 +365,8 @@ export function parseRestSecrets(auth: RestAuth, raw: unknown): ParseResult<Rest
 /** Authentication headers, built server-side just before the request. */
 export function authHeaders(auth: RestAuth, secrets: Readonly<Record<string, string>>) {
   switch (auth.kind) {
+    case 'none':
+      return {}
     case 'bearer':
       return { authorization: `Bearer ${secrets['token'] ?? ''}` }
     case 'api_key_header':
