@@ -2,8 +2,12 @@ import { UNATTRIBUTED_CHANNEL } from '@aera/attribution'
 import {
   ATTRIBUTION_COVERAGE_THRESHOLDS,
   isConnectionDegrading,
+  type BusinessGraphEdge,
+  type CanonicalRecord,
   type Connection,
   type DataQualityIssue,
+  type Investigation,
+  type InvestigationConfidence,
   type MetricResult,
   type Period,
   type TrustClass,
@@ -384,4 +388,137 @@ export function evaluateInsights(
     .map((rule) => rule.evaluate(ctx))
     .filter((i): i is Insight => i !== null)
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+}
+
+const INVESTIGATION_CONFIDENCE_BY_TRUST: Record<TrustClass, InvestigationConfidence> = {
+  VERIFIED: 'high',
+  OBSERVED: 'high',
+  ATTRIBUTED: 'medium',
+  DERIVED: 'medium',
+  ESTIMATED: 'low',
+  DEGRADED: 'low',
+  UNAVAILABLE: 'low',
+}
+
+const INVESTIGATION_RECOMMENDATION: Record<
+  Insight['nextView'],
+  Investigation['recommendations'][number]
+> = {
+  funnel: 'inspect_funnel',
+  sources: 'inspect_sources',
+  revenue: 'inspect_revenue',
+  'data-quality': 'inspect_data_quality',
+  integrations: 'inspect_integrations',
+}
+
+/** Builds an inspectable investigation from deterministic semantic outputs. */
+export function buildInvestigation(input: {
+  id: string
+  workspaceId: string
+  insight: Insight
+  current: Analysis
+  records: readonly CanonicalRecord[]
+  graphEdges: readonly BusinessGraphEdge[]
+  createdBy: string
+  now: Date
+}): Investigation {
+  const { insight, current } = input
+  const knownMetric = (key: string): MetricKey | null =>
+    Object.prototype.hasOwnProperty.call(current.metrics, key) ? (key as MetricKey) : null
+  const primaryMetricKey =
+    insight.evidence.map((item) => knownMetric(item.metricKey)).find((key) => key !== null) ?? null
+
+  const metricEvidence: Investigation['evidence'] = insight.evidence.map((item) => {
+    const key = knownMetric(item.metricKey)
+    const result = key ? current.metrics[key] : undefined
+    return {
+      kind: 'metric' as const,
+      metricKey: item.metricKey,
+      current: item.current,
+      comparison: item.comparison,
+      unit: item.unit,
+      trust: result?.trust ?? insight.trust,
+      provenance: result?.provenance ?? [],
+      ...(item.note ? { note: item.note } : {}),
+    }
+  })
+
+  const relevantConnections = new Set<string>(
+    insight.affected.filter((item) => item.kind === 'connection').map((item) => item.id),
+  )
+  for (const evidence of metricEvidence) {
+    if (evidence.kind !== 'metric') continue
+    for (const provenance of evidence.provenance) relevantConnections.add(provenance.connectionId)
+  }
+
+  const recordsById = new Map(input.records.map((record) => [record.id, record]))
+  const graphEvidence: Investigation['evidence'] = input.graphEdges
+    .filter((edge) => {
+      const from = recordsById.get(edge.fromRecordId)
+      const to = recordsById.get(edge.toRecordId)
+      return (
+        (edge.sourceConnectionId !== null && relevantConnections.has(edge.sourceConnectionId)) ||
+        (from !== undefined && relevantConnections.has(from.connectionId)) ||
+        (to !== undefined && relevantConnections.has(to.connectionId))
+      )
+    })
+    .sort(
+      (a, b) =>
+        b.validFrom.localeCompare(a.validFrom) ||
+        a.fromRecordId.localeCompare(b.fromRecordId) ||
+        a.toRecordId.localeCompare(b.toRecordId),
+    )
+    .slice(0, 20)
+    .map((edge) => ({
+      kind: 'graph_edge' as const,
+      fromRecordId: edge.fromRecordId,
+      toRecordId: edge.toRecordId,
+      relationType: edge.relationType,
+      sourceConnectionId: edge.sourceConnectionId,
+      attributionMethod: edge.attributionMethod,
+      confidence: edge.confidence,
+      validFrom: edge.validFrom,
+    }))
+
+  const primary = primaryMetricKey ? current.metrics[primaryMetricKey] : undefined
+  const firstEvidence = insight.evidence[0]
+  const observedDelta =
+    primary?.unit === 'money' &&
+    firstEvidence?.current !== null &&
+    firstEvidence?.current !== undefined &&
+    firstEvidence?.comparison !== null &&
+    firstEvidence?.comparison !== undefined
+      ? firstEvidence.current - firstEvidence.comparison
+      : null
+  const createdAt = input.now.toISOString()
+
+  return {
+    id: input.id,
+    workspaceId: input.workspaceId,
+    trigger: { kind: 'insight', id: insight.id, type: insight.type },
+    titleKey: insight.titleKey,
+    status: 'open',
+    period: insight.period,
+    comparisonPeriod: insight.comparisonPeriod,
+    primaryMetricKey,
+    evidence: [...metricEvidence, ...graphEvidence],
+    // Graph linkage is evidence of a relationship, not proof of causality.
+    hypotheses: [],
+    confidence: INVESTIGATION_CONFIDENCE_BY_TRUST[insight.trust],
+    estimatedImpact:
+      observedDelta === null || !primary
+        ? null
+        : {
+            metricKey: primary.key,
+            unit: primary.unit,
+            min: observedDelta,
+            max: observedDelta,
+            ...(primary.currency ? { currency: primary.currency } : {}),
+            method: 'observed_delta',
+          },
+    recommendations: [INVESTIGATION_RECOMMENDATION[insight.nextView]],
+    createdBy: input.createdBy,
+    createdAt,
+    updatedAt: createdAt,
+  }
 }

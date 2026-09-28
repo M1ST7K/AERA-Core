@@ -71,6 +71,13 @@
       "when": 1790575419300,
       "tag": "0009_demonic_molly_hayes",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1790576672299,
+      "tag": "0010_many_inertia",
+      "breakpoints": true
     }
   ]
 }

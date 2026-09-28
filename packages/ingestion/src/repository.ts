@@ -11,6 +11,7 @@ import {
   type CrossConnectionLinkRule,
   type DashboardLayout,
   type DataQualityIssue,
+  type Investigation,
   type MappingProfile,
   type OAuthTransaction,
   type ProviderRef,
@@ -214,6 +215,10 @@ export interface WorkspaceRepository {
   replaceBusinessGraphEdges(edges: readonly BusinessGraphEdge[]): Promise<void>
   listBusinessGraphEdges(): Promise<BusinessGraphEdge[]>
 
+  saveInvestigation(investigation: Investigation): Promise<void>
+  getInvestigation(investigationId: string): Promise<Investigation | undefined>
+  listInvestigations(): Promise<Investigation[]>
+
   upsertDataQualityIssue(issue: DataQualityInput, at: string): Promise<DataQualityIssue>
   listDataQualityIssues(): Promise<DataQualityIssue[]>
   clearDataQualityIssues(predicate: (issue: DataQualityIssue) => boolean): Promise<void>
@@ -279,6 +284,7 @@ type WorkspaceData = {
   raw: Map<string, RawIngestionEnvelope>
   records: Map<string, CanonicalRecord>
   businessGraphEdges: BusinessGraphEdge[]
+  investigations: Map<string, Investigation>
   issues: Map<string, DataQualityIssue>
   audit: AuditEntry[]
   jobs: SyncJob[]
@@ -320,6 +326,7 @@ export class MemoryTenantStore implements TenantStore {
       raw: new Map(),
       records: new Map(),
       businessGraphEdges: [],
+      investigations: new Map(),
       issues: new Map(),
       audit: [],
       jobs: [],
@@ -554,6 +561,20 @@ export class MemoryTenantStore implements TenantStore {
         d.businessGraphEdges = edges.map(clone)
       },
       listBusinessGraphEdges: async () => d.businessGraphEdges.map(clone),
+      saveInvestigation: async (investigation) => {
+        if (investigation.workspaceId !== workspaceId)
+          throw new Error('Cross-workspace write rejected')
+        if (d.investigations.has(investigation.id)) throw new Error('Investigation already exists')
+        d.investigations.set(investigation.id, clone(investigation))
+      },
+      getInvestigation: async (id) => {
+        const investigation = d.investigations.get(id)
+        return investigation ? clone(investigation) : undefined
+      },
+      listInvestigations: async () =>
+        [...d.investigations.values()]
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map(clone),
 
       upsertDataQualityIssue: async (input, at) => {
         const key = dataQualityIssueKey({ ...input, workspaceId })

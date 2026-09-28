@@ -16,6 +16,7 @@ import type {
   AuthConfigDto,
   AuthSessionDto,
   ConnectionsDto,
+  CreateInvestigationDto,
   DashboardLayoutResponseDto,
   DashboardDto,
   DataQualityDto,
@@ -23,6 +24,8 @@ import type {
   HealthDto,
   InsightsDto,
   IntegrationCatalogDto,
+  InvestigationDto,
+  InvestigationsDto,
   MeDto,
   MetricCatalogDto,
   OAuthCallbackDto,
@@ -47,6 +50,7 @@ import { metricDefinitions } from '@aera/metrics'
 import {
   AnalyticsQueryError,
   analyzeWorkspace,
+  buildInvestigation,
   queryAnalytics,
   selectHomeKpis,
   type WorkspaceAnalysis,
@@ -654,6 +658,83 @@ export function createApp(options: ApiOptions) {
       totalEdges: filtered.length,
       hasMore: filtered.length > selected.length,
     })
+  })
+
+  app.get('/workspaces/:workspaceId/investigations', async (c) => {
+    const { repo } = await access(c)
+    return c.json<InvestigationsDto>({ investigations: await repo.listInvestigations() })
+  })
+
+  app.get('/workspaces/:workspaceId/investigations/:investigationId', async (c) => {
+    const { repo } = await access(c)
+    const investigation = await repo.getInvestigation(c.req.param('investigationId'))
+    if (!investigation) throw new HttpError(404, 'INVESTIGATION_NOT_FOUND', 'errors.notFound')
+    return c.json<InvestigationDto>(investigation)
+  })
+
+  app.post('/workspaces/:workspaceId/investigations', async (c) => {
+    const { repo } = await access(c)
+    const body = await jsonObject(c)
+    const rawPeriod = body['period']
+    if (!rawPeriod || typeof rawPeriod !== 'object' || Array.isArray(rawPeriod))
+      throw new HttpError(422, 'INVESTIGATION_PERIOD_INVALID', 'errors.validation', {
+        period: 'INVALID',
+      })
+    const periodObject = rawPeriod as Record<string, unknown>
+    if (typeof periodObject['from'] !== 'string' || typeof periodObject['to'] !== 'string')
+      throw new HttpError(422, 'INVESTIGATION_PERIOD_INVALID', 'errors.validation', {
+        period: 'INVALID',
+      })
+    const request: CreateInvestigationDto = {
+      insightId: stringField(body, 'insightId', { max: 256 })!,
+      period: { from: periodObject['from'], to: periodObject['to'] },
+    }
+    const workspace = await repo.getWorkspace()
+    let periods
+    try {
+      periods = parsePeriods(
+        { from: request.period.from, to: request.period.to },
+        now(),
+        workspace.entitlements.historyDays,
+      )
+    } catch (error) {
+      if (error instanceof PeriodError)
+        throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
+      throw error
+    }
+    const analysis = await analyzeWorkspace(repo, { ...periods, now: now() })
+    const insight = analysis.insights.find((item) => item.id === request.insightId)
+    if (!insight) throw new HttpError(404, 'INSIGHT_NOT_FOUND', 'errors.notFound')
+    const [records, graphEdges] = await Promise.all([
+      repo.listRecords(),
+      repo.listBusinessGraphEdges(),
+    ])
+    const actorId = c.get('userId')
+    const investigation = buildInvestigation({
+      id: `inv_${randomUUID()}`,
+      workspaceId: repo.workspaceId,
+      insight,
+      current: analysis.current,
+      records,
+      graphEdges,
+      createdBy: actorId,
+      now: now(),
+    })
+    await repo.saveInvestigation(investigation)
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId,
+      action: 'investigation_created',
+      targetType: 'investigation',
+      targetId: investigation.id,
+      at: investigation.createdAt,
+      details: {
+        triggerType: insight.type,
+        primaryMetricKey: investigation.primaryMetricKey ?? '',
+        confidence: investigation.confidence,
+      },
+    })
+    return c.json<InvestigationDto>(investigation, 201)
   })
 
   app.post('/workspaces/:workspaceId/integrations/:provider/oauth/start', async (c) => {

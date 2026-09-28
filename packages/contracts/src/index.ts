@@ -13,6 +13,7 @@ import type {
   MetricAvailability,
   MetricProvenance,
   IdentityMethod,
+  Investigation,
   MetricUnavailableReason,
   MetricUnit,
   OutcomeState,
@@ -456,6 +457,10 @@ export type BusinessGraphDto = {
   totalEdges: number
   hasMore: boolean
 }
+
+export type InvestigationDto = Investigation
+export type InvestigationsDto = { investigations: InvestigationDto[] }
+export type CreateInvestigationDto = { insightId: string; period: Period }
 
 export type OAuthStartDto = {
   authorizationUrl: string

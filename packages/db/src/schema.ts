@@ -413,6 +413,35 @@ export const businessGraphEdges = pgTable(
   ],
 )
 
+export const investigations = pgTable(
+  'investigations',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    triggerKind: text('trigger_kind').notNull(),
+    triggerId: text('trigger_id').notNull(),
+    triggerType: text('trigger_type').notNull(),
+    titleKey: text('title_key').notNull(),
+    status: text('status').notNull(),
+    periodFrom: tstz('period_from').notNull(),
+    periodTo: tstz('period_to').notNull(),
+    comparisonFrom: tstz('comparison_from').notNull(),
+    comparisonTo: tstz('comparison_to').notNull(),
+    primaryMetricKey: text('primary_metric_key'),
+    evidence: jsonb('evidence').notNull(),
+    hypotheses: jsonb('hypotheses').notNull(),
+    confidence: text('confidence').notNull(),
+    estimatedImpact: jsonb('estimated_impact'),
+    recommendations: jsonb('recommendations').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [index('investigations_workspace_created_idx').on(t.workspaceId, t.createdAt)],
+)
+
 export const recordIdentifiers = pgTable(
   'record_identifiers',
   {
@@ -558,6 +587,7 @@ export const TENANT_TABLES = [
   rawIngestionEnvelopes,
   canonicalRecords,
   businessGraphEdges,
+  investigations,
   recordIdentifiers,
   dataQualityIssues,
   auditLog,

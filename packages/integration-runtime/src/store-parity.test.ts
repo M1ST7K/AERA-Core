@@ -6,7 +6,7 @@ import {
 } from '@aera/connector-mock'
 import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
 import { createPgliteDb, DrizzleTenantStore, type PgliteDb } from '@aera/db'
-import { EntitlementError, MVP_ENTITLEMENTS, type SyncJob } from '@aera/domain'
+import { EntitlementError, MVP_ENTITLEMENTS, type Investigation, type SyncJob } from '@aera/domain'
 import {
   ConnectionUpdateError,
   enqueueSyncJob,
@@ -318,6 +318,48 @@ describe('Postgres tenant store (PGlite)', () => {
         },
       ]),
     ).rejects.toThrow(/Cross-workspace graph edge/)
+  })
+
+  it('persists investigations across store reconstruction and keeps them tenant-scoped', async () => {
+    const repo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
+    const investigation: Investigation = {
+      id: 'inv_persisted',
+      workspaceId: DEMO_WORKSPACE_ID,
+      trigger: { kind: 'insight', id: 'insight-1', type: 'REVENUE_DROP' },
+      titleKey: 'insight.revenueDrop',
+      status: 'open',
+      period: { from: '2026-09-19T00:00:00.000Z', to: '2026-09-20T00:00:00.000Z' },
+      comparisonPeriod: {
+        from: '2026-09-18T00:00:00.000Z',
+        to: '2026-09-19T00:00:00.000Z',
+      },
+      primaryMetricKey: 'verified_paid_revenue',
+      evidence: [],
+      hypotheses: [],
+      confidence: 'high',
+      estimatedImpact: null,
+      recommendations: ['inspect_revenue'],
+      createdBy: 'user_demo_owner',
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    }
+    await repo.saveInvestigation(investigation)
+
+    const restarted = new DrizzleTenantStore(pg.db)
+    const reloaded = await (
+      await restarted.forWorkspace(DEMO_WORKSPACE_ID)
+    ).getInvestigation(investigation.id)
+    expect(reloaded).toEqual(investigation)
+
+    const other = await newWorkspace('ws_investigation_empty', 'Investigation isolation')
+    expect(await other.listInvestigations()).toEqual([])
+    await expect(
+      other.saveInvestigation({
+        ...investigation,
+        id: 'inv_cross',
+        workspaceId: DEMO_WORKSPACE_ID,
+      }),
+    ).rejects.toThrow(/Cross-workspace/)
   })
 
   it('a second workspace sees none of the demo data', async () => {

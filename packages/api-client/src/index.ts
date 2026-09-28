@@ -10,6 +10,7 @@ import type {
   ConnectionDetailDto,
   ConnectionMutationDto,
   ConnectionsDto,
+  CreateInvestigationDto,
   CreateWorkspaceDto,
   DashboardLayoutResponseDto,
   DashboardDto,
@@ -18,6 +19,8 @@ import type {
   HealthDto,
   InsightsDto,
   IntegrationCatalogDto,
+  InvestigationDto,
+  InvestigationsDto,
   LoginDto,
   MetricCatalogDto,
   OAuthStartDto,
@@ -183,6 +186,14 @@ export function createApiClient(options: ApiClientOptions) {
       request<AnalyticsQueryResultDto>(`${ws(workspaceId)}/analytics/query`, post(query)),
     businessGraph: (workspaceId: string) =>
       request<BusinessGraphDto>(`${ws(workspaceId)}/business-graph`),
+    investigations: (workspaceId: string) =>
+      request<InvestigationsDto>(`${ws(workspaceId)}/investigations`),
+    investigation: (workspaceId: string, investigationId: string) =>
+      request<InvestigationDto>(
+        `${ws(workspaceId)}/investigations/${encodeURIComponent(investigationId)}`,
+      ),
+    createInvestigation: (workspaceId: string, body: CreateInvestigationDto) =>
+      request<InvestigationDto>(`${ws(workspaceId)}/investigations`, post(body)),
     startIntegrationOAuth: (workspaceId: string, providerKey: string) =>
       request<OAuthStartDto>(
         `${ws(workspaceId)}/integrations/${encodeURIComponent(providerKey)}/oauth/start`,

@@ -18,6 +18,8 @@ import type {
   DataQualityDto,
   InsightsDto,
   IntegrationCatalogDto,
+  InvestigationDto,
+  InvestigationsDto,
   MeDto,
   MetricCatalogDto,
   AuthSessionDto,
@@ -568,6 +570,57 @@ describe('api: dashboard and analytics', () => {
     expect(
       (await get(`/workspaces/${DEMO_WORKSPACE_ID}/business-graph?relation=guessed`)).status,
     ).toBe(422)
+  })
+
+  it('creates and persists an inspectable investigation from a real insight', async () => {
+    const insights = (await (
+      await get(`/workspaces/${DEMO_WORKSPACE_ID}/insights?days=30`)
+    ).json()) as InsightsDto
+    const insight = insights.insights[0]
+    expect(insight).toBeDefined()
+
+    const createdResponse = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/investigations`,
+      {
+        method: 'POST',
+        headers: { ...auth(), 'content-type': 'application/json' },
+        body: JSON.stringify({ insightId: insight!.id, period: insight!.period }),
+      },
+    )
+    expect(createdResponse.status).toBe(201)
+    const created = (await createdResponse.json()) as InvestigationDto
+    expect(created.trigger).toEqual({ kind: 'insight', id: insight!.id, type: insight!.type })
+    expect(created.evidence.length).toBeGreaterThan(0)
+    expect(created.hypotheses).toEqual([])
+    expect(created.createdBy).toBe(DEMO_USER_ID)
+    expect(JSON.stringify(created)).not.toMatch(
+      /providerEntity(Id|Type)|payload|accessToken|secret/i,
+    )
+
+    const list = (await (
+      await get(`/workspaces/${DEMO_WORKSPACE_ID}/investigations`)
+    ).json()) as InvestigationsDto
+    expect(list.investigations.some((item) => item.id === created.id)).toBe(true)
+    const detail = (await (
+      await get(`/workspaces/${DEMO_WORKSPACE_ID}/investigations/${created.id}`)
+    ).json()) as InvestigationDto
+    expect(detail).toEqual(created)
+
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    expect(
+      (await repo.listAudit()).some(
+        (entry) => entry.action === 'investigation_created' && entry.targetId === created.id,
+      ),
+    ).toBe(true)
+    expect(
+      (
+        await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/investigations`, {
+          method: 'POST',
+          headers: { ...auth(), 'content-type': 'application/json' },
+          body: JSON.stringify({ insightId: 'made-up-insight', period: insight!.period }),
+        })
+      ).status,
+    ).toBe(404)
   })
 
   it('never leaks credentials or provider identifiers', async () => {

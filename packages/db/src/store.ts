@@ -11,6 +11,7 @@ import {
   type CrossConnectionLinkRule,
   type DashboardLayout,
   type DataQualityIssue,
+  type Investigation,
   type MappingProfile,
   type OAuthTransaction,
   type SourceAuthorityPolicy,
@@ -52,6 +53,7 @@ function rejectCrossWorkspace(expected: string, actual: string) {
 type RecordRow = typeof s.canonicalRecords.$inferSelect
 type ConnectionRow = typeof s.connections.$inferSelect
 type IssueRow = typeof s.dataQualityIssues.$inferSelect
+type InvestigationRow = typeof s.investigations.$inferSelect
 
 function toConnection(row: ConnectionRow): Connection {
   return {
@@ -176,6 +178,31 @@ function toRecord(row: RecordRow, identifiers: CanonicalRecord['identifiers']): 
     updatedAt: iso(row.updatedAt),
     deleted: row.deleted,
     provenance: { provider: row.provider, connectorVersion: row.connectorVersion },
+  }
+}
+
+function toInvestigation(row: InvestigationRow): Investigation {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    trigger: {
+      kind: row.triggerKind as Investigation['trigger']['kind'],
+      id: row.triggerId,
+      type: row.triggerType,
+    },
+    titleKey: row.titleKey,
+    status: row.status as Investigation['status'],
+    period: { from: iso(row.periodFrom), to: iso(row.periodTo) },
+    comparisonPeriod: { from: iso(row.comparisonFrom), to: iso(row.comparisonTo) },
+    primaryMetricKey: row.primaryMetricKey,
+    evidence: row.evidence as Investigation['evidence'],
+    hypotheses: row.hypotheses as Investigation['hypotheses'],
+    confidence: row.confidence as Investigation['confidence'],
+    estimatedImpact: row.estimatedImpact as Investigation['estimatedImpact'],
+    recommendations: row.recommendations as Investigation['recommendations'],
+    createdBy: row.createdBy,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
   }
 }
 
@@ -858,6 +885,47 @@ export class DrizzleTenantStore implements TenantStore {
           validTo: isoOrNull(row.validTo),
           calculatedAt: iso(row.calculatedAt),
         }))
+      },
+      async saveInvestigation(investigation) {
+        rejectCrossWorkspace(workspaceId, investigation.workspaceId)
+        await db.insert(s.investigations).values({
+          id: investigation.id,
+          workspaceId,
+          triggerKind: investigation.trigger.kind,
+          triggerId: investigation.trigger.id,
+          triggerType: investigation.trigger.type,
+          titleKey: investigation.titleKey,
+          status: investigation.status,
+          periodFrom: investigation.period.from,
+          periodTo: investigation.period.to,
+          comparisonFrom: investigation.comparisonPeriod.from,
+          comparisonTo: investigation.comparisonPeriod.to,
+          primaryMetricKey: investigation.primaryMetricKey,
+          evidence: investigation.evidence,
+          hypotheses: investigation.hypotheses,
+          confidence: investigation.confidence,
+          estimatedImpact: investigation.estimatedImpact,
+          recommendations: investigation.recommendations,
+          createdBy: investigation.createdBy,
+          createdAt: investigation.createdAt,
+          updatedAt: investigation.updatedAt,
+        })
+      },
+      async getInvestigation(id) {
+        const [row] = await db
+          .select()
+          .from(s.investigations)
+          .where(and(W(s.investigations), eq(s.investigations.id, id)))
+          .limit(1)
+        return row ? toInvestigation(row) : undefined
+      },
+      async listInvestigations() {
+        const rows = await db
+          .select()
+          .from(s.investigations)
+          .where(W(s.investigations))
+          .orderBy(desc(s.investigations.createdAt))
+        return rows.map(toInvestigation)
       },
 
       async upsertDataQualityIssue(input: DataQualityInput, at: string) {
