@@ -3968,6 +3968,32 @@ button.source-type:not(:disabled):hover {
   gap: 6px;
 }
 
+.investigation-candidates {
+  display: grid;
+  gap: 6px;
+}
+
+.investigation-candidates > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: #fff;
+  font-size: 10.5px;
+}
+
+.investigation-candidates strong {
+  color: var(--aera-accent);
+  font-size: 10px;
+}
+
+.investigation-candidates small {
+  grid-column: 1 / -1;
+  color: var(--aera-muted);
+  font-size: 9px;
+}
+
 .investigation-metric {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto;

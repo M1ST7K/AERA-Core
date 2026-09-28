@@ -59,6 +59,14 @@ export type InvestigationHypothesis = {
   key: string
   interpretation: 'temporal_correlation' | 'statistical_correlation' | 'hypothesis'
   confidence: InvestigationConfidence
+  /** Deterministic evidence-strength score. It is not a probability of causation. */
+  evidenceScore?: number
+  evidenceStrength?: 'weak' | 'moderate' | 'strong'
+  /** 1 = strongest candidate in this investigation. */
+  rank?: number
+  /** Pearson r over aligned daily series when sufficient data exists. */
+  correlationCoefficient?: number
+  sampleSize?: number
   evidenceIndexes: number[]
 }
 

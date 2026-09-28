@@ -158,7 +158,7 @@ describe('investigation builder', () => {
     expect(investigation.recommendations).toEqual(['inspect_revenue'])
   })
 
-  it('records technical events in the same period as low-confidence temporal correlations', () => {
+  it('ranks technical events in the same period by deterministic evidence strength', () => {
     const insight: Insight = {
       id: 'REVENUE_DROP:2026-09-27',
       type: 'REVENUE_DROP',
@@ -197,13 +197,23 @@ describe('investigation builder', () => {
         severity: 'critical',
       },
     }
+    const weakSignal: CanonicalRecord = {
+      ...record('signal-2', 'conn_observability', 'operational_signal'),
+      occurredAt: '2026-09-27T10:00:00.000Z',
+      updatedAt: '2026-09-27T10:00:00.000Z',
+      attributes: {
+        kind: 'incident',
+        signalKey: 'provider_notice',
+        unit: 'event',
+      },
+    }
 
     const investigation = buildInvestigation({
       id: 'inv-technical',
       workspaceId: 'ws',
       insight,
       current: current(),
-      records: [signal],
+      records: [weakSignal, signal],
       graphEdges: [],
       createdBy: 'user-1',
       now: new Date(AT),
@@ -220,10 +230,100 @@ describe('investigation builder', () => {
       {
         key: 'technical_signal_in_window:payment_api_latency',
         interpretation: 'temporal_correlation',
-        confidence: 'low',
+        confidence: 'medium',
+        evidenceScore: 0.85,
+        evidenceStrength: 'strong',
+        rank: 1,
         evidenceIndexes: [0, 1],
+      },
+      {
+        key: 'technical_signal_in_window:provider_notice',
+        interpretation: 'temporal_correlation',
+        confidence: 'low',
+        evidenceScore: 0.25,
+        evidenceStrength: 'weak',
+        rank: 2,
+        evidenceIndexes: [0, 2],
       },
     ])
     expect(investigation.recommendations).toEqual(['inspect_revenue', 'inspect_integrations'])
+  })
+
+  it('upgrades repeated technical measurements to ranked statistical correlation when history is sufficient', () => {
+    const longPeriod = {
+      from: '2026-09-01T00:00:00.000Z',
+      to: '2026-09-11T00:00:00.000Z',
+    }
+    const longComparison = {
+      from: '2026-08-22T00:00:00.000Z',
+      to: '2026-09-01T00:00:00.000Z',
+    }
+    const analysis = current()
+    analysis.period = longPeriod
+    analysis.revenue.daily = Array.from({ length: 10 }, (_, index) => ({
+      date: `2026-09-${String(index + 1).padStart(2, '0')}`,
+      verifiedPaid: 1_000 - index * 100,
+      refunded: 0,
+    }))
+
+    const insight: Insight = {
+      id: 'REVENUE_DROP:2026-09-10',
+      type: 'REVENUE_DROP',
+      severity: 'warning',
+      trust: 'VERIFIED',
+      titleKey: 'insight.revenueDrop',
+      params: { percent: 20 },
+      magnitude: -0.2,
+      evidence: [
+        {
+          metricKey: 'verified_paid_revenue',
+          current: 550,
+          comparison: 800,
+          unit: 'money',
+        },
+      ],
+      period: longPeriod,
+      comparisonPeriod: longComparison,
+      affected: [{ kind: 'metric', id: 'verified_paid_revenue' }],
+      nextView: 'revenue',
+      calculationVersion: 1,
+    }
+
+    const signals = Array.from({ length: 10 }, (_, index): CanonicalRecord => ({
+      ...record(`error-${index + 1}`, 'conn_observability', 'operational_signal'),
+      occurredAt: `2026-09-${String(index + 1).padStart(2, '0')}T12:00:00.000Z`,
+      updatedAt: `2026-09-${String(index + 1).padStart(2, '0')}T12:00:00.000Z`,
+      attributes: {
+        kind: 'metric',
+        signalKey: 'checkout_error_rate',
+        unit: 'ratio',
+        value: (index + 1) / 100,
+        service: 'checkout',
+        environment: 'production',
+      },
+    }))
+
+    const investigation = buildInvestigation({
+      id: 'inv-statistical',
+      workspaceId: 'ws',
+      insight,
+      current: analysis,
+      records: signals,
+      graphEdges: [],
+      createdBy: 'user-1',
+      now: new Date(AT),
+    })
+
+    expect(investigation.hypotheses).toHaveLength(1)
+    expect(investigation.hypotheses[0]).toMatchObject({
+      key: 'technical_signal_in_window:checkout_error_rate',
+      interpretation: 'statistical_correlation',
+      confidence: 'medium',
+      rank: 1,
+      evidenceStrength: 'strong',
+      sampleSize: 10,
+      correlationCoefficient: -1,
+    })
+    expect(investigation.hypotheses[0]!.evidenceScore).toBeGreaterThan(0.85)
   })
 })

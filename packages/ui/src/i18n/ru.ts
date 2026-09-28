@@ -202,6 +202,11 @@ export const ru = {
   'investigations.temporalCaveat':
     'Технический сигнал произошёл в том же временном окне. Это корреляция, а не доказанная причина.',
   'investigations.technicalSource': 'Технический источник',
+  'investigations.candidates': 'Кандидаты, ранжированные по доказательствам',
+  'investigations.strength.weak': 'слабое основание',
+  'investigations.strength.moderate': 'умеренное основание',
+  'investigations.strength.strong': 'сильное основание',
+  'investigations.evidenceScore': 'сила доказательств: {score}/100',
   'investigations.observed': 'Наблюдаемые данные',
   'investigations.baseline': 'Базовый уровень',
   'investigations.observedImpact': 'Наблюдаемое бизнес-влияние',

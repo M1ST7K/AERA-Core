@@ -14,8 +14,10 @@ import {
 } from '@aera/domain'
 import { STALE_AFTER_SECONDS, type Analysis, type MetricKey } from '@aera/metrics'
 import { detectLatestPointAnomaly, type TimeSeriesPoint } from './anomaly'
+import { correlateDailySeries, correlationEvidenceScore, type CorrelationPoint } from './correlation'
 
 export * from './anomaly'
+export * from './correlation'
 
 export const INSIGHT_TYPES = [
   'LEAD_TO_OUTCOME_DROP',
@@ -573,9 +575,7 @@ export function buildInvestigation(input: {
       validFrom: edge.validFrom,
     }))
 
-  const operationalEvidence: Array<
-    Extract<Investigation['evidence'][number], { kind: 'operational_signal' }>
-  > = input.records
+  const operationalRecords = input.records
     .filter(
       (record) =>
         record.canonicalType === 'operational_signal' &&
@@ -587,33 +587,135 @@ export function buildInvestigation(input: {
         record.attributes.unit !== undefined,
     )
     .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.id.localeCompare(b.id))
+
+  const signalGroups = new Map<string, CanonicalRecord[]>()
+  for (const record of operationalRecords) {
+    const key = record.attributes.signalKey!
+    signalGroups.set(key, [...(signalGroups.get(key) ?? []), record])
+  }
+
+  // Keep one inspectable representative per candidate in the persisted evidence pack. The full
+  // canonical series remains in storage and is used below for the statistical calculation.
+  const representativeRecords = [...signalGroups.values()]
+    .map((records) => records[0]!)
+    .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.id.localeCompare(b.id))
     .slice(0, 20)
-    .map((record) => ({
-      kind: 'operational_signal' as const,
-      recordId: record.id,
-      connectionId: record.connectionId,
-      signalKind: record.attributes.kind!,
-      signalKey: record.attributes.signalKey!,
-      unit: record.attributes.unit!,
-      value: record.attributes.value ?? null,
-      baselineValue: record.attributes.baselineValue ?? null,
-      changeRatio: record.attributes.changeRatio ?? null,
-      service: record.attributes.service ?? null,
-      environment: record.attributes.environment ?? null,
-      deploymentVersion: record.attributes.deploymentVersion ?? null,
-      severity: record.attributes.severity ?? null,
-      occurredAt: record.occurredAt,
-      endedAt: record.attributes.endedAt ?? null,
-    }))
+
+  const operationalEvidence: Array<
+    Extract<Investigation['evidence'][number], { kind: 'operational_signal' }>
+  > = representativeRecords.map((record) => ({
+    kind: 'operational_signal' as const,
+    recordId: record.id,
+    connectionId: record.connectionId,
+    signalKind: record.attributes.kind!,
+    signalKey: record.attributes.signalKey!,
+    unit: record.attributes.unit!,
+    value: record.attributes.value ?? null,
+    baselineValue: record.attributes.baselineValue ?? null,
+    changeRatio: record.attributes.changeRatio ?? null,
+    service: record.attributes.service ?? null,
+    environment: record.attributes.environment ?? null,
+    deploymentVersion: record.attributes.deploymentVersion ?? null,
+    severity: record.attributes.severity ?? null,
+    occurredAt: record.occurredAt,
+    endedAt: record.attributes.endedAt ?? null,
+  }))
 
   const evidence = [...metricEvidence, ...graphEvidence, ...operationalEvidence]
   const operationalStart = metricEvidence.length + graphEvidence.length
-  const hypotheses: Investigation['hypotheses'] = operationalEvidence.map((item, index) => ({
-    key: `technical_signal_in_window:${item.signalKey}`,
-    interpretation: 'temporal_correlation',
-    confidence: 'low',
-    evidenceIndexes: [...(metricEvidence.length > 0 ? [0] : []), operationalStart + index],
-  }))
+  const operationalEvidenceIndex = new Map(
+    operationalEvidence.map((item, index) => [item.signalKey, operationalStart + index]),
+  )
+
+  const businessSeries: CorrelationPoint[] =
+    primaryMetricKey === 'verified_paid_revenue'
+      ? current.revenue.daily.map((point) => ({ at: point.date, value: point.verifiedPaid }))
+      : primaryMetricKey === 'refunded_revenue'
+        ? current.revenue.daily.map((point) => ({ at: point.date, value: point.refunded }))
+        : primaryMetricKey === 'net_verified_revenue'
+          ? current.revenue.daily.map((point) => ({
+              at: point.date,
+              value: point.verifiedPaid - point.refunded,
+            }))
+          : []
+
+  const hypotheses: Investigation['hypotheses'] = [...signalGroups.entries()]
+    .flatMap(([signalKey, records]) => {
+      const evidenceIndex = operationalEvidenceIndex.get(signalKey)
+      if (evidenceIndex === undefined) return []
+      const representative = records[0]!
+      const attributes = representative.attributes
+      const temporalScore =
+        Math.round(
+          Math.min(
+            0.9,
+            0.25 +
+              (attributes.changeRatio !== undefined ? 0.25 : 0) +
+              (attributes.value !== undefined && attributes.baselineValue !== undefined ? 0.15 : 0) +
+              (attributes.severity === 'critical'
+                ? 0.15
+                : attributes.severity === 'warning'
+                  ? 0.08
+                  : 0) +
+              (attributes.service !== undefined ? 0.05 : 0) +
+              (attributes.deploymentVersion !== undefined ? 0.05 : 0),
+          ) * 100,
+        ) / 100
+
+      const correlation =
+        businessSeries.length > 0 && records.some((record) => record.attributes.kind === 'metric')
+          ? correlateDailySeries(
+              businessSeries,
+              records.flatMap((record) =>
+                record.attributes.value === undefined
+                  ? []
+                  : [{ at: record.occurredAt, value: record.attributes.value }],
+              ),
+            )
+          : null
+      const statistical = correlation !== null && Math.abs(correlation.coefficient) >= 0.4
+      const evidenceScore = Math.round(
+        Math.max(temporalScore, correlation ? correlationEvidenceScore(correlation) : 0) * 100,
+      ) / 100
+      const confidence: InvestigationConfidence =
+        statistical && Math.abs(correlation!.coefficient) >= 0.8 && correlation!.sampleSize >= 14
+          ? 'high'
+          : (statistical && Math.abs(correlation!.coefficient) >= 0.6) || evidenceScore >= 0.65
+            ? 'medium'
+            : 'low'
+
+      return [
+        {
+          key: `technical_signal_in_window:${signalKey}`,
+          interpretation: statistical
+            ? ('statistical_correlation' as const)
+            : ('temporal_correlation' as const),
+          confidence,
+          evidenceScore,
+          evidenceStrength:
+            evidenceScore >= 0.8
+              ? ('strong' as const)
+              : evidenceScore >= 0.55
+                ? ('moderate' as const)
+                : ('weak' as const),
+          ...(correlation
+            ? {
+                correlationCoefficient:
+                  Math.round(correlation.coefficient * 10_000) / 10_000,
+                sampleSize: correlation.sampleSize,
+              }
+            : {}),
+          evidenceIndexes: [...(metricEvidence.length > 0 ? [0] : []), evidenceIndex],
+        },
+      ]
+    })
+    .sort(
+      (a, b) =>
+        (b.evidenceScore ?? 0) - (a.evidenceScore ?? 0) ||
+        (b.sampleSize ?? 0) - (a.sampleSize ?? 0) ||
+        a.key.localeCompare(b.key),
+    )
+    .map((hypothesis, index) => ({ ...hypothesis, rank: index + 1 }))
 
   const primary = primaryMetricKey ? current.metrics[primaryMetricKey] : undefined
   const firstEvidence = insight.evidence[0]

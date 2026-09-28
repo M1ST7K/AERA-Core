@@ -253,6 +253,35 @@ function InvestigationPanel({ investigation }: { investigation: InvestigationDto
       {investigation.hypotheses.length > 0 && (
         <p className="investigation-panel__caveat">{t('investigations.temporalCaveat')}</p>
       )}
+      {investigation.hypotheses.length > 0 && (
+        <section className="investigation-section">
+          <h3>{t('investigations.candidates')}</h3>
+          <div className="investigation-candidates">
+            {investigation.hypotheses.map((hypothesis, index) => (
+              <div key={`${hypothesis.key}-${index}`}>
+                <span>{hypothesis.key.split(':').slice(1).join(':')}</span>
+                <strong>
+                  {t(`investigations.strength.${hypothesis.evidenceStrength ?? 'weak'}`)}
+                </strong>
+                <small>
+                  {t('investigations.evidenceScore', {
+                    score: Math.round((hypothesis.evidenceScore ?? 0) * 100),
+                  })}
+                  {hypothesis.rank !== undefined ? ` · #${hypothesis.rank}` : ''}
+                </small>
+                {hypothesis.correlationCoefficient !== undefined && (
+                  <small>
+                    {t('investigations.correlation', {
+                      coefficient: hypothesis.correlationCoefficient.toFixed(2),
+                      samples: hypothesis.sampleSize ?? 0,
+                    })}
+                  </small>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {metricEvidence.length > 0 && (
         <section className="investigation-section">
           <h3>{t('investigations.observed')}</h3>
