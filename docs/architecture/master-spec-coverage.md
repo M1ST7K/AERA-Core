@@ -34,11 +34,11 @@
 |  17 | Analytics query engine                       | PARTIAL | Whitelist metric query, channel dimension, period/day grain, comparisons, warnings и semantic planner реализованы. Нет произвольных calculated metrics, cohorts и materialized query planner.                                                         |
 |  18 | Dashboards and generated views               | PARTIAL | Capability-driven home KPI и persisted customizable layout работают. Автогенерация нового dashboard после connection flow и библиотека шаблонов не завершены.                                                                                         |
 |  19 | Executive mode                               | PARTIAL | Overview, business summary, insights, impact и actions-presentational widgets существуют. Отдельного executive report/export режима нет.                                                                                                              |
-|  20 | Correlation engine                           | PARTIAL | Metric movement, affected metric/channel, graph evidence, technical signals in window, deterministic evidence-strength ranking, hypotheses, uncertainty и impact работают. Statistical series correlation остаётся.                                   |
+|  20 | Correlation engine                           | PARTIAL | Metric movement, dimensions, graph/technical evidence, ranked candidates and Pearson correlation on aligned revenue/technical daily series работают. Statistical coverage for funnel and channel series remains.                                      |
 |  21 | Anomaly detection                            | PARTIAL | Revenue median/MAD detector на синхронизированном daily series реализован с baseline, deviation, time, dimensions, evidence и detector type. Seasonality и пользовательские static thresholds отсутствуют.                                            |
 |  22 | Ask AERA                                     | PARTIAL | Bounded intent planner, natural periods, lookup/comparison/trend, DQ, integration health, Investigation answers, evidence/citations и no-guess behavior реализованы. Нет compositional multi-metric questions и provider-backed generative narrative. |
 |  23 | AI provider abstraction                      | TODO    | Внешний LLM/provider interface, model routing, usage/cost controls и prompt versioning отсутствуют. Текущий Ask AERA детерминирован.                                                                                                                  |
-|  24 | AI root-cause investigations                 | PARTIAL | Persisted evidence-backed Investigation, ranked candidates, confidence, impact и recommendations реализованы. Statistical correlation across aligned series отсутствует.                                                                              |
+|  24 | AI root-cause investigations                 | PARTIAL | Persisted evidence-backed Investigation, ranked candidates, aligned-series correlation, confidence, impact and recommendations реализованы. Broader candidate generation across funnel/channel series remains.                                        |
 |  25 | Future agentic action platform               | PARTIAL | Read-only capability model, separate writeBack flags, RBAC, audit и recommendation layer существуют. Dry-run/approval/execution framework для write actions отсутствует.                                                                              |
 |  26 | Alerting and notifications                   | TODO    | Insight detection существует; alert rules, destinations, delivery, dedupe, acknowledgement и notification history отсутствуют.                                                                                                                        |
 |  27 | HubSpot competitive scope                    | PARTIAL | CRM adapter, OAuth, contacts/deals, incremental sync, mapping и tests реализованы. Marketing/service/content breadth и live verification отсутствуют.                                                                                                 |
@@ -112,7 +112,7 @@
 
 ## Приоритет исполнения
 
-1. Завершить §20/24: statistical correlation по выровненным временным рядам.
+1. Расширить §20/24: statistical correlation для funnel и channel series.
 2. Расширить §21: seasonality-aware detector только при достаточной истории.
 3. Закрыть §18/35/52.20: post-connect dashboard generation.
 4. Реализовать первый advertising connector и live-верифицировать CRM/advertising adapters.
