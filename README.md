@@ -9,7 +9,8 @@ shows verified revenue, funnel, attribution and data quality in a Windows deskto
 > данных в десктоп-приложении для Windows. Интерфейс — на русском.
 
 The shipped workspace is a **clearly labelled fictional demo** (mock CRM, mock commerce, website
-tracking). No real provider is connected yet.
+tracking). External HubSpot and Yandex Direct adapters are available as beta connectors and remain
+explicitly non-production until their live-verification records are complete.
 
 ## Principles (non-negotiable)
 

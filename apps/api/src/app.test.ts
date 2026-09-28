@@ -515,8 +515,8 @@ describe('api: dashboard and analytics', () => {
     const response = await get('/metrics/catalog')
     expect(response.status).toBe(200)
     const dto = (await response.json()) as MetricCatalogDto
-    expect(dto.metrics).toHaveLength(23)
-    expect(new Set(dto.metrics.map((metric) => metric.key)).size).toBe(23)
+    expect(dto.metrics).toHaveLength(33)
+    expect(new Set(dto.metrics.map((metric) => metric.key)).size).toBe(33)
     expect(dto.metrics.find((metric) => metric.key === 'verified_paid_revenue')).toMatchObject({
       unit: 'money',
       currencyBehavior: 'workspace_base',

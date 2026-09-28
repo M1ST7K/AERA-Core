@@ -110,7 +110,9 @@ export class IntegrationRuntime {
       !connector.exchangeAuthorizationCode
     )
       throw new ConnectorError('AUTH_INVALID', 'Connector does not support OAuth connection flow')
-    const kind = input.connectionKind ?? 'business'
+    const kind =
+      input.connectionKind ??
+      (connector.categories.includes('advertising') ? 'auxiliary' : 'business')
     if (kind === 'business')
       assertCanAddBusinessConnection(await repo.getWorkspace(), await repo.listConnections())
     const state = randomBytes(32).toString('base64url')

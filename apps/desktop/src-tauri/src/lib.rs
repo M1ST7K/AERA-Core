@@ -148,9 +148,9 @@ fn session_clear() -> Result<(), String> {
 }
 
 fn allowed_external_url(url: &str) -> bool {
-    url.len() <= 4096
-        && url.starts_with("https://app.hubspot.com/oauth/authorize?")
-        && !url.chars().any(|ch| ch.is_control())
+    let approved = url.starts_with("https://app.hubspot.com/oauth/authorize?")
+        || url.starts_with("https://oauth.yandex.com/authorize?");
+    url.len() <= 4096 && approved && !url.chars().any(|ch| ch.is_control())
 }
 
 #[cfg(test)]
@@ -158,15 +158,21 @@ mod external_url_tests {
     use super::allowed_external_url;
 
     #[test]
-    fn oauth_browser_allowlist_rejects_non_hubspot_and_injection() {
+    fn oauth_browser_allowlist_accepts_known_providers_and_rejects_injection() {
         assert!(allowed_external_url(
             "https://app.hubspot.com/oauth/authorize?client_id=x&state=y"
+        ));
+        assert!(allowed_external_url(
+            "https://oauth.yandex.com/authorize?response_type=code&client_id=x&state=y"
         ));
         assert!(!allowed_external_url(
             "https://evil.example/oauth/authorize?state=y"
         ));
         assert!(!allowed_external_url(
             "http://app.hubspot.com/oauth/authorize?state=y"
+        ));
+        assert!(!allowed_external_url(
+            "https://oauth.yandex.com.evil.example/authorize?state=y"
         ));
         assert!(!allowed_external_url(
             "https://app.hubspot.com/oauth/authorize?state=y\nhttps://evil.example"

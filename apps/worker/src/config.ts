@@ -10,6 +10,7 @@ export type WorkerConfig = {
   credentialsKeyBase64?: string
   restEgress: EgressPolicy
   hubSpotOAuth?: { clientId: string; clientSecret: string }
+  yandexDirectOAuth?: { clientId: string; clientSecret: string }
   syncIntervalMs: number
   port: number
 }
@@ -42,6 +43,16 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
   if ((clientId && !clientSecret) || (!clientId && clientSecret))
     throw new Error('AERA_HUBSPOT_CLIENT_ID and AERA_HUBSPOT_CLIENT_SECRET must be set together')
   const hubSpotOAuth = clientId && clientSecret ? { clientId, clientSecret } : undefined
+  const yandexClientId = env['AERA_YANDEX_DIRECT_CLIENT_ID']?.trim()
+  const yandexClientSecret = env['AERA_YANDEX_DIRECT_CLIENT_SECRET']?.trim()
+  if ((yandexClientId && !yandexClientSecret) || (!yandexClientId && yandexClientSecret))
+    throw new Error(
+      'AERA_YANDEX_DIRECT_CLIENT_ID and AERA_YANDEX_DIRECT_CLIENT_SECRET must be set together',
+    )
+  const yandexDirectOAuth =
+    yandexClientId && yandexClientSecret
+      ? { clientId: yandexClientId, clientSecret: yandexClientSecret }
+      : undefined
   const syncIntervalMs = Number(env['AERA_SYNC_INTERVAL_MS'] ?? 5 * 60_000)
   if (!Number.isInteger(syncIntervalMs) || syncIntervalMs < 30_000)
     throw new Error('AERA_SYNC_INTERVAL_MS must be an integer of at least 30000')
@@ -53,6 +64,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
       buildSha: commitSha,
       restEgress,
       ...(hubSpotOAuth ? { hubSpotOAuth } : {}),
+      ...(yandexDirectOAuth ? { yandexDirectOAuth } : {}),
       syncIntervalMs,
       port,
       ...(key ? { credentialsKeyBase64: key } : {}),
@@ -70,6 +82,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     credentialsKeyBase64: key,
     restEgress,
     ...(hubSpotOAuth ? { hubSpotOAuth } : {}),
+    ...(yandexDirectOAuth ? { yandexDirectOAuth } : {}),
     syncIntervalMs,
     port,
   }

@@ -521,7 +521,9 @@ export function SourceWizardPage() {
 
             {officialProviders.map((provider) => {
               const oauth = provider.authMethods.includes('oauth2')
-              const available = provider.connectable && oauth && !slotsFull
+              const consumesBusinessSlot = !provider.categories.includes('advertising')
+              const available =
+                provider.connectable && oauth && (!consumesBusinessSlot || !slotsFull)
               const disabled = !available || oauthBusy !== null || oauthWaiting !== null
               return (
                 <button

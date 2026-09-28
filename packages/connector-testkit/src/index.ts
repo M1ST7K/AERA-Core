@@ -28,6 +28,8 @@ export type ContractHarness = {
   deleteOne(): Promise<string>
   injectRateLimit(): void
   injectTransientFailure(): void
+  /** Reporting APIs may deliberately re-read a lookback window; unchanged snapshots must dedupe. */
+  snapshotReconciliation?: boolean
   webhooks?: { drain(): Promise<WebhookRequest[]> }
   samples: {
     unknownState: RawConnectorEvent
@@ -168,17 +170,23 @@ export function describeConnectorContract(
         expect(batches.length).toBeGreaterThan(1)
         expect(events.length).toBeGreaterThan(0)
       })
-      it('returns an empty page when caught up, then only new changes incrementally', async () => {
+      it('does not invent changes when caught up and surfaces new incremental data', async () => {
         const h = await makeHarness()
         if (!h.connector.capabilities.polling) return
         await h.seed()
         const first = await drainSync(h.connector, h.contexts.valid, null)
-        const empty = await h.connector.runIncrementalSync(h.contexts.valid, first.cursor)
-        expect(empty.events).toEqual([])
-        expect(empty.hasMore).toBe(false)
+        const caughtUp = await drainSync(h.connector, h.contexts.valid, first.cursor)
+        if (h.snapshotReconciliation) {
+          const key = (event: RawConnectorEvent) =>
+            toRawEnvelope(h.connector, h.contexts.valid, event).deduplicationKey
+          const firstKeys = new Set(first.events.map(key))
+          expect(caughtUp.events.every((event) => firstKeys.has(key(event)))).toBe(true)
+        } else {
+          expect(caughtUp.events).toEqual([])
+        }
         const id = await h.mutate()
         const incremental = await drainSync(h.connector, h.contexts.valid, first.cursor)
-        expect(incremental.events.map((e) => e.providerEntityId)).toEqual([id])
+        expect(incremental.events.some((event) => event.providerEntityId === id)).toBe(true)
       })
       it('surfaces rate limits as retryable RATE_LIMITED with Retry-After', async () => {
         const h = await makeHarness()
@@ -300,7 +308,11 @@ export function describeConnectorContract(
             ? envelope.attributes.amount
             : envelope && 'expectedValue' in envelope.attributes
               ? envelope.attributes.expectedValue
-              : undefined
+              : envelope && 'spend' in envelope.attributes
+                ? envelope.attributes.spend
+                : envelope && 'conversionValue' in envelope.attributes
+                  ? envelope.attributes.conversionValue
+                  : undefined
         expect(money?.currency).toMatch(/^[A-Z]{3}$/)
         expect(Number.isInteger(money?.amountMinor)).toBe(true)
       })

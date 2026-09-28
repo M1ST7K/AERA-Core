@@ -35,15 +35,26 @@ describe('integration catalog', () => {
     }
   })
 
-  it('exposes the implemented HubSpot adapter as beta while keeping live verification explicit', () => {
+  it('exposes implemented external adapters as beta while keeping live verification explicit', () => {
     const registry = createBuiltinConnectorRegistry()
     const hubspot = integrationCatalog().find((item) => item.providerKey === 'hubspot')
+    const yandexDirect = integrationCatalog().find((item) => item.providerKey === 'yandex_direct')
     expect(registry.has('hubspot')).toBe(true)
+    expect(registry.has('yandex_direct')).toBe(true)
     expect(hubspot).toMatchObject({
       implementationStatus: 'beta',
       connectable: true,
       liveVerification: 'required',
       apiVersion: '2026-09',
     })
+    expect(yandexDirect).toMatchObject({
+      implementationStatus: 'beta',
+      connectable: true,
+      liveVerification: 'required',
+      apiVersion: 'v501',
+      supportedObjects: ['campaign_performance'],
+    })
+    expect(yandexDirect?.supportedMetrics).toContain('ad_spend')
+    expect(yandexDirect?.supportedMetrics).toContain('roas')
   })
 })

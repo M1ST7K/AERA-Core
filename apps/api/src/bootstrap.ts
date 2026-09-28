@@ -28,6 +28,7 @@ export type BootstrapOptions = {
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
   hubSpotOAuth?: { clientId: string; clientSecret: string }
+  yandexDirectOAuth?: { clientId: string; clientSecret: string }
   oauthRedirectUris?: Readonly<Record<string, string>>
 }
 
@@ -46,6 +47,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const registry = createBuiltinConnectorRegistry({
     restEgress,
     ...(options.hubSpotOAuth ? { hubSpotOAuth: options.hubSpotOAuth } : {}),
+    ...(options.yandexDirectOAuth ? { yandexDirectOAuth: options.yandexDirectOAuth } : {}),
   })
   const runtime = new IntegrationRuntime({
     store: options.store ?? new MemoryTenantStore(),
@@ -115,6 +117,7 @@ export type ProductionApiConfig = {
   auth: { provider: 'password'; registrationOpen: boolean }
   restEgress: EgressPolicy
   hubSpotOAuth?: { clientId: string; clientSecret: string }
+  yandexDirectOAuth?: { clientId: string; clientSecret: string }
   oauthRedirectUris?: Readonly<Record<string, string>>
 }
 
@@ -139,6 +142,7 @@ export async function bootstrapProductionApi(
   const registry = createBuiltinConnectorRegistry({
     restEgress: config.restEgress,
     ...(config.hubSpotOAuth ? { hubSpotOAuth: config.hubSpotOAuth } : {}),
+    ...(config.yandexDirectOAuth ? { yandexDirectOAuth: config.yandexDirectOAuth } : {}),
   })
   const runtime = new IntegrationRuntime({
     store,

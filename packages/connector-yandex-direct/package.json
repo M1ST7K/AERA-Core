@@ -1,0 +1,19 @@
+{
+  "name": "@aera/connector-yandex-direct",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@aera/connector-sdk": "workspace:*",
+    "@aera/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "@aera/connector-testkit": "workspace:*"
+  }
+}

@@ -26,6 +26,7 @@ export type ApiConfig =
       credentialsKeyBase64?: string
       restEgress: EgressPolicy
       hubSpotOAuth?: { clientId: string; clientSecret: string }
+      yandexDirectOAuth?: { clientId: string; clientSecret: string }
       oauthRedirectUris: Readonly<Record<string, string>>
       buildSha: string | null
       host: string
@@ -77,6 +78,17 @@ function hubSpotOAuth(env: Env): { clientId: string; clientSecret: string } | un
   return { clientId, clientSecret }
 }
 
+function yandexDirectOAuth(env: Env): { clientId: string; clientSecret: string } | undefined {
+  const clientId = env['AERA_YANDEX_DIRECT_CLIENT_ID']?.trim()
+  const clientSecret = env['AERA_YANDEX_DIRECT_CLIENT_SECRET']?.trim()
+  if (!clientId && !clientSecret) return undefined
+  if (!clientId || !clientSecret)
+    throw new ConfigError(
+      'AERA_YANDEX_DIRECT_CLIENT_ID and AERA_YANDEX_DIRECT_CLIENT_SECRET must be set together',
+    )
+  return { clientId, clientSecret }
+}
+
 function oauthRedirectUri(env: Env, provider: string): string {
   const name = `AERA_${provider.toUpperCase()}_REDIRECT_URI`
   const value = env[name]?.trim()
@@ -116,14 +128,25 @@ export function loadApiConfig(env: Env): ApiConfig {
   }
 
   const hubSpot = hubSpotOAuth(env)
+  const yandexDirect = yandexDirectOAuth(env)
   const hubSpotRedirectUri = hubSpot ? oauthRedirectUri(env, 'hubspot') : undefined
-  const oauthRedirectUris = hubSpotRedirectUri ? { hubspot: hubSpotRedirectUri } : {}
+  const yandexDirectRedirectUri = yandexDirect ? oauthRedirectUri(env, 'yandex_direct') : undefined
+  const oauthRedirectUris = {
+    ...(hubSpotRedirectUri ? { hubspot: hubSpotRedirectUri } : {}),
+    ...(yandexDirectRedirectUri ? { yandex_direct: yandexDirectRedirectUri } : {}),
+  }
   if (
     environment === 'production' &&
     hubSpotRedirectUri &&
     !hubSpotRedirectUri.startsWith('https://')
   )
     throw new ConfigError('AERA_HUBSPOT_REDIRECT_URI must use https in production')
+  if (
+    environment === 'production' &&
+    yandexDirectRedirectUri &&
+    !yandexDirectRedirectUri.startsWith('https://')
+  )
+    throw new ConfigError('AERA_YANDEX_DIRECT_REDIRECT_URI must use https in production')
   if (environment !== 'production') {
     const key = env['AERA_CREDENTIALS_KEY']
     return {
@@ -132,6 +155,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       ...(key ? { credentialsKeyBase64: key } : {}),
       restEgress,
       ...(hubSpot ? { hubSpotOAuth: hubSpot } : {}),
+      ...(yandexDirect ? { yandexDirectOAuth: yandexDirect } : {}),
       oauthRedirectUris,
       buildSha: commitSha,
       host,
@@ -169,6 +193,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       auth: { provider, registrationOpen: registration === 'open' },
       restEgress,
       ...(hubSpot ? { hubSpotOAuth: hubSpot } : {}),
+      ...(yandexDirect ? { yandexDirectOAuth: yandexDirect } : {}),
       oauthRedirectUris,
     },
     buildSha: commitSha,

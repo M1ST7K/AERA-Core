@@ -54,6 +54,16 @@ export const METRIC_KEYS = [
   'cancellation_rate',
   'outcome_attribution_coverage',
   'revenue_attribution_coverage',
+  'ad_spend',
+  'impressions',
+  'clicks',
+  'ctr',
+  'cpc',
+  'cpm',
+  'conversions',
+  'cpa',
+  'conversion_value',
+  'roas',
 ] as const
 export type MetricKey = (typeof METRIC_KEYS)[number]
 
@@ -167,6 +177,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       coverage?: number
       outcomeBased?: boolean
       secondary?: Contributors[]
+      unavailableReason?: MetricUnavailableReason
     } = {},
   ): MetricResult => {
     const primary = sources.flatMap((s) => s.connections)
@@ -239,7 +250,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
         value: null,
         trust: 'UNAVAILABLE',
         availability: 'unavailable',
-        unavailableReason: 'INSUFFICIENT_DATA',
+        unavailableReason: extra.unavailableReason ?? 'INSUFFICIENT_DATA',
         dataFreshnessSeconds: freshnessOf(primary),
       }
     }
@@ -275,6 +286,11 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     'leads',
     'lead_or_outcome',
   )
+  const adSources = contributors(
+    (c) => c.capabilities.advertisingPerformance,
+    'advertisingPerformance',
+    'ad_performance',
+  )
 
   const sum = (values: Array<number | null>) => values.reduce<number>((s, v) => s + (v ?? 0), 0)
   const ratio = (a: number, b: number) => (b === 0 ? null : a / b)
@@ -303,6 +319,38 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   const sessions = input.records.filter(
     (r) => r.canonicalType === 'web_session' && !r.deleted && inPeriod(r.occurredAt),
   )
+  const adPerformance = input.records.filter(
+    (r) => r.canonicalType === 'ad_performance' && !r.deleted && inPeriod(r.occurredAt),
+  )
+  const adMoneyComplete = adPerformance.every((record) => record.attributes.spend !== undefined)
+  const adSpendCurrencyCompatible =
+    adMoneyComplete &&
+    adPerformance.every((record) => record.attributes.spend?.currency === workspace.baseCurrency)
+  const adSpend =
+    adMoneyComplete && adSpendCurrencyCompatible
+      ? sum(adPerformance.map((record) => record.attributes.spend?.amountMinor ?? null))
+      : null
+  const adImpressions = sum(adPerformance.map((record) => record.attributes.impressions ?? 0))
+  const adClicks = sum(adPerformance.map((record) => record.attributes.clicks ?? 0))
+  const adConversions = sum(adPerformance.map((record) => record.attributes.conversions ?? 0))
+  const conversionValueObserved = adPerformance.some(
+    (record) => record.attributes.conversionValue !== undefined,
+  )
+  const conversionValueCurrencyCompatible = adPerformance.every(
+    (record) =>
+      record.attributes.conversionValue === undefined ||
+      record.attributes.conversionValue.currency === workspace.baseCurrency,
+  )
+  const adConversionValue =
+    conversionValueObserved && conversionValueCurrencyCompatible
+      ? sum(adPerformance.map((record) => record.attributes.conversionValue?.amountMinor ?? 0))
+      : null
+  const adSpendUnavailableReason: MetricUnavailableReason | undefined =
+    adMoneyComplete && !adSpendCurrencyCompatible ? 'CURRENCY_CONVERSION_REQUIRED' : undefined
+  const conversionValueUnavailableReason: MetricUnavailableReason | undefined =
+    conversionValueObserved && !conversionValueCurrencyCompatible
+      ? 'CURRENCY_CONVERSION_REQUIRED'
+      : undefined
 
   const repeatRate = () => {
     const completedAllTime = resolution.outcomes.filter((o) => o.state === 'completed')
@@ -495,6 +543,60 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       [paidSources, tracking],
       'DERIVED',
       () => ratio(attributedPaid, verifiedTotal),
+    ),
+    ad_spend: metric('ad_spend', 'money', [adSources], 'OBSERVED', () => adSpend, {
+      ...(adSpendUnavailableReason ? { unavailableReason: adSpendUnavailableReason } : {}),
+    }),
+    impressions: metric('impressions', 'count', [adSources], 'OBSERVED', () => adImpressions),
+    clicks: metric('clicks', 'count', [adSources], 'OBSERVED', () => adClicks),
+    ctr: metric('ctr', 'ratio', [adSources], 'DERIVED', () => ratio(adClicks, adImpressions)),
+    cpc: metric(
+      'cpc',
+      'money',
+      [adSources],
+      'DERIVED',
+      () => (adSpend === null ? null : ratio(adSpend, adClicks)),
+      { ...(adSpendUnavailableReason ? { unavailableReason: adSpendUnavailableReason } : {}) },
+    ),
+    cpm: metric(
+      'cpm',
+      'money',
+      [adSources],
+      'DERIVED',
+      () => (adSpend === null ? null : ratio(adSpend * 1_000, adImpressions)),
+      { ...(adSpendUnavailableReason ? { unavailableReason: adSpendUnavailableReason } : {}) },
+    ),
+    conversions: metric('conversions', 'count', [adSources], 'OBSERVED', () => adConversions),
+    cpa: metric(
+      'cpa',
+      'money',
+      [adSources],
+      'DERIVED',
+      () => (adSpend === null ? null : ratio(adSpend, adConversions)),
+      { ...(adSpendUnavailableReason ? { unavailableReason: adSpendUnavailableReason } : {}) },
+    ),
+    conversion_value: metric(
+      'conversion_value',
+      'money',
+      [adSources],
+      'OBSERVED',
+      () => adConversionValue,
+      {
+        ...(conversionValueUnavailableReason
+          ? { unavailableReason: conversionValueUnavailableReason }
+          : {}),
+      },
+    ),
+    roas: metric(
+      'roas',
+      'ratio',
+      [adSources, paidSources, tracking],
+      'ATTRIBUTED',
+      () => (adSpend === null ? null : ratio(attributedPaid, adSpend)),
+      {
+        ...(verifiedTotal > 0 ? { coverage: attributedPaid / verifiedTotal } : {}),
+        ...(adSpendUnavailableReason ? { unavailableReason: adSpendUnavailableReason } : {}),
+      },
     ),
   }
 

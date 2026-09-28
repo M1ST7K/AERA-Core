@@ -21,6 +21,7 @@ if (config.mode === 'production') {
     oauthRedirectUris: config.oauthRedirectUris,
     ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}),
     ...(config.hubSpotOAuth ? { hubSpotOAuth: config.hubSpotOAuth } : {}),
+    ...(config.yandexDirectOAuth ? { yandexDirectOAuth: config.yandexDirectOAuth } : {}),
   })
   app = ctx.app
 }

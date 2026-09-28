@@ -18,6 +18,8 @@ export type ConnectorCapabilities = {
   webSessions: boolean
   /** Deployments, incidents and telemetry metric observations from technical sources. */
   operationalSignals: boolean
+  /** Campaign/day advertising performance observations: spend, delivery and conversions. */
+  advertisingPerformance: boolean
 
   expectedValue: boolean
   verifiedRevenue: boolean
@@ -51,6 +53,7 @@ export const NO_CAPABILITIES: ConnectorCapabilities = {
   locations: false,
   webSessions: false,
   operationalSignals: false,
+  advertisingPerformance: false,
   expectedValue: false,
   verifiedRevenue: false,
   webhooks: false,

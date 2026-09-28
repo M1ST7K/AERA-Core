@@ -31,6 +31,35 @@ describe('api configuration', () => {
     }
   })
 
+  it('requires Yandex Direct OAuth credentials and redirect as one server-side configuration', () => {
+    expect(() => loadApiConfig({ AERA_YANDEX_DIRECT_CLIENT_ID: 'client' })).toThrow(ConfigError)
+    expect(() => loadApiConfig({ AERA_YANDEX_DIRECT_CLIENT_SECRET: 'secret' })).toThrow(ConfigError)
+
+    const local = loadApiConfig({
+      AERA_YANDEX_DIRECT_CLIENT_ID: 'client',
+      AERA_YANDEX_DIRECT_CLIENT_SECRET: 'secret',
+      AERA_YANDEX_DIRECT_REDIRECT_URI:
+        'http://localhost:8787/v1/integrations/oauth/yandex_direct/callback',
+    })
+    expect(local.mode).toBe('local')
+    if (local.mode === 'local') {
+      expect(local.yandexDirectOAuth).toEqual({ clientId: 'client', clientSecret: 'secret' })
+      expect(local.oauthRedirectUris.yandex_direct).toBe(
+        'http://localhost:8787/v1/integrations/oauth/yandex_direct/callback',
+      )
+    }
+
+    expect(() =>
+      loadApiConfig({
+        ...PRODUCTION,
+        AERA_YANDEX_DIRECT_CLIENT_ID: 'client',
+        AERA_YANDEX_DIRECT_CLIENT_SECRET: 'secret',
+        AERA_YANDEX_DIRECT_REDIRECT_URI:
+          'http://api.example/v1/integrations/oauth/yandex_direct/callback',
+      }),
+    ).toThrow(/https/)
+  })
+
   it('passes the HubSpot app secret only through production server configuration', () => {
     const config = loadApiConfig({
       ...PRODUCTION,

@@ -27,8 +27,19 @@ Money is in integer minor units of the workspace base currency. `null` means unk
 | `cancellation_rate`                    | ratio | DERIVED            | Cancelled outcomes divided by all outcomes in the period.                                                                                    |
 | `outcome_attribution_coverage`         | ratio | DERIVED            | Attributed completed outcomes divided by completed outcomes.                                                                                 |
 | `revenue_attribution_coverage`         | ratio | DERIVED            | Attributed verified revenue divided by verified revenue. Normal ≥ 0.8, warning ≥ 0.5.                                                        |
+| `ad_spend`                             | money | OBSERVED           | Advertising spend reported by connected ad platforms in workspace base currency.                                                             |
+| `impressions`                          | count | OBSERVED           | Advertising impressions reported by connected ad platforms.                                                                                  |
+| `clicks`                               | count | OBSERVED           | Advertising clicks reported by connected ad platforms.                                                                                       |
+| `ctr`                                  | ratio | DERIVED            | Advertising clicks divided by impressions.                                                                                                   |
+| `cpc`                                  | money | DERIVED            | Advertising spend divided by clicks.                                                                                                         |
+| `cpm`                                  | money | DERIVED            | Advertising spend per one thousand impressions.                                                                                              |
+| `conversions`                          | count | OBSERVED           | Conversions reported by the advertising platform.                                                                                            |
+| `cpa`                                  | money | DERIVED            | Advertising spend divided by advertising conversions.                                                                                        |
+| `conversion_value`                     | money | OBSERVED           | Provider-reported conversion value. It is kept separate from verified paid revenue.                                                          |
+| `roas`                                 | ratio | ATTRIBUTED         | Deterministically attributed verified paid revenue divided by advertising spend; never uses provider conversion value as realized revenue.   |
 
 A metric becomes **DEGRADED** when a contributing connection is unhealthy or stale (>60 min),
 a high/critical Data Quality issue lists it, >5% of outcomes have an unmapped status, or
-payments in another currency exist in the period (money metrics other than expected revenue). It is **UNAVAILABLE** with a reason when no
-connected source can supply it.
+payments in another currency exist in the period (money metrics other than expected revenue). Advertising money metrics are **UNAVAILABLE**
+with `CURRENCY_CONVERSION_REQUIRED` when provider currency differs from the workspace base currency. A metric is **UNAVAILABLE** with a reason
+when no connected source can supply it.

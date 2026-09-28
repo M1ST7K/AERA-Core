@@ -5,6 +5,7 @@ import {
   createGenericWebhookConnector,
 } from '@aera/connector-generic-webhook'
 import { createHubSpotConnector } from '@aera/connector-hubspot'
+import { createYandexDirectConnector } from '@aera/connector-yandex-direct'
 import {
   createRestConnector,
   DEFAULT_EGRESS_POLICY,
@@ -69,6 +70,8 @@ export type BuiltinRegistryOptions = {
   restEgress?: EgressPolicy
   /** Server-side HubSpot app credentials; never persisted in a connection or sent to desktop. */
   hubSpotOAuth?: { clientId: string; clientSecret: string }
+  /** Server-side Yandex Direct app credentials; never persisted in a connection or sent to desktop. */
+  yandexDirectOAuth?: { clientId: string; clientSecret: string }
 }
 
 export function createBuiltinConnectorRegistry(
@@ -78,6 +81,11 @@ export function createBuiltinConnectorRegistry(
     .registerDefinition(aeraTrackingConnector)
     .registerDefinition(
       createHubSpotConnector(options.hubSpotOAuth ? { oauth: options.hubSpotOAuth } : {}),
+    )
+    .registerDefinition(
+      createYandexDirectConnector(
+        options.yandexDirectOAuth ? { oauth: options.yandexDirectOAuth } : {},
+      ),
     )
   registry.register(REST_CONNECTOR_KEY, (connection) => {
     const parsed = parseRestConfig(connection.config ?? {})

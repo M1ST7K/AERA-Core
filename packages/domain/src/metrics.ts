@@ -60,6 +60,7 @@ export type MetricUnavailableReason =
   | 'INSUFFICIENT_DATA'
   | 'MAPPING_REQUIRED'
   | 'SPEND_SOURCE_NOT_CONNECTED'
+  | 'CURRENCY_CONVERSION_REQUIRED'
 
 export type Period = { from: string; to: string }
 

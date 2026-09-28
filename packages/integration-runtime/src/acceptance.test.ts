@@ -122,6 +122,101 @@ const analysis = (repo: WorkspaceRepository) =>
   analyzeWorkspace(repo, { period: PERIOD, comparison: COMPARISON, now: NOW })
 const rub = (major: number) => major * 100
 
+const advertisingConnector = defineConnector({
+  key: 'advertising-metric-test',
+  displayName: 'Advertising metric test',
+  version: '1.0.0',
+  categories: ['advertising'],
+  emits: ['ad_performance'],
+  authStrategy: { kind: 'none' },
+  capabilities: defineCapabilities({ advertisingPerformance: true }),
+  async testConnection() {
+    return { ok: true, accountDescriptor: 'Ads', capabilities: this.capabilities }
+  },
+  async startInitialSync(ctx) {
+    return { cursor: null, historyFrom: ctx.historyFrom, resources: [] }
+  },
+  async runIncrementalSync() {
+    return { events: [], nextCursor: null, hasMore: false }
+  },
+  async normalize() {
+    return []
+  },
+})
+
+async function addAdvertisingRecord(
+  setup: Setup,
+  input: {
+    id: string
+    currency: string
+    spendMinor: number
+    impressions: number
+    clicks: number
+    conversions: number
+    conversionValueMinor?: number
+  },
+) {
+  if (!(await setup.repo.getConnection('ads'))) {
+    await setup.runtime.addConnection(setup.repo, {
+      id: 'ads',
+      connector: advertisingConnector,
+      kind: 'auxiliary',
+      displayName: 'Ads',
+      credentials: {},
+      actorId: 'u',
+    })
+  }
+  await setup.repo.saveRecord({
+    id: input.id,
+    workspaceId: setup.repo.workspaceId,
+    connectionId: 'ads',
+    canonicalType: 'ad_performance',
+    source: { providerEntityType: 'campaign_performance', providerEntityId: input.id },
+    mappingVersion: null,
+    attributes: {
+      campaignId: 'campaign-1',
+      network: 'SEARCH',
+      impressions: input.impressions,
+      clicks: input.clicks,
+      spend: { amountMinor: input.spendMinor, currency: input.currency },
+      conversions: input.conversions,
+      ...(input.conversionValueMinor !== undefined
+        ? {
+            conversionValue: {
+              amountMinor: input.conversionValueMinor,
+              currency: input.currency,
+            },
+          }
+        : {}),
+    },
+    relations: {},
+    identifiers: [],
+    crossReferences: [],
+    presentFields: [
+      'campaignId',
+      'network',
+      'impressions',
+      'clicks',
+      'spend',
+      'conversions',
+      'conversionValue',
+    ],
+    occurredAt: AT,
+    updatedAt: AT,
+    deleted: false,
+    provenance: {
+      provider: advertisingConnector.key,
+      connectorVersion: advertisingConnector.version,
+    },
+  })
+  const connection = await setup.repo.getConnection('ads')
+  if (connection)
+    await setup.repo.saveConnection({
+      ...connection,
+      health: { ...connection.health, status: 'healthy', lastIncrementalSyncAt: NOW.toISOString() },
+    })
+}
+
 describe('MVP acceptance — multi-source (blueprint §123)', () => {
   it('Workspace 1: one source only produces a correct dashboard and hides unavailable metrics', async () => {
     const s = await setup(['crm'])
@@ -149,6 +244,59 @@ describe('MVP acceptance — multi-source (blueprint §123)', () => {
     })
     expect(current.metrics.sessions.value).toBeNull()
     expect(current.funnel.map((f) => f.key)).toEqual(['intents', 'committed', 'completed'])
+  })
+
+  it('advertising observations produce canonical spend and efficiency metrics without treating ad conversion value as revenue', async () => {
+    const s = await setup(['crm'])
+    await addAdvertisingRecord(s, {
+      id: 'ad-1',
+      currency: 'RUB',
+      spendMinor: 20_000,
+      impressions: 10_000,
+      clicks: 500,
+      conversions: 25,
+      conversionValueMinor: 80_000,
+    })
+    const { current } = await analysis(s.repo)
+    expect(current.metrics.ad_spend).toMatchObject({
+      value: 20_000,
+      unit: 'money',
+      currency: 'RUB',
+      trust: 'OBSERVED',
+    })
+    expect(current.metrics.impressions.value).toBe(10_000)
+    expect(current.metrics.clicks.value).toBe(500)
+    expect(current.metrics.ctr.value).toBeCloseTo(0.05)
+    expect(current.metrics.cpc.value).toBe(40)
+    expect(current.metrics.cpm.value).toBe(2_000)
+    expect(current.metrics.conversions.value).toBe(25)
+    expect(current.metrics.cpa.value).toBe(800)
+    expect(current.metrics.conversion_value.value).toBe(80_000)
+    expect(current.metrics.verified_paid_revenue.value).toBeNull()
+    expect(current.metrics.roas.value).toBeNull()
+  })
+
+  it('advertising money stays unavailable when its currency differs from the workspace and no FX policy exists', async () => {
+    const s = await setup(['crm'])
+    await addAdvertisingRecord(s, {
+      id: 'ad-usd',
+      currency: 'USD',
+      spendMinor: 12_500,
+      impressions: 1_000,
+      clicks: 100,
+      conversions: 10,
+      conversionValueMinor: 30_000,
+    })
+    const { current } = await analysis(s.repo)
+    expect(current.metrics.ad_spend).toMatchObject({
+      value: null,
+      trust: 'UNAVAILABLE',
+      unavailableReason: 'CURRENCY_CONVERSION_REQUIRED',
+    })
+    expect(current.metrics.cpc.unavailableReason).toBe('CURRENCY_CONVERSION_REQUIRED')
+    expect(current.metrics.conversion_value.unavailableReason).toBe('CURRENCY_CONVERSION_REQUIRED')
+    expect(current.metrics.impressions.value).toBe(1_000)
+    expect(current.metrics.clicks.value).toBe(100)
   })
 
   it('Workspace 2: two complementary sources combine without duplicates', async () => {
@@ -853,6 +1001,93 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
         redirectUri,
       }),
     ).rejects.toMatchObject({ code: 'AUTH_INVALID' })
+  })
+
+  it('creates advertising OAuth connections as auxiliary and does not consume business slots', async () => {
+    const store = new MemoryTenantStore()
+    await store.createOwnedWorkspace(
+      {
+        id: 'ws_ad_oauth',
+        name: 'Advertising OAuth',
+        baseCurrency: 'RUB',
+        timezone: 'UTC',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: { ...MVP_ENTITLEMENTS, maxBusinessConnections: 1 },
+      },
+      'owner',
+    )
+    const repo = await store.forWorkspace('ws_ad_oauth')
+    const businessProvider = new FakeProvider({ accountName: 'crm', clock: () => NOW })
+    businessProvider.issueToken('t')
+    const business = createMockCrmConnector(businessProvider)
+    const seedRuntime = new IntegrationRuntime({ store, now: () => NOW })
+    await seedRuntime.addConnection(repo, {
+      id: 'business-full',
+      connector: business,
+      displayName: 'CRM',
+      credentials: { accessToken: 't', webhookSecret: businessProvider.webhookSecret },
+      actorId: 'owner',
+    })
+
+    const connector = defineConnector({
+      key: 'advertising-oauth-test',
+      displayName: 'Advertising OAuth test',
+      version: '1.0.0',
+      categories: ['advertising'],
+      emits: [],
+      authStrategy: { kind: 'oauth2', scopes: ['ads.read'] },
+      capabilities: defineCapabilities({ advertisingPerformance: true, polling: true }),
+      getAuthorizationUrl({ redirectUri, state }) {
+        const url = new URL('https://ads.example/authorize')
+        url.searchParams.set('redirect_uri', redirectUri)
+        url.searchParams.set('state', state)
+        return url.toString()
+      },
+      async exchangeAuthorizationCode() {
+        return {
+          credentials: { accessToken: 'ad-access', refreshToken: 'ad-refresh' },
+          expiresAt: new Date(NOW.getTime() + 3_600_000).toISOString(),
+          grantedScopes: ['ads.read'],
+          accountDescriptor: 'Ads 42',
+        }
+      },
+      async testConnection() {
+        return { ok: true, accountDescriptor: 'Ads 42', capabilities: this.capabilities }
+      },
+      async startInitialSync(ctx) {
+        return { cursor: null, historyFrom: ctx.historyFrom, resources: [] }
+      },
+      async runIncrementalSync() {
+        return { events: [], nextCursor: null, hasMore: false }
+      },
+      async normalize() {
+        return []
+      },
+    })
+    const runtime = new IntegrationRuntime({
+      store,
+      now: () => NOW,
+      providerResolver: (key) => (key === connector.key ? connector : undefined),
+    })
+    const redirectUri = 'https://api.example/v1/integrations/oauth/advertising-oauth-test/callback'
+    const started = await runtime.beginOAuth(repo, {
+      providerKey: connector.key,
+      actorId: 'owner',
+      redirectUri,
+    })
+    const state = new URL(started.authorizationUrl).searchParams.get('state')!
+    const completed = await runtime.completeOAuth({
+      providerKey: connector.key,
+      state,
+      code: 'ad-code',
+      redirectUri,
+    })
+
+    expect(completed.connection.kind).toBe('auxiliary')
+    expect((await repo.listConnections()).filter((item) => item.kind === 'business')).toHaveLength(
+      1,
+    )
   })
 
   it('invalid webhook signatures are rejected', async () => {

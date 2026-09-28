@@ -30,6 +30,7 @@ if (production) {
 const registry = createBuiltinConnectorRegistry({
   restEgress: config.restEgress,
   ...(config.hubSpotOAuth ? { hubSpotOAuth: config.hubSpotOAuth } : {}),
+  ...(config.yandexDirectOAuth ? { yandexDirectOAuth: config.yandexDirectOAuth } : {}),
 })
 const runtime = new IntegrationRuntime({
   store,

@@ -1,4 +1,5 @@
 import type {
+  AdPerformanceAttributes,
   CanonicalType,
   Money,
   OperationalSignalAttributes,
@@ -47,6 +48,14 @@ export type CanonicalRecord = {
     deploymentVersion?: string
     severity?: OperationalSignalAttributes['severity']
     endedAt?: string
+    campaignId?: AdPerformanceAttributes['campaignId']
+    campaignName?: AdPerformanceAttributes['campaignName']
+    network?: AdPerformanceAttributes['network']
+    impressions?: AdPerformanceAttributes['impressions']
+    clicks?: AdPerformanceAttributes['clicks']
+    spend?: AdPerformanceAttributes['spend']
+    conversions?: AdPerformanceAttributes['conversions']
+    conversionValue?: AdPerformanceAttributes['conversionValue']
   }
   relations: Partial<Record<RecordRelationRole, ProviderRef>>
   identifiers: Array<{ method: IdentityMethod; value: string }>

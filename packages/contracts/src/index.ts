@@ -121,7 +121,7 @@ export type MetricDefinitionDto = {
   key: string
   displayName: string
   description: string
-  category: 'traffic' | 'pipeline' | 'revenue' | 'customer' | 'attribution'
+  category: 'traffic' | 'pipeline' | 'revenue' | 'customer' | 'attribution' | 'advertising'
   unit: MetricUnit
   currencyBehavior: 'none' | 'workspace_base'
   aggregation: 'count' | 'sum' | 'ratio' | 'average' | 'snapshot'

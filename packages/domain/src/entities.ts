@@ -12,6 +12,7 @@ export const CANONICAL_TYPES = [
   'location',
   'web_session',
   'operational_signal',
+  'ad_performance',
 ] as const
 export type CanonicalType = (typeof CANONICAL_TYPES)[number]
 
@@ -39,6 +40,7 @@ export const CAPABILITY_FOR_TYPE: Record<
   location: 'locations',
   web_session: 'webSessions',
   operational_signal: 'operationalSignals',
+  ad_performance: 'advertisingPerformance',
 }
 
 export const OUTCOME_STATES = [
@@ -159,6 +161,23 @@ export type OperationalSignalEntity = EntityBase &
     type: 'operational_signal'
   }
 
+export type AdPerformanceAttributes = {
+  /** Provider campaign identifier retained as a source-scoped business dimension, not an identity key. */
+  campaignId: string
+  campaignName?: string
+  network?: string
+  impressions: number
+  clicks: number
+  spend: Money
+  conversions: number
+  conversionValue?: Money
+}
+
+export type AdPerformanceEntity = EntityBase &
+  AdPerformanceAttributes & {
+    type: 'ad_performance'
+  }
+
 export type ReferenceEntity = EntityBase & {
   type: 'product_or_service' | 'staff_member' | 'location'
   displayLabel: string
@@ -171,6 +190,7 @@ export type CanonicalEntity =
   | PaymentEntity
   | WebSessionEntity
   | OperationalSignalEntity
+  | AdPerformanceEntity
   | ReferenceEntity
 
 /** Blueprint §105: one provider record maps to exactly one canonical record per connection. */

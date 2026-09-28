@@ -41,6 +41,21 @@ describe('worker configuration', () => {
     ).toEqual({ clientId: 'client', clientSecret: 'secret' })
   })
 
+  it('requires Yandex Direct client id and secret as one server-side pair', () => {
+    expect(() => loadWorkerConfig({ AERA_YANDEX_DIRECT_CLIENT_ID: 'client' })).toThrow(
+      /set together/,
+    )
+    expect(() => loadWorkerConfig({ AERA_YANDEX_DIRECT_CLIENT_SECRET: 'secret' })).toThrow(
+      /set together/,
+    )
+    expect(
+      loadWorkerConfig({
+        AERA_YANDEX_DIRECT_CLIENT_ID: 'client',
+        AERA_YANDEX_DIRECT_CLIENT_SECRET: 'secret',
+      }).yandexDirectOAuth,
+    ).toEqual({ clientId: 'client', clientSecret: 'secret' })
+  })
+
   it('keeps REST egress to public HTTPS unless an operator allowlists exact endpoints', () => {
     expect(loadWorkerConfig({}).restEgress.allowlist).toEqual([])
     expect(
