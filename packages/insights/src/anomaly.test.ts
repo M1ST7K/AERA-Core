@@ -7,6 +7,12 @@ import { evaluateInsights, INSIGHT_RULES, type InsightContext } from './index'
 const points = (values: readonly number[]) =>
   values.map((value, index) => ({ at: `2026-09-${String(index + 1).padStart(2, '0')}`, value }))
 
+const datedPoints = (values: readonly number[], start = '2026-08-01T00:00:00.000Z') =>
+  values.map((value, index) => ({
+    at: new Date(Date.parse(start) + index * 86_400_000).toISOString().slice(0, 10),
+    value,
+  }))
+
 describe('robust point anomaly detection', () => {
   it('requires at least fourteen baseline points', () => {
     expect(detectLatestPointAnomaly(points([...Array(13).fill(100), 20]))).toBeNull()
@@ -26,6 +32,24 @@ describe('robust point anomaly detection', () => {
   it('does not flag a point that is plausible for a noisy baseline', () => {
     const baseline = Array.from({ length: 14 }, (_, index) => (index % 2 === 0 ? 70 : 130))
     expect(detectLatestPointAnomaly(points([...baseline, 130]))).toBeNull()
+  })
+
+  it('uses same-cycle history to avoid a false positive caused by weekly seasonality', () => {
+    const values = Array.from({ length: 36 }, (_, index) => (index % 7 === 0 ? 50 : 100))
+    expect(detectLatestPointAnomaly(datedPoints(values))).toBeNull()
+  })
+
+  it('detects a deviation from the weekly seasonal baseline when enough cycles exist', () => {
+    const values: number[] = Array.from({ length: 36 }, (_, index) => (index % 7 === 0 ? 50 : 100))
+    values[35] = 10
+    expect(detectLatestPointAnomaly(datedPoints(values))).toMatchObject({
+      value: 10,
+      baseline: 50,
+      relativeDeviation: -0.8,
+      direction: 'low',
+      sampleSize: 5,
+      detectorType: 'seasonal_weekday_median_mad',
+    })
   })
 })
 

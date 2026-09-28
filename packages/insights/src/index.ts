@@ -13,8 +13,12 @@ import {
   type TrustClass,
 } from '@aera/domain'
 import { STALE_AFTER_SECONDS, type Analysis, type MetricKey } from '@aera/metrics'
-import { detectLatestPointAnomaly, type TimeSeriesPoint } from './anomaly'
-import { correlateDailySeries, correlationEvidenceScore, type CorrelationPoint } from './correlation'
+import { detectLatestPointAnomaly, type AnomalyDetectorType, type TimeSeriesPoint } from './anomaly'
+import {
+  correlateDailySeries,
+  correlationEvidenceScore,
+  type CorrelationPoint,
+} from './correlation'
 
 export * from './anomaly'
 export * from './correlation'
@@ -61,7 +65,7 @@ export type Insight = {
   nextView: 'funnel' | 'sources' | 'revenue' | 'data-quality' | 'integrations'
   calculationVersion: number
   anomaly?: {
-    detectorType: 'median_mad'
+    detectorType: AnomalyDetectorType
     observedAt: string
     dimensions: Record<string, string>
   }
@@ -208,7 +212,7 @@ export const INSIGHT_RULES: InsightRule[] = [
             current: anomaly.value,
             comparison: anomaly.baseline,
             unit: 'money',
-            note: `median_baseline:${anomaly.sampleSize};robust_score:${anomaly.robustScore?.toFixed(2) ?? 'constant'};confidence:${anomaly.confidence}`,
+            note: `${anomaly.detectorType === 'seasonal_weekday_median_mad' ? 'seasonal_weekday_baseline' : 'median_baseline'}:${anomaly.sampleSize};robust_score:${anomaly.robustScore?.toFixed(2) ?? 'constant'};confidence:${anomaly.confidence}`,
           },
         ],
         period: ctx.current.period,
@@ -217,7 +221,7 @@ export const INSIGHT_RULES: InsightRule[] = [
         nextView: 'revenue',
         calculationVersion: 1,
         anomaly: {
-          detectorType: 'median_mad',
+          detectorType: anomaly.detectorType,
           observedAt: anomaly.at,
           dimensions: { scope: 'workspace', metric: 'verified_paid_revenue' },
         },
@@ -651,7 +655,9 @@ export function buildInvestigation(input: {
             0.9,
             0.25 +
               (attributes.changeRatio !== undefined ? 0.25 : 0) +
-              (attributes.value !== undefined && attributes.baselineValue !== undefined ? 0.15 : 0) +
+              (attributes.value !== undefined && attributes.baselineValue !== undefined
+                ? 0.15
+                : 0) +
               (attributes.severity === 'critical'
                 ? 0.15
                 : attributes.severity === 'warning'
@@ -674,9 +680,10 @@ export function buildInvestigation(input: {
             )
           : null
       const statistical = correlation !== null && Math.abs(correlation.coefficient) >= 0.4
-      const evidenceScore = Math.round(
-        Math.max(temporalScore, correlation ? correlationEvidenceScore(correlation) : 0) * 100,
-      ) / 100
+      const evidenceScore =
+        Math.round(
+          Math.max(temporalScore, correlation ? correlationEvidenceScore(correlation) : 0) * 100,
+        ) / 100
       const confidence: InvestigationConfidence =
         statistical && Math.abs(correlation!.coefficient) >= 0.8 && correlation!.sampleSize >= 14
           ? 'high'
@@ -700,8 +707,7 @@ export function buildInvestigation(input: {
                 : ('weak' as const),
           ...(correlation
             ? {
-                correlationCoefficient:
-                  Math.round(correlation.coefficient * 10_000) / 10_000,
+                correlationCoefficient: Math.round(correlation.coefficient * 10_000) / 10_000,
                 sampleSize: correlation.sampleSize,
               }
             : {}),
