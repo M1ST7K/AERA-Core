@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { generateGroundedNarrative, type AiGateway, type GroundedNarrativeInput } from '@aera/ai'
 import {
   AuthError,
   normalizeEmail,
@@ -10,6 +11,7 @@ import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tra
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
+  AiNarrativeDto,
   AskAeraResponseDto,
   AlertDto,
   AlertRulesDto,
@@ -399,6 +401,8 @@ export type ApiOptions = {
   restEgress?: EgressPolicy
   /** Exact provider callback URLs registered with OAuth providers. */
   oauthRedirectUris?: Readonly<Record<string, string>>
+  /** Optional, server-side-only narrative layer over deterministic semantic evidence. */
+  ai?: AiGateway
 }
 
 const CURRENCY = /^[A-Z]{3}$/
@@ -419,6 +423,30 @@ function sessionDto(user: AuthUser, session: IssuedSession): AuthSessionDto {
     refreshToken: session.refreshToken,
     refreshExpiresAt: session.refreshExpiresAt,
     user: { id: user.id, email: user.email, displayName: user.displayName },
+  }
+}
+
+async function optionalNarrative(
+  ai: AiGateway | undefined,
+  workspaceId: string,
+  input: GroundedNarrativeInput,
+): Promise<{ narrative: AiNarrativeDto | null; warning: string | null }> {
+  if (!ai) return { narrative: null, warning: null }
+  try {
+    const generated = await generateGroundedNarrative(ai, workspaceId, input)
+    return {
+      narrative: {
+        text: generated.text,
+        providerId: generated.providerId,
+        model: generated.model,
+        promptVersion: generated.promptVersion,
+        usage: generated.usage,
+      },
+      warning: null,
+    }
+  } catch {
+    // AI narrative is an optional presentation layer; deterministic evidence must still succeed.
+    return { narrative: null, warning: 'AI_NARRATIVE_UNAVAILABLE' }
   }
 }
 
@@ -787,6 +815,7 @@ export function createApp(options: ApiOptions) {
         investigation: null,
         dataQuality: null,
         connections: null,
+        narrative: null,
         citations: [],
         warnings: [plan.reason],
       })
@@ -808,6 +837,13 @@ export function createApp(options: ApiOptions) {
       if (error instanceof PeriodError)
         throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
       throw error
+    }
+
+    const narrativeBase = {
+      locale: workspace.locale,
+      intent: plan.intent,
+      period: periods.period,
+      comparisonPeriod: periods.comparison,
     }
 
     if (plan.intent === 'integration_health') {
@@ -833,6 +869,16 @@ export function createApp(options: ApiOptions) {
           connection.status !== 'healthy' ||
           !['succeeded', 'partial'].includes(connection.syncState),
       ).length
+      const warnings = attention > 0 ? ['INTEGRATIONS_REQUIRE_ATTENTION'] : []
+      const generated = await optionalNarrative(options.ai, repo.workspaceId, {
+        ...narrativeBase,
+        metric: null,
+        facts: { connections: dto.connections.length, attention },
+        rows: [],
+        series: [],
+        warnings,
+        investigation: null,
+      })
       return c.json<AskAeraResponseDto>({
         status: 'answered',
         answerKey: 'ask.answer.integrationHealth',
@@ -842,8 +888,9 @@ export function createApp(options: ApiOptions) {
         investigation: null,
         dataQuality: null,
         connections: dto,
+        narrative: generated.narrative,
         citations: [],
-        warnings: attention > 0 ? ['INTEGRATIONS_REQUIRE_ATTENTION'] : [],
+        warnings: generated.warning ? [...warnings, generated.warning] : warnings,
       })
     }
 
@@ -852,6 +899,16 @@ export function createApp(options: ApiOptions) {
     if (plan.intent === 'data_quality') {
       const quality = dataQualityDto(analysis)
       const openIssues = quality.issues.length
+      const warnings = openIssues > 0 ? ['DATA_QUALITY_ISSUES_PRESENT'] : []
+      const generated = await optionalNarrative(options.ai, repo.workspaceId, {
+        ...narrativeBase,
+        metric: null,
+        facts: { issues: openIssues, critical: quality.bySeverity.critical },
+        rows: [],
+        series: [],
+        warnings,
+        investigation: null,
+      })
       return c.json<AskAeraResponseDto>({
         status: 'answered',
         answerKey: 'ask.answer.dataQuality',
@@ -861,8 +918,9 @@ export function createApp(options: ApiOptions) {
         investigation: null,
         dataQuality: quality,
         connections: null,
+        narrative: generated.narrative,
         citations: [],
-        warnings: openIssues > 0 ? ['DATA_QUALITY_ISSUES_PRESENT'] : [],
+        warnings: generated.warning ? [...warnings, generated.warning] : warnings,
       })
     }
 
@@ -875,6 +933,33 @@ export function createApp(options: ApiOptions) {
         )
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       const investigation = investigations[0] ?? null
+      const warnings = investigation ? [] : ['INVESTIGATION_NOT_AVAILABLE']
+      const generated = investigation
+        ? await optionalNarrative(options.ai, repo.workspaceId, {
+            ...narrativeBase,
+            period: investigation.period,
+            comparisonPeriod: investigation.comparisonPeriod,
+            metric: null,
+            facts: {
+              hypotheses: investigation.hypotheses.length,
+              evidence: investigation.evidence.length,
+            },
+            rows: [],
+            series: [],
+            warnings,
+            investigation: {
+              primaryMetricKey: investigation.primaryMetricKey,
+              confidence: investigation.confidence,
+              hypotheses: investigation.hypotheses.map((hypothesis, index) => ({
+                rank: hypothesis.rank ?? index + 1,
+                candidateMetricKey: hypothesis.candidateMetricKey ?? null,
+                relationship: hypothesis.relationship ?? null,
+                evidenceStrength: hypothesis.evidenceStrength ?? 'weak',
+                relativeMovement: hypothesis.relativeMovement ?? null,
+              })),
+            },
+          })
+        : { narrative: null, warning: null }
       return c.json<AskAeraResponseDto>({
         status: investigation ? 'answered' : 'unavailable',
         answerKey: investigation
@@ -889,8 +974,9 @@ export function createApp(options: ApiOptions) {
         investigation,
         dataQuality: null,
         connections: null,
+        narrative: generated.narrative,
         citations: [],
-        warnings: investigation ? [] : ['INVESTIGATION_NOT_AVAILABLE'],
+        warnings: generated.warning ? [...warnings, generated.warning] : warnings,
       })
     }
 
@@ -920,6 +1006,29 @@ export function createApp(options: ApiOptions) {
           : plan.dimensions.length > 0
             ? 'ask.answer.metricByChannel'
             : 'ask.answer.metric'
+    const generated = unavailable
+      ? { narrative: null, warning: null }
+      : await optionalNarrative(options.ai, repo.workspaceId, {
+          ...narrativeBase,
+          metric: {
+            key: metric.key,
+            unit: metric.unit,
+            value: metric.value,
+            comparisonValue: metric.comparisonValue,
+            change: metric.change,
+            trust: metric.trust,
+            availability: metric.availability,
+            currency: metric.currency ?? null,
+          },
+          facts: {
+            rows: result.rows.length,
+            seriesPoints: result.series.length,
+          },
+          rows: result.rows.map((row) => ({ dimensions: row.dimensions, value: row.value })),
+          series: result.series,
+          warnings: result.warnings,
+          investigation: null,
+        })
     return c.json<AskAeraResponseDto>({
       status: unavailable ? 'unavailable' : 'answered',
       answerKey,
@@ -933,6 +1042,7 @@ export function createApp(options: ApiOptions) {
       investigation: null,
       dataQuality: null,
       connections: null,
+      narrative: generated.narrative,
       citations: [
         {
           metricKey: metric.key,
@@ -943,7 +1053,7 @@ export function createApp(options: ApiOptions) {
           provenance: metric.provenance,
         },
       ],
-      warnings: result.warnings,
+      warnings: generated.warning ? [...result.warnings, generated.warning] : result.warnings,
     })
   })
 

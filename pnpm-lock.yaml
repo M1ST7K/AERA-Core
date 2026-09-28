@@ -38,6 +38,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@aera/ai':
+        specifier: workspace:*
+        version: link:../../packages/ai
       '@aera/auth':
         specifier: workspace:*
         version: link:../../packages/auth
@@ -185,6 +188,8 @@ importers:
       '@types/node':
         specifier: ^26.6.2
         version: 26.6.2
+
+  packages/ai: {}
 
   packages/api-client:
     dependencies:

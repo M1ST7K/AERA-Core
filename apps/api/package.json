@@ -9,6 +9,7 @@
     "start": "tsx src/server.ts"
   },
   "dependencies": {
+    "@aera/ai": "workspace:*",
     "@aera/auth": "workspace:*",
     "@aera/connector-aera-tracking": "workspace:*",
     "@aera/connector-rest": "workspace:*",

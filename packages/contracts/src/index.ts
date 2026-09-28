@@ -178,6 +178,14 @@ export type AskAeraRequestDto = {
   days?: 7 | 14 | 30 | 90
 }
 
+export type AiNarrativeDto = {
+  text: string
+  providerId: string
+  model: string
+  promptVersion: string
+  usage: { inputTokens: number; outputTokens: number; costMicros: number }
+}
+
 export type AskAeraResponseDto = {
   status: 'answered' | 'unavailable' | 'unsupported'
   answerKey:
@@ -224,6 +232,7 @@ export type AskAeraResponseDto = {
   investigation: InvestigationDto | null
   dataQuality: DataQualityDto | null
   connections: ConnectionsDto | null
+  narrative: AiNarrativeDto | null
   citations: Array<{
     metricKey: string
     trust: TrustClass

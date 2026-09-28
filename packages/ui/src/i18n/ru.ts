@@ -212,6 +212,8 @@ export const ru = {
   'ask.submit': 'Спросить',
   'ask.working': 'Считаем…',
   'ask.metricUnknown': 'метрика',
+  'ask.narrative': 'Объяснение AERA',
+  'ask.narrativeMeta': 'Модель: {model} · prompt: {version}',
   'ask.answer.metric': 'Ответ по метрике «{metric}»',
   'ask.answer.metricByChannel': 'Ответ по метрике «{metric}» с разбивкой по каналам',
   'ask.answer.metricComparison': 'Сравнение метрики «{metric}» с предыдущим сопоставимым периодом',

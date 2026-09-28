@@ -3982,6 +3982,33 @@ button.source-type:not(:disabled):hover {
   background: #fffaf1;
 }
 
+.ask-aera__narrative {
+  margin-top: 11px;
+  padding: 11px 12px;
+  border: 1px solid #dce5f5;
+  border-radius: 10px;
+  background: #f7f9fe;
+}
+
+.ask-aera__narrative > span,
+.ask-aera__narrative > small {
+  color: var(--aera-muted);
+  font-size: 9.5px;
+}
+
+.ask-aera__narrative > span {
+  font-weight: 680;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.ask-aera__narrative > p {
+  margin: 6px 0 5px;
+  color: var(--aera-text);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
 .ask-aera__metric {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;

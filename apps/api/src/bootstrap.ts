@@ -1,3 +1,4 @@
+import type { AiGateway } from '@aera/ai'
 import {
   AuthService,
   MemoryAuthStore,
@@ -30,6 +31,7 @@ export type BootstrapOptions = {
   hubSpotOAuth?: { clientId: string; clientSecret: string }
   yandexDirectOAuth?: { clientId: string; clientSecret: string }
   oauthRedirectUris?: Readonly<Record<string, string>>
+  aiGateway?: AiGateway
 }
 
 /**
@@ -106,6 +108,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
     oauthRedirectUris: options.oauthRedirectUris ?? {},
+    ...(options.aiGateway ? { ai: options.aiGateway } : {}),
   })
   return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
 }
@@ -133,6 +136,7 @@ export async function bootstrapProductionApi(
     scrypt?: ScryptParams
     /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
     database?: { db: AeraDatabase; close: () => Promise<void> }
+    aiGateway?: AiGateway
   } = {},
 ) {
   const now = options.now ?? (() => new Date())
@@ -170,6 +174,7 @@ export async function bootstrapProductionApi(
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
     oauthRedirectUris: config.oauthRedirectUris ?? {},
+    ...(options.aiGateway ? { ai: options.aiGateway } : {}),
   })
   return { app, runtime, auth, registry, close: pg.close }
 }

@@ -65,6 +65,18 @@ function AskAeraPanel() {
               metric: metric ? t(`metric.${metric.key}`) : t('ask.metricUnknown'),
             })}
           </strong>
+          {response.narrative && (
+            <div className="ask-aera__narrative">
+              <span>{t('ask.narrative')}</span>
+              <p>{response.narrative.text}</p>
+              <small>
+                {t('ask.narrativeMeta', {
+                  model: response.narrative.model,
+                  version: response.narrative.promptVersion,
+                })}
+              </small>
+            </div>
+          )}
           {metric && response.status !== 'unsupported' && (
             <div className="ask-aera__metric">
               <span>{t(`metric.${metric.key}`)}</span>
