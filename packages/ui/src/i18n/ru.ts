@@ -229,7 +229,7 @@ export const ru = {
   'ask.answer.dimensionUnsupported': 'Запрошенный разрез для этой метрики не поддерживается.',
   'ask.answer.timeGrainUnsupported':
     'Для этой метрики пока нет надёжного дневного временного ряда.',
-  'ask.citation': 'Рассчитано {time}; источников в provenance: {sources}',
+  'ask.citation': 'Рассчитано {time}; источников данных: {sources}',
   'ask.comparison': 'Предыдущий сопоставимый период',
   'ask.series': 'Дневной временной ряд',
   'ask.dataQualityClean': 'Открытых проблем качества данных не обнаружено.',
