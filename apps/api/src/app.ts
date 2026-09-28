@@ -71,7 +71,7 @@ import {
   type Env,
 } from './http'
 import { parseOverviewDashboardLayout } from './dashboard-layout'
-import { parsePeriods, PeriodError } from './period'
+import { naturalPeriodQuery, parsePeriods, PeriodError } from './period'
 import {
   connectionDto,
   dataQualityDto,
@@ -619,6 +619,12 @@ export function createApp(options: ApiOptions) {
         dimensions: 'INVALID',
       })
     const dimensions = (rawDimensions ?? []) as Array<'acquisition_channel'>
+    const rawTimeGrain = body['timeGrain']
+    if (rawTimeGrain !== undefined && rawTimeGrain !== 'period' && rawTimeGrain !== 'day')
+      throw new HttpError(422, 'ANALYTICS_TIME_GRAIN_INVALID', 'errors.validation', {
+        timeGrain: 'INVALID',
+      })
+    const timeGrain = (rawTimeGrain ?? 'period') as 'period' | 'day'
     const workspace = await repo.getWorkspace()
     const at = now()
     let periods
@@ -639,7 +645,7 @@ export function createApp(options: ApiOptions) {
     }
     const analysis = await analyzeWorkspace(repo, { ...periods, now: at })
     try {
-      const result = queryAnalytics(analysis, { metricKey, dimensions })
+      const result = queryAnalytics(analysis, { metricKey, dimensions, timeGrain })
       const [metric] = metricsDto(analysis, [result.definition.key])
       if (!metric) throw new Error(`Metric result missing: ${result.definition.key}`)
       return c.json<AnalyticsQueryResultDto>({
@@ -648,6 +654,7 @@ export function createApp(options: ApiOptions) {
         comparison: analysis.comparison.period,
         metric,
         data: result.rows,
+        series: result.series,
         warnings: result.warnings,
       })
     } catch (error) {
@@ -662,26 +669,44 @@ export function createApp(options: ApiOptions) {
     const body = await jsonObject(c)
     const question = stringField(body, 'question', { max: 500 })!
     const plan = planAskAera(question)
+    const planDto = {
+      intent: plan.intent,
+      metricKey: plan.metricKey,
+      dimensions: plan.dimensions,
+      periodPreset: plan.periodPreset,
+      timeGrain: plan.timeGrain,
+      compare: plan.compare,
+    }
+
     if (plan.status === 'unsupported')
       return c.json<AskAeraResponseDto>({
         status: 'unsupported',
         answerKey:
           plan.reason === 'DIMENSION_NOT_SUPPORTED'
             ? 'ask.answer.dimensionUnsupported'
-            : 'ask.answer.unsupported',
+            : plan.reason === 'TIME_GRAIN_NOT_SUPPORTED'
+              ? 'ask.answer.timeGrainUnsupported'
+              : 'ask.answer.unsupported',
         params: {},
-        plan: { intent: plan.intent, metricKey: null, dimensions: [] },
+        plan: planDto,
         evidence: null,
+        investigation: null,
+        dataQuality: null,
+        connections: null,
         citations: [],
         warnings: [plan.reason],
       })
 
     const workspace = await repo.getWorkspace()
     const at = now()
+    const rawDays = typeof body['days'] === 'number' ? body['days'] : 30
+    if (![7, 14, 30, 90].includes(rawDays))
+      throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
+
     let periods
     try {
       periods = parsePeriods(
-        { ...(typeof body['days'] === 'number' ? { days: String(body['days']) } : {}) },
+        naturalPeriodQuery(plan.periodPreset, at, workspace.timezone, rawDays as 7 | 14 | 30 | 90),
         at,
         workspace.entitlements.historyDays,
       )
@@ -690,8 +715,96 @@ export function createApp(options: ApiOptions) {
         throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
       throw error
     }
+
+    if (plan.intent === 'integration_health') {
+      const [connections, records, jobs] = await Promise.all([
+        repo.listConnections(),
+        repo.listRecords(),
+        repo.listSyncJobs(),
+      ])
+      const latest = latestJobs(jobs)
+      const active = connections.filter((connection) => connection.health.status !== 'disconnected')
+      const dto: ConnectionsDto = {
+        businessSlots: {
+          used: active.filter((connection) => connection.kind === 'business').length,
+          max: workspace.entitlements.maxBusinessConnections,
+        },
+        connections: active.map((connection) =>
+          connectionDto(connection, records, at, latest.get(connection.id)),
+        ),
+      }
+      const attention = dto.connections.filter(
+        (connection) =>
+          connection.stale ||
+          connection.status !== 'healthy' ||
+          !['succeeded', 'partial'].includes(connection.syncState),
+      ).length
+      return c.json<AskAeraResponseDto>({
+        status: 'answered',
+        answerKey: 'ask.answer.integrationHealth',
+        params: { connections: dto.connections.length, attention },
+        plan: planDto,
+        evidence: null,
+        investigation: null,
+        dataQuality: null,
+        connections: dto,
+        citations: [],
+        warnings: attention > 0 ? ['INTEGRATIONS_REQUIRE_ATTENTION'] : [],
+      })
+    }
+
     const analysis = await analyzeWorkspace(repo, { ...periods, now: at })
-    const result = queryAnalytics(analysis, plan)
+
+    if (plan.intent === 'data_quality') {
+      const quality = dataQualityDto(analysis)
+      const openIssues = quality.issues.length
+      return c.json<AskAeraResponseDto>({
+        status: 'answered',
+        answerKey: 'ask.answer.dataQuality',
+        params: { issues: openIssues, critical: quality.bySeverity.critical },
+        plan: planDto,
+        evidence: null,
+        investigation: null,
+        dataQuality: quality,
+        connections: null,
+        citations: [],
+        warnings: openIssues > 0 ? ['DATA_QUALITY_ISSUES_PRESENT'] : [],
+      })
+    }
+
+    if (plan.intent === 'investigation_reason') {
+      const investigations = (await repo.listInvestigations())
+        .filter(
+          (investigation) =>
+            investigation.status === 'open' &&
+            (plan.metricKey === null || investigation.primaryMetricKey === plan.metricKey),
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      const investigation = investigations[0] ?? null
+      return c.json<AskAeraResponseDto>({
+        status: investigation ? 'answered' : 'unavailable',
+        answerKey: investigation
+          ? 'ask.answer.investigation'
+          : 'ask.answer.investigationUnavailable',
+        params: {
+          ...(plan.metricKey ? { metricKey: plan.metricKey } : {}),
+          hypotheses: investigation?.hypotheses.length ?? 0,
+        },
+        plan: planDto,
+        evidence: null,
+        investigation,
+        dataQuality: null,
+        connections: null,
+        citations: [],
+        warnings: investigation ? [] : ['INVESTIGATION_NOT_AVAILABLE'],
+      })
+    }
+
+    const result = queryAnalytics(analysis, {
+      metricKey: plan.metricKey,
+      dimensions: plan.dimensions,
+      timeGrain: plan.timeGrain,
+    })
     const [metric] = metricsDto(analysis, [result.definition.key])
     if (!metric) throw new Error(`Metric result missing: ${result.definition.key}`)
     const evidence: AnalyticsQueryResultDto = {
@@ -700,23 +813,32 @@ export function createApp(options: ApiOptions) {
       comparison: analysis.comparison.period,
       metric,
       data: result.rows,
+      series: result.series,
       warnings: result.warnings,
     }
     const unavailable = metric.availability === 'unavailable' || metric.value === null
+    const answerKey: AskAeraResponseDto['answerKey'] = unavailable
+      ? 'ask.answer.unavailable'
+      : plan.intent === 'metric_trend'
+        ? 'ask.answer.metricTrend'
+        : plan.intent === 'metric_comparison'
+          ? 'ask.answer.metricComparison'
+          : plan.dimensions.length > 0
+            ? 'ask.answer.metricByChannel'
+            : 'ask.answer.metric'
     return c.json<AskAeraResponseDto>({
       status: unavailable ? 'unavailable' : 'answered',
-      answerKey: unavailable
-        ? 'ask.answer.unavailable'
-        : plan.dimensions.length > 0
-          ? 'ask.answer.metricByChannel'
-          : 'ask.answer.metric',
-      params: { metricKey: metric.key },
-      plan: {
-        intent: plan.intent,
-        metricKey: plan.metricKey,
-        dimensions: plan.dimensions,
+      answerKey,
+      params: {
+        metricKey: metric.key,
+        ...(metric.change !== null ? { changePercent: Math.round(metric.change * 100) } : {}),
+        ...(plan.intent === 'metric_trend' ? { points: result.series.length } : {}),
       },
+      plan: planDto,
       evidence,
+      investigation: null,
+      dataQuality: null,
+      connections: null,
       citations: [
         {
           metricKey: metric.key,

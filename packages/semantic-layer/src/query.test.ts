@@ -55,7 +55,14 @@ function analysis(multiplier: number): Analysis {
         revenuePerCompleted: 3_000,
       },
     ],
-    revenue: { daily: [], byConnection: [], byProduct: [] },
+    revenue: {
+      daily: [
+        { date: '2026-09-10', verifiedPaid: 1_000 * multiplier, refunded: 100 * multiplier },
+        { date: '2026-09-11', verifiedPaid: 2_000 * multiplier, refunded: 0 },
+      ],
+      byConnection: [],
+      byProduct: [],
+    },
     resolution: {
       outcomes: [],
       payments: [],
@@ -98,6 +105,27 @@ describe('analytics query', () => {
       queryAnalytics(
         { current: analysis(1), comparison: analysis(1) },
         { metricKey: 'provider_magic_revenue', dimensions: [] },
+      ),
+    ).toThrowError(AnalyticsQueryError)
+  })
+
+  it('returns an explicit daily series only for registry-approved day-grain metrics', () => {
+    const result = queryAnalytics(
+      { current: analysis(2), comparison: analysis(1) },
+      { metricKey: 'net_verified_revenue', dimensions: [], timeGrain: 'day' },
+    )
+    expect(result.series).toEqual([
+      { at: '2026-09-10', value: 1_800 },
+      { at: '2026-09-11', value: 4_000 },
+    ])
+    expect(result.rows).toEqual([])
+  })
+
+  it('rejects a day-grain query when the metric registry does not support it', () => {
+    expect(() =>
+      queryAnalytics(
+        { current: analysis(1), comparison: analysis(1) },
+        { metricKey: 'customers', dimensions: [], timeGrain: 'day' },
       ),
     ).toThrowError(AnalyticsQueryError)
   })

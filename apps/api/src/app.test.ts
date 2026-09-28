@@ -587,6 +587,9 @@ describe('api: dashboard and analytics', () => {
       intent: 'metric_lookup',
       metricKey: 'verified_paid_revenue',
       dimensions: ['acquisition_channel'],
+      periodPreset: 'request_default',
+      timeGrain: 'period',
+      compare: false,
     })
     expect(answered.evidence?.metric.value).not.toBeNull()
     expect(answered.evidence?.data.length).toBeGreaterThan(0)
@@ -595,6 +598,51 @@ describe('api: dashboard and analytics', () => {
       availability: 'available',
     })
     expect(JSON.stringify(answered)).not.toMatch(/payload|accessToken|secret/i)
+
+    const trend = (await (
+      await ask('Покажи динамику выручки за последние 30 дней')
+    ).json()) as AskAeraResponseDto
+    expect(trend).toMatchObject({
+      status: 'answered',
+      answerKey: 'ask.answer.metricTrend',
+      plan: {
+        intent: 'metric_trend',
+        metricKey: 'verified_paid_revenue',
+        periodPreset: 'last_30_days',
+        timeGrain: 'day',
+      },
+    })
+    expect(trend.evidence?.series.length).toBeGreaterThan(0)
+
+    const comparison = (await (
+      await ask('Сравни выручку за эту неделю с прошлым периодом')
+    ).json()) as AskAeraResponseDto
+    expect(comparison.plan).toMatchObject({
+      intent: 'metric_comparison',
+      periodPreset: 'this_week',
+      compare: true,
+    })
+    expect(comparison.evidence?.metric.comparisonValue).not.toBeUndefined()
+
+    const quality = (await (
+      await ask('Какие сейчас проблемы с качеством данных?')
+    ).json()) as AskAeraResponseDto
+    expect(quality).toMatchObject({
+      status: 'answered',
+      answerKey: 'ask.answer.dataQuality',
+      plan: { intent: 'data_quality' },
+    })
+    expect(quality.dataQuality).not.toBeNull()
+
+    const health = (await (
+      await ask('Какое состояние интеграций и синхронизации?')
+    ).json()) as AskAeraResponseDto
+    expect(health).toMatchObject({
+      status: 'answered',
+      answerKey: 'ask.answer.integrationHealth',
+      plan: { intent: 'integration_health' },
+    })
+    expect(health.connections?.connections.length).toBeGreaterThan(0)
 
     const unsupported = (await (
       await ask('Почему клиенты любят наш бренд?')
@@ -673,6 +721,28 @@ describe('api: dashboard and analytics', () => {
         (entry) => entry.action === 'investigation_created' && entry.targetId === created.id,
       ),
     ).toBe(true)
+
+    const reasonInvestigation = {
+      ...created,
+      id: 'inv_reason_revenue',
+      primaryMetricKey: 'verified_paid_revenue',
+      updatedAt: new Date(Date.parse(created.updatedAt) + 1).toISOString(),
+    }
+    await repo.saveInvestigation(reasonInvestigation)
+    const reason = (await (
+      await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/ask`, {
+        method: 'POST',
+        headers: { ...auth(), 'content-type': 'application/json' },
+        body: JSON.stringify({ question: 'Почему упала выручка?', days: 30 }),
+      })
+    ).json()) as AskAeraResponseDto
+    expect(reason).toMatchObject({
+      status: 'answered',
+      answerKey: 'ask.answer.investigation',
+      plan: { intent: 'investigation_reason', metricKey: 'verified_paid_revenue' },
+      investigation: { id: reasonInvestigation.id, primaryMetricKey: 'verified_paid_revenue' },
+    })
+
     expect(
       (
         await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/investigations`, {

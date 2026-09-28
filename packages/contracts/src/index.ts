@@ -144,6 +144,7 @@ export type AnalyticsQueryDto = {
   from?: string
   to?: string
   dimensions?: Array<'acquisition_channel'>
+  timeGrain?: 'period' | 'day'
 }
 
 export type AnalyticsQueryRowDto = {
@@ -155,12 +156,15 @@ export type AnalyticsQueryRowDto = {
   availability: MetricAvailability
 }
 
+export type AnalyticsSeriesPointDto = { at: string; value: number }
+
 export type AnalyticsQueryResultDto = {
   definition: MetricDefinitionDto
   period: Period
   comparison: Period
   metric: MetricDto
   data: AnalyticsQueryRowDto[]
+  series: AnalyticsSeriesPointDto[]
   warnings: string[]
 }
 
@@ -174,16 +178,47 @@ export type AskAeraResponseDto = {
   answerKey:
     | 'ask.answer.metric'
     | 'ask.answer.metricByChannel'
+    | 'ask.answer.metricComparison'
+    | 'ask.answer.metricTrend'
+    | 'ask.answer.investigation'
+    | 'ask.answer.investigationUnavailable'
+    | 'ask.answer.dataQuality'
+    | 'ask.answer.integrationHealth'
     | 'ask.answer.unavailable'
     | 'ask.answer.unsupported'
     | 'ask.answer.dimensionUnsupported'
+    | 'ask.answer.timeGrainUnsupported'
   params: Record<string, string | number>
   plan: {
-    intent: 'metric_lookup' | 'unsupported'
+    intent:
+      | 'metric_lookup'
+      | 'metric_comparison'
+      | 'metric_trend'
+      | 'investigation_reason'
+      | 'data_quality'
+      | 'integration_health'
+      | 'unsupported'
     metricKey: string | null
     dimensions: Array<'acquisition_channel'>
+    periodPreset:
+      | 'request_default'
+      | 'today'
+      | 'yesterday'
+      | 'this_week'
+      | 'last_week'
+      | 'this_month'
+      | 'last_month'
+      | 'last_7_days'
+      | 'last_14_days'
+      | 'last_30_days'
+      | 'last_90_days'
+    timeGrain: 'period' | 'day'
+    compare: boolean
   }
   evidence: AnalyticsQueryResultDto | null
+  investigation: InvestigationDto | null
+  dataQuality: DataQualityDto | null
+  connections: ConnectionsDto | null
   citations: Array<{
     metricKey: string
     trust: TrustClass

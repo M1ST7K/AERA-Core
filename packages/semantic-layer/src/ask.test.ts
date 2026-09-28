@@ -8,6 +8,49 @@ describe('Ask AERA semantic planner', () => {
       intent: 'metric_lookup',
       metricKey: 'verified_paid_revenue',
       dimensions: ['acquisition_channel'],
+      periodPreset: 'request_default',
+      timeGrain: 'period',
+      compare: false,
+    })
+  })
+
+  it('plans deterministic temporal and comparison intents', () => {
+    expect(planAskAera('Покажи динамику выручки за последние 30 дней')).toMatchObject({
+      status: 'planned',
+      intent: 'metric_trend',
+      metricKey: 'verified_paid_revenue',
+      periodPreset: 'last_30_days',
+      timeGrain: 'day',
+    })
+    expect(planAskAera('Сравни выручку за эту неделю с прошлым периодом')).toMatchObject({
+      status: 'planned',
+      intent: 'metric_comparison',
+      metricKey: 'verified_paid_revenue',
+      periodPreset: 'this_week',
+      compare: true,
+    })
+    expect(planAskAera('Какая выручка была вчера?')).toMatchObject({
+      status: 'planned',
+      metricKey: 'verified_paid_revenue',
+      periodPreset: 'yesterday',
+    })
+  })
+
+  it('plans cause, data-quality and integration-health questions without inventing SQL', () => {
+    expect(planAskAera('Почему упала выручка?')).toMatchObject({
+      status: 'planned',
+      intent: 'investigation_reason',
+      metricKey: 'verified_paid_revenue',
+    })
+    expect(planAskAera('Какие сейчас проблемы с качеством данных?')).toMatchObject({
+      status: 'planned',
+      intent: 'data_quality',
+      metricKey: null,
+    })
+    expect(planAskAera('Какое состояние интеграций и синхронизации?')).toMatchObject({
+      status: 'planned',
+      intent: 'integration_health',
+      metricKey: null,
     })
   })
 
@@ -17,16 +60,21 @@ describe('Ask AERA semantic planner', () => {
       reason: 'QUESTION_NOT_UNDERSTOOD',
       metricKey: null,
     })
+    expect(planAskAera('Расскажи что-нибудь интересное')).toMatchObject({
+      status: 'unsupported',
+      reason: 'QUESTION_NOT_UNDERSTOOD',
+      metricKey: null,
+    })
   })
 
-  it('does not reinterpret forecasts or unsupported trends as current values', () => {
+  it('keeps forecasts unsupported and rejects unsupported day grain', () => {
     expect(planAskAera('Какой будет прогноз выручки?')).toMatchObject({
       status: 'unsupported',
       reason: 'QUESTION_NOT_UNDERSTOOD',
     })
-    expect(planAskAera('Покажи динамику выручки')).toMatchObject({
+    expect(planAskAera('Покажи динамику клиентов')).toMatchObject({
       status: 'unsupported',
-      reason: 'QUESTION_NOT_UNDERSTOOD',
+      reason: 'TIME_GRAIN_NOT_SUPPORTED',
     })
   })
 

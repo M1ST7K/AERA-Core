@@ -53,6 +53,7 @@ function AskAeraPanel() {
         <div className={`ask-aera__answer ask-aera__answer--${response.status}`} aria-live="polite">
           <strong>
             {t(response.answerKey, {
+              ...response.params,
               metric: metric ? t(`metric.${metric.key}`) : t('ask.metricUnknown'),
             })}
           </strong>
@@ -67,6 +68,17 @@ function AskAeraPanel() {
                 />
               </b>
               <small>{t(`trust.${metric.trust}`)}</small>
+              {response.plan.compare && (
+                <span className="ask-aera__comparison">
+                  {t('ask.comparison')}:{' '}
+                  <EvidenceValue
+                    unit={metric.unit}
+                    value={metric.comparisonValue}
+                    currency={metric.currency ?? workspace.baseCurrency}
+                  />
+                  {metric.change !== null && ` (${formatRatio(metric.change, locale)})`}
+                </span>
+              )}
             </div>
           )}
           {response.evidence && response.evidence.data.length > 0 && (
@@ -85,6 +97,54 @@ function AskAeraPanel() {
               ))}
             </div>
           )}
+          {response.evidence && response.evidence.series.length > 0 && (
+            <div className="ask-aera__series" aria-label={t('ask.series')}>
+              {response.evidence.series.map((point) => (
+                <div key={point.at}>
+                  <time dateTime={point.at}>
+                    {new Intl.DateTimeFormat(locale, { dateStyle: 'short' }).format(
+                      new Date(`${point.at}T00:00:00.000Z`),
+                    )}
+                  </time>
+                  <b>
+                    <EvidenceValue
+                      unit={response.evidence!.metric.unit}
+                      value={point.value}
+                      currency={response.evidence!.metric.currency ?? workspace.baseCurrency}
+                    />
+                  </b>
+                </div>
+              ))}
+            </div>
+          )}
+          {response.dataQuality && (
+            <div className="ask-aera__details">
+              {response.dataQuality.issues.length === 0 ? (
+                <span>{t('ask.dataQualityClean')}</span>
+              ) : (
+                response.dataQuality.issues.slice(0, 5).map((issue) => (
+                  <div key={issue.id}>
+                    <strong>{t(issue.messageKey, issue.messageParams)}</strong>
+                    <small>{t(`severity.${issue.severity}`)}</small>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+          {response.connections && (
+            <div className="ask-aera__details">
+              {response.connections.connections.map((connection) => (
+                <div key={connection.id}>
+                  <strong>{connection.displayName}</strong>
+                  <small>
+                    {t(`sync.${connection.syncState}`)}
+                    {connection.stale ? ` · ${t('ask.stale')}` : ''}
+                  </small>
+                </div>
+              ))}
+            </div>
+          )}
+          {response.investigation && <InvestigationPanel investigation={response.investigation} />}
           {response.citations.map((citation) => (
             <p className="ask-aera__citation" key={citation.metricKey}>
               {t('ask.citation', {

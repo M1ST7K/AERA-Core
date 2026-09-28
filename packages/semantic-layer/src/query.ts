@@ -9,7 +9,8 @@ import {
 
 export class AnalyticsQueryError extends Error {
   constructor(
-    readonly code: 'UNKNOWN_METRIC' | 'UNSUPPORTED_DIMENSION' | 'TOO_MANY_DIMENSIONS',
+    readonly code:
+      'UNKNOWN_METRIC' | 'UNSUPPORTED_DIMENSION' | 'TOO_MANY_DIMENSIONS' | 'UNSUPPORTED_TIME_GRAIN',
     message: string,
   ) {
     super(message)
@@ -20,6 +21,7 @@ export class AnalyticsQueryError extends Error {
 export type AnalyticsQuery = {
   metricKey: string
   dimensions: AnalyticsDimension[]
+  timeGrain?: 'period' | 'day'
 }
 
 export type AnalyticsQueryRow = {
@@ -31,11 +33,17 @@ export type AnalyticsQueryRow = {
   availability: MetricAvailability
 }
 
+export type AnalyticsSeriesPoint = {
+  at: string
+  value: number
+}
+
 export type AnalyticsQueryResult = {
   definition: NonNullable<ReturnType<typeof metricDefinition>>
   current: Analysis['metrics'][MetricKey]
   comparison: Analysis['metrics'][MetricKey]
   rows: AnalyticsQueryRow[]
+  series: AnalyticsSeriesPoint[]
   warnings: string[]
 }
 
@@ -86,6 +94,18 @@ function channelRows(
     )
 }
 
+function dailySeries(current: Analysis, metricKey: MetricKey): AnalyticsSeriesPoint[] {
+  const valueOf: Partial<Record<MetricKey, (row: Analysis['revenue']['daily'][number]) => number>> =
+    {
+      verified_paid_revenue: (row) => row.verifiedPaid,
+      refunded_revenue: (row) => row.refunded,
+      net_verified_revenue: (row) => row.verifiedPaid - row.refunded,
+    }
+  const pick = valueOf[metricKey]
+  if (!pick) throw new AnalyticsQueryError('UNSUPPORTED_TIME_GRAIN', metricKey)
+  return current.revenue.daily.map((row) => ({ at: row.date, value: pick(row) }))
+}
+
 export function queryAnalytics(
   analysis: { current: Analysis; comparison: Analysis },
   query: AnalyticsQuery,
@@ -100,6 +120,18 @@ export function queryAnalytics(
         'UNSUPPORTED_DIMENSION',
         `${definition.key} does not support ${dimension}`,
       )
+
+  const timeGrain = query.timeGrain ?? 'period'
+  if (!definition.timeGrains.includes(timeGrain))
+    throw new AnalyticsQueryError(
+      'UNSUPPORTED_TIME_GRAIN',
+      `${definition.key} does not support ${timeGrain}`,
+    )
+  if (timeGrain === 'day' && query.dimensions.length > 0)
+    throw new AnalyticsQueryError(
+      'UNSUPPORTED_DIMENSION',
+      'Daily series do not support dimensions in the first production slice',
+    )
 
   const metricKey = definition.key
   const current = analysis.current.metrics[metricKey]
@@ -118,9 +150,11 @@ export function queryAnalytics(
     definition,
     current,
     comparison,
-    rows: query.dimensions.includes('acquisition_channel')
-      ? channelRows(analysis.current, analysis.comparison, metricKey)
-      : [],
+    rows:
+      timeGrain === 'period' && query.dimensions.includes('acquisition_channel')
+        ? channelRows(analysis.current, analysis.comparison, metricKey)
+        : [],
+    series: timeGrain === 'day' ? dailySeries(analysis.current, metricKey) : [],
     warnings: [...warnings],
   }
 }

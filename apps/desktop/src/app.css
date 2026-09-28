@@ -3845,6 +3845,12 @@ button.source-type:not(:disabled):hover {
   margin-top: 9px;
 }
 
+.ask-aera__comparison {
+  grid-column: 1 / -1;
+  color: var(--aera-muted);
+  font-size: 10px;
+}
+
 .ask-aera__metric b {
   font-size: 17px;
 }
@@ -3859,6 +3865,39 @@ button.source-type:not(:disabled):hover {
   display: grid;
   gap: 5px;
   margin-top: 10px;
+}
+
+.ask-aera__series {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 5px;
+  max-height: 180px;
+  overflow: auto;
+  margin-top: 10px;
+}
+
+.ask-aera__series > div,
+.ask-aera__details > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: #f7f9fd;
+  font-size: 10px;
+}
+
+.ask-aera__details {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.ask-aera__details > div small,
+.ask-aera__details > span {
+  color: var(--aera-muted);
+  font-size: 9.5px;
 }
 
 .ask-aera__rows > div {

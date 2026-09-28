@@ -189,7 +189,7 @@ const DEFINITIONS: MetricDefinition[] = [
     formula: 'verified_paid_revenue - refunded_revenue',
     sourceRequirements: ['payments', 'verifiedRevenue', 'authority_policy'],
     allowedDimensions: [],
-    timeGrains: PERIOD,
+    timeGrains: PERIOD_DAY,
     crossSource: true,
   }),
   definition({
