@@ -21,6 +21,7 @@ import {
   type MappingProfile,
   type SyncJob,
 } from '@aera/domain'
+import { buildIdentityGraph, businessGraphEdges } from '@aera/identity'
 import {
   enqueueSyncJob,
   ingestEvents,
@@ -446,6 +447,15 @@ export class IntegrationRuntime {
     }
   }
 
+  private async rebuildBusinessGraph(repo: WorkspaceRepository): Promise<number> {
+    const [records, linkRules] = await Promise.all([repo.listRecords(), repo.listLinkRules()])
+    const calculatedAt = this.now().toISOString()
+    const graph = buildIdentityGraph(records, linkRules, calculatedAt)
+    const edges = businessGraphEdges(graph, calculatedAt)
+    await repo.replaceBusinessGraphEdges(edges)
+    return edges.length
+  }
+
   private async contextFor(repo: WorkspaceRepository, connection: Connection) {
     return {
       workspaceId: repo.workspaceId,
@@ -467,11 +477,24 @@ export class IntegrationRuntime {
     kind: 'initial' | 'incremental' | 'reconciliation' = 'incremental',
     queuedJob?: SyncJob,
   ) {
-    return runSync(await this.depsFor(repo, connectionId), connectionId, kind, queuedJob)
+    const outcome = await runSync(
+      await this.depsFor(repo, connectionId),
+      connectionId,
+      kind,
+      queuedJob,
+    )
+    if (outcome.stats.normalized > 0) await this.rebuildBusinessGraph(repo)
+    return outcome
   }
 
   async webhook(repo: WorkspaceRepository, connectionId: string, request: WebhookRequest) {
-    return processWebhook(await this.depsFor(repo, connectionId), connectionId, request)
+    const stats = await processWebhook(
+      await this.depsFor(repo, connectionId),
+      connectionId,
+      request,
+    )
+    if (stats.normalized > 0) await this.rebuildBusinessGraph(repo)
+    return stats
   }
 
   /** Tracking intake: events come from the public snippet, already validated by the API. */
@@ -497,6 +520,7 @@ export class IntegrationRuntime {
         lastIncrementalSyncAt: at,
       },
     })
+    if (stats.normalized > 0) await this.rebuildBusinessGraph(repo)
     return stats
   }
 }

@@ -291,6 +291,35 @@ describe('Postgres tenant store (PGlite)', () => {
     )
   })
 
+  it('rejects business-graph edges that reference another workspace records', async () => {
+    const demo = await pgStore.forWorkspace(DEMO_WORKSPACE_ID)
+    const foreignRecord = (await demo.listRecords())[0]!
+    const workspace = {
+      ...(await demo.getWorkspace()),
+      id: 'ws_graph_isolation',
+      name: 'Graph isolation',
+      isDemo: false,
+    }
+    await pgStore.createWorkspace(workspace)
+    const repo = await pgStore.forWorkspace(workspace.id)
+    await expect(
+      repo.replaceBusinessGraphEdges([
+        {
+          workspaceId: workspace.id,
+          fromRecordId: foreignRecord.id,
+          toRecordId: foreignRecord.id,
+          relationType: 'same_business_outcome',
+          sourceConnectionId: null,
+          attributionMethod: 'exact_external_id',
+          confidence: 1,
+          validFrom: NOW.toISOString(),
+          validTo: null,
+          calculatedAt: NOW.toISOString(),
+        },
+      ]),
+    ).rejects.toThrow(/Cross-workspace graph edge/)
+  })
+
   it('a second workspace sees none of the demo data', async () => {
     await pgStore.createWorkspace({
       ...(await (await pgStore.forWorkspace(DEMO_WORKSPACE_ID)).getWorkspace()),

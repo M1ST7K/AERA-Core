@@ -23,6 +23,30 @@ export type IdentityLink = {
   createdAt: string
 }
 
+export const BUSINESS_GRAPH_RELATIONS = [
+  'same_business_outcome',
+  'customer_owns_outcome',
+  'lead_progressed_to_outcome',
+  'session_generated_lead',
+  'session_influenced_outcome',
+  'outcome_settled_by_payment',
+] as const
+export type BusinessGraphRelation = (typeof BUSINESS_GRAPH_RELATIONS)[number]
+
+/** Persisted, deterministic edge between canonical records. No inferred/probabilistic edges. */
+export type BusinessGraphEdge = {
+  workspaceId: string
+  fromRecordId: string
+  toRecordId: string
+  relationType: BusinessGraphRelation
+  sourceConnectionId: string | null
+  attributionMethod: IdentityMethod
+  confidence: 1
+  validFrom: string
+  validTo: string | null
+  calculatedAt: string
+}
+
 /** Blueprint §30. */
 export const ATTRIBUTION_CLASSES = [
   'VERIFIED_DIRECT_LINK',

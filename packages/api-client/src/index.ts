@@ -6,6 +6,7 @@ import type {
   ApiErrorDto,
   AuthConfigDto,
   AuthSessionDto,
+  BusinessGraphDto,
   ConnectionDetailDto,
   ConnectionMutationDto,
   ConnectionsDto,
@@ -180,6 +181,8 @@ export function createApiClient(options: ApiClientOptions) {
     metricCatalog: () => request<MetricCatalogDto>('/metrics/catalog'),
     analyticsQuery: (workspaceId: string, query: AnalyticsQueryDto) =>
       request<AnalyticsQueryResultDto>(`${ws(workspaceId)}/analytics/query`, post(query)),
+    businessGraph: (workspaceId: string) =>
+      request<BusinessGraphDto>(`${ws(workspaceId)}/business-graph`),
     startIntegrationOAuth: (workspaceId: string, providerKey: string) =>
       request<OAuthStartDto>(
         `${ws(workspaceId)}/integrations/${encodeURIComponent(providerKey)}/oauth/start`,

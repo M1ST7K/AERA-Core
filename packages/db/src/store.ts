@@ -5,6 +5,7 @@ import {
   assertBusinessSourceSlotAvailable,
   nextBusinessConnectionPosition,
   type AuditEntry,
+  type BusinessGraphEdge,
   type CanonicalRecord,
   type Connection,
   type CrossConnectionLinkRule,
@@ -792,6 +793,71 @@ export class DrizzleTenantStore implements TenantStore {
           identifiersFor(),
         ])
         return rows.map((row) => toRecord(row, identifiers.get(row.id) ?? []))
+      },
+      async replaceBusinessGraphEdges(edges: readonly BusinessGraphEdge[]) {
+        if (edges.some((edge) => edge.workspaceId !== workspaceId))
+          throw new Error('Cross-workspace write rejected')
+        const recordIds = [
+          ...new Set(edges.flatMap((edge) => [edge.fromRecordId, edge.toRecordId])),
+        ]
+        const connectionIds = [
+          ...new Set(
+            edges.map((edge) => edge.sourceConnectionId).filter((id): id is string => id !== null),
+          ),
+        ]
+        const [records, connections] = await Promise.all([
+          recordIds.length
+            ? db
+                .select({ id: s.canonicalRecords.id })
+                .from(s.canonicalRecords)
+                .where(and(W(s.canonicalRecords), inArray(s.canonicalRecords.id, recordIds)))
+            : Promise.resolve([]),
+          connectionIds.length
+            ? db
+                .select({ id: s.connections.id })
+                .from(s.connections)
+                .where(and(W(s.connections), inArray(s.connections.id, connectionIds)))
+            : Promise.resolve([]),
+        ])
+        if (records.length !== recordIds.length || connections.length !== connectionIds.length)
+          throw new Error('Cross-workspace graph edge rejected')
+        await db.transaction(async (tx) => {
+          await tx.delete(s.businessGraphEdges).where(W(s.businessGraphEdges))
+          if (edges.length > 0)
+            await tx.insert(s.businessGraphEdges).values(
+              edges.map((edge) => ({
+                workspaceId,
+                fromRecordId: edge.fromRecordId,
+                toRecordId: edge.toRecordId,
+                relationType: edge.relationType,
+                sourceConnectionId: edge.sourceConnectionId,
+                attributionMethod: edge.attributionMethod,
+                confidence: edge.confidence,
+                validFrom: edge.validFrom,
+                validTo: edge.validTo,
+                calculatedAt: edge.calculatedAt,
+              })),
+            )
+        })
+      },
+      async listBusinessGraphEdges() {
+        const rows = await db
+          .select()
+          .from(s.businessGraphEdges)
+          .where(W(s.businessGraphEdges))
+          .orderBy(asc(s.businessGraphEdges.fromRecordId), asc(s.businessGraphEdges.toRecordId))
+        return rows.map((row): BusinessGraphEdge => ({
+          workspaceId: row.workspaceId,
+          fromRecordId: row.fromRecordId,
+          toRecordId: row.toRecordId,
+          relationType: row.relationType as BusinessGraphEdge['relationType'],
+          sourceConnectionId: row.sourceConnectionId,
+          attributionMethod: row.attributionMethod as BusinessGraphEdge['attributionMethod'],
+          confidence: 1,
+          validFrom: iso(row.validFrom),
+          validTo: isoOrNull(row.validTo),
+          calculatedAt: iso(row.calculatedAt),
+        }))
       },
 
       async upsertDataQualityIssue(input: DataQualityInput, at: string) {

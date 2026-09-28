@@ -1,4 +1,6 @@
 import type {
+  BusinessGraphRelation,
+  CanonicalType,
   ConnectionCategory,
   ConnectionKind,
   ConnectionStatus,
@@ -10,6 +12,7 @@ import type {
   DataQualitySeverity,
   MetricAvailability,
   MetricProvenance,
+  IdentityMethod,
   MetricUnavailableReason,
   MetricUnit,
   OutcomeState,
@@ -429,6 +432,30 @@ export type IntegrationCatalogEntryDto = {
 }
 
 export type IntegrationCatalogDto = { providers: IntegrationCatalogEntryDto[] }
+
+export type BusinessGraphNodeDto = {
+  id: string
+  canonicalType: CanonicalType
+  connectionId: string
+}
+
+export type BusinessGraphEdgeDto = {
+  from: BusinessGraphNodeDto
+  to: BusinessGraphNodeDto
+  relationType: BusinessGraphRelation
+  sourceConnectionId: string | null
+  attributionMethod: IdentityMethod
+  confidence: 1
+  validFrom: string
+  validTo: string | null
+}
+
+export type BusinessGraphDto = {
+  edges: BusinessGraphEdgeDto[]
+  generatedAt: string | null
+  totalEdges: number
+  hasMore: boolean
+}
 
 export type OAuthStartDto = {
   authorizationUrl: string

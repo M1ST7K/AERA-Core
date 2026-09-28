@@ -380,6 +380,9 @@ importers:
       '@aera/domain':
         specifier: workspace:*
         version: link:../domain
+      '@aera/identity':
+        specifier: workspace:*
+        version: link:../identity
       '@aera/ingestion':
         specifier: workspace:*
         version: link:../ingestion

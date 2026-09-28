@@ -21,6 +21,7 @@ import type {
   MeDto,
   MetricCatalogDto,
   AuthSessionDto,
+  BusinessGraphDto,
   HealthDto,
   RevenueDto,
   SourcesDto,
@@ -540,6 +541,32 @@ describe('api: dashboard and analytics', () => {
           dimensions: ['acquisition_channel'],
         })
       ).status,
+    ).toBe(422)
+  })
+
+  it('exposes the persisted tenant-scoped business graph without provider payload identifiers', async () => {
+    const response = await get(`/workspaces/${DEMO_WORKSPACE_ID}/business-graph`)
+    expect(response.status).toBe(200)
+    const dto = (await response.json()) as BusinessGraphDto
+    expect(dto.totalEdges).toBeGreaterThan(0)
+    expect(dto.edges.length).toBeGreaterThan(0)
+    expect(dto.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+    expect(dto.edges.some((edge) => edge.relationType === 'outcome_settled_by_payment')).toBe(true)
+    expect(dto.edges.every((edge) => edge.confidence === 1)).toBe(true)
+    expect(JSON.stringify(dto)).not.toMatch(/providerEntity(Id|Type)|payload|accessToken|secret/i)
+
+    const filtered = (await (
+      await get(
+        `/workspaces/${DEMO_WORKSPACE_ID}/business-graph?relation=outcome_settled_by_payment&limit=1`,
+      )
+    ).json()) as BusinessGraphDto
+    expect(filtered.edges).toHaveLength(1)
+    expect(filtered.edges[0]?.relationType).toBe('outcome_settled_by_payment')
+    expect((await get(`/workspaces/${DEMO_WORKSPACE_ID}/business-graph?limit=501`)).status).toBe(
+      422,
+    )
+    expect(
+      (await get(`/workspaces/${DEMO_WORKSPACE_ID}/business-graph?relation=guessed`)).status,
     ).toBe(422)
   })
 

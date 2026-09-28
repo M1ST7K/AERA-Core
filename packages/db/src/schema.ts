@@ -382,6 +382,37 @@ export const canonicalRecords = pgTable(
   ],
 )
 
+export const businessGraphEdges = pgTable(
+  'business_graph_edges',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    fromRecordId: text('from_record_id')
+      .notNull()
+      .references(() => canonicalRecords.id, { onDelete: 'cascade' }),
+    toRecordId: text('to_record_id')
+      .notNull()
+      .references(() => canonicalRecords.id, { onDelete: 'cascade' }),
+    relationType: text('relation_type').notNull(),
+    sourceConnectionId: text('source_connection_id').references(() => connections.id, {
+      onDelete: 'cascade',
+    }),
+    attributionMethod: text('attribution_method').notNull(),
+    confidence: integer('confidence').notNull(),
+    validFrom: tstz('valid_from').notNull(),
+    validTo: tstz('valid_to'),
+    calculatedAt: tstz('calculated_at').notNull(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.workspaceId, t.fromRecordId, t.toRecordId, t.relationType, t.attributionMethod],
+    }),
+    index('business_graph_edges_from_idx').on(t.workspaceId, t.fromRecordId, t.relationType),
+    index('business_graph_edges_to_idx').on(t.workspaceId, t.toRecordId, t.relationType),
+  ],
+)
+
 export const recordIdentifiers = pgTable(
   'record_identifiers',
   {
@@ -526,6 +557,7 @@ export const TENANT_TABLES = [
   crossConnectionLinkRules,
   rawIngestionEnvelopes,
   canonicalRecords,
+  businessGraphEdges,
   recordIdentifiers,
   dataQualityIssues,
   auditLog,

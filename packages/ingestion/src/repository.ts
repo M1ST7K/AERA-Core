@@ -5,6 +5,7 @@ import {
   externalReferenceKey,
   nextBusinessConnectionPosition,
   type AuditEntry,
+  type BusinessGraphEdge,
   type CanonicalRecord,
   type Connection,
   type CrossConnectionLinkRule,
@@ -209,6 +210,10 @@ export interface WorkspaceRepository {
   saveRecord(record: CanonicalRecord): Promise<void>
   listRecords(): Promise<CanonicalRecord[]>
 
+  /** Atomically replaces the workspace's deterministic materialized business graph. */
+  replaceBusinessGraphEdges(edges: readonly BusinessGraphEdge[]): Promise<void>
+  listBusinessGraphEdges(): Promise<BusinessGraphEdge[]>
+
   upsertDataQualityIssue(issue: DataQualityInput, at: string): Promise<DataQualityIssue>
   listDataQualityIssues(): Promise<DataQualityIssue[]>
   clearDataQualityIssues(predicate: (issue: DataQualityIssue) => boolean): Promise<void>
@@ -273,6 +278,7 @@ type WorkspaceData = {
   linkRules: Map<string, CrossConnectionLinkRule>
   raw: Map<string, RawIngestionEnvelope>
   records: Map<string, CanonicalRecord>
+  businessGraphEdges: BusinessGraphEdge[]
   issues: Map<string, DataQualityIssue>
   audit: AuditEntry[]
   jobs: SyncJob[]
@@ -313,6 +319,7 @@ export class MemoryTenantStore implements TenantStore {
       linkRules: new Map(),
       raw: new Map(),
       records: new Map(),
+      businessGraphEdges: [],
       issues: new Map(),
       audit: [],
       jobs: [],
@@ -530,6 +537,23 @@ export class MemoryTenantStore implements TenantStore {
         )
       },
       listRecords: async () => [...d.records.values()].map(clone),
+      replaceBusinessGraphEdges: async (edges) => {
+        if (edges.some((edge) => edge.workspaceId !== workspaceId))
+          throw new Error('Cross-workspace write rejected')
+        const recordIds = new Set([...d.records.values()].map((record) => record.id))
+        const connectionIds = new Set(d.connections.keys())
+        if (
+          edges.some(
+            (edge) =>
+              !recordIds.has(edge.fromRecordId) ||
+              !recordIds.has(edge.toRecordId) ||
+              (edge.sourceConnectionId !== null && !connectionIds.has(edge.sourceConnectionId)),
+          )
+        )
+          throw new Error('Cross-workspace graph edge rejected')
+        d.businessGraphEdges = edges.map(clone)
+      },
+      listBusinessGraphEdges: async () => d.businessGraphEdges.map(clone),
 
       upsertDataQualityIssue: async (input, at) => {
         const key = dataQualityIssueKey({ ...input, workspaceId })

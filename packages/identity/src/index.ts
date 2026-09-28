@@ -1,5 +1,6 @@
 import {
   isOutcomeBearing,
+  type BusinessGraphEdge,
   type CanonicalRecord,
   type CrossConnectionLinkRule,
   type IdentityLink,
@@ -253,4 +254,70 @@ function dedupeSessionLinks(links: OutcomeCluster['sessionLinks']) {
   for (const l of links)
     if (!seen.has(`${l.sessionId}:${l.method}`)) seen.set(`${l.sessionId}:${l.method}`, l)
   return [...seen.values()]
+}
+
+/** Converts deterministic identity links into directional business-graph edges. */
+export function businessGraphEdges(
+  graph: IdentityGraph,
+  calculatedAt: string,
+): BusinessGraphEdge[] {
+  const edges = new Map<string, BusinessGraphEdge>()
+  const add = (
+    from: CanonicalRecord,
+    to: CanonicalRecord,
+    relationType: BusinessGraphEdge['relationType'],
+    link: IdentityLink,
+  ) => {
+    const edge: BusinessGraphEdge = {
+      workspaceId: from.workspaceId,
+      fromRecordId: from.id,
+      toRecordId: to.id,
+      relationType,
+      sourceConnectionId: link.sourceConnectionId,
+      attributionMethod: link.method,
+      confidence: 1,
+      validFrom: from.occurredAt > to.occurredAt ? from.occurredAt : to.occurredAt,
+      validTo: null,
+      calculatedAt,
+    }
+    const key = `${edge.fromRecordId}|${edge.relationType}|${edge.toRecordId}|${edge.attributionMethod}`
+    if (!edges.has(key)) edges.set(key, edge)
+  }
+
+  for (const link of graph.links) {
+    const left = graph.records.get(link.leftId)
+    const right = graph.records.get(link.rightId)
+    if (!left || !right || left.deleted || right.deleted) continue
+
+    if (left.canonicalType === 'payment' && isOutcomeBearing(right.canonicalType)) {
+      add(right, left, 'outcome_settled_by_payment', link)
+      continue
+    }
+    if (isOutcomeBearing(left.canonicalType) && right.canonicalType === 'customer') {
+      add(right, left, 'customer_owns_outcome', link)
+      continue
+    }
+    if (isOutcomeBearing(left.canonicalType) && right.canonicalType === 'lead') {
+      add(right, left, 'lead_progressed_to_outcome', link)
+      continue
+    }
+    if (left.canonicalType === 'lead' && right.canonicalType === 'web_session') {
+      add(right, left, 'session_generated_lead', link)
+      continue
+    }
+    if (isOutcomeBearing(left.canonicalType) && right.canonicalType === 'web_session') {
+      add(right, left, 'session_influenced_outcome', link)
+      continue
+    }
+    if (isOutcomeBearing(left.canonicalType) && isOutcomeBearing(right.canonicalType)) {
+      const [from, to] = left.id < right.id ? [left, right] : [right, left]
+      add(from, to, 'same_business_outcome', link)
+    }
+  }
+
+  return [...edges.values()].sort((a, b) =>
+    `${a.fromRecordId}|${a.relationType}|${a.toRecordId}`.localeCompare(
+      `${b.fromRecordId}|${b.relationType}|${b.toRecordId}`,
+    ),
+  )
 }

@@ -12,6 +12,7 @@ import { ConnectorError } from '@aera/connector-sdk'
 import type {
   AnalyticsQueryResultDto,
   ApiErrorDto,
+  BusinessGraphDto,
   AuthConfigDto,
   AuthSessionDto,
   ConnectionsDto,
@@ -32,6 +33,7 @@ import type {
   WorkspaceSummaryDto,
 } from '@aera/contracts'
 import {
+  BUSINESS_GRAPH_RELATIONS,
   EntitlementError,
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
@@ -594,6 +596,64 @@ export function createApp(options: ApiOptions) {
         throw new HttpError(422, error.code, 'errors.validation')
       throw error
     }
+  })
+
+  app.get('/workspaces/:workspaceId/business-graph', async (c) => {
+    const { repo } = await access(c)
+    const relation = c.req.query('relation')
+    if (
+      relation !== undefined &&
+      !BUSINESS_GRAPH_RELATIONS.includes(relation as (typeof BUSINESS_GRAPH_RELATIONS)[number])
+    )
+      throw new HttpError(422, 'BUSINESS_GRAPH_RELATION_INVALID', 'errors.validation')
+    const rawLimit = c.req.query('limit')
+    const limit = rawLimit === undefined ? 200 : Number(rawLimit)
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500)
+      throw new HttpError(422, 'BUSINESS_GRAPH_LIMIT_INVALID', 'errors.validation')
+
+    const [storedEdges, records] = await Promise.all([
+      repo.listBusinessGraphEdges(),
+      repo.listRecords(),
+    ])
+    const byId = new Map(records.map((record) => [record.id, record]))
+    const filtered = storedEdges
+      .filter((edge) => relation === undefined || edge.relationType === relation)
+      .sort(
+        (a, b) =>
+          b.validFrom.localeCompare(a.validFrom) ||
+          a.fromRecordId.localeCompare(b.fromRecordId) ||
+          a.toRecordId.localeCompare(b.toRecordId),
+      )
+    const selected = filtered.slice(0, limit)
+    const edges = selected.flatMap((edge) => {
+      const from = byId.get(edge.fromRecordId)
+      const to = byId.get(edge.toRecordId)
+      if (!from || !to) return []
+      return [
+        {
+          from: { id: from.id, canonicalType: from.canonicalType, connectionId: from.connectionId },
+          to: { id: to.id, canonicalType: to.canonicalType, connectionId: to.connectionId },
+          relationType: edge.relationType,
+          sourceConnectionId: edge.sourceConnectionId,
+          attributionMethod: edge.attributionMethod,
+          confidence: edge.confidence,
+          validFrom: edge.validFrom,
+          validTo: edge.validTo,
+        },
+      ]
+    })
+    return c.json<BusinessGraphDto>({
+      edges,
+      generatedAt:
+        filtered.length === 0
+          ? null
+          : filtered.reduce(
+              (latest, edge) => (edge.calculatedAt > latest ? edge.calculatedAt : latest),
+              filtered[0]!.calculatedAt,
+            ),
+      totalEdges: filtered.length,
+      hasMore: filtered.length > selected.length,
+    })
   })
 
   app.post('/workspaces/:workspaceId/integrations/:provider/oauth/start', async (c) => {

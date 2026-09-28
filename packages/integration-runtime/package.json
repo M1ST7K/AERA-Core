@@ -18,6 +18,7 @@
     "@aera/connector-sdk": "workspace:*",
     "@aera/domain": "workspace:*",
     "@aera/ingestion": "workspace:*",
+    "@aera/identity": "workspace:*",
     "@aera/semantic-layer": "workspace:*"
   },
   "devDependencies": {

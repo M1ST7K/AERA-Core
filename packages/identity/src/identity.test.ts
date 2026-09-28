@@ -1,6 +1,6 @@
 import type { CanonicalRecord, CrossConnectionLinkRule } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
-import { buildIdentityGraph } from './index'
+import { buildIdentityGraph, businessGraphEdges } from './index'
 
 const AT = '2026-09-20T10:00:00.000Z'
 
@@ -78,5 +78,54 @@ describe('cross-connection payment linking', () => {
       AT,
     )
     expect(graph.unmatchedPaymentIds).toEqual(['p4'])
+  })
+})
+
+describe('materialized business graph edges', () => {
+  it('turns deterministic identity links into directional, inspectable business relations', () => {
+    const customer = record('c1', 'conn_a', 'customer', 'contacts', 'C-1')
+    const session = record('s1', 'conn_a', 'web_session', 'sessions', 'S-1', {
+      identifiers: [{ method: 'aera_lead_id', value: 'lead-1' }],
+    })
+    const lead = record('l1', 'conn_a', 'lead', 'leads', 'L-1', {
+      identifiers: [{ method: 'aera_lead_id', value: 'lead-1' }],
+    })
+    const order = record('o3', 'conn_a', 'order', 'orders', 'ORD-3', {
+      relations: {
+        lead: { providerEntityType: 'leads', providerEntityId: 'L-1' },
+        customer: { providerEntityType: 'contacts', providerEntityId: 'C-1' },
+      },
+    })
+    const payment = record('p5', 'conn_a', 'payment', 'payments', 'PAY-5', {
+      relations: { outcome: { providerEntityType: 'orders', providerEntityId: 'ORD-3' } },
+    })
+
+    const graph = buildIdentityGraph([customer, session, lead, order, payment], [], AT)
+    const edges = businessGraphEdges(graph, AT)
+
+    expect(edges.map((edge) => edge.relationType)).toEqual(
+      expect.arrayContaining([
+        'customer_owns_outcome',
+        'lead_progressed_to_outcome',
+        'session_generated_lead',
+        'outcome_settled_by_payment',
+      ]),
+    )
+    expect(edges).toContainEqual(
+      expect.objectContaining({
+        fromRecordId: 's1',
+        toRecordId: 'l1',
+        relationType: 'session_generated_lead',
+        attributionMethod: 'aera_lead_id',
+        confidence: 1,
+      }),
+    )
+    expect(edges).toContainEqual(
+      expect.objectContaining({
+        fromRecordId: 'o3',
+        toRecordId: 'p5',
+        relationType: 'outcome_settled_by_payment',
+      }),
+    )
   })
 })
