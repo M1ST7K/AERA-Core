@@ -665,6 +665,17 @@ describe('MVP acceptance — attribution (blueprint §86, §126)', () => {
     expect(current.sources.find((r) => r.channel === 'yandex / cpc')?.verifiedRevenue).toBe(
       rub(50_000),
     )
+    expect(
+      current.sourceDaily.find(
+        (row) => row.date === '2026-09-10' && row.channel === 'yandex / cpc',
+      ),
+    ).toMatchObject({
+      intents: 1,
+      committed: 1,
+      completed: 1,
+      verifiedRevenue: rub(50_000),
+      leadToCompletedRate: 1,
+    })
     expect(current.metrics.revenue_attribution_coverage.value).toBe(1)
   })
 

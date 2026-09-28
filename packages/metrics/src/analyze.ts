@@ -110,6 +110,8 @@ export type SourceRow = {
   revenuePerCompleted: number | null
 }
 
+export type DailySourceRow = SourceRow & { date: string }
+
 export type RevenueBreakdown = {
   daily: Array<{ date: string; verifiedPaid: number; refunded: number }>
   byConnection: Array<{ connectionId: string; verifiedPaid: number }>
@@ -121,6 +123,8 @@ export type Analysis = {
   metrics: Record<MetricKey, MetricResult>
   funnel: FunnelStage[]
   sources: SourceRow[]
+  /** Daily channel rows retained for evidence-backed funnel/channel correlation. */
+  sourceDaily: DailySourceRow[]
   revenue: RevenueBreakdown
   resolution: Resolution
   unmappedOutcomeShare: number
@@ -601,20 +605,22 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   }
 
   const funnel = buildFunnel(metrics, outcomes, connections)
-  const sources = buildSources(
+  const sourceBreakdown = buildSources(
     input,
     outcomes,
     leads,
     sessions,
     payments,
     tracking.connections.length > 0,
+    period,
   )
   const revenue = buildRevenue(input, payments, refunds, resolution)
   return {
     period,
     metrics,
     funnel,
-    sources,
+    sources: sourceBreakdown.summary,
+    sourceDaily: sourceBreakdown.daily,
     revenue,
     resolution,
     unmappedOutcomeShare,
@@ -658,61 +664,102 @@ function buildSources(
   sessions: CanonicalRecord[],
   payments: Resolution['payments'],
   hasTracking: boolean,
-): SourceRow[] {
+  period: Period,
+): { summary: SourceRow[]; daily: DailySourceRow[] } {
   const rows = new Map<string, SourceRow>()
-  const row = (channel: string) => {
+  const dailyRows = new Map<string, DailySourceRow>()
+  const makeRow = (channel: string): SourceRow => ({
+    channel,
+    sessions: hasTracking ? 0 : null,
+    intents: 0,
+    committed: 0,
+    completed: 0,
+    verifiedRevenue: 0,
+    attributed: channel !== UNATTRIBUTED_CHANNEL,
+    leadToCompletedRate: null,
+    revenuePerCompleted: null,
+  })
+  const row = (channel: string): SourceRow => {
     let r = rows.get(channel)
     if (!r) {
-      r = {
-        channel,
-        sessions: hasTracking ? 0 : null,
-        intents: 0,
-        committed: 0,
-        completed: 0,
-        verifiedRevenue: 0,
-        attributed: channel !== UNATTRIBUTED_CHANNEL,
-        leadToCompletedRate: null,
-        revenuePerCompleted: null,
-      }
+      r = makeRow(channel)
       rows.set(channel, r)
     }
     return r
   }
-  for (const s of sessions) {
-    const r = row(channelOfSession(s).key)
-    r.sessions = (r.sessions ?? 0) + 1
+  const dailyRow = (channel: string, occurredAt: string): DailySourceRow => {
+    const date = occurredAt.slice(0, 10)
+    const key = `${date}\u0000${channel}`
+    let r = dailyRows.get(key)
+    if (!r) {
+      r = { date, ...makeRow(channel) }
+      dailyRows.set(key, r)
+    }
+    return r
   }
-  for (const lead of leads)
-    row(input.attribution.byLead.get(lead.id)?.channel.key ?? UNATTRIBUTED_CHANNEL).intents += 1
+  const each = (channel: string, occurredAt: string, update: (target: SourceRow) => void) => {
+    update(row(channel))
+    update(dailyRow(channel, occurredAt))
+  }
+  for (const s of sessions) {
+    each(channelOfSession(s).key, s.occurredAt, (target) => {
+      target.sessions = (target.sessions ?? 0) + 1
+    })
+  }
+  for (const lead of leads) {
+    const channel = input.attribution.byLead.get(lead.id)?.channel.key ?? UNATTRIBUTED_CHANNEL
+    each(channel, lead.occurredAt, (target) => {
+      target.intents += 1
+    })
+  }
   for (const o of outcomes) {
     const channel = o.attribution?.channel.key ?? UNATTRIBUTED_CHANNEL
-    const r = row(channel)
-    if (o.cluster.leadIds.length === 0) r.intents += 1
-    if (COMMITTED_OR_BEYOND.has(o.state)) r.committed += 1
-    if (o.state === 'completed') r.completed += 1
+    each(channel, o.cluster.occurredAt, (target) => {
+      if (o.cluster.leadIds.length === 0) target.intents += 1
+      if (COMMITTED_OR_BEYOND.has(o.state)) target.committed += 1
+      if (o.state === 'completed') target.completed += 1
+    })
   }
   for (const p of payments) {
     const channel = isAttributed(p.attribution) ? p.attribution!.channel.key : UNATTRIBUTED_CHANNEL
-    const r = row(channel)
-    r.verifiedRevenue = (r.verifiedRevenue ?? 0) + (p.amountBase ?? 0)
+    each(channel, p.record.occurredAt, (target) => {
+      target.verifiedRevenue = (target.verifiedRevenue ?? 0) + (p.amountBase ?? 0)
+    })
   }
-  for (const r of rows.values()) {
+  const finalize = (r: SourceRow) => {
     r.leadToCompletedRate = r.intents ? r.completed / r.intents : null
     r.revenuePerCompleted =
       r.completed && r.verifiedRevenue !== null ? Math.round(r.verifiedRevenue / r.completed) : null
     if (r.channel === UNATTRIBUTED_CHANNEL) r.sessions = null
   }
+  for (const r of rows.values()) finalize(r)
+
+  const periodEnd = new Date(Date.parse(period.to) - 1)
+  const dailyChannels =
+    rows.size > 0 ? [...rows.keys()] : [hasTracking ? DIRECT_CHANNEL : UNATTRIBUTED_CHANNEL]
+  for (
+    let cursor = new Date(`${period.from.slice(0, 10)}T00:00:00.000Z`);
+    cursor <= periodEnd;
+    cursor = new Date(cursor.getTime() + 86_400_000)
+  ) {
+    const date = cursor.toISOString().slice(0, 10)
+    for (const channel of dailyChannels) dailyRow(channel, date)
+  }
+  for (const r of dailyRows.values()) finalize(r)
+
   // Total order so results never depend on storage order: named channels by revenue, then
   // direct, then unattributed last.
   const rank = (r: SourceRow) =>
     r.channel === UNATTRIBUTED_CHANNEL ? 2 : r.channel === DIRECT_CHANNEL ? 1 : 0
-  return [...rows.values()].sort(
-    (a, b) =>
-      rank(a) - rank(b) ||
-      (b.verifiedRevenue ?? 0) - (a.verifiedRevenue ?? 0) ||
-      b.intents - a.intents ||
-      a.channel.localeCompare(b.channel),
-  )
+  const compare = (a: SourceRow, b: SourceRow) =>
+    rank(a) - rank(b) ||
+    (b.verifiedRevenue ?? 0) - (a.verifiedRevenue ?? 0) ||
+    b.intents - a.intents ||
+    a.channel.localeCompare(b.channel)
+  return {
+    summary: [...rows.values()].sort(compare),
+    daily: [...dailyRows.values()].sort((a, b) => a.date.localeCompare(b.date) || compare(a, b)),
+  }
 }
 
 function buildRevenue(

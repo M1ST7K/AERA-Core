@@ -55,6 +55,7 @@ function analysis(multiplier: number): Analysis {
         revenuePerCompleted: 3_000,
       },
     ],
+    sourceDaily: [],
     revenue: {
       daily: [
         { date: '2026-09-10', verifiedPaid: 1_000 * multiplier, refunded: 100 * multiplier },

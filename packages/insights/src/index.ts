@@ -510,6 +510,72 @@ const INVESTIGATION_RECOMMENDATION: Record<
   integrations: 'inspect_integrations',
 }
 
+function businessMetricSeries(
+  analysis: Analysis,
+  metricKey: MetricKey | null,
+  channel?: string,
+): CorrelationPoint[] {
+  if (!metricKey || analysis.metrics[metricKey].availability === 'unavailable') return []
+  if (metricKey === 'refunded_revenue')
+    return analysis.revenue.daily.map((point) => ({ at: point.date, value: point.refunded }))
+  if (metricKey === 'net_verified_revenue')
+    return analysis.revenue.daily.map((point) => ({
+      at: point.date,
+      value: point.verifiedPaid - point.refunded,
+    }))
+  if (metricKey === 'verified_paid_revenue' && channel === undefined)
+    return analysis.revenue.daily.map((point) => ({ at: point.date, value: point.verifiedPaid }))
+
+  const byDay = new Map<string, Analysis['sourceDaily']>()
+  for (const row of analysis.sourceDaily) {
+    if (channel !== undefined && row.channel !== channel) continue
+    byDay.set(row.date, [...(byDay.get(row.date) ?? []), row])
+  }
+  return [...byDay]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .flatMap(([at, rows]) => {
+      const intents = rows.reduce((sum, row) => sum + row.intents, 0)
+      const committed = rows.reduce((sum, row) => sum + row.committed, 0)
+      const completed = rows.reduce((sum, row) => sum + row.completed, 0)
+      const verifiedRevenue = rows.reduce((sum, row) => sum + (row.verifiedRevenue ?? 0), 0)
+      const value: number | null =
+        metricKey === 'sessions'
+          ? rows.some((row) => row.sessions !== null)
+            ? rows.reduce((sum, row) => sum + (row.sessions ?? 0), 0)
+            : null
+          : metricKey === 'new_intents'
+            ? intents
+            : metricKey === 'committed_outcomes'
+              ? committed
+              : metricKey === 'completed_outcomes'
+                ? completed
+                : metricKey === 'verified_paid_revenue'
+                  ? verifiedRevenue
+                  : metricKey === 'attributed_verified_revenue'
+                    ? rows
+                        .filter((row) => row.attributed)
+                        .reduce((sum, row) => sum + (row.verifiedRevenue ?? 0), 0)
+                    : metricKey === 'lead_to_committed_rate'
+                      ? intents > 0
+                        ? committed / intents
+                        : null
+                      : metricKey === 'committed_to_completed_rate'
+                        ? committed > 0
+                          ? completed / committed
+                          : null
+                        : metricKey === 'lead_to_completed_rate'
+                          ? intents > 0
+                            ? completed / intents
+                            : null
+                          : metricKey === 'avg_verified_revenue_per_completed'
+                            ? completed > 0
+                              ? verifiedRevenue / completed
+                              : null
+                            : null
+      return value === null || !Number.isFinite(value) ? [] : [{ at, value }]
+    })
+}
+
 /** Builds an inspectable investigation from deterministic semantic outputs. */
 export function buildInvestigation(input: {
   id: string
@@ -631,17 +697,8 @@ export function buildInvestigation(input: {
     operationalEvidence.map((item, index) => [item.signalKey, operationalStart + index]),
   )
 
-  const businessSeries: CorrelationPoint[] =
-    primaryMetricKey === 'verified_paid_revenue'
-      ? current.revenue.daily.map((point) => ({ at: point.date, value: point.verifiedPaid }))
-      : primaryMetricKey === 'refunded_revenue'
-        ? current.revenue.daily.map((point) => ({ at: point.date, value: point.refunded }))
-        : primaryMetricKey === 'net_verified_revenue'
-          ? current.revenue.daily.map((point) => ({
-              at: point.date,
-              value: point.verifiedPaid - point.refunded,
-            }))
-          : []
+  const affectedChannel = insight.affected.find((item) => item.kind === 'channel')?.id
+  const businessSeries = businessMetricSeries(current, primaryMetricKey, affectedChannel)
 
   const hypotheses: Investigation['hypotheses'] = [...signalGroups.entries()]
     .flatMap(([signalKey, records]) => {

@@ -47,6 +47,7 @@ const current = (): Analysis => {
     metrics,
     funnel: [],
     sources: [],
+    sourceDaily: [],
     revenue: { daily: [], byConnection: [], byProduct: [] },
     resolution: {
       outcomes: [],
@@ -325,5 +326,95 @@ describe('investigation builder', () => {
       correlationCoefficient: -1,
     })
     expect(investigation.hypotheses[0]!.evidenceScore).toBeGreaterThan(0.85)
+  })
+
+  it('correlates a channel funnel series without mixing other acquisition channels', () => {
+    const longPeriod = {
+      from: '2026-09-01T00:00:00.000Z',
+      to: '2026-09-11T00:00:00.000Z',
+    }
+    const analysis = current()
+    analysis.period = longPeriod
+    analysis.sourceDaily = Array.from({ length: 10 }, (_, index) => [
+      {
+        date: `2026-09-${String(index + 1).padStart(2, '0')}`,
+        channel: 'google_ads',
+        sessions: 100,
+        intents: 10,
+        committed: 10 - index,
+        completed: 10 - index,
+        verifiedRevenue: (10 - index) * 100,
+        attributed: true,
+        leadToCompletedRate: (10 - index) / 10,
+        revenuePerCompleted: 100,
+      },
+      {
+        date: `2026-09-${String(index + 1).padStart(2, '0')}`,
+        channel: 'direct',
+        sessions: 100,
+        intents: 10,
+        committed: index + 1,
+        completed: index + 1,
+        verifiedRevenue: (index + 1) * 100,
+        attributed: true,
+        leadToCompletedRate: (index + 1) / 10,
+        revenuePerCompleted: 100,
+      },
+    ]).flat()
+
+    const insight: Insight = {
+      id: 'SOURCE_QUALITY_GAP:google_ads:2026-09-01',
+      type: 'SOURCE_QUALITY_GAP',
+      severity: 'warning',
+      trust: 'ATTRIBUTED',
+      titleKey: 'insight.sourceQualityGap',
+      params: { channel: 'google_ads', rate: 10, overall: 50 },
+      magnitude: -0.8,
+      evidence: [
+        {
+          metricKey: 'lead_to_completed_rate',
+          current: 0.1,
+          comparison: 0.5,
+          unit: 'ratio',
+          note: 'channel_vs_workspace',
+        },
+      ],
+      period: longPeriod,
+      comparisonPeriod: comparison,
+      affected: [{ kind: 'channel', id: 'google_ads' }],
+      nextView: 'sources',
+      calculationVersion: 1,
+    }
+    const signals = Array.from({ length: 10 }, (_, index): CanonicalRecord => ({
+      ...record(`checkout-errors-${index + 1}`, 'conn-observability', 'operational_signal'),
+      occurredAt: `2026-09-${String(index + 1).padStart(2, '0')}T12:00:00.000Z`,
+      updatedAt: `2026-09-${String(index + 1).padStart(2, '0')}T12:00:00.000Z`,
+      attributes: {
+        kind: 'metric',
+        signalKey: 'checkout_error_rate',
+        unit: 'ratio',
+        value: (index + 1) / 100,
+        service: 'checkout',
+        environment: 'production',
+      },
+    }))
+
+    const investigation = buildInvestigation({
+      id: 'inv-channel-funnel',
+      workspaceId: 'ws',
+      insight,
+      current: analysis,
+      records: signals,
+      graphEdges: [],
+      createdBy: 'user-1',
+      now: new Date(AT),
+    })
+
+    expect(investigation.hypotheses[0]).toMatchObject({
+      interpretation: 'statistical_correlation',
+      correlationCoefficient: -1,
+      sampleSize: 10,
+      evidenceStrength: 'strong',
+    })
   })
 })

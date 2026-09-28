@@ -79,6 +79,7 @@ const analysis = (period: Analysis['period'], daily: Analysis['revenue']['daily'
   >,
   funnel: [],
   sources: [],
+  sourceDaily: [],
   revenue: { daily, byConnection: [], byProduct: [] },
   resolution: {
     outcomes: [],
