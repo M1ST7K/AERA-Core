@@ -78,6 +78,13 @@
       "when": 1790576672299,
       "tag": "0010_many_inertia",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1790607834516,
+      "tag": "0011_short_serpent_society",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,9 @@
 import type {
+  AlertInstance,
+  AlertKind,
+  AlertRule,
+  AlertSeverity,
+  NotificationDestination,
   BusinessGraphRelation,
   CanonicalType,
   ConnectionCategory,
@@ -543,6 +548,18 @@ export type BusinessGraphDto = {
 export type InvestigationDto = Investigation
 export type InvestigationsDto = { investigations: InvestigationDto[] }
 export type CreateInvestigationDto = { insightId: string; period: Period }
+
+export type AlertRuleDto = AlertRule
+export type AlertRulesDto = { rules: AlertRuleDto[] }
+export type AlertDto = AlertInstance
+export type AlertsDto = { alerts: AlertDto[]; rules: AlertRuleDto[] }
+export type CreateAlertRuleDto = {
+  name: string
+  kinds: AlertKind[]
+  minimumSeverity: AlertSeverity
+  destinations: NotificationDestination[]
+}
+export type UpdateAlertRuleDto = Partial<CreateAlertRuleDto> & { enabled?: boolean }
 
 export type OAuthStartDto = {
   authorizationUrl: string

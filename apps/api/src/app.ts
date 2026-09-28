@@ -11,13 +11,18 @@ import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
   AskAeraResponseDto,
+  AlertDto,
+  AlertRulesDto,
+  AlertsDto,
   AnalyticsQueryResultDto,
   ApiErrorDto,
   BusinessGraphDto,
   AuthConfigDto,
   AuthSessionDto,
   ConnectionsDto,
+  CreateAlertRuleDto,
   CreateInvestigationDto,
+  UpdateAlertRuleDto,
   DashboardLayoutResponseDto,
   DashboardDto,
   DataQualityDto,
@@ -37,11 +42,18 @@ import type {
   WorkspaceSummaryDto,
 } from '@aera/contracts'
 import {
+  ALERT_KINDS,
+  ALERT_SEVERITIES,
+  NOTIFICATION_CHANNELS,
   BUSINESS_GRAPH_RELATIONS,
+  defaultInAppAlertRule,
   EntitlementError,
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
   roleAllows,
+  type AlertKind,
+  type AlertSeverity,
+  type NotificationDestination,
   type Workspace,
   type WorkspaceRole,
 } from '@aera/domain'
@@ -50,6 +62,7 @@ import { integrationCatalog, type IntegrationRuntime } from '@aera/integration-r
 import { metricDefinitions } from '@aera/metrics'
 import {
   AnalyticsQueryError,
+  alertsForInsights,
   analyzeWorkspace,
   buildInvestigation,
   planAskAera,
@@ -126,6 +139,87 @@ const SUMMARY_METRICS = [
 const ALWAYS_SHOWN = new Set<string>(['expected_revenue', 'verified_paid_revenue'])
 
 const MAX_TRACKING_EVENTS = 50
+
+function alertKindsField(body: Record<string, unknown>, optional = false): AlertKind[] | undefined {
+  const value = body['kinds']
+  if (value === undefined && optional) return undefined
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.some(
+      (kind) =>
+        typeof kind !== 'string' || !ALERT_KINDS.includes(kind as (typeof ALERT_KINDS)[number]),
+    )
+  )
+    throw new HttpError(422, 'ALERT_KINDS_INVALID', 'errors.validation', { kinds: 'INVALID' })
+  return [...new Set(value)] as AlertKind[]
+}
+
+function alertSeverityField(
+  body: Record<string, unknown>,
+  optional = false,
+): AlertSeverity | undefined {
+  const value = body['minimumSeverity']
+  if (value === undefined && optional) return undefined
+  if (
+    typeof value !== 'string' ||
+    !ALERT_SEVERITIES.includes(value as (typeof ALERT_SEVERITIES)[number])
+  )
+    throw new HttpError(422, 'ALERT_SEVERITY_INVALID', 'errors.validation', {
+      minimumSeverity: 'INVALID',
+    })
+  return value as AlertSeverity
+}
+
+function alertDestinationsField(
+  body: Record<string, unknown>,
+  optional = false,
+): NotificationDestination[] | undefined {
+  const value = body['destinations']
+  if (value === undefined && optional) return undefined
+  if (!Array.isArray(value) || value.length === 0)
+    throw new HttpError(422, 'ALERT_DESTINATIONS_INVALID', 'errors.validation', {
+      destinations: 'INVALID',
+    })
+  const destinations = value.map((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item))
+      throw new HttpError(422, 'ALERT_DESTINATIONS_INVALID', 'errors.validation')
+    const row = item as Record<string, unknown>
+    const channel = row['channel']
+    const id = row['id']
+    const label = row['label']
+    const enabled = row['enabled']
+    const configRef = row['configRef']
+    if (
+      typeof id !== 'string' ||
+      id.length < 1 ||
+      id.length > 120 ||
+      typeof label !== 'string' ||
+      label.length < 1 ||
+      label.length > 120 ||
+      typeof enabled !== 'boolean' ||
+      typeof channel !== 'string' ||
+      !NOTIFICATION_CHANNELS.includes(channel as (typeof NOTIFICATION_CHANNELS)[number]) ||
+      (configRef !== null && configRef !== undefined && typeof configRef !== 'string') ||
+      (channel === 'in_app' && configRef !== null && configRef !== undefined)
+    )
+      throw new HttpError(422, 'ALERT_DESTINATIONS_INVALID', 'errors.validation', {
+        [`destinations.${index}`]: 'INVALID',
+      })
+    return {
+      id,
+      channel: channel as NotificationDestination['channel'],
+      label,
+      enabled,
+      configRef: typeof configRef === 'string' ? configRef : null,
+    }
+  })
+  if (new Set(destinations.map((destination) => destination.id)).size !== destinations.length)
+    throw new HttpError(422, 'ALERT_DESTINATIONS_DUPLICATE', 'errors.validation', {
+      destinations: 'DUPLICATE_ID',
+    })
+  return destinations
+}
 
 function selfTestOrders(at: Date) {
   const anchor = new Date(at)
@@ -987,6 +1081,155 @@ export function createApp(options: ApiOptions) {
       },
     })
     return c.json<InvestigationDto>(investigation, 201)
+  })
+
+  app.get('/workspaces/:workspaceId/alert-rules', async (c) => {
+    const { repo } = await access(c)
+    return c.json<AlertRulesDto>({ rules: await repo.listAlertRules() })
+  })
+
+  app.post('/workspaces/:workspaceId/alert-rules', async (c) => {
+    const { repo } = await access(c, 'admin')
+    const body = await jsonObject(c)
+    const name = stringField(body, 'name', { max: 120 })!.trim()
+    if (!name)
+      throw new HttpError(422, 'ALERT_RULE_NAME_INVALID', 'errors.validation', {
+        name: 'REQUIRED',
+      })
+    const request: CreateAlertRuleDto = {
+      name,
+      kinds: alertKindsField(body)!,
+      minimumSeverity: alertSeverityField(body)!,
+      destinations: alertDestinationsField(body)!,
+    }
+    const at = now().toISOString()
+    const rule = {
+      id: `rule_${randomUUID()}`,
+      workspaceId: repo.workspaceId,
+      enabled: true,
+      ...request,
+      createdAt: at,
+      updatedAt: at,
+    }
+    await repo.saveAlertRule(rule)
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: c.get('userId'),
+      action: 'alert_rule_created',
+      targetType: 'alert_rule',
+      targetId: rule.id,
+      at,
+      details: {
+        name: rule.name,
+        minimumSeverity: rule.minimumSeverity,
+        destinations: rule.destinations.length,
+      },
+    })
+    return c.json<AlertRulesDto>({ rules: await repo.listAlertRules() }, 201)
+  })
+
+  app.patch('/workspaces/:workspaceId/alert-rules/:ruleId', async (c) => {
+    const { repo } = await access(c, 'admin')
+    const existing = await repo.getAlertRule(c.req.param('ruleId'))
+    if (!existing) throw new HttpError(404, 'ALERT_RULE_NOT_FOUND', 'errors.notFound')
+    const body = await jsonObject(c)
+    const name = stringField(body, 'name', { max: 120, optional: true })?.trim()
+    if (name !== undefined && !name)
+      throw new HttpError(422, 'ALERT_RULE_NAME_INVALID', 'errors.validation', {
+        name: 'INVALID',
+      })
+    const enabled = body['enabled']
+    if (enabled !== undefined && typeof enabled !== 'boolean')
+      throw new HttpError(422, 'ALERT_RULE_ENABLED_INVALID', 'errors.validation', {
+        enabled: 'INVALID',
+      })
+    const patch: UpdateAlertRuleDto = {
+      ...(name !== undefined ? { name } : {}),
+      ...(enabled !== undefined ? { enabled } : {}),
+      ...(body['kinds'] !== undefined ? { kinds: alertKindsField(body, true)! } : {}),
+      ...(body['minimumSeverity'] !== undefined
+        ? { minimumSeverity: alertSeverityField(body, true)! }
+        : {}),
+      ...(body['destinations'] !== undefined
+        ? { destinations: alertDestinationsField(body, true)! }
+        : {}),
+    }
+    const updated = { ...existing, ...patch, updatedAt: now().toISOString() }
+    await repo.saveAlertRule(updated)
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: c.get('userId'),
+      action: 'alert_rule_updated',
+      targetType: 'alert_rule',
+      targetId: updated.id,
+      at: updated.updatedAt,
+      details: { enabled: updated.enabled, minimumSeverity: updated.minimumSeverity },
+    })
+    return c.json<AlertRulesDto>({ rules: await repo.listAlertRules() })
+  })
+
+  app.get('/workspaces/:workspaceId/alerts', async (c) => {
+    const { repo } = await access(c)
+    return c.json<AlertsDto>({
+      alerts: await repo.listAlerts(),
+      rules: await repo.listAlertRules(),
+    })
+  })
+
+  app.post('/workspaces/:workspaceId/alerts/evaluate', async (c) => {
+    const { repo } = await access(c)
+    const at = now()
+    let rules = await repo.listAlertRules()
+    if (rules.length === 0) {
+      const defaultRule = defaultInAppAlertRule(repo.workspaceId, at.toISOString())
+      await repo.saveAlertRule(defaultRule)
+      rules = [defaultRule]
+    }
+    const analysis = await analysisFor(c, repo)
+    const candidates = alertsForInsights(
+      repo.workspaceId,
+      rules,
+      analysis.insights,
+      at.toISOString(),
+    )
+    await Promise.all(candidates.map((alert) => repo.saveAlert(alert)))
+    return c.json<AlertsDto>({ alerts: await repo.listAlerts(), rules })
+  })
+
+  app.post('/workspaces/:workspaceId/alerts/:alertId/acknowledge', async (c) => {
+    const { repo } = await access(c)
+    const at = now().toISOString()
+    const actorId = c.get('userId')
+    const alert = await repo.acknowledgeAlert(c.req.param('alertId'), actorId, at)
+    if (!alert) throw new HttpError(404, 'ALERT_NOT_FOUND', 'errors.notFound')
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId,
+      action: 'alert_acknowledged',
+      targetType: 'alert',
+      targetId: alert.id,
+      at,
+      details: { kind: alert.kind, severity: alert.severity },
+    })
+    return c.json<AlertDto>(alert)
+  })
+
+  app.post('/workspaces/:workspaceId/alerts/:alertId/resolve', async (c) => {
+    const { repo } = await access(c, 'admin')
+    const at = now().toISOString()
+    const actorId = c.get('userId')
+    const alert = await repo.resolveAlert(c.req.param('alertId'), actorId, at)
+    if (!alert) throw new HttpError(404, 'ALERT_NOT_FOUND', 'errors.notFound')
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId,
+      action: 'alert_resolved',
+      targetType: 'alert',
+      targetId: alert.id,
+      at,
+      details: { kind: alert.kind, severity: alert.severity },
+    })
+    return c.json<AlertDto>(alert)
   })
 
   app.post('/workspaces/:workspaceId/integrations/:provider/oauth/start', async (c) => {

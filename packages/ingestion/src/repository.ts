@@ -4,6 +4,8 @@ import {
   dataQualityIssueKey,
   externalReferenceKey,
   nextBusinessConnectionPosition,
+  type AlertInstance,
+  type AlertRule,
   type AuditEntry,
   type BusinessGraphEdge,
   type CanonicalRecord,
@@ -219,6 +221,15 @@ export interface WorkspaceRepository {
   getInvestigation(investigationId: string): Promise<Investigation | undefined>
   listInvestigations(): Promise<Investigation[]>
 
+  saveAlertRule(rule: AlertRule): Promise<void>
+  getAlertRule(ruleId: string): Promise<AlertRule | undefined>
+  listAlertRules(): Promise<AlertRule[]>
+  saveAlert(alert: AlertInstance): Promise<AlertInstance>
+  getAlert(alertId: string): Promise<AlertInstance | undefined>
+  listAlerts(): Promise<AlertInstance[]>
+  acknowledgeAlert(alertId: string, actorId: string, at: string): Promise<AlertInstance | undefined>
+  resolveAlert(alertId: string, actorId: string, at: string): Promise<AlertInstance | undefined>
+
   upsertDataQualityIssue(issue: DataQualityInput, at: string): Promise<DataQualityIssue>
   listDataQualityIssues(): Promise<DataQualityIssue[]>
   clearDataQualityIssues(predicate: (issue: DataQualityIssue) => boolean): Promise<void>
@@ -285,6 +296,8 @@ type WorkspaceData = {
   records: Map<string, CanonicalRecord>
   businessGraphEdges: BusinessGraphEdge[]
   investigations: Map<string, Investigation>
+  alertRules: Map<string, AlertRule>
+  alerts: Map<string, AlertInstance>
   issues: Map<string, DataQualityIssue>
   audit: AuditEntry[]
   jobs: SyncJob[]
@@ -327,6 +340,8 @@ export class MemoryTenantStore implements TenantStore {
       records: new Map(),
       businessGraphEdges: [],
       investigations: new Map(),
+      alertRules: new Map(),
+      alerts: new Map(),
       issues: new Map(),
       audit: [],
       jobs: [],
@@ -575,6 +590,50 @@ export class MemoryTenantStore implements TenantStore {
         [...d.investigations.values()]
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
           .map(clone),
+
+      saveAlertRule: async (rule) => {
+        if (rule.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        d.alertRules.set(rule.id, clone(rule))
+      },
+      getAlertRule: async (id) => {
+        const rule = d.alertRules.get(id)
+        return rule ? clone(rule) : undefined
+      },
+      listAlertRules: async () => [...d.alertRules.values()].map(clone),
+      saveAlert: async (alert) => {
+        if (alert.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        const existing = d.alerts.get(alert.id)
+        if (existing) return clone(existing)
+        d.alerts.set(alert.id, clone(alert))
+        return clone(alert)
+      },
+      getAlert: async (id) => {
+        const alert = d.alerts.get(id)
+        return alert ? clone(alert) : undefined
+      },
+      listAlerts: async () =>
+        [...d.alerts.values()]
+          .sort((a, b) => b.lastTriggeredAt.localeCompare(a.lastTriggeredAt))
+          .map(clone),
+      acknowledgeAlert: async (id, actorId, at) => {
+        const alert = d.alerts.get(id)
+        if (!alert) return undefined
+        const updated = {
+          ...alert,
+          status: 'acknowledged' as const,
+          acknowledgedBy: actorId,
+          acknowledgedAt: at,
+        }
+        d.alerts.set(id, clone(updated))
+        return clone(updated)
+      },
+      resolveAlert: async (id, _actorId, at) => {
+        const alert = d.alerts.get(id)
+        if (!alert) return undefined
+        const updated = { ...alert, status: 'resolved' as const, resolvedAt: at }
+        d.alerts.set(id, clone(updated))
+        return clone(updated)
+      },
 
       upsertDataQualityIssue: async (input, at) => {
         const key = dataQualityIssueKey({ ...input, workspaceId })

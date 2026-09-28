@@ -12,6 +12,9 @@ import { IntegrationRuntime } from '@aera/integration-runtime'
 import { DEMO_CONNECTIONS, DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import type {
   AskAeraResponseDto,
+  AlertDto,
+  AlertRulesDto,
+  AlertsDto,
   AnalyticsQueryResultDto,
   ConnectionsDto,
   DashboardDto,
@@ -795,6 +798,113 @@ describe('api: dashboard and analytics', () => {
         })
       ).status,
     ).toBe(404)
+  })
+
+  it('materializes alert rules idempotently, tracks delivery state and supports acknowledgement', async () => {
+    const evaluate = () =>
+      ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/alerts/evaluate?days=30`, {
+        method: 'POST',
+        headers: { ...auth(), 'content-type': 'application/json' },
+        body: '{}',
+      })
+
+    const firstResponse = await evaluate()
+    expect(firstResponse.status).toBe(200)
+    const first = (await firstResponse.json()) as AlertsDto
+    expect(first.rules).toHaveLength(1)
+    expect(first.rules[0]?.id).toBe(`default_in_app:${DEMO_WORKSPACE_ID}`)
+    expect(first.alerts.length).toBeGreaterThan(0)
+    expect(
+      first.alerts.every((alert) =>
+        alert.deliveries.some(
+          (delivery) => delivery.channel === 'in_app' && delivery.status === 'delivered',
+        ),
+      ),
+    ).toBe(true)
+
+    const second = (await (await evaluate()).json()) as AlertsDto
+    expect(second.alerts.map((alert) => alert.id)).toEqual(first.alerts.map((alert) => alert.id))
+
+    const target = first.alerts[0]!
+    const acknowledgedResponse = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/alerts/${encodeURIComponent(target.id)}/acknowledge`,
+      { method: 'POST', headers: auth() },
+    )
+    expect(acknowledgedResponse.status).toBe(200)
+    const acknowledged = (await acknowledgedResponse.json()) as AlertDto
+    expect(acknowledged).toMatchObject({
+      id: target.id,
+      status: 'acknowledged',
+      acknowledgedBy: DEMO_USER_ID,
+    })
+    expect(acknowledged.acknowledgedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+
+    const createRuleResponse = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/alert-rules`,
+      {
+        method: 'POST',
+        headers: { ...auth(), 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Ops email handoff',
+          kinds: [target.kind],
+          minimumSeverity: 'info',
+          destinations: [
+            {
+              id: 'ops_email',
+              channel: 'email',
+              label: 'Ops',
+              enabled: true,
+              configRef: 'notifications/ops-email',
+            },
+          ],
+        }),
+      },
+    )
+    expect(createRuleResponse.status).toBe(201)
+    const createdRules = (await createRuleResponse.json()) as AlertRulesDto
+    const customRule = createdRules.rules.find((rule) => rule.name === 'Ops email handoff')
+    expect(customRule).toBeDefined()
+
+    const third = (await (await evaluate()).json()) as AlertsDto
+    const external = third.alerts.find(
+      (alert) => alert.ruleId === customRule!.id && alert.kind === target.kind,
+    )
+    expect(external?.deliveries).toEqual([
+      expect.objectContaining({
+        destinationId: 'ops_email',
+        channel: 'email',
+        status: 'pending',
+        detail: 'CHANNEL_ADAPTER_REQUIRED',
+      }),
+    ])
+
+    const updateResponse = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/alert-rules/${encodeURIComponent(customRule!.id)}`,
+      {
+        method: 'PATCH',
+        headers: { ...auth(), 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: false }),
+      },
+    )
+    expect(updateResponse.status).toBe(200)
+    const updatedRules = (await updateResponse.json()) as AlertRulesDto
+    expect(updatedRules.rules.find((rule) => rule.id === customRule!.id)?.enabled).toBe(false)
+
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const audit = await repo.listAudit()
+    expect(
+      audit.some((entry) => entry.action === 'alert_acknowledged' && entry.targetId === target.id),
+    ).toBe(true)
+    expect(
+      audit.some(
+        (entry) => entry.action === 'alert_rule_created' && entry.targetId === customRule!.id,
+      ),
+    ).toBe(true)
+    expect(
+      audit.some(
+        (entry) => entry.action === 'alert_rule_updated' && entry.targetId === customRule!.id,
+      ),
+    ).toBe(true)
   })
 
   it('never leaks credentials or provider identifiers', async () => {

@@ -22,6 +22,7 @@ import {
 
 export * from './anomaly'
 export * from './correlation'
+export * from './alerts'
 
 export const INSIGHT_TYPES = [
   'LEAD_TO_OUTCOME_DROP',

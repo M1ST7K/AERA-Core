@@ -8,9 +8,17 @@ import {
   formatRatio,
   useI18n,
 } from '@aera/ui'
-import type { InsightDto, InvestigationDto } from '@aera/contracts'
+import type { AlertDto, InsightDto, InvestigationDto } from '@aera/contracts'
 import { useState, type FormEvent } from 'react'
-import { useAskAera, useCreateInvestigation, useInsights, useInvestigations } from '../queries'
+import {
+  useAcknowledgeAlert,
+  useAlerts,
+  useAskAera,
+  useCreateInvestigation,
+  useInsights,
+  useInvestigations,
+  useResolveAlert,
+} from '../queries'
 import { useWorkspace } from '../state'
 import { InsightItem, PageHeader, QueryView } from './common'
 
@@ -175,6 +183,95 @@ function EvidenceValue({
   if (unit === 'money') return <>{formatMoneyMinor(value, currency, locale)}</>
   if (unit === 'ratio') return <>{formatRatio(value, locale)}</>
   return <>{formatCount(value, locale)}</>
+}
+
+function AlertsPanel() {
+  const { t, locale } = useI18n()
+  const { workspace } = useWorkspace()
+  const query = useAlerts()
+  const acknowledge = useAcknowledgeAlert()
+  const resolve = useResolveAlert()
+
+  const busy = (mutation: typeof acknowledge | typeof resolve, alert: AlertDto) =>
+    mutation.isPending && mutation.variables?.id === alert.id
+
+  return (
+    <QueryView query={query}>
+      {(data) => {
+        const active = data.alerts.filter((alert) => alert.status !== 'resolved')
+        return (
+          <section className="alerts-panel" aria-label={t('alerts.title')}>
+            <div className="alerts-panel__head">
+              <div>
+                <span>{t('alerts.eyebrow')}</span>
+                <h2>{t('alerts.title')}</h2>
+              </div>
+              <small>
+                {t('alerts.summary', { alerts: active.length, rules: data.rules.length })}
+              </small>
+            </div>
+
+            {active.length === 0 ? (
+              <p className="alerts-panel__empty">{t('alerts.empty')}</p>
+            ) : (
+              <div className="alerts-panel__list">
+                {active.map((alert) => (
+                  <article className={`alert-row alert-row--${alert.severity}`} key={alert.id}>
+                    <div className="alert-row__main">
+                      <div className="alert-row__meta">
+                        <span>{t(`alert.kind.${alert.kind}`)}</span>
+                        <span>{t(`alert.status.${alert.status}`)}</span>
+                        <time dateTime={alert.firstTriggeredAt}>
+                          {new Intl.DateTimeFormat(locale, {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          }).format(new Date(alert.firstTriggeredAt))}
+                        </time>
+                      </div>
+                      <strong>{t(alert.titleKey, alert.params)}</strong>
+                      <div className="alert-row__delivery">
+                        {alert.deliveries.map((delivery) => (
+                          <span key={delivery.destinationId}>
+                            {t(`alert.channel.${delivery.channel}`)} ·{' '}
+                            {t(`alert.delivery.${delivery.status}`)}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="alert-row__actions">
+                      {alert.status === 'open' && (
+                        <Button
+                          disabled={busy(acknowledge, alert)}
+                          onClick={() => acknowledge.mutate(alert)}
+                        >
+                          {t('alerts.acknowledge')}
+                        </Button>
+                      )}
+                      {workspace.role !== 'viewer' && alert.status !== 'resolved' && (
+                        <button
+                          className="alert-row__resolve"
+                          disabled={busy(resolve, alert)}
+                          onClick={() => resolve.mutate(alert)}
+                          type="button"
+                        >
+                          {t('alerts.resolve')}
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+            {(acknowledge.isError || resolve.isError) && (
+              <p className="alerts-panel__error" role="alert">
+                {t('errors.generic')}
+              </p>
+            )}
+          </section>
+        )
+      }}
+    </QueryView>
+  )
 }
 
 function AffectedSummary({ insight }: { insight: InsightDto }) {
@@ -478,6 +575,7 @@ export function InsightsPage() {
             </PageHeader>
 
             <AskAeraPanel />
+            <AlertsPanel />
 
             {!featured && (
               <Card>

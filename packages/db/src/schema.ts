@@ -442,6 +442,54 @@ export const investigations = pgTable(
   (t) => [index('investigations_workspace_created_idx').on(t.workspaceId, t.createdAt)],
 )
 
+export const alertRules = pgTable(
+  'alert_rules',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    kinds: jsonb('kinds').notNull(),
+    minimumSeverity: text('minimum_severity').notNull(),
+    destinations: jsonb('destinations').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [index('alert_rules_workspace_idx').on(t.workspaceId, t.createdAt)],
+)
+
+export const alerts = pgTable(
+  'alerts',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    ruleId: text('rule_id').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    kind: text('kind').notNull(),
+    sourceType: text('source_type').notNull(),
+    sourceId: text('source_id').notNull(),
+    severity: text('severity').notNull(),
+    titleKey: text('title_key').notNull(),
+    params: jsonb('params').notNull(),
+    status: text('status').notNull(),
+    firstTriggeredAt: tstz('first_triggered_at').notNull(),
+    lastTriggeredAt: tstz('last_triggered_at').notNull(),
+    occurrences: integer('occurrences').notNull().default(1),
+    acknowledgedBy: text('acknowledged_by'),
+    acknowledgedAt: tstz('acknowledged_at'),
+    resolvedAt: tstz('resolved_at'),
+    deliveries: jsonb('deliveries').notNull(),
+  },
+  (t) => [
+    uniqueIndex('alerts_fingerprint_uq').on(t.workspaceId, t.ruleId, t.fingerprint),
+    index('alerts_workspace_time_idx').on(t.workspaceId, t.lastTriggeredAt),
+  ],
+)
+
 export const recordIdentifiers = pgTable(
   'record_identifiers',
   {
@@ -588,6 +636,8 @@ export const TENANT_TABLES = [
   canonicalRecords,
   businessGraphEdges,
   investigations,
+  alertRules,
+  alerts,
   recordIdentifiers,
   dataQualityIssues,
   auditLog,

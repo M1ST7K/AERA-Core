@@ -15,6 +15,7 @@ import {
 import { buildIdentityGraph } from '@aera/identity'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { evaluateInsights, type Insight } from '@aera/insights'
+export { alertsForInsights } from '@aera/insights'
 import { analyze, type Analysis, type MetricKey } from '@aera/metrics'
 
 export * from './query'

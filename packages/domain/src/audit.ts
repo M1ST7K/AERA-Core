@@ -15,6 +15,10 @@ export const AUDIT_ACTIONS = [
   'workspace_changed',
   'reprocess_requested',
   'investigation_created',
+  'alert_rule_created',
+  'alert_rule_updated',
+  'alert_acknowledged',
+  'alert_resolved',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 

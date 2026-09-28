@@ -4,6 +4,8 @@ import {
   dataQualityIssueKey,
   assertBusinessSourceSlotAvailable,
   nextBusinessConnectionPosition,
+  type AlertInstance,
+  type AlertRule,
   type AuditEntry,
   type BusinessGraphEdge,
   type CanonicalRecord,
@@ -203,6 +205,43 @@ function toInvestigation(row: InvestigationRow): Investigation {
     createdBy: row.createdBy,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
+  }
+}
+
+function toAlertRule(row: typeof s.alertRules.$inferSelect): AlertRule {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    name: row.name,
+    enabled: row.enabled,
+    kinds: row.kinds as AlertRule['kinds'],
+    minimumSeverity: row.minimumSeverity as AlertRule['minimumSeverity'],
+    destinations: row.destinations as AlertRule['destinations'],
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }
+}
+
+function toAlert(row: typeof s.alerts.$inferSelect): AlertInstance {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    ruleId: row.ruleId,
+    fingerprint: row.fingerprint,
+    kind: row.kind as AlertInstance['kind'],
+    sourceType: row.sourceType as AlertInstance['sourceType'],
+    sourceId: row.sourceId,
+    severity: row.severity as AlertInstance['severity'],
+    titleKey: row.titleKey,
+    params: row.params as AlertInstance['params'],
+    status: row.status as AlertInstance['status'],
+    firstTriggeredAt: iso(row.firstTriggeredAt),
+    lastTriggeredAt: iso(row.lastTriggeredAt),
+    occurrences: row.occurrences,
+    acknowledgedBy: row.acknowledgedBy,
+    acknowledgedAt: isoOrNull(row.acknowledgedAt),
+    resolvedAt: isoOrNull(row.resolvedAt),
+    deliveries: row.deliveries as AlertInstance['deliveries'],
   }
 }
 
@@ -926,6 +965,87 @@ export class DrizzleTenantStore implements TenantStore {
           .where(W(s.investigations))
           .orderBy(desc(s.investigations.createdAt))
         return rows.map(toInvestigation)
+      },
+
+      async saveAlertRule(rule) {
+        rejectCrossWorkspace(workspaceId, rule.workspaceId)
+        const { workspaceId: _workspaceId, ...values } = rule
+        await db
+          .insert(s.alertRules)
+          .values({ workspaceId, ...values })
+          .onConflictDoUpdate({
+            target: s.alertRules.id,
+            set: {
+              name: rule.name,
+              enabled: rule.enabled,
+              kinds: rule.kinds,
+              minimumSeverity: rule.minimumSeverity,
+              destinations: rule.destinations,
+              updatedAt: rule.updatedAt,
+            },
+            setWhere: W(s.alertRules),
+          })
+      },
+      async getAlertRule(id) {
+        const [row] = await db
+          .select()
+          .from(s.alertRules)
+          .where(and(W(s.alertRules), eq(s.alertRules.id, id)))
+          .limit(1)
+        return row ? toAlertRule(row) : undefined
+      },
+      async listAlertRules() {
+        const rows = await db
+          .select()
+          .from(s.alertRules)
+          .where(W(s.alertRules))
+          .orderBy(asc(s.alertRules.createdAt))
+        return rows.map(toAlertRule)
+      },
+      async saveAlert(alert) {
+        rejectCrossWorkspace(workspaceId, alert.workspaceId)
+        const { workspaceId: _workspaceId, ...values } = alert
+        const [row] = await db
+          .insert(s.alerts)
+          .values({ workspaceId, ...values })
+          .onConflictDoNothing({ target: s.alerts.id })
+          .returning()
+        if (row) return toAlert(row)
+        const existing = await repo.getAlert(alert.id)
+        if (!existing) throw new Error('Alert save failed')
+        return existing
+      },
+      async getAlert(id) {
+        const [row] = await db
+          .select()
+          .from(s.alerts)
+          .where(and(W(s.alerts), eq(s.alerts.id, id)))
+          .limit(1)
+        return row ? toAlert(row) : undefined
+      },
+      async listAlerts() {
+        const rows = await db
+          .select()
+          .from(s.alerts)
+          .where(W(s.alerts))
+          .orderBy(desc(s.alerts.lastTriggeredAt))
+        return rows.map(toAlert)
+      },
+      async acknowledgeAlert(id, actorId, at) {
+        const [row] = await db
+          .update(s.alerts)
+          .set({ status: 'acknowledged', acknowledgedBy: actorId, acknowledgedAt: at })
+          .where(and(W(s.alerts), eq(s.alerts.id, id)))
+          .returning()
+        return row ? toAlert(row) : undefined
+      },
+      async resolveAlert(id, _actorId, at) {
+        const [row] = await db
+          .update(s.alerts)
+          .set({ status: 'resolved', resolvedAt: at })
+          .where(and(W(s.alerts), eq(s.alerts.id, id)))
+          .returning()
+        return row ? toAlert(row) : undefined
       },
 
       async upsertDataQualityIssue(input: DataQualityInput, at: string) {

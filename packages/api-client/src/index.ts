@@ -5,6 +5,11 @@ import type {
   AnalyticsQueryResultDto,
   AskAeraRequestDto,
   AskAeraResponseDto,
+  AlertDto,
+  AlertRulesDto,
+  AlertsDto,
+  CreateAlertRuleDto,
+  UpdateAlertRuleDto,
   ApiErrorDto,
   AuthConfigDto,
   AuthSessionDto,
@@ -198,6 +203,27 @@ export function createApiClient(options: ApiClientOptions) {
       ),
     createInvestigation: (workspaceId: string, body: CreateInvestigationDto) =>
       request<InvestigationDto>(`${ws(workspaceId)}/investigations`, post(body)),
+    alertRules: (workspaceId: string) => request<AlertRulesDto>(`${ws(workspaceId)}/alert-rules`),
+    createAlertRule: (workspaceId: string, body: CreateAlertRuleDto) =>
+      request<AlertRulesDto>(`${ws(workspaceId)}/alert-rules`, post(body)),
+    updateAlertRule: (workspaceId: string, ruleId: string, body: UpdateAlertRuleDto) =>
+      request<AlertRulesDto>(`${ws(workspaceId)}/alert-rules/${encodeURIComponent(ruleId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    alerts: (workspaceId: string) => request<AlertsDto>(`${ws(workspaceId)}/alerts`),
+    evaluateAlerts: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<AlertsDto>(`${ws(workspaceId)}/alerts/evaluate${query(p)}`, post({})),
+    acknowledgeAlert: (workspaceId: string, alertId: string) =>
+      request<AlertDto>(
+        `${ws(workspaceId)}/alerts/${encodeURIComponent(alertId)}/acknowledge`,
+        post({}),
+      ),
+    resolveAlert: (workspaceId: string, alertId: string) =>
+      request<AlertDto>(
+        `${ws(workspaceId)}/alerts/${encodeURIComponent(alertId)}/resolve`,
+        post({}),
+      ),
     startIntegrationOAuth: (workspaceId: string, providerKey: string) =>
       request<OAuthStartDto>(
         `${ws(workspaceId)}/integrations/${encodeURIComponent(providerKey)}/oauth/start`,

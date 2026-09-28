@@ -1,4 +1,5 @@
 import type {
+  AlertDto,
   AskAeraRequestDto,
   ConnectionsDto,
   InsightDto,
@@ -73,6 +74,32 @@ export function useInsights() {
   return useQuery({
     queryKey: ['insights', workspace.id, days],
     queryFn: () => api.insights(workspace.id, { days }),
+  })
+}
+
+export function useAlerts() {
+  const { workspace, days } = useWorkspace()
+  return useQuery({
+    queryKey: ['alerts', workspace.id, days],
+    queryFn: () => api.evaluateAlerts(workspace.id, { days }),
+  })
+}
+
+export function useAcknowledgeAlert() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (alert: AlertDto) => api.acknowledgeAlert(workspace.id, alert.id),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['alerts', workspace.id] }),
+  })
+}
+
+export function useResolveAlert() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (alert: AlertDto) => api.resolveAlert(workspace.id, alert.id),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['alerts', workspace.id] }),
   })
 }
 

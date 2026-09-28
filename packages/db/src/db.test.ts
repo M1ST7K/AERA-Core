@@ -1,6 +1,8 @@
 import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
+  alertRules,
+  alerts,
   canonicalRecords,
   connections,
   createPgliteDb,
@@ -148,6 +150,37 @@ describe('@aera/db migrations', () => {
     await expect(
       db.insert(dashboardLayouts).values({ ...base, userId: 'user_a' }),
     ).rejects.toThrow()
+  })
+
+  it('enforces workspace-scoped alert fingerprints for durable deduplication', async () => {
+    await db.insert(alertRules).values({
+      id: 'rule_a',
+      workspaceId: 'ws_a',
+      name: 'Default alerts',
+      enabled: true,
+      kinds: ['revenue'],
+      minimumSeverity: 'warning',
+      destinations: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+    const row = {
+      workspaceId: 'ws_a',
+      ruleId: 'rule_a',
+      fingerprint: 'rule_a:REVENUE_DROP:metric:verified_paid_revenue:active',
+      kind: 'revenue',
+      sourceType: 'insight',
+      sourceId: 'runtime-1',
+      severity: 'warning',
+      titleKey: 'insight.revenueDrop',
+      params: { percent: 20 },
+      status: 'open',
+      firstTriggeredAt: now,
+      lastTriggeredAt: now,
+      deliveries: [],
+    }
+    await db.insert(alerts).values({ id: 'alert_a', ...row })
+    await expect(db.insert(alerts).values({ id: 'alert_b', ...row })).rejects.toThrow()
   })
 
   it('money stays in integer minor units', async () => {
