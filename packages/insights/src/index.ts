@@ -13,12 +13,16 @@ import {
   type TrustClass,
 } from '@aera/domain'
 import { STALE_AFTER_SECONDS, type Analysis, type MetricKey } from '@aera/metrics'
+import { detectLatestPointAnomaly, type TimeSeriesPoint } from './anomaly'
+
+export * from './anomaly'
 
 export const INSIGHT_TYPES = [
   'LEAD_TO_OUTCOME_DROP',
   'OUTCOME_COMPLETION_DROP',
   'CANCELLATION_SPIKE',
   'REVENUE_DROP',
+  'REVENUE_ANOMALY',
   'AVERAGE_VALUE_DROP',
   'SOURCE_QUALITY_GAP',
   'ATTRIBUTION_COVERAGE_LOW',
@@ -54,6 +58,11 @@ export type Insight = {
   affected: Array<{ kind: 'connection' | 'channel' | 'metric'; id: string }>
   nextView: 'funnel' | 'sources' | 'revenue' | 'data-quality' | 'integrations'
   calculationVersion: number
+  anomaly?: {
+    detectorType: 'median_mad'
+    observedAt: string
+    dimensions: Record<string, string>
+  }
 }
 
 export type InsightContext = {
@@ -74,6 +83,45 @@ export type InsightRule = {
 
 const RULES_VERSION = 1
 const RELATIVE_DROP = 0.1
+
+const utcDay = (date: Date) => date.toISOString().slice(0, 10)
+
+const nextUtcDay = (day: string) => {
+  const date = new Date(`${day}T00:00:00.000Z`)
+  date.setUTCDate(date.getUTCDate() + 1)
+  return utcDay(date)
+}
+
+function completeRevenueDays({ current, comparison, now }: InsightContext): TimeSeriesPoint[] {
+  const currentMetric = current.metrics.verified_paid_revenue
+  const comparisonMetric = comparison.metrics.verified_paid_revenue
+  if (
+    currentMetric.availability === 'unavailable' ||
+    comparisonMetric.availability === 'unavailable' ||
+    currentMetric.value === null ||
+    comparisonMetric.value === null
+  )
+    return []
+
+  const completeThrough = Math.min(
+    Date.parse(current.period.to),
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  )
+  if (!Number.isFinite(completeThrough) || completeThrough <= Date.parse(current.period.from))
+    return []
+
+  const targetDay = utcDay(new Date(completeThrough - 1))
+  if (targetDay < current.period.from.slice(0, 10)) return []
+
+  const values = new Map<string, number>()
+  for (const point of [...comparison.revenue.daily, ...current.revenue.daily])
+    values.set(point.date, point.verifiedPaid)
+
+  const result: TimeSeriesPoint[] = []
+  for (let day = comparison.period.from.slice(0, 10); day <= targetDay; day = nextUtcDay(day))
+    result.push({ at: day, value: values.get(day) ?? 0 })
+  return result
+}
 
 const change = (current: number | null, previous: number | null) =>
   current === null || previous === null || previous === 0 ? null : (current - previous) / previous
@@ -129,6 +177,51 @@ function comparisonRule(
 }
 
 export const INSIGHT_RULES: InsightRule[] = [
+  {
+    key: 'REVENUE_ANOMALY',
+    requiredMetrics: ['verified_paid_revenue'],
+    evaluate(ctx) {
+      const anomaly = detectLatestPointAnomaly(completeRevenueDays(ctx))
+      if (!anomaly) return null
+      const currentMetric = ctx.current.metrics.verified_paid_revenue
+      const comparisonMetric = ctx.comparison.metrics.verified_paid_revenue
+      return {
+        id: `REVENUE_ANOMALY:${anomaly.at}`,
+        type: 'REVENUE_ANOMALY',
+        severity:
+          Math.abs(anomaly.relativeDeviation) >= 0.5 || (anomaly.robustScore ?? 0) >= 8
+            ? 'critical'
+            : 'warning',
+        trust: weakestTrust(currentMetric, comparisonMetric),
+        titleKey:
+          anomaly.direction === 'high' ? 'insight.revenueAnomalyHigh' : 'insight.revenueAnomalyLow',
+        params: {
+          percent: Math.round(Math.abs(anomaly.relativeDeviation) * 100),
+          date: anomaly.at,
+        },
+        magnitude: anomaly.relativeDeviation,
+        evidence: [
+          {
+            metricKey: 'verified_paid_revenue',
+            current: anomaly.value,
+            comparison: anomaly.baseline,
+            unit: 'money',
+            note: `median_baseline:${anomaly.sampleSize};robust_score:${anomaly.robustScore?.toFixed(2) ?? 'constant'};confidence:${anomaly.confidence}`,
+          },
+        ],
+        period: ctx.current.period,
+        comparisonPeriod: ctx.comparison.period,
+        affected: [{ kind: 'metric', id: 'verified_paid_revenue' }],
+        nextView: 'revenue',
+        calculationVersion: 1,
+        anomaly: {
+          detectorType: 'median_mad',
+          observedAt: anomaly.at,
+          dimensions: { scope: 'workspace', metric: 'verified_paid_revenue' },
+        },
+      }
+    },
+  },
   comparisonRule('REVENUE_DROP', 'verified_paid_revenue', {
     direction: 'drop',
     threshold: RELATIVE_DROP,

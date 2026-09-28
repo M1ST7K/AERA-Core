@@ -197,6 +197,10 @@ export const ru = {
   'map.signalSeverity': 'Критичность',
   'map.signalEndedAt': 'Время завершения',
   'insight.revenueDrop': 'Оплаченная выручка снизилась на {percent}%',
+  'insight.revenueAnomalyHigh':
+    'Дневная оплаченная выручка {date} выше обычного уровня на {percent}%',
+  'insight.revenueAnomalyLow':
+    'Дневная оплаченная выручка {date} ниже обычного уровня на {percent}%',
   'insight.leadToOutcomeDrop': 'Конверсия обращений снизилась на {percent}%',
   'insight.completionDrop': 'Доля завершённых сделок снизилась на {percent}%',
   'insight.averageValueDrop': 'Средний чек снизился на {percent}%',
