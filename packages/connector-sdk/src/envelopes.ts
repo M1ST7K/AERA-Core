@@ -3,6 +3,7 @@ import type {
   CanonicalType,
   IdentityMethod,
   Money,
+  OperationalSignalAttributes,
   PaymentDirection,
   WebSessionEntity,
 } from '@aera/domain'
@@ -73,7 +74,9 @@ type AttributesFor<T extends CanonicalType> = T extends 'customer'
         : T extends 'web_session'
           ? Pick<WebSessionEntity, 'utm' | 'clickIds'> &
               Partial<Pick<WebSessionEntity, 'landingPage' | 'referrer' | 'analyticsClientId'>>
-          : { displayLabel: string }
+          : T extends 'operational_signal'
+            ? OperationalSignalAttributes
+            : { displayLabel: string }
 
 type EnvelopeBase = {
   workspaceId: string

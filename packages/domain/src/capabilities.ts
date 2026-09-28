@@ -16,6 +16,8 @@ export type ConnectorCapabilities = {
   locations: boolean
   /** Website sessions/touchpoints (tracking or analytics sources). */
   webSessions: boolean
+  /** Deployments, incidents and telemetry metric observations from technical sources. */
+  operationalSignals: boolean
 
   expectedValue: boolean
   verifiedRevenue: boolean
@@ -48,6 +50,7 @@ export const NO_CAPABILITIES: ConnectorCapabilities = {
   staff: false,
   locations: false,
   webSessions: false,
+  operationalSignals: false,
   expectedValue: false,
   verifiedRevenue: false,
   webhooks: false,

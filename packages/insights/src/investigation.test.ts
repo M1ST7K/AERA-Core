@@ -157,4 +157,73 @@ describe('investigation builder', () => {
     expect(investigation.hypotheses).toEqual([])
     expect(investigation.recommendations).toEqual(['inspect_revenue'])
   })
+
+  it('records technical events in the same period as low-confidence temporal correlations', () => {
+    const insight: Insight = {
+      id: 'REVENUE_DROP:2026-09-27',
+      type: 'REVENUE_DROP',
+      severity: 'warning',
+      trust: 'VERIFIED',
+      titleKey: 'insight.revenueDrop',
+      params: { percent: 20 },
+      magnitude: -0.2,
+      evidence: [
+        {
+          metricKey: 'verified_paid_revenue',
+          current: 800,
+          comparison: 1000,
+          unit: 'money',
+        },
+      ],
+      period,
+      comparisonPeriod: comparison,
+      affected: [{ kind: 'metric', id: 'verified_paid_revenue' }],
+      nextView: 'revenue',
+      calculationVersion: 1,
+    }
+    const signal: CanonicalRecord = {
+      ...record('signal-1', 'conn_observability', 'operational_signal'),
+      occurredAt: '2026-09-27T12:00:00.000Z',
+      updatedAt: '2026-09-27T12:00:00.000Z',
+      attributes: {
+        kind: 'metric',
+        signalKey: 'payment_api_latency',
+        unit: 'milliseconds',
+        value: 420,
+        baselineValue: 100,
+        changeRatio: 3.2,
+        service: 'payments',
+        environment: 'production',
+        severity: 'critical',
+      },
+    }
+
+    const investigation = buildInvestigation({
+      id: 'inv-technical',
+      workspaceId: 'ws',
+      insight,
+      current: current(),
+      records: [signal],
+      graphEdges: [],
+      createdBy: 'user-1',
+      now: new Date(AT),
+    })
+
+    expect(investigation.evidence).toContainEqual(
+      expect.objectContaining({
+        kind: 'operational_signal',
+        signalKey: 'payment_api_latency',
+        connectionId: 'conn_observability',
+      }),
+    )
+    expect(investigation.hypotheses).toEqual([
+      {
+        key: 'technical_signal_in_window:payment_api_latency',
+        interpretation: 'temporal_correlation',
+        confidence: 'low',
+        evidenceIndexes: [0, 1],
+      },
+    ])
+    expect(investigation.recommendations).toEqual(['inspect_revenue', 'inspect_integrations'])
+  })
 })

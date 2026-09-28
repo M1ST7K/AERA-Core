@@ -3771,6 +3771,91 @@ button.source-type:not(:disabled):hover {
   line-height: 1.45;
 }
 
+.investigation-action {
+  margin-top: 16px;
+}
+
+.investigation-action > [role='alert'] {
+  margin-left: 10px;
+  color: var(--aera-danger);
+  font-size: 11px;
+}
+
+.investigation-panel {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid #dbe5f7;
+  border-radius: 12px;
+  background: rgba(246, 249, 255, 0.9);
+}
+
+.investigation-panel__summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.investigation-panel__summary strong {
+  font-size: 12px;
+}
+
+.investigation-panel__summary span,
+.investigation-panel__caveat {
+  color: var(--aera-muted);
+  font-size: 10.5px;
+}
+
+.investigation-panel__caveat {
+  margin: 8px 0 0;
+  line-height: 1.5;
+}
+
+.investigation-signals {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.investigation-signal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.investigation-signal > div:first-child {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.investigation-signal > div:first-child strong {
+  overflow: hidden;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.investigation-signal span,
+.investigation-signal time,
+.investigation-signal__value small {
+  color: var(--aera-muted);
+  font-size: 9.5px;
+}
+
+.investigation-signal__value {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 680;
+}
+
 /* Funnel diagnostic derived from actual stage conversion. */
 .funnel-leakage {
   display: flex;

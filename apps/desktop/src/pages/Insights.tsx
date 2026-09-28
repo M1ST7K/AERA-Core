@@ -1,4 +1,5 @@
 import {
+  Button,
   Card,
   EmptyState,
   channelLabel,
@@ -7,8 +8,9 @@ import {
   formatRatio,
   useI18n,
 } from '@aera/ui'
-import type { InsightDto } from '@aera/contracts'
-import { useInsights } from '../queries'
+import type { InsightDto, InvestigationDto } from '@aera/contracts'
+import { useState } from 'react'
+import { useCreateInvestigation, useInsights } from '../queries'
 import { useWorkspace } from '../state'
 import { InsightItem, PageHeader, QueryView } from './common'
 
@@ -79,6 +81,83 @@ function InsightEvidence({ insight, currency }: { insight: InsightDto; currency:
   )
 }
 
+function InvestigationPanel({ investigation }: { investigation: InvestigationDto }) {
+  const { t, locale } = useI18n()
+  const signals = investigation.evidence.filter(
+    (item): item is Extract<InvestigationDto['evidence'][number], { kind: 'operational_signal' }> =>
+      item.kind === 'operational_signal',
+  )
+
+  return (
+    <div className="investigation-panel" aria-live="polite">
+      <div className="investigation-panel__summary">
+        <strong>{t('investigations.created')}</strong>
+        <span>
+          {t('investigations.confidence')}:{' '}
+          {t(`investigations.confidence.${investigation.confidence}`)}
+        </span>
+      </div>
+      {investigation.hypotheses.length > 0 && (
+        <p className="investigation-panel__caveat">{t('investigations.temporalCaveat')}</p>
+      )}
+      {signals.length > 0 && (
+        <div className="investigation-signals">
+          {signals.map((signal) => (
+            <div className="investigation-signal" key={signal.recordId}>
+              <div>
+                <strong>{signal.signalKey}</strong>
+                <span>
+                  {[signal.service, signal.environment].filter(Boolean).join(' · ') ||
+                    t('investigations.technicalSource')}
+                </span>
+              </div>
+              <div className="investigation-signal__value">
+                {signal.value === null
+                  ? '—'
+                  : new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(
+                      signal.value,
+                    )}
+                <small>{t(`operationalUnit.${signal.unit}`)}</small>
+              </div>
+              <time dateTime={signal.occurredAt}>
+                {new Intl.DateTimeFormat(locale, {
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                }).format(new Date(signal.occurredAt))}
+              </time>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function InvestigationAction({ insight }: { insight: InsightDto }) {
+  const { t } = useI18n()
+  const mutation = useCreateInvestigation()
+  const [investigation, setInvestigation] = useState<InvestigationDto | null>(null)
+
+  return (
+    <div className="investigation-action">
+      <Button
+        type="button"
+        variant="secondary"
+        disabled={mutation.isPending}
+        onClick={() =>
+          mutation.mutate(insight, {
+            onSuccess: setInvestigation,
+          })
+        }
+      >
+        {mutation.isPending ? t('investigations.creating') : t('investigations.create')}
+      </Button>
+      {mutation.isError && <span role="alert">{t('errors.generic')}</span>}
+      {investigation && <InvestigationPanel investigation={investigation} />}
+    </div>
+  )
+}
+
 export function InsightsPage() {
   const { t } = useI18n()
   const { workspace } = useWorkspace()
@@ -108,6 +187,7 @@ export function InsightsPage() {
                 <InsightItem insight={featured} />
                 <AffectedSummary insight={featured} />
                 <InsightEvidence insight={featured} currency={workspace.baseCurrency} />
+                <InvestigationAction insight={featured} />
               </article>
             )}
 
@@ -121,6 +201,7 @@ export function InsightsPage() {
                     <InsightItem insight={insight} />
                     <AffectedSummary insight={insight} />
                     <InsightEvidence insight={insight} currency={workspace.baseCurrency} />
+                    <InvestigationAction insight={insight} />
                   </article>
                 ))}
               </section>

@@ -1,6 +1,7 @@
 import type { BusinessGraphRelation, IdentityMethod } from './identity'
 import type { DataQualitySeverity } from './data-quality'
 import type { MetricProvenance, MetricUnit, Period, TrustClass } from './metrics'
+import type { OperationalSignalKind, OperationalSignalUnit } from './entities'
 
 export const INVESTIGATION_STATUSES = ['open', 'resolved', 'dismissed'] as const
 export type InvestigationStatus = (typeof INVESTIGATION_STATUSES)[number]
@@ -35,6 +36,23 @@ export type InvestigationEvidence =
       code: string
       severity: DataQualitySeverity
       connectionId: string | null
+    }
+  | {
+      kind: 'operational_signal'
+      recordId: string
+      connectionId: string
+      signalKind: OperationalSignalKind
+      signalKey: string
+      unit: OperationalSignalUnit
+      value: number | null
+      baselineValue: number | null
+      changeRatio: number | null
+      service: string | null
+      environment: string | null
+      deploymentVersion: string | null
+      severity: 'info' | 'warning' | 'critical' | null
+      occurredAt: string
+      endedAt: string | null
     }
 
 export type InvestigationHypothesis = {

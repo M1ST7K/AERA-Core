@@ -480,6 +480,48 @@ export function buildInvestigation(input: {
       validFrom: edge.validFrom,
     }))
 
+  const operationalEvidence: Array<
+    Extract<Investigation['evidence'][number], { kind: 'operational_signal' }>
+  > = input.records
+    .filter(
+      (record) =>
+        record.canonicalType === 'operational_signal' &&
+        !record.deleted &&
+        record.occurredAt < insight.period.to &&
+        (record.attributes.endedAt ?? record.occurredAt) >= insight.period.from &&
+        record.attributes.kind !== undefined &&
+        record.attributes.signalKey !== undefined &&
+        record.attributes.unit !== undefined,
+    )
+    .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.id.localeCompare(b.id))
+    .slice(0, 20)
+    .map((record) => ({
+      kind: 'operational_signal' as const,
+      recordId: record.id,
+      connectionId: record.connectionId,
+      signalKind: record.attributes.kind!,
+      signalKey: record.attributes.signalKey!,
+      unit: record.attributes.unit!,
+      value: record.attributes.value ?? null,
+      baselineValue: record.attributes.baselineValue ?? null,
+      changeRatio: record.attributes.changeRatio ?? null,
+      service: record.attributes.service ?? null,
+      environment: record.attributes.environment ?? null,
+      deploymentVersion: record.attributes.deploymentVersion ?? null,
+      severity: record.attributes.severity ?? null,
+      occurredAt: record.occurredAt,
+      endedAt: record.attributes.endedAt ?? null,
+    }))
+
+  const evidence = [...metricEvidence, ...graphEvidence, ...operationalEvidence]
+  const operationalStart = metricEvidence.length + graphEvidence.length
+  const hypotheses: Investigation['hypotheses'] = operationalEvidence.map((item, index) => ({
+    key: `technical_signal_in_window:${item.signalKey}`,
+    interpretation: 'temporal_correlation',
+    confidence: 'low',
+    evidenceIndexes: [...(metricEvidence.length > 0 ? [0] : []), operationalStart + index],
+  }))
+
   const primary = primaryMetricKey ? current.metrics[primaryMetricKey] : undefined
   const firstEvidence = insight.evidence[0]
   const observedDelta =
@@ -501,9 +543,9 @@ export function buildInvestigation(input: {
     period: insight.period,
     comparisonPeriod: insight.comparisonPeriod,
     primaryMetricKey,
-    evidence: [...metricEvidence, ...graphEvidence],
-    // Graph linkage is evidence of a relationship, not proof of causality.
-    hypotheses: [],
+    evidence,
+    // A shared time window is a candidate correlation only, never proof of causality.
+    hypotheses,
     confidence: INVESTIGATION_CONFIDENCE_BY_TRUST[insight.trust],
     estimatedImpact:
       observedDelta === null || !primary
@@ -516,7 +558,12 @@ export function buildInvestigation(input: {
             ...(primary.currency ? { currency: primary.currency } : {}),
             method: 'observed_delta',
           },
-    recommendations: [INVESTIGATION_RECOMMENDATION[insight.nextView]],
+    recommendations: [
+      INVESTIGATION_RECOMMENDATION[insight.nextView],
+      ...(operationalEvidence.length > 0 && insight.nextView !== 'integrations'
+        ? (['inspect_integrations'] as const)
+        : []),
+    ],
     createdBy: input.createdBy,
     createdAt,
     updatedAt: createdAt,

@@ -1,4 +1,9 @@
-import type { ConnectionsDto, SyncUiState, UpdateDashboardLayoutDto } from '@aera/contracts'
+import type {
+  ConnectionsDto,
+  InsightDto,
+  SyncUiState,
+  UpdateDashboardLayoutDto,
+} from '@aera/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { useWorkspace } from './state'
@@ -67,6 +72,19 @@ export function useInsights() {
   return useQuery({
     queryKey: ['insights', workspace.id, days],
     queryFn: () => api.insights(workspace.id, { days }),
+  })
+}
+
+export function useCreateInvestigation() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (insight: InsightDto) =>
+      api.createInvestigation(workspace.id, {
+        insightId: insight.id,
+        period: insight.period,
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['investigations', workspace.id] }),
   })
 }
 

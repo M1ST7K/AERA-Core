@@ -11,6 +11,7 @@ export const CANONICAL_TYPES = [
   'staff_member',
   'location',
   'web_session',
+  'operational_signal',
 ] as const
 export type CanonicalType = (typeof CANONICAL_TYPES)[number]
 
@@ -37,6 +38,7 @@ export const CAPABILITY_FOR_TYPE: Record<
   staff_member: 'staff',
   location: 'locations',
   web_session: 'webSessions',
+  operational_signal: 'operationalSignals',
 }
 
 export const OUTCOME_STATES = [
@@ -125,13 +127,51 @@ export type WebSessionEntity = EntityBase & {
   analyticsClientId?: string
 }
 
+export const OPERATIONAL_SIGNAL_KINDS = ['metric', 'deployment', 'incident'] as const
+export type OperationalSignalKind = (typeof OPERATIONAL_SIGNAL_KINDS)[number]
+
+export const OPERATIONAL_SIGNAL_UNITS = [
+  'ratio',
+  'milliseconds',
+  'count',
+  'bytes',
+  'event',
+] as const
+export type OperationalSignalUnit = (typeof OPERATIONAL_SIGNAL_UNITS)[number]
+
+export type OperationalSignalAttributes = {
+  kind: OperationalSignalKind
+  /** Provider-agnostic key such as error_rate, latency_ms, availability, deployment or incident. */
+  signalKey: string
+  unit: OperationalSignalUnit
+  value?: number
+  baselineValue?: number
+  changeRatio?: number
+  service?: string
+  environment?: string
+  deploymentVersion?: string
+  severity?: 'info' | 'warning' | 'critical'
+  endedAt?: string
+}
+
+export type OperationalSignalEntity = EntityBase &
+  OperationalSignalAttributes & {
+    type: 'operational_signal'
+  }
+
 export type ReferenceEntity = EntityBase & {
   type: 'product_or_service' | 'staff_member' | 'location'
   displayLabel: string
 }
 
 export type CanonicalEntity =
-  CustomerEntity | LeadEntity | OutcomeEntity | PaymentEntity | WebSessionEntity | ReferenceEntity
+  | CustomerEntity
+  | LeadEntity
+  | OutcomeEntity
+  | PaymentEntity
+  | WebSessionEntity
+  | OperationalSignalEntity
+  | ReferenceEntity
 
 /** Blueprint §105: one provider record maps to exactly one canonical record per connection. */
 export type ExternalEntityReference = {

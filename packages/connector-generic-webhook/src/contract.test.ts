@@ -2,11 +2,13 @@ import {
   AERA_SIGNATURE_HEADER,
   AERA_TIMESTAMP_HEADER,
   signWebhookBody,
+  createRawEnvelope,
   type ConnectorContext,
   type RawConnectorEvent,
   type WebhookRequest,
 } from '@aera/connector-sdk'
 import { describeConnectorContract } from '@aera/connector-testkit'
+import { describe, expect, it } from 'vitest'
 import { createGenericWebhookConnector, type GenericEvent } from './index'
 
 const secret = 'whsec_generic'
@@ -97,4 +99,51 @@ describeConnectorContract('generic-webhook', async () => {
       }),
     },
   }
+})
+
+describe('generic operational signals', () => {
+  it('normalizes minimized technical evidence without provider-specific fields', async () => {
+    const connector = createGenericWebhookConnector({ entityTypes: ['operational_signal'] })
+    const event = sample('operational_signal', 'signal-1', {
+      kind: 'metric',
+      signal_key: 'payment_api_latency',
+      unit: 'milliseconds',
+      value: 420,
+      baseline_value: 100,
+      change_ratio: 3.2,
+      service: 'payments',
+      environment: 'production',
+      severity: 'critical',
+    })
+    const envelope = createRawEnvelope({
+      id: 'raw-1',
+      workspaceId: 'ws',
+      connectionId: 'conn',
+      providerKey: connector.key,
+      providerVersion: connector.version,
+      connectorVersion: connector.version,
+      mappingVersion: null,
+      event,
+      receivedAt: now.toISOString(),
+    })
+
+    const normalized = await connector.normalize({ envelope, payload: event.payload })
+
+    expect(normalized).toEqual([
+      expect.objectContaining({
+        canonicalType: 'operational_signal',
+        attributes: {
+          kind: 'metric',
+          signalKey: 'payment_api_latency',
+          unit: 'milliseconds',
+          value: 420,
+          baselineValue: 100,
+          changeRatio: 3.2,
+          service: 'payments',
+          environment: 'production',
+          severity: 'critical',
+        },
+      }),
+    ])
+  })
 })

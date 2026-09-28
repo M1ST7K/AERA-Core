@@ -22,6 +22,7 @@ export const GENERIC_ENTITY_TYPES = [
   'booking',
   'order',
   'payment',
+  'operational_signal',
 ] as const
 export type GenericEntityType = (typeof GENERIC_ENTITY_TYPES)[number]
 
@@ -199,6 +200,56 @@ export function createGenericWebhookConnector(options: {
                     ? 'refunded'
                     : 'payment_recorded',
               relations: { ...(customer ? { customer } : {}), ...(outcome ? { outcome } : {}) },
+              presentFields,
+            }),
+          ]
+        }
+        case 'operational_signal': {
+          const kind = readString(payload, 'kind')
+          const signalKey = readString(payload, 'signal_key')
+          const unit = readString(payload, 'unit')
+          if (
+            !kind ||
+            !['metric', 'deployment', 'incident'].includes(kind) ||
+            !signalKey ||
+            !unit ||
+            !['ratio', 'milliseconds', 'count', 'bytes', 'event'].includes(unit)
+          )
+            throw new ConnectorError(
+              'MAPPING_INVALID',
+              'Operational signal requires a supported kind, signal_key and unit',
+            )
+          const value = readNumber(payload, 'value')
+          const baselineValue = readNumber(payload, 'baseline_value')
+          const changeRatio = readNumber(payload, 'change_ratio')
+          const severity = readString(payload, 'severity')
+          const endedAt = readString(payload, 'ended_at')
+          if (endedAt && Number.isNaN(Date.parse(endedAt)))
+            throw new ConnectorError('MAPPING_INVALID', 'Operational signal ended_at is invalid')
+          return [
+            buildEnvelope(envelope, {
+              canonicalType: 'operational_signal',
+              attributes: {
+                kind: kind as 'metric' | 'deployment' | 'incident',
+                signalKey,
+                unit: unit as 'ratio' | 'milliseconds' | 'count' | 'bytes' | 'event',
+                ...(value !== undefined ? { value } : {}),
+                ...(baselineValue !== undefined ? { baselineValue } : {}),
+                ...(changeRatio !== undefined ? { changeRatio } : {}),
+                ...(readString(payload, 'service')
+                  ? { service: readString(payload, 'service')! }
+                  : {}),
+                ...(readString(payload, 'environment')
+                  ? { environment: readString(payload, 'environment')! }
+                  : {}),
+                ...(readString(payload, 'deployment_version')
+                  ? { deploymentVersion: readString(payload, 'deployment_version')! }
+                  : {}),
+                ...(severity && ['info', 'warning', 'critical'].includes(severity)
+                  ? { severity: severity as 'info' | 'warning' | 'critical' }
+                  : {}),
+                ...(endedAt ? { endedAt } : {}),
+              },
               presentFields,
             }),
           ]
