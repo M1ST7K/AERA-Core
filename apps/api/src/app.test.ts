@@ -11,6 +11,7 @@ import { defineConnector } from '@aera/connector-sdk'
 import { IntegrationRuntime } from '@aera/integration-runtime'
 import { DEMO_CONNECTIONS, DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import type {
+  AskAeraResponseDto,
   AnalyticsQueryResultDto,
   ConnectionsDto,
   DashboardDto,
@@ -568,6 +569,42 @@ describe('api: dashboard and analytics', () => {
         })
       ).status,
     ).toBe(422)
+  })
+
+  it('answers grounded Ask AERA questions and refuses unsupported claims', async () => {
+    const ask = (question: string) =>
+      ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/ask`, {
+        method: 'POST',
+        headers: { ...auth(), 'content-type': 'application/json' },
+        body: JSON.stringify({ question, days: 30 }),
+      })
+
+    const answeredResponse = await ask('Какая оплаченная выручка по каналам?')
+    expect(answeredResponse.status).toBe(200)
+    const answered = (await answeredResponse.json()) as AskAeraResponseDto
+    expect(answered.status).toBe('answered')
+    expect(answered.plan).toEqual({
+      intent: 'metric_lookup',
+      metricKey: 'verified_paid_revenue',
+      dimensions: ['acquisition_channel'],
+    })
+    expect(answered.evidence?.metric.value).not.toBeNull()
+    expect(answered.evidence?.data.length).toBeGreaterThan(0)
+    expect(answered.citations[0]).toMatchObject({
+      metricKey: 'verified_paid_revenue',
+      availability: 'available',
+    })
+    expect(JSON.stringify(answered)).not.toMatch(/payload|accessToken|secret/i)
+
+    const unsupported = (await (
+      await ask('Почему клиенты любят наш бренд?')
+    ).json()) as AskAeraResponseDto
+    expect(unsupported).toMatchObject({
+      status: 'unsupported',
+      evidence: null,
+      citations: [],
+      warnings: ['QUESTION_NOT_UNDERSTOOD'],
+    })
   })
 
   it('exposes the persisted tenant-scoped business graph without provider payload identifiers', async () => {

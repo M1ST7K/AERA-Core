@@ -18,6 +18,7 @@ import { evaluateInsights, type Insight } from '@aera/insights'
 import { analyze, type Analysis, type MetricKey } from '@aera/metrics'
 
 export * from './query'
+export * from './ask'
 export { buildInvestigation } from '@aera/insights'
 
 export type WorkspaceAnalysis = {

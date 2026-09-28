@@ -164,6 +164,37 @@ export type AnalyticsQueryResultDto = {
   warnings: string[]
 }
 
+export type AskAeraRequestDto = {
+  question: string
+  days?: 7 | 14 | 30 | 90
+}
+
+export type AskAeraResponseDto = {
+  status: 'answered' | 'unavailable' | 'unsupported'
+  answerKey:
+    | 'ask.answer.metric'
+    | 'ask.answer.metricByChannel'
+    | 'ask.answer.unavailable'
+    | 'ask.answer.unsupported'
+    | 'ask.answer.dimensionUnsupported'
+  params: Record<string, string | number>
+  plan: {
+    intent: 'metric_lookup' | 'unsupported'
+    metricKey: string | null
+    dimensions: Array<'acquisition_channel'>
+  }
+  evidence: AnalyticsQueryResultDto | null
+  citations: Array<{
+    metricKey: string
+    trust: TrustClass
+    availability: MetricAvailability
+    calculatedAt: string
+    dataFreshnessSeconds: number | null
+    provenance: MetricProvenance[]
+  }>
+  warnings: string[]
+}
+
 /** What the desktop shows for a source's synchronization; never an endless spinner. */
 export type SyncUiState =
   | 'queued'

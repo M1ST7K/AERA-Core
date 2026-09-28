@@ -1,4 +1,5 @@
 import type {
+  AskAeraRequestDto,
   ConnectionsDto,
   InsightDto,
   SyncUiState,
@@ -72,6 +73,14 @@ export function useInsights() {
   return useQuery({
     queryKey: ['insights', workspace.id, days],
     queryFn: () => api.insights(workspace.id, { days }),
+  })
+}
+
+export function useAskAera() {
+  const { workspace, days } = useWorkspace()
+  return useMutation({
+    mutationFn: (question: string) =>
+      api.askAera(workspace.id, { question, days } as AskAeraRequestDto),
   })
 }
 

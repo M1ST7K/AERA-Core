@@ -3,6 +3,8 @@ import type {
   ActivateRestSourceDto,
   AnalyticsQueryDto,
   AnalyticsQueryResultDto,
+  AskAeraRequestDto,
+  AskAeraResponseDto,
   ApiErrorDto,
   AuthConfigDto,
   AuthSessionDto,
@@ -184,6 +186,8 @@ export function createApiClient(options: ApiClientOptions) {
     metricCatalog: () => request<MetricCatalogDto>('/metrics/catalog'),
     analyticsQuery: (workspaceId: string, query: AnalyticsQueryDto) =>
       request<AnalyticsQueryResultDto>(`${ws(workspaceId)}/analytics/query`, post(query)),
+    askAera: (workspaceId: string, body: AskAeraRequestDto) =>
+      request<AskAeraResponseDto>(`${ws(workspaceId)}/ask`, post(body)),
     businessGraph: (workspaceId: string) =>
       request<BusinessGraphDto>(`${ws(workspaceId)}/business-graph`),
     investigations: (workspaceId: string) =>

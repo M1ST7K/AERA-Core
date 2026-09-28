@@ -10,6 +10,7 @@ import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tra
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
+  AskAeraResponseDto,
   AnalyticsQueryResultDto,
   ApiErrorDto,
   BusinessGraphDto,
@@ -51,6 +52,7 @@ import {
   AnalyticsQueryError,
   analyzeWorkspace,
   buildInvestigation,
+  planAskAera,
   queryAnalytics,
   selectHomeKpis,
   type WorkspaceAnalysis,
@@ -653,6 +655,80 @@ export function createApp(options: ApiOptions) {
         throw new HttpError(422, error.code, 'errors.validation')
       throw error
     }
+  })
+
+  app.post('/workspaces/:workspaceId/ask', async (c) => {
+    const { repo } = await access(c)
+    const body = await jsonObject(c)
+    const question = stringField(body, 'question', { max: 500 })!
+    const plan = planAskAera(question)
+    if (plan.status === 'unsupported')
+      return c.json<AskAeraResponseDto>({
+        status: 'unsupported',
+        answerKey:
+          plan.reason === 'DIMENSION_NOT_SUPPORTED'
+            ? 'ask.answer.dimensionUnsupported'
+            : 'ask.answer.unsupported',
+        params: {},
+        plan: { intent: plan.intent, metricKey: null, dimensions: [] },
+        evidence: null,
+        citations: [],
+        warnings: [plan.reason],
+      })
+
+    const workspace = await repo.getWorkspace()
+    const at = now()
+    let periods
+    try {
+      periods = parsePeriods(
+        { ...(typeof body['days'] === 'number' ? { days: String(body['days']) } : {}) },
+        at,
+        workspace.entitlements.historyDays,
+      )
+    } catch (error) {
+      if (error instanceof PeriodError)
+        throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
+      throw error
+    }
+    const analysis = await analyzeWorkspace(repo, { ...periods, now: at })
+    const result = queryAnalytics(analysis, plan)
+    const [metric] = metricsDto(analysis, [result.definition.key])
+    if (!metric) throw new Error(`Metric result missing: ${result.definition.key}`)
+    const evidence: AnalyticsQueryResultDto = {
+      definition: { ...result.definition },
+      period: analysis.current.period,
+      comparison: analysis.comparison.period,
+      metric,
+      data: result.rows,
+      warnings: result.warnings,
+    }
+    const unavailable = metric.availability === 'unavailable' || metric.value === null
+    return c.json<AskAeraResponseDto>({
+      status: unavailable ? 'unavailable' : 'answered',
+      answerKey: unavailable
+        ? 'ask.answer.unavailable'
+        : plan.dimensions.length > 0
+          ? 'ask.answer.metricByChannel'
+          : 'ask.answer.metric',
+      params: { metricKey: metric.key },
+      plan: {
+        intent: plan.intent,
+        metricKey: plan.metricKey,
+        dimensions: plan.dimensions,
+      },
+      evidence,
+      citations: [
+        {
+          metricKey: metric.key,
+          trust: metric.trust,
+          availability: metric.availability,
+          calculatedAt: metric.calculatedAt,
+          dataFreshnessSeconds: metric.dataFreshnessSeconds,
+          provenance: metric.provenance,
+        },
+      ],
+      warnings: result.warnings,
+    })
   })
 
   app.get('/workspaces/:workspaceId/business-graph', async (c) => {

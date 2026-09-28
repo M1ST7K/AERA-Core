@@ -9,10 +9,98 @@ import {
   useI18n,
 } from '@aera/ui'
 import type { InsightDto, InvestigationDto } from '@aera/contracts'
-import { useState } from 'react'
-import { useCreateInvestigation, useInsights, useInvestigations } from '../queries'
+import { useState, type FormEvent } from 'react'
+import { useAskAera, useCreateInvestigation, useInsights, useInvestigations } from '../queries'
 import { useWorkspace } from '../state'
 import { InsightItem, PageHeader, QueryView } from './common'
+
+function AskAeraPanel() {
+  const { t, locale } = useI18n()
+  const { workspace } = useWorkspace()
+  const mutation = useAskAera()
+  const [question, setQuestion] = useState('')
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    const value = question.trim()
+    if (value) mutation.mutate(value)
+  }
+  const response = mutation.data
+  const metric = response?.evidence?.metric
+
+  return (
+    <section className="ask-aera">
+      <div className="ask-aera__head">
+        <div>
+          <span>{t('ask.eyebrow')}</span>
+          <h2>{t('ask.title')}</h2>
+        </div>
+        <p>{t('ask.description')}</p>
+      </div>
+      <form className="ask-aera__form" onSubmit={submit}>
+        <input
+          value={question}
+          maxLength={500}
+          onChange={(event) => setQuestion(event.target.value)}
+          placeholder={t('ask.placeholder')}
+          aria-label={t('ask.question')}
+        />
+        <Button type="submit" disabled={mutation.isPending || question.trim().length === 0}>
+          {mutation.isPending ? t('ask.working') : t('ask.submit')}
+        </Button>
+      </form>
+      {mutation.isError && <p role="alert">{t('errors.generic')}</p>}
+      {response && (
+        <div className={`ask-aera__answer ask-aera__answer--${response.status}`} aria-live="polite">
+          <strong>
+            {t(response.answerKey, {
+              metric: metric ? t(`metric.${metric.key}`) : t('ask.metricUnknown'),
+            })}
+          </strong>
+          {metric && response.status !== 'unsupported' && (
+            <div className="ask-aera__metric">
+              <span>{t(`metric.${metric.key}`)}</span>
+              <b>
+                <EvidenceValue
+                  unit={metric.unit}
+                  value={metric.value}
+                  currency={metric.currency ?? workspace.baseCurrency}
+                />
+              </b>
+              <small>{t(`trust.${metric.trust}`)}</small>
+            </div>
+          )}
+          {response.evidence && response.evidence.data.length > 0 && (
+            <div className="ask-aera__rows">
+              {response.evidence.data.map((row) => (
+                <div key={row.dimensions.acquisition_channel}>
+                  <span>{channelLabel(row.dimensions.acquisition_channel ?? '', t)}</span>
+                  <b>
+                    <EvidenceValue
+                      unit={response.evidence!.metric.unit}
+                      value={row.value}
+                      currency={response.evidence!.metric.currency ?? workspace.baseCurrency}
+                    />
+                  </b>
+                </div>
+              ))}
+            </div>
+          )}
+          {response.citations.map((citation) => (
+            <p className="ask-aera__citation" key={citation.metricKey}>
+              {t('ask.citation', {
+                time: new Intl.DateTimeFormat(locale, {
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                }).format(new Date(citation.calculatedAt)),
+                sources: citation.provenance.length,
+              })}
+            </p>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
 
 function EvidenceValue({
   unit,
@@ -285,6 +373,8 @@ export function InsightsPage() {
             <PageHeader title={t('insights.title')}>
               <span className="aera-muted">{t('insights.workspaceHint')}</span>
             </PageHeader>
+
+            <AskAeraPanel />
 
             {!featured && (
               <Card>
