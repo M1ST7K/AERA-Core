@@ -121,6 +121,30 @@ describe('api: auth and tenancy', () => {
     }
   })
 
+  it('exposes minimized synthetic operational signals for the REST wizard', async () => {
+    const response = await ctx.app.request('/v1/self-test/operational-signals')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      source: string
+      synthetic: boolean
+      items: Array<Record<string, unknown>>
+    }
+    expect(body).toMatchObject({ source: 'aera-self-test', synthetic: true })
+    expect(body.items).toHaveLength(3)
+    for (const item of body.items) {
+      expect(item).toMatchObject({
+        service: 'payments',
+        environment: 'production',
+        synthetic: true,
+      })
+      expect(typeof item['value']).toBe('number')
+      expect(typeof item['baseline']).toBe('number')
+      expect(typeof item['started_at']).toBe('string')
+      expect(typeof item['ended_at']).toBe('string')
+      expect(JSON.stringify(item)).not.toMatch(/token|secret|password|access[_-]?key/i)
+    }
+  })
+
   it('rejects requests without a session', async () => {
     expect((await get('/me', {})).status).toBe(401)
     expect((await get(`/workspaces/${DEMO_WORKSPACE_ID}/dashboard`, {})).status).toBe(401)

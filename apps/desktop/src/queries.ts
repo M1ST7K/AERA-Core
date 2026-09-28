@@ -88,6 +88,14 @@ export function useCreateInvestigation() {
   })
 }
 
+export function useInvestigations() {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['investigations', workspace.id],
+    queryFn: () => api.investigations(workspace.id),
+  })
+}
+
 export function useDataQuality() {
   const { workspace } = useWorkspace()
   return useQuery({

@@ -261,6 +261,19 @@ export type EntityFieldMapDto = {
   relations?: Partial<Record<'customer' | 'lead' | 'outcome', { path: string; target: string }>>
   confirmed?: { always: true } | { path: string; values: string[] }
   refund?: { path: string; values: string[] }
+  operational?: {
+    kind: { fixed: 'metric' | 'deployment' | 'incident' } | { path: string }
+    signalKey: { fixed: string } | { path: string }
+    unit: { fixed: 'ratio' | 'milliseconds' | 'count' | 'bytes' | 'event' } | { path: string }
+    value?: { path: string }
+    baselineValue?: { path: string }
+    changeRatio?: { path: string }
+    service?: { path: string }
+    environment?: { path: string }
+    deploymentVersion?: { path: string }
+    severity?: { path: string }
+    endedAt?: { path: string }
+  }
   crossReferences?: Array<{ field: string; path: string }>
 }
 export type StatusMapsDto = Partial<Record<string, Record<string, OutcomeState>>>

@@ -27,6 +27,7 @@ const FIELD_KEYS = new Set([
   'relations',
   'confirmed',
   'refund',
+  'operational',
   'crossReferences',
 ])
 
@@ -97,6 +98,90 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
     const list = isRecord(r) ? values(r['values']) : undefined
     if (!list) errors[`${prefix}.refund.values`] = 'REQUIRED'
     else if (path) map.refund = { path, values: list }
+  }
+  if (raw['operational'] !== undefined) {
+    const operational = raw['operational']
+    if (!isRecord(operational)) errors[`${prefix}.operational`] = 'INVALID'
+    else {
+      const allowed = new Set([
+        'kind',
+        'signalKey',
+        'unit',
+        'value',
+        'baselineValue',
+        'changeRatio',
+        'service',
+        'environment',
+        'deploymentVersion',
+        'severity',
+        'endedAt',
+      ])
+      for (const key of Object.keys(operational))
+        if (!allowed.has(key)) errors[`${prefix}.operational.${key}`] = 'UNKNOWN_FIELD'
+      const fixedOrPath = <T extends string>(
+        field: 'kind' | 'signalKey' | 'unit',
+        fixedValues?: readonly T[],
+      ): { fixed: T } | { path: string } | undefined => {
+        const rule = operational[field]
+        if (!isRecord(rule)) {
+          errors[`${prefix}.operational.${field}`] = 'INVALID'
+          return undefined
+        }
+        const fixed = text(rule['fixed'])
+        const path = text(rule['path'])
+        if (fixed && !path && (!fixedValues || fixedValues.includes(fixed as T)))
+          return { fixed: fixed as T }
+        if (path && !fixed) return { path }
+        errors[`${prefix}.operational.${field}`] = 'INVALID'
+        return undefined
+      }
+      const optionalPath = (
+        field:
+          | 'value'
+          | 'baselineValue'
+          | 'changeRatio'
+          | 'service'
+          | 'environment'
+          | 'deploymentVersion'
+          | 'severity'
+          | 'endedAt',
+      ): { path: string } | undefined => {
+        if (operational[field] === undefined) return undefined
+        const path = pathOf(operational[field], `operational.${field}`)
+        return path ? { path } : undefined
+      }
+      const kind = fixedOrPath('kind', ['metric', 'deployment', 'incident'] as const)
+      const signalKey = fixedOrPath('signalKey')
+      const unit = fixedOrPath('unit', [
+        'ratio',
+        'milliseconds',
+        'count',
+        'bytes',
+        'event',
+      ] as const)
+      const value = optionalPath('value')
+      const baselineValue = optionalPath('baselineValue')
+      const changeRatio = optionalPath('changeRatio')
+      const service = optionalPath('service')
+      const environment = optionalPath('environment')
+      const deploymentVersion = optionalPath('deploymentVersion')
+      const severity = optionalPath('severity')
+      const endedAt = optionalPath('endedAt')
+      if (kind && signalKey && unit)
+        map.operational = {
+          kind,
+          signalKey,
+          unit,
+          ...(value ? { value } : {}),
+          ...(baselineValue ? { baselineValue } : {}),
+          ...(changeRatio ? { changeRatio } : {}),
+          ...(service ? { service } : {}),
+          ...(environment ? { environment } : {}),
+          ...(deploymentVersion ? { deploymentVersion } : {}),
+          ...(severity ? { severity } : {}),
+          ...(endedAt ? { endedAt } : {}),
+        }
+    }
   }
   if (raw['crossReferences'] !== undefined) {
     const list = raw['crossReferences']

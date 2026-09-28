@@ -93,6 +93,10 @@ export function validateMapping(
       ['amount', map.amount?.path],
       ['currency', map.currency && 'path' in map.currency ? map.currency.path : undefined],
       ['status', map.status?.path],
+      ...Object.entries(map.operational ?? {}).map(([field, rule]) => [
+        `operational.${field}`,
+        rule && 'path' in rule ? rule.path : undefined,
+      ]),
     ].filter((entry): entry is [string, string] => typeof entry[1] === 'string')
     for (const [field, path] of paths) if (!isValidPath(path)) add(k, field, 'INVALID_PATH')
     const seenPaths = new Map<string, string>()
@@ -109,6 +113,10 @@ export function validateMapping(
     if (map.status && !STATUS_TYPES.includes(type)) add(k, 'status', 'FIELD_NOT_ALLOWED_FOR_TYPE')
     if ((map.confirmed || map.refund) && type !== 'payment')
       add(k, map.confirmed ? 'confirmed' : 'refund', 'FIELD_NOT_ALLOWED_FOR_TYPE')
+    if (map.operational && type !== 'operational_signal')
+      add(k, 'operational', 'FIELD_NOT_ALLOWED_FOR_TYPE')
+    if (type === 'operational_signal' && !map.operational)
+      add(k, 'operational', 'OPERATIONAL_MAPPING_REQUIRED')
     if (type === 'payment') {
       if (!map.amount) add(k, 'amount', 'AMOUNT_REQUIRED')
       if (!map.confirmed) add(k, 'confirmed', 'CONFIRMATION_RULE_REQUIRED')
@@ -156,6 +164,23 @@ export function validateMapping(
         !invalid.includes('amount')
       )
         problems.push('AMOUNT_MISSING')
+      if (type === 'operational_signal') {
+        const kind = item.payload['kind']
+        const signalKey = item.payload['signal_key']
+        const unit = item.payload['unit']
+        const severity = item.payload['severity']
+        if (!['metric', 'deployment', 'incident'].includes(String(kind ?? '')))
+          problems.push('SIGNAL_KIND_INVALID')
+        if (typeof signalKey !== 'string' || signalKey.length === 0)
+          problems.push('SIGNAL_KEY_MISSING')
+        if (!['ratio', 'milliseconds', 'count', 'bytes', 'event'].includes(String(unit ?? '')))
+          problems.push('SIGNAL_UNIT_INVALID')
+        if (severity !== undefined && !['info', 'warning', 'critical'].includes(String(severity)))
+          problems.push('SIGNAL_SEVERITY_INVALID')
+        for (const problem of (item.payload['invalid'] as string[] | undefined) ?? [])
+          if (['value', 'baseline_value', 'change_ratio', 'ended_at'].includes(problem))
+            problems.push(`SIGNAL_${problem.toUpperCase()}_INVALID`)
+      }
       const nativeStatus =
         typeof item.payload['status'] === 'string' ? item.payload['status'] : null
       if (nativeStatus !== null && STATUS_TYPES.includes(type))
@@ -185,6 +210,14 @@ export function validateMapping(
       CURRENCY_MISSING: 'currency',
       INVALID_CURRENCY: 'currency',
       UNPARSEABLE_TIMESTAMP: resource.createdAtPath ? 'createdAtPath' : 'updatedAtPath',
+      SIGNAL_KIND_INVALID: 'operational.kind',
+      SIGNAL_KEY_MISSING: 'operational.signalKey',
+      SIGNAL_UNIT_INVALID: 'operational.unit',
+      SIGNAL_SEVERITY_INVALID: 'operational.severity',
+      SIGNAL_VALUE_INVALID: 'operational.value',
+      SIGNAL_BASELINE_VALUE_INVALID: 'operational.baselineValue',
+      SIGNAL_CHANGE_RATIO_INVALID: 'operational.changeRatio',
+      SIGNAL_ENDED_AT_INVALID: 'operational.endedAt',
     }
     for (const code of problemCounts.keys()) add(k, fieldOf[code] ?? 'sample', code)
   }
@@ -227,6 +260,21 @@ export function requiredFieldsFor(
       map.amount ? 'amount_minor' : null,
       map.currency && 'path' in map.currency ? 'currency' : null,
       map.status ? 'status' : null,
+      ...(map.operational
+        ? [
+            'kind',
+            'signal_key',
+            'unit',
+            map.operational.value ? 'value' : null,
+            map.operational.baselineValue ? 'baseline_value' : null,
+            map.operational.changeRatio ? 'change_ratio' : null,
+            map.operational.service ? 'service' : null,
+            map.operational.environment ? 'environment' : null,
+            map.operational.deploymentVersion ? 'deployment_version' : null,
+            map.operational.severity ? 'severity' : null,
+            map.operational.endedAt ? 'ended_at' : null,
+          ]
+        : []),
     ].filter((f): f is string => f !== null)
     return fields.length
       ? [{ providerEntityType: resource.key, canonicalType: resource.entityType, fields }]

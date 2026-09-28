@@ -100,6 +100,42 @@ export function extractRecord(
       ? 'refund'
       : 'incoming'
   }
+  if (map.operational) {
+    const valueOf = (rule: { fixed: string } | { path: string }) =>
+      'fixed' in rule ? rule.fixed : readPath(record, rule.path)
+    const textField = (
+      key: string,
+      rule: { fixed: string } | { path: string } | undefined,
+      max = 160,
+    ) => {
+      if (!rule) return
+      const value = scalarString(valueOf(rule))
+      if (value !== undefined) payload[key] = value.slice(0, max)
+    }
+    const numberField = (key: string, rule: { path: string } | undefined) => {
+      if (!rule) return
+      const value = readPath(record, rule.path)
+      if (value === undefined || value === null || value === '') return
+      const parsed = typeof value === 'number' ? value : Number(value)
+      if (Number.isFinite(parsed)) payload[key] = parsed
+      else invalid.push(key)
+    }
+    textField('kind', map.operational.kind)
+    textField('signal_key', map.operational.signalKey)
+    textField('unit', map.operational.unit)
+    numberField('value', map.operational.value)
+    numberField('baseline_value', map.operational.baselineValue)
+    numberField('change_ratio', map.operational.changeRatio)
+    textField('service', map.operational.service)
+    textField('environment', map.operational.environment)
+    textField('deployment_version', map.operational.deploymentVersion)
+    textField('severity', map.operational.severity, 16)
+    if (map.operational.endedAt) {
+      const endedAt = parseTimestamp(readPath(record, map.operational.endedAt.path))
+      if (endedAt === null) invalid.push('ended_at')
+      else if (endedAt) payload['ended_at'] = endedAt
+    }
+  }
   for (const xref of map.crossReferences ?? []) {
     const value = scalarString(readPath(record, xref.path))
     if (value !== undefined) payload[`xref.${xref.field}`] = value

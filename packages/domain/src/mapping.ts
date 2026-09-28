@@ -1,4 +1,9 @@
-import type { CanonicalType, OutcomeState } from './entities'
+import type {
+  CanonicalType,
+  OperationalSignalKind,
+  OperationalSignalUnit,
+  OutcomeState,
+} from './entities'
 
 /**
  * Workspace semantic mapping (blueprint §18B): native provider statuses -> AERA meaning.
@@ -36,6 +41,20 @@ export type FieldPath = string
 
 export type MoneyUnit = 'major' | 'minor'
 
+export type OperationalSignalFieldMap = {
+  kind: { fixed: OperationalSignalKind } | { path: FieldPath }
+  signalKey: { fixed: string } | { path: FieldPath }
+  unit: { fixed: OperationalSignalUnit } | { path: FieldPath }
+  value?: { path: FieldPath }
+  baselineValue?: { path: FieldPath }
+  changeRatio?: { path: FieldPath }
+  service?: { path: FieldPath }
+  environment?: { path: FieldPath }
+  deploymentVersion?: { path: FieldPath }
+  severity?: { path: FieldPath }
+  endedAt?: { path: FieldPath }
+}
+
 /**
  * Deterministic field rules: every value is read from an explicit path. There are no
  * expressions, scripts or computed fields.
@@ -51,6 +70,8 @@ export type EntityFieldMap = {
   confirmed?: { always: true } | { path: FieldPath; values: string[] }
   /** Payments only: values that mark a refund instead of an incoming payment. */
   refund?: { path: FieldPath; values: string[] }
+  /** Technical signal mapping. Required only for operational_signal resources. */
+  operational?: OperationalSignalFieldMap
   /** Values pointing into another connection, resolved by workspace link rules. */
   crossReferences?: Array<{ field: string; path: FieldPath }>
 }

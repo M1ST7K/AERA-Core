@@ -14,6 +14,7 @@ export const REST_ENTITY_TYPES = [
   'product_or_service',
   'staff_member',
   'location',
+  'operational_signal',
 ] as const satisfies readonly CanonicalType[]
 export type RestEntityType = (typeof REST_ENTITY_TYPES)[number]
 

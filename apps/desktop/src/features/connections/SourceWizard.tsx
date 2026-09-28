@@ -37,11 +37,21 @@ export const ENTITY_TYPES = [
   'product_or_service',
   'staff_member',
   'location',
+  'operational_signal',
 ] as const
 type EntityType = (typeof ENTITY_TYPES)[number]
 const OUTCOME_TYPES = new Set<string>(['opportunity', 'booking', 'order'])
 type MapField =
-  'label' | 'status' | 'amount' | 'confirmed' | 'refund' | 'customer' | 'lead' | 'outcome' | 'links'
+  | 'label'
+  | 'status'
+  | 'amount'
+  | 'confirmed'
+  | 'refund'
+  | 'customer'
+  | 'lead'
+  | 'outcome'
+  | 'links'
+  | 'operational'
 const FIELDS_BY_TYPE: Record<EntityType, MapField[]> = {
   customer: ['label'],
   lead: ['status', 'customer'],
@@ -52,6 +62,7 @@ const FIELDS_BY_TYPE: Record<EntityType, MapField[]> = {
   product_or_service: ['label'],
   staff_member: ['label'],
   location: ['label'],
+  operational_signal: ['operational'],
 }
 const RELATION_TARGET: Record<'customer' | 'lead' | 'outcome', (t: string) => boolean> = {
   customer: (t) => t === 'customer',
@@ -92,6 +103,14 @@ function newResource(): ResourceDraft {
     idPath: '',
   }
 }
+
+const defaultOperationalMap = (
+  signalKey: string,
+): NonNullable<EntityFieldMapDto['operational']> => ({
+  kind: { fixed: 'metric' },
+  signalKey: { fixed: signalKey },
+  unit: { fixed: 'count' },
+})
 
 function errorMap(error: unknown): Record<string, string> {
   if (error instanceof ApiError) {
@@ -294,6 +313,8 @@ export function SourceWizardPage() {
       resources.map((r) => {
         const rows = (xrefs[r.key] ?? []).filter((x) => x.field && x.path)
         const map = { ...(fieldMaps[r.key] ?? {}) }
+        if (r.entityType === 'operational_signal' && !map.operational)
+          map.operational = defaultOperationalMap(r.key)
         if (rows.length) map.crossReferences = rows.map(({ field, path }) => ({ field, path }))
         else delete map.crossReferences
         return [r.key, map]
@@ -1037,6 +1058,7 @@ export function SourceWizardPage() {
             const map = fieldMaps[r.key] ?? {}
             const type = r.entityType as EntityType
             const allowed = FIELDS_BY_TYPE[type] ?? []
+            const operational = map.operational ?? defaultOperationalMap(r.key)
             const code = (field: string) => issueCode(r.key, field)
             const rows = xrefs[r.key] ?? []
             return (
@@ -1311,6 +1333,99 @@ export function SourceWizardPage() {
                         />
                       </div>
                     </Field>
+                  </div>
+                )}
+                {allowed.includes('operational') && (
+                  <div className="operational-mapping">
+                    <div className="form-row">
+                      <Field label={t('map.signalKind')} error={code('operational.kind')}>
+                        <select
+                          value={'fixed' in operational.kind ? operational.kind.fixed : 'metric'}
+                          onChange={(e) =>
+                            setMap(r.key, {
+                              operational: {
+                                ...operational,
+                                kind: {
+                                  fixed: e.target.value as 'metric' | 'deployment' | 'incident',
+                                },
+                              },
+                            })
+                          }
+                        >
+                          {(['metric', 'deployment', 'incident'] as const).map((kind) => (
+                            <option key={kind} value={kind}>
+                              {t(`map.signalKind.${kind}`)}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label={t('map.signalKey')} error={code('operational.signalKey')}>
+                        <input
+                          value={
+                            'fixed' in operational.signalKey ? operational.signalKey.fixed : r.key
+                          }
+                          onChange={(e) =>
+                            setMap(r.key, {
+                              operational: {
+                                ...operational,
+                                signalKey: { fixed: e.target.value },
+                              },
+                            })
+                          }
+                        />
+                      </Field>
+                      <Field label={t('map.signalUnit')} error={code('operational.unit')}>
+                        <select
+                          value={'fixed' in operational.unit ? operational.unit.fixed : 'count'}
+                          onChange={(e) =>
+                            setMap(r.key, {
+                              operational: {
+                                ...operational,
+                                unit: {
+                                  fixed: e.target.value as
+                                    'ratio' | 'milliseconds' | 'count' | 'bytes' | 'event',
+                                },
+                              },
+                            })
+                          }
+                        >
+                          {(['ratio', 'milliseconds', 'count', 'bytes', 'event'] as const).map(
+                            (unit) => (
+                              <option key={unit} value={unit}>
+                                {t(`operationalUnit.${unit}`)}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                      </Field>
+                    </div>
+                    {(
+                      [
+                        ['value', 'map.signalValue'],
+                        ['baselineValue', 'map.signalBaseline'],
+                        ['changeRatio', 'map.signalChangeRatio'],
+                        ['service', 'map.signalService'],
+                        ['environment', 'map.signalEnvironment'],
+                        ['deploymentVersion', 'map.signalDeploymentVersion'],
+                        ['severity', 'map.signalSeverity'],
+                        ['endedAt', 'map.signalEndedAt'],
+                      ] as const
+                    ).map(([field, label]) => (
+                      <Field key={field} label={t(label)} error={code(`operational.${field}`)}>
+                        <PathSelect
+                          value={operational[field]?.path}
+                          fields={fields}
+                          onChange={(v) =>
+                            setMap(r.key, {
+                              operational: {
+                                ...operational,
+                                [field]: v ? { path: v } : undefined,
+                              },
+                            })
+                          }
+                        />
+                      </Field>
+                    ))}
                   </div>
                 )}
                 {allowed.includes('links') && (

@@ -10,7 +10,7 @@ import {
 } from '@aera/ui'
 import type { InsightDto, InvestigationDto } from '@aera/contracts'
 import { useState } from 'react'
-import { useCreateInvestigation, useInsights } from '../queries'
+import { useCreateInvestigation, useInsights, useInvestigations } from '../queries'
 import { useWorkspace } from '../state'
 import { InsightItem, PageHeader, QueryView } from './common'
 
@@ -158,6 +158,48 @@ function InvestigationAction({ insight }: { insight: InsightDto }) {
   )
 }
 
+function SavedInvestigations() {
+  const { t, locale } = useI18n()
+  const query = useInvestigations()
+  return (
+    <section className="saved-investigations">
+      <h2>{t('investigations.saved')}</h2>
+      <QueryView query={query}>
+        {(data) =>
+          data.investigations.length === 0 ? (
+            <Card>
+              <EmptyState title={t('investigations.empty')} />
+            </Card>
+          ) : (
+            <div className="saved-investigations__list">
+              {data.investigations.map((investigation) => (
+                <details key={investigation.id} className="saved-investigation">
+                  <summary>
+                    <span>
+                      {t('investigations.savedItem', {
+                        metric: investigation.primaryMetricKey
+                          ? t(`metric.${investigation.primaryMetricKey}`)
+                          : t('investigations.unknownMetric'),
+                      })}
+                    </span>
+                    <time dateTime={investigation.createdAt}>
+                      {new Intl.DateTimeFormat(locale, {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      }).format(new Date(investigation.createdAt))}
+                    </time>
+                  </summary>
+                  <InvestigationPanel investigation={investigation} />
+                </details>
+              ))}
+            </div>
+          )
+        }
+      </QueryView>
+    </section>
+  )
+}
+
 export function InsightsPage() {
   const { t } = useI18n()
   const { workspace } = useWorkspace()
@@ -206,6 +248,8 @@ export function InsightsPage() {
                 ))}
               </section>
             )}
+
+            <SavedInvestigations />
           </div>
         )
       }}

@@ -1,4 +1,5 @@
 import { startRestFixture, type RestFixture } from '@aera/connector-testkit/rest-fixture'
+import { createRawEnvelope } from '@aera/connector-sdk'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { parseRestConfig, parseRestSecrets, resourceUrl } from './config'
 import { createRestConnector, restCapabilities } from './connector'
@@ -6,6 +7,7 @@ import { diffMappings, requiredFieldsFor, validateMapping } from './mapping'
 import { parseFieldMaps, parseStatusMaps } from './mapping-input'
 import { currencyExponent, toMinorUnits } from './money'
 import { discoverFields, parsePath, readPath } from './paths'
+import { extractRecord } from './extract'
 import { DraftError, fetchRestSample, testRestConnection, validateRestDraft } from './probe'
 
 const resource = (overrides: Record<string, unknown> = {}) => ({
@@ -344,6 +346,134 @@ describe('mapping validation', () => {
       ok: true,
       value: { order: { paid: 'completed' } },
     })
+    expect(
+      parseFieldMaps({
+        signals: {
+          operational: {
+            kind: { fixed: 'metric' },
+            signalKey: { fixed: 'payment_api_latency' },
+            unit: { fixed: 'milliseconds' },
+            value: { path: 'latency' },
+          },
+        },
+      }).ok,
+    ).toBe(true)
+    expect(
+      parseFieldMaps({
+        signals: {
+          operational: {
+            kind: { fixed: 'guess' },
+            signalKey: { fixed: 'x' },
+            unit: { fixed: 'seconds' },
+          },
+        },
+      }).ok,
+    ).toBe(false)
+  })
+
+  it('validates and normalizes operational signals through the REST mapping', async () => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://observability.example.com/api',
+      auth: { kind: 'bearer' },
+      resources: [
+        resource({
+          key: 'signals',
+          entityType: 'operational_signal',
+          path: '/signals',
+          createdAtPath: 'started_at',
+        }),
+      ],
+    })
+    if (!parsed.ok) throw new Error('operational fixture config invalid')
+    const fieldMaps = {
+      signals: {
+        operational: {
+          kind: { fixed: 'metric' as const },
+          signalKey: { fixed: 'payment_api_latency' },
+          unit: { fixed: 'milliseconds' as const },
+          value: { path: 'latency' },
+          baselineValue: { path: 'baseline' },
+          changeRatio: { path: 'change' },
+          service: { path: 'service' },
+          environment: { path: 'environment' },
+          severity: { path: 'severity' },
+          endedAt: { path: 'ended_at' },
+        },
+      },
+    }
+    const source = {
+      id: 'signal-1',
+      started_at: '2026-09-27T14:32:00Z',
+      ended_at: '2026-09-27T16:07:00Z',
+      latency: '440',
+      baseline: 100,
+      change: 3.4,
+      service: 'payments',
+      environment: 'production',
+      severity: 'critical',
+    }
+    const validation = validateMapping(parsed.value, fieldMaps, {}, { signals: [source] })
+    expect(validation.valid).toBe(true)
+    expect(restCapabilities(parsed.value, fieldMaps).operationalSignals).toBe(true)
+    expect(requiredFieldsFor(parsed.value, fieldMaps)).toEqual([
+      {
+        providerEntityType: 'signals',
+        canonicalType: 'operational_signal',
+        fields: [
+          'kind',
+          'signal_key',
+          'unit',
+          'value',
+          'baseline_value',
+          'change_ratio',
+          'service',
+          'environment',
+          'severity',
+          'ended_at',
+        ],
+      },
+    ])
+
+    const resourceConfig = parsed.value.resources[0]!
+    const extracted = extractRecord(source, resourceConfig, fieldMaps.signals)
+    const event = {
+      providerEntityType: 'signals',
+      providerEntityId: extracted.id!,
+      eventType: 'snapshot' as const,
+      occurredAt: extracted.createdAt!,
+      payload: extracted.payload,
+    }
+    const connector = createRestConnector({ config: parsed.value })
+    const envelope = createRawEnvelope({
+      id: 'raw-signal-1',
+      workspaceId: 'ws',
+      connectionId: 'conn-observability',
+      providerKey: connector.key,
+      providerVersion: connector.version,
+      connectorVersion: connector.version,
+      mappingVersion: 1,
+      event,
+      receivedAt: event.occurredAt,
+    })
+    const normalized = await connector.normalize({ envelope, payload: extracted.payload })
+
+    expect(normalized).toEqual([
+      expect.objectContaining({
+        canonicalType: 'operational_signal',
+        attributes: {
+          kind: 'metric',
+          signalKey: 'payment_api_latency',
+          unit: 'milliseconds',
+          value: 440,
+          baselineValue: 100,
+          changeRatio: 3.4,
+          service: 'payments',
+          environment: 'production',
+          severity: 'critical',
+          endedAt: '2026-09-27T16:07:00.000Z',
+        },
+      }),
+    ])
   })
 
   it('diffs mapping versions rule by rule', () => {

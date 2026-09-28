@@ -3856,6 +3856,67 @@ button.source-type:not(:disabled):hover {
   font-weight: 680;
 }
 
+.operational-mapping {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid var(--aera-border);
+  border-radius: 12px;
+  background: rgba(247, 250, 255, 0.7);
+}
+
+.operational-mapping > .form-row {
+  grid-column: 1 / -1;
+}
+
+.saved-investigations {
+  margin-top: 6px;
+}
+
+.saved-investigations > h2 {
+  margin: 0 0 10px 4px;
+  font-size: 16px;
+  font-weight: 710;
+}
+
+.saved-investigations__list {
+  overflow: hidden;
+  border: 1px solid var(--aera-border);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.saved-investigation {
+  border-top: 1px solid var(--aera-border);
+}
+
+.saved-investigation:first-child {
+  border-top: 0;
+}
+
+.saved-investigation > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.saved-investigation > summary time {
+  color: var(--aera-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.saved-investigation > .investigation-panel {
+  margin: 0 14px 14px;
+}
+
 /* Funnel diagnostic derived from actual stage conversion. */
 .funnel-leakage {
   display: flex;

@@ -57,3 +57,28 @@ to verify the REST connector, mapping, durable sync and dashboard pipeline.
 
 If the desktop reports that the server does not support the connection wizard, deploy the backend
 commit that contains this endpoint before retrying.
+
+## Technical observability self-test
+
+The same API exposes a synthetic payment-latency series at
+`/self-test/operational-signals`. Configure a second REST resource:
+
+- AERA entity: Technical signal
+- Resource path: `/self-test/operational-signals`
+- Response root: `items`
+- External ID: `id`
+- Created at: `started_at`
+- Signal kind: Metric
+- Signal key: `payment_api_latency`
+- Unit: Milliseconds
+- Value: `value`
+- Baseline: `baseline`
+- Relative change: `change_ratio`
+- Service: `service`
+- Environment: `environment`
+- Severity: `severity`
+- Ended at: `ended_at`
+
+The sample contains three fictional observations. After sync, an investigation whose business
+period overlaps these records includes them as low-confidence temporal evidence. The product must
+not present this time-window match as a proven cause.

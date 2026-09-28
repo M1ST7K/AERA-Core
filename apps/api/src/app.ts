@@ -231,6 +231,51 @@ function selfTestOrders(at: Date) {
   ]
 }
 
+function selfTestOperationalSignals(at: Date) {
+  const anchor = new Date(at)
+  anchor.setUTCHours(12, 0, 0, 0)
+  const hoursAgo = (hours: number) =>
+    new Date(anchor.getTime() - hours * 60 * 60 * 1000).toISOString()
+  return [
+    {
+      id: 'aera-signal-001',
+      value: 112,
+      baseline: 100,
+      change_ratio: 0.12,
+      service: 'payments',
+      environment: 'production',
+      severity: 'info',
+      started_at: hoursAgo(48),
+      ended_at: hoursAgo(47),
+      synthetic: true,
+    },
+    {
+      id: 'aera-signal-002',
+      value: 438,
+      baseline: 100,
+      change_ratio: 3.38,
+      service: 'payments',
+      environment: 'production',
+      severity: 'critical',
+      started_at: hoursAgo(24),
+      ended_at: hoursAgo(22),
+      synthetic: true,
+    },
+    {
+      id: 'aera-signal-003',
+      value: 126,
+      baseline: 100,
+      change_ratio: 0.26,
+      service: 'payments',
+      environment: 'production',
+      severity: 'warning',
+      started_at: hoursAgo(2),
+      ended_at: hoursAgo(1),
+      synthetic: true,
+    },
+  ]
+}
+
 export type ApiOptions = {
   runtime: IntegrationRuntime
   auth: AuthService
@@ -449,6 +494,14 @@ export function createApp(options: ApiOptions) {
       source: 'aera-self-test',
       synthetic: true,
       items: selfTestOrders(now()),
+    }),
+  )
+
+  app.get('/self-test/operational-signals', (c) =>
+    c.json({
+      source: 'aera-self-test',
+      synthetic: true,
+      items: selfTestOperationalSignals(now()),
     }),
   )
 

@@ -474,6 +474,62 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
             }),
           ]
         }
+        case 'operational_signal': {
+          const kind = payload['kind']
+          const signalKey = payload['signal_key']
+          const unit = payload['unit']
+          if (
+            (kind !== 'metric' && kind !== 'deployment' && kind !== 'incident') ||
+            typeof signalKey !== 'string' ||
+            !signalKey ||
+            (unit !== 'ratio' &&
+              unit !== 'milliseconds' &&
+              unit !== 'count' &&
+              unit !== 'bytes' &&
+              unit !== 'event')
+          )
+            throw new ConnectorError(
+              'MAPPING_INVALID',
+              'Operational signal requires a supported kind, signal key and unit',
+            )
+          const severity = payload['severity']
+          if (
+            severity !== undefined &&
+            severity !== 'info' &&
+            severity !== 'warning' &&
+            severity !== 'critical'
+          )
+            throw new ConnectorError('MAPPING_INVALID', 'Operational signal severity is invalid')
+          const number = (key: string) =>
+            typeof payload[key] === 'number' ? (payload[key] as number) : undefined
+          const text = (key: string) =>
+            typeof payload[key] === 'string' ? (payload[key] as string) : undefined
+          return [
+            buildEnvelope(envelope, {
+              canonicalType: 'operational_signal',
+              attributes: {
+                kind,
+                signalKey,
+                unit,
+                ...(number('value') !== undefined ? { value: number('value')! } : {}),
+                ...(number('baseline_value') !== undefined
+                  ? { baselineValue: number('baseline_value')! }
+                  : {}),
+                ...(number('change_ratio') !== undefined
+                  ? { changeRatio: number('change_ratio')! }
+                  : {}),
+                ...(text('service') ? { service: text('service')! } : {}),
+                ...(text('environment') ? { environment: text('environment')! } : {}),
+                ...(text('deployment_version')
+                  ? { deploymentVersion: text('deployment_version')! }
+                  : {}),
+                ...(severity ? { severity } : {}),
+                ...(text('ended_at') ? { endedAt: text('ended_at')! } : {}),
+              },
+              presentFields,
+            }),
+          ]
+        }
         case 'product_or_service':
         case 'staff_member':
         case 'location':
