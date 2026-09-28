@@ -35,7 +35,7 @@
 |  18 | Dashboards and generated views               | PARTIAL | Capability-driven home KPI, source-generated initial overview и persisted user overrides работают. Генерация учитывает business + auxiliary capabilities и скрывает неподдерживаемые widgets. Не завершена только более широкая библиотека dashboard templates/views.                    |
 |  19 | Executive mode                               | PARTIAL | Overview, business summary, insights, impact и actions-presentational widgets существуют. Отдельного executive report/export режима нет.                                                                                                                                                 |
 |  20 | Correlation engine                           | PASS    | Metric movement, affected dimensions, graph/technical evidence, ranked candidates и Pearson correlation работают на aligned revenue, funnel и acquisition-channel daily series; temporal/statistical correlation остаётся явно не causation.                                             |
-|  21 | Anomaly detection                            | PARTIAL | Revenue detector поддерживает robust median/MAD и weekday seasonality-aware baseline при достаточной истории; baseline, observed value, deviation, time, dimensions, evidence и detector type сохранены. Ещё отсутствуют пользовательские static thresholds и rolling mean/std detector. |
+|  21 | Anomaly detection                            | PASS    | Static thresholds, percentage-change rules, rolling mean/std, robust median/MAD и weekday seasonality-aware baseline реализованы; stalled integration покрыт CONNECTION_STALE; хранит baseline, observed value, deviation, time, dimensions, evidence, score/confidence и detector type. |
 |  22 | Ask AERA                                     | PARTIAL | Bounded intent planner, natural periods, lookup/comparison/trend, DQ, integration health, Investigation answers, evidence/citations и no-guess behavior реализованы. Нет compositional multi-metric questions и provider-backed generative narrative.                                    |
 |  23 | AI provider abstraction                      | TODO    | Внешний LLM/provider interface, model routing, usage/cost controls и prompt versioning отсутствуют. Текущий Ask AERA детерминирован.                                                                                                                                                     |
 |  24 | AI root-cause investigations                 | PARTIAL | Persisted evidence-backed Investigation, ranked technical candidates, channel-scoped funnel correlation, confidence, impact and recommendations реализованы. Остаётся более широкая автоматическая генерация upstream/downstream business candidates.                                    |
@@ -102,7 +102,7 @@
 |  25 | Tenant isolation tests                     | PASS             | DB/runtime/API isolation.                                                                                                                                                                    |
 |  26 | Secret leakage checks                      | PASS             | API/bundle/log checks.                                                                                                                                                                       |
 |  27 | OAuth/webhook security                     | PASS             | State replay, scope and signature/replay tests.                                                                                                                                              |
-|  28 | CI passes                                  | PASS             | `format:check`, repository rules, lint, full typecheck и Vitest прошли: 38/38 files, 569 PASS, 4 intentional skips; contracts: 8/8 files, 290 PASS; Windows native fmt/clippy/tests: 2 PASS. |
+|  28 | CI passes                                  | PASS             | `format:check`, repository rules, lint, full typecheck и Vitest прошли: 38/38 files, 571 PASS, 4 intentional skips; contracts: 8/8 files, 290 PASS; Windows native fmt/clippy/tests: 2 PASS. |
 |  29 | Canonical screenshots refreshed for UI     | TODO             | Ask/Investigation UI changed after the current canonical screenshot set.                                                                                                                     |
 |  30 | No temporary junk                          | PASS             | Repository ownership gate passes.                                                                                                                                                            |
 |  31 | Documentation canonical                    | PARTIAL          | Core docs exist; this matrix identifies remaining connector/operations docs.                                                                                                                 |
@@ -114,10 +114,9 @@
 
 1. Live-верифицировать beta CRM/advertising adapters на approved provider accounts и сохранить evidence.
 2. Расширить §24: автоматически добавлять upstream/downstream business metrics как отдельные ranked candidates.
-3. Довести §21 до полного scope: static thresholds и rolling mean/std поверх уже работающего seasonal baseline.
-4. Добавить native external analytics или формально зафиксировать AERA Tracking как принятую реализацию критерия 18.
-5. Добавить alerting foundation (§26), retention jobs (§41), internal telemetry (§45).
-6. Обновить canonical screenshots и выполнить финальную визуальную acceptance-приёмку.
+3. Добавить native external analytics или формально зафиксировать AERA Tracking как принятую реализацию критерия 18.
+4. Добавить alerting foundation (§26), retention jobs (§41), internal telemetry (§45).
+5. Обновить canonical screenshots и выполнить финальную визуальную acceptance-приёмку.
 
 External credentials и sandbox accounts нельзя заменить unit/contract tests. До получения таких
 учётных данных соответствующие пункты сохраняют статус `BLOCKED_EXTERNAL`, а connector catalog не

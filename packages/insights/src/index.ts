@@ -195,7 +195,9 @@ export const INSIGHT_RULES: InsightRule[] = [
         id: `REVENUE_ANOMALY:${anomaly.at}`,
         type: 'REVENUE_ANOMALY',
         severity:
-          Math.abs(anomaly.relativeDeviation) >= 0.5 || (anomaly.robustScore ?? 0) >= 8
+          Math.abs(anomaly.relativeDeviation) >= 0.5 ||
+          (anomaly.robustScore ?? 0) >= 8 ||
+          (anomaly.standardScore ?? 0) >= 4
             ? 'critical'
             : 'warning',
         trust: weakestTrust(currentMetric, comparisonMetric),
@@ -212,7 +214,19 @@ export const INSIGHT_RULES: InsightRule[] = [
             current: anomaly.value,
             comparison: anomaly.baseline,
             unit: 'money',
-            note: `${anomaly.detectorType === 'seasonal_weekday_median_mad' ? 'seasonal_weekday_baseline' : 'median_baseline'}:${anomaly.sampleSize};robust_score:${anomaly.robustScore?.toFixed(2) ?? 'constant'};confidence:${anomaly.confidence}`,
+            note: `${
+              anomaly.detectorType === 'seasonal_weekday_median_mad'
+                ? 'seasonal_weekday_baseline'
+                : anomaly.detectorType === 'rolling_mean_std'
+                  ? 'rolling_mean_baseline'
+                  : anomaly.detectorType === 'static_threshold'
+                    ? 'static_threshold'
+                    : 'median_baseline'
+            }:${anomaly.sampleSize};${
+              anomaly.standardScore !== undefined
+                ? `standard_score:${anomaly.standardScore.toFixed(2)}`
+                : `robust_score:${anomaly.robustScore?.toFixed(2) ?? 'constant'}`
+            };confidence:${anomaly.confidence}`,
           },
         ],
         period: ctx.current.period,

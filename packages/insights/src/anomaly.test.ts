@@ -51,6 +51,34 @@ describe('robust point anomaly detection', () => {
       detectorType: 'seasonal_weekday_median_mad',
     })
   })
+
+  it('evaluates an explicit static threshold without requiring historical points', () => {
+    expect(
+      detectLatestPointAnomaly([{ at: '2026-09-27', value: 40 }], {
+        staticLowerThreshold: 50,
+      }),
+    ).toMatchObject({
+      baseline: 50,
+      value: 40,
+      relativeDeviation: -0.2,
+      direction: 'low',
+      confidence: 'high',
+      sampleSize: 0,
+      detectorType: 'static_threshold',
+    })
+  })
+
+  it('uses an interpretable rolling mean and standard deviation on a noisy baseline', () => {
+    const baseline = Array.from({ length: 14 }, (_, index) => (index % 2 === 0 ? 90 : 110))
+    expect(detectLatestPointAnomaly(points([...baseline, 50]))).toMatchObject({
+      baseline: 100,
+      value: 50,
+      relativeDeviation: -0.5,
+      standardScore: 5,
+      detectorType: 'rolling_mean_std',
+      sampleSize: 14,
+    })
+  })
 })
 
 const AT = '2026-09-28T12:00:00.000Z'
