@@ -17,6 +17,7 @@ export type ApiConfig =
       mode: 'production'
       production: ProductionApiConfig
       buildSha: string | null
+      telemetryToken?: string
       host: string
       port: number
     }
@@ -29,6 +30,7 @@ export type ApiConfig =
       yandexDirectOAuth?: { clientId: string; clientSecret: string }
       oauthRedirectUris: Readonly<Record<string, string>>
       buildSha: string | null
+      telemetryToken?: string
       host: string
       port: number
     }
@@ -48,6 +50,14 @@ function buildSha(env: Env): string | null {
   if (!value) return null
   if (!GIT_SHA.test(value)) throw new ConfigError('AERA_BUILD_SHA must be a 7-40 character Git SHA')
   return value.toLowerCase()
+}
+
+function telemetryToken(env: Env): string | undefined {
+  const value = env['AERA_TELEMETRY_TOKEN']?.trim()
+  if (!value) return undefined
+  if (value.length < 32 || value.length > 256 || /\s/.test(value))
+    throw new ConfigError('AERA_TELEMETRY_TOKEN must be 32-256 non-whitespace characters')
+  return value
 }
 
 function origins(raw: string): string[] {
@@ -115,6 +125,7 @@ export function loadApiConfig(env: Env): ApiConfig {
   const host = env['AERA_API_HOST'] ?? '127.0.0.1'
   const port = Number(env['AERA_API_PORT'] ?? 8787)
   const commitSha = buildSha(env)
+  const telemetry = telemetryToken(env)
   if (!Number.isInteger(port) || port < 1 || port > 65_535)
     throw new ConfigError('AERA_API_PORT must be a TCP port')
   let restEgress: EgressPolicy
@@ -158,6 +169,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       ...(yandexDirect ? { yandexDirectOAuth: yandexDirect } : {}),
       oauthRedirectUris,
       buildSha: commitSha,
+      ...(telemetry ? { telemetryToken: telemetry } : {}),
       host,
       port,
     }
@@ -197,6 +209,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       oauthRedirectUris,
     },
     buildSha: commitSha,
+    ...(telemetry ? { telemetryToken: telemetry } : {}),
     host,
     port,
   }

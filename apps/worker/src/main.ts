@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { hostname } from 'node:os'
 import { createPostgresDb, DrizzleTenantStore } from '@aera/db'
@@ -7,15 +8,24 @@ import {
   CredentialVault,
   IntegrationRuntime,
 } from '@aera/integration-runtime'
+import { TelemetryRegistry } from '@aera/telemetry'
 import { loadWorkerConfig } from './config'
-import { DurableSyncWorker, runRetention, scheduleDurableSyncs } from './worker'
+import {
+  collectWorkerTelemetry,
+  DurableSyncWorker,
+  recordCredentialRefreshTelemetry,
+  runRetention,
+  scheduleDurableSyncs,
+} from './worker'
 
 const config = loadWorkerConfig(process.env)
 const SYNC_INTERVAL_MS = config.syncIntervalMs
 const TICK_MS = 2_000
 const RETENTION_INTERVAL_MS = 6 * 60 * 60_000
+const TELEMETRY_INTERVAL_MS = 30_000
 const port = config.port
 const production = config.mode === 'production'
+const telemetry = new TelemetryRegistry()
 
 let store: TenantStore
 let closeDb: (() => Promise<void>) | undefined
@@ -40,6 +50,7 @@ const runtime = new IntegrationRuntime({
   ),
   resolver: registry.resolve,
   providerResolver: registry.definition,
+  onCredentialRefresh: (event) => recordCredentialRefreshTelemetry(telemetry, event),
 })
 
 if (!production) {
@@ -47,11 +58,20 @@ if (!production) {
   await provisionDemoWorkspace(runtime, { now: new Date() })
 }
 
-const worker = new DurableSyncWorker(runtime, 4, undefined, `${hostname()}:${process.pid}`)
+const worker = new DurableSyncWorker(
+  runtime,
+  4,
+  undefined,
+  `${hostname()}:${process.pid}`,
+  telemetry,
+)
 const startedAt = Date.now()
 
 const logFailure = (what: string) => (error: unknown) =>
   console.error(`[worker] ${what} failed:`, error instanceof Error ? error.message : error)
+
+const collectTelemetry = () =>
+  collectWorkerTelemetry(store, telemetry, new Date()).catch(logFailure('telemetry collection'))
 
 setInterval(() => {
   runtime.store
@@ -64,22 +84,55 @@ void runRetention(store, new Date()).catch(logFailure('retention'))
 setInterval(() => {
   void runRetention(store, new Date()).catch(logFailure('retention'))
 }, RETENTION_INTERVAL_MS)
+void collectTelemetry()
+setInterval(() => void collectTelemetry(), TELEMETRY_INTERVAL_MS)
+
+function telemetryAuthorized(header: string | undefined): boolean {
+  if (!config.telemetryToken || !header?.startsWith('Bearer ')) return false
+  const actual = Buffer.from(header.slice('Bearer '.length))
+  const expected = Buffer.from(config.telemetryToken)
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
 
 const server = createServer((req, res) => {
-  if (req.url !== '/health') {
-    res.writeHead(404).end()
+  if (req.url === '/health') {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        status: 'ok',
+        environment: production ? 'production' : 'demo',
+        commitSha: config.buildSha,
+        queue: 'persistent-sync-jobs',
+        uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
+      }),
+    )
     return
   }
-  res.writeHead(200, { 'content-type': 'application/json' })
-  res.end(
-    JSON.stringify({
-      status: 'ok',
-      environment: production ? 'production' : 'demo',
-      commitSha: config.buildSha,
-      queue: 'persistent-sync-jobs',
-      uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
-    }),
-  )
+
+  if (req.url === '/metrics' || req.url === '/traces') {
+    if (!config.telemetryToken) {
+      res.writeHead(404).end()
+      return
+    }
+    if (!telemetryAuthorized(req.headers.authorization)) {
+      res.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ error: 'UNAUTHENTICATED' }))
+      return
+    }
+    if (req.url === '/metrics') {
+      res.writeHead(200, {
+        'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+        'cache-control': 'no-store',
+      })
+      res.end(telemetry.renderPrometheus())
+      return
+    }
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+    res.end(JSON.stringify({ spans: telemetry.snapshot().recentSpans }))
+    return
+  }
+
+  res.writeHead(404).end()
 })
 
 server.listen(port, '127.0.0.1', () =>

@@ -6,6 +6,7 @@ import {
 } from '@aera/connector-aera-tracking'
 import {
   ConnectorError,
+  isConnectorError,
   type ConnectorCredentials,
   type ConnectorDefinition,
   type ConnectorLogger,
@@ -35,6 +36,13 @@ import { CredentialVault } from './vault'
 
 export type ConnectorResolver = (connection: Connection) => ConnectorDefinition | undefined
 export type ProviderConnectorResolver = (providerKey: string) => ConnectorDefinition | undefined
+export type CredentialRefreshEvent = {
+  providerKey: string
+  result: 'success' | 'error'
+  durationMs: number
+  errorCode: string | null
+}
+export type CredentialRefreshObserver = (event: CredentialRefreshEvent) => void
 
 export const noopLogger: ConnectorLogger = { info() {}, warn() {}, error() {} }
 
@@ -54,6 +62,7 @@ export class IntegrationRuntime {
   private readonly providerResolver: ProviderConnectorResolver | undefined
   private readonly now: () => Date
   private readonly logger: ConnectorLogger
+  private readonly onCredentialRefresh: CredentialRefreshObserver | undefined
   readonly syncPolicy: Partial<SyncPolicy>
 
   constructor(options: {
@@ -64,6 +73,7 @@ export class IntegrationRuntime {
     now?: () => Date
     logger?: ConnectorLogger
     syncPolicy?: Partial<SyncPolicy>
+    onCredentialRefresh?: CredentialRefreshObserver
   }) {
     this.store = options.store
     this.vault = options.vault ?? new CredentialVault()
@@ -72,6 +82,7 @@ export class IntegrationRuntime {
     this.now = options.now ?? (() => new Date())
     this.logger = options.logger ?? noopLogger
     this.syncPolicy = options.syncPolicy ?? {}
+    this.onCredentialRefresh = options.onCredentialRefresh
   }
 
   /** Connectors are bound per connection (the same provider may be connected several times). */
@@ -393,15 +404,33 @@ export class IntegrationRuntime {
     if (Number.isFinite(expiresAt) && expiresAt - this.now().getTime() > CREDENTIAL_REFRESH_SKEW_MS)
       return credentials
 
-    const refreshed = await connector.refreshCredentials({
-      workspaceId: repo.workspaceId,
-      connectionId: connection.id,
-      credentials,
-      config: connection.config ?? {},
-      historyFrom: this.now().toISOString(),
-      now: this.now,
-      logger: this.logger,
-    })
+    const refreshStartedAt = Date.now()
+    let refreshed
+    try {
+      refreshed = await connector.refreshCredentials({
+        workspaceId: repo.workspaceId,
+        connectionId: connection.id,
+        credentials,
+        config: connection.config ?? {},
+        historyFrom: this.now().toISOString(),
+        now: this.now,
+        logger: this.logger,
+      })
+      this.onCredentialRefresh?.({
+        providerKey: connection.providerKey,
+        result: 'success',
+        durationMs: Math.max(0, Date.now() - refreshStartedAt),
+        errorCode: null,
+      })
+    } catch (error) {
+      this.onCredentialRefresh?.({
+        providerKey: connection.providerKey,
+        result: 'error',
+        durationMs: Math.max(0, Date.now() - refreshStartedAt),
+        errorCode: isConnectorError(error) ? error.code : 'TOKEN_REFRESH_FAILED',
+      })
+      throw error
+    }
     if (!Number.isFinite(Date.parse(refreshed.expiresAt)))
       throw new Error('Connector returned an invalid credential expiry')
     const at = this.now().toISOString()

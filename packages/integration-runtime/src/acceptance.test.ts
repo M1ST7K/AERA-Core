@@ -1,5 +1,5 @@
 import { aeraTrackingConnector, type TrackingEvent } from '@aera/connector-aera-tracking'
-import { defineConnector } from '@aera/connector-sdk'
+import { ConnectorError, defineConnector } from '@aera/connector-sdk'
 import {
   FakeProvider,
   createMockBookingConnector,
@@ -831,7 +831,17 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
       isDemo: false,
       entitlements: MVP_ENTITLEMENTS,
     })
-    const runtime = new IntegrationRuntime({ store, now: () => NOW })
+    const refreshEvents: Array<{
+      providerKey: string
+      result: string
+      errorCode: string | null
+      durationMs: number
+    }> = []
+    const runtime = new IntegrationRuntime({
+      store,
+      now: () => NOW,
+      onCredentialRefresh: (event) => refreshEvents.push(event),
+    })
     const repo = await store.forWorkspace('ws_oauth')
     const rotatedExpiry = new Date(NOW.getTime() + 30 * 60_000).toISOString()
     let refreshes = 0
@@ -879,6 +889,13 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
     const { job } = await runtime.sync(repo, 'oauth')
     expect(job.state).toBe('succeeded')
     expect(refreshes).toBe(1)
+    expect(refreshEvents).toEqual([
+      expect.objectContaining({
+        providerKey: 'oauth-refresh-test',
+        result: 'success',
+        errorCode: null,
+      }),
+    ])
     expect(
       await runtime.vault.get(repo, { workspaceId: 'ws_oauth', connectionId: 'oauth' }),
     ).toEqual({
@@ -896,6 +913,74 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
       expiresAt: rotatedExpiry,
     })
     expect(JSON.stringify(audit)).not.toMatch(/access-new|refresh-new|refresh-old/)
+  })
+
+  it('reports OAuth credential refresh failures to the observer without leaking secrets', async () => {
+    const store = new MemoryTenantStore()
+    await store.createWorkspace({
+      id: 'ws_oauth_fail',
+      name: 'OAuth fail',
+      baseCurrency: 'RUB',
+      timezone: 'UTC',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: MVP_ENTITLEMENTS,
+    })
+    const refreshEvents: Array<{
+      providerKey: string
+      result: string
+      errorCode: string | null
+      durationMs: number
+    }> = []
+    const runtime = new IntegrationRuntime({
+      store,
+      now: () => NOW,
+      onCredentialRefresh: (event) => refreshEvents.push(event),
+    })
+    const repo = await store.forWorkspace('ws_oauth_fail')
+    const connector = defineConnector({
+      key: 'oauth-refresh-fail',
+      displayName: 'OAuth refresh fail',
+      version: '1.0.0',
+      categories: ['crm'],
+      emits: [],
+      authStrategy: { kind: 'oauth2', scopes: ['read'] },
+      capabilities: defineCapabilities({ polling: true, incrementalSync: true }),
+      async testConnection() {
+        return { ok: true, accountDescriptor: 'test', capabilities: this.capabilities }
+      },
+      async refreshCredentials() {
+        throw new ConnectorError('AUTH_REVOKED', 'refresh token revoked')
+      },
+      async startInitialSync(ctx) {
+        return { cursor: null, historyFrom: ctx.historyFrom, resources: [] }
+      },
+      async runIncrementalSync() {
+        return { events: [], nextCursor: null, hasMore: false }
+      },
+      async normalize() {
+        return []
+      },
+    })
+    await runtime.addConnection(repo, {
+      id: 'oauth-fail',
+      connector,
+      displayName: 'OAuth fail',
+      credentials: { accessToken: 'access-old', refreshToken: 'refresh-secret' },
+      credentialExpiresAt: new Date(NOW.getTime() - 1_000).toISOString(),
+      actorId: 'u',
+    })
+
+    const { job } = await runtime.sync(repo, 'oauth-fail')
+    expect(job.state).toBe('auth_required')
+    expect(refreshEvents).toEqual([
+      expect.objectContaining({
+        providerKey: 'oauth-refresh-fail',
+        result: 'error',
+        errorCode: 'AUTH_REVOKED',
+      }),
+    ])
+    expect(JSON.stringify(refreshEvents)).not.toContain('refresh-secret')
   })
 
   it('completes OAuth once, encrypts tokens, records scopes, and queues initial sync', async () => {

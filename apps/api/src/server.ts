@@ -1,8 +1,10 @@
 import { serve } from '@hono/node-server'
+import { TelemetryRegistry } from '@aera/telemetry'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import { loadApiConfig } from './config'
 
 const config = loadApiConfig(process.env)
+const telemetry = new TelemetryRegistry()
 
 let close: (() => Promise<void>) | undefined
 let app
@@ -10,6 +12,8 @@ let app
 if (config.mode === 'production') {
   const ctx = await bootstrapProductionApi(config.production, {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
+    telemetry,
+    ...(config.telemetryToken ? { telemetryToken: config.telemetryToken } : {}),
   })
   app = ctx.app
   close = ctx.close
@@ -22,6 +26,8 @@ if (config.mode === 'production') {
     ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}),
     ...(config.hubSpotOAuth ? { hubSpotOAuth: config.hubSpotOAuth } : {}),
     ...(config.yandexDirectOAuth ? { yandexDirectOAuth: config.yandexDirectOAuth } : {}),
+    telemetry,
+    ...(config.telemetryToken ? { telemetryToken: config.telemetryToken } : {}),
   })
   app = ctx.app
 }

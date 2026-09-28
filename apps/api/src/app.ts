@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { generateGroundedNarrative, type AiGateway, type GroundedNarrativeInput } from '@aera/ai'
 import {
   AuthError,
@@ -78,6 +78,7 @@ import {
   selectHomeKpis,
   type WorkspaceAnalysis,
 } from '@aera/semantic-layer'
+import { spanIdFromRequestId, traceIdFromRequestId, type TelemetryRegistry } from '@aera/telemetry'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
@@ -409,6 +410,10 @@ export type ApiOptions = {
   oauthRedirectUris?: Readonly<Record<string, string>>
   /** Optional, server-side-only narrative layer over deterministic semantic evidence. */
   ai?: AiGateway
+  /** Internal aggregate metrics + bounded traces. Never accepts tenant/user labels. */
+  telemetry?: TelemetryRegistry
+  /** Enables protected internal telemetry export when configured server-side. */
+  telemetryToken?: string
 }
 
 const CURRENCY = /^[A-Z]{3}$/
@@ -436,10 +441,23 @@ async function optionalNarrative(
   ai: AiGateway | undefined,
   workspaceId: string,
   input: GroundedNarrativeInput,
+  telemetry?: TelemetryRegistry,
 ): Promise<{ narrative: AiNarrativeDto | null; warning: string | null }> {
   if (!ai) return { narrative: null, warning: null }
+  const startedAt = Date.now()
   try {
     const generated = await generateGroundedNarrative(ai, workspaceId, input)
+    const durationMs = Math.max(0, Date.now() - startedAt)
+    telemetry?.increment('aera_ai_requests_total', 1, {
+      component: 'api',
+      operation: 'grounded_narrative',
+      result: 'success',
+    })
+    telemetry?.observe('aera_ai_request_duration_ms', durationMs, {
+      component: 'api',
+      operation: 'grounded_narrative',
+      result: 'success',
+    })
     return {
       narrative: {
         text: generated.text,
@@ -451,15 +469,47 @@ async function optionalNarrative(
       warning: null,
     }
   } catch {
+    const durationMs = Math.max(0, Date.now() - startedAt)
+    telemetry?.increment('aera_ai_requests_total', 1, {
+      component: 'api',
+      operation: 'grounded_narrative',
+      result: 'error',
+    })
+    telemetry?.increment('aera_ai_failures_total', 1, {
+      component: 'api',
+      operation: 'grounded_narrative',
+    })
+    telemetry?.observe('aera_ai_request_duration_ms', durationMs, {
+      component: 'api',
+      operation: 'grounded_narrative',
+      result: 'error',
+    })
     // AI narrative is an optional presentation layer; deterministic evidence must still succeed.
     return { narrative: null, warning: 'AI_NARRATIVE_UNAVAILABLE' }
   }
 }
 
-/**
- * Forwarding headers are client-controlled unless a trusted proxy overwrites them, so this key
- * only narrows the limit; the per-site ceiling below is what spoofed headers cannot bypass.
- */
+function telemetryAuthorized(header: string | undefined, expected: string): boolean {
+  const actual = bearer(header)
+  if (!actual) return false
+  const left = Buffer.from(actual)
+  const right = Buffer.from(expected)
+  return left.length === right.length && timingSafeEqual(left, right)
+}
+
+function apiTelemetryOperation(path: string): string {
+  if (path.endsWith('/analytics/query')) return 'analytics_query'
+  if (path.endsWith('/ask')) return 'ask_aera'
+  if (path.includes('/internal/telemetry/')) return 'telemetry_export'
+  if (path.includes('/integrations/oauth/')) return 'oauth_callback'
+  if (path.includes('/integrations/') && path.endsWith('/oauth/start')) return 'oauth_start'
+  if (path.includes('/sources/rest/')) return 'rest_source'
+  if (path.startsWith('/v1/tracking/')) return 'tracking_intake'
+  if (path.startsWith('/v1/auth/')) return 'auth'
+  if (path === '/v1/health') return 'health'
+  return 'api'
+}
+
 function trackingClientKey(c: Context<Env>, siteKey: string): string {
   const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
   const address =
@@ -484,11 +534,61 @@ export function createApp(options: ApiOptions) {
   const trackingSiteLimiter = new RateLimiter(now, 6_000, 60_000)
   const startedAt = now().getTime()
   const app = new Hono<Env>().basePath('/v1')
+  const narrative = (workspaceId: string, input: GroundedNarrativeInput) =>
+    optionalNarrative(options.ai, workspaceId, input, options.telemetry)
 
   app.use('*', async (c, next) => {
     c.set('requestId', randomUUID())
     await next()
     c.header('x-request-id', c.get('requestId'))
+  })
+  app.use('*', async (c, next) => {
+    const telemetry = options.telemetry
+    if (!telemetry) return next()
+    const startedAtMs = Date.now()
+    const startedAt = new Date(startedAtMs).toISOString()
+    const operation = apiTelemetryOperation(c.req.path)
+    let status = 500
+    try {
+      await next()
+      status = c.res.status
+    } catch (error) {
+      status =
+        error instanceof HttpError
+          ? error.status
+          : error instanceof AuthError
+            ? httpErrorFromAuth(error).status
+            : 500
+      throw error
+    } finally {
+      const durationMs = Math.max(0, Date.now() - startedAtMs)
+      const result = status < 400 ? 'success' : 'error'
+      const labels = {
+        component: 'api' as const,
+        method: c.req.method,
+        status_family: `${Math.floor(status / 100)}xx`,
+        operation,
+      }
+      telemetry.increment('aera_http_requests_total', 1, labels)
+      telemetry.observe('aera_http_request_duration_ms', durationMs, labels)
+      if (operation === 'analytics_query')
+        telemetry.observe('aera_analytics_query_duration_ms', durationMs, {
+          component: 'api',
+          operation,
+          result,
+        })
+      telemetry.recordSpan({
+        traceId: traceIdFromRequestId(c.get('requestId')),
+        spanId: spanIdFromRequestId(c.get('requestId')),
+        parentSpanId: null,
+        name: 'http.request',
+        component: 'api',
+        startedAt,
+        durationMs,
+        status: status < 400 ? 'ok' : 'error',
+        attributes: { method: c.req.method, status: String(status), operation },
+      })
+    }
   })
   app.use(
     '*',
@@ -593,11 +693,22 @@ export function createApp(options: ApiOptions) {
     }
   }
 
-  const oauthFailure = (error: unknown): never => {
+  const oauthFailure = (error: unknown, providerKey: string): never => {
     if (error instanceof EntitlementError)
       throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
     if (error instanceof ConnectorError) {
-      if (error.code === 'RATE_LIMITED') throw new HttpError(429, error.code, 'errors.rateLimited')
+      options.telemetry?.increment('aera_provider_errors_total', 1, {
+        component: 'api',
+        provider: providerKey,
+        result: error.code,
+      })
+      if (error.code === 'RATE_LIMITED') {
+        options.telemetry?.increment('aera_provider_rate_limits_total', 1, {
+          component: 'api',
+          provider: providerKey,
+        })
+        throw new HttpError(429, error.code, 'errors.rateLimited')
+      }
       if (error.code === 'PROVIDER_UNAVAILABLE')
         throw new HttpError(502, error.code, 'errors.internal')
       if (error.code === 'AUTH_SCOPE_MISSING')
@@ -616,6 +727,26 @@ export function createApp(options: ApiOptions) {
       uptimeSeconds: Math.round((now().getTime() - startedAt) / 1000),
     }),
   )
+
+  app.get('/internal/telemetry/metrics', (c) => {
+    if (!options.telemetry || !options.telemetryToken)
+      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    if (!telemetryAuthorized(c.req.header('authorization'), options.telemetryToken))
+      throw new HttpError(401, 'UNAUTHENTICATED', 'errors.unauthenticated')
+    c.header('cache-control', 'no-store')
+    return c.text(options.telemetry.renderPrometheus(), 200, {
+      'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+    })
+  })
+
+  app.get('/internal/telemetry/traces', (c) => {
+    if (!options.telemetry || !options.telemetryToken)
+      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    if (!telemetryAuthorized(c.req.header('authorization'), options.telemetryToken))
+      throw new HttpError(401, 'UNAUTHENTICATED', 'errors.unauthenticated')
+    c.header('cache-control', 'no-store')
+    return c.json({ spans: options.telemetry.snapshot().recentSpans })
+  })
 
   // Public synthetic fixture for the Universal REST wizard. It exposes no tenant data, secrets,
   // credentials or identifiers from production storage and is safe to use as an end-to-end smoke source.
@@ -876,7 +1007,7 @@ export function createApp(options: ApiOptions) {
           !['succeeded', 'partial'].includes(connection.syncState),
       ).length
       const warnings = attention > 0 ? ['INTEGRATIONS_REQUIRE_ATTENTION'] : []
-      const generated = await optionalNarrative(options.ai, repo.workspaceId, {
+      const generated = await narrative(repo.workspaceId, {
         ...narrativeBase,
         metric: null,
         facts: { connections: dto.connections.length, attention },
@@ -906,7 +1037,7 @@ export function createApp(options: ApiOptions) {
       const quality = dataQualityDto(analysis)
       const openIssues = quality.issues.length
       const warnings = openIssues > 0 ? ['DATA_QUALITY_ISSUES_PRESENT'] : []
-      const generated = await optionalNarrative(options.ai, repo.workspaceId, {
+      const generated = await narrative(repo.workspaceId, {
         ...narrativeBase,
         metric: null,
         facts: { issues: openIssues, critical: quality.bySeverity.critical },
@@ -941,7 +1072,7 @@ export function createApp(options: ApiOptions) {
       const investigation = investigations[0] ?? null
       const warnings = investigation ? [] : ['INVESTIGATION_NOT_AVAILABLE']
       const generated = investigation
-        ? await optionalNarrative(options.ai, repo.workspaceId, {
+        ? await narrative(repo.workspaceId, {
             ...narrativeBase,
             period: investigation.period,
             comparisonPeriod: investigation.comparisonPeriod,
@@ -1014,7 +1145,7 @@ export function createApp(options: ApiOptions) {
             : 'ask.answer.metric'
     const generated = unavailable
       ? { narrative: null, warning: null }
-      : await optionalNarrative(options.ai, repo.workspaceId, {
+      : await narrative(repo.workspaceId, {
           ...narrativeBase,
           metric: {
             key: metric.key,
@@ -1361,7 +1492,7 @@ export function createApp(options: ApiOptions) {
       })
       return c.json<OAuthStartDto>(started, 201)
     } catch (error) {
-      return oauthFailure(error)
+      return oauthFailure(error, providerKey)
     }
   })
 
@@ -1403,7 +1534,7 @@ export function createApp(options: ApiOptions) {
         jobState: completed.job.state,
       })
     } catch (error) {
-      return oauthFailure(error)
+      return oauthFailure(error, providerKey)
     }
   })
 

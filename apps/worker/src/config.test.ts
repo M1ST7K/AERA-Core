@@ -4,6 +4,12 @@ import { loadWorkerConfig } from './config'
 const KEY = Buffer.alloc(32, 1).toString('base64')
 
 describe('worker configuration', () => {
+  it('validates the optional internal telemetry token', () => {
+    expect(() => loadWorkerConfig({ AERA_TELEMETRY_TOKEN: 'short' })).toThrow(/TELEMETRY_TOKEN/)
+    const token = 't'.repeat(32)
+    expect(loadWorkerConfig({ AERA_TELEMETRY_TOKEN: token }).telemetryToken).toBe(token)
+  })
+
   it('fails closed in production without a database or a real key', () => {
     const complete = {
       AERA_ENV: 'production',

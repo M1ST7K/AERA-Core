@@ -2,6 +2,7 @@ import { ConnectorError } from '@aera/connector-sdk'
 import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
 import { enqueueSyncJob, MemoryTenantStore } from '@aera/ingestion'
 import { IntegrationRuntime } from '@aera/integration-runtime'
+import { TelemetryRegistry } from '@aera/telemetry'
 import {
   DEMO_CONNECTIONS,
   DEMO_WORKSPACE_ID,
@@ -10,8 +11,10 @@ import {
 import { describe, expect, it } from 'vitest'
 import { JobQueue } from './queue'
 import {
+  collectWorkerTelemetry,
   DurableSyncWorker,
   JOB_TYPES,
+  recordCredentialRefreshTelemetry,
   runRetention,
   scheduleDurableSyncs,
   scheduleSyncs,
@@ -85,6 +88,43 @@ describe('worker sync scheduling', () => {
     expect(
       (await repo.listSyncJobs()).filter((j) => j.state === 'succeeded').length,
     ).toBeGreaterThanOrEqual(3)
+  })
+
+  it('emits aggregate sync, queue, freshness and connector-health telemetry without tenant labels', async () => {
+    const telemetry = new TelemetryRegistry()
+    const at = new Date('2026-09-28T12:00:00.000Z')
+    const runtime = new IntegrationRuntime({ store: new MemoryTenantStore(), now: () => at })
+    await provisionDemoWorkspace(runtime, { now: at })
+    await scheduleDurableSyncs(runtime.store, [DEMO_WORKSPACE_ID], at.getTime(), 60_000)
+    await collectWorkerTelemetry(runtime.store, telemetry, at)
+    expect(telemetry.renderPrometheus()).toContain('aera_sync_jobs_pending')
+
+    const worker = new DurableSyncWorker(
+      runtime,
+      4,
+      () => new Date(at.getTime() + 1_000),
+      'telemetry-worker',
+      telemetry,
+    )
+    expect(await worker.tick()).toBe(3)
+    await collectWorkerTelemetry(runtime.store, telemetry, new Date(at.getTime() + 2_000))
+
+    const output = telemetry.renderPrometheus()
+    expect(output).toContain('aera_sync_jobs_total')
+    expect(output).toContain('aera_sync_job_duration_ms_count')
+    expect(output).toContain('aera_connector_health')
+    expect(output).toContain('aera_data_freshness_seconds')
+    expect(output).not.toContain(DEMO_WORKSPACE_ID)
+    expect(output).not.toContain(DEMO_CONNECTIONS.crm)
+    expect(telemetry.snapshot().recentSpans.some((span) => span.name === 'sync.job')).toBe(true)
+
+    recordCredentialRefreshTelemetry(telemetry, {
+      providerKey: 'hubspot',
+      result: 'error',
+      durationMs: 17,
+      errorCode: 'AUTH_REVOKED',
+    })
+    expect(telemetry.renderPrometheus()).toContain('aera_token_refresh_failures_total')
   })
 
   it('a rate-limited connection gets no new job per interval until its retry is done', async () => {

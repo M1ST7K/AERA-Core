@@ -74,6 +74,9 @@ importers:
       '@aera/semantic-layer':
         specifier: workspace:*
         version: link:../../packages/semantic-layer
+      '@aera/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       '@hono/node-server':
         specifier: ^2.1.1
         version: 2.1.1(hono@4.13.9)
@@ -181,6 +184,9 @@ importers:
       '@aera/integration-runtime':
         specifier: workspace:*
         version: link:../../packages/integration-runtime
+      '@aera/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -456,6 +462,8 @@ importers:
       '@aera/metrics':
         specifier: workspace:*
         version: link:../metrics
+
+  packages/telemetry: {}
 
   packages/ui:
     dependencies:

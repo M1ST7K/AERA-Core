@@ -36,6 +36,7 @@ import type {
   SourcesDto,
   WorkspacePrivacyExportDto,
 } from '@aera/contracts'
+import { TelemetryRegistry } from '@aera/telemetry'
 import { ru } from '@aera/ui/messages'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createApp } from './app'
@@ -43,6 +44,8 @@ import { bootstrapDemoApi } from './bootstrap'
 import { RateLimiter } from './rate-limit'
 
 const ORIGIN = 'http://localhost:1420'
+const TELEMETRY_TOKEN = 'telemetry-test-token-0123456789abcdef'
+const telemetry = new TelemetryRegistry()
 
 let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
 let token: string
@@ -78,7 +81,12 @@ function canonicalOverviewLayout() {
 }
 
 beforeAll(async () => {
-  ctx = await bootstrapDemoApi({ corsOrigins: [ORIGIN], buildSha: 'abcdef1' })
+  ctx = await bootstrapDemoApi({
+    corsOrigins: [ORIGIN],
+    buildSha: 'abcdef1',
+    telemetry,
+    telemetryToken: TELEMETRY_TOKEN,
+  })
   const res = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
   token = ((await res.json()) as AuthSessionDto).accessToken
 })
@@ -92,6 +100,41 @@ describe('api: auth and tenancy', () => {
       version: '0.1.0',
       commitSha: 'abcdef1',
     })
+  })
+
+  it('exports protected aggregate telemetry without tenant or credential labels', async () => {
+    const query = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/analytics/query`, {
+      method: 'POST',
+      headers: { ...auth(), 'content-type': 'application/json' },
+      body: JSON.stringify({ metricKey: 'verified_paid_revenue', days: 30, dimensions: [] }),
+    })
+    expect(query.status).toBe(200)
+
+    expect((await ctx.app.request('/v1/internal/telemetry/metrics')).status).toBe(401)
+    const response = await ctx.app.request('/v1/internal/telemetry/metrics', {
+      headers: { authorization: `Bearer ${TELEMETRY_TOKEN}` },
+    })
+    expect(response.status).toBe(200)
+    const metrics = await response.text()
+    expect(metrics).toContain('aera_http_requests_total')
+    expect(metrics).toContain('aera_http_request_duration_ms_count')
+    expect(metrics).toContain('aera_analytics_query_duration_ms_count')
+    expect(metrics).toContain('operation="analytics_query"')
+    expect(metrics).not.toContain(DEMO_WORKSPACE_ID)
+    expect(metrics).not.toContain(DEMO_USER_ID)
+    expect(metrics).not.toContain(token)
+
+    const traces = await ctx.app.request('/v1/internal/telemetry/traces', {
+      headers: { authorization: `Bearer ${TELEMETRY_TOKEN}` },
+    })
+    expect(traces.status).toBe(200)
+    const traceBody = (await traces.json()) as {
+      spans: Array<{ name: string; attributes: Record<string, string> }>
+    }
+    expect(traceBody.spans.some((span) => span.attributes['operation'] === 'analytics_query')).toBe(
+      true,
+    )
+    expect(JSON.stringify(traceBody)).not.toContain(DEMO_WORKSPACE_ID)
   })
 
   it('exposes a public synthetic REST fixture without tenant data or secrets', async () => {
@@ -727,7 +770,13 @@ describe('api: dashboard and analytics', () => {
         maxOutputTokensPerCall: 220,
       },
     })
-    const aiCtx = await bootstrapDemoApi({ corsOrigins: [ORIGIN], aiGateway })
+    const aiTelemetry = new TelemetryRegistry()
+    const aiCtx = await bootstrapDemoApi({
+      corsOrigins: [ORIGIN],
+      aiGateway,
+      telemetry: aiTelemetry,
+      telemetryToken: TELEMETRY_TOKEN,
+    })
     const sessionResponse = await aiCtx.app.request('/v1/auth/demo-session', { method: 'POST' })
     const aiToken = ((await sessionResponse.json()) as AuthSessionDto).accessToken
     const question =
@@ -769,6 +818,14 @@ describe('api: dashboard and analytics', () => {
     expect(second.narrative).toBeNull()
     expect(second.warnings).toContain('AI_NARRATIVE_UNAVAILABLE')
     expect(calls).toHaveLength(1)
+
+    const aiMetrics = aiTelemetry.renderPrometheus()
+    expect(aiMetrics).toContain('aera_ai_requests_total')
+    expect(aiMetrics).toContain('aera_ai_request_duration_ms_count')
+    expect(aiMetrics).toContain('aera_ai_failures_total')
+    expect(aiMetrics).toContain('operation="grounded_narrative"')
+    expect(aiMetrics).not.toContain(DEMO_WORKSPACE_ID)
+    expect(aiMetrics).not.toContain(question)
   })
 
   it('supports owner retention, privacy export and provider-data deletion while preserving audit', async () => {

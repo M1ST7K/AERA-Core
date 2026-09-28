@@ -13,6 +13,13 @@ const PRODUCTION = {
 } as const
 
 describe('api configuration', () => {
+  it('keeps telemetry export disabled unless a strong server-side token is configured', () => {
+    expect(() => loadApiConfig({ AERA_TELEMETRY_TOKEN: 'short' })).toThrow(/TELEMETRY_TOKEN/)
+    const token = 't'.repeat(32)
+    const local = loadApiConfig({ AERA_TELEMETRY_TOKEN: token })
+    expect(local.telemetryToken).toBe(token)
+  })
+
   it('requires HubSpot client id and secret as one server-side pair', () => {
     expect(() => loadApiConfig({ AERA_HUBSPOT_CLIENT_ID: 'client' })).toThrow(ConfigError)
     expect(() => loadApiConfig({ AERA_HUBSPOT_CLIENT_SECRET: 'secret' })).toThrow(ConfigError)

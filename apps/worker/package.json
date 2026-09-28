@@ -15,6 +15,7 @@
     "@aera/domain": "workspace:*",
     "@aera/ingestion": "workspace:*",
     "@aera/integration-runtime": "workspace:*",
+    "@aera/telemetry": "workspace:*",
     "tsx": "^4.23.15"
   },
   "devDependencies": {

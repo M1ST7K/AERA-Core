@@ -15,6 +15,7 @@ import {
   IntegrationRuntime,
   runDueSyncJobs,
 } from '@aera/integration-runtime'
+import type { TelemetryRegistry } from '@aera/telemetry'
 import { createApp } from './app'
 
 export type BootstrapOptions = {
@@ -32,6 +33,8 @@ export type BootstrapOptions = {
   yandexDirectOAuth?: { clientId: string; clientSecret: string }
   oauthRedirectUris?: Readonly<Record<string, string>>
   aiGateway?: AiGateway
+  telemetry?: TelemetryRegistry
+  telemetryToken?: string
 }
 
 /**
@@ -109,6 +112,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     restEgress,
     oauthRedirectUris: options.oauthRedirectUris ?? {},
     ...(options.aiGateway ? { ai: options.aiGateway } : {}),
+    ...(options.telemetry ? { telemetry: options.telemetry } : {}),
+    ...(options.telemetryToken ? { telemetryToken: options.telemetryToken } : {}),
   })
   return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
 }
@@ -137,6 +142,8 @@ export async function bootstrapProductionApi(
     /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
     database?: { db: AeraDatabase; close: () => Promise<void> }
     aiGateway?: AiGateway
+    telemetry?: TelemetryRegistry
+    telemetryToken?: string
   } = {},
 ) {
   const now = options.now ?? (() => new Date())
@@ -175,6 +182,8 @@ export async function bootstrapProductionApi(
     restEgress: config.restEgress,
     oauthRedirectUris: config.oauthRedirectUris ?? {},
     ...(options.aiGateway ? { ai: options.aiGateway } : {}),
+    ...(options.telemetry ? { telemetry: options.telemetry } : {}),
+    ...(options.telemetryToken ? { telemetryToken: options.telemetryToken } : {}),
   })
   return { app, runtime, auth, registry, close: pg.close }
 }

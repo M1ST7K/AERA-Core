@@ -12,6 +12,7 @@ export type WorkerConfig = {
   hubSpotOAuth?: { clientId: string; clientSecret: string }
   yandexDirectOAuth?: { clientId: string; clientSecret: string }
   syncIntervalMs: number
+  telemetryToken?: string
   port: number
 }
 
@@ -23,6 +24,14 @@ function buildSha(env: Env): string | null {
   if (!value) return null
   if (!GIT_SHA.test(value)) throw new Error('AERA_BUILD_SHA must be a 7-40 character Git SHA')
   return value.toLowerCase()
+}
+
+function telemetryToken(env: Env): string | undefined {
+  const value = env['AERA_TELEMETRY_TOKEN']?.trim()
+  if (!value) return undefined
+  if (value.length < 32 || value.length > 256 || /\s/.test(value))
+    throw new Error('AERA_TELEMETRY_TOKEN must be 32-256 non-whitespace characters')
+  return value
 }
 
 /**
@@ -38,6 +47,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     env['AERA_REST_EGRESS_NAT64_PREFIXES'],
   )
   const commitSha = buildSha(env)
+  const telemetry = telemetryToken(env)
   const clientId = env['AERA_HUBSPOT_CLIENT_ID']?.trim()
   const clientSecret = env['AERA_HUBSPOT_CLIENT_SECRET']?.trim()
   if ((clientId && !clientSecret) || (!clientId && clientSecret))
@@ -66,6 +76,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
       ...(hubSpotOAuth ? { hubSpotOAuth } : {}),
       ...(yandexDirectOAuth ? { yandexDirectOAuth } : {}),
       syncIntervalMs,
+      ...(telemetry ? { telemetryToken: telemetry } : {}),
       port,
       ...(key ? { credentialsKeyBase64: key } : {}),
     }
@@ -84,6 +95,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     ...(hubSpotOAuth ? { hubSpotOAuth } : {}),
     ...(yandexDirectOAuth ? { yandexDirectOAuth } : {}),
     syncIntervalMs,
+    ...(telemetry ? { telemetryToken: telemetry } : {}),
     port,
   }
 }
