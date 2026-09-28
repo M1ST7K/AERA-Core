@@ -541,10 +541,23 @@ describe('api: dashboard and analytics', () => {
       (metric) => metric.key === 'verified_paid_revenue',
     )
     expect(dashboardMetric).toBeDefined()
-    expect({ ...dto.metric, calculatedAt: '<ignored>' }).toEqual({
+    expect({
+      ...dto.metric,
+      calculatedAt: '<ignored>',
+      dataFreshnessSeconds: '<ignored>',
+    }).toEqual({
       ...dashboardMetric,
       calculatedAt: '<ignored>',
+      dataFreshnessSeconds: '<ignored>',
     })
+    if (
+      dto.metric.dataFreshnessSeconds !== null &&
+      dashboardMetric?.dataFreshnessSeconds !== null &&
+      dashboardMetric?.dataFreshnessSeconds !== undefined
+    )
+      expect(dto.metric.dataFreshnessSeconds).toBeGreaterThanOrEqual(
+        dashboardMetric.dataFreshnessSeconds,
+      )
     expect(dto.data.length).toBeGreaterThan(0)
     expect(dto.data.every((row) => typeof row.dimensions['acquisition_channel'] === 'string')).toBe(
       true,
