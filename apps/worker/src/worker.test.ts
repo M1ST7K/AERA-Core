@@ -12,6 +12,7 @@ import { JobQueue } from './queue'
 import {
   DurableSyncWorker,
   JOB_TYPES,
+  runRetention,
   scheduleDurableSyncs,
   scheduleSyncs,
   syncHandlers,
@@ -192,6 +193,48 @@ describe('worker sync scheduling', () => {
     nowMs = 3_600_000
     expect(await worker.tick()).toBe(0)
   })
+
+  it('applies persisted retention on PostgreSQL and preserves the audit trail', async () => {
+    const pg = await createPgliteDb()
+    try {
+      const t0 = Date.parse('2025-01-01T00:00:00.000Z')
+      const runtime = new IntegrationRuntime({ store: new DrizzleTenantStore(pg.db) })
+      await provisionDemoWorkspace(runtime, { now: new Date(t0) })
+      const repo = await runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+      await repo.saveRetentionPolicy({
+        workspaceId: DEMO_WORKSPACE_ID,
+        rawEnvelopeDays: 30,
+        canonicalRecordDays: 30,
+        operationalSignalDays: 30,
+        updatedBy: 'owner',
+        updatedAt: new Date(t0).toISOString(),
+      })
+      expect((await repo.listRecords()).length).toBeGreaterThan(0)
+      const auditBefore = (await repo.listAudit()).length
+
+      const deleted = await runRetention(runtime.store, new Date(t0 + 400 * 86_400_000))
+      expect(deleted).toBeGreaterThan(0)
+      expect(await repo.listRecords()).toHaveLength(0)
+      const audit = await repo.listAudit()
+      expect(audit.length).toBe(auditBefore + 1)
+      expect(
+        audit.some(
+          (entry) =>
+            entry.actorId === 'system:retention-worker' && entry.action === 'retention_run',
+        ),
+      ).toBe(true)
+
+      const auditAfterRetention = audit.length
+      const privacyDeleted = await repo.deleteProviderDerivedData(
+        new Date(t0 + 401 * 86_400_000).toISOString(),
+      )
+      expect(privacyDeleted.connectionsDeleted).toBeGreaterThan(0)
+      expect(await repo.listConnections()).toHaveLength(0)
+      expect((await repo.listAudit()).length).toBe(auditAfterRetention)
+    } finally {
+      await pg.close()
+    }
+  }, 60_000)
 
   it('keeps the generic in-memory queue contract for non-sync unit jobs', async () => {
     const runtime = new IntegrationRuntime({ store: new MemoryTenantStore() })

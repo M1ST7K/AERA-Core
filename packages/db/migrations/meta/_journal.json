@@ -85,6 +85,13 @@
       "when": 1790607834516,
       "tag": "0011_short_serpent_society",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1790611860760,
+      "tag": "0012_boring_hellion",
+      "breakpoints": true
     }
   ]
 }

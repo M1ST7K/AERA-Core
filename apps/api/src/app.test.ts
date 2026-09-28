@@ -27,11 +27,14 @@ import type {
   InvestigationsDto,
   MeDto,
   MetricCatalogDto,
+  PrivacyDeleteResultDto,
+  RetentionPolicyDto,
   AuthSessionDto,
   BusinessGraphDto,
   HealthDto,
   RevenueDto,
   SourcesDto,
+  WorkspacePrivacyExportDto,
 } from '@aera/contracts'
 import { ru } from '@aera/ui/messages'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -766,6 +769,80 @@ describe('api: dashboard and analytics', () => {
     expect(second.narrative).toBeNull()
     expect(second.warnings).toContain('AI_NARRATIVE_UNAVAILABLE')
     expect(calls).toHaveLength(1)
+  })
+
+  it('supports owner retention, privacy export and provider-data deletion while preserving audit', async () => {
+    const isolated = await bootstrapDemoApi({
+      corsOrigins: [ORIGIN],
+      now: () => new Date('2026-09-28T12:00:00.000Z'),
+    })
+    const session = await isolated.app.request('/v1/auth/demo-session', { method: 'POST' })
+    const isolatedToken = ((await session.json()) as AuthSessionDto).accessToken
+    const headers = {
+      authorization: `Bearer ${isolatedToken}`,
+      'content-type': 'application/json',
+    }
+    const base = `/v1/workspaces/${DEMO_WORKSPACE_ID}/privacy`
+
+    const defaultResponse = await isolated.app.request(`${base}/retention`, { headers })
+    expect(defaultResponse.status).toBe(200)
+    expect((await defaultResponse.json()) as RetentionPolicyDto).toMatchObject({
+      rawEnvelopeDays: 90,
+      canonicalRecordDays: 365,
+      operationalSignalDays: 90,
+    })
+
+    const policyResponse = await isolated.app.request(`${base}/retention`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        rawEnvelopeDays: 30,
+        canonicalRecordDays: 180,
+        operationalSignalDays: 90,
+      }),
+    })
+    expect(policyResponse.status).toBe(200)
+    expect((await policyResponse.json()) as RetentionPolicyDto).toMatchObject({
+      updatedBy: DEMO_USER_ID,
+      rawEnvelopeDays: 30,
+      canonicalRecordDays: 180,
+      operationalSignalDays: 90,
+    })
+
+    const exportResponse = await isolated.app.request(`${base}/export`, { headers })
+    expect(exportResponse.status).toBe(200)
+    const exported = (await exportResponse.json()) as WorkspacePrivacyExportDto
+    expect(exported.records.length).toBeGreaterThan(0)
+    expect(exported.connections.length).toBeGreaterThan(0)
+    expect(exported.audit.length).toBeGreaterThan(0)
+    expect(JSON.stringify(exported)).not.toMatch(/ciphertext|authTag|accessToken|payloadReference/i)
+
+    const missingConfirmation = await isolated.app.request(`${base}/delete-provider-data`, {
+      method: 'POST',
+      headers,
+      body: '{}',
+    })
+    expect(missingConfirmation.status).toBe(422)
+
+    const repo = await isolated.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const auditBefore = (await repo.listAudit()).length
+    const deleteResponse = await isolated.app.request(`${base}/delete-provider-data`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ confirmation: 'DELETE_PROVIDER_DATA' }),
+    })
+    expect(deleteResponse.status).toBe(200)
+    const deleted = (await deleteResponse.json()) as PrivacyDeleteResultDto
+    expect(deleted.connectionsDeleted).toBeGreaterThan(0)
+    expect(deleted.canonicalRecordsDeleted).toBeGreaterThan(0)
+    expect(await repo.listConnections()).toHaveLength(0)
+    expect(await repo.listRecords()).toHaveLength(0)
+    const auditAfter = await repo.listAudit()
+    expect(auditAfter.length).toBe(auditBefore + 1)
+    expect(auditAfter.at(-1)).toMatchObject({
+      action: 'privacy_data_deleted',
+      actorId: DEMO_USER_ID,
+    })
   })
 
   it('exposes the persisted tenant-scoped business graph without provider payload identifiers', async () => {

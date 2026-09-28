@@ -38,6 +38,10 @@ import type {
   MetricCatalogDto,
   OAuthCallbackDto,
   OAuthStartDto,
+  PrivacyDeleteResultDto,
+  RetentionPolicyDto,
+  UpdateRetentionPolicyDto,
+  WorkspacePrivacyExportDto,
   RevenueDto,
   SourcesDto,
   TrackingAcceptedDto,
@@ -49,7 +53,9 @@ import {
   NOTIFICATION_CHANNELS,
   BUSINESS_GRAPH_RELATIONS,
   defaultInAppAlertRule,
+  defaultRetentionPolicy,
   EntitlementError,
+  isRetentionDays,
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
   roleAllows,
@@ -1478,6 +1484,138 @@ export function createApp(options: ApiOptions) {
       },
     })
     return c.json<WorkspaceSummaryDto>(workspaceSummary(updated, role))
+  })
+
+  app.get('/workspaces/:workspaceId/privacy/retention', async (c) => {
+    const { repo } = await access(c, 'owner')
+    const policy =
+      (await repo.getRetentionPolicy()) ??
+      defaultRetentionPolicy(repo.workspaceId, 'system', new Date(0).toISOString())
+    return c.json<RetentionPolicyDto>(policy)
+  })
+
+  app.patch('/workspaces/:workspaceId/privacy/retention', async (c) => {
+    const { repo } = await access(c, 'owner')
+    const body = await jsonObject(c)
+    const request: UpdateRetentionPolicyDto = {
+      rawEnvelopeDays: body['rawEnvelopeDays'] as UpdateRetentionPolicyDto['rawEnvelopeDays'],
+      canonicalRecordDays: body[
+        'canonicalRecordDays'
+      ] as UpdateRetentionPolicyDto['canonicalRecordDays'],
+      operationalSignalDays: body[
+        'operationalSignalDays'
+      ] as UpdateRetentionPolicyDto['operationalSignalDays'],
+    }
+    if (
+      !isRetentionDays(request.rawEnvelopeDays) ||
+      !isRetentionDays(request.canonicalRecordDays) ||
+      !isRetentionDays(request.operationalSignalDays)
+    )
+      throw new HttpError(422, 'RETENTION_POLICY_INVALID', 'errors.validation', {
+        retention: 'INVALID',
+      })
+
+    const at = now().toISOString()
+    const policy: RetentionPolicyDto = {
+      workspaceId: repo.workspaceId,
+      ...request,
+      updatedBy: c.get('userId'),
+      updatedAt: at,
+    }
+    await repo.saveRetentionPolicy(policy)
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: c.get('userId'),
+      action: 'retention_policy_changed',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at,
+      details: {
+        rawEnvelopeDays: policy.rawEnvelopeDays,
+        canonicalRecordDays: policy.canonicalRecordDays,
+        operationalSignalDays: policy.operationalSignalDays,
+      },
+    })
+    return c.json<RetentionPolicyDto>(policy)
+  })
+
+  app.get('/workspaces/:workspaceId/privacy/export', async (c) => {
+    const { repo } = await access(c, 'owner')
+    const [workspace, connections, records, audit] = await Promise.all([
+      repo.getWorkspace(),
+      repo.listConnections(),
+      repo.listRecords(),
+      repo.listAudit(),
+    ])
+    const generatedAt = now().toISOString()
+    const result: WorkspacePrivacyExportDto = {
+      schemaVersion: 1,
+      generatedAt,
+      workspace: {
+        id: workspace.id,
+        name: workspace.name,
+        baseCurrency: workspace.baseCurrency,
+        timezone: workspace.timezone,
+        locale: workspace.locale,
+      },
+      connections: connections.map((connection) => ({
+        id: connection.id,
+        kind: connection.kind,
+        displayName: connection.displayName,
+        providerKey: connection.providerKey,
+        category: connection.category,
+        status: connection.health.status,
+        createdAt: connection.createdAt,
+      })),
+      records: records.map((record) => ({
+        id: record.id,
+        canonicalType: record.canonicalType,
+        state: record.state ?? null,
+        occurredAt: record.occurredAt,
+        updatedAt: record.updatedAt,
+        identifiers: record.identifiers.map((identifier) => ({
+          method: identifier.method,
+          value: identifier.value,
+        })),
+        attributes: record.attributes,
+      })),
+      audit: audit.map(({ workspaceId: _workspaceId, ...entry }) => entry),
+    }
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: c.get('userId'),
+      action: 'privacy_exported',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at: generatedAt,
+      details: { records: result.records.length, connections: result.connections.length },
+    })
+    return c.json<WorkspacePrivacyExportDto>(result)
+  })
+
+  app.post('/workspaces/:workspaceId/privacy/delete-provider-data', async (c) => {
+    const { repo } = await access(c, 'owner')
+    const body = await jsonObject(c)
+    if (body['confirmation'] !== 'DELETE_PROVIDER_DATA')
+      throw new HttpError(422, 'PRIVACY_DELETE_CONFIRMATION_REQUIRED', 'errors.validation', {
+        confirmation: 'REQUIRED',
+      })
+    const at = now().toISOString()
+    const result = await repo.deleteProviderDerivedData(at)
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: c.get('userId'),
+      action: 'privacy_data_deleted',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at,
+      details: {
+        connectionsDeleted: result.connectionsDeleted,
+        rawEnvelopesDeleted: result.rawEnvelopesDeleted,
+        canonicalRecordsDeleted: result.canonicalRecordsDeleted,
+      },
+    })
+    return c.json<PrivacyDeleteResultDto>(result)
   })
 
   app.get('/workspaces/:workspaceId/dashboard-layouts/overview', async (c) => {

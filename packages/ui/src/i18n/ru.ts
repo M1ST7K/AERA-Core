@@ -546,6 +546,22 @@ export const ru = {
   'settings.securityTitle': 'Данные и безопасность',
   'settings.appTitle': 'Приложение и подключение',
   'settings.saved': 'Сохранено.',
+  'settings.privacyTitle': 'Конфиденциальность и хранение',
+  'settings.privacyLead':
+    'Управляйте сроками хранения данных, выгрузкой и удалением информации, полученной из подключённых систем.',
+  'settings.retentionRaw': 'Сырые события',
+  'settings.retentionCanonical': 'Нормализованные бизнес-данные',
+  'settings.retentionOperational': 'Технические сигналы',
+  'settings.retentionDays': '{days} дней',
+  'settings.privacyAuditPreserved':
+    'Audit-журнал сохраняется при автоматической очистке и удалении данных источников.',
+  'settings.privacyExport': 'Скачать экспорт',
+  'settings.privacyDeleteData': 'Удалить данные источников',
+  'settings.privacyDeleteTitle': 'Удалить данные источников?',
+  'settings.privacyDeleteBody':
+    'Подключения, ключи доступа, задания синхронизации, сырые и нормализованные данные, расследования и алерты будут удалены. Рабочее пространство и audit-журнал останутся.',
+  'settings.privacyDeleted': 'Данные источников удалены. Audit-журнал сохранён.',
+  'settings.privacyFailed': 'Не удалось выполнить операцию с данными. Повторите попытку.',
   'settings.accountDanger': 'Управление аккаунтом',
   'settings.disableAccount': 'Отключить аккаунт',
   'settings.disableAccountHint':

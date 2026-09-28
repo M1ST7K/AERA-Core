@@ -23,6 +23,8 @@ import type {
   MetricUnit,
   OutcomeState,
   Period,
+  PrivacyDeleteResult,
+  RetentionPolicy,
   RevenueType,
   SyncJobState,
   TrustClass,
@@ -101,6 +103,51 @@ export type CreateWorkspaceDto = {
 }
 
 export type UpdateWorkspaceDto = { name?: string; expectedBusinessSources?: number }
+
+export type RetentionPolicyDto = RetentionPolicy
+export type UpdateRetentionPolicyDto = Pick<
+  RetentionPolicy,
+  'rawEnvelopeDays' | 'canonicalRecordDays' | 'operationalSignalDays'
+>
+export type PrivacyDeleteResultDto = PrivacyDeleteResult
+export type WorkspacePrivacyExportDto = {
+  schemaVersion: 1
+  generatedAt: string
+  workspace: {
+    id: string
+    name: string
+    baseCurrency: string
+    timezone: string
+    locale: string
+  }
+  connections: Array<{
+    id: string
+    kind: ConnectionKind
+    displayName: string
+    providerKey: string
+    category: string
+    status: ConnectionStatus
+    createdAt: string
+  }>
+  records: Array<{
+    id: string
+    canonicalType: CanonicalType
+    state: string | null
+    occurredAt: string
+    updatedAt: string
+    identifiers: Array<{ method: IdentityMethod; value: string }>
+    attributes: Record<string, unknown>
+  }>
+  audit: Array<{
+    id: string
+    actorId: string
+    action: string
+    targetType: string
+    targetId: string
+    at: string
+    details: Record<string, string | number | boolean | null>
+  }>
+}
 
 export type MetricDto = {
   key: string

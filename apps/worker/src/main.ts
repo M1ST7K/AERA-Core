@@ -8,11 +8,12 @@ import {
   IntegrationRuntime,
 } from '@aera/integration-runtime'
 import { loadWorkerConfig } from './config'
-import { DurableSyncWorker, scheduleDurableSyncs } from './worker'
+import { DurableSyncWorker, runRetention, scheduleDurableSyncs } from './worker'
 
 const config = loadWorkerConfig(process.env)
 const SYNC_INTERVAL_MS = config.syncIntervalMs
 const TICK_MS = 2_000
+const RETENTION_INTERVAL_MS = 6 * 60 * 60_000
 const port = config.port
 const production = config.mode === 'production'
 
@@ -59,6 +60,10 @@ setInterval(() => {
     .catch(logFailure('scheduling'))
 }, 30_000)
 setInterval(() => worker.tick().catch(logFailure('tick')), TICK_MS)
+void runRetention(store, new Date()).catch(logFailure('retention'))
+setInterval(() => {
+  void runRetention(store, new Date()).catch(logFailure('retention'))
+}, RETENTION_INTERVAL_MS)
 
 const server = createServer((req, res) => {
   if (req.url !== '/health') {

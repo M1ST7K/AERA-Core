@@ -34,7 +34,9 @@ import type {
   MappingImpactDto,
   MappingUpdatedDto,
   MeDto,
+  PrivacyDeleteResultDto,
   RegisterDto,
+  RetentionPolicyDto,
   RestDraftDto,
   RestSampleRequestDto,
   RestSampleResultDto,
@@ -47,7 +49,9 @@ import type {
   UpdateDashboardLayoutDto,
   UpdateMappingDto,
   UpdateRestSourceDto,
+  UpdateRetentionPolicyDto,
   UpdateWorkspaceDto,
+  WorkspacePrivacyExportDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
 
@@ -167,6 +171,20 @@ export function createApiClient(options: ApiClientOptions) {
         method: 'PATCH',
         body: JSON.stringify(body),
       }),
+    retentionPolicy: (workspaceId: string) =>
+      request<RetentionPolicyDto>(`${ws(workspaceId)}/privacy/retention`),
+    updateRetentionPolicy: (workspaceId: string, body: UpdateRetentionPolicyDto) =>
+      request<RetentionPolicyDto>(`${ws(workspaceId)}/privacy/retention`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    privacyExport: (workspaceId: string) =>
+      request<WorkspacePrivacyExportDto>(`${ws(workspaceId)}/privacy/export`),
+    deleteProviderData: (workspaceId: string) =>
+      request<PrivacyDeleteResultDto>(
+        `${ws(workspaceId)}/privacy/delete-provider-data`,
+        post({ confirmation: 'DELETE_PROVIDER_DATA' }),
+      ),
 
     dashboardLayout: (workspaceId: string) =>
       request<DashboardLayoutResponseDto>(`${ws(workspaceId)}/dashboard-layouts/overview`),

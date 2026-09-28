@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
   dataQualityIssueKey,
+  defaultRetentionPolicy,
   assertBusinessSourceSlotAvailable,
   nextBusinessConnectionPosition,
   type AlertInstance,
@@ -16,6 +17,9 @@ import {
   type Investigation,
   type MappingProfile,
   type OAuthTransaction,
+  type PrivacyDeleteResult,
+  type RetentionPolicy,
+  type RetentionRunResult,
   type SourceAuthorityPolicy,
   type SyncJob,
   type Workspace,
@@ -33,7 +37,22 @@ import {
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, gt, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  max,
+  ne,
+  or,
+  sql,
+} from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
 
@@ -747,6 +766,129 @@ export class DrizzleTenantStore implements TenantStore {
             target: [s.authorityPolicies.workspaceId, s.authorityPolicies.version],
             set: { orderByConcept: policy.order, confirmed: policy.confirmed },
           })
+      },
+
+      async getRetentionPolicy() {
+        const [row] = await db
+          .select()
+          .from(s.retentionPolicies)
+          .where(W(s.retentionPolicies))
+          .limit(1)
+        return row
+          ? {
+              workspaceId,
+              rawEnvelopeDays: row.rawEnvelopeDays as RetentionPolicy['rawEnvelopeDays'],
+              canonicalRecordDays:
+                row.canonicalRecordDays as RetentionPolicy['canonicalRecordDays'],
+              operationalSignalDays:
+                row.operationalSignalDays as RetentionPolicy['operationalSignalDays'],
+              updatedBy: row.updatedBy,
+              updatedAt: iso(row.updatedAt),
+            }
+          : undefined
+      },
+      async saveRetentionPolicy(policy) {
+        rejectCrossWorkspace(workspaceId, policy.workspaceId)
+        await db
+          .insert(s.retentionPolicies)
+          .values(policy)
+          .onConflictDoUpdate({
+            target: s.retentionPolicies.workspaceId,
+            set: {
+              rawEnvelopeDays: policy.rawEnvelopeDays,
+              canonicalRecordDays: policy.canonicalRecordDays,
+              operationalSignalDays: policy.operationalSignalDays,
+              updatedBy: policy.updatedBy,
+              updatedAt: policy.updatedAt,
+            },
+          })
+      },
+      async applyRetention(at): Promise<RetentionRunResult> {
+        const policy =
+          (await repo.getRetentionPolicy()) ?? defaultRetentionPolicy(workspaceId, 'system', at)
+        const nowMs = Date.parse(at)
+        const cutoff = (days: number) => new Date(nowMs - days * 86_400_000).toISOString()
+        return db.transaction(async (tx) => {
+          await tx.execute(sql`SET LOCAL aera.tenant_purge = 'on'`)
+          const rawDeleted = await tx
+            .delete(s.rawIngestionEnvelopes)
+            .where(
+              and(
+                W(s.rawIngestionEnvelopes),
+                lt(s.rawIngestionEnvelopes.receivedAt, cutoff(policy.rawEnvelopeDays)),
+              ),
+            )
+            .returning({ id: s.rawIngestionEnvelopes.id })
+          const operationalDeleted = await tx
+            .delete(s.canonicalRecords)
+            .where(
+              and(
+                W(s.canonicalRecords),
+                eq(s.canonicalRecords.canonicalType, 'operational_signal'),
+                lt(s.canonicalRecords.occurredAt, cutoff(policy.operationalSignalDays)),
+              ),
+            )
+            .returning({ id: s.canonicalRecords.id })
+          const canonicalDeleted = await tx
+            .delete(s.canonicalRecords)
+            .where(
+              and(
+                W(s.canonicalRecords),
+                ne(s.canonicalRecords.canonicalType, 'operational_signal'),
+                lt(s.canonicalRecords.occurredAt, cutoff(policy.canonicalRecordDays)),
+              ),
+            )
+            .returning({ id: s.canonicalRecords.id })
+          return {
+            workspaceId,
+            rawEnvelopesDeleted: rawDeleted.length,
+            canonicalRecordsDeleted: canonicalDeleted.length,
+            operationalSignalsDeleted: operationalDeleted.length,
+            ranAt: at,
+          }
+        })
+      },
+      async deleteProviderDerivedData(at): Promise<PrivacyDeleteResult> {
+        return db.transaction(async (tx) => {
+          await tx.execute(sql`SET LOCAL aera.tenant_purge = 'on'`)
+          const [connections, raw, records, investigations, alerts, issues] = await Promise.all([
+            tx.select({ id: s.connections.id }).from(s.connections).where(W(s.connections)),
+            tx
+              .select({ id: s.rawIngestionEnvelopes.id })
+              .from(s.rawIngestionEnvelopes)
+              .where(W(s.rawIngestionEnvelopes)),
+            tx
+              .select({ id: s.canonicalRecords.id })
+              .from(s.canonicalRecords)
+              .where(W(s.canonicalRecords)),
+            tx
+              .select({ id: s.investigations.id })
+              .from(s.investigations)
+              .where(W(s.investigations)),
+            tx.select({ id: s.alerts.id }).from(s.alerts).where(W(s.alerts)),
+            tx
+              .select({ id: s.dataQualityIssues.id })
+              .from(s.dataQualityIssues)
+              .where(W(s.dataQualityIssues)),
+          ])
+          await tx.delete(s.oauthTransactions).where(W(s.oauthTransactions))
+          await tx.delete(s.investigations).where(W(s.investigations))
+          await tx.delete(s.alerts).where(W(s.alerts))
+          await tx.delete(s.dataQualityIssues).where(W(s.dataQualityIssues))
+          await tx.delete(s.metricFacts).where(W(s.metricFacts))
+          await tx.delete(s.authorityPolicies).where(W(s.authorityPolicies))
+          await tx.delete(s.connections).where(W(s.connections))
+          return {
+            workspaceId,
+            connectionsDeleted: connections.length,
+            rawEnvelopesDeleted: raw.length,
+            canonicalRecordsDeleted: records.length,
+            investigationsDeleted: investigations.length,
+            alertsDeleted: alerts.length,
+            dataQualityIssuesDeleted: issues.length,
+            completedAt: at,
+          }
+        })
       },
 
       async listLinkRules() {

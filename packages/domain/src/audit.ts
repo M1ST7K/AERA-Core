@@ -19,6 +19,10 @@ export const AUDIT_ACTIONS = [
   'alert_rule_updated',
   'alert_acknowledged',
   'alert_resolved',
+  'retention_policy_changed',
+  'retention_run',
+  'privacy_exported',
+  'privacy_data_deleted',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Connection } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore } from '@aera/ingestion'
 import { runDueSyncJobs, type IntegrationRuntime } from '@aera/integration-runtime'
@@ -122,14 +123,37 @@ export async function scheduleDurableSyncs(
   return enqueued
 }
 
+/** Applies each workspace's retention policy and records destructive runs in immutable audit. */
+export async function runRetention(store: TenantStore, at: Date): Promise<number> {
+  let affected = 0
+  const timestamp = at.toISOString()
+  for (const workspaceId of await store.listWorkspaceIds()) {
+    const repo = await store.forWorkspace(workspaceId)
+    const result = await repo.applyRetention(timestamp)
+    const deleted =
+      result.rawEnvelopesDeleted + result.canonicalRecordsDeleted + result.operationalSignalsDeleted
+    if (deleted === 0) continue
+    affected += deleted
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: 'system:retention-worker',
+      action: 'retention_run',
+      targetType: 'workspace',
+      targetId: workspaceId,
+      at: timestamp,
+      details: {
+        rawEnvelopesDeleted: result.rawEnvelopesDeleted,
+        canonicalRecordsDeleted: result.canonicalRecordsDeleted,
+        operationalSignalsDeleted: result.operationalSignalsDeleted,
+      },
+    })
+  }
+  return affected
+}
+
 /**
  * Production sync worker backed by WorkspaceRepository.sync_jobs.
- *
- * Jobs are claimed atomically under a persisted lease, renewed while the sync makes progress.
- * A job survives restart; if this worker dies mid-run, another reclaims it once the lease
- * expires. Transient failures are retried with backoff and dead-lettered after the policy's
- * attempts; auth and mapping failures wait for a person. The in-memory JobQueue is only for
- * generic retry unit tests, not the production sync queue.
+ * Jobs are leased/fenced, survive restarts and retry transient failures with bounded backoff.
  */
 export class DurableSyncWorker {
   private inFlight = false

@@ -125,6 +125,17 @@ export const workspaces = pgTable(
   ],
 )
 
+export const retentionPolicies = pgTable('retention_policies', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  rawEnvelopeDays: integer('raw_envelope_days').notNull(),
+  canonicalRecordDays: integer('canonical_record_days').notNull(),
+  operationalSignalDays: integer('operational_signal_days').notNull(),
+  updatedBy: text('updated_by').notNull(),
+  updatedAt: tstz('updated_at').notNull(),
+})
+
 export const workspaceMemberships = pgTable(
   'workspace_memberships',
   {
@@ -624,6 +635,7 @@ export const metricFacts = pgTable(
 )
 
 export const TENANT_TABLES = [
+  retentionPolicies,
   workspaceMemberships,
   dashboardLayouts,
   oauthTransactions,

@@ -16,7 +16,10 @@ import {
   type Investigation,
   type MappingProfile,
   type OAuthTransaction,
+  type PrivacyDeleteResult,
   type ProviderRef,
+  type RetentionPolicy,
+  type RetentionRunResult,
   type SourceAuthorityPolicy,
   type SyncJob,
   type SyncJobKind,
@@ -202,6 +205,11 @@ export interface WorkspaceRepository {
   getAuthority(): Promise<SourceAuthorityPolicy | undefined>
   saveAuthority(policy: SourceAuthorityPolicy): Promise<void>
 
+  getRetentionPolicy(): Promise<RetentionPolicy | undefined>
+  saveRetentionPolicy(policy: RetentionPolicy): Promise<void>
+  applyRetention(at: string): Promise<RetentionRunResult>
+  deleteProviderDerivedData(at: string): Promise<PrivacyDeleteResult>
+
   listLinkRules(): Promise<CrossConnectionLinkRule[]>
   saveLinkRule(rule: CrossConnectionLinkRule): Promise<void>
 
@@ -291,6 +299,7 @@ type WorkspaceData = {
   credentials: Map<string, StoredConnectorCredential>
   mappings: Map<string, MappingProfile[]>
   authority: SourceAuthorityPolicy | undefined
+  retentionPolicy: RetentionPolicy | undefined
   linkRules: Map<string, CrossConnectionLinkRule>
   raw: Map<string, RawIngestionEnvelope>
   records: Map<string, CanonicalRecord>
@@ -335,6 +344,7 @@ export class MemoryTenantStore implements TenantStore {
       credentials: new Map(),
       mappings: new Map(),
       authority: undefined,
+      retentionPolicy: undefined,
       linkRules: new Map(),
       raw: new Map(),
       records: new Map(),
@@ -530,6 +540,87 @@ export class MemoryTenantStore implements TenantStore {
       saveAuthority: async (policy) => {
         if (policy.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
         d.authority = clone(policy)
+      },
+
+      getRetentionPolicy: async () => (d.retentionPolicy ? clone(d.retentionPolicy) : undefined),
+      saveRetentionPolicy: async (policy) => {
+        if (policy.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        d.retentionPolicy = clone(policy)
+      },
+      applyRetention: async (at) => {
+        const policy =
+          d.retentionPolicy ??
+          ({
+            workspaceId,
+            rawEnvelopeDays: 90,
+            canonicalRecordDays: 365,
+            operationalSignalDays: 90,
+            updatedBy: 'system',
+            updatedAt: at,
+          } satisfies RetentionPolicy)
+        const timestamp = Date.parse(at)
+        const cutoff = (days: number) => timestamp - days * 86_400_000
+
+        let rawEnvelopesDeleted = 0
+        for (const [key, envelope] of d.raw.entries()) {
+          if (Date.parse(envelope.receivedAt) < cutoff(policy.rawEnvelopeDays)) {
+            d.raw.delete(key)
+            rawEnvelopesDeleted += 1
+          }
+        }
+
+        let canonicalRecordsDeleted = 0
+        let operationalSignalsDeleted = 0
+        const deletedIds = new Set<string>()
+        for (const [id, record] of d.records.entries()) {
+          const isOperational = record.canonicalType === 'operational_signal'
+          const days = isOperational ? policy.operationalSignalDays : policy.canonicalRecordDays
+          if (Date.parse(record.occurredAt) < cutoff(days)) {
+            d.records.delete(id)
+            deletedIds.add(id)
+            if (isOperational) operationalSignalsDeleted += 1
+            else canonicalRecordsDeleted += 1
+          }
+        }
+        if (deletedIds.size > 0)
+          d.businessGraphEdges = d.businessGraphEdges.filter(
+            (edge) => !deletedIds.has(edge.fromRecordId) && !deletedIds.has(edge.toRecordId),
+          )
+
+        return {
+          workspaceId,
+          rawEnvelopesDeleted,
+          canonicalRecordsDeleted,
+          operationalSignalsDeleted,
+          ranAt: at,
+        }
+      },
+      deleteProviderDerivedData: async (at) => {
+        const result = {
+          workspaceId,
+          connectionsDeleted: d.connections.size,
+          rawEnvelopesDeleted: d.raw.size,
+          canonicalRecordsDeleted: d.records.size,
+          investigationsDeleted: d.investigations.size,
+          alertsDeleted: d.alerts.size,
+          dataQualityIssuesDeleted: d.issues.size,
+          completedAt: at,
+        }
+        d.connections.clear()
+        d.credentials.clear()
+        d.mappings.clear()
+        d.authority = undefined
+        d.linkRules.clear()
+        d.raw.clear()
+        d.records.clear()
+        d.businessGraphEdges = []
+        d.investigations.clear()
+        d.alerts.clear()
+        d.issues.clear()
+        d.jobs = []
+        d.cursors.clear()
+        d.oauthTransactions.clear()
+        return result
       },
 
       listLinkRules: async () => [...d.linkRules.values()].map(clone),
