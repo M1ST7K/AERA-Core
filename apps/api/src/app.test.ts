@@ -352,10 +352,24 @@ describe('api: auth and tenancy', () => {
 })
 
 describe('api: personal dashboard layouts', () => {
-  it('starts empty, persists the authenticated user layout, and returns it again', async () => {
+  it('generates from connected source capabilities, then preserves the authenticated user layout', async () => {
     const path = `/workspaces/${DEMO_WORKSPACE_ID}/dashboard-layouts/overview`
-    const empty = (await (await get(path)).json()) as DashboardLayoutResponseDto
-    expect(empty.layout).toBeNull()
+    const generated = (await (await get(path)).json()) as DashboardLayoutResponseDto
+    expect(generated.layout?.updatedAt).toBeNull()
+    expect(generated.layout?.widgets.find((item) => item.type === 'kpi_strip')?.config).toEqual({
+      metricKeys: [
+        'verified_paid_revenue',
+        'completed_outcomes',
+        'lead_to_completed_rate',
+        'revenue_attribution_coverage',
+      ],
+    })
+    expect(generated.layout?.widgets.find((item) => item.type === 'business_pulse')?.visible).toBe(
+      true,
+    )
+    expect(generated.layout?.widgets.find((item) => item.type === 'performance')?.visible).toBe(
+      true,
+    )
 
     const layout = canonicalOverviewLayout()
     layout.widgets.find((item) => item.type === 'performance')!.visible = false
@@ -386,7 +400,8 @@ describe('api: personal dashboard layouts', () => {
     const initial = (await (
       await ctx.app.request(path, { headers })
     ).json()) as DashboardLayoutResponseDto
-    expect(initial.layout).toBeNull()
+    expect(initial.layout?.updatedAt).toBeNull()
+    expect(initial.layout?.widgets.find((item) => item.type === 'kpi_strip')).toBeDefined()
 
     const personal = canonicalOverviewLayout()
     personal.widgets.find((item) => item.type === 'recent_activity')!.visible = false

@@ -71,6 +71,7 @@ export function selectHomeKpis(connections: readonly Connection[]): MetricKey[] 
   )
   const sessions = has((c) => c.capabilities.webSessions)
   const expected = has((c) => c.capabilities.expectedValue)
+  const customers = has((c) => c.capabilities.customers)
 
   const picks: MetricKey[] = []
   if (payments) picks.push('verified_paid_revenue')
@@ -81,9 +82,10 @@ export function selectHomeKpis(connections: readonly Connection[]): MetricKey[] 
   else if (payments && outcomes) picks.push('avg_verified_revenue_per_completed')
   else if (outcomes) picks.push('cancellation_rate')
   if (picks.length < 4 && intents) picks.push('new_intents')
+  if (picks.length < 4 && customers) picks.push('customers')
   if (picks.length < 4 && outcomes && !picks.includes('cancellation_rate'))
     picks.push('cancellation_rate')
-  return picks.slice(0, 4)
+  return [...new Set(picks)].slice(0, 4)
 }
 
 /**

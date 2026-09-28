@@ -70,7 +70,7 @@ import {
   stringField,
   type Env,
 } from './http'
-import { parseOverviewDashboardLayout } from './dashboard-layout'
+import { generateOverviewDashboardLayout, parseOverviewDashboardLayout } from './dashboard-layout'
 import { naturalPeriodQuery, parsePeriods, PeriodError } from './period'
 import {
   connectionDto,
@@ -1129,8 +1129,13 @@ export function createApp(options: ApiOptions) {
   app.get('/workspaces/:workspaceId/dashboard-layouts/overview', async (c) => {
     const { repo } = await access(c)
     const userId = c.get('userId')
-    const layout = await repo.getDashboardLayout(userId, 'overview')
-    return c.json<DashboardLayoutResponseDto>({ layout: layout ?? null })
+    const saved = await repo.getDashboardLayout(userId, 'overview')
+    if (saved) return c.json<DashboardLayoutResponseDto>({ layout: saved })
+
+    const generated = generateOverviewDashboardLayout(await repo.listConnections())
+    return c.json<DashboardLayoutResponseDto>({
+      layout: generated ? { ...generated, updatedAt: null } : null,
+    })
   })
 
   app.put('/workspaces/:workspaceId/dashboard-layouts/overview', async (c) => {

@@ -1,13 +1,16 @@
 import {
   DASHBOARD_LAYOUT_SCHEMA_VERSION,
   OVERVIEW_KPI_METRIC_KEYS,
+  createDefaultOverviewDashboardLayout,
   OVERVIEW_WIDGET_INSTANCE_IDS,
   OVERVIEW_WIDGET_LAYOUT_CONTRACTS,
   OVERVIEW_WIDGET_TYPES,
+  type Connection,
   type DashboardLayout,
   type DashboardWidgetLayout,
   type OverviewWidgetType,
 } from '@aera/domain'
+import { selectHomeKpis } from '@aera/semantic-layer'
 import { HttpError } from './http'
 
 const widgetTypes = new Set<string>(OVERVIEW_WIDGET_TYPES)
@@ -67,6 +70,46 @@ function validateConfig(
 function overlaps(a: DashboardWidgetLayout, b: DashboardWidgetLayout): boolean {
   if (!a.visible || !b.visible) return false
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+}
+
+/**
+ * Generates an initial overview from the capabilities of currently connected business sources.
+ * This is deterministic and read-only: a user's explicit saved layout always wins.
+ */
+export function generateOverviewDashboardLayout(
+  connections: readonly Connection[],
+): Omit<DashboardLayout, 'updatedAt'> | null {
+  const active = connections.filter((connection) => connection.health.status !== 'disconnected')
+  const activeBusiness = active.filter((connection) => connection.kind === 'business')
+  if (activeBusiness.length === 0) return null
+
+  const selectedKpis = selectHomeKpis(active).filter((key) => kpiMetricKeys.has(key))
+  const hasRevenueSeries = activeBusiness.some(
+    (connection) => connection.capabilities.payments && connection.capabilities.verifiedRevenue,
+  )
+  const hasFunnel = activeBusiness.some(
+    (connection) =>
+      connection.capabilities.leads ||
+      connection.capabilities.opportunities ||
+      connection.capabilities.bookings ||
+      connection.capabilities.orders ||
+      connection.capabilities.outcomes,
+  )
+
+  const base = createDefaultOverviewDashboardLayout()
+  return {
+    ...base,
+    widgets: base.widgets.map((widget) => {
+      if (widget.type === 'kpi_strip')
+        return {
+          ...widget,
+          config: selectedKpis.length >= 2 ? { metricKeys: selectedKpis } : {},
+        }
+      if (widget.type === 'business_pulse') return { ...widget, visible: hasRevenueSeries }
+      if (widget.type === 'performance') return { ...widget, visible: hasFunnel }
+      return widget
+    }),
+  }
 }
 
 export function parseOverviewDashboardLayout(value: unknown): Omit<DashboardLayout, 'updatedAt'> {

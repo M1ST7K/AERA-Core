@@ -3,6 +3,7 @@ import {
   DASHBOARD_LAYOUT_SCHEMA_VERSION,
   OVERVIEW_KPI_METRIC_KEYS,
   OVERVIEW_WIDGET_DEFAULT_CONFIG,
+  createDefaultOverviewDashboardLayout,
   OVERVIEW_WIDGET_INSTANCE_IDS,
   OVERVIEW_WIDGET_LAYOUT_CONTRACTS,
   OVERVIEW_WIDGET_TYPES,
@@ -12,26 +13,11 @@ import {
 import type { Layout } from 'react-grid-layout/legacy'
 
 function defaultWidget(type: OverviewWidgetType): DashboardWidgetLayout {
-  const contract = OVERVIEW_WIDGET_LAYOUT_CONTRACTS[type]
-  return {
-    id: OVERVIEW_WIDGET_INSTANCE_IDS[type],
-    type,
-    x: contract.defaultX,
-    y: contract.defaultY,
-    w: contract.defaultW,
-    h: contract.defaultH,
-    visible: true,
-    config: structuredClone(OVERVIEW_WIDGET_DEFAULT_CONFIG[type]),
-    widgetVersion: contract.version,
-  }
+  return createDefaultOverviewDashboardLayout().widgets.find((widget) => widget.type === type)!
 }
 
 export function createDefaultOverviewLayout(): UpdateDashboardLayoutDto {
-  return {
-    dashboardId: 'overview',
-    schemaVersion: DASHBOARD_LAYOUT_SCHEMA_VERSION,
-    widgets: OVERVIEW_WIDGET_TYPES.map(defaultWidget),
-  }
+  return createDefaultOverviewDashboardLayout()
 }
 
 function clamp(value: number, min: number, max: number): number {

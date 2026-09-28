@@ -4,11 +4,13 @@ import {
   OVERVIEW_WIDGET_INSTANCE_IDS,
   OVERVIEW_WIDGET_LAYOUT_CONTRACTS,
   OVERVIEW_WIDGET_TYPES,
+  defineCapabilities,
+  type Connection,
   type DashboardWidgetLayout,
   type OverviewWidgetType,
 } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
-import { parseOverviewDashboardLayout } from './dashboard-layout'
+import { generateOverviewDashboardLayout, parseOverviewDashboardLayout } from './dashboard-layout'
 
 function widget(type: OverviewWidgetType): DashboardWidgetLayout {
   const contract = OVERVIEW_WIDGET_LAYOUT_CONTRACTS[type]
@@ -27,6 +29,23 @@ function widget(type: OverviewWidgetType): DashboardWidgetLayout {
           ? { maxRows: 5 }
           : {},
     widgetVersion: contract.version,
+  }
+}
+
+function connection(capabilities: Connection['capabilities']): Connection {
+  return {
+    id: 'conn_generated',
+    workspaceId: 'ws',
+    kind: 'business',
+    position: 1,
+    providerKey: 'test',
+    providerVersion: '1',
+    displayName: 'Test source',
+    accountDescriptor: 'Account',
+    category: 'crm',
+    capabilities,
+    health: { status: 'healthy', errorCount: 0 },
+    createdAt: '2026-09-28T00:00:00.000Z',
   }
 }
 
@@ -78,5 +97,53 @@ describe('dashboard layout API validation', () => {
     const grid = canonical()
     grid.widgets.find((item) => item.type === 'action_required')!.x = 11
     expect(() => parseOverviewDashboardLayout(grid)).toThrowError()
+  })
+})
+
+describe('source-generated overview layout', () => {
+  it('generates revenue and funnel widgets from a revenue-capable business source', () => {
+    const layout = generateOverviewDashboardLayout([
+      connection(
+        defineCapabilities({
+          customers: true,
+          leads: true,
+          orders: true,
+          outcomes: true,
+          payments: true,
+          expectedValue: true,
+          verifiedRevenue: true,
+        }),
+      ),
+    ])
+    expect(layout).not.toBeNull()
+    expect(layout?.widgets.find((item) => item.type === 'business_pulse')?.visible).toBe(true)
+    expect(layout?.widgets.find((item) => item.type === 'performance')?.visible).toBe(true)
+    expect(layout?.widgets.find((item) => item.type === 'kpi_strip')?.config['metricKeys']).toEqual(
+      [
+        'verified_paid_revenue',
+        'completed_outcomes',
+        'lead_to_completed_rate',
+        'avg_verified_revenue_per_completed',
+      ],
+    )
+    expect(() => parseOverviewDashboardLayout(layout)).not.toThrow()
+  })
+
+  it('hides unsupported revenue/funnel widgets and keeps customer KPI for a customer-only source', () => {
+    const layout = generateOverviewDashboardLayout([
+      connection(defineCapabilities({ customers: true, polling: true })),
+    ])
+    expect(layout).not.toBeNull()
+    expect(layout?.widgets.find((item) => item.type === 'business_pulse')?.visible).toBe(false)
+    expect(layout?.widgets.find((item) => item.type === 'performance')?.visible).toBe(false)
+    expect(layout?.widgets.find((item) => item.type === 'kpi_strip')?.config).toEqual({})
+  })
+
+  it('does not generate a business dashboard from auxiliary-only sources', () => {
+    const auxiliary = {
+      ...connection(defineCapabilities({ webSessions: true })),
+      kind: 'auxiliary' as const,
+    }
+    expect(generateOverviewDashboardLayout([auxiliary])).toBeNull()
   })
 })

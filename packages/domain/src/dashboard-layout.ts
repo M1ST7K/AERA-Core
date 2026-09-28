@@ -187,8 +187,11 @@ export const OVERVIEW_WIDGET_LAYOUT_CONTRACTS = {
 
 export const OVERVIEW_KPI_METRIC_KEYS = [
   'verified_paid_revenue',
+  'expected_revenue',
   'completed_outcomes',
+  'new_intents',
   'lead_to_completed_rate',
+  'cancellation_rate',
   'revenue_attribution_coverage',
   'customers',
   'avg_verified_revenue_per_completed',
@@ -204,4 +207,30 @@ export const OVERVIEW_WIDGET_DEFAULT_CONFIG: Record<OverviewWidgetType, Record<s
   recent_activity: { maxRows: 5 },
   performance: {},
   data_quality: {},
+}
+
+export function createDefaultOverviewDashboardLayout(): Omit<DashboardLayout, 'updatedAt'> {
+  return {
+    dashboardId: 'overview',
+    schemaVersion: DASHBOARD_LAYOUT_SCHEMA_VERSION,
+    widgets: OVERVIEW_WIDGET_TYPES.map((type) => {
+      const contract = OVERVIEW_WIDGET_LAYOUT_CONTRACTS[type]
+      return {
+        id: OVERVIEW_WIDGET_INSTANCE_IDS[type],
+        type,
+        x: contract.defaultX,
+        y: contract.defaultY,
+        w: contract.defaultW,
+        h: contract.defaultH,
+        visible: true,
+        config: Object.fromEntries(
+          Object.entries(OVERVIEW_WIDGET_DEFAULT_CONFIG[type]).map(([key, value]) => [
+            key,
+            Array.isArray(value) ? [...value] : value,
+          ]),
+        ),
+        widgetVersion: contract.version,
+      }
+    }),
+  }
 }
