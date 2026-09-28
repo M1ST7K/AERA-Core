@@ -83,6 +83,11 @@ function InsightEvidence({ insight, currency }: { insight: InsightDto; currency:
 
 function InvestigationPanel({ investigation }: { investigation: InvestigationDto }) {
   const { t, locale } = useI18n()
+  const { workspace } = useWorkspace()
+  const metricEvidence = investigation.evidence.filter(
+    (item): item is Extract<InvestigationDto['evidence'][number], { kind: 'metric' }> =>
+      item.kind === 'metric',
+  )
   const signals = investigation.evidence.filter(
     (item): item is Extract<InvestigationDto['evidence'][number], { kind: 'operational_signal' }> =>
       item.kind === 'operational_signal',
@@ -99,6 +104,62 @@ function InvestigationPanel({ investigation }: { investigation: InvestigationDto
       </div>
       {investigation.hypotheses.length > 0 && (
         <p className="investigation-panel__caveat">{t('investigations.temporalCaveat')}</p>
+      )}
+      {metricEvidence.length > 0 && (
+        <section className="investigation-section">
+          <h3>{t('investigations.observed')}</h3>
+          <div className="investigation-metrics">
+            {metricEvidence.map((evidence, index) => (
+              <div className="investigation-metric" key={`${evidence.metricKey}-${index}`}>
+                <span>{t(`metric.${evidence.metricKey}`)}</span>
+                <strong>
+                  <EvidenceValue
+                    unit={evidence.unit}
+                    value={evidence.current}
+                    currency={investigation.estimatedImpact?.currency ?? workspace.baseCurrency}
+                  />
+                </strong>
+                <small>{t('investigations.baseline')}</small>
+                <span>
+                  <EvidenceValue
+                    unit={evidence.unit}
+                    value={evidence.comparison}
+                    currency={investigation.estimatedImpact?.currency ?? workspace.baseCurrency}
+                  />
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {investigation.estimatedImpact && (
+        <section className="investigation-section investigation-impact">
+          <h3>
+            {t(
+              investigation.estimatedImpact.method === 'observed_delta'
+                ? 'investigations.observedImpact'
+                : 'investigations.estimatedImpact',
+            )}
+          </h3>
+          <strong>
+            <EvidenceValue
+              unit={investigation.estimatedImpact.unit}
+              value={investigation.estimatedImpact.min}
+              currency={investigation.estimatedImpact.currency ?? workspace.baseCurrency}
+            />
+            {investigation.estimatedImpact.min !== investigation.estimatedImpact.max && (
+              <>
+                {' — '}
+                <EvidenceValue
+                  unit={investigation.estimatedImpact.unit}
+                  value={investigation.estimatedImpact.max}
+                  currency={investigation.estimatedImpact.currency ?? workspace.baseCurrency}
+                />
+              </>
+            )}
+          </strong>
+          <span>{t(`metric.${investigation.estimatedImpact.metricKey}`)}</span>
+        </section>
       )}
       {signals.length > 0 && (
         <div className="investigation-signals">
@@ -128,6 +189,16 @@ function InvestigationPanel({ investigation }: { investigation: InvestigationDto
             </div>
           ))}
         </div>
+      )}
+      {investigation.recommendations.length > 0 && (
+        <section className="investigation-section">
+          <h3>{t('investigations.recommendations')}</h3>
+          <ul className="investigation-recommendations">
+            {investigation.recommendations.map((recommendation) => (
+              <li key={recommendation}>{t(`investigations.recommendation.${recommendation}`)}</li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   )

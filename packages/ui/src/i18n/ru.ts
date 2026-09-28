@@ -173,6 +173,18 @@ export const ru = {
   'investigations.temporalCaveat':
     'Технический сигнал произошёл в том же временном окне. Это корреляция, а не доказанная причина.',
   'investigations.technicalSource': 'Технический источник',
+  'investigations.observed': 'Наблюдаемые данные',
+  'investigations.baseline': 'Базовый уровень',
+  'investigations.observedImpact': 'Наблюдаемое бизнес-влияние',
+  'investigations.estimatedImpact': 'Оценка бизнес-влияния',
+  'investigations.recommendations': 'Следующие проверки',
+  'investigations.recommendation.inspect_funnel': 'Проверить этапы воронки и переходы.',
+  'investigations.recommendation.inspect_sources': 'Сравнить качество каналов и источников.',
+  'investigations.recommendation.inspect_revenue': 'Проверить платежи и динамику выручки.',
+  'investigations.recommendation.inspect_data_quality':
+    'Проверить полноту и качество исходных данных.',
+  'investigations.recommendation.inspect_integrations':
+    'Проверить состояние интеграций и технические сигналы.',
   'investigations.saved': 'Сохранённые расследования',
   'investigations.empty': 'Сохранённых расследований пока нет.',
   'investigations.savedItem': 'Расследование: {metric}',
