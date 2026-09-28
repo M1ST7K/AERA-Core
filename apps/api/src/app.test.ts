@@ -728,7 +728,22 @@ describe('api: dashboard and analytics', () => {
     const created = (await createdResponse.json()) as InvestigationDto
     expect(created.trigger).toEqual({ kind: 'insight', id: insight!.id, type: insight!.type })
     expect(created.evidence.length).toBeGreaterThan(0)
-    expect(created.hypotheses).toEqual([])
+    expect(created.hypotheses.length).toBeGreaterThan(0)
+    expect(created.hypotheses[0]).toMatchObject({
+      interpretation: 'hypothesis',
+      relationship: expect.stringMatching(/^(upstream|downstream)$/),
+      rank: 1,
+    })
+    expect(
+      created.hypotheses.every(
+        (candidate, index) =>
+          candidate.rank === index + 1 &&
+          candidate.candidateMetricKey !== undefined &&
+          candidate.evidenceIndexes.every(
+            (evidenceIndex) => created.evidence[evidenceIndex] !== undefined,
+          ),
+      ),
+    ).toBe(true)
     expect(created.createdBy).toBe(DEMO_USER_ID)
     expect(JSON.stringify(created)).not.toMatch(
       /providerEntity(Id|Type)|payload|accessToken|secret/i,

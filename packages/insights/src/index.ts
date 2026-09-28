@@ -524,6 +524,81 @@ const INVESTIGATION_RECOMMENDATION: Record<
   integrations: 'inspect_integrations',
 }
 
+type BusinessMetricRelationship = {
+  metricKey: MetricKey
+  relationship: 'upstream' | 'downstream'
+}
+
+const BUSINESS_METRIC_RELATIONSHIPS: Partial<
+  Record<MetricKey, readonly BusinessMetricRelationship[]>
+> = {
+  verified_paid_revenue: [
+    { metricKey: 'completed_outcomes', relationship: 'upstream' },
+    { metricKey: 'avg_verified_revenue_per_completed', relationship: 'upstream' },
+    { metricKey: 'attributed_verified_revenue', relationship: 'downstream' },
+  ],
+  net_verified_revenue: [
+    { metricKey: 'verified_paid_revenue', relationship: 'upstream' },
+    { metricKey: 'refunded_revenue', relationship: 'upstream' },
+  ],
+  lead_to_committed_rate: [
+    { metricKey: 'new_intents', relationship: 'upstream' },
+    { metricKey: 'committed_outcomes', relationship: 'downstream' },
+  ],
+  committed_to_completed_rate: [
+    { metricKey: 'committed_outcomes', relationship: 'upstream' },
+    { metricKey: 'completed_outcomes', relationship: 'downstream' },
+  ],
+  lead_to_completed_rate: [
+    { metricKey: 'new_intents', relationship: 'upstream' },
+    { metricKey: 'committed_outcomes', relationship: 'upstream' },
+    { metricKey: 'completed_outcomes', relationship: 'downstream' },
+  ],
+  cancellation_rate: [
+    { metricKey: 'new_intents', relationship: 'upstream' },
+    { metricKey: 'cancelled_outcomes', relationship: 'downstream' },
+  ],
+  avg_verified_revenue_per_completed: [
+    { metricKey: 'completed_outcomes', relationship: 'upstream' },
+    { metricKey: 'verified_paid_revenue', relationship: 'downstream' },
+  ],
+  attributed_verified_revenue: [
+    { metricKey: 'verified_paid_revenue', relationship: 'upstream' },
+    { metricKey: 'revenue_attribution_coverage', relationship: 'upstream' },
+  ],
+  roas: [
+    { metricKey: 'ad_spend', relationship: 'upstream' },
+    { metricKey: 'attributed_verified_revenue', relationship: 'upstream' },
+  ],
+}
+
+function channelMetricValue(
+  analysis: Analysis,
+  metricKey: MetricKey,
+  channel: string | undefined,
+): number | null {
+  if (channel === undefined) return analysis.metrics[metricKey].value
+  const row = analysis.sources.find((item) => item.channel === channel)
+  if (!row) return null
+  if (metricKey === 'sessions') return row.sessions
+  if (metricKey === 'new_intents') return row.intents
+  if (metricKey === 'committed_outcomes') return row.committed
+  if (metricKey === 'completed_outcomes') return row.completed
+  if (metricKey === 'verified_paid_revenue') return row.verifiedRevenue
+  if (metricKey === 'attributed_verified_revenue')
+    return row.attributed ? row.verifiedRevenue : null
+  if (metricKey === 'lead_to_completed_rate') return row.leadToCompletedRate
+  if (metricKey === 'avg_verified_revenue_per_completed') return row.revenuePerCompleted
+  return null
+}
+
+const relativeMovement = (current: number, comparison: number): number | null =>
+  comparison === 0 ? null : (current - comparison) / Math.abs(comparison)
+
+function evidenceStrength(score: number): 'weak' | 'moderate' | 'strong' {
+  return score >= 0.8 ? 'strong' : score >= 0.55 ? 'moderate' : 'weak'
+}
+
 function businessMetricSeries(
   analysis: Analysis,
   metricKey: MetricKey | null,
@@ -596,6 +671,7 @@ export function buildInvestigation(input: {
   workspaceId: string
   insight: Insight
   current: Analysis
+  comparison?: Analysis
   records: readonly CanonicalRecord[]
   graphEdges: readonly BusinessGraphEdge[]
   createdBy: string
@@ -606,8 +682,9 @@ export function buildInvestigation(input: {
     Object.prototype.hasOwnProperty.call(current.metrics, key) ? (key as MetricKey) : null
   const primaryMetricKey =
     insight.evidence.map((item) => knownMetric(item.metricKey)).find((key) => key !== null) ?? null
+  const affectedChannel = insight.affected.find((item) => item.kind === 'channel')?.id
 
-  const metricEvidence: Investigation['evidence'] = insight.evidence.map((item) => {
+  const triggerMetricEvidence: Investigation['evidence'] = insight.evidence.map((item) => {
     const key = knownMetric(item.metricKey)
     const result = key ? current.metrics[key] : undefined
     return {
@@ -621,6 +698,36 @@ export function buildInvestigation(input: {
       ...(item.note ? { note: item.note } : {}),
     }
   })
+
+  const businessCandidates =
+    primaryMetricKey && input.comparison
+      ? (BUSINESS_METRIC_RELATIONSHIPS[primaryMetricKey] ?? []).flatMap((candidate) => {
+          const result = current.metrics[candidate.metricKey]
+          if (result.availability === 'unavailable') return []
+          const currentValue = channelMetricValue(current, candidate.metricKey, affectedChannel)
+          const comparisonValue = channelMetricValue(
+            input.comparison!,
+            candidate.metricKey,
+            affectedChannel,
+          )
+          if (currentValue === null || comparisonValue === null) return []
+          const movement = relativeMovement(currentValue, comparisonValue)
+          if (movement === null || Math.abs(movement) < 0.1) return []
+          return [{ ...candidate, currentValue, comparisonValue, movement, result }]
+        })
+      : []
+
+  const businessMetricEvidence: Investigation['evidence'] = businessCandidates.map((candidate) => ({
+    kind: 'metric' as const,
+    metricKey: candidate.metricKey,
+    current: candidate.currentValue,
+    comparison: candidate.comparisonValue,
+    unit: candidate.result.unit,
+    trust: candidate.result.trust,
+    provenance: candidate.result.provenance,
+    note: `${candidate.relationship}_of:${primaryMetricKey}`,
+  }))
+  const metricEvidence = [...triggerMetricEvidence, ...businessMetricEvidence]
 
   const relevantConnections = new Set<string>(
     insight.affected.filter((item) => item.kind === 'connection').map((item) => item.id),
@@ -711,11 +818,10 @@ export function buildInvestigation(input: {
     operationalEvidence.map((item, index) => [item.signalKey, operationalStart + index]),
   )
 
-  const affectedChannel = insight.affected.find((item) => item.kind === 'channel')?.id
   const businessSeries = businessMetricSeries(current, primaryMetricKey, affectedChannel)
 
-  const hypotheses: Investigation['hypotheses'] = [...signalGroups.entries()]
-    .flatMap(([signalKey, records]) => {
+  const technicalHypotheses: Investigation['hypotheses'] = [...signalGroups.entries()].flatMap(
+    ([signalKey, records]) => {
       const evidenceIndex = operationalEvidenceIndex.get(signalKey)
       if (evidenceIndex === undefined) return []
       const representative = records[0]!
@@ -770,12 +876,7 @@ export function buildInvestigation(input: {
             : ('temporal_correlation' as const),
           confidence,
           evidenceScore,
-          evidenceStrength:
-            evidenceScore >= 0.8
-              ? ('strong' as const)
-              : evidenceScore >= 0.55
-                ? ('moderate' as const)
-                : ('weak' as const),
+          evidenceStrength: evidenceStrength(evidenceScore),
           ...(correlation
             ? {
                 correlationCoefficient: Math.round(correlation.coefficient * 10_000) / 10_000,
@@ -785,7 +886,41 @@ export function buildInvestigation(input: {
           evidenceIndexes: [...(metricEvidence.length > 0 ? [0] : []), evidenceIndex],
         },
       ]
-    })
+    },
+  )
+
+  const businessHypotheses: Investigation['hypotheses'] = businessCandidates.map(
+    (candidate, index) => {
+      const alignedDirection =
+        insight.magnitude !== null && Math.sign(insight.magnitude) === Math.sign(candidate.movement)
+      const trustBonus =
+        candidate.result.trust === 'VERIFIED' || candidate.result.trust === 'OBSERVED' ? 0.1 : 0
+      const score =
+        Math.round(
+          Math.min(
+            0.95,
+            0.35 +
+              Math.min(1, Math.abs(candidate.movement)) * 0.4 +
+              trustBonus +
+              (alignedDirection ? 0.1 : 0),
+          ) * 100,
+        ) / 100
+      return {
+        key: `business_metric_movement:${candidate.metricKey}`,
+        interpretation: 'hypothesis' as const,
+        confidence:
+          score >= 0.8 ? ('high' as const) : score >= 0.55 ? ('medium' as const) : ('low' as const),
+        evidenceScore: score,
+        evidenceStrength: evidenceStrength(score),
+        candidateMetricKey: candidate.metricKey,
+        relationship: candidate.relationship,
+        relativeMovement: Math.round(candidate.movement * 10_000) / 10_000,
+        evidenceIndexes: [0, triggerMetricEvidence.length + index],
+      }
+    },
+  )
+
+  const hypotheses = [...businessHypotheses, ...technicalHypotheses]
     .sort(
       (a, b) =>
         (b.evidenceScore ?? 0) - (a.evidenceScore ?? 0) ||

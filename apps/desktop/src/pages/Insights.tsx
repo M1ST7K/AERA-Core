@@ -259,16 +259,30 @@ function InvestigationPanel({ investigation }: { investigation: InvestigationDto
           <div className="investigation-candidates">
             {investigation.hypotheses.map((hypothesis, index) => (
               <div key={`${hypothesis.key}-${index}`}>
-                <span>{hypothesis.key.split(':').slice(1).join(':')}</span>
+                <span>
+                  {hypothesis.candidateMetricKey
+                    ? t(`metric.${hypothesis.candidateMetricKey}`)
+                    : hypothesis.key.split(':').slice(1).join(':')}
+                </span>
                 <strong>
                   {t(`investigations.strength.${hypothesis.evidenceStrength ?? 'weak'}`)}
                 </strong>
+                {hypothesis.relationship && (
+                  <small>{t(`investigations.relationship.${hypothesis.relationship}`)}</small>
+                )}
                 <small>
                   {t('investigations.evidenceScore', {
                     score: Math.round((hypothesis.evidenceScore ?? 0) * 100),
                   })}
                   {hypothesis.rank !== undefined ? ` · #${hypothesis.rank}` : ''}
                 </small>
+                {hypothesis.relativeMovement !== undefined && (
+                  <small>
+                    {t('investigations.relativeMovement', {
+                      percent: Math.round(hypothesis.relativeMovement * 100),
+                    })}
+                  </small>
+                )}
                 {hypothesis.correlationCoefficient !== undefined && (
                   <small>
                     {t('investigations.correlation', {

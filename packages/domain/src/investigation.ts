@@ -67,6 +67,10 @@ export type InvestigationHypothesis = {
   /** Pearson r over aligned daily series when sufficient data exists. */
   correlationCoefficient?: number
   sampleSize?: number
+  /** Present for automatically generated adjacent business-metric candidates. */
+  candidateMetricKey?: string
+  relationship?: 'upstream' | 'downstream'
+  relativeMovement?: number
   evidenceIndexes: number[]
 }
 

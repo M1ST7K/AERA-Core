@@ -966,6 +966,7 @@ export function createApp(options: ApiOptions) {
       workspaceId: repo.workspaceId,
       insight,
       current: analysis.current,
+      comparison: analysis.comparison,
       records,
       graphEdges,
       createdBy: actorId,

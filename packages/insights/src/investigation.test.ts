@@ -159,6 +159,89 @@ describe('investigation builder', () => {
     expect(investigation.recommendations).toEqual(['inspect_revenue'])
   })
 
+  it('adds material adjacent business movements as ranked inspectable candidates', () => {
+    const currentAnalysis = current()
+    currentAnalysis.metrics.completed_outcomes = {
+      ...currentAnalysis.metrics.completed_outcomes,
+      value: 8,
+    }
+    currentAnalysis.metrics.avg_verified_revenue_per_completed = {
+      ...currentAnalysis.metrics.avg_verified_revenue_per_completed,
+      value: 100,
+    }
+    const comparisonAnalysis = current()
+    comparisonAnalysis.metrics.verified_paid_revenue = {
+      ...comparisonAnalysis.metrics.verified_paid_revenue,
+      value: 1_000,
+    }
+    comparisonAnalysis.metrics.completed_outcomes = {
+      ...comparisonAnalysis.metrics.completed_outcomes,
+      value: 10,
+    }
+    comparisonAnalysis.metrics.avg_verified_revenue_per_completed = {
+      ...comparisonAnalysis.metrics.avg_verified_revenue_per_completed,
+      value: 100,
+    }
+    const insight: Insight = {
+      id: 'REVENUE_DROP:2026-09-27',
+      type: 'REVENUE_DROP',
+      severity: 'warning',
+      trust: 'VERIFIED',
+      titleKey: 'insight.revenueDrop',
+      params: { percent: 20 },
+      magnitude: -0.2,
+      evidence: [
+        {
+          metricKey: 'verified_paid_revenue',
+          current: 800,
+          comparison: 1_000,
+          unit: 'money',
+        },
+      ],
+      period,
+      comparisonPeriod: comparison,
+      affected: [{ kind: 'metric', id: 'verified_paid_revenue' }],
+      nextView: 'revenue',
+      calculationVersion: 1,
+    }
+
+    const investigation = buildInvestigation({
+      id: 'inv-business-candidates',
+      workspaceId: 'ws',
+      insight,
+      current: currentAnalysis,
+      comparison: comparisonAnalysis,
+      records: [],
+      graphEdges: [],
+      createdBy: 'user-1',
+      now: new Date(AT),
+    })
+
+    expect(investigation.evidence).toContainEqual(
+      expect.objectContaining({
+        kind: 'metric',
+        metricKey: 'completed_outcomes',
+        current: 8,
+        comparison: 10,
+        note: 'upstream_of:verified_paid_revenue',
+      }),
+    )
+    expect(investigation.hypotheses).toEqual([
+      {
+        key: 'business_metric_movement:completed_outcomes',
+        interpretation: 'hypothesis',
+        confidence: 'medium',
+        evidenceScore: 0.63,
+        evidenceStrength: 'moderate',
+        candidateMetricKey: 'completed_outcomes',
+        relationship: 'upstream',
+        relativeMovement: -0.2,
+        evidenceIndexes: [0, 1],
+        rank: 1,
+      },
+    ])
+  })
+
   it('ranks technical events in the same period by deterministic evidence strength', () => {
     const insight: Insight = {
       id: 'REVENUE_DROP:2026-09-27',
