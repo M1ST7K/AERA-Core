@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { BillingFoundationService, canonicalMemoryBillingRepository } from '@aera/billing'
+import {
+  BillingFoundationService,
+  canonicalMemoryBillingRepository,
+  MemoryPaymentRepository,
+  PaymentConflictError,
+  PaymentProviderUnavailableError,
+  PaymentService,
+  PaymentWebhookInvalidError,
+  unconfiguredPaymentProvider,
+} from '@aera/billing'
 import {
   AuthError,
   normalizeEmail,
@@ -18,6 +27,8 @@ import type {
   AuthSessionsDto,
   BootstrapDto,
   ConnectionsDto,
+  CheckoutAttemptDto,
+  CreateCheckoutDto,
   DashboardLayoutResponseDto,
   DashboardDto,
   DataQualityDto,
@@ -27,6 +38,7 @@ import type {
   InsightsDto,
   MeDto,
   OnboardingProgressDto,
+  PaymentWebhookAcceptedDto,
   PricingCatalogDto,
   RegistrationResultDto,
   RevenueDto,
@@ -40,6 +52,7 @@ import type {
 import {
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
+  PLAN_CODES,
   TRIAL_INELIGIBLE,
   TRIAL_NOT_STARTED,
   trialEndsAt,
@@ -243,6 +256,10 @@ export type ApiOptions = {
   billing?: BillingFoundationService
   /** Centralized product-access resolver; frontend guards are display-only. */
   entitlements?: EntitlementService
+  /** Verified-payment coordinator. Unconfigured by default and fails closed. */
+  payments?: PaymentService
+  /** Server-owned redirect target after provider checkout. Never accepted from request bodies. */
+  paymentReturnUrl?: string
   /** Exact deployed Git commit when supplied by the release image. */
   buildSha?: string
   /**
@@ -290,6 +307,24 @@ function userDto(user: AuthUser) {
     emailVerifiedAt: user.emailVerifiedAt,
     status: user.status,
   } as const
+}
+
+function checkoutDto(
+  checkout: Awaited<ReturnType<PaymentService['checkoutStatus']>>,
+): CheckoutAttemptDto {
+  return {
+    id: checkout.id,
+    planCode: checkout.planCode,
+    planPriceId: checkout.planPriceId,
+    amountMinor: checkout.amountMinor,
+    currency: checkout.currency,
+    status: checkout.status,
+    redirectUrl: checkout.redirectUrl,
+    createdAt: checkout.createdAt,
+    expiresAt: checkout.expiresAt,
+    completedAt: checkout.completedAt,
+    failureCode: checkout.failureCode,
+  }
 }
 
 function subscriptionDto(
@@ -343,6 +378,17 @@ export function createApp(options: ApiOptions) {
     options.billing ??
     new BillingFoundationService(canonicalMemoryBillingRepository(), {
       subscription: () => `sub_${randomUUID()}`,
+      item: () => `item_${randomUUID()}`,
+      slot: () => `slot_${randomUUID()}`,
+    })
+  const payments =
+    options.payments ??
+    new PaymentService(new MemoryPaymentRepository(), billing, unconfiguredPaymentProvider, {
+      checkout: () => `checkout_${randomUUID()}`,
+      webhook: () => `payment_event_${randomUUID()}`,
+      payment: () => `payment_${randomUUID()}`,
+      invoice: () => `invoice_${randomUUID()}`,
+      paymentAttempt: () => `payment_attempt_${randomUUID()}`,
     })
   const entitlements =
     options.entitlements ?? new EntitlementService(new MemoryEntitlementRepository())
@@ -409,7 +455,13 @@ export function createApp(options: ApiOptions) {
             err.code,
             err.code === 'LIMIT_EXCEEDED' ? 'errors.entitlementExceeded' : 'errors.forbidden',
           )
-        : err
+        : err instanceof PaymentProviderUnavailableError
+          ? new HttpError(503, err.code, 'errors.paymentProviderUnavailable')
+          : err instanceof PaymentWebhookInvalidError
+            ? new HttpError(401, err.code, 'errors.paymentWebhookInvalid')
+            : err instanceof PaymentConflictError
+              ? new HttpError(409, err.code, 'errors.paymentConflict')
+              : err
     const http = translated instanceof AuthError ? httpErrorFromAuth(translated) : translated
     if (http instanceof HttpError) {
       return c.json<ApiErrorDto>(
