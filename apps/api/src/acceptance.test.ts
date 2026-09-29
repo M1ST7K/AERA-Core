@@ -1,6 +1,7 @@
 import { startRestFixture, type RestFixture } from '@aera/connector-testkit/rest-fixture'
 import type {
   ActivatedSourceDto,
+  BootstrapDto,
   AuthSessionDto,
   ConnectionDetailDto,
   ConnectionsDto,
@@ -379,6 +380,18 @@ describe('v0.1 acceptance: two REST sources, durable sync, restart, revenue sepa
     })
     expect(detail.body.mapping?.version).toBe(1)
     expect(detail.body.source?.baseUrl).toBe(`${crm.url}/api/v1`)
+
+    const bootstrap = await call<BootstrapDto>(api.app, 'GET', '/bootstrap', {
+      token: session.accessToken,
+    })
+    expect(bootstrap.body.onboarding).toMatchObject({
+      currentStep: 'READY',
+      selectedProvider: 'rest',
+      connectionCompleted: true,
+      mappingCompleted: true,
+      statusesCompleted: true,
+      initialSyncCompleted: true,
+    })
   })
 
   it('4. the dashboard shows expected revenue from real data; verified revenue is unknown, not zero', async () => {
