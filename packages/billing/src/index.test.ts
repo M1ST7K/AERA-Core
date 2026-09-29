@@ -37,6 +37,7 @@ function memoryRepo(): BillingRepository {
   return {
     listPlans: async () => structuredClone(plans),
     listPlanPrices: async () => structuredClone(prices),
+    listCrmAddonPrices: async () => [],
     getSubscription: async (workspaceId) => structuredClone(subscriptions.get(workspaceId) ?? null),
     saveSubscription: async (subscription) => {
       subscriptions.set(subscription.workspaceId, structuredClone(subscription))
