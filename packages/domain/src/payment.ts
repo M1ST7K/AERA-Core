@@ -28,7 +28,7 @@ export type CheckoutAttempt = {
   failureCode: string | null
 }
 
-export const WEBHOOK_EVENT_STATUSES = ['RECEIVED', 'PROCESSED', 'FAILED'] as const
+export const WEBHOOK_EVENT_STATUSES = ['RECEIVED', 'PROCESSING', 'PROCESSED', 'FAILED'] as const
 export type WebhookEventStatus = (typeof WEBHOOK_EVENT_STATUSES)[number]
 
 export type PaymentWebhookEvent = {
