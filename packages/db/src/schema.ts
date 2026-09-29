@@ -42,7 +42,7 @@ export const onboardingStep = pgEnum('onboarding_step', [
 export const trialGrantSource = pgEnum('trial_grant_source', [
   'FIRST_INTEGRATION_ACTIVATED',
 ])
-export const billingPeriod = pgEnum('billing_period', ['MONTH'])
+export const billingPeriod = pgEnum('billing_period', ['MONTH', 'YEAR'])
 export const subscriptionStatus = pgEnum('subscription_status', [
   'NONE',
   'TRIALING',
@@ -53,6 +53,36 @@ export const subscriptionStatus = pgEnum('subscription_status', [
   'EXPIRED',
 ])
 export const subscriptionItemType = pgEnum('subscription_item_type', ['BASE_PLAN', 'CRM_SLOT'])
+export const checkoutAttemptStatus = pgEnum('checkout_attempt_status', [
+  'CREATED',
+  'PROVIDER_PENDING',
+  'SUCCEEDED',
+  'FAILED',
+  'CANCELED',
+  'EXPIRED',
+])
+export const paymentStatus = pgEnum('payment_status', [
+  'PENDING',
+  'PROCESSING',
+  'SUCCEEDED',
+  'FAILED',
+  'CANCELED',
+  'REFUNDED',
+  'PARTIALLY_REFUNDED',
+])
+export const paymentAttemptStatus = pgEnum('payment_attempt_status', [
+  'PENDING',
+  'PROCESSING',
+  'SUCCEEDED',
+  'FAILED',
+  'CANCELED',
+])
+export const webhookEventStatus = pgEnum('webhook_event_status', [
+  'RECEIVED',
+  'PROCESSED',
+  'FAILED',
+  'IGNORED',
+])
 export const integrationSlotStatus = pgEnum('integration_slot_status', [
   'AVAILABLE',
   'OCCUPIED',
@@ -377,6 +407,41 @@ export const planPrices = pgTable(
   ],
 )
 
+export const crmAddonPrices = pgTable(
+  'crm_addon_prices',
+  {
+    id: text('id').primaryKey(),
+    code: text('code').notNull(),
+    extraSlots: integer('extra_slots').notNull(),
+    currency: text('currency').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    billingPeriod: billingPeriod('billing_period').notNull(),
+    activeFrom: tstz('active_from').notNull(),
+    activeUntil: tstz('active_until'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('crm_addon_prices_lookup_idx').on(
+      t.extraSlots,
+      t.currency,
+      t.billingPeriod,
+      t.activeFrom,
+    ),
+    uniqueIndex('crm_addon_prices_version_unique').on(
+      t.code,
+      t.currency,
+      t.billingPeriod,
+      t.activeFrom,
+    ),
+    check('crm_addon_prices_slots_range', sql`${t.extraSlots} >= 1 and ${t.extraSlots} <= 9`),
+    check('crm_addon_prices_amount_positive', sql`${t.amountMinor} > 0`),
+    check(
+      'crm_addon_prices_interval_valid',
+      sql`${t.activeUntil} is null or ${t.activeUntil} > ${t.activeFrom}`,
+    ),
+  ],
+)
+
 export const subscriptions = pgTable(
   'subscriptions',
   {
@@ -416,6 +481,9 @@ export const subscriptionItems = pgTable(
       .references(() => subscriptions.id, { onDelete: 'cascade' }),
     type: subscriptionItemType('type').notNull(),
     planPriceId: text('plan_price_id').references(() => planPrices.id, { onDelete: 'restrict' }),
+    addonPriceId: text('addon_price_id').references(() => crmAddonPrices.id, {
+      onDelete: 'restrict',
+    }),
     quantity: integer('quantity').notNull().default(1),
     createdAt: tstz('created_at').notNull().defaultNow(),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
@@ -430,6 +498,141 @@ export const subscriptionItems = pgTable(
       sql`(${t.type} = 'BASE_PLAN' and ${t.planPriceId} is not null and ${t.quantity} = 1)
           or (${t.type} = 'CRM_SLOT' and ${t.planPriceId} is null and ${t.quantity} <= 10)`,
     ),
+  ],
+)
+
+export const checkoutAttempts = pgTable(
+  'checkout_attempts',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    subscriptionId: text('subscription_id')
+      .notNull()
+      .references(() => subscriptions.id, { onDelete: 'restrict' }),
+    idempotencyKey: text('idempotency_key').notNull(),
+    requestFingerprint: text('request_fingerprint').notNull(),
+    planId: text('plan_id')
+      .notNull()
+      .references(() => plans.id, { onDelete: 'restrict' }),
+    planPriceId: text('plan_price_id')
+      .notNull()
+      .references(() => planPrices.id, { onDelete: 'restrict' }),
+    crmAddonPriceId: text('crm_addon_price_id').references(() => crmAddonPrices.id, {
+      onDelete: 'restrict',
+    }),
+    extraCrmSlots: integer('extra_crm_slots').notNull().default(0),
+    billingPeriod: billingPeriod('billing_period').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text('currency').notNull(),
+    status: checkoutAttemptStatus('status').notNull().default('CREATED'),
+    provider: text('provider').notNull(),
+    providerSessionId: text('provider_session_id'),
+    redirectUrl: text('redirect_url'),
+    expiresAt: tstz('expires_at'),
+    completedAt: tstz('completed_at'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('checkout_attempts_workspace_idempotency_unique').on(
+      t.workspaceId,
+      t.idempotencyKey,
+    ),
+    uniqueIndex('checkout_attempts_provider_session_unique').on(t.provider, t.providerSessionId),
+    index('checkout_attempts_workspace_created_idx').on(t.workspaceId, t.createdAt),
+    check(
+      'checkout_attempts_extra_crm_slots_valid',
+      sql`${t.extraCrmSlots} in (0, 1, 3, 5, 9)`,
+    ),
+    check('checkout_attempts_amount_positive', sql`${t.amountMinor} > 0`),
+  ],
+)
+
+export const payments = pgTable(
+  'payments',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    subscriptionId: text('subscription_id')
+      .notNull()
+      .references(() => subscriptions.id, { onDelete: 'restrict' }),
+    checkoutAttemptId: text('checkout_attempt_id').references(() => checkoutAttempts.id, {
+      onDelete: 'set null',
+    }),
+    provider: text('provider').notNull(),
+    providerPaymentId: text('provider_payment_id').notNull(),
+    providerInvoiceId: text('provider_invoice_id'),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text('currency').notNull(),
+    status: paymentStatus('status').notNull(),
+    refundedAmountMinor: integer('refunded_amount_minor').notNull().default(0),
+    documentUrl: text('document_url'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    paidAt: tstz('paid_at'),
+    failedAt: tstz('failed_at'),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('payments_provider_payment_unique').on(t.provider, t.providerPaymentId),
+    index('payments_workspace_created_idx').on(t.workspaceId, t.createdAt),
+    index('payments_subscription_created_idx').on(t.subscriptionId, t.createdAt),
+    check('payments_amount_positive', sql`${t.amountMinor} > 0`),
+    check(
+      'payments_refund_range',
+      sql`${t.refundedAmountMinor} >= 0 and ${t.refundedAmountMinor} <= ${t.amountMinor}`,
+    ),
+  ],
+)
+
+export const paymentAttempts = pgTable(
+  'payment_attempts',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    paymentId: text('payment_id')
+      .notNull()
+      .references(() => payments.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    providerAttemptId: text('provider_attempt_id').notNull(),
+    status: paymentAttemptStatus('status').notNull(),
+    failureCode: text('failure_code'),
+    startedAt: tstz('started_at').notNull(),
+    finishedAt: tstz('finished_at'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('payment_attempts_provider_attempt_unique').on(t.provider, t.providerAttemptId),
+    index('payment_attempts_payment_idx').on(t.paymentId, t.startedAt),
+  ],
+)
+
+export const paymentWebhookEvents = pgTable(
+  'payment_webhook_events',
+  {
+    id: text('id').primaryKey(),
+    provider: text('provider').notNull(),
+    providerEventId: text('provider_event_id').notNull(),
+    type: text('type').notNull(),
+    payload: jsonb('payload').notNull(),
+    receivedAt: tstz('received_at').notNull(),
+    processedAt: tstz('processed_at'),
+    status: webhookEventStatus('status').notNull().default('RECEIVED'),
+    error: text('error'),
+    attempts: integer('attempts').notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex('payment_webhook_events_provider_event_unique').on(
+      t.provider,
+      t.providerEventId,
+    ),
+    index('payment_webhook_events_status_idx').on(t.status, t.receivedAt),
+    check('payment_webhook_events_attempts_non_negative', sql`${t.attempts} >= 0`),
   ],
 )
 
@@ -800,6 +1003,9 @@ export const TENANT_TABLES = [
   entitlementGrants,
   subscriptions,
   subscriptionItems,
+  checkoutAttempts,
+  payments,
+  paymentAttempts,
   integrationSlots,
   dashboardLayouts,
   connections,
