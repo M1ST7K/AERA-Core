@@ -1,4 +1,5 @@
 import type {
+  BillingPeriod,
   ConnectionCategory,
   ConnectionKind,
   ConnectionStatus,
@@ -15,7 +16,9 @@ import type {
   OnboardingStep,
   OutcomeState,
   Period,
+  PlanCode,
   RevenueType,
+  SubscriptionStatus,
   SyncJobState,
   TrialStatus,
   TrustClass,
@@ -88,6 +91,34 @@ export type BootstrapMembershipDto = {
   permissions: WorkspacePermission[]
 }
 
+export type PricingPlanDto = {
+  id: string
+  code: PlanCode
+  name: string
+  price: {
+    id: string
+    currency: 'RUB'
+    amountMinor: number
+    billingPeriod: BillingPeriod
+    activeFrom: string
+  }
+}
+
+export type PricingCatalogDto = {
+  plans: PricingPlanDto[]
+}
+
+export type SubscriptionSnapshotDto = {
+  id: string
+  status: SubscriptionStatus
+  planId: string | null
+  currentPeriodStart: string | null
+  currentPeriodEnd: string | null
+  trialStart: string | null
+  trialEnd: string | null
+  cancelAtPeriodEnd: boolean
+}
+
 export type TrialSnapshotDto = {
   status: TrialStatus
   startedAt: string | null
@@ -123,7 +154,7 @@ export type BootstrapDto = {
     exportEnabled: boolean
   } | null
   /** Filled by later blueprint phases without adding extra startup requests. */
-  subscription: { status: string } | null
+  subscription: SubscriptionSnapshotDto | null
   trial: TrialSnapshotDto | null
   onboarding: OnboardingProgressDto | null
   notifications: { unreadCount: number } | null
