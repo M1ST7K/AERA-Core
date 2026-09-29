@@ -1,4 +1,4 @@
-import { DemoBanner, Spinner, useI18n } from '@aera/ui'
+import { Card, DemoBanner, EmptyState, Spinner, useI18n } from '@aera/ui'
 import {
   Link,
   Outlet,
@@ -12,7 +12,7 @@ import {
 } from '@tanstack/react-router'
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { getSessionState, logout, subscribeSession } from './api'
-import { useConnections, useOnboarding } from './queries'
+import { useConnections, useEntitlements, useOnboarding } from './queries'
 import { OverviewPage } from './features/overview/Overview'
 import { PERIOD_OPTIONS, useWorkspace, type PeriodDays } from './state'
 
@@ -99,8 +99,12 @@ function Layout() {
   const session = useSyncExternalStore(subscribeSession, getSessionState)
   const connections = useConnections()
   const onboarding = useOnboarding()
+  const entitlements = useEntitlements()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const onboardingReady = workspace.isDemo || onboarding.data?.currentStep === 'READY'
+  const accessMode = entitlements.data?.accessMode
+  const commercialBlocked = onboardingReady && accessMode === 'BLOCKED'
+  const readOnly = onboardingReady && accessMode === 'READ_ONLY'
   const onboardingSafeRoute =
     pathname === '/integrations/new' ||
     pathname === '/settings' ||
@@ -117,6 +121,16 @@ function Layout() {
     )
       void navigate({ to: '/integrations/new', replace: true })
   }, [navigate, onboarding.data, onboardingSafeRoute, workspace.isDemo])
+  useEffect(() => {
+    if (
+      onboardingReady &&
+      accessMode !== undefined &&
+      accessMode !== 'FULL' &&
+      pathname === '/integrations/new'
+    )
+      void navigate({ to: '/settings', replace: true })
+  }, [accessMode, navigate, onboardingReady, pathname])
+
   const [search, setSearch] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
   const searchMatches = search.trim()
@@ -343,7 +357,34 @@ function Layout() {
                 {t('workspace.syntheticDataWarning')}
               </div>
             )}
-          {onboardingBlocked ? <Spinner label={t('app.loading')} /> : <Outlet />}
+          {readOnly && (
+            <div className="synthetic-data-banner" role="status">
+              {t('access.readOnly')}
+            </div>
+          )}
+          {commercialBlocked && pathname !== '/settings' ? (
+            <div className="boot-error">
+              <Card>
+                <EmptyState
+                  title={t('access.blocked.title')}
+                  body={t('access.blocked.body')}
+                  action={
+                    <button
+                      type="button"
+                      className="aera-button"
+                      onClick={() => void navigate({ to: '/settings' })}
+                    >
+                      {t('access.openSettings')}
+                    </button>
+                  }
+                />
+              </Card>
+            </div>
+          ) : onboardingBlocked ? (
+            <Spinner label={t('app.loading')} />
+          ) : (
+            <Outlet />
+          )}
         </main>
       </div>
     </div>
