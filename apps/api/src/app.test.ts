@@ -154,7 +154,11 @@ describe('api: auth and tenancy', () => {
       workspaceId: DEMO_WORKSPACE_ID,
       userId: 'user_demo_owner',
       role: 'owner',
+      status: 'active',
+      invitedAt: null,
     })
+    expect(bootstrap.membership?.id).toMatch(/^mem_/)
+    expect(bootstrap.membership?.joinedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
     expect(bootstrap.membership?.permissions).toContain('billing.manage')
     expect(bootstrap.membership?.permissions).toContain('integrations.manage')
     expect(bootstrap.entitlements?.maxBusinessConnections).toBeGreaterThan(0)
