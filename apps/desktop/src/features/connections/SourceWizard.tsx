@@ -153,7 +153,8 @@ function Progress({ activated }: { activated: ActivatedSourceDto }) {
   const connection = detail.data?.connection ?? activated.connection
   const job = detail.data?.jobs[0] ?? connection.lastJob
   const state = connection.syncState
-  const done = state === 'succeeded' || state === 'partial'
+  // Dashboard access follows backend onboarding READY. Partial initial sync is not completion.
+  const done = state === 'succeeded'
   return (
     <Card title={t('wizard.progress.title', { name: connection.displayName })}>
       <div className="progress-panel" data-testid="sync-progress">
