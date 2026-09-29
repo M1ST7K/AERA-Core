@@ -15,7 +15,9 @@ The legacy server is denied, including its sslip hostname. There is no default p
 - Fresh `/etc/aera/aera.env`, generated only for this VPS, root-owned and mode 0640 with group
   `aera-deploy`. Set `AERA_ENV=production`, a new `POSTGRES_PASSWORD` of at least 32
   characters, the matching `DATABASE_URL=postgresql://aera:<PASSWORD>@db:5432/aera`, and fresh
-  runtime/auth secrets described in `.env.example`. Compose explicitly removes variables that
+  runtime/auth secrets described in `.env.example`. In particular, generate independent
+  `AERA_CREDENTIALS_KEY` and `AERA_SECURITY_HASH_KEY` values; never reuse one key for both
+  encryption and HMAC fingerprinting. Compose explicitly removes variables that
   each service does not need before creating containers.
 - Dedicated DNS/TLS: API origin resolves exclusively to the VPS public IPv4 on a local interface.
   Configure nginx for `aera-api.5-23-54-14.sslip.io` only after verifying that public DNS resolves

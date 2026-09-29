@@ -22,7 +22,7 @@ sync and executes manual syncs in-process, so the worker is optional locally.
 | `AERA_ENV`                            | Behaviour                                                                                                                        |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | unset, `local`, `development`, `test` | Fictional demo workspace in an in-memory store, demo sessions enabled                                                            |
-| `production`                          | Requires `DATABASE_URL` and `AERA_CREDENTIALS_KEY`; no demo data, no demo sessions; sync jobs are executed only by `apps/worker` |
+| `production`                          | Requires `DATABASE_URL`, `AERA_CREDENTIALS_KEY` and an independent `AERA_SECURITY_HASH_KEY`; no demo data or demo sessions; sync jobs run only in `apps/worker` |
 | anything else                         | API and worker refuse to start                                                                                                   |
 
 `pnpm db:migrate` applies migrations to `DATABASE_URL`, or to PGlite at `AERA_PGLITE_DIR`
