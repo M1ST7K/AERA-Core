@@ -1,6 +1,7 @@
 import {
   activePriceForPlan,
   CANONICAL_MONTHLY_PLAN_PRICES_RUB,
+  PLAN_CODES,
   assertIntegrationSlotState,
   assertSubscriptionItemQuantity,
   type BillingPeriod,
@@ -37,6 +38,7 @@ export class BillingFoundationService {
     const [plans, prices] = await Promise.all([this.repo.listPlans(), this.repo.listPlanPrices()])
     return plans
       .filter((plan) => plan.active)
+      .sort((a, b) => PLAN_CODES.indexOf(a.code) - PLAN_CODES.indexOf(b.code))
       .map((plan) => {
         const price = activePriceForPlan(prices, plan.id, period, at)
         return price ? { plan, price } : null
