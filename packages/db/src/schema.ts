@@ -369,6 +369,7 @@ export const subscriptionItems = pgTable(
   (t) => [
     index('subscription_items_workspace_idx').on(t.workspaceId),
     index('subscription_items_subscription_idx').on(t.subscriptionId),
+    uniqueIndex('subscription_items_subscription_type_unique').on(t.subscriptionId, t.type),
     check('subscription_items_quantity_positive', sql`${t.quantity} > 0`),
     check(
       'subscription_items_shape_valid',
