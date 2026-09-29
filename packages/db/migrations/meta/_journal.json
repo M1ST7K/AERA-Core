@@ -85,6 +85,13 @@
       "when": 1790697600000,
       "tag": "0011_workspace_lifecycle_status",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1790701200000,
+      "tag": "0012_onboarding_progress",
+      "breakpoints": true
     }
   ]
 }
