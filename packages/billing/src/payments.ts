@@ -418,6 +418,11 @@ export class PaymentService {
         updatedAt: at.toISOString(),
       })
     } else {
+      if (
+        current.providerSubscriptionId &&
+        current.providerSubscriptionId !== event.providerSubscriptionId
+      )
+        throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
       const config = await this.billing.paidConfiguration(event.workspaceId)
       if (!config || config.amountMinor !== event.amountMinor)
         throw new PaymentConflictError('CHECKOUT_AMOUNT_MISMATCH')
