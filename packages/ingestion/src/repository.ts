@@ -261,6 +261,11 @@ export interface TenantStore {
   createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void>
   addMembership(membership: WorkspaceMembershipInput): Promise<void>
   listMemberships(userId: string): Promise<WorkspaceMembership[]>
+  listWorkspaceMemberships(workspaceId: string): Promise<WorkspaceMembership[]>
+  claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult>
+  getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined>
+  getTrialGrantForUser(userId: string): Promise<TrialGrant | undefined>
+  markTrialEnded(workspaceId: string, endedAt: string): Promise<boolean>
   listWorkspaceIds(): Promise<string[]>
   /** Membership is resolved server-side; callers never pass a trusted workspace id alone. */
   forWorkspace(workspaceId: string): Promise<WorkspaceRepository>
