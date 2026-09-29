@@ -68,7 +68,6 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     updatedAt: demoAt,
     disabledAt: null,
   })
-  const authDelivery = options.authDelivery ?? new ResendAuthDelivery(config.auth.email)
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
