@@ -42,12 +42,12 @@ function memoryRepo(): BillingRepository {
       subscriptions.set(subscription.workspaceId, structuredClone(subscription))
     },
     listSubscriptionItems: async (workspaceId) =>
-      [...items.values()].filter((item) => item.workspaceId === workspaceId).map(structuredClone),
+      [...items.values()].filter((item) => item.workspaceId === workspaceId).map((value) => structuredClone(value)),
     saveSubscriptionItem: async (item) => {
       items.set(item.id, structuredClone(item))
     },
     listIntegrationSlots: async (workspaceId) =>
-      [...slots.values()].filter((slot) => slot.workspaceId === workspaceId).map(structuredClone),
+      [...slots.values()].filter((slot) => slot.workspaceId === workspaceId).map((value) => structuredClone(value)),
     saveIntegrationSlot: async (slot) => {
       slots.set(slot.id, structuredClone(slot))
     },
