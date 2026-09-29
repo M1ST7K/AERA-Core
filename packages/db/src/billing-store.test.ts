@@ -79,9 +79,9 @@ describe('PostgreSQL billing foundation', () => {
   it('loads canonical versioned prices seeded by migration 0014', async () => {
     const catalog = await service.catalog(new Date('2026-09-29T12:00:00.000Z'))
     expect(catalog.map(({ plan, price }) => [plan.code, price.amountMinor])).toEqual([
+      ['START', 299_000],
       ['BUSINESS', 699_000],
       ['PRO', 1_499_000],
-      ['START', 299_000],
     ])
     expect(catalog.every(({ price }) => price.activeUntil === null)).toBe(true)
   })
