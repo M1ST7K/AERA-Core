@@ -24,6 +24,7 @@ import type {
   OnboardingProgressDto,
   PasswordResetConfirmDto,
   PasswordResetRequestDto,
+  PricingCatalogDto,
   RegisterDto,
   RegistrationResultDto,
   RestDraftDto,
@@ -147,6 +148,7 @@ export function createApiClient(options: ApiClientOptions) {
   return {
     health: () => publicRequest<HealthDto>('/health'),
     authConfig: () => publicRequest<AuthConfigDto>('/auth/config'),
+    pricing: () => publicRequest<PricingCatalogDto>('/pricing'),
     register: (body: RegisterDto) =>
       publicRequest<RegistrationResultDto>('/auth/register', post(body)),
     login: (body: LoginDto) => publicRequest<AuthSessionDto>('/auth/login', post(body)),
