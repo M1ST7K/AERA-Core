@@ -1,9 +1,12 @@
+import { MemoryAuthDelivery } from '@aera/auth'
 import { createPgliteDb, type PgliteDb } from '@aera/db'
 import type {
   ApiErrorDto,
   AuthConfigDto,
   AuthSessionDto,
+  AuthSessionsDto,
   MeDto,
+  RegistrationResultDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
 import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
@@ -25,6 +28,7 @@ let clock = new Date('2026-09-24T10:00:00.000Z')
 const now = () => clock
 let pg: { db: PgliteDb; close: () => Promise<void> }
 let api: Awaited<ReturnType<typeof bootstrapProductionApi>>
+let delivery: MemoryAuthDelivery
 
 type App = typeof api.app
 
@@ -32,7 +36,7 @@ const call = async <T>(
   app: App,
   method: string,
   path: string,
-  options: { token?: string; body?: unknown } = {},
+  options: { token?: string; body?: unknown; headers?: Record<string, string> } = {},
 ) => {
   const res = await app.request(`/v1${path}`, {
     method,
@@ -40,6 +44,8 @@ const call = async <T>(
       ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
       ...(options.body !== undefined ? { 'content-type': 'application/json' } : {}),
       'x-aera-client': 'desktop/test',
+      'x-aera-device-id': 'device-test-default',
+      ...options.headers,
     },
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
   })
@@ -47,10 +53,33 @@ const call = async <T>(
   return { status: res.status, body: (text ? JSON.parse(text) : null) as T }
 }
 
-const register = (app: App, email: string, password = 'long enough password') =>
-  call<AuthSessionDto>(app, 'POST', '/auth/register', {
-    body: { email, password, displayName: email.split('@')[0] },
+const rawRegister = (app: App, email: string, password = 'long enough password') =>
+  call<RegistrationResultDto>(app, 'POST', '/auth/register', {
+    body: { email, password, firstName: email.split('@')[0] },
   })
+
+const verificationTokenFor = (email: string) => {
+  const message = [...delivery.verification].reverse().find((item) => item.email === email.toLowerCase())
+  if (!message) throw new Error(`missing verification delivery for ${email}`)
+  return message.token
+}
+
+const resetTokenFor = (email: string) => {
+  const message = [...delivery.passwordReset].reverse().find((item) => item.email === email.toLowerCase())
+  if (!message) throw new Error(`missing password reset delivery for ${email}`)
+  return message.token
+}
+
+const register = async (app: App, email: string, password = 'long enough password') => {
+  const created = await rawRegister(app, email, password)
+  if (created.status === 201) {
+    const verified = await call(app, 'POST', '/auth/verify-email', {
+      body: { token: verificationTokenFor(email) },
+    })
+    if (verified.status !== 200) throw new Error(`verification failed for ${email}`)
+  }
+  return created
+}
 
 const createWorkspace = (app: App, token: string, name: string) =>
   call<WorkspaceSummaryDto>(app, 'POST', '/workspaces', {
@@ -60,7 +89,13 @@ const createWorkspace = (app: App, token: string, name: string) =>
 
 beforeAll(async () => {
   pg = await createPgliteDb()
-  api = await bootstrapProductionApi(CONFIG, { now, scrypt: FAST, database: pg })
+  delivery = new MemoryAuthDelivery()
+  api = await bootstrapProductionApi(CONFIG, {
+    now,
+    scrypt: FAST,
+    database: pg,
+    authDelivery: delivery,
+  })
 }, 60_000)
 
 afterAll(async () => {
@@ -112,6 +147,115 @@ describe('production composition', () => {
 })
 
 describe('auth over HTTP (PostgreSQL)', () => {
+  it('keeps a new account tenant-blocked until its one-time email verification succeeds', async () => {
+    const email = 'unverified@example.com'
+    const created = await rawRegister(api.app, email)
+    expect(created.status).toBe(201)
+    expect(created.body.emailVerificationRequired).toBe(true)
+    expect(created.body.verificationDelivery).toBe('sent')
+    expect(created.body.user.emailVerifiedAt).toBeNull()
+
+    const me = await call<MeDto>(api.app, 'GET', '/me', { token: created.body.accessToken })
+    expect(me.status).toBe(200)
+    expect(me.body.user.emailVerifiedAt).toBeNull()
+
+    const blocked = await createWorkspace(api.app, created.body.accessToken, 'Too early')
+    expect(blocked.status).toBe(403)
+    expect((blocked.body as unknown as ApiErrorDto).error.code).toBe('EMAIL_NOT_VERIFIED')
+
+    const token = verificationTokenFor(email)
+    const verified = await call<{ verified: true }>(api.app, 'POST', '/auth/verify-email', {
+      body: { token },
+    })
+    expect(verified.status).toBe(200)
+
+    const replay = await call<ApiErrorDto>(api.app, 'POST', '/auth/verify-email', {
+      body: { token },
+    })
+    expect(replay.status).toBe(400)
+    expect(replay.body.error.code).toBe('EMAIL_VERIFICATION_INVALID')
+
+    expect((await createWorkspace(api.app, created.body.accessToken, 'Verified')).status).toBe(201)
+  })
+
+  it('password reset is non-enumerating, one-time, and revokes existing sessions', async () => {
+    const email = 'reset@example.com'
+    const { body: first } = await register(api.app, email)
+    const second = await call<AuthSessionDto>(api.app, 'POST', '/auth/login', {
+      body: { email, password: 'long enough password' },
+      headers: { 'x-aera-device-id': 'device-reset-second' },
+    })
+    expect(second.status).toBe(200)
+
+    const known = await call(api.app, 'POST', '/auth/password-reset/request', {
+      body: { email },
+    })
+    const unknown = await call(api.app, 'POST', '/auth/password-reset/request', {
+      body: { email: 'nobody-reset@example.com' },
+    })
+    expect(known.status).toBe(202)
+    expect(unknown.status).toBe(202)
+
+    const token = resetTokenFor(email)
+    const confirmed = await call(api.app, 'POST', '/auth/password-reset/confirm', {
+      body: { token, password: 'brand new long password' },
+    })
+    expect(confirmed.status).toBe(204)
+
+    const replay = await call<ApiErrorDto>(api.app, 'POST', '/auth/password-reset/confirm', {
+      body: { token, password: 'another long password' },
+    })
+    expect(replay.status).toBe(400)
+    expect(replay.body.error.code).toBe('PASSWORD_RESET_INVALID')
+
+    expect((await call(api.app, 'GET', '/me', { token: first.accessToken })).status).toBe(401)
+    expect((await call(api.app, 'GET', '/me', { token: second.body.accessToken })).status).toBe(401)
+
+    const oldPassword = await call<ApiErrorDto>(api.app, 'POST', '/auth/login', {
+      body: { email, password: 'long enough password' },
+    })
+    expect(oldPassword.status).toBe(401)
+
+    const newPassword = await call<AuthSessionDto>(api.app, 'POST', '/auth/login', {
+      body: { email, password: 'brand new long password' },
+    })
+    expect(newPassword.status).toBe(200)
+  })
+
+  it('lists device sessions, marks the current session and can revoke another device', async () => {
+    const email = 'devices@example.com'
+    const { body: first } = await register(api.app, email)
+    const second = await call<AuthSessionDto>(api.app, 'POST', '/auth/login', {
+      body: { email, password: 'long enough password' },
+      headers: {
+        'x-aera-client': 'web/safari',
+        'x-aera-device-id': 'device-iphone',
+        'user-agent': 'Mobile Safari test',
+      },
+    })
+    expect(second.status).toBe(200)
+
+    const listed = await call<AuthSessionsDto>(api.app, 'GET', '/auth/sessions', {
+      token: first.accessToken,
+    })
+    expect(listed.status).toBe(200)
+    expect(listed.body.sessions).toHaveLength(2)
+    expect(listed.body.sessions.find((item) => item.id === first.sessionId)?.current).toBe(true)
+
+    expect(
+      (
+        await call(api.app, 'DELETE', `/auth/sessions/${second.body.sessionId}`, {
+          token: first.accessToken,
+        })
+      ).status,
+    ).toBe(204)
+
+    expect(
+      (await call(api.app, 'GET', '/me', { token: second.body.accessToken })).status,
+    ).toBe(401)
+    expect((await call(api.app, 'GET', '/me', { token: first.accessToken })).status).toBe(200)
+  })
+
   it('login success and failure', async () => {
     const created = await register(api.app, 'owner@example.com')
     expect(created.status).toBe(201)
