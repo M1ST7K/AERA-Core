@@ -51,10 +51,10 @@ import {
   type WorkspaceRole,
 } from '@aera/domain'
 import {
+  EntitlementDeniedError,
   EntitlementService,
   MemoryEntitlementRepository,
   requireEnabled,
-  requireWithinLimit,
 } from '@aera/entitlements'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
@@ -402,7 +402,15 @@ export function createApp(options: ApiOptions) {
 
   app.onError((err, c) => {
     const requestId = c.get('requestId') ?? 'unknown'
-    const http = err instanceof AuthError ? httpErrorFromAuth(err) : err
+    const translated =
+      err instanceof EntitlementDeniedError
+        ? new HttpError(
+            err.code === 'LIMIT_EXCEEDED' ? 409 : 403,
+            err.code,
+            err.code === 'LIMIT_EXCEEDED' ? 'errors.entitlementExceeded' : 'errors.forbidden',
+          )
+        : err
+    const http = translated instanceof AuthError ? httpErrorFromAuth(translated) : translated
     if (http instanceof HttpError) {
       return c.json<ApiErrorDto>(
         {
@@ -624,6 +632,9 @@ export function createApp(options: ApiOptions) {
       at: now(),
     })
   }
+
+  const businessConnectionLimit = async (repo: WorkspaceRepository): Promise<number> =>
+    (await resolvedEntitlements(repo)).values['crm.integrations.max']
 
   const analysisFor = async (
     c: Context<Env>,
@@ -893,6 +904,10 @@ export function createApp(options: ApiOptions) {
     const selectedSubscription = workspace.isDemo
       ? null
       : subscriptionDto((await billing.workspaceState(workspace.id)).subscription)
+    const selectedEntitlements = await resolvedEntitlements(
+      selectedRepo,
+      selectedTrial ?? TRIAL_NOT_STARTED,
+    )
     return c.json<BootstrapDto>({
       user: userDto(user),
       state: 'WORKSPACE_READY',
@@ -908,7 +923,7 @@ export function createApp(options: ApiOptions) {
         joinedAt: selectedMembership.joinedAt,
         permissions: [...workspacePermissionsForRole(selectedMembership.role)],
       },
-      entitlements: { ...workspace.entitlements },
+      entitlements: selectedEntitlements,
       subscription: selectedSubscription,
       trial: selectedTrial,
       onboarding: await resolvedOnboarding(selectedRepo),
@@ -977,6 +992,28 @@ export function createApp(options: ApiOptions) {
     })
   })
 
+  app.get('/me/entitlements', async (c) => {
+    const userId = await requireVerifiedUser(c)
+    const memberships = (await store.listMemberships(userId))
+      .filter((membership) => membership.status === 'active')
+      .sort(
+        (a, b) =>
+          (a.joinedAt ?? a.createdAt).localeCompare(b.joinedAt ?? b.createdAt) ||
+          a.workspaceId.localeCompare(b.workspaceId),
+      )
+    const requested = c.req.query('workspaceId')
+    const membership = requested
+      ? memberships.find((candidate) => candidate.workspaceId === requested)
+      : memberships[0]
+    if (!membership)
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    const repo = await store.forWorkspace(membership.workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    return c.json<EntitlementsDto>(await resolvedEntitlements(repo))
+  })
+
   app.delete('/me', async (c) => {
     const userId = await requireUser(c)
     await auth.disableUser(userId)
@@ -1033,10 +1070,19 @@ export function createApp(options: ApiOptions) {
     const expected = body['expectedBusinessSources']
     if (name !== undefined && name.length === 0)
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { name: 'REQUIRED' })
-    if (expected !== undefined && !isValidExpectedBusinessSources(expected, current.entitlements))
-      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
-        expectedBusinessSources: 'OUT_OF_RANGE',
-      })
+    if (expected !== undefined) {
+      const effective = await resolvedEntitlements(repo)
+      const maxBusinessConnections = effective.values['crm.integrations.max']
+      if (
+        typeof expected !== 'number' ||
+        !Number.isInteger(expected) ||
+        expected < 1 ||
+        expected > maxBusinessConnections
+      )
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          expectedBusinessSources: 'OUT_OF_RANGE',
+        })
+    }
     const updated = await repo.updateWorkspace({
       ...(name !== undefined ? { name } : {}),
       ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
@@ -1177,8 +1223,9 @@ export function createApp(options: ApiOptions) {
     const business = connections.filter(
       (conn) => conn.kind === 'business' && conn.health.status !== 'disconnected',
     )
+    const effective = await resolvedEntitlements(repo)
     return c.json<ConnectionsDto>({
-      businessSlots: { used: business.length, max: workspace.entitlements.maxBusinessConnections },
+      businessSlots: { used: business.length, max: effective.values['crm.integrations.max'] },
       connections: connections
         .filter((conn) => conn.health.status !== 'disconnected')
         .map((conn) => connectionDto(conn, records, at, latest.get(conn.id))),
@@ -1219,6 +1266,7 @@ export function createApp(options: ApiOptions) {
     restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
     now,
     access,
+    businessConnectionLimit,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
   })
 
