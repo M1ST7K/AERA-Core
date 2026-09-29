@@ -1,4 +1,5 @@
 import type {
+  AccessMode,
   BillingPeriod,
   ConnectionCategory,
   ConnectionKind,
@@ -9,6 +10,7 @@ import type {
   DashboardLayout,
   DashboardWidgetLayout,
   DataQualitySeverity,
+  EffectiveEntitlements,
   MetricAvailability,
   MetricProvenance,
   MetricUnavailableReason,
@@ -119,6 +121,11 @@ export type SubscriptionSnapshotDto = {
   cancelAtPeriodEnd: boolean
 }
 
+export type EntitlementsDto = {
+  accessMode: AccessMode
+  values: EffectiveEntitlements
+}
+
 export type TrialSnapshotDto = {
   status: TrialStatus
   startedAt: string | null
@@ -144,15 +151,7 @@ export type BootstrapDto = {
   organizations: WorkspaceSummaryDto[]
   organization: WorkspaceSummaryDto | null
   membership: BootstrapMembershipDto | null
-  entitlements: {
-    maxBusinessConnections: number
-    maxUsers: number
-    maxLocations: number
-    historyDays: number
-    aiEnabled: boolean
-    advancedInsights: boolean
-    exportEnabled: boolean
-  } | null
+  entitlements: EntitlementsDto | null
   /** Filled by later blueprint phases without adding extra startup requests. */
   subscription: SubscriptionSnapshotDto | null
   trial: TrialSnapshotDto | null
