@@ -126,7 +126,7 @@ export function SettingsPage() {
 
       {!workspace.isDemo && (
         <Card className="settings-card" title={t('settings.planTitle')}>
-          {workspace.role === 'owner' ? (
+          {workspace.permissions.includes('workspace.update') ? (
             <>
               <ExpectedSourcesPicker
                 value={expected}

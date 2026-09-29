@@ -44,6 +44,7 @@ export type WorkspaceSummaryDto = {
   name: string
   status: WorkspaceStatus
   role: WorkspaceRole
+  permissions: WorkspacePermission[]
   isDemo: boolean
   baseCurrency: string
   timezone: string
