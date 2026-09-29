@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { BillingFoundationService } from '@aera/billing'
 import {
   AuthService,
   type AuthDelivery,
@@ -7,7 +9,13 @@ import {
   type AuthStore,
   type ScryptParams,
 } from '@aera/auth'
-import { createPostgresDb, DrizzleAuthStore, DrizzleTenantStore, type AeraDatabase } from '@aera/db'
+import {
+  createPostgresDb,
+  DrizzleAuthStore,
+  DrizzleBillingRepository,
+  DrizzleTenantStore,
+  type AeraDatabase,
+} from '@aera/db'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
@@ -160,6 +168,9 @@ export async function bootstrapProductionApi(
     resolver: registry.resolve,
     now,
   })
+  const billing = new BillingFoundationService(new DrizzleBillingRepository(pg.db), {
+    subscription: () => `sub_${randomUUID()}`,
+  })
   const authDelivery = options.authDelivery ?? new ResendAuthDelivery(config.auth.email)
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
@@ -177,6 +188,7 @@ export async function bootstrapProductionApi(
   const app = createApp({
     runtime,
     auth,
+    billing,
     now,
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     // Tracking intake stays disabled in production until site keys and origin allowlists are
