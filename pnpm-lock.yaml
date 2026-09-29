@@ -41,6 +41,9 @@ importers:
       '@aera/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@aera/billing':
+        specifier: workspace:*
+        version: link:../../packages/billing
       '@aera/connector-aera-tracking':
         specifier: workspace:*
         version: link:../../packages/connector-aera-tracking
