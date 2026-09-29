@@ -214,14 +214,18 @@ export class AuthService {
   }
 
   get registrationOpen(): boolean {
-    return this.options.registrationOpen
+    return this.options.registrationOpen && this.options.delivery !== undefined
+  }
+
+  get emailDeliveryAvailable(): boolean {
+    return this.options.delivery !== undefined
   }
 
   async register(
     input: RegistrationInput,
     context: string | AuthRequestContext,
   ): Promise<{ user: AuthUser; session: IssuedSession; verificationDelivery: DeliveryState }> {
-    if (!this.options.registrationOpen) throw new AuthError('REGISTRATION_CLOSED')
+    if (!this.registrationOpen) throw new AuthError('REGISTRATION_CLOSED')
     const ctx = requestContext(context)
     const user = await this.identity.register(input)
     await this.audit(user.id, 'USER_REGISTERED', 'user', user.id, ctx, {})
@@ -387,6 +391,7 @@ export class AuthService {
     context: string | AuthRequestContext,
   ): Promise<DeliveryState> {
     const ctx = requestContext(context)
+    if (!this.options.delivery) return 'pending'
     const user = await this.store.findUserByEmail(normalizeEmail(email))
     if (!active(user)) return 'pending'
 
