@@ -20,6 +20,8 @@ Supported sources are PLAN, ADDON, TRIAL, PROMOTION, MANUAL and ENTERPRISE_AGREE
 
 Grant values are absolute candidates for an effective key, not arithmetic deltas. Commercial translators must therefore emit the resulting effective value for a key.
 
+A source identity is unique per workspace + key + source_type + source_id. Replayed payment/webhook/recalculation work updates the same logical grant instead of appending duplicate authority.
+
 ### 2. One centralized resolver decides effective values
 
 The resolver evaluates active grants on half-open time intervals and chooses one deterministic winner per key.
@@ -62,7 +64,11 @@ READ_ONLY keeps analytics visible and disables new commercial mutations. BLOCKED
 
 Backend enforcement remains authoritative even if the client is modified.
 
-### 7. No cached authority in Phase 6
+### 7. Plan matrix remains an explicit product decision
+
+Phase 6 intentionally does not invent START / BUSINESS / PRO feature matrices that are not defined by the Blueprint. It provides PLAN grant support and the resolver contract; a later commercial translator must emit explicit PLAN grants from an approved matrix.
+
+### 8. No cached authority in Phase 6
 
 Effective entitlements are resolved from grants and current lifecycle state on demand. ENTITLEMENTS_CHANGED invalidation can be added when caching/event delivery is introduced; correctness does not currently depend on an event bus.
 
