@@ -33,6 +33,7 @@ export function workspaceSummary(workspace: Workspace, role: WorkspaceRole): Wor
   return {
     id: workspace.id,
     name: workspace.name,
+    status: workspace.status ?? 'active',
     role,
     isDemo: workspace.isDemo,
     baseCurrency: workspace.baseCurrency,

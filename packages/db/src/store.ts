@@ -1058,6 +1058,7 @@ function workspaceRow(workspace: Workspace): typeof s.workspaces.$inferInsert {
   return {
     id: workspace.id,
     name: workspace.name,
+    status: workspace.status ?? 'active',
     baseCurrency: workspace.baseCurrency,
     timezone: workspace.timezone,
     locale: workspace.locale,
@@ -1071,6 +1072,7 @@ function toWorkspace(row: typeof s.workspaces.$inferSelect): Workspace {
   return {
     id: row.id,
     name: row.name,
+    status: row.status,
     baseCurrency: row.baseCurrency,
     timezone: row.timezone,
     locale: row.locale,

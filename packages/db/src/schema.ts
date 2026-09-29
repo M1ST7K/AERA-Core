@@ -23,6 +23,7 @@ import {
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
 
 export const userStatus = pgEnum('user_status', ['ACTIVE', 'BLOCKED', 'DELETED'])
+export const workspaceStatus = pgEnum('workspace_status', ['active', 'suspended', 'deleted'])
 export const workspaceRole = pgEnum('workspace_role', ['owner', 'admin', 'member'])
 export const workspaceMembershipStatus = pgEnum('workspace_membership_status', [
   'invited',
@@ -155,6 +156,7 @@ export const workspaces = pgTable(
   {
     id: text('id').primaryKey(),
     name: text('name').notNull(),
+    status: workspaceStatus('status').notNull().default('active'),
     baseCurrency: text('base_currency').notNull(),
     timezone: text('timezone').notNull(),
     locale: text('locale').notNull(),

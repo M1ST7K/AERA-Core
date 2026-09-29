@@ -297,7 +297,7 @@ export class MemoryTenantStore implements TenantStore {
   async createWorkspace(workspace: Workspace): Promise<void> {
     if (this.data.has(workspace.id)) throw new Error(`Workspace ${workspace.id} exists`)
     this.data.set(workspace.id, {
-      workspace: clone(workspace),
+      workspace: clone({ ...workspace, status: workspace.status ?? 'active' }),
       connections: new Map(),
       credentials: new Map(),
       mappings: new Map(),

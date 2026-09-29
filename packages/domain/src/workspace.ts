@@ -1,6 +1,8 @@
 import type { WorkspaceRole } from './authorization'
 import type { ConnectionCategory, ConnectorCapabilities } from './capabilities'
 
+export type WorkspaceStatus = 'active' | 'suspended' | 'deleted'
+
 export type WorkspaceEntitlements = {
   maxBusinessConnections: number
   maxUsers: number
@@ -24,6 +26,8 @@ export const MVP_ENTITLEMENTS: WorkspaceEntitlements = {
 export type Workspace = {
   id: string
   name: string
+  /** Optional on legacy/test input; stores normalize missing status to active. */
+  status?: WorkspaceStatus
   baseCurrency: string
   timezone: string
   locale: string

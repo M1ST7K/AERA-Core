@@ -415,7 +415,11 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     if (!workspaceRoleHasPermission(membership.role, permission))
       throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
-    return { repo: await store.forWorkspace(workspaceId), role: membership.role }
+    const repo = await store.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    return { repo, role: membership.role }
   }
 
   const analysisFor = async (

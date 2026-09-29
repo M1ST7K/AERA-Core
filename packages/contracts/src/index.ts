@@ -19,6 +19,7 @@ import type {
   TrustClass,
   WorkspaceRole,
   WorkspacePermission,
+  WorkspaceStatus,
 } from '@aera/domain'
 
 /**
@@ -41,6 +42,7 @@ export type ApiErrorDto = {
 export type WorkspaceSummaryDto = {
   id: string
   name: string
+  status: WorkspaceStatus
   role: WorkspaceRole
   isDemo: boolean
   baseCurrency: string
