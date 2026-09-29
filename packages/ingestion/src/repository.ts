@@ -511,7 +511,9 @@ export class MemoryTenantStore implements TenantStore {
               throw new Error('Link rule target connection does not exist')
           let committed = connection
           if (connection.kind === 'business') {
-            const business = [...d.connections.values()].filter((c) => c.kind === 'business')
+            const business = [...d.connections.values()].filter(
+              (c) => c.kind === 'business' && c.health.status !== 'disconnected',
+            )
             assertBusinessSourceSlotAvailable(
               business.length,
               maxBusinessConnections ?? d.workspace.entitlements.maxBusinessConnections,
