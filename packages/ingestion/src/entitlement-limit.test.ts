@@ -60,7 +60,9 @@ describe('resolved CRM entitlement limit', () => {
       })
 
     for (let index = 1; index <= 5; index += 1) await add(index)
-    expect((await repo.listConnections()).filter((connection) => connection.kind === 'business')).toHaveLength(5)
+    expect(
+      (await repo.listConnections()).filter((connection) => connection.kind === 'business'),
+    ).toHaveLength(5)
     await expect(add(6)).rejects.toThrow(/Business source limit reached/)
   })
 })
