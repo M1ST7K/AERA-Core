@@ -172,6 +172,7 @@ export const workspaces = pgTable(
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [
+    index('workspaces_status_idx').on(t.status),
     check(
       'workspaces_expected_business_sources_range',
       sql`${t.expectedBusinessSources} is null or (${t.expectedBusinessSources} >= 1 and ${t.expectedBusinessSources} <= ${t.maxBusinessConnections})`,
