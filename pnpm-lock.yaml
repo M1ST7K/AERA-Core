@@ -280,6 +280,9 @@ importers:
 
   packages/billing:
     dependencies:
+      '@aera/entitlements':
+        specifier: workspace:*
+        version: link:../entitlements
       '@aera/domain':
         specifier: workspace:*
         version: link:../domain
