@@ -564,6 +564,21 @@ describe('workspaces and authorization', () => {
         .status,
     ).toBe(404)
 
+    // Role-only updates must never reactivate a suspended membership in PostgreSQL.
+    await api.runtime.store.addMembership({
+      workspaceId: wsA.id,
+      userId: b.user.id,
+      role: 'admin',
+    })
+    const suspendedAfterRoleUpdate = (await api.runtime.store.listMemberships(b.user.id)).find(
+      (membership) => membership.workspaceId === wsA.id,
+    )
+    expect(suspendedAfterRoleUpdate).toMatchObject({ role: 'admin', status: 'suspended' })
+    expect(
+      (await call(api.app, 'GET', `/workspaces/${wsA.id}/dashboard`, { token: b.accessToken }))
+        .status,
+    ).toBe(404)
+
     const owner = await call<WorkspaceSummaryDto>(api.app, 'PATCH', `/workspaces/${wsA.id}`, {
       token: a.accessToken,
       body: { expectedBusinessSources: 3 },
