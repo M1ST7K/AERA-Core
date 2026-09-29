@@ -4,6 +4,7 @@ import type {
   ConnectionCategory,
   ConnectionKind,
   ConnectionStatus,
+  CheckoutAttemptStatus,
   ConnectorCapabilities,
   CoverageLevel,
   DataQualitySection,
@@ -108,6 +109,30 @@ export type PricingPlanDto = {
 
 export type PricingCatalogDto = {
   plans: PricingPlanDto[]
+}
+
+export type CreateCheckoutDto = {
+  planCode: PlanCode
+}
+
+export type CheckoutAttemptDto = {
+  id: string
+  planCode: PlanCode
+  planPriceId: string
+  amountMinor: number
+  currency: 'RUB'
+  status: CheckoutAttemptStatus
+  redirectUrl: string | null
+  createdAt: string
+  expiresAt: string | null
+  completedAt: string | null
+  failureCode: string | null
+}
+
+export type PaymentWebhookAcceptedDto = {
+  accepted: true
+  processed: boolean
+  duplicate: boolean
 }
 
 export type SubscriptionSnapshotDto = {
