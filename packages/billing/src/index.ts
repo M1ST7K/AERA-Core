@@ -43,10 +43,11 @@ export class BillingFoundationService {
       .filter((entry): entry is PricingCatalogEntry => entry !== null)
   }
 
-  async ensureTrialSubscription(input: {
+  async syncTrialSubscription(input: {
     workspaceId: string
     trialStart: string
     trialEnd: string
+    status: 'TRIALING' | 'EXPIRED'
     at: Date
   }): Promise<Subscription> {
     const current = await this.repo.getSubscription(input.workspaceId)
@@ -56,10 +57,10 @@ export class BillingFoundationService {
         (current.trialStart !== input.trialStart || current.trialEnd !== input.trialEnd)
       )
         throw new Error('Subscription trial mirror conflicts with canonical TrialGrant')
-      if (current.status !== 'NONE') return current
+      if (current.status !== 'NONE' && current.status !== 'TRIALING') return current
       const mirrored: Subscription = {
         ...current,
-        status: 'TRIALING',
+        status: input.status,
         trialStart: input.trialStart,
         trialEnd: input.trialEnd,
         updatedAt: input.at.toISOString(),
@@ -72,7 +73,7 @@ export class BillingFoundationService {
       id: this.ids.subscription(),
       workspaceId: input.workspaceId,
       planId: null,
-      status: 'TRIALING',
+      status: input.status,
       currentPeriodStart: null,
       currentPeriodEnd: null,
       trialStart: input.trialStart,
@@ -125,5 +126,52 @@ export class FakeBillingProvider {
       providerSubscriptionId: `fake_subscription_${workspaceId}`,
       state: 'PENDING',
     }
+  }
+}
+
+export class MemoryBillingRepository implements BillingRepository {
+  private readonly subscriptions = new Map<string, Subscription>()
+  private readonly items = new Map<string, SubscriptionItem>()
+  private readonly slots = new Map<string, IntegrationSlot>()
+
+  constructor(
+    private readonly plans: Plan[],
+    private readonly prices: PlanPrice[],
+  ) {}
+
+  async listPlans(): Promise<Plan[]> {
+    return structuredClone(this.plans)
+  }
+
+  async listPlanPrices(): Promise<PlanPrice[]> {
+    return structuredClone(this.prices)
+  }
+
+  async getSubscription(workspaceId: string): Promise<Subscription | null> {
+    return structuredClone(this.subscriptions.get(workspaceId) ?? null)
+  }
+
+  async saveSubscription(subscription: Subscription): Promise<void> {
+    this.subscriptions.set(subscription.workspaceId, structuredClone(subscription))
+  }
+
+  async listSubscriptionItems(workspaceId: string): Promise<SubscriptionItem[]> {
+    return [...this.items.values()]
+      .filter((item) => item.workspaceId === workspaceId)
+      .map((item) => structuredClone(item))
+  }
+
+  async saveSubscriptionItem(item: SubscriptionItem): Promise<void> {
+    this.items.set(item.id, structuredClone(item))
+  }
+
+  async listIntegrationSlots(workspaceId: string): Promise<IntegrationSlot[]> {
+    return [...this.slots.values()]
+      .filter((slot) => slot.workspaceId === workspaceId)
+      .map((slot) => structuredClone(slot))
+  }
+
+  async saveIntegrationSlot(slot: IntegrationSlot): Promise<void> {
+    this.slots.set(slot.id, structuredClone(slot))
   }
 }
