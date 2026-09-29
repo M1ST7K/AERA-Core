@@ -39,6 +39,9 @@ export const onboardingStep = pgEnum('onboarding_step', [
   'SYNCING',
   'READY',
 ])
+export const trialGrantSource = pgEnum('trial_grant_source', [
+  'FIRST_INTEGRATION_ACTIVATED',
+])
 export const connectionKind = pgEnum('connection_kind', ['business', 'auxiliary'])
 export const connectionStatus = pgEnum('connection_status', [
   'healthy',
@@ -224,6 +227,29 @@ export const onboardingProgress = pgTable('onboarding_progress', {
   completedAt: tstz('completed_at'),
   updatedAt: tstz('updated_at').notNull().defaultNow(),
 })
+
+export const trialGrants = pgTable(
+  'trial_grants',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    startedAt: tstz('started_at').notNull(),
+    endsAt: tstz('ends_at').notNull(),
+    endedAt: tstz('ended_at'),
+    source: trialGrantSource('source').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('trial_grants_user_unique').on(t.userId),
+    uniqueIndex('trial_grants_workspace_unique').on(t.workspaceId),
+    index('trial_grants_ends_idx').on(t.endsAt),
+  ],
+)
 
 export const dashboardLayouts = pgTable(
   'dashboard_layouts',
@@ -579,6 +605,7 @@ export const metricFacts = pgTable(
 export const TENANT_TABLES = [
   workspaceMemberships,
   onboardingProgress,
+  trialGrants,
   dashboardLayouts,
   connections,
   connectorCredentials,
