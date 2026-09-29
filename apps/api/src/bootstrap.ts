@@ -72,7 +72,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       ...(options.scrypt ? { scrypt: options.scrypt } : {}),
     }),
     authStore,
-    { now, registrationOpen: true, delivery: new MemoryAuthDelivery() },
+    { now, registrationOpen: true, delivery: options.authDelivery ?? new MemoryAuthDelivery() },
   )
   // The demo has no separate worker process: queued jobs run in-process, one drain at a time.
   let drain: Promise<unknown> = Promise.resolve()
