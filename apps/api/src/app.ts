@@ -465,8 +465,18 @@ export function createApp(options: ApiOptions) {
     const usedByOwner = await store.getTrialGrantForUser(owner.userId)
     if (usedByOwner) return TRIAL_INELIGIBLE
 
+    const businessConnectionIds = new Set(
+      (await repo.listConnections())
+        .filter((connection) => connection.kind === 'business')
+        .map((connection) => connection.id),
+    )
     const firstSuccessfulInitial = (await repo.listSyncJobs())
-      .filter((job) => job.kind === 'initial' && job.state === 'succeeded')
+      .filter(
+        (job) =>
+          job.kind === 'initial' &&
+          job.state === 'succeeded' &&
+          businessConnectionIds.has(job.connectionId),
+      )
       .sort((a, b) =>
         (a.finishedAt ?? a.startedAt).localeCompare(b.finishedAt ?? b.startedAt),
       )[0]
