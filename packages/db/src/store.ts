@@ -329,6 +329,23 @@ export class DrizzleTenantStore implements TenantStore {
     }))
   }
 
+  async listWorkspaceMemberships(workspaceId: string): Promise<WorkspaceMembership[]> {
+    const rows = await this.db
+      .select()
+      .from(s.workspaceMemberships)
+      .where(eq(s.workspaceMemberships.workspaceId, workspaceId))
+    return rows.map((r) => ({
+      id: r.id,
+      workspaceId: r.workspaceId,
+      userId: r.userId,
+      role: r.role,
+      status: r.status,
+      invitedAt: r.invitedAt,
+      joinedAt: r.joinedAt,
+      createdAt: r.createdAt,
+    }))
+  }
+
   async claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult> {
     return this.db.transaction(async (tx) => {
       const [created] = await tx
