@@ -30,7 +30,7 @@ export type PricingCatalogEntry = {
 export class BillingFoundationService {
   constructor(
     private readonly repo: BillingRepository,
-    private readonly ids: { subscription: () => string },
+    private readonly ids: { subscription: () => string; slot?: () => string },
   ) {}
 
   async catalog(at: Date, period: BillingPeriod = 'MONTH'): Promise<PricingCatalogEntry[]> {
@@ -111,6 +111,71 @@ export class BillingFoundationService {
   async saveSlot(slot: IntegrationSlot): Promise<void> {
     assertIntegrationSlotState(slot)
     await this.repo.saveIntegrationSlot(slot)
+  }
+
+  async reconcileCrmSlots(input: {
+    item: SubscriptionItem
+    at: Date
+  }): Promise<IntegrationSlot[]> {
+    if (input.item.type !== 'CRM_SLOT') throw new Error('Only CRM_SLOT items materialize slots')
+    assertSubscriptionItemQuantity(input.item.type, input.item.quantity)
+    await this.repo.saveSubscriptionItem(input.item)
+
+    const all = await this.repo.listIntegrationSlots(input.item.workspaceId)
+    const belonging = all.filter((slot) => slot.subscriptionItemId === input.item.id)
+    const occupied = belonging.filter((slot) => slot.status === 'OCCUPIED')
+    if (occupied.length > input.item.quantity)
+      throw new Error('Cannot reduce CRM slot quantity below occupied integrations')
+
+    let enabled = belonging.filter((slot) => slot.status !== 'SUSPENDED')
+    const suspended = belonging.filter((slot) => slot.status === 'SUSPENDED')
+
+    while (enabled.length < input.item.quantity && suspended.length > 0) {
+      const slot = suspended.shift()!
+      const reactivated: IntegrationSlot = {
+        ...slot,
+        status: 'AVAILABLE',
+        assignedIntegrationId: null,
+        updatedAt: input.at.toISOString(),
+      }
+      await this.saveSlot(reactivated)
+      enabled.push(reactivated)
+    }
+
+    while (enabled.length < input.item.quantity) {
+      if (!this.ids.slot) throw new Error('Integration slot id generator is not configured')
+      const created: IntegrationSlot = {
+        id: this.ids.slot(),
+        workspaceId: input.item.workspaceId,
+        subscriptionItemId: input.item.id,
+        status: 'AVAILABLE',
+        assignedIntegrationId: null,
+        createdAt: input.at.toISOString(),
+        updatedAt: input.at.toISOString(),
+      }
+      await this.saveSlot(created)
+      enabled.push(created)
+    }
+
+    if (enabled.length > input.item.quantity) {
+      const removable = enabled
+        .filter((slot) => slot.status === 'AVAILABLE')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      let excess = enabled.length - input.item.quantity
+      for (const slot of removable) {
+        if (excess === 0) break
+        await this.saveSlot({
+          ...slot,
+          status: 'SUSPENDED',
+          assignedIntegrationId: null,
+          updatedAt: input.at.toISOString(),
+        })
+        excess -= 1
+      }
+      if (excess > 0) throw new Error('Cannot suspend occupied CRM integration slots')
+    }
+
+    return this.repo.listIntegrationSlots(input.item.workspaceId)
   }
 }
 
