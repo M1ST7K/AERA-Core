@@ -90,4 +90,5 @@ export type AccessModeInput = {
   workspaceStatus: WorkspaceStatus
   trialStatus: TrialStatus
   subscriptionStatus: SubscriptionStatus | null
+  commerciallyExempt?: boolean
 }
