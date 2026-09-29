@@ -74,7 +74,12 @@ export class DrizzleEntitlementRepository implements EntitlementRepository {
       .insert(s.entitlementGrants)
       .values(values)
       .onConflictDoUpdate({
-        target: s.entitlementGrants.id,
+        target: [
+          s.entitlementGrants.workspaceId,
+          s.entitlementGrants.key,
+          s.entitlementGrants.sourceType,
+          s.entitlementGrants.sourceId,
+        ],
         set: {
           booleanValue: values.booleanValue,
           numberValue: values.numberValue,
