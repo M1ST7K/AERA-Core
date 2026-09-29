@@ -9,7 +9,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode, useEffect, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { API_URL, api, getSessionState, restoreSession, subscribeSession } from './api'
-import { AuthScreen } from './pages/Auth'
+import { AuthScreen, VerificationRequiredScreen } from './pages/Auth'
 import { CreateWorkspaceScreen } from './pages/CreateWorkspace'
 import { router } from './router'
 import { WorkspaceProvider } from './state'
@@ -62,6 +62,8 @@ function Root() {
   }, [])
   if (session.status === 'restoring') return <Spinner label={t('auth.restoring')} />
   if (session.status === 'signed_out') return <AuthScreen reason={session.reason} />
+  if (session.status === 'verification_required')
+    return <VerificationRequiredScreen email={session.user.email} />
   return <WorkspaceGate userId={session.user.id} />
 }
 

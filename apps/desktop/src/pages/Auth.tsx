@@ -2,7 +2,17 @@ import { ApiError } from '@aera/api-client'
 import { Button, Card, Input, useI18n } from '@aera/ui'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { api, login, openDemo, register, restoreSession, type SignedOutReason } from '../api'
+import {
+  api,
+  checkEmailVerification,
+  login,
+  logout,
+  openDemo,
+  register,
+  resendEmailVerification,
+  restoreSession,
+  type SignedOutReason,
+} from '../api'
 import { hasSecureStore } from '../secure-store'
 import { FieldError } from './form'
 
@@ -179,6 +189,98 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
             {t('auth.openDemo')}
           </button>
         )}
+      </Card>
+    </div>
+  )
+}
+
+
+export function VerificationRequiredScreen({ email }: { email: string | null }) {
+  const { t } = useI18n()
+  const [busy, setBusy] = useState<'check' | 'resend' | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<ApiError | null>(null)
+
+  const check = async () => {
+    setBusy('check')
+    setNotice(null)
+    setError(null)
+    try {
+      if (!(await checkEmailVerification())) setNotice(t('auth.verify.stillPending'))
+    } catch (cause) {
+      setError(
+        cause instanceof ApiError
+          ? cause
+          : new ApiError(0, 'NETWORK', 'auth.networkError', null),
+      )
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const resend = async () => {
+    setBusy('resend')
+    setNotice(null)
+    setError(null)
+    try {
+      await resendEmailVerification()
+      setNotice(t('auth.verify.resendAccepted'))
+    } catch (cause) {
+      setError(
+        cause instanceof ApiError
+          ? cause
+          : new ApiError(0, 'NETWORK', 'auth.networkError', null),
+      )
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="auth-screen">
+      <div className="auth-brand">
+        <span className="brand__mark" aria-hidden="true">
+          <i className="brand__diamond brand__diamond--a" />
+          <i className="brand__diamond brand__diamond--b" />
+        </span>
+        <div>
+          <div className="auth-brand__name">{t('app.name')}</div>
+          <div className="aera-muted">{t('app.tagline')}</div>
+        </div>
+      </div>
+      <Card>
+        <div className="form">
+          <div>
+            <strong>{t('auth.verify.title')}</strong>
+            <p className="aera-muted">
+              {t('auth.verify.body', { email: email ?? t('auth.verify.emailFallback') })}
+            </p>
+          </div>
+          {notice && (
+            <div className="auth-reason" role="status">
+              {notice}
+            </div>
+          )}
+          {error && (
+            <div className="form-error" role="alert">
+              {t(error.messageKey)}
+            </div>
+          )}
+          <Button type="button" onClick={() => void check()} disabled={busy !== null}>
+            {busy === 'check' ? t('app.loading') : t('auth.verify.check')}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => void resend()}
+            disabled={busy !== null}
+          >
+            {busy === 'resend' ? t('app.loading') : t('auth.verify.resend')}
+          </Button>
+          <Button type="button" variant="secondary" onClick={() => void logout()}>
+            {t('auth.logout')}
+          </Button>
+        </div>
       </Card>
     </div>
   )

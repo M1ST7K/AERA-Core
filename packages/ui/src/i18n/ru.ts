@@ -395,6 +395,14 @@ export const ru = {
   'auth.reason.revoked': 'Сессия отозвана. Войдите снова.',
   'auth.reason.logged_out': 'Вы вышли из аккаунта.',
   'auth.reason.unavailable': 'Сервер недоступен. Сессия на устройстве сохранена.',
+  'auth.verify.title': 'Подтвердите email',
+  'auth.verify.body':
+    'Мы ждём подтверждение адреса {email}. До этого рабочие пространства и бизнес-данные недоступны.',
+  'auth.verify.emailFallback': 'вашей почты',
+  'auth.verify.check': 'Я подтвердил email',
+  'auth.verify.resend': 'Отправить письмо ещё раз',
+  'auth.verify.resendAccepted': 'Запрос на повторную отправку принят.',
+  'auth.verify.stillPending': 'Email пока не подтверждён. Откройте ссылку из письма и повторите проверку.',
 
   'onboarding.title': 'Рабочее пространство',
   'onboarding.body':

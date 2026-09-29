@@ -29,6 +29,7 @@ export type SignedOutReason = 'expired' | 'revoked' | 'logged_out' | 'unavailabl
 export type SessionState =
   | { status: 'restoring' }
   | { status: 'signed_out'; reason: SignedOutReason | null }
+  | { status: 'verification_required'; user: UserDto }
   | { status: 'signed_in'; user: UserDto }
 
 /** Access token: memory only. Refresh token: memory + OS credential store (see secure-store). */
@@ -54,7 +55,10 @@ async function adopt(session: AuthSessionDto): Promise<void> {
   accessToken = session.accessToken
   refreshToken = session.refreshToken
   await saveRefreshToken(session.refreshToken)
-  setState({ status: 'signed_in', user: session.user })
+  setState({
+    status: session.emailVerificationRequired ? 'verification_required' : 'signed_in',
+    user: session.user,
+  })
 }
 
 async function signOut(reason: SignedOutReason | null): Promise<void> {
@@ -107,7 +111,8 @@ let restoring: Promise<void> | null = null
  * while in flight, because presenting one refresh token twice would look like a replay.
  */
 export function restoreSession(): Promise<void> {
-  if (state.status === 'signed_in') return Promise.resolve()
+  if (state.status === 'signed_in' || state.status === 'verification_required')
+    return Promise.resolve()
   restoring ??= doRestore().finally(() => {
     restoring = null
   })
@@ -144,6 +149,17 @@ export async function register(email: string, password: string, displayName: str
 
 export async function openDemo(): Promise<void> {
   await adopt(await api.demoSession())
+}
+
+export async function resendEmailVerification(): Promise<void> {
+  await api.resendEmailVerification()
+}
+
+export async function checkEmailVerification(): Promise<boolean> {
+  const me = await api.me()
+  if (!me.user.emailVerifiedAt) return false
+  setState({ status: 'signed_in', user: me.user })
+  return true
 }
 
 export async function logout(): Promise<void> {
