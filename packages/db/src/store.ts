@@ -260,7 +260,7 @@ export class DrizzleTenantStore implements TenantStore {
 
   async addMembership(membership: WorkspaceMembershipInput): Promise<void> {
     const createdAt = membership.createdAt ?? new Date().toISOString()
-    const values = {
+    const values: typeof s.workspaceMemberships.$inferInsert = {
       id: membership.id ?? `mem_${randomUUID()}`,
       workspaceId: membership.workspaceId,
       userId: membership.userId,
