@@ -271,14 +271,19 @@ export class DrizzleTenantStore implements TenantStore {
       joinedAt: membership.joinedAt ?? (status === 'active' ? createdAt : null),
       createdAt,
     }
+    const lifecycleSpecified = membership.status !== undefined
     const joinedAt =
-      status === 'active'
-        ? sql`coalesce(${s.workspaceMemberships.joinedAt}, excluded.joined_at)`
-        : s.workspaceMemberships.joinedAt
+      !lifecycleSpecified
+        ? s.workspaceMemberships.joinedAt
+        : status === 'active'
+          ? sql`coalesce(${s.workspaceMemberships.joinedAt}, excluded.joined_at)`
+          : s.workspaceMemberships.joinedAt
     const invitedAt =
-      status === 'invited'
-        ? sql`coalesce(${s.workspaceMemberships.invitedAt}, excluded.invited_at)`
-        : s.workspaceMemberships.invitedAt
+      !lifecycleSpecified
+        ? s.workspaceMemberships.invitedAt
+        : status === 'invited'
+          ? sql`coalesce(${s.workspaceMemberships.invitedAt}, excluded.invited_at)`
+          : s.workspaceMemberships.invitedAt
     await this.db
       .insert(s.workspaceMemberships)
       .values(values)
@@ -286,7 +291,7 @@ export class DrizzleTenantStore implements TenantStore {
         target: [s.workspaceMemberships.workspaceId, s.workspaceMemberships.userId],
         set: {
           role: values.role,
-          status: values.status,
+          status: lifecycleSpecified ? values.status : s.workspaceMemberships.status,
           invitedAt,
           joinedAt,
         },
