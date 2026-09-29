@@ -336,6 +336,10 @@ export const ru = {
   'errors.invalidTracking': 'Некорректный пакет событий аналитики.',
   'errors.trackingOrigin': 'Этот домен не разрешён для отправки событий AERA.',
   'errors.rateLimited': 'Слишком много запросов. Повторите позже.',
+  'errors.paymentProviderUnavailable':
+    'Платёжный сервис пока недоступен. Попробуйте позже или обратитесь в поддержку.',
+  'errors.paymentWebhookInvalid': 'Не удалось подтвердить подлинность платёжного уведомления.',
+  'errors.paymentConflict': 'Состояние оплаты изменилось. Обновите страницу и повторите действие.',
   'errors.invalidBody': 'Некорректный запрос.',
   'errors.validation': 'Проверьте выделенные поля.',
   'errors.payloadTooLarge': 'Слишком большой запрос.',
