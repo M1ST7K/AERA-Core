@@ -169,7 +169,9 @@ export function hashToken(token: string): string {
 
 const newToken = (prefix: string) => `${prefix}_${randomBytes(32).toString('base64url')}`
 
-function requestContext(input: string | AuthRequestContext): Required<Omit<AuthRequestContext, 'ipHash'>> & {
+function requestContext(
+  input: string | AuthRequestContext,
+): Required<Omit<AuthRequestContext, 'ipHash'>> & {
   ipHash: string | null
 } {
   if (typeof input === 'string') {

@@ -483,7 +483,10 @@ export function createApp(options: ApiOptions) {
     const password = stringField(body, 'password', { max: 256 })!
     if (!loginLimiter.allow(`email:${email.trim().toLowerCase()}`))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    const { user, session } = await auth.login({ email, password }, authRequestContext(c, auth.hashIdentifier.bind(auth)))
+    const { user, session } = await auth.login(
+      { email, password },
+      authRequestContext(c, auth.hashIdentifier.bind(auth)),
+    )
     return c.json<AuthSessionDto>(sessionDto(user, session))
   })
 
@@ -537,7 +540,10 @@ export function createApp(options: ApiOptions) {
     const user = await auth.store.getUser(options.demoUserId)
     if (!user) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     return c.json<AuthSessionDto>(
-      sessionDto(user, await auth.issueSession(user.id, authRequestContext(c, auth.hashIdentifier.bind(auth)))),
+      sessionDto(
+        user,
+        await auth.issueSession(user.id, authRequestContext(c, auth.hashIdentifier.bind(auth))),
+      ),
     )
   })
 
@@ -567,13 +573,21 @@ export function createApp(options: ApiOptions) {
 
   app.delete('/auth/sessions/:sessionId', async (c) => {
     const resolved = await requireAccess(c)
-    await auth.revokeSession(resolved.userId, c.req.param('sessionId'), authRequestContext(c, auth.hashIdentifier.bind(auth)))
+    await auth.revokeSession(
+      resolved.userId,
+      c.req.param('sessionId'),
+      authRequestContext(c, auth.hashIdentifier.bind(auth)),
+    )
     return c.body(null, 204)
   })
 
   app.post('/auth/sessions/revoke-others', async (c) => {
     const resolved = await requireAccess(c)
-    await auth.revokeOtherSessions(resolved.userId, resolved.sessionId, authRequestContext(c, auth.hashIdentifier.bind(auth)))
+    await auth.revokeOtherSessions(
+      resolved.userId,
+      resolved.sessionId,
+      authRequestContext(c, auth.hashIdentifier.bind(auth)),
+    )
     return c.body(null, 204)
   })
 

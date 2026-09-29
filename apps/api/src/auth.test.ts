@@ -67,7 +67,9 @@ const verificationTokenFor = (email: string) => {
 }
 
 const resetTokenFor = (email: string) => {
-  const message = [...delivery.passwordReset].reverse().find((item) => item.email === email.toLowerCase())
+  const message = [...delivery.passwordReset]
+    .reverse()
+    .find((item) => item.email === email.toLowerCase())
   if (!message) throw new Error(`missing password reset delivery for ${email}`)
   return message.token
 }

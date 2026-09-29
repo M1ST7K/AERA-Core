@@ -76,7 +76,6 @@ export function clientLabel(c: Context): string {
   return raw.replace(/[^\w./ -]/g, '').slice(0, 64) || 'unknown'
 }
 
-
 /** Metadata safe to persist with an AERA session. Raw IP addresses are never stored here. */
 export function authRequestContext(
   c: Context<Env>,

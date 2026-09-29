@@ -194,7 +194,6 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
   )
 }
 
-
 export function VerificationRequiredScreen({ email }: { email: string | null }) {
   const { t } = useI18n()
   const [busy, setBusy] = useState<'check' | 'resend' | null>(null)
