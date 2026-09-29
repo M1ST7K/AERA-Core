@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MemoryAuthStore } from './memory'
+import { MemoryAuthDelivery, MemoryAuthStore } from './memory'
 import { hashPassword, verifyPassword } from './password'
 import { AuthService, hashToken, PasswordIdentityProvider } from './service'
 import { AuthError, type AuthErrorCode } from './types'
@@ -10,13 +10,15 @@ function setup(options: { registrationOpen?: boolean } = {}) {
   let now = new Date('2026-09-24T10:00:00.000Z')
   const clock = { now: () => now, advance: (ms: number) => (now = new Date(now.getTime() + ms)) }
   const store = new MemoryAuthStore()
+  const delivery = new MemoryAuthDelivery()
   const identity = new PasswordIdentityProvider(store, { now: clock.now, scrypt: FAST })
   const make = () =>
     new AuthService(identity, store, {
       now: clock.now,
       registrationOpen: options.registrationOpen ?? true,
+      delivery,
     })
-  return { store, clock, auth: make(), make }
+  return { store, delivery, clock, auth: make(), make }
 }
 
 async function expectAuthError(promise: Promise<unknown>, code: AuthErrorCode) {
@@ -53,6 +55,7 @@ describe('auth service', () => {
     expect(await auth.resolveAccess(session.accessToken)).toEqual({
       userId: user.id,
       sessionId: session.sessionId,
+      emailVerified: false,
     })
     const login = await auth.login(
       { email: 'OWNER@example.com', password: OWNER.password },
@@ -85,6 +88,82 @@ describe('auth service', () => {
       setup({ registrationOpen: false }).auth.register(OWNER, 'd'),
       'REGISTRATION_CLOSED',
     )
+  })
+
+  it('issues a one-time email verification token and audits the lifecycle', async () => {
+    const { auth, store, delivery } = setup()
+    const { user } = await auth.register(OWNER, 'web')
+    expect(user.emailVerifiedAt).toBeNull()
+    expect(delivery.verification).toHaveLength(1)
+
+    const token = delivery.verification[0]!.token
+    const verified = await auth.verifyEmail(token, 'web')
+    expect(verified.emailVerifiedAt).toBeTruthy()
+    await expectAuthError(auth.verifyEmail(token, 'web'), 'EMAIL_VERIFICATION_INVALID')
+
+    expect(store.listAuthAudit().map((event) => event.action)).toEqual([
+      'USER_REGISTERED',
+      'EMAIL_VERIFICATION_REQUESTED',
+      'EMAIL_VERIFIED',
+    ])
+  })
+
+  it('password reset is one-time and revokes all existing sessions', async () => {
+    const { auth, delivery } = setup()
+    const { user, session: first } = await auth.register(OWNER, 'desktop-a')
+    const second = await auth.login(
+      { email: OWNER.email, password: OWNER.password },
+      'desktop-b',
+    )
+    expect(await auth.requestPasswordReset(user.email, 'web')).toBe('sent')
+    const token = delivery.passwordReset[0]!.token
+
+    await auth.confirmPasswordReset(token, 'a brand new long password', 'web')
+    await expectAuthError(auth.resolveAccess(first.accessToken), 'SESSION_REVOKED')
+    await expectAuthError(auth.resolveAccess(second.session.accessToken), 'SESSION_REVOKED')
+    await expectAuthError(
+      auth.confirmPasswordReset(token, 'another long password', 'web'),
+      'PASSWORD_RESET_INVALID',
+    )
+
+    await expectAuthError(
+      auth.login({ email: user.email, password: OWNER.password }, 'desktop'),
+      'INVALID_CREDENTIALS',
+    )
+    expect(
+      (
+        await auth.login(
+          { email: user.email, password: 'a brand new long password' },
+          'desktop',
+        )
+      ).user.id,
+    ).toBe(user.id)
+  })
+
+  it('lists and selectively revokes device sessions without exposing token material', async () => {
+    const { auth } = setup()
+    const { user, session: first } = await auth.register(OWNER, {
+      client: 'desktop/1',
+      deviceId: 'device-windows',
+      userAgent: 'AERA Desktop',
+    })
+    const second = await auth.login(
+      { email: OWNER.email, password: OWNER.password },
+      {
+        client: 'web/safari',
+        deviceId: 'device-iphone',
+        userAgent: 'Mobile Safari',
+      },
+    )
+    const sessions = await auth.listSessions(user.id)
+    expect(sessions.map((item) => item.deviceId).sort()).toEqual([
+      'device-iphone',
+      'device-windows',
+    ])
+    expect(JSON.stringify(sessions)).not.toContain(first.refreshToken)
+    await auth.revokeSession(user.id, second.session.sessionId, 'web')
+    await expectAuthError(auth.resolveAccess(second.session.accessToken), 'SESSION_REVOKED')
+    expect((await auth.resolveAccess(first.accessToken)).userId).toBe(user.id)
   })
 
   it('access tokens are short-lived; an expired one asks for a refresh', async () => {
