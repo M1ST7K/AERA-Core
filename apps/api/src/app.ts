@@ -513,7 +513,7 @@ export function createApp(options: ApiOptions) {
         workspaceId: repo.workspaceId,
         trialStart: existing.startedAt,
         trialEnd: existing.endsAt,
-        status: snapshot.status,
+        status: snapshot.status === 'EXPIRED' ? 'EXPIRED' : 'TRIALING',
         at,
       })
       return snapshot
