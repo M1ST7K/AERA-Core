@@ -638,7 +638,14 @@ export class DrizzleTenantStore implements TenantStore {
             throw new ConnectionUpdateError('CONNECTION_NOT_FOUND', 'Connection disappeared')
         })
       },
-      async createConnectionBundle({ connection, credential, audit, mapping, linkRules = [] }) {
+      async createConnectionBundle({
+        connection,
+        credential,
+        audit,
+        mapping,
+        linkRules = [],
+        maxBusinessConnections,
+      }) {
         rejectCrossWorkspace(workspaceId, connection.workspaceId)
         rejectCrossWorkspace(workspaceId, credential.workspaceId)
         if (connection.providerKey !== credential.providerKey)
@@ -655,6 +662,8 @@ export class DrizzleTenantStore implements TenantStore {
                 .from(s.workspaces)
                 .where(eq(s.workspaces.id, workspaceId))
               if (!workspace) throw new Error('Workspace not found')
+              const resolvedMax =
+                maxBusinessConnections ?? workspace.maxBusinessConnections
               const [slot] = await tx
                 .select({
                   used: count(),
@@ -663,7 +672,7 @@ export class DrizzleTenantStore implements TenantStore {
                 .from(s.connections)
                 .where(and(W(s.connections), eq(s.connections.kind, 'business')))
               const used = Number(slot?.used ?? 0)
-              assertBusinessSourceSlotAvailable(used, workspace.maxBusinessConnections)
+              assertBusinessSourceSlotAvailable(used, resolvedMax)
               committed = {
                 ...connection,
                 position: nextBusinessConnectionPosition(
