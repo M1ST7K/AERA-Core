@@ -282,6 +282,12 @@ export class PaymentService {
       error: null,
       attempts: 0,
     })
+    if (
+      recorded.workspaceId !== verified.workspaceId ||
+      recorded.provider !== this.provider.name ||
+      recorded.type !== verified.type
+    )
+      throw new PaymentConflictError('Provider event id collides with another verified event')
 
     const claimed = await this.repo.claimWebhook(verified.id, receivedAt)
     if (!claimed)
@@ -589,6 +595,14 @@ export class MemoryPaymentRepository implements PaymentRepository {
   }
 
   async savePayment(payment: Payment) {
+    const existing = this.payments.get(payment.providerPaymentId)
+    if (
+      existing &&
+      (existing.id !== payment.id ||
+        existing.workspaceId !== payment.workspaceId ||
+        existing.subscriptionId !== payment.subscriptionId)
+    )
+      throw new Error('Payment identity mutation rejected')
     this.payments.set(payment.providerPaymentId, structuredClone(payment))
   }
 
@@ -598,6 +612,14 @@ export class MemoryPaymentRepository implements PaymentRepository {
   }
 
   async saveInvoice(invoice: BillingInvoice) {
+    const existing = this.invoices.get(invoice.providerInvoiceId)
+    if (
+      existing &&
+      (existing.id !== invoice.id ||
+        existing.workspaceId !== invoice.workspaceId ||
+        existing.subscriptionId !== invoice.subscriptionId)
+    )
+      throw new Error('Invoice identity mutation rejected')
     this.invoices.set(invoice.providerInvoiceId, structuredClone(invoice))
   }
 
@@ -607,6 +629,14 @@ export class MemoryPaymentRepository implements PaymentRepository {
   }
 
   async savePaymentAttempt(attempt: PaymentAttempt) {
+    const existing = this.attempts.get(attempt.providerAttemptId)
+    if (
+      existing &&
+      (existing.id !== attempt.id ||
+        existing.workspaceId !== attempt.workspaceId ||
+        existing.invoiceId !== attempt.invoiceId)
+    )
+      throw new Error('Payment attempt identity mutation rejected')
     this.attempts.set(attempt.providerAttemptId, structuredClone(attempt))
   }
 }
