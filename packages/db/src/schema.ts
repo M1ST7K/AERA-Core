@@ -42,6 +42,22 @@ export const onboardingStep = pgEnum('onboarding_step', [
 export const trialGrantSource = pgEnum('trial_grant_source', [
   'FIRST_INTEGRATION_ACTIVATED',
 ])
+export const billingPeriod = pgEnum('billing_period', ['MONTH'])
+export const subscriptionStatus = pgEnum('subscription_status', [
+  'NONE',
+  'TRIALING',
+  'ACTIVE',
+  'PAST_DUE',
+  'GRACE_PERIOD',
+  'CANCELED',
+  'EXPIRED',
+])
+export const subscriptionItemType = pgEnum('subscription_item_type', ['BASE_PLAN', 'CRM_SLOT'])
+export const integrationSlotStatus = pgEnum('integration_slot_status', [
+  'AVAILABLE',
+  'OCCUPIED',
+  'SUSPENDED',
+])
 export const connectionKind = pgEnum('connection_kind', ['business', 'auxiliary'])
 export const connectionStatus = pgEnum('connection_status', [
   'healthy',
@@ -270,6 +286,98 @@ export const dashboardLayouts = pgTable(
   ],
 )
 
+export const plans = pgTable(
+  'plans',
+  {
+    id: text('id').primaryKey(),
+    code: text('code').notNull(),
+    name: text('name').notNull(),
+    active: boolean('active').notNull().default(true),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('plans_code_unique').on(t.code)],
+)
+
+export const planPrices = pgTable(
+  'plan_prices',
+  {
+    id: text('id').primaryKey(),
+    planId: text('plan_id')
+      .notNull()
+      .references(() => plans.id, { onDelete: 'restrict' }),
+    currency: text('currency').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    billingPeriod: billingPeriod('billing_period').notNull(),
+    activeFrom: tstz('active_from').notNull(),
+    activeUntil: tstz('active_until'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('plan_prices_lookup_idx').on(t.planId, t.currency, t.billingPeriod, t.activeFrom),
+    check('plan_prices_amount_positive', sql`${t.amountMinor} > 0`),
+    check(
+      'plan_prices_interval_valid',
+      sql`${t.activeUntil} is null or ${t.activeUntil} > ${t.activeFrom}`,
+    ),
+  ],
+)
+
+export const subscriptions = pgTable(
+  'subscriptions',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    planId: text('plan_id').references(() => plans.id, { onDelete: 'restrict' }),
+    status: subscriptionStatus('status').notNull().default('NONE'),
+    currentPeriodStart: tstz('current_period_start'),
+    currentPeriodEnd: tstz('current_period_end'),
+    trialStart: tstz('trial_start'),
+    trialEnd: tstz('trial_end'),
+    cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
+    canceledAt: tstz('canceled_at'),
+    providerCustomerId: text('provider_customer_id'),
+    providerSubscriptionId: text('provider_subscription_id'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('subscriptions_workspace_unique').on(t.workspaceId),
+    uniqueIndex('subscriptions_provider_subscription_unique').on(t.providerSubscriptionId),
+    index('subscriptions_status_idx').on(t.status),
+  ],
+)
+
+export const subscriptionItems = pgTable(
+  'subscription_items',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    subscriptionId: text('subscription_id')
+      .notNull()
+      .references(() => subscriptions.id, { onDelete: 'cascade' }),
+    type: subscriptionItemType('type').notNull(),
+    planPriceId: text('plan_price_id').references(() => planPrices.id, { onDelete: 'restrict' }),
+    quantity: integer('quantity').notNull().default(1),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('subscription_items_workspace_idx').on(t.workspaceId),
+    index('subscription_items_subscription_idx').on(t.subscriptionId),
+    check('subscription_items_quantity_positive', sql`${t.quantity} > 0`),
+    check(
+      'subscription_items_shape_valid',
+      sql`(${t.type} = 'BASE_PLAN' and ${t.planPriceId} is not null and ${t.quantity} = 1)
+          or (${t.type} = 'CRM_SLOT' and ${t.planPriceId} is null and ${t.quantity} <= 10)`,
+    ),
+  ],
+)
+
 export const connections = pgTable(
   'connections',
   {
@@ -301,6 +409,34 @@ export const connections = pgTable(
   },
   // Never keyed by provider alone (blueprint §103): same provider may appear several times.
   (t) => [index('connections_workspace_idx').on(t.workspaceId, t.position)],
+)
+
+export const integrationSlots = pgTable(
+  'integration_slots',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    subscriptionItemId: text('subscription_item_id').references(() => subscriptionItems.id, {
+      onDelete: 'set null',
+    }),
+    status: integrationSlotStatus('status').notNull().default('AVAILABLE'),
+    assignedIntegrationId: text('assigned_integration_id').references(() => connections.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('integration_slots_workspace_idx').on(t.workspaceId, t.status),
+    uniqueIndex('integration_slots_assigned_integration_unique').on(t.assignedIntegrationId),
+    check(
+      'integration_slots_assignment_valid',
+      sql`(${t.status} = 'OCCUPIED' and ${t.assignedIntegrationId} is not null)
+          or (${t.status} <> 'OCCUPIED' and ${t.assignedIntegrationId} is null)`,
+    ),
+  ],
 )
 
 /** Ciphertext only. The encryption key is held by KMS/secret manager, never in the DB. */
@@ -606,6 +742,9 @@ export const TENANT_TABLES = [
   workspaceMemberships,
   onboardingProgress,
   trialGrants,
+  subscriptions,
+  subscriptionItems,
+  integrationSlots,
   dashboardLayouts,
   connections,
   connectorCredentials,
