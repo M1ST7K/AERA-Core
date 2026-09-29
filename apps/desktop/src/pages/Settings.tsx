@@ -25,6 +25,12 @@ export function SettingsPage() {
     retry: 0,
     refetchInterval: 30_000,
   })
+  const sessions = useQuery({
+    queryKey: ['auth-sessions'],
+    queryFn: () => api.sessions(),
+    retry: 0,
+    staleTime: 15_000,
+  })
   const [version, setVersion] = useState<string | null>(null)
   const [expected, setExpected] = useState(workspace.expectedBusinessSources ?? 1)
   const [error, setError] = useState<string | undefined>()
@@ -32,6 +38,8 @@ export function SettingsPage() {
   const [disabling, setDisabling] = useState(false)
   const [disableConfirm, setDisableConfirm] = useState(false)
   const [disableError, setDisableError] = useState(false)
+  const [sessionAction, setSessionAction] = useState<string | null>(null)
+  const [sessionError, setSessionError] = useState(false)
   useEffect(() => {
     void appVersion()
       .then(setVersion)
@@ -50,6 +58,32 @@ export function SettingsPage() {
       setError(
         e instanceof ApiError ? (e.fields['expectedBusinessSources'] ?? e.code) : 'errors.generic',
       )
+    }
+  }
+
+  const revokeSession = async (sessionId: string) => {
+    setSessionAction(sessionId)
+    setSessionError(false)
+    try {
+      await api.revokeSession(sessionId)
+      await client.invalidateQueries({ queryKey: ['auth-sessions'] })
+    } catch {
+      setSessionError(true)
+    } finally {
+      setSessionAction(null)
+    }
+  }
+
+  const revokeOtherSessions = async () => {
+    setSessionAction('others')
+    setSessionError(false)
+    try {
+      await api.revokeOtherSessions()
+      await client.invalidateQueries({ queryKey: ['auth-sessions'] })
+    } catch {
+      setSessionError(true)
+    } finally {
+      setSessionAction(null)
     }
   }
 
@@ -121,6 +155,63 @@ export function SettingsPage() {
               <p>{sessionText}</p>
             </div>
           </div>
+          <div className="settings-session-head">
+            <strong>{t('settings.sessionsTitle')}</strong>
+            {(sessions.data?.sessions.length ?? 0) > 1 && (
+              <button
+                type="button"
+                className="link-button"
+                disabled={sessionAction !== null}
+                onClick={() => void revokeOtherSessions()}
+              >
+                {sessionAction === 'others' ? t('app.loading') : t('settings.sessionsRevokeOthers')}
+              </button>
+            )}
+          </div>
+          {sessions.isPending ? (
+            <p className="aera-muted">{t('app.loading')}</p>
+          ) : sessions.isError ? (
+            <p className="form-error">{t('settings.sessionsLoadFailed')}</p>
+          ) : (
+            <div className="settings-session-list">
+              {sessions.data.sessions.map((session) => (
+                <div className="settings-session-row" key={session.id}>
+                  <div className="settings-session-copy">
+                    <div className="settings-session-title">
+                      <strong>{session.client}</strong>
+                      {session.current && (
+                        <span className="settings-session-current">
+                          {t('settings.sessionsCurrent')}
+                        </span>
+                      )}
+                    </div>
+                    <span>{session.userAgent || t('settings.sessionsUnknownClient')}</span>
+                    <span>
+                      {t('settings.sessionsLastActive', {
+                        at: new Date(session.lastUsedAt).toLocaleString('ru-RU'),
+                      })}
+                    </span>
+                  </div>
+                  {!session.current && (
+                    <button
+                      type="button"
+                      className="link-button link-button--danger"
+                      disabled={sessionAction !== null}
+                      onClick={() => void revokeSession(session.id)}
+                    >
+                      {sessionAction === session.id
+                        ? t('app.loading')
+                        : t('settings.sessionsRevoke')}
+                    </button>
+                  )}
+                </div>
+              ))}
+              {sessions.data.sessions.length === 0 && (
+                <p className="aera-muted">{t('settings.sessionsEmpty')}</p>
+              )}
+            </div>
+          )}
+          {sessionError && <p className="form-error">{t('settings.sessionsActionFailed')}</p>}
         </Card>
 
         <Card className="settings-card" title={t('settings.appTitle')}>

@@ -9,6 +9,7 @@ import {
   logout,
   openDemo,
   register,
+  requestPasswordReset,
   resendEmailVerification,
   restoreSession,
   type SignedOutReason,
@@ -16,7 +17,7 @@ import {
 import { hasSecureStore } from '../secure-store'
 import { FieldError } from './form'
 
-type Mode = 'login' | 'register'
+type Mode = 'login' | 'register' | 'forgot'
 
 export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
   const { t } = useI18n()
@@ -25,6 +26,7 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [resetRequested, setResetRequested] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ApiError | null>(null)
   const autoDemoStarted = useRef(false)
@@ -55,7 +57,11 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
     setError(null)
     try {
       if (mode === 'login') await login(email, password)
-      else await register(email, password, displayName)
+      else if (mode === 'register') await register(email, password, displayName)
+      else {
+        await requestPasswordReset(email)
+        setResetRequested(true)
+      }
     } catch (e) {
       setError(e instanceof ApiError ? e : new ApiError(0, 'NETWORK', 'auth.networkError', null))
     } finally {
@@ -88,24 +94,42 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
             )}
           </div>
         )}
-        <div className="auth-tabs" role="tablist">
-          {(['login', 'register'] as const).map((m) => (
+        {mode === 'forgot' ? (
+          <div className="auth-reset-head">
             <button
-              key={m}
               type="button"
-              role="tab"
-              aria-selected={mode === m}
-              className={`auth-tab${mode === m ? ' is-active' : ''}`}
+              className="link-button"
               onClick={() => {
-                setMode(m)
+                setMode('login')
+                setResetRequested(false)
                 setError(null)
               }}
-              disabled={m === 'register' && config.data?.registrationOpen === false}
             >
-              {t(`auth.${m}`)}
+              {t('auth.reset.back')}
             </button>
-          ))}
-        </div>
+            <strong>{t('auth.reset.title')}</strong>
+          </div>
+        ) : (
+          <div className="auth-tabs" role="tablist">
+            {(['login', 'register'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={mode === m}
+                className={`auth-tab${mode === m ? ' is-active' : ''}`}
+                onClick={() => {
+                  setMode(m)
+                  setResetRequested(false)
+                  setError(null)
+                }}
+                disabled={m === 'register' && config.data?.registrationOpen === false}
+              >
+                {t(`auth.${m}`)}
+              </button>
+            ))}
+          </div>
+        )}
         <form className="form" onSubmit={(e) => void submit(e)}>
           {mode === 'register' && (
             <label className="field">
@@ -130,51 +154,79 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
             />
             <FieldError code={fields['email']} />
           </label>
-          <div className="field">
-            <label className="field-label" htmlFor="auth-password">
-              {t('auth.password')}
-            </label>
-            <div className="password-control">
-              <input
-                id="auth-password"
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                minLength={mode === 'register' ? 10 : undefined}
-                required
-              />
-              <button
-                type="button"
-                className="password-control__toggle"
-                aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
-                aria-pressed={showPassword}
-                onClick={() => setShowPassword((value) => !value)}
-              >
-                {showPassword ? (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m3 3 18 18" />
-                    <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" />
-                    <path d="M9.5 4.4A10.8 10.8 0 0 1 12 4c5.4 0 9 5.2 9 8a8.8 8.8 0 0 1-2 3.5" />
-                    <path d="M6.1 6.1C4.1 7.5 3 10 3 12c0 2.8 3.6 8 9 8 1.4 0 2.7-.3 3.8-.9" />
-                  </svg>
-                ) : (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3 12s3.5-8 9-8 9 8 9 8-3.5 8-9 8-9-8-9-8Z" />
-                    <circle cx="12" cy="12" r="2.5" />
-                  </svg>
-                )}
-              </button>
+          {mode !== 'forgot' && (
+            <div className="field">
+              <label className="field-label" htmlFor="auth-password">
+                {t('auth.password')}
+              </label>
+              <div className="password-control">
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  minLength={mode === 'register' ? 10 : undefined}
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-control__toggle"
+                  aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((value) => !value)}
+                >
+                  {showPassword ? (
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m3 3 18 18" />
+                      <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" />
+                      <path d="M9.5 4.4A10.8 10.8 0 0 1 12 4c5.4 0 9 5.2 9 8a8.8 8.8 0 0 1-2 3.5" />
+                      <path d="M6.1 6.1C4.1 7.5 3 10 3 12c0 2.8 3.6 8 9 8 1.4 0 2.7-.3 3.8-.9" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 12s3.5-8 9-8 9 8 9 8-3.5 8-9 8-9-8-9-8Z" />
+                      <circle cx="12" cy="12" r="2.5" />
+                    </svg>
+                  )}
+                </button>
+              </div>
+              {mode === 'register' && <span className="hint">{t('auth.passwordHint')}</span>}
+              {mode === 'login' && (
+                <button
+                  type="button"
+                  className="link-button auth-forgot-link"
+                  onClick={() => {
+                    setMode('forgot')
+                    setResetRequested(false)
+                    setError(null)
+                    setPassword('')
+                  }}
+                >
+                  {t('auth.forgotPassword')}
+                </button>
+              )}
             </div>
-            {mode === 'register' && <span className="hint">{t('auth.passwordHint')}</span>}
-          </div>
+          )}
+          {mode === 'forgot' && (
+            <p className="aera-muted auth-reset-note">{t('auth.reset.body')}</p>
+          )}
+          {resetRequested && (
+            <div className="auth-reason" role="status">
+              {t('auth.reset.accepted')}
+            </div>
+          )}
           {error && (
             <div className="form-error" role="alert">
               {t(error.messageKey)}
             </div>
           )}
-          <button type="submit" className="aera-button" disabled={busy}>
-            {busy ? t('app.loading') : t(`auth.submit.${mode}`)}
+          <button type="submit" className="aera-button" disabled={busy || resetRequested}>
+            {busy
+              ? t('app.loading')
+              : mode === 'forgot'
+                ? t('auth.reset.request')
+                : t(`auth.submit.${mode}`)}
           </button>
         </form>
         <p className="aera-muted note">

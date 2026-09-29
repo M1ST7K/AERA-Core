@@ -24,6 +24,22 @@ function resolveApiUrl(): string {
 export const API_URL: string = resolveApiUrl()
 export const APP_CLIENT = `desktop/${import.meta.env.VITE_AERA_VERSION ?? '0.1.0'}`
 
+const DEVICE_ID_STORAGE_KEY = 'aera.device-id.v1'
+
+function resolveDeviceId(): string {
+  const fresh = `desktop_${crypto.randomUUID()}`
+  try {
+    const stored = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY)
+    if (stored && /^desktop_[A-Za-z0-9-]{20,160}$/.test(stored)) return stored
+    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, fresh)
+  } catch {
+    // A device id is non-secret metadata. If storage is unavailable, use an ephemeral id.
+  }
+  return fresh
+}
+
+export const DEVICE_ID = resolveDeviceId()
+
 export type SignedOutReason = 'expired' | 'revoked' | 'logged_out' | 'unavailable'
 
 export type SessionState =
@@ -96,6 +112,7 @@ function refreshSession(): Promise<boolean> {
 export const api = createApiClient({
   baseUrl: API_URL,
   client: APP_CLIENT,
+  deviceId: DEVICE_ID,
   getToken: () => accessToken,
   onUnauthorized: async (error) => {
     if (error.code === 'ACCESS_TOKEN_EXPIRED') return refreshSession()
@@ -153,6 +170,10 @@ export async function openDemo(): Promise<void> {
 
 export async function resendEmailVerification(): Promise<void> {
   await api.resendEmailVerification()
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  await api.requestPasswordReset({ email })
 }
 
 export async function checkEmailVerification(): Promise<boolean> {

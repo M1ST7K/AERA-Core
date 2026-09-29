@@ -360,6 +360,12 @@ export const ru = {
   'errors.auth.REGISTRATION_CLOSED': 'Регистрация сейчас закрыта.',
   'errors.auth.ACCOUNT_DISABLED':
     'Аккаунт отключён. Войдите в другой аккаунт или обратитесь в поддержку.',
+  'errors.auth.EMAIL_NOT_VERIFIED': 'Сначала подтвердите email.',
+  'errors.auth.EMAIL_VERIFICATION_INVALID':
+    'Ссылка подтверждения недействительна или уже использована.',
+  'errors.auth.PASSWORD_RESET_INVALID':
+    'Ссылка для смены пароля недействительна или уже использована.',
+  'errors.auth.SESSION_NOT_FOUND': 'Сессия не найдена или уже завершена.',
   'errors.source.AUTH_EXPIRED': 'Срок доступа к системе истёк.',
   'errors.source.AUTH_REVOKED': 'Доступ к системе отозван.',
   'errors.source.AUTH_SCOPE_MISSING': 'Недостаточно прав доступа к системе.',
@@ -402,7 +408,16 @@ export const ru = {
   'auth.verify.check': 'Я подтвердил email',
   'auth.verify.resend': 'Отправить письмо ещё раз',
   'auth.verify.resendAccepted': 'Запрос на повторную отправку принят.',
-  'auth.verify.stillPending': 'Email пока не подтверждён. Откройте ссылку из письма и повторите проверку.',
+  'auth.verify.stillPending':
+    'Email пока не подтверждён. Откройте ссылку из письма и повторите проверку.',
+  'auth.forgotPassword': 'Забыли пароль?',
+  'auth.reset.title': 'Восстановление пароля',
+  'auth.reset.body':
+    'Укажите email аккаунта. Ответ будет одинаковым независимо от того, зарегистрирован адрес или нет.',
+  'auth.reset.request': 'Отправить инструкции',
+  'auth.reset.accepted':
+    'Если аккаунт существует, инструкции по смене пароля отправлены на указанный email.',
+  'auth.reset.back': '← Вернуться ко входу',
 
   'onboarding.title': 'Рабочее пространство',
   'onboarding.body':
@@ -418,6 +433,15 @@ export const ru = {
   'workspace.demo': 'демо',
 
   'settings.session': 'Сессия',
+  'settings.sessionsTitle': 'Активные устройства',
+  'settings.sessionsCurrent': 'текущее',
+  'settings.sessionsLastActive': 'Последняя активность: {at}',
+  'settings.sessionsUnknownClient': 'Неизвестный клиент',
+  'settings.sessionsRevoke': 'Завершить',
+  'settings.sessionsRevokeOthers': 'Выйти на других устройствах',
+  'settings.sessionsEmpty': 'Активных сессий нет.',
+  'settings.sessionsLoadFailed': 'Не удалось загрузить активные устройства.',
+  'settings.sessionsActionFailed': 'Не удалось завершить сессию. Повторите попытку.',
   'settings.sourceLimit': 'Лимит бизнес-источников',
   'settings.planTitle': 'План подключений',
   'settings.securityTitle': 'Данные и безопасность',
