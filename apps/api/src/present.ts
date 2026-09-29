@@ -33,7 +33,7 @@ import type { WorkspaceAnalysis } from '@aera/semantic-layer'
 export function workspaceSummary(
   workspace: Workspace,
   role: WorkspaceRole,
-  maxBusinessSources = workspace.entitlements.maxBusinessConnections,
+  maxBusinessSources: number,
 ): WorkspaceSummaryDto {
   return {
     id: workspace.id,
