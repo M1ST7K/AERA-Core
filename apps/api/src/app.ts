@@ -877,12 +877,17 @@ export function createApp(options: ApiOptions) {
       await Promise.all(
         memberships.map(async (membership) => {
           const workspace = await (await store.forWorkspace(membership.workspaceId)).getWorkspace()
-          return { membership, workspace }
+          const values = await entitlements.resolveValues(workspace, now())
+          return {
+            membership,
+            workspace,
+            maxBusinessSources: limit(values, 'crm.integrations.max'),
+          }
         }),
       )
     ).filter(({ workspace }) => (workspace.status ?? 'active') === 'active')
-    const organizations = candidates.map(({ membership, workspace }) =>
-      workspaceSummary(workspace, membership.role),
+    const organizations = candidates.map(({ membership, workspace, maxBusinessSources }) =>
+      workspaceSummary(workspace, membership.role, maxBusinessSources),
     )
 
     const requested = c.req.query('workspaceId')
@@ -920,14 +925,7 @@ export function createApp(options: ApiOptions) {
     return c.json<BootstrapDto>({
       user: userDto(user),
       state: 'WORKSPACE_READY',
-      organizations: organizations.map((organization) =>
-        organization.id === workspace.id
-          ? {
-              ...organization,
-              maxBusinessSources: limit(selectedEntitlements.values, 'crm.integrations.max'),
-            }
-          : organization,
-      ),
+      organizations,
       organization: workspaceSummary(
         workspace,
         selectedMembership.role,
@@ -989,12 +987,19 @@ export function createApp(options: ApiOptions) {
       await Promise.all(
         memberships.map(async (membership) => {
           const workspace = await (await store.forWorkspace(membership.workspaceId)).getWorkspace()
-          return { membership, workspace }
+          const values = await entitlements.resolveValues(workspace, now())
+          return {
+            membership,
+            workspace,
+            maxBusinessSources: limit(values, 'crm.integrations.max'),
+          }
         }),
       )
     )
       .filter(({ workspace }) => (workspace.status ?? 'active') === 'active')
-      .map(({ membership, workspace }) => workspaceSummary(workspace, membership.role))
+      .map(({ membership, workspace, maxBusinessSources }) =>
+        workspaceSummary(workspace, membership.role, maxBusinessSources),
+      )
     const user = await auth.store.getUser(resolved.userId)
     return c.json<MeDto>({
       user: user
@@ -1079,7 +1084,15 @@ export function createApp(options: ApiOptions) {
         expectedBusinessSources: workspace.expectedBusinessSources ?? null,
       },
     })
-    return c.json<WorkspaceSummaryDto>(workspaceSummary(workspace, 'owner'), 201)
+    const workspaceValues = await entitlements.resolveValues(workspace, now())
+    return c.json<WorkspaceSummaryDto>(
+      workspaceSummary(
+        workspace,
+        'owner',
+        limit(workspaceValues, 'crm.integrations.max'),
+      ),
+      201,
+    )
   })
 
   app.patch('/workspaces/:workspaceId', async (c) => {
@@ -1119,7 +1132,10 @@ export function createApp(options: ApiOptions) {
         ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
       },
     })
-    return c.json<WorkspaceSummaryDto>(workspaceSummary(updated, role))
+    const updatedValues = await entitlements.resolveValues(updated, now())
+    return c.json<WorkspaceSummaryDto>(
+      workspaceSummary(updated, role, limit(updatedValues, 'crm.integrations.max')),
+    )
   })
 
   app.get('/workspaces/:workspaceId/dashboard-layouts/overview', async (c) => {
@@ -1146,10 +1162,15 @@ export function createApp(options: ApiOptions) {
     const [records, jobs] = await Promise.all([repo.listRecords(), repo.listSyncJobs()])
     const latest = latestJobs(jobs)
     const at = now()
+    const workspaceValues = await entitlements.resolveValues(analysis.workspace, at)
     return c.json<DashboardDto>({
       period: analysis.current.period,
       comparison: analysis.comparison.period,
-      workspace: workspaceSummary(analysis.workspace, role),
+      workspace: workspaceSummary(
+        analysis.workspace,
+        role,
+        limit(workspaceValues, 'crm.integrations.max'),
+      ),
       kpis: metricsDto(analysis, selectHomeKpis(analysis.connections)),
       summary: analysis.connections.some(
         (conn) => conn.kind === 'business' && conn.health.status !== 'disconnected',
