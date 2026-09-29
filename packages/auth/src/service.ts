@@ -1,16 +1,37 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { DEFAULT_SCRYPT, hashPassword, verifyPassword, type ScryptParams } from './password'
-import { AuthError, type AuthStore, type AuthUser, type StoredSession } from './types'
+import {
+  AuthError,
+  type AuthDeliveryMessage,
+  type AuthRequestContext,
+  type AuthStore,
+  type AuthTokenRecord,
+  type AuthUser,
+  type StoredSession,
+} from './types'
+
+export type RegistrationInput = {
+  email: string
+  password: string
+  firstName?: string
+  lastName?: string
+  /** Deprecated compatibility input for existing Desktop clients. */
+  displayName?: string
+}
 
 /**
- * Identity adapter boundary. The session lifecycle below never depends on how a person proved
- * who they are; a hosted identity provider (OIDC via the system browser) implements this same
- * interface and hands the verified user to `AuthService.issueSession`.
+ * Identity adapter boundary. Session lifecycle never depends on how the user proved identity.
+ * Browser/OIDC/PKCE can replace the password adapter without changing tenant/domain code.
  */
 export interface IdentityProvider {
   readonly kind: string
-  register(input: { email: string; password: string; displayName: string }): Promise<AuthUser>
+  register(input: RegistrationInput): Promise<AuthUser>
   authenticate(input: { email: string; password: string }): Promise<AuthUser | null>
+}
+
+export interface AuthDelivery {
+  sendEmailVerification(message: AuthDeliveryMessage): Promise<void>
+  sendPasswordReset(message: AuthDeliveryMessage): Promise<void>
 }
 
 export const PASSWORD_MIN_LENGTH = 10
@@ -19,6 +40,15 @@ const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase()
+}
+
+function validatePassword(password: string): void {
+  if (password.length < PASSWORD_MIN_LENGTH || password.length > PASSWORD_MAX_LENGTH)
+    throw new AuthError('WEAK_PASSWORD')
+}
+
+function active(user: AuthUser | undefined): user is AuthUser {
+  return !!user && user.status === 'ACTIVE' && !user.disabledAt
 }
 
 /** First-party email + password identity, stored as memory-hard scrypt hashes. */
@@ -31,23 +61,27 @@ export class PasswordIdentityProvider implements IdentityProvider {
     private readonly options: { now?: () => Date; scrypt?: ScryptParams } = {},
   ) {}
 
-  async register(input: {
-    email: string
-    password: string
-    displayName: string
-  }): Promise<AuthUser> {
+  async register(input: RegistrationInput): Promise<AuthUser> {
     const email = normalizeEmail(input.email)
     if (!EMAIL_PATTERN.test(email) || email.length > 254) throw new AuthError('INVALID_EMAIL')
-    if (input.password.length < PASSWORD_MIN_LENGTH || input.password.length > PASSWORD_MAX_LENGTH)
-      throw new AuthError('WEAK_PASSWORD')
-    const displayName = input.displayName.trim()
-    if (displayName.length < 1 || displayName.length > 120)
+    validatePassword(input.password)
+
+    const firstName = (input.firstName ?? input.displayName ?? '').trim()
+    const lastName = input.lastName?.trim() || null
+    if (firstName.length < 1 || firstName.length > 120 || (lastName?.length ?? 0) > 120)
       throw new AuthError('INVALID_DISPLAY_NAME')
+
+    const at = (this.options.now?.() ?? new Date()).toISOString()
     const user: AuthUser = {
       id: `usr_${randomUUID()}`,
       email,
-      displayName,
-      createdAt: (this.options.now?.() ?? new Date()).toISOString(),
+      displayName: [firstName, lastName].filter(Boolean).join(' '),
+      firstName,
+      lastName,
+      emailVerifiedAt: null,
+      status: 'ACTIVE',
+      createdAt: at,
+      updatedAt: at,
       disabledAt: null,
     }
     await this.store.createPasswordUser(user, await hashPassword(input.password, this.scrypt()))
@@ -58,10 +92,13 @@ export class PasswordIdentityProvider implements IdentityProvider {
     if (input.password.length > PASSWORD_MAX_LENGTH) return null
     const user = await this.store.findUserByEmail(normalizeEmail(input.email))
     const stored = user ? await this.store.getPasswordHash(user.id) : undefined
-    // Unknown accounts still pay for one hash so response time does not reveal them.
     const valid = await verifyPassword(input.password, stored ?? (await this.dummy()))
-    // Disabled accounts deliberately look like bad credentials to unauthenticated callers.
-    return user && stored && valid && !user.disabledAt ? user : null
+    return active(user) && stored && valid ? user : null
+  }
+
+  hash(password: string): Promise<string> {
+    validatePassword(password)
+    return hashPassword(password, this.scrypt())
   }
 
   private scrypt(): ScryptParams {
@@ -80,7 +117,10 @@ export type AuthServiceOptions = {
   refreshTtlMs?: number
   /** Hard ceiling on a session's life regardless of refreshes. */
   absoluteTtlMs?: number
+  verificationTtlMs?: number
+  passwordResetTtlMs?: number
   registrationOpen: boolean
+  delivery?: AuthDelivery
 }
 
 export type IssuedSession = {
@@ -92,14 +132,34 @@ export type IssuedSession = {
   refreshExpiresAt: string
 }
 
-export type ResolvedAccess = { userId: string; sessionId: string }
+export type ResolvedAccess = {
+  userId: string
+  sessionId: string
+  emailVerified: boolean
+}
+
+export type SessionSummary = {
+  id: string
+  client: string
+  deviceId: string
+  userAgent: string
+  createdAt: string
+  lastUsedAt: string
+  expiresAt: string
+  revokedAt: string | null
+}
+
+export type DeliveryState = 'sent' | 'pending'
 
 const MINUTE = 60_000
+const HOUR = 60 * MINUTE
 const DAY = 86_400_000
 
 export const DEFAULT_ACCESS_TTL_MS = 15 * MINUTE
 export const DEFAULT_REFRESH_TTL_MS = 30 * DAY
 export const DEFAULT_ABSOLUTE_TTL_MS = 90 * DAY
+export const DEFAULT_VERIFICATION_TTL_MS = 24 * HOUR
+export const DEFAULT_PASSWORD_RESET_TTL_MS = HOUR
 
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
@@ -107,16 +167,38 @@ export function hashToken(token: string): string {
 
 const newToken = (prefix: string) => `${prefix}_${randomBytes(32).toString('base64url')}`
 
+function requestContext(input: string | AuthRequestContext): Required<Omit<AuthRequestContext, 'ipHash'>> & {
+  ipHash: string | null
+} {
+  if (typeof input === 'string') {
+    return {
+      client: input.slice(0, 64),
+      deviceId: `dev_${randomUUID()}`,
+      ipHash: null,
+      userAgent: input.slice(0, 512),
+      requestId: '',
+    }
+  }
+  return {
+    client: input.client.slice(0, 64),
+    deviceId: (input.deviceId?.trim() || `dev_${randomUUID()}`).slice(0, 160),
+    ipHash: input.ipHash ?? null,
+    userAgent: (input.userAgent?.trim() || input.client).slice(0, 512),
+    requestId: (input.requestId ?? '').slice(0, 128),
+  }
+}
+
 /**
- * Vendor-neutral session lifecycle: short-lived opaque access tokens, rotating refresh tokens
- * with replay detection, immediate server-side revocation. Tokens carry no claims and never
- * any provider secret; workspace membership is resolved per request from the tenant store.
+ * Vendor-neutral identity/session lifecycle. Tokens carry no tenant claims. Membership and
+ * entitlements are always resolved server-side per request.
  */
 export class AuthService {
   private readonly now: () => Date
   private readonly accessTtlMs: number
   private readonly refreshTtlMs: number
   private readonly absoluteTtlMs: number
+  private readonly verificationTtlMs: number
+  private readonly passwordResetTtlMs: number
 
   constructor(
     readonly identity: IdentityProvider,
@@ -127,6 +209,8 @@ export class AuthService {
     this.accessTtlMs = options.accessTtlMs ?? DEFAULT_ACCESS_TTL_MS
     this.refreshTtlMs = options.refreshTtlMs ?? DEFAULT_REFRESH_TTL_MS
     this.absoluteTtlMs = options.absoluteTtlMs ?? DEFAULT_ABSOLUTE_TTL_MS
+    this.verificationTtlMs = options.verificationTtlMs ?? DEFAULT_VERIFICATION_TTL_MS
+    this.passwordResetTtlMs = options.passwordResetTtlMs ?? DEFAULT_PASSWORD_RESET_TTL_MS
   }
 
   get registrationOpen(): boolean {
@@ -134,26 +218,46 @@ export class AuthService {
   }
 
   async register(
-    input: { email: string; password: string; displayName: string },
-    client: string,
-  ): Promise<{ user: AuthUser; session: IssuedSession }> {
+    input: RegistrationInput,
+    context: string | AuthRequestContext,
+  ): Promise<{ user: AuthUser; session: IssuedSession; verificationDelivery: DeliveryState }> {
     if (!this.options.registrationOpen) throw new AuthError('REGISTRATION_CLOSED')
+    const ctx = requestContext(context)
     const user = await this.identity.register(input)
-    return { user, session: await this.issueSession(user.id, client) }
+    await this.audit(user.id, 'USER_REGISTERED', 'user', user.id, ctx, {})
+    const verificationDelivery = await this.issueVerification(user, ctx)
+    return { user, session: await this.issueSession(user.id, ctx), verificationDelivery }
   }
 
   async login(
     input: { email: string; password: string },
-    client: string,
+    context: string | AuthRequestContext,
   ): Promise<{ user: AuthUser; session: IssuedSession }> {
+    const ctx = requestContext(context)
     const user = await this.identity.authenticate(input)
-    if (!user) throw new AuthError('INVALID_CREDENTIALS')
-    return { user, session: await this.issueSession(user.id, client) }
+    if (!user) {
+      await this.audit(
+        'anonymous',
+        'USER_LOGIN_FAILED',
+        'email_hash',
+        hashToken(normalizeEmail(input.email)),
+        ctx,
+        {},
+      )
+      throw new AuthError('INVALID_CREDENTIALS')
+    }
+    const session = await this.issueSession(user.id, ctx)
+    await this.audit(user.id, 'USER_LOGIN', 'session', session.sessionId, ctx, {})
+    return { user, session }
   }
 
-  async issueSession(userId: string, client: string): Promise<IssuedSession> {
+  async issueSession(
+    userId: string,
+    context: string | AuthRequestContext,
+  ): Promise<IssuedSession> {
     const user = await this.store.getUser(userId)
-    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (!active(user)) throw new AuthError('ACCOUNT_DISABLED')
+    const ctx = requestContext(context)
     const at = this.now()
     const accessToken = newToken('aat')
     const refreshToken = newToken('art')
@@ -167,7 +271,10 @@ export class AuthService {
       refreshExpiresAt: new Date(
         at.getTime() + Math.min(this.refreshTtlMs, this.absoluteTtlMs),
       ).toISOString(),
-      client: client.slice(0, 64),
+      client: ctx.client,
+      deviceId: ctx.deviceId,
+      ipHash: ctx.ipHash,
+      userAgent: ctx.userAgent,
       createdAt: at.toISOString(),
       lastUsedAt: at.toISOString(),
       revokedAt: null,
@@ -189,12 +296,16 @@ export class AuthService {
     const session = await this.store.findSessionByAccessHash(hashToken(accessToken))
     if (!session) throw new AuthError('UNAUTHENTICATED')
     const user = await this.store.getUser(session.userId)
-    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (!active(user)) throw new AuthError('ACCOUNT_DISABLED')
     const at = this.now().toISOString()
     if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
     if (session.refreshExpiresAt <= at) throw new AuthError('SESSION_EXPIRED')
     if (session.accessExpiresAt <= at) throw new AuthError('ACCESS_TOKEN_EXPIRED')
-    return { userId: session.userId, sessionId: session.id }
+    return {
+      userId: session.userId,
+      sessionId: session.id,
+      emailVerified: user.emailVerifiedAt !== null,
+    }
   }
 
   async refresh(refreshToken: string | undefined): Promise<IssuedSession> {
@@ -206,12 +317,25 @@ export class AuthService {
       const replayed = await this.store.findSessionByPreviousRefreshHash(presented)
       if (replayed && !replayed.revokedAt) {
         await this.store.revokeSession(replayed.id, at.toISOString(), 'refresh_token_reused')
+        await this.audit(
+          replayed.userId,
+          'REFRESH_TOKEN_REUSE',
+          'session',
+          replayed.id,
+          {
+            client: replayed.client,
+            deviceId: replayed.deviceId,
+            ipHash: replayed.ipHash,
+            userAgent: replayed.userAgent,
+          },
+          {},
+        )
         throw new AuthError('REFRESH_TOKEN_REUSED')
       }
       throw new AuthError(replayed ? 'SESSION_REVOKED' : 'UNAUTHENTICATED')
     }
     const user = await this.store.getUser(session.userId)
-    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (!active(user)) throw new AuthError('ACCOUNT_DISABLED')
     if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
     if (session.refreshExpiresAt <= at.toISOString()) throw new AuthError('SESSION_EXPIRED')
 
@@ -240,14 +364,123 @@ export class AuthService {
     }
   }
 
-  /** Disables an account and invalidates every desktop session immediately. */
-  async disableUser(userId: string): Promise<void> {
+  async verifyEmail(token: string, context: string | AuthRequestContext): Promise<AuthUser> {
+    const ctx = requestContext(context)
+    const user = await this.store.verifyEmailWithToken(hashToken(token), this.now().toISOString())
+    if (!user) throw new AuthError('EMAIL_VERIFICATION_INVALID')
+    await this.audit(user.id, 'EMAIL_VERIFIED', 'user', user.id, ctx, {})
+    return user
+  }
+
+  async resendEmailVerification(
+    userId: string,
+    context: string | AuthRequestContext,
+  ): Promise<DeliveryState> {
+    const user = await this.store.getUser(userId)
+    if (!active(user)) throw new AuthError('ACCOUNT_DISABLED')
+    if (user.emailVerifiedAt) return 'sent'
+    return this.issueVerification(user, requestContext(context))
+  }
+
+  async requestPasswordReset(
+    email: string,
+    context: string | AuthRequestContext,
+  ): Promise<DeliveryState> {
+    const ctx = requestContext(context)
+    const user = await this.store.findUserByEmail(normalizeEmail(email))
+    if (!active(user)) return 'pending'
+
+    const at = this.now()
+    const token = newToken('apr')
+    const record: AuthTokenRecord = {
+      id: `rst_${randomUUID()}`,
+      userId: user.id,
+      tokenHash: hashToken(token),
+      createdAt: at.toISOString(),
+      expiresAt: new Date(at.getTime() + this.passwordResetTtlMs).toISOString(),
+      usedAt: null,
+    }
+    await this.store.replacePasswordReset(record, at.toISOString())
+    await this.audit(user.id, 'PASSWORD_RESET_REQUESTED', 'user', user.id, ctx, {})
+    return this.deliver('reset', user, token, record.expiresAt)
+  }
+
+  async confirmPasswordReset(
+    token: string,
+    password: string,
+    context: string | AuthRequestContext,
+  ): Promise<void> {
+    const hash =
+      this.identity instanceof PasswordIdentityProvider
+        ? await this.identity.hash(password)
+        : await hashPassword(password)
+    const ctx = requestContext(context)
+    const user = await this.store.resetPasswordWithToken(
+      hashToken(token),
+      hash,
+      this.now().toISOString(),
+    )
+    if (!user) throw new AuthError('PASSWORD_RESET_INVALID')
+    await this.audit(user.id, 'PASSWORD_RESET_COMPLETED', 'user', user.id, ctx, {
+      sessionsRevoked: true,
+    })
+  }
+
+  async listSessions(userId: string): Promise<SessionSummary[]> {
+    return (await this.store.listSessions(userId)).map((session) => ({
+      id: session.id,
+      client: session.client,
+      deviceId: session.deviceId,
+      userAgent: session.userAgent,
+      createdAt: session.createdAt,
+      lastUsedAt: session.lastUsedAt,
+      expiresAt: session.refreshExpiresAt,
+      revokedAt: session.revokedAt,
+    }))
+  }
+
+  async revokeSession(
+    userId: string,
+    sessionId: string,
+    context: string | AuthRequestContext,
+  ): Promise<void> {
+    const session = await this.store.getSession(sessionId)
+    if (!session || session.userId !== userId) throw new AuthError('SESSION_NOT_FOUND')
+    await this.store.revokeSession(session.id, this.now().toISOString(), 'user_revoked')
+    await this.audit(userId, 'SESSION_REVOKED', 'session', session.id, requestContext(context), {})
+  }
+
+  async revokeOtherSessions(
+    userId: string,
+    currentSessionId: string,
+    context: string | AuthRequestContext,
+  ): Promise<void> {
+    const at = this.now().toISOString()
+    await this.store.revokeUserSessions(userId, at, 'user_revoked_others', currentSessionId)
+    await this.audit(
+      userId,
+      'OTHER_SESSIONS_REVOKED',
+      'session',
+      currentSessionId,
+      requestContext(context),
+      {},
+    )
+  }
+
+  async disableUser(
+    userId: string,
+    context: string | AuthRequestContext = 'system',
+  ): Promise<void> {
     if (!(await this.store.disableUser(userId, this.now().toISOString())))
       throw new AuthError('UNAUTHENTICATED')
+    await this.audit(userId, 'USER_BLOCKED', 'user', userId, requestContext(context), {})
   }
 
   /** Revokes the session identified by either token. Unknown tokens are ignored. */
-  async logout(tokens: { accessToken?: string; refreshToken?: string }): Promise<void> {
+  async logout(
+    tokens: { accessToken?: string; refreshToken?: string },
+    context: string | AuthRequestContext = 'unknown',
+  ): Promise<void> {
     const at = this.now().toISOString()
     const byAccess = tokens.accessToken
       ? await this.store.findSessionByAccessHash(hashToken(tokens.accessToken))
@@ -258,5 +491,72 @@ export class AuthService {
     const live = [byAccess, byRefresh].filter((s): s is StoredSession => !!s && !s.revokedAt)
     for (const id of new Set(live.map((s) => s.id)))
       await this.store.revokeSession(id, at, 'logout')
+    const first = live[0]
+    if (first)
+      await this.audit(
+        first.userId,
+        'USER_LOGOUT',
+        'session',
+        first.id,
+        requestContext(context),
+        {},
+      )
+  }
+
+  private async issueVerification(user: AuthUser, ctx: ReturnType<typeof requestContext>) {
+    const at = this.now()
+    const token = newToken('aev')
+    const record: AuthTokenRecord = {
+      id: `ver_${randomUUID()}`,
+      userId: user.id,
+      tokenHash: hashToken(token),
+      createdAt: at.toISOString(),
+      expiresAt: new Date(at.getTime() + this.verificationTtlMs).toISOString(),
+      usedAt: null,
+    }
+    await this.store.replaceEmailVerification(record, at.toISOString())
+    await this.audit(user.id, 'EMAIL_VERIFICATION_REQUESTED', 'user', user.id, ctx, {})
+    return this.deliver('verification', user, token, record.expiresAt)
+  }
+
+  private async deliver(
+    kind: 'verification' | 'reset',
+    user: AuthUser,
+    token: string,
+    expiresAt: string,
+  ): Promise<DeliveryState> {
+    const delivery = this.options.delivery
+    if (!delivery) return 'pending'
+    const message: AuthDeliveryMessage = {
+      userId: user.id,
+      email: user.email,
+      firstName: user.firstName,
+      token,
+      expiresAt,
+    }
+    if (kind === 'verification') await delivery.sendEmailVerification(message)
+    else await delivery.sendPasswordReset(message)
+    return 'sent'
+  }
+
+  private audit(
+    actorId: string,
+    action: string,
+    targetType: string,
+    targetId: string,
+    ctx: ReturnType<typeof requestContext>,
+    details: Record<string, unknown>,
+  ): Promise<void> {
+    return this.store.appendAuthAudit({
+      id: `aud_${randomUUID()}`,
+      actorId,
+      action,
+      targetType,
+      targetId,
+      at: this.now().toISOString(),
+      ipHash: ctx.ipHash,
+      requestId: ctx.requestId || null,
+      details,
+    })
   }
 }

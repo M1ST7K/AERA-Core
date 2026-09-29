@@ -1,5 +1,6 @@
 import {
   AuthService,
+  MemoryAuthDelivery,
   MemoryAuthStore,
   PasswordIdentityProvider,
   type AuthStore,
@@ -50,11 +51,18 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
   const authStore = options.authStore ?? new MemoryAuthStore()
+  const demoAt = now().toISOString()
   await authStore.ensureUser({
     id: DEMO_USER_ID,
     email: 'demo-owner@aera.invalid',
     displayName: 'Демо-владелец',
-    createdAt: now().toISOString(),
+    firstName: 'Демо-владелец',
+    lastName: null,
+    emailVerifiedAt: demoAt,
+    status: 'ACTIVE',
+    createdAt: demoAt,
+    updatedAt: demoAt,
+    disabledAt: null,
   })
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
@@ -62,7 +70,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       ...(options.scrypt ? { scrypt: options.scrypt } : {}),
     }),
     authStore,
-    { now, registrationOpen: true },
+    { now, registrationOpen: true, delivery: new MemoryAuthDelivery() },
   )
   // The demo has no separate worker process: queued jobs run in-process, one drain at a time.
   let drain: Promise<unknown> = Promise.resolve()

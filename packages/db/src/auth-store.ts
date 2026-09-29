@@ -1,11 +1,13 @@
 import {
   EmailTakenError,
+  type AuthAuditEvent,
   type AuthStore,
+  type AuthTokenRecord,
   type AuthUser,
   type SessionRotation,
   type StoredSession,
 } from '@aera/auth'
-import { and, eq, isNull, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gt, isNull, ne, type SQL } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -17,7 +19,12 @@ function toUser(row: typeof s.users.$inferSelect): AuthUser {
     id: row.id,
     email: row.email,
     displayName: row.displayName,
+    firstName: row.firstName,
+    lastName: row.lastName,
+    emailVerifiedAt: isoOrNull(row.emailVerifiedAt),
+    status: row.status,
     createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
     disabledAt: isoOrNull(row.disabledAt),
   }
 }
@@ -39,7 +46,7 @@ function isUniqueViolation(error: unknown): boolean {
   return false
 }
 
-/** Production identity and session persistence; survives API restarts and scales across instances. */
+/** Production identity/session persistence; survives API restarts and scales across instances. */
 export class DrizzleAuthStore implements AuthStore {
   constructor(private readonly db: AeraDatabase) {}
 
@@ -78,8 +85,117 @@ export class DrizzleAuthStore implements AuthStore {
     return row?.hash
   }
 
+  async replaceEmailVerification(
+    record: AuthTokenRecord,
+    invalidatedAt: string,
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(s.emailVerifications)
+        .set({ usedAt: invalidatedAt })
+        .where(
+          and(
+            eq(s.emailVerifications.userId, record.userId),
+            isNull(s.emailVerifications.usedAt),
+          ),
+        )
+      await tx.insert(s.emailVerifications).values(record)
+    })
+  }
+
+  async verifyEmailWithToken(tokenHash: string, at: string): Promise<AuthUser | undefined> {
+    return this.db.transaction(async (tx) => {
+      const [token] = await tx
+        .update(s.emailVerifications)
+        .set({ usedAt: at })
+        .where(
+          and(
+            eq(s.emailVerifications.tokenHash, tokenHash),
+            isNull(s.emailVerifications.usedAt),
+            gt(s.emailVerifications.expiresAt, at),
+          ),
+        )
+        .returning({ userId: s.emailVerifications.userId })
+      if (!token) return undefined
+
+      const [row] = await tx
+        .update(s.users)
+        .set({ emailVerifiedAt: at, updatedAt: at })
+        .where(and(eq(s.users.id, token.userId), eq(s.users.status, 'ACTIVE')))
+        .returning()
+      return row ? toUser(row) : undefined
+    })
+  }
+
+  async replacePasswordReset(record: AuthTokenRecord, invalidatedAt: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(s.passwordResets)
+        .set({ usedAt: invalidatedAt })
+        .where(and(eq(s.passwordResets.userId, record.userId), isNull(s.passwordResets.usedAt)))
+      await tx.insert(s.passwordResets).values(record)
+    })
+  }
+
+  async resetPasswordWithToken(
+    tokenHash: string,
+    passwordHash: string,
+    at: string,
+  ): Promise<AuthUser | undefined> {
+    return this.db.transaction(async (tx) => {
+      const [token] = await tx
+        .update(s.passwordResets)
+        .set({ usedAt: at })
+        .where(
+          and(
+            eq(s.passwordResets.tokenHash, tokenHash),
+            isNull(s.passwordResets.usedAt),
+            gt(s.passwordResets.expiresAt, at),
+          ),
+        )
+        .returning({ userId: s.passwordResets.userId })
+      if (!token) return undefined
+
+      const [user] = await tx
+        .select()
+        .from(s.users)
+        .where(and(eq(s.users.id, token.userId), eq(s.users.status, 'ACTIVE')))
+        .limit(1)
+      if (!user) return undefined
+
+      await tx
+        .update(s.passwordCredentials)
+        .set({ passwordHash, updatedAt: at })
+        .where(eq(s.passwordCredentials.userId, user.id))
+      await tx.update(s.users).set({ updatedAt: at }).where(eq(s.users.id, user.id))
+      await tx
+        .update(s.authSessions)
+        .set({ revokedAt: at, revokedReason: 'password_reset' })
+        .where(and(eq(s.authSessions.userId, user.id), isNull(s.authSessions.revokedAt)))
+      return toUser({ ...user, updatedAt: at })
+    })
+  }
+
   async insertSession(session: StoredSession): Promise<void> {
     await this.db.insert(s.authSessions).values(session)
+  }
+
+  async getSession(sessionId: string): Promise<StoredSession | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(s.authSessions)
+      .where(eq(s.authSessions.id, sessionId))
+      .limit(1)
+    return row ? toSession(row) : undefined
+  }
+
+  async listSessions(userId: string): Promise<StoredSession[]> {
+    const rows = await this.db
+      .select()
+      .from(s.authSessions)
+      .where(eq(s.authSessions.userId, userId))
+      .orderBy(desc(s.authSessions.lastUsedAt))
+    return rows.map(toSession)
   }
 
   private async findBy(condition: SQL) {
@@ -125,11 +241,27 @@ export class DrizzleAuthStore implements AuthStore {
       .where(and(eq(s.authSessions.id, sessionId), isNull(s.authSessions.revokedAt)))
   }
 
+  async revokeUserSessions(
+    userId: string,
+    at: string,
+    reason: string,
+    exceptSessionId?: string,
+  ): Promise<void> {
+    const where = exceptSessionId
+      ? and(
+          eq(s.authSessions.userId, userId),
+          ne(s.authSessions.id, exceptSessionId),
+          isNull(s.authSessions.revokedAt),
+        )
+      : and(eq(s.authSessions.userId, userId), isNull(s.authSessions.revokedAt))
+    await this.db.update(s.authSessions).set({ revokedAt: at, revokedReason: reason }).where(where)
+  }
+
   async disableUser(userId: string, at: string): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       const users = await tx
         .update(s.users)
-        .set({ disabledAt: at })
+        .set({ status: 'BLOCKED', disabledAt: at, updatedAt: at })
         .where(eq(s.users.id, userId))
         .returning({ id: s.users.id })
       if (users.length !== 1) return false
@@ -138,6 +270,23 @@ export class DrizzleAuthStore implements AuthStore {
         .set({ revokedAt: at, revokedReason: 'account_disabled' })
         .where(and(eq(s.authSessions.userId, userId), isNull(s.authSessions.revokedAt)))
       return true
+    })
+  }
+
+  async appendAuthAudit(event: AuthAuditEvent): Promise<void> {
+    await this.db.insert(s.auditLog).values({
+      id: event.id,
+      workspaceId: null,
+      actorId: event.actorId,
+      action: event.action,
+      targetType: event.targetType,
+      targetId: event.targetId,
+      at: event.at,
+      details: {
+        ...event.details,
+        ...(event.ipHash ? { ipHash: event.ipHash } : {}),
+        ...(event.requestId ? { requestId: event.requestId } : {}),
+      },
     })
   }
 }

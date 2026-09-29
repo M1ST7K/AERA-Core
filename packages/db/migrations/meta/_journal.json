@@ -57,6 +57,13 @@
       "when": 1790335703221,
       "tag": "0007_dark_ares",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1790683200000,
+      "tag": "0008_product_logic_identity_phase_1",
+      "breakpoints": true
     }
   ]
 }

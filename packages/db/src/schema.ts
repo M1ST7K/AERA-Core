@@ -22,6 +22,7 @@ import {
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
 
+export const userStatus = pgEnum('user_status', ['ACTIVE', 'BLOCKED', 'DELETED'])
 export const workspaceRole = pgEnum('workspace_role', ['owner', 'admin', 'viewer'])
 export const connectionKind = pgEnum('connection_kind', ['business', 'auxiliary'])
 export const connectionStatus = pgEnum('connection_status', [
@@ -57,7 +58,13 @@ export const users = pgTable('users', {
   id: text('id').primaryKey(),
   email: text('email').notNull().unique(),
   displayName: text('display_name').notNull(),
+  firstName: text('first_name').notNull(),
+  lastName: text('last_name'),
+  emailVerifiedAt: tstz('email_verified_at'),
+  status: userStatus('status').notNull().default('ACTIVE'),
   createdAt: tstz('created_at').notNull().defaultNow(),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+  /** Compatibility column while old Desktop clients migrate to status. */
   disabledAt: tstz('disabled_at'),
 })
 
@@ -69,6 +76,42 @@ export const passwordCredentials = pgTable('password_credentials', {
   passwordHash: text('password_hash').notNull(),
   updatedAt: tstz('updated_at').notNull().defaultNow(),
 })
+
+export const emailVerifications = pgTable(
+  'email_verifications',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    createdAt: tstz('created_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    usedAt: tstz('used_at'),
+  },
+  (t) => [
+    index('email_verifications_user_idx').on(t.userId),
+    index('email_verifications_expiry_idx').on(t.expiresAt),
+  ],
+)
+
+export const passwordResets = pgTable(
+  'password_resets',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    createdAt: tstz('created_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    usedAt: tstz('used_at'),
+  },
+  (t) => [
+    index('password_resets_user_idx').on(t.userId),
+    index('password_resets_expiry_idx').on(t.expiresAt),
+  ],
+)
 
 /**
  * Desktop sessions. Tokens are stored as SHA-256 hashes only; the access token is short-lived
@@ -87,6 +130,9 @@ export const authSessions = pgTable(
     previousRefreshHash: text('previous_refresh_hash'),
     refreshExpiresAt: tstz('refresh_expires_at').notNull(),
     client: text('client').notNull(),
+    deviceId: text('device_id').notNull(),
+    ipHash: text('ip_hash'),
+    userAgent: text('user_agent').notNull(),
     createdAt: tstz('created_at').notNull(),
     lastUsedAt: tstz('last_used_at').notNull(),
     revokedAt: tstz('revoked_at'),
@@ -94,6 +140,7 @@ export const authSessions = pgTable(
   },
   (t) => [
     index('auth_sessions_user_idx').on(t.userId),
+    index('auth_sessions_device_idx').on(t.userId, t.deviceId),
     index('auth_sessions_previous_refresh_idx').on(t.previousRefreshHash),
   ],
 )
@@ -128,9 +175,7 @@ export const workspaces = pgTable(
 export const workspaceMemberships = pgTable(
   'workspace_memberships',
   {
-    workspaceId: text('workspace_id')
-      .notNull()
-      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    workspaceId: text('workspace_id').references(() => workspaces.id, { onDelete: 'cascade' }),
     // Users are owned by the identity provider; a membership may precede the local profile row.
     userId: text('user_id').notNull(),
     role: workspaceRole('role').notNull(),
@@ -412,7 +457,10 @@ export const auditLog = pgTable(
     at: tstz('at').notNull(),
     details: jsonb('details').notNull(),
   },
-  (t) => [index('audit_log_workspace_time_idx').on(t.workspaceId, t.at)],
+  (t) => [
+    index('audit_log_workspace_time_idx').on(t.workspaceId, t.at),
+    index('audit_log_actor_time_idx').on(t.actorId, t.at),
+  ],
 )
 
 export const syncJobs = pgTable(
