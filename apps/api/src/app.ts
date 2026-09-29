@@ -405,6 +405,7 @@ export function createApp(options: ApiOptions) {
   const registrationGlobalLimiter = new RateLimiter(now, 30, 5 * 60_000, 1)
   const trackingLimiter = new RateLimiter(now, 600, 60_000)
   const trackingSiteLimiter = new RateLimiter(now, 6_000, 60_000)
+  const paymentCreationLimiter = new RateLimiter(now, 10, 5 * 60_000)
   const startedAt = now().getTime()
   const app = new Hono<Env>().basePath('/v1')
 
@@ -754,6 +755,8 @@ export function createApp(options: ApiOptions) {
 
   app.post('/workspaces/:workspaceId/billing/checkout', async (c) => {
     const { repo } = await access(c, 'billing.manage')
+    if (!paymentCreationLimiter.allow(`${c.get('userId')}:${repo.workspaceId}`))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const workspace = await repo.getWorkspace()
     if (workspace.isDemo) throw new PaymentConflictError('Demo workspace is billing-exempt')
     if (!options.paymentReturnUrl) throw new PaymentProviderUnavailableError()
