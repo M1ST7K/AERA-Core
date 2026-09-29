@@ -1,4 +1,8 @@
 import type {
+  SubscriptionSnapshotDto,
+  BillingPaymentsDto,
+  BillingCheckoutDto,
+  BillingCheckoutCreateDto,
   ActivatedSourceDto,
   ActivateRestSourceDto,
   ApiErrorDto,
@@ -180,6 +184,26 @@ export function createApiClient(options: ApiClientOptions) {
       request<EntitlementsDto>(
         `/me/entitlements${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
       ),
+    createBillingCheckout: (
+      workspaceId: string,
+      body: BillingCheckoutCreateDto,
+      idempotencyKey: string,
+    ) =>
+      request<BillingCheckoutDto>(`${ws(workspaceId)}/billing/checkout`, {
+        method: 'POST',
+        headers: { 'idempotency-key': idempotencyKey },
+        body: JSON.stringify(body),
+      }),
+    billingCheckoutStatus: (workspaceId: string, checkoutId: string) =>
+      request<BillingCheckoutDto>(
+        `${ws(workspaceId)}/billing/checkout/${encodeURIComponent(checkoutId)}/status`,
+      ),
+    billingPayments: (workspaceId: string) =>
+      request<BillingPaymentsDto>(`${ws(workspaceId)}/billing/payments`),
+    cancelSubscription: (workspaceId: string) =>
+      request<SubscriptionSnapshotDto>(`${ws(workspaceId)}/billing/subscription/cancel`, post({})),
+    resumeSubscription: (workspaceId: string) =>
+      request<SubscriptionSnapshotDto>(`${ws(workspaceId)}/billing/subscription/resume`, post({})),
     disableAccount: () => request<void>('/me', { method: 'DELETE' }),
 
     createWorkspace: (body: CreateWorkspaceDto) =>
