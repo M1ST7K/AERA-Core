@@ -39,6 +39,7 @@ export type PaymentWebhookEvent = {
   type: string
   payload: Record<string, unknown>
   receivedAt: string
+  processingStartedAt: string | null
   processedAt: string | null
   status: WebhookEventStatus
   error: string | null
@@ -69,6 +70,16 @@ export type Payment = {
   createdAt: string
   paidAt: string | null
   failedAt: string | null
+}
+
+export type PaymentRefund = {
+  id: string
+  workspaceId: string
+  paymentId: string
+  providerEventId: string
+  amountMinor: number
+  occurredAt: string
+  createdAt: string
 }
 
 export const INVOICE_STATUSES = ['OPEN', 'PAID', 'VOID', 'UNCOLLECTIBLE'] as const
