@@ -14,3 +14,5 @@ export * from './audit'
 export * from './dashboard-layout'
 
 export * from './onboarding'
+
+export * from './trial'
