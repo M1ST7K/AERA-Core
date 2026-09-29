@@ -3,6 +3,8 @@ import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
   dataQualityIssueKey,
   assertBusinessSourceSlotAvailable,
+  initialOnboardingProgress,
+  reduceOnboarding,
   nextBusinessConnectionPosition,
   type AuditEntry,
   type CanonicalRecord,
@@ -11,6 +13,7 @@ import {
   type DashboardLayout,
   type DataQualityIssue,
   type MappingProfile,
+  type OnboardingProgress,
   type SourceAuthorityPolicy,
   type SyncJob,
   type Workspace,
@@ -238,12 +241,20 @@ export class DrizzleTenantStore implements TenantStore {
   constructor(private readonly db: AeraDatabase) {}
 
   async createWorkspace(workspace: Workspace): Promise<void> {
-    await this.db.insert(s.workspaces).values(workspaceRow(workspace))
+    await this.db.transaction(async (tx) => {
+      await tx.insert(s.workspaces).values(workspaceRow(workspace))
+      await tx
+        .insert(s.onboardingProgress)
+        .values(initialOnboardingProgress(workspace.id, new Date().toISOString()))
+    })
   }
 
   async createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       await tx.insert(s.workspaces).values(workspaceRow(workspace))
+      await tx
+        .insert(s.onboardingProgress)
+        .values(initialOnboardingProgress(workspace.id, new Date().toISOString()))
       await tx
         .insert(s.workspaceMemberships)
         .values({
@@ -365,6 +376,70 @@ export class DrizzleTenantStore implements TenantStore {
         const [row] = await db.select().from(s.workspaces).where(eq(s.workspaces.id, workspaceId))
         if (!row) throw new Error('Workspace not found')
         return toWorkspace(row)
+      },
+      async getOnboarding(): Promise<OnboardingProgress> {
+        const [row] = await db
+          .select()
+          .from(s.onboardingProgress)
+          .where(eq(s.onboardingProgress.workspaceId, workspaceId))
+          .limit(1)
+        if (!row) {
+          const initial = initialOnboardingProgress(workspaceId, new Date().toISOString())
+          await db.insert(s.onboardingProgress).values(initial).onConflictDoNothing()
+          return initial
+        }
+        return {
+          workspaceId: row.workspaceId,
+          currentStep: row.currentStep,
+          selectedProvider: row.selectedProvider,
+          connectionCompleted: row.connectionCompleted,
+          mappingCompleted: row.mappingCompleted,
+          statusesCompleted: row.statusesCompleted,
+          initialSyncCompleted: row.initialSyncCompleted,
+          completedAt: isoOrNull(row.completedAt),
+          updatedAt: iso(row.updatedAt),
+        }
+      },
+      async advanceOnboarding(event, at) {
+        return db.transaction(async (tx) => {
+          const [row] = await tx
+            .select()
+            .from(s.onboardingProgress)
+            .where(eq(s.onboardingProgress.workspaceId, workspaceId))
+            .for('update')
+            .limit(1)
+          const current: OnboardingProgress = row
+            ? {
+                workspaceId: row.workspaceId,
+                currentStep: row.currentStep,
+                selectedProvider: row.selectedProvider,
+                connectionCompleted: row.connectionCompleted,
+                mappingCompleted: row.mappingCompleted,
+                statusesCompleted: row.statusesCompleted,
+                initialSyncCompleted: row.initialSyncCompleted,
+                completedAt: isoOrNull(row.completedAt),
+                updatedAt: iso(row.updatedAt),
+              }
+            : initialOnboardingProgress(workspaceId, at)
+          const next = reduceOnboarding(current, event, at)
+          await tx
+            .insert(s.onboardingProgress)
+            .values(next)
+            .onConflictDoUpdate({
+              target: s.onboardingProgress.workspaceId,
+              set: {
+                currentStep: next.currentStep,
+                selectedProvider: next.selectedProvider,
+                connectionCompleted: next.connectionCompleted,
+                mappingCompleted: next.mappingCompleted,
+                statusesCompleted: next.statusesCompleted,
+                initialSyncCompleted: next.initialSyncCompleted,
+                completedAt: next.completedAt,
+                updatedAt: next.updatedAt,
+              },
+            })
+          return next
+        })
       },
       async updateWorkspace(patch) {
         const set: Partial<typeof s.workspaces.$inferInsert> = {}

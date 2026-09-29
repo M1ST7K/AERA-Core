@@ -30,6 +30,15 @@ export const workspaceMembershipStatus = pgEnum('workspace_membership_status', [
   'active',
   'suspended',
 ])
+export const onboardingStep = pgEnum('onboarding_step', [
+  'WORKSPACE_CREATED',
+  'CRM_SELECTED',
+  'CRM_CONNECTED',
+  'MAPPING_REQUIRED',
+  'MAPPING_COMPLETED',
+  'SYNCING',
+  'READY',
+])
 export const connectionKind = pgEnum('connection_kind', ['business', 'auxiliary'])
 export const connectionStatus = pgEnum('connection_status', [
   'healthy',
@@ -201,6 +210,20 @@ export const workspaceMemberships = pgTable(
     index('workspace_memberships_workspace_status_idx').on(t.workspaceId, t.status),
   ],
 )
+
+export const onboardingProgress = pgTable('onboarding_progress', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  currentStep: onboardingStep('current_step').notNull().default('WORKSPACE_CREATED'),
+  selectedProvider: text('selected_provider'),
+  connectionCompleted: boolean('connection_completed').notNull().default(false),
+  mappingCompleted: boolean('mapping_completed').notNull().default(false),
+  statusesCompleted: boolean('statuses_completed').notNull().default(false),
+  initialSyncCompleted: boolean('initial_sync_completed').notNull().default(false),
+  completedAt: tstz('completed_at'),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+})
 
 export const dashboardLayouts = pgTable(
   'dashboard_layouts',
@@ -555,6 +578,7 @@ export const metricFacts = pgTable(
 
 export const TENANT_TABLES = [
   workspaceMemberships,
+  onboardingProgress,
   dashboardLayouts,
   connections,
   connectorCredentials,
