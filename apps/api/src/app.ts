@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { BillingFoundationService, canonicalMemoryBillingRepository } from '@aera/billing'
 import {
   AuthError,
   normalizeEmail,
@@ -25,9 +26,11 @@ import type {
   InsightsDto,
   MeDto,
   OnboardingProgressDto,
+  PricingCatalogDto,
   RegistrationResultDto,
   RevenueDto,
   SourcesDto,
+  SubscriptionSnapshotDto,
   TrackingAcceptedDto,
   TrialSnapshotDto,
   VerifyEmailResultDto,
@@ -229,6 +232,8 @@ function selfTestOrders(at: Date) {
 export type ApiOptions = {
   runtime: IntegrationRuntime
   auth: AuthService
+  /** Billing is a separate authority from auth, trial and entitlements. */
+  billing?: BillingFoundationService
   /** Exact deployed Git commit when supplied by the release image. */
   buildSha?: string
   /**
@@ -278,6 +283,23 @@ function userDto(user: AuthUser) {
   } as const
 }
 
+function subscriptionDto(
+  subscription: Awaited<ReturnType<BillingFoundationService['workspaceState']>>['subscription'],
+): SubscriptionSnapshotDto | null {
+  return subscription
+    ? {
+        id: subscription.id,
+        status: subscription.status,
+        planId: subscription.planId,
+        currentPeriodStart: subscription.currentPeriodStart,
+        currentPeriodEnd: subscription.currentPeriodEnd,
+        trialStart: subscription.trialStart,
+        trialEnd: subscription.trialEnd,
+        cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
+      }
+    : null
+}
+
 function sessionDto(user: AuthUser, session: IssuedSession): AuthSessionDto {
   return {
     sessionId: session.sessionId,
@@ -308,6 +330,11 @@ function trackingClientKey(c: Context<Env>, siteKey: string): string {
 export function createApp(options: ApiOptions) {
   const now = options.now ?? (() => new Date())
   const auth = options.auth
+  const billing =
+    options.billing ??
+    new BillingFoundationService(canonicalMemoryBillingRepository(), {
+      subscription: () => `sub_${randomUUID()}`,
+    })
   const authContext = (c: Context<Env>) =>
     authRequestContext(c, auth.hashIdentifier.bind(auth), options.webProxyKey, now)
   const store: TenantStore = options.runtime.store
@@ -482,6 +509,13 @@ export function createApp(options: ApiOptions) {
             details: { endedAt: existing.endsAt },
           })
       }
+      await billing.syncTrialSubscription({
+        workspaceId: repo.workspaceId,
+        trialStart: existing.startedAt,
+        trialEnd: existing.endsAt,
+        status: snapshot.status,
+        at,
+      })
       return snapshot
     }
 
@@ -552,6 +586,13 @@ export function createApp(options: ApiOptions) {
           details: { endedAt: claim.grant.endsAt },
         })
     }
+    await billing.syncTrialSubscription({
+      workspaceId: repo.workspaceId,
+      trialStart: claim.grant.startedAt,
+      trialEnd: claim.grant.endsAt,
+      status: snapshot.status,
+      at,
+    })
     return snapshot
   }
 
@@ -589,6 +630,24 @@ export function createApp(options: ApiOptions) {
       items: selfTestOrders(now()),
     }),
   )
+
+  app.get('/pricing', async (c) => {
+    const entries = await billing.catalog(now())
+    return c.json<PricingCatalogDto>({
+      plans: entries.map(({ plan, price }) => ({
+        id: plan.id,
+        code: plan.code,
+        name: plan.name,
+        price: {
+          id: price.id,
+          currency: price.currency,
+          amountMinor: price.amountMinor,
+          billingPeriod: price.billingPeriod,
+          activeFrom: price.activeFrom,
+        },
+      })),
+    })
+  })
 
   app.get('/auth/config', (c) =>
     c.json<AuthConfigDto>({
@@ -797,6 +856,11 @@ export function createApp(options: ApiOptions) {
     }
 
     const { membership: selectedMembership, workspace } = selected
+    const selectedRepo = await store.forWorkspace(workspace.id)
+    const selectedTrial = workspace.isDemo ? null : await resolvedTrial(selectedRepo)
+    const selectedSubscription = workspace.isDemo
+      ? null
+      : subscriptionDto((await billing.workspaceState(workspace.id)).subscription)
     return c.json<BootstrapDto>({
       user: userDto(user),
       state: 'WORKSPACE_READY',
@@ -813,11 +877,9 @@ export function createApp(options: ApiOptions) {
         permissions: [...workspacePermissionsForRole(selectedMembership.role)],
       },
       entitlements: { ...workspace.entitlements },
-      subscription: null,
-      trial: workspace.isDemo
-        ? null
-        : await resolvedTrial(await store.forWorkspace(workspace.id)),
-      onboarding: await resolvedOnboarding(await store.forWorkspace(workspace.id)),
+      subscription: selectedSubscription,
+      trial: selectedTrial,
+      onboarding: await resolvedOnboarding(selectedRepo),
       notifications: null,
     })
   })
