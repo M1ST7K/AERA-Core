@@ -4,7 +4,7 @@ import 'react-resizable/css/styles.css'
 import './app.css'
 import './visual-system.css'
 import { Card, EmptyState, I18nProvider, Spinner, useI18n } from '@aera/ui'
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode, useEffect, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -26,11 +26,20 @@ subscribeSession(() => {
 
 function WorkspaceGate({ userId }: { userId: string }) {
   const { t } = useI18n()
+  const client = useQueryClient()
   const bootstrap = useQuery({
     queryKey: ['bootstrap', userId],
     queryFn: () => api.bootstrap(),
     retry: 0,
   })
+  useEffect(() => {
+    if (bootstrap.data?.organization && bootstrap.data.onboarding)
+      client.setQueryData(
+        ['onboarding', bootstrap.data.organization.id],
+        bootstrap.data.onboarding,
+      )
+  }, [bootstrap.data, client])
+
   if (bootstrap.isPending) return <Spinner label={t('app.loading')} />
   if (bootstrap.isError) {
     return (

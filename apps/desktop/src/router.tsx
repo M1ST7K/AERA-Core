@@ -1,4 +1,4 @@
-import { DemoBanner, useI18n } from '@aera/ui'
+import { DemoBanner, Spinner, useI18n } from '@aera/ui'
 import {
   Link,
   Outlet,
@@ -8,10 +8,11 @@ import {
   createRouter,
   lazyRouteComponent,
   useNavigate,
+  useRouterState,
 } from '@tanstack/react-router'
-import { useState, useSyncExternalStore, type FormEvent } from 'react'
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { getSessionState, logout, subscribeSession } from './api'
-import { useConnections } from './queries'
+import { useConnections, useOnboarding } from './queries'
 import { OverviewPage } from './features/overview/Overview'
 import { PERIOD_OPTIONS, useWorkspace, type PeriodDays } from './state'
 
@@ -97,6 +98,21 @@ function Layout() {
   const { workspace, workspaces, selectWorkspace, days, setDays } = useWorkspace()
   const session = useSyncExternalStore(subscribeSession, getSessionState)
   const connections = useConnections()
+  const onboarding = useOnboarding()
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const onboardingBlocked =
+    !workspace.isDemo &&
+    (onboarding.isPending || onboarding.data?.currentStep !== 'READY')
+
+  useEffect(() => {
+    if (
+      !workspace.isDemo &&
+      onboarding.data &&
+      onboarding.data.currentStep !== 'READY' &&
+      pathname !== '/integrations/new'
+    )
+      void navigate({ to: '/integrations/new', replace: true })
+  }, [navigate, onboarding.data, pathname, workspace.isDemo])
   const [search, setSearch] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
   const searchMatches = search.trim()
@@ -323,7 +339,11 @@ function Layout() {
                 {t('workspace.syntheticDataWarning')}
               </div>
             )}
-          <Outlet />
+          {onboardingBlocked && pathname !== '/integrations/new' ? (
+            <Spinner label={t('app.loading')} />
+          ) : (
+            <Outlet />
+          )}
         </main>
       </div>
     </div>
