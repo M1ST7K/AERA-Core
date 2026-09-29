@@ -99,6 +99,70 @@ describe('billing foundation service', () => {
     ).rejects.toThrow(/canonical TrialGrant/)
   })
 
+  it('materializes CRM item quantity as reusable slots and suspends only free excess', async () => {
+    const repo = memoryRepo()
+    let slotSeq = 0
+    const service = new BillingFoundationService(repo, {
+      subscription: () => 'sub_1',
+      slot: () => `slot_${++slotSeq}`,
+    })
+    const item: SubscriptionItem = {
+      id: 'crm_item',
+      workspaceId: 'ws_1',
+      subscriptionId: 'sub_1',
+      type: 'CRM_SLOT',
+      planPriceId: null,
+      quantity: 3,
+      createdAt: '2026-09-29T12:00:00.000Z',
+      updatedAt: '2026-09-29T12:00:00.000Z',
+    }
+
+    let slots = await service.reconcileCrmSlots({ item, at: new Date(item.createdAt) })
+    expect(slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(3)
+
+    slots = await service.reconcileCrmSlots({
+      item: { ...item, quantity: 1, updatedAt: '2026-09-29T13:00:00.000Z' },
+      at: new Date('2026-09-29T13:00:00.000Z'),
+    })
+    expect(slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(1)
+    expect(slots.filter((slot) => slot.status === 'SUSPENDED')).toHaveLength(2)
+  })
+
+  it('refuses to reduce CRM quantity below occupied integrations before mutating the item', async () => {
+    const repo = memoryRepo()
+    let slotSeq = 0
+    const service = new BillingFoundationService(repo, {
+      subscription: () => 'sub_1',
+      slot: () => `occupied_slot_${++slotSeq}`,
+    })
+    const item: SubscriptionItem = {
+      id: 'crm_item_occupied',
+      workspaceId: 'ws_1',
+      subscriptionId: 'sub_1',
+      type: 'CRM_SLOT',
+      planPriceId: null,
+      quantity: 2,
+      createdAt: '2026-09-29T12:00:00.000Z',
+      updatedAt: '2026-09-29T12:00:00.000Z',
+    }
+    const slots = await service.reconcileCrmSlots({ item, at: new Date(item.createdAt) })
+    for (const [index, slot] of slots.entries())
+      await service.saveSlot({
+        ...slot,
+        status: 'OCCUPIED',
+        assignedIntegrationId: `connection_${index + 1}`,
+      })
+
+    await expect(
+      service.reconcileCrmSlots({
+        item: { ...item, quantity: 1, updatedAt: '2026-09-29T13:00:00.000Z' },
+        at: new Date('2026-09-29T13:00:00.000Z'),
+      }),
+    ).rejects.toThrow(/below occupied integrations/)
+
+    expect((await repo.listSubscriptionItems('ws_1'))[0]?.quantity).toBe(2)
+  })
+
   it('fake provider cannot claim payment success', () => {
     const draft = new FakeBillingProvider().createDraft('ws_1')
     expect(draft).toEqual({
