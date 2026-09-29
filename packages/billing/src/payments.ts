@@ -76,10 +76,7 @@ export const EFFECTIVELY_UNLIMITED_HISTORY_DAYS = 2_147_483_647
 
 const PLAN_ENTITLEMENTS: Record<
   PlanCode,
-  Pick<
-    EntitlementGrant,
-    never
-  > & {
+  {
     teamMaxMembers: number
     historyDays: number
     apiEnabled: boolean
@@ -298,7 +295,7 @@ export class PaymentService {
     receivedAt: Date,
   ): Promise<{ duplicate: boolean; processed: boolean }> {
     const normalized = await this.provider.parseWebhook(request)
-    const payload = JSON.parse(request.rawBody) as Record<string, unknown>
+    const payload = structuredClone(normalized) as unknown as Record<string, unknown>
     const seed: PaymentWebhookEvent = {
       id: this.ids.webhook(),
       provider: this.provider.key,
@@ -490,25 +487,31 @@ export class PaymentService {
       this.provider.key,
       event.providerPaymentId,
     )
-    const payment: Payment = {
-      id: existing?.id ?? this.ids.payment(),
-      workspaceId: event.workspaceId,
-      subscriptionId: current.id,
-      checkoutAttemptId: event.checkoutAttemptId ?? existing?.checkoutAttemptId ?? null,
-      provider: this.provider.key,
-      providerPaymentId: event.providerPaymentId,
-      providerInvoiceId: existing?.providerInvoiceId ?? null,
-      amountMinor: event.amountMinor,
-      currency: event.currency,
-      status: 'FAILED',
-      refundedAmountMinor: existing?.refundedAmountMinor ?? 0,
-      documentUrl: existing?.documentUrl ?? null,
-      createdAt: existing?.createdAt ?? event.occurredAt,
-      paidAt: existing?.paidAt ?? null,
-      failedAt: event.occurredAt,
-      updatedAt: at.toISOString(),
-    }
-    await this.repo.savePayment(payment)
+    const alreadySettled =
+      existing?.status === 'SUCCEEDED' ||
+      existing?.status === 'REFUNDED' ||
+      existing?.status === 'PARTIALLY_REFUNDED'
+    const payment: Payment = alreadySettled
+      ? existing
+      : {
+          id: existing?.id ?? this.ids.payment(),
+          workspaceId: event.workspaceId,
+          subscriptionId: current.id,
+          checkoutAttemptId: event.checkoutAttemptId ?? existing?.checkoutAttemptId ?? null,
+          provider: this.provider.key,
+          providerPaymentId: event.providerPaymentId,
+          providerInvoiceId: existing?.providerInvoiceId ?? null,
+          amountMinor: event.amountMinor,
+          currency: event.currency,
+          status: 'FAILED',
+          refundedAmountMinor: existing?.refundedAmountMinor ?? 0,
+          documentUrl: existing?.documentUrl ?? null,
+          createdAt: existing?.createdAt ?? event.occurredAt,
+          paidAt: existing?.paidAt ?? null,
+          failedAt: event.occurredAt,
+          updatedAt: at.toISOString(),
+        }
+    if (!alreadySettled) await this.repo.savePayment(payment)
     await this.repo.savePaymentAttempt({
       id: `payment_attempt_${this.provider.key}_${event.providerAttemptId}`,
       workspaceId: event.workspaceId,
@@ -532,7 +535,7 @@ export class PaymentService {
         })
     }
 
-    if (current.status === 'ACTIVE')
+    if (!alreadySettled && current.status === 'ACTIVE')
       await this.billing.updateSubscriptionLifecycle({
         workspaceId: event.workspaceId,
         status: 'PAST_DUE',
