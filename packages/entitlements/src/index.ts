@@ -195,8 +195,14 @@ export class MemoryEntitlementRepository implements EntitlementRepository {
 
   async saveGrant(grant: EntitlementGrant): Promise<void> {
     const existing = this.grants.get(grant.id)
-    if (existing && existing.workspaceId !== grant.workspaceId)
-      throw new Error('Cross-workspace entitlement grant mutation rejected')
+    if (
+      existing &&
+      (existing.workspaceId !== grant.workspaceId ||
+        existing.key !== grant.key ||
+        existing.sourceType !== grant.sourceType ||
+        existing.sourceId !== grant.sourceId)
+    )
+      throw new Error('Entitlement grant identity mutation rejected')
     this.grants.set(grant.id, structuredClone(grant))
   }
 }
