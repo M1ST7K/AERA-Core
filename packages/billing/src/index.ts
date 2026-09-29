@@ -1,5 +1,6 @@
 import {
   activePriceForPlan,
+  CANONICAL_MONTHLY_PLAN_PRICES_RUB,
   assertIntegrationSlotState,
   assertSubscriptionItemQuantity,
   type BillingPeriod,
@@ -174,4 +175,31 @@ export class MemoryBillingRepository implements BillingRepository {
   async saveIntegrationSlot(slot: IntegrationSlot): Promise<void> {
     this.slots.set(slot.id, structuredClone(slot))
   }
+}
+
+export function canonicalMemoryBillingRepository(): MemoryBillingRepository {
+  const at = '2026-09-29T00:00:00.000Z'
+  const plans: Plan[] = [
+    { id: 'plan_start', code: 'START', name: 'Start', active: true, createdAt: at, updatedAt: at },
+    {
+      id: 'plan_business',
+      code: 'BUSINESS',
+      name: 'Business',
+      active: true,
+      createdAt: at,
+      updatedAt: at,
+    },
+    { id: 'plan_pro', code: 'PRO', name: 'Pro', active: true, createdAt: at, updatedAt: at },
+  ]
+  const prices: PlanPrice[] = plans.map((plan) => ({
+    id: `price_${plan.code.toLowerCase()}_rub_month_20260929`,
+    planId: plan.id,
+    currency: 'RUB',
+    amountMinor: CANONICAL_MONTHLY_PLAN_PRICES_RUB[plan.code],
+    billingPeriod: 'MONTH',
+    activeFrom: at,
+    activeUntil: null,
+    createdAt: at,
+  }))
+  return new MemoryBillingRepository(plans, prices)
 }
