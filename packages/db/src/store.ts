@@ -260,18 +260,25 @@ export class DrizzleTenantStore implements TenantStore {
 
   async addMembership(membership: WorkspaceMembershipInput): Promise<void> {
     const createdAt = membership.createdAt ?? new Date().toISOString()
+    const status = membership.status ?? 'active'
     const values: typeof s.workspaceMemberships.$inferInsert = {
       id: membership.id ?? `mem_${randomUUID()}`,
       workspaceId: membership.workspaceId,
       userId: membership.userId,
       role: membership.role,
-      status: membership.status ?? 'active',
-      invitedAt: membership.invitedAt ?? null,
-      joinedAt:
-        membership.joinedAt ??
-        (membership.status === 'invited' ? null : createdAt),
+      status,
+      invitedAt: membership.invitedAt ?? (status === 'invited' ? createdAt : null),
+      joinedAt: membership.joinedAt ?? (status === 'active' ? createdAt : null),
       createdAt,
     }
+    const joinedAt =
+      status === 'active'
+        ? sql`coalesce(${s.workspaceMemberships.joinedAt}, excluded.joined_at)`
+        : s.workspaceMemberships.joinedAt
+    const invitedAt =
+      status === 'invited'
+        ? sql`coalesce(${s.workspaceMemberships.invitedAt}, excluded.invited_at)`
+        : s.workspaceMemberships.invitedAt
     await this.db
       .insert(s.workspaceMemberships)
       .values(values)
@@ -280,8 +287,8 @@ export class DrizzleTenantStore implements TenantStore {
         set: {
           role: values.role,
           status: values.status,
-          invitedAt: values.invitedAt,
-          joinedAt: values.joinedAt,
+          invitedAt,
+          joinedAt,
         },
       })
   }
