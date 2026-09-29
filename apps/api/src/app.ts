@@ -242,6 +242,8 @@ export type ApiOptions = {
   now?: () => Date
   /** Outbound policy for user-configured REST sources; defaults to public HTTPS only. */
   restEgress?: EgressPolicy
+  /** Shared only with the AERA website BFF; authenticates forwarded browser metadata. */
+  webProxyKey?: Uint8Array
 }
 
 const CURRENCY = /^[A-Z]{3}$/
@@ -297,6 +299,8 @@ function trackingClientKey(c: Context<Env>, siteKey: string): string {
 export function createApp(options: ApiOptions) {
   const now = options.now ?? (() => new Date())
   const auth = options.auth
+  const authContext = (c: Context<Env>) =>
+    authRequestContext(c, auth.hashIdentifier.bind(auth), options.webProxyKey, now)
   const store: TenantStore = options.runtime.store
   const loginLimiter = new RateLimiter(now, 10, 15 * 60_000)
   const verificationLimiter = new RateLimiter(now, 5, 15 * 60_000)
@@ -469,7 +473,7 @@ export function createApp(options: ApiOptions) {
         lastName: stringField(body, 'lastName', { max: 120, optional: true }),
         displayName: stringField(body, 'displayName', { max: 120, optional: true }),
       },
-      authRequestContext(c, auth.hashIdentifier.bind(auth)),
+      authContext(c),
     )
     return c.json<RegistrationResultDto>(
       { ...sessionDto(user, session), verificationDelivery },
@@ -485,7 +489,7 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const { user, session } = await auth.login(
       { email, password },
-      authRequestContext(c, auth.hashIdentifier.bind(auth)),
+      authContext(c),
     )
     return c.json<AuthSessionDto>(sessionDto(user, session))
   })
@@ -494,7 +498,7 @@ export function createApp(options: ApiOptions) {
     const body = await jsonObject(c)
     const user = await auth.verifyEmail(
       stringField(body, 'token', { max: 512 })!,
-      authRequestContext(c, auth.hashIdentifier.bind(auth)),
+      authContext(c),
     )
     return c.json<VerifyEmailResultDto>({ verified: true, user: userDto(user) })
   })
@@ -503,7 +507,7 @@ export function createApp(options: ApiOptions) {
     const userId = await requireUser(c)
     if (!verificationLimiter.allow(`user:${userId}`))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    await auth.resendEmailVerification(userId, authRequestContext(c, auth.hashIdentifier.bind(auth)))
+    await auth.resendEmailVerification(userId, authContext(c))
     return c.json<AuthAcceptedDto>({ accepted: true }, 202)
   })
 
@@ -513,7 +517,7 @@ export function createApp(options: ApiOptions) {
     const key = normalizeEmail(email)
     if (!passwordResetGlobalLimiter.allow('all') || !passwordResetLimiter.allow(key))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    await auth.requestPasswordReset(email, authRequestContext(c, auth.hashIdentifier.bind(auth)))
+    await auth.requestPasswordReset(email, authContext(c))
     return c.json<AuthAcceptedDto>({ accepted: true }, 202)
   })
 
@@ -522,7 +526,7 @@ export function createApp(options: ApiOptions) {
     await auth.confirmPasswordReset(
       stringField(body, 'token', { max: 512 })!,
       stringField(body, 'password', { max: 256 })!,
-      authRequestContext(c, auth.hashIdentifier.bind(auth)),
+      authContext(c),
     )
     return c.body(null, 204)
   })
@@ -542,7 +546,7 @@ export function createApp(options: ApiOptions) {
     return c.json<AuthSessionDto>(
       sessionDto(
         user,
-        await auth.issueSession(user.id, authRequestContext(c, auth.hashIdentifier.bind(auth))),
+        await auth.issueSession(user.id, authContext(c)),
       ),
     )
   })
@@ -555,7 +559,7 @@ export function createApp(options: ApiOptions) {
         ...(accessToken ? { accessToken } : {}),
         ...(typeof body.refreshToken === 'string' ? { refreshToken: body.refreshToken } : {}),
       },
-      authRequestContext(c, auth.hashIdentifier.bind(auth)),
+      authContext(c),
     )
     return c.body(null, 204)
   })
@@ -576,7 +580,7 @@ export function createApp(options: ApiOptions) {
     await auth.revokeSession(
       resolved.userId,
       c.req.param('sessionId'),
-      authRequestContext(c, auth.hashIdentifier.bind(auth)),
+      authContext(c),
     )
     return c.body(null, 204)
   })
@@ -586,7 +590,7 @@ export function createApp(options: ApiOptions) {
     await auth.revokeOtherSessions(
       resolved.userId,
       resolved.sessionId,
-      authRequestContext(c, auth.hashIdentifier.bind(auth)),
+      authContext(c),
     )
     return c.body(null, 204)
   })

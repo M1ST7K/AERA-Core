@@ -125,6 +125,7 @@ export type ProductionApiConfig = {
   databaseUrl: string
   credentialsKeyBase64: string
   securityHashKeyBase64: string
+  webProxyKeyBase64: string
   corsOrigins: readonly string[]
   auth: {
     provider: 'password'
@@ -182,6 +183,7 @@ export async function bootstrapProductionApi(
     // persisted; an in-memory map would silently change which sites are accepted on restart.
     trackingSites: new Map(),
     corsOrigins: config.corsOrigins,
+    webProxyKey: Buffer.from(config.webProxyKeyBase64, 'base64'),
     restEgress: config.restEgress,
   })
   return { app, runtime, auth, registry, close: pg.close }

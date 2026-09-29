@@ -16,8 +16,8 @@ The legacy server is denied, including its sslip hostname. There is no default p
   `aera-deploy`. Set `AERA_ENV=production`, a new `POSTGRES_PASSWORD` of at least 32
   characters, the matching `DATABASE_URL=postgresql://aera:<PASSWORD>@db:5432/aera`, and fresh
   runtime/auth secrets described in `.env.example`. In particular, generate independent
-  `AERA_CREDENTIALS_KEY` and `AERA_SECURITY_HASH_KEY` values; never reuse one key for both
-  encryption and HMAC fingerprinting. Configure transactional auth email with
+  `AERA_CREDENTIALS_KEY`, `AERA_SECURITY_HASH_KEY`, and `AERA_WEB_PROXY_KEY` values; never
+  reuse one key across encryption, fingerprinting, or the website-to-core trust boundary. Configure transactional auth email with
   `AERA_AUTH_EMAIL_PROVIDER=resend`, `AERA_RESEND_API_KEY`, `AERA_AUTH_EMAIL_FROM`, and the
   public HTTPS AERA origin in `AERA_PUBLIC_APP_URL`. Compose explicitly removes variables that
   each service does not need before creating containers.

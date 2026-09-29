@@ -114,6 +114,12 @@ export function loadApiConfig(env: Env): ApiConfig {
     throw new ConfigError('AERA_SECURITY_HASH_KEY must be 32 bytes, base64-encoded')
   if (securityHashKeyBase64 === credentialsKeyBase64)
     throw new ConfigError('AERA_SECURITY_HASH_KEY must be independent from AERA_CREDENTIALS_KEY')
+  const webProxyKeyBase64 = env['AERA_WEB_PROXY_KEY']
+  if (!webProxyKeyBase64) throw missing('AERA_WEB_PROXY_KEY')
+  if (!isValidCredentialsKey(webProxyKeyBase64))
+    throw new ConfigError('AERA_WEB_PROXY_KEY must be 32 bytes, base64-encoded')
+  if (webProxyKeyBase64 === credentialsKeyBase64 || webProxyKeyBase64 === securityHashKeyBase64)
+    throw new ConfigError('AERA_WEB_PROXY_KEY must be independent from other AERA security keys')
   const provider = env['AERA_AUTH_PROVIDER']
   if (!provider) throw missing('AERA_AUTH_PROVIDER')
   if (provider !== 'password')
@@ -151,6 +157,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       databaseUrl,
       credentialsKeyBase64,
       securityHashKeyBase64,
+      webProxyKeyBase64,
       corsOrigins,
       auth: {
         provider,

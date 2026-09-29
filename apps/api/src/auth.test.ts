@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { MemoryAuthDelivery } from '@aera/auth'
 import { createPgliteDb, type PgliteDb } from '@aera/db'
 import type {
@@ -17,10 +18,12 @@ import { ConfigError, loadApiConfig } from './config'
 const FAST = { N: 2 ** 10, r: 8, p: 1 }
 const KEY = Buffer.alloc(32, 9).toString('base64')
 const SECURITY_KEY = Buffer.alloc(32, 7).toString('base64')
+const WEB_PROXY_KEY = Buffer.alloc(32, 8).toString('base64')
 const CONFIG: ProductionApiConfig = {
   databaseUrl: 'postgres://unused',
   credentialsKeyBase64: KEY,
   securityHashKeyBase64: SECURITY_KEY,
+  webProxyKeyBase64: WEB_PROXY_KEY,
   corsOrigins: ['tauri://localhost'],
   auth: {
     provider: 'password',
@@ -132,6 +135,7 @@ describe('production composition', () => {
       DATABASE_URL: 'postgres://db/aera',
       AERA_CREDENTIALS_KEY: KEY,
       AERA_SECURITY_HASH_KEY: SECURITY_KEY,
+      AERA_WEB_PROXY_KEY: WEB_PROXY_KEY,
       AERA_AUTH_PROVIDER: 'password',
       AERA_AUTH_REGISTRATION: 'open',
       AERA_AUTH_EMAIL_PROVIDER: 'resend',
@@ -156,6 +160,12 @@ describe('production composition', () => {
     expect(() =>
       loadApiConfig({ ...complete, AERA_SECURITY_HASH_KEY: complete.AERA_CREDENTIALS_KEY }),
     ).toThrow(/independent/)
+    expect(() => loadApiConfig({ ...complete, AERA_WEB_PROXY_KEY: 'c2hvcnQ=' })).toThrow(
+      /32 bytes/,
+    )
+    expect(() =>
+      loadApiConfig({ ...complete, AERA_WEB_PROXY_KEY: complete.AERA_SECURITY_HASH_KEY }),
+    ).toThrow(/independent/)
     expect(() => loadApiConfig({ ...complete, AERA_AUTH_PROVIDER: 'demo' })).toThrow(ConfigError)
     expect(() => loadApiConfig({ ...complete, AERA_AUTH_EMAIL_PROVIDER: 'smtp' })).toThrow(
       ConfigError,
@@ -176,6 +186,50 @@ describe('production composition', () => {
 })
 
 describe('auth over HTTP (PostgreSQL)', () => {
+  it('accepts browser metadata only through the signed website proxy context', async () => {
+    const email = 'signed-web@example.com'
+    const timestamp = String(Math.floor(clock.getTime() / 1_000))
+    const ip = '203.0.113.42'
+    const userAgent = 'Mozilla/5.0 Signed Browser'
+    const deviceId = 'web_12345678901234567890'
+    const signature = createHmac('sha256', Buffer.from(WEB_PROXY_KEY, 'base64'))
+      .update(`${timestamp}\n${ip}\n${userAgent}\n${deviceId}`)
+      .digest('hex')
+
+    const created = await call<RegistrationResultDto>(api.app, 'POST', '/auth/register', {
+      body: { email, password: 'long enough password', firstName: 'Web' },
+      headers: {
+        'x-aera-client': 'web/aera-website',
+        'x-aera-device-id': deviceId,
+        'x-aera-web-ip': ip,
+        'x-aera-web-user-agent': userAgent,
+        'x-aera-web-timestamp': timestamp,
+        'x-aera-web-signature': signature,
+        'x-real-ip': '127.0.0.1',
+      },
+    })
+    expect(created.status).toBe(201)
+    const stored = await api.auth.store.getSession(created.body.sessionId)
+    expect(stored?.deviceId).toBe(deviceId)
+    expect(stored?.userAgent).toBe(userAgent)
+    expect(stored?.ipHash).toBe(api.auth.hashIdentifier(ip))
+    expect(stored?.ipHash).not.toBe(api.auth.hashIdentifier('127.0.0.1'))
+
+    const rejected = await call<ApiErrorDto>(api.app, 'POST', '/auth/login', {
+      body: { email, password: 'long enough password' },
+      headers: {
+        'x-aera-client': 'web/aera-website',
+        'x-aera-device-id': deviceId,
+        'x-aera-web-ip': ip,
+        'x-aera-web-user-agent': userAgent,
+        'x-aera-web-timestamp': timestamp,
+        'x-aera-web-signature': '0'.repeat(64),
+      },
+    })
+    expect(rejected.status).toBe(403)
+    expect(rejected.body.error.code).toBe('INVALID_PROXY_CONTEXT')
+  })
+
   it('keeps a new account tenant-blocked until its one-time email verification succeeds', async () => {
     const email = 'unverified@example.com'
     const created = await rawRegister(api.app, email)

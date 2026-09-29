@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { AuthError, AuthRequestContext } from '@aera/auth'
 import { type AuthErrorCode } from '@aera/auth'
 import type { Context } from 'hono'
@@ -76,18 +77,55 @@ export function clientLabel(c: Context): string {
   return raw.replace(/[^\w./ -]/g, '').slice(0, 64) || 'unknown'
 }
 
+function proxyContextError(): HttpError {
+  return new HttpError(403, 'INVALID_PROXY_CONTEXT', 'errors.forbidden')
+}
+
+function verifiedWebContext(
+  c: Context<Env>,
+  key: Uint8Array,
+  now: () => Date,
+): { address: string; userAgent: string; deviceId: string } {
+  const address = c.req.header('x-aera-web-ip')?.trim()
+  const userAgent = c.req.header('x-aera-web-user-agent')?.slice(0, 512)
+  const deviceId = c.req.header('x-aera-device-id')?.slice(0, 160)
+  const timestamp = c.req.header('x-aera-web-timestamp')?.trim()
+  const signature = c.req.header('x-aera-web-signature')?.trim()
+
+  if (!address || address.length > 64 || !userAgent || !deviceId || !timestamp || !signature)
+    throw proxyContextError()
+
+  const seconds = Number(timestamp)
+  const current = Math.floor(now().getTime() / 1_000)
+  if (!Number.isSafeInteger(seconds) || Math.abs(current - seconds) > 120) throw proxyContextError()
+
+  const expected = createHmac('sha256', key)
+    .update(`${timestamp}\n${address}\n${userAgent}\n${deviceId}`)
+    .digest()
+  const supplied = /^[0-9a-f]{64}$/i.test(signature) ? Buffer.from(signature, 'hex') : Buffer.alloc(0)
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
+    throw proxyContextError()
+
+  return { address, userAgent, deviceId }
+}
+
 /** Metadata safe to persist with an AERA session. Raw IP addresses are never stored here. */
 export function authRequestContext(
   c: Context<Env>,
   hashIdentifier?: (value: string) => string,
+  webProxyKey?: Uint8Array,
+  now: () => Date = () => new Date(),
 ): AuthRequestContext {
+  const client = clientLabel(c)
+  const web = client.startsWith('web/') && webProxyKey ? verifiedWebContext(c, webProxyKey, now) : null
   // Production binds the API to loopback behind a trusted reverse proxy which overwrites
-  // x-real-ip. Direct/local requests simply omit the address fingerprint.
-  const address = c.req.header('x-real-ip')?.trim()
+  // x-real-ip. Web BFF requests use the separately signed original browser context above.
+  const address = web?.address ?? (client.startsWith('web/') ? undefined : c.req.header('x-real-ip')?.trim())
+
   return {
-    client: clientLabel(c),
-    deviceId: c.req.header('x-aera-device-id')?.slice(0, 160),
-    userAgent: c.req.header('user-agent')?.slice(0, 512),
+    client,
+    deviceId: web?.deviceId ?? c.req.header('x-aera-device-id')?.slice(0, 160),
+    userAgent: web?.userAgent ?? c.req.header('user-agent')?.slice(0, 512),
     ipHash: address && hashIdentifier ? hashIdentifier(address) : null,
     requestId: c.get('requestId'),
   }

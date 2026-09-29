@@ -39,6 +39,7 @@ import { bootstrapProductionApi, type ProductionApiConfig } from './bootstrap'
 const FAST = { N: 2 ** 10, r: 8, p: 1 }
 const KEY = Buffer.alloc(32, 5).toString('base64')
 const SECURITY_KEY = Buffer.alloc(32, 6).toString('base64')
+const WEB_PROXY_KEY = Buffer.alloc(32, 4).toString('base64')
 const CRM_TOKEN = 'crm-live-token-7f3a'
 const PAY_KEY = 'pay-live-key-91bd'
 const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString()
@@ -175,6 +176,7 @@ beforeAll(async () => {
     databaseUrl: 'postgres://unused',
     credentialsKeyBase64: KEY,
     securityHashKeyBase64: SECURITY_KEY,
+    webProxyKeyBase64: WEB_PROXY_KEY,
     corsOrigins: ['tauri://localhost'],
     auth: {
       provider: 'password',

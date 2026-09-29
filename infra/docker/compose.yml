@@ -31,6 +31,7 @@ services:
       DATABASE_URL:
       AERA_CREDENTIALS_KEY:
       AERA_SECURITY_HASH_KEY:
+      AERA_WEB_PROXY_KEY:
       AERA_ENV:
       AERA_API_HOST:
       AERA_API_PORT:
@@ -69,6 +70,7 @@ services:
       POSTGRES_PASSWORD:
       AERA_CREDENTIALS_KEY:
       AERA_SECURITY_HASH_KEY:
+      AERA_WEB_PROXY_KEY:
       AERA_ENV:
       AERA_API_HOST:
       AERA_API_PORT:
@@ -135,6 +137,7 @@ services:
       AERA_PUBLIC_APP_URL:
       AERA_API_CORS_ORIGINS:
       AERA_SECURITY_HASH_KEY:
+      AERA_WEB_PROXY_KEY:
     command: ['pnpm', '--filter', '@aera/worker', 'start']
     depends_on:
       migrate:
