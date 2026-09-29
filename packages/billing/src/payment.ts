@@ -4,6 +4,7 @@ import type {
   CheckoutAttempt,
   Payment,
   PaymentAttempt,
+  PaymentRefund,
   PaymentWebhookEvent,
   PlanCode,
 } from '@aera/domain'
@@ -81,6 +82,8 @@ export type VerifiedPaymentEvent =
       occurredAt: string
     }
 
+const WEBHOOK_PROCESSING_LEASE_MS = 5 * 60_000
+
 export interface PaymentProvider {
   readonly name: string
   readonly configured: boolean
@@ -135,7 +138,11 @@ export interface PaymentRepository {
   saveCheckoutAttempt(attempt: CheckoutAttempt): Promise<void>
 
   recordWebhook(event: PaymentWebhookEvent): Promise<PaymentWebhookEvent>
-  claimWebhook(providerEventId: string, at: Date): Promise<PaymentWebhookEvent | null>
+  claimWebhook(
+    providerEventId: string,
+    at: Date,
+    processingLeaseMs: number,
+  ): Promise<PaymentWebhookEvent | null>
   markWebhookProcessed(providerEventId: string, at: Date): Promise<void>
   markWebhookFailed(providerEventId: string, error: string, at: Date): Promise<void>
 
@@ -145,6 +152,10 @@ export interface PaymentRepository {
   saveInvoice(invoice: BillingInvoice): Promise<void>
   getPaymentAttemptByProviderId(providerAttemptId: string): Promise<PaymentAttempt | null>
   savePaymentAttempt(attempt: PaymentAttempt): Promise<void>
+  applyRefund(input: {
+    refund: PaymentRefund
+    providerPaymentId: string
+  }): Promise<Payment>
 }
 
 export class PaymentConflictError extends Error {
@@ -271,6 +282,7 @@ export class PaymentService {
       type: verified.type,
       payload,
       receivedAt: receivedAt.toISOString(),
+      processingStartedAt: null,
       processedAt: null,
       status: 'RECEIVED',
       error: null,
@@ -283,7 +295,11 @@ export class PaymentService {
     )
       throw new PaymentConflictError('Provider event id collides with another verified event')
 
-    const claimed = await this.repo.claimWebhook(verified.id, receivedAt)
+    const claimed = await this.repo.claimWebhook(
+      verified.id,
+      receivedAt,
+      WEBHOOK_PROCESSING_LEASE_MS,
+    )
     if (!claimed)
       return {
         processed: recorded.status === 'PROCESSED',
@@ -448,11 +464,17 @@ export class PaymentService {
     const payment = await this.repo.getPaymentByProviderId(event.providerPaymentId)
     if (!payment || payment.workspaceId !== event.workspaceId)
       throw new PaymentConflictError('Refund references unknown payment')
-    const refundedMinor = Math.min(payment.amountMinor, payment.refundedMinor + event.refundAmountMinor)
-    await this.repo.savePayment({
-      ...payment,
-      refundedMinor,
-      status: refundedPaymentStatus({ amountMinor: payment.amountMinor, refundedMinor }),
+    await this.repo.applyRefund({
+      providerPaymentId: event.providerPaymentId,
+      refund: {
+        id: `refund_${event.id}`,
+        workspaceId: event.workspaceId,
+        paymentId: payment.id,
+        providerEventId: event.id,
+        amountMinor: event.refundAmountMinor,
+        occurredAt: event.occurredAt,
+        createdAt: event.occurredAt,
+      },
     })
   }
 
@@ -522,6 +544,7 @@ export class MemoryPaymentRepository implements PaymentRepository {
   private readonly payments = new Map<string, Payment>()
   private readonly invoices = new Map<string, BillingInvoice>()
   private readonly attempts = new Map<string, PaymentAttempt>()
+  private readonly refunds = new Map<string, PaymentRefund>()
 
   async findOpenCheckout(workspaceId: string, at: Date) {
     const found = [...this.checkouts.values()].find(
@@ -551,14 +574,21 @@ export class MemoryPaymentRepository implements PaymentRepository {
     return structuredClone(event)
   }
 
-  async claimWebhook(providerEventId: string, at: Date) {
+  async claimWebhook(providerEventId: string, at: Date, processingLeaseMs: number) {
     const event = this.webhooks.get(providerEventId)
-    if (!event || event.status === 'PROCESSED' || event.status === 'PROCESSING') return null
+    if (!event || event.status === 'PROCESSED') return null
+    if (
+      event.status === 'PROCESSING' &&
+      event.processingStartedAt !== null &&
+      at.getTime() - Date.parse(event.processingStartedAt) < processingLeaseMs
+    )
+      return null
     const next: PaymentWebhookEvent = {
       ...event,
       status: 'PROCESSING',
       attempts: event.attempts + 1,
       error: null,
+      processingStartedAt: at.toISOString(),
       processedAt: null,
     }
     this.webhooks.set(providerEventId, next)
@@ -571,6 +601,7 @@ export class MemoryPaymentRepository implements PaymentRepository {
     this.webhooks.set(providerEventId, {
       ...event,
       status: 'PROCESSED',
+      processingStartedAt: event.processingStartedAt,
       processedAt: at.toISOString(),
       error: null,
     })
@@ -579,7 +610,13 @@ export class MemoryPaymentRepository implements PaymentRepository {
   async markWebhookFailed(providerEventId: string, error: string, _at: Date) {
     const event = this.webhooks.get(providerEventId)
     if (!event) return
-    this.webhooks.set(providerEventId, { ...event, status: 'FAILED', error, processedAt: null })
+    this.webhooks.set(providerEventId, {
+      ...event,
+      status: 'FAILED',
+      error,
+      processingStartedAt: null,
+      processedAt: null,
+    })
   }
 
   async getPaymentByProviderId(providerPaymentId: string) {
@@ -632,6 +669,26 @@ export class MemoryPaymentRepository implements PaymentRepository {
       throw new Error('Payment attempt identity mutation rejected')
     this.attempts.set(attempt.providerAttemptId, structuredClone(attempt))
   }
+
+  async applyRefund(input: { refund: PaymentRefund; providerPaymentId: string }) {
+    const existingRefund = this.refunds.get(input.refund.providerEventId)
+    const payment = this.payments.get(input.providerPaymentId)
+    if (!payment || payment.id !== input.refund.paymentId)
+      throw new Error('Refund payment identity mismatch')
+    if (existingRefund) return structuredClone(payment)
+    if (payment.refundedMinor + input.refund.amountMinor > payment.amountMinor)
+      throw new Error('Refund exceeds captured payment amount')
+    this.refunds.set(input.refund.providerEventId, structuredClone(input.refund))
+    const refundedMinor = payment.refundedMinor + input.refund.amountMinor
+    const updated: Payment = {
+      ...payment,
+      refundedMinor,
+      status: refundedPaymentStatus({ amountMinor: payment.amountMinor, refundedMinor }),
+    }
+    this.payments.set(payment.providerPaymentId, structuredClone(updated))
+    return structuredClone(updated)
+  }
+
 }
 
 export class SignedTestPaymentProvider implements PaymentProvider {
