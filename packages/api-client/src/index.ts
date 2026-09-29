@@ -21,6 +21,7 @@ import type {
   MappingImpactDto,
   MappingUpdatedDto,
   MeDto,
+  OnboardingProgressDto,
   PasswordResetConfirmDto,
   PasswordResetRequestDto,
   RegisterDto,
@@ -175,6 +176,13 @@ export function createApiClient(options: ApiClientOptions) {
 
     createWorkspace: (body: CreateWorkspaceDto) =>
       request<WorkspaceSummaryDto>('/workspaces', post(body)),
+    onboarding: (workspaceId: string) =>
+      request<OnboardingProgressDto>(`${ws(workspaceId)}/onboarding`),
+    selectOnboardingProvider: (workspaceId: string, provider: string) =>
+      request<OnboardingProgressDto>(
+        `${ws(workspaceId)}/onboarding/provider`,
+        post({ provider }),
+      ),
     updateWorkspace: (workspaceId: string, body: UpdateWorkspaceDto) =>
       request<WorkspaceSummaryDto>(ws(workspaceId), {
         method: 'PATCH',

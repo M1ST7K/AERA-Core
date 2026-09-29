@@ -12,6 +12,7 @@ import type {
   MetricProvenance,
   MetricUnavailableReason,
   MetricUnit,
+  OnboardingStep,
   OutcomeState,
   Period,
   RevenueType,
@@ -86,6 +87,18 @@ export type BootstrapMembershipDto = {
   permissions: WorkspacePermission[]
 }
 
+export type OnboardingProgressDto = {
+  workspaceId: string
+  currentStep: OnboardingStep
+  selectedProvider: string | null
+  connectionCompleted: boolean
+  mappingCompleted: boolean
+  statusesCompleted: boolean
+  initialSyncCompleted: boolean
+  completedAt: string | null
+  updatedAt: string
+}
+
 export type BootstrapDto = {
   user: UserDto
   state: BootstrapState
@@ -103,7 +116,7 @@ export type BootstrapDto = {
   } | null
   /** Filled by later blueprint phases without adding extra startup requests. */
   subscription: { status: string } | null
-  onboarding: { currentStep: string } | null
+  onboarding: OnboardingProgressDto | null
   notifications: { unreadCount: number } | null
 }
 

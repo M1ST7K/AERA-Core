@@ -383,7 +383,12 @@ export function SourceWizardPage() {
           <button
             type="button"
             className="source-type"
-            onClick={() => setStep('connection')}
+            onClick={() =>
+              void run(async () => {
+                await api.selectOnboardingProvider(workspace.id, 'rest')
+                setStep('connection')
+              })
+            }
             disabled={slotsFull}
             data-testid="source-type-rest"
           >

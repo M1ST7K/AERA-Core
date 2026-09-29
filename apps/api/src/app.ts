@@ -24,6 +24,7 @@ import type {
   HealthDto,
   InsightsDto,
   MeDto,
+  OnboardingProgressDto,
   RegistrationResultDto,
   RevenueDto,
   SourcesDto,
@@ -422,6 +423,20 @@ export function createApp(options: ApiOptions) {
     return { repo, role: membership.role }
   }
 
+  const resolvedOnboarding = async (
+    repo: WorkspaceRepository,
+  ): Promise<OnboardingProgressDto> => {
+    let progress = await repo.getOnboarding()
+    if (progress.currentStep === 'SYNCING' && !progress.initialSyncCompleted) {
+      const initialSucceeded = (await repo.listSyncJobs()).some(
+        (job) => job.kind === 'initial' && job.state === 'succeeded',
+      )
+      if (initialSucceeded)
+        progress = await repo.advanceOnboarding('INITIAL_SYNC_SUCCEEDED', now().toISOString())
+    }
+    return progress
+  }
+
   const analysisFor = async (
     c: Context<Env>,
     repo: WorkspaceRepository,
@@ -679,9 +694,30 @@ export function createApp(options: ApiOptions) {
       },
       entitlements: { ...workspace.entitlements },
       subscription: null,
-      onboarding: null,
+      onboarding: await resolvedOnboarding(await store.forWorkspace(workspace.id)),
       notifications: null,
     })
+  })
+
+  app.get('/workspaces/:workspaceId/onboarding', async (c) => {
+    const { repo } = await access(c, 'workspace.read')
+    return c.json<OnboardingProgressDto>(await resolvedOnboarding(repo))
+  })
+
+  app.post('/workspaces/:workspaceId/onboarding/provider', async (c) => {
+    const { repo } = await access(c, 'integrations.manage')
+    const body = await jsonObject(c)
+    const provider = stringField(body, 'provider', { max: 80 })!.trim()
+    if (!provider)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        provider: 'REQUIRED',
+      })
+    return c.json<OnboardingProgressDto>(
+      await repo.advanceOnboarding(
+        { type: 'PROVIDER_SELECTED', provider },
+        now().toISOString(),
+      ),
+    )
   })
 
   app.get('/me', async (c) => {

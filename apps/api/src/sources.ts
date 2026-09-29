@@ -207,11 +207,18 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   }
 
   app.post('/workspaces/:workspaceId/sources/rest/test', async (c) => {
-    const { body } = await probe(c)
+    const { repo, body } = await probe(c)
     const result = await testRestConnection(
       { connection: body['connection'], secrets: body['secrets'], path: body['path'] },
       { policy },
     ).catch(draftError)
+    if (result.reachable && result.authAccepted !== false) {
+      await repo.advanceOnboarding(
+        { type: 'CONNECTION_TEST_SUCCEEDED', provider: 'rest' },
+        now().toISOString(),
+      )
+      await repo.advanceOnboarding({ type: 'MAPPING_STARTED' }, now().toISOString())
+    }
     return c.json<RestTestResultDto>(result)
   })
 
@@ -225,7 +232,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   })
 
   app.post('/workspaces/:workspaceId/sources/rest/validate', async (c) => {
-    const { body } = await probe(c)
+    const { repo, body } = await probe(c)
     const result = await validateRestDraft(
       {
         connection: body['connection'],
@@ -236,6 +243,8 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       },
       { policy },
     ).catch(draftError)
+    if (result.valid)
+      await repo.advanceOnboarding({ type: 'MAPPING_VALIDATED' }, now().toISOString())
     return c.json<RestValidationDto>(validationDto(result))
   })
 
@@ -307,6 +316,10 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       kind: 'initial',
       at,
     })
+    await repo.advanceOnboarding(
+      { type: 'INITIAL_SYNC_STARTED', provider: 'rest' },
+      now().toISOString(),
+    )
     deps.onSyncEnqueued?.(repo.workspaceId)
     return c.json<ActivatedSourceDto>(
       { connection: connectionDto(connection, [], now(), job), jobId: job.id, jobState: job.state },
