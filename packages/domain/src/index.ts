@@ -15,3 +15,4 @@ export * from './dashboard-layout'
 
 export * from './onboarding'
 export * from './trial'
+export * from './billing'
