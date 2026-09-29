@@ -1,5 +1,6 @@
 import type { BillingRepository } from '@aera/billing'
 import type {
+  CrmAddonPrice,
   IntegrationSlot,
   Plan,
   PlanPrice,
@@ -37,6 +38,20 @@ function planPrice(row: typeof s.planPrices.$inferSelect): PlanPrice {
   }
 }
 
+function crmAddonPrice(row: typeof s.crmAddonPrices.$inferSelect): CrmAddonPrice {
+  return {
+    id: row.id,
+    code: row.code as CrmAddonPrice['code'],
+    extraSlots: row.extraSlots,
+    currency: row.currency as 'RUB',
+    amountMinor: row.amountMinor,
+    billingPeriod: row.billingPeriod,
+    activeFrom: iso(row.activeFrom),
+    activeUntil: isoOrNull(row.activeUntil),
+    createdAt: iso(row.createdAt),
+  }
+}
+
 function subscription(row: typeof s.subscriptions.$inferSelect): Subscription {
   return {
     id: row.id,
@@ -63,6 +78,7 @@ function item(row: typeof s.subscriptionItems.$inferSelect): SubscriptionItem {
     subscriptionId: row.subscriptionId,
     type: row.type,
     planPriceId: row.planPriceId,
+    addonPriceId: row.addonPriceId,
     quantity: row.quantity,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
@@ -92,6 +108,15 @@ export class DrizzleBillingRepository implements BillingRepository {
     return (await this.db.select().from(s.planPrices).orderBy(asc(s.planPrices.activeFrom))).map(
       planPrice,
     )
+  }
+
+  async listCrmAddonPrices(): Promise<CrmAddonPrice[]> {
+    return (
+      await this.db
+        .select()
+        .from(s.crmAddonPrices)
+        .orderBy(asc(s.crmAddonPrices.activeFrom), asc(s.crmAddonPrices.extraSlots))
+    ).map(crmAddonPrice)
   }
 
   async getSubscription(workspaceId: string): Promise<Subscription | null> {
@@ -190,6 +215,7 @@ export class DrizzleBillingRepository implements BillingRepository {
           target: s.subscriptionItems.id,
           set: {
             planPriceId: value.planPriceId,
+            addonPriceId: value.addonPriceId,
             quantity: value.quantity,
             updatedAt: value.updatedAt,
           },
