@@ -8,6 +8,7 @@ export const BOOLEAN_ENTITLEMENT_KEYS = [
   'exports.enabled',
   'api.enabled',
   'ai.enabled',
+  'history.unlimited',
 ] as const
 
 export const NUMBER_ENTITLEMENT_KEYS = [
@@ -53,6 +54,7 @@ export type EffectiveEntitlements = {
   'history.days': number
   'api.enabled': boolean
   'ai.enabled': boolean
+  'history.unlimited': boolean
 }
 
 export const SAFE_ENTITLEMENT_DEFAULTS: EffectiveEntitlements = {
@@ -65,6 +67,7 @@ export const SAFE_ENTITLEMENT_DEFAULTS: EffectiveEntitlements = {
   'history.days': 30,
   'api.enabled': false,
   'ai.enabled': false,
+  'history.unlimited': false,
 }
 
 export function legacyWorkspaceEntitlements(
@@ -80,6 +83,7 @@ export function legacyWorkspaceEntitlements(
     'history.days': legacy.historyDays,
     'api.enabled': false,
     'ai.enabled': legacy.aiEnabled,
+    'history.unlimited': false,
   }
 }
 
