@@ -50,7 +50,15 @@ export type WorkspaceSummaryDto = {
   maxBusinessSources: number
 }
 
-export type UserDto = { id: string; email: string | null; displayName: string }
+export type UserDto = {
+  id: string
+  email: string | null
+  displayName: string
+  firstName: string
+  lastName: string | null
+  emailVerifiedAt: string | null
+  status: 'ACTIVE' | 'BLOCKED' | 'DELETED'
+}
 
 export type MeDto = {
   user: UserDto
@@ -63,20 +71,59 @@ export type AuthConfigDto = {
   demoAvailable: boolean
 }
 
-export type RegisterDto = { email: string; password: string; displayName: string }
+export type RegisterDto = {
+  email: string
+  password: string
+  firstName?: string
+  lastName?: string
+  /** Deprecated compatibility field for existing Desktop clients. */
+  displayName?: string
+}
 export type LoginDto = { email: string; password: string }
 export type RefreshDto = { refreshToken: string }
+export type VerifyEmailDto = { token: string }
+export type PasswordResetRequestDto = { email: string }
+export type PasswordResetConfirmDto = { token: string; password: string }
 
 /**
  * The refresh token is returned once per rotation. Desktop keeps it only in the OS credential
  * store (never localStorage); the access token lives in memory.
  */
 export type AuthSessionDto = {
+  sessionId: string
   accessToken: string
   accessExpiresAt: string
   refreshToken: string
   refreshExpiresAt: string
   user: UserDto
+  emailVerificationRequired: boolean
+}
+
+export type RegistrationResultDto = AuthSessionDto & {
+  verificationDelivery: 'sent' | 'pending'
+}
+
+export type VerifyEmailResultDto = {
+  verified: true
+  user: UserDto
+}
+
+export type AuthAcceptedDto = { accepted: true }
+
+export type AuthDeviceSessionDto = {
+  id: string
+  client: string
+  deviceId: string
+  userAgent: string
+  createdAt: string
+  lastUsedAt: string
+  expiresAt: string
+  revokedAt: string | null
+  current: boolean
+}
+
+export type AuthSessionsDto = {
+  sessions: AuthDeviceSessionDto[]
 }
 
 export type DashboardWidgetLayoutDto = DashboardWidgetLayout

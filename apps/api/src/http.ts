@@ -1,4 +1,4 @@
-import type { AuthError } from '@aera/auth'
+import type { AuthError, AuthRequestContext } from '@aera/auth'
 import { type AuthErrorCode } from '@aera/auth'
 import type { Context } from 'hono'
 
@@ -32,6 +32,10 @@ const AUTH_STATUS: Record<AuthErrorCode, HttpStatus> = {
   REFRESH_CONFLICT: 401,
   REGISTRATION_CLOSED: 403,
   ACCOUNT_DISABLED: 401,
+  EMAIL_NOT_VERIFIED: 403,
+  EMAIL_VERIFICATION_INVALID: 400,
+  PASSWORD_RESET_INVALID: 400,
+  SESSION_NOT_FOUND: 404,
 }
 
 export function httpErrorFromAuth(error: AuthError): HttpError {
@@ -70,4 +74,16 @@ export function stringField(
 export function clientLabel(c: Context): string {
   const raw = c.req.header('x-aera-client') ?? 'unknown'
   return raw.replace(/[^\w./ -]/g, '').slice(0, 64) || 'unknown'
+}
+
+
+/** Metadata safe to persist with an AERA session. Raw IP addresses are never stored here. */
+export function authRequestContext(c: Context<Env>): AuthRequestContext {
+  return {
+    client: clientLabel(c),
+    deviceId: c.req.header('x-aera-device-id')?.slice(0, 160),
+    userAgent: c.req.header('user-agent')?.slice(0, 512),
+    ipHash: null,
+    requestId: c.get('requestId'),
+  }
 }

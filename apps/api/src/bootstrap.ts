@@ -1,5 +1,6 @@
 import {
   AuthService,
+  type AuthDelivery,
   MemoryAuthDelivery,
   MemoryAuthStore,
   PasswordIdentityProvider,
@@ -28,6 +29,7 @@ export type BootstrapOptions = {
   /** Tests lower the password hashing cost; production always uses the default. */
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
+  authDelivery?: AuthDelivery
 }
 
 /**
@@ -129,6 +131,7 @@ export async function bootstrapProductionApi(
     scrypt?: ScryptParams
     /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
     database?: { db: AeraDatabase; close: () => Promise<void> }
+    authDelivery?: AuthDelivery
   } = {},
 ) {
   const now = options.now ?? (() => new Date())
@@ -148,7 +151,11 @@ export async function bootstrapProductionApi(
       ...(options.scrypt ? { scrypt: options.scrypt } : {}),
     }),
     authStore,
-    { now, registrationOpen: config.auth.registrationOpen },
+    {
+      now,
+      registrationOpen: config.auth.registrationOpen,
+      ...(options.authDelivery ? { delivery: options.authDelivery } : {}),
+    },
   )
   const app = createApp({
     runtime,

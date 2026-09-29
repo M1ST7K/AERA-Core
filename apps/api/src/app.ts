@@ -11,8 +11,10 @@ import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
   ApiErrorDto,
+  AuthAcceptedDto,
   AuthConfigDto,
   AuthSessionDto,
+  AuthSessionsDto,
   ConnectionsDto,
   DashboardLayoutResponseDto,
   DashboardDto,
@@ -21,9 +23,11 @@ import type {
   HealthDto,
   InsightsDto,
   MeDto,
+  RegistrationResultDto,
   RevenueDto,
   SourcesDto,
   TrackingAcceptedDto,
+  VerifyEmailResultDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
 import {
@@ -41,6 +45,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
 import { secureHeaders } from 'hono/secure-headers'
 import {
+  authRequestContext,
   bearer,
   clientLabel,
   HttpError,
@@ -250,13 +255,27 @@ function isTimeZone(value: string): boolean {
   }
 }
 
+function userDto(user: AuthUser) {
+  return {
+    id: user.id,
+    email: user.email,
+    displayName: user.displayName,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    emailVerifiedAt: user.emailVerifiedAt,
+    status: user.status,
+  } as const
+}
+
 function sessionDto(user: AuthUser, session: IssuedSession): AuthSessionDto {
   return {
+    sessionId: session.sessionId,
     accessToken: session.accessToken,
     accessExpiresAt: session.accessExpiresAt,
     refreshToken: session.refreshToken,
     refreshExpiresAt: session.refreshExpiresAt,
-    user: { id: user.id, email: user.email, displayName: user.displayName },
+    user: userDto(user),
+    emailVerificationRequired: user.emailVerifiedAt === null,
   }
 }
 
@@ -280,6 +299,9 @@ export function createApp(options: ApiOptions) {
   const auth = options.auth
   const store: TenantStore = options.runtime.store
   const loginLimiter = new RateLimiter(now, 10, 15 * 60_000)
+  const verificationLimiter = new RateLimiter(now, 5, 15 * 60_000)
+  const passwordResetLimiter = new RateLimiter(now, 5, 15 * 60_000)
+  const passwordResetGlobalLimiter = new RateLimiter(now, 40, 5 * 60_000, 1)
   // Registration performs memory-hard password hashing. Bound both repeated-email abuse and
   // random-email CPU exhaustion; the global ceiling cannot be bypassed with spoofed headers.
   const registrationEmailLimiter = new RateLimiter(now, 5, 15 * 60_000)
@@ -321,7 +343,7 @@ export function createApp(options: ApiOptions) {
     return cors({
       origin: (origin) => (options.corsOrigins.includes(origin) ? origin : null),
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      allowHeaders: ['authorization', 'content-type', 'x-aera-client'],
+      allowHeaders: ['authorization', 'content-type', 'x-aera-client', 'x-aera-device-id'],
       exposeHeaders: ['x-request-id'],
       maxAge: 600,
     })(c, next)
@@ -358,10 +380,18 @@ export function createApp(options: ApiOptions) {
     ),
   )
 
-  const requireUser = async (c: Context<Env>): Promise<string> => {
-    const { userId } = await auth.resolveAccess(bearer(c.req.header('authorization')))
-    c.set('userId', userId)
-    return userId
+  const requireAccess = async (c: Context<Env>) => {
+    const resolved = await auth.resolveAccess(bearer(c.req.header('authorization')))
+    c.set('userId', resolved.userId)
+    return resolved
+  }
+
+  const requireUser = async (c: Context<Env>): Promise<string> => (await requireAccess(c)).userId
+
+  const requireVerifiedUser = async (c: Context<Env>): Promise<string> => {
+    const resolved = await requireAccess(c)
+    if (!resolved.emailVerified) throw new AuthError('EMAIL_NOT_VERIFIED')
+    return resolved.userId
   }
 
   /** Membership is resolved server-side from the session; a workspace id alone grants nothing. */
@@ -369,7 +399,7 @@ export function createApp(options: ApiOptions) {
     c: Context<Env>,
     minRole: WorkspaceRole = 'viewer',
   ): Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }> => {
-    const userId = await requireUser(c)
+    const userId = await requireVerifiedUser(c)
     const workspaceId = c.req.param('workspaceId')
     const membership = (await store.listMemberships(userId)).find(
       (m) => m.workspaceId === workspaceId,
@@ -431,15 +461,20 @@ export function createApp(options: ApiOptions) {
       !registrationEmailLimiter.allow(normalizeEmail(email))
     )
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    const { user, session } = await auth.register(
+    const { user, session, verificationDelivery } = await auth.register(
       {
         email,
         password: stringField(body, 'password', { max: 256 })!,
-        displayName: stringField(body, 'displayName', { max: 120 })!,
+        firstName: stringField(body, 'firstName', { max: 120, optional: true }),
+        lastName: stringField(body, 'lastName', { max: 120, optional: true }),
+        displayName: stringField(body, 'displayName', { max: 120, optional: true }),
       },
-      clientLabel(c),
+      authRequestContext(c),
     )
-    return c.json<AuthSessionDto>(sessionDto(user, session), 201)
+    return c.json<RegistrationResultDto>(
+      { ...sessionDto(user, session), verificationDelivery },
+      201,
+    )
   })
 
   app.post('/auth/login', async (c) => {
@@ -448,8 +483,45 @@ export function createApp(options: ApiOptions) {
     const password = stringField(body, 'password', { max: 256 })!
     if (!loginLimiter.allow(`email:${email.trim().toLowerCase()}`))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    const { user, session } = await auth.login({ email, password }, clientLabel(c))
+    const { user, session } = await auth.login({ email, password }, authRequestContext(c))
     return c.json<AuthSessionDto>(sessionDto(user, session))
+  })
+
+  app.post('/auth/verify-email', async (c) => {
+    const body = await jsonObject(c)
+    const user = await auth.verifyEmail(
+      stringField(body, 'token', { max: 512 })!,
+      authRequestContext(c),
+    )
+    return c.json<VerifyEmailResultDto>({ verified: true, user: userDto(user) })
+  })
+
+  app.post('/auth/verify-email/resend', async (c) => {
+    const userId = await requireUser(c)
+    if (!verificationLimiter.allow(`user:${userId}`))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    await auth.resendEmailVerification(userId, authRequestContext(c))
+    return c.json<AuthAcceptedDto>({ accepted: true }, 202)
+  })
+
+  app.post('/auth/password-reset/request', async (c) => {
+    const body = await jsonObject(c)
+    const email = stringField(body, 'email', { max: 254 })!
+    const key = normalizeEmail(email)
+    if (!passwordResetGlobalLimiter.allow('all') || !passwordResetLimiter.allow(key))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    await auth.requestPasswordReset(email, authRequestContext(c))
+    return c.json<AuthAcceptedDto>({ accepted: true }, 202)
+  })
+
+  app.post('/auth/password-reset/confirm', async (c) => {
+    const body = await jsonObject(c)
+    await auth.confirmPasswordReset(
+      stringField(body, 'token', { max: 512 })!,
+      stringField(body, 'password', { max: 256 })!,
+      authRequestContext(c),
+    )
+    return c.body(null, 204)
   })
 
   app.post('/auth/refresh', async (c) => {
@@ -465,17 +537,43 @@ export function createApp(options: ApiOptions) {
     const user = await auth.store.getUser(options.demoUserId)
     if (!user) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     return c.json<AuthSessionDto>(
-      sessionDto(user, await auth.issueSession(user.id, clientLabel(c))),
+      sessionDto(user, await auth.issueSession(user.id, authRequestContext(c))),
     )
   })
 
   app.post('/auth/logout', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { refreshToken?: unknown }
     const accessToken = bearer(c.req.header('authorization'))
-    await auth.logout({
-      ...(accessToken ? { accessToken } : {}),
-      ...(typeof body.refreshToken === 'string' ? { refreshToken: body.refreshToken } : {}),
+    await auth.logout(
+      {
+        ...(accessToken ? { accessToken } : {}),
+        ...(typeof body.refreshToken === 'string' ? { refreshToken: body.refreshToken } : {}),
+      },
+      authRequestContext(c),
+    )
+    return c.body(null, 204)
+  })
+
+  app.get('/auth/sessions', async (c) => {
+    const resolved = await requireAccess(c)
+    const sessions = await auth.listSessions(resolved.userId)
+    return c.json<AuthSessionsDto>({
+      sessions: sessions.map((session) => ({
+        ...session,
+        current: session.id === resolved.sessionId,
+      })),
     })
+  })
+
+  app.delete('/auth/sessions/:sessionId', async (c) => {
+    const resolved = await requireAccess(c)
+    await auth.revokeSession(resolved.userId, c.req.param('sessionId'), authRequestContext(c))
+    return c.body(null, 204)
+  })
+
+  app.post('/auth/sessions/revoke-others', async (c) => {
+    const resolved = await requireAccess(c)
+    await auth.revokeOtherSessions(resolved.userId, resolved.sessionId, authRequestContext(c))
     return c.body(null, 204)
   })
 
@@ -489,7 +587,17 @@ export function createApp(options: ApiOptions) {
     )
     const user = await auth.store.getUser(userId)
     return c.json<MeDto>({
-      user: { id: userId, email: user?.email ?? null, displayName: user?.displayName ?? userId },
+      user: user
+        ? userDto(user)
+        : {
+            id: userId,
+            email: null,
+            displayName: userId,
+            firstName: userId,
+            lastName: null,
+            emailVerifiedAt: null,
+            status: 'ACTIVE',
+          },
       workspaces,
     })
   })
@@ -501,7 +609,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/workspaces', async (c) => {
-    const userId = await requireUser(c)
+    const userId = await requireVerifiedUser(c)
     const body = await jsonObject(c)
     const name = stringField(body, 'name', { max: 120 })!.trim()
     const baseCurrency = stringField(body, 'baseCurrency', { max: 16 })!.toUpperCase()
