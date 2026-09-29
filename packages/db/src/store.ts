@@ -16,6 +16,9 @@ import {
   type OnboardingProgress,
   type SourceAuthorityPolicy,
   type SyncJob,
+  type TrialClaimInput,
+  type TrialClaimResult,
+  type TrialGrant,
   type Workspace,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
@@ -324,6 +327,82 @@ export class DrizzleTenantStore implements TenantStore {
       joinedAt: r.joinedAt,
       createdAt: r.createdAt,
     }))
+  }
+
+  async listWorkspaceMemberships(workspaceId: string): Promise<WorkspaceMembership[]> {
+    const rows = await this.db
+      .select()
+      .from(s.workspaceMemberships)
+      .where(eq(s.workspaceMemberships.workspaceId, workspaceId))
+    return rows.map((r) => ({
+      id: r.id,
+      workspaceId: r.workspaceId,
+      userId: r.userId,
+      role: r.role,
+      status: r.status,
+      invitedAt: r.invitedAt,
+      joinedAt: r.joinedAt,
+      createdAt: r.createdAt,
+    }))
+  }
+
+  async claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult> {
+    return this.db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(s.trialGrants)
+        .values({ ...input, endedAt: null })
+        .onConflictDoNothing()
+        .returning()
+      if (created) return { outcome: 'CREATED', grant: trialGrant(created) }
+
+      const [byWorkspace] = await tx
+        .select()
+        .from(s.trialGrants)
+        .where(eq(s.trialGrants.workspaceId, input.workspaceId))
+        .limit(1)
+      if (byWorkspace)
+        return { outcome: 'EXISTING_WORKSPACE', grant: trialGrant(byWorkspace) }
+
+      const [byUser] = await tx
+        .select()
+        .from(s.trialGrants)
+        .where(eq(s.trialGrants.userId, input.userId))
+        .limit(1)
+      if (byUser) return { outcome: 'USER_ALREADY_USED', grant: trialGrant(byUser) }
+      throw new Error('Trial grant conflict could not be resolved')
+    })
+  }
+
+  async getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(s.trialGrants)
+      .where(eq(s.trialGrants.workspaceId, workspaceId))
+      .limit(1)
+    return row ? trialGrant(row) : undefined
+  }
+
+  async getTrialGrantForUser(userId: string): Promise<TrialGrant | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(s.trialGrants)
+      .where(eq(s.trialGrants.userId, userId))
+      .limit(1)
+    return row ? trialGrant(row) : undefined
+  }
+
+  async markTrialEnded(workspaceId: string, endedAt: string): Promise<boolean> {
+    const rows = await this.db
+      .update(s.trialGrants)
+      .set({ endedAt })
+      .where(
+        and(
+          eq(s.trialGrants.workspaceId, workspaceId),
+          isNull(s.trialGrants.endedAt),
+        ),
+      )
+      .returning({ id: s.trialGrants.id })
+    return rows.length > 0
   }
 
   async listWorkspaceIds(): Promise<string[]> {
@@ -1131,6 +1210,21 @@ function mappingRow(
     fieldMaps: profile.fieldMaps ?? {},
     createdBy: profile.createdBy,
     createdAt: profile.createdAt,
+  }
+}
+
+type TrialGrantRow = typeof s.trialGrants.$inferSelect
+
+function trialGrant(row: TrialGrantRow): TrialGrant {
+  return {
+    id: row.id,
+    userId: row.userId,
+    workspaceId: row.workspaceId,
+    startedAt: iso(row.startedAt),
+    endsAt: iso(row.endsAt),
+    endedAt: isoOrNull(row.endedAt),
+    source: row.source,
+    createdAt: iso(row.createdAt),
   }
 }
 
