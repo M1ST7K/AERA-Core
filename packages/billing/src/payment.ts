@@ -189,7 +189,10 @@ export class PaymentService {
       selected.price.id,
       input.at,
     )
-    if (existing) return existing
+    if (existing) {
+      if (existing.status === 'REDIRECTED') return existing
+      throw new PaymentConflictError('Checkout creation is already in progress')
+    }
 
     const createdAt = input.at.toISOString()
     let attempt: CheckoutAttempt = {
@@ -209,7 +212,18 @@ export class PaymentService {
       completedAt: null,
       failureCode: null,
     }
-    await this.repo.saveCheckoutAttempt(attempt)
+    try {
+      await this.repo.saveCheckoutAttempt(attempt)
+    } catch (error) {
+      const winner = await this.repo.findOpenCheckout(
+        input.workspaceId,
+        selected.price.id,
+        input.at,
+      )
+      if (winner?.status === 'REDIRECTED') return winner
+      if (winner) throw new PaymentConflictError('Checkout creation is already in progress')
+      throw error
+    }
 
     try {
       const session = await this.provider.createCheckout({
