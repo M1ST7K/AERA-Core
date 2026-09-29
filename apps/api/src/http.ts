@@ -5,7 +5,7 @@ import type { Context } from 'hono'
 
 export type Env = { Variables: { requestId: string; userId: string } }
 
-export type HttpStatus = 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 502
+export type HttpStatus = 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 502 | 503
 
 export class HttpError extends Error {
   constructor(
