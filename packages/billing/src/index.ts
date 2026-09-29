@@ -119,14 +119,13 @@ export class BillingFoundationService {
   }): Promise<IntegrationSlot[]> {
     if (input.item.type !== 'CRM_SLOT') throw new Error('Only CRM_SLOT items materialize slots')
     assertSubscriptionItemQuantity(input.item.type, input.item.quantity)
-    await this.repo.saveSubscriptionItem(input.item)
-
     const all = await this.repo.listIntegrationSlots(input.item.workspaceId)
     const belonging = all.filter((slot) => slot.subscriptionItemId === input.item.id)
     const occupied = belonging.filter((slot) => slot.status === 'OCCUPIED')
     if (occupied.length > input.item.quantity)
       throw new Error('Cannot reduce CRM slot quantity below occupied integrations')
 
+    await this.repo.saveSubscriptionItem(input.item)
     let enabled = belonging.filter((slot) => slot.status !== 'SUSPENDED')
     const suspended = belonging.filter((slot) => slot.status === 'SUSPENDED')
 
