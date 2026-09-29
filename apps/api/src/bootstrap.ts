@@ -17,6 +17,7 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
+import { ResendAuthDelivery, type ResendAuthDeliveryConfig } from './auth-delivery'
 
 export type BootstrapOptions = {
   now?: () => Date
@@ -67,6 +68,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     updatedAt: demoAt,
     disabledAt: null,
   })
+  const authDelivery = options.authDelivery ?? new ResendAuthDelivery(config.auth.email)
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
@@ -124,7 +126,11 @@ export type ProductionApiConfig = {
   credentialsKeyBase64: string
   securityHashKeyBase64: string
   corsOrigins: readonly string[]
-  auth: { provider: 'password'; registrationOpen: boolean }
+  auth: {
+    provider: 'password'
+    registrationOpen: boolean
+    email: ResendAuthDeliveryConfig
+  }
   restEgress: EgressPolicy
 }
 
@@ -164,7 +170,7 @@ export async function bootstrapProductionApi(
       now,
       registrationOpen: config.auth.registrationOpen,
       securityHashKey: Buffer.from(config.securityHashKeyBase64, 'base64'),
-      ...(options.authDelivery ? { delivery: options.authDelivery } : {}),
+      delivery: authDelivery,
     },
   )
   const app = createApp({

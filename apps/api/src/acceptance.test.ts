@@ -176,7 +176,15 @@ beforeAll(async () => {
     credentialsKeyBase64: KEY,
     securityHashKeyBase64: SECURITY_KEY,
     corsOrigins: ['tauri://localhost'],
-    auth: { provider: 'password', registrationOpen: true },
+    auth: {
+      provider: 'password',
+      registrationOpen: true,
+      email: {
+        apiKey: 're_test',
+        from: 'AERA <auth@example.com>',
+        publicAppUrl: 'https://app.example.com',
+      },
+    },
     // The fixtures run on loopback, so the operator allowlists exactly these two endpoints.
     restEgress: { allowlist: [`127.0.0.1:${crm.port}`, `127.0.0.1:${payments.port}`] },
   }

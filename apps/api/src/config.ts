@@ -122,6 +122,24 @@ export function loadApiConfig(env: Env): ApiConfig {
   if (!registration) throw missing('AERA_AUTH_REGISTRATION')
   if (registration !== 'open' && registration !== 'closed')
     throw new ConfigError('AERA_AUTH_REGISTRATION must be "open" or "closed"')
+  const emailProvider = env['AERA_AUTH_EMAIL_PROVIDER']
+  if (!emailProvider) throw missing('AERA_AUTH_EMAIL_PROVIDER')
+  if (emailProvider !== 'resend')
+    throw new ConfigError(`AERA_AUTH_EMAIL_PROVIDER "${emailProvider}" is not supported`)
+  const emailApiKey = env['AERA_RESEND_API_KEY']
+  if (!emailApiKey) throw missing('AERA_RESEND_API_KEY')
+  const emailFrom = env['AERA_AUTH_EMAIL_FROM']?.trim()
+  if (!emailFrom) throw missing('AERA_AUTH_EMAIL_FROM')
+  const publicAppUrl = env['AERA_PUBLIC_APP_URL']?.trim()
+  if (!publicAppUrl) throw missing('AERA_PUBLIC_APP_URL')
+  let parsedPublicAppUrl: URL
+  try {
+    parsedPublicAppUrl = new URL(publicAppUrl)
+  } catch {
+    throw new ConfigError('AERA_PUBLIC_APP_URL must be an absolute HTTPS origin')
+  }
+  if (parsedPublicAppUrl.protocol !== 'https:' || parsedPublicAppUrl.origin !== publicAppUrl)
+    throw new ConfigError('AERA_PUBLIC_APP_URL must be an absolute HTTPS origin')
   const rawOrigins = env['AERA_API_CORS_ORIGINS']
   if (!rawOrigins) throw missing('AERA_API_CORS_ORIGINS')
   const corsOrigins = origins(rawOrigins)
@@ -134,7 +152,15 @@ export function loadApiConfig(env: Env): ApiConfig {
       credentialsKeyBase64,
       securityHashKeyBase64,
       corsOrigins,
-      auth: { provider, registrationOpen: registration === 'open' },
+      auth: {
+        provider,
+        registrationOpen: registration === 'open',
+        email: {
+          apiKey: emailApiKey,
+          from: emailFrom,
+          publicAppUrl,
+        },
+      },
       restEgress,
     },
     buildSha: commitSha,

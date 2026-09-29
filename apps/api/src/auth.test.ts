@@ -22,7 +22,15 @@ const CONFIG: ProductionApiConfig = {
   credentialsKeyBase64: KEY,
   securityHashKeyBase64: SECURITY_KEY,
   corsOrigins: ['tauri://localhost'],
-  auth: { provider: 'password', registrationOpen: true },
+  auth: {
+    provider: 'password',
+    registrationOpen: true,
+    email: {
+      apiKey: 're_test',
+      from: 'AERA <auth@example.com>',
+      publicAppUrl: 'https://app.example.com',
+    },
+  },
   restEgress: { allowlist: [] },
 }
 
@@ -126,6 +134,10 @@ describe('production composition', () => {
       AERA_SECURITY_HASH_KEY: SECURITY_KEY,
       AERA_AUTH_PROVIDER: 'password',
       AERA_AUTH_REGISTRATION: 'open',
+      AERA_AUTH_EMAIL_PROVIDER: 'resend',
+      AERA_RESEND_API_KEY: 're_test',
+      AERA_AUTH_EMAIL_FROM: 'AERA <auth@example.com>',
+      AERA_PUBLIC_APP_URL: 'https://app.example.com',
       AERA_API_CORS_ORIGINS: 'tauri://localhost,https://tauri.localhost',
     }
     const traced = loadApiConfig({ ...complete, AERA_BUILD_SHA: 'ABCDEF1234567' })
@@ -145,6 +157,12 @@ describe('production composition', () => {
       loadApiConfig({ ...complete, AERA_SECURITY_HASH_KEY: complete.AERA_CREDENTIALS_KEY }),
     ).toThrow(/independent/)
     expect(() => loadApiConfig({ ...complete, AERA_AUTH_PROVIDER: 'demo' })).toThrow(ConfigError)
+    expect(() => loadApiConfig({ ...complete, AERA_AUTH_EMAIL_PROVIDER: 'smtp' })).toThrow(
+      ConfigError,
+    )
+    expect(() => loadApiConfig({ ...complete, AERA_PUBLIC_APP_URL: 'http://app.example.com' })).toThrow(
+      /HTTPS origin/,
+    )
     expect(() => loadApiConfig({ ...complete, AERA_API_CORS_ORIGINS: '*' })).toThrow(ConfigError)
     expect(() => loadApiConfig({ AERA_ENV: 'staging' })).toThrow(/Unknown AERA_ENV/)
     expect(() => loadApiConfig({ ...complete, AERA_REST_EGRESS_ALLOWLIST: '*' })).toThrow(
