@@ -36,6 +36,7 @@ function checkout(row: typeof s.checkoutAttempts.$inferSelect): CheckoutAttempt 
 function webhook(row: typeof s.paymentWebhookEvents.$inferSelect): PaymentWebhookEvent {
   return {
     id: row.id,
+    workspaceId: row.workspaceId,
     provider: row.provider,
     providerEventId: row.providerEventId,
     type: row.type,
@@ -150,10 +151,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
   async recordWebhook(value: PaymentWebhookEvent) {
     await this.db
       .insert(s.paymentWebhookEvents)
-      .values({
-        ...value,
-        workspaceId: String(value.payload['workspaceId'] ?? ''),
-      })
+      .values(value)
       .onConflictDoNothing({ target: s.paymentWebhookEvents.providerEventId })
     const [row] = await this.db
       .select()
