@@ -93,6 +93,36 @@ describe('PostgreSQL entitlement grants', () => {
     expect(resolved.values['history.days']).toBe(90)
   })
 
+  it('upserts a replayed source grant without creating duplicates', async () => {
+    await repo.saveGrant(
+      grant({
+        id: 'ent_grant_replay_a',
+        key: 'team.maxMembers',
+        value: 5,
+        sourceType: 'PLAN',
+        sourceId: 'subscription_1',
+      }),
+    )
+    await repo.saveGrant(
+      grant({
+        id: 'ent_grant_replay_b',
+        key: 'team.maxMembers',
+        value: 8,
+        sourceType: 'PLAN',
+        sourceId: 'subscription_1',
+      }),
+    )
+
+    const matching = (await repo.listGrants('ent_ws_1')).filter(
+      (candidate) =>
+        candidate.key === 'team.maxMembers' &&
+        candidate.sourceType === 'PLAN' &&
+        candidate.sourceId === 'subscription_1',
+    )
+    expect(matching).toHaveLength(1)
+    expect(matching[0]?.value).toBe(8)
+  })
+
   it('keeps grant identity tenant-scoped', async () => {
     await expect(
       repo.saveGrant(
