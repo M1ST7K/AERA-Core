@@ -33,6 +33,7 @@ export type WebhookEventStatus = (typeof WEBHOOK_EVENT_STATUSES)[number]
 
 export type PaymentWebhookEvent = {
   id: string
+  workspaceId: string
   provider: string
   providerEventId: string
   type: string
