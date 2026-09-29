@@ -398,6 +398,7 @@ export const paymentWebhookEvents = pgTable(
     type: text('type').notNull(),
     payload: jsonb('payload').notNull(),
     receivedAt: tstz('received_at').notNull(),
+    processingStartedAt: tstz('processing_started_at'),
     processedAt: tstz('processed_at'),
     status: paymentWebhookStatus('status').notNull(),
     error: text('error'),
@@ -439,6 +440,28 @@ export const payments = pgTable(
       'payments_refund_range',
       sql`${t.refundedMinor} >= 0 and ${t.refundedMinor} <= ${t.amountMinor}`,
     ),
+  ],
+)
+
+export const paymentRefunds = pgTable(
+  'payment_refunds',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    paymentId: text('payment_id')
+      .notNull()
+      .references(() => payments.id, { onDelete: 'restrict' }),
+    providerEventId: text('provider_event_id').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    occurredAt: tstz('occurred_at').notNull(),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('payment_refunds_provider_event_unique').on(t.providerEventId),
+    index('payment_refunds_payment_idx').on(t.workspaceId, t.paymentId, t.occurredAt),
+    check('payment_refunds_amount_positive', sql`${t.amountMinor} > 0`),
   ],
 )
 
@@ -970,6 +993,7 @@ export const TENANT_TABLES = [
   checkoutAttempts,
   paymentWebhookEvents,
   payments,
+  paymentRefunds,
   billingInvoices,
   paymentAttempts,
   subscriptions,
