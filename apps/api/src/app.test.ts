@@ -161,7 +161,22 @@ describe('api: auth and tenancy', () => {
     expect(bootstrap.membership?.joinedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
     expect(bootstrap.membership?.permissions).toContain('billing.manage')
     expect(bootstrap.membership?.permissions).toContain('integrations.manage')
-    expect(bootstrap.entitlements?.maxBusinessConnections).toBeGreaterThan(0)
+    expect(bootstrap.entitlements?.accessMode).toBe('FULL')
+    expect(bootstrap.entitlements?.values['crm.integrations.max']).toBeGreaterThan(0)
+  })
+
+  it('exposes the same effective entitlements through /me/entitlements', async () => {
+    const response = await get(`/me/entitlements?workspaceId=${DEMO_WORKSPACE_ID}`)
+    expect(response.status).toBe(200)
+    const snapshot = await response.json()
+    expect(snapshot).toMatchObject({
+      accessMode: 'FULL',
+      values: {
+        'analytics.dashboard': true,
+        'crm.integrations.max': MVP_ENTITLEMENTS.maxBusinessConnections,
+        'history.days': MVP_ENTITLEMENTS.historyDays,
+      },
+    })
   })
 
   it('a workspace id without membership grants nothing', async () => {
