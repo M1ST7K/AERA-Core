@@ -76,7 +76,7 @@ CREATE UNIQUE INDEX "checkout_attempts_provider_session_unique"
 ON "checkout_attempts" USING btree ("provider_session_id");
 --> statement-breakpoint
 CREATE UNIQUE INDEX "checkout_attempts_one_open_idx"
-ON "checkout_attempts" USING btree ("workspace_id", "plan_price_id")
+ON "checkout_attempts" USING btree ("workspace_id")
 WHERE "status" in ('CREATED', 'REDIRECTED');
 --> statement-breakpoint
 
