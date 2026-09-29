@@ -491,10 +491,11 @@ export class PaymentService {
     })
   }
 
-  private async invoiceFor(invoice: BillingInvoice): Promise<BillingInvoice> {
+  private async invoiceFor(invoice: Omit<BillingInvoice, 'id'>): Promise<BillingInvoice> {
     const existing = await this.repo.getInvoiceByProviderId(invoice.providerInvoiceId)
-    const next = existing ? { ...invoice, id: existing.id, createdAt: existing.createdAt } : invoice
-    if (!existing && invoice.id.length === 0) next.id = this.ids.invoice()
+    const next: BillingInvoice = existing
+      ? { ...invoice, id: existing.id, createdAt: existing.createdAt }
+      : { ...invoice, id: this.ids.invoice() }
     await this.repo.saveInvoice(next)
     return next
   }
@@ -508,15 +509,14 @@ export class MemoryPaymentRepository implements PaymentRepository {
   private readonly attempts = new Map<string, PaymentAttempt>()
 
   async findOpenCheckout(workspaceId: string, planPriceId: string, at: Date) {
-    return (
-      [...this.checkouts.values()].find(
+    const found = [...this.checkouts.values()].find(
         (checkout) =>
           checkout.workspaceId === workspaceId &&
           checkout.planPriceId === planPriceId &&
           (checkout.status === 'CREATED' || checkout.status === 'REDIRECTED') &&
           (checkout.expiresAt === null || Date.parse(checkout.expiresAt) > at.getTime()),
-      ) ?? null
-    )
+      )
+    return found ? structuredClone(found) : null
   }
 
   async getCheckoutAttempt(id: string) {
