@@ -2,6 +2,7 @@ import {
   BOOLEAN_ENTITLEMENT_KEYS,
   NUMBER_ENTITLEMENT_KEYS,
   SAFE_ENTITLEMENT_DEFAULTS,
+  legacyWorkspaceEntitlements,
   type AccessMode,
   type AccessModeInput,
   type BooleanEntitlementKey,
@@ -10,6 +11,9 @@ import {
   type EntitlementKey,
   type EntitlementSourceType,
   type NumberEntitlementKey,
+  type SubscriptionStatus,
+  type TrialStatus,
+  type Workspace,
 } from '@aera/domain'
 
 const SOURCE_PRIORITY: Record<EntitlementSourceType, number> = {
@@ -141,4 +145,58 @@ export function requireWithinLimit(
 export function requireWriteAccess(mode: AccessMode): void {
   if (mode !== 'FULL')
     throw new EntitlementDeniedError('accessMode', 'WRITE_ACCESS_REQUIRED')
+}
+
+export interface EntitlementRepository {
+  listGrants(workspaceId: string): Promise<EntitlementGrant[]>
+  saveGrant(grant: EntitlementGrant): Promise<void>
+}
+
+export type EntitlementSnapshot = {
+  accessMode: AccessMode
+  values: EffectiveEntitlements
+}
+
+export class EntitlementService {
+  constructor(private readonly repo: EntitlementRepository) {}
+
+  async resolve(input: {
+    workspace: Workspace
+    trialStatus: TrialStatus
+    subscriptionStatus: SubscriptionStatus | null
+    at: Date
+  }): Promise<EntitlementSnapshot> {
+    const grants = await this.repo.listGrants(input.workspace.id)
+    const effective = resolveEntitlements(
+      grants,
+      input.at,
+      legacyWorkspaceEntitlements(input.workspace.entitlements),
+    )
+    return {
+      accessMode: resolveAccessMode({
+        workspaceStatus: input.workspace.status ?? 'active',
+        trialStatus: input.trialStatus,
+        subscriptionStatus: input.subscriptionStatus,
+        commerciallyExempt: input.workspace.isDemo,
+      }),
+      values: effective.values,
+    }
+  }
+}
+
+export class MemoryEntitlementRepository implements EntitlementRepository {
+  private readonly grants = new Map<string, EntitlementGrant>()
+
+  async listGrants(workspaceId: string): Promise<EntitlementGrant[]> {
+    return [...this.grants.values()]
+      .filter((grant) => grant.workspaceId === workspaceId)
+      .map((grant) => structuredClone(grant))
+  }
+
+  async saveGrant(grant: EntitlementGrant): Promise<void> {
+    const existing = this.grants.get(grant.id)
+    if (existing && existing.workspaceId !== grant.workspaceId)
+      throw new Error('Cross-workspace entitlement grant mutation rejected')
+    this.grants.set(grant.id, structuredClone(grant))
+  }
 }
