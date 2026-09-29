@@ -668,9 +668,13 @@ export function createApp(options: ApiOptions) {
       organizations,
       organization: workspaceSummary(workspace, selectedMembership.role),
       membership: {
+        id: selectedMembership.id,
         workspaceId: selectedMembership.workspaceId,
         userId: selectedMembership.userId,
         role: selectedMembership.role,
+        status: selectedMembership.status,
+        invitedAt: selectedMembership.invitedAt,
+        joinedAt: selectedMembership.joinedAt,
         permissions: [...workspacePermissionsForRole(selectedMembership.role)],
       },
       entitlements: { ...workspace.entitlements },
