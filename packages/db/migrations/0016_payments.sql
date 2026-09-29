@@ -146,6 +146,34 @@ ON "payments" USING btree ("provider_payment_id");
 CREATE INDEX "payments_workspace_idx" ON "payments" USING btree ("workspace_id", "created_at");
 --> statement-breakpoint
 
+CREATE TABLE "payment_refunds" (
+  "id" text PRIMARY KEY NOT NULL,
+  "workspace_id" text NOT NULL,
+  "payment_id" text NOT NULL,
+  "provider_event_id" text NOT NULL,
+  "amount_minor" integer NOT NULL,
+  "occurred_at" timestamp with time zone NOT NULL,
+  "created_at" timestamp with time zone NOT NULL,
+  CONSTRAINT "payment_refunds_amount_positive" CHECK ("payment_refunds"."amount_minor" > 0)
+);
+--> statement-breakpoint
+ALTER TABLE "payment_refunds"
+ADD CONSTRAINT "payment_refunds_workspace_id_workspaces_id_fk"
+FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id")
+ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "payment_refunds"
+ADD CONSTRAINT "payment_refunds_payment_id_payments_id_fk"
+FOREIGN KEY ("payment_id") REFERENCES "public"."payments"("id")
+ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+CREATE UNIQUE INDEX "payment_refunds_provider_event_unique"
+ON "payment_refunds" USING btree ("provider_event_id");
+--> statement-breakpoint
+CREATE INDEX "payment_refunds_payment_idx"
+ON "payment_refunds" USING btree ("workspace_id", "payment_id", "occurred_at");
+--> statement-breakpoint
+
 CREATE TABLE "billing_invoices" (
   "id" text PRIMARY KEY NOT NULL,
   "workspace_id" text NOT NULL,
