@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { BillingFoundationService } from '@aera/billing'
+import {
+  BillingFoundationService,
+  canonicalMemoryBillingRepository,
+  MemoryPaymentRepository,
+  PaymentService,
+  type PaymentProvider,
+  unconfiguredPaymentProvider,
+} from '@aera/billing'
 import { EntitlementService } from '@aera/entitlements'
 import {
   AuthService,
@@ -15,6 +22,7 @@ import {
   DrizzleAuthStore,
   DrizzleBillingRepository,
   DrizzleEntitlementRepository,
+  DrizzlePaymentRepository,
   DrizzleTenantStore,
   type AeraDatabase,
 } from '@aera/db'
@@ -42,6 +50,8 @@ export type BootstrapOptions = {
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
   authDelivery?: AuthDelivery
+  paymentProvider?: PaymentProvider
+  paymentReturnUrl?: string
 }
 
 /**
@@ -78,6 +88,23 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     updatedAt: demoAt,
     disabledAt: null,
   })
+  const billing = new BillingFoundationService(canonicalMemoryBillingRepository(), {
+    subscription: () => `sub_${randomUUID()}`,
+    item: () => `item_${randomUUID()}`,
+    slot: () => `slot_${randomUUID()}`,
+  })
+  const payments = new PaymentService(
+    new MemoryPaymentRepository(),
+    billing,
+    options.paymentProvider ?? unconfiguredPaymentProvider,
+    {
+      checkout: () => `checkout_${randomUUID()}`,
+      webhook: () => `payment_event_${randomUUID()}`,
+      payment: () => `payment_${randomUUID()}`,
+      invoice: () => `invoice_${randomUUID()}`,
+      paymentAttempt: () => `payment_attempt_${randomUUID()}`,
+    },
+  )
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
@@ -110,6 +137,9 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const app = createApp({
     runtime,
     auth,
+    billing,
+    payments,
+    ...(options.paymentReturnUrl ? { paymentReturnUrl: options.paymentReturnUrl } : {}),
     now,
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     trackingSites: new Map([
@@ -127,7 +157,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
   })
-  return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
+  return { app, runtime, auth, billing, payments, registry, dataset, syncIdle: () => drain }
 }
 
 export type ProductionApiConfig = {
@@ -157,6 +187,7 @@ export async function bootstrapProductionApi(
     /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
     database?: { db: AeraDatabase; close: () => Promise<void> }
     authDelivery?: AuthDelivery
+    paymentProvider?: PaymentProvider
   } = {},
 ) {
   const now = options.now ?? (() => new Date())
@@ -172,7 +203,21 @@ export async function bootstrapProductionApi(
   })
   const billing = new BillingFoundationService(new DrizzleBillingRepository(pg.db), {
     subscription: () => `sub_${randomUUID()}`,
+    item: () => `item_${randomUUID()}`,
+    slot: () => `slot_${randomUUID()}`,
   })
+  const payments = new PaymentService(
+    new DrizzlePaymentRepository(pg.db),
+    billing,
+    options.paymentProvider ?? unconfiguredPaymentProvider,
+    {
+      checkout: () => `checkout_${randomUUID()}`,
+      webhook: () => `payment_event_${randomUUID()}`,
+      payment: () => `payment_${randomUUID()}`,
+      invoice: () => `invoice_${randomUUID()}`,
+      paymentAttempt: () => `payment_attempt_${randomUUID()}`,
+    },
+  )
   const entitlements = new EntitlementService(new DrizzleEntitlementRepository(pg.db))
   const authDelivery = options.authDelivery ?? new ResendAuthDelivery(config.auth.email)
   const auth = new AuthService(
@@ -192,6 +237,8 @@ export async function bootstrapProductionApi(
     runtime,
     auth,
     billing,
+    payments,
+    paymentReturnUrl: `${config.auth.email.publicAppUrl}/billing/result`,
     entitlements,
     now,
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
@@ -202,5 +249,5 @@ export async function bootstrapProductionApi(
     webProxyKey: Buffer.from(config.webProxyKeyBase64, 'base64'),
     restEgress: config.restEgress,
   })
-  return { app, runtime, auth, registry, close: pg.close }
+  return { app, runtime, auth, billing, payments, registry, close: pg.close }
 }
