@@ -4,7 +4,9 @@ import {
   assertBusinessSourceSlotAvailable,
   dataQualityIssueKey,
   externalReferenceKey,
+  initialOnboardingProgress,
   nextBusinessConnectionPosition,
+  reduceOnboarding,
   type AuditEntry,
   type CanonicalRecord,
   type Connection,
@@ -12,6 +14,8 @@ import {
   type DashboardLayout,
   type DataQualityIssue,
   type MappingProfile,
+  type OnboardingEvent,
+  type OnboardingProgress,
   type ProviderRef,
   type SourceAuthorityPolicy,
   type SyncJob,
@@ -165,6 +169,8 @@ export interface WorkspaceRepository {
   getWorkspace(): Promise<Workspace>
   /** Only display name and planning settings; entitlements and demo flag are immutable here. */
   updateWorkspace(patch: WorkspaceSettingsPatch): Promise<Workspace>
+  getOnboarding(): Promise<OnboardingProgress>
+  advanceOnboarding(event: OnboardingEvent, at: string): Promise<OnboardingProgress>
 
   getDashboardLayout(userId: string, dashboardId: string): Promise<DashboardLayout | undefined>
   saveDashboardLayout(userId: string, layout: DashboardLayout): Promise<DashboardLayout>
@@ -259,6 +265,7 @@ export interface TenantStore {
 
 type WorkspaceData = {
   workspace: Workspace
+  onboarding: OnboardingProgress
   connections: Map<string, Connection>
   credentials: Map<string, StoredConnectorCredential>
   mappings: Map<string, MappingProfile[]>
@@ -296,8 +303,10 @@ export class MemoryTenantStore implements TenantStore {
 
   async createWorkspace(workspace: Workspace): Promise<void> {
     if (this.data.has(workspace.id)) throw new Error(`Workspace ${workspace.id} exists`)
+    const at = new Date().toISOString()
     this.data.set(workspace.id, {
       workspace: clone({ ...workspace, status: workspace.status ?? 'active' }),
+      onboarding: initialOnboardingProgress(workspace.id, at),
       connections: new Map(),
       credentials: new Map(),
       mappings: new Map(),
@@ -389,6 +398,11 @@ export class MemoryTenantStore implements TenantStore {
             : {}),
         }
         return clone(d.workspace)
+      },
+      getOnboarding: async () => clone(d.onboarding),
+      advanceOnboarding: async (event, at) => {
+        d.onboarding = reduceOnboarding(d.onboarding, event, at)
+        return clone(d.onboarding)
       },
       getDashboardLayout: async (userId, dashboardId) => {
         const layout = d.dashboardLayouts.get(`${userId}:${dashboardId}`)

@@ -12,3 +12,5 @@ export * from './identity'
 export * from './records'
 export * from './audit'
 export * from './dashboard-layout'
+
+export * from './onboarding'
