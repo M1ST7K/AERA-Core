@@ -107,17 +107,14 @@ export class DrizzleBillingRepository implements BillingRepository {
     const [existing] = await this.db
       .select({ id: s.subscriptions.id, workspaceId: s.subscriptions.workspaceId })
       .from(s.subscriptions)
-      .where(eq(s.subscriptions.id, value.id))
+      .where(eq(s.subscriptions.workspaceId, value.workspaceId))
       .limit(1)
-    if (existing && existing.workspaceId !== value.workspaceId)
-      throw new Error('Cross-workspace subscription mutation rejected')
 
-    await this.db
-      .insert(s.subscriptions)
-      .values(value)
-      .onConflictDoUpdate({
-        target: s.subscriptions.id,
-        set: {
+    if (existing) {
+      if (existing.id !== value.id) return
+      await this.db
+        .update(s.subscriptions)
+        .set({
           planId: value.planId,
           status: value.status,
           currentPeriodStart: value.currentPeriodStart,
@@ -129,8 +126,20 @@ export class DrizzleBillingRepository implements BillingRepository {
           providerCustomerId: value.providerCustomerId,
           providerSubscriptionId: value.providerSubscriptionId,
           updatedAt: value.updatedAt,
-        },
-      })
+        })
+        .where(
+          and(
+            eq(s.subscriptions.id, value.id),
+            eq(s.subscriptions.workspaceId, value.workspaceId),
+          ),
+        )
+      return
+    }
+
+    await this.db
+      .insert(s.subscriptions)
+      .values(value)
+      .onConflictDoNothing({ target: s.subscriptions.workspaceId })
   }
 
   async listSubscriptionItems(workspaceId: string): Promise<SubscriptionItem[]> {
