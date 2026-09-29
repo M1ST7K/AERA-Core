@@ -334,22 +334,23 @@ export class MemoryTenantStore implements TenantStore {
         item.workspaceId === membership.workspaceId && item.userId === membership.userId,
     )
     const existing = index === -1 ? undefined : this.memberships[index]
-    const createdAt = membership.createdAt ?? existing?.createdAt ?? new Date().toISOString()
+    const now = new Date().toISOString()
+    const createdAt = existing?.createdAt ?? membership.createdAt ?? now
     const status = membership.status ?? existing?.status ?? 'active'
     const normalized: WorkspaceMembership = {
-      id: membership.id ?? existing?.id ?? `mem_${randomUUID()}`,
+      id: existing?.id ?? membership.id ?? `mem_${randomUUID()}`,
       workspaceId: membership.workspaceId,
       userId: membership.userId,
       role: membership.role,
       status,
       invitedAt:
-        membership.invitedAt ??
         existing?.invitedAt ??
-        (status === 'invited' ? createdAt : null),
+        membership.invitedAt ??
+        (status === 'invited' ? now : null),
       joinedAt:
-        membership.joinedAt ??
         existing?.joinedAt ??
-        (status === 'active' ? createdAt : null),
+        membership.joinedAt ??
+        (status === 'active' ? now : null),
       createdAt,
     }
     if (index === -1) this.memberships.push(normalized)
