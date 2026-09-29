@@ -427,12 +427,15 @@ export function createApp(options: ApiOptions) {
     repo: WorkspaceRepository,
   ): Promise<OnboardingProgressDto> => {
     let progress = await repo.getOnboarding()
-    if (progress.currentStep === 'SYNCING' && !progress.initialSyncCompleted) {
+    if (!progress.initialSyncCompleted) {
       const initialSucceeded = (await repo.listSyncJobs()).some(
         (job) => job.kind === 'initial' && job.state === 'succeeded',
       )
       if (initialSucceeded)
-        progress = await repo.advanceOnboarding('INITIAL_SYNC_SUCCEEDED', now().toISOString())
+        progress = await repo.advanceOnboarding(
+          { type: 'INITIAL_SYNC_SUCCEEDED' },
+          now().toISOString(),
+        )
     }
     return progress
   }
