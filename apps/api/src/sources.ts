@@ -56,6 +56,8 @@ export type SourceRouteDeps = {
     c: Context<Env>,
     permission: WorkspacePermission,
   ) => Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }>
+  /** Server-resolved entitlement limit; never taken from request payload. */
+  businessConnectionLimit: (repo: WorkspaceRepository) => Promise<number>
   onSyncEnqueued?: (workspaceId: string) => void
 }
 
@@ -283,6 +285,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const secrets = parseRestSecrets(draft.config.auth, body['secrets'])
     if (!secrets.ok)
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', secrets.errors)
+    const maxBusinessConnections = await deps.businessConnectionLimit(repo)
     let connection: Connection
     try {
       connection = await runtime.addConnection(repo, {
@@ -296,6 +299,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         category: 'custom_api',
         credentials: secretsForVault(secrets.value),
         actorId: c.get('userId'),
+        maxBusinessConnections,
         config: draft.config as unknown as Record<string, unknown>,
         mapping: {
           statusMaps: draft.statusMaps,
