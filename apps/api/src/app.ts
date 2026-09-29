@@ -752,6 +752,64 @@ export function createApp(options: ApiOptions) {
     })
   })
 
+  app.post('/workspaces/:workspaceId/billing/checkout', async (c) => {
+    const { repo } = await access(c, 'billing.manage')
+    const workspace = await repo.getWorkspace()
+    if (workspace.isDemo) throw new PaymentConflictError('Demo workspace is billing-exempt')
+    if (!options.paymentReturnUrl) throw new PaymentProviderUnavailableError()
+
+    const body = await jsonObject(c)
+    const rawPlanCode = stringField(body, 'planCode', { max: 32 })!.toUpperCase()
+    if (!PLAN_CODES.includes(rawPlanCode as CreateCheckoutDto['planCode']))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        planCode: 'INVALID',
+      })
+    const request: CreateCheckoutDto = {
+      planCode: rawPlanCode as CreateCheckoutDto['planCode'],
+    }
+    const attempt = await payments.createCheckout({
+      workspaceId: repo.workspaceId,
+      actorUserId: c.get('userId'),
+      planCode: request.planCode,
+      returnUrl: options.paymentReturnUrl,
+      at: now(),
+    })
+    return c.json<CheckoutAttemptDto>(checkoutDto(attempt), 201)
+  })
+
+  app.get('/workspaces/:workspaceId/billing/checkout/:checkoutId/status', async (c) => {
+    const { repo } = await access(c, 'billing.manage')
+    return c.json<CheckoutAttemptDto>(
+      checkoutDto(await payments.checkoutStatus(repo.workspaceId, c.req.param('checkoutId'))),
+    )
+  })
+
+  app.post('/workspaces/:workspaceId/billing/subscription/cancel', async (c) => {
+    const { repo } = await access(c, 'billing.manage')
+    const subscription = await payments.requestCancellation(repo.workspaceId, now())
+    return c.json<SubscriptionSnapshotDto>(subscriptionDto(subscription)!)
+  })
+
+  app.post('/workspaces/:workspaceId/billing/subscription/resume', async (c) => {
+    const { repo } = await access(c, 'billing.manage')
+    const subscription = await payments.requestResume(repo.workspaceId, now())
+    return c.json<SubscriptionSnapshotDto>(subscriptionDto(subscription)!)
+  })
+
+  app.post('/webhooks/payment-provider', async (c) => {
+    const rawBody = await c.req.text()
+    const headers: Record<string, string | undefined> = {}
+    c.req.raw.headers.forEach((value, key) => {
+      headers[key] = value
+    })
+    const result = await payments.handleWebhook({ rawBody, headers }, now())
+    return c.json<PaymentWebhookAcceptedDto>({
+      accepted: true,
+      processed: result.processed,
+      duplicate: result.duplicate,
+    })
+  })
+
   app.get('/auth/config', (c) =>
     c.json<AuthConfigDto>({
       registrationOpen: auth.registrationOpen,
