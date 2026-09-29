@@ -1,10 +1,16 @@
 import {
+  activeCrmAddonPrice,
   activePriceForPlan,
+  CANONICAL_ANNUAL_PLAN_PRICES_RUB,
+  CANONICAL_MONTHLY_CRM_ADDON_PRICES_RUB,
   CANONICAL_MONTHLY_PLAN_PRICES_RUB,
+  CRM_ADDON_CODES,
+  CRM_ADDON_EXTRA_SLOTS,
   PLAN_CODES,
   assertIntegrationSlotState,
   assertSubscriptionItemQuantity,
   type BillingPeriod,
+  type CrmAddonPrice,
   type IntegrationSlot,
   type Plan,
   type PlanPrice,
@@ -15,6 +21,7 @@ import {
 export interface BillingRepository {
   listPlans(): Promise<Plan[]>
   listPlanPrices(): Promise<PlanPrice[]>
+  listCrmAddonPrices(): Promise<CrmAddonPrice[]>
   getSubscription(workspaceId: string): Promise<Subscription | null>
   saveSubscription(subscription: Subscription): Promise<void>
   listSubscriptionItems(workspaceId: string): Promise<SubscriptionItem[]>
@@ -44,6 +51,17 @@ export class BillingFoundationService {
         return price ? { plan, price } : null
       })
       .filter((entry): entry is PricingCatalogEntry => entry !== null)
+  }
+
+  async crmAddonCatalog(
+    at: Date,
+    period: BillingPeriod = 'MONTH',
+  ): Promise<CrmAddonPrice[]> {
+    const prices = await this.repo.listCrmAddonPrices()
+    return CRM_ADDON_CODES.flatMap((code) => {
+      const price = activeCrmAddonPrice(prices, CRM_ADDON_EXTRA_SLOTS[code], period, at)
+      return price ? [price] : []
+    })
   }
 
   async syncTrialSubscription(input: {
@@ -208,6 +226,7 @@ export class MemoryBillingRepository implements BillingRepository {
   constructor(
     private readonly plans: Plan[],
     private readonly prices: PlanPrice[],
+    private readonly addonPrices: CrmAddonPrice[] = [],
   ) {}
 
   async listPlans(): Promise<Plan[]> {
@@ -216,6 +235,10 @@ export class MemoryBillingRepository implements BillingRepository {
 
   async listPlanPrices(): Promise<PlanPrice[]> {
     return structuredClone(this.prices)
+  }
+
+  async listCrmAddonPrices(): Promise<CrmAddonPrice[]> {
+    return structuredClone(this.addonPrices)
   }
 
   async getSubscription(workspaceId: string): Promise<Subscription | null> {
@@ -261,15 +284,38 @@ export function canonicalMemoryBillingRepository(): MemoryBillingRepository {
     },
     { id: 'plan_pro', code: 'PRO', name: 'Pro', active: true, createdAt: at, updatedAt: at },
   ]
-  const prices: PlanPrice[] = plans.map((plan) => ({
-    id: `price_${plan.code.toLowerCase()}_rub_month_20260929`,
-    planId: plan.id,
+  const prices: PlanPrice[] = plans.flatMap((plan) => [
+    {
+      id: `price_${plan.code.toLowerCase()}_rub_month_20260929`,
+      planId: plan.id,
+      currency: 'RUB',
+      amountMinor: CANONICAL_MONTHLY_PLAN_PRICES_RUB[plan.code],
+      billingPeriod: 'MONTH',
+      activeFrom: at,
+      activeUntil: null,
+      createdAt: at,
+    },
+    {
+      id: `price_${plan.code.toLowerCase()}_rub_year_20260929`,
+      planId: plan.id,
+      currency: 'RUB',
+      amountMinor: CANONICAL_ANNUAL_PLAN_PRICES_RUB[plan.code],
+      billingPeriod: 'YEAR',
+      activeFrom: at,
+      activeUntil: null,
+      createdAt: at,
+    },
+  ])
+  const addonPrices: CrmAddonPrice[] = CRM_ADDON_CODES.map((code) => ({
+    id: `crm_addon_${code.toLowerCase()}_rub_month_20260929`,
+    code,
+    extraSlots: CRM_ADDON_EXTRA_SLOTS[code],
     currency: 'RUB',
-    amountMinor: CANONICAL_MONTHLY_PLAN_PRICES_RUB[plan.code],
+    amountMinor: CANONICAL_MONTHLY_CRM_ADDON_PRICES_RUB[code],
     billingPeriod: 'MONTH',
     activeFrom: at,
     activeUntil: null,
     createdAt: at,
   }))
-  return new MemoryBillingRepository(plans, prices)
+  return new MemoryBillingRepository(plans, prices, addonPrices)
 }
