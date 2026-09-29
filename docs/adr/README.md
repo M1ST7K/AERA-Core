@@ -17,5 +17,6 @@
 - [ADR-015: Product lifecycle blueprint and modular-monolith ownership](ADR-015-product-logic-blueprint.md)
 - [ADR-016: Workspace is the Organization aggregate; Membership owns tenant authority](ADR-016-workspace-membership-authority.md)
 - [ADR-017: Billing foundation is versioned, tenant-safe, and not an access authority](ADR-017-billing-foundation.md)
+- [ADR-018: Effective entitlements are the only product-access authority](ADR-018-entitlements-authority.md)
 
 Every major deviation from the blueprint requires a new ADR.
