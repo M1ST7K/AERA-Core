@@ -66,6 +66,42 @@ export const entitlementSourceType = pgEnum('entitlement_source_type', [
   'MANUAL',
   'ENTERPRISE_AGREEMENT',
 ])
+export const checkoutAttemptStatus = pgEnum('checkout_attempt_status', [
+  'CREATED',
+  'REDIRECTED',
+  'SUCCEEDED',
+  'FAILED',
+  'CANCELED',
+  'EXPIRED',
+])
+export const paymentWebhookStatus = pgEnum('payment_webhook_status', [
+  'RECEIVED',
+  'PROCESSING',
+  'PROCESSED',
+  'FAILED',
+])
+export const paymentStatus = pgEnum('payment_status', [
+  'PENDING',
+  'PROCESSING',
+  'SUCCEEDED',
+  'FAILED',
+  'CANCELED',
+  'REFUNDED',
+  'PARTIALLY_REFUNDED',
+])
+export const billingInvoiceStatus = pgEnum('billing_invoice_status', [
+  'OPEN',
+  'PAID',
+  'VOID',
+  'UNCOLLECTIBLE',
+])
+export const paymentAttemptStatus = pgEnum('payment_attempt_status', [
+  'PENDING',
+  'PROCESSING',
+  'SUCCEEDED',
+  'FAILED',
+  'CANCELED',
+])
 export const connectionKind = pgEnum('connection_kind', ['business', 'auxiliary'])
 export const connectionStatus = pgEnum('connection_status', [
   'healthy',
@@ -312,6 +348,145 @@ export const entitlementGrants = pgTable(
       'entitlement_grants_interval_valid',
       sql`${t.endsAt} is null or ${t.endsAt} > ${t.startsAt}`,
     ),
+  ],
+)
+
+export const checkoutAttempts = pgTable(
+  'checkout_attempts',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    actorUserId: text('actor_user_id').notNull(),
+    planId: text('plan_id')
+      .notNull()
+      .references(() => plans.id, { onDelete: 'restrict' }),
+    planCode: text('plan_code').notNull(),
+    planPriceId: text('plan_price_id')
+      .notNull()
+      .references(() => planPrices.id, { onDelete: 'restrict' }),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text('currency').notNull(),
+    status: checkoutAttemptStatus('status').notNull(),
+    providerSessionId: text('provider_session_id'),
+    redirectUrl: text('redirect_url'),
+    createdAt: tstz('created_at').notNull(),
+    expiresAt: tstz('expires_at'),
+    completedAt: tstz('completed_at'),
+    failureCode: text('failure_code'),
+  },
+  (t) => [
+    index('checkout_attempts_workspace_idx').on(t.workspaceId, t.createdAt),
+    uniqueIndex('checkout_attempts_provider_session_unique').on(t.providerSessionId),
+    uniqueIndex('checkout_attempts_one_open_idx')
+      .on(t.workspaceId, t.planPriceId)
+      .where(sql`${t.status} in ('CREATED', 'REDIRECTED')`),
+    check('checkout_attempts_amount_positive', sql`${t.amountMinor} > 0`),
+  ],
+)
+
+export const paymentWebhookEvents = pgTable(
+  'payment_webhook_events',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    provider: text('provider').notNull(),
+    providerEventId: text('provider_event_id').notNull(),
+    type: text('type').notNull(),
+    payload: jsonb('payload').notNull(),
+    receivedAt: tstz('received_at').notNull(),
+    processedAt: tstz('processed_at'),
+    status: paymentWebhookStatus('status').notNull(),
+    error: text('error'),
+    attempts: integer('attempts').notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex('payment_webhook_events_provider_event_unique').on(t.providerEventId),
+    index('payment_webhook_events_workspace_idx').on(t.workspaceId, t.receivedAt),
+  ],
+)
+
+export const payments = pgTable(
+  'payments',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    subscriptionId: text('subscription_id')
+      .notNull()
+      .references(() => subscriptions.id, { onDelete: 'restrict' }),
+    checkoutAttemptId: text('checkout_attempt_id').references(() => checkoutAttempts.id, {
+      onDelete: 'set null',
+    }),
+    providerPaymentId: text('provider_payment_id').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    refundedMinor: integer('refunded_minor').notNull().default(0),
+    currency: text('currency').notNull(),
+    status: paymentStatus('status').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    paidAt: tstz('paid_at'),
+    failedAt: tstz('failed_at'),
+  },
+  (t) => [
+    uniqueIndex('payments_provider_payment_unique').on(t.providerPaymentId),
+    index('payments_workspace_idx').on(t.workspaceId, t.createdAt),
+    check('payments_amount_positive', sql`${t.amountMinor} > 0`),
+    check(
+      'payments_refund_range',
+      sql`${t.refundedMinor} >= 0 and ${t.refundedMinor} <= ${t.amountMinor}`,
+    ),
+  ],
+)
+
+export const billingInvoices = pgTable(
+  'billing_invoices',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    subscriptionId: text('subscription_id')
+      .notNull()
+      .references(() => subscriptions.id, { onDelete: 'restrict' }),
+    providerInvoiceId: text('provider_invoice_id').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text('currency').notNull(),
+    status: billingInvoiceStatus('status').notNull(),
+    periodStart: tstz('period_start'),
+    periodEnd: tstz('period_end'),
+    createdAt: tstz('created_at').notNull(),
+    paidAt: tstz('paid_at'),
+  },
+  (t) => [
+    uniqueIndex('billing_invoices_provider_invoice_unique').on(t.providerInvoiceId),
+    index('billing_invoices_workspace_idx').on(t.workspaceId, t.createdAt),
+    check('billing_invoices_amount_positive', sql`${t.amountMinor} > 0`),
+  ],
+)
+
+export const paymentAttempts = pgTable(
+  'payment_attempts',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    invoiceId: text('invoice_id')
+      .notNull()
+      .references(() => billingInvoices.id, { onDelete: 'restrict' }),
+    providerAttemptId: text('provider_attempt_id').notNull(),
+    status: paymentAttemptStatus('status').notNull(),
+    startedAt: tstz('started_at').notNull(),
+    finishedAt: tstz('finished_at'),
+    failureCode: text('failure_code'),
+  },
+  (t) => [
+    uniqueIndex('payment_attempts_provider_attempt_unique').on(t.providerAttemptId),
+    index('payment_attempts_workspace_idx').on(t.workspaceId, t.startedAt),
   ],
 )
 
@@ -792,6 +967,11 @@ export const TENANT_TABLES = [
   onboardingProgress,
   trialGrants,
   entitlementGrants,
+  checkoutAttempts,
+  paymentWebhookEvents,
+  payments,
+  billingInvoices,
+  paymentAttempts,
   subscriptions,
   subscriptionItems,
   integrationSlots,
