@@ -426,3 +426,5 @@ export function canonicalMemoryBillingRepository(): MemoryBillingRepository {
   }))
   return new MemoryBillingRepository(plans, prices)
 }
+
+export * from './payment'
