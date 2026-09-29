@@ -21,6 +21,7 @@ import type {
   DashboardLayoutResponseDto,
   DashboardDto,
   DataQualityDto,
+  EntitlementsDto,
   FunnelDto,
   HealthDto,
   InsightsDto,
@@ -49,6 +50,12 @@ import {
   type WorkspacePermission,
   type WorkspaceRole,
 } from '@aera/domain'
+import {
+  EntitlementService,
+  MemoryEntitlementRepository,
+  requireEnabled,
+  requireWithinLimit,
+} from '@aera/entitlements'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -234,6 +241,8 @@ export type ApiOptions = {
   auth: AuthService
   /** Billing is a separate authority from auth, trial and entitlements. */
   billing?: BillingFoundationService
+  /** Centralized product-access resolver; frontend guards are display-only. */
+  entitlements?: EntitlementService
   /** Exact deployed Git commit when supplied by the release image. */
   buildSha?: string
   /**
@@ -335,6 +344,8 @@ export function createApp(options: ApiOptions) {
     new BillingFoundationService(canonicalMemoryBillingRepository(), {
       subscription: () => `sub_${randomUUID()}`,
     })
+  const entitlements =
+    options.entitlements ?? new EntitlementService(new MemoryEntitlementRepository())
   const authContext = (c: Context<Env>) =>
     authRequestContext(c, auth.hashIdentifier.bind(auth), options.webProxyKey, now)
   const store: TenantStore = options.runtime.store
@@ -590,20 +601,41 @@ export function createApp(options: ApiOptions) {
       workspaceId: repo.workspaceId,
       trialStart: claim.grant.startedAt,
       trialEnd: claim.grant.endsAt,
-      status: snapshot.status,
+      status: snapshot.status === 'EXPIRED' ? 'EXPIRED' : 'TRIALING',
       at,
     })
     return snapshot
+  }
+
+  const resolvedEntitlements = async (
+    repo: WorkspaceRepository,
+    trial?: TrialSnapshotDto,
+  ): Promise<EntitlementsDto> => {
+    const workspace = await repo.getWorkspace()
+    const trialSnapshotValue =
+      trial ?? (workspace.isDemo ? TRIAL_NOT_STARTED : await resolvedTrial(repo))
+    const subscription = workspace.isDemo
+      ? null
+      : (await billing.workspaceState(workspace.id)).subscription
+    return entitlements.resolve({
+      workspace,
+      trialStatus: trialSnapshotValue.status,
+      subscriptionStatus: subscription?.status ?? null,
+      at: now(),
+    })
   }
 
   const analysisFor = async (
     c: Context<Env>,
     repo: WorkspaceRepository,
   ): Promise<WorkspaceAnalysis> => {
-    const workspace = await repo.getWorkspace()
     const at = now()
+    const effective = await resolvedEntitlements(repo)
+    if (effective.accessMode === 'BLOCKED')
+      throw new HttpError(403, 'ACCESS_BLOCKED', 'errors.accessBlocked')
+    requireEnabled(effective.values, 'analytics.dashboard')
     try {
-      const periods = parsePeriods(c.req.query(), at, workspace.entitlements.historyDays)
+      const periods = parsePeriods(c.req.query(), at, effective.values['history.days'])
       return await analyzeWorkspace(repo, { ...periods, now: at })
     } catch (err) {
       if (err instanceof PeriodError)
