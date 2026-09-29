@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@aera/auth": "workspace:*",
+    "@aera/billing": "workspace:*",
     "@aera/connector-aera-tracking": "workspace:*",
     "@aera/connector-rest": "workspace:*",
     "@aera/connector-sdk": "workspace:*",
