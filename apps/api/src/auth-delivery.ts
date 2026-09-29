@@ -70,7 +70,12 @@ export class ResendAuthDelivery implements AuthDelivery {
         subject: input.subject,
         html: `<p>Здравствуйте, ${name}.</p><p>${escapeHtml(input.intro)}</p><p><a href="${actionUrl}">${escapeHtml(input.actionLabel)}</a></p><p>Ссылка действует до ${escapeHtml(expiresAt)}.</p><p>Если вы не запрашивали это действие, письмо можно проигнорировать.</p>`,
         text: `Здравствуйте, ${input.message.firstName}.\n\n${input.intro}\n\n${input.actionLabel}: ${input.actionUrl}\n\nСсылка действует до ${expiresAt}.\n\nЕсли вы не запрашивали это действие, письмо можно проигнорировать.`,
-        tags: [{ name: 'category', value: input.subject.includes('пароля') ? 'password_reset' : 'email_verification' }],
+        tags: [
+          {
+            name: 'category',
+            value: input.subject.includes('пароля') ? 'password_reset' : 'email_verification',
+          },
+        ],
       }),
     })
     if (!response.ok) throw new Error(`Auth email delivery failed with status ${response.status}`)

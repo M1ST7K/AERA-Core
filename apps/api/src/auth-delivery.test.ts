@@ -11,7 +11,10 @@ const message = {
 
 describe('ResendAuthDelivery', () => {
   it('sends verification links without leaking HTML through user-controlled fields', async () => {
-    const doFetch = vi.fn(async () => new Response('{}', { status: 200 }))
+    const doFetch = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) =>
+        new Response('{}', { status: 200 }),
+    )
     const delivery = new ResendAuthDelivery(
       {
         apiKey: 're_test',
@@ -40,7 +43,10 @@ describe('ResendAuthDelivery', () => {
   })
 
   it('throws a generic provider error without response contents or secrets', async () => {
-    const doFetch = vi.fn(async () => new Response('provider secret detail', { status: 500 }))
+    const doFetch = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) =>
+        new Response('provider secret detail', { status: 500 }),
+    )
     const delivery = new ResendAuthDelivery(
       {
         apiKey: 're_secret',
