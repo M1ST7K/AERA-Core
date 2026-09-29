@@ -469,8 +469,19 @@ export function createApp(options: ApiOptions) {
     const existing = await store.getTrialGrantForWorkspace(repo.workspaceId)
     if (existing) {
       const snapshot = trialSnapshot(existing, at)
-      if (snapshot.status === 'EXPIRED' && existing.endedAt === null)
-        await store.markTrialEnded(repo.workspaceId, existing.endsAt)
+      if (snapshot.status === 'EXPIRED' && existing.endedAt === null) {
+        const ended = await store.markTrialEnded(repo.workspaceId, existing.endsAt)
+        if (ended)
+          await repo.appendAudit({
+            id: randomUUID(),
+            actorId: 'system',
+            action: 'trial_expired',
+            targetType: 'trial',
+            targetId: existing.id,
+            at: existing.endsAt,
+            details: { endedAt: existing.endsAt },
+          })
+      }
       return snapshot
     }
 
@@ -528,8 +539,19 @@ export function createApp(options: ApiOptions) {
       })
 
     const snapshot = trialSnapshot(claim.grant, at)
-    if (snapshot.status === 'EXPIRED' && claim.grant.endedAt === null)
-      await store.markTrialEnded(repo.workspaceId, claim.grant.endsAt)
+    if (snapshot.status === 'EXPIRED' && claim.grant.endedAt === null) {
+      const ended = await store.markTrialEnded(repo.workspaceId, claim.grant.endsAt)
+      if (ended)
+        await repo.appendAudit({
+          id: randomUUID(),
+          actorId: 'system',
+          action: 'trial_expired',
+          targetType: 'trial',
+          targetId: claim.grant.id,
+          at: claim.grant.endsAt,
+          details: { endedAt: claim.grant.endsAt },
+        })
+    }
     return snapshot
   }
 
