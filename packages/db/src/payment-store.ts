@@ -98,7 +98,7 @@ function attempt(row: typeof s.paymentAttempts.$inferSelect): PaymentAttempt {
 export class DrizzlePaymentRepository implements PaymentRepository {
   constructor(private readonly db: AeraDatabase) {}
 
-  async findOpenCheckout(workspaceId: string, planPriceId: string, at: Date) {
+  async findOpenCheckout(workspaceId: string, at: Date) {
     const atIso = at.toISOString()
     const [row] = await this.db
       .select()
@@ -106,7 +106,6 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .where(
         and(
           eq(s.checkoutAttempts.workspaceId, workspaceId),
-          eq(s.checkoutAttempts.planPriceId, planPriceId),
           inArray(s.checkoutAttempts.status, ['CREATED', 'REDIRECTED']),
           or(isNull(s.checkoutAttempts.expiresAt), gt(s.checkoutAttempts.expiresAt, atIso)),
         ),
