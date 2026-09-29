@@ -23,6 +23,7 @@ export type BootstrapOptions = {
   buildSha?: string
   corsOrigins?: readonly string[]
   credentialsKeyBase64?: string
+  securityHashKeyBase64?: string
   /** Defaults to the in-memory store; pass a DrizzleTenantStore to run on PostgreSQL. */
   store?: TenantStore
   authStore?: AuthStore
@@ -72,7 +73,14 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       ...(options.scrypt ? { scrypt: options.scrypt } : {}),
     }),
     authStore,
-    { now, registrationOpen: true, delivery: options.authDelivery ?? new MemoryAuthDelivery() },
+    {
+      now,
+      registrationOpen: true,
+      delivery: options.authDelivery ?? new MemoryAuthDelivery(),
+      ...(options.securityHashKeyBase64
+        ? { securityHashKey: Buffer.from(options.securityHashKeyBase64, 'base64') }
+        : {}),
+    },
   )
   // The demo has no separate worker process: queued jobs run in-process, one drain at a time.
   let drain: Promise<unknown> = Promise.resolve()
@@ -114,6 +122,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
 export type ProductionApiConfig = {
   databaseUrl: string
   credentialsKeyBase64: string
+  securityHashKeyBase64: string
   corsOrigins: readonly string[]
   auth: { provider: 'password'; registrationOpen: boolean }
   restEgress: EgressPolicy
@@ -154,6 +163,7 @@ export async function bootstrapProductionApi(
     {
       now,
       registrationOpen: config.auth.registrationOpen,
+      securityHashKey: Buffer.from(config.securityHashKeyBase64, 'base64'),
       ...(options.authDelivery ? { delivery: options.authDelivery } : {}),
     },
   )

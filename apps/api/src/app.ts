@@ -469,7 +469,7 @@ export function createApp(options: ApiOptions) {
         lastName: stringField(body, 'lastName', { max: 120, optional: true }),
         displayName: stringField(body, 'displayName', { max: 120, optional: true }),
       },
-      authRequestContext(c),
+      authRequestContext(c, auth.hashIdentifier.bind(auth)),
     )
     return c.json<RegistrationResultDto>(
       { ...sessionDto(user, session), verificationDelivery },
@@ -483,7 +483,7 @@ export function createApp(options: ApiOptions) {
     const password = stringField(body, 'password', { max: 256 })!
     if (!loginLimiter.allow(`email:${email.trim().toLowerCase()}`))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    const { user, session } = await auth.login({ email, password }, authRequestContext(c))
+    const { user, session } = await auth.login({ email, password }, authRequestContext(c, auth.hashIdentifier.bind(auth)))
     return c.json<AuthSessionDto>(sessionDto(user, session))
   })
 
@@ -491,7 +491,7 @@ export function createApp(options: ApiOptions) {
     const body = await jsonObject(c)
     const user = await auth.verifyEmail(
       stringField(body, 'token', { max: 512 })!,
-      authRequestContext(c),
+      authRequestContext(c, auth.hashIdentifier.bind(auth)),
     )
     return c.json<VerifyEmailResultDto>({ verified: true, user: userDto(user) })
   })
@@ -500,7 +500,7 @@ export function createApp(options: ApiOptions) {
     const userId = await requireUser(c)
     if (!verificationLimiter.allow(`user:${userId}`))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    await auth.resendEmailVerification(userId, authRequestContext(c))
+    await auth.resendEmailVerification(userId, authRequestContext(c, auth.hashIdentifier.bind(auth)))
     return c.json<AuthAcceptedDto>({ accepted: true }, 202)
   })
 
@@ -510,7 +510,7 @@ export function createApp(options: ApiOptions) {
     const key = normalizeEmail(email)
     if (!passwordResetGlobalLimiter.allow('all') || !passwordResetLimiter.allow(key))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    await auth.requestPasswordReset(email, authRequestContext(c))
+    await auth.requestPasswordReset(email, authRequestContext(c, auth.hashIdentifier.bind(auth)))
     return c.json<AuthAcceptedDto>({ accepted: true }, 202)
   })
 
@@ -519,7 +519,7 @@ export function createApp(options: ApiOptions) {
     await auth.confirmPasswordReset(
       stringField(body, 'token', { max: 512 })!,
       stringField(body, 'password', { max: 256 })!,
-      authRequestContext(c),
+      authRequestContext(c, auth.hashIdentifier.bind(auth)),
     )
     return c.body(null, 204)
   })
@@ -537,7 +537,7 @@ export function createApp(options: ApiOptions) {
     const user = await auth.store.getUser(options.demoUserId)
     if (!user) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     return c.json<AuthSessionDto>(
-      sessionDto(user, await auth.issueSession(user.id, authRequestContext(c))),
+      sessionDto(user, await auth.issueSession(user.id, authRequestContext(c, auth.hashIdentifier.bind(auth)))),
     )
   })
 
@@ -549,7 +549,7 @@ export function createApp(options: ApiOptions) {
         ...(accessToken ? { accessToken } : {}),
         ...(typeof body.refreshToken === 'string' ? { refreshToken: body.refreshToken } : {}),
       },
-      authRequestContext(c),
+      authRequestContext(c, auth.hashIdentifier.bind(auth)),
     )
     return c.body(null, 204)
   })
@@ -567,13 +567,13 @@ export function createApp(options: ApiOptions) {
 
   app.delete('/auth/sessions/:sessionId', async (c) => {
     const resolved = await requireAccess(c)
-    await auth.revokeSession(resolved.userId, c.req.param('sessionId'), authRequestContext(c))
+    await auth.revokeSession(resolved.userId, c.req.param('sessionId'), authRequestContext(c, auth.hashIdentifier.bind(auth)))
     return c.body(null, 204)
   })
 
   app.post('/auth/sessions/revoke-others', async (c) => {
     const resolved = await requireAccess(c)
-    await auth.revokeOtherSessions(resolved.userId, resolved.sessionId, authRequestContext(c))
+    await auth.revokeOtherSessions(resolved.userId, resolved.sessionId, authRequestContext(c, auth.hashIdentifier.bind(auth)))
     return c.body(null, 204)
   })
 

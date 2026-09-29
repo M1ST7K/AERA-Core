@@ -78,12 +78,18 @@ export function clientLabel(c: Context): string {
 
 
 /** Metadata safe to persist with an AERA session. Raw IP addresses are never stored here. */
-export function authRequestContext(c: Context<Env>): AuthRequestContext {
+export function authRequestContext(
+  c: Context<Env>,
+  hashIdentifier?: (value: string) => string,
+): AuthRequestContext {
+  // Production binds the API to loopback behind a trusted reverse proxy which overwrites
+  // x-real-ip. Direct/local requests simply omit the address fingerprint.
+  const address = c.req.header('x-real-ip')?.trim()
   return {
     client: clientLabel(c),
     deviceId: c.req.header('x-aera-device-id')?.slice(0, 160),
     userAgent: c.req.header('user-agent')?.slice(0, 512),
-    ipHash: null,
+    ipHash: address && hashIdentifier ? hashIdentifier(address) : null,
     requestId: c.get('requestId'),
   }
 }

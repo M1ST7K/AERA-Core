@@ -108,6 +108,12 @@ export function loadApiConfig(env: Env): ApiConfig {
   if (!credentialsKeyBase64) throw missing('AERA_CREDENTIALS_KEY')
   if (!isValidCredentialsKey(credentialsKeyBase64))
     throw new ConfigError('AERA_CREDENTIALS_KEY must be 32 bytes, base64-encoded')
+  const securityHashKeyBase64 = env['AERA_SECURITY_HASH_KEY']
+  if (!securityHashKeyBase64) throw missing('AERA_SECURITY_HASH_KEY')
+  if (!isValidCredentialsKey(securityHashKeyBase64))
+    throw new ConfigError('AERA_SECURITY_HASH_KEY must be 32 bytes, base64-encoded')
+  if (securityHashKeyBase64 === credentialsKeyBase64)
+    throw new ConfigError('AERA_SECURITY_HASH_KEY must be independent from AERA_CREDENTIALS_KEY')
   const provider = env['AERA_AUTH_PROVIDER']
   if (!provider) throw missing('AERA_AUTH_PROVIDER')
   if (provider !== 'password')
@@ -126,6 +132,7 @@ export function loadApiConfig(env: Env): ApiConfig {
     production: {
       databaseUrl,
       credentialsKeyBase64,
+      securityHashKeyBase64,
       corsOrigins,
       auth: { provider, registrationOpen: registration === 'open' },
       restEgress,

@@ -30,6 +30,7 @@ services:
       POSTGRES_USER: aera
       DATABASE_URL:
       AERA_CREDENTIALS_KEY:
+      AERA_SECURITY_HASH_KEY:
       AERA_ENV:
       AERA_API_HOST:
       AERA_API_PORT:
@@ -63,6 +64,7 @@ services:
     environment:
       POSTGRES_PASSWORD:
       AERA_CREDENTIALS_KEY:
+      AERA_SECURITY_HASH_KEY:
       AERA_ENV:
       AERA_API_HOST:
       AERA_API_PORT:
@@ -120,6 +122,7 @@ services:
       AERA_AUTH_PROVIDER:
       AERA_AUTH_REGISTRATION:
       AERA_API_CORS_ORIGINS:
+      AERA_SECURITY_HASH_KEY:
     command: ['pnpm', '--filter', '@aera/worker', 'start']
     depends_on:
       migrate:

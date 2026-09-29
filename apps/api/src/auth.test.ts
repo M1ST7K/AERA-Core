@@ -16,9 +16,11 @@ import { ConfigError, loadApiConfig } from './config'
 
 const FAST = { N: 2 ** 10, r: 8, p: 1 }
 const KEY = Buffer.alloc(32, 9).toString('base64')
+const SECURITY_KEY = Buffer.alloc(32, 7).toString('base64')
 const CONFIG: ProductionApiConfig = {
   databaseUrl: 'postgres://unused',
   credentialsKeyBase64: KEY,
+  securityHashKeyBase64: SECURITY_KEY,
   corsOrigins: ['tauri://localhost'],
   auth: { provider: 'password', registrationOpen: true },
   restEgress: { allowlist: [] },
@@ -119,6 +121,7 @@ describe('production composition', () => {
       AERA_BUILD_SHA: 'abcdef1234567',
       DATABASE_URL: 'postgres://db/aera',
       AERA_CREDENTIALS_KEY: KEY,
+      AERA_SECURITY_HASH_KEY: SECURITY_KEY,
       AERA_AUTH_PROVIDER: 'password',
       AERA_AUTH_REGISTRATION: 'open',
       AERA_API_CORS_ORIGINS: 'tauri://localhost,https://tauri.localhost',
@@ -133,6 +136,12 @@ describe('production composition', () => {
     expect(() => loadApiConfig({ ...complete, AERA_CREDENTIALS_KEY: 'c2hvcnQ=' })).toThrow(
       /32 bytes/,
     )
+    expect(() => loadApiConfig({ ...complete, AERA_SECURITY_HASH_KEY: 'c2hvcnQ=' })).toThrow(
+      /32 bytes/,
+    )
+    expect(() =>
+      loadApiConfig({ ...complete, AERA_SECURITY_HASH_KEY: complete.AERA_CREDENTIALS_KEY }),
+    ).toThrow(/independent/)
     expect(() => loadApiConfig({ ...complete, AERA_AUTH_PROVIDER: 'demo' })).toThrow(ConfigError)
     expect(() => loadApiConfig({ ...complete, AERA_API_CORS_ORIGINS: '*' })).toThrow(ConfigError)
     expect(() => loadApiConfig({ AERA_ENV: 'staging' })).toThrow(/Unknown AERA_ENV/)
