@@ -1,0 +1,301 @@
+import type { PaymentRepository } from '@aera/billing'
+import type {
+  CheckoutAttempt,
+  Payment,
+  PaymentAttempt,
+  PaymentWebhookEvent,
+} from '@aera/domain'
+import { and, desc, eq } from 'drizzle-orm'
+import type { AeraDatabase } from './store'
+import * as s from './schema'
+
+const iso = (value: string): string => new Date(value).toISOString()
+const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
+
+function checkout(row: typeof s.checkoutAttempts.$inferSelect): CheckoutAttempt {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    subscriptionId: row.subscriptionId,
+    idempotencyKey: row.idempotencyKey,
+    requestFingerprint: row.requestFingerprint,
+    planId: row.planId,
+    planPriceId: row.planPriceId,
+    crmAddonPriceId: row.crmAddonPriceId,
+    extraCrmSlots: row.extraCrmSlots as CheckoutAttempt['extraCrmSlots'],
+    billingPeriod: row.billingPeriod,
+    amountMinor: row.amountMinor,
+    currency: row.currency as 'RUB',
+    provider: row.provider,
+    status: row.status,
+    providerSessionId: row.providerSessionId,
+    redirectUrl: row.redirectUrl,
+    expiresAt: isoOrNull(row.expiresAt),
+    completedAt: isoOrNull(row.completedAt),
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }
+}
+
+function payment(row: typeof s.payments.$inferSelect): Payment {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    subscriptionId: row.subscriptionId,
+    checkoutAttemptId: row.checkoutAttemptId,
+    provider: row.provider,
+    providerPaymentId: row.providerPaymentId,
+    providerInvoiceId: row.providerInvoiceId,
+    amountMinor: row.amountMinor,
+    currency: row.currency as 'RUB',
+    status: row.status,
+    refundedAmountMinor: row.refundedAmountMinor,
+    documentUrl: row.documentUrl,
+    createdAt: iso(row.createdAt),
+    paidAt: isoOrNull(row.paidAt),
+    failedAt: isoOrNull(row.failedAt),
+    updatedAt: iso(row.updatedAt),
+  }
+}
+
+function webhookEvent(row: typeof s.paymentWebhookEvents.$inferSelect): PaymentWebhookEvent {
+  return {
+    id: row.id,
+    provider: row.provider,
+    providerEventId: row.providerEventId,
+    type: row.type,
+    payload: row.payload as Record<string, unknown>,
+    receivedAt: iso(row.receivedAt),
+    processedAt: isoOrNull(row.processedAt),
+    status: row.status,
+    error: row.error,
+    attempts: row.attempts,
+  }
+}
+
+export class DrizzlePaymentRepository implements PaymentRepository {
+  constructor(private readonly db: AeraDatabase) {}
+
+  async claimCheckoutAttempt(
+    attempt: CheckoutAttempt,
+  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; attempt: CheckoutAttempt }> {
+    const [created] = await this.db
+      .insert(s.checkoutAttempts)
+      .values(attempt)
+      .onConflictDoNothing({
+        target: [s.checkoutAttempts.workspaceId, s.checkoutAttempts.idempotencyKey],
+      })
+      .returning()
+    if (created) return { outcome: 'CREATED', attempt: checkout(created) }
+
+    const [existing] = await this.db
+      .select()
+      .from(s.checkoutAttempts)
+      .where(
+        and(
+          eq(s.checkoutAttempts.workspaceId, attempt.workspaceId),
+          eq(s.checkoutAttempts.idempotencyKey, attempt.idempotencyKey),
+        ),
+      )
+      .limit(1)
+    if (!existing) throw new Error('Checkout idempotency conflict could not be resolved')
+    return { outcome: 'EXISTING', attempt: checkout(existing) }
+  }
+
+  async saveCheckoutAttempt(attempt: CheckoutAttempt): Promise<void> {
+    const [existing] = await this.db
+      .select({
+        workspaceId: s.checkoutAttempts.workspaceId,
+        subscriptionId: s.checkoutAttempts.subscriptionId,
+        idempotencyKey: s.checkoutAttempts.idempotencyKey,
+        requestFingerprint: s.checkoutAttempts.requestFingerprint,
+        provider: s.checkoutAttempts.provider,
+      })
+      .from(s.checkoutAttempts)
+      .where(eq(s.checkoutAttempts.id, attempt.id))
+      .limit(1)
+    if (
+      !existing ||
+      existing.workspaceId !== attempt.workspaceId ||
+      existing.subscriptionId !== attempt.subscriptionId ||
+      existing.idempotencyKey !== attempt.idempotencyKey ||
+      existing.requestFingerprint !== attempt.requestFingerprint ||
+      existing.provider !== attempt.provider
+    )
+      throw new Error('Checkout attempt identity mutation rejected')
+
+    await this.db
+      .update(s.checkoutAttempts)
+      .set({
+        status: attempt.status,
+        providerSessionId: attempt.providerSessionId,
+        redirectUrl: attempt.redirectUrl,
+        expiresAt: attempt.expiresAt,
+        completedAt: attempt.completedAt,
+        updatedAt: attempt.updatedAt,
+      })
+      .where(
+        and(
+          eq(s.checkoutAttempts.id, attempt.id),
+          eq(s.checkoutAttempts.workspaceId, attempt.workspaceId),
+        ),
+      )
+  }
+
+  async getCheckoutAttempt(
+    workspaceId: string,
+    checkoutAttemptId: string,
+  ): Promise<CheckoutAttempt | null> {
+    const [row] = await this.db
+      .select()
+      .from(s.checkoutAttempts)
+      .where(
+        and(
+          eq(s.checkoutAttempts.id, checkoutAttemptId),
+          eq(s.checkoutAttempts.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1)
+    return row ? checkout(row) : null
+  }
+
+  async listPayments(workspaceId: string): Promise<Payment[]> {
+    return (
+      await this.db
+        .select()
+        .from(s.payments)
+        .where(eq(s.payments.workspaceId, workspaceId))
+        .orderBy(desc(s.payments.createdAt))
+    ).map(payment)
+  }
+
+  async getPaymentByProviderId(
+    provider: string,
+    providerPaymentId: string,
+  ): Promise<Payment | null> {
+    const [row] = await this.db
+      .select()
+      .from(s.payments)
+      .where(
+        and(
+          eq(s.payments.provider, provider),
+          eq(s.payments.providerPaymentId, providerPaymentId),
+        ),
+      )
+      .limit(1)
+    return row ? payment(row) : null
+  }
+
+  async savePayment(value: Payment): Promise<void> {
+    const [existing] = await this.db
+      .select({
+        id: s.payments.id,
+        workspaceId: s.payments.workspaceId,
+        subscriptionId: s.payments.subscriptionId,
+      })
+      .from(s.payments)
+      .where(
+        and(
+          eq(s.payments.provider, value.provider),
+          eq(s.payments.providerPaymentId, value.providerPaymentId),
+        ),
+      )
+      .limit(1)
+    if (
+      existing &&
+      (existing.workspaceId !== value.workspaceId ||
+        existing.subscriptionId !== value.subscriptionId)
+    )
+      throw new Error('Payment identity mutation rejected')
+
+    await this.db
+      .insert(s.payments)
+      .values(value)
+      .onConflictDoUpdate({
+        target: [s.payments.provider, s.payments.providerPaymentId],
+        set: {
+          checkoutAttemptId: value.checkoutAttemptId,
+          providerInvoiceId: value.providerInvoiceId,
+          amountMinor: value.amountMinor,
+          currency: value.currency,
+          status: value.status,
+          refundedAmountMinor: value.refundedAmountMinor,
+          documentUrl: value.documentUrl,
+          paidAt: value.paidAt,
+          failedAt: value.failedAt,
+          updatedAt: value.updatedAt,
+        },
+      })
+  }
+
+  async savePaymentAttempt(value: PaymentAttempt): Promise<void> {
+    const [paymentRow] = await this.db
+      .select({ workspaceId: s.payments.workspaceId })
+      .from(s.payments)
+      .where(eq(s.payments.id, value.paymentId))
+      .limit(1)
+    if (!paymentRow || paymentRow.workspaceId !== value.workspaceId)
+      throw new Error('Payment attempt parent is outside workspace')
+
+    await this.db
+      .insert(s.paymentAttempts)
+      .values(value)
+      .onConflictDoUpdate({
+        target: [s.paymentAttempts.provider, s.paymentAttempts.providerAttemptId],
+        set: {
+          status: value.status,
+          failureCode: value.failureCode,
+          startedAt: value.startedAt,
+          finishedAt: value.finishedAt,
+        },
+      })
+  }
+
+  async claimWebhookEvent(
+    event: PaymentWebhookEvent,
+  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; event: PaymentWebhookEvent }> {
+    const [created] = await this.db
+      .insert(s.paymentWebhookEvents)
+      .values(event)
+      .onConflictDoNothing({
+        target: [
+          s.paymentWebhookEvents.provider,
+          s.paymentWebhookEvents.providerEventId,
+        ],
+      })
+      .returning()
+    if (created) return { outcome: 'CREATED', event: webhookEvent(created) }
+
+    const [existing] = await this.db
+      .select()
+      .from(s.paymentWebhookEvents)
+      .where(
+        and(
+          eq(s.paymentWebhookEvents.provider, event.provider),
+          eq(s.paymentWebhookEvents.providerEventId, event.providerEventId),
+        ),
+      )
+      .limit(1)
+    if (!existing) throw new Error('Webhook idempotency conflict could not be resolved')
+    return { outcome: 'EXISTING', event: webhookEvent(existing) }
+  }
+
+  async saveWebhookEvent(event: PaymentWebhookEvent): Promise<void> {
+    await this.db
+      .update(s.paymentWebhookEvents)
+      .set({
+        type: event.type,
+        payload: event.payload,
+        processedAt: event.processedAt,
+        status: event.status,
+        error: event.error,
+        attempts: event.attempts,
+      })
+      .where(
+        and(
+          eq(s.paymentWebhookEvents.provider, event.provider),
+          eq(s.paymentWebhookEvents.providerEventId, event.providerEventId),
+        ),
+      )
+  }
+}
