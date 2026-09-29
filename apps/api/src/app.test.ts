@@ -61,6 +61,24 @@ function canonicalOverviewLayout() {
 
 beforeAll(async () => {
   ctx = await bootstrapDemoApi({ corsOrigins: [ORIGIN], buildSha: 'abcdef1' })
+  const at = new Date().toISOString()
+  for (const [id, name] of [
+    ['user_viewer', 'Viewer'],
+    ['user_layout_viewer', 'Layout Viewer'],
+  ] as const) {
+    await ctx.auth.store.ensureUser({
+      id,
+      email: `${id}@aera.invalid`,
+      displayName: name,
+      firstName: name,
+      lastName: null,
+      emailVerifiedAt: at,
+      status: 'ACTIVE',
+      createdAt: at,
+      updatedAt: at,
+      disabledAt: null,
+    })
+  }
   const res = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
   token = ((await res.json()) as AuthSessionDto).accessToken
 })
