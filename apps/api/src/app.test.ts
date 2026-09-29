@@ -207,10 +207,24 @@ describe('api: auth and tenancy', () => {
     expect(bootstrap.membership?.permissions).toContain('analytics.read')
     expect(bootstrap.membership?.permissions).not.toContain('integrations.manage')
 
+    const [beforeSuspend] = (await ctx.runtime.store.listMemberships('user_viewer')).filter(
+      (membership) => membership.workspaceId === DEMO_WORKSPACE_ID,
+    )
+    expect(beforeSuspend?.status).toBe('active')
+
     await ctx.runtime.store.addMembership({
       workspaceId: DEMO_WORKSPACE_ID,
       userId: 'user_viewer',
       role: 'member',
+      status: 'suspended',
+    })
+    const [afterSuspend] = (await ctx.runtime.store.listMemberships('user_viewer')).filter(
+      (membership) => membership.workspaceId === DEMO_WORKSPACE_ID,
+    )
+    expect(afterSuspend).toMatchObject({
+      id: beforeSuspend?.id,
+      createdAt: beforeSuspend?.createdAt,
+      joinedAt: beforeSuspend?.joinedAt,
       status: 'suspended',
     })
     expect(
