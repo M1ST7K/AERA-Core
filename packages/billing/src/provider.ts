@@ -1,0 +1,202 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import type { BillingPeriod, PaymentStatus } from '@aera/domain'
+
+export type ProviderCheckoutInput = {
+  checkoutAttemptId: string
+  workspaceId: string
+  subscriptionId: string
+  amountMinor: number
+  currency: 'RUB'
+  description: string
+  successUrl: string
+  cancelUrl: string
+  metadata: {
+    planId: string
+    planPriceId: string
+    crmAddonPriceId: string | null
+    extraCrmSlots: number
+    billingPeriod: BillingPeriod
+  }
+}
+
+export type ProviderCheckoutSession = {
+  providerSessionId: string
+  redirectUrl: string
+  expiresAt: string | null
+}
+
+export type PaymentSucceededEvent = {
+  type: 'payment.succeeded'
+  providerEventId: string
+  workspaceId: string
+  checkoutAttemptId: string | null
+  providerPaymentId: string
+  providerAttemptId: string
+  providerInvoiceId: string | null
+  documentUrl: string | null
+  amountMinor: number
+  currency: 'RUB'
+  providerCustomerId: string | null
+  providerSubscriptionId: string | null
+  periodStart: string
+  periodEnd: string
+  occurredAt: string
+}
+
+export type PaymentFailedEvent = {
+  type: 'payment.failed'
+  providerEventId: string
+  workspaceId: string
+  checkoutAttemptId: string | null
+  providerPaymentId: string
+  providerAttemptId: string
+  amountMinor: number
+  currency: 'RUB'
+  failureCode: string | null
+  occurredAt: string
+}
+
+export type SubscriptionStatusEvent = {
+  type: 'subscription.status_changed'
+  providerEventId: string
+  workspaceId: string
+  providerSubscriptionId: string
+  status: 'ACTIVE' | 'PAST_DUE' | 'GRACE_PERIOD' | 'CANCELED' | 'EXPIRED'
+  currentPeriodStart: string | null
+  currentPeriodEnd: string | null
+  occurredAt: string
+}
+
+export type PaymentRefundedEvent = {
+  type: 'payment.refunded'
+  providerEventId: string
+  workspaceId: string
+  providerPaymentId: string
+  refundedAmountMinor: number
+  status: Extract<PaymentStatus, 'REFUNDED' | 'PARTIALLY_REFUNDED'>
+  documentUrl: string | null
+  occurredAt: string
+}
+
+export type PaymentProviderEvent =
+  | PaymentSucceededEvent
+  | PaymentFailedEvent
+  | SubscriptionStatusEvent
+  | PaymentRefundedEvent
+
+export type ProviderWebhookRequest = {
+  headers: Record<string, string | undefined>
+  rawBody: string
+}
+
+export interface PaymentProvider {
+  readonly key: string
+  readonly configured: boolean
+  createCheckout(input: ProviderCheckoutInput): Promise<ProviderCheckoutSession>
+  scheduleCancellation(providerSubscriptionId: string): Promise<void>
+  resumeSubscription(providerSubscriptionId: string): Promise<void>
+  parseWebhook(request: ProviderWebhookRequest): Promise<PaymentProviderEvent>
+}
+
+export class PaymentProviderUnconfiguredError extends Error {
+  readonly code = 'PAYMENT_PROVIDER_UNCONFIGURED'
+  constructor() {
+    super('Payment provider is not configured')
+    this.name = 'PaymentProviderUnconfiguredError'
+  }
+}
+
+export class PaymentWebhookInvalidError extends Error {
+  readonly code = 'PAYMENT_WEBHOOK_INVALID'
+  constructor() {
+    super('Payment webhook signature or payload is invalid')
+    this.name = 'PaymentWebhookInvalidError'
+  }
+}
+
+export const unconfiguredPaymentProvider: PaymentProvider = {
+  key: 'unconfigured',
+  configured: false,
+  createCheckout: async () => {
+    throw new PaymentProviderUnconfiguredError()
+  },
+  scheduleCancellation: async () => {
+    throw new PaymentProviderUnconfiguredError()
+  },
+  resumeSubscription: async () => {
+    throw new PaymentProviderUnconfiguredError()
+  },
+  parseWebhook: async () => {
+    throw new PaymentWebhookInvalidError()
+  },
+}
+
+function validEvent(value: unknown): value is PaymentProviderEvent {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const event = value as Record<string, unknown>
+  return (
+    typeof event['type'] === 'string' &&
+    typeof event['providerEventId'] === 'string' &&
+    typeof event['workspaceId'] === 'string' &&
+    typeof event['occurredAt'] === 'string'
+  )
+}
+
+/**
+ * Deterministic sandbox provider for contract/integration tests.
+ * It never runs in production composition.
+ */
+export class TestPaymentProvider implements PaymentProvider {
+  readonly key = 'test'
+  readonly configured = true
+
+  constructor(private readonly secret: string) {}
+
+  async createCheckout(input: ProviderCheckoutInput): Promise<ProviderCheckoutSession> {
+    return {
+      providerSessionId: `test_session_${input.checkoutAttemptId}`,
+      redirectUrl: `https://payments.aera.invalid/checkout/${encodeURIComponent(
+        input.checkoutAttemptId,
+      )}`,
+      expiresAt: null,
+    }
+  }
+
+  async scheduleCancellation(_providerSubscriptionId: string): Promise<void> {}
+
+  async resumeSubscription(_providerSubscriptionId: string): Promise<void> {}
+
+  async parseWebhook(request: ProviderWebhookRequest): Promise<PaymentProviderEvent> {
+    const received = request.headers['x-aera-test-signature']
+    if (!received) throw new PaymentWebhookInvalidError()
+    const expected = this.signature(request.rawBody)
+    const receivedBytes = Buffer.from(received, 'hex')
+    const expectedBytes = Buffer.from(expected, 'hex')
+    if (
+      receivedBytes.length !== expectedBytes.length ||
+      !timingSafeEqual(receivedBytes, expectedBytes)
+    )
+      throw new PaymentWebhookInvalidError()
+
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(request.rawBody)
+    } catch {
+      throw new PaymentWebhookInvalidError()
+    }
+    if (!validEvent(parsed)) throw new PaymentWebhookInvalidError()
+    return parsed
+  }
+
+  signedWebhook(event: PaymentProviderEvent): ProviderWebhookRequest {
+    const rawBody = JSON.stringify(event)
+    return {
+      rawBody,
+      headers: { 'x-aera-test-signature': this.signature(rawBody) },
+    }
+  }
+
+  private signature(rawBody: string): string {
+    return createHmac('sha256', this.secret).update(rawBody).digest('hex')
+  }
+}
