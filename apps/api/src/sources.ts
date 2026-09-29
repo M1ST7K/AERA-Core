@@ -38,6 +38,7 @@ import {
   type CanonicalRecord,
   type Connection,
   type MappingProfile,
+  type WorkspacePermission,
   type WorkspaceRole,
 } from '@aera/domain'
 import { enqueueSyncJob, type WorkspaceRepository } from '@aera/ingestion'
@@ -53,7 +54,7 @@ export type SourceRouteDeps = {
   now: () => Date
   access: (
     c: Context<Env>,
-    minRole?: WorkspaceRole,
+    permission: WorkspacePermission,
   ) => Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }>
   onSyncEnqueued?: (workspaceId: string) => void
 }
@@ -199,7 +200,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   // Probes make outbound requests on the caller's behalf; bound them per user.
   const probeLimiter = new RateLimiter(now, 30, 60_000)
   const probe = async (c: Context<Env>) => {
-    const ctx = await access(c, 'admin')
+    const ctx = await access(c, 'integrations.manage')
     if (!probeLimiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     return { ...ctx, body: await jsonObject(c) }
@@ -314,7 +315,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   })
 
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
-    const { repo } = await access(c)
+    const { repo } = await access(c, 'integrations.read')
     const connection = await restConnection(repo, c.req.param('connectionId'))
     const [records, jobs, mapping, versions, rules, issues] = await Promise.all([
       repo.listRecords(),
@@ -530,7 +531,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   })
 
   app.delete('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
-    const { repo } = await access(c, 'admin')
+    const { repo } = await access(c, 'integrations.manage')
     const connection = await restConnection(repo, c.req.param('connectionId'))
     storedConfig(connection)
     await runtime.removeConnection(repo, connection.id, c.get('userId'))

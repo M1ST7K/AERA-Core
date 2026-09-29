@@ -18,6 +18,7 @@ import type {
   SyncJobState,
   TrustClass,
   WorkspaceRole,
+  WorkspacePermission,
 } from '@aera/domain'
 
 /**
@@ -63,6 +64,39 @@ export type UserDto = {
 export type MeDto = {
   user: UserDto
   workspaces: WorkspaceSummaryDto[]
+}
+
+export type BootstrapState =
+  | 'REGISTERED_UNVERIFIED'
+  | 'WORKSPACE_REQUIRED'
+  | 'WORKSPACE_READY'
+
+export type BootstrapMembershipDto = {
+  workspaceId: string
+  userId: string
+  role: WorkspaceRole
+  permissions: WorkspacePermission[]
+}
+
+export type BootstrapDto = {
+  user: UserDto
+  state: BootstrapState
+  organizations: WorkspaceSummaryDto[]
+  organization: WorkspaceSummaryDto | null
+  membership: BootstrapMembershipDto | null
+  entitlements: {
+    maxBusinessConnections: number
+    maxUsers: number
+    maxLocations: number
+    historyDays: number
+    aiEnabled: boolean
+    advancedInsights: boolean
+    exportEnabled: boolean
+  } | null
+  /** Filled by later blueprint phases without adding extra startup requests. */
+  subscription: { status: string } | null
+  onboarding: { currentStep: string } | null
+  notifications: { unreadCount: number } | null
 }
 
 export type AuthConfigDto = {

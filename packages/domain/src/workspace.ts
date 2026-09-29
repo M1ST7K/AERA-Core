@@ -1,6 +1,5 @@
+import type { WorkspaceRole } from './authorization'
 import type { ConnectionCategory, ConnectorCapabilities } from './capabilities'
-
-export type WorkspaceRole = 'owner' | 'admin' | 'viewer'
 
 export type WorkspaceEntitlements = {
   maxBusinessConnections: number
@@ -58,11 +57,6 @@ export type WorkspaceMembership = {
   role: WorkspaceRole
 }
 
-const ROLE_RANK: Record<WorkspaceRole, number> = { viewer: 0, admin: 1, owner: 2 }
-
-export function roleAllows(actual: WorkspaceRole, required: WorkspaceRole): boolean {
-  return ROLE_RANK[actual] >= ROLE_RANK[required]
-}
 
 /**
  * Business sources consume one of the (entitlement-limited) slots.
