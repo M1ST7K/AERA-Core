@@ -88,6 +88,7 @@ CREATE TABLE "payment_webhook_events" (
   "type" text NOT NULL,
   "payload" jsonb NOT NULL,
   "received_at" timestamp with time zone NOT NULL,
+  "processing_started_at" timestamp with time zone,
   "processed_at" timestamp with time zone,
   "status" "payment_webhook_status" NOT NULL,
   "error" text,
