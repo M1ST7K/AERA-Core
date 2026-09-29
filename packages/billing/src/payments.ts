@@ -48,7 +48,8 @@ export class PaymentConflictError extends Error {
       | 'CHECKOUT_AMOUNT_MISMATCH'
       | 'PROVIDER_SUBSCRIPTION_MISMATCH'
       | 'PAYMENT_NOT_FOUND'
-      | 'REFUND_AMOUNT_INVALID',
+      | 'REFUND_AMOUNT_INVALID'
+      | 'WEBHOOK_REPLAY_CONFLICT',
   ) {
     super(code)
     this.name = 'PaymentConflictError'
@@ -309,6 +310,12 @@ export class PaymentService {
       attempts: 0,
     }
     const claim = await this.repo.claimWebhookEvent(seed)
+    if (
+      claim.outcome === 'EXISTING' &&
+      (claim.event.type !== seed.type ||
+        JSON.stringify(claim.event.payload) !== JSON.stringify(seed.payload))
+    )
+      throw new PaymentConflictError('WEBHOOK_REPLAY_CONFLICT')
     if (
       claim.outcome === 'EXISTING' &&
       (claim.event.status === 'PROCESSED' || claim.event.status === 'IGNORED')
