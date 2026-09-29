@@ -44,3 +44,6 @@ ON "entitlement_grants" USING btree ("workspace_id", "key", "starts_at", "ends_a
 
 CREATE INDEX "entitlement_grants_source_idx"
 ON "entitlement_grants" USING btree ("workspace_id", "source_type", "source_id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "entitlement_grants_source_key_unique"
+ON "entitlement_grants" USING btree ("workspace_id", "key", "source_type", "source_id");
