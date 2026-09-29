@@ -68,10 +68,11 @@ describe('billing foundation service', () => {
       workspaceId: 'ws_1',
       trialStart: '2026-09-29T10:00:00.000Z',
       trialEnd: '2026-10-06T10:00:00.000Z',
+      status: 'TRIALING',
       at: new Date('2026-09-29T10:00:01.000Z'),
     }
-    const first = await service.ensureTrialSubscription(input)
-    const second = await service.ensureTrialSubscription({ ...input, at: new Date('2026-09-30') })
+    const first = await service.syncTrialSubscription(input)
+    const second = await service.syncTrialSubscription({ ...input, at: new Date('2026-09-30') })
     expect(first.status).toBe('TRIALING')
     expect(second.id).toBe(first.id)
     expect(second.trialStart).toBe(input.trialStart)
@@ -80,14 +81,15 @@ describe('billing foundation service', () => {
 
   it('fails if billing tries to rewrite canonical TrialGrant timing', async () => {
     const service = new BillingFoundationService(memoryRepo(), { subscription: () => 'sub_1' })
-    await service.ensureTrialSubscription({
+    await service.syncTrialSubscription({
       workspaceId: 'ws_1',
       trialStart: '2026-09-29T10:00:00.000Z',
       trialEnd: '2026-10-06T10:00:00.000Z',
+      status: 'TRIALING',
       at: new Date('2026-09-29T10:00:01.000Z'),
     })
     await expect(
-      service.ensureTrialSubscription({
+      service.syncTrialSubscription({
         workspaceId: 'ws_1',
         trialStart: '2026-09-30T10:00:00.000Z',
         trialEnd: '2026-10-07T10:00:00.000Z',
