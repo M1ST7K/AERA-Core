@@ -175,7 +175,9 @@ export const workspaces = pgTable(
 export const workspaceMemberships = pgTable(
   'workspace_memberships',
   {
-    workspaceId: text('workspace_id').references(() => workspaces.id, { onDelete: 'cascade' }),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
     // Users are owned by the identity provider; a membership may precede the local profile row.
     userId: text('user_id').notNull(),
     role: workspaceRole('role').notNull(),
@@ -447,9 +449,7 @@ export const auditLog = pgTable(
   'audit_log',
   {
     id: text('id').primaryKey(),
-    workspaceId: text('workspace_id')
-      .notNull()
-      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    workspaceId: text('workspace_id').references(() => workspaces.id, { onDelete: 'cascade' }),
     actorId: text('actor_id').notNull(),
     action: text('action').notNull(),
     targetType: text('target_type').notNull(),
