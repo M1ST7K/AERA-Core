@@ -454,12 +454,15 @@ export const auditLog = pgTable(
     action: text('action').notNull(),
     targetType: text('target_type').notNull(),
     targetId: text('target_id').notNull(),
+    ipHash: text('ip_hash'),
+    requestId: text('request_id'),
     at: tstz('at').notNull(),
     details: jsonb('details').notNull(),
   },
   (t) => [
     index('audit_log_workspace_time_idx').on(t.workspaceId, t.at),
     index('audit_log_actor_time_idx').on(t.actorId, t.at),
+    index('audit_log_request_idx').on(t.requestId),
   ],
 )
 

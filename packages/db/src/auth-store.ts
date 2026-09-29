@@ -281,12 +281,10 @@ export class DrizzleAuthStore implements AuthStore {
       action: event.action,
       targetType: event.targetType,
       targetId: event.targetId,
+      ipHash: event.ipHash,
+      requestId: event.requestId,
       at: event.at,
-      details: {
-        ...event.details,
-        ...(event.ipHash ? { ipHash: event.ipHash } : {}),
-        ...(event.requestId ? { requestId: event.requestId } : {}),
-      },
+      details: event.details,
     })
   }
 }

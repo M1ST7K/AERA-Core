@@ -67,4 +67,10 @@ CREATE INDEX "auth_sessions_device_idx" ON "auth_sessions" USING btree ("user_id
 --> statement-breakpoint
 ALTER TABLE "audit_log" ALTER COLUMN "workspace_id" DROP NOT NULL;
 --> statement-breakpoint
+ALTER TABLE "audit_log" ADD COLUMN "ip_hash" text;
+--> statement-breakpoint
+ALTER TABLE "audit_log" ADD COLUMN "request_id" text;
+--> statement-breakpoint
 CREATE INDEX "audit_log_actor_time_idx" ON "audit_log" USING btree ("actor_id","at");
+--> statement-breakpoint
+CREATE INDEX "audit_log_request_idx" ON "audit_log" USING btree ("request_id");
