@@ -160,18 +160,21 @@ export type EntitlementSnapshot = {
 export class EntitlementService {
   constructor(private readonly repo: EntitlementRepository) {}
 
+  async resolveValues(workspace: Workspace, at: Date): Promise<EffectiveEntitlements> {
+    const grants = await this.repo.listGrants(workspace.id)
+    return resolveEntitlements(
+      grants,
+      at,
+      legacyWorkspaceEntitlements(workspace.entitlements),
+    ).values
+  }
+
   async resolve(input: {
     workspace: Workspace
     trialStatus: TrialStatus
     subscriptionStatus: SubscriptionStatus | null
     at: Date
   }): Promise<EntitlementSnapshot> {
-    const grants = await this.repo.listGrants(input.workspace.id)
-    const effective = resolveEntitlements(
-      grants,
-      input.at,
-      legacyWorkspaceEntitlements(input.workspace.entitlements),
-    )
     return {
       accessMode: resolveAccessMode({
         workspaceStatus: input.workspace.status ?? 'active',
@@ -179,7 +182,7 @@ export class EntitlementService {
         subscriptionStatus: input.subscriptionStatus,
         commerciallyExempt: input.workspace.isDemo,
       }),
-      values: effective.values,
+      values: await this.resolveValues(input.workspace, input.at),
     }
   }
 }
