@@ -617,9 +617,13 @@ export function createApp(options: ApiOptions) {
       })
     }
 
-    const memberships = (await store.listMemberships(resolved.userId)).filter(
-      (membership) => membership.status === 'active',
-    )
+    const memberships = (await store.listMemberships(resolved.userId))
+      .filter((membership) => membership.status === 'active')
+      .sort(
+        (a, b) =>
+          (a.joinedAt ?? a.createdAt).localeCompare(b.joinedAt ?? b.createdAt) ||
+          a.workspaceId.localeCompare(b.workspaceId),
+      )
     const organizations = await Promise.all(
       memberships.map(async (membership) =>
         workspaceSummary(
