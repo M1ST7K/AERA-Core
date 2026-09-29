@@ -571,6 +571,51 @@ describe('workspaces and authorization', () => {
     expect(owner.body.expectedBusinessSources).toBe(3)
   })
 
+  it('fails closed for suspended organizations even with an active owner membership', async () => {
+    const { body: owner } = await register(api.app, 'suspended-workspace@example.com')
+    const workspaceId = 'ws_suspended_test'
+    await api.runtime.store.createWorkspace({
+      id: workspaceId,
+      name: 'Suspended',
+      status: 'suspended',
+      baseCurrency: 'RUB',
+      timezone: 'UTC',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: {
+        maxBusinessConnections: 3,
+        maxUsers: 5,
+        maxLocations: 3,
+        historyDays: 90,
+        aiEnabled: false,
+        advancedInsights: false,
+        exportEnabled: false,
+      },
+    })
+    await api.runtime.store.addMembership({
+      workspaceId,
+      userId: owner.user.id,
+      role: 'owner',
+    })
+
+    expect(
+      (
+        await call(api.app, 'GET', `/workspaces/${workspaceId}/dashboard`, {
+          token: owner.accessToken,
+        })
+      ).status,
+    ).toBe(404)
+
+    const selected = await call<ApiErrorDto>(
+      api.app,
+      'GET',
+      `/bootstrap?workspaceId=${workspaceId}`,
+      { token: owner.accessToken },
+    )
+    expect(selected.status).toBe(404)
+    expect(selected.body.error.code).toBe('WORKSPACE_NOT_FOUND')
+  })
+
   it('an empty real workspace renders unknown metrics, never zeros', async () => {
     const { body: session } = await register(api.app, 'empty@example.com')
     const { body: ws } = await createWorkspace(api.app, session.accessToken, 'Empty')
