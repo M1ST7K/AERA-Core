@@ -257,6 +257,7 @@ export class PaymentService {
     const payload = JSON.parse(JSON.stringify(verified)) as Record<string, unknown>
     const recorded = await this.repo.recordWebhook({
       id: this.ids.webhook(),
+      workspaceId: verified.workspaceId,
       provider: this.provider.name,
       providerEventId: verified.id,
       type: verified.type,
