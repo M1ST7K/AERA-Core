@@ -119,7 +119,7 @@ export const unconfiguredPaymentProvider: PaymentProvider = {
     throw new PaymentProviderUnavailableError()
   },
   async verifyWebhook() {
-    throw new PaymentWebhookInvalidError()
+    throw new PaymentProviderUnavailableError()
   },
   async scheduleCancellation() {
     throw new PaymentProviderUnavailableError()
