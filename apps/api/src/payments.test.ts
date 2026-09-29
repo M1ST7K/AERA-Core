@@ -1,0 +1,267 @@
+import { TestPaymentProvider } from '@aera/billing'
+import { MVP_ENTITLEMENTS } from '@aera/domain'
+import { describe, expect, it } from 'vitest'
+import { bootstrapDemoApi } from './bootstrap'
+
+async function paidFixture() {
+  const provider = new TestPaymentProvider('api-payment-secret')
+  const now = new Date('2026-09-29T12:00:00.000Z')
+  const boot = await bootstrapDemoApi({
+    now: () => now,
+    corsOrigins: [],
+    paymentProvider: provider,
+    billingResultUrl: 'https://app.aera.test/billing/result',
+  })
+
+  const userId = 'payment_owner'
+  const workspaceId = 'payment_ws'
+  const trialStart = '2026-09-29T10:00:00.000Z'
+  const trialEnd = '2026-10-06T10:00:00.000Z'
+
+  await boot.auth.store.ensureUser({
+    id: userId,
+    email: 'payment-owner@example.com',
+    displayName: 'Payment Owner',
+    firstName: 'Payment',
+    lastName: 'Owner',
+    emailVerifiedAt: trialStart,
+    status: 'ACTIVE',
+    createdAt: trialStart,
+    updatedAt: trialStart,
+    disabledAt: null,
+  })
+  await boot.runtime.store.createOwnedWorkspace(
+    {
+      id: workspaceId,
+      name: 'Payment Workspace',
+      status: 'active',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: MVP_ENTITLEMENTS,
+      expectedBusinessSources: 1,
+    },
+    userId,
+  )
+  await boot.runtime.store.claimTrialGrant({
+    id: 'payment_trial',
+    userId,
+    workspaceId,
+    startedAt: trialStart,
+    endsAt: trialEnd,
+    source: 'FIRST_INTEGRATION_ACTIVATED',
+    createdAt: trialStart,
+  })
+  await boot.billing.syncTrialSubscription({
+    workspaceId,
+    trialStart,
+    trialEnd,
+    status: 'TRIALING',
+    at: new Date(trialStart),
+  })
+  const session = await boot.auth.issueSession(userId, 'payment-api-test')
+  return {
+    ...boot,
+    provider,
+    workspaceId,
+    headers: {
+      authorization: `Bearer ${session.accessToken}`,
+      'content-type': 'application/json',
+    },
+  }
+}
+
+describe('payment HTTP lifecycle', () => {
+  it('does not activate from checkout/result and activates only after verified webhook', async () => {
+    const fixture = await paidFixture()
+    const checkoutResponse = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing/checkout`,
+      {
+        method: 'POST',
+        headers: { ...fixture.headers, 'idempotency-key': 'api-checkout-1' },
+        body: JSON.stringify({
+          planCode: 'BUSINESS',
+          billingPeriod: 'MONTH',
+          addons: { crmSlots: 3 },
+        }),
+      },
+    )
+    expect(checkoutResponse.status).toBe(201)
+    const checkout = (await checkoutResponse.json()) as {
+      id: string
+      status: string
+      amountMinor: number
+      redirectUrl: string | null
+    }
+    expect(checkout).toMatchObject({
+      status: 'PROVIDER_PENDING',
+      amountMinor: 1_048_000,
+    })
+    expect((await fixture.billing.workspaceState(fixture.workspaceId)).subscription?.status).toBe(
+      'TRIALING',
+    )
+
+    const beforeWebhook = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing/checkout/${checkout.id}/status`,
+      { headers: fixture.headers },
+    )
+    expect(await beforeWebhook.json()).toMatchObject({ status: 'PROVIDER_PENDING' })
+
+    const signed = fixture.provider.signedWebhook({
+      type: 'payment.succeeded',
+      providerEventId: 'api_evt_paid_1',
+      workspaceId: fixture.workspaceId,
+      checkoutAttemptId: checkout.id,
+      providerPaymentId: 'api_pay_1',
+      providerAttemptId: 'api_attempt_1',
+      providerInvoiceId: 'api_invoice_1',
+      documentUrl: 'https://payments.aera.invalid/invoice/api-1',
+      amountMinor: 1_048_000,
+      currency: 'RUB',
+      providerCustomerId: 'api_customer_1',
+      providerSubscriptionId: 'api_provider_sub_1',
+      periodStart: '2026-09-29T12:05:00.000Z',
+      periodEnd: '2026-10-29T12:05:00.000Z',
+      occurredAt: '2026-09-29T12:05:00.000Z',
+    })
+    const webhookResponse = await fixture.app.request('/v1/webhooks/payment-provider', {
+      method: 'POST',
+      headers: signed.headers as Record<string, string>,
+      body: signed.rawBody,
+    })
+    expect(webhookResponse.status).toBe(200)
+    expect(await webhookResponse.json()).toMatchObject({
+      accepted: true,
+      duplicate: false,
+      processed: true,
+    })
+
+    const afterWebhook = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing/checkout/${checkout.id}/status`,
+      { headers: fixture.headers },
+    )
+    expect(await afterWebhook.json()).toMatchObject({ status: 'SUCCEEDED' })
+    expect((await fixture.billing.workspaceState(fixture.workspaceId)).subscription).toMatchObject({
+      status: 'ACTIVE',
+      planId: 'plan_business',
+    })
+
+    const effective = await fixture.app.request(
+      `/v1/me/entitlements?workspaceId=${fixture.workspaceId}`,
+      { headers: fixture.headers },
+    )
+    expect(await effective.json()).toMatchObject({
+      accessMode: 'FULL',
+      values: {
+        'crm.integrations.max': 4,
+        'team.maxMembers': 15,
+        'history.days': 180,
+        'api.enabled': true,
+      },
+    })
+
+    const history = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing/payments`,
+      { headers: fixture.headers },
+    )
+    expect(await history.json()).toMatchObject({
+      payments: [
+        {
+          providerPaymentId: 'api_pay_1',
+          amountMinor: 1_048_000,
+          status: 'SUCCEEDED',
+        },
+      ],
+    })
+  })
+
+  it('reuses the same checkout for the same idempotency key', async () => {
+    const fixture = await paidFixture()
+    const init = {
+      method: 'POST',
+      headers: { ...fixture.headers, 'idempotency-key': 'same-key' },
+      body: JSON.stringify({
+        planCode: 'START',
+        billingPeriod: 'MONTH',
+        addons: { crmSlots: 0 },
+      }),
+    } as const
+
+    const first = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing/checkout`,
+      init,
+    )
+    const second = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing/checkout`,
+      init,
+    )
+    expect(first.status).toBe(201)
+    expect(second.status).toBe(201)
+    expect((await first.json()).id).toBe((await second.json()).id)
+  })
+
+  it('fails closed when the payment provider is not configured', async () => {
+    const now = new Date('2026-09-29T12:00:00.000Z')
+    const boot = await bootstrapDemoApi({
+      now: () => now,
+      corsOrigins: [],
+      billingResultUrl: 'https://app.aera.test/billing/result',
+    })
+    const userId = 'no_provider_owner'
+    const workspaceId = 'no_provider_ws'
+    const at = '2026-09-29T10:00:00.000Z'
+
+    await boot.auth.store.ensureUser({
+      id: userId,
+      email: 'no-provider@example.com',
+      displayName: 'No Provider',
+      firstName: 'No',
+      lastName: 'Provider',
+      emailVerifiedAt: at,
+      status: 'ACTIVE',
+      createdAt: at,
+      updatedAt: at,
+      disabledAt: null,
+    })
+    await boot.runtime.store.createOwnedWorkspace(
+      {
+        id: workspaceId,
+        name: 'No Provider',
+        status: 'active',
+        baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: MVP_ENTITLEMENTS,
+        expectedBusinessSources: 1,
+      },
+      userId,
+    )
+    await boot.billing.syncTrialSubscription({
+      workspaceId,
+      trialStart: at,
+      trialEnd: '2026-10-06T10:00:00.000Z',
+      status: 'TRIALING',
+      at: new Date(at),
+    })
+    const session = await boot.auth.issueSession(userId, 'no-provider-test')
+    const response = await boot.app.request(`/v1/workspaces/${workspaceId}/billing/checkout`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${session.accessToken}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'no-provider',
+      },
+      body: JSON.stringify({
+        planCode: 'START',
+        billingPeriod: 'MONTH',
+        addons: { crmSlots: 0 },
+      }),
+    })
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({
+      error: { code: 'PAYMENT_PROVIDER_UNCONFIGURED' },
+    })
+  })
+})
