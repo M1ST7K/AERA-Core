@@ -399,9 +399,21 @@ export class AuthService {
     context: string | AuthRequestContext,
   ): Promise<DeliveryState> {
     const ctx = requestContext(context)
-    if (!this.options.delivery) return 'pending'
-    const user = await this.store.findUserByEmail(normalizeEmail(email))
-    if (!active(user)) return 'pending'
+    const normalized = normalizeEmail(email)
+    const user = await this.store.findUserByEmail(normalized)
+    const matched = active(user)
+
+    await this.audit(
+      matched ? user.id : 'anonymous',
+      'PASSWORD_RESET_REQUESTED',
+      matched ? 'user' : 'email_hash',
+      matched ? user.id : this.hashIdentifier(normalized),
+      ctx,
+      {},
+    )
+
+    // Public behavior remains identical for unknown accounts and temporarily unavailable delivery.
+    if (!this.options.delivery || !matched) return 'pending'
 
     const at = this.now()
     const token = newToken('apr')
@@ -414,8 +426,7 @@ export class AuthService {
       usedAt: null,
     }
     await this.store.replacePasswordReset(record, at.toISOString())
-    await this.audit(user.id, 'PASSWORD_RESET_REQUESTED', 'user', user.id, ctx, {})
-    return this.deliver('reset', user, token, record.expiresAt)
+    return this.deliver('reset', user, token, record.expiresAt, ctx)
   }
 
   async confirmPasswordReset(
@@ -440,16 +451,19 @@ export class AuthService {
   }
 
   async listSessions(userId: string): Promise<SessionSummary[]> {
-    return (await this.store.listSessions(userId)).map((session) => ({
-      id: session.id,
-      client: session.client,
-      deviceId: session.deviceId,
-      userAgent: session.userAgent,
-      createdAt: session.createdAt,
-      lastUsedAt: session.lastUsedAt,
-      expiresAt: session.refreshExpiresAt,
-      revokedAt: session.revokedAt,
-    }))
+    const at = this.now().toISOString()
+    return (await this.store.listSessions(userId))
+      .filter((session) => !session.revokedAt && session.refreshExpiresAt > at)
+      .map((session) => ({
+        id: session.id,
+        client: session.client,
+        deviceId: session.deviceId,
+        userAgent: session.userAgent,
+        createdAt: session.createdAt,
+        lastUsedAt: session.lastUsedAt,
+        expiresAt: session.refreshExpiresAt,
+        revokedAt: null,
+      }))
   }
 
   async revokeSession(
@@ -529,7 +543,7 @@ export class AuthService {
     }
     await this.store.replaceEmailVerification(record, at.toISOString())
     await this.audit(user.id, 'EMAIL_VERIFICATION_REQUESTED', 'user', user.id, ctx, {})
-    return this.deliver('verification', user, token, record.expiresAt)
+    return this.deliver('verification', user, token, record.expiresAt, ctx)
   }
 
   private async deliver(
@@ -537,6 +551,7 @@ export class AuthService {
     user: AuthUser,
     token: string,
     expiresAt: string,
+    ctx: ReturnType<typeof requestContext>,
   ): Promise<DeliveryState> {
     const delivery = this.options.delivery
     if (!delivery) return 'pending'
@@ -547,9 +562,23 @@ export class AuthService {
       token,
       expiresAt,
     }
-    if (kind === 'verification') await delivery.sendEmailVerification(message)
-    else await delivery.sendPasswordReset(message)
-    return 'sent'
+    try {
+      if (kind === 'verification') await delivery.sendEmailVerification(message)
+      else await delivery.sendPasswordReset(message)
+      return 'sent'
+    } catch {
+      await this.audit(
+        user.id,
+        kind === 'verification'
+          ? 'EMAIL_VERIFICATION_DELIVERY_FAILED'
+          : 'PASSWORD_RESET_DELIVERY_FAILED',
+        'user',
+        user.id,
+        ctx,
+        {},
+      )
+      return 'pending'
+    }
   }
 
   private audit(
