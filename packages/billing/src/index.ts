@@ -249,6 +249,31 @@ export class BillingFoundationService {
     return current
   }
 
+  async entitlementFacts(workspaceId: string): Promise<{
+    planCode: Plan['code'] | null
+    planPriceId: string | null
+    crmSlotItemId: string | null
+    extraCrmSlots: number
+  }> {
+    const [state, plans, prices] = await Promise.all([
+      this.workspaceState(workspaceId),
+      this.repo.listPlans(),
+      this.repo.listPlanPrices(),
+    ])
+    const base = state.items.find((item) => item.type === 'BASE_PLAN')
+    const crm = state.items.find((item) => item.type === 'CRM_SLOT')
+    const price = base?.planPriceId
+      ? prices.find((candidate) => candidate.id === base.planPriceId)
+      : undefined
+    const plan = price ? plans.find((candidate) => candidate.id === price.planId) : undefined
+    return {
+      planCode: plan?.code ?? null,
+      planPriceId: price?.id ?? null,
+      crmSlotItemId: crm?.id ?? null,
+      extraCrmSlots: crm?.quantity ?? 0,
+    }
+  }
+
   async workspaceState(workspaceId: string) {
     const [subscription, items, slots] = await Promise.all([
       this.repo.getSubscription(workspaceId),
