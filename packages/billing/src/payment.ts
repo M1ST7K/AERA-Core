@@ -130,7 +130,7 @@ export const unconfiguredPaymentProvider: PaymentProvider = {
 }
 
 export interface PaymentRepository {
-  findOpenCheckout(workspaceId: string, planPriceId: string, at: Date): Promise<CheckoutAttempt | null>
+  findOpenCheckout(workspaceId: string, at: Date): Promise<CheckoutAttempt | null>
   getCheckoutAttempt(id: string): Promise<CheckoutAttempt | null>
   saveCheckoutAttempt(attempt: CheckoutAttempt): Promise<void>
 
@@ -184,12 +184,10 @@ export class PaymentService {
     if (state.subscription?.status === 'ACTIVE')
       throw new PaymentConflictError('Active subscriptions use change-plan, not new checkout')
 
-    const existing = await this.repo.findOpenCheckout(
-      input.workspaceId,
-      selected.price.id,
-      input.at,
-    )
+    const existing = await this.repo.findOpenCheckout(input.workspaceId, input.at)
     if (existing) {
+      if (existing.planPriceId !== selected.price.id)
+        throw new PaymentConflictError('Another checkout is already open for this workspace')
       if (existing.status === 'REDIRECTED') return existing
       throw new PaymentConflictError('Checkout creation is already in progress')
     }
@@ -215,13 +213,9 @@ export class PaymentService {
     try {
       await this.repo.saveCheckoutAttempt(attempt)
     } catch (error) {
-      const winner = await this.repo.findOpenCheckout(
-        input.workspaceId,
-        selected.price.id,
-        input.at,
-      )
-      if (winner?.status === 'REDIRECTED') return winner
-      if (winner) throw new PaymentConflictError('Checkout creation is already in progress')
+      const winner = await this.repo.findOpenCheckout(input.workspaceId, input.at)
+      if (winner?.planPriceId === selected.price.id && winner.status === 'REDIRECTED') return winner
+      if (winner) throw new PaymentConflictError('Another checkout is already open for this workspace')
       throw error
     }
 
@@ -529,11 +523,10 @@ export class MemoryPaymentRepository implements PaymentRepository {
   private readonly invoices = new Map<string, BillingInvoice>()
   private readonly attempts = new Map<string, PaymentAttempt>()
 
-  async findOpenCheckout(workspaceId: string, planPriceId: string, at: Date) {
+  async findOpenCheckout(workspaceId: string, at: Date) {
     const found = [...this.checkouts.values()].find(
         (checkout) =>
           checkout.workspaceId === workspaceId &&
-          checkout.planPriceId === planPriceId &&
           (checkout.status === 'CREATED' || checkout.status === 'REDIRECTED') &&
           (checkout.expiresAt === null || Date.parse(checkout.expiresAt) > at.getTime()),
       )
