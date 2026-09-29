@@ -38,6 +38,7 @@ import { bootstrapProductionApi, type ProductionApiConfig } from './bootstrap'
 
 const FAST = { N: 2 ** 10, r: 8, p: 1 }
 const KEY = Buffer.alloc(32, 5).toString('base64')
+const SECURITY_KEY = Buffer.alloc(32, 6).toString('base64')
 const CRM_TOKEN = 'crm-live-token-7f3a'
 const PAY_KEY = 'pay-live-key-91bd'
 const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString()
@@ -47,6 +48,7 @@ let crm: RestFixture
 let payments: RestFixture
 let config: ProductionApiConfig
 let api: Awaited<ReturnType<typeof bootstrapProductionApi>>
+let delivery: MemoryAuthDelivery
 const responses: string[] = []
 
 type App = typeof api.app
@@ -172,12 +174,18 @@ beforeAll(async () => {
   config = {
     databaseUrl: 'postgres://unused',
     credentialsKeyBase64: KEY,
+    securityHashKeyBase64: SECURITY_KEY,
     corsOrigins: ['tauri://localhost'],
     auth: { provider: 'password', registrationOpen: true },
     // The fixtures run on loopback, so the operator allowlists exactly these two endpoints.
     restEgress: { allowlist: [`127.0.0.1:${crm.port}`, `127.0.0.1:${payments.port}`] },
   }
-  api = await bootstrapProductionApi(config, { scrypt: FAST, database: pg })
+  delivery = new MemoryAuthDelivery()
+  api = await bootstrapProductionApi(config, {
+    scrypt: FAST,
+    database: pg,
+    authDelivery: delivery,
+  })
 }, 60_000)
 
 afterAll(async () => {
@@ -231,10 +239,20 @@ describe('v0.1 acceptance: two REST sources, durable sync, restart, revenue sepa
 
   it('1. registers and creates a real (non-demo) workspace expecting two sources', async () => {
     const registered = await call<AuthSessionDto>(api.app, 'POST', '/auth/register', {
-      body: { email: 'owner@acme.example', password: 'acceptance password', displayName: 'Owner' },
+      body: { email: 'owner@acme.example', password: 'acceptance password', firstName: 'Owner' },
     })
     expect(registered.status).toBe(201)
     session = registered.body
+
+    const verification = delivery.verification.find(
+      (message) => message.email === 'owner@acme.example',
+    )
+    expect(verification).toBeDefined()
+    const verified = await call(api.app, 'POST', '/auth/verify-email', {
+      body: { token: verification!.token },
+    })
+    expect(verified.status).toBe(200)
+
     const created = await call<WorkspaceSummaryDto>(api.app, 'POST', '/workspaces', {
       token: session.accessToken,
       body: {
