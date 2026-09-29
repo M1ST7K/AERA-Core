@@ -24,6 +24,11 @@ const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'stri
 
 export const userStatus = pgEnum('user_status', ['ACTIVE', 'BLOCKED', 'DELETED'])
 export const workspaceRole = pgEnum('workspace_role', ['owner', 'admin', 'member'])
+export const workspaceMembershipStatus = pgEnum('workspace_membership_status', [
+  'invited',
+  'active',
+  'suspended',
+])
 export const connectionKind = pgEnum('connection_kind', ['business', 'auxiliary'])
 export const connectionStatus = pgEnum('connection_status', [
   'healthy',
@@ -175,17 +180,22 @@ export const workspaces = pgTable(
 export const workspaceMemberships = pgTable(
   'workspace_memberships',
   {
+    id: text('id').primaryKey(),
     workspaceId: text('workspace_id')
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
-    // Users are owned by the identity provider; a membership may precede the local profile row.
+    // Users are owned by Identity; membership remains the canonical workspace ownership link.
     userId: text('user_id').notNull(),
     role: workspaceRole('role').notNull(),
+    status: workspaceMembershipStatus('status').notNull().default('active'),
+    invitedAt: tstz('invited_at'),
+    joinedAt: tstz('joined_at'),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [
-    primaryKey({ columns: [t.workspaceId, t.userId] }),
+    uniqueIndex('workspace_memberships_workspace_user_unique').on(t.workspaceId, t.userId),
     index('workspace_memberships_user_idx').on(t.userId),
+    index('workspace_memberships_workspace_status_idx').on(t.workspaceId, t.status),
   ],
 )
 

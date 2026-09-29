@@ -51,11 +51,24 @@ export function isValidExpectedBusinessSources(
   )
 }
 
+export type WorkspaceMembershipStatus = 'invited' | 'active' | 'suspended'
+
 export type WorkspaceMembership = {
+  id: string
   workspaceId: string
   userId: string
   role: WorkspaceRole
+  status: WorkspaceMembershipStatus
+  invitedAt: string | null
+  joinedAt: string | null
+  createdAt: string
 }
+
+export type WorkspaceMembershipInput = Pick<
+  WorkspaceMembership,
+  'workspaceId' | 'userId' | 'role'
+> &
+  Partial<Pick<WorkspaceMembership, 'id' | 'status' | 'invitedAt' | 'joinedAt' | 'createdAt'>>
 
 
 /**

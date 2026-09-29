@@ -411,7 +411,7 @@ export function createApp(options: ApiOptions) {
     const membership = (await store.listMemberships(userId)).find(
       (m) => m.workspaceId === workspaceId,
     )
-    if (!membership || !workspaceId)
+    if (!membership || !workspaceId || membership.status !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     if (!workspaceRoleHasPermission(membership.role, permission))
       throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
@@ -617,7 +617,9 @@ export function createApp(options: ApiOptions) {
       })
     }
 
-    const memberships = await store.listMemberships(resolved.userId)
+    const memberships = (await store.listMemberships(resolved.userId)).filter(
+      (membership) => membership.status === 'active',
+    )
     const organizations = await Promise.all(
       memberships.map(async (membership) =>
         workspaceSummary(
@@ -670,7 +672,11 @@ export function createApp(options: ApiOptions) {
 
   app.get('/me', async (c) => {
     const resolved = await requireAccess(c)
-    const memberships = resolved.emailVerified ? await store.listMemberships(resolved.userId) : []
+    const memberships = resolved.emailVerified
+      ? (await store.listMemberships(resolved.userId)).filter(
+          (membership) => membership.status === 'active',
+        )
+      : []
     const workspaces = await Promise.all(
       memberships.map(async (m) =>
         workspaceSummary(await (await store.forWorkspace(m.workspaceId)).getWorkspace(), m.role),

@@ -18,6 +18,7 @@ import {
   type SyncJobState,
   type Workspace,
   type WorkspaceMembership,
+  type WorkspaceMembershipInput,
 } from '@aera/domain'
 
 /** Job states that still represent outstanding work for a connection. */
@@ -248,7 +249,7 @@ export interface TenantStore {
   createWorkspace(workspace: Workspace): Promise<void>
   /** Creates a workspace and its owner membership as one write. */
   createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void>
-  addMembership(membership: WorkspaceMembership): Promise<void>
+  addMembership(membership: WorkspaceMembershipInput): Promise<void>
   listMemberships(userId: string): Promise<WorkspaceMembership[]>
   listWorkspaceIds(): Promise<string[]>
   /** Membership is resolved server-side; callers never pass a trusted workspace id alone. */
@@ -313,11 +314,39 @@ export class MemoryTenantStore implements TenantStore {
 
   async createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void> {
     await this.createWorkspace(workspace)
-    this.memberships.push({ workspaceId: workspace.id, userId: ownerUserId, role: 'owner' })
+    const createdAt = new Date().toISOString()
+    this.memberships.push({
+      id: `mem_${crypto.randomUUID()}`,
+      workspaceId: workspace.id,
+      userId: ownerUserId,
+      role: 'owner',
+      status: 'active',
+      invitedAt: null,
+      joinedAt: createdAt,
+      createdAt,
+    })
   }
 
-  async addMembership(membership: WorkspaceMembership): Promise<void> {
-    this.memberships.push({ ...membership })
+  async addMembership(membership: WorkspaceMembershipInput): Promise<void> {
+    const createdAt = membership.createdAt ?? new Date().toISOString()
+    const normalized: WorkspaceMembership = {
+      id: membership.id ?? `mem_${crypto.randomUUID()}`,
+      workspaceId: membership.workspaceId,
+      userId: membership.userId,
+      role: membership.role,
+      status: membership.status ?? 'active',
+      invitedAt: membership.invitedAt ?? null,
+      joinedAt:
+        membership.joinedAt ??
+        (membership.status === 'invited' ? null : createdAt),
+      createdAt,
+    }
+    const index = this.memberships.findIndex(
+      (item) =>
+        item.workspaceId === normalized.workspaceId && item.userId === normalized.userId,
+    )
+    if (index === -1) this.memberships.push(normalized)
+    else this.memberships[index] = normalized
   }
 
   async listMemberships(userId: string): Promise<WorkspaceMembership[]> {

@@ -15,6 +15,7 @@ import {
   type SyncJob,
   type Workspace,
   type WorkspaceMembership,
+  type WorkspaceMembershipInput,
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
@@ -245,17 +246,43 @@ export class DrizzleTenantStore implements TenantStore {
       await tx.insert(s.workspaces).values(workspaceRow(workspace))
       await tx
         .insert(s.workspaceMemberships)
-        .values({ workspaceId: workspace.id, userId: ownerUserId, role: 'owner' })
+        .values({
+          id: `mem_${randomUUID()}`,
+          workspaceId: workspace.id,
+          userId: ownerUserId,
+          role: 'owner',
+          status: 'active',
+          invitedAt: null,
+          joinedAt: new Date().toISOString(),
+        })
     })
   }
 
-  async addMembership(membership: WorkspaceMembership): Promise<void> {
+  async addMembership(membership: WorkspaceMembershipInput): Promise<void> {
+    const createdAt = membership.createdAt ?? new Date().toISOString()
+    const values = {
+      id: membership.id ?? `mem_${randomUUID()}`,
+      workspaceId: membership.workspaceId,
+      userId: membership.userId,
+      role: membership.role,
+      status: membership.status ?? 'active',
+      invitedAt: membership.invitedAt ?? null,
+      joinedAt:
+        membership.joinedAt ??
+        (membership.status === 'invited' ? null : createdAt),
+      createdAt,
+    }
     await this.db
       .insert(s.workspaceMemberships)
-      .values(membership)
+      .values(values)
       .onConflictDoUpdate({
         target: [s.workspaceMemberships.workspaceId, s.workspaceMemberships.userId],
-        set: { role: membership.role },
+        set: {
+          role: values.role,
+          status: values.status,
+          invitedAt: values.invitedAt,
+          joinedAt: values.joinedAt,
+        },
       })
   }
 
@@ -264,7 +291,16 @@ export class DrizzleTenantStore implements TenantStore {
       .select()
       .from(s.workspaceMemberships)
       .where(eq(s.workspaceMemberships.userId, userId))
-    return rows.map((r) => ({ workspaceId: r.workspaceId, userId: r.userId, role: r.role }))
+    return rows.map((r) => ({
+      id: r.id,
+      workspaceId: r.workspaceId,
+      userId: r.userId,
+      role: r.role,
+      status: r.status,
+      invitedAt: r.invitedAt,
+      joinedAt: r.joinedAt,
+      createdAt: r.createdAt,
+    }))
   }
 
   async listWorkspaceIds(): Promise<string[]> {
