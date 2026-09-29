@@ -31,7 +31,7 @@ export type PricingCatalogEntry = {
 export class BillingFoundationService {
   constructor(
     private readonly repo: BillingRepository,
-    private readonly ids: { subscription: () => string; slot?: () => string },
+    private readonly ids: { subscription: () => string; item?: () => string; slot?: () => string },
   ) {}
 
   async catalog(at: Date, period: BillingPeriod = 'MONTH'): Promise<PricingCatalogEntry[]> {
@@ -94,6 +94,159 @@ export class BillingFoundationService {
     if (persisted.trialStart !== input.trialStart || persisted.trialEnd !== input.trialEnd)
       throw new Error('Subscription trial mirror conflicts with canonical TrialGrant')
     return persisted
+  }
+
+  async activatePaidSubscription(input: {
+    workspaceId: string
+    planId: string
+    planPriceId: string
+    providerCustomerId: string
+    providerSubscriptionId: string
+    currentPeriodStart: string
+    currentPeriodEnd: string
+    at: Date
+  }): Promise<Subscription> {
+    const current = await this.repo.getSubscription(input.workspaceId)
+    const nowIso = input.at.toISOString()
+    const next: Subscription = current
+      ? {
+          ...current,
+          planId: input.planId,
+          status: 'ACTIVE',
+          currentPeriodStart: input.currentPeriodStart,
+          currentPeriodEnd: input.currentPeriodEnd,
+          cancelAtPeriodEnd: false,
+          canceledAt: null,
+          providerCustomerId: input.providerCustomerId,
+          providerSubscriptionId: input.providerSubscriptionId,
+          updatedAt: nowIso,
+        }
+      : {
+          id: this.ids.subscription(),
+          workspaceId: input.workspaceId,
+          planId: input.planId,
+          status: 'ACTIVE',
+          currentPeriodStart: input.currentPeriodStart,
+          currentPeriodEnd: input.currentPeriodEnd,
+          trialStart: null,
+          trialEnd: null,
+          cancelAtPeriodEnd: false,
+          canceledAt: null,
+          providerCustomerId: input.providerCustomerId,
+          providerSubscriptionId: input.providerSubscriptionId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }
+    await this.repo.saveSubscription(next)
+    const items = await this.repo.listSubscriptionItems(input.workspaceId)
+    const base = items.find((item) => item.type === 'BASE_PLAN')
+    if (base) {
+      await this.saveItem({
+        ...base,
+        planPriceId: input.planPriceId,
+        quantity: 1,
+        updatedAt: nowIso,
+      })
+    } else {
+      if (!this.ids.item) throw new Error('Subscription item id generator is not configured')
+      await this.saveItem({
+        id: this.ids.item(),
+        workspaceId: input.workspaceId,
+        subscriptionId: next.id,
+        type: 'BASE_PLAN',
+        planPriceId: input.planPriceId,
+        quantity: 1,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+    }
+    return next
+  }
+
+  async renewSubscription(input: {
+    workspaceId: string
+    providerSubscriptionId: string
+    currentPeriodStart: string
+    currentPeriodEnd: string
+    at: Date
+  }): Promise<Subscription> {
+    const current = await this.requireSubscription(input.workspaceId)
+    if (current.providerSubscriptionId !== input.providerSubscriptionId)
+      throw new Error('Provider subscription does not match workspace subscription')
+    const next: Subscription = {
+      ...current,
+      status: 'ACTIVE',
+      currentPeriodStart: input.currentPeriodStart,
+      currentPeriodEnd: input.currentPeriodEnd,
+      canceledAt: null,
+      updatedAt: input.at.toISOString(),
+    }
+    await this.repo.saveSubscription(next)
+    return next
+  }
+
+  async markPastDue(input: {
+    workspaceId: string
+    providerSubscriptionId: string
+    at: Date
+  }): Promise<Subscription> {
+    const current = await this.requireSubscription(input.workspaceId)
+    if (current.providerSubscriptionId !== input.providerSubscriptionId)
+      throw new Error('Provider subscription does not match workspace subscription')
+    const next = { ...current, status: 'PAST_DUE' as const, updatedAt: input.at.toISOString() }
+    await this.repo.saveSubscription(next)
+    return next
+  }
+
+  async enterGracePeriod(workspaceId: string, at: Date): Promise<Subscription> {
+    const current = await this.requireSubscription(workspaceId)
+    if (current.status !== 'PAST_DUE' && current.status !== 'GRACE_PERIOD')
+      throw new Error('Grace period requires a past-due subscription')
+    const next = { ...current, status: 'GRACE_PERIOD' as const, updatedAt: at.toISOString() }
+    await this.repo.saveSubscription(next)
+    return next
+  }
+
+  async scheduleCancellation(workspaceId: string, at: Date): Promise<Subscription> {
+    const current = await this.requireSubscription(workspaceId)
+    if (current.status !== 'ACTIVE' && current.status !== 'PAST_DUE' && current.status !== 'GRACE_PERIOD')
+      throw new Error('Only a live subscription can be canceled at period end')
+    const next = { ...current, cancelAtPeriodEnd: true, updatedAt: at.toISOString() }
+    await this.repo.saveSubscription(next)
+    return next
+  }
+
+  async resumeSubscription(workspaceId: string, at: Date): Promise<Subscription> {
+    const current = await this.requireSubscription(workspaceId)
+    if (!current.cancelAtPeriodEnd) return current
+    const next = { ...current, cancelAtPeriodEnd: false, canceledAt: null, updatedAt: at.toISOString() }
+    await this.repo.saveSubscription(next)
+    return next
+  }
+
+  async markCanceled(input: {
+    workspaceId: string
+    providerSubscriptionId: string
+    at: Date
+  }): Promise<Subscription> {
+    const current = await this.requireSubscription(input.workspaceId)
+    if (current.providerSubscriptionId !== input.providerSubscriptionId)
+      throw new Error('Provider subscription does not match workspace subscription')
+    const next: Subscription = {
+      ...current,
+      status: 'CANCELED',
+      cancelAtPeriodEnd: false,
+      canceledAt: input.at.toISOString(),
+      updatedAt: input.at.toISOString(),
+    }
+    await this.repo.saveSubscription(next)
+    return next
+  }
+
+  private async requireSubscription(workspaceId: string): Promise<Subscription> {
+    const current = await this.repo.getSubscription(workspaceId)
+    if (!current) throw new Error('Subscription not found')
+    return current
   }
 
   async workspaceState(workspaceId: string) {
