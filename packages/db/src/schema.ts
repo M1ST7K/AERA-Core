@@ -299,6 +299,12 @@ export const entitlementGrants = pgTable(
       t.endsAt,
     ),
     index('entitlement_grants_source_idx').on(t.workspaceId, t.sourceType, t.sourceId),
+    uniqueIndex('entitlement_grants_source_key_unique').on(
+      t.workspaceId,
+      t.key,
+      t.sourceType,
+      t.sourceId,
+    ),
     check(
       'entitlement_grants_exactly_one_value',
       sql`(${t.booleanValue} is not null and ${t.numberValue} is null)
