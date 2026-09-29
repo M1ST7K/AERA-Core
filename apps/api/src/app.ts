@@ -924,14 +924,14 @@ export function createApp(options: ApiOptions) {
         organization.id === workspace.id
           ? {
               ...organization,
-              maxBusinessSources: selectedEntitlements.values['crm.integrations.max'],
+              maxBusinessSources: limit(selectedEntitlements.values, 'crm.integrations.max'),
             }
           : organization,
       ),
       organization: workspaceSummary(
         workspace,
         selectedMembership.role,
-        selectedEntitlements.values['crm.integrations.max'],
+        limit(selectedEntitlements.values, 'crm.integrations.max'),
       ),
       membership: {
         id: selectedMembership.id,
@@ -1092,7 +1092,7 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { name: 'REQUIRED' })
     if (expected !== undefined) {
       const effective = await resolvedEntitlements(repo)
-      const maxBusinessConnections = effective.values['crm.integrations.max']
+      const maxBusinessConnections = limit(effective.values, 'crm.integrations.max')
       if (
         typeof expected !== 'number' ||
         !Number.isInteger(expected) ||
