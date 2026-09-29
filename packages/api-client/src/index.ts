@@ -14,6 +14,7 @@ import type {
   DashboardLayoutResponseDto,
   DashboardDto,
   DataQualityDto,
+  EntitlementsDto,
   FunnelDto,
   HealthDto,
   InsightsDto,
@@ -175,6 +176,10 @@ export function createApiClient(options: ApiClientOptions) {
         `/bootstrap${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
       ),
     me: () => request<MeDto>('/me'),
+    entitlements: (workspaceId?: string) =>
+      request<EntitlementsDto>(
+        `/me/entitlements${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
+      ),
     disableAccount: () => request<void>('/me', { method: 'DELETE' }),
 
     createWorkspace: (body: CreateWorkspaceDto) =>
