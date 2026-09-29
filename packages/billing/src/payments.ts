@@ -11,11 +11,7 @@ import {
   type PlanCode,
   type Subscription,
 } from '@aera/domain'
-import {
-  BillingCatalogError,
-  BillingFoundationService,
-  type CheckoutQuote,
-} from './index'
+import type { BillingFoundationService, CheckoutQuote } from './index'
 import {
   PaymentProviderUnconfiguredError,
   type PaymentProvider,
@@ -175,9 +171,12 @@ export class PaymentService {
     try {
       quote = await this.billing.quoteCheckout(input.selection, input.at)
     } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? (error as { code?: unknown }).code
+          : undefined
       if (
-        error instanceof BillingCatalogError &&
-        error.code === 'CRM_ADDON_UNAVAILABLE' &&
+        code === 'CRM_ADDON_UNAVAILABLE' &&
         input.selection.billingPeriod === 'YEAR' &&
         input.selection.extraCrmSlots > 0
       )
