@@ -178,6 +178,8 @@ export function createApiClient(options: ApiClientOptions) {
       request<WorkspaceSummaryDto>('/workspaces', post(body)),
     onboarding: (workspaceId: string) =>
       request<OnboardingProgressDto>(`${ws(workspaceId)}/onboarding`),
+    trial: (workspaceId: string) =>
+      request<TrialSnapshotDto>(`${ws(workspaceId)}/trial`),
     selectOnboardingProvider: (workspaceId: string, provider: string) =>
       request<OnboardingProgressDto>(
         `${ws(workspaceId)}/onboarding/provider`,

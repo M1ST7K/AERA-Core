@@ -17,6 +17,7 @@ import type {
   Period,
   RevenueType,
   SyncJobState,
+  TrialStatus,
   TrustClass,
   WorkspaceMembershipStatus,
   WorkspacePermission,
@@ -99,6 +100,13 @@ export type OnboardingProgressDto = {
   updatedAt: string
 }
 
+export type TrialSnapshotDto = {
+  status: TrialStatus
+  startedAt: string | null
+  endsAt: string | null
+  daysRemaining: number | null
+}
+
 export type BootstrapDto = {
   user: UserDto
   state: BootstrapState
@@ -116,6 +124,7 @@ export type BootstrapDto = {
   } | null
   /** Filled by later blueprint phases without adding extra startup requests. */
   subscription: { status: string } | null
+  trial: TrialSnapshotDto | null
   onboarding: OnboardingProgressDto | null
   notifications: { unreadCount: number } | null
 }

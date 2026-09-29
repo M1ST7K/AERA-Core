@@ -29,12 +29,17 @@ import type {
   RevenueDto,
   SourcesDto,
   TrackingAcceptedDto,
+  TrialSnapshotDto,
   VerifyEmailResultDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
 import {
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
+  TRIAL_INELIGIBLE,
+  TRIAL_NOT_STARTED,
+  trialEndsAt,
+  trialSnapshot,
   workspacePermissionsForRole,
   workspaceRoleHasPermission,
   type Workspace,
@@ -440,6 +445,63 @@ export function createApp(options: ApiOptions) {
     return progress
   }
 
+  const resolvedTrial = async (
+    repo: WorkspaceRepository,
+  ): Promise<TrialSnapshotDto> => {
+    const at = now()
+    const existing = await store.getTrialGrantForWorkspace(repo.workspaceId)
+    if (existing) {
+      const snapshot = trialSnapshot(existing, at)
+      if (snapshot.status === 'EXPIRED' && existing.endedAt === null)
+        await store.markTrialEnded(repo.workspaceId, existing.endsAt)
+      return snapshot
+    }
+
+    const owner = (await store.listWorkspaceMemberships(repo.workspaceId)).find(
+      (membership) => membership.role === 'owner' && membership.status === 'active',
+    )
+    if (!owner) return TRIAL_INELIGIBLE
+
+    const usedByOwner = await store.getTrialGrantForUser(owner.userId)
+    if (usedByOwner) return TRIAL_INELIGIBLE
+
+    const firstSuccessfulInitial = (await repo.listSyncJobs())
+      .filter((job) => job.kind === 'initial' && job.state === 'succeeded')
+      .sort((a, b) =>
+        (a.finishedAt ?? a.startedAt).localeCompare(b.finishedAt ?? b.startedAt),
+      )[0]
+    if (!firstSuccessfulInitial) return TRIAL_NOT_STARTED
+
+    const startedAt = firstSuccessfulInitial.finishedAt ?? firstSuccessfulInitial.startedAt
+    const claim = await store.claimTrialGrant({
+      id: `trial_${randomUUID()}`,
+      userId: owner.userId,
+      workspaceId: repo.workspaceId,
+      startedAt,
+      endsAt: trialEndsAt(startedAt),
+      source: 'FIRST_INTEGRATION_ACTIVATED',
+      createdAt: at.toISOString(),
+    })
+    if (claim.outcome === 'USER_ALREADY_USED') return TRIAL_INELIGIBLE
+    if (claim.outcome === 'CREATED')
+      await repo.appendAudit({
+        id: randomUUID(),
+        actorId: owner.userId,
+        action: 'TRIAL_STARTED',
+        targetType: 'trial',
+        targetId: claim.grant.id,
+        at: claim.grant.startedAt,
+        details: {
+          source: claim.grant.source,
+          endsAt: claim.grant.endsAt,
+        },
+      })
+    const snapshot = trialSnapshot(claim.grant, at)
+    if (snapshot.status === 'EXPIRED' && claim.grant.endedAt === null)
+      await store.markTrialEnded(repo.workspaceId, claim.grant.endsAt)
+    return snapshot
+  }
+
   const analysisFor = async (
     c: Context<Env>,
     repo: WorkspaceRepository,
@@ -634,6 +696,7 @@ export function createApp(options: ApiOptions) {
         membership: null,
         entitlements: null,
         subscription: null,
+        trial: null,
         onboarding: null,
         notifications: null,
       })
@@ -674,6 +737,7 @@ export function createApp(options: ApiOptions) {
         membership: null,
         entitlements: null,
         subscription: null,
+        trial: null,
         onboarding: null,
         notifications: null,
       })
@@ -697,9 +761,18 @@ export function createApp(options: ApiOptions) {
       },
       entitlements: { ...workspace.entitlements },
       subscription: null,
+      trial: workspace.isDemo
+        ? null
+        : await resolvedTrial(await store.forWorkspace(workspace.id)),
       onboarding: await resolvedOnboarding(await store.forWorkspace(workspace.id)),
       notifications: null,
     })
+  })
+
+  app.get('/workspaces/:workspaceId/trial', async (c) => {
+    const { repo } = await access(c, 'workspace.read')
+    const workspace = await repo.getWorkspace()
+    return c.json<TrialSnapshotDto>(workspace.isDemo ? TRIAL_NOT_STARTED : await resolvedTrial(repo))
   })
 
   app.get('/workspaces/:workspaceId/onboarding', async (c) => {
