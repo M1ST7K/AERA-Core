@@ -1,7 +1,7 @@
 export const PLAN_CODES = ['START', 'BUSINESS', 'PRO'] as const
 export type PlanCode = (typeof PLAN_CODES)[number]
 
-export const BILLING_PERIODS = ['MONTH'] as const
+export const BILLING_PERIODS = ['MONTH', 'YEAR'] as const
 export type BillingPeriod = (typeof BILLING_PERIODS)[number]
 
 export const SUBSCRIPTION_STATUSES = [
@@ -14,6 +14,16 @@ export const SUBSCRIPTION_STATUSES = [
   'EXPIRED',
 ] as const
 export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number]
+
+export const CRM_ADDON_CODES = ['PLUS_1', 'PLUS_3', 'PLUS_5', 'UP_TO_10'] as const
+export type CrmAddonCode = (typeof CRM_ADDON_CODES)[number]
+
+export const CRM_ADDON_EXTRA_SLOTS = {
+  PLUS_1: 1,
+  PLUS_3: 3,
+  PLUS_5: 5,
+  UP_TO_10: 9,
+} as const satisfies Record<CrmAddonCode, number>
 
 export const SUBSCRIPTION_ITEM_TYPES = ['BASE_PLAN', 'CRM_SLOT'] as const
 export type SubscriptionItemType = (typeof SUBSCRIPTION_ITEM_TYPES)[number]
@@ -33,6 +43,18 @@ export type Plan = {
 export type PlanPrice = {
   id: string
   planId: string
+  currency: 'RUB'
+  amountMinor: number
+  billingPeriod: BillingPeriod
+  activeFrom: string
+  activeUntil: string | null
+  createdAt: string
+}
+
+export type CrmAddonPrice = {
+  id: string
+  code: CrmAddonCode
+  extraSlots: number
   currency: 'RUB'
   amountMinor: number
   billingPeriod: BillingPeriod
@@ -64,6 +86,7 @@ export type SubscriptionItem = {
   subscriptionId: string
   type: SubscriptionItemType
   planPriceId: string | null
+  addonPriceId: string | null
   quantity: number
   createdAt: string
   updatedAt: string
@@ -84,6 +107,19 @@ export const CANONICAL_MONTHLY_PLAN_PRICES_RUB = {
   BUSINESS: 699_000,
   PRO: 1_499_000,
 } as const satisfies Record<PlanCode, number>
+
+export const CANONICAL_ANNUAL_PLAN_PRICES_RUB = {
+  START: 2_990_000,
+  BUSINESS: 6_990_000,
+  PRO: 14_990_000,
+} as const satisfies Record<PlanCode, number>
+
+export const CANONICAL_MONTHLY_CRM_ADDON_PRICES_RUB = {
+  PLUS_1: 149_000,
+  PLUS_3: 349_000,
+  PLUS_5: 499_000,
+  UP_TO_10: 799_000,
+} as const satisfies Record<CrmAddonCode, number>
 
 export function priceIsActive(price: PlanPrice, at: Date): boolean {
   const time = at.getTime()
@@ -111,13 +147,31 @@ export function activePriceForPlan(
   return active[0] ?? null
 }
 
+export function activeCrmAddonPrice(
+  prices: readonly CrmAddonPrice[],
+  extraSlots: number,
+  period: BillingPeriod,
+  at: Date,
+): CrmAddonPrice | null {
+  const active = prices.filter(
+    (price) =>
+      price.extraSlots === extraSlots &&
+      price.billingPeriod === period &&
+      price.currency === 'RUB' &&
+      priceIsActive(price, at),
+  )
+  if (active.length > 1)
+    throw new Error(`Multiple active CRM add-on prices for ${extraSlots} slots / ${period}`)
+  return active[0] ?? null
+}
+
 export function assertSubscriptionItemQuantity(type: SubscriptionItemType, quantity: number): void {
   if (!Number.isInteger(quantity) || quantity < 1)
     throw new Error('Subscription item quantity must be a positive integer')
   if (type === 'BASE_PLAN' && quantity !== 1)
     throw new Error('BASE_PLAN quantity must equal 1')
   if (type === 'CRM_SLOT' && quantity > 10)
-    throw new Error('CRM_SLOT quantity cannot exceed 10')
+    throw new Error('CRM_SLOT quantity cannot exceed 10 total integrations')
 }
 
 export function assertIntegrationSlotState(slot: IntegrationSlot): void {
