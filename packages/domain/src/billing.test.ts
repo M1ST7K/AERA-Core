@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CANONICAL_ANNUAL_PLAN_PRICES_RUB,
+  CANONICAL_MONTHLY_CRM_ADDON_PRICES_RUB,
   CANONICAL_MONTHLY_PLAN_PRICES_RUB,
+  CRM_ADDON_EXTRA_SLOTS,
+  activeCrmAddonPrice,
   activePriceForPlan,
   assertIntegrationSlotState,
   assertSubscriptionItemQuantity,
@@ -28,6 +32,54 @@ describe('billing foundation domain', () => {
       BUSINESS: 699_000,
       PRO: 1_499_000,
     })
+  })
+
+  it('keeps approved annual and CRM add-on prices in backend minor units', () => {
+    expect(CANONICAL_ANNUAL_PLAN_PRICES_RUB).toEqual({
+      START: 2_990_000,
+      BUSINESS: 6_990_000,
+      PRO: 14_990_000,
+    })
+    expect(CANONICAL_MONTHLY_CRM_ADDON_PRICES_RUB).toEqual({
+      PLUS_1: 149_000,
+      PLUS_3: 349_000,
+      PLUS_5: 499_000,
+      UP_TO_10: 799_000,
+    })
+    expect(CRM_ADDON_EXTRA_SLOTS).toEqual({
+      PLUS_1: 1,
+      PLUS_3: 3,
+      PLUS_5: 5,
+      UP_TO_10: 9,
+    })
+  })
+
+  it('resolves exactly one active CRM add-on price by extra slots and period', () => {
+    const addon = {
+      id: 'crm_plus_3',
+      code: 'PLUS_3' as const,
+      extraSlots: 3,
+      currency: 'RUB' as const,
+      amountMinor: 349_000,
+      billingPeriod: 'MONTH' as const,
+      activeFrom: '2026-09-01T00:00:00.000Z',
+      activeUntil: null,
+      createdAt: '2026-09-01T00:00:00.000Z',
+    }
+    expect(
+      activeCrmAddonPrice([addon], 3, 'MONTH', new Date('2026-09-29T12:00:00.000Z'))?.id,
+    ).toBe('crm_plus_3')
+    expect(
+      activeCrmAddonPrice([addon], 3, 'YEAR', new Date('2026-09-29T12:00:00.000Z')),
+    ).toBeNull()
+    expect(() =>
+      activeCrmAddonPrice(
+        [addon, { ...addon, id: 'crm_plus_3_overlap' }],
+        3,
+        'MONTH',
+        new Date('2026-09-29T12:00:00.000Z'),
+      ),
+    ).toThrow(/Multiple active CRM add-on prices/)
   })
 
   it('treats price versions as half-open effective intervals', () => {
