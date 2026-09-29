@@ -17,8 +17,9 @@ import type {
   RevenueType,
   SyncJobState,
   TrustClass,
-  WorkspaceRole,
+  WorkspaceMembershipStatus,
   WorkspacePermission,
+  WorkspaceRole,
   WorkspaceStatus,
 } from '@aera/domain'
 
@@ -75,9 +76,13 @@ export type BootstrapState =
   | 'WORKSPACE_READY'
 
 export type BootstrapMembershipDto = {
+  id: string
   workspaceId: string
   userId: string
   role: WorkspaceRole
+  status: WorkspaceMembershipStatus
+  invitedAt: string | null
+  joinedAt: string | null
   permissions: WorkspacePermission[]
 }
 
