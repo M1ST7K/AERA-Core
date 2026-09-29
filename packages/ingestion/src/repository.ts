@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
   assertBusinessSourceSlotAvailable,
@@ -316,7 +317,7 @@ export class MemoryTenantStore implements TenantStore {
     await this.createWorkspace(workspace)
     const createdAt = new Date().toISOString()
     this.memberships.push({
-      id: `mem_${crypto.randomUUID()}`,
+      id: `mem_${randomUUID()}`,
       workspaceId: workspace.id,
       userId: ownerUserId,
       role: 'owner',
@@ -330,7 +331,7 @@ export class MemoryTenantStore implements TenantStore {
   async addMembership(membership: WorkspaceMembershipInput): Promise<void> {
     const createdAt = membership.createdAt ?? new Date().toISOString()
     const normalized: WorkspaceMembership = {
-      id: membership.id ?? `mem_${crypto.randomUUID()}`,
+      id: membership.id ?? `mem_${randomUUID()}`,
       workspaceId: membership.workspaceId,
       userId: membership.userId,
       role: membership.role,
