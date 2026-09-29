@@ -23,6 +23,7 @@ import type {
   PasswordResetConfirmDto,
   PasswordResetRequestDto,
   RegisterDto,
+  RegistrationResultDto,
   RestDraftDto,
   RestSampleRequestDto,
   RestSampleResultDto,
