@@ -76,6 +76,19 @@ describe('payment lifecycle', () => {
     expect(checkout.currency).toBe('RUB')
   })
 
+  it('prevents a second open checkout for another plan in the same workspace', async () => {
+    const { payments } = await checkoutFixture()
+    await expect(
+      payments.createCheckout({
+        workspaceId: 'ws_1',
+        actorUserId: 'user_1',
+        planCode: 'PRO',
+        returnUrl: 'https://aera.example/billing/result',
+        at: new Date('2026-09-29T12:00:01.000Z'),
+      }),
+    ).rejects.toThrow(/Another checkout is already open/)
+  })
+
   it('activates subscription only after a verified webhook and is replay-idempotent', async () => {
     const { payments, provider, billing, checkout, repo } = await checkoutFixture()
     expect((await billing.workspaceState('ws_1')).subscription?.status).toBe('TRIALING')
