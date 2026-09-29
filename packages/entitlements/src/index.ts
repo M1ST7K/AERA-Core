@@ -91,6 +91,7 @@ export function limit(
 
 export function resolveAccessMode(input: AccessModeInput): AccessMode {
   if (input.workspaceStatus !== 'active') return 'BLOCKED'
+  if (input.commerciallyExempt) return 'FULL'
 
   if (
     input.subscriptionStatus === 'ACTIVE' ||
