@@ -68,7 +68,7 @@ describe('billing foundation service', () => {
       workspaceId: 'ws_1',
       trialStart: '2026-09-29T10:00:00.000Z',
       trialEnd: '2026-10-06T10:00:00.000Z',
-      status: 'TRIALING',
+      status: 'TRIALING' as const,
       at: new Date('2026-09-29T10:00:01.000Z'),
     }
     const first = await service.syncTrialSubscription(input)
@@ -93,6 +93,7 @@ describe('billing foundation service', () => {
         workspaceId: 'ws_1',
         trialStart: '2026-09-30T10:00:00.000Z',
         trialEnd: '2026-10-07T10:00:00.000Z',
+        status: 'TRIALING',
         at: new Date('2026-09-30T10:00:01.000Z'),
       }),
     ).rejects.toThrow(/canonical TrialGrant/)
