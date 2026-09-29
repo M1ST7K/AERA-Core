@@ -64,6 +64,13 @@
       "when": 1790683200000,
       "tag": "0008_product_logic_identity_phase_1",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1790690400000,
+      "tag": "0009_workspace_permissions_phase_2",
+      "breakpoints": true
     }
   ]
 }

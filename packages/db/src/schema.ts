@@ -23,7 +23,7 @@ import {
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
 
 export const userStatus = pgEnum('user_status', ['ACTIVE', 'BLOCKED', 'DELETED'])
-export const workspaceRole = pgEnum('workspace_role', ['owner', 'admin', 'viewer'])
+export const workspaceRole = pgEnum('workspace_role', ['owner', 'admin', 'member'])
 export const connectionKind = pgEnum('connection_kind', ['business', 'auxiliary'])
 export const connectionStatus = pgEnum('connection_status', [
   'healthy',
