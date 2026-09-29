@@ -628,23 +628,26 @@ export function createApp(options: ApiOptions) {
           (a.joinedAt ?? a.createdAt).localeCompare(b.joinedAt ?? b.createdAt) ||
           a.workspaceId.localeCompare(b.workspaceId),
       )
-    const organizations = await Promise.all(
-      memberships.map(async (membership) =>
-        workspaceSummary(
-          await (await store.forWorkspace(membership.workspaceId)).getWorkspace(),
-          membership.role,
-        ),
-      ),
+    const candidates = (
+      await Promise.all(
+        memberships.map(async (membership) => {
+          const workspace = await (await store.forWorkspace(membership.workspaceId)).getWorkspace()
+          return { membership, workspace }
+        }),
+      )
+    ).filter(({ workspace }) => (workspace.status ?? 'active') === 'active')
+    const organizations = candidates.map(({ membership, workspace }) =>
+      workspaceSummary(workspace, membership.role),
     )
 
     const requested = c.req.query('workspaceId')
-    const selectedMembership = requested
-      ? memberships.find((membership) => membership.workspaceId === requested)
-      : memberships[0]
-    if (requested && !selectedMembership)
+    const selected = requested
+      ? candidates.find(({ membership }) => membership.workspaceId === requested)
+      : candidates[0]
+    if (requested && !selected)
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
 
-    if (!selectedMembership) {
+    if (!selected) {
       return c.json<BootstrapDto>({
         user: userDto(user),
         state: 'WORKSPACE_REQUIRED',
@@ -658,8 +661,7 @@ export function createApp(options: ApiOptions) {
       })
     }
 
-    const repo = await store.forWorkspace(selectedMembership.workspaceId)
-    const workspace = await repo.getWorkspace()
+    const { membership: selectedMembership, workspace } = selected
     return c.json<BootstrapDto>({
       user: userDto(user),
       state: 'WORKSPACE_READY',
@@ -685,11 +687,16 @@ export function createApp(options: ApiOptions) {
           (membership) => membership.status === 'active',
         )
       : []
-    const workspaces = await Promise.all(
-      memberships.map(async (m) =>
-        workspaceSummary(await (await store.forWorkspace(m.workspaceId)).getWorkspace(), m.role),
-      ),
+    const workspaces = (
+      await Promise.all(
+        memberships.map(async (membership) => {
+          const workspace = await (await store.forWorkspace(membership.workspaceId)).getWorkspace()
+          return { membership, workspace }
+        }),
+      )
     )
+      .filter(({ workspace }) => (workspace.status ?? 'active') === 'active')
+      .map(({ membership, workspace }) => workspaceSummary(workspace, membership.role))
     const user = await auth.store.getUser(resolved.userId)
     return c.json<MeDto>({
       user: user
