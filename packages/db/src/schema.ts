@@ -58,6 +58,14 @@ export const integrationSlotStatus = pgEnum('integration_slot_status', [
   'OCCUPIED',
   'SUSPENDED',
 ])
+export const entitlementSourceType = pgEnum('entitlement_source_type', [
+  'PLAN',
+  'ADDON',
+  'TRIAL',
+  'PROMOTION',
+  'MANUAL',
+  'ENTERPRISE_AGREEMENT',
+])
 export const connectionKind = pgEnum('connection_kind', ['business', 'auxiliary'])
 export const connectionStatus = pgEnum('connection_status', [
   'healthy',
@@ -264,6 +272,46 @@ export const trialGrants = pgTable(
     uniqueIndex('trial_grants_user_unique').on(t.userId),
     uniqueIndex('trial_grants_workspace_unique').on(t.workspaceId),
     index('trial_grants_ends_idx').on(t.endsAt),
+  ],
+)
+
+export const entitlementGrants = pgTable(
+  'entitlement_grants',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    booleanValue: boolean('boolean_value'),
+    numberValue: integer('number_value'),
+    sourceType: entitlementSourceType('source_type').notNull(),
+    sourceId: text('source_id').notNull(),
+    startsAt: tstz('starts_at').notNull(),
+    endsAt: tstz('ends_at'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('entitlement_grants_effective_idx').on(
+      t.workspaceId,
+      t.key,
+      t.startsAt,
+      t.endsAt,
+    ),
+    index('entitlement_grants_source_idx').on(t.workspaceId, t.sourceType, t.sourceId),
+    check(
+      'entitlement_grants_exactly_one_value',
+      sql`(${t.booleanValue} is not null and ${t.numberValue} is null)
+          or (${t.booleanValue} is null and ${t.numberValue} is not null)`,
+    ),
+    check(
+      'entitlement_grants_number_non_negative',
+      sql`${t.numberValue} is null or ${t.numberValue} >= 0`,
+    ),
+    check(
+      'entitlement_grants_interval_valid',
+      sql`${t.endsAt} is null or ${t.endsAt} > ${t.startsAt}`,
+    ),
   ],
 )
 
@@ -743,6 +791,7 @@ export const TENANT_TABLES = [
   workspaceMemberships,
   onboardingProgress,
   trialGrants,
+  entitlementGrants,
   subscriptions,
   subscriptionItems,
   integrationSlots,
