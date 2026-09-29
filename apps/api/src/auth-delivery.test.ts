@@ -35,7 +35,7 @@ describe('ResendAuthDelivery', () => {
       tags: Array<{ name: string; value: string }>
     }
     expect(body.to).toEqual(['owner@example.com'])
-    expect(body.html).toContain('https://app.example.com/verify-email?token=secret+token')
+    expect(body.html).toContain('https://app.example.com/verify-email#token=secret%20token')
     expect(body.html).toContain('&lt;Owner&gt;')
     expect(body.html).not.toContain('<Owner>')
     expect(body.text).toContain('secret token')
