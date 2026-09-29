@@ -1,0 +1,675 @@
+import { createHash } from 'node:crypto'
+import type { EntitlementRepository } from '@aera/entitlements'
+import {
+  CRM_EXTRA_SLOT_OPTIONS,
+  type CheckoutAttempt,
+  type CheckoutSelection,
+  type EntitlementGrant,
+  type Payment,
+  type PaymentAttempt,
+  type PaymentWebhookEvent,
+  type PlanCode,
+  type Subscription,
+} from '@aera/domain'
+import {
+  BillingCatalogError,
+  BillingFoundationService,
+  type CheckoutQuote,
+} from './index'
+import {
+  PaymentProviderUnconfiguredError,
+  type PaymentProvider,
+  type PaymentProviderEvent,
+  type ProviderWebhookRequest,
+} from './provider'
+
+export interface PaymentRepository {
+  claimCheckoutAttempt(
+    attempt: CheckoutAttempt,
+  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; attempt: CheckoutAttempt }>
+  saveCheckoutAttempt(attempt: CheckoutAttempt): Promise<void>
+  getCheckoutAttempt(workspaceId: string, checkoutAttemptId: string): Promise<CheckoutAttempt | null>
+  listPayments(workspaceId: string): Promise<Payment[]>
+  getPaymentByProviderId(provider: string, providerPaymentId: string): Promise<Payment | null>
+  savePayment(payment: Payment): Promise<void>
+  savePaymentAttempt(attempt: PaymentAttempt): Promise<void>
+  claimWebhookEvent(
+    event: PaymentWebhookEvent,
+  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; event: PaymentWebhookEvent }>
+  saveWebhookEvent(event: PaymentWebhookEvent): Promise<void>
+}
+
+export class PaymentConflictError extends Error {
+  constructor(
+    readonly code:
+      | 'CHECKOUT_IDEMPOTENCY_CONFLICT'
+      | 'CHECKOUT_NOT_FOUND'
+      | 'CHECKOUT_ALREADY_ACTIVE'
+      | 'CHECKOUT_AMOUNT_MISMATCH'
+      | 'PROVIDER_SUBSCRIPTION_MISMATCH'
+      | 'PAYMENT_NOT_FOUND'
+      | 'REFUND_AMOUNT_INVALID',
+  ) {
+    super(code)
+    this.name = 'PaymentConflictError'
+  }
+}
+
+export class PaymentValidationError extends Error {
+  constructor(
+    readonly code:
+      | 'INVALID_CHECKOUT_SELECTION'
+      | 'IDEMPOTENCY_KEY_REQUIRED'
+      | 'CRM_ADDON_PERIOD_UNAVAILABLE',
+  ) {
+    super(code)
+    this.name = 'PaymentValidationError'
+  }
+}
+
+export type CheckoutResult = Pick<
+  CheckoutAttempt,
+  'id' | 'status' | 'amountMinor' | 'currency' | 'redirectUrl' | 'expiresAt'
+>
+
+export const EFFECTIVELY_UNLIMITED_HISTORY_DAYS = 2_147_483_647
+
+const PLAN_ENTITLEMENTS: Record<
+  PlanCode,
+  Pick<
+    EntitlementGrant,
+    never
+  > & {
+    teamMaxMembers: number
+    historyDays: number
+    apiEnabled: boolean
+    analyticsAdvanced: boolean
+  }
+> = {
+  START: {
+    teamMaxMembers: 3,
+    historyDays: 30,
+    apiEnabled: false,
+    analyticsAdvanced: false,
+  },
+  BUSINESS: {
+    teamMaxMembers: 15,
+    historyDays: 180,
+    apiEnabled: true,
+    analyticsAdvanced: true,
+  },
+  PRO: {
+    teamMaxMembers: 50,
+    historyDays: EFFECTIVELY_UNLIMITED_HISTORY_DAYS,
+    apiEnabled: true,
+    analyticsAdvanced: true,
+  },
+}
+
+function fingerprint(selection: CheckoutSelection): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        planCode: selection.planCode,
+        billingPeriod: selection.billingPeriod,
+        extraCrmSlots: selection.extraCrmSlots,
+      }),
+    )
+    .digest('hex')
+}
+
+function assertSelection(selection: CheckoutSelection): void {
+  if (!(CRM_EXTRA_SLOT_OPTIONS as readonly number[]).includes(selection.extraCrmSlots))
+    throw new PaymentValidationError('INVALID_CHECKOUT_SELECTION')
+}
+
+function checkoutResult(attempt: CheckoutAttempt): CheckoutResult {
+  return {
+    id: attempt.id,
+    status: attempt.status,
+    amountMinor: attempt.amountMinor,
+    currency: attempt.currency,
+    redirectUrl: attempt.redirectUrl,
+    expiresAt: attempt.expiresAt,
+  }
+}
+
+export class PaymentService {
+  constructor(
+    private readonly billing: BillingFoundationService,
+    private readonly repo: PaymentRepository,
+    private readonly entitlements: EntitlementRepository,
+    private readonly provider: PaymentProvider,
+    private readonly ids: {
+      checkout: () => string
+      payment: () => string
+      paymentAttempt: () => string
+      webhook: () => string
+    },
+  ) {}
+
+  get providerConfigured(): boolean {
+    return this.provider.configured
+  }
+
+  async createCheckout(input: {
+    workspaceId: string
+    selection: CheckoutSelection
+    idempotencyKey: string
+    successUrl: string
+    cancelUrl: string
+    at: Date
+  }): Promise<CheckoutResult> {
+    if (!this.provider.configured) throw new PaymentProviderUnconfiguredError()
+    assertSelection(input.selection)
+    if (!input.idempotencyKey.trim()) throw new PaymentValidationError('IDEMPOTENCY_KEY_REQUIRED')
+
+    const current = (await this.billing.workspaceState(input.workspaceId)).subscription
+    if (!current) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
+    if (
+      current.status === 'ACTIVE' ||
+      current.status === 'PAST_DUE' ||
+      current.status === 'GRACE_PERIOD'
+    )
+      throw new PaymentConflictError('CHECKOUT_ALREADY_ACTIVE')
+
+    let quote: CheckoutQuote
+    try {
+      quote = await this.billing.quoteCheckout(input.selection, input.at)
+    } catch (error) {
+      if (
+        error instanceof BillingCatalogError &&
+        error.code === 'CRM_ADDON_UNAVAILABLE' &&
+        input.selection.billingPeriod === 'YEAR' &&
+        input.selection.extraCrmSlots > 0
+      )
+        throw new PaymentValidationError('CRM_ADDON_PERIOD_UNAVAILABLE')
+      throw error
+    }
+
+    const attempt: CheckoutAttempt = {
+      id: this.ids.checkout(),
+      workspaceId: input.workspaceId,
+      subscriptionId: current.id,
+      idempotencyKey: input.idempotencyKey,
+      requestFingerprint: fingerprint(input.selection),
+      planId: quote.plan.id,
+      planPriceId: quote.planPrice.id,
+      crmAddonPriceId: quote.crmAddonPrice?.id ?? null,
+      extraCrmSlots: input.selection.extraCrmSlots,
+      billingPeriod: quote.billingPeriod,
+      amountMinor: quote.amountMinor,
+      currency: quote.currency,
+      provider: this.provider.key,
+      status: 'CREATED',
+      providerSessionId: null,
+      redirectUrl: null,
+      expiresAt: null,
+      completedAt: null,
+      createdAt: input.at.toISOString(),
+      updatedAt: input.at.toISOString(),
+    }
+
+    const claim = await this.repo.claimCheckoutAttempt(attempt)
+    if (claim.outcome === 'EXISTING') {
+      if (claim.attempt.requestFingerprint !== attempt.requestFingerprint)
+        throw new PaymentConflictError('CHECKOUT_IDEMPOTENCY_CONFLICT')
+      return checkoutResult(claim.attempt)
+    }
+
+    try {
+      const session = await this.provider.createCheckout({
+        checkoutAttemptId: attempt.id,
+        workspaceId: input.workspaceId,
+        subscriptionId: current.id,
+        amountMinor: quote.amountMinor,
+        currency: quote.currency,
+        description: `AERA ${quote.plan.name} / ${quote.billingPeriod}`,
+        successUrl: input.successUrl,
+        cancelUrl: input.cancelUrl,
+        metadata: {
+          planId: quote.plan.id,
+          planPriceId: quote.planPrice.id,
+          crmAddonPriceId: quote.crmAddonPrice?.id ?? null,
+          extraCrmSlots: quote.extraCrmSlots,
+          billingPeriod: quote.billingPeriod,
+        },
+      })
+      const pending: CheckoutAttempt = {
+        ...attempt,
+        status: 'PROVIDER_PENDING',
+        providerSessionId: session.providerSessionId,
+        redirectUrl: session.redirectUrl,
+        expiresAt: session.expiresAt,
+        updatedAt: input.at.toISOString(),
+      }
+      await this.repo.saveCheckoutAttempt(pending)
+      return checkoutResult(pending)
+    } catch (error) {
+      await this.repo.saveCheckoutAttempt({
+        ...attempt,
+        status: 'FAILED',
+        updatedAt: input.at.toISOString(),
+      })
+      throw error
+    }
+  }
+
+  async checkoutStatus(workspaceId: string, checkoutAttemptId: string): Promise<CheckoutResult> {
+    const attempt = await this.repo.getCheckoutAttempt(workspaceId, checkoutAttemptId)
+    if (!attempt) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
+    return checkoutResult(attempt)
+  }
+
+  async paymentHistory(workspaceId: string): Promise<Payment[]> {
+    return this.repo.listPayments(workspaceId)
+  }
+
+  async scheduleCancellation(workspaceId: string, at: Date): Promise<Subscription> {
+    if (!this.provider.configured) throw new PaymentProviderUnconfiguredError()
+    const current = (await this.billing.workspaceState(workspaceId)).subscription
+    if (!current?.providerSubscriptionId || current.status !== 'ACTIVE')
+      throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
+    await this.provider.scheduleCancellation(current.providerSubscriptionId)
+    return this.billing.updateSubscriptionLifecycle({
+      workspaceId,
+      status: 'ACTIVE',
+      cancelAtPeriodEnd: true,
+      at,
+    })
+  }
+
+  async resumeSubscription(workspaceId: string, at: Date): Promise<Subscription> {
+    if (!this.provider.configured) throw new PaymentProviderUnconfiguredError()
+    const current = (await this.billing.workspaceState(workspaceId)).subscription
+    if (!current?.providerSubscriptionId || current.status !== 'ACTIVE')
+      throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
+    await this.provider.resumeSubscription(current.providerSubscriptionId)
+    return this.billing.updateSubscriptionLifecycle({
+      workspaceId,
+      status: 'ACTIVE',
+      cancelAtPeriodEnd: false,
+      at,
+    })
+  }
+
+  async handleWebhook(
+    request: ProviderWebhookRequest,
+    receivedAt: Date,
+  ): Promise<{ duplicate: boolean; processed: boolean }> {
+    const normalized = await this.provider.parseWebhook(request)
+    const payload = JSON.parse(request.rawBody) as Record<string, unknown>
+    const seed: PaymentWebhookEvent = {
+      id: this.ids.webhook(),
+      provider: this.provider.key,
+      providerEventId: normalized.providerEventId,
+      type: normalized.type,
+      payload,
+      receivedAt: receivedAt.toISOString(),
+      processedAt: null,
+      status: 'RECEIVED',
+      error: null,
+      attempts: 0,
+    }
+    const claim = await this.repo.claimWebhookEvent(seed)
+    if (
+      claim.outcome === 'EXISTING' &&
+      (claim.event.status === 'PROCESSED' || claim.event.status === 'IGNORED')
+    )
+      return { duplicate: true, processed: claim.event.status === 'PROCESSED' }
+
+    const processing: PaymentWebhookEvent = {
+      ...claim.event,
+      attempts: claim.event.attempts + 1,
+      error: null,
+    }
+    await this.repo.saveWebhookEvent(processing)
+
+    try {
+      await this.applyProviderEvent(normalized, receivedAt)
+      await this.repo.saveWebhookEvent({
+        ...processing,
+        status: 'PROCESSED',
+        processedAt: receivedAt.toISOString(),
+        error: null,
+      })
+      return { duplicate: claim.outcome === 'EXISTING', processed: true }
+    } catch (error) {
+      await this.repo.saveWebhookEvent({
+        ...processing,
+        status: 'FAILED',
+        processedAt: receivedAt.toISOString(),
+        error: error instanceof Error ? error.message.slice(0, 1000) : 'UNKNOWN',
+      })
+      throw error
+    }
+  }
+
+  private async applyProviderEvent(event: PaymentProviderEvent, at: Date): Promise<void> {
+    if (event.type === 'payment.succeeded') return this.applyPaymentSucceeded(event, at)
+    if (event.type === 'payment.failed') return this.applyPaymentFailed(event, at)
+    if (event.type === 'payment.refunded') return this.applyRefund(event, at)
+
+    const current = (await this.billing.workspaceState(event.workspaceId)).subscription
+    if (!current || current.providerSubscriptionId !== event.providerSubscriptionId)
+      throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
+
+    await this.billing.updateSubscriptionLifecycle({
+      workspaceId: event.workspaceId,
+      status: event.status,
+      ...(event.currentPeriodStart !== null
+        ? { currentPeriodStart: event.currentPeriodStart }
+        : {}),
+      ...(event.currentPeriodEnd !== null ? { currentPeriodEnd: event.currentPeriodEnd } : {}),
+      ...(event.status === 'CANCELED'
+        ? { cancelAtPeriodEnd: false, canceledAt: event.occurredAt }
+        : {}),
+      at,
+    })
+  }
+
+  private async applyPaymentSucceeded(
+    event: Extract<PaymentProviderEvent, { type: 'payment.succeeded' }>,
+    at: Date,
+  ): Promise<void> {
+    const current = (await this.billing.workspaceState(event.workspaceId)).subscription
+    if (!current) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
+
+    const checkout = event.checkoutAttemptId
+      ? await this.repo.getCheckoutAttempt(event.workspaceId, event.checkoutAttemptId)
+      : null
+
+    if (event.checkoutAttemptId && !checkout)
+      throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
+
+    let amountMinor: number
+    let activated:
+      | Awaited<ReturnType<BillingFoundationService['activatePaidSubscription']>>
+      | null = null
+
+    if (checkout) {
+      if (
+        checkout.provider !== this.provider.key ||
+        checkout.amountMinor !== event.amountMinor ||
+        checkout.currency !== event.currency
+      )
+        throw new PaymentConflictError('CHECKOUT_AMOUNT_MISMATCH')
+
+      amountMinor = checkout.amountMinor
+      activated = await this.billing.activatePaidSubscription({
+        workspaceId: event.workspaceId,
+        planId: checkout.planId,
+        planPriceId: checkout.planPriceId,
+        crmAddonPriceId: checkout.crmAddonPriceId,
+        extraCrmSlots: checkout.extraCrmSlots,
+        providerCustomerId: event.providerCustomerId,
+        providerSubscriptionId: event.providerSubscriptionId,
+        currentPeriodStart: event.periodStart,
+        currentPeriodEnd: event.periodEnd,
+        at,
+      })
+      await this.repo.saveCheckoutAttempt({
+        ...checkout,
+        status: 'SUCCEEDED',
+        completedAt: event.occurredAt,
+        updatedAt: at.toISOString(),
+      })
+    } else {
+      const config = await this.billing.paidConfiguration(event.workspaceId)
+      if (!config || config.amountMinor !== event.amountMinor)
+        throw new PaymentConflictError('CHECKOUT_AMOUNT_MISMATCH')
+      amountMinor = config.amountMinor
+      await this.billing.updateSubscriptionLifecycle({
+        workspaceId: event.workspaceId,
+        status: 'ACTIVE',
+        currentPeriodStart: event.periodStart,
+        currentPeriodEnd: event.periodEnd,
+        cancelAtPeriodEnd: false,
+        canceledAt: null,
+        at,
+      })
+    }
+
+    const existing = await this.repo.getPaymentByProviderId(
+      this.provider.key,
+      event.providerPaymentId,
+    )
+    const payment: Payment = {
+      id: existing?.id ?? this.ids.payment(),
+      workspaceId: event.workspaceId,
+      subscriptionId: current.id,
+      checkoutAttemptId: checkout?.id ?? existing?.checkoutAttemptId ?? null,
+      provider: this.provider.key,
+      providerPaymentId: event.providerPaymentId,
+      providerInvoiceId: event.providerInvoiceId,
+      amountMinor,
+      currency: event.currency,
+      status: 'SUCCEEDED',
+      refundedAmountMinor: existing?.refundedAmountMinor ?? 0,
+      documentUrl: event.documentUrl ?? existing?.documentUrl ?? null,
+      createdAt: existing?.createdAt ?? event.occurredAt,
+      paidAt: event.occurredAt,
+      failedAt: null,
+      updatedAt: at.toISOString(),
+    }
+    await this.repo.savePayment(payment)
+    await this.repo.savePaymentAttempt({
+      id: `payment_attempt_${this.provider.key}_${event.providerAttemptId}`,
+      workspaceId: event.workspaceId,
+      paymentId: payment.id,
+      provider: this.provider.key,
+      providerAttemptId: event.providerAttemptId,
+      status: 'SUCCEEDED',
+      failureCode: null,
+      startedAt: event.occurredAt,
+      finishedAt: event.occurredAt,
+      createdAt: event.occurredAt,
+    })
+
+    const config = activated ?? (await this.billing.paidConfiguration(event.workspaceId))
+    if (!config) throw new Error('Paid configuration missing after successful payment')
+    await this.writeCommercialEntitlements({
+      workspaceId: event.workspaceId,
+      subscriptionId: config.subscription.id,
+      planCode: config.plan.code,
+      crmItemId: config.crmItem.id,
+      totalCrmSlots: config.crmItem.quantity,
+      startsAt: event.periodStart,
+      endsAt: event.periodEnd,
+      createdAt: at.toISOString(),
+    })
+  }
+
+  private async applyPaymentFailed(
+    event: Extract<PaymentProviderEvent, { type: 'payment.failed' }>,
+    at: Date,
+  ): Promise<void> {
+    const current = (await this.billing.workspaceState(event.workspaceId)).subscription
+    if (!current) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
+    const existing = await this.repo.getPaymentByProviderId(
+      this.provider.key,
+      event.providerPaymentId,
+    )
+    const payment: Payment = {
+      id: existing?.id ?? this.ids.payment(),
+      workspaceId: event.workspaceId,
+      subscriptionId: current.id,
+      checkoutAttemptId: event.checkoutAttemptId ?? existing?.checkoutAttemptId ?? null,
+      provider: this.provider.key,
+      providerPaymentId: event.providerPaymentId,
+      providerInvoiceId: existing?.providerInvoiceId ?? null,
+      amountMinor: event.amountMinor,
+      currency: event.currency,
+      status: 'FAILED',
+      refundedAmountMinor: existing?.refundedAmountMinor ?? 0,
+      documentUrl: existing?.documentUrl ?? null,
+      createdAt: existing?.createdAt ?? event.occurredAt,
+      paidAt: existing?.paidAt ?? null,
+      failedAt: event.occurredAt,
+      updatedAt: at.toISOString(),
+    }
+    await this.repo.savePayment(payment)
+    await this.repo.savePaymentAttempt({
+      id: `payment_attempt_${this.provider.key}_${event.providerAttemptId}`,
+      workspaceId: event.workspaceId,
+      paymentId: payment.id,
+      provider: this.provider.key,
+      providerAttemptId: event.providerAttemptId,
+      status: 'FAILED',
+      failureCode: event.failureCode,
+      startedAt: event.occurredAt,
+      finishedAt: event.occurredAt,
+      createdAt: event.occurredAt,
+    })
+
+    if (event.checkoutAttemptId) {
+      const checkout = await this.repo.getCheckoutAttempt(event.workspaceId, event.checkoutAttemptId)
+      if (checkout)
+        await this.repo.saveCheckoutAttempt({
+          ...checkout,
+          status: 'FAILED',
+          updatedAt: at.toISOString(),
+        })
+    }
+
+    if (current.status === 'ACTIVE')
+      await this.billing.updateSubscriptionLifecycle({
+        workspaceId: event.workspaceId,
+        status: 'PAST_DUE',
+        at,
+      })
+  }
+
+  private async applyRefund(
+    event: Extract<PaymentProviderEvent, { type: 'payment.refunded' }>,
+    at: Date,
+  ): Promise<void> {
+    const payment = await this.repo.getPaymentByProviderId(
+      this.provider.key,
+      event.providerPaymentId,
+    )
+    if (!payment) throw new PaymentConflictError('PAYMENT_NOT_FOUND')
+    if (event.refundedAmountMinor < 0 || event.refundedAmountMinor > payment.amountMinor)
+      throw new PaymentConflictError('REFUND_AMOUNT_INVALID')
+    await this.repo.savePayment({
+      ...payment,
+      status: event.status,
+      refundedAmountMinor: event.refundedAmountMinor,
+      documentUrl: event.documentUrl ?? payment.documentUrl,
+      updatedAt: at.toISOString(),
+    })
+  }
+
+  private async writeCommercialEntitlements(input: {
+    workspaceId: string
+    subscriptionId: string
+    planCode: PlanCode
+    crmItemId: string
+    totalCrmSlots: number
+    startsAt: string
+    endsAt: string
+    createdAt: string
+  }): Promise<void> {
+    const plan = PLAN_ENTITLEMENTS[input.planCode]
+    const planValues: Array<[EntitlementGrant['key'], boolean | number]> = [
+      ['analytics.dashboard', true],
+      ['analytics.advanced', plan.analyticsAdvanced],
+      ['crm.integrations.max', 1],
+      ['exports.enabled', true],
+      ['team.maxMembers', plan.teamMaxMembers],
+      ['history.days', plan.historyDays],
+      ['api.enabled', plan.apiEnabled],
+      ['ai.enabled', true],
+    ]
+
+    for (const [key, value] of planValues)
+      await this.entitlements.saveGrant({
+        id: `ent_plan_${input.subscriptionId}_${key.replaceAll('.', '_')}`,
+        workspaceId: input.workspaceId,
+        key,
+        value,
+        sourceType: 'PLAN',
+        sourceId: input.subscriptionId,
+        startsAt: input.startsAt,
+        endsAt: input.endsAt,
+        createdAt: input.createdAt,
+      })
+
+    if (input.totalCrmSlots > 1)
+      await this.entitlements.saveGrant({
+        id: `ent_addon_${input.crmItemId}_crm_integrations_max`,
+        workspaceId: input.workspaceId,
+        key: 'crm.integrations.max',
+        value: input.totalCrmSlots,
+        sourceType: 'ADDON',
+        sourceId: input.crmItemId,
+        startsAt: input.startsAt,
+        endsAt: input.endsAt,
+        createdAt: input.createdAt,
+      })
+  }
+}
+
+export function memoryPaymentRepository(): PaymentRepository {
+  const checkouts = new Map<string, CheckoutAttempt>()
+  const checkoutKeys = new Map<string, string>()
+  const payments = new Map<string, Payment>()
+  const paymentAttempts = new Map<string, PaymentAttempt>()
+  const webhooks = new Map<string, PaymentWebhookEvent>()
+
+  return {
+    async claimCheckoutAttempt(attempt) {
+      const key = `${attempt.workspaceId}:${attempt.idempotencyKey}`
+      const existingId = checkoutKeys.get(key)
+      if (existingId) return { outcome: 'EXISTING', attempt: structuredClone(checkouts.get(existingId)!) }
+      checkoutKeys.set(key, attempt.id)
+      checkouts.set(attempt.id, structuredClone(attempt))
+      return { outcome: 'CREATED', attempt: structuredClone(attempt) }
+    },
+    async saveCheckoutAttempt(attempt) {
+      checkouts.set(attempt.id, structuredClone(attempt))
+    },
+    async getCheckoutAttempt(workspaceId, checkoutAttemptId) {
+      const attempt = checkouts.get(checkoutAttemptId)
+      return attempt?.workspaceId === workspaceId ? structuredClone(attempt) : null
+    },
+    async listPayments(workspaceId) {
+      return [...payments.values()]
+        .filter((payment) => payment.workspaceId === workspaceId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((payment) => structuredClone(payment))
+    },
+    async getPaymentByProviderId(provider, providerPaymentId) {
+      const found = [...payments.values()].find(
+        (payment) =>
+          payment.provider === provider && payment.providerPaymentId === providerPaymentId,
+      )
+      return found ? structuredClone(found) : null
+    },
+    async savePayment(payment) {
+      const existing = [...payments.values()].find(
+        (candidate) =>
+          candidate.provider === payment.provider &&
+          candidate.providerPaymentId === payment.providerPaymentId,
+      )
+      payments.set(existing?.id ?? payment.id, structuredClone({ ...payment, id: existing?.id ?? payment.id }))
+    },
+    async savePaymentAttempt(attempt) {
+      const key = `${attempt.provider}:${attempt.providerAttemptId}`
+      const existing = [...paymentAttempts.values()].find(
+        (candidate) => `${candidate.provider}:${candidate.providerAttemptId}` === key,
+      )
+      paymentAttempts.set(existing?.id ?? attempt.id, structuredClone({ ...attempt, id: existing?.id ?? attempt.id }))
+    },
+    async claimWebhookEvent(event) {
+      const key = `${event.provider}:${event.providerEventId}`
+      const existing = webhooks.get(key)
+      if (existing) return { outcome: 'EXISTING', event: structuredClone(existing) }
+      webhooks.set(key, structuredClone(event))
+      return { outcome: 'CREATED', event: structuredClone(event) }
+    },
+    async saveWebhookEvent(event) {
+      webhooks.set(`${event.provider}:${event.providerEventId}`, structuredClone(event))
+    },
+  }
+}
