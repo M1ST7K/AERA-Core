@@ -8,6 +8,15 @@ export const IN_FLIGHT: ReadonlySet<SyncUiState> = new Set(['queued', 'syncing']
 const POLL_MS = 2_000
 
 /** All server data goes through TanStack Query; the client computes no business metrics. */
+export function useEntitlements() {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['entitlements', workspace.id],
+    queryFn: () => api.entitlements(workspace.id),
+    staleTime: 15_000,
+  })
+}
+
 export function useOnboarding() {
   const { workspace } = useWorkspace()
   return useQuery({
