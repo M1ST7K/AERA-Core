@@ -1,6 +1,7 @@
 import type {
   AccessMode,
   BillingPeriod,
+  CheckoutAttemptStatus,
   ConnectionCategory,
   ConnectionKind,
   ConnectionStatus,
@@ -16,6 +17,7 @@ import type {
   MetricUnavailableReason,
   MetricUnit,
   OnboardingStep,
+  PaymentStatus,
   OutcomeState,
   Period,
   PlanCode,
@@ -108,6 +110,40 @@ export type PricingPlanDto = {
 
 export type PricingCatalogDto = {
   plans: PricingPlanDto[]
+}
+
+export type BillingCheckoutCreateDto = {
+  planCode: PlanCode
+  billingPeriod: BillingPeriod
+  /** Extra paid CRM slots; every paid plan already includes one CRM. */
+  addons: { crmSlots: 0 | 1 | 3 | 5 | 9 }
+}
+
+export type BillingCheckoutDto = {
+  id: string
+  status: CheckoutAttemptStatus
+  amountMinor: number
+  currency: 'RUB'
+  redirectUrl: string | null
+  expiresAt: string | null
+}
+
+export type BillingPaymentDto = {
+  id: string
+  providerPaymentId: string
+  providerInvoiceId: string | null
+  amountMinor: number
+  currency: 'RUB'
+  status: PaymentStatus
+  refundedAmountMinor: number
+  documentUrl: string | null
+  createdAt: string
+  paidAt: string | null
+  failedAt: string | null
+}
+
+export type BillingPaymentsDto = {
+  payments: BillingPaymentDto[]
 }
 
 export type SubscriptionSnapshotDto = {
