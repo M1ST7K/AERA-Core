@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { DEFAULT_SCRYPT, hashPassword, verifyPassword, type ScryptParams } from './password'
 import {
   AuthError,
@@ -119,6 +119,8 @@ export type AuthServiceOptions = {
   absoluteTtlMs?: number
   verificationTtlMs?: number
   passwordResetTtlMs?: number
+  /** Dedicated HMAC key for low-entropy identifiers such as email/IP; never reuse the CRM vault key. */
+  securityHashKey?: Uint8Array
   registrationOpen: boolean
   delivery?: AuthDelivery
 }
@@ -199,6 +201,7 @@ export class AuthService {
   private readonly absoluteTtlMs: number
   private readonly verificationTtlMs: number
   private readonly passwordResetTtlMs: number
+  private readonly securityHashKey: Uint8Array
 
   constructor(
     readonly identity: IdentityProvider,
@@ -211,6 +214,7 @@ export class AuthService {
     this.absoluteTtlMs = options.absoluteTtlMs ?? DEFAULT_ABSOLUTE_TTL_MS
     this.verificationTtlMs = options.verificationTtlMs ?? DEFAULT_VERIFICATION_TTL_MS
     this.passwordResetTtlMs = options.passwordResetTtlMs ?? DEFAULT_PASSWORD_RESET_TTL_MS
+    this.securityHashKey = options.securityHashKey ?? randomBytes(32)
   }
 
   get registrationOpen(): boolean {
@@ -219,6 +223,10 @@ export class AuthService {
 
   get emailDeliveryAvailable(): boolean {
     return this.options.delivery !== undefined
+  }
+
+  hashIdentifier(value: string): string {
+    return createHmac('sha256', this.securityHashKey).update(value).digest('hex')
   }
 
   async register(
@@ -244,7 +252,7 @@ export class AuthService {
         'anonymous',
         'USER_LOGIN_FAILED',
         'email_hash',
-        hashToken(normalizeEmail(input.email)),
+        this.hashIdentifier(normalizeEmail(input.email)),
         ctx,
         {},
       )
