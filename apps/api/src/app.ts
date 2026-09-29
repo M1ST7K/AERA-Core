@@ -578,22 +578,22 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/me', async (c) => {
-    const userId = await requireUser(c)
-    const memberships = await store.listMemberships(userId)
+    const resolved = await requireAccess(c)
+    const memberships = resolved.emailVerified ? await store.listMemberships(resolved.userId) : []
     const workspaces = await Promise.all(
       memberships.map(async (m) =>
         workspaceSummary(await (await store.forWorkspace(m.workspaceId)).getWorkspace(), m.role),
       ),
     )
-    const user = await auth.store.getUser(userId)
+    const user = await auth.store.getUser(resolved.userId)
     return c.json<MeDto>({
       user: user
         ? userDto(user)
         : {
-            id: userId,
+            id: resolved.userId,
             email: null,
-            displayName: userId,
-            firstName: userId,
+            displayName: resolved.userId,
+            firstName: resolved.userId,
             lastName: null,
             emailVerifiedAt: null,
             status: 'ACTIVE',
