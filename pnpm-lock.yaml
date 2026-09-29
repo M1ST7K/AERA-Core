@@ -307,6 +307,9 @@ importers:
       '@aera/connector-sdk':
         specifier: workspace:*
         version: link:../connector-sdk
+      '@aera/entitlements':
+        specifier: workspace:*
+        version: link:../entitlements
       '@aera/domain':
         specifier: workspace:*
         version: link:../domain
@@ -331,6 +334,12 @@ importers:
         version: 0.31.11
 
   packages/domain: {}
+
+  packages/entitlements:
+    dependencies:
+      '@aera/domain':
+        specifier: workspace:*
+        version: link:../domain
 
   packages/identity:
     dependencies:
