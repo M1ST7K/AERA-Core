@@ -380,6 +380,12 @@ export class MemoryTenantStore implements TenantStore {
     return this.memberships.filter((m) => m.userId === userId).map((m) => ({ ...m }))
   }
 
+  async listWorkspaceMemberships(workspaceId: string): Promise<WorkspaceMembership[]> {
+    return this.memberships
+      .filter((membership) => membership.workspaceId === workspaceId)
+      .map((membership) => ({ ...membership }))
+  }
+
   async claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult> {
     return this.trialQueue.enqueue(async () => {
       const byWorkspace = this.trials.find((trial) => trial.workspaceId === input.workspaceId)
