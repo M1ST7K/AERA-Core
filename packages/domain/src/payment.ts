@@ -55,6 +55,7 @@ export type CheckoutAttempt = {
   billingPeriod: BillingPeriod
   amountMinor: number
   currency: 'RUB'
+  provider: string
   status: CheckoutAttemptStatus
   providerSessionId: string | null
   redirectUrl: string | null
@@ -69,6 +70,7 @@ export type Payment = {
   workspaceId: string
   subscriptionId: string
   checkoutAttemptId: string | null
+  provider: string
   providerPaymentId: string
   providerInvoiceId: string | null
   amountMinor: number
@@ -86,6 +88,7 @@ export type PaymentAttempt = {
   id: string
   workspaceId: string
   paymentId: string
+  provider: string
   providerAttemptId: string
   status: PaymentAttemptStatus
   failureCode: string | null
