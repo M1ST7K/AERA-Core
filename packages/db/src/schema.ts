@@ -380,7 +380,7 @@ export const checkoutAttempts = pgTable(
     index('checkout_attempts_workspace_idx').on(t.workspaceId, t.createdAt),
     uniqueIndex('checkout_attempts_provider_session_unique').on(t.providerSessionId),
     uniqueIndex('checkout_attempts_one_open_idx')
-      .on(t.workspaceId, t.planPriceId)
+      .on(t.workspaceId)
       .where(sql`${t.status} in ('CREATED', 'REDIRECTED')`),
     check('checkout_attempts_amount_positive', sql`${t.amountMinor} > 0`),
   ],
