@@ -1,0 +1,204 @@
+import { BillingFoundationService } from '@aera/billing'
+import { MVP_ENTITLEMENTS } from '@aera/domain'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { DrizzleBillingRepository } from './billing-store'
+import { createPgliteDb, type PgliteDb } from './index'
+import { DrizzlePaymentRepository } from './payment-store'
+import { users } from './schema'
+import { DrizzleTenantStore } from './store'
+
+let pg: { db: PgliteDb; close: () => Promise<void> }
+let billing: BillingFoundationService
+let payments: DrizzlePaymentRepository
+
+beforeAll(async () => {
+  pg = await createPgliteDb()
+  let slotSeq = 0
+  billing = new BillingFoundationService(new DrizzleBillingRepository(pg.db), {
+    subscription: () => 'payment_db_sub',
+    slot: () => `payment_db_slot_${++slotSeq}`,
+  })
+  payments = new DrizzlePaymentRepository(pg.db)
+
+  await pg.db.insert(users).values({
+    id: 'payment_db_user',
+    email: 'payment-db@example.com',
+    displayName: 'Payment DB',
+    firstName: 'Payment',
+    lastName: 'DB',
+    emailVerifiedAt: '2026-09-29T09:00:00.000Z',
+    status: 'ACTIVE',
+  })
+  await new DrizzleTenantStore(pg.db).createOwnedWorkspace(
+    {
+      id: 'payment_db_ws',
+      name: 'Payment DB',
+      status: 'active',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: MVP_ENTITLEMENTS,
+      expectedBusinessSources: 1,
+    },
+    'payment_db_user',
+  )
+  await billing.syncTrialSubscription({
+    workspaceId: 'payment_db_ws',
+    trialStart: '2026-09-29T10:00:00.000Z',
+    trialEnd: '2026-10-06T10:00:00.000Z',
+    status: 'TRIALING',
+    at: new Date('2026-09-29T10:00:01.000Z'),
+  })
+}, 60_000)
+
+afterAll(async () => {
+  await pg.close()
+})
+
+describe('PostgreSQL payment persistence', () => {
+  it('loads annual base prices and monthly CRM add-on prices from migration 0016', async () => {
+    const annual = await billing.catalog(new Date('2026-09-29T12:00:00.000Z'), 'YEAR')
+    expect(annual.map(({ plan, price }) => [plan.code, price.amountMinor])).toEqual([
+      ['START', 2_990_000],
+      ['BUSINESS', 6_990_000],
+      ['PRO', 14_990_000],
+    ])
+
+    const addons = await billing.crmAddonCatalog(new Date('2026-09-29T12:00:00.000Z'))
+    expect(addons.map((price) => [price.extraSlots, price.amountMinor])).toEqual([
+      [1, 149_000],
+      [3, 349_000],
+      [5, 499_000],
+      [9, 799_000],
+    ])
+    expect(await billing.crmAddonCatalog(new Date('2026-09-29T12:00:00.000Z'), 'YEAR')).toEqual([])
+  })
+
+  it('claims checkout idempotently on workspace plus idempotency key', async () => {
+    const base = {
+      id: 'db_checkout_1',
+      workspaceId: 'payment_db_ws',
+      subscriptionId: 'payment_db_sub',
+      idempotencyKey: 'db-idempotency',
+      requestFingerprint: 'fingerprint',
+      planId: 'plan_business',
+      planPriceId: 'price_business_rub_month_20260929',
+      crmAddonPriceId: 'crm_addon_plus_3_rub_month_20260929',
+      extraCrmSlots: 3 as const,
+      billingPeriod: 'MONTH' as const,
+      amountMinor: 1_048_000,
+      currency: 'RUB' as const,
+      provider: 'test',
+      status: 'CREATED' as const,
+      providerSessionId: null,
+      redirectUrl: null,
+      expiresAt: null,
+      completedAt: null,
+      createdAt: '2026-09-29T12:00:00.000Z',
+      updatedAt: '2026-09-29T12:00:00.000Z',
+    }
+    expect((await payments.claimCheckoutAttempt(base)).outcome).toBe('CREATED')
+    const replay = await payments.claimCheckoutAttempt({
+      ...base,
+      id: 'db_checkout_duplicate',
+    })
+    expect(replay.outcome).toBe('EXISTING')
+    expect(replay.attempt.id).toBe('db_checkout_1')
+  })
+
+  it('claims provider webhook events exactly once and preserves the original payload', async () => {
+    const event = {
+      id: 'db_webhook_1',
+      provider: 'test',
+      providerEventId: 'provider_event_1',
+      type: 'payment.succeeded',
+      payload: { amountMinor: 299_000 },
+      receivedAt: '2026-09-29T12:05:00.000Z',
+      processedAt: null,
+      status: 'RECEIVED' as const,
+      error: null,
+      attempts: 0,
+    }
+    expect((await payments.claimWebhookEvent(event)).outcome).toBe('CREATED')
+    const replay = await payments.claimWebhookEvent({
+      ...event,
+      id: 'db_webhook_duplicate',
+      payload: { amountMinor: 999_999 },
+    })
+    expect(replay.outcome).toBe('EXISTING')
+    expect(replay.event.id).toBe('db_webhook_1')
+    expect(replay.event.payload).toEqual({ amountMinor: 299_000 })
+  })
+
+  it('keeps payment and attempt rows tenant-bound and idempotent by provider ids', async () => {
+    await payments.savePayment({
+      id: 'db_payment_1',
+      workspaceId: 'payment_db_ws',
+      subscriptionId: 'payment_db_sub',
+      checkoutAttemptId: 'db_checkout_1',
+      provider: 'test',
+      providerPaymentId: 'provider_payment_1',
+      providerInvoiceId: null,
+      amountMinor: 1_048_000,
+      currency: 'RUB',
+      status: 'PROCESSING',
+      refundedAmountMinor: 0,
+      documentUrl: null,
+      createdAt: '2026-09-29T12:05:00.000Z',
+      paidAt: null,
+      failedAt: null,
+      updatedAt: '2026-09-29T12:05:00.000Z',
+    })
+    await payments.savePayment({
+      id: 'ignored_second_id',
+      workspaceId: 'payment_db_ws',
+      subscriptionId: 'payment_db_sub',
+      checkoutAttemptId: 'db_checkout_1',
+      provider: 'test',
+      providerPaymentId: 'provider_payment_1',
+      providerInvoiceId: 'invoice_1',
+      amountMinor: 1_048_000,
+      currency: 'RUB',
+      status: 'SUCCEEDED',
+      refundedAmountMinor: 0,
+      documentUrl: null,
+      createdAt: '2026-09-29T12:05:00.000Z',
+      paidAt: '2026-09-29T12:06:00.000Z',
+      failedAt: null,
+      updatedAt: '2026-09-29T12:06:00.000Z',
+    })
+    const history = await payments.listPayments('payment_db_ws')
+    expect(history).toHaveLength(1)
+    expect(history[0]).toMatchObject({
+      id: 'db_payment_1',
+      status: 'SUCCEEDED',
+      providerInvoiceId: 'invoice_1',
+    })
+
+    await payments.savePaymentAttempt({
+      id: 'db_attempt_1',
+      workspaceId: 'payment_db_ws',
+      paymentId: 'db_payment_1',
+      provider: 'test',
+      providerAttemptId: 'provider_attempt_1',
+      status: 'FAILED',
+      failureCode: 'declined',
+      startedAt: '2026-09-29T12:05:00.000Z',
+      finishedAt: '2026-09-29T12:05:01.000Z',
+      createdAt: '2026-09-29T12:05:00.000Z',
+    })
+    await payments.savePaymentAttempt({
+      id: 'db_attempt_duplicate',
+      workspaceId: 'payment_db_ws',
+      paymentId: 'db_payment_1',
+      provider: 'test',
+      providerAttemptId: 'provider_attempt_1',
+      status: 'SUCCEEDED',
+      failureCode: null,
+      startedAt: '2026-09-29T12:05:00.000Z',
+      finishedAt: '2026-09-29T12:06:00.000Z',
+      createdAt: '2026-09-29T12:05:00.000Z',
+    })
+  })
+})
