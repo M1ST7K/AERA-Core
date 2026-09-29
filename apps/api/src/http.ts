@@ -117,10 +117,12 @@ export function authRequestContext(
   now: () => Date = () => new Date(),
 ): AuthRequestContext {
   const client = clientLabel(c)
-  const web = client.startsWith('web/') && webProxyKey ? verifiedWebContext(c, webProxyKey, now) : null
+  const web =
+    client.startsWith('web/') && webProxyKey ? verifiedWebContext(c, webProxyKey, now) : null
   // Production binds the API to loopback behind a trusted reverse proxy which overwrites
   // x-real-ip. Web BFF requests use the separately signed original browser context above.
-  const address = web?.address ?? (client.startsWith('web/') ? undefined : c.req.header('x-real-ip')?.trim())
+  const address =
+    web?.address ?? (client.startsWith('web/') ? undefined : c.req.header('x-real-ip')?.trim())
 
   return {
     client,

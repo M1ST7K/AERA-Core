@@ -161,6 +161,7 @@ export async function bootstrapProductionApi(
     resolver: registry.resolve,
     now,
   })
+  const authDelivery = options.authDelivery ?? new ResendAuthDelivery(config.auth.email)
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,

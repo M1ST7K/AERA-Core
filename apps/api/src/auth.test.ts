@@ -170,9 +170,9 @@ describe('production composition', () => {
     expect(() => loadApiConfig({ ...complete, AERA_AUTH_EMAIL_PROVIDER: 'smtp' })).toThrow(
       ConfigError,
     )
-    expect(() => loadApiConfig({ ...complete, AERA_PUBLIC_APP_URL: 'http://app.example.com' })).toThrow(
-      /HTTPS origin/,
-    )
+    expect(() =>
+      loadApiConfig({ ...complete, AERA_PUBLIC_APP_URL: 'http://app.example.com' }),
+    ).toThrow(/HTTPS origin/)
     expect(() => loadApiConfig({ ...complete, AERA_API_CORS_ORIGINS: '*' })).toThrow(ConfigError)
     expect(() => loadApiConfig({ AERA_ENV: 'staging' })).toThrow(/Unknown AERA_ENV/)
     expect(() => loadApiConfig({ ...complete, AERA_REST_EGRESS_ALLOWLIST: '*' })).toThrow(
