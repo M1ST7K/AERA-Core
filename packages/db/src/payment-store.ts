@@ -4,9 +4,10 @@ import type {
   CheckoutAttempt,
   Payment,
   PaymentAttempt,
+  PaymentRefund,
   PaymentWebhookEvent,
 } from '@aera/domain'
-import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -42,6 +43,7 @@ function webhook(row: typeof s.paymentWebhookEvents.$inferSelect): PaymentWebhoo
     type: row.type,
     payload: row.payload as Record<string, unknown>,
     receivedAt: iso(row.receivedAt),
+    processingStartedAt: isoOrNull(row.processingStartedAt),
     processedAt: isoOrNull(row.processedAt),
     status: row.status,
     error: row.error,
@@ -161,19 +163,30 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     return webhook(row)
   }
 
-  async claimWebhook(providerEventId: string, _at: Date) {
+  async claimWebhook(providerEventId: string, at: Date, processingLeaseMs: number) {
+    const staleBefore = new Date(at.getTime() - processingLeaseMs).toISOString()
     const [row] = await this.db
       .update(s.paymentWebhookEvents)
       .set({
         status: 'PROCESSING',
         attempts: sql`${s.paymentWebhookEvents.attempts} + 1`,
         error: null,
+        processingStartedAt: at.toISOString(),
         processedAt: null,
       })
       .where(
         and(
           eq(s.paymentWebhookEvents.providerEventId, providerEventId),
-          inArray(s.paymentWebhookEvents.status, ['RECEIVED', 'FAILED']),
+          or(
+            inArray(s.paymentWebhookEvents.status, ['RECEIVED', 'FAILED']),
+            and(
+              eq(s.paymentWebhookEvents.status, 'PROCESSING'),
+              or(
+                isNull(s.paymentWebhookEvents.processingStartedAt),
+                lte(s.paymentWebhookEvents.processingStartedAt, staleBefore),
+              ),
+            ),
+          ),
         ),
       )
       .returning()
@@ -190,7 +203,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
   async markWebhookFailed(providerEventId: string, error: string, _at: Date) {
     await this.db
       .update(s.paymentWebhookEvents)
-      .set({ status: 'FAILED', processedAt: null, error })
+      .set({ status: 'FAILED', processingStartedAt: null, processedAt: null, error })
       .where(eq(s.paymentWebhookEvents.providerEventId, providerEventId))
   }
 
@@ -317,4 +330,38 @@ export class DrizzlePaymentRepository implements PaymentRepository {
         },
       })
   }
+
+  async applyRefund(input: { refund: PaymentRefund; providerPaymentId: string }): Promise<Payment> {
+    return this.db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(s.payments)
+        .where(eq(s.payments.providerPaymentId, input.providerPaymentId))
+        .limit(1)
+        .for('update')
+      if (!row || row.id !== input.refund.paymentId || row.workspaceId !== input.refund.workspaceId)
+        throw new Error('Refund payment identity mismatch')
+
+      const [inserted] = await tx
+        .insert(s.paymentRefunds)
+        .values(input.refund)
+        .onConflictDoNothing({ target: s.paymentRefunds.providerEventId })
+        .returning({ id: s.paymentRefunds.id })
+
+      if (!inserted) return payment(row)
+
+      const refundedMinor = row.refundedMinor + input.refund.amountMinor
+      if (refundedMinor > row.amountMinor) throw new Error('Refund exceeds captured payment amount')
+      const status =
+        refundedMinor >= row.amountMinor ? 'REFUNDED' : 'PARTIALLY_REFUNDED'
+      const [updated] = await tx
+        .update(s.payments)
+        .set({ refundedMinor, status })
+        .where(eq(s.payments.id, row.id))
+        .returning()
+      if (!updated) throw new Error('Refund payment update failed')
+      return payment(updated)
+    })
+  }
+
 }
