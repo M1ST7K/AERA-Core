@@ -87,7 +87,11 @@ export class BillingFoundationService {
       updatedAt: input.at.toISOString(),
     }
     await this.repo.saveSubscription(created)
-    return created
+    const persisted = await this.repo.getSubscription(input.workspaceId)
+    if (!persisted) throw new Error('Subscription mirror was not persisted')
+    if (persisted.trialStart !== input.trialStart || persisted.trialEnd !== input.trialEnd)
+      throw new Error('Subscription trial mirror conflicts with canonical TrialGrant')
+    return persisted
   }
 
   async workspaceState(workspaceId: string) {
