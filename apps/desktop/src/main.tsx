@@ -52,7 +52,10 @@ function WorkspaceGate({ userId }: { userId: string }) {
   if (bootstrap.data.state === 'WORKSPACE_REQUIRED')
     return <CreateWorkspaceScreen onCreated={() => void bootstrap.refetch()} />
   return (
-    <WorkspaceProvider workspaces={bootstrap.data.organizations}>
+    <WorkspaceProvider
+      workspaces={bootstrap.data.organizations}
+      initialWorkspaceId={bootstrap.data.organization?.id}
+    >
       <RouterProvider router={router} />
     </WorkspaceProvider>
   )
