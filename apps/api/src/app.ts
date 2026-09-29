@@ -54,7 +54,9 @@ import {
   EntitlementDeniedError,
   EntitlementService,
   MemoryEntitlementRepository,
+  limit,
   requireEnabled,
+  requireWriteAccess,
 } from '@aera/entitlements'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
@@ -634,14 +636,13 @@ export function createApp(options: ApiOptions) {
   }
 
   const businessConnectionLimit = async (repo: WorkspaceRepository): Promise<number> =>
-    (await resolvedEntitlements(repo)).values['crm.integrations.max']
+    limit((await resolvedEntitlements(repo)).values, 'crm.integrations.max')
 
   const integrationWriteAccess = async (repo: WorkspaceRepository): Promise<void> => {
     const onboarding = await resolvedOnboarding(repo)
     if (onboarding.currentStep !== 'READY') return
     const effective = await resolvedEntitlements(repo)
-    if (effective.accessMode !== 'FULL')
-      throw new HttpError(403, 'WRITE_ACCESS_REQUIRED', 'errors.forbidden')
+    requireWriteAccess(effective.accessMode)
   }
 
   const analysisFor = async (
@@ -654,7 +655,7 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(403, 'ACCESS_BLOCKED', 'errors.accessBlocked')
     requireEnabled(effective.values, 'analytics.dashboard')
     try {
-      const periods = parsePeriods(c.req.query(), at, effective.values['history.days'])
+      const periods = parsePeriods(c.req.query(), at, limit(effective.values, 'history.days'))
       return await analyzeWorkspace(repo, { ...periods, now: at })
     } catch (err) {
       if (err instanceof PeriodError)
@@ -1244,7 +1245,7 @@ export function createApp(options: ApiOptions) {
     )
     const effective = await resolvedEntitlements(repo)
     return c.json<ConnectionsDto>({
-      businessSlots: { used: business.length, max: effective.values['crm.integrations.max'] },
+      businessSlots: { used: business.length, max: limit(effective.values, 'crm.integrations.max') },
       connections: connections
         .filter((conn) => conn.health.status !== 'disconnected')
         .map((conn) => connectionDto(conn, records, at, latest.get(conn.id))),
@@ -1254,8 +1255,7 @@ export function createApp(options: ApiOptions) {
   app.post('/workspaces/:workspaceId/connections/:connectionId/sync', async (c) => {
     const { repo } = await access(c, 'integrations.manage')
     const effective = await resolvedEntitlements(repo)
-    if (effective.accessMode !== 'FULL')
-      throw new HttpError(403, 'WRITE_ACCESS_REQUIRED', 'errors.forbidden')
+    requireWriteAccess(effective.accessMode)
     const connection = await repo.getConnection(c.req.param('connectionId'))
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
