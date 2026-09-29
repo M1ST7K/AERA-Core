@@ -28,7 +28,7 @@ export type OnboardingEvent =
   | { type: 'MAPPING_STARTED' }
   | { type: 'MAPPING_VALIDATED' }
   | { type: 'INITIAL_SYNC_STARTED'; provider: string }
-  | { type: 'INITIAL_SYNC_SUCCEEDED' }
+  | { type: 'INITIAL_SYNC_SUCCEEDED'; provider: string }
 
 const STEP_RANK = Object.fromEntries(
   ONBOARDING_STEPS.map((step, index) => [step, index]),
@@ -111,6 +111,7 @@ export function reduceOnboarding(
       return {
         ...current,
         currentStep: 'READY',
+        selectedProvider: event.provider,
         connectionCompleted: true,
         mappingCompleted: true,
         statusesCompleted: true,

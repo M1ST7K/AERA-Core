@@ -19,7 +19,7 @@ describe('onboarding state machine', () => {
     expect(state.currentStep).toBe('MAPPING_COMPLETED')
     state = reduceOnboarding(state, { type: 'INITIAL_SYNC_STARTED', provider: 'rest' }, at)
     expect(state.currentStep).toBe('SYNCING')
-    state = reduceOnboarding(state, { type: 'INITIAL_SYNC_SUCCEEDED' }, at)
+    state = reduceOnboarding(state, { type: 'INITIAL_SYNC_SUCCEEDED', provider: 'rest' }, at)
     expect(state).toMatchObject({
       currentStep: 'READY',
       connectionCompleted: true,
@@ -33,7 +33,7 @@ describe('onboarding state machine', () => {
 
   it('is idempotent and never moves backwards after ready', () => {
     let state = initialOnboardingProgress('ws_1', at)
-    state = reduceOnboarding(state, { type: 'INITIAL_SYNC_SUCCEEDED' }, at)
+    state = reduceOnboarding(state, { type: 'INITIAL_SYNC_SUCCEEDED', provider: 'rest' }, at)
     const replay = reduceOnboarding(
       state,
       { type: 'PROVIDER_SELECTED', provider: 'other' },
