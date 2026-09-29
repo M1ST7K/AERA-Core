@@ -59,6 +59,9 @@ importers:
       '@aera/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@aera/entitlements':
+        specifier: workspace:*
+        version: link:../../packages/entitlements
       '@aera/domain':
         specifier: workspace:*
         version: link:../../packages/domain
