@@ -11,6 +11,22 @@ import {
   SignedTestPaymentProvider,
 } from './payment'
 
+class FailOnceProcessedRepo extends MemoryPaymentRepository {
+  private shouldFail = false
+
+  failNextProcessedWrite() {
+    this.shouldFail = true
+  }
+
+  override async markWebhookProcessed(providerEventId: string, at: Date) {
+    if (this.shouldFail) {
+      this.shouldFail = false
+      throw new Error('simulated crash before webhook commit')
+    }
+    return super.markWebhookProcessed(providerEventId, at)
+  }
+}
+
 function fixture() {
   let seq = 0
   const billing = new BillingFoundationService(canonicalMemoryBillingRepository(), {
@@ -206,6 +222,109 @@ describe('payment lifecycle', () => {
       new Date('2026-09-30T11:00:01.000Z'),
     )
     expect((await repo.getPaymentByProviderId('pay_1'))?.status).toBe('REFUNDED')
+  })
+
+  it('applies a refund exactly once across a crash before webhook completion', async () => {
+    let seq = 0
+    const billing = new BillingFoundationService(canonicalMemoryBillingRepository(), {
+      subscription: () => `crash_sub_${++seq}`,
+      item: () => `crash_item_${++seq}`,
+    })
+    const repo = new FailOnceProcessedRepo()
+    const provider = new SignedTestPaymentProvider('crash-secret')
+    const payments = new PaymentService(repo, billing, provider, {
+      checkout: () => `crash_checkout_${++seq}`,
+      webhook: () => `crash_webhook_${++seq}`,
+      payment: () => `crash_payment_${++seq}`,
+      invoice: () => `crash_invoice_${++seq}`,
+      paymentAttempt: () => `crash_attempt_${++seq}`,
+    })
+    await billing.syncTrialSubscription({
+      workspaceId: 'ws_crash',
+      trialStart: '2026-09-29T10:00:00.000Z',
+      trialEnd: '2026-10-06T10:00:00.000Z',
+      status: 'TRIALING',
+      at: new Date('2026-09-29T10:00:00.000Z'),
+    })
+    const checkout = await payments.createCheckout({
+      workspaceId: 'ws_crash',
+      actorUserId: 'user_crash',
+      planCode: 'BUSINESS',
+      returnUrl: 'https://aera.example/billing/result',
+      at: new Date('2026-09-29T12:00:00.000Z'),
+    })
+    await payments.handleWebhook(
+      provider.sign({
+        ...successEvent(checkout.id),
+        id: 'event_crash_charge',
+        workspaceId: 'ws_crash',
+        checkoutAttemptId: checkout.id,
+        providerPaymentId: 'pay_crash',
+        providerInvoiceId: 'inv_crash',
+        providerAttemptId: 'attempt_crash',
+        providerCustomerId: 'customer_crash',
+        providerSubscriptionId: 'provider_sub_crash',
+      }),
+      new Date('2026-09-29T12:05:01.000Z'),
+    )
+
+    const refund = {
+      id: 'event_crash_refund',
+      type: 'refund.succeeded' as const,
+      workspaceId: 'ws_crash',
+      providerPaymentId: 'pay_crash',
+      refundAmountMinor: 100_000,
+      occurredAt: '2026-09-30T10:00:00.000Z',
+    }
+    repo.failNextProcessedWrite()
+    await expect(
+      payments.handleWebhook(
+        provider.sign(refund),
+        new Date('2026-09-30T10:00:01.000Z'),
+      ),
+    ).rejects.toThrow(/simulated crash/)
+
+    expect((await repo.getPaymentByProviderId('pay_crash'))?.refundedMinor).toBe(100_000)
+
+    const retried = await payments.handleWebhook(
+      provider.sign(refund),
+      new Date('2026-09-30T10:00:02.000Z'),
+    )
+    expect(retried.processed).toBe(true)
+    expect((await repo.getPaymentByProviderId('pay_crash'))?.refundedMinor).toBe(100_000)
+  })
+
+  it('reclaims a webhook whose processing lease became stale', async () => {
+    const repo = new MemoryPaymentRepository()
+    await repo.recordWebhook({
+      id: 'webhook_lease',
+      workspaceId: 'ws_lease',
+      provider: 'signed-test',
+      providerEventId: 'event_lease',
+      type: 'invoice.paid',
+      payload: { workspaceId: 'ws_lease' },
+      receivedAt: '2026-09-29T10:00:00.000Z',
+      processingStartedAt: null,
+      processedAt: null,
+      status: 'RECEIVED',
+      error: null,
+      attempts: 0,
+    })
+    const first = await repo.claimWebhook(
+      'event_lease',
+      new Date('2026-09-29T10:00:00.000Z'),
+      5 * 60_000,
+    )
+    expect(first?.attempts).toBe(1)
+    expect(
+      await repo.claimWebhook('event_lease', new Date('2026-09-29T10:04:59.000Z'), 5 * 60_000),
+    ).toBeNull()
+    const reclaimed = await repo.claimWebhook(
+      'event_lease',
+      new Date('2026-09-29T10:05:01.000Z'),
+      5 * 60_000,
+    )
+    expect(reclaimed?.attempts).toBe(2)
   })
 
   it('schedules cancellation and can resume before period end', async () => {
