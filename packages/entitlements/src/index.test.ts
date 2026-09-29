@@ -64,6 +64,40 @@ describe('entitlements resolver', () => {
     expect(() => requireWithinLimit(values, 'crm.integrations.max', 2)).toThrow(/LIMIT_EXCEEDED/)
   })
 
+  it('fails closed on a grant with the wrong value type', () => {
+    expect(() =>
+      resolveEntitlements(
+        [
+          grant({
+            key: 'analytics.dashboard',
+            value: 1,
+            sourceType: 'MANUAL',
+            sourceId: 'bad_support_grant',
+          }),
+        ],
+        new Date('2026-09-29T12:00:00.000Z'),
+      ),
+    ).toThrow(/requires a boolean value/)
+  })
+
+  it('keeps pre-trial access blocked unless the workspace is commercially exempt', () => {
+    expect(
+      resolveAccessMode({
+        workspaceStatus: 'active',
+        trialStatus: 'NOT_STARTED',
+        subscriptionStatus: null,
+      }),
+    ).toBe('BLOCKED')
+    expect(
+      resolveAccessMode({
+        workspaceStatus: 'active',
+        trialStatus: 'NOT_STARTED',
+        subscriptionStatus: null,
+        commerciallyExempt: true,
+      }),
+    ).toBe('FULL')
+  })
+
   it('derives dashboard access mode from lifecycle state, not frontend dates', () => {
     expect(
       resolveAccessMode({
