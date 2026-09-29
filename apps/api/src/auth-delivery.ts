@@ -23,7 +23,7 @@ export class ResendAuthDelivery implements AuthDelivery {
 
   sendEmailVerification(message: AuthDeliveryMessage): Promise<void> {
     const url = new URL('/verify-email', this.config.publicAppUrl)
-    url.searchParams.set('token', message.token)
+    url.hash = `token=${encodeURIComponent(message.token)}`
     return this.send({
       message,
       subject: 'Подтвердите email в AERA',
@@ -35,7 +35,7 @@ export class ResendAuthDelivery implements AuthDelivery {
 
   sendPasswordReset(message: AuthDeliveryMessage): Promise<void> {
     const url = new URL('/reset-password', this.config.publicAppUrl)
-    url.searchParams.set('token', message.token)
+    url.hash = `token=${encodeURIComponent(message.token)}`
     return this.send({
       message,
       subject: 'Восстановление пароля AERA',
