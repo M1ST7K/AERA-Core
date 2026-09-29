@@ -100,19 +100,23 @@ function Layout() {
   const connections = useConnections()
   const onboarding = useOnboarding()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const onboardingReady = workspace.isDemo || onboarding.data?.currentStep === 'READY'
+  const onboardingSafeRoute =
+    pathname === '/integrations/new' ||
+    pathname === '/settings' ||
+    /^\/integrations\/[^/]+$/.test(pathname)
   const onboardingBlocked =
-    !workspace.isDemo &&
-    (onboarding.isPending || onboarding.data?.currentStep !== 'READY')
+    !onboardingReady && (onboarding.isPending || !onboardingSafeRoute)
 
   useEffect(() => {
     if (
       !workspace.isDemo &&
       onboarding.data &&
       onboarding.data.currentStep !== 'READY' &&
-      pathname !== '/integrations/new'
+      !onboardingSafeRoute
     )
       void navigate({ to: '/integrations/new', replace: true })
-  }, [navigate, onboarding.data, pathname, workspace.isDemo])
+  }, [navigate, onboarding.data, onboardingSafeRoute, workspace.isDemo])
   const [search, setSearch] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
   const searchMatches = search.trim()
@@ -339,11 +343,7 @@ function Layout() {
                 {t('workspace.syntheticDataWarning')}
               </div>
             )}
-          {onboardingBlocked && pathname !== '/integrations/new' ? (
-            <Spinner label={t('app.loading')} />
-          ) : (
-            <Outlet />
-          )}
+          {onboardingBlocked ? <Spinner label={t('app.loading')} /> : <Outlet />}
         </main>
       </div>
     </div>
