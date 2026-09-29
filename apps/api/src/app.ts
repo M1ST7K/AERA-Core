@@ -911,8 +911,19 @@ export function createApp(options: ApiOptions) {
     return c.json<BootstrapDto>({
       user: userDto(user),
       state: 'WORKSPACE_READY',
-      organizations,
-      organization: workspaceSummary(workspace, selectedMembership.role),
+      organizations: organizations.map((organization) =>
+        organization.id === workspace.id
+          ? {
+              ...organization,
+              maxBusinessSources: selectedEntitlements.values['crm.integrations.max'],
+            }
+          : organization,
+      ),
+      organization: workspaceSummary(
+        workspace,
+        selectedMembership.role,
+        selectedEntitlements.values['crm.integrations.max'],
+      ),
       membership: {
         id: selectedMembership.id,
         workspaceId: selectedMembership.workspaceId,
@@ -1234,6 +1245,9 @@ export function createApp(options: ApiOptions) {
 
   app.post('/workspaces/:workspaceId/connections/:connectionId/sync', async (c) => {
     const { repo } = await access(c, 'integrations.manage')
+    const effective = await resolvedEntitlements(repo)
+    if (effective.accessMode !== 'FULL')
+      throw new HttpError(403, 'WRITE_ACCESS_REQUIRED', 'errors.forbidden')
     const connection = await repo.getConnection(c.req.param('connectionId'))
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
