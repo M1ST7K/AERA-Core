@@ -40,27 +40,58 @@ SELECT
   w."id",
   CASE
     WHEN EXISTS (
-      SELECT 1 FROM "sync_jobs" sj
+      SELECT 1
+      FROM "sync_jobs" sj
+      JOIN "connections" c ON c."id" = sj."connection_id"
       WHERE sj."workspace_id" = w."id"
+        AND c."workspace_id" = w."id"
+        AND c."kind" = 'business'
         AND sj."kind" = 'initial'
         AND sj."state" = 'succeeded'
     ) THEN 'READY'::"onboarding_step"
     WHEN EXISTS (
+      SELECT 1
+      FROM "mapping_profiles" mp
+      JOIN "connections" c ON c."id" = mp."connection_id"
+      WHERE mp."workspace_id" = w."id"
+        AND c."workspace_id" = w."id"
+        AND c."kind" = 'business'
+    ) THEN 'MAPPING_COMPLETED'::"onboarding_step"
+    WHEN EXISTS (
       SELECT 1 FROM "connections" c
       WHERE c."workspace_id" = w."id"
-    ) THEN 'MAPPING_COMPLETED'::"onboarding_step"
+        AND c."kind" = 'business'
+    ) THEN 'MAPPING_REQUIRED'::"onboarding_step"
     ELSE 'WORKSPACE_CREATED'::"onboarding_step"
   END,
   (
     SELECT c."provider_key"
     FROM "connections" c
     WHERE c."workspace_id" = w."id"
+      AND c."kind" = 'business'
     ORDER BY c."position", c."created_at"
     LIMIT 1
   ),
-  EXISTS (SELECT 1 FROM "connections" c WHERE c."workspace_id" = w."id"),
-  EXISTS (SELECT 1 FROM "mapping_profiles" mp WHERE mp."workspace_id" = w."id"),
-  EXISTS (SELECT 1 FROM "mapping_profiles" mp WHERE mp."workspace_id" = w."id"),
+  EXISTS (
+    SELECT 1 FROM "connections" c
+    WHERE c."workspace_id" = w."id" AND c."kind" = 'business'
+  ),
+  EXISTS (
+    SELECT 1
+    FROM "mapping_profiles" mp
+    JOIN "connections" c ON c."id" = mp."connection_id"
+    WHERE mp."workspace_id" = w."id"
+      AND c."workspace_id" = w."id"
+      AND c."kind" = 'business'
+  ),
+  EXISTS (
+    SELECT 1
+    FROM "mapping_profiles" mp
+    JOIN "connections" c ON c."id" = mp."connection_id"
+    WHERE mp."workspace_id" = w."id"
+      AND c."workspace_id" = w."id"
+      AND c."kind" = 'business'
+  ),
   EXISTS (
     SELECT 1 FROM "sync_jobs" sj
     WHERE sj."workspace_id" = w."id"
@@ -70,7 +101,10 @@ SELECT
   (
     SELECT max(sj."finished_at")
     FROM "sync_jobs" sj
+    JOIN "connections" c ON c."id" = sj."connection_id"
     WHERE sj."workspace_id" = w."id"
+      AND c."workspace_id" = w."id"
+      AND c."kind" = 'business'
       AND sj."kind" = 'initial'
       AND sj."state" = 'succeeded'
   ),

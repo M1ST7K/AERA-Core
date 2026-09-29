@@ -39,7 +39,40 @@ describe('onboarding state machine', () => {
       { type: 'PROVIDER_SELECTED', provider: 'other' },
       '2026-09-29T11:00:00.000Z',
     )
-    expect(replay.currentStep).toBe('READY')
-    expect(replay.completedAt).toBe(at)
+    expect(replay).toEqual(state)
+  })
+
+  it('does not let mapping events bypass a successful connection test', () => {
+    const state = initialOnboardingProgress('ws_1', at)
+    expect(reduceOnboarding(state, { type: 'MAPPING_STARTED' }, at)).toEqual(state)
+    expect(reduceOnboarding(state, { type: 'MAPPING_VALIDATED' }, at)).toEqual(state)
+  })
+
+  it('keeps the connected provider stable against stale provider-selection events', () => {
+    let state = initialOnboardingProgress('ws_1', at)
+    state = reduceOnboarding(state, { type: 'PROVIDER_SELECTED', provider: 'rest-a' }, at)
+    state = reduceOnboarding(
+      state,
+      { type: 'CONNECTION_TEST_SUCCEEDED', provider: 'rest-a' },
+      at,
+    )
+    const stale = reduceOnboarding(
+      state,
+      { type: 'PROVIDER_SELECTED', provider: 'rest-b' },
+      '2026-09-29T11:00:00.000Z',
+    )
+    expect(stale.selectedProvider).toBe('rest-a')
+    expect(stale.currentStep).toBe('CRM_CONNECTED')
+  })
+
+  it('treats the provider of the successful connection test as authoritative', () => {
+    let state = initialOnboardingProgress('ws_1', at)
+    state = reduceOnboarding(state, { type: 'PROVIDER_SELECTED', provider: 'old' }, at)
+    state = reduceOnboarding(
+      state,
+      { type: 'CONNECTION_TEST_SUCCEEDED', provider: 'rest' },
+      at,
+    )
+    expect(state.selectedProvider).toBe('rest')
   })
 })

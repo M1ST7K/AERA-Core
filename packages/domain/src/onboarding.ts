@@ -61,10 +61,11 @@ export function reduceOnboarding(
   event: OnboardingEvent,
   at: string,
 ): OnboardingProgress {
-  if (current.currentStep === 'READY') return { ...current, updatedAt: at }
+  if (current.currentStep === 'READY') return current
 
   switch (event.type) {
     case 'PROVIDER_SELECTED':
+      if (current.connectionCompleted) return current
       return {
         ...current,
         currentStep: furthest(current.currentStep, 'CRM_SELECTED'),
@@ -75,21 +76,22 @@ export function reduceOnboarding(
       return {
         ...current,
         currentStep: furthest(current.currentStep, 'CRM_CONNECTED'),
-        selectedProvider: current.selectedProvider ?? event.provider,
+        selectedProvider: event.provider,
         connectionCompleted: true,
         updatedAt: at,
       }
     case 'MAPPING_STARTED':
+      if (!current.connectionCompleted) return current
       return {
         ...current,
         currentStep: furthest(current.currentStep, 'MAPPING_REQUIRED'),
         updatedAt: at,
       }
     case 'MAPPING_VALIDATED':
+      if (!current.connectionCompleted) return current
       return {
         ...current,
         currentStep: furthest(current.currentStep, 'MAPPING_COMPLETED'),
-        connectionCompleted: true,
         mappingCompleted: true,
         statusesCompleted: true,
         updatedAt: at,
@@ -98,7 +100,7 @@ export function reduceOnboarding(
       return {
         ...current,
         currentStep: furthest(current.currentStep, 'SYNCING'),
-        selectedProvider: current.selectedProvider ?? event.provider,
+        selectedProvider: event.provider,
         connectionCompleted: true,
         mappingCompleted: true,
         statusesCompleted: true,

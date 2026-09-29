@@ -428,8 +428,16 @@ export function createApp(options: ApiOptions) {
   ): Promise<OnboardingProgressDto> => {
     let progress = await repo.getOnboarding()
     if (!progress.initialSyncCompleted) {
+      const businessConnectionIds = new Set(
+        (await repo.listConnections())
+          .filter((connection) => connection.kind === 'business')
+          .map((connection) => connection.id),
+      )
       const initialSucceeded = (await repo.listSyncJobs()).some(
-        (job) => job.kind === 'initial' && job.state === 'succeeded',
+        (job) =>
+          job.kind === 'initial' &&
+          job.state === 'succeeded' &&
+          businessConnectionIds.has(job.connectionId),
       )
       if (initialSucceeded)
         progress = await repo.advanceOnboarding(
