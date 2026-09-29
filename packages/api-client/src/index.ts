@@ -9,6 +9,8 @@ import type {
   BootstrapDto,
   ConnectionDetailDto,
   ConnectionMutationDto,
+  CheckoutAttemptDto,
+  CreateCheckoutDto,
   ConnectionsDto,
   CreateWorkspaceDto,
   DashboardLayoutResponseDto,
@@ -37,6 +39,7 @@ import type {
   RevenueDto,
   RotateRestCredentialsDto,
   SourcesDto,
+  SubscriptionSnapshotDto,
   TrialSnapshotDto,
   UpdateDashboardLayoutDto,
   UpdateMappingDto,
@@ -188,6 +191,22 @@ export function createApiClient(options: ApiClientOptions) {
       request<OnboardingProgressDto>(`${ws(workspaceId)}/onboarding`),
     trial: (workspaceId: string) =>
       request<TrialSnapshotDto>(`${ws(workspaceId)}/trial`),
+    createCheckout: (workspaceId: string, body: CreateCheckoutDto) =>
+      request<CheckoutAttemptDto>(`${ws(workspaceId)}/billing/checkout`, post(body)),
+    checkoutStatus: (workspaceId: string, checkoutId: string) =>
+      request<CheckoutAttemptDto>(
+        `${ws(workspaceId)}/billing/checkout/${encodeURIComponent(checkoutId)}/status`,
+      ),
+    cancelSubscription: (workspaceId: string) =>
+      request<SubscriptionSnapshotDto>(
+        `${ws(workspaceId)}/billing/subscription/cancel`,
+        post({}),
+      ),
+    resumeSubscription: (workspaceId: string) =>
+      request<SubscriptionSnapshotDto>(
+        `${ws(workspaceId)}/billing/subscription/resume`,
+        post({}),
+      ),
     selectOnboardingProvider: (workspaceId: string, provider: string) =>
       request<OnboardingProgressDto>(
         `${ws(workspaceId)}/onboarding/provider`,
