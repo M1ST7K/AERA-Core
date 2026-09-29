@@ -1,7 +1,5 @@
-import type {
-  SubscriptionStatus,
-  TrialStatus,
-} from './billing'
+import type { SubscriptionStatus } from './billing'
+import type { TrialStatus } from './trial'
 import type { WorkspaceEntitlements, WorkspaceStatus } from './workspace'
 
 export const BOOLEAN_ENTITLEMENT_KEYS = [
