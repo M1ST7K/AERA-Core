@@ -636,6 +636,14 @@ export function createApp(options: ApiOptions) {
   const businessConnectionLimit = async (repo: WorkspaceRepository): Promise<number> =>
     (await resolvedEntitlements(repo)).values['crm.integrations.max']
 
+  const integrationWriteAccess = async (repo: WorkspaceRepository): Promise<void> => {
+    const onboarding = await resolvedOnboarding(repo)
+    if (onboarding.currentStep !== 'READY') return
+    const effective = await resolvedEntitlements(repo)
+    if (effective.accessMode !== 'FULL')
+      throw new HttpError(403, 'WRITE_ACCESS_REQUIRED', 'errors.forbidden')
+  }
+
   const analysisFor = async (
     c: Context<Env>,
     repo: WorkspaceRepository,
@@ -1281,6 +1289,7 @@ export function createApp(options: ApiOptions) {
     now,
     access,
     businessConnectionLimit,
+    integrationWriteAccess,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
   })
 
