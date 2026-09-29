@@ -35,7 +35,7 @@ import {
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, lte, max, ne, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
 
@@ -670,7 +670,13 @@ export class DrizzleTenantStore implements TenantStore {
                   maxPosition: max(s.connections.position),
                 })
                 .from(s.connections)
-                .where(and(W(s.connections), eq(s.connections.kind, 'business')))
+                .where(
+                  and(
+                    W(s.connections),
+                    eq(s.connections.kind, 'business'),
+                    ne(s.connections.status, 'disconnected'),
+                  ),
+                )
               const used = Number(slot?.used ?? 0)
               assertBusinessSourceSlotAvailable(used, resolvedMax)
               committed = {
