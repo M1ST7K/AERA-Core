@@ -46,7 +46,7 @@ CREATE TABLE "crm_addon_prices" (
   "active_from" timestamp with time zone NOT NULL,
   "active_until" timestamp with time zone,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
-  CONSTRAINT "crm_addon_prices_slots_range" CHECK ("crm_addon_prices"."extra_slots" >= 1 and "crm_addon_prices"."extra_slots" <= 10),
+  CONSTRAINT "crm_addon_prices_slots_range" CHECK ("crm_addon_prices"."extra_slots" >= 1 and "crm_addon_prices"."extra_slots" <= 9),
   CONSTRAINT "crm_addon_prices_amount_positive" CHECK ("crm_addon_prices"."amount_minor" > 0),
   CONSTRAINT "crm_addon_prices_interval_valid" CHECK ("crm_addon_prices"."active_until" is null or "crm_addon_prices"."active_until" > "crm_addon_prices"."active_from")
 );
