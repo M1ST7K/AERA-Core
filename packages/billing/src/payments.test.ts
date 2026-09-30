@@ -204,11 +204,11 @@ describe('payment lifecycle', () => {
           type: 'CRM_SLOT',
           planPriceId: null,
           addonPriceId: 'crm_addon_plus_3_rub_month_20260929',
-          quantity: 3,
+          quantity: 4,
         }),
       ]),
     )
-    expect(state.slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(3)
+    expect(state.slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(4)
 
     const effective = await entitlements.resolve({
       workspace: {
@@ -237,7 +237,7 @@ describe('payment lifecycle', () => {
     expect(effective.values).toMatchObject({
       'analytics.dashboard': true,
       'analytics.advanced': false,
-      'crm.integrations.max': 3,
+      'crm.integrations.max': 4,
       'exports.enabled': false,
       'team.maxMembers': 5,
       'history.days': 90,
