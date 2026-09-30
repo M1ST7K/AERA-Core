@@ -108,6 +108,51 @@ export type AdminUserSearchDto = {
   createdAt: string
 }
 
+export type AdminUserDetailDto = {
+  user: {
+    id: string
+    email: string
+    displayName: string
+    firstName: string
+    lastName: string | null
+    locale: string
+    timezone: string
+    emailVerifiedAt: string | null
+    status: 'ACTIVE' | 'BLOCKED' | 'DELETED'
+    platformRole: 'USER' | 'ADMIN' | 'SUPPORT'
+    createdAt: string
+    updatedAt: string
+  }
+  memberships: Array<{
+    workspaceId: string
+    workspaceName: string
+    workspaceStatus: WorkspaceStatus
+    role: WorkspaceRole
+    membershipStatus: WorkspaceMembershipStatus
+    joinedAt: string | null
+  }>
+  sessions: Array<{
+    id: string
+    client: string
+    deviceId: string
+    userAgent: string
+    createdAt: string
+    lastUsedAt: string
+    expiresAt: string
+    revokedAt: string | null
+    revokedReason: string | null
+  }>
+  audit: Array<{
+    id: string
+    action: string
+    targetType: string
+    targetId: string
+    at: string
+    requestId: string | null
+    details: Record<string, string | number | boolean | null | string[]>
+  }>
+}
+
 export type AdminWorkspaceSearchDto = {
   id: string
   name: string
