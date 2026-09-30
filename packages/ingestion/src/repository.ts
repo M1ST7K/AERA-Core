@@ -149,6 +149,9 @@ export type ConnectionCreationBundle = {
 
 export type WorkspaceSettingsPatch = {
   name?: string
+  baseCurrency?: string
+  timezone?: string
+  locale?: string
   expectedBusinessSources?: number
 }
 
@@ -172,7 +175,7 @@ export type StoredConnectorCredential = {
 export interface WorkspaceRepository {
   readonly workspaceId: string
   getWorkspace(): Promise<Workspace>
-  /** Only display name and planning settings; entitlements and demo flag are immutable here. */
+  /** Company settings only; entitlements, lifecycle status and demo flag are immutable here. */
   updateWorkspace(patch: WorkspaceSettingsPatch): Promise<Workspace>
   getOnboarding(): Promise<OnboardingProgress>
   advanceOnboarding(event: OnboardingEvent, at: string): Promise<OnboardingProgress>
@@ -440,6 +443,9 @@ export class MemoryTenantStore implements TenantStore {
         d.workspace = {
           ...d.workspace,
           ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.baseCurrency !== undefined ? { baseCurrency: patch.baseCurrency } : {}),
+          ...(patch.timezone !== undefined ? { timezone: patch.timezone } : {}),
+          ...(patch.locale !== undefined ? { locale: patch.locale } : {}),
           ...(patch.expectedBusinessSources !== undefined
             ? { expectedBusinessSources: patch.expectedBusinessSources }
             : {}),
