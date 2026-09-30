@@ -34,6 +34,7 @@ import {
   claimedSyncJob,
   ConnectionUpdateError,
   PENDING_SYNC_STATES,
+  WorkspaceNotFoundError,
   type DataQualityInput,
   type StoredConnectorCredential,
   type TenantStore,
@@ -730,7 +731,7 @@ export class DrizzleTenantStore implements TenantStore {
       .select({ id: s.workspaces.id })
       .from(s.workspaces)
       .where(eq(s.workspaces.id, workspaceId))
-    if (!ws) throw new Error('Workspace not found')
+    if (!ws) throw new WorkspaceNotFoundError(workspaceId)
     const W = <T extends { workspaceId: unknown }>(table: T) =>
       eq(table.workspaceId as never, workspaceId)
 
@@ -772,7 +773,7 @@ export class DrizzleTenantStore implements TenantStore {
 
       async getWorkspace() {
         const [row] = await db.select().from(s.workspaces).where(eq(s.workspaces.id, workspaceId))
-        if (!row) throw new Error('Workspace not found')
+        if (!row) throw new WorkspaceNotFoundError(workspaceId)
         return toWorkspace(row)
       },
       async getOnboarding(): Promise<OnboardingProgress> {
@@ -853,7 +854,7 @@ export class DrizzleTenantStore implements TenantStore {
           .set(set)
           .where(eq(s.workspaces.id, workspaceId))
           .returning()
-        if (!row) throw new Error('Workspace not found')
+        if (!row) throw new WorkspaceNotFoundError(workspaceId)
         return toWorkspace(row)
       },
       async getDashboardLayout(userId, dashboardId) {
@@ -983,7 +984,7 @@ export class DrizzleTenantStore implements TenantStore {
                 .select({ maxBusinessConnections: s.workspaces.maxBusinessConnections })
                 .from(s.workspaces)
                 .where(eq(s.workspaces.id, workspaceId))
-              if (!workspace) throw new Error('Workspace not found')
+              if (!workspace) throw new WorkspaceNotFoundError(workspaceId)
               const resolvedMax =
                 maxBusinessConnections ?? workspace.maxBusinessConnections
               const [slot] = await tx
