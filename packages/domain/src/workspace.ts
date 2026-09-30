@@ -68,6 +68,21 @@ export type WorkspaceMembership = {
   createdAt: string
 }
 
+export type WorkspaceInvite = {
+  id: string
+  workspaceId: string
+  email: string
+  role: Exclude<WorkspaceRole, 'owner'>
+  tokenHash: string
+  expiresAt: string
+  acceptedAt: string | null
+  revokedAt: string | null
+  createdBy: string
+  createdAt: string
+}
+
+export type WorkspaceInviteInput = WorkspaceInvite
+
 export type WorkspaceMembershipInput = Pick<
   WorkspaceMembership,
   'workspaceId' | 'userId' | 'role'
