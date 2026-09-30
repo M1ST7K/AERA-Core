@@ -4,7 +4,6 @@ import {
   BillingFoundationService,
   PaymentConflictError,
   PaymentService,
-  PaymentValidationError,
   TestPaymentProvider,
   canonicalMemoryBillingRepository,
   memoryPaymentRepository,
@@ -162,7 +161,7 @@ describe('payment lifecycle', () => {
         cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
         at: new Date('2026-09-29T12:00:00.000Z'),
       }),
-    ).rejects.toMatchObject<Partial<PaymentValidationError>>({
+    ).rejects.toMatchObject({
       code: 'CRM_ADDON_PERIOD_UNAVAILABLE',
     })
   })
