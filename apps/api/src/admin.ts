@@ -9,7 +9,7 @@ import type {
 } from '@aera/contracts'
 import type { TrialStatus } from '@aera/domain'
 import type { EntitlementService } from '@aera/entitlements'
-import type { TenantStore } from '@aera/ingestion'
+import { WorkspaceNotFoundError, type TenantStore } from '@aera/ingestion'
 
 const MAX_RESULTS_PER_KIND = 25
 const SCAN_CONCURRENCY = 12
@@ -225,7 +225,8 @@ export class AdminReadService {
           membershipStatus: membership.status,
           joinedAt: membership.joinedAt,
         }
-      } catch {
+      } catch (error) {
+        if (!(error instanceof WorkspaceNotFoundError)) throw error
         return {
           workspaceId: membership.workspaceId,
           workspaceName: membership.workspaceId,
@@ -284,8 +285,9 @@ export class AdminReadService {
     let repo
     try {
       repo = await this.tenants.forWorkspace(workspaceId)
-    } catch {
-      return null
+    } catch (error) {
+      if (error instanceof WorkspaceNotFoundError) return null
+      throw error
     }
 
     const at = this.now()
