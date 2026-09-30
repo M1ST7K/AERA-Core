@@ -82,6 +82,12 @@ export class DrizzleAuthStore implements AuthStore {
 
   async listUsers(query = '', limit = 50): Promise<AuthUser[]> {
     const normalized = query.trim()
+    const pattern = `%${normalized.replace(/[\\%_]/g, '\\  async listUsers(query = '', limit = 50): Promise<AuthUser[]> {
+    const normalized = query.trim()
+    const capped = Math.max(1, Math.min(limit, 100))
+    const rows = normalized
+      ? await this.db
+')}%`
     const capped = Math.max(1, Math.min(limit, 100))
     const rows = normalized
       ? await this.db
@@ -89,9 +95,9 @@ export class DrizzleAuthStore implements AuthStore {
           .from(s.users)
           .where(
             or(
-              ilike(s.users.id, `%${normalized}%`),
-              ilike(s.users.email, `%${normalized}%`),
-              ilike(s.users.displayName, `%${normalized}%`),
+              ilike(s.users.id, pattern),
+              ilike(s.users.email, pattern),
+              ilike(s.users.displayName, pattern),
             ),
           )
           .orderBy(desc(s.users.createdAt))
