@@ -8,6 +8,7 @@ import {
   CRM_ADDON_EXTRA_SLOTS,
   PLAN_CODES,
   assertIntegrationSlotState,
+  assertSubscriptionItemPricing,
   assertSubscriptionItemQuantity,
   type BillingPeriod,
   type CrmAddonPrice,
@@ -311,7 +312,7 @@ export class BillingFoundationService {
   }
 
   async saveItem(item: SubscriptionItem): Promise<void> {
-    assertSubscriptionItemQuantity(item.type, item.quantity)
+    assertSubscriptionItemPricing(item)
     await this.repo.saveSubscriptionItem(item)
   }
 
