@@ -1,6 +1,7 @@
 import type { BillingRepository } from '@aera/billing'
-import type {
-  CrmAddonPrice,
+import {
+  assertSubscriptionItemPricing,
+  type CrmAddonPrice,
   IntegrationSlot,
   Plan,
   PlanPrice,
@@ -180,9 +181,10 @@ export class DrizzleBillingRepository implements BillingRepository {
   }
 
   async saveSubscriptionItem(value: SubscriptionItem): Promise<void> {
+    assertSubscriptionItemPricing(value)
     await this.db.transaction(async (tx) => {
       const [parent] = await tx
-        .select({ id: s.subscriptions.id })
+        .select({ id: s.subscriptions.id, planId: s.subscriptions.planId })
         .from(s.subscriptions)
         .where(
           and(
@@ -192,6 +194,24 @@ export class DrizzleBillingRepository implements BillingRepository {
         )
         .limit(1)
       if (!parent) throw new Error('Subscription item parent is outside workspace')
+
+      if (value.type === 'BASE_PLAN') {
+        const [price] = await tx
+          .select({ planId: s.planPrices.planId })
+          .from(s.planPrices)
+          .where(eq(s.planPrices.id, value.planPriceId!))
+          .limit(1)
+        if (!price || parent.planId === null || price.planId !== parent.planId)
+          throw new Error('BASE_PLAN price does not match subscription plan')
+      } else if (value.quantity > 1) {
+        const [addon] = await tx
+          .select({ extraSlots: s.crmAddonPrices.extraSlots })
+          .from(s.crmAddonPrices)
+          .where(eq(s.crmAddonPrices.id, value.addonPriceId!))
+          .limit(1)
+        if (!addon || addon.extraSlots !== value.quantity - 1)
+          throw new Error('CRM_SLOT add-on price does not match slot quantity')
+      }
 
       const [existing] = await tx
         .select({
