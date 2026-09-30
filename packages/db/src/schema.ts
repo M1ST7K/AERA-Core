@@ -83,6 +83,17 @@ export const webhookEventStatus = pgEnum('webhook_event_status', [
   'FAILED',
   'IGNORED',
 ])
+export const subscriptionChangeMode = pgEnum('subscription_change_mode', [
+  'IMMEDIATE',
+  'NEXT_PERIOD',
+])
+export const subscriptionChangeStatus = pgEnum('subscription_change_status', [
+  'REQUESTED',
+  'PROVIDER_ACCEPTED',
+  'APPLIED',
+  'FAILED',
+  'CANCELED',
+])
 export const integrationSlotStatus = pgEnum('integration_slot_status', [
   'AVAILABLE',
   'OCCUPIED',
@@ -558,6 +569,73 @@ export const checkoutAttempts = pgTable(
       sql`${t.extraCrmSlots} in (0, 1, 3, 5, 9)`,
     ),
     check('checkout_attempts_amount_positive', sql`${t.amountMinor} > 0`),
+  ],
+)
+
+export const subscriptionChangeRequests = pgTable(
+  'subscription_change_requests',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    subscriptionId: text('subscription_id')
+      .notNull()
+      .references(() => subscriptions.id, { onDelete: 'restrict' }),
+    idempotencyKey: text('idempotency_key').notNull(),
+    requestFingerprint: text('request_fingerprint').notNull(),
+    mode: subscriptionChangeMode('mode').notNull(),
+    status: subscriptionChangeStatus('status').notNull(),
+    fromPlanPriceId: text('from_plan_price_id')
+      .notNull()
+      .references(() => planPrices.id, { onDelete: 'restrict' }),
+    fromAddonPriceId: text('from_addon_price_id').references(() => crmAddonPrices.id, {
+      onDelete: 'restrict',
+    }),
+    fromTotalCrmSlots: integer('from_total_crm_slots').notNull(),
+    targetPlanId: text('target_plan_id')
+      .notNull()
+      .references(() => plans.id, { onDelete: 'restrict' }),
+    targetPlanPriceId: text('target_plan_price_id')
+      .notNull()
+      .references(() => planPrices.id, { onDelete: 'restrict' }),
+    targetAddonPriceId: text('target_addon_price_id').references(() => crmAddonPrices.id, {
+      onDelete: 'restrict',
+    }),
+    targetExtraCrmSlots: integer('target_extra_crm_slots').notNull(),
+    targetTotalCrmSlots: integer('target_total_crm_slots').notNull(),
+    keepIntegrationIds: jsonb('keep_integration_ids').notNull().default(sql`'[]'::jsonb`),
+    provider: text('provider').notNull(),
+    providerChangeId: text('provider_change_id'),
+    effectiveAt: tstz('effective_at'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+    appliedAt: tstz('applied_at'),
+  },
+  (t) => [
+    uniqueIndex('subscription_change_requests_workspace_idempotency_unique').on(
+      t.workspaceId,
+      t.idempotencyKey,
+    ),
+    uniqueIndex('subscription_change_requests_provider_change_unique').on(
+      t.provider,
+      t.providerChangeId,
+    ),
+    index('subscription_change_requests_workspace_created_idx').on(t.workspaceId, t.createdAt),
+    check(
+      'subscription_change_requests_extra_crm_valid',
+      sql`${t.targetExtraCrmSlots} in (0, 1, 3, 5, 9)`,
+    ),
+    check(
+      'subscription_change_requests_total_crm_valid',
+      sql`${t.targetTotalCrmSlots} = 1 + ${t.targetExtraCrmSlots}
+        and ${t.targetTotalCrmSlots} >= 1
+        and ${t.targetTotalCrmSlots} <= 10`,
+    ),
+    check(
+      'subscription_change_requests_from_total_valid',
+      sql`${t.fromTotalCrmSlots} >= 1 and ${t.fromTotalCrmSlots} <= 10`,
+    ),
   ],
 )
 
