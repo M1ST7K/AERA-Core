@@ -1,5 +1,5 @@
 import type { WorkspaceSummaryDto } from '@aera/contracts'
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 export const PERIOD_OPTIONS = [7, 14, 30, 90] as const
 export type PeriodDays = (typeof PERIOD_OPTIONS)[number]
@@ -8,6 +8,7 @@ type WorkspaceState = {
   workspace: WorkspaceSummaryDto
   workspaces: WorkspaceSummaryDto[]
   selectWorkspace: (id: string) => void
+  updateWorkspaceSummary: (workspace: WorkspaceSummaryDto) => void
   days: PeriodDays
   setDays: (days: PeriodDays) => void
 }
@@ -28,16 +29,30 @@ export function WorkspaceProvider({
   initialWorkspaceId?: string
   children: ReactNode
 }) {
+  const [workspaceList, setWorkspaceList] = useState(workspaces)
   const [selectedId, setSelectedId] = useState<string>(
     () =>
       workspaces.find((workspace) => workspace.id === initialWorkspaceId)?.id ??
       defaultWorkspace(workspaces).id,
   )
   const [days, setDays] = useState<PeriodDays>(30)
-  const workspace = workspaces.find((w) => w.id === selectedId) ?? defaultWorkspace(workspaces)
+  useEffect(() => setWorkspaceList(workspaces), [workspaces])
+  const workspace =
+    workspaceList.find((item) => item.id === selectedId) ?? defaultWorkspace(workspaceList)
+  const updateWorkspaceSummary = (next: WorkspaceSummaryDto) =>
+    setWorkspaceList((current) =>
+      current.map((item) => (item.id === next.id ? next : item)),
+    )
   const value = useMemo(
-    () => ({ workspace, workspaces, selectWorkspace: setSelectedId, days, setDays }),
-    [workspace, workspaces, days],
+    () => ({
+      workspace,
+      workspaces: workspaceList,
+      selectWorkspace: setSelectedId,
+      updateWorkspaceSummary,
+      days,
+      setDays,
+    }),
+    [workspace, workspaceList, days],
   )
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }
