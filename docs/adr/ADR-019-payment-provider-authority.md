@@ -25,13 +25,12 @@ The Blueprint requires:
 
 Checkout references concrete PlanPrice and optional CrmAddonPrice ids. The request contains plan code, billing period and CRM capacity choice only. No client amount is accepted.
 
-Current commercial price versions are:
+Phase 7 materializes these monthly price versions:
 
-- monthly START / BUSINESS / PRO: 2,990 / 6,990 / 14,990 RUB;
-- annual START / BUSINESS / PRO: 29,900 / 69,900 / 149,900 RUB;
-- monthly CRM add-ons: +1 = 1,490 RUB, +3 = 3,490 RUB, +5 = 4,990 RUB, +9 = 7,990 RUB.
+- START / BUSINESS / PRO: 2,990 / 6,990 / 14,990 RUB;
+- CRM add-ons: +1 = 1,490 RUB, +3 = 3,490 RUB, +5 = 4,990 RUB, +9 = 7,990 RUB.
 
-Annual CRM add-on prices are not defined. A yearly base-plan checkout with paid CRM add-ons therefore fails closed instead of inventing an annual add-on amount.
+The annual base-plan direction (12 months for the price of 10) was approved separately, but it is not materialized in the Phase 7 runtime. The current BillingPeriod remains MONTH, so this phase does not expose a partial or mixed-period yearly checkout before the annual catalog and Billing Center are implemented together.
 
 ### 2. Checkout is idempotent before contacting the provider
 
@@ -88,9 +87,11 @@ The production composition uses an unconfigured provider adapter until a real pa
 
 Tests use a deterministic HMAC-signed sandbox adapter. The sandbox adapter is not production fallback.
 
-### 10. PostgreSQL enum extension is isolated
+### 10. Payment persistence lands without changing billing period semantics
 
-Migration 0016 only adds YEAR to billing_period. Migration 0017 creates payment tables, add-on prices and annual price rows. This avoids using a newly-added PostgreSQL enum value in the same migration transaction that introduces it.
+Migration 0016 adds provider lifecycle watermarking, CRM add-on prices, CheckoutAttempt, Payment, PaymentAttempt and durable webhook-event persistence.
+
+It deliberately does not alter billing_period or seed YEAR prices. Annual billing is therefore not half-enabled in storage while still unavailable in product flows.
 
 ## Consequences
 
