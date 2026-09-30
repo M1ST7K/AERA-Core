@@ -130,6 +130,11 @@ export type BillingCheckoutCreateDto = {
   billingPeriod: BillingPeriod
   /** Extra paid CRM slots; every paid plan already includes one CRM. */
   addons: { crmSlots: 0 | 1 | 3 | 5 | 9 }
+  /**
+   * Only needed when the selected capacity is below currently active CRM integrations.
+   * The backend validates this list against live workspace connections before creating checkout.
+   */
+  keepIntegrationIds?: string[]
 }
 
 export type BillingCheckoutDto = {
