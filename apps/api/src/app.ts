@@ -953,7 +953,11 @@ export function createApp(options: ApiOptions) {
     if (
       !validKey ||
       (booleanKey && typeof value !== 'boolean') ||
-      (numberKey && (typeof value !== 'number' || !Number.isFinite(value) || value < 0)) ||
+      (numberKey &&
+        (typeof value !== 'number' ||
+          !Number.isFinite(value) ||
+          !Number.isInteger(value) ||
+          value < 0)) ||
       !endsAt ||
       !Number.isFinite(endsAt.getTime()) ||
       endsAt.getTime() <= now().getTime()
