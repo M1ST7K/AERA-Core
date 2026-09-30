@@ -502,8 +502,9 @@ export const subscriptionItems = pgTable(
             and ${t.quantity} = 1)
           or (${t.type} = 'CRM_SLOT'
             and ${t.planPriceId} is null
-            and ${t.quantity} in (1, 3, 5, 10)
-            and ${t.addonPriceId} is not null)`,
+            and ${t.quantity} in (1, 2, 4, 6, 10)
+            and ((${t.quantity} = 1 and ${t.addonPriceId} is null)
+              or (${t.quantity} in (2, 4, 6, 10) and ${t.addonPriceId} is not null)))`,
     ),
   ],
 )
