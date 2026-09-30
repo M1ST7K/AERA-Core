@@ -20,16 +20,28 @@ beforeAll(async () => {
   })
   payments = new DrizzlePaymentRepository(pg.db)
 
-  await pg.db.insert(users).values({
-    id: 'payment_db_user',
-    email: 'payment-db@example.com',
-    displayName: 'Payment DB',
-    firstName: 'Payment',
-    lastName: 'DB',
-    emailVerifiedAt: '2026-09-29T09:00:00.000Z',
-    status: 'ACTIVE',
-  })
-  await new DrizzleTenantStore(pg.db).createOwnedWorkspace(
+  await pg.db.insert(users).values([
+    {
+      id: 'payment_db_user',
+      email: 'payment-db@example.com',
+      displayName: 'Payment DB',
+      firstName: 'Payment',
+      lastName: 'DB',
+      emailVerifiedAt: '2026-09-29T09:00:00.000Z',
+      status: 'ACTIVE',
+    },
+    {
+      id: 'payment_db_user_2',
+      email: 'payment-db-2@example.com',
+      displayName: 'Payment DB Two',
+      firstName: 'Payment',
+      lastName: 'Two',
+      emailVerifiedAt: '2026-09-29T09:00:00.000Z',
+      status: 'ACTIVE',
+    },
+  ])
+  const tenants = new DrizzleTenantStore(pg.db)
+  await tenants.createOwnedWorkspace(
     {
       id: 'payment_db_ws',
       name: 'Payment DB',
@@ -43,8 +55,33 @@ beforeAll(async () => {
     },
     'payment_db_user',
   )
+  await tenants.createOwnedWorkspace(
+    {
+      id: 'payment_db_ws_2',
+      name: 'Payment DB Two',
+      status: 'active',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: MVP_ENTITLEMENTS,
+      expectedBusinessSources: 1,
+    },
+    'payment_db_user_2',
+  )
   await billing.syncTrialSubscription({
     workspaceId: 'payment_db_ws',
+    trialStart: '2026-09-29T10:00:00.000Z',
+    trialEnd: '2026-10-06T10:00:00.000Z',
+    status: 'TRIALING',
+    at: new Date('2026-09-29T10:00:01.000Z'),
+  })
+  const billingTwo = new BillingFoundationService(new DrizzleBillingRepository(pg.db), {
+    subscription: () => 'payment_db_sub_2',
+    slot: () => 'payment_db_slot_2',
+  })
+  await billingTwo.syncTrialSubscription({
+    workspaceId: 'payment_db_ws_2',
     trialStart: '2026-09-29T10:00:00.000Z',
     trialEnd: '2026-10-06T10:00:00.000Z',
     status: 'TRIALING',
@@ -201,4 +238,53 @@ describe('PostgreSQL payment persistence', () => {
       createdAt: '2026-09-29T12:05:00.000Z',
     })
   })
+  it('rejects cross-workspace checkout and payment references', async () => {
+    const crossCheckout = {
+      id: 'db_cross_checkout',
+      workspaceId: 'payment_db_ws',
+      subscriptionId: 'payment_db_sub_2',
+      idempotencyKey: 'cross-workspace',
+      requestFingerprint: 'cross',
+      planId: 'plan_start',
+      planPriceId: 'price_start_rub_month_20260929',
+      crmAddonPriceId: null,
+      extraCrmSlots: 0 as const,
+      billingPeriod: 'MONTH' as const,
+      amountMinor: 299_000,
+      currency: 'RUB' as const,
+      provider: 'test',
+      status: 'CREATED' as const,
+      providerSessionId: null,
+      redirectUrl: null,
+      expiresAt: null,
+      completedAt: null,
+      createdAt: '2026-09-29T12:00:00.000Z',
+      updatedAt: '2026-09-29T12:00:00.000Z',
+    }
+    await expect(payments.claimCheckoutAttempt(crossCheckout)).rejects.toThrow(
+      /outside workspace/,
+    )
+
+    await expect(
+      payments.savePayment({
+        id: 'db_cross_payment',
+        workspaceId: 'payment_db_ws',
+        subscriptionId: 'payment_db_sub_2',
+        checkoutAttemptId: null,
+        provider: 'test',
+        providerPaymentId: 'provider_cross_payment',
+        providerInvoiceId: null,
+        amountMinor: 299_000,
+        currency: 'RUB',
+        status: 'PROCESSING',
+        refundedAmountMinor: 0,
+        documentUrl: null,
+        createdAt: '2026-09-29T12:00:00.000Z',
+        paidAt: null,
+        failedAt: null,
+        updatedAt: '2026-09-29T12:00:00.000Z',
+      }),
+    ).rejects.toThrow(/outside workspace/)
+  })
+
 })
