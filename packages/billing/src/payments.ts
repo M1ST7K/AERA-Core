@@ -652,6 +652,15 @@ export class PaymentService {
     if (request.status !== 'PROVIDER_ACCEPTED')
       throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
 
+    if (request.mode === 'NEXT_PERIOD') {
+      if (
+        request.effectiveAt === null ||
+        providerTimestamp(event.occurredAt) < providerTimestamp(request.effectiveAt) ||
+        providerTimestamp(event.currentPeriodStart) < providerTimestamp(request.effectiveAt)
+      )
+        throw new PaymentConflictError('SUBSCRIPTION_CHANGE_MISMATCH')
+    }
+
     if (request.keepIntegrationIds.length > 0) {
       if (!this.hooks.applyCrmSelection)
         throw new Error('CRM downgrade application hook is not configured')
