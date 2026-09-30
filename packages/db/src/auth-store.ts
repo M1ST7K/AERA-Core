@@ -439,19 +439,20 @@ export class DrizzleAuthStore implements AuthStore {
     })
   }
 
-  async listAuthAudit(userId: string, limit = 100): Promise<AuthAuditEvent[]> {
-    const rows = await this.db
-      .select()
-      .from(s.auditLog)
-      .where(
-        and(
+  async listAuthAudit(userId?: string, limit = 100): Promise<AuthAuditEvent[]> {
+    const identityScope = userId
+      ? and(
           isNull(s.auditLog.workspaceId),
           or(
             eq(s.auditLog.actorId, userId),
             and(eq(s.auditLog.targetType, 'user'), eq(s.auditLog.targetId, userId)),
           ),
-        ),
-      )
+        )
+      : isNull(s.auditLog.workspaceId)
+    const rows = await this.db
+      .select()
+      .from(s.auditLog)
+      .where(identityScope)
       .orderBy(desc(s.auditLog.at))
       .limit(Math.max(1, Math.min(limit, 200)))
     return rows.map((row) => ({
