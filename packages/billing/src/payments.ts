@@ -20,7 +20,7 @@ import {
 export interface PaymentRepository {
   claimCheckoutAttempt(
     attempt: CheckoutAttempt,
-  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; attempt: CheckoutAttempt }>
+  ): Promise<{ outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'; attempt: CheckoutAttempt }>
   saveCheckoutAttempt(attempt: CheckoutAttempt): Promise<void>
   getCheckoutAttempt(workspaceId: string, checkoutAttemptId: string): Promise<CheckoutAttempt | null>
   getCheckoutAttemptByIdempotencyKey(
@@ -43,6 +43,7 @@ export class PaymentConflictError extends Error {
       | 'CHECKOUT_IDEMPOTENCY_CONFLICT'
       | 'CHECKOUT_NOT_FOUND'
       | 'CHECKOUT_ALREADY_ACTIVE'
+      | 'CHECKOUT_IN_PROGRESS'
       | 'CHECKOUT_AMOUNT_MISMATCH'
       | 'PROVIDER_SUBSCRIPTION_MISMATCH'
       | 'PAYMENT_NOT_FOUND'
@@ -193,6 +194,8 @@ export class PaymentService {
     }
 
     const claim = await this.repo.claimCheckoutAttempt(attempt)
+    if (claim.outcome === 'OPEN_CONFLICT')
+      throw new PaymentConflictError('CHECKOUT_IN_PROGRESS')
     if (claim.attempt.requestFingerprint !== requestFingerprint)
       throw new PaymentConflictError('CHECKOUT_IDEMPOTENCY_CONFLICT')
     if (claim.outcome === 'EXISTING' && claim.attempt.status !== 'CREATED')
@@ -642,7 +645,16 @@ export function memoryPaymentRepository(): PaymentRepository {
     async claimCheckoutAttempt(attempt) {
       const key = `${attempt.workspaceId}:${attempt.idempotencyKey}`
       const existingId = checkoutKeys.get(key)
-      if (existingId) return { outcome: 'EXISTING', attempt: structuredClone(checkouts.get(existingId)!) }
+      if (existingId)
+        return { outcome: 'EXISTING', attempt: structuredClone(checkouts.get(existingId)!) }
+
+      const open = [...checkouts.values()].find(
+        (candidate) =>
+          candidate.workspaceId === attempt.workspaceId &&
+          (candidate.status === 'CREATED' || candidate.status === 'PROVIDER_PENDING'),
+      )
+      if (open) return { outcome: 'OPEN_CONFLICT', attempt: structuredClone(open) }
+
       checkoutKeys.set(key, attempt.id)
       checkouts.set(attempt.id, structuredClone(attempt))
       return { outcome: 'CREATED', attempt: structuredClone(attempt) }
