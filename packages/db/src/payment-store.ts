@@ -700,12 +700,16 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     return row ? webhookEvent(row) : null
   }
 
-  async listWebhookEvents(limit = 500): Promise<PaymentWebhookEvent[]> {
+  async listWebhookEventsForWorkspace(
+    workspaceId: string,
+    limit = 50,
+  ): Promise<PaymentWebhookEvent[]> {
     const rows = await this.db
       .select()
       .from(s.paymentWebhookEvents)
+      .where(sql`${s.paymentWebhookEvents.payload} ->> 'workspaceId' = ${workspaceId}`)
       .orderBy(desc(s.paymentWebhookEvents.receivedAt))
-      .limit(Math.max(1, Math.min(limit, 1000)))
+      .limit(Math.max(1, Math.min(limit, 100)))
     return rows.map(webhookEvent)
   }
 }
