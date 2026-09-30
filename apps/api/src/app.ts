@@ -1638,6 +1638,8 @@ export function createApp(options: ApiOptions) {
             displayName: resolved.userId,
             firstName: resolved.userId,
             lastName: null,
+            locale: 'ru-RU',
+            timezone: 'Europe/Moscow',
             emailVerifiedAt: null,
             status: 'ACTIVE',
             platformRole: 'USER',
