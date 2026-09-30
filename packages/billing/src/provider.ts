@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import type { BillingPeriod, PaymentStatus } from '@aera/domain'
+import type { BillingPeriod, PaymentStatus, SubscriptionChangeMode } from '@aera/domain'
 
 export type ProviderCheckoutInput = {
   checkoutAttemptId: string
@@ -17,6 +17,26 @@ export type ProviderCheckoutInput = {
     extraCrmSlots: number
     billingPeriod: BillingPeriod
   }
+}
+
+export type ProviderSubscriptionChangeInput = {
+  changeRequestId: string
+  providerSubscriptionId: string
+  mode: SubscriptionChangeMode
+  currentPeriodEnd: string | null
+  target: {
+    planId: string
+    planPriceId: string
+    crmAddonPriceId: string | null
+    extraCrmSlots: number
+    totalCrmSlots: number
+  }
+  keepIntegrationIds: string[]
+}
+
+export type ProviderSubscriptionChangeResult = {
+  providerChangeId: string
+  effectiveAt: string | null
 }
 
 export type ProviderCheckoutSession = {
@@ -56,6 +76,21 @@ export type PaymentFailedEvent = {
   occurredAt: string
 }
 
+export type SubscriptionConfigurationChangedEvent = {
+  type: 'subscription.configuration_changed'
+  providerEventId: string
+  workspaceId: string
+  changeRequestId: string
+  providerSubscriptionId: string
+  planId: string
+  planPriceId: string
+  crmAddonPriceId: string | null
+  extraCrmSlots: number
+  currentPeriodStart: string
+  currentPeriodEnd: string
+  occurredAt: string
+}
+
 export type SubscriptionStatusEvent = {
   type: 'subscription.status_changed'
   providerEventId: string
@@ -81,6 +116,7 @@ export type PaymentRefundedEvent = {
 export type PaymentProviderEvent =
   | PaymentSucceededEvent
   | PaymentFailedEvent
+  | SubscriptionConfigurationChangedEvent
   | SubscriptionStatusEvent
   | PaymentRefundedEvent
 
@@ -93,6 +129,9 @@ export interface PaymentProvider {
   readonly key: string
   readonly configured: boolean
   createCheckout(input: ProviderCheckoutInput): Promise<ProviderCheckoutSession>
+  changeSubscription(
+    input: ProviderSubscriptionChangeInput,
+  ): Promise<ProviderSubscriptionChangeResult>
   scheduleCancellation(providerSubscriptionId: string): Promise<void>
   resumeSubscription(providerSubscriptionId: string): Promise<void>
   parseWebhook(request: ProviderWebhookRequest): Promise<PaymentProviderEvent>
@@ -118,6 +157,9 @@ export const unconfiguredPaymentProvider: PaymentProvider = {
   key: 'unconfigured',
   configured: false,
   createCheckout: async () => {
+    throw new PaymentProviderUnconfiguredError()
+  },
+  changeSubscription: async () => {
     throw new PaymentProviderUnconfiguredError()
   },
   scheduleCancellation: async () => {
@@ -187,6 +229,20 @@ function validEvent(value: unknown): value is PaymentProviderEvent {
       stringOrNull(event['failureCode'])
     )
 
+  if (event['type'] === 'subscription.configuration_changed')
+    return (
+      typeof event['changeRequestId'] === 'string' &&
+      typeof event['providerSubscriptionId'] === 'string' &&
+      typeof event['planId'] === 'string' &&
+      typeof event['planPriceId'] === 'string' &&
+      stringOrNull(event['crmAddonPriceId']) &&
+      typeof event['extraCrmSlots'] === 'number' &&
+      Number.isInteger(event['extraCrmSlots']) &&
+      [0, 1, 3, 5, 9].includes(event['extraCrmSlots']) &&
+      validTimestamp(event['currentPeriodStart']) &&
+      validTimestamp(event['currentPeriodEnd'])
+    )
+
   if (event['type'] === 'subscription.status_changed')
     return (
       typeof event['providerSubscriptionId'] === 'string' &&
@@ -226,6 +282,15 @@ export class TestPaymentProvider implements PaymentProvider {
         input.checkoutAttemptId,
       )}`,
       expiresAt: null,
+    }
+  }
+
+  async changeSubscription(
+    input: ProviderSubscriptionChangeInput,
+  ): Promise<ProviderSubscriptionChangeResult> {
+    return {
+      providerChangeId: `test_change_${input.changeRequestId}`,
+      effectiveAt: input.mode === 'NEXT_PERIOD' ? input.currentPeriodEnd : null,
     }
   }
 
