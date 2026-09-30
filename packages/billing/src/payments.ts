@@ -941,6 +941,8 @@ export function memoryPaymentRepository(): PaymentRepository {
   const checkoutKeys = new Map<string, string>()
   const payments = new Map<string, Payment>()
   const paymentAttempts = new Map<string, PaymentAttempt>()
+  const subscriptionChanges = new Map<string, SubscriptionChangeRequest>()
+  const subscriptionChangeKeys = new Map<string, string>()
   const webhooks = new Map<string, PaymentWebhookEvent>()
 
   return {
@@ -1000,6 +1002,40 @@ export function memoryPaymentRepository(): PaymentRepository {
         (candidate) => `${candidate.provider}:${candidate.providerAttemptId}` === key,
       )
       paymentAttempts.set(existing?.id ?? attempt.id, structuredClone({ ...attempt, id: existing?.id ?? attempt.id }))
+    },
+    async claimSubscriptionChange(request) {
+      const key = `${request.workspaceId}:${request.idempotencyKey}`
+      const existingId = subscriptionChangeKeys.get(key)
+      if (existingId)
+        return {
+          outcome: 'EXISTING',
+          request: structuredClone(subscriptionChanges.get(existingId)!),
+        }
+      subscriptionChangeKeys.set(key, request.id)
+      subscriptionChanges.set(request.id, structuredClone(request))
+      return { outcome: 'CREATED', request: structuredClone(request) }
+    },
+    async saveSubscriptionChange(request) {
+      subscriptionChanges.set(request.id, structuredClone(request))
+    },
+    async getSubscriptionChange(workspaceId, changeRequestId) {
+      const request = subscriptionChanges.get(changeRequestId)
+      return request?.workspaceId === workspaceId ? structuredClone(request) : null
+    },
+    async getSubscriptionChangeByIdempotencyKey(workspaceId, idempotencyKey) {
+      const id = subscriptionChangeKeys.get(`${workspaceId}:${idempotencyKey}`)
+      const request = id ? subscriptionChanges.get(id) : undefined
+      return request ? structuredClone(request) : null
+    },
+    async getPendingSubscriptionChange(workspaceId) {
+      const pending = [...subscriptionChanges.values()]
+        .filter(
+          (request) =>
+            request.workspaceId === workspaceId &&
+            (request.status === 'REQUESTED' || request.status === 'PROVIDER_ACCEPTED'),
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+      return pending ? structuredClone(pending) : null
     },
     async claimWebhookEvent(event) {
       const key = `${event.provider}:${event.providerEventId}`
