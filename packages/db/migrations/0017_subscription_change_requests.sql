@@ -48,4 +48,6 @@ CREATE UNIQUE INDEX "subscription_change_requests_workspace_idempotency_unique" 
 --> statement-breakpoint
 CREATE UNIQUE INDEX "subscription_change_requests_provider_change_unique" ON "subscription_change_requests" USING btree ("provider", "provider_change_id");
 --> statement-breakpoint
+CREATE UNIQUE INDEX "subscription_change_requests_workspace_pending_unique" ON "subscription_change_requests" USING btree ("workspace_id") WHERE "status" in ('REQUESTED', 'PROVIDER_ACCEPTED');
+--> statement-breakpoint
 CREATE INDEX "subscription_change_requests_workspace_created_idx" ON "subscription_change_requests" USING btree ("workspace_id", "created_at");
