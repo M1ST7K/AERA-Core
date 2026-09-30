@@ -279,7 +279,7 @@ export class AdminReadService {
     }
 
     const at = this.now()
-    const [workspace, memberships, grant, state, connections, jobs, paymentRows, audit] =
+    const [workspace, memberships, grant, state, connections, jobs, paymentRows, webhooks, audit] =
       await Promise.all([
         repo.getWorkspace(),
         this.tenants.listWorkspaceMemberships(workspaceId),
@@ -288,6 +288,7 @@ export class AdminReadService {
         repo.listConnections(),
         repo.listSyncJobs(),
         this.payments.paymentHistory(workspaceId),
+        this.payments.webhookHistory(workspaceId),
         repo.listAudit(),
       ])
 
@@ -387,6 +388,7 @@ export class AdminReadService {
         paidAt: payment.paidAt,
         failedAt: payment.failedAt,
       })),
+      webhooks: webhooks.map((event) => ({ ...event })),
       audit: audit
         .slice()
         .sort((a, b) => b.at.localeCompare(a.at))
