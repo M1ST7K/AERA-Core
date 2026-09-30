@@ -17,6 +17,7 @@ type ExtraSlots = 0 | 1 | 3 | 5 | 9
 export function PricingPage() {
   const { t, locale } = useI18n()
   const { workspace } = useWorkspace()
+  const canManageBilling = workspace.permissions.includes('billing.manage')
   const navigate = useNavigate()
   const pricing = usePricing()
   const billing = useBillingSummary(canManageBilling)
@@ -31,6 +32,12 @@ export function PricingPage() {
   useEffect(() => {
     setKeepIntegrationIds([])
   }, [extraSlots])
+
+  useEffect(() => {
+    setKeepIntegrationIds([])
+    setError(null)
+    idempotencyKeys.current.clear()
+  }, [workspace.id])
 
   if (!canManageBilling)
     return (
