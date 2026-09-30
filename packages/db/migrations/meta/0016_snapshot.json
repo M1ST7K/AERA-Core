@@ -3505,7 +3505,7 @@
         },
         "subscription_items_shape_valid": {
           "name": "subscription_items_shape_valid",
-          "value": "(\"subscription_items\".\"type\" = 'BASE_PLAN' and \"subscription_items\".\"plan_price_id\" is not null and \"subscription_items\".\"addon_price_id\" is null and \"subscription_items\".\"quantity\" = 1) or (\"subscription_items\".\"type\" = 'CRM_SLOT' and \"subscription_items\".\"plan_price_id\" is null and \"subscription_items\".\"quantity\" in (1, 3, 5, 10) and \"subscription_items\".\"addon_price_id\" is not null)"
+          "value": "(\"subscription_items\".\"type\" = 'BASE_PLAN' and \"subscription_items\".\"plan_price_id\" is not null and \"subscription_items\".\"addon_price_id\" is null and \"subscription_items\".\"quantity\" = 1) or (\"subscription_items\".\"type\" = 'CRM_SLOT' and \"subscription_items\".\"plan_price_id\" is null and \"subscription_items\".\"quantity\" <= 10 and ((\"subscription_items\".\"quantity\" = 1 and \"subscription_items\".\"addon_price_id\" is null) or (\"subscription_items\".\"quantity\" > 1 and \"subscription_items\".\"addon_price_id\" is not null)))"
         }
       },
       "isRLSEnabled": false
@@ -3983,7 +3983,7 @@
       "checkConstraints": {
         "crm_addon_prices_slots_range": {
           "name": "crm_addon_prices_slots_range",
-          "value": "\"crm_addon_prices\".\"extra_slots\" >= 1 and \"crm_addon_prices\".\"extra_slots\" <= 10"
+          "value": "\"crm_addon_prices\".\"extra_slots\" >= 1 and \"crm_addon_prices\".\"extra_slots\" <= 9"
         },
         "crm_addon_prices_amount_positive": {
           "name": "crm_addon_prices_amount_positive",
@@ -4264,7 +4264,7 @@
       "checkConstraints": {
         "checkout_attempts_extra_crm_slots_valid": {
           "name": "checkout_attempts_extra_crm_slots_valid",
-          "value": "\"checkout_attempts\".\"extra_crm_slots\" in (1, 3, 5, 10)"
+          "value": "\"checkout_attempts\".\"extra_crm_slots\" in (0, 1, 3, 5, 9)"
         },
         "checkout_attempts_amount_positive": {
           "name": "checkout_attempts_amount_positive",
