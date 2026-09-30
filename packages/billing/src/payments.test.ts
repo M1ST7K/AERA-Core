@@ -82,6 +82,29 @@ async function activateStartPlan(fixture: ReturnType<typeof setup>) {
 }
 
 describe('payment lifecycle', () => {
+  it('creates checkout before trial by materializing subscription NONE', async () => {
+    const { billing, payments } = setup()
+
+    const checkout = await payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'pre-trial-checkout',
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-09-29T09:00:00.000Z'),
+    })
+
+    expect(checkout).toMatchObject({
+      status: 'PROVIDER_PENDING',
+      amountMinor: 299_000,
+    })
+    expect((await billing.workspaceState('ws_1')).subscription).toMatchObject({
+      status: 'NONE',
+      trialStart: null,
+      trialEnd: null,
+    })
+  })
+
   it('calculates checkout entirely from backend versioned prices and is idempotent', async () => {
     const { billing, payments } = setup()
     await startTrial(billing)
