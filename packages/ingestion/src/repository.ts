@@ -638,6 +638,8 @@ export class MemoryTenantStore implements TenantStore {
   ): Promise<Workspace | undefined> {
     const data = this.data.get(workspaceId)
     if (!data) return undefined
+    if ((data.workspace.status ?? 'active') === 'deleted' && status !== 'deleted')
+      return undefined
     data.workspace = { ...data.workspace, status }
     return clone(data.workspace)
   }
