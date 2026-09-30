@@ -184,7 +184,7 @@ describe('payment lifecycle', () => {
       workspaceId: 'ws_1',
       subscriptionId: subscription.id,
       idempotencyKey: 'crash-recovery',
-      requestFingerprint: 'f4e62e3fb996e63578287798211504a3659611f895a01dc5d4687e8ca1541dc5',
+      requestFingerprint: '3da55c9019cf24a06201fa43d7fa5953ca420fc01b0ffb709aa781f527323773',
       planId: quote.plan.id,
       planPriceId: quote.planPrice.id,
       crmAddonPriceId: quote.crmAddonPrice?.id ?? null,
