@@ -455,4 +455,36 @@ describe('platform admin HTTP boundary', () => {
     })
   })
 
+
+  it('redacts secret-like workspace audit detail keys from support read models', async () => {
+    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const adminSession = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    const repo = await boot.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    await repo.appendAudit({
+      id: 'aud_admin_redaction',
+      actorId: 'system',
+      action: 'workspace_changed',
+      targetType: 'workspace',
+      targetId: DEMO_WORKSPACE_ID,
+      at: '2026-09-30T12:00:00.000Z',
+      details: {
+        reason: 'safe support context',
+        secretToken: 'must-not-leak',
+        credentialHint: 'must-not-leak',
+      } as unknown as Record<string, string | number | boolean | null>,
+    })
+
+    const response = await boot.app.request(
+      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}`,
+      { headers: { authorization: `Bearer ${adminSession.accessToken}` } },
+    )
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { audit: Array<{ id: string; details: Record<string, unknown> }> }
+    const entry = body.audit.find((candidate) => candidate.id === 'aud_admin_redaction')
+    expect(entry?.details).toEqual({ reason: 'safe support context' })
+    expect(JSON.stringify(body)).not.toContain('must-not-leak')
+  })
+
 })
