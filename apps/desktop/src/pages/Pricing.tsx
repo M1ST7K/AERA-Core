@@ -65,8 +65,7 @@ export function PricingPage() {
     (connection) => connection.kind === 'business' && connection.status !== 'disconnected',
   )
   const targetTotalCrmSlots = 1 + extraSlots
-  const needsKeepSelection =
-    billing.data.currentPlan !== null && businessConnections.length > targetTotalCrmSlots
+  const needsKeepSelection = businessConnections.length > targetTotalCrmSlots
 
   const toggleKeep = (connectionId: string) => {
     setKeepIntegrationIds((current) =>
@@ -101,11 +100,16 @@ export function PricingPage() {
         return
       }
 
+      if (needsKeepSelection && keepIntegrationIds.length !== targetTotalCrmSlots) {
+        setError('billing.change.keepRequired')
+        return
+      }
       const result = await checkout.mutateAsync({
         selection: {
           planCode,
           billingPeriod: 'MONTH',
           addons: { crmSlots: extraSlots },
+          keepIntegrationIds: needsKeepSelection ? keepIntegrationIds : [],
         },
         idempotencyKey: `desktop_${crypto.randomUUID()}`,
       })
