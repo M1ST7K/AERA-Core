@@ -61,6 +61,7 @@ export function useBillingSummary() {
     queryKey: ['billing-summary', workspace.id],
     queryFn: () => api.billingSummary(workspace.id),
     staleTime: 10_000,
+    refetchInterval: (query) => (query.state.data?.pendingChange ? 2_000 : false),
   })
 }
 
