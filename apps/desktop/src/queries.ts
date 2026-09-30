@@ -1,4 +1,4 @@
-import type { BillingChangePlanDto, BillingCheckoutCreateDto, ConnectionsDto, SyncUiState, UpdateDashboardLayoutDto } from '@aera/contracts'
+import type { BillingChangePlanDto, BillingCheckoutCreateDto, ConnectionsDto, CreateWorkspaceInviteDto, SyncUiState, UpdateDashboardLayoutDto, UpdateWorkspaceMemberDto } from '@aera/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { useWorkspace } from './state'
@@ -118,6 +118,61 @@ export function useResumeSubscription() {
         client.invalidateQueries({ queryKey: ['bootstrap'] }),
         client.invalidateQueries({ queryKey: ['entitlements', workspace.id] }),
       ])
+    },
+  })
+}
+
+export function useTeam(enabled = true) {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['team', workspace.id],
+    queryFn: () => api.team(workspace.id),
+    enabled,
+    staleTime: 10_000,
+  })
+}
+
+export function useInviteTeamMember() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: CreateWorkspaceInviteDto) => api.inviteTeamMember(workspace.id, body),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['team', workspace.id] })
+    },
+  })
+}
+
+export function useRevokeTeamInvite() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (inviteId: string) => api.revokeTeamInvite(workspace.id, inviteId),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['team', workspace.id] })
+    },
+  })
+}
+
+export function useUpdateTeamMember() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ userId, patch }: { userId: string; patch: UpdateWorkspaceMemberDto }) =>
+      api.updateTeamMember(workspace.id, userId, patch),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['team', workspace.id] })
+    },
+  })
+}
+
+export function useRemoveTeamMember() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (userId: string) => api.removeTeamMember(workspace.id, userId),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['team', workspace.id] })
     },
   })
 }
