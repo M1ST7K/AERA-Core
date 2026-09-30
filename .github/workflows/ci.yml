@@ -46,17 +46,23 @@ jobs:
       - run: pnpm test:deploy-contract
       - run: pnpm lint
       - run: pnpm typecheck
-      - name: Tests (PGlite, memory and real PostgreSQL race suite)
+      - name: Migration chain 0001 -> current (fresh PGlite)
+        run: pnpm db:migrate
+        env:
+          AERA_PGLITE_DIR: ${{ runner.temp }}/pglite-blueprint-gate
+      - name: Migration chain 0001 -> current (PostgreSQL)
+        run: pnpm db:migrate
+        env:
+          DATABASE_URL: postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race
+      - name: Unit and integration suite (PGlite, memory and real PostgreSQL race suite)
         run: pnpm test
         env:
           AERA_TEST_DATABASE_URL: postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race
           AERA_REQUIRE_REAL_PG: '1'
+      - name: Blueprint API flow
+        run: pnpm test:api-flow
       - name: Connector contract suite
         run: pnpm test:contracts
-      - name: Migrations apply cleanly (PGlite)
-        run: pnpm db:migrate
-        env:
-          AERA_PGLITE_DIR: ${{ runner.temp }}/pglite
       - name: Build desktop frontend
         run: pnpm --filter @aera/desktop build
       - name: Build tracking snippet
