@@ -25,6 +25,8 @@ import type {
   AcceptWorkspaceInviteDto,
   CreateWorkspaceInviteDto,
   TeamDto,
+  UpdateWorkspaceMemberDto,
+  TeamMemberDto,
   WorkspaceInviteAcceptedDto,
   WorkspaceInviteCreatedDto,
   EmailChangeConfirmDto,
@@ -269,6 +271,23 @@ export function createApiClient(options: ApiClientOptions) {
     revokeTeamInvite: (workspaceId: string, inviteId: string) =>
       request<void>(
         `${ws(workspaceId)}/team/invites/${encodeURIComponent(inviteId)}`,
+        { method: 'DELETE' },
+      ),
+    updateTeamMember: (
+      workspaceId: string,
+      userId: string,
+      body: UpdateWorkspaceMemberDto,
+    ) =>
+      request<TeamMemberDto>(
+        `${ws(workspaceId)}/team/members/${encodeURIComponent(userId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        },
+      ),
+    removeTeamMember: (workspaceId: string, userId: string) =>
+      request<void>(
+        `${ws(workspaceId)}/team/members/${encodeURIComponent(userId)}`,
         { method: 'DELETE' },
       ),
     acceptWorkspaceInvite: (body: AcceptWorkspaceInviteDto) =>
