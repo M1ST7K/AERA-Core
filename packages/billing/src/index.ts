@@ -76,24 +76,20 @@ export class BillingFoundationService {
     const entry = catalog.find(({ plan }) => plan.code === selection.planCode)
     if (!entry) throw new BillingCatalogError('PLAN_UNAVAILABLE')
 
-    const crmAddonPrice =
-      selection.extraCrmSlots === 0
-        ? null
-        : activeCrmAddonPrice(
-            await this.repo.listCrmAddonPrices(),
-            selection.extraCrmSlots,
-            selection.billingPeriod,
-            at,
-          )
-    if (selection.extraCrmSlots > 0 && !crmAddonPrice)
-      throw new BillingCatalogError('CRM_ADDON_UNAVAILABLE')
+    const crmAddonPrice = activeCrmAddonPrice(
+      await this.repo.listCrmAddonPrices(),
+      selection.extraCrmSlots,
+      selection.billingPeriod,
+      at,
+    )
+    if (!crmAddonPrice) throw new BillingCatalogError('CRM_ADDON_UNAVAILABLE')
 
     return {
       plan: entry.plan,
       planPrice: entry.price,
       crmAddonPrice,
       extraCrmSlots: selection.extraCrmSlots,
-      totalCrmSlots: 1 + selection.extraCrmSlots,
+      totalCrmSlots: selection.extraCrmSlots,
       amountMinor: entry.price.amountMinor + (crmAddonPrice?.amountMinor ?? 0),
       currency: 'RUB',
       billingPeriod: selection.billingPeriod,
@@ -215,16 +211,12 @@ export class BillingFoundationService {
     if (!plan || !planPrice || planPrice.planId !== plan.id)
       throw new BillingCatalogError('PRICE_UNAVAILABLE')
 
-    const totalCrmSlots = 1 + input.extraCrmSlots
+    const totalCrmSlots = input.extraCrmSlots
     const addonPrice =
       input.crmAddonPriceId === null
         ? null
         : addonPrices.find((candidate) => candidate.id === input.crmAddonPriceId) ?? null
-    if (
-      (input.extraCrmSlots === 0 && addonPrice !== null) ||
-      (input.extraCrmSlots > 0 &&
-        (!addonPrice || addonPrice.extraSlots !== input.extraCrmSlots))
-    )
+    if (!addonPrice || addonPrice.extraSlots !== input.extraCrmSlots)
       throw new BillingCatalogError('CRM_ADDON_UNAVAILABLE')
 
     const updated: Subscription = {
@@ -288,7 +280,7 @@ export class BillingFoundationService {
     const addonPrice = crmItem?.addonPriceId
       ? addonPrices.find((candidate) => candidate.id === crmItem.addonPriceId)
       : undefined
-    if (!plan || !baseItem || !crmItem || !planPrice)
+    if (!plan || !baseItem || !crmItem || !planPrice || !addonPrice)
       throw new Error('Paid subscription configuration is incomplete')
     return {
       subscription: state.subscription,
