@@ -233,6 +233,7 @@ function WorkspaceDetail({
   const [entitlementEndsAt, setEntitlementEndsAt] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [actionError, setActionError] = useState<unknown>()
+  const reasonValid = reason.trim().length >= 5
 
   const refresh = async () => {
     await client.invalidateQueries({ queryKey: ['admin-workspace', workspaceId] })
@@ -294,6 +295,7 @@ function WorkspaceDetail({
               className={`aera-button ${data.workspace.status === 'active' ? 'aera-button--danger' : ''}`}
               disabled={
                 busy !== null ||
+                !reasonValid ||
                 data.workspace.isDemo ||
                 data.workspace.status === 'deleted'
               }
@@ -311,7 +313,7 @@ function WorkspaceDetail({
             <button
               type="button"
               className="aera-button aera-button--secondary"
-              disabled={busy !== null}
+              disabled={busy !== null || !reasonValid}
               onClick={() => void run('refresh', () => api.adminRefreshEntitlements(workspaceId, { reason }))}
             >
               Пересчитать entitlements
@@ -324,7 +326,7 @@ function WorkspaceDetail({
               <button
                 type="button"
                 className="aera-button aera-button--secondary"
-                disabled={busy !== null || !trialEndsAt}
+                disabled={busy !== null || !reasonValid || !trialEndsAt}
                 onClick={() => void run('trial', () => api.adminExtendTrial(workspaceId, {
                   endsAt: new Date(trialEndsAt).toISOString(),
                   reason,
@@ -363,7 +365,12 @@ function WorkspaceDetail({
               <button
                 type="button"
                 className="aera-button aera-button--secondary"
-                disabled={busy !== null || !entitlementEndsAt || (!entitlementIsBoolean && !Number.isFinite(parsedEntitlementValue as number))}
+                disabled={
+                  busy !== null ||
+                  !reasonValid ||
+                  !entitlementEndsAt ||
+                  (!entitlementIsBoolean && !Number.isFinite(parsedEntitlementValue as number))
+                }
                 onClick={() => void run('grant', () => api.adminGrantTemporaryEntitlement(workspaceId, {
                   key: entitlementKey,
                   value: parsedEntitlementValue,
@@ -410,8 +417,8 @@ function WorkspaceDetail({
                 <StatusPill tone={integration.status === 'healthy' ? 'good' : 'warn'}>{integration.status}</StatusPill>
                 {canMutate && integration.status !== 'disconnected' && (
                   <>
-                    <button type="button" className="link-button" disabled={busy !== null} onClick={() => void run(`sync:${integration.id}`, () => api.adminRetrySync(workspaceId, integration.id, { reason }))}>Retry sync</button>
-                    <button type="button" className="link-button link-button--danger" disabled={busy !== null} onClick={() => {
+                    <button type="button" className="link-button" disabled={busy !== null || !reasonValid} onClick={() => void run(`sync:${integration.id}`, () => api.adminRetrySync(workspaceId, integration.id, { reason }))}>Retry sync</button>
+                    <button type="button" className="link-button link-button--danger" disabled={busy !== null || !reasonValid} onClick={() => {
                       if (window.confirm(`Отключить ${integration.displayName}?`))
                         void run(`disable:${integration.id}`, () => api.adminDisableIntegration(workspaceId, integration.id, { reason }))
                     }}>Отключить</button>
@@ -446,7 +453,7 @@ function WorkspaceDetail({
                 <code>{event.status} · attempts {event.attempts}</code>
                 {event.error && <small>{event.error}</small>}
                 {canMutate && event.status === 'FAILED' && (
-                  <button type="button" className="link-button" disabled={busy !== null} onClick={() => void run(`webhook:${event.id}`, () => api.adminRetryWebhook(workspaceId, event.id, { reason }))}>Retry webhook</button>
+                  <button type="button" className="link-button" disabled={busy !== null || !reasonValid} onClick={() => void run(`webhook:${event.id}`, () => api.adminRetryWebhook(workspaceId, event.id, { reason }))}>Retry webhook</button>
                 )}
               </div>
             )) : <p className="aera-muted">Webhook events не найдены.</p>}
@@ -571,7 +578,7 @@ export function AdminPage({ onExit }: { onExit: () => void }) {
             <WorkspaceDetail workspaceId={selected.id} canMutate={canMutate} />
           ) : selected?.kind === 'user' ? (
             <UserDetail userId={selected.id} />
-          ) : search.isPending ? (
+          ) : submitted.length >= 2 && search.isPending ? (
             <Spinner label="Ищем" />
           ) : search.isError ? (
             <ErrorLine error={search.error} />
