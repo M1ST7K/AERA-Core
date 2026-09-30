@@ -263,6 +263,34 @@ describe('PostgreSQL payment persistence', () => {
     expect(replay.event.payload).toEqual({ amountMinor: 299_000 })
   })
 
+  it('claims a FAILED webhook retry exactly once', async () => {
+    await payments.claimWebhookEvent({
+      id: 'db_webhook_retry_cas',
+      provider: 'test',
+      providerEventId: 'provider_event_retry_cas',
+      type: 'payment.failed',
+      payload: { workspaceId: 'payment_db_ws' },
+      receivedAt: '2026-09-29T12:07:00.000Z',
+      processedAt: '2026-09-29T12:07:01.000Z',
+      status: 'FAILED',
+      error: 'temporary failure',
+      attempts: 1,
+    })
+
+    const claims = await Promise.all([
+      payments.claimFailedWebhookForRetry('db_webhook_retry_cas', 'test'),
+      payments.claimFailedWebhookForRetry('db_webhook_retry_cas', 'test'),
+    ])
+    expect(claims.filter((claim) => claim !== null)).toHaveLength(1)
+    expect(claims.filter((claim) => claim === null)).toHaveLength(1)
+    expect(await payments.getWebhookEventById('db_webhook_retry_cas')).toMatchObject({
+      status: 'RECEIVED',
+      attempts: 2,
+      processedAt: null,
+      error: null,
+    })
+  })
+
   it('keeps payment and attempt rows tenant-bound and idempotent by provider ids', async () => {
     await payments.savePayment({
       id: 'db_payment_1',
