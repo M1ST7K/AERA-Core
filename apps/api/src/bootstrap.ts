@@ -112,6 +112,9 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     lastName: null,
     emailVerifiedAt: demoAt,
     status: 'ACTIVE',
+    // Local/demo composition only: gives automated Admin acceptance a platform operator.
+    // Production never auto-promotes a registered customer.
+    platformRole: 'ADMIN',
     createdAt: demoAt,
     updatedAt: demoAt,
     disabledAt: null,
