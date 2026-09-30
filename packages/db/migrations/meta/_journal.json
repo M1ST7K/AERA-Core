@@ -120,6 +120,13 @@
       "when": 1790715600000,
       "tag": "0016_payment_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1790762400000,
+      "tag": "0017_account_settings",
+      "breakpoints": true
     }
   ]
 }
