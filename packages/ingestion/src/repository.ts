@@ -25,6 +25,8 @@ import {
   type TrialClaimResult,
   type TrialGrant,
   type Workspace,
+  type WorkspaceInvite,
+  type WorkspaceInviteInput,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
 } from '@aera/domain'
@@ -267,6 +269,15 @@ export interface TenantStore {
   addMembership(membership: WorkspaceMembershipInput): Promise<void>
   listMemberships(userId: string): Promise<WorkspaceMembership[]>
   listWorkspaceMemberships(workspaceId: string): Promise<WorkspaceMembership[]>
+  createWorkspaceInvite(invite: WorkspaceInviteInput): Promise<WorkspaceInvite>
+  listWorkspaceInvites(workspaceId: string): Promise<WorkspaceInvite[]>
+  acceptWorkspaceInvite(input: {
+    tokenHash: string
+    userId: string
+    email: string
+    at: string
+  }): Promise<WorkspaceInvite | undefined>
+  revokeWorkspaceInvite(workspaceId: string, inviteId: string, at: string): Promise<boolean>
   claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult>
   getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined>
   getTrialGrantForUser(userId: string): Promise<TrialGrant | undefined>
@@ -311,6 +322,7 @@ class SerialQueue {
 export class MemoryTenantStore implements TenantStore {
   private readonly data = new Map<string, WorkspaceData>()
   private readonly memberships: WorkspaceMembership[] = []
+  private readonly invites = new Map<string, WorkspaceInvite>()
   private readonly slotQueues = new Map<string, SerialQueue>()
   private readonly trialQueue = new SerialQueue()
   private readonly trials: TrialGrant[] = []
@@ -389,6 +401,71 @@ export class MemoryTenantStore implements TenantStore {
     return this.memberships
       .filter((membership) => membership.workspaceId === workspaceId)
       .map((membership) => ({ ...membership }))
+  }
+
+  async createWorkspaceInvite(invite: WorkspaceInviteInput): Promise<WorkspaceInvite> {
+    const existing = [...this.invites.values()].find(
+      (candidate) =>
+        candidate.workspaceId === invite.workspaceId &&
+        candidate.email === invite.email &&
+        candidate.acceptedAt === null &&
+        candidate.revokedAt === null,
+    )
+    if (existing) return clone(existing)
+    this.invites.set(invite.id, clone(invite))
+    return clone(invite)
+  }
+
+  async listWorkspaceInvites(workspaceId: string): Promise<WorkspaceInvite[]> {
+    return [...this.invites.values()]
+      .filter((invite) => invite.workspaceId === workspaceId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map(clone)
+  }
+
+  async acceptWorkspaceInvite(input: {
+    tokenHash: string
+    userId: string
+    email: string
+    at: string
+  }): Promise<WorkspaceInvite | undefined> {
+    const invite = [...this.invites.values()].find(
+      (candidate) =>
+        candidate.tokenHash === input.tokenHash &&
+        candidate.email === input.email &&
+        candidate.acceptedAt === null &&
+        candidate.revokedAt === null &&
+        candidate.expiresAt > input.at,
+    )
+    if (!invite) return undefined
+    invite.acceptedAt = input.at
+    await this.addMembership({
+      workspaceId: invite.workspaceId,
+      userId: input.userId,
+      role: invite.role,
+      status: 'active',
+      invitedAt: invite.createdAt,
+      joinedAt: input.at,
+      createdAt: invite.createdAt,
+    })
+    return clone(invite)
+  }
+
+  async revokeWorkspaceInvite(
+    workspaceId: string,
+    inviteId: string,
+    at: string,
+  ): Promise<boolean> {
+    const invite = this.invites.get(inviteId)
+    if (
+      !invite ||
+      invite.workspaceId !== workspaceId ||
+      invite.acceptedAt !== null ||
+      invite.revokedAt !== null
+    )
+      return false
+    invite.revokedAt = at
+    return true
   }
 
   async claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult> {
