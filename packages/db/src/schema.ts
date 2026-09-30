@@ -621,6 +621,9 @@ export const subscriptionChangeRequests = pgTable(
       t.provider,
       t.providerChangeId,
     ),
+    uniqueIndex('subscription_change_requests_workspace_pending_unique')
+      .on(t.workspaceId)
+      .where(sql`${t.status} in ('REQUESTED', 'PROVIDER_ACCEPTED')`),
     index('subscription_change_requests_workspace_created_idx').on(t.workspaceId, t.createdAt),
     check(
       'subscription_change_requests_extra_crm_valid',
