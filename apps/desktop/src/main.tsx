@@ -3,12 +3,14 @@ import 'react-grid-layout/css/styles.css'
 import 'react-resizable/css/styles.css'
 import './app.css'
 import './visual-system.css'
+import type { UserDto } from '@aera/contracts'
 import { Card, EmptyState, I18nProvider, Spinner, useI18n } from '@aera/ui'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode, useEffect, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { API_URL, api, getSessionState, restoreSession, subscribeSession } from './api'
+import { AdminPage } from './pages/Admin'
 import { AuthScreen, VerificationRequiredScreen } from './pages/Auth'
 import { CreateWorkspaceScreen } from './pages/CreateWorkspace'
 import { router } from './router'
@@ -24,11 +26,11 @@ subscribeSession(() => {
   if (getSessionState().status !== 'signed_in') queryClient.clear()
 })
 
-function WorkspaceGate({ userId }: { userId: string }) {
+function WorkspaceGate({ user }: { user: UserDto }) {
   const { t } = useI18n()
   const client = useQueryClient()
   const bootstrap = useQuery({
-    queryKey: ['bootstrap', userId],
+    queryKey: ['bootstrap', user.id],
     queryFn: () => api.bootstrap(),
     retry: 0,
   })
@@ -63,8 +65,11 @@ function WorkspaceGate({ userId }: { userId: string }) {
       </div>
     )
   }
-  if (bootstrap.data.state === 'WORKSPACE_REQUIRED')
+  if (bootstrap.data.state === 'WORKSPACE_REQUIRED') {
+    if (user.platformRole === 'ADMIN' || user.platformRole === 'SUPPORT')
+      return <AdminPage onExit={() => { window.location.hash = '#/' }} />
     return <CreateWorkspaceScreen onCreated={() => void bootstrap.refetch()} />
+  }
   return (
     <WorkspaceProvider
       workspaces={bootstrap.data.organizations}
@@ -75,9 +80,17 @@ function WorkspaceGate({ userId }: { userId: string }) {
   )
 }
 
+function subscribeHash(listener: () => void): () => void {
+  window.addEventListener('hashchange', listener)
+  return () => window.removeEventListener('hashchange', listener)
+}
+
+const hashSnapshot = () => window.location.hash
+
 function Root() {
   const { t } = useI18n()
   const session = useSyncExternalStore(subscribeSession, getSessionState)
+  const hash = useSyncExternalStore(subscribeHash, hashSnapshot)
   useEffect(() => {
     void restoreSession()
   }, [])
@@ -85,7 +98,11 @@ function Root() {
   if (session.status === 'signed_out') return <AuthScreen reason={session.reason} />
   if (session.status === 'verification_required')
     return <VerificationRequiredScreen email={session.user.email} />
-  return <WorkspaceGate userId={session.user.id} />
+  const isOperator =
+    session.user.platformRole === 'ADMIN' || session.user.platformRole === 'SUPPORT'
+  if (isOperator && hash.startsWith('#/admin'))
+    return <AdminPage onExit={() => { window.location.hash = '#/' }} />
+  return <WorkspaceGate user={session.user} />
 }
 
 function AppFrame() {
