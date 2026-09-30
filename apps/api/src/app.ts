@@ -843,6 +843,7 @@ export function createApp(options: ApiOptions) {
       repo.listConnections(),
       payments.pendingSubscriptionChange(workspaceId),
     ])
+    const pendingPlan = pendingChange ? await billing.planById(pendingChange.targetPlanId) : null
     const businessUsed = connections.filter(
       (connection) =>
         connection.kind === 'business' && connection.health.status !== 'disconnected',
@@ -880,7 +881,18 @@ export function createApp(options: ApiOptions) {
         used: businessUsed,
       },
       paymentMethod: null,
-      pendingChange,
+      pendingChange: pendingChange
+        ? {
+            ...pendingChange,
+            targetPlan: pendingPlan
+              ? {
+                  id: pendingPlan.id,
+                  code: pendingPlan.code,
+                  name: pendingPlan.name,
+                }
+              : null,
+          }
+        : null,
     })
   })
 
