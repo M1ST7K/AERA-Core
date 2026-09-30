@@ -8,7 +8,6 @@ import {
   type Payment,
   type PaymentAttempt,
   type PaymentWebhookEvent,
-  type PlanCode,
   type Subscription,
 } from '@aera/domain'
 import type { BillingFoundationService, CheckoutQuote } from './index'
@@ -68,37 +67,6 @@ export type CheckoutResult = Pick<
   CheckoutAttempt,
   'id' | 'status' | 'amountMinor' | 'currency' | 'redirectUrl' | 'expiresAt'
 >
-
-export const EFFECTIVELY_UNLIMITED_HISTORY_DAYS = 2_147_483_647
-
-const PLAN_ENTITLEMENTS: Record<
-  PlanCode,
-  {
-    teamMaxMembers: number
-    historyDays: number
-    apiEnabled: boolean
-    analyticsAdvanced: boolean
-  }
-> = {
-  START: {
-    teamMaxMembers: 3,
-    historyDays: 30,
-    apiEnabled: false,
-    analyticsAdvanced: false,
-  },
-  BUSINESS: {
-    teamMaxMembers: 15,
-    historyDays: 180,
-    apiEnabled: true,
-    analyticsAdvanced: true,
-  },
-  PRO: {
-    teamMaxMembers: 50,
-    historyDays: EFFECTIVELY_UNLIMITED_HISTORY_DAYS,
-    apiEnabled: true,
-    analyticsAdvanced: true,
-  },
-}
 
 function fingerprint(selection: CheckoutSelection): string {
   return createHash('sha256')
@@ -479,7 +447,6 @@ export class PaymentService {
     await this.writeCommercialEntitlements({
       workspaceId: event.workspaceId,
       subscriptionId: config.subscription.id,
-      planCode: config.plan.code,
       crmItemId: config.crmItem.id,
       totalCrmSlots: config.crmItem.quantity,
       startsAt: event.periodStart,
@@ -577,37 +544,26 @@ export class PaymentService {
   private async writeCommercialEntitlements(input: {
     workspaceId: string
     subscriptionId: string
-    planCode: PlanCode
     crmItemId: string
     totalCrmSlots: number
     startsAt: string
     endsAt: string
     createdAt: string
   }): Promise<void> {
-    const plan = PLAN_ENTITLEMENTS[input.planCode]
-    const planValues: Array<[EntitlementGrant['key'], boolean | number]> = [
-      ['analytics.dashboard', true],
-      ['analytics.advanced', plan.analyticsAdvanced],
-      ['crm.integrations.max', 1],
-      ['exports.enabled', true],
-      ['team.maxMembers', plan.teamMaxMembers],
-      ['history.days', plan.historyDays],
-      ['api.enabled', plan.apiEnabled],
-      ['ai.enabled', true],
-    ]
-
-    for (const [key, value] of planValues)
-      await this.entitlements.saveGrant({
-        id: `ent_plan_${input.subscriptionId}_${key.replaceAll('.', '_')}`,
-        workspaceId: input.workspaceId,
-        key,
-        value,
-        sourceType: 'PLAN',
-        sourceId: input.subscriptionId,
-        startsAt: input.startsAt,
-        endsAt: input.endsAt,
-        createdAt: input.createdAt,
-      })
+    // Phase 7 only materializes the commercial rule already approved by the product model:
+    // one included CRM plus an optional paid CRM package. Other START/BUSINESS/PRO feature
+    // differences require an explicitly approved plan→entitlements matrix and are not guessed here.
+    await this.entitlements.saveGrant({
+      id: `ent_plan_${input.subscriptionId}_crm_integrations_max`,
+      workspaceId: input.workspaceId,
+      key: 'crm.integrations.max',
+      value: 1,
+      sourceType: 'PLAN',
+      sourceId: input.subscriptionId,
+      startsAt: input.startsAt,
+      endsAt: input.endsAt,
+      createdAt: input.createdAt,
+    })
 
     if (input.totalCrmSlots > 1)
       await this.entitlements.saveGrant({
