@@ -368,6 +368,11 @@ export type CreateWorkspaceInviteDto = {
   role: 'admin' | 'member'
 }
 
+export type UpdateWorkspaceMemberDto = {
+  role?: 'admin' | 'member'
+  status?: 'active' | 'suspended'
+}
+
 export type WorkspaceInviteCreatedDto = {
   invite: TeamInviteDto
   delivery: 'sent' | 'pending'
