@@ -4054,6 +4054,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "keep_integration_ids": {
+          "name": "keep_integration_ids",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "billing_period": {
           "name": "billing_period",
           "type": "billing_period",
