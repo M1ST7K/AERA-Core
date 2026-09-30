@@ -137,4 +137,251 @@ describe('platform admin HTTP boundary', () => {
       ).status,
     ).toBe(400)
   })
+
+  it('executes audited ADMIN-only workspace support actions with an explicit reason', async () => {
+    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const adminSession = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    const headers = {
+      authorization: `Bearer ${adminSession.accessToken}`,
+      'content-type': 'application/json',
+    }
+    const at = '2026-09-30T10:00:00.000Z'
+    await boot.auth.store.ensureUser({
+      id: 'support_customer_owner',
+      email: 'owner-support-case@example.com',
+      displayName: 'Support Customer',
+      firstName: 'Support',
+      lastName: 'Customer',
+      emailVerifiedAt: at,
+      status: 'ACTIVE',
+      platformRole: 'USER',
+      createdAt: at,
+      updatedAt: at,
+      disabledAt: null,
+    })
+    await boot.runtime.store.createOwnedWorkspace(
+      {
+        id: 'ws_admin_actions',
+        name: 'Admin Actions Customer',
+        status: 'active',
+        baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: {
+          maxBusinessConnections: 3,
+          maxUsers: 5,
+          maxLocations: 3,
+          historyDays: 90,
+          aiEnabled: false,
+          advancedInsights: false,
+          exportEnabled: false,
+        },
+      },
+      'support_customer_owner',
+    )
+    await boot.runtime.store.claimTrialGrant({
+      id: 'trial_admin_actions',
+      userId: 'support_customer_owner',
+      workspaceId: 'ws_admin_actions',
+      startedAt: '2026-09-29T10:00:00.000Z',
+      endsAt: '2026-10-06T10:00:00.000Z',
+      source: 'FIRST_INTEGRATION_ACTIVATED',
+      createdAt: at,
+    })
+
+    const extend = await boot.app.request('/v1/admin/workspaces/ws_admin_actions/trial/extend', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        endsAt: '2026-10-20T10:00:00.000Z',
+        reason: 'Customer support approved trial extension',
+      }),
+    })
+    expect(extend.status).toBe(200)
+    expect(await boot.runtime.store.getTrialGrantForWorkspace('ws_admin_actions')).toMatchObject({
+      endsAt: '2026-10-20T10:00:00.000Z',
+      endedAt: null,
+    })
+
+    const grant = await boot.app.request(
+      '/v1/admin/workspaces/ws_admin_actions/entitlements/temporary',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          key: 'exports.enabled',
+          value: true,
+          endsAt: '2026-10-10T10:00:00.000Z',
+          reason: 'Temporary export access for support case',
+        }),
+      },
+    )
+    expect(grant.status).toBe(201)
+    expect(await grant.json()).toMatchObject({
+      grant: { key: 'exports.enabled', value: true, sourceType: 'MANUAL' },
+    })
+
+    const refresh = await boot.app.request(
+      '/v1/admin/workspaces/ws_admin_actions/entitlements/refresh',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ reason: 'Recompute after temporary grant' }),
+      },
+    )
+    expect(refresh.status).toBe(200)
+
+    const suspend = await boot.app.request('/v1/admin/workspaces/ws_admin_actions/status', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ status: 'suspended', reason: 'Fraud review support case' }),
+    })
+    expect(suspend.status).toBe(200)
+    expect((await boot.runtime.store.forWorkspace('ws_admin_actions')).getWorkspace()).resolves.toMatchObject({
+      status: 'suspended',
+    })
+
+    const resume = await boot.app.request('/v1/admin/workspaces/ws_admin_actions/status', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ status: 'active', reason: 'Fraud review cleared' }),
+    })
+    expect(resume.status).toBe(200)
+
+    const audit = await (await boot.runtime.store.forWorkspace('ws_admin_actions')).listAudit()
+    expect(audit.map((entry) => entry.action)).toEqual(
+      expect.arrayContaining([
+        'ADMIN_TRIAL_EXTENDED',
+        'ADMIN_ENTITLEMENT_GRANTED',
+        'ADMIN_ENTITLEMENTS_REFRESHED',
+        'ADMIN_WORKSPACE_STATUS_CHANGED',
+      ]),
+    )
+    expect(JSON.stringify(audit)).toContain('support case')
+  })
+
+  it('keeps SUPPORT read-only and requires a meaningful reason for ADMIN mutations', async () => {
+    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const at = new Date().toISOString()
+    await boot.auth.store.ensureUser({
+      id: 'readonly_support',
+      email: 'readonly-support@aera.invalid',
+      displayName: 'Read Only Support',
+      firstName: 'Read',
+      lastName: 'Support',
+      emailVerifiedAt: at,
+      status: 'ACTIVE',
+      platformRole: 'SUPPORT',
+      createdAt: at,
+      updatedAt: at,
+      disabledAt: null,
+    })
+    const support = await boot.auth.issueSession('readonly_support', 'support-test')
+    const supportMutation = await boot.app.request(
+      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}/entitlements/refresh`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${support.accessToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ reason: 'Support should not mutate' }),
+      },
+    )
+    expect(supportMutation.status).toBe(403)
+
+    const adminSession = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    const missingReason = await boot.app.request(
+      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}/entitlements/refresh`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${adminSession.accessToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ reason: 'no' }),
+      },
+    )
+    expect(missingReason.status).toBe(400)
+    expect(await missingReason.json()).toMatchObject({
+      error: { code: 'ADMIN_REASON_REQUIRED' },
+    })
+  })
+
+  it('retries sync and disables an integration through explicit audited admin actions', async () => {
+    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const adminSession = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    const headers = {
+      authorization: `Bearer ${adminSession.accessToken}`,
+      'content-type': 'application/json',
+    }
+
+    const retry = await boot.app.request(
+      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}/integrations/${DEMO_CONNECTIONS.crm}/retry-sync`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ reason: 'Retry failed CRM synchronization' }),
+      },
+    )
+    expect(retry.status).toBe(202)
+    await boot.syncIdle()
+
+    const disable = await boot.app.request(
+      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}/integrations/${DEMO_CONNECTIONS.crm}/disable`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ reason: 'Disable connection for support investigation' }),
+      },
+    )
+    expect(disable.status).toBe(204)
+
+    const repo = await boot.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    expect(await repo.getConnection(DEMO_CONNECTIONS.crm)).toMatchObject({
+      health: { status: 'disconnected' },
+    })
+    const actions = (await repo.listAudit()).map((entry) => entry.action)
+    expect(actions).toEqual(
+      expect.arrayContaining(['ADMIN_SYNC_RETRIED', 'ADMIN_INTEGRATION_DISABLED']),
+    )
+  })
+
+  it('audits a failed webhook replay request without fabricating provider input', async () => {
+    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const adminSession = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    const response = await boot.app.request(
+      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}/webhooks/webhook_missing/retry`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${adminSession.accessToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ reason: 'Retry known failed provider event' }),
+      },
+    )
+    expect(response.status).toBe(404)
+    expect(await response.json()).toMatchObject({ error: { code: 'WEBHOOK_NOT_FOUND' } })
+    const audit = await (await boot.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)).listAudit()
+    expect(audit).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: 'ADMIN_WEBHOOK_RETRIED',
+          targetId: 'webhook_missing',
+          details: expect.objectContaining({ outcome: 'failed', errorCode: 'WEBHOOK_NOT_FOUND' }),
+        }),
+      ]),
+    )
+  })
+
 })
