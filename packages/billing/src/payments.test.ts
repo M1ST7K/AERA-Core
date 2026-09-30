@@ -1020,4 +1020,73 @@ describe('payment lifecycle', () => {
     )
   })
 
+  it('keeps refund state monotonic under out-of-order refund events', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture)
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'payment.refunded',
+        providerEventId: 'evt_refund_partial_200',
+        workspaceId: 'ws_1',
+        providerPaymentId: 'pay_activate_start',
+        refundedAmountMinor: 200_000,
+        status: 'PARTIALLY_REFUNDED',
+        documentUrl: null,
+        occurredAt: '2026-10-01T12:00:00.000Z',
+      }),
+      new Date('2026-10-01T12:00:01.000Z'),
+    )
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'payment.refunded',
+        providerEventId: 'evt_refund_stale_100',
+        workspaceId: 'ws_1',
+        providerPaymentId: 'pay_activate_start',
+        refundedAmountMinor: 100_000,
+        status: 'PARTIALLY_REFUNDED',
+        documentUrl: null,
+        occurredAt: '2026-10-01T12:01:00.000Z',
+      }),
+      new Date('2026-10-01T12:01:01.000Z'),
+    )
+    expect((await fixture.payments.paymentHistory('ws_1'))[0]).toMatchObject({
+      status: 'PARTIALLY_REFUNDED',
+      refundedAmountMinor: 200_000,
+    })
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'payment.refunded',
+        providerEventId: 'evt_refund_full_299',
+        workspaceId: 'ws_1',
+        providerPaymentId: 'pay_activate_start',
+        refundedAmountMinor: 299_000,
+        status: 'REFUNDED',
+        documentUrl: null,
+        occurredAt: '2026-10-01T12:02:00.000Z',
+      }),
+      new Date('2026-10-01T12:02:01.000Z'),
+    )
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'payment.refunded',
+        providerEventId: 'evt_refund_after_full',
+        workspaceId: 'ws_1',
+        providerPaymentId: 'pay_activate_start',
+        refundedAmountMinor: 250_000,
+        status: 'PARTIALLY_REFUNDED',
+        documentUrl: null,
+        occurredAt: '2026-10-01T12:03:00.000Z',
+      }),
+      new Date('2026-10-01T12:03:01.000Z'),
+    )
+
+    expect((await fixture.payments.paymentHistory('ws_1'))[0]).toMatchObject({
+      status: 'REFUNDED',
+      refundedAmountMinor: 299_000,
+    })
+  })
+
 })
