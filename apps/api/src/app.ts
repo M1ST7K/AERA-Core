@@ -30,6 +30,7 @@ import type {
   AuthSessionsDto,
   BootstrapDto,
   BillingPaymentsDto,
+  BillingSummaryDto,
   BillingCheckoutDto,
   BillingCheckoutCreateDto,
   ConnectionsDto,
@@ -856,6 +857,55 @@ export function createApp(options: ApiOptions) {
     return c.json<BillingCheckoutDto>(
       await payments.checkoutStatus(c.req.param('workspaceId'), c.req.param('checkoutId')),
     )
+  })
+
+  app.get('/workspaces/:workspaceId/billing/summary', async (c) => {
+    const { repo } = await access(c, 'billing.manage')
+    const workspaceId = repo.workspaceId
+    const [state, configuration, connections, effective] = await Promise.all([
+      billing.workspaceState(workspaceId),
+      billing.paidConfiguration(workspaceId),
+      repo.listConnections(),
+      resolvedEntitlements(repo),
+    ])
+    const subscription = state.subscription
+    const used = connections.filter(
+      (connection) =>
+        connection.kind === 'business' && connection.health.status !== 'disconnected',
+    ).length
+    return c.json<BillingSummaryDto>({
+      subscription: subscriptionDto(subscription),
+      plan: configuration
+        ? {
+            id: configuration.plan.id,
+            code: configuration.plan.code,
+            name: configuration.plan.name,
+          }
+        : null,
+      price: configuration
+        ? {
+            id: configuration.planPrice.id,
+            amountMinor: configuration.planPrice.amountMinor,
+            currency: configuration.planPrice.currency,
+            billingPeriod: configuration.planPrice.billingPeriod,
+          }
+        : null,
+      nextChargeAt:
+        subscription &&
+        !subscription.cancelAtPeriodEnd &&
+        (subscription.status === 'ACTIVE' ||
+          subscription.status === 'PAST_DUE' ||
+          subscription.status === 'GRACE_PERIOD')
+          ? subscription.currentPeriodEnd
+          : null,
+      crm: {
+        used,
+        total: limit(effective.values, 'crm.integrations.max'),
+      },
+      paymentMethod: null,
+      providerConfigured: payments.providerConfigured,
+      changePlanAvailable: false,
+    })
   })
 
   app.get('/workspaces/:workspaceId/billing/payments', async (c) => {
