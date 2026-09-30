@@ -94,7 +94,7 @@ export class PaymentValidationError extends Error {
 
 export type SubscriptionChangeResult = Pick<
   SubscriptionChangeRequest,
-  'id' | 'mode' | 'status' | 'targetTotalCrmSlots' | 'effectiveAt'
+  'id' | 'mode' | 'status' | 'targetPlanId' | 'targetTotalCrmSlots' | 'effectiveAt'
 >
 
 export type CheckoutResult = Pick<
@@ -135,6 +135,7 @@ function changeResult(request: SubscriptionChangeRequest): SubscriptionChangeRes
     id: request.id,
     mode: request.mode,
     status: request.status,
+    targetPlanId: request.targetPlanId,
     targetTotalCrmSlots: request.targetTotalCrmSlots,
     effectiveAt: request.effectiveAt,
   }
