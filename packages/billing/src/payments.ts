@@ -668,28 +668,26 @@ export class PaymentService {
     }
 
     const staleLifecycle = providerEventIsStale(current, event.occurredAt)
-    const configured = staleLifecycle
-      ? await this.billing.applyPaidConfiguration({
-          workspaceId: event.workspaceId,
-          planId: request.targetPlanId,
-          planPriceId: request.targetPlanPriceId,
-          crmAddonPriceId: request.targetAddonPriceId,
-          extraCrmSlots: request.targetExtraCrmSlots,
-          at,
-        })
-      : await this.billing.activatePaidSubscription({
-          workspaceId: event.workspaceId,
-          planId: request.targetPlanId,
-          planPriceId: request.targetPlanPriceId,
-          crmAddonPriceId: request.targetAddonPriceId,
-          extraCrmSlots: request.targetExtraCrmSlots,
-          providerCustomerId: current.providerCustomerId,
-          providerSubscriptionId: current.providerSubscriptionId,
-          providerStateUpdatedAt: event.occurredAt,
-          currentPeriodStart: event.currentPeriodStart,
-          currentPeriodEnd: event.currentPeriodEnd,
-          at,
-        })
+    const configured = await this.billing.applyPaidConfiguration({
+      workspaceId: event.workspaceId,
+      planId: request.targetPlanId,
+      planPriceId: request.targetPlanPriceId,
+      crmAddonPriceId: request.targetAddonPriceId,
+      extraCrmSlots: request.targetExtraCrmSlots,
+      at,
+    })
+    if (!staleLifecycle) {
+      const lifecycleStatus =
+        current.status === 'NONE' || current.status === 'TRIALING' ? 'ACTIVE' : current.status
+      await this.billing.updateSubscriptionLifecycle({
+        workspaceId: event.workspaceId,
+        status: lifecycleStatus,
+        currentPeriodStart: event.currentPeriodStart,
+        currentPeriodEnd: event.currentPeriodEnd,
+        providerStateUpdatedAt: event.occurredAt,
+        at,
+      })
+    }
 
     await this.writeCommercialEntitlements({
       workspaceId: event.workspaceId,
