@@ -548,10 +548,13 @@ export const checkoutAttempts = pgTable(
       t.idempotencyKey,
     ),
     uniqueIndex('checkout_attempts_provider_session_unique').on(t.provider, t.providerSessionId),
+    uniqueIndex('checkout_attempts_workspace_open_unique')
+      .on(t.workspaceId)
+      .where(sql`${t.status} in ('CREATED', 'PROVIDER_PENDING')`),
     index('checkout_attempts_workspace_created_idx').on(t.workspaceId, t.createdAt),
     check(
       'checkout_attempts_extra_crm_slots_valid',
-      sql`${t.extraCrmSlots} in (1, 3, 5, 10)`,
+      sql`${t.extraCrmSlots} in (0, 1, 3, 5, 9)`,
     ),
     check('checkout_attempts_amount_positive', sql`${t.amountMinor} > 0`),
   ],
