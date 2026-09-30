@@ -700,6 +700,29 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     return row ? webhookEvent(row) : null
   }
 
+  async claimFailedWebhookForRetry(
+    eventId: string,
+    provider: string,
+  ): Promise<PaymentWebhookEvent | null> {
+    const [row] = await this.db
+      .update(s.paymentWebhookEvents)
+      .set({
+        status: 'RECEIVED',
+        processedAt: null,
+        error: null,
+        attempts: sql`${s.paymentWebhookEvents.attempts} + 1`,
+      })
+      .where(
+        and(
+          eq(s.paymentWebhookEvents.id, eventId),
+          eq(s.paymentWebhookEvents.provider, provider),
+          eq(s.paymentWebhookEvents.status, 'FAILED'),
+        ),
+      )
+      .returning()
+    return row ? webhookEvent(row) : null
+  }
+
   async listWebhookEventsForWorkspace(
     workspaceId: string,
     limit = 50,
