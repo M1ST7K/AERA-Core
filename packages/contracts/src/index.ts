@@ -22,6 +22,8 @@ import type {
   Period,
   PlanCode,
   RevenueType,
+  SubscriptionChangeMode,
+  SubscriptionChangeStatus,
   SubscriptionStatus,
   SyncJobState,
   TrialStatus,
@@ -155,6 +157,57 @@ export type BillingPaymentDto = {
 
 export type BillingPaymentsDto = {
   payments: BillingPaymentDto[]
+}
+
+export type BillingPaymentMethodDto = {
+  kind: 'card' | 'bank' | 'provider'
+  label: string
+  brand: string | null
+  last4: string | null
+  expiresAt: string | null
+}
+
+export type BillingChangePlanDto = BillingCheckoutCreateDto & {
+  keepIntegrationIds: string[]
+}
+
+export type BillingSubscriptionChangeDto = {
+  id: string
+  mode: SubscriptionChangeMode
+  status: SubscriptionChangeStatus
+  targetPlanId: string
+  targetTotalCrmSlots: number
+  effectiveAt: string | null
+}
+
+export type BillingPendingChangeDto = BillingSubscriptionChangeDto & {
+  targetPlan: {
+    id: string
+    code: PlanCode
+    name: string
+  } | null
+}
+
+export type BillingSummaryDto = {
+  providerConfigured: boolean
+  subscription: SubscriptionSnapshotDto | null
+  currentPlan: {
+    id: string
+    code: PlanCode
+    name: string
+  } | null
+  currentPrice: PricingPriceDto | null
+  amountMinor: number | null
+  currency: 'RUB'
+  nextChargeAt: string | null
+  crm: {
+    included: number
+    purchasedTotal: number
+    extraPurchased: number
+    used: number
+  }
+  paymentMethod: BillingPaymentMethodDto | null
+  pendingChange: BillingPendingChangeDto | null
 }
 
 export type SubscriptionSnapshotDto = {
