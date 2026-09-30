@@ -292,13 +292,21 @@ function WorkspaceDetail({
             <button
               type="button"
               className={`aera-button ${data.workspace.status === 'active' ? 'aera-button--danger' : ''}`}
-              disabled={busy !== null || data.workspace.isDemo}
+              disabled={
+                busy !== null ||
+                data.workspace.isDemo ||
+                data.workspace.status === 'deleted'
+              }
               onClick={() => void run('status', () => api.adminSetWorkspaceStatus(workspaceId, {
                 status: data.workspace.status === 'active' ? 'suspended' : 'active',
                 reason,
               }))}
             >
-              {data.workspace.status === 'active' ? 'Приостановить workspace' : 'Восстановить workspace'}
+              {data.workspace.status === 'deleted'
+                ? 'Workspace удалён'
+                : data.workspace.status === 'active'
+                  ? 'Приостановить workspace'
+                  : 'Восстановить workspace'}
             </button>
             <button
               type="button"
