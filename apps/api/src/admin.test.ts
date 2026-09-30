@@ -252,6 +252,13 @@ describe('platform admin HTTP boundary', () => {
       source: 'FIRST_INTEGRATION_ACTIVATED',
       createdAt: at,
     })
+    await boot.billing.syncTrialSubscription({
+      workspaceId: 'ws_admin_actions',
+      trialStart: '2026-09-29T10:00:00.000Z',
+      trialEnd: '2026-10-06T10:00:00.000Z',
+      status: 'TRIALING',
+      at: new Date(at),
+    })
 
     const extend = await boot.app.request('/v1/admin/workspaces/ws_admin_actions/trial/extend', {
       method: 'POST',
@@ -265,6 +272,43 @@ describe('platform admin HTTP boundary', () => {
     expect(await boot.runtime.store.getTrialGrantForWorkspace('ws_admin_actions')).toMatchObject({
       endsAt: '2026-10-20T10:00:00.000Z',
       endedAt: null,
+    })
+    expect((await boot.billing.workspaceState('ws_admin_actions')).subscription).toMatchObject({
+      status: 'TRIALING',
+      trialEnd: '2026-10-20T10:00:00.000Z',
+    })
+
+    const start = (await boot.billing.catalog(new Date(at), 'MONTH'))[0]!
+    await boot.billing.activatePaidSubscription({
+      workspaceId: 'ws_admin_actions',
+      planId: start.plan.id,
+      planPriceId: start.price.id,
+      crmAddonPriceId: null,
+      extraCrmSlots: 0,
+      providerCustomerId: 'customer_admin_actions',
+      providerSubscriptionId: 'provider_sub_admin_actions',
+      providerStateUpdatedAt: '2026-09-30T10:05:00.000Z',
+      currentPeriodStart: '2026-09-30T10:05:00.000Z',
+      currentPeriodEnd: '2026-10-30T10:05:00.000Z',
+      at: new Date('2026-09-30T10:05:00.000Z'),
+    })
+    const paidTrialExtension = await boot.app.request(
+      '/v1/admin/workspaces/ws_admin_actions/trial/extend',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          endsAt: '2026-11-01T10:00:00.000Z',
+          reason: 'Must not mix trial with paid lifecycle',
+        }),
+      },
+    )
+    expect(paidTrialExtension.status).toBe(409)
+    expect(await paidTrialExtension.json()).toMatchObject({
+      error: { code: 'TRIAL_EXTENSION_NOT_ALLOWED' },
+    })
+    expect(await boot.runtime.store.getTrialGrantForWorkspace('ws_admin_actions')).toMatchObject({
+      endsAt: '2026-10-20T10:00:00.000Z',
     })
 
     const grant = await boot.app.request(
