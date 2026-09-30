@@ -23,6 +23,7 @@ import {
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
 
 export const userStatus = pgEnum('user_status', ['ACTIVE', 'BLOCKED', 'DELETED'])
+export const platformRole = pgEnum('platform_role', ['USER', 'ADMIN', 'SUPPORT'])
 export const workspaceStatus = pgEnum('workspace_status', ['active', 'suspended', 'deleted'])
 export const workspaceRole = pgEnum('workspace_role', ['owner', 'admin', 'member'])
 export const workspaceMembershipStatus = pgEnum('workspace_membership_status', [
@@ -147,6 +148,7 @@ export const users = pgTable('users', {
   timezone: text('timezone').notNull().default('Europe/Moscow'),
   emailVerifiedAt: tstz('email_verified_at'),
   status: userStatus('status').notNull().default('ACTIVE'),
+  platformRole: platformRole('platform_role').notNull().default('USER'),
   createdAt: tstz('created_at').notNull().defaultNow(),
   updatedAt: tstz('updated_at').notNull().defaultNow(),
   /** Compatibility column while old Desktop clients migrate to status. */
