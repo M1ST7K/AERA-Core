@@ -103,14 +103,8 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     )
       throw new Error('Checkout base price does not match selected plan')
 
-    if (attempt.extraCrmSlots === 0) {
-      if (attempt.crmAddonPriceId !== null || planPriceRow.amountMinor !== attempt.amountMinor)
-        throw new Error('Base checkout amount or CRM add-on reference is invalid')
-      return
-    }
-
     if (attempt.crmAddonPriceId === null)
-      throw new Error('Checkout with extra CRM slots requires add-on price')
+      throw new Error('Checkout requires a paid CRM package')
     const [addonRow] = await this.db
       .select({
         extraSlots: s.crmAddonPrices.extraSlots,
