@@ -356,6 +356,12 @@ describe('payment lifecycle', () => {
       status: 'ACTIVE',
       cancelAtPeriodEnd: true,
     })
+    expect(
+      await fixture.payments.scheduleCancellation(
+        'ws_1',
+        new Date('2026-09-30T12:00:30.000Z'),
+      ),
+    ).toEqual(canceling)
 
     const resumed = await fixture.payments.resumeSubscription(
       'ws_1',
@@ -365,6 +371,12 @@ describe('payment lifecycle', () => {
       status: 'ACTIVE',
       cancelAtPeriodEnd: false,
     })
+    expect(
+      await fixture.payments.resumeSubscription(
+        'ws_1',
+        new Date('2026-09-30T12:01:30.000Z'),
+      ),
+    ).toEqual(resumed)
   })
 
   it('moves active subscription through past-due, grace and expired from provider events', async () => {
