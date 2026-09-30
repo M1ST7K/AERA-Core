@@ -142,8 +142,7 @@ export class PaymentService {
     assertSelection(input.selection)
     if (!input.idempotencyKey.trim()) throw new PaymentValidationError('IDEMPOTENCY_KEY_REQUIRED')
 
-    const current = (await this.billing.workspaceState(input.workspaceId)).subscription
-    if (!current) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
+    const current = await this.billing.ensureSubscription(input.workspaceId, input.at)
     if (
       current.status === 'ACTIVE' ||
       current.status === 'PAST_DUE' ||
