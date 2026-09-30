@@ -76,6 +76,8 @@ export type Subscription = {
   canceledAt: string | null
   providerCustomerId: string | null
   providerSubscriptionId: string | null
+  /** Last provider lifecycle/payment event that was allowed to mutate subscription state. */
+  providerStateUpdatedAt: string | null
   createdAt: string
   updatedAt: string
 }
