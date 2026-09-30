@@ -14,16 +14,17 @@ export function BillingResultPage() {
   const search = useRouterState({ select: (state) => state.location.search as Record<string, unknown> })
   const checkoutId = typeof search['checkoutId'] === 'string' ? search['checkoutId'] : null
   const checkout = useBillingCheckoutStatus(checkoutId, canManageBilling)
-  let redirectUrl: string | null = null
+  let storedRedirectUrl: string | null = null
   if (checkoutId) {
     try {
-      redirectUrl = window.sessionStorage.getItem(`aera.billing.redirect.${checkoutId}`)
+      storedRedirectUrl = window.sessionStorage.getItem(`aera.billing.redirect.${checkoutId}`)
     } catch {
-      redirectUrl = null
+      storedRedirectUrl = null
     }
   }
 
   const status = checkout.data?.status
+  const redirectUrl = checkout.data?.redirectUrl ?? storedRedirectUrl
   useEffect(() => {
     if (status === 'SUCCEEDED') {
       void Promise.all([
