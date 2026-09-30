@@ -40,6 +40,11 @@ export const PASSWORD_MIN_LENGTH = 10
 export const PASSWORD_MAX_LENGTH = 256
 const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/
 
+export function isValidEmail(email: string): boolean {
+  const normalized = normalizeEmail(email)
+  return normalized.length <= 254 && EMAIL_PATTERN.test(normalized)
+}
+
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase()
 }
@@ -65,7 +70,7 @@ export class PasswordIdentityProvider implements IdentityProvider {
 
   async register(input: RegistrationInput): Promise<AuthUser> {
     const email = normalizeEmail(input.email)
-    if (!EMAIL_PATTERN.test(email) || email.length > 254) throw new AuthError('INVALID_EMAIL')
+    if (!isValidEmail(email)) throw new AuthError('INVALID_EMAIL')
     validatePassword(input.password)
 
     const firstName = (input.firstName ?? input.displayName ?? '').trim()
@@ -438,8 +443,7 @@ export class AuthService {
     const user = await this.store.getUser(userId)
     if (!active(user)) throw new AuthError('ACCOUNT_DISABLED')
     const nextEmail = normalizeEmail(email)
-    if (!EMAIL_PATTERN.test(nextEmail) || nextEmail.length > 254)
-      throw new AuthError('INVALID_EMAIL')
+    if (!isValidEmail(nextEmail)) throw new AuthError('INVALID_EMAIL')
     if (nextEmail === user.email) return 'sent'
     const existing = await this.store.findUserByEmail(nextEmail)
     if (existing && existing.id !== user.id) throw new AuthError('EMAIL_CHANGE_INVALID')
