@@ -82,6 +82,26 @@ async function activateStartPlan(fixture: ReturnType<typeof setup>) {
 }
 
 describe('payment lifecycle', () => {
+  it('rejects a signed provider event with an invalid timestamp', async () => {
+    const fixture = setup()
+    const request = fixture.provider.signedWebhook({
+      type: 'payment.failed',
+      providerEventId: 'evt_invalid_timestamp',
+      workspaceId: 'ws_1',
+      checkoutAttemptId: null,
+      providerPaymentId: 'pay_invalid_timestamp',
+      providerAttemptId: 'attempt_invalid_timestamp',
+      amountMinor: 299_000,
+      currency: 'RUB',
+      failureCode: 'invalid',
+      occurredAt: 'not-a-date',
+    })
+
+    await expect(fixture.provider.parseWebhook(request)).rejects.toMatchObject({
+      code: 'PAYMENT_WEBHOOK_INVALID',
+    })
+  })
+
   it('creates checkout before trial by materializing subscription NONE', async () => {
     const { billing, payments } = setup()
 
@@ -103,6 +123,29 @@ describe('payment lifecycle', () => {
       trialStart: null,
       trialEnd: null,
     })
+  })
+
+  it('rejects a second open checkout with a different idempotency key', async () => {
+    const fixture = setup()
+    await fixture.payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'first-open',
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-09-29T09:00:00.000Z'),
+    })
+
+    await expect(
+      fixture.payments.createCheckout({
+        workspaceId: 'ws_1',
+        selection: { planCode: 'BUSINESS', billingPeriod: 'MONTH', extraCrmSlots: 1 },
+        idempotencyKey: 'second-open',
+        successUrl: 'https://app.aera.test/billing/result',
+        cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+        at: new Date('2026-09-29T09:00:01.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'CHECKOUT_IN_PROGRESS' })
   })
 
   it('calculates checkout entirely from backend versioned prices and is idempotent', async () => {
@@ -316,6 +359,32 @@ describe('payment lifecycle', () => {
       'ai.enabled': false,
     })
 
+    const duringPastDue = await entitlements.resolve({
+      workspace: {
+        id: 'ws_1',
+        name: 'WS',
+        status: 'active',
+        baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: {
+          maxBusinessConnections: 3,
+          maxUsers: 5,
+          maxLocations: 3,
+          historyDays: 90,
+          aiEnabled: false,
+          advancedInsights: false,
+          exportEnabled: false,
+        },
+      },
+      trialStatus: 'EXPIRED',
+      subscriptionStatus: 'PAST_DUE',
+      at: new Date('2026-10-30T12:00:00.000Z'),
+    })
+    expect(duringPastDue.accessMode).toBe('FULL')
+    expect(duringPastDue.values['crm.integrations.max']).toBe(4)
+
     expect(await payments.checkoutStatus('ws_1', checkout.id)).toMatchObject({
       status: 'SUCCEEDED',
     })
@@ -448,6 +517,31 @@ describe('payment lifecycle', () => {
         new Date('2026-09-30T12:01:30.000Z'),
       ),
     ).toEqual(resumed)
+  })
+
+  it('rejects a renewal failure whose amount does not match the paid configuration', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture)
+
+    await expect(
+      fixture.payments.handleWebhook(
+        fixture.provider.signedWebhook({
+          type: 'payment.failed',
+          providerEventId: 'evt_wrong_renewal_amount',
+          workspaceId: 'ws_1',
+          checkoutAttemptId: null,
+          providerPaymentId: 'pay_wrong_renewal_amount',
+          providerAttemptId: 'attempt_wrong_renewal_amount',
+          amountMinor: 1,
+          currency: 'RUB',
+          failureCode: 'wrong_amount',
+          occurredAt: '2026-10-29T12:05:00.000Z',
+        }),
+        new Date('2026-10-29T12:05:01.000Z'),
+      ),
+    ).rejects.toMatchObject({ code: 'CHECKOUT_AMOUNT_MISMATCH' })
+
+    expect((await fixture.billing.workspaceState('ws_1')).subscription?.status).toBe('ACTIVE')
   })
 
   it('moves active subscription through past-due, grace and expired from provider events', async () => {
@@ -602,6 +696,24 @@ describe('payment lifecycle', () => {
       status: 'REFUNDED',
       refundedAmountMinor: 299_000,
     })
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'payment.refunded',
+        providerEventId: 'evt_stale_partial_after_full',
+        workspaceId: 'ws_1',
+        providerPaymentId: 'pay_activate_start',
+        refundedAmountMinor: 100_000,
+        status: 'PARTIALLY_REFUNDED',
+        documentUrl: 'https://payments.aera.invalid/refund/stale',
+        occurredAt: '2026-09-30T13:00:00.000Z',
+      }),
+      new Date('2026-10-01T12:00:02.000Z'),
+    )
+    expect((await fixture.payments.paymentHistory('ws_1'))[0]).toMatchObject({
+      status: 'REFUNDED',
+      refundedAmountMinor: 299_000,
+    })
+
     expect((await fixture.billing.workspaceState('ws_1')).subscription?.status).toBe('ACTIVE')
   })
 
