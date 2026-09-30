@@ -85,7 +85,6 @@ import { secureHeaders } from 'hono/secure-headers'
 import {
   authRequestContext,
   bearer,
-  clientLabel,
   HttpError,
   httpErrorFromAuth,
   jsonObject,
