@@ -442,7 +442,7 @@ export class AuthService {
       throw new AuthError('INVALID_EMAIL')
     if (nextEmail === user.email) return 'sent'
     const existing = await this.store.findUserByEmail(nextEmail)
-    if (existing && existing.id !== user.id) throw new AuthError('EMAIL_TAKEN')
+    if (existing && existing.id !== user.id) throw new AuthError('EMAIL_CHANGE_INVALID')
 
     const at = this.now()
     const token = newToken('aec')
@@ -466,7 +466,14 @@ export class AuthService {
     context: string | AuthRequestContext,
   ): Promise<AuthUser> {
     const ctx = requestContext(context)
-    const user = await this.store.confirmEmailChange(hashToken(token), this.now().toISOString())
+    let user: AuthUser | undefined
+    try {
+      user = await this.store.confirmEmailChange(hashToken(token), this.now().toISOString())
+    } catch (error) {
+      if (error instanceof AuthError && error.code === 'EMAIL_TAKEN')
+        throw new AuthError('EMAIL_CHANGE_INVALID')
+      throw error
+    }
     if (!user) throw new AuthError('EMAIL_CHANGE_INVALID')
     await this.audit(user.id, 'EMAIL_CHANGED', 'user', user.id, ctx, {
       sessionsRevoked: true,
