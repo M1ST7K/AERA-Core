@@ -69,15 +69,13 @@ export function PricingPage() {
       ? null
       : pricing.data.crmAddons.find((addon) => addon.extraSlots === extraSlots) ?? null
 
-  const billingData = canManageBilling ? billing.data : undefined
+  const billingData = canManageBilling ? (billing.data ?? null) : null
   const businessConnections = (canManageBilling ? connections.data?.connections ?? [] : []).filter(
     (connection) => connection.kind === 'business' && connection.status !== 'disconnected',
   )
   const targetTotalCrmSlots = 1 + extraSlots
   const needsKeepSelection =
-    billingData?.currentPlan !== null &&
-    billingData?.currentPlan !== undefined &&
-    businessConnections.length > targetTotalCrmSlots
+    billingData?.currentPlan != null && businessConnections.length > targetTotalCrmSlots
 
   const toggleKeep = (connectionId: string) => {
     setKeepIntegrationIds((current) =>
@@ -138,9 +136,11 @@ export function PricingPage() {
   return (
     <div className="page billing-page">
       <PageHeader title={t('billing.pricing.title')}>
-        <Link to="/settings/billing" className="aera-button aera-button--secondary">
-          {t('billing.openCenter')}
-        </Link>
+        {canManageBilling && (
+          <Link to="/settings/billing" className="aera-button aera-button--secondary">
+            {t('billing.openCenter')}
+          </Link>
+        )}
       </PageHeader>
 
       <Card variant="premium" className="billing-pricing-hero">
@@ -214,13 +214,13 @@ export function PricingPage() {
         </Card>
       )}
 
-      {billingData?.pendingChange !== null && (
+      {billingData?.pendingChange != null && (
         <div className="billing-notice" role="status">
           {t('billing.change.pending')}
         </div>
       )}
 
-      {!billingData?.providerConfigured && (
+      {canManageBilling && billingData !== null && !billingData.providerConfigured && (
         <div className="billing-notice billing-notice--warning" role="status">
           {t('billing.providerUnavailable')}
         </div>
@@ -232,7 +232,7 @@ export function PricingPage() {
           const current = billingData?.currentPlan?.id === plan.id
           const sameConfiguration =
             current && billingData?.crm.extraPurchased === extraSlots
-          const changingExisting = billingData?.currentPlan !== null
+          const changingExisting = billingData?.currentPlan != null
           return (
             <Card key={plan.id} className={`billing-plan-card${current ? ' is-current' : ''}`}>
               <div className="billing-plan-card__head">
