@@ -397,6 +397,7 @@ export function createApp(options: ApiOptions) {
   const registrationGlobalLimiter = new RateLimiter(now, 30, 5 * 60_000, 1)
   const trackingLimiter = new RateLimiter(now, 600, 60_000)
   const trackingSiteLimiter = new RateLimiter(now, 6_000, 60_000)
+  const paymentCreationLimiter = new RateLimiter(now, 10, 60_000)
   const startedAt = now().getTime()
   const app = new Hono<Env>().basePath('/v1')
 
@@ -773,6 +774,9 @@ export function createApp(options: ApiOptions) {
 
   app.post('/workspaces/:workspaceId/billing/checkout', async (c) => {
     await access(c, 'billing.manage')
+    const paymentRateKey = `${c.get('userId')}:${c.req.param('workspaceId')}`
+    if (!paymentCreationLimiter.allow(paymentRateKey))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     if (!options.billingResultUrl)
       throw new HttpError(503, 'PAYMENT_RETURN_URL_UNCONFIGURED', 'errors.paymentProviderUnavailable')
 
