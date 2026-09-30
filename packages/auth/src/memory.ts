@@ -232,8 +232,16 @@ export class MemoryAuthStore implements AuthStore {
     this.audit.push(structuredClone(event))
   }
 
-  listAuthAudit(): AuthAuditEvent[] {
-    return structuredClone(this.audit)
+  async listAuthAudit(userId: string, limit = 100): Promise<AuthAuditEvent[]> {
+    return this.audit
+      .filter(
+        (event) =>
+          event.actorId === userId ||
+          (event.targetType === 'user' && event.targetId === userId),
+      )
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, Math.max(1, Math.min(limit, 200)))
+      .map((event) => structuredClone(event))
   }
 }
 
