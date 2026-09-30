@@ -105,6 +105,29 @@ describe('payment lifecycle', () => {
     })
   })
 
+  it('rejects a second open checkout with a different idempotency key', async () => {
+    const fixture = setup()
+    await fixture.payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'first-open',
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-09-29T09:00:00.000Z'),
+    })
+
+    await expect(
+      fixture.payments.createCheckout({
+        workspaceId: 'ws_1',
+        selection: { planCode: 'BUSINESS', billingPeriod: 'MONTH', extraCrmSlots: 1 },
+        idempotencyKey: 'second-open',
+        successUrl: 'https://app.aera.test/billing/result',
+        cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+        at: new Date('2026-09-29T09:00:01.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'CHECKOUT_IN_PROGRESS' })
+  })
+
   it('calculates checkout entirely from backend versioned prices and is idempotent', async () => {
     const { billing, payments } = setup()
     await startTrial(billing)
