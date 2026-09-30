@@ -646,9 +646,10 @@ export class PaymentService {
       createdAt: input.createdAt,
     })
 
+    const addonGrantId = `ent_addon_${input.crmItemId}_crm_integrations_max`
     if (input.totalCrmSlots > 1)
       await this.entitlements.saveGrant({
-        id: `ent_addon_${input.crmItemId}_crm_integrations_max`,
+        id: addonGrantId,
         workspaceId: input.workspaceId,
         key: 'crm.integrations.max',
         value: input.totalCrmSlots,
@@ -658,6 +659,7 @@ export class PaymentService {
         endsAt: null,
         createdAt: input.createdAt,
       })
+    else await this.entitlements.expireGrant(addonGrantId, input.workspaceId, input.startsAt)
   }
 }
 
