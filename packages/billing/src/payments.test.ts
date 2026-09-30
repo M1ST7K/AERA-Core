@@ -9,7 +9,10 @@ import {
   memoryPaymentRepository,
 } from './index'
 
-function setup() {
+function setup(options: {
+  applyCrmSelection?: (workspaceId: string, keepIntegrationIds: readonly string[]) => Promise<void>
+  failAcceptedChangeSaveOnce?: boolean
+} = {}) {
   const billingRepo = canonicalMemoryBillingRepository()
   let slotSeq = 0
   const billing = new BillingFoundationService(billingRepo, {
@@ -23,7 +26,18 @@ function setup() {
   let paymentSeq = 0
   let paymentAttemptSeq = 0
   let webhookSeq = 0
-  const paymentRepo = memoryPaymentRepository()
+  const basePaymentRepo = memoryPaymentRepository()
+  let failAcceptedChangeSave = options.failAcceptedChangeSaveOnce ?? false
+  const paymentRepo = {
+    ...basePaymentRepo,
+    async saveSubscriptionChange(request: Parameters<typeof basePaymentRepo.saveSubscriptionChange>[0]) {
+      if (failAcceptedChangeSave && request.status === 'PROVIDER_ACCEPTED') {
+        failAcceptedChangeSave = false
+        throw new Error('simulated subscription-change persistence failure')
+      }
+      await basePaymentRepo.saveSubscriptionChange(request)
+    },
+  }
   const payments = new PaymentService(
     billing,
     paymentRepo,
@@ -33,8 +47,10 @@ function setup() {
       checkout: () => `checkout_${++checkoutSeq}`,
       payment: () => `payment_${++paymentSeq}`,
       paymentAttempt: () => `attempt_${++paymentAttemptSeq}`,
+      subscriptionChange: () => 'change_1',
       webhook: () => `webhook_${++webhookSeq}`,
     },
+    options.applyCrmSelection ? { applyCrmSelection: options.applyCrmSelection } : {},
   )
   return { billing, entitlementRepo, entitlements, provider, paymentRepo, payments }
 }
@@ -1086,6 +1102,219 @@ describe('payment lifecycle', () => {
     expect((await fixture.payments.paymentHistory('ws_1'))[0]).toMatchObject({
       status: 'REFUNDED',
       refundedAmountMinor: 299_000,
+    })
+  })
+
+  it('applies an immediate plan upgrade only after the provider configuration webhook', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture)
+
+    const change = await fixture.payments.requestSubscriptionChange({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'BUSINESS', billingPeriod: 'MONTH', extraCrmSlots: 1 },
+      idempotencyKey: 'upgrade-business',
+      activeBusinessIntegrationIds: ['crm_1'],
+      keepIntegrationIds: [],
+      at: new Date('2026-09-30T12:00:00.000Z'),
+    })
+
+    expect(change).toMatchObject({
+      id: 'change_1',
+      mode: 'IMMEDIATE',
+      status: 'PROVIDER_ACCEPTED',
+      targetTotalCrmSlots: 2,
+      effectiveAt: '2026-09-30T12:00:00.000Z',
+    })
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.plan.code).toBe('START')
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'subscription.configuration_changed',
+        providerEventId: 'evt_upgrade_business',
+        workspaceId: 'ws_1',
+        changeRequestId: change.id,
+        providerSubscriptionId: 'provider_sub_start',
+        planId: 'plan_business',
+        planPriceId: 'price_business_rub_month_20260929',
+        crmAddonPriceId: 'crm_addon_plus_1_rub_month_20260929',
+        extraCrmSlots: 1,
+        currentPeriodStart: '2026-09-29T12:05:00.000Z',
+        currentPeriodEnd: '2026-10-29T12:05:00.000Z',
+        occurredAt: '2026-09-30T12:01:00.000Z',
+      }),
+      new Date('2026-09-30T12:01:01.000Z'),
+    )
+
+    const applied = await fixture.billing.paidConfiguration('ws_1')
+    expect(applied).toMatchObject({
+      plan: { code: 'BUSINESS' },
+      crmItem: { quantity: 2 },
+    })
+    expect(await fixture.payments.pendingSubscriptionChange('ws_1')).toBeNull()
+
+    const effective = await fixture.entitlements.resolveValues(
+      {
+        id: 'ws_1',
+        name: 'WS',
+        status: 'active',
+        baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: {
+          maxBusinessConnections: 3,
+          maxUsers: 5,
+          maxLocations: 3,
+          historyDays: 90,
+          aiEnabled: false,
+          advancedInsights: false,
+          exportEnabled: false,
+        },
+      },
+      new Date('2026-09-30T12:02:00.000Z'),
+    )
+    expect(effective['crm.integrations.max']).toBe(2)
+  })
+
+  it('schedules CRM downgrade for next period and applies keep-selection after commercial state', async () => {
+    let fixture!: ReturnType<typeof setup>
+    let observedCapacity: number | null = null
+    let observedKeep: readonly string[] = []
+    fixture = setup({
+      applyCrmSelection: async (_workspaceId, keepIntegrationIds) => {
+        observedCapacity =
+          (await fixture.billing.paidConfiguration('ws_1'))?.crmItem.quantity ?? null
+        observedKeep = [...keepIntegrationIds]
+      },
+    })
+    await activateStartPlan(fixture, 1)
+
+    await expect(
+      fixture.payments.requestSubscriptionChange({
+        workspaceId: 'ws_1',
+        selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+        idempotencyKey: 'downgrade-missing-keep',
+        activeBusinessIntegrationIds: ['crm_1', 'crm_2'],
+        keepIntegrationIds: [],
+        at: new Date('2026-09-30T12:00:00.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'DOWNGRADE_KEEP_SELECTION_REQUIRED' })
+
+    const change = await fixture.payments.requestSubscriptionChange({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'downgrade-base',
+      activeBusinessIntegrationIds: ['crm_1', 'crm_2'],
+      keepIntegrationIds: ['crm_1'],
+      at: new Date('2026-09-30T12:01:00.000Z'),
+    })
+    expect(change).toMatchObject({
+      mode: 'NEXT_PERIOD',
+      status: 'PROVIDER_ACCEPTED',
+      targetTotalCrmSlots: 1,
+      effectiveAt: '2026-10-29T12:05:00.000Z',
+    })
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.crmItem.quantity).toBe(2)
+
+    await expect(
+      fixture.payments.handleWebhook(
+        fixture.provider.signedWebhook({
+          type: 'subscription.configuration_changed',
+          providerEventId: 'evt_downgrade_too_early',
+          workspaceId: 'ws_1',
+          changeRequestId: change.id,
+          providerSubscriptionId: 'provider_sub_start',
+          planId: 'plan_start',
+          planPriceId: 'price_start_rub_month_20260929',
+          crmAddonPriceId: null,
+          extraCrmSlots: 0,
+          currentPeriodStart: '2026-09-29T12:05:00.000Z',
+          currentPeriodEnd: '2026-10-29T12:05:00.000Z',
+          occurredAt: '2026-09-30T12:02:00.000Z',
+        }),
+        new Date('2026-09-30T12:02:01.000Z'),
+      ),
+    ).rejects.toMatchObject({ code: 'SUBSCRIPTION_CHANGE_NOT_ALLOWED' })
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.crmItem.quantity).toBe(2)
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'subscription.configuration_changed',
+        providerEventId: 'evt_downgrade_base',
+        workspaceId: 'ws_1',
+        changeRequestId: change.id,
+        providerSubscriptionId: 'provider_sub_start',
+        planId: 'plan_start',
+        planPriceId: 'price_start_rub_month_20260929',
+        crmAddonPriceId: null,
+        extraCrmSlots: 0,
+        currentPeriodStart: '2026-10-29T12:05:00.000Z',
+        currentPeriodEnd: '2026-11-29T12:05:00.000Z',
+        occurredAt: '2026-10-29T12:05:00.000Z',
+      }),
+      new Date('2026-10-29T12:05:01.000Z'),
+    )
+
+    expect(observedCapacity).toBe(1)
+    expect(observedKeep).toEqual(['crm_1'])
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.crmItem.quantity).toBe(1)
+    expect(await fixture.payments.pendingSubscriptionChange('ws_1')).toBeNull()
+  })
+
+  it('rejects a second pending subscription change with a different idempotency key', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture)
+
+    await fixture.payments.requestSubscriptionChange({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'BUSINESS', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'first-change',
+      activeBusinessIntegrationIds: ['crm_1'],
+      keepIntegrationIds: [],
+      at: new Date('2026-09-30T12:00:00.000Z'),
+    })
+
+    await expect(
+      fixture.payments.requestSubscriptionChange({
+        workspaceId: 'ws_1',
+        selection: { planCode: 'PRO', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+        idempotencyKey: 'second-change',
+        activeBusinessIntegrationIds: ['crm_1'],
+        keepIntegrationIds: [],
+        at: new Date('2026-09-30T12:00:01.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'SUBSCRIPTION_CHANGE_NOT_ALLOWED' })
+  })
+
+  it('recovers a REQUESTED plan change after provider success persistence failure', async () => {
+    const fixture = setup({ failAcceptedChangeSaveOnce: true })
+    await activateStartPlan(fixture)
+
+    const input = {
+      workspaceId: 'ws_1',
+      selection: { planCode: 'BUSINESS' as const, billingPeriod: 'MONTH' as const, extraCrmSlots: 0 as const },
+      idempotencyKey: 'recover-change',
+      activeBusinessIntegrationIds: ['crm_1'],
+      keepIntegrationIds: [] as string[],
+      at: new Date('2026-09-30T12:00:00.000Z'),
+    }
+
+    await expect(fixture.payments.requestSubscriptionChange(input)).rejects.toThrow(
+      /simulated subscription-change persistence failure/,
+    )
+    expect(await fixture.payments.pendingSubscriptionChange('ws_1')).toMatchObject({
+      id: 'change_1',
+      status: 'REQUESTED',
+    })
+
+    const recovered = await fixture.payments.requestSubscriptionChange({
+      ...input,
+      at: new Date('2026-09-30T12:00:01.000Z'),
+    })
+    expect(recovered).toMatchObject({
+      id: 'change_1',
+      mode: 'IMMEDIATE',
+      status: 'PROVIDER_ACCEPTED',
     })
   })
 
