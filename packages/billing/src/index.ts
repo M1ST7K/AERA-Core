@@ -9,7 +9,6 @@ import {
   PLAN_CODES,
   assertIntegrationSlotState,
   assertSubscriptionItemPricing,
-  assertSubscriptionItemQuantity,
   type BillingPeriod,
   type CrmAddonPrice,
   type CheckoutSelection,
