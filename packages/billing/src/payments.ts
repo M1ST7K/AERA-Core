@@ -4,7 +4,6 @@ import {
   CRM_EXTRA_SLOT_OPTIONS,
   type CheckoutAttempt,
   type CheckoutSelection,
-  type EntitlementGrant,
   type Payment,
   type PaymentAttempt,
   type PaymentWebhookEvent,
