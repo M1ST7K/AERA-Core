@@ -154,7 +154,7 @@ describe('platform admin HTTP boundary', () => {
     expect(detail.integrations.map((item) => item.id)).toContain(DEMO_CONNECTIONS.crm)
 
     const serialized = JSON.stringify(detail)
-    expect(serialized).not.toMatch(/passwordHash|refreshHash|accessHash|ciphertext|tokenHash/i)
+    expect(serialized).not.toMatch(/passwordHash|refreshHash|accessHash|ciphertext|tokenHash|documentUrl/i)
   })
 
   it('allows SUPPORT to use read-only admin inspection without workspace membership', async () => {
