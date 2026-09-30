@@ -39,7 +39,7 @@ import {
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, gt, inArray, isNull, lte, max, ne, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, inArray, isNull, lt, lte, max, ne, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
 
@@ -689,16 +689,16 @@ export class DrizzleTenantStore implements TenantStore {
   }
 
   async extendTrial(workspaceId: string, endsAt: string): Promise<TrialGrant | undefined> {
-    const [current] = await this.db
-      .select()
-      .from(s.trialGrants)
-      .where(eq(s.trialGrants.workspaceId, workspaceId))
-      .limit(1)
-    if (!current || endsAt <= current.startedAt || endsAt <= current.endsAt) return undefined
     const [row] = await this.db
       .update(s.trialGrants)
       .set({ endsAt, endedAt: null })
-      .where(eq(s.trialGrants.workspaceId, workspaceId))
+      .where(
+        and(
+          eq(s.trialGrants.workspaceId, workspaceId),
+          lt(s.trialGrants.startedAt, endsAt),
+          lt(s.trialGrants.endsAt, endsAt),
+        ),
+      )
       .returning()
     return row ? trialGrant(row) : undefined
   }
