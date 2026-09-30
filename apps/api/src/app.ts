@@ -849,6 +849,8 @@ export function createApp(options: ApiOptions) {
     const before = await repo.getWorkspace()
     if (before.isDemo)
       throw new HttpError(409, 'DEMO_WORKSPACE_IMMUTABLE', 'errors.billingConflict')
+    if ((before.status ?? 'active') === 'deleted')
+      throw new HttpError(409, 'DELETED_WORKSPACE_IMMUTABLE', 'errors.billingConflict')
     const updated = await store.setWorkspaceStatus(repo.workspaceId, status)
     if (!updated) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     await repo.appendAudit({
