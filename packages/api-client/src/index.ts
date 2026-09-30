@@ -3,6 +3,8 @@ import type {
   BillingPaymentsDto,
   BillingSummaryDto,
   BillingCheckoutDto,
+  BillingSubscriptionChangeDto,
+  BillingChangePlanDto,
   BillingCheckoutCreateDto,
   ActivatedSourceDto,
   ActivateRestSourceDto,
@@ -203,6 +205,19 @@ export function createApiClient(options: ApiClientOptions) {
       request<BillingSummaryDto>(`${ws(workspaceId)}/billing`),
     billingPayments: (workspaceId: string) =>
       request<BillingPaymentsDto>(`${ws(workspaceId)}/billing/payments`),
+    changeSubscriptionPlan: (
+      workspaceId: string,
+      body: BillingChangePlanDto,
+      idempotencyKey: string,
+    ) =>
+      request<BillingSubscriptionChangeDto>(
+        `${ws(workspaceId)}/billing/subscription/change-plan`,
+        {
+          method: 'POST',
+          headers: { 'idempotency-key': idempotencyKey },
+          body: JSON.stringify(body),
+        },
+      ),
     cancelSubscription: (workspaceId: string) =>
       request<SubscriptionSnapshotDto>(`${ws(workspaceId)}/billing/subscription/cancel`, post({})),
     resumeSubscription: (workspaceId: string) =>
