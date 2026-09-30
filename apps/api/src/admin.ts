@@ -54,6 +54,16 @@ function safeAuditDetails(
   return safe
 }
 
+function safeWorkspaceAuditDetails(
+  details: Record<string, string | number | boolean | null>,
+): Record<string, string | number | boolean | null> {
+  return Object.fromEntries(
+    Object.entries(safeAuditDetails(details)).filter(
+      (entry): entry is [string, string | number | boolean | null] => !Array.isArray(entry[1]),
+    ),
+  )
+}
+
 export class AdminReadService {
   constructor(
     private readonly auth: AuthStore,
@@ -400,7 +410,7 @@ export class AdminReadService {
           targetType: entry.targetType,
           targetId: entry.targetId,
           at: entry.at,
-          details: entry.details,
+          details: safeWorkspaceAuditDetails(entry.details),
         })),
     }
   }
