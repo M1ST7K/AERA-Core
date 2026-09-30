@@ -10,7 +10,8 @@ It is intentionally stricter than PR titles. A phase is not marked complete mere
 
 ## Status legend
 
-- **IMPLEMENTED / STATIC** — coherent code exists on the canonical stack and has passed static review, but the global runtime gate is still blocked by GitHub Actions runner availability.
+- **IMPLEMENTED / STATIC** — coherent code exists on the canonical stack and has passed static review, but the global runtime gate is still blocked by runner availability.
+- **RECONCILED / GATE BLOCKED** — divergent implementation has been unified structurally, but the mandatory runtime gate has not executed successfully yet.
 - **PARTIAL** — some required backend/UI/data-model pieces exist, but the Blueprint phase is incomplete.
 - **SALVAGE** — valuable implementation exists on a divergent branch and must be reconciled before that branch can be retired.
 - **NOT STARTED** — no coherent implementation of the Blueprint scope exists.
@@ -20,7 +21,7 @@ It is intentionally stricter than PR titles. A phase is not marked complete mere
 
 At the time of this audit:
 
-- `feat/product-logic-phase-8-billing-ui-reconciled` is **459 commits ahead of `main` and 0 behind**;
+- `feat/product-logic-phase-8-unified` is the current Phase 8 reconciliation head; exact ahead/behind counts are informational only and must not be used as readiness evidence;
 - the Blueprint implementation therefore exists primarily in stacked draft branches;
 - none of the Phase 1–8 PRs should be described as already merged/production baseline merely because their code exists;
 - the correct wording is **implemented in stack** until the stack is runtime-validated and merged in order.
@@ -38,9 +39,8 @@ This distinction is mandatory in future status reporting.
 | Phase 5 | Billing foundation | `feat/product-logic-phase-5-billing-foundation` / PR #9 | IMPLEMENTED / STATIC | No real provider by design |
 | Phase 6 | Entitlements | `feat/product-logic-phase-6-entitlements` / PR #10 | IMPLEMENTED / STATIC | Full approved START/BUSINESS/PRO entitlement matrix does not yet exist |
 | Phase 7 | Payment Provider core | `feat/product-logic-phase-7-payment-provider-final` / PR #11 | IMPLEMENTED / STATIC | Real production PSP is intentionally unconfigured; annual runtime billing is not enabled |
-| Phase 8 | Billing UI | `feat/product-logic-phase-8-billing-ui-reconciled` | IMPLEMENTED / STATIC, NEEDS PR RECONCILIATION | Old PR #15 points to divergent `phase-8-billing-ui`; reconciled branch must replace it |
-| Phase 8 parallel track | Profile / Company / Team backend | `feat/product-logic-phase-8-account-settings` | SALVAGE | Divergent from Billing UI; contains important account/team backend not present in reconciled Billing UI |
-| Phase 9 | Team | `feat/product-logic-phase-9-team` | PARTIAL / STALE | Built from stale Phase 8 line; DB invite lifecycle exists, but this branch lacks complete Team API/Desktop UI and is behind reconciled Phase 8 |
+| Phase 8 | Billing UI + Profile / Security / Company + Team invite foundation | `feat/product-logic-phase-8-unified` | RECONCILED / GATE BLOCKED | Billing and account tracks are unified; migrations are linear through `0018_account_settings`; runner gate has not executed |
+| Phase 9 | Team | `feat/product-logic-phase-9-team` | PARTIAL / STALE | Built from stale Phase 8 line; salvage only after rebasing/rebuilding onto unified Phase 8; Desktop Team/member-management UX remains incomplete |
 | Phase 10 | Admin | — | NOT STARTED | No admin API/panel/support actions |
 | Phase 11 | Notifications | — | NOT STARTED | Auth/invite email delivery is not a notification subsystem; no preferences/in-app notification model |
 | Phase 12 | Hardening | — | PARTIAL | Strong targeted tests exist, but no complete security audit, backup/restore test, load test, end-to-end runtime gate |
@@ -56,7 +56,7 @@ This distinction is mandatory in future status reporting.
 5. `feat/product-logic-phase-5-billing-foundation`
 6. `feat/product-logic-phase-6-entitlements`
 7. `feat/product-logic-phase-7-payment-provider-final`
-8. `feat/product-logic-phase-8-billing-ui-reconciled` until the unified Phase 8 baseline is produced
+8. `feat/product-logic-phase-8-unified` — current canonical reconciliation head; no merge until the full runtime gate passes
 
 ### Do not build new work on these branches
 
@@ -66,24 +66,16 @@ This distinction is mandatory in future status reporting.
 - `feat/product-logic-phase-7-payment-provider` — hardening/source branch already reconciled into the final Phase 7 head
 - `feat/product-logic-phase-8-billing-ui` — stale/diverged; old PR #15 points here
 - `feat/product-logic-phase-8-billing-ui-final` — superseded by reconciled Phase 8
-- `feat/product-logic-phase-9-team` — do not continue until rebuilt/reconciled on the unified Phase 8 baseline
+- `feat/product-logic-phase-8-billing-ui-reconciled` — preserved as Billing UI source baseline; do not add new product work
+- `feat/product-logic-phase-8-account-settings` — salvage source has been ported into unified Phase 8; preserve until runtime gate confirms the replacement
+- `feat/product-logic-phase-9-team` — stale source only; do not continue directly, rebuild/reconcile on the unified Phase 8 baseline
 
-### Preserve for salvage before retirement
+### Preserve until replacement gate passes
 
+- `feat/product-logic-phase-8-billing-ui-reconciled`
 - `feat/product-logic-phase-8-account-settings`
 
-It contains unique work for:
-
-- profile update;
-- user locale/timezone;
-- email change + verification;
-- password change;
-- company/workspace name/currency/timezone/locale;
-- workspace invite persistence;
-- Team API/invite acceptance/delivery;
-- related tests.
-
-This code must be reconciled into the canonical line before this branch can be deleted.
+Their unique work is now represented on `feat/product-logic-phase-8-unified`. Keep the source branches only as rollback/audit references until the unified head passes the mandatory runtime gate; do not build new product work on them.
 
 ## 3. What exists today by Blueprint section
 
@@ -101,10 +93,10 @@ This code must be reconciled into the canonical line before this branch can be d
 - workspace creation
 - verified-email backend guards
 
-**Partial / divergent**
+**Implemented on unified Phase 8 backend**
 
-- Profile (§41) exists as backend work on `phase-8-account-settings`, not on canonical Billing UI baseline.
-- Security (§42) is functionally partial: active sessions/revoke UI exists in current Settings; password change backend exists only on account-settings branch.
+- Profile (§41): name/locale/timezone update.
+- Security (§42): active sessions/revoke plus password change and verified email-change flow.
 - Desktop Auth PKCE (§45) is still explicitly pending from Phase 1.
 
 ### Workspace / membership / authorization: §§2–3, 10, 57, 62–63, 70
@@ -223,28 +215,24 @@ This code must be reconciled into the canonical line before this branch can be d
 
 ### Account settings: §§41–43
 
-**Current canonical Billing UI baseline**
-
-- session/device security UI
-- workspace expected-source preference
-- billing entry
-- account disable flow
-
-**SALVAGE from `phase-8-account-settings`**
+**Unified Phase 8 backend / contracts**
 
 - profile name/locale/timezone update
-- email-change verification
-- password change
+- verified email-change flow
+- password change with other-session revocation
 - workspace name/currency/timezone/locale update
+- typed API client methods
+- persistence tests and account-settings API flow test
+- session/device security, billing entry and account disable remain available
 
-**Still missing**
+**Still missing / gate-blocked**
 
 - coherent Desktop routes/pages for `/settings/profile`, `/settings/security`, `/settings/company`
-- unified API/UI tests after reconciliation
+- runtime execution of the unified API/typecheck/Desktop gate
 
 ### Team: §44 / Phase 9
 
-**Implemented on divergent branches**
+**Implemented as backend foundation on unified Phase 8**
 
 - workspace invite table
 - hashed invite token
@@ -254,9 +242,9 @@ This code must be reconciled into the canonical line before this branch can be d
 - Team DTOs
 - some Team API exists on `phase-8-account-settings`
 
-**Not complete on canonical line**
+**Not complete**
 
-- no reconciled Team API on top of canonical Billing UI
+- Team API/invite acceptance is reconciled on unified Phase 8, but has not passed the runtime gate
 - no Desktop `/settings/team` page
 - role/member management UX incomplete
 - Phase 9 branch is stale and must be rebuilt/reconciled
@@ -348,17 +336,11 @@ Recommended ownership:
 
 ## 5. Architecture debt that must be cleaned before new Phase work
 
-### A. Divergent Phase 8 branches
+### A. Phase 8 reconciliation
 
-Billing UI and Account Settings evolved independently.
+Billing UI and Account Settings evolved independently. Their unique work is now reconciled on `feat/product-logic-phase-8-unified`.
 
-**Required action:** produce one unified Phase 8 baseline containing:
-
-- Phase 7 final;
-- Billing Center / plan changes;
-- Profile / Security / Company backend;
-- Team invitation backend foundation;
-- one migration chain with no conflicting `0017` meanings.
+The replacement contains Phase 7 final, Billing Center/plan changes, Profile/Security/Company backend, Team invitation backend foundation, and one linear migration chain. It remains gate-blocked until a real runner executes the mandatory checks.
 
 ### B. Migration number collision
 
@@ -367,7 +349,7 @@ Two divergent Phase 8 tracks both introduced an `0017` migration:
 - Billing UI: `0017_subscription_change_requests.sql`
 - Account Settings: `0017_account_settings.sql`
 
-These cannot simply be merged. The unified branch must renumber/rebuild the migration chain and snapshots deterministically.
+Resolved on unified Phase 8 as `0017_subscription_change_requests` → `0018_account_settings`. Journal tags are contiguous and the 0015→0018 snapshot `prevId` chain is coherent. Runtime migration execution on fresh PGlite and real PostgreSQL is still mandatory.
 
 ### C. Duplicate ADR numbering
 
@@ -406,16 +388,15 @@ No phase should be called production-ready until a real runner executes the repo
 
 ## 6. Immediate reconciliation order
 
-1. Keep `feat/product-logic-phase-8-billing-ui-reconciled` as the temporary code baseline.
-2. Preserve and port unique Account Settings work.
-3. Resolve the conflicting `0017` migrations into one linear chain.
-4. Produce a unified Phase 8 branch.
-5. Replace stale PR #15 with a PR from the unified branch.
-6. Rebuild/reconcile Phase 9 Team on top of unified Phase 8.
-7. Add missing Team API/UI and member management.
-8. Only then start Phase 10 Admin.
-9. Phase 11 Notifications follows Admin unless a critical transactional alert must be implemented earlier.
-10. Phase 12 is the final production hardening gate.
+1. Keep `feat/product-logic-phase-8-unified` as the only current Phase 8 head.
+2. Open/maintain its replacement draft PR against Phase 7 final; keep old Phase 8 sources only for audit/rollback.
+3. Restore a working runner and execute the mandatory gate on the exact unified head.
+4. Do not merge while any gate component is absent, skipped, zero-step, or red.
+5. Rebuild/reconcile Phase 9 Team on top of unified Phase 8 without reusing the stale `0018_workspace_invites` migration number.
+6. Add missing Desktop Team UI/member management and any additional DB changes as the next linear migration (`0019+`).
+7. Only then start Phase 10 Admin.
+8. Phase 11 Notifications follows Admin unless a critical transactional alert must be implemented earlier.
+9. Phase 12 is the final production hardening gate.
 
 ## 7. Definition of DONE for future phases
 
