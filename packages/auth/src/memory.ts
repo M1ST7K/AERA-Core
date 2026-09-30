@@ -232,10 +232,11 @@ export class MemoryAuthStore implements AuthStore {
     this.audit.push(structuredClone(event))
   }
 
-  async listAuthAudit(userId: string, limit = 100): Promise<AuthAuditEvent[]> {
+  async listAuthAudit(userId?: string, limit = 100): Promise<AuthAuditEvent[]> {
     return this.audit
       .filter(
         (event) =>
+          userId === undefined ||
           event.actorId === userId ||
           (event.targetType === 'user' && event.targetId === userId),
       )
