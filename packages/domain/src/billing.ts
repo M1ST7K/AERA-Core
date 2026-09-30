@@ -177,6 +177,23 @@ export function assertSubscriptionItemQuantity(type: SubscriptionItemType, quant
     throw new Error('CRM_SLOT quantity cannot exceed 10 total integrations')
 }
 
+export function assertSubscriptionItemPricing(
+  item: Pick<SubscriptionItem, 'type' | 'planPriceId' | 'addonPriceId' | 'quantity'>,
+): void {
+  assertSubscriptionItemQuantity(item.type, item.quantity)
+  if (item.type === 'BASE_PLAN') {
+    if (item.planPriceId === null || item.addonPriceId !== null)
+      throw new Error('BASE_PLAN requires plan price and forbids CRM add-on price')
+    return
+  }
+  if (item.planPriceId !== null)
+    throw new Error('CRM_SLOT cannot reference a base plan price')
+  if (item.quantity === 1 && item.addonPriceId !== null)
+    throw new Error('Included CRM slot cannot reference an add-on price')
+  if (item.quantity > 1 && item.addonPriceId === null)
+    throw new Error('Paid CRM slots require an add-on price')
+}
+
 export function assertIntegrationSlotState(slot: IntegrationSlot): void {
   if (slot.status === 'OCCUPIED' && slot.assignedIntegrationId === null)
     throw new Error('OCCUPIED integration slot requires an integration')
