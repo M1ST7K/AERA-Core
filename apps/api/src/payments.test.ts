@@ -154,7 +154,7 @@ describe('payment HTTP lifecycle', () => {
     expect(await effective.json()).toMatchObject({
       accessMode: 'FULL',
       values: {
-        'crm.integrations.max': 3,
+        'crm.integrations.max': 4,
         'team.maxMembers': 5,
         'history.days': 90,
         'api.enabled': false,
