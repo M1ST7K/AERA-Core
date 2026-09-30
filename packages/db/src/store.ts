@@ -688,6 +688,33 @@ export class DrizzleTenantStore implements TenantStore {
     return rows.length > 0
   }
 
+  async extendTrial(workspaceId: string, endsAt: string): Promise<TrialGrant | undefined> {
+    const [current] = await this.db
+      .select()
+      .from(s.trialGrants)
+      .where(eq(s.trialGrants.workspaceId, workspaceId))
+      .limit(1)
+    if (!current || endsAt <= current.startedAt || endsAt <= current.endsAt) return undefined
+    const [row] = await this.db
+      .update(s.trialGrants)
+      .set({ endsAt, endedAt: null })
+      .where(eq(s.trialGrants.workspaceId, workspaceId))
+      .returning()
+    return row ? trialGrant(row) : undefined
+  }
+
+  async setWorkspaceStatus(
+    workspaceId: string,
+    status: 'active' | 'suspended' | 'deleted',
+  ): Promise<Workspace | undefined> {
+    const [row] = await this.db
+      .update(s.workspaces)
+      .set({ status })
+      .where(eq(s.workspaces.id, workspaceId))
+      .returning()
+    return row ? toWorkspace(row) : undefined
+  }
+
   async listWorkspaceIds(): Promise<string[]> {
     const rows = await this.db.select({ id: s.workspaces.id }).from(s.workspaces)
     return rows.map((r) => r.id).sort()
