@@ -448,6 +448,11 @@ export function createApp(options: ApiOptions) {
   const trackingLimiter = new RateLimiter(now, 600, 60_000)
   const trackingSiteLimiter = new RateLimiter(now, 6_000, 60_000)
   const paymentCreationLimiter = new RateLimiter(now, 10, 60_000)
+  // Platform operator sessions are privileged. Bound both cross-tenant reads and mutations
+  // by authenticated operator id so a stolen session cannot become an unbounded scanner/action loop.
+  const adminReadLimiter = new RateLimiter(now, 120, 60_000)
+  const adminSearchLimiter = new RateLimiter(now, 30, 60_000)
+  const adminMutationLimiter = new RateLimiter(now, 30, 60_000)
   const startedAt = now().getTime()
   const app = new Hono<Env>().basePath('/v1')
 
@@ -575,6 +580,20 @@ export function createApp(options: ApiOptions) {
     if (!allowed.includes(role))
       throw new HttpError(403, 'PLATFORM_PERMISSION_DENIED', 'errors.forbidden')
     return { ...user, platformRole: role }
+  }
+
+  const requireAdminRead = async (c: Context<Env>): Promise<AuthUser> => {
+    const operator = await requirePlatformRole(c, ['ADMIN', 'SUPPORT'])
+    if (!adminReadLimiter.allow(operator.id))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    return operator
+  }
+
+  const requireAdminMutation = async (c: Context<Env>): Promise<AuthUser> => {
+    const operator = await requireAdminMutation(c)
+    if (!adminMutationLimiter.allow(operator.id))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    return operator
   }
 
   const adminReason = (body: Record<string, unknown>): string => {
@@ -832,7 +851,9 @@ export function createApp(options: ApiOptions) {
   )
 
   app.get('/admin/search', async (c) => {
-    await requirePlatformRole(c, ['ADMIN', 'SUPPORT'])
+    const operator = await requireAdminRead(c)
+    if (!adminSearchLimiter.allow(operator.id))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const query = (c.req.query('q') ?? '').trim()
     if (query.length < 2 || query.length > 120)
       throw new HttpError(400, 'INVALID_ADMIN_QUERY', 'errors.validation', {
@@ -842,21 +863,21 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/admin/users/:userId', async (c) => {
-    await requirePlatformRole(c, ['ADMIN', 'SUPPORT'])
+    await requireAdminRead(c)
     const detail = await admin.user(c.req.param('userId'))
     if (!detail) throw new HttpError(404, 'USER_NOT_FOUND', 'errors.notFound')
     return c.json<AdminUserDetailDto>(detail)
   })
 
   app.get('/admin/workspaces/:workspaceId', async (c) => {
-    await requirePlatformRole(c, ['ADMIN', 'SUPPORT'])
+    await requireAdminRead(c)
     const detail = await admin.workspace(c.req.param('workspaceId'))
     if (!detail) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     return c.json<AdminWorkspaceDetailDto>(detail)
   })
 
   app.post('/admin/workspaces/:workspaceId/status', async (c) => {
-    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const operator = await requireAdminMutation(c)
     const body = (await jsonObject(c)) as AdminWorkspaceStatusChangeDto & Record<string, unknown>
     const reason = adminReason(body)
     const status = body['status']
@@ -894,7 +915,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/admin/workspaces/:workspaceId/trial/extend', async (c) => {
-    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const operator = await requireAdminMutation(c)
     const body = (await jsonObject(c)) as AdminTrialExtensionDto & Record<string, unknown>
     const reason = adminReason(body)
     const endsAt = stringField(body, 'endsAt', { max: 64 })!
@@ -936,7 +957,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/admin/workspaces/:workspaceId/entitlements/temporary', async (c) => {
-    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const operator = await requireAdminMutation(c)
     const body = (await jsonObject(c)) as AdminTemporaryEntitlementDto & Record<string, unknown>
     const reason = adminReason(body)
     const key = body['key']
@@ -1007,7 +1028,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/admin/workspaces/:workspaceId/entitlements/refresh', async (c) => {
-    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const operator = await requireAdminMutation(c)
     const body = (await jsonObject(c)) as AdminEntitlementRefreshDto & Record<string, unknown>
     const reason = adminReason(body)
     const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
@@ -1033,7 +1054,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/admin/workspaces/:workspaceId/integrations/:connectionId/retry-sync', async (c) => {
-    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const operator = await requireAdminMutation(c)
     const body = (await jsonObject(c)) as AdminSyncRetryDto & Record<string, unknown>
     const reason = adminReason(body)
     const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
@@ -1074,7 +1095,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/admin/workspaces/:workspaceId/webhooks/:eventId/retry', async (c) => {
-    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const operator = await requireAdminMutation(c)
     const body = (await jsonObject(c)) as AdminWebhookRetryDto & Record<string, unknown>
     const reason = adminReason(body)
     const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
@@ -1122,7 +1143,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/admin/workspaces/:workspaceId/integrations/:connectionId/disable', async (c) => {
-    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const operator = await requireAdminMutation(c)
     const body = (await jsonObject(c)) as AdminIntegrationDisableDto & Record<string, unknown>
     const reason = adminReason(body)
     const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
