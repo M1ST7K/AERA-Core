@@ -495,8 +495,15 @@ export const subscriptionItems = pgTable(
     check('subscription_items_quantity_positive', sql`${t.quantity} > 0`),
     check(
       'subscription_items_shape_valid',
-      sql`(${t.type} = 'BASE_PLAN' and ${t.planPriceId} is not null and ${t.quantity} = 1)
-          or (${t.type} = 'CRM_SLOT' and ${t.planPriceId} is null and ${t.quantity} <= 10)`,
+      sql`(${t.type} = 'BASE_PLAN'
+            and ${t.planPriceId} is not null
+            and ${t.addonPriceId} is null
+            and ${t.quantity} = 1)
+          or (${t.type} = 'CRM_SLOT'
+            and ${t.planPriceId} is null
+            and ${t.quantity} <= 10
+            and ((${t.quantity} = 1 and ${t.addonPriceId} is null)
+              or (${t.quantity} > 1 and ${t.addonPriceId} is not null)))`,
     ),
   ],
 )
