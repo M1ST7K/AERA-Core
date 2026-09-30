@@ -4189,6 +4189,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "checkout_attempts_workspace_open_unique": {
+          "name": "checkout_attempts_workspace_open_unique",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {},
+          "where": "\"checkout_attempts\".\"status\" in ('CREATED', 'PROVIDER_PENDING')"
         }
       },
       "foreignKeys": {
