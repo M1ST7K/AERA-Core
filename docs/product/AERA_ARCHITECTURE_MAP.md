@@ -177,7 +177,7 @@ The package boundaries are healthier than the API entrypoint.
 
 `apps/api/src/app.ts` currently owns too many unrelated routes and composition responsibilities.
 
-After Phase 8/9 branch reconciliation, split registration without rewriting services:
+After the Phase 8/9 reconciliation, split route registration without rewriting services:
 
 ```text
 apps/api/src/routes/
@@ -197,27 +197,38 @@ The route modules should receive already-composed services/repositories. Do not 
 
 ## 7. Current reconciliation result
 
-`feat/product-logic-phase-8-unified` now contains:
+The canonical stack is now:
 
 ```text
 Phase 7 payment-provider-final
         │
-        ├── Phase 8 Billing UI reconciled
-        │     ├── Billing Center
-        │     ├── checkout result
-        │     ├── payment history
-        │     ├── plan change
-        │     └── cancel/resume
+        ▼
+Phase 8 unified
+        ├── Billing Center
+        ├── checkout result
+        ├── payment history
+        ├── plan change
+        ├── cancel/resume
+        ├── Profile / Security / Company settings
+        └── Team invitation foundation + 0018 account schema
         │
-        └── Account Settings salvage
-              ├── profile backend
-              ├── email change
-              ├── password change
-              ├── company settings
-              └── workspace invite/team backend
+        ▼
+Phase 9 Team reconciled
+        ├── atomic invite capacity
+        ├── invitation acceptance safeguards
+        ├── role + status management
+        ├── member removal
+        ├── OWNER / ADMIN authority boundaries
+        ├── Team audit events
+        └── Desktop /settings/team
 ```
 
-Phase 9 Team must now be rebuilt/reconciled on that unified baseline. The old Phase 9 branch is salvage-only and must not contribute its conflicting `0018_workspace_invites` migration.
+Canonical heads:
+
+- Phase 8: `feat/product-logic-phase-8-unified`
+- Phase 9: `feat/product-logic-phase-9-team-reconciled`
+
+The old `feat/product-logic-phase-9-team` branch is superseded. Its useful behavior was reconciled without importing its stale migration history. No Phase 9 schema migration is required because member management reuses the canonical membership/invite schema already present through `0018_account_settings`.
 
 ## 8. Migration ownership rule
 
