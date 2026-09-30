@@ -305,7 +305,7 @@ export type AdminWorkspaceDetailDto = {
     finishedAt: string | null
     errorCode: string | null
   }>
-  payments: BillingPaymentDto[]
+  payments: Array<Omit<BillingPaymentDto, 'documentUrl'>>
   webhooks: Array<{
     id: string
     provider: string
