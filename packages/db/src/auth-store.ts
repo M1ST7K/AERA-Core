@@ -82,12 +82,8 @@ export class DrizzleAuthStore implements AuthStore {
 
   async listUsers(query = '', limit = 50): Promise<AuthUser[]> {
     const normalized = query.trim()
-    const pattern = `%${normalized.replace(/[\\%_]/g, '\\  async listUsers(query = '', limit = 50): Promise<AuthUser[]> {
-    const normalized = query.trim()
-    const capped = Math.max(1, Math.min(limit, 100))
-    const rows = normalized
-      ? await this.db
-')}%`
+    const escaped = normalized.replace(/[\\%_]/g, '\\$&')
+    const pattern = \`%\${escaped}%\`
     const capped = Math.max(1, Math.min(limit, 100))
     const rows = normalized
       ? await this.db
