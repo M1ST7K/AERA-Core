@@ -1,4 +1,4 @@
-import type { ConnectionsDto, SyncUiState, UpdateDashboardLayoutDto } from '@aera/contracts'
+import type { BillingCheckoutCreateDto, ConnectionsDto, SyncUiState, UpdateDashboardLayoutDto } from '@aera/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { useWorkspace } from './state'
@@ -14,6 +14,44 @@ export function useEntitlements() {
     queryKey: ['entitlements', workspace.id],
     queryFn: () => api.entitlements(workspace.id),
     staleTime: 15_000,
+  })
+}
+
+export function usePricing() {
+  return useQuery({
+    queryKey: ['pricing'],
+    queryFn: () => api.pricing(),
+    staleTime: 60_000,
+  })
+}
+
+export function useCreateBillingCheckout() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      selection,
+      idempotencyKey,
+    }: {
+      selection: BillingCheckoutCreateDto
+      idempotencyKey: string
+    }) => api.createBillingCheckout(workspace.id, selection, idempotencyKey),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['billing-summary', workspace.id] })
+    },
+  })
+}
+
+export function useBillingCheckoutStatus(checkoutId: string | null) {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['billing-checkout', workspace.id, checkoutId],
+    queryFn: () => api.billingCheckoutStatus(workspace.id, checkoutId!),
+    enabled: checkoutId !== null,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status
+      return status === 'PROVIDER_PENDING' || status === 'CREATED' ? 2_000 : false
+    },
   })
 }
 
