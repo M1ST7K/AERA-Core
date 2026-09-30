@@ -151,6 +151,7 @@ export class BillingFoundationService {
       canceledAt: null,
       providerCustomerId: null,
       providerSubscriptionId: null,
+      providerStateUpdatedAt: null,
       createdAt: input.at.toISOString(),
       updatedAt: input.at.toISOString(),
     }
@@ -170,6 +171,7 @@ export class BillingFoundationService {
     extraCrmSlots: number
     providerCustomerId: string | null
     providerSubscriptionId: string | null
+    providerStateUpdatedAt: string
     currentPeriodStart: string
     currentPeriodEnd: string
     at: Date
@@ -210,6 +212,7 @@ export class BillingFoundationService {
       providerCustomerId: input.providerCustomerId ?? subscription.providerCustomerId,
       providerSubscriptionId:
         input.providerSubscriptionId ?? subscription.providerSubscriptionId,
+      providerStateUpdatedAt: input.providerStateUpdatedAt,
       updatedAt: input.at.toISOString(),
     }
     await this.repo.saveSubscription(updated)
@@ -280,6 +283,7 @@ export class BillingFoundationService {
     currentPeriodEnd?: string | null
     cancelAtPeriodEnd?: boolean
     canceledAt?: string | null
+    providerStateUpdatedAt?: string | null
     at: Date
   }): Promise<Subscription> {
     const current = await this.repo.getSubscription(input.workspaceId)
@@ -295,6 +299,9 @@ export class BillingFoundationService {
         ? { cancelAtPeriodEnd: input.cancelAtPeriodEnd }
         : {}),
       ...(input.canceledAt !== undefined ? { canceledAt: input.canceledAt } : {}),
+      ...(input.providerStateUpdatedAt !== undefined
+        ? { providerStateUpdatedAt: input.providerStateUpdatedAt }
+        : {}),
       updatedAt: input.at.toISOString(),
     }
     await this.repo.saveSubscription(next)
