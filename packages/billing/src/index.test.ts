@@ -114,25 +114,25 @@ describe('billing foundation service', () => {
       type: 'CRM_SLOT',
       planPriceId: null,
       addonPriceId: 'crm_addon_plus_3_test',
-      quantity: 3,
+      quantity: 4,
       createdAt: '2026-09-29T12:00:00.000Z',
       updatedAt: '2026-09-29T12:00:00.000Z',
     }
 
     let slots = await service.reconcileCrmSlots({ item, at: new Date(item.createdAt) })
-    expect(slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(3)
+    expect(slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(4)
 
     slots = await service.reconcileCrmSlots({
       item: {
         ...item,
-        addonPriceId: 'crm_addon_plus_1_test',
+        addonPriceId: null,
         quantity: 1,
         updatedAt: '2026-09-29T13:00:00.000Z',
       },
       at: new Date('2026-09-29T13:00:00.000Z'),
     })
     expect(slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(1)
-    expect(slots.filter((slot) => slot.status === 'SUSPENDED')).toHaveLength(2)
+    expect(slots.filter((slot) => slot.status === 'SUSPENDED')).toHaveLength(3)
   })
 
   it('refuses to reduce CRM quantity below occupied integrations before mutating the item', async () => {
@@ -149,7 +149,7 @@ describe('billing foundation service', () => {
       type: 'CRM_SLOT',
       planPriceId: null,
       addonPriceId: 'crm_addon_plus_3_test',
-      quantity: 3,
+      quantity: 4,
       createdAt: '2026-09-29T12:00:00.000Z',
       updatedAt: '2026-09-29T12:00:00.000Z',
     }
@@ -165,7 +165,7 @@ describe('billing foundation service', () => {
       service.reconcileCrmSlots({
         item: {
           ...item,
-          addonPriceId: 'crm_addon_plus_1_test',
+          addonPriceId: null,
           quantity: 1,
           updatedAt: '2026-09-29T13:00:00.000Z',
         },
@@ -173,7 +173,7 @@ describe('billing foundation service', () => {
       }),
     ).rejects.toThrow(/below occupied integrations/)
 
-    expect((await repo.listSubscriptionItems('ws_1'))[0]?.quantity).toBe(3)
+    expect((await repo.listSubscriptionItems('ws_1'))[0]?.quantity).toBe(4)
   })
 
   it('fake provider cannot claim payment success', () => {
