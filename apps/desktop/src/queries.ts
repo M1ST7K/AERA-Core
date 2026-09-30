@@ -55,11 +55,12 @@ export function useBillingCheckoutStatus(checkoutId: string | null) {
   })
 }
 
-export function useBillingSummary() {
+export function useBillingSummary(enabled = true) {
   const { workspace } = useWorkspace()
   return useQuery({
     queryKey: ['billing-summary', workspace.id],
     queryFn: () => api.billingSummary(workspace.id),
+    enabled,
     staleTime: 10_000,
   })
 }
@@ -203,11 +204,12 @@ export function useDataQuality() {
 const anyInFlight = (data: ConnectionsDto | undefined) =>
   data?.connections.some((c) => IN_FLIGHT.has(c.syncState)) ?? false
 
-export function useConnections() {
+export function useConnections(enabled = true) {
   const { workspace } = useWorkspace()
   return useQuery({
     queryKey: ['connections', workspace.id],
     queryFn: () => api.connections(workspace.id),
+    enabled,
     refetchInterval: (q) => (anyInFlight(q.state.data) ? POLL_MS : false),
   })
 }
