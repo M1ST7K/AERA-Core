@@ -127,6 +127,13 @@
       "when": 1790722800000,
       "tag": "0017_subscription_change_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1790762400000,
+      "tag": "0018_account_settings",
+      "breakpoints": true
     }
   ]
 }
