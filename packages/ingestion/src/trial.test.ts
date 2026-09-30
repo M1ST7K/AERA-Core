@@ -57,4 +57,35 @@ describe('trial grants', () => {
     expect(await store.markTrialEnded('ws_1', '2026-10-10T10:00:00.000Z')).toBe(false)
     expect((await store.getTrialGrantForWorkspace('ws_1'))?.endedAt).toBe(first.grant.endsAt)
   })
+
+  it('keeps the longest concurrent extension and rejects shortening', async () => {
+    const store = new MemoryTenantStore()
+    await store.createOwnedWorkspace(workspace('extend_ws'), 'extend_user')
+    expect(
+      (
+        await store.claimTrialGrant({
+          id: 'extend_grant',
+          userId: 'extend_user',
+          workspaceId: 'extend_ws',
+          startedAt: '2026-09-29T10:00:00.000Z',
+          endsAt: '2026-10-06T10:00:00.000Z',
+          source: 'FIRST_INTEGRATION_ACTIVATED',
+          createdAt: '2026-09-29T10:00:00.000Z',
+        })
+      ).outcome,
+    ).toBe('CREATED')
+
+    await Promise.all([
+      store.extendTrial('extend_ws', '2026-10-15T10:00:00.000Z'),
+      store.extendTrial('extend_ws', '2026-10-20T10:00:00.000Z'),
+    ])
+
+    expect((await store.getTrialGrantForWorkspace('extend_ws'))?.endsAt).toBe(
+      '2026-10-20T10:00:00.000Z',
+    )
+    expect(
+      await store.extendTrial('extend_ws', '2026-10-18T10:00:00.000Z'),
+    ).toBeUndefined()
+  })
+
 })
