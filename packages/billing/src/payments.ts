@@ -542,7 +542,14 @@ export class PaymentService {
         })
     }
 
-    if (!alreadySettled && !staleLifecycle && current.status === 'ACTIVE')
+    // Checkout-linked failures belong to an initial purchase attempt. They must never
+    // degrade an already active subscription created by another successful checkout.
+    if (
+      !alreadySettled &&
+      !staleLifecycle &&
+      event.checkoutAttemptId === null &&
+      current.status === 'ACTIVE'
+    )
       await this.billing.updateSubscriptionLifecycle({
         workspaceId: event.workspaceId,
         status: 'PAST_DUE',
