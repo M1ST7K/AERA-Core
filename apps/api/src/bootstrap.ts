@@ -35,7 +35,8 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
-import { ResendAuthDelivery, type ResendAuthDeliveryConfig } from './auth-delivery'
+import { ResendAuthDelivery, ResendWorkspaceInvitationDelivery, type ResendAuthDeliveryConfig } from './auth-delivery'
+import { MemoryWorkspaceInvitationDelivery, type WorkspaceInvitationDelivery } from './team-delivery'
 
 export type BootstrapOptions = {
   now?: () => Date
@@ -50,6 +51,7 @@ export type BootstrapOptions = {
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
   authDelivery?: AuthDelivery
+  teamDelivery?: WorkspaceInvitationDelivery
   paymentProvider?: PaymentProvider
   billingResultUrl?: string
 }
@@ -139,6 +141,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const app = createApp({
     runtime,
     auth,
+    teamDelivery: options.teamDelivery ?? new MemoryWorkspaceInvitationDelivery(),
     billing,
     entitlements,
     payments,
@@ -191,6 +194,7 @@ export async function bootstrapProductionApi(
     /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
     database?: { db: AeraDatabase; close: () => Promise<void> }
     authDelivery?: AuthDelivery
+    teamDelivery?: WorkspaceInvitationDelivery
   } = {},
 ) {
   const now = options.now ?? (() => new Date())
@@ -223,6 +227,8 @@ export async function bootstrapProductionApi(
     },
   )
   const authDelivery = options.authDelivery ?? new ResendAuthDelivery(config.auth.email)
+  const teamDelivery =
+    options.teamDelivery ?? new ResendWorkspaceInvitationDelivery(config.auth.email)
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
@@ -239,6 +245,7 @@ export async function bootstrapProductionApi(
   const app = createApp({
     runtime,
     auth,
+    teamDelivery,
     billing,
     entitlements,
     payments,
