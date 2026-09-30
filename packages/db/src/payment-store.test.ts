@@ -111,6 +111,32 @@ describe('PostgreSQL payment persistence', () => {
     ])
   })
 
+  it('accepts a base-only checkout without a CRM add-on price', async () => {
+    const claimed = await payments.claimCheckoutAttempt({
+      id: 'db_checkout_base_only',
+      workspaceId: 'payment_db_ws',
+      subscriptionId: 'payment_db_sub',
+      idempotencyKey: 'db-base-only',
+      requestFingerprint: 'base-only',
+      planId: 'plan_start',
+      planPriceId: 'price_start_rub_month_20260929',
+      crmAddonPriceId: null,
+      extraCrmSlots: 0,
+      billingPeriod: 'MONTH',
+      amountMinor: 299_000,
+      currency: 'RUB',
+      provider: 'test',
+      status: 'CREATED',
+      providerSessionId: null,
+      redirectUrl: null,
+      expiresAt: null,
+      completedAt: null,
+      createdAt: '2026-09-29T11:30:00.000Z',
+      updatedAt: '2026-09-29T11:30:00.000Z',
+    })
+    expect(claimed.outcome).toBe('CREATED')
+  })
+
   it('claims checkout idempotently on workspace plus idempotency key', async () => {
     const base = {
       id: 'db_checkout_1',
