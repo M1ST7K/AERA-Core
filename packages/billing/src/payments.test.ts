@@ -1362,4 +1362,79 @@ describe('payment lifecycle', () => {
     })
   })
 
+
+  it('replays only a durable FAILED webhook and enforces workspace ownership', async () => {
+    const fixture = setup()
+    await startTrial(fixture.billing)
+    const checkout = await fixture.payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'admin-webhook-retry',
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-09-29T12:00:00.000Z'),
+    })
+    const payload = {
+      type: 'payment.failed' as const,
+      providerEventId: 'evt_admin_retry',
+      workspaceId: 'ws_1',
+      checkoutAttemptId: checkout.id,
+      providerPaymentId: 'pay_admin_retry',
+      providerAttemptId: 'attempt_admin_retry',
+      amountMinor: 299_000,
+      currency: 'RUB' as const,
+      failureCode: 'temporary_provider_error',
+      occurredAt: '2026-09-29T12:01:00.000Z',
+    }
+    await fixture.paymentRepo.claimWebhookEvent({
+      id: 'webhook_admin_retry',
+      provider: 'test',
+      providerEventId: payload.providerEventId,
+      type: payload.type,
+      payload,
+      receivedAt: '2026-09-29T12:01:01.000Z',
+      processedAt: '2026-09-29T12:01:02.000Z',
+      status: 'FAILED',
+      error: 'simulated previous processing failure',
+      attempts: 1,
+    })
+
+    await expect(
+      fixture.payments.retryWebhook(
+        'ws_other',
+        'webhook_admin_retry',
+        new Date('2026-09-29T12:02:00.000Z'),
+      ),
+    ).rejects.toMatchObject({ code: 'WEBHOOK_WORKSPACE_MISMATCH' })
+
+    expect(
+      await fixture.payments.retryWebhook(
+        'ws_1',
+        'webhook_admin_retry',
+        new Date('2026-09-29T12:02:01.000Z'),
+      ),
+    ).toEqual({
+      eventId: 'webhook_admin_retry',
+      processed: true,
+      attempts: 2,
+    })
+    expect((await fixture.paymentRepo.getWebhookEventById('webhook_admin_retry'))).toMatchObject({
+      status: 'PROCESSED',
+      attempts: 2,
+      error: null,
+    })
+    expect((await fixture.payments.paymentHistory('ws_1'))[0]).toMatchObject({
+      providerPaymentId: 'pay_admin_retry',
+      status: 'FAILED',
+    })
+
+    await expect(
+      fixture.payments.retryWebhook(
+        'ws_1',
+        'webhook_admin_retry',
+        new Date('2026-09-29T12:03:00.000Z'),
+      ),
+    ).rejects.toMatchObject({ code: 'WEBHOOK_RETRY_NOT_ALLOWED' })
+  })
+
 })
