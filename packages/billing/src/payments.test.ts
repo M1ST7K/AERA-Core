@@ -398,6 +398,67 @@ describe('payment lifecycle', () => {
     expect(await payments.paymentHistory('ws_1')).toHaveLength(1)
   })
 
+  it('accepts an idempotent webhook replay with different JSON key order', async () => {
+    const fixture = setup()
+    await startTrial(fixture.billing)
+    const checkout = await fixture.payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'canonical-replay',
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-09-29T12:00:00.000Z'),
+    })
+
+    const first = fixture.provider.signedWebhook({
+      type: 'payment.succeeded',
+      providerEventId: 'evt_canonical_replay',
+      workspaceId: 'ws_1',
+      checkoutAttemptId: checkout.id,
+      providerPaymentId: 'pay_canonical_replay',
+      providerAttemptId: 'attempt_canonical_replay',
+      providerInvoiceId: null,
+      documentUrl: null,
+      amountMinor: 299_000,
+      currency: 'RUB',
+      providerCustomerId: 'customer_1',
+      providerSubscriptionId: 'provider_sub_canonical',
+      periodStart: '2026-09-29T12:05:00.000Z',
+      periodEnd: '2026-10-29T12:05:00.000Z',
+      occurredAt: '2026-09-29T12:05:00.000Z',
+    })
+    const reordered = fixture.provider.signedWebhook({
+      workspaceId: 'ws_1',
+      providerEventId: 'evt_canonical_replay',
+      type: 'payment.succeeded',
+      occurredAt: '2026-09-29T12:05:00.000Z',
+      periodEnd: '2026-10-29T12:05:00.000Z',
+      periodStart: '2026-09-29T12:05:00.000Z',
+      providerSubscriptionId: 'provider_sub_canonical',
+      providerCustomerId: 'customer_1',
+      currency: 'RUB',
+      amountMinor: 299_000,
+      documentUrl: null,
+      providerInvoiceId: null,
+      providerAttemptId: 'attempt_canonical_replay',
+      providerPaymentId: 'pay_canonical_replay',
+      checkoutAttemptId: checkout.id,
+    })
+
+    expect(reordered.rawBody).not.toBe(first.rawBody)
+    expect(await fixture.payments.handleWebhook(first, new Date('2026-09-29T12:05:01.000Z'))).toEqual({
+      duplicate: false,
+      processed: true,
+    })
+    expect(
+      await fixture.payments.handleWebhook(reordered, new Date('2026-09-29T12:05:02.000Z')),
+    ).toEqual({
+      duplicate: true,
+      processed: true,
+    })
+    expect(await fixture.payments.paymentHistory('ws_1')).toHaveLength(1)
+  })
+
   it('rejects a signed success event when provider amount differs from the checkout snapshot', async () => {
     const { billing, provider, payments } = setup()
     await startTrial(billing)
