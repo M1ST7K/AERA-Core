@@ -585,4 +585,74 @@ describe('payment lifecycle', () => {
     )
   })
 
+  it('ignores stale provider lifecycle events after a newer terminal state', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture)
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'subscription.status_changed',
+        providerEventId: 'evt_newer_expired',
+        workspaceId: 'ws_1',
+        providerSubscriptionId: 'provider_sub_start',
+        status: 'EXPIRED',
+        currentPeriodStart: null,
+        currentPeriodEnd: '2026-10-29T12:05:00.000Z',
+        occurredAt: '2026-11-05T12:00:00.000Z',
+      }),
+      new Date('2026-11-05T12:00:01.000Z'),
+    )
+    expect((await fixture.billing.workspaceState('ws_1')).subscription).toMatchObject({
+      status: 'EXPIRED',
+      providerStateUpdatedAt: '2026-11-05T12:00:00.000Z',
+    })
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'subscription.status_changed',
+        providerEventId: 'evt_stale_active',
+        workspaceId: 'ws_1',
+        providerSubscriptionId: 'provider_sub_start',
+        status: 'ACTIVE',
+        currentPeriodStart: '2026-10-29T12:05:00.000Z',
+        currentPeriodEnd: '2026-11-29T12:05:00.000Z',
+        occurredAt: '2026-11-01T12:00:00.000Z',
+      }),
+      new Date('2026-11-05T12:00:02.000Z'),
+    )
+    expect((await fixture.billing.workspaceState('ws_1')).subscription).toMatchObject({
+      status: 'EXPIRED',
+      providerStateUpdatedAt: '2026-11-05T12:00:00.000Z',
+    })
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'payment.succeeded',
+        providerEventId: 'evt_stale_renewal_success',
+        workspaceId: 'ws_1',
+        checkoutAttemptId: null,
+        providerPaymentId: 'pay_stale_renewal',
+        providerAttemptId: 'attempt_stale_renewal',
+        providerInvoiceId: 'invoice_stale_renewal',
+        documentUrl: null,
+        amountMinor: 299_000,
+        currency: 'RUB',
+        providerCustomerId: 'customer_start',
+        providerSubscriptionId: 'provider_sub_start',
+        periodStart: '2026-10-29T12:05:00.000Z',
+        periodEnd: '2026-11-29T12:05:00.000Z',
+        occurredAt: '2026-11-02T12:00:00.000Z',
+      }),
+      new Date('2026-11-05T12:00:03.000Z'),
+    )
+
+    expect((await fixture.billing.workspaceState('ws_1')).subscription).toMatchObject({
+      status: 'EXPIRED',
+      providerStateUpdatedAt: '2026-11-05T12:00:00.000Z',
+    })
+    expect((await fixture.payments.paymentHistory('ws_1')).map((payment) => payment.providerPaymentId)).toContain(
+      'pay_stale_renewal',
+    )
+  })
+
 })
