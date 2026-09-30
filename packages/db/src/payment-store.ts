@@ -425,7 +425,10 @@ export class DrizzlePaymentRepository implements PaymentRepository {
 
   async claimSubscriptionChange(
     request: SubscriptionChangeRequest,
-  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; request: SubscriptionChangeRequest }> {
+  ): Promise<{
+    outcome: 'CREATED' | 'EXISTING' | 'PENDING_CONFLICT'
+    request: SubscriptionChangeRequest
+  }> {
     const [subscriptionRow] = await this.db
       .select({ workspaceId: s.subscriptions.workspaceId })
       .from(s.subscriptions)
@@ -437,12 +440,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     const [created] = await this.db
       .insert(s.subscriptionChangeRequests)
       .values(request)
-      .onConflictDoNothing({
-        target: [
-          s.subscriptionChangeRequests.workspaceId,
-          s.subscriptionChangeRequests.idempotencyKey,
-        ],
-      })
+      .onConflictDoNothing()
       .returning()
     if (created) return { outcome: 'CREATED', request: subscriptionChange(created) }
 
@@ -456,8 +454,22 @@ export class DrizzlePaymentRepository implements PaymentRepository {
         ),
       )
       .limit(1)
-    if (!existing) throw new Error('Subscription change idempotency conflict could not be resolved')
-    return { outcome: 'EXISTING', request: subscriptionChange(existing) }
+    if (existing) return { outcome: 'EXISTING', request: subscriptionChange(existing) }
+
+    const [pending] = await this.db
+      .select()
+      .from(s.subscriptionChangeRequests)
+      .where(
+        and(
+          eq(s.subscriptionChangeRequests.workspaceId, request.workspaceId),
+          inArray(s.subscriptionChangeRequests.status, ['REQUESTED', 'PROVIDER_ACCEPTED']),
+        ),
+      )
+      .limit(1)
+    if (pending)
+      return { outcome: 'PENDING_CONFLICT', request: subscriptionChange(pending) }
+
+    throw new Error('Subscription change uniqueness conflict could not be resolved')
   }
 
   async saveSubscriptionChange(request: SubscriptionChangeRequest): Promise<void> {
