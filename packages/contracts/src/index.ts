@@ -70,8 +70,24 @@ export type UserDto = {
   displayName: string
   firstName: string
   lastName: string | null
+  locale: string
+  timezone: string
   emailVerifiedAt: string | null
   status: 'ACTIVE' | 'BLOCKED' | 'DELETED'
+}
+
+export type UpdateProfileDto = {
+  firstName?: string
+  lastName?: string | null
+  locale?: string
+  timezone?: string
+}
+
+export type EmailChangeRequestDto = { email: string }
+export type EmailChangeConfirmDto = { token: string }
+export type PasswordChangeDto = {
+  currentPassword: string
+  newPassword: string
 }
 
 export type MeDto = {
@@ -279,7 +295,13 @@ export type CreateWorkspaceDto = {
   expectedBusinessSources: number
 }
 
-export type UpdateWorkspaceDto = { name?: string; expectedBusinessSources?: number }
+export type UpdateWorkspaceDto = {
+  name?: string
+  baseCurrency?: string
+  timezone?: string
+  locale?: string
+  expectedBusinessSources?: number
+}
 
 export type MetricDto = {
   key: string
