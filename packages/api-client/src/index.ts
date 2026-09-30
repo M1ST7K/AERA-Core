@@ -16,6 +16,7 @@ import type {
   AdminTemporaryEntitlementResultDto,
   AdminTrialExtensionDto,
   AdminTrialExtensionResultDto,
+  AdminUserDetailDto,
   AdminWebhookRetryDto,
   AdminWebhookRetryResultDto,
   AdminWorkspaceDetailDto,
@@ -226,6 +227,8 @@ export function createApiClient(options: ApiClientOptions) {
       ),
     adminSearch: (query: string) =>
       request<AdminSearchDto>(`/admin/search?q=${encodeURIComponent(query)}`),
+    adminUser: (userId: string) =>
+      request<AdminUserDetailDto>(`/admin/users/${encodeURIComponent(userId)}`),
     adminWorkspace: (workspaceId: string) =>
       request<AdminWorkspaceDetailDto>(
         `/admin/workspaces/${encodeURIComponent(workspaceId)}`,
