@@ -87,6 +87,7 @@ export class PasswordIdentityProvider implements IdentityProvider {
       lastName,
       emailVerifiedAt: null,
       status: 'ACTIVE',
+      platformRole: 'USER',
       createdAt: at,
       updatedAt: at,
       disabledAt: null,
