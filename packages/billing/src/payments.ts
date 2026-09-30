@@ -633,12 +633,6 @@ export class PaymentService {
     if (request.status !== 'PROVIDER_ACCEPTED')
       throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
 
-    if (request.keepIntegrationIds.length > 0) {
-      if (!this.hooks.applyCrmSelection)
-        throw new Error('CRM downgrade application hook is not configured')
-      await this.hooks.applyCrmSelection(event.workspaceId, request.keepIntegrationIds)
-    }
-
     const activated = await this.billing.activatePaidSubscription({
       workspaceId: event.workspaceId,
       planId: request.targetPlanId,
@@ -661,6 +655,11 @@ export class PaymentService {
       endsAt: event.currentPeriodEnd,
       createdAt: at.toISOString(),
     })
+    if (request.keepIntegrationIds.length > 0) {
+      if (!this.hooks.applyCrmSelection)
+        throw new Error('CRM downgrade application hook is not configured')
+      await this.hooks.applyCrmSelection(event.workspaceId, request.keepIntegrationIds)
+    }
     await this.repo.saveSubscriptionChange({
       ...request,
       status: 'APPLIED',
