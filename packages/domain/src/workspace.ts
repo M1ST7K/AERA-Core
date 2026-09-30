@@ -89,6 +89,11 @@ export type WorkspaceMembershipInput = Pick<
 > &
   Partial<Pick<WorkspaceMembership, 'id' | 'status' | 'invitedAt' | 'joinedAt' | 'createdAt'>>
 
+export type WorkspaceMembershipUpdate = {
+  role?: Exclude<WorkspaceRole, 'owner'>
+  status?: Extract<WorkspaceMembershipStatus, 'active' | 'suspended'>
+}
+
 
 /**
  * Business sources consume one of the (entitlement-limited) slots.
