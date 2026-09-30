@@ -1396,4 +1396,62 @@ describe('payment lifecycle', () => {
     })
   })
 
+  it('reactivates an expired subscription at lower CRM capacity only after keeping selected integrations', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture, 1)
+    await fixture.billing.updateSubscriptionLifecycle({
+      workspaceId: 'ws_1',
+      status: 'EXPIRED',
+      currentPeriodEnd: '2026-10-29T12:05:00.000Z',
+      providerStateUpdatedAt: '2026-11-05T12:00:00.000Z',
+      at: new Date('2026-11-05T12:00:01.000Z'),
+    })
+
+    const checkout = await fixture.payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'reactivate-lower-capacity',
+      activeBusinessIntegrationIds: ['crm_keep', 'crm_disconnect'],
+      keepIntegrationIds: ['crm_keep'],
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-11-05T12:05:00.000Z'),
+    })
+    expect(checkout).toMatchObject({
+      status: 'PROVIDER_PENDING',
+      amountMinor: 299_000,
+    })
+    expect(fixture.appliedCrmSelections).toEqual([])
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'payment.succeeded',
+        providerEventId: 'evt_reactivate_lower_capacity',
+        workspaceId: 'ws_1',
+        checkoutAttemptId: checkout.id,
+        providerPaymentId: 'pay_reactivate_lower_capacity',
+        providerAttemptId: 'attempt_reactivate_lower_capacity',
+        providerInvoiceId: 'invoice_reactivate_lower_capacity',
+        documentUrl: null,
+        amountMinor: 299_000,
+        currency: 'RUB',
+        providerCustomerId: 'customer_start',
+        providerSubscriptionId: 'provider_sub_reactivated',
+        periodStart: '2026-11-05T12:06:00.000Z',
+        periodEnd: '2026-12-05T12:06:00.000Z',
+        occurredAt: '2026-11-05T12:06:00.000Z',
+      }),
+      new Date('2026-11-05T12:06:01.000Z'),
+    )
+
+    expect(fixture.appliedCrmSelections).toEqual([
+      { workspaceId: 'ws_1', keepIntegrationIds: ['crm_keep'] },
+    ])
+    expect((await fixture.billing.workspaceState('ws_1')).subscription).toMatchObject({
+      status: 'ACTIVE',
+      providerSubscriptionId: 'provider_sub_reactivated',
+    })
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.crmItem.quantity).toBe(1)
+  })
+
 })
