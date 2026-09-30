@@ -16,6 +16,17 @@ It is intentionally stricter than PR titles. A phase is not marked complete mere
 - **NOT STARTED** — no coherent implementation of the Blueprint scope exists.
 - **LEGACY / SUPERSEDED** — branch/PR is historical and must not be used as current source of truth.
 
+## 0. Repository reality: implemented stack != main
+
+At the time of this audit:
+
+- `feat/product-logic-phase-8-billing-ui-reconciled` is **459 commits ahead of `main` and 0 behind**;
+- the Blueprint implementation therefore exists primarily in stacked draft branches;
+- none of the Phase 1–8 PRs should be described as already merged/production baseline merely because their code exists;
+- the correct wording is **implemented in stack** until the stack is runtime-validated and merged in order.
+
+This distinction is mandatory in future status reporting.
+
 ## 1. Canonical stacked implementation
 
 | Blueprint phase | Scope | Canonical branch / PR | Status | Important gaps |
