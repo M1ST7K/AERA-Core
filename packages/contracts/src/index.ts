@@ -72,8 +72,24 @@ export type UserDto = {
   displayName: string
   firstName: string
   lastName: string | null
+  locale: string
+  timezone: string
   emailVerifiedAt: string | null
   status: 'ACTIVE' | 'BLOCKED' | 'DELETED'
+}
+
+export type UpdateProfileDto = {
+  firstName?: string
+  lastName?: string | null
+  locale?: string
+  timezone?: string
+}
+
+export type EmailChangeRequestDto = { email: string }
+export type EmailChangeConfirmDto = { token: string }
+export type PasswordChangeDto = {
+  currentPassword: string
+  newPassword: string
 }
 
 export type MeDto = {
@@ -325,6 +341,45 @@ export type DashboardLayoutDto = DashboardLayout
 export type DashboardLayoutResponseDto = { layout: DashboardLayoutDto | null }
 export type UpdateDashboardLayoutDto = Omit<DashboardLayout, 'updatedAt'>
 
+export type TeamMemberDto = {
+  userId: string
+  email: string | null
+  displayName: string
+  role: WorkspaceRole
+  status: WorkspaceMembershipStatus
+  joinedAt: string | null
+}
+
+export type TeamInviteDto = {
+  id: string
+  email: string
+  role: 'admin' | 'member'
+  expiresAt: string
+  createdAt: string
+}
+
+export type TeamDto = {
+  members: TeamMemberDto[]
+  invites: TeamInviteDto[]
+}
+
+export type CreateWorkspaceInviteDto = {
+  email: string
+  role: 'admin' | 'member'
+}
+
+export type WorkspaceInviteCreatedDto = {
+  invite: TeamInviteDto
+  delivery: 'sent' | 'pending'
+}
+
+export type AcceptWorkspaceInviteDto = { token: string }
+
+export type WorkspaceInviteAcceptedDto = {
+  workspaceId: string
+  role: 'admin' | 'member'
+}
+
 export type CreateWorkspaceDto = {
   name: string
   baseCurrency: string
@@ -332,7 +387,13 @@ export type CreateWorkspaceDto = {
   expectedBusinessSources: number
 }
 
-export type UpdateWorkspaceDto = { name?: string; expectedBusinessSources?: number }
+export type UpdateWorkspaceDto = {
+  name?: string
+  baseCurrency?: string
+  timezone?: string
+  locale?: string
+  expectedBusinessSources?: number
+}
 
 export type MetricDto = {
   key: string
