@@ -1104,4 +1104,215 @@ describe('payment lifecycle', () => {
     })
   })
 
+  it('applies an upgrade only after provider configuration webhook', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture)
+
+    const change = await fixture.payments.requestSubscriptionChange({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'BUSINESS', billingPeriod: 'MONTH', extraCrmSlots: 3 },
+      idempotencyKey: 'upgrade-business-plus-3',
+      activeBusinessIntegrationIds: ['crm_1'],
+      keepIntegrationIds: [],
+      at: new Date('2026-09-29T12:10:00.000Z'),
+    })
+    expect(change).toMatchObject({
+      mode: 'IMMEDIATE',
+      status: 'PROVIDER_ACCEPTED',
+      targetTotalCrmSlots: 4,
+    })
+
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.plan.code).toBe('START')
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.crmItem.quantity).toBe(1)
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'subscription.configuration_changed',
+        providerEventId: 'evt_upgrade_business_plus_3',
+        workspaceId: 'ws_1',
+        changeRequestId: change.id,
+        providerSubscriptionId: 'provider_sub_start',
+        planId: 'plan_business',
+        planPriceId: 'price_business_rub_month_20260929',
+        crmAddonPriceId: 'crm_addon_plus_3_rub_month_20260929',
+        extraCrmSlots: 3,
+        currentPeriodStart: '2026-09-29T12:05:00.000Z',
+        currentPeriodEnd: '2026-10-29T12:05:00.000Z',
+        occurredAt: '2026-09-29T12:10:30.000Z',
+      }),
+      new Date('2026-09-29T12:10:31.000Z'),
+    )
+
+    const configured = await fixture.billing.paidConfiguration('ws_1')
+    expect(configured).toMatchObject({
+      plan: { code: 'BUSINESS' },
+      crmItem: { quantity: 4 },
+    })
+    expect(await fixture.paymentRepo.getSubscriptionChange('ws_1', change.id)).toMatchObject({
+      status: 'APPLIED',
+      appliedAt: '2026-09-29T12:10:30.000Z',
+    })
+
+    const effective = await fixture.entitlements.resolve({
+      workspace: {
+        id: 'ws_1',
+        name: 'WS',
+        status: 'active',
+        baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: {
+          maxBusinessConnections: 3,
+          maxUsers: 5,
+          maxLocations: 3,
+          historyDays: 90,
+          aiEnabled: false,
+          advancedInsights: false,
+          exportEnabled: false,
+        },
+      },
+      trialStatus: 'EXPIRED',
+      subscriptionStatus: 'ACTIVE',
+      at: new Date('2026-09-30T12:00:00.000Z'),
+    })
+    expect(effective.values['crm.integrations.max']).toBe(4)
+  })
+
+  it('keeps a CRM downgrade pending until next-period webhook and applies keep selection then', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture, 1)
+
+    const change = await fixture.payments.requestSubscriptionChange({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'downgrade-to-included-crm',
+      activeBusinessIntegrationIds: ['crm_keep', 'crm_disconnect'],
+      keepIntegrationIds: ['crm_keep'],
+      at: new Date('2026-09-30T12:00:00.000Z'),
+    })
+    expect(change).toMatchObject({
+      mode: 'NEXT_PERIOD',
+      status: 'PROVIDER_ACCEPTED',
+      targetTotalCrmSlots: 1,
+      effectiveAt: '2026-10-29T12:05:00.000Z',
+    })
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.crmItem.quantity).toBe(2)
+    expect(fixture.appliedCrmSelections).toEqual([])
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'subscription.configuration_changed',
+        providerEventId: 'evt_downgrade_to_included_crm',
+        workspaceId: 'ws_1',
+        changeRequestId: change.id,
+        providerSubscriptionId: 'provider_sub_start',
+        planId: 'plan_start',
+        planPriceId: 'price_start_rub_month_20260929',
+        crmAddonPriceId: null,
+        extraCrmSlots: 0,
+        currentPeriodStart: '2026-10-29T12:05:00.000Z',
+        currentPeriodEnd: '2026-11-29T12:05:00.000Z',
+        occurredAt: '2026-10-29T12:05:00.000Z',
+      }),
+      new Date('2026-10-29T12:05:01.000Z'),
+    )
+
+    expect(fixture.appliedCrmSelections).toEqual([
+      { workspaceId: 'ws_1', keepIntegrationIds: ['crm_keep'] },
+    ])
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.crmItem.quantity).toBe(1)
+    expect(await fixture.paymentRepo.getSubscriptionChange('ws_1', change.id)).toMatchObject({
+      status: 'APPLIED',
+    })
+  })
+
+  it('keeps subscription changes idempotent and rejects a second pending change', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture)
+
+    const input = {
+      workspaceId: 'ws_1',
+      selection: { planCode: 'BUSINESS' as const, billingPeriod: 'MONTH' as const, extraCrmSlots: 1 as const },
+      idempotencyKey: 'pending-change-1',
+      activeBusinessIntegrationIds: ['crm_1'],
+      keepIntegrationIds: [] as string[],
+      at: new Date('2026-09-29T12:10:00.000Z'),
+    }
+    const first = await fixture.payments.requestSubscriptionChange(input)
+    const repeated = await fixture.payments.requestSubscriptionChange({
+      ...input,
+      at: new Date('2026-09-29T12:10:01.000Z'),
+    })
+    expect(repeated.id).toBe(first.id)
+
+    await expect(
+      fixture.payments.requestSubscriptionChange({
+        workspaceId: 'ws_1',
+        selection: { planCode: 'PRO', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+        idempotencyKey: 'pending-change-2',
+        activeBusinessIntegrationIds: ['crm_1'],
+        keepIntegrationIds: [],
+        at: new Date('2026-09-29T12:10:02.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'SUBSCRIPTION_CHANGE_NOT_ALLOWED' })
+  })
+
+  it('applies a stale configuration webhook without rolling back newer lifecycle state', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture)
+
+    const change = await fixture.payments.requestSubscriptionChange({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'BUSINESS', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'stale-config-upgrade',
+      activeBusinessIntegrationIds: ['crm_1'],
+      keepIntegrationIds: [],
+      at: new Date('2026-09-29T12:10:00.000Z'),
+    })
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'subscription.status_changed',
+        providerEventId: 'evt_newer_grace_before_config',
+        workspaceId: 'ws_1',
+        providerSubscriptionId: 'provider_sub_start',
+        status: 'GRACE_PERIOD',
+        currentPeriodStart: '2026-09-29T12:05:00.000Z',
+        currentPeriodEnd: '2026-10-29T12:05:00.000Z',
+        occurredAt: '2026-09-29T12:20:00.000Z',
+      }),
+      new Date('2026-09-29T12:20:01.000Z'),
+    )
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'subscription.configuration_changed',
+        providerEventId: 'evt_stale_config_after_grace',
+        workspaceId: 'ws_1',
+        changeRequestId: change.id,
+        providerSubscriptionId: 'provider_sub_start',
+        planId: 'plan_business',
+        planPriceId: 'price_business_rub_month_20260929',
+        crmAddonPriceId: null,
+        extraCrmSlots: 0,
+        currentPeriodStart: '2026-09-29T12:05:00.000Z',
+        currentPeriodEnd: '2026-10-29T12:05:00.000Z',
+        occurredAt: '2026-09-29T12:15:00.000Z',
+      }),
+      new Date('2026-09-29T12:20:02.000Z'),
+    )
+
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.plan.code).toBe('BUSINESS')
+    expect((await fixture.billing.workspaceState('ws_1')).subscription).toMatchObject({
+      status: 'GRACE_PERIOD',
+      currentPeriodStart: '2026-09-29T12:05:00.000Z',
+      currentPeriodEnd: '2026-10-29T12:05:00.000Z',
+      providerStateUpdatedAt: '2026-09-29T12:20:00.000Z',
+    })
+    expect(await fixture.paymentRepo.getSubscriptionChange('ws_1', change.id)).toMatchObject({
+      status: 'APPLIED',
+    })
+  })
+
 })
