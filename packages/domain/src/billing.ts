@@ -22,7 +22,7 @@ export const CRM_ADDON_EXTRA_SLOTS = {
   PLUS_1: 1,
   PLUS_3: 3,
   PLUS_5: 5,
-  UP_TO_10: 9,
+  UP_TO_10: 10,
 } as const satisfies Record<CrmAddonCode, number>
 
 export const SUBSCRIPTION_ITEM_TYPES = ['BASE_PLAN', 'CRM_SLOT'] as const
@@ -169,8 +169,11 @@ export function assertSubscriptionItemQuantity(type: SubscriptionItemType, quant
     throw new Error('Subscription item quantity must be a positive integer')
   if (type === 'BASE_PLAN' && quantity !== 1)
     throw new Error('BASE_PLAN quantity must equal 1')
-  if (type === 'CRM_SLOT' && quantity > 10)
-    throw new Error('CRM_SLOT quantity cannot exceed 10 total integrations')
+  if (
+    type === 'CRM_SLOT' &&
+    !(Object.values(CRM_ADDON_EXTRA_SLOTS) as readonly number[]).includes(quantity)
+  )
+    throw new Error('CRM_SLOT quantity must match an approved paid CRM package')
 }
 
 export function assertSubscriptionItemPricing(
@@ -184,9 +187,7 @@ export function assertSubscriptionItemPricing(
   }
   if (item.planPriceId !== null)
     throw new Error('CRM_SLOT cannot reference a base plan price')
-  if (item.quantity === 1 && item.addonPriceId !== null)
-    throw new Error('Included CRM slot cannot reference an add-on price')
-  if (item.quantity > 1 && item.addonPriceId === null)
+  if (item.addonPriceId === null)
     throw new Error('Paid CRM slots require an add-on price')
 }
 
