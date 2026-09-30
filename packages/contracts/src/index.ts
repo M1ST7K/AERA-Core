@@ -12,6 +12,7 @@ import type {
   DashboardWidgetLayout,
   DataQualitySeverity,
   EffectiveEntitlements,
+  EntitlementKey,
   MetricAvailability,
   MetricProvenance,
   MetricUnavailableReason,
@@ -158,6 +159,28 @@ export type AdminAuditEntryDto = {
   at: string
   details: Record<string, string | number | boolean | null>
 }
+
+export type AdminActionReasonDto = {
+  reason: string
+}
+
+export type AdminWorkspaceStatusChangeDto = AdminActionReasonDto & {
+  status: 'active' | 'suspended'
+}
+
+export type AdminTrialExtensionDto = AdminActionReasonDto & {
+  endsAt: string
+}
+
+export type AdminTemporaryEntitlementDto = AdminActionReasonDto & {
+  key: EntitlementKey
+  value: boolean | number
+  endsAt: string
+}
+
+export type AdminSyncRetryDto = AdminActionReasonDto
+export type AdminIntegrationDisableDto = AdminActionReasonDto
+export type AdminEntitlementRefreshDto = AdminActionReasonDto
 
 export type AdminWorkspaceDetailDto = {
   workspace: {
