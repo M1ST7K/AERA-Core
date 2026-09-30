@@ -135,14 +135,17 @@ describe('account settings persistence', () => {
       createdBy: changed.id,
       createdAt: '2026-09-30T09:10:00.000Z',
     }
-    expect((await tenants.createWorkspaceInvite(inviteInput)).outcome).toBe('CREATED')
-    const duplicate = await tenants.createWorkspaceInvite({
-      ...inviteInput,
-      id: 'winv_settings_duplicate',
-      tokenHash: hashToken('different-token'),
-    })
+    expect((await tenants.claimWorkspaceInvite(inviteInput, 5)).outcome).toBe('CREATED')
+    const duplicate = await tenants.claimWorkspaceInvite(
+      {
+        ...inviteInput,
+        id: 'winv_settings_duplicate',
+        tokenHash: hashToken('different-token'),
+      },
+      5,
+    )
     expect(duplicate).toMatchObject({
-      outcome: 'EXISTING',
+      outcome: 'REPLACED',
       invite: { id: 'winv_settings' },
     })
 
@@ -151,11 +154,21 @@ describe('account settings persistence', () => {
       userId: memberRegistration.user.id,
       email: memberRegistration.user.email,
       at: '2026-09-30T09:15:00.000Z',
+      maxMembers: 5,
     })
     expect(accepted).toMatchObject({
-      id: 'winv_settings',
-      workspaceId: 'settings_ws',
-      role: 'member',
+      outcome: 'ACCEPTED',
+      invite: {
+        id: 'winv_settings',
+        workspaceId: 'settings_ws',
+        role: 'member',
+      },
+      membership: {
+        workspaceId: 'settings_ws',
+        userId: memberRegistration.user.id,
+        role: 'member',
+        status: 'active',
+      },
     })
     expect(await tenants.listWorkspaceMemberships('settings_ws')).toEqual(
       expect.arrayContaining([
@@ -175,5 +188,19 @@ describe('account settings persistence', () => {
     )
     expect(secretDump).not.toContain(emailToken)
     expect(secretDump).not.toContain(inviteToken)
+
+    expect(
+      await tenants.updateWorkspaceMembership('settings_ws', memberRegistration.user.id, {
+        role: 'admin',
+        status: 'suspended',
+      }),
+    ).toMatchObject({ role: 'admin', status: 'suspended' })
+    expect(await tenants.removeWorkspaceMembership('settings_ws', memberRegistration.user.id)).toBe(true)
+    expect(await tenants.removeWorkspaceMembership('settings_ws', memberRegistration.user.id)).toBe(false)
+    expect(await tenants.listWorkspaceMemberships('settings_ws')).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ userId: memberRegistration.user.id }),
+      ]),
+    )
   })
 })
