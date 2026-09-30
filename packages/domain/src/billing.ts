@@ -25,6 +25,8 @@ export const CRM_ADDON_EXTRA_SLOTS = {
   UP_TO_10: 9,
 } as const satisfies Record<CrmAddonCode, number>
 
+export const CRM_TOTAL_SLOT_OPTIONS = [1, 2, 4, 6, 10] as const
+
 export const SUBSCRIPTION_ITEM_TYPES = ['BASE_PLAN', 'CRM_SLOT'] as const
 export type SubscriptionItemType = (typeof SUBSCRIPTION_ITEM_TYPES)[number]
 
@@ -169,8 +171,11 @@ export function assertSubscriptionItemQuantity(type: SubscriptionItemType, quant
     throw new Error('Subscription item quantity must be a positive integer')
   if (type === 'BASE_PLAN' && quantity !== 1)
     throw new Error('BASE_PLAN quantity must equal 1')
-  if (type === 'CRM_SLOT' && quantity > 10)
-    throw new Error('CRM_SLOT quantity cannot exceed 10 total integrations')
+  if (
+    type === 'CRM_SLOT' &&
+    !(CRM_TOTAL_SLOT_OPTIONS as readonly number[]).includes(quantity)
+  )
+    throw new Error('CRM_SLOT quantity must match an available total-capacity package')
 }
 
 export function assertSubscriptionItemPricing(
