@@ -169,6 +169,58 @@ describe('PostgreSQL payment persistence', () => {
     expect(replay.attempt.id).toBe('db_checkout_1')
   })
 
+  it('returns OPEN_CONFLICT for a second simultaneous checkout intent', async () => {
+    const first = {
+      id: 'db_open_checkout_1',
+      workspaceId: 'payment_db_ws_2',
+      subscriptionId: 'payment_db_sub_2',
+      idempotencyKey: 'db-open-one',
+      requestFingerprint: 'open-one',
+      planId: 'plan_start',
+      planPriceId: 'price_start_rub_month_20260929',
+      crmAddonPriceId: null,
+      extraCrmSlots: 0 as const,
+      billingPeriod: 'MONTH' as const,
+      amountMinor: 299_000,
+      currency: 'RUB' as const,
+      provider: 'test',
+      status: 'CREATED' as const,
+      providerSessionId: null,
+      redirectUrl: null,
+      expiresAt: null,
+      completedAt: null,
+      createdAt: '2026-09-29T11:40:00.000Z',
+      updatedAt: '2026-09-29T11:40:00.000Z',
+    }
+    expect((await payments.claimCheckoutAttempt(first)).outcome).toBe('CREATED')
+
+    const conflict = await payments.claimCheckoutAttempt({
+      ...first,
+      id: 'db_open_checkout_2',
+      idempotencyKey: 'db-open-two',
+      requestFingerprint: 'open-two',
+      createdAt: '2026-09-29T11:40:01.000Z',
+      updatedAt: '2026-09-29T11:40:01.000Z',
+    })
+    expect(conflict.outcome).toBe('OPEN_CONFLICT')
+    expect(conflict.attempt.id).toBe('db_open_checkout_1')
+
+    await payments.saveCheckoutAttempt({
+      ...first,
+      status: 'FAILED',
+      updatedAt: '2026-09-29T11:40:02.000Z',
+    })
+    const afterFailure = await payments.claimCheckoutAttempt({
+      ...first,
+      id: 'db_open_checkout_3',
+      idempotencyKey: 'db-open-three',
+      requestFingerprint: 'open-three',
+      createdAt: '2026-09-29T11:40:03.000Z',
+      updatedAt: '2026-09-29T11:40:03.000Z',
+    })
+    expect(afterFailure.outcome).toBe('CREATED')
+  })
+
   it('claims provider webhook events exactly once and preserves the original payload', async () => {
     const event = {
       id: 'db_webhook_1',
