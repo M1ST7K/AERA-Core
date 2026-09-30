@@ -44,6 +44,8 @@ import type {
   AcceptWorkspaceInviteDto,
   CreateWorkspaceInviteDto,
   TeamDto,
+  TeamMemberDto,
+  UpdateTeamMemberDto,
   WorkspaceInviteAcceptedDto,
   WorkspaceInviteCreatedDto,
   EmailChangeConfirmDto,
@@ -1539,12 +1541,13 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/workspaces/:workspaceId/team', async (c) => {
-    await access(c, 'members.read')
-    const workspaceId = c.req.param('workspaceId')
+    const { repo } = await access(c, 'members.read')
+    const workspaceId = repo.workspaceId
     const at = now().toISOString()
-    const [memberships, invites] = await Promise.all([
+    const [memberships, invites, effective] = await Promise.all([
       store.listWorkspaceMemberships(workspaceId),
       store.listWorkspaceInvites(workspaceId),
+      resolvedEntitlements(repo),
     ])
     const members = await Promise.all(
       memberships.map(async (membership) => {
@@ -1559,37 +1562,135 @@ export function createApp(options: ApiOptions) {
         }
       }),
     )
+    const openInvites = invites.filter(
+      (invite) =>
+        invite.acceptedAt === null &&
+        invite.revokedAt === null &&
+        invite.expiresAt > at,
+    )
     return c.json<TeamDto>({
       members,
-      invites: invites
-        .filter(
-          (invite) =>
-            invite.acceptedAt === null && invite.revokedAt === null && invite.expiresAt > at,
-        )
-        .map((invite) => ({
-          id: invite.id,
-          email: invite.email,
-          role: invite.role,
-          expiresAt: invite.expiresAt,
-          createdAt: invite.createdAt,
-        })),
+      invites: openInvites.map((invite) => ({
+        id: invite.id,
+        email: invite.email,
+        role: invite.role,
+        expiresAt: invite.expiresAt,
+        createdAt: invite.createdAt,
+      })),
+      capacity: {
+        used: memberships.filter(
+          (membership) =>
+            membership.status === 'active' || membership.status === 'suspended',
+        ).length,
+        pending: openInvites.length,
+        max: limit(effective.values, 'team.maxMembers'),
+      },
     })
   })
 
+  app.patch('/workspaces/:workspaceId/team/members/:userId', async (c) => {
+    const { repo, role: actorRole } = await access(c, 'members.manage')
+    const actorUserId = c.get('userId')
+    const targetUserId = c.req.param('userId')
+    if (actorUserId === targetUserId)
+      throw new HttpError(409, 'SELF_MEMBERSHIP_CHANGE_FORBIDDEN', 'errors.teamConflict')
+
+    const memberships = await store.listWorkspaceMemberships(repo.workspaceId)
+    const target = memberships.find((membership) => membership.userId === targetUserId)
+    if (!target) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+    if (target.role === 'owner')
+      throw new HttpError(409, 'OWNER_MEMBERSHIP_IMMUTABLE', 'errors.teamConflict')
+    if (actorRole === 'admin' && target.role === 'admin')
+      throw new HttpError(403, 'TEAM_ADMIN_PEER_FORBIDDEN', 'errors.forbidden')
+
+    const body = (await jsonObject(c)) as UpdateTeamMemberDto & Record<string, unknown>
+    const role = body['role']
+    const status = body['status']
+    if (
+      (role !== undefined && role !== 'admin' && role !== 'member') ||
+      (status !== undefined && status !== 'active' && status !== 'suspended') ||
+      (role === undefined && status === undefined)
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+    if (actorRole !== 'owner' && role === 'admin')
+      throw new HttpError(403, 'TEAM_ADMIN_PROMOTION_FORBIDDEN', 'errors.forbidden')
+
+    const updated = await store.updateWorkspaceMembership(repo.workspaceId, targetUserId, {
+      ...(role !== undefined ? { role } : {}),
+      ...(status !== undefined ? { status } : {}),
+    })
+    if (!updated) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+    const user = await auth.store.getUser(updated.userId)
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: actorUserId,
+      action: 'TEAM_MEMBER_UPDATED',
+      targetType: 'workspace_membership',
+      targetId: updated.id,
+      at: now().toISOString(),
+      details: {
+        targetUserId,
+        previousRole: target.role,
+        role: updated.role,
+        previousStatus: target.status,
+        status: updated.status,
+      },
+    })
+    return c.json<TeamMemberDto>({
+      userId: updated.userId,
+      email: user?.email ?? null,
+      displayName: user?.displayName ?? updated.userId,
+      role: updated.role,
+      status: updated.status,
+      joinedAt: updated.joinedAt,
+    })
+  })
+
+  app.delete('/workspaces/:workspaceId/team/members/:userId', async (c) => {
+    const { repo, role: actorRole } = await access(c, 'members.manage')
+    const actorUserId = c.get('userId')
+    const targetUserId = c.req.param('userId')
+    if (actorUserId === targetUserId)
+      throw new HttpError(409, 'SELF_MEMBERSHIP_CHANGE_FORBIDDEN', 'errors.teamConflict')
+
+    const target = (await store.listWorkspaceMemberships(repo.workspaceId)).find(
+      (membership) => membership.userId === targetUserId,
+    )
+    if (!target) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+    if (target.role === 'owner')
+      throw new HttpError(409, 'OWNER_MEMBERSHIP_IMMUTABLE', 'errors.teamConflict')
+    if (actorRole === 'admin' && target.role === 'admin')
+      throw new HttpError(403, 'TEAM_ADMIN_PEER_FORBIDDEN', 'errors.forbidden')
+
+    const removed = await store.removeWorkspaceMembership(repo.workspaceId, targetUserId)
+    if (!removed) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: actorUserId,
+      action: 'TEAM_MEMBER_REMOVED',
+      targetType: 'workspace_membership',
+      targetId: target.id,
+      at: now().toISOString(),
+      details: { targetUserId, role: target.role, status: target.status },
+    })
+    return c.body(null, 204)
+  })
+
   app.post('/workspaces/:workspaceId/team/invites', async (c) => {
-    const { repo } = await access(c, 'members.manage')
+    const { repo, role: actorRole } = await access(c, 'members.manage')
     const workspaceId = repo.workspaceId
     const body = (await jsonObject(c)) as CreateWorkspaceInviteDto & Record<string, unknown>
     const email = normalizeEmail(stringField(body, 'email', { max: 254 })!)
     const role = body['role']
     if (!isValidEmail(email) || (role !== 'admin' && role !== 'member'))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+    if (actorRole !== 'owner' && role === 'admin')
+      throw new HttpError(403, 'TEAM_ADMIN_PROMOTION_FORBIDDEN', 'errors.forbidden')
 
     const at = now()
     const atIso = at.toISOString()
-    const [memberships, invites, effective] = await Promise.all([
+    const [memberships, effective] = await Promise.all([
       store.listWorkspaceMemberships(workspaceId),
-      store.listWorkspaceInvites(workspaceId),
       resolvedEntitlements(repo),
     ])
     const existingUser = await auth.store.findUserByEmail(email)
@@ -1601,42 +1702,27 @@ export function createApp(options: ApiOptions) {
           (membership.status === 'active' || membership.status === 'suspended'),
       )
     )
-      throw new HttpError(409, 'MEMBER_ALREADY_EXISTS', 'errors.billingConflict')
-
-    const openInvites = invites.filter(
-      (invite) =>
-        invite.acceptedAt === null && invite.revokedAt === null && invite.expiresAt > atIso,
-    )
-    if (openInvites.some((invite) => invite.email === email))
-      throw new HttpError(409, 'INVITE_ALREADY_PENDING', 'errors.billingConflict')
-
-    const occupiedMembers = memberships.filter(
-      (membership) =>
-        membership.status === 'active' || membership.status === 'suspended',
-    ).length
-    requireWithinLimit(
-      effective.values,
-      'team.maxMembers',
-      occupiedMembers + openInvites.length,
-      1,
-    )
+      throw new HttpError(409, 'MEMBER_ALREADY_EXISTS', 'errors.teamConflict')
 
     const token = `ait_${randomBytes(32).toString('base64url')}`
     const expiresAt = new Date(at.getTime() + WORKSPACE_INVITE_TTL_MS).toISOString()
-    const claim = await store.createWorkspaceInvite({
-      id: `winv_${randomUUID()}`,
-      workspaceId,
-      email,
-      role,
-      tokenHash: hashToken(token),
-      expiresAt,
-      acceptedAt: null,
-      revokedAt: null,
-      createdBy: c.get('userId'),
-      createdAt: atIso,
-    })
-    if (claim.outcome === 'EXISTING')
-      throw new HttpError(409, 'INVITE_ALREADY_PENDING', 'errors.billingConflict')
+    const claim = await store.claimWorkspaceInvite(
+      {
+        id: `winv_${randomUUID()}`,
+        workspaceId,
+        email,
+        role,
+        tokenHash: hashToken(token),
+        expiresAt,
+        acceptedAt: null,
+        revokedAt: null,
+        createdBy: c.get('userId'),
+        createdAt: atIso,
+      },
+      limit(effective.values, 'team.maxMembers'),
+    )
+    if (claim.outcome === 'LIMIT_EXCEEDED')
+      throw new HttpError(409, 'LIMIT_EXCEEDED', 'errors.entitlementExceeded')
 
     let delivery: 'sent' | 'pending' = 'pending'
     const inviter = await auth.store.getUser(c.get('userId'))
@@ -1667,6 +1753,7 @@ export function createApp(options: ApiOptions) {
         emailHash: auth.hashIdentifier(email),
         role,
         delivery,
+        replaced: claim.outcome === 'REPLACED',
       },
     })
     return c.json<WorkspaceInviteCreatedDto>(
@@ -1712,56 +1799,38 @@ export function createApp(options: ApiOptions) {
     const body = (await jsonObject(c)) as AcceptWorkspaceInviteDto & Record<string, unknown>
     const tokenHash = hashToken(stringField(body, 'token', { max: 512 })!)
     const invite = await store.getWorkspaceInviteByTokenHash(tokenHash)
-    const at = now().toISOString()
-    if (
-      !invite ||
-      invite.email !== user.email ||
-      invite.acceptedAt !== null ||
-      invite.revokedAt !== null ||
-      invite.expiresAt <= at
-    )
-      throw new HttpError(400, 'INVITE_INVALID', 'errors.validation')
+    if (!invite) throw new HttpError(400, 'INVITE_INVALID', 'errors.validation')
 
     const repo = await store.forWorkspace(invite.workspaceId)
-    const [memberships, effective] = await Promise.all([
-      store.listWorkspaceMemberships(invite.workspaceId),
-      resolvedEntitlements(repo),
-    ])
-    const alreadyMember = memberships.find(
-      (membership) =>
-        membership.userId === userId &&
-        (membership.status === 'active' || membership.status === 'suspended'),
-    )
-    if (!alreadyMember)
-      requireWithinLimit(
-        effective.values,
-        'team.maxMembers',
-        memberships.filter(
-          (membership) =>
-            membership.status === 'active' || membership.status === 'suspended',
-        ).length,
-        1,
-      )
-
+    const effective = await resolvedEntitlements(repo)
+    const at = now().toISOString()
     const accepted = await store.acceptWorkspaceInvite({
       tokenHash,
       userId,
       email: user.email,
       at,
+      maxMembers: limit(effective.values, 'team.maxMembers'),
     })
-    if (!accepted) throw new HttpError(400, 'INVITE_INVALID', 'errors.validation')
+    if (accepted.outcome !== 'ACCEPTED') {
+      if (accepted.outcome === 'LIMIT_EXCEEDED')
+        throw new HttpError(409, 'LIMIT_EXCEEDED', 'errors.entitlementExceeded')
+      if (accepted.outcome === 'ALREADY_MEMBER')
+        throw new HttpError(409, 'MEMBER_ALREADY_EXISTS', 'errors.teamConflict')
+      throw new HttpError(400, 'INVITE_INVALID', 'errors.validation')
+    }
+
     await repo.appendAudit({
       id: `aud_${randomUUID()}`,
       actorId: userId,
       action: 'TEAM_INVITE_ACCEPTED',
       targetType: 'workspace_invite',
-      targetId: accepted.id,
+      targetId: accepted.invite.id,
       at,
-      details: { role: accepted.role },
+      details: { role: accepted.membership.role },
     })
     return c.json<WorkspaceInviteAcceptedDto>({
-      workspaceId: accepted.workspaceId,
-      role: accepted.role,
+      workspaceId: accepted.membership.workspaceId,
+      role: accepted.membership.role as 'admin' | 'member',
     })
   })
 
