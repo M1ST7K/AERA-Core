@@ -480,6 +480,7 @@ export class MemoryTenantStore implements TenantStore {
           membership.workspaceId === invite.workspaceId && membership.userId === input.userId,
       )
       const existing = index === -1 ? undefined : this.memberships[index]
+      if (existing?.status === 'active') return { outcome: 'ALREADY_MEMBER' }
       const membership: WorkspaceMembership = {
         id: existing?.id ?? `mem_${randomUUID()}`,
         workspaceId: invite.workspaceId,
