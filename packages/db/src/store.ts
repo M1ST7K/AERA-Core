@@ -523,6 +523,9 @@ export class DrizzleTenantStore implements TenantStore {
       async updateWorkspace(patch) {
         const set: Partial<typeof s.workspaces.$inferInsert> = {}
         if (patch.name !== undefined) set.name = patch.name
+        if (patch.baseCurrency !== undefined) set.baseCurrency = patch.baseCurrency
+        if (patch.timezone !== undefined) set.timezone = patch.timezone
+        if (patch.locale !== undefined) set.locale = patch.locale
         if (patch.expectedBusinessSources !== undefined)
           set.expectedBusinessSources = patch.expectedBusinessSources
         if (Object.keys(set).length === 0) return repo.getWorkspace()
