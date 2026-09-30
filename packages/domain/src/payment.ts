@@ -64,6 +64,8 @@ export type CheckoutAttempt = {
   planPriceId: string
   crmAddonPriceId: string | null
   extraCrmSlots: CrmExtraSlotQuantity
+  /** Active business integrations explicitly kept when checkout reduces CRM capacity. */
+  keepIntegrationIds: string[]
   billingPeriod: BillingPeriod
   amountMinor: number
   currency: 'RUB'
