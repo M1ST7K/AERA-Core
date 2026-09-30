@@ -27,7 +27,19 @@ CREATE TABLE "subscription_change_requests" (
   "applied_at" timestamp with time zone,
   CONSTRAINT "subscription_change_requests_extra_crm_valid" CHECK ("subscription_change_requests"."target_extra_crm_slots" in (0, 1, 3, 5, 9)),
   CONSTRAINT "subscription_change_requests_total_crm_valid" CHECK ("subscription_change_requests"."target_total_crm_slots" = 1 + "subscription_change_requests"."target_extra_crm_slots" and "subscription_change_requests"."target_total_crm_slots" >= 1 and "subscription_change_requests"."target_total_crm_slots" <= 10),
-  CONSTRAINT "subscription_change_requests_from_total_valid" CHECK ("subscription_change_requests"."from_total_crm_slots" >= 1 and "subscription_change_requests"."from_total_crm_slots" <= 10)
+  CONSTRAINT "subscription_change_requests_from_total_valid" CHECK ("subscription_change_requests"."from_total_crm_slots" in (1, 2, 4, 6, 10)),
+  CONSTRAINT "subscription_change_requests_from_addon_shape" CHECK (
+    ("subscription_change_requests"."from_total_crm_slots" = 1 and "subscription_change_requests"."from_addon_price_id" is null)
+    or ("subscription_change_requests"."from_total_crm_slots" in (2, 4, 6, 10) and "subscription_change_requests"."from_addon_price_id" is not null)
+  ),
+  CONSTRAINT "subscription_change_requests_target_addon_shape" CHECK (
+    ("subscription_change_requests"."target_extra_crm_slots" = 0 and "subscription_change_requests"."target_addon_price_id" is null)
+    or ("subscription_change_requests"."target_extra_crm_slots" in (1, 3, 5, 9) and "subscription_change_requests"."target_addon_price_id" is not null)
+  ),
+  CONSTRAINT "subscription_change_requests_keep_shape" CHECK (
+    jsonb_typeof("subscription_change_requests"."keep_integration_ids") = 'array'
+    and jsonb_array_length("subscription_change_requests"."keep_integration_ids") <= "subscription_change_requests"."target_total_crm_slots"
+  )
 );
 --> statement-breakpoint
 ALTER TABLE "subscription_change_requests" ADD CONSTRAINT "subscription_change_requests_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE restrict ON UPDATE no action;
