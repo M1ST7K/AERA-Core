@@ -4,6 +4,9 @@ Status: **Canonical source of truth**
 Adopted: 2026-09-29  
 Scope: website, backend, web app, desktop app, workers, billing, integrations, onboarding, entitlements, notifications, audit and admin.
 
+Implementation ledger: [AERA_IMPLEMENTATION_STATUS.md](AERA_IMPLEMENTATION_STATUS.md)  
+Architecture map: [AERA_ARCHITECTURE_MAP.md](AERA_ARCHITECTURE_MAP.md)
+
 This document defines the product/business lifecycle that all future implementation must follow.
 If implementation needs to deviate from this blueprint, the deviation requires an ADR before code is merged.
 
