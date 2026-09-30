@@ -288,6 +288,45 @@ export type DashboardLayoutDto = DashboardLayout
 export type DashboardLayoutResponseDto = { layout: DashboardLayoutDto | null }
 export type UpdateDashboardLayoutDto = Omit<DashboardLayout, 'updatedAt'>
 
+export type TeamMemberDto = {
+  userId: string
+  email: string | null
+  displayName: string
+  role: WorkspaceRole
+  status: WorkspaceMembershipStatus
+  joinedAt: string | null
+}
+
+export type TeamInviteDto = {
+  id: string
+  email: string
+  role: 'admin' | 'member'
+  expiresAt: string
+  createdAt: string
+}
+
+export type TeamDto = {
+  members: TeamMemberDto[]
+  invites: TeamInviteDto[]
+}
+
+export type CreateWorkspaceInviteDto = {
+  email: string
+  role: 'admin' | 'member'
+}
+
+export type WorkspaceInviteCreatedDto = {
+  invite: TeamInviteDto
+  delivery: 'sent' | 'pending'
+}
+
+export type AcceptWorkspaceInviteDto = { token: string }
+
+export type WorkspaceInviteAcceptedDto = {
+  workspaceId: string
+  role: 'admin' | 'member'
+}
+
 export type CreateWorkspaceDto = {
   name: string
   baseCurrency: string
