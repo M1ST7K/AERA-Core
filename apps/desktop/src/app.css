@@ -4955,6 +4955,41 @@ button.source-type:not(:disabled):hover {
   margin-top: 12px;
 }
 
+.billing-pending-change {
+  min-height: 0;
+}
+
+.billing-pending-change__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+}
+
+.billing-pending-change__grid > div {
+  min-width: 0;
+  padding: 0 18px;
+  border-left: 1px solid #e6ecf5;
+}
+
+.billing-pending-change__grid > div:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.billing-pending-change__grid span {
+  display: block;
+  color: #778399;
+  font-size: 10.5px;
+}
+
+.billing-pending-change__grid strong {
+  display: block;
+  margin-top: 5px;
+  color: var(--aera-text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 .billing-capacity strong {
   display: block;
   color: var(--aera-text);
@@ -5065,12 +5100,14 @@ button.source-type:not(:disabled):hover {
     grid-template-columns: 1fr;
   }
 
-  .billing-facts {
+  .billing-facts,
+  .billing-pending-change__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     row-gap: 18px;
   }
 
-  .billing-facts > div:nth-child(3) {
+  .billing-facts > div:nth-child(3),
+  .billing-pending-change__grid > div:nth-child(3) {
     padding-left: 0;
     border-left: 0;
   }
@@ -5083,17 +5120,20 @@ button.source-type:not(:disabled):hover {
     padding: 22px;
   }
 
-  .billing-facts {
+  .billing-facts,
+  .billing-pending-change__grid {
     grid-template-columns: 1fr;
   }
 
-  .billing-facts > div {
+  .billing-facts > div,
+  .billing-pending-change__grid > div {
     padding: 11px 0;
     border-left: 0;
     border-top: 1px solid #edf1f6;
   }
 
-  .billing-facts > div:first-child {
+  .billing-facts > div:first-child,
+  .billing-pending-change__grid > div:first-child {
     border-top: 0;
   }
 
