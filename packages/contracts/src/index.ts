@@ -95,21 +95,31 @@ export type BootstrapMembershipDto = {
   permissions: WorkspacePermission[]
 }
 
+export type PricingPriceDto = {
+  id: string
+  currency: 'RUB'
+  amountMinor: number
+  billingPeriod: BillingPeriod
+  activeFrom: string
+}
+
 export type PricingPlanDto = {
   id: string
   code: PlanCode
   name: string
-  price: {
-    id: string
-    currency: 'RUB'
-    amountMinor: number
-    billingPeriod: BillingPeriod
-    activeFrom: string
-  }
+  prices: PricingPriceDto[]
+}
+
+export type PricingCrmAddonDto = {
+  id: string
+  code: 'PLUS_1' | 'PLUS_3' | 'PLUS_5' | 'UP_TO_10'
+  extraSlots: 1 | 3 | 5 | 9
+  prices: PricingPriceDto[]
 }
 
 export type PricingCatalogDto = {
   plans: PricingPlanDto[]
+  crmAddons: PricingCrmAddonDto[]
 }
 
 export type BillingCheckoutCreateDto = {
