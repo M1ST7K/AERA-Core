@@ -171,7 +171,7 @@ export interface AuthStore {
   /** Uses the existing append-only audit log with workspace_id = null before a workspace exists. */
   appendAuthAudit(event: AuthAuditEvent): Promise<void>
   /** Internal support projection only; returns identity audit without session/token hashes. */
-  listAuthAudit(userId: string, limit?: number): Promise<AuthAuditEvent[]>
+  listAuthAudit(userId?: string, limit?: number): Promise<AuthAuditEvent[]>
 }
 
 export const AUTH_ERROR_CODES = [
