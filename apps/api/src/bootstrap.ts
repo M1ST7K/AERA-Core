@@ -56,6 +56,13 @@ export type BootstrapOptions = {
 
 function paymentLifecycleHooks(runtime: IntegrationRuntime) {
   return {
+    currentCrmUsage: async (workspaceId: string): Promise<number> => {
+      const repo = await runtime.store.forWorkspace(workspaceId)
+      return (await repo.listConnections()).filter(
+        (connection) =>
+          connection.kind === 'business' && connection.health.status !== 'disconnected',
+      ).length
+    },
     applyCrmSelection: async (
       workspaceId: string,
       keepIntegrationIds: readonly string[],
