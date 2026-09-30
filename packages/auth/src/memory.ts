@@ -41,6 +41,22 @@ export class MemoryAuthStore implements AuthStore {
     return user ? { ...user } : undefined
   }
 
+  async listUsers(query = '', limit = 50): Promise<AuthUser[]> {
+    const normalized = query.trim().toLowerCase()
+    return [...this.users.values()]
+      .filter((user) =>
+        normalized.length === 0
+          ? true
+          : [user.id, user.email, user.displayName]
+              .join(' ')
+              .toLowerCase()
+              .includes(normalized),
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, Math.max(1, Math.min(limit, 100)))
+      .map((user) => ({ ...user, platformRole: user.platformRole ?? 'USER' }))
+  }
+
   async getPasswordHash(userId: string): Promise<string | undefined> {
     return this.passwords.get(userId)
   }
