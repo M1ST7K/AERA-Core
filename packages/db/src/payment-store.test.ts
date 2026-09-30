@@ -94,12 +94,12 @@ afterAll(async () => {
 })
 
 describe('PostgreSQL payment persistence', () => {
-  it('loads annual base prices and monthly CRM add-on prices from migration 0017', async () => {
-    const annual = await billing.catalog(new Date('2026-09-29T12:00:00.000Z'), 'YEAR')
-    expect(annual.map(({ plan, price }) => [plan.code, price.amountMinor])).toEqual([
-      ['START', 2_990_000],
-      ['BUSINESS', 6_990_000],
-      ['PRO', 14_990_000],
+  it('loads approved monthly plan and paid CRM package prices from migration 0016', async () => {
+    const plans = await billing.catalog(new Date('2026-09-29T12:00:00.000Z'))
+    expect(plans.map(({ plan, price }) => [plan.code, price.amountMinor])).toEqual([
+      ['START', 299_000],
+      ['BUSINESS', 699_000],
+      ['PRO', 1_499_000],
     ])
 
     const addons = await billing.crmAddonCatalog(new Date('2026-09-29T12:00:00.000Z'))
@@ -107,9 +107,8 @@ describe('PostgreSQL payment persistence', () => {
       [1, 149_000],
       [3, 349_000],
       [5, 499_000],
-      [9, 799_000],
+      [10, 799_000],
     ])
-    expect(await billing.crmAddonCatalog(new Date('2026-09-29T12:00:00.000Z'), 'YEAR')).toEqual([])
   })
 
   it('claims checkout idempotently on workspace plus idempotency key', async () => {
@@ -247,10 +246,10 @@ describe('PostgreSQL payment persistence', () => {
       requestFingerprint: 'cross',
       planId: 'plan_start',
       planPriceId: 'price_start_rub_month_20260929',
-      crmAddonPriceId: null,
-      extraCrmSlots: 0 as const,
+      crmAddonPriceId: 'crm_addon_plus_1_rub_month_20260929',
+      extraCrmSlots: 1 as const,
       billingPeriod: 'MONTH' as const,
-      amountMinor: 299_000,
+      amountMinor: 448_000,
       currency: 'RUB' as const,
       provider: 'test',
       status: 'CREATED' as const,
@@ -274,7 +273,7 @@ describe('PostgreSQL payment persistence', () => {
         provider: 'test',
         providerPaymentId: 'provider_cross_payment',
         providerInvoiceId: null,
-        amountMinor: 299_000,
+        amountMinor: 448_000,
         currency: 'RUB',
         status: 'PROCESSING',
         refundedAmountMinor: 0,
