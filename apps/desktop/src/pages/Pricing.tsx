@@ -111,6 +111,15 @@ export function PricingPage() {
 
   const startBillingAction = async (planCode: 'START' | 'BUSINESS' | 'PRO') => {
     setError(null)
+    if (!billingActionAllowed) {
+      setError('billing.change.unavailableState')
+      return
+    }
+    if (checkoutCapacityTooLow) {
+      setError('billing.checkout.capacityTooLow')
+      return
+    }
+
     const actionFingerprint = JSON.stringify({
       kind: changingExisting ? 'change' : 'checkout',
       planCode,
@@ -124,14 +133,6 @@ export function PricingPage() {
       idempotencyKeys.current.set(actionFingerprint, idempotencyKey)
     }
     try {
-      if (!billingActionAllowed) {
-        setError('billing.change.unavailableState')
-        return
-      }
-      if (checkoutCapacityTooLow) {
-        setError('billing.checkout.capacityTooLow')
-        return
-      }
       if (changingExisting) {
         if (needsKeepSelection && keepIntegrationIds.length !== targetTotalCrmSlots) {
           setError('billing.change.keepRequired')
