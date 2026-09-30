@@ -87,6 +87,19 @@ beforeAll(async () => {
     status: 'TRIALING',
     at: new Date('2026-09-29T10:00:01.000Z'),
   })
+  await billingTwo.activatePaidSubscription({
+    workspaceId: 'payment_db_ws_2',
+    planId: 'plan_start',
+    planPriceId: 'price_start_rub_month_20260929',
+    crmAddonPriceId: null,
+    extraCrmSlots: 0,
+    providerCustomerId: 'payment_db_customer_2',
+    providerSubscriptionId: 'payment_db_provider_sub_2',
+    providerStateUpdatedAt: '2026-09-29T11:00:00.000Z',
+    currentPeriodStart: '2026-09-29T11:00:00.000Z',
+    currentPeriodEnd: '2026-10-29T11:00:00.000Z',
+    at: new Date('2026-09-29T11:00:00.000Z'),
+  })
 }, 60_000)
 
 afterAll(async () => {
@@ -367,6 +380,114 @@ describe('PostgreSQL payment persistence', () => {
         updatedAt: '2026-09-29T12:00:00.000Z',
       }),
     ).rejects.toThrow(/outside workspace/)
+  })
+
+  it('claims subscription changes idempotently and blocks a second pending change', async () => {
+    const first = {
+      id: 'db_change_1',
+      workspaceId: 'payment_db_ws_2',
+      subscriptionId: 'payment_db_sub_2',
+      idempotencyKey: 'db-change-one',
+      requestFingerprint: 'change-one',
+      mode: 'IMMEDIATE' as const,
+      status: 'REQUESTED' as const,
+      fromPlanPriceId: 'price_start_rub_month_20260929',
+      fromAddonPriceId: null,
+      fromTotalCrmSlots: 1,
+      targetPlanId: 'plan_business',
+      targetPlanPriceId: 'price_business_rub_month_20260929',
+      targetAddonPriceId: 'crm_addon_plus_1_rub_month_20260929',
+      targetExtraCrmSlots: 1 as const,
+      targetTotalCrmSlots: 2,
+      keepIntegrationIds: [] as string[],
+      provider: 'test',
+      providerChangeId: null,
+      effectiveAt: null,
+      createdAt: '2026-09-30T10:00:00.000Z',
+      updatedAt: '2026-09-30T10:00:00.000Z',
+      appliedAt: null,
+    }
+
+    expect((await payments.claimSubscriptionChange(first)).outcome).toBe('CREATED')
+    const replay = await payments.claimSubscriptionChange({
+      ...first,
+      id: 'db_change_replay',
+    })
+    expect(replay.outcome).toBe('EXISTING')
+    expect(replay.request.id).toBe('db_change_1')
+
+    const conflict = await payments.claimSubscriptionChange({
+      ...first,
+      id: 'db_change_2',
+      idempotencyKey: 'db-change-two',
+      requestFingerprint: 'change-two',
+    })
+    expect(conflict.outcome).toBe('OPEN_CONFLICT')
+    expect(conflict.request.id).toBe('db_change_1')
+
+    await payments.saveSubscriptionChange({
+      ...first,
+      status: 'FAILED',
+      updatedAt: '2026-09-30T10:00:01.000Z',
+    })
+    const afterFailure = await payments.claimSubscriptionChange({
+      ...first,
+      id: 'db_change_3',
+      idempotencyKey: 'db-change-three',
+      requestFingerprint: 'change-three',
+      createdAt: '2026-09-30T10:00:02.000Z',
+      updatedAt: '2026-09-30T10:00:02.000Z',
+    })
+    expect(afterFailure.outcome).toBe('CREATED')
+    await payments.saveSubscriptionChange({
+      ...afterFailure.request,
+      status: 'CANCELED',
+      updatedAt: '2026-09-30T10:00:03.000Z',
+    })
+  })
+
+  it('rejects subscription change price references that do not match the selected plan or CRM package', async () => {
+    const base = {
+      id: 'db_change_bad',
+      workspaceId: 'payment_db_ws_2',
+      subscriptionId: 'payment_db_sub_2',
+      idempotencyKey: 'db-change-bad',
+      requestFingerprint: 'change-bad',
+      mode: 'IMMEDIATE' as const,
+      status: 'REQUESTED' as const,
+      fromPlanPriceId: 'price_start_rub_month_20260929',
+      fromAddonPriceId: null,
+      fromTotalCrmSlots: 1,
+      targetPlanId: 'plan_business',
+      targetPlanPriceId: 'price_business_rub_month_20260929',
+      targetAddonPriceId: 'crm_addon_plus_1_rub_month_20260929',
+      targetExtraCrmSlots: 1 as const,
+      targetTotalCrmSlots: 2,
+      keepIntegrationIds: [] as string[],
+      provider: 'test',
+      providerChangeId: null,
+      effectiveAt: null,
+      createdAt: '2026-09-30T10:10:00.000Z',
+      updatedAt: '2026-09-30T10:10:00.000Z',
+      appliedAt: null,
+    }
+
+    await expect(
+      payments.claimSubscriptionChange({
+        ...base,
+        targetPlanPriceId: 'price_start_rub_month_20260929',
+      }),
+    ).rejects.toThrow(/Target plan price does not match target plan/)
+
+    await expect(
+      payments.claimSubscriptionChange({
+        ...base,
+        id: 'db_change_bad_addon',
+        idempotencyKey: 'db-change-bad-addon',
+        targetExtraCrmSlots: 3,
+        targetTotalCrmSlots: 4,
+      }),
+    ).rejects.toThrow(/Target CRM add-on price does not match selected capacity/)
   })
 
 })
