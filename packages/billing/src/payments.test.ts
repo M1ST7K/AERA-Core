@@ -1216,6 +1216,27 @@ describe('payment lifecycle', () => {
     })
     expect((await fixture.billing.paidConfiguration('ws_1'))?.crmItem.quantity).toBe(2)
 
+    await expect(
+      fixture.payments.handleWebhook(
+        fixture.provider.signedWebhook({
+          type: 'subscription.configuration_changed',
+          providerEventId: 'evt_downgrade_too_early',
+          workspaceId: 'ws_1',
+          changeRequestId: change.id,
+          providerSubscriptionId: 'provider_sub_start',
+          planId: 'plan_start',
+          planPriceId: 'price_start_rub_month_20260929',
+          crmAddonPriceId: null,
+          extraCrmSlots: 0,
+          currentPeriodStart: '2026-09-29T12:05:00.000Z',
+          currentPeriodEnd: '2026-10-29T12:05:00.000Z',
+          occurredAt: '2026-09-30T12:02:00.000Z',
+        }),
+        new Date('2026-09-30T12:02:01.000Z'),
+      ),
+    ).rejects.toMatchObject({ code: 'SUBSCRIPTION_CHANGE_NOT_ALLOWED' })
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.crmItem.quantity).toBe(2)
+
     await fixture.payments.handleWebhook(
       fixture.provider.signedWebhook({
         type: 'subscription.configuration_changed',
