@@ -749,29 +749,25 @@ export function createApp(options: ApiOptions) {
         id: plan.id,
         code: plan.code,
         name: plan.name,
-        prices: [
-          {
-            id: price.id,
-            currency: price.currency,
-            amountMinor: price.amountMinor,
-            billingPeriod: price.billingPeriod,
-            activeFrom: price.activeFrom,
-          },
-        ],
+        price: {
+          id: price.id,
+          currency: price.currency,
+          amountMinor: price.amountMinor,
+          billingPeriod: price.billingPeriod,
+          activeFrom: price.activeFrom,
+        },
       })),
       crmAddons: addons.map((price) => ({
         id: price.id,
         code: price.code,
-        extraSlots: price.extraSlots as 1 | 3 | 5 | 9,
-        prices: [
-          {
-            id: price.id,
-            currency: price.currency,
-            amountMinor: price.amountMinor,
-            billingPeriod: price.billingPeriod,
-            activeFrom: price.activeFrom,
-          },
-        ],
+        crmSlots: price.extraSlots as 1 | 3 | 5 | 10,
+        price: {
+          id: price.id,
+          currency: price.currency,
+          amountMinor: price.amountMinor,
+          billingPeriod: price.billingPeriod,
+          activeFrom: price.activeFrom,
+        },
       })),
     })
   })
