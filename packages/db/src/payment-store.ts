@@ -431,19 +431,48 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(s.subscriptions)
       .where(eq(s.subscriptions.id, request.subscriptionId))
       .limit(1)
-    if (!subscriptionRow || subscriptionRow.workspaceId !== request.workspaceId)
-      throw new Error('Subscription change parent is outside workspace')
+    if (
+      !subscriptionRow ||
+      subscriptionRow.workspaceId !== request.workspaceId ||
+      subscriptionRow.planId === null
+    )
+      throw new Error('Subscription change parent is outside workspace or has no paid plan')
+
+    const items = await this.db
+      .select({
+        type: s.subscriptionItems.type,
+        planPriceId: s.subscriptionItems.planPriceId,
+        addonPriceId: s.subscriptionItems.addonPriceId,
+        quantity: s.subscriptionItems.quantity,
+      })
+      .from(s.subscriptionItems)
+      .where(
+        and(
+          eq(s.subscriptionItems.workspaceId, request.workspaceId),
+          eq(s.subscriptionItems.subscriptionId, request.subscriptionId),
+        ),
+      )
+    const baseItem = items.find((item) => item.type === 'BASE_PLAN')
+    const crmItem = items.find((item) => item.type === 'CRM_SLOT')
+    if (
+      !baseItem ||
+      !crmItem ||
+      baseItem.planPriceId !== request.fromPlanPriceId ||
+      crmItem.addonPriceId !== request.fromAddonPriceId ||
+      crmItem.quantity !== request.fromTotalCrmSlots
+    )
+      throw new Error('Subscription change source snapshot does not match current configuration')
 
     const [fromPrice] = await this.db
-      .select({ planId: s.planPrices.planId })
+      .select({
+        planId: s.planPrices.planId,
+        billingPeriod: s.planPrices.billingPeriod,
+        currency: s.planPrices.currency,
+      })
       .from(s.planPrices)
       .where(eq(s.planPrices.id, request.fromPlanPriceId))
       .limit(1)
-    if (
-      !fromPrice ||
-      subscriptionRow.planId === null ||
-      fromPrice.planId !== subscriptionRow.planId
-    )
+    if (!fromPrice || fromPrice.planId !== subscriptionRow.planId)
       throw new Error('Subscription change source price does not match current plan')
 
     if (request.fromTotalCrmSlots === 1) {
@@ -453,20 +482,38 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       if (request.fromAddonPriceId === null)
         throw new Error('Paid source CRM capacity requires add-on price')
       const [fromAddon] = await this.db
-        .select({ extraSlots: s.crmAddonPrices.extraSlots })
+        .select({
+          extraSlots: s.crmAddonPrices.extraSlots,
+          billingPeriod: s.crmAddonPrices.billingPeriod,
+          currency: s.crmAddonPrices.currency,
+        })
         .from(s.crmAddonPrices)
         .where(eq(s.crmAddonPrices.id, request.fromAddonPriceId))
         .limit(1)
-      if (!fromAddon || fromAddon.extraSlots !== request.fromTotalCrmSlots - 1)
+      if (
+        !fromAddon ||
+        fromAddon.extraSlots !== request.fromTotalCrmSlots - 1 ||
+        fromAddon.billingPeriod !== fromPrice.billingPeriod ||
+        fromAddon.currency !== fromPrice.currency
+      )
         throw new Error('Subscription change source add-on does not match CRM capacity')
     }
 
     const [targetPrice] = await this.db
-      .select({ planId: s.planPrices.planId })
+      .select({
+        planId: s.planPrices.planId,
+        billingPeriod: s.planPrices.billingPeriod,
+        currency: s.planPrices.currency,
+      })
       .from(s.planPrices)
       .where(eq(s.planPrices.id, request.targetPlanPriceId))
       .limit(1)
-    if (!targetPrice || targetPrice.planId !== request.targetPlanId)
+    if (
+      !targetPrice ||
+      targetPrice.planId !== request.targetPlanId ||
+      targetPrice.billingPeriod !== fromPrice.billingPeriod ||
+      targetPrice.currency !== fromPrice.currency
+    )
       throw new Error('Subscription change target price does not match target plan')
 
     if (request.targetExtraCrmSlots === 0) {
@@ -476,16 +523,49 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       if (request.targetAddonPriceId === null)
         throw new Error('Paid target CRM capacity requires add-on price')
       const [targetAddon] = await this.db
-        .select({ extraSlots: s.crmAddonPrices.extraSlots })
+        .select({
+          extraSlots: s.crmAddonPrices.extraSlots,
+          billingPeriod: s.crmAddonPrices.billingPeriod,
+          currency: s.crmAddonPrices.currency,
+        })
         .from(s.crmAddonPrices)
         .where(eq(s.crmAddonPrices.id, request.targetAddonPriceId))
         .limit(1)
-      if (!targetAddon || targetAddon.extraSlots !== request.targetExtraCrmSlots)
+      if (
+        !targetAddon ||
+        targetAddon.extraSlots !== request.targetExtraCrmSlots ||
+        targetAddon.billingPeriod !== targetPrice.billingPeriod ||
+        targetAddon.currency !== targetPrice.currency
+      )
         throw new Error('Subscription change target add-on does not match CRM capacity')
     }
 
     if (request.targetTotalCrmSlots !== 1 + request.targetExtraCrmSlots)
       throw new Error('Subscription change target total CRM capacity is invalid')
+
+    const uniqueKeep = [...new Set(request.keepIntegrationIds)]
+    if (uniqueKeep.length !== request.keepIntegrationIds.length)
+      throw new Error('Subscription change keepIntegrationIds contains duplicates')
+    if (uniqueKeep.length > 0) {
+      const rows = await this.db
+        .select({
+          id: s.connections.id,
+          kind: s.connections.kind,
+          status: s.connections.status,
+        })
+        .from(s.connections)
+        .where(
+          and(
+            eq(s.connections.workspaceId, request.workspaceId),
+            inArray(s.connections.id, uniqueKeep),
+          ),
+        )
+      if (
+        rows.length !== uniqueKeep.length ||
+        rows.some((row) => row.kind !== 'business' || row.status === 'disconnected')
+      )
+        throw new Error('Subscription change keepIntegrationIds contains inactive CRM')
+    }
   }
 
   async claimSubscriptionChange(
