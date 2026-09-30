@@ -51,7 +51,7 @@ async function activateStartPlan(fixture: ReturnType<typeof setup>) {
   await startTrial(fixture.billing)
   const checkout = await fixture.payments.createCheckout({
     workspaceId: 'ws_1',
-    selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 1 },
+    selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
     idempotencyKey: 'activate-start',
     successUrl: 'https://app.aera.test/billing/result',
     cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
@@ -67,7 +67,7 @@ async function activateStartPlan(fixture: ReturnType<typeof setup>) {
       providerAttemptId: 'attempt_activate_start',
       providerInvoiceId: 'invoice_activate_start',
       documentUrl: null,
-      amountMinor: 448_000,
+      amountMinor: 299_000,
       currency: 'RUB',
       providerCustomerId: 'customer_start',
       providerSubscriptionId: 'provider_sub_start',
@@ -86,7 +86,7 @@ describe('payment lifecycle', () => {
 
     const checkout = await payments.createCheckout({
       workspaceId: 'ws_1',
-      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 1 },
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
       idempotencyKey: 'pre-trial-checkout',
       successUrl: 'https://app.aera.test/billing/result',
       cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
@@ -95,7 +95,7 @@ describe('payment lifecycle', () => {
 
     expect(checkout).toMatchObject({
       status: 'PROVIDER_PENDING',
-      amountMinor: 448_000,
+      amountMinor: 299_000,
     })
     expect((await billing.workspaceState('ws_1')).subscription).toMatchObject({
       status: 'NONE',
@@ -262,7 +262,7 @@ describe('payment lifecycle', () => {
     await startTrial(billing)
     const checkout = await payments.createCheckout({
       workspaceId: 'ws_1',
-      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 1 },
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
       idempotencyKey: 'amount-check',
       successUrl: 'https://app.aera.test/billing/result',
       cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
@@ -298,7 +298,7 @@ describe('payment lifecycle', () => {
     await startTrial(billing)
     const checkout = await payments.createCheckout({
       workspaceId: 'ws_1',
-      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 1 },
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
       idempotencyKey: 'late-failure',
       successUrl: 'https://app.aera.test/billing/result',
       cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
@@ -314,7 +314,7 @@ describe('payment lifecycle', () => {
         providerAttemptId: 'attempt_success',
         providerInvoiceId: null,
         documentUrl: null,
-        amountMinor: 448_000,
+        amountMinor: 299_000,
         currency: 'RUB',
         providerCustomerId: 'customer_1',
         providerSubscriptionId: 'provider_sub_1',
@@ -333,7 +333,7 @@ describe('payment lifecycle', () => {
         checkoutAttemptId: checkout.id,
         providerPaymentId: 'pay_late',
         providerAttemptId: 'attempt_failed_late',
-        amountMinor: 448_000,
+        amountMinor: 299_000,
         currency: 'RUB',
         failureCode: 'late',
         occurredAt: '2026-09-29T12:06:00.000Z',
@@ -379,7 +379,7 @@ describe('payment lifecycle', () => {
         checkoutAttemptId: null,
         providerPaymentId: 'pay_failed_renewal',
         providerAttemptId: 'attempt_failed_renewal',
-        amountMinor: 448_000,
+        amountMinor: 299_000,
         currency: 'RUB',
         failureCode: 'card_declined',
         occurredAt: '2026-10-29T12:05:00.000Z',
@@ -460,7 +460,7 @@ describe('payment lifecycle', () => {
         providerAttemptId: 'attempt_renewal',
         providerInvoiceId: 'invoice_renewal',
         documentUrl: null,
-        amountMinor: 448_000,
+        amountMinor: 299_000,
         currency: 'RUB',
         providerCustomerId: 'customer_start',
         providerSubscriptionId: 'provider_sub_start',
@@ -564,7 +564,7 @@ describe('payment lifecycle', () => {
         providerAttemptId: 'attempt_older_renewal',
         providerInvoiceId: 'invoice_older_renewal',
         documentUrl: null,
-        amountMinor: 448_000,
+        amountMinor: 299_000,
         currency: 'RUB',
         providerCustomerId: 'customer_start',
         providerSubscriptionId: 'provider_sub_start',
@@ -640,7 +640,7 @@ describe('payment lifecycle', () => {
         providerAttemptId: 'attempt_stale_renewal',
         providerInvoiceId: 'invoice_stale_renewal',
         documentUrl: null,
-        amountMinor: 448_000,
+        amountMinor: 299_000,
         currency: 'RUB',
         providerCustomerId: 'customer_start',
         providerSubscriptionId: 'provider_sub_start',
