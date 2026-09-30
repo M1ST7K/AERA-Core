@@ -266,7 +266,7 @@ export function PricingPage() {
                   !billingData?.providerConfigured ||
                   checkout.isPending ||
                   changePlan.isPending ||
-                  billingData?.pendingChange !== null ||
+                  billingData?.pendingChange != null ||
                   sameConfiguration ||
                   (needsKeepSelection && keepIntegrationIds.length !== targetTotalCrmSlots)
                 }
