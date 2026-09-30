@@ -379,6 +379,10 @@ export const ru = {
   'billing.pricing.includedOne': 'Итого после оплаты: 1 CRM',
   'billing.pricing.oneCrmIncluded': 'Одна CRM уже включена в базовую стоимость.',
   'billing.pricing.checkout': 'Перейти к оплате',
+  'billing.checkout.capacityTooLow':
+    'Сейчас подключено CRM: {used}. Выберите пакет минимум на {target} CRM или отключите лишние подключения перед оплатой.',
+  'billing.change.unavailableState':
+    'Сейчас изменить тариф нельзя. Сначала завершите восстановление оплаты или отмените запланированную отмену подписки.',
   'billing.pricing.serverTotal':
     'Итоговую сумму подтверждает сервер AERA по актуальным versioned prices. Приложение не передаёт доверенную сумму.',
 
