@@ -455,6 +455,10 @@ export class PaymentService {
       this.provider.key,
       event.providerPaymentId,
     )
+    const settledStatus =
+      existing?.status === 'REFUNDED' || existing?.status === 'PARTIALLY_REFUNDED'
+        ? existing.status
+        : 'SUCCEEDED'
     const payment: Payment = {
       id: existing?.id ?? this.ids.payment(),
       workspaceId: event.workspaceId,
@@ -465,7 +469,7 @@ export class PaymentService {
       providerInvoiceId: event.providerInvoiceId,
       amountMinor,
       currency: event.currency,
-      status: 'SUCCEEDED',
+      status: settledStatus,
       refundedAmountMinor: existing?.refundedAmountMinor ?? 0,
       documentUrl: event.documentUrl ?? existing?.documentUrl ?? null,
       createdAt: existing?.createdAt ?? event.occurredAt,
@@ -508,6 +512,23 @@ export class PaymentService {
     const current = (await this.billing.workspaceState(event.workspaceId)).subscription
     if (!current) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
     const staleLifecycle = providerEventIsStale(current, event.occurredAt)
+    const checkout = event.checkoutAttemptId
+      ? await this.repo.getCheckoutAttempt(event.workspaceId, event.checkoutAttemptId)
+      : null
+    if (event.checkoutAttemptId) {
+      if (
+        !checkout ||
+        checkout.provider !== this.provider.key ||
+        checkout.amountMinor !== event.amountMinor ||
+        checkout.currency !== event.currency
+      )
+        throw new PaymentConflictError('CHECKOUT_AMOUNT_MISMATCH')
+    } else {
+      const config = await this.billing.paidConfiguration(event.workspaceId)
+      if (!config || config.amountMinor !== event.amountMinor || event.currency !== 'RUB')
+        throw new PaymentConflictError('CHECKOUT_AMOUNT_MISMATCH')
+    }
+
     const existing = await this.repo.getPaymentByProviderId(
       this.provider.key,
       event.providerPaymentId,
@@ -550,9 +571,8 @@ export class PaymentService {
       createdAt: event.occurredAt,
     })
 
-    if (!alreadySettled && event.checkoutAttemptId) {
-      const checkout = await this.repo.getCheckoutAttempt(event.workspaceId, event.checkoutAttemptId)
-      if (checkout && checkout.status !== 'SUCCEEDED')
+    if (!alreadySettled && checkout) {
+      if (checkout.status !== 'SUCCEEDED')
         await this.repo.saveCheckoutAttempt({
           ...checkout,
           status: 'FAILED',
@@ -585,7 +605,16 @@ export class PaymentService {
       event.providerPaymentId,
     )
     if (!payment) throw new PaymentConflictError('PAYMENT_NOT_FOUND')
-    if (event.refundedAmountMinor < 0 || event.refundedAmountMinor > payment.amountMinor)
+    if (payment.status === 'REFUNDED' && event.refundedAmountMinor <= payment.refundedAmountMinor)
+      return
+    if (event.refundedAmountMinor < payment.refundedAmountMinor) return
+    if (
+      event.refundedAmountMinor < 0 ||
+      event.refundedAmountMinor > payment.amountMinor ||
+      (event.status === 'REFUNDED' && event.refundedAmountMinor !== payment.amountMinor) ||
+      (event.status === 'PARTIALLY_REFUNDED' &&
+        (event.refundedAmountMinor <= 0 || event.refundedAmountMinor >= payment.amountMinor))
+    )
       throw new PaymentConflictError('REFUND_AMOUNT_INVALID')
     await this.repo.savePayment({
       ...payment,
