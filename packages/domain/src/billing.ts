@@ -121,7 +121,10 @@ export const CANONICAL_MONTHLY_CRM_ADDON_PRICES_RUB = {
   UP_TO_10: 799_000,
 } as const satisfies Record<CrmAddonCode, number>
 
-export function priceIsActive(price: PlanPrice, at: Date): boolean {
+export function priceIsActive(
+  price: Pick<PlanPrice, 'activeFrom' | 'activeUntil'>,
+  at: Date,
+): boolean {
   const time = at.getTime()
   return (
     time >= Date.parse(price.activeFrom) &&
