@@ -1,4 +1,5 @@
 export type AuthUserStatus = 'ACTIVE' | 'BLOCKED' | 'DELETED'
+export type PlatformRole = 'USER' | 'ADMIN' | 'SUPPORT'
 
 export type AuthUser = {
   id: string
@@ -13,6 +14,8 @@ export type AuthUser = {
   timezone?: string
   emailVerifiedAt: string | null
   status: AuthUserStatus
+  /** Internal AERA authority. Missing legacy values must be treated as USER. */
+  platformRole?: PlatformRole
   createdAt: string
   updatedAt: string
   /** Deprecated compatibility marker; status is authoritative. */
@@ -107,6 +110,7 @@ export interface AuthStore {
   ensureUser(user: AuthUser): Promise<void>
   findUserByEmail(email: string): Promise<AuthUser | undefined>
   getUser(userId: string): Promise<AuthUser | undefined>
+  listUsers(query?: string, limit?: number): Promise<AuthUser[]>
   getPasswordHash(userId: string): Promise<string | undefined>
   updateUserProfile(
     userId: string,
