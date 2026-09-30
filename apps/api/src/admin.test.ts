@@ -512,4 +512,52 @@ describe('platform admin HTTP boundary', () => {
     expect(JSON.stringify(body)).not.toContain('must-not-leak')
   })
 
+
+  it('rejects temporary entitlement reductions', async () => {
+    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const adminSession = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    const headers = {
+      authorization: `Bearer ${adminSession.accessToken}`,
+      'content-type': 'application/json',
+    }
+
+    const disableBoolean = await boot.app.request(
+      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}/entitlements/temporary`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          key: 'exports.enabled',
+          value: false,
+          endsAt: '2026-10-10T10:00:00.000Z',
+          reason: 'Should not reduce customer access',
+        }),
+      },
+    )
+    expect(disableBoolean.status).toBe(409)
+    expect(await disableBoolean.json()).toMatchObject({
+      error: { code: 'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED' },
+    })
+
+    const lowerLimit = await boot.app.request(
+      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}/entitlements/temporary`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          key: 'history.days',
+          value: 1,
+          endsAt: '2026-10-10T10:00:00.000Z',
+          reason: 'Should not reduce customer history',
+        }),
+      },
+    )
+    expect(lowerLimit.status).toBe(409)
+    expect(await lowerLimit.json()).toMatchObject({
+      error: { code: 'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED' },
+    })
+  })
+
 })
