@@ -55,6 +55,7 @@ export interface PaymentRepository {
   ): Promise<{ outcome: 'CREATED' | 'EXISTING'; event: PaymentWebhookEvent }>
   saveWebhookEvent(event: PaymentWebhookEvent): Promise<void>
   getWebhookEventById(eventId: string): Promise<PaymentWebhookEvent | null>
+  listWebhookEvents(limit?: number): Promise<PaymentWebhookEvent[]>
 }
 
 export class PaymentConflictError extends Error {
@@ -606,6 +607,32 @@ export class PaymentService {
       })
       throw error
     }
+  }
+
+  async webhookHistory(
+    workspaceId: string,
+    limit = 50,
+  ): Promise<
+    Array<{
+      id: string
+      provider: string
+      providerEventId: string
+      type: string
+      status: PaymentWebhookEvent['status']
+      receivedAt: string
+      processedAt: string | null
+      error: string | null
+      attempts: number
+    }>
+  > {
+    const events = await this.repo.listWebhookEvents(Math.max(limit * 10, 100))
+    return events
+      .filter(
+        (event) =>
+          isPaymentProviderEvent(event.payload) && event.payload.workspaceId === workspaceId,
+      )
+      .slice(0, Math.max(1, Math.min(limit, 100)))
+      .map(({ payload: _payload, ...event }) => event)
   }
 
   async retryWebhook(
@@ -1163,6 +1190,12 @@ export function memoryPaymentRepository(): PaymentRepository {
     async getWebhookEventById(eventId) {
       const event = [...webhooks.values()].find((candidate) => candidate.id === eventId)
       return event ? structuredClone(event) : null
+    },
+    async listWebhookEvents(limit = 500) {
+      return [...webhooks.values()]
+        .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+        .slice(0, Math.max(1, Math.min(limit, 1000)))
+        .map((event) => structuredClone(event))
     },
   }
 }
