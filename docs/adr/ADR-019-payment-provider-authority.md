@@ -30,7 +30,7 @@ Phase 7 materializes these monthly price versions:
 - START / BUSINESS / PRO: 2,990 / 6,990 / 14,990 RUB;
 - CRM add-ons: +1 = 1,490 RUB, +3 = 3,490 RUB, +5 = 4,990 RUB, +9 = 7,990 RUB.
 
-The annual base-plan direction (12 months for the price of 10) was approved separately, but it is not materialized in the Phase 7 runtime. The current BillingPeriod remains MONTH, so this phase does not expose a partial or mixed-period yearly checkout before the annual catalog and Billing Center are implemented together.
+Annual billing is not approved by the Blueprint and is not materialized in the Phase 7 runtime. The current BillingPeriod remains MONTH, so this phase does not invent yearly prices or expose a partial mixed-period checkout.
 
 ### 2. Checkout is idempotent before contacting the provider
 
