@@ -8,7 +8,7 @@ import {
   type SessionRotation,
   type StoredSession,
 } from '@aera/auth'
-import { and, desc, eq, gt, isNull, ne, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gt, ilike, isNull, ne, or, type SQL } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -26,6 +26,7 @@ function toUser(row: typeof s.users.$inferSelect): AuthUser {
     timezone: row.timezone,
     emailVerifiedAt: isoOrNull(row.emailVerifiedAt),
     status: row.status,
+    platformRole: row.platformRole,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
     disabledAt: isoOrNull(row.disabledAt),
@@ -77,6 +78,26 @@ export class DrizzleAuthStore implements AuthStore {
   async getUser(userId: string): Promise<AuthUser | undefined> {
     const [row] = await this.db.select().from(s.users).where(eq(s.users.id, userId)).limit(1)
     return row ? toUser(row) : undefined
+  }
+
+  async listUsers(query = '', limit = 50): Promise<AuthUser[]> {
+    const normalized = query.trim()
+    const capped = Math.max(1, Math.min(limit, 100))
+    const rows = normalized
+      ? await this.db
+          .select()
+          .from(s.users)
+          .where(
+            or(
+              ilike(s.users.id, `%${normalized}%`),
+              ilike(s.users.email, `%${normalized}%`),
+              ilike(s.users.displayName, `%${normalized}%`),
+            ),
+          )
+          .orderBy(desc(s.users.createdAt))
+          .limit(capped)
+      : await this.db.select().from(s.users).orderBy(desc(s.users.createdAt)).limit(capped)
+    return rows.map(toUser)
   }
 
   async getPasswordHash(userId: string): Promise<string | undefined> {
