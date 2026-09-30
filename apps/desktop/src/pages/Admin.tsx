@@ -3,8 +3,8 @@ import type {
   AdminSearchDto,
   AdminUserDetailDto,
   AdminWorkspaceDetailDto,
-  EntitlementKey,
 } from '@aera/contracts'
+import type { EntitlementKey } from '@aera/domain'
 import { Card, EmptyState, Spinner } from '@aera/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type FormEvent } from 'react'
