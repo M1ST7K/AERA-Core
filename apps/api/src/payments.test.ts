@@ -453,4 +453,143 @@ describe('payment HTTP lifecycle', () => {
     expect(change.status).toBe(403)
   })
 
+  it('exposes Billing Center summary and owner-only pending plan changes', async () => {
+    const fixture = await paidFixture()
+    const checkoutResponse = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing/checkout`,
+      {
+        method: 'POST',
+        headers: { ...fixture.headers, 'idempotency-key': 'billing-ui-start' },
+        body: JSON.stringify({
+          planCode: 'START',
+          billingPeriod: 'MONTH',
+          addons: { crmSlots: 0 },
+        }),
+      },
+    )
+    const checkout = (await checkoutResponse.json()) as { id: string }
+    const paid = fixture.provider.signedWebhook({
+      type: 'payment.succeeded',
+      providerEventId: 'billing_ui_paid',
+      workspaceId: fixture.workspaceId,
+      checkoutAttemptId: checkout.id,
+      providerPaymentId: 'billing_ui_payment',
+      providerAttemptId: 'billing_ui_attempt',
+      providerInvoiceId: null,
+      documentUrl: null,
+      amountMinor: 299_000,
+      currency: 'RUB',
+      providerCustomerId: 'billing_ui_customer',
+      providerSubscriptionId: 'billing_ui_subscription',
+      periodStart: '2026-09-29T12:05:00.000Z',
+      periodEnd: '2026-10-29T12:05:00.000Z',
+      occurredAt: '2026-09-29T12:05:00.000Z',
+    })
+    expect(
+      (
+        await fixture.app.request('/v1/webhooks/payment-provider', {
+          method: 'POST',
+          headers: paid.headers as Record<string, string>,
+          body: paid.rawBody,
+        })
+      ).status,
+    ).toBe(200)
+
+    const before = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing`,
+      { headers: fixture.headers },
+    )
+    expect(before.status).toBe(200)
+    expect(await before.json()).toMatchObject({
+      providerConfigured: true,
+      currentPlan: { id: 'plan_start', code: 'START', name: 'Start' },
+      amountMinor: 299_000,
+      crm: { included: 1, purchasedTotal: 1, extraPurchased: 0, used: 0 },
+      pendingChange: null,
+    })
+
+    const change = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing/subscription/change-plan`,
+      {
+        method: 'POST',
+        headers: { ...fixture.headers, 'idempotency-key': 'billing-ui-upgrade' },
+        body: JSON.stringify({
+          planCode: 'BUSINESS',
+          billingPeriod: 'MONTH',
+          addons: { crmSlots: 1 },
+          keepIntegrationIds: [],
+        }),
+      },
+    )
+    expect(change.status).toBe(202)
+    expect(await change.json()).toMatchObject({
+      mode: 'IMMEDIATE',
+      status: 'PROVIDER_ACCEPTED',
+      targetPlanId: 'plan_business',
+      targetTotalCrmSlots: 2,
+    })
+
+    const pending = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing`,
+      { headers: fixture.headers },
+    )
+    expect(await pending.json()).toMatchObject({
+      currentPlan: { code: 'START' },
+      pendingChange: {
+        mode: 'IMMEDIATE',
+        targetPlanId: 'plan_business',
+        targetPlan: { id: 'plan_business', code: 'BUSINESS', name: 'Business' },
+        targetTotalCrmSlots: 2,
+      },
+    })
+
+    await fixture.auth.store.ensureUser({
+      id: 'billing_member',
+      email: 'billing-member@example.com',
+      displayName: 'Billing Member',
+      firstName: 'Billing',
+      lastName: 'Member',
+      emailVerifiedAt: '2026-09-29T10:00:00.000Z',
+      status: 'ACTIVE',
+      createdAt: '2026-09-29T10:00:00.000Z',
+      updatedAt: '2026-09-29T10:00:00.000Z',
+      disabledAt: null,
+    })
+    await fixture.runtime.store.addMembership({
+      workspaceId: fixture.workspaceId,
+      userId: 'billing_member',
+      role: 'member',
+    })
+    const memberSession = await fixture.auth.issueSession('billing_member', 'billing-ui-member')
+    const memberHeaders = {
+      authorization: `Bearer ${memberSession.accessToken}`,
+      'content-type': 'application/json',
+    }
+
+    expect(
+      (
+        await fixture.app.request(`/v1/workspaces/${fixture.workspaceId}/billing`, {
+          headers: memberHeaders,
+        })
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await fixture.app.request(
+          `/v1/workspaces/${fixture.workspaceId}/billing/subscription/change-plan`,
+          {
+            method: 'POST',
+            headers: { ...memberHeaders, 'idempotency-key': 'member-change' },
+            body: JSON.stringify({
+              planCode: 'PRO',
+              billingPeriod: 'MONTH',
+              addons: { crmSlots: 0 },
+              keepIntegrationIds: [],
+            }),
+          },
+        )
+      ).status,
+    ).toBe(403)
+  })
+
 })
