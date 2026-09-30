@@ -25,8 +25,14 @@ import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tra
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
+  AdminEntitlementRefreshDto,
+  AdminIntegrationDisableDto,
   AdminSearchDto,
+  AdminSyncRetryDto,
+  AdminTemporaryEntitlementDto,
+  AdminTrialExtensionDto,
   AdminWorkspaceDetailDto,
+  AdminWorkspaceStatusChangeDto,
   ApiErrorDto,
   AuthAcceptedDto,
   AuthConfigDto,
@@ -73,7 +79,9 @@ import type {
 } from '@aera/contracts'
 import {
   BILLING_PERIODS,
+  BOOLEAN_ENTITLEMENT_KEYS,
   CRM_EXTRA_SLOT_OPTIONS,
+  NUMBER_ENTITLEMENT_KEYS,
   PLAN_CODES,
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
@@ -83,6 +91,7 @@ import {
   trialSnapshot,
   workspacePermissionsForRole,
   workspaceRoleHasPermission,
+  type EntitlementKey,
   type Workspace,
   type WorkspacePermission,
   type WorkspaceRole,
@@ -562,6 +571,23 @@ export function createApp(options: ApiOptions) {
     return { ...user, platformRole: role }
   }
 
+  const adminReason = (body: Record<string, unknown>): string => {
+    const reason = stringField(body, 'reason', { max: 500 })?.trim() ?? ''
+    if (reason.length < 5)
+      throw new HttpError(400, 'ADMIN_REASON_REQUIRED', 'errors.validation', {
+        reason: 'TOO_SHORT',
+      })
+    return reason
+  }
+
+  const adminWorkspaceRepo = async (workspaceId: string): Promise<WorkspaceRepository> => {
+    try {
+      return await store.forWorkspace(workspaceId)
+    } catch {
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    }
+  }
+
   /** Membership + permission are resolved server-side; frontend guards are never security. */
   const access = async (
     c: Context<Env>,
@@ -795,6 +821,192 @@ export function createApp(options: ApiOptions) {
     const detail = await admin.workspace(c.req.param('workspaceId'))
     if (!detail) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     return c.json<AdminWorkspaceDetailDto>(detail)
+  })
+
+  app.post('/admin/workspaces/:workspaceId/status', async (c) => {
+    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const body = (await jsonObject(c)) as AdminWorkspaceStatusChangeDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const status = body['status']
+    if (status !== 'active' && status !== 'suspended')
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        status: 'INVALID',
+      })
+    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const before = await repo.getWorkspace()
+    if (before.isDemo)
+      throw new HttpError(409, 'DEMO_WORKSPACE_IMMUTABLE', 'errors.billingConflict')
+    const updated = await store.setWorkspaceStatus(repo.workspaceId, status)
+    if (!updated) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_WORKSPACE_STATUS_CHANGED',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at: now().toISOString(),
+      details: { previousStatus: before.status ?? 'active', status, reason },
+    })
+    return c.json({ workspaceId: repo.workspaceId, status })
+  })
+
+  app.post('/admin/workspaces/:workspaceId/trial/extend', async (c) => {
+    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const body = (await jsonObject(c)) as AdminTrialExtensionDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const endsAt = stringField(body, 'endsAt', { max: 64 })!
+    const parsed = Date.parse(endsAt)
+    if (!Number.isFinite(parsed) || parsed <= now().getTime())
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        endsAt: 'INVALID',
+      })
+    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const extended = await store.extendTrial(repo.workspaceId, new Date(parsed).toISOString())
+    if (!extended)
+      throw new HttpError(409, 'TRIAL_EXTENSION_NOT_ALLOWED', 'errors.billingConflict')
+    await billing.syncTrialSubscription({
+      workspaceId: repo.workspaceId,
+      trialStart: extended.startedAt,
+      trialEnd: extended.endsAt,
+      status: 'TRIALING',
+      at: now(),
+    })
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_TRIAL_EXTENDED',
+      targetType: 'trial',
+      targetId: extended.id,
+      at: now().toISOString(),
+      details: { endsAt: extended.endsAt, reason },
+    })
+    return c.json({ workspaceId: repo.workspaceId, trial: trialSnapshot(extended, now()) })
+  })
+
+  app.post('/admin/workspaces/:workspaceId/entitlements/temporary', async (c) => {
+    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const body = (await jsonObject(c)) as AdminTemporaryEntitlementDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const key = body['key']
+    const value = body['value']
+    const endsAtRaw = body['endsAt']
+    const validKey =
+      typeof key === 'string' &&
+      ([...BOOLEAN_ENTITLEMENT_KEYS, ...NUMBER_ENTITLEMENT_KEYS] as readonly string[]).includes(key)
+    const booleanKey =
+      typeof key === 'string' && (BOOLEAN_ENTITLEMENT_KEYS as readonly string[]).includes(key)
+    const numberKey =
+      typeof key === 'string' && (NUMBER_ENTITLEMENT_KEYS as readonly string[]).includes(key)
+    const endsAt = typeof endsAtRaw === 'string' ? new Date(endsAtRaw) : null
+    if (
+      !validKey ||
+      (booleanKey && typeof value !== 'boolean') ||
+      (numberKey && (typeof value !== 'number' || !Number.isFinite(value) || value < 0)) ||
+      !endsAt ||
+      !Number.isFinite(endsAt.getTime()) ||
+      endsAt.getTime() <= now().getTime()
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+
+    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const at = now()
+    const grant = await entitlements.grantManual({
+      id: `grant_admin_${randomUUID()}`,
+      workspaceId: repo.workspaceId,
+      key: key as EntitlementKey,
+      value: value as boolean | number,
+      sourceId: `admin:${operator.id}:${randomUUID()}`,
+      startsAt: at.toISOString(),
+      endsAt: endsAt.toISOString(),
+      createdAt: at.toISOString(),
+    })
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_ENTITLEMENT_GRANTED',
+      targetType: 'entitlement_grant',
+      targetId: grant.id,
+      at: at.toISOString(),
+      details: {
+        key: grant.key,
+        value: typeof grant.value === 'boolean' ? grant.value : grant.value,
+        endsAt: grant.endsAt,
+        reason,
+      },
+    })
+    return c.json({ grant, values: await entitlements.resolveValues(await repo.getWorkspace(), at) }, 201)
+  })
+
+  app.post('/admin/workspaces/:workspaceId/entitlements/refresh', async (c) => {
+    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const body = (await jsonObject(c)) as AdminEntitlementRefreshDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const effective = await resolvedEntitlements(repo)
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_ENTITLEMENTS_REFRESHED',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at: now().toISOString(),
+      details: { reason },
+    })
+    return c.json<EntitlementsDto>(effective)
+  })
+
+  app.post('/admin/workspaces/:workspaceId/integrations/:connectionId/retry-sync', async (c) => {
+    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const body = (await jsonObject(c)) as AdminSyncRetryDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(409, 'WORKSPACE_NOT_ACTIVE', 'errors.billingConflict')
+    const connection = await repo.getConnection(c.req.param('connectionId'))
+    if (!connection || connection.health.status === 'disconnected')
+      throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    if (!connection.capabilities.polling && !connection.capabilities.incrementalSync)
+      throw new HttpError(400, 'SYNC_NOT_SUPPORTED', 'errors.syncNotSupported')
+    const at = now().toISOString()
+    const { job, created } = await enqueueSyncJob(repo, {
+      id: `admin_sync_${randomUUID()}`,
+      connectionId: connection.id,
+      kind: 'incremental',
+      at,
+    })
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_SYNC_RETRIED',
+      targetType: 'connection',
+      targetId: connection.id,
+      at,
+      details: { jobId: job.id, coalesced: !created, reason },
+    })
+    if (created) options.onSyncEnqueued?.(repo.workspaceId)
+    return c.json({ jobId: job.id, state: job.state, coalesced: !created }, 202)
+  })
+
+  app.post('/admin/workspaces/:workspaceId/integrations/:connectionId/disable', async (c) => {
+    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const body = (await jsonObject(c)) as AdminIntegrationDisableDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const connection = await repo.getConnection(c.req.param('connectionId'))
+    if (!connection || connection.health.status === 'disconnected')
+      throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    await options.runtime.removeConnection(repo, connection.id, operator.id)
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_INTEGRATION_DISABLED',
+      targetType: 'connection',
+      targetId: connection.id,
+      at: now().toISOString(),
+      details: { reason },
+    })
+    return c.body(null, 204)
   })
 
   // Public synthetic fixture for the Universal REST wizard. It exposes no tenant data, secrets,
