@@ -35,7 +35,10 @@ export interface PaymentRepository {
   savePaymentAttempt(attempt: PaymentAttempt): Promise<void>
   claimSubscriptionChange(
     request: SubscriptionChangeRequest,
-  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; request: SubscriptionChangeRequest }>
+  ): Promise<{
+    outcome: 'CREATED' | 'EXISTING' | 'PENDING_CONFLICT'
+    request: SubscriptionChangeRequest
+  }>
   saveSubscriptionChange(request: SubscriptionChangeRequest): Promise<void>
   getSubscriptionChange(
     workspaceId: string,
@@ -360,6 +363,32 @@ export class PaymentService {
     const idempotencyKey = input.idempotencyKey.trim()
     if (!idempotencyKey) throw new PaymentValidationError('IDEMPOTENCY_KEY_REQUIRED')
 
+    const keep = [...new Set(input.keepIntegrationIds)]
+    const requestFingerprint = changeFingerprint(input.selection, keep)
+    const existing = await this.repo.getSubscriptionChangeByIdempotencyKey(
+      input.workspaceId,
+      idempotencyKey,
+    )
+    if (existing) {
+      if (existing.requestFingerprint !== requestFingerprint)
+        throw new PaymentConflictError('SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT')
+      if (existing.status !== 'REQUESTED') return changeResult(existing)
+
+      const current = await this.billing.paidConfiguration(input.workspaceId)
+      if (
+        !current ||
+        current.subscription.status !== 'ACTIVE' ||
+        !current.subscription.providerSubscriptionId
+      )
+        throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+      return this.openProviderSubscriptionChange(
+        existing,
+        current.subscription.providerSubscriptionId,
+        current.subscription.currentPeriodEnd,
+        input.at,
+      )
+    }
+
     const current = await this.billing.paidConfiguration(input.workspaceId)
     if (
       !current ||
@@ -380,9 +409,10 @@ export class PaymentService {
     const reducesPlan = targetRank < currentRank
     const reducesCrm = target.totalCrmSlots < current.crmItem.quantity
     const mode = reducesPlan || reducesCrm ? 'NEXT_PERIOD' : 'IMMEDIATE'
+    if (mode === 'NEXT_PERIOD' && current.subscription.currentPeriodEnd === null)
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
 
     const active = [...new Set(input.activeBusinessIntegrationIds)]
-    const keep = [...new Set(input.keepIntegrationIds)]
     if (keep.some((id) => !active.includes(id)))
       throw new PaymentValidationError('INVALID_KEEP_INTEGRATION_SELECTION')
     if (reducesCrm && active.length > target.totalCrmSlots) {
@@ -390,17 +420,6 @@ export class PaymentService {
         throw new PaymentValidationError('DOWNGRADE_KEEP_SELECTION_REQUIRED')
     } else if (keep.length > 0) {
       throw new PaymentValidationError('INVALID_KEEP_INTEGRATION_SELECTION')
-    }
-
-    const requestFingerprint = changeFingerprint(input.selection, keep)
-    const existing = await this.repo.getSubscriptionChangeByIdempotencyKey(
-      input.workspaceId,
-      idempotencyKey,
-    )
-    if (existing) {
-      if (existing.requestFingerprint !== requestFingerprint)
-        throw new PaymentConflictError('SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT')
-      return changeResult(existing)
     }
 
     const pendingChange = await this.repo.getPendingSubscriptionChange(input.workspaceId)
@@ -431,44 +450,66 @@ export class PaymentService {
       appliedAt: null,
     }
     const claim = await this.repo.claimSubscriptionChange(request)
+    if (claim.outcome === 'PENDING_CONFLICT')
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
     if (claim.request.requestFingerprint !== requestFingerprint)
       throw new PaymentConflictError('SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT')
-    if (claim.outcome === 'EXISTING') return changeResult(claim.request)
+    if (claim.outcome === 'EXISTING' && claim.request.status !== 'REQUESTED')
+      return changeResult(claim.request)
 
+    return this.openProviderSubscriptionChange(
+      claim.request,
+      current.subscription.providerSubscriptionId,
+      current.subscription.currentPeriodEnd,
+      input.at,
+    )
+  }
+
+  private async openProviderSubscriptionChange(
+    request: SubscriptionChangeRequest,
+    providerSubscriptionId: string,
+    currentPeriodEnd: string | null,
+    at: Date,
+  ): Promise<SubscriptionChangeResult> {
+    let providerResult: Awaited<ReturnType<PaymentProvider['changeSubscription']>>
     try {
-      const providerResult = await this.provider.changeSubscription({
+      // Provider adapters must make changeSubscription idempotent by changeRequestId.
+      providerResult = await this.provider.changeSubscription({
         changeRequestId: request.id,
-        providerSubscriptionId: current.subscription.providerSubscriptionId,
-        mode,
-        currentPeriodEnd: current.subscription.currentPeriodEnd,
+        providerSubscriptionId,
+        mode: request.mode,
+        currentPeriodEnd,
         target: {
-          planId: target.plan.id,
-          planPriceId: target.planPrice.id,
-          crmAddonPriceId: target.crmAddonPrice?.id ?? null,
-          extraCrmSlots: target.extraCrmSlots,
-          totalCrmSlots: target.totalCrmSlots,
+          planId: request.targetPlanId,
+          planPriceId: request.targetPlanPriceId,
+          crmAddonPriceId: request.targetAddonPriceId,
+          extraCrmSlots: request.targetExtraCrmSlots,
+          totalCrmSlots: request.targetTotalCrmSlots,
         },
-        keepIntegrationIds: keep,
+        keepIntegrationIds: request.keepIntegrationIds,
       })
-      const accepted: SubscriptionChangeRequest = {
-        ...request,
-        status: 'PROVIDER_ACCEPTED',
-        providerChangeId: providerResult.providerChangeId,
-        effectiveAt:
-          providerResult.effectiveAt ??
-          (mode === 'IMMEDIATE' ? input.at.toISOString() : current.subscription.currentPeriodEnd),
-        updatedAt: input.at.toISOString(),
-      }
-      await this.repo.saveSubscriptionChange(accepted)
-      return changeResult(accepted)
     } catch (error) {
       await this.repo.saveSubscriptionChange({
         ...request,
         status: 'FAILED',
-        updatedAt: input.at.toISOString(),
+        updatedAt: at.toISOString(),
       })
       throw error
     }
+
+    const accepted: SubscriptionChangeRequest = {
+      ...request,
+      status: 'PROVIDER_ACCEPTED',
+      providerChangeId: providerResult.providerChangeId,
+      effectiveAt:
+        providerResult.effectiveAt ??
+        (request.mode === 'IMMEDIATE' ? at.toISOString() : currentPeriodEnd),
+      updatedAt: at.toISOString(),
+    }
+    // A persistence failure here deliberately leaves REQUESTED durable state. Retrying the same
+    // idempotency key repeats the provider call with the same changeRequestId.
+    await this.repo.saveSubscriptionChange(accepted)
+    return changeResult(accepted)
   }
 
   async scheduleCancellation(workspaceId: string, at: Date): Promise<Subscription> {
@@ -1010,6 +1051,18 @@ export function memoryPaymentRepository(): PaymentRepository {
           outcome: 'EXISTING',
           request: structuredClone(subscriptionChanges.get(existingId)!),
         }
+
+      const pending = [...subscriptionChanges.values()].find(
+        (candidate) =>
+          candidate.workspaceId === request.workspaceId &&
+          (candidate.status === 'REQUESTED' || candidate.status === 'PROVIDER_ACCEPTED'),
+      )
+      if (pending)
+        return {
+          outcome: 'PENDING_CONFLICT',
+          request: structuredClone(pending),
+        }
+
       subscriptionChangeKeys.set(key, request.id)
       subscriptionChanges.set(request.id, structuredClone(request))
       return { outcome: 'CREATED', request: structuredClone(request) }
