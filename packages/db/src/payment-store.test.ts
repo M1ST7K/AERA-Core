@@ -490,4 +490,33 @@ describe('PostgreSQL payment persistence', () => {
     ).rejects.toThrow(/Target CRM add-on price does not match selected capacity/)
   })
 
+  it('rejects a plan-change source snapshot that does not match current subscription items', async () => {
+    await expect(
+      payments.claimSubscriptionChange({
+        id: 'db_change_bad_source',
+        workspaceId: 'payment_db_ws_2',
+        subscriptionId: 'payment_db_sub_2',
+        idempotencyKey: 'db-change-bad-source',
+        requestFingerprint: 'bad-source',
+        mode: 'IMMEDIATE',
+        status: 'REQUESTED',
+        fromPlanPriceId: 'price_start_rub_month_20260929',
+        fromAddonPriceId: 'crm_addon_plus_1_rub_month_20260929',
+        fromTotalCrmSlots: 2,
+        targetPlanId: 'plan_business',
+        targetPlanPriceId: 'price_business_rub_month_20260929',
+        targetAddonPriceId: null,
+        targetExtraCrmSlots: 0,
+        targetTotalCrmSlots: 1,
+        keepIntegrationIds: [],
+        provider: 'test',
+        providerChangeId: null,
+        effectiveAt: null,
+        createdAt: '2026-09-30T10:20:00.000Z',
+        updatedAt: '2026-09-30T10:20:00.000Z',
+        appliedAt: null,
+      }),
+    ).rejects.toThrow(/source snapshot does not match current items/)
+  })
+
 })
