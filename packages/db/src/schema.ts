@@ -433,7 +433,7 @@ export const crmAddonPrices = pgTable(
       t.billingPeriod,
       t.activeFrom,
     ),
-    check('crm_addon_prices_slots_range', sql`${t.extraSlots} >= 1 and ${t.extraSlots} <= 10`),
+    check('crm_addon_prices_slots_range', sql`${t.extraSlots} >= 1 and ${t.extraSlots} <= 9`),
     check('crm_addon_prices_amount_positive', sql`${t.amountMinor} > 0`),
     check(
       'crm_addon_prices_interval_valid',
@@ -502,8 +502,9 @@ export const subscriptionItems = pgTable(
             and ${t.quantity} = 1)
           or (${t.type} = 'CRM_SLOT'
             and ${t.planPriceId} is null
-            and ${t.quantity} in (1, 3, 5, 10)
-            and ${t.addonPriceId} is not null)`,
+            and ${t.quantity} <= 10
+            and ((${t.quantity} = 1 and ${t.addonPriceId} is null)
+              or (${t.quantity} > 1 and ${t.addonPriceId} is not null)))`,
     ),
   ],
 )
@@ -551,7 +552,7 @@ export const checkoutAttempts = pgTable(
     index('checkout_attempts_workspace_created_idx').on(t.workspaceId, t.createdAt),
     check(
       'checkout_attempts_extra_crm_slots_valid',
-      sql`${t.extraCrmSlots} in (1, 3, 5, 10)`,
+      sql`${t.extraCrmSlots} in (0, 1, 3, 5, 9)`,
     ),
     check('checkout_attempts_amount_positive', sql`${t.amountMinor} > 0`),
   ],
