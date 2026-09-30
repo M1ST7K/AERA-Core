@@ -54,6 +54,25 @@ export type BootstrapOptions = {
   billingResultUrl?: string
 }
 
+function paymentLifecycleHooks(runtime: IntegrationRuntime) {
+  return {
+    applyCrmSelection: async (
+      workspaceId: string,
+      keepIntegrationIds: readonly string[],
+    ): Promise<void> => {
+      const repo = await runtime.store.forWorkspace(workspaceId)
+      const keep = new Set(keepIntegrationIds)
+      const activeBusiness = (await repo.listConnections()).filter(
+        (connection) =>
+          connection.kind === 'business' && connection.health.status !== 'disconnected',
+      )
+      for (const connection of activeBusiness)
+        if (!keep.has(connection.id))
+          await runtime.removeConnection(repo, connection.id, 'system:billing')
+    },
+  }
+}
+
 /**
  * Local/demo composition: the fictional demo workspace is provisioned through the real
  * connector pipeline, and real accounts can be registered next to it.
@@ -104,8 +123,10 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       checkout: () => `checkout_${randomUUID()}`,
       payment: () => `payment_${randomUUID()}`,
       paymentAttempt: () => `payment_attempt_${randomUUID()}`,
+      subscriptionChange: () => `subscription_change_${randomUUID()}`,
       webhook: () => `payment_webhook_${randomUUID()}`,
     },
+    paymentLifecycleHooks(runtime),
   )
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
@@ -191,6 +212,7 @@ export async function bootstrapProductionApi(
     /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
     database?: { db: AeraDatabase; close: () => Promise<void> }
     authDelivery?: AuthDelivery
+    paymentProvider?: PaymentProvider
   } = {},
 ) {
   const now = options.now ?? (() => new Date())
@@ -214,13 +236,15 @@ export async function bootstrapProductionApi(
     billing,
     new DrizzlePaymentRepository(pg.db),
     entitlementRepo,
-    unconfiguredPaymentProvider,
+    options.paymentProvider ?? unconfiguredPaymentProvider,
     {
       checkout: () => `checkout_${randomUUID()}`,
       payment: () => `payment_${randomUUID()}`,
       paymentAttempt: () => `payment_attempt_${randomUUID()}`,
+      subscriptionChange: () => `subscription_change_${randomUUID()}`,
       webhook: () => `payment_webhook_${randomUUID()}`,
     },
+    paymentLifecycleHooks(runtime),
   )
   const authDelivery = options.authDelivery ?? new ResendAuthDelivery(config.auth.email)
   const auth = new AuthService(
