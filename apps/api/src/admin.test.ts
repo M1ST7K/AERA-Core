@@ -254,6 +254,7 @@ describe('platform admin HTTP boundary', () => {
     const audit = await (await boot.runtime.store.forWorkspace('ws_admin_actions')).listAudit()
     expect(audit.map((entry) => entry.action)).toEqual(
       expect.arrayContaining([
+        'ADMIN_ACTION_REQUESTED',
         'ADMIN_TRIAL_EXTENDED',
         'ADMIN_ENTITLEMENT_GRANTED',
         'ADMIN_ENTITLEMENTS_REFRESHED',
@@ -376,12 +377,82 @@ describe('platform admin HTTP boundary', () => {
     expect(audit).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
+          action: 'ADMIN_ACTION_REQUESTED',
+          targetId: 'webhook_missing',
+          details: expect.objectContaining({
+            operation: 'payment_webhook_retry',
+            reason: 'Retry known failed provider event',
+          }),
+        }),
+        expect.objectContaining({
           action: 'ADMIN_WEBHOOK_RETRIED',
           targetId: 'webhook_missing',
           details: expect.objectContaining({ outcome: 'failed', errorCode: 'WEBHOOK_NOT_FOUND' }),
         }),
       ]),
     )
+  })
+
+
+  it('rejects deleted workspace resurrection and fractional capacity grants', async () => {
+    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const adminSession = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    const headers = {
+      authorization: `Bearer ${adminSession.accessToken}`,
+      'content-type': 'application/json',
+    }
+    await boot.runtime.store.createWorkspace({
+      id: 'ws_deleted_admin',
+      name: 'Deleted Admin Case',
+      status: 'active',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: {
+        maxBusinessConnections: 3,
+        maxUsers: 5,
+        maxLocations: 3,
+        historyDays: 90,
+        aiEnabled: false,
+        advancedInsights: false,
+        exportEnabled: false,
+      },
+    })
+    await boot.runtime.store.setWorkspaceStatus('ws_deleted_admin', 'deleted')
+
+    const resurrect = await boot.app.request('/v1/admin/workspaces/ws_deleted_admin/status', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ status: 'active', reason: 'Attempt to restore deleted workspace' }),
+    })
+    expect(resurrect.status).toBe(409)
+    expect(await resurrect.json()).toMatchObject({
+      error: { code: 'DELETED_WORKSPACE_IMMUTABLE' },
+    })
+    expect((await boot.runtime.store.forWorkspace('ws_deleted_admin')).getWorkspace()).resolves.toMatchObject({
+      status: 'deleted',
+    })
+
+    const fractional = await boot.app.request(
+      '/v1/admin/workspaces/ws_deleted_admin/entitlements/temporary',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          key: 'team.maxMembers',
+          value: 2.5,
+          endsAt: '2026-10-10T10:00:00.000Z',
+          reason: 'Invalid fractional support capacity',
+        }),
+      },
+    )
+    expect(fractional.status).toBe(400)
+    expect(await fractional.json()).toMatchObject({
+      error: { code: 'VALIDATION_FAILED' },
+    })
   })
 
 })
