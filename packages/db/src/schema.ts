@@ -289,6 +289,32 @@ export const workspaceMemberships = pgTable(
   ],
 )
 
+export const workspaceInvites = pgTable(
+  'workspace_invites',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: workspaceRole('role').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: tstz('expires_at').notNull(),
+    acceptedAt: tstz('accepted_at'),
+    revokedAt: tstz('revoked_at'),
+    createdBy: text('created_by').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('workspace_invites_open_email_unique')
+      .on(t.workspaceId, t.email)
+      .where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null`),
+    index('workspace_invites_workspace_idx').on(t.workspaceId, t.createdAt),
+    index('workspace_invites_expiry_idx').on(t.expiresAt),
+    check('workspace_invites_role_valid', sql`${t.role} in ('admin', 'member')`),
+  ],
+)
+
 export const onboardingProgress = pgTable('onboarding_progress', {
   workspaceId: text('workspace_id')
     .primaryKey()
