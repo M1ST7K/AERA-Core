@@ -591,7 +591,7 @@ describe('payment lifecycle', () => {
         providerEventId: 'evt_full_refund',
         workspaceId: 'ws_1',
         providerPaymentId: 'pay_activate_start',
-        refundedAmountMinor: 448_000,
+        refundedAmountMinor: 299_000,
         status: 'REFUNDED',
         documentUrl: 'https://payments.aera.invalid/refund/2',
         occurredAt: '2026-10-01T12:00:00.000Z',
@@ -600,7 +600,7 @@ describe('payment lifecycle', () => {
     )
     expect((await fixture.payments.paymentHistory('ws_1'))[0]).toMatchObject({
       status: 'REFUNDED',
-      refundedAmountMinor: 448_000,
+      refundedAmountMinor: 299_000,
     })
     expect((await fixture.billing.workspaceState('ws_1')).subscription?.status).toBe('ACTIVE')
   })
