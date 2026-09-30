@@ -31,6 +31,7 @@ import type {
   AdminSyncRetryDto,
   AdminTemporaryEntitlementDto,
   AdminTrialExtensionDto,
+  AdminUserDetailDto,
   AdminWebhookRetryDto,
   AdminWorkspaceDetailDto,
   AdminWorkspaceStatusChangeDto,
@@ -819,6 +820,13 @@ export function createApp(options: ApiOptions) {
         q: query.length < 2 ? 'TOO_SHORT' : 'TOO_LONG',
       })
     return c.json<AdminSearchDto>(await admin.search(query))
+  })
+
+  app.get('/admin/users/:userId', async (c) => {
+    await requirePlatformRole(c, ['ADMIN', 'SUPPORT'])
+    const detail = await admin.user(c.req.param('userId'))
+    if (!detail) throw new HttpError(404, 'USER_NOT_FOUND', 'errors.notFound')
+    return c.json<AdminUserDetailDto>(detail)
   })
 
   app.get('/admin/workspaces/:workspaceId', async (c) => {
