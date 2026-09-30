@@ -90,6 +90,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
         planId: s.planPrices.planId,
         billingPeriod: s.planPrices.billingPeriod,
         currency: s.planPrices.currency,
+        amountMinor: s.planPrices.amountMinor,
       })
       .from(s.planPrices)
       .where(eq(s.planPrices.id, attempt.planPriceId))
@@ -102,19 +103,14 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     )
       throw new Error('Checkout base price does not match selected plan')
 
-    if (attempt.extraCrmSlots === 0) {
-      if (attempt.crmAddonPriceId !== null)
-        throw new Error('Checkout without extra CRM slots cannot reference add-on price')
-      return
-    }
-
     if (attempt.crmAddonPriceId === null)
-      throw new Error('Checkout with extra CRM slots requires add-on price')
+      throw new Error('Checkout requires a paid CRM package')
     const [addonRow] = await this.db
       .select({
         extraSlots: s.crmAddonPrices.extraSlots,
         billingPeriod: s.crmAddonPrices.billingPeriod,
         currency: s.crmAddonPrices.currency,
+        amountMinor: s.crmAddonPrices.amountMinor,
       })
       .from(s.crmAddonPrices)
       .where(eq(s.crmAddonPrices.id, attempt.crmAddonPriceId))
@@ -123,9 +119,10 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       !addonRow ||
       addonRow.extraSlots !== attempt.extraCrmSlots ||
       addonRow.billingPeriod !== attempt.billingPeriod ||
-      addonRow.currency !== attempt.currency
+      addonRow.currency !== attempt.currency ||
+      planPriceRow.amountMinor + addonRow.amountMinor !== attempt.amountMinor
     )
-      throw new Error('Checkout CRM add-on price does not match selected capacity')
+      throw new Error('Checkout CRM add-on price or trusted amount does not match selection')
   }
 
   private async assertPaymentReferences(value: Payment): Promise<void> {
@@ -142,6 +139,8 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .select({
         workspaceId: s.checkoutAttempts.workspaceId,
         subscriptionId: s.checkoutAttempts.subscriptionId,
+        amountMinor: s.checkoutAttempts.amountMinor,
+        currency: s.checkoutAttempts.currency,
       })
       .from(s.checkoutAttempts)
       .where(eq(s.checkoutAttempts.id, value.checkoutAttemptId))
@@ -149,9 +148,11 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     if (
       !checkoutRow ||
       checkoutRow.workspaceId !== value.workspaceId ||
-      checkoutRow.subscriptionId !== value.subscriptionId
+      checkoutRow.subscriptionId !== value.subscriptionId ||
+      checkoutRow.amountMinor !== value.amountMinor ||
+      checkoutRow.currency !== value.currency
     )
-      throw new Error('Payment checkout is outside subscription workspace')
+      throw new Error('Payment checkout is outside subscription workspace or amount snapshot')
   }
 
   async claimCheckoutAttempt(
@@ -272,6 +273,8 @@ export class DrizzlePaymentRepository implements PaymentRepository {
         id: s.payments.id,
         workspaceId: s.payments.workspaceId,
         subscriptionId: s.payments.subscriptionId,
+        amountMinor: s.payments.amountMinor,
+        currency: s.payments.currency,
       })
       .from(s.payments)
       .where(
@@ -284,7 +287,9 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     if (
       existing &&
       (existing.workspaceId !== value.workspaceId ||
-        existing.subscriptionId !== value.subscriptionId)
+        existing.subscriptionId !== value.subscriptionId ||
+        existing.amountMinor !== value.amountMinor ||
+        existing.currency !== value.currency)
     )
       throw new Error('Payment identity mutation rejected')
 
@@ -296,8 +301,6 @@ export class DrizzlePaymentRepository implements PaymentRepository {
         set: {
           checkoutAttemptId: value.checkoutAttemptId,
           providerInvoiceId: value.providerInvoiceId,
-          amountMinor: value.amountMinor,
-          currency: value.currency,
           status: value.status,
           refundedAmountMinor: value.refundedAmountMinor,
           documentUrl: value.documentUrl,
