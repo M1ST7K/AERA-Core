@@ -229,6 +229,20 @@ function validEvent(value: unknown): value is PaymentProviderEvent {
       stringOrNull(event['failureCode'])
     )
 
+  if (event['type'] === 'subscription.configuration_changed')
+    return (
+      typeof event['changeRequestId'] === 'string' &&
+      typeof event['providerSubscriptionId'] === 'string' &&
+      typeof event['planId'] === 'string' &&
+      typeof event['planPriceId'] === 'string' &&
+      stringOrNull(event['crmAddonPriceId']) &&
+      typeof event['extraCrmSlots'] === 'number' &&
+      Number.isInteger(event['extraCrmSlots']) &&
+      [0, 1, 3, 5, 9].includes(event['extraCrmSlots']) &&
+      validTimestamp(event['currentPeriodStart']) &&
+      validTimestamp(event['currentPeriodEnd'])
+    )
+
   if (event['type'] === 'subscription.status_changed')
     return (
       typeof event['providerSubscriptionId'] === 'string' &&
