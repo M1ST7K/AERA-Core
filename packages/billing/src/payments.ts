@@ -102,13 +102,17 @@ export type CheckoutResult = Pick<
   'id' | 'status' | 'amountMinor' | 'currency' | 'redirectUrl' | 'expiresAt'
 >
 
-function fingerprint(selection: CheckoutSelection): string {
+function fingerprint(
+  selection: CheckoutSelection,
+  keepIntegrationIds: readonly string[] = [],
+): string {
   return createHash('sha256')
     .update(
       JSON.stringify({
         planCode: selection.planCode,
         billingPeriod: selection.billingPeriod,
         extraCrmSlots: selection.extraCrmSlots,
+        keepIntegrationIds: [...keepIntegrationIds].sort(),
       }),
     )
     .digest('hex')
@@ -219,6 +223,8 @@ export class PaymentService {
     workspaceId: string
     selection: CheckoutSelection
     idempotencyKey: string
+    activeBusinessIntegrationIds?: readonly string[]
+    keepIntegrationIds?: readonly string[]
     successUrl: string
     cancelUrl: string
     at: Date
@@ -227,7 +233,8 @@ export class PaymentService {
     assertSelection(input.selection)
     const idempotencyKey = input.idempotencyKey.trim()
     if (!idempotencyKey) throw new PaymentValidationError('IDEMPOTENCY_KEY_REQUIRED')
-    const requestFingerprint = fingerprint(input.selection)
+    const keep = [...new Set(input.keepIntegrationIds ?? [])]
+    const requestFingerprint = fingerprint(input.selection, keep)
 
     const existing = await this.repo.getCheckoutAttemptByIdempotencyKey(
       input.workspaceId,
@@ -250,6 +257,16 @@ export class PaymentService {
       throw new PaymentConflictError('CHECKOUT_ALREADY_ACTIVE')
 
     const quote: CheckoutQuote = await this.billing.quoteCheckout(input.selection, input.at)
+    const active = [...new Set(input.activeBusinessIntegrationIds ?? [])]
+    if (keep.some((id) => !active.includes(id)))
+      throw new PaymentValidationError('INVALID_KEEP_INTEGRATION_SELECTION')
+    if (active.length > quote.totalCrmSlots) {
+      if (keep.length !== quote.totalCrmSlots)
+        throw new PaymentValidationError('DOWNGRADE_KEEP_SELECTION_REQUIRED')
+    } else if (keep.length > 0) {
+      throw new PaymentValidationError('INVALID_KEEP_INTEGRATION_SELECTION')
+    }
+
     const attempt: CheckoutAttempt = {
       id: this.ids.checkout(),
       workspaceId: input.workspaceId,
@@ -260,6 +277,7 @@ export class PaymentService {
       planPriceId: quote.planPrice.id,
       crmAddonPriceId: quote.crmAddonPrice?.id ?? null,
       extraCrmSlots: input.selection.extraCrmSlots,
+      keepIntegrationIds: keep,
       billingPeriod: quote.billingPeriod,
       amountMinor: quote.amountMinor,
       currency: quote.currency,
