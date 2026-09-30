@@ -113,7 +113,7 @@ export type PricingPlanDto = {
 export type PricingCrmAddonDto = {
   id: string
   code: 'PLUS_1' | 'PLUS_3' | 'PLUS_5' | 'UP_TO_10'
-  extraSlots: 1 | 3 | 5 | 9
+  crmSlots: 1 | 3 | 5 | 10
   prices: PricingPriceDto[]
 }
 
@@ -126,7 +126,7 @@ export type BillingCheckoutCreateDto = {
   planCode: PlanCode
   billingPeriod: BillingPeriod
   /** Extra paid CRM slots; every paid plan already includes one CRM. */
-  addons: { crmSlots: 0 | 1 | 3 | 5 | 9 }
+  addons: { crmSlots: 1 | 3 | 5 | 10 }
 }
 
 export type BillingCheckoutDto = {
