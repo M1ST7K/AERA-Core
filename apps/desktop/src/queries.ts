@@ -17,6 +17,54 @@ export function useEntitlements() {
   })
 }
 
+export function useBillingSummary() {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['billing-summary', workspace.id],
+    queryFn: () => api.billingSummary(workspace.id),
+    staleTime: 10_000,
+  })
+}
+
+export function useBillingPayments() {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['billing-payments', workspace.id],
+    queryFn: () => api.billingPayments(workspace.id),
+    staleTime: 10_000,
+  })
+}
+
+export function useCancelSubscription() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.cancelSubscription(workspace.id),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['billing-summary', workspace.id] }),
+        client.invalidateQueries({ queryKey: ['bootstrap'] }),
+        client.invalidateQueries({ queryKey: ['entitlements', workspace.id] }),
+      ])
+    },
+  })
+}
+
+export function useResumeSubscription() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.resumeSubscription(workspace.id),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['billing-summary', workspace.id] }),
+        client.invalidateQueries({ queryKey: ['bootstrap'] }),
+        client.invalidateQueries({ queryKey: ['entitlements', workspace.id] }),
+      ])
+    },
+  })
+}
+
 export function useOnboarding() {
   const { workspace } = useWorkspace()
   return useQuery({
