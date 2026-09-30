@@ -29,6 +29,7 @@ import {
   type WorkspaceInviteInput,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
+  type WorkspaceMembershipUpdate,
 } from '@aera/domain'
 
 /** Job states that still represent outstanding work for a connection. */
@@ -269,6 +270,12 @@ export interface TenantStore {
   addMembership(membership: WorkspaceMembershipInput): Promise<void>
   listMemberships(userId: string): Promise<WorkspaceMembership[]>
   listWorkspaceMemberships(workspaceId: string): Promise<WorkspaceMembership[]>
+  updateWorkspaceMembership(
+    workspaceId: string,
+    userId: string,
+    patch: WorkspaceMembershipUpdate,
+  ): Promise<WorkspaceMembership | undefined>
+  removeWorkspaceMembership(workspaceId: string, userId: string): Promise<boolean>
   createWorkspaceInvite(
     invite: WorkspaceInviteInput,
   ): Promise<{ outcome: 'CREATED' | 'EXISTING'; invite: WorkspaceInvite }>
@@ -404,6 +411,39 @@ export class MemoryTenantStore implements TenantStore {
     return this.memberships
       .filter((membership) => membership.workspaceId === workspaceId)
       .map((membership) => ({ ...membership }))
+  }
+
+  async updateWorkspaceMembership(
+    workspaceId: string,
+    userId: string,
+    patch: WorkspaceMembershipUpdate,
+  ): Promise<WorkspaceMembership | undefined> {
+    const index = this.memberships.findIndex(
+      (membership) => membership.workspaceId === workspaceId && membership.userId === userId,
+    )
+    if (index === -1) return undefined
+    const current = this.memberships[index]!
+    if (current.role === 'owner') return undefined
+    const updated: WorkspaceMembership = {
+      ...current,
+      ...(patch.role !== undefined ? { role: patch.role } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      joinedAt:
+        patch.status === 'active' && current.joinedAt === null
+          ? new Date().toISOString()
+          : current.joinedAt,
+    }
+    this.memberships[index] = updated
+    return { ...updated }
+  }
+
+  async removeWorkspaceMembership(workspaceId: string, userId: string): Promise<boolean> {
+    const index = this.memberships.findIndex(
+      (membership) => membership.workspaceId === workspaceId && membership.userId === userId,
+    )
+    if (index === -1 || this.memberships[index]!.role === 'owner') return false
+    this.memberships.splice(index, 1)
+    return true
   }
 
   async createWorkspaceInvite(
