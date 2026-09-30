@@ -5,6 +5,8 @@ import { MemoryTenantStore } from '@aera/ingestion'
 import { describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 
+const ADMIN_NOW = () => new Date('2026-09-30T10:00:00.000Z')
+
 describe('platform admin HTTP boundary', () => {
   it('does not mask unexpected storage failures as workspace 404s', async () => {
     class FailingAdminStore extends MemoryTenantStore {
@@ -16,6 +18,7 @@ describe('platform admin HTTP boundary', () => {
     }
 
     const boot = await bootstrapDemoApi({
+      now: ADMIN_NOW,
       corsOrigins: [],
       store: new FailingAdminStore(),
     })
@@ -41,7 +44,7 @@ describe('platform admin HTTP boundary', () => {
 
   it('ignores client-supplied platform role during public registration', async () => {
     const delivery = new MemoryAuthDelivery()
-    const boot = await bootstrapDemoApi({ corsOrigins: [], authDelivery: delivery })
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [], authDelivery: delivery })
     const response = await boot.app.request('/v1/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -68,7 +71,7 @@ describe('platform admin HTTP boundary', () => {
 
   it('keeps public registration at platform USER and denies customer access to /admin', async () => {
     const delivery = new MemoryAuthDelivery()
-    const boot = await bootstrapDemoApi({ corsOrigins: [], authDelivery: delivery })
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [], authDelivery: delivery })
     const registered = await boot.auth.register(
       {
         email: 'customer-owner@example.com',
@@ -111,7 +114,7 @@ describe('platform admin HTTP boundary', () => {
   })
 
   it('lets ADMIN search users/workspaces/integrations and inspect a workspace without secrets', async () => {
-    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const session = (await (
       await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
     ).json()) as AuthSessionDto
@@ -158,8 +161,8 @@ describe('platform admin HTTP boundary', () => {
   })
 
   it('allows SUPPORT to use read-only admin inspection without workspace membership', async () => {
-    const boot = await bootstrapDemoApi({ corsOrigins: [] })
-    const at = new Date().toISOString()
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
+    const at = ADMIN_NOW().toISOString()
     await boot.auth.store.ensureUser({
       id: 'support_operator',
       email: 'support@aera.invalid',
@@ -184,7 +187,7 @@ describe('platform admin HTTP boundary', () => {
   })
 
   it('rejects unbounded or meaningless admin search queries', async () => {
-    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const session = (await (
       await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
     ).json()) as AuthSessionDto
@@ -200,7 +203,7 @@ describe('platform admin HTTP boundary', () => {
   })
 
   it('executes audited ADMIN-only workspace support actions with an explicit reason', async () => {
-    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const adminSession = (await (
       await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
     ).json()) as AuthSessionDto
@@ -370,8 +373,8 @@ describe('platform admin HTTP boundary', () => {
   })
 
   it('keeps SUPPORT read-only and requires a meaningful reason for ADMIN mutations', async () => {
-    const boot = await bootstrapDemoApi({ corsOrigins: [] })
-    const at = new Date().toISOString()
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
+    const at = ADMIN_NOW().toISOString()
     await boot.auth.store.ensureUser({
       id: 'readonly_support',
       email: 'readonly-support@aera.invalid',
@@ -420,7 +423,7 @@ describe('platform admin HTTP boundary', () => {
   })
 
   it('retries sync and disables an integration through explicit audited admin actions', async () => {
-    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const adminSession = (await (
       await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
     ).json()) as AuthSessionDto
@@ -461,7 +464,7 @@ describe('platform admin HTTP boundary', () => {
   })
 
   it('audits a failed webhook replay request without fabricating provider input', async () => {
-    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const adminSession = (await (
       await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
     ).json()) as AuthSessionDto
@@ -500,7 +503,7 @@ describe('platform admin HTTP boundary', () => {
 
 
   it('rejects deleted workspace resurrection and fractional capacity grants', async () => {
-    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const adminSession = (await (
       await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
     ).json()) as AuthSessionDto
@@ -562,7 +565,7 @@ describe('platform admin HTTP boundary', () => {
 
 
   it('redacts secret-like workspace audit detail keys from support read models', async () => {
-    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const adminSession = (await (
       await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
     ).json()) as AuthSessionDto
@@ -594,7 +597,7 @@ describe('platform admin HTTP boundary', () => {
 
 
   it('rejects temporary entitlement reductions', async () => {
-    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const adminSession = (await (
       await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
     ).json()) as AuthSessionDto
