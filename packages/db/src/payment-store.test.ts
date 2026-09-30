@@ -135,6 +135,11 @@ describe('PostgreSQL payment persistence', () => {
       updatedAt: '2026-09-29T11:30:00.000Z',
     })
     expect(claimed.outcome).toBe('CREATED')
+    await payments.saveCheckoutAttempt({
+      ...claimed.attempt,
+      status: 'FAILED',
+      updatedAt: '2026-09-29T11:30:01.000Z',
+    })
   })
 
   it('claims checkout idempotently on workspace plus idempotency key', async () => {
