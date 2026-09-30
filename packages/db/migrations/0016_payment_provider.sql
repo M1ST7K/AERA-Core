@@ -78,9 +78,9 @@ CHECK (
   or
   ("type" = 'CRM_SLOT'
     and "plan_price_id" is null
-    and "quantity" <= 10
+    and "quantity" in (1, 2, 4, 6, 10)
     and (("quantity" = 1 and "addon_price_id" is null)
-      or ("quantity" > 1 and "addon_price_id" is not null)))
+      or ("quantity" in (2, 4, 6, 10) and "addon_price_id" is not null)))
 );
 --> statement-breakpoint
 
@@ -139,6 +139,10 @@ ON "checkout_attempts" USING btree ("workspace_id", "idempotency_key");
 --> statement-breakpoint
 CREATE UNIQUE INDEX "checkout_attempts_provider_session_unique"
 ON "checkout_attempts" USING btree ("provider", "provider_session_id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "checkout_attempts_workspace_open_unique"
+ON "checkout_attempts" USING btree ("workspace_id")
+WHERE "status" in ('CREATED', 'PROVIDER_PENDING');
 --> statement-breakpoint
 CREATE INDEX "checkout_attempts_workspace_created_idx"
 ON "checkout_attempts" USING btree ("workspace_id", "created_at");
@@ -248,4 +252,4 @@ VALUES
   ('crm_addon_plus_1_rub_month_20260929', 'PLUS_1', 1, 'RUB', 149000, 'MONTH', '2026-09-29T00:00:00.000Z'),
   ('crm_addon_plus_3_rub_month_20260929', 'PLUS_3', 3, 'RUB', 349000, 'MONTH', '2026-09-29T00:00:00.000Z'),
   ('crm_addon_plus_5_rub_month_20260929', 'PLUS_5', 5, 'RUB', 499000, 'MONTH', '2026-09-29T00:00:00.000Z'),
-  ('crm_addon_up_to_10_rub_month_20260929', 'UP_TO_10', 9, 'RUB', 799000, 'MONTH', '2026-09-29T00:00:00.000Z');
+  ('crm_addon_up_to_10_rub_month_20260929', 'UP_TO_10', 10, 'RUB', 799000, 'MONTH', '2026-09-29T00:00:00.000Z');
