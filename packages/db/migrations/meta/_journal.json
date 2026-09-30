@@ -118,7 +118,14 @@
       "idx": 16,
       "version": "7",
       "when": 1790715600000,
-      "tag": "0016_payment_provider",
+      "tag": "0016_billing_period_year",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1790719200000,
+      "tag": "0017_payment_provider",
       "breakpoints": true
     }
   ]
