@@ -88,4 +88,20 @@ export class DrizzleEntitlementRepository implements EntitlementRepository {
         },
       })
   }
+  async expireGrant(id: string, workspaceId: string, endsAt: string): Promise<void> {
+    const [existing] = await this.db
+      .select({ workspaceId: s.entitlementGrants.workspaceId })
+      .from(s.entitlementGrants)
+      .where(eq(s.entitlementGrants.id, id))
+      .limit(1)
+    if (!existing) return
+    if (existing.workspaceId !== workspaceId)
+      throw new Error('Entitlement grant expiry outside workspace rejected')
+
+    await this.db
+      .update(s.entitlementGrants)
+      .set({ endsAt })
+      .where(eq(s.entitlementGrants.id, id))
+  }
+
 }

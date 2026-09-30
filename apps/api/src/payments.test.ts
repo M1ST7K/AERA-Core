@@ -73,6 +73,27 @@ async function paidFixture() {
 }
 
 describe('payment HTTP lifecycle', () => {
+  it('allows Idempotency-Key in checkout CORS preflight', async () => {
+    const boot = await bootstrapDemoApi({
+      corsOrigins: ['https://app.aera.test'],
+      paymentProvider: new TestPaymentProvider('api-payment-secret'),
+      billingResultUrl: 'https://app.aera.test/billing/result',
+    })
+    const response = await boot.app.request('/v1/workspaces/ws_1/billing/checkout', {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'https://app.aera.test',
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'authorization,content-type,idempotency-key',
+      },
+    })
+
+    expect(response.status).toBe(204)
+    expect(response.headers.get('access-control-allow-headers')?.toLowerCase()).toContain(
+      'idempotency-key',
+    )
+  })
+
   it('does not activate from checkout/result and activates only after verified webhook', async () => {
     const fixture = await paidFixture()
     const checkoutResponse = await fixture.app.request(

@@ -96,6 +96,9 @@ describe('billing foundation domain', () => {
     expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 4)).not.toThrow()
     expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 6)).not.toThrow()
     expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 10)).not.toThrow()
+    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 3)).toThrow()
+    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 5)).toThrow()
+    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 9)).toThrow()
     expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 11)).toThrow()
   })
 
