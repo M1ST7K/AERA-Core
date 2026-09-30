@@ -123,7 +123,12 @@ describe('billing foundation service', () => {
     expect(slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(3)
 
     slots = await service.reconcileCrmSlots({
-      item: { ...item, quantity: 1, updatedAt: '2026-09-29T13:00:00.000Z' },
+      item: {
+        ...item,
+        addonPriceId: 'crm_addon_plus_1_test',
+        quantity: 1,
+        updatedAt: '2026-09-29T13:00:00.000Z',
+      },
       at: new Date('2026-09-29T13:00:00.000Z'),
     })
     expect(slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(1)
@@ -143,8 +148,8 @@ describe('billing foundation service', () => {
       subscriptionId: 'sub_1',
       type: 'CRM_SLOT',
       planPriceId: null,
-      addonPriceId: 'crm_addon_plus_1_test',
-      quantity: 2,
+      addonPriceId: 'crm_addon_plus_3_test',
+      quantity: 3,
       createdAt: '2026-09-29T12:00:00.000Z',
       updatedAt: '2026-09-29T12:00:00.000Z',
     }
@@ -158,12 +163,17 @@ describe('billing foundation service', () => {
 
     await expect(
       service.reconcileCrmSlots({
-        item: { ...item, quantity: 1, updatedAt: '2026-09-29T13:00:00.000Z' },
+        item: {
+          ...item,
+          addonPriceId: 'crm_addon_plus_1_test',
+          quantity: 1,
+          updatedAt: '2026-09-29T13:00:00.000Z',
+        },
         at: new Date('2026-09-29T13:00:00.000Z'),
       }),
     ).rejects.toThrow(/below occupied integrations/)
 
-    expect((await repo.listSubscriptionItems('ws_1'))[0]?.quantity).toBe(2)
+    expect((await repo.listSubscriptionItems('ws_1'))[0]?.quantity).toBe(3)
   })
 
   it('fake provider cannot claim payment success', () => {
