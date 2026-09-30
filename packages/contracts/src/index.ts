@@ -361,6 +361,16 @@ export type TeamInviteDto = {
 export type TeamDto = {
   members: TeamMemberDto[]
   invites: TeamInviteDto[]
+  capacity: {
+    used: number
+    pending: number
+    max: number
+  }
+}
+
+export type UpdateTeamMemberDto = {
+  role?: 'admin' | 'member'
+  status?: 'active' | 'suspended'
 }
 
 export type CreateWorkspaceInviteDto = {
