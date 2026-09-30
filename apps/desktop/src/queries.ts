@@ -42,12 +42,12 @@ export function useCreateBillingCheckout() {
   })
 }
 
-export function useBillingCheckoutStatus(checkoutId: string | null) {
+export function useBillingCheckoutStatus(checkoutId: string | null, enabled = true) {
   const { workspace } = useWorkspace()
   return useQuery({
     queryKey: ['billing-checkout', workspace.id, checkoutId],
     queryFn: () => api.billingCheckoutStatus(workspace.id, checkoutId!),
-    enabled: checkoutId !== null,
+    enabled: enabled && checkoutId !== null,
     refetchInterval: (query) => {
       const status = query.state.data?.status
       return status === 'PROVIDER_PENDING' || status === 'CREATED' ? 2_000 : false
