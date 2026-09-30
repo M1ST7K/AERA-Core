@@ -344,6 +344,7 @@ function userDto(user: AuthUser) {
     timezone: user.timezone ?? 'Europe/Moscow',
     emailVerifiedAt: user.emailVerifiedAt,
     status: user.status,
+    platformRole: user.platformRole ?? 'USER',
   } as const
 }
 
@@ -1337,6 +1338,7 @@ export function createApp(options: ApiOptions) {
             lastName: null,
             emailVerifiedAt: null,
             status: 'ACTIVE',
+            platformRole: 'USER',
           },
       workspaces,
     })
