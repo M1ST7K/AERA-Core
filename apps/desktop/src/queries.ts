@@ -65,11 +65,12 @@ export function useBillingSummary(enabled = true) {
   })
 }
 
-export function useBillingPayments() {
+export function useBillingPayments(enabled = true) {
   const { workspace } = useWorkspace()
   return useQuery({
     queryKey: ['billing-payments', workspace.id],
     queryFn: () => api.billingPayments(workspace.id),
+    enabled,
     staleTime: 10_000,
   })
 }
