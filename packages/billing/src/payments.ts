@@ -376,6 +376,9 @@ export class PaymentService {
       return changeResult(existing)
     }
 
+    const pendingChange = await this.repo.getPendingSubscriptionChange(input.workspaceId)
+    if (pendingChange) throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+
     const request: SubscriptionChangeRequest = {
       id: this.ids.subscriptionChange(),
       workspaceId: input.workspaceId,
