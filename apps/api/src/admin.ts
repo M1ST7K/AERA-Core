@@ -395,7 +395,6 @@ export class AdminReadService {
         currency: payment.currency,
         status: payment.status,
         refundedAmountMinor: payment.refundedAmountMinor,
-        documentUrl: payment.documentUrl,
         createdAt: payment.createdAt,
         paidAt: payment.paidAt,
         failedAt: payment.failedAt,
