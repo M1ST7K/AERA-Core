@@ -85,7 +85,8 @@ export class PaymentValidationError extends Error {
       | 'IDEMPOTENCY_KEY_REQUIRED'
       | 'INVALID_PROVIDER_EVENT'
       | 'DOWNGRADE_KEEP_SELECTION_REQUIRED'
-      | 'INVALID_KEEP_INTEGRATION_SELECTION',
+      | 'INVALID_KEEP_INTEGRATION_SELECTION'
+      | 'CHECKOUT_CAPACITY_BELOW_USAGE',
   ) {
     super(code)
     this.name = 'PaymentValidationError'
@@ -206,6 +207,7 @@ export class PaymentService {
     },
     private readonly hooks: {
       applyCrmSelection?: (workspaceId: string, keepIntegrationIds: readonly string[]) => Promise<void>
+      currentCrmUsage?: (workspaceId: string) => Promise<number>
     } = {},
   ) {}
 
@@ -248,6 +250,12 @@ export class PaymentService {
       throw new PaymentConflictError('CHECKOUT_ALREADY_ACTIVE')
 
     const quote: CheckoutQuote = await this.billing.quoteCheckout(input.selection, input.at)
+    const currentCrmUsage = this.hooks.currentCrmUsage
+      ? await this.hooks.currentCrmUsage(input.workspaceId)
+      : 0
+    if (currentCrmUsage > quote.totalCrmSlots)
+      throw new PaymentValidationError('CHECKOUT_CAPACITY_BELOW_USAGE')
+
     const attempt: CheckoutAttempt = {
       id: this.ids.checkout(),
       workspaceId: input.workspaceId,
