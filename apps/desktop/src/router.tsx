@@ -38,6 +38,22 @@ const ConnectionDetailPage = lazyRouteComponent(
   'ConnectionDetailPage',
 )
 const SettingsPage = lazyRouteComponent(() => import('./pages/Settings'), 'SettingsPage')
+const ProfileSettingsPage = lazyRouteComponent(
+  () => import('./pages/ProfileSettings'),
+  'ProfileSettingsPage',
+)
+const SecuritySettingsPage = lazyRouteComponent(
+  () => import('./pages/SecuritySettings'),
+  'SecuritySettingsPage',
+)
+const CompanySettingsPage = lazyRouteComponent(
+  () => import('./pages/CompanySettings'),
+  'CompanySettingsPage',
+)
+const TeamSettingsPage = lazyRouteComponent(
+  () => import('./pages/TeamSettings'),
+  'TeamSettingsPage',
+)
 const PricingPage = lazyRouteComponent(() => import('./pages/Pricing'), 'PricingPage')
 const BillingPage = lazyRouteComponent(() => import('./pages/Billing'), 'BillingPage')
 const BillingHistoryPage = lazyRouteComponent(
@@ -470,6 +486,10 @@ const routeTree = rootRoute.addChildren([
   connectionRoute,
   createRoute({ getParentRoute, path: '/pricing', component: PricingPage }),
   createRoute({ getParentRoute, path: '/billing/result', component: BillingResultRoute }),
+  createRoute({ getParentRoute, path: '/settings/profile', component: ProfileSettingsPage }),
+  createRoute({ getParentRoute, path: '/settings/security', component: SecuritySettingsPage }),
+  createRoute({ getParentRoute, path: '/settings/company', component: CompanySettingsPage }),
+  createRoute({ getParentRoute, path: '/settings/team', component: TeamSettingsPage }),
   createRoute({ getParentRoute, path: '/settings/billing', component: BillingCenterRoute }),
   createRoute({
     getParentRoute,
