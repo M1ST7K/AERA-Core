@@ -375,6 +375,8 @@ export const ru = {
   'billing.change.keepBody':
     'Сейчас подключено {current} CRM, после изменения будет доступно {target}. Выберите подключения, которые должны остаться активными.',
   'billing.change.keepCount': 'Выбрано: {selected} из {target}',
+  'billing.change.keepRequired':
+    'Выберите ровно столько CRM, сколько останется доступно после изменения тарифа.',
   'billing.change.submit': 'Подтвердить изменение',
   'billing.change.pending':
     'Изменение подписки принято платёжным провайдером и вступит в силу после его подтверждения.',
