@@ -19,6 +19,11 @@ import type {
   DashboardDto,
   DataQualityDto,
   EntitlementsDto,
+  UserDto,
+  UpdateProfileDto,
+  PasswordChangeDto,
+  EmailChangeRequestDto,
+  EmailChangeConfirmDto,
   FunnelDto,
   HealthDto,
   InsightsDto,
@@ -180,6 +185,17 @@ export function createApiClient(options: ApiClientOptions) {
         `/bootstrap${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
       ),
     me: () => request<MeDto>('/me'),
+    updateProfile: (body: UpdateProfileDto) =>
+      request<UserDto>('/me/profile', {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    requestEmailChange: (body: EmailChangeRequestDto) =>
+      request<AuthAcceptedDto>('/me/email-change', post(body)),
+    confirmEmailChange: (body: EmailChangeConfirmDto) =>
+      publicRequest<UserDto>('/auth/email-change/confirm', post(body)),
+    changePassword: (body: PasswordChangeDto) =>
+      request<void>('/me/password/change', post(body)),
     entitlements: (workspaceId?: string) =>
       request<EntitlementsDto>(
         `/me/entitlements${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
