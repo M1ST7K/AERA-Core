@@ -433,7 +433,7 @@ export const crmAddonPrices = pgTable(
       t.billingPeriod,
       t.activeFrom,
     ),
-    check('crm_addon_prices_slots_range', sql`${t.extraSlots} >= 1 and ${t.extraSlots} <= 9`),
+    check('crm_addon_prices_slots_range', sql`${t.extraSlots} >= 1 and ${t.extraSlots} <= 10`),
     check('crm_addon_prices_amount_positive', sql`${t.amountMinor} > 0`),
     check(
       'crm_addon_prices_interval_valid',
@@ -529,7 +529,7 @@ export const checkoutAttempts = pgTable(
     crmAddonPriceId: text('crm_addon_price_id').references(() => crmAddonPrices.id, {
       onDelete: 'restrict',
     }),
-    extraCrmSlots: integer('extra_crm_slots').notNull().default(0),
+    extraCrmSlots: integer('extra_crm_slots').notNull(),
     billingPeriod: billingPeriod('billing_period').notNull(),
     amountMinor: integer('amount_minor').notNull(),
     currency: text('currency').notNull(),
