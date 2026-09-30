@@ -76,9 +76,88 @@ function webhookEvent(row: typeof s.paymentWebhookEvents.$inferSelect): PaymentW
 export class DrizzlePaymentRepository implements PaymentRepository {
   constructor(private readonly db: AeraDatabase) {}
 
+  private async assertCheckoutReferences(attempt: CheckoutAttempt): Promise<void> {
+    const [subscriptionRow] = await this.db
+      .select({ workspaceId: s.subscriptions.workspaceId })
+      .from(s.subscriptions)
+      .where(eq(s.subscriptions.id, attempt.subscriptionId))
+      .limit(1)
+    if (!subscriptionRow || subscriptionRow.workspaceId !== attempt.workspaceId)
+      throw new Error('Checkout subscription is outside workspace')
+
+    const [planPriceRow] = await this.db
+      .select({
+        planId: s.planPrices.planId,
+        billingPeriod: s.planPrices.billingPeriod,
+        currency: s.planPrices.currency,
+      })
+      .from(s.planPrices)
+      .where(eq(s.planPrices.id, attempt.planPriceId))
+      .limit(1)
+    if (
+      !planPriceRow ||
+      planPriceRow.planId !== attempt.planId ||
+      planPriceRow.billingPeriod !== attempt.billingPeriod ||
+      planPriceRow.currency !== attempt.currency
+    )
+      throw new Error('Checkout base price does not match selected plan')
+
+    if (attempt.extraCrmSlots === 0) {
+      if (attempt.crmAddonPriceId !== null)
+        throw new Error('Checkout without extra CRM slots cannot reference add-on price')
+      return
+    }
+
+    if (attempt.crmAddonPriceId === null)
+      throw new Error('Checkout with extra CRM slots requires add-on price')
+    const [addonRow] = await this.db
+      .select({
+        extraSlots: s.crmAddonPrices.extraSlots,
+        billingPeriod: s.crmAddonPrices.billingPeriod,
+        currency: s.crmAddonPrices.currency,
+      })
+      .from(s.crmAddonPrices)
+      .where(eq(s.crmAddonPrices.id, attempt.crmAddonPriceId))
+      .limit(1)
+    if (
+      !addonRow ||
+      addonRow.extraSlots !== attempt.extraCrmSlots ||
+      addonRow.billingPeriod !== attempt.billingPeriod ||
+      addonRow.currency !== attempt.currency
+    )
+      throw new Error('Checkout CRM add-on price does not match selected capacity')
+  }
+
+  private async assertPaymentReferences(value: Payment): Promise<void> {
+    const [subscriptionRow] = await this.db
+      .select({ workspaceId: s.subscriptions.workspaceId })
+      .from(s.subscriptions)
+      .where(eq(s.subscriptions.id, value.subscriptionId))
+      .limit(1)
+    if (!subscriptionRow || subscriptionRow.workspaceId !== value.workspaceId)
+      throw new Error('Payment subscription is outside workspace')
+
+    if (value.checkoutAttemptId === null) return
+    const [checkoutRow] = await this.db
+      .select({
+        workspaceId: s.checkoutAttempts.workspaceId,
+        subscriptionId: s.checkoutAttempts.subscriptionId,
+      })
+      .from(s.checkoutAttempts)
+      .where(eq(s.checkoutAttempts.id, value.checkoutAttemptId))
+      .limit(1)
+    if (
+      !checkoutRow ||
+      checkoutRow.workspaceId !== value.workspaceId ||
+      checkoutRow.subscriptionId !== value.subscriptionId
+    )
+      throw new Error('Payment checkout is outside subscription workspace')
+  }
+
   async claimCheckoutAttempt(
     attempt: CheckoutAttempt,
   ): Promise<{ outcome: 'CREATED' | 'EXISTING'; attempt: CheckoutAttempt }> {
+    await this.assertCheckoutReferences(attempt)
     const [created] = await this.db
       .insert(s.checkoutAttempts)
       .values(attempt)
@@ -187,6 +266,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
   }
 
   async savePayment(value: Payment): Promise<void> {
+    await this.assertPaymentReferences(value)
     const [existing] = await this.db
       .select({
         id: s.payments.id,
@@ -236,6 +316,25 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .limit(1)
     if (!paymentRow || paymentRow.workspaceId !== value.workspaceId)
       throw new Error('Payment attempt parent is outside workspace')
+
+    const [existing] = await this.db
+      .select({
+        workspaceId: s.paymentAttempts.workspaceId,
+        paymentId: s.paymentAttempts.paymentId,
+      })
+      .from(s.paymentAttempts)
+      .where(
+        and(
+          eq(s.paymentAttempts.provider, value.provider),
+          eq(s.paymentAttempts.providerAttemptId, value.providerAttemptId),
+        ),
+      )
+      .limit(1)
+    if (
+      existing &&
+      (existing.workspaceId !== value.workspaceId || existing.paymentId !== value.paymentId)
+    )
+      throw new Error('Payment attempt identity mutation rejected')
 
     await this.db
       .insert(s.paymentAttempts)
