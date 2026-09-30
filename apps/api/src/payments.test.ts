@@ -155,9 +155,9 @@ describe('payment HTTP lifecycle', () => {
       accessMode: 'FULL',
       values: {
         'crm.integrations.max': 4,
-        'team.maxMembers': 15,
-        'history.days': 180,
-        'api.enabled': true,
+        'team.maxMembers': 5,
+        'history.days': 90,
+        'api.enabled': false,
       },
     })
 
