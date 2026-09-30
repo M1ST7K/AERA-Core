@@ -1,3 +1,5 @@
+ALTER TABLE "checkout_attempts" ADD COLUMN "keep_integration_ids" jsonb DEFAULT '[]'::jsonb NOT NULL;
+--> statement-breakpoint
 CREATE TYPE "public"."subscription_change_mode" AS ENUM('IMMEDIATE', 'NEXT_PERIOD');
 --> statement-breakpoint
 CREATE TYPE "public"."subscription_change_status" AS ENUM('REQUESTED', 'PROVIDER_ACCEPTED', 'APPLIED', 'FAILED', 'CANCELED');
