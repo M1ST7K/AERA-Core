@@ -134,6 +134,13 @@
       "when": 1790762400000,
       "tag": "0018_account_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1790773200000,
+      "tag": "0019_platform_admin_role",
+      "breakpoints": true
     }
   ]
 }
