@@ -365,6 +365,7 @@ export class PaymentService {
     if (
       !current ||
       current.subscription.status !== 'ACTIVE' ||
+      current.subscription.cancelAtPeriodEnd ||
       !current.subscription.providerSubscriptionId
     )
       throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
@@ -469,6 +470,17 @@ export class PaymentService {
         },
         keepIntegrationIds: request.keepIntegrationIds,
       })
+      if (!providerResult.providerChangeId.trim())
+        throw new PaymentValidationError('INVALID_PROVIDER_EVENT')
+      if (providerResult.effectiveAt !== null) providerTimestamp(providerResult.effectiveAt)
+      if (
+        request.mode === 'NEXT_PERIOD' &&
+        subscription.currentPeriodEnd !== null &&
+        providerResult.effectiveAt !== null &&
+        providerTimestamp(providerResult.effectiveAt) <
+          providerTimestamp(subscription.currentPeriodEnd)
+      )
+        throw new PaymentValidationError('INVALID_PROVIDER_EVENT')
     } catch (error) {
       await this.repo.saveSubscriptionChange({
         ...request,
@@ -495,6 +507,8 @@ export class PaymentService {
 
   async scheduleCancellation(workspaceId: string, at: Date): Promise<Subscription> {
     if (!this.provider.configured) throw new PaymentProviderUnconfiguredError()
+    if (await this.repo.getPendingSubscriptionChange(workspaceId))
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
     const current = (await this.billing.workspaceState(workspaceId)).subscription
     if (!current?.providerSubscriptionId || current.status !== 'ACTIVE')
       throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
