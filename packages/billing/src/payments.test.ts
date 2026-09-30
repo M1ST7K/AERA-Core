@@ -11,6 +11,7 @@ import {
 
 function setup(options: {
   applyCrmSelection?: (workspaceId: string, keepIntegrationIds: readonly string[]) => Promise<void>
+  failAcceptedChangeSaveOnce?: boolean
 } = {}) {
   const billingRepo = canonicalMemoryBillingRepository()
   let slotSeq = 0
@@ -25,7 +26,18 @@ function setup(options: {
   let paymentSeq = 0
   let paymentAttemptSeq = 0
   let webhookSeq = 0
-  const paymentRepo = memoryPaymentRepository()
+  const basePaymentRepo = memoryPaymentRepository()
+  let failAcceptedChangeSave = options.failAcceptedChangeSaveOnce ?? false
+  const paymentRepo = {
+    ...basePaymentRepo,
+    async saveSubscriptionChange(request: Parameters<typeof basePaymentRepo.saveSubscriptionChange>[0]) {
+      if (failAcceptedChangeSave && request.status === 'PROVIDER_ACCEPTED') {
+        failAcceptedChangeSave = false
+        throw new Error('simulated subscription-change persistence failure')
+      }
+      await basePaymentRepo.saveSubscriptionChange(request)
+    },
+  }
   const payments = new PaymentService(
     billing,
     paymentRepo,
@@ -1251,6 +1263,38 @@ describe('payment lifecycle', () => {
         at: new Date('2026-09-30T12:00:01.000Z'),
       }),
     ).rejects.toMatchObject({ code: 'SUBSCRIPTION_CHANGE_NOT_ALLOWED' })
+  })
+
+  it('recovers a REQUESTED plan change after provider success persistence failure', async () => {
+    const fixture = setup({ failAcceptedChangeSaveOnce: true })
+    await activateStartPlan(fixture)
+
+    const input = {
+      workspaceId: 'ws_1',
+      selection: { planCode: 'BUSINESS' as const, billingPeriod: 'MONTH' as const, extraCrmSlots: 0 as const },
+      idempotencyKey: 'recover-change',
+      activeBusinessIntegrationIds: ['crm_1'],
+      keepIntegrationIds: [] as string[],
+      at: new Date('2026-09-30T12:00:00.000Z'),
+    }
+
+    await expect(fixture.payments.requestSubscriptionChange(input)).rejects.toThrow(
+      /simulated subscription-change persistence failure/,
+    )
+    expect(await fixture.payments.pendingSubscriptionChange('ws_1')).toMatchObject({
+      id: 'change_1',
+      status: 'REQUESTED',
+    })
+
+    const recovered = await fixture.payments.requestSubscriptionChange({
+      ...input,
+      at: new Date('2026-09-30T12:00:01.000Z'),
+    })
+    expect(recovered).toMatchObject({
+      id: 'change_1',
+      mode: 'IMMEDIATE',
+      status: 'PROVIDER_ACCEPTED',
+    })
   })
 
 })
