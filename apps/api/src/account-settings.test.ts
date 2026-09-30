@@ -80,19 +80,20 @@ describe('account settings HTTP', () => {
     })
 
     const billingResponse = await boot.app.request(
-      `/v1/workspaces/${DEMO_WORKSPACE_ID}/billing/summary`,
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/billing`,
       { headers: ownerHeaders },
     )
     expect(billingResponse.status).toBe(200)
     const billing = (await billingResponse.json()) as BillingSummaryDto
     expect(billing).toMatchObject({
-      plan: null,
-      price: null,
+      currentPlan: null,
+      currentPrice: null,
       paymentMethod: null,
       providerConfigured: false,
-      changePlanAvailable: false,
+      pendingChange: null,
+      crm: { included: 0, purchasedTotal: 0, extraPurchased: 0 },
     })
-    expect(billing.crm.total).toBeGreaterThanOrEqual(billing.crm.used)
+    expect(billing.crm.used).toBeGreaterThanOrEqual(0)
 
     const recipients = [
       'team-member@example.com',
