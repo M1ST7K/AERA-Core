@@ -39,8 +39,8 @@ This distinction is mandatory in future status reporting.
 | Phase 5 | Billing foundation | `feat/product-logic-phase-5-billing-foundation` / PR #9 | IMPLEMENTED / STATIC | No real provider by design |
 | Phase 6 | Entitlements | `feat/product-logic-phase-6-entitlements` / PR #10 | IMPLEMENTED / STATIC | Full approved START/BUSINESS/PRO entitlement matrix does not yet exist |
 | Phase 7 | Payment Provider core | `feat/product-logic-phase-7-payment-provider-final` / PR #11 | IMPLEMENTED / STATIC | Real production PSP is intentionally unconfigured; annual runtime billing is not enabled |
-| Phase 8 | Billing UI + Profile / Security / Company + Team invite foundation | `feat/product-logic-phase-8-unified` | RECONCILED / GATE BLOCKED | Billing and account tracks are unified; migrations are linear through `0018_account_settings`; runner gate has not executed |
-| Phase 9 | Team | `feat/product-logic-phase-9-team` | PARTIAL / STALE | Built from stale Phase 8 line; salvage only after rebasing/rebuilding onto unified Phase 8; Desktop Team/member-management UX remains incomplete |
+| Phase 8 | Billing UI + Profile / Security / Company + Team invite foundation | `feat/product-logic-phase-8-unified` | RECONCILED / GATE BLOCKED | Billing/account tracks and Desktop settings routes are unified; migrations are linear through `0018_account_settings`; runner gate has not executed |
+| Phase 9 | Team | `feat/product-logic-phase-9-team-reconciled` | PARTIAL | Rebuild target is the exact unified Phase 8 head; invite/list UI exists in Phase 8, while role/status/removal management belongs to Phase 9 |
 | Phase 10 | Admin | — | NOT STARTED | No admin API/panel/support actions |
 | Phase 11 | Notifications | — | NOT STARTED | Auth/invite email delivery is not a notification subsystem; no preferences/in-app notification model |
 | Phase 12 | Hardening | — | PARTIAL | Strong targeted tests exist, but no complete security audit, backup/restore test, load test, end-to-end runtime gate |
@@ -225,10 +225,17 @@ Their unique work is now represented on `feat/product-logic-phase-8-unified`. Ke
 - persistence tests and account-settings API flow test
 - session/device security, billing entry and account disable remain available
 
-**Still missing / gate-blocked**
+**Implemented on unified Phase 8 Desktop**
 
-- coherent Desktop routes/pages for `/settings/profile`, `/settings/security`, `/settings/company`
-- runtime execution of the unified API/typecheck/Desktop gate
+- `/settings/profile`
+- `/settings/security`
+- `/settings/company`
+- `/settings/team` invite/list/revoke foundation
+- server-confirmed profile/workspace mutations refresh the local Desktop projection
+
+**Still gate-blocked**
+
+- runtime execution of the unified migration/typecheck/unit-integration/API/Desktop gate
 
 ### Team: §44 / Phase 9
 
@@ -242,12 +249,11 @@ Their unique work is now represented on `feat/product-logic-phase-8-unified`. Ke
 - Team DTOs
 - some Team API exists on `phase-8-account-settings`
 
-**Not complete**
+**Not complete on the Phase 8 boundary**
 
-- Team API/invite acceptance is reconciled on unified Phase 8, but has not passed the runtime gate
-- no Desktop `/settings/team` page
-- role/member management UX incomplete
-- Phase 9 branch is stale and must be rebuilt/reconciled
+- Team API/invite acceptance and Desktop `/settings/team` foundation exist
+- role/status/removal member management is Phase 9 work
+- Phase 9 must be rebuilt on the exact unified Phase 8 head and then pass the runtime gate
 
 ### Notifications: §§46–47 / Phase 11
 
@@ -357,11 +363,11 @@ Two ADR-020 files existed on Billing UI reconciled. The duplicate `ADR-020-billi
 
 - `ADR-020-billing-center-and-subscription-changes.md`
 
-### D. Stale Phase 9 base
+### D. Phase 9 base
 
-`feat/product-logic-phase-9-team` is not based on the reconciled Phase 8 line.
+`feat/product-logic-phase-9-team` remains a stale historical source and must not receive new work.
 
-Do not continue Phase 9 there.
+The canonical rebuild target is `feat/product-logic-phase-9-team-reconciled`, based on the exact unified Phase 8 head.
 
 ### E. API route composition
 
@@ -392,8 +398,8 @@ No phase should be called production-ready until a real runner executes the repo
 2. Open/maintain its replacement draft PR against Phase 7 final; keep old Phase 8 sources only for audit/rollback.
 3. Restore a working runner and execute the mandatory gate on the exact unified head.
 4. Do not merge while any gate component is absent, skipped, zero-step, or red.
-5. Rebuild/reconcile Phase 9 Team on top of unified Phase 8 without reusing the stale `0018_workspace_invites` migration number.
-6. Add missing Desktop Team UI/member management and any additional DB changes as the next linear migration (`0019+`).
+5. Rebuild/reconcile Phase 9 Team on top of the exact unified Phase 8 head; do not reuse the stale `0018_workspace_invites` migration number.
+6. Add role/status/removal member management. No migration is required unless the persisted schema actually changes; any new schema migration must start at `0019+`.
 7. Only then start Phase 10 Admin.
 8. Phase 11 Notifications follows Admin unless a critical transactional alert must be implemented earlier.
 9. Phase 12 is the final production hardening gate.
