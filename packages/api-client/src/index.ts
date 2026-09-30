@@ -47,6 +47,11 @@ import type {
   RotateRestCredentialsDto,
   SourcesDto,
   TrialSnapshotDto,
+  WorkspaceInviteCreatedDto,
+  WorkspaceInviteAcceptedDto,
+  TeamDto,
+  CreateWorkspaceInviteDto,
+  AcceptWorkspaceInviteDto,
   UpdateDashboardLayoutDto,
   UpdateMappingDto,
   UpdateRestSourceDto,
@@ -238,6 +243,18 @@ export function createApiClient(options: ApiClientOptions) {
         method: 'PATCH',
         body: JSON.stringify(body),
       }),
+
+    team: (workspaceId: string) =>
+      request<TeamDto>(`${ws(workspaceId)}/team`),
+    inviteTeamMember: (workspaceId: string, body: CreateWorkspaceInviteDto) =>
+      request<WorkspaceInviteCreatedDto>(`${ws(workspaceId)}/team/invites`, post(body)),
+    revokeTeamInvite: (workspaceId: string, inviteId: string) =>
+      request<void>(
+        `${ws(workspaceId)}/team/invites/${encodeURIComponent(inviteId)}`,
+        { method: 'DELETE' },
+      ),
+    acceptWorkspaceInvite: (body: AcceptWorkspaceInviteDto) =>
+      request<WorkspaceInviteAcceptedDto>('/me/invites/accept', post(body)),
 
     dashboardLayout: (workspaceId: string) =>
       request<DashboardLayoutResponseDto>(`${ws(workspaceId)}/dashboard-layouts/overview`),
