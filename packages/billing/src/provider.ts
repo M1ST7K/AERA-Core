@@ -143,6 +143,10 @@ function nonNegativeMinorAmount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
+function validTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+}
+
 function validEvent(value: unknown): value is PaymentProviderEvent {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const event = value as Record<string, unknown>
@@ -150,7 +154,7 @@ function validEvent(value: unknown): value is PaymentProviderEvent {
     typeof event['type'] !== 'string' ||
     typeof event['providerEventId'] !== 'string' ||
     typeof event['workspaceId'] !== 'string' ||
-    typeof event['occurredAt'] !== 'string'
+    !validTimestamp(event['occurredAt'])
   )
     return false
 
@@ -165,8 +169,8 @@ function validEvent(value: unknown): value is PaymentProviderEvent {
       event['currency'] === 'RUB' &&
       stringOrNull(event['providerCustomerId']) &&
       stringOrNull(event['providerSubscriptionId']) &&
-      typeof event['periodStart'] === 'string' &&
-      typeof event['periodEnd'] === 'string'
+      validTimestamp(event['periodStart']) &&
+      validTimestamp(event['periodEnd'])
     )
 
   if (event['type'] === 'payment.failed')
@@ -199,7 +203,6 @@ function validEvent(value: unknown): value is PaymentProviderEvent {
 
   return false
 }
-
 
 /**
  * Deterministic sandbox provider for contract/integration tests.
