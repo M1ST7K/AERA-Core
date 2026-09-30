@@ -259,6 +259,11 @@ function WorkspaceDetail({
   const parsedEntitlementValue = entitlementIsBoolean
     ? entitlementValue === 'true'
     : Number(entitlementValue)
+  const currentEntitlementValue = (
+    data.entitlements.values as Record<string, boolean | number>
+  )[entitlementKey]
+  const numericEntitlementFloor =
+    typeof currentEntitlementValue === 'number' ? currentEntitlementValue : 0
 
   return (
     <div className="admin-detail-stack">
@@ -335,11 +340,21 @@ function WorkspaceDetail({
             </div>
             <div>
               <strong>Временный entitlement</strong>
-              <select value={entitlementKey} onChange={(event) => {
-                const next = event.target.value as EntitlementKey
-                setEntitlementKey(next)
-                setEntitlementValue(BOOLEAN_ENTITLEMENTS.has(next) ? 'true' : '1')
-              }}>
+              <select
+                value={entitlementKey}
+                onChange={(event) => {
+                  const next = event.target.value as EntitlementKey
+                  const current = (
+                    data.entitlements.values as Record<string, boolean | number>
+                  )[next]
+                  setEntitlementKey(next)
+                  setEntitlementValue(
+                    BOOLEAN_ENTITLEMENTS.has(next)
+                      ? 'true'
+                      : String(typeof current === 'number' ? current : 0),
+                  )
+                }}
+              >
                 {ENTITLEMENTS.map((key) => <option key={key} value={key}>{key}</option>)}
               </select>
               {entitlementIsBoolean ? (
@@ -347,15 +362,7 @@ function WorkspaceDetail({
               ) : (
                 <input
                   type="number"
-                  min={String(
-                    Math.max(
-                      0,
-                      Number(
-                        (data.entitlements.values as Record<string, boolean | number>)[entitlementKey] ??
-                          0,
-                      ),
-                    ),
-                  )}
+                  min={String(Math.max(0, numericEntitlementFloor))}
                   step="1"
                   value={entitlementValue}
                   onChange={(event) => setEntitlementValue(event.target.value)}
@@ -369,7 +376,10 @@ function WorkspaceDetail({
                   busy !== null ||
                   !reasonValid ||
                   !entitlementEndsAt ||
-                  (!entitlementIsBoolean && !Number.isFinite(parsedEntitlementValue as number))
+                  (!entitlementIsBoolean &&
+                    (!Number.isFinite(parsedEntitlementValue as number) ||
+                      !Number.isInteger(parsedEntitlementValue as number) ||
+                      (parsedEntitlementValue as number) < numericEntitlementFloor))
                 }
                 onClick={() => void run('grant', () => api.adminGrantTemporaryEntitlement(workspaceId, {
                   key: entitlementKey,
