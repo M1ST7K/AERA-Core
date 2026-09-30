@@ -433,7 +433,7 @@ export function createApp(options: ApiOptions) {
     return cors({
       origin: (origin) => (options.corsOrigins.includes(origin) ? origin : null),
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      allowHeaders: ['authorization', 'content-type', 'x-aera-client', 'x-aera-device-id'],
+      allowHeaders: ['authorization', 'content-type', 'idempotency-key', 'x-aera-client', 'x-aera-device-id'],
       exposeHeaders: ['x-request-id'],
       maxAge: 600,
     })(c, next)
