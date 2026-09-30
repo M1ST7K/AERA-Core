@@ -20,6 +20,10 @@ import {
   type TrialClaimResult,
   type TrialGrant,
   type Workspace,
+  type WorkspaceInvite,
+  type WorkspaceInviteAcceptResult,
+  type WorkspaceInviteClaimResult,
+  type WorkspaceInviteInput,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
 } from '@aera/domain'
@@ -35,7 +39,7 @@ import {
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, inArray, isNull, lte, max, ne, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, inArray, isNull, lte, max, ne, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
 
@@ -49,6 +53,20 @@ const optional = <K extends string, V>(
   value: V | null | undefined,
 ): Partial<Record<K, V>> =>
   value === null || value === undefined ? {} : ({ [key]: value } as Record<K, V>)
+
+function workspaceInvite(row: typeof s.workspaceInvites.$inferSelect): WorkspaceInvite {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    email: row.email,
+    role: row.role as WorkspaceInvite['role'],
+    tokenHash: row.tokenHash,
+    expiresAt: iso(row.expiresAt),
+    acceptedAt: isoOrNull(row.acceptedAt),
+    createdBy: row.createdBy,
+    createdAt: iso(row.createdAt),
+  }
+}
 
 function rejectCrossWorkspace(expected: string, actual: string) {
   if (expected !== actual) throw new Error('Cross-workspace write rejected')
@@ -344,6 +362,172 @@ export class DrizzleTenantStore implements TenantStore {
       joinedAt: r.joinedAt,
       createdAt: r.createdAt,
     }))
+  }
+
+  async claimWorkspaceInvite(
+    invite: WorkspaceInviteInput,
+    maxMembers: number,
+  ): Promise<WorkspaceInviteClaimResult> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${`team:${invite.workspaceId}`}))`,
+      )
+
+      const [existing] = await tx
+        .select()
+        .from(s.workspaceInvites)
+        .where(
+          and(
+            eq(s.workspaceInvites.workspaceId, invite.workspaceId),
+            eq(s.workspaceInvites.email, invite.email),
+            isNull(s.workspaceInvites.acceptedAt),
+          ),
+        )
+        .limit(1)
+
+      if (existing) {
+        const [updated] = await tx
+          .update(s.workspaceInvites)
+          .set({
+            role: invite.role,
+            tokenHash: invite.tokenHash,
+            expiresAt: invite.expiresAt,
+            createdBy: invite.createdBy,
+            createdAt: invite.createdAt,
+          })
+          .where(eq(s.workspaceInvites.id, existing.id))
+          .returning()
+        if (!updated) throw new Error('Workspace invite replacement failed')
+        return { outcome: 'REPLACED', invite: workspaceInvite(updated) }
+      }
+
+      const [[members], [pending]] = await Promise.all([
+        tx
+          .select({ value: count() })
+          .from(s.workspaceMemberships)
+          .where(
+            and(
+              eq(s.workspaceMemberships.workspaceId, invite.workspaceId),
+              eq(s.workspaceMemberships.status, 'active'),
+            ),
+          ),
+        tx
+          .select({ value: count() })
+          .from(s.workspaceInvites)
+          .where(
+            and(
+              eq(s.workspaceInvites.workspaceId, invite.workspaceId),
+              isNull(s.workspaceInvites.acceptedAt),
+              gt(s.workspaceInvites.expiresAt, invite.createdAt),
+            ),
+          ),
+      ])
+      if ((members?.value ?? 0) + (pending?.value ?? 0) >= maxMembers)
+        return { outcome: 'LIMIT_EXCEEDED' }
+
+      const [created] = await tx.insert(s.workspaceInvites).values(invite).returning()
+      if (!created) throw new Error('Workspace invite was not persisted')
+      return { outcome: 'CREATED', invite: workspaceInvite(created) }
+    })
+  }
+
+  async listWorkspaceInvites(workspaceId: string): Promise<WorkspaceInvite[]> {
+    return (
+      await this.db
+        .select()
+        .from(s.workspaceInvites)
+        .where(eq(s.workspaceInvites.workspaceId, workspaceId))
+        .orderBy(desc(s.workspaceInvites.createdAt))
+    ).map(workspaceInvite)
+  }
+
+  async acceptWorkspaceInvite(input: {
+    tokenHash: string
+    userId: string
+    email: string
+    at: string
+  }): Promise<WorkspaceInviteAcceptResult> {
+    return this.db.transaction(async (tx) => {
+      const [found] = await tx
+        .select()
+        .from(s.workspaceInvites)
+        .where(eq(s.workspaceInvites.tokenHash, input.tokenHash))
+        .limit(1)
+      if (!found) return { outcome: 'NOT_FOUND' }
+
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${`team:${found.workspaceId}`}))`,
+      )
+      const [row] = await tx
+        .select()
+        .from(s.workspaceInvites)
+        .where(eq(s.workspaceInvites.id, found.id))
+        .limit(1)
+      if (!row) return { outcome: 'NOT_FOUND' }
+      if (row.acceptedAt !== null) return { outcome: 'ALREADY_ACCEPTED' }
+      if (iso(row.expiresAt) <= input.at) return { outcome: 'EXPIRED' }
+      if (row.email !== input.email) return { outcome: 'EMAIL_MISMATCH' }
+
+      const [existingMembership] = await tx
+        .select()
+        .from(s.workspaceMemberships)
+        .where(
+          and(
+            eq(s.workspaceMemberships.workspaceId, row.workspaceId),
+            eq(s.workspaceMemberships.userId, input.userId),
+          ),
+        )
+        .limit(1)
+      if (existingMembership?.status === 'active') return { outcome: 'ALREADY_MEMBER' }
+
+      const [accepted] = await tx
+        .update(s.workspaceInvites)
+        .set({ acceptedAt: input.at })
+        .where(and(eq(s.workspaceInvites.id, row.id), isNull(s.workspaceInvites.acceptedAt)))
+        .returning()
+      if (!accepted) return { outcome: 'ALREADY_ACCEPTED' }
+
+      const membershipValues: typeof s.workspaceMemberships.$inferInsert = {
+        id: existingMembership?.id ?? `mem_${randomUUID()}`,
+        workspaceId: row.workspaceId,
+        userId: input.userId,
+        role: row.role,
+        status: 'active',
+        invitedAt: existingMembership?.invitedAt ?? row.createdAt,
+        joinedAt: existingMembership?.joinedAt ?? input.at,
+        createdAt: existingMembership?.createdAt ?? row.createdAt,
+      }
+
+      const [membershipRow] = await tx
+        .insert(s.workspaceMemberships)
+        .values(membershipValues)
+        .onConflictDoUpdate({
+          target: [s.workspaceMemberships.workspaceId, s.workspaceMemberships.userId],
+          set: {
+            role: row.role,
+            status: 'active',
+            invitedAt: membershipValues.invitedAt,
+            joinedAt: membershipValues.joinedAt,
+          },
+        })
+        .returning()
+      if (!membershipRow) throw new Error('Workspace membership was not persisted')
+
+      return {
+        outcome: 'ACCEPTED',
+        invite: workspaceInvite(accepted),
+        membership: {
+          id: membershipRow.id,
+          workspaceId: membershipRow.workspaceId,
+          userId: membershipRow.userId,
+          role: membershipRow.role,
+          status: membershipRow.status,
+          invitedAt: membershipRow.invitedAt,
+          joinedAt: membershipRow.joinedAt,
+          createdAt: membershipRow.createdAt,
+        },
+      }
+    })
   }
 
   async claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult> {
