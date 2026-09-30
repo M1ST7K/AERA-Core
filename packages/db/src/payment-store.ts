@@ -14,6 +14,9 @@ const iso = (value: string): string => new Date(value).toISOString()
 const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
 
 function checkout(row: typeof s.checkoutAttempts.$inferSelect): CheckoutAttempt {
+  const keep = row.keepIntegrationIds
+  if (!Array.isArray(keep) || !keep.every((value) => typeof value === 'string'))
+    throw new Error('Checkout keepIntegrationIds is invalid')
   return {
     id: row.id,
     workspaceId: row.workspaceId,
@@ -24,6 +27,7 @@ function checkout(row: typeof s.checkoutAttempts.$inferSelect): CheckoutAttempt 
     planPriceId: row.planPriceId,
     crmAddonPriceId: row.crmAddonPriceId,
     extraCrmSlots: row.extraCrmSlots as CheckoutAttempt['extraCrmSlots'],
+    keepIntegrationIds: [...keep],
     billingPeriod: row.billingPeriod,
     amountMinor: row.amountMinor,
     currency: row.currency as 'RUB',
@@ -135,6 +139,30 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       planPriceRow.currency !== attempt.currency
     )
       throw new Error('Checkout base price does not match selected plan')
+
+    const uniqueKeep = [...new Set(attempt.keepIntegrationIds)]
+    if (uniqueKeep.length !== attempt.keepIntegrationIds.length)
+      throw new Error('Checkout keepIntegrationIds contains duplicates')
+    if (uniqueKeep.length > 0) {
+      const rows = await this.db
+        .select({
+          id: s.connections.id,
+          kind: s.connections.kind,
+          status: s.connections.status,
+        })
+        .from(s.connections)
+        .where(
+          and(
+            eq(s.connections.workspaceId, attempt.workspaceId),
+            inArray(s.connections.id, uniqueKeep),
+          ),
+        )
+      if (
+        rows.length !== uniqueKeep.length ||
+        rows.some((row) => row.kind !== 'business' || row.status === 'disconnected')
+      )
+        throw new Error('Checkout keepIntegrationIds contains inactive CRM')
+    }
 
     if (attempt.extraCrmSlots === 0) {
       if (attempt.crmAddonPriceId !== null || planPriceRow.amountMinor !== attempt.amountMinor)
