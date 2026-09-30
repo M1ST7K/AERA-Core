@@ -623,11 +623,13 @@ export class MemoryTenantStore implements TenantStore {
   }
 
   async extendTrial(workspaceId: string, endsAt: string): Promise<TrialGrant | undefined> {
-    const grant = this.trials.find((trial) => trial.workspaceId === workspaceId)
-    if (!grant || endsAt <= grant.startedAt || endsAt <= grant.endsAt) return undefined
-    grant.endsAt = endsAt
-    grant.endedAt = null
-    return clone(grant)
+    return this.trialQueue.enqueue(async () => {
+      const grant = this.trials.find((trial) => trial.workspaceId === workspaceId)
+      if (!grant || endsAt <= grant.startedAt || endsAt <= grant.endsAt) return undefined
+      grant.endsAt = endsAt
+      grant.endedAt = null
+      return clone(grant)
+    })
   }
 
   async setWorkspaceStatus(
