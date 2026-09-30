@@ -65,6 +65,24 @@ ADD CONSTRAINT "subscription_items_addon_price_id_crm_addon_prices_id_fk"
 FOREIGN KEY ("addon_price_id") REFERENCES "public"."crm_addon_prices"("id")
 ON DELETE restrict ON UPDATE no action;
 --> statement-breakpoint
+ALTER TABLE "subscription_items"
+DROP CONSTRAINT "subscription_items_shape_valid";
+--> statement-breakpoint
+ALTER TABLE "subscription_items"
+ADD CONSTRAINT "subscription_items_shape_valid"
+CHECK (
+  ("type" = 'BASE_PLAN'
+    and "plan_price_id" is not null
+    and "addon_price_id" is null
+    and "quantity" = 1)
+  or
+  ("type" = 'CRM_SLOT'
+    and "plan_price_id" is null
+    and "quantity" <= 10
+    and (("quantity" = 1 and "addon_price_id" is null)
+      or ("quantity" > 1 and "addon_price_id" is not null)))
+);
+--> statement-breakpoint
 
 CREATE TABLE "checkout_attempts" (
   "id" text PRIMARY KEY NOT NULL,
