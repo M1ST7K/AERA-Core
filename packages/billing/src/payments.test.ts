@@ -1153,6 +1153,19 @@ describe('payment lifecycle', () => {
       appliedAt: '2026-09-29T12:10:30.000Z',
     })
 
+    const repeatedAfterApplied = await fixture.payments.requestSubscriptionChange({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'BUSINESS', billingPeriod: 'MONTH', extraCrmSlots: 3 },
+      idempotencyKey: 'upgrade-business-plus-3',
+      activeBusinessIntegrationIds: ['crm_1'],
+      keepIntegrationIds: [],
+      at: new Date('2026-09-29T12:11:00.000Z'),
+    })
+    expect(repeatedAfterApplied).toMatchObject({
+      id: change.id,
+      status: 'APPLIED',
+    })
+
     const effective = await fixture.entitlements.resolve({
       workspace: {
         id: 'ws_1',
