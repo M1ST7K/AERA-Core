@@ -354,7 +354,7 @@ describe('payment HTTP lifecycle', () => {
     })
 
     const before = await fixture.app.request(
-      `/v1/workspaces/${fixture.workspaceId}/billing/summary`,
+      `/v1/workspaces/${fixture.workspaceId}/billing`,
       { headers: fixture.headers },
     )
     expect(await before.json()).toMatchObject({
@@ -385,7 +385,7 @@ describe('payment HTTP lifecycle', () => {
     expect(webhook.status).toBe(200)
 
     const after = await fixture.app.request(
-      `/v1/workspaces/${fixture.workspaceId}/billing/summary`,
+      `/v1/workspaces/${fixture.workspaceId}/billing`,
       { headers: fixture.headers },
     )
     expect(await after.json()).toMatchObject({
@@ -426,7 +426,7 @@ describe('payment HTTP lifecycle', () => {
     }
 
     const summary = await fixture.app.request(
-      `/v1/workspaces/${fixture.workspaceId}/billing/summary`,
+      `/v1/workspaces/${fixture.workspaceId}/billing`,
       { headers },
     )
     expect(summary.status).toBe(403)
