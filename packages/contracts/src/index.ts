@@ -98,6 +98,111 @@ export type MeDto = {
   workspaces: WorkspaceSummaryDto[]
 }
 
+export type AdminUserSearchDto = {
+  id: string
+  email: string
+  displayName: string
+  status: 'ACTIVE' | 'BLOCKED' | 'DELETED'
+  platformRole: 'USER' | 'ADMIN' | 'SUPPORT'
+  createdAt: string
+}
+
+export type AdminWorkspaceSearchDto = {
+  id: string
+  name: string
+  status: WorkspaceStatus
+  isDemo: boolean
+}
+
+export type AdminSubscriptionSearchDto = {
+  workspaceId: string
+  id: string
+  status: SubscriptionStatus
+  planId: string | null
+  providerSubscriptionId: string | null
+}
+
+export type AdminPaymentSearchDto = {
+  workspaceId: string
+  id: string
+  providerPaymentId: string
+  status: PaymentStatus
+  amountMinor: number
+  currency: 'RUB'
+  createdAt: string
+}
+
+export type AdminIntegrationSearchDto = {
+  workspaceId: string
+  id: string
+  providerKey: string
+  displayName: string
+  status: string
+}
+
+export type AdminSearchDto = {
+  query: string
+  users: AdminUserSearchDto[]
+  workspaces: AdminWorkspaceSearchDto[]
+  subscriptions: AdminSubscriptionSearchDto[]
+  payments: AdminPaymentSearchDto[]
+  integrations: AdminIntegrationSearchDto[]
+}
+
+export type AdminAuditEntryDto = {
+  id: string
+  actorId: string
+  action: string
+  targetType: string
+  targetId: string
+  at: string
+  details: Record<string, string | number | boolean | null>
+}
+
+export type AdminWorkspaceDetailDto = {
+  workspace: {
+    id: string
+    name: string
+    status: WorkspaceStatus
+    isDemo: boolean
+    baseCurrency: string
+    timezone: string
+    locale: string
+  }
+  members: TeamMemberDto[]
+  trial: {
+    status: 'NOT_STARTED' | 'TRIALING' | 'EXPIRED' | 'INELIGIBLE'
+    startedAt: string | null
+    endsAt: string | null
+  }
+  subscription: SubscriptionSnapshotDto | null
+  currentPlan: {
+    id: string
+    code: PlanCode
+    name: string
+  } | null
+  entitlements: EntitlementsDto
+  integrations: Array<{
+    id: string
+    providerKey: string
+    displayName: string
+    status: string
+    lastSyncAt: string | null
+    lastErrorCode: string | null
+  }>
+  recentSync: Array<{
+    id: string
+    connectionId: string
+    kind: string
+    state: string
+    startedAt: string
+    finishedAt: string | null
+    errorCode: string | null
+  }>
+  payments: BillingPaymentDto[]
+  audit: AdminAuditEntryDto[]
+}
+
 export type BootstrapState =
   | 'REGISTERED_UNVERIFIED'
   | 'WORKSPACE_REQUIRED'
