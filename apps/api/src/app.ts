@@ -31,6 +31,7 @@ import type {
   AdminSyncRetryDto,
   AdminTemporaryEntitlementDto,
   AdminTrialExtensionDto,
+  AdminWebhookRetryDto,
   AdminWorkspaceDetailDto,
   AdminWorkspaceStatusChangeDto,
   ApiErrorDto,
@@ -500,7 +501,11 @@ export function createApp(options: ApiOptions) {
               ? new HttpError(409, err.code, 'errors.billingUnavailable')
               : err instanceof PaymentConflictError
                 ? new HttpError(
-                    err.code === 'CHECKOUT_NOT_FOUND' || err.code === 'PAYMENT_NOT_FOUND' ? 404 : 409,
+                    err.code === 'CHECKOUT_NOT_FOUND' ||
+                    err.code === 'PAYMENT_NOT_FOUND' ||
+                    err.code === 'WEBHOOK_NOT_FOUND'
+                      ? 404
+                      : 409,
                     err.code,
                     'errors.billingConflict',
                   )
@@ -986,6 +991,46 @@ export function createApp(options: ApiOptions) {
     })
     if (created) options.onSyncEnqueued?.(repo.workspaceId)
     return c.json({ jobId: job.id, state: job.state, coalesced: !created }, 202)
+  })
+
+  app.post('/admin/workspaces/:workspaceId/webhooks/:eventId/retry', async (c) => {
+    const operator = await requirePlatformRole(c, ['ADMIN'])
+    const body = (await jsonObject(c)) as AdminWebhookRetryDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const at = now()
+    try {
+      const result = await payments.retryWebhook(
+        repo.workspaceId,
+        c.req.param('eventId'),
+        at,
+      )
+      await repo.appendAudit({
+        id: `aud_${randomUUID()}`,
+        actorId: operator.id,
+        action: 'ADMIN_WEBHOOK_RETRIED',
+        targetType: 'payment_webhook_event',
+        targetId: c.req.param('eventId'),
+        at: at.toISOString(),
+        details: { reason, outcome: 'processed', attempts: result.attempts },
+      })
+      return c.json(result)
+    } catch (error) {
+      await repo.appendAudit({
+        id: `aud_${randomUUID()}`,
+        actorId: operator.id,
+        action: 'ADMIN_WEBHOOK_RETRIED',
+        targetType: 'payment_webhook_event',
+        targetId: c.req.param('eventId'),
+        at: at.toISOString(),
+        details: {
+          reason,
+          outcome: 'failed',
+          errorCode: error instanceof PaymentConflictError ? error.code : 'RETRY_FAILED',
+        },
+      })
+      throw error
+    }
   })
 
   app.post('/admin/workspaces/:workspaceId/integrations/:connectionId/disable', async (c) => {
