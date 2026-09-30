@@ -19,6 +19,7 @@ function setup() {
   const entitlementRepo = new MemoryEntitlementRepository()
   const entitlements = new EntitlementService(entitlementRepo)
   const provider = new TestPaymentProvider('test-secret')
+  let checkoutSeq = 0
   let paymentSeq = 0
   let paymentAttemptSeq = 0
   let webhookSeq = 0
@@ -29,7 +30,7 @@ function setup() {
     entitlementRepo,
     provider,
     {
-      checkout: () => 'checkout_1',
+      checkout: () => `checkout_${++checkoutSeq}`,
       payment: () => `payment_${++paymentSeq}`,
       paymentAttempt: () => `attempt_${++paymentAttemptSeq}`,
       webhook: () => `webhook_${++webhookSeq}`,
@@ -654,6 +655,105 @@ describe('payment lifecycle', () => {
       currentPeriodEnd: '2026-11-29T12:05:00.000Z',
     })
     expect(await fixture.payments.paymentHistory('ws_1')).toHaveLength(2)
+  })
+
+  it('expires the old CRM add-on grant when reactivating without an add-on', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture)
+
+    const before = await fixture.entitlements.resolve({
+      workspace: {
+        id: 'ws_1',
+        name: 'WS',
+        status: 'active',
+        baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: {
+          maxBusinessConnections: 3,
+          maxUsers: 5,
+          maxLocations: 3,
+          historyDays: 90,
+          aiEnabled: false,
+          advancedInsights: false,
+          exportEnabled: false,
+        },
+      },
+      trialStatus: 'EXPIRED',
+      subscriptionStatus: 'ACTIVE',
+      at: new Date('2026-09-30T12:00:00.000Z'),
+    })
+    expect(before.values['crm.integrations.max']).toBe(2)
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'subscription.status_changed',
+        providerEventId: 'evt_expired_before_reactivation',
+        workspaceId: 'ws_1',
+        providerSubscriptionId: 'provider_sub_start',
+        status: 'EXPIRED',
+        currentPeriodStart: null,
+        currentPeriodEnd: '2026-10-29T12:05:00.000Z',
+        occurredAt: '2026-11-05T12:00:00.000Z',
+      }),
+      new Date('2026-11-05T12:00:01.000Z'),
+    )
+
+    const checkout = await fixture.payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'reactivate-base-only',
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-11-05T12:01:00.000Z'),
+    })
+
+    await fixture.payments.handleWebhook(
+      fixture.provider.signedWebhook({
+        type: 'payment.succeeded',
+        providerEventId: 'evt_reactivate_base_only',
+        workspaceId: 'ws_1',
+        checkoutAttemptId: checkout.id,
+        providerPaymentId: 'pay_reactivate_base_only',
+        providerAttemptId: 'attempt_reactivate_base_only',
+        providerInvoiceId: 'invoice_reactivate_base_only',
+        documentUrl: null,
+        amountMinor: 299_000,
+        currency: 'RUB',
+        providerCustomerId: 'customer_start',
+        providerSubscriptionId: 'provider_sub_reactivated',
+        periodStart: '2026-11-05T12:01:00.000Z',
+        periodEnd: '2026-12-05T12:01:00.000Z',
+        occurredAt: '2026-11-05T12:01:01.000Z',
+      }),
+      new Date('2026-11-05T12:01:02.000Z'),
+    )
+
+    const after = await fixture.entitlements.resolve({
+      workspace: {
+        id: 'ws_1',
+        name: 'WS',
+        status: 'active',
+        baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: {
+          maxBusinessConnections: 3,
+          maxUsers: 5,
+          maxLocations: 3,
+          historyDays: 90,
+          aiEnabled: false,
+          advancedInsights: false,
+          exportEnabled: false,
+        },
+      },
+      trialStatus: 'EXPIRED',
+      subscriptionStatus: 'ACTIVE',
+      at: new Date('2026-11-05T12:02:00.000Z'),
+    })
+    expect(after.values['crm.integrations.max']).toBe(1)
   })
 
   it('records partial and full refund state without deleting or expiring the subscription', async () => {
