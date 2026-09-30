@@ -459,6 +459,7 @@ export const subscriptions = pgTable(
     canceledAt: tstz('canceled_at'),
     providerCustomerId: text('provider_customer_id'),
     providerSubscriptionId: text('provider_subscription_id'),
+    providerStateUpdatedAt: tstz('provider_state_updated_at'),
     createdAt: tstz('created_at').notNull().defaultNow(),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
   },
