@@ -760,7 +760,12 @@ export class PaymentService {
       if (!event.providerSubscriptionId)
         throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
       amountMinor = checkout.amountMinor
-      if (!staleLifecycle)
+      if (!staleLifecycle) {
+        if (checkout.keepIntegrationIds.length > 0) {
+          if (!this.hooks.applyCrmSelection)
+            throw new Error('CRM checkout application hook is not configured')
+          await this.hooks.applyCrmSelection(event.workspaceId, checkout.keepIntegrationIds)
+        }
         activated = await this.billing.activatePaidSubscription({
           workspaceId: event.workspaceId,
           planId: checkout.planId,
@@ -774,6 +779,7 @@ export class PaymentService {
           currentPeriodEnd: event.periodEnd,
           at,
         })
+      }
       await this.repo.saveCheckoutAttempt({
         ...checkout,
         status: 'SUCCEEDED',
