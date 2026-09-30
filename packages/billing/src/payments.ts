@@ -647,7 +647,6 @@ export class PaymentService {
     const current = state.subscription
     if (!current || current.providerSubscriptionId !== event.providerSubscriptionId)
       throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
-    if (providerEventIsStale(current, event.occurredAt)) return
 
     if (request.status === 'APPLIED') return
     if (request.status !== 'PROVIDER_ACCEPTED')
@@ -659,24 +658,35 @@ export class PaymentService {
       await this.hooks.applyCrmSelection(event.workspaceId, request.keepIntegrationIds)
     }
 
-    const activated = await this.billing.activatePaidSubscription({
-      workspaceId: event.workspaceId,
-      planId: request.targetPlanId,
-      planPriceId: request.targetPlanPriceId,
-      crmAddonPriceId: request.targetAddonPriceId,
-      extraCrmSlots: request.targetExtraCrmSlots,
-      providerCustomerId: current.providerCustomerId,
-      providerSubscriptionId: current.providerSubscriptionId,
-      providerStateUpdatedAt: event.occurredAt,
-      currentPeriodStart: event.currentPeriodStart,
-      currentPeriodEnd: event.currentPeriodEnd,
-      at,
-    })
+    const staleLifecycle = providerEventIsStale(current, event.occurredAt)
+    const configured = staleLifecycle
+      ? await this.billing.applyPaidConfiguration({
+          workspaceId: event.workspaceId,
+          planId: request.targetPlanId,
+          planPriceId: request.targetPlanPriceId,
+          crmAddonPriceId: request.targetAddonPriceId,
+          extraCrmSlots: request.targetExtraCrmSlots,
+          at,
+        })
+      : await this.billing.activatePaidSubscription({
+          workspaceId: event.workspaceId,
+          planId: request.targetPlanId,
+          planPriceId: request.targetPlanPriceId,
+          crmAddonPriceId: request.targetAddonPriceId,
+          extraCrmSlots: request.targetExtraCrmSlots,
+          providerCustomerId: current.providerCustomerId,
+          providerSubscriptionId: current.providerSubscriptionId,
+          providerStateUpdatedAt: event.occurredAt,
+          currentPeriodStart: event.currentPeriodStart,
+          currentPeriodEnd: event.currentPeriodEnd,
+          at,
+        })
+
     await this.writeCommercialEntitlements({
       workspaceId: event.workspaceId,
-      subscriptionId: activated.subscription.id,
-      crmItemId: activated.crmItem.id,
-      totalCrmSlots: activated.crmItem.quantity,
+      subscriptionId: configured.subscription.id,
+      crmItemId: configured.crmItem.id,
+      totalCrmSlots: configured.crmItem.quantity,
       startsAt: event.currentPeriodStart,
       createdAt: at.toISOString(),
     })
