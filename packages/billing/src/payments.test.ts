@@ -49,12 +49,16 @@ async function startTrial(billing: BillingFoundationService) {
   })
 }
 
-async function activateStartPlan(fixture: ReturnType<typeof setup>) {
+async function activateStartPlan(
+  fixture: ReturnType<typeof setup>,
+  extraCrmSlots: 0 | 1 = 0,
+) {
   await startTrial(fixture.billing)
+  const amountMinor = extraCrmSlots === 1 ? 448_000 : 299_000
   const checkout = await fixture.payments.createCheckout({
     workspaceId: 'ws_1',
-    selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
-    idempotencyKey: 'activate-start',
+    selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots },
+    idempotencyKey: `activate-start-${extraCrmSlots}`,
     successUrl: 'https://app.aera.test/billing/result',
     cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
     at: new Date('2026-09-29T12:00:00.000Z'),
@@ -62,14 +66,14 @@ async function activateStartPlan(fixture: ReturnType<typeof setup>) {
   await fixture.payments.handleWebhook(
     fixture.provider.signedWebhook({
       type: 'payment.succeeded',
-      providerEventId: 'evt_activate_start',
+      providerEventId: `evt_activate_start_${extraCrmSlots}`,
       workspaceId: 'ws_1',
       checkoutAttemptId: checkout.id,
-      providerPaymentId: 'pay_activate_start',
-      providerAttemptId: 'attempt_activate_start',
-      providerInvoiceId: 'invoice_activate_start',
+      providerPaymentId: `pay_activate_start_${extraCrmSlots}`,
+      providerAttemptId: `attempt_activate_start_${extraCrmSlots}`,
+      providerInvoiceId: `invoice_activate_start_${extraCrmSlots}`,
       documentUrl: null,
-      amountMinor: 299_000,
+      amountMinor,
       currency: 'RUB',
       providerCustomerId: 'customer_start',
       providerSubscriptionId: 'provider_sub_start',
@@ -199,8 +203,8 @@ describe('payment lifecycle', () => {
 
     const repeated = await fixture.payments.createCheckout({
       workspaceId: 'ws_1',
-      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 1 },
-      idempotencyKey: 'activate-start',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'activate-start-0',
       successUrl: 'https://app.aera.test/billing/result',
       cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
       at: new Date('2026-09-29T12:06:00.000Z'),
@@ -209,7 +213,7 @@ describe('payment lifecycle', () => {
     expect(repeated).toMatchObject({
       id: checkout.id,
       status: 'SUCCEEDED',
-      amountMinor: 448_000,
+      amountMinor: 299_000,
     })
     expect((await fixture.billing.workspaceState('ws_1')).subscription?.status).toBe('ACTIVE')
   })
@@ -720,7 +724,7 @@ describe('payment lifecycle', () => {
 
   it('expires the old CRM add-on grant when reactivating without an add-on', async () => {
     const fixture = setup()
-    await activateStartPlan(fixture)
+    await activateStartPlan(fixture, 1)
 
     const before = await fixture.entitlements.resolve({
       workspace: {
@@ -826,7 +830,7 @@ describe('payment lifecycle', () => {
         type: 'payment.refunded',
         providerEventId: 'evt_partial_refund',
         workspaceId: 'ws_1',
-        providerPaymentId: 'pay_activate_start',
+        providerPaymentId: 'pay_activate_start_0',
         refundedAmountMinor: 100_000,
         status: 'PARTIALLY_REFUNDED',
         documentUrl: 'https://payments.aera.invalid/refund/1',
@@ -845,7 +849,7 @@ describe('payment lifecycle', () => {
         type: 'payment.refunded',
         providerEventId: 'evt_full_refund',
         workspaceId: 'ws_1',
-        providerPaymentId: 'pay_activate_start',
+        providerPaymentId: 'pay_activate_start_0',
         refundedAmountMinor: 299_000,
         status: 'REFUNDED',
         documentUrl: 'https://payments.aera.invalid/refund/2',
@@ -862,7 +866,7 @@ describe('payment lifecycle', () => {
         type: 'payment.refunded',
         providerEventId: 'evt_stale_partial_after_full',
         workspaceId: 'ws_1',
-        providerPaymentId: 'pay_activate_start',
+        providerPaymentId: 'pay_activate_start_0',
         refundedAmountMinor: 100_000,
         status: 'PARTIALLY_REFUNDED',
         documentUrl: 'https://payments.aera.invalid/refund/stale',
