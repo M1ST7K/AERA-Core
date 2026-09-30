@@ -1,6 +1,7 @@
 import type {
   SubscriptionSnapshotDto,
   BillingPaymentsDto,
+  BillingSummaryDto,
   BillingCheckoutDto,
   BillingCheckoutCreateDto,
   ActivatedSourceDto,
@@ -198,6 +199,8 @@ export function createApiClient(options: ApiClientOptions) {
       request<BillingCheckoutDto>(
         `${ws(workspaceId)}/billing/checkout/${encodeURIComponent(checkoutId)}/status`,
       ),
+    billingSummary: (workspaceId: string) =>
+      request<BillingSummaryDto>(`${ws(workspaceId)}/billing`),
     billingPayments: (workspaceId: string) =>
       request<BillingPaymentsDto>(`${ws(workspaceId)}/billing/payments`),
     cancelSubscription: (workspaceId: string) =>
