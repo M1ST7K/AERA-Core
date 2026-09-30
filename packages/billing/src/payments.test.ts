@@ -444,6 +444,45 @@ describe('payment lifecycle', () => {
     expect(await payments.paymentHistory('ws_1')).toHaveLength(1)
   })
 
+  it('serializes concurrent delivery of the same provider webhook', async () => {
+    const fixture = setup()
+    await startTrial(fixture.billing)
+    const checkout = await fixture.payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'concurrent-webhook',
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-09-29T12:00:00.000Z'),
+    })
+    const webhook = fixture.provider.signedWebhook({
+      type: 'payment.failed',
+      providerEventId: 'evt_concurrent_delivery',
+      workspaceId: 'ws_1',
+      checkoutAttemptId: checkout.id,
+      providerPaymentId: 'pay_concurrent_delivery',
+      providerAttemptId: 'attempt_concurrent_delivery',
+      amountMinor: 299_000,
+      currency: 'RUB',
+      failureCode: 'declined',
+      occurredAt: '2026-09-29T12:05:00.000Z',
+    })
+
+    const results = await Promise.all([
+      fixture.payments.handleWebhook(webhook, new Date('2026-09-29T12:05:01.000Z')),
+      fixture.payments.handleWebhook(webhook, new Date('2026-09-29T12:05:01.000Z')),
+    ])
+    expect(results.filter((result) => result.duplicate === false)).toEqual([
+      { duplicate: false, processed: true },
+    ])
+    expect(results.filter((result) => result.duplicate === true)).toHaveLength(1)
+    expect(await fixture.payments.paymentHistory('ws_1')).toHaveLength(1)
+    expect(await fixture.paymentRepo.getWebhookEventById('webhook_1')).toMatchObject({
+      status: 'PROCESSED',
+      attempts: 1,
+    })
+  })
+
   it('accepts an idempotent webhook replay with different JSON key order', async () => {
     const fixture = setup()
     await startTrial(fixture.billing)
