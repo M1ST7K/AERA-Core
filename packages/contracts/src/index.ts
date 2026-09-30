@@ -183,6 +183,43 @@ export type AdminIntegrationDisableDto = AdminActionReasonDto
 export type AdminEntitlementRefreshDto = AdminActionReasonDto
 export type AdminWebhookRetryDto = AdminActionReasonDto
 
+export type AdminWorkspaceStatusResultDto = {
+  workspaceId: string
+  status: 'active' | 'suspended'
+}
+
+export type AdminTrialExtensionResultDto = {
+  workspaceId: string
+  trial: TrialSnapshotDto
+}
+
+export type AdminTemporaryEntitlementResultDto = {
+  grant: {
+    id: string
+    workspaceId: string
+    key: EntitlementKey
+    value: boolean | number
+    sourceType: 'MANUAL'
+    sourceId: string
+    startsAt: string
+    endsAt: string | null
+    createdAt: string
+  }
+  values: EffectiveEntitlements
+}
+
+export type AdminSyncRetryResultDto = {
+  jobId: string
+  state: string
+  coalesced: boolean
+}
+
+export type AdminWebhookRetryResultDto = {
+  eventId: string
+  processed: true
+  attempts: number
+}
+
 export type AdminWorkspaceDetailDto = {
   workspace: {
     id: string
