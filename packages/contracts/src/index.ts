@@ -306,6 +306,17 @@ export type AdminWorkspaceDetailDto = {
     errorCode: string | null
   }>
   payments: BillingPaymentDto[]
+  webhooks: Array<{
+    id: string
+    provider: string
+    providerEventId: string
+    type: string
+    status: 'RECEIVED' | 'PROCESSED' | 'FAILED' | 'IGNORED'
+    receivedAt: string
+    processedAt: string | null
+    error: string | null
+    attempts: number
+  }>
   audit: AdminAuditEntryDto[]
 }
 
