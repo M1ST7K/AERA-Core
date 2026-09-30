@@ -21,6 +21,7 @@ function setup() {
   const entitlements = new EntitlementService(entitlementRepo)
   const provider = new TestPaymentProvider('test-secret')
   let paymentSeq = 0
+  let paymentAttemptSeq = 0
   let webhookSeq = 0
   const payments = new PaymentService(
     billing,
@@ -30,7 +31,7 @@ function setup() {
     {
       checkout: () => 'checkout_1',
       payment: () => `payment_${++paymentSeq}`,
-      paymentAttempt: () => `attempt_${paymentSeq}`,
+      paymentAttempt: () => `attempt_${++paymentAttemptSeq}`,
       webhook: () => `webhook_${++webhookSeq}`,
     },
   )
