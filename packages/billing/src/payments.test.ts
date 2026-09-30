@@ -24,6 +24,7 @@ function setup() {
   let paymentAttemptSeq = 0
   let webhookSeq = 0
   const paymentRepo = memoryPaymentRepository()
+  const appliedCrmSelections: Array<{ workspaceId: string; keepIntegrationIds: string[] }> = []
   const payments = new PaymentService(
     billing,
     paymentRepo,
@@ -36,8 +37,21 @@ function setup() {
       subscriptionChange: () => `subscription_change_${++paymentAttemptSeq}`,
       webhook: () => `webhook_${++webhookSeq}`,
     },
+    {
+      applyCrmSelection: async (workspaceId, keepIntegrationIds) => {
+        appliedCrmSelections.push({ workspaceId, keepIntegrationIds: [...keepIntegrationIds] })
+      },
+    },
   )
-  return { billing, entitlementRepo, entitlements, provider, paymentRepo, payments }
+  return {
+    billing,
+    entitlementRepo,
+    entitlements,
+    provider,
+    paymentRepo,
+    payments,
+    appliedCrmSelections,
+  }
 }
 
 async function startTrial(billing: BillingFoundationService) {
