@@ -423,20 +423,78 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       })
   }
 
-  async claimSubscriptionChange(
+  private async assertSubscriptionChangeReferences(
     request: SubscriptionChangeRequest,
-  ): Promise<{
-    outcome: 'CREATED' | 'EXISTING' | 'PENDING_CONFLICT'
-    request: SubscriptionChangeRequest
-  }> {
+  ): Promise<void> {
     const [subscriptionRow] = await this.db
-      .select({ workspaceId: s.subscriptions.workspaceId })
+      .select({ workspaceId: s.subscriptions.workspaceId, planId: s.subscriptions.planId })
       .from(s.subscriptions)
       .where(eq(s.subscriptions.id, request.subscriptionId))
       .limit(1)
     if (!subscriptionRow || subscriptionRow.workspaceId !== request.workspaceId)
       throw new Error('Subscription change parent is outside workspace')
 
+    const [fromPrice] = await this.db
+      .select({ planId: s.planPrices.planId })
+      .from(s.planPrices)
+      .where(eq(s.planPrices.id, request.fromPlanPriceId))
+      .limit(1)
+    if (
+      !fromPrice ||
+      subscriptionRow.planId === null ||
+      fromPrice.planId !== subscriptionRow.planId
+    )
+      throw new Error('Subscription change source price does not match current plan')
+
+    if (request.fromTotalCrmSlots === 1) {
+      if (request.fromAddonPriceId !== null)
+        throw new Error('Included source CRM capacity cannot reference add-on price')
+    } else {
+      if (request.fromAddonPriceId === null)
+        throw new Error('Paid source CRM capacity requires add-on price')
+      const [fromAddon] = await this.db
+        .select({ extraSlots: s.crmAddonPrices.extraSlots })
+        .from(s.crmAddonPrices)
+        .where(eq(s.crmAddonPrices.id, request.fromAddonPriceId))
+        .limit(1)
+      if (!fromAddon || fromAddon.extraSlots !== request.fromTotalCrmSlots - 1)
+        throw new Error('Subscription change source add-on does not match CRM capacity')
+    }
+
+    const [targetPrice] = await this.db
+      .select({ planId: s.planPrices.planId })
+      .from(s.planPrices)
+      .where(eq(s.planPrices.id, request.targetPlanPriceId))
+      .limit(1)
+    if (!targetPrice || targetPrice.planId !== request.targetPlanId)
+      throw new Error('Subscription change target price does not match target plan')
+
+    if (request.targetExtraCrmSlots === 0) {
+      if (request.targetAddonPriceId !== null)
+        throw new Error('Base target CRM capacity cannot reference add-on price')
+    } else {
+      if (request.targetAddonPriceId === null)
+        throw new Error('Paid target CRM capacity requires add-on price')
+      const [targetAddon] = await this.db
+        .select({ extraSlots: s.crmAddonPrices.extraSlots })
+        .from(s.crmAddonPrices)
+        .where(eq(s.crmAddonPrices.id, request.targetAddonPriceId))
+        .limit(1)
+      if (!targetAddon || targetAddon.extraSlots !== request.targetExtraCrmSlots)
+        throw new Error('Subscription change target add-on does not match CRM capacity')
+    }
+
+    if (request.targetTotalCrmSlots !== 1 + request.targetExtraCrmSlots)
+      throw new Error('Subscription change target total CRM capacity is invalid')
+  }
+
+  async claimSubscriptionChange(
+    request: SubscriptionChangeRequest,
+  ): Promise<{
+    outcome: 'CREATED' | 'EXISTING' | 'PENDING_CONFLICT'
+    request: SubscriptionChangeRequest
+  }> {
+    await this.assertSubscriptionChangeReferences(request)
     const [created] = await this.db
       .insert(s.subscriptionChangeRequests)
       .values(request)
