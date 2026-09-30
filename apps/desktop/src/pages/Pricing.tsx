@@ -1,8 +1,14 @@
 import { ApiError } from '@aera/api-client'
 import { Card, EmptyState, Spinner, formatMoneyMinor, useI18n } from '@aera/ui'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
-import { useBillingSummary, useCreateBillingCheckout, usePricing } from '../queries'
+import { useEffect, useState } from 'react'
+import {
+  useBillingSummary,
+  useChangeSubscriptionPlan,
+  useConnections,
+  useCreateBillingCheckout,
+  usePricing,
+} from '../queries'
 import { useWorkspace } from '../state'
 import { PageHeader } from './common'
 
@@ -15,12 +21,16 @@ export function PricingPage() {
   const pricing = usePricing()
   const billing = useBillingSummary()
   const checkout = useCreateBillingCheckout()
+  const changePlan = useChangeSubscriptionPlan()
+  const connections = useConnections()
   const [extraSlots, setExtraSlots] = useState<ExtraSlots>(0)
+  const [keepIntegrationIds, setKeepIntegrationIds] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const canManageBilling = workspace.permissions.includes('billing.manage')
 
-  if (pricing.isPending || billing.isPending) return <Spinner label={t('app.loading')} />
-  if (pricing.isError || billing.isError)
+  if (pricing.isPending || billing.isPending || connections.isPending)
+    return <Spinner label={t('app.loading')} />
+  if (pricing.isError || billing.isError || connections.isError)
     return (
       <Card>
         <EmptyState
@@ -32,6 +42,7 @@ export function PricingPage() {
               onClick={() => {
                 void pricing.refetch()
                 void billing.refetch()
+                void connections.refetch()
               }}
             >
               {t('app.retry')}
@@ -46,9 +57,48 @@ export function PricingPage() {
       ? null
       : pricing.data.crmAddons.find((addon) => addon.extraSlots === extraSlots) ?? null
 
-  const startCheckout = async (planCode: 'START' | 'BUSINESS' | 'PRO') => {
+  const businessConnections = connections.data.connections.filter(
+    (connection) => connection.kind === 'business' && connection.status !== 'disconnected',
+  )
+  const targetTotalCrmSlots = 1 + extraSlots
+  const needsKeepSelection =
+    billing.data.currentPlan !== null && businessConnections.length > targetTotalCrmSlots
+
+  useEffect(() => {
+    setKeepIntegrationIds([])
+  }, [extraSlots])
+
+  const toggleKeep = (connectionId: string) => {
+    setKeepIntegrationIds((current) =>
+      current.includes(connectionId)
+        ? current.filter((id) => id !== connectionId)
+        : current.length < targetTotalCrmSlots
+          ? [...current, connectionId]
+          : current,
+    )
+  }
+
+  const startBillingAction = async (planCode: 'START' | 'BUSINESS' | 'PRO') => {
     setError(null)
     try {
+      if (billing.data.currentPlan) {
+        if (needsKeepSelection && keepIntegrationIds.length !== targetTotalCrmSlots) {
+          setError('billing.change.keepRequired')
+          return
+        }
+        await changePlan.mutateAsync({
+          change: {
+            planCode,
+            billingPeriod: 'MONTH',
+            addons: { crmSlots: extraSlots },
+            keepIntegrationIds: needsKeepSelection ? keepIntegrationIds : [],
+          },
+          idempotencyKey: `desktop_change_${crypto.randomUUID()}`,
+        })
+        void navigate({ to: '/settings/billing' })
+        return
+      }
+
       const result = await checkout.mutateAsync({
         selection: {
           planCode,
@@ -118,6 +168,47 @@ export function PricingPage() {
         </div>
       </Card>
 
+      {needsKeepSelection && (
+        <Card className="billing-keep-selector" title={t('billing.change.keepTitle')}>
+          <p className="aera-muted">
+            {t('billing.change.keepBody', {
+              current: businessConnections.length,
+              target: targetTotalCrmSlots,
+            })}
+          </p>
+          <div className="billing-keep-list">
+            {businessConnections.map((connection) => {
+              const checked = keepIntegrationIds.includes(connection.id)
+              return (
+                <label key={connection.id} className={`billing-keep-item${checked ? ' is-selected' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleKeep(connection.id)}
+                  />
+                  <span>
+                    <strong>{connection.displayName}</strong>
+                    <small>{connection.accountDescriptor}</small>
+                  </span>
+                </label>
+              )
+            })}
+          </div>
+          <div className="billing-keep-count">
+            {t('billing.change.keepCount', {
+              selected: keepIntegrationIds.length,
+              target: targetTotalCrmSlots,
+            })}
+          </div>
+        </Card>
+      )}
+
+      {billing.data.pendingChange !== null && (
+        <div className="billing-notice" role="status">
+          {t('billing.change.pending')}
+        </div>
+      )}
+
       {!billing.data.providerConfigured && (
         <div className="billing-notice billing-notice--warning" role="status">
           {t('billing.providerUnavailable')}
@@ -128,6 +219,9 @@ export function PricingPage() {
         {pricing.data.plans.map((plan) => {
           const price = plan.prices.find((candidate) => candidate.billingPeriod === 'MONTH')
           const current = billing.data.currentPlan?.id === plan.id
+          const sameConfiguration =
+            current && billing.data.crm.extraPurchased === extraSlots
+          const changingExisting = billing.data.currentPlan !== null
           return (
             <Card key={plan.id} className={`billing-plan-card${current ? ' is-current' : ''}`}>
               <div className="billing-plan-card__head">
@@ -151,15 +245,20 @@ export function PricingPage() {
                   !canManageBilling ||
                   !billing.data.providerConfigured ||
                   checkout.isPending ||
-                  current
+                  changePlan.isPending ||
+                  billing.data.pendingChange !== null ||
+                  sameConfiguration ||
+                  (needsKeepSelection && keepIntegrationIds.length !== targetTotalCrmSlots)
                 }
-                onClick={() => void startCheckout(plan.code)}
+                onClick={() => void startBillingAction(plan.code)}
               >
-                {current
+                {sameConfiguration
                   ? t('billing.currentPlan')
-                  : checkout.isPending
+                  : checkout.isPending || changePlan.isPending
                     ? t('app.loading')
-                    : t('billing.pricing.checkout')}
+                    : changingExisting
+                      ? t('billing.change.submit')
+                      : t('billing.pricing.checkout')}
               </button>
             </Card>
           )
