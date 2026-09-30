@@ -514,6 +514,8 @@ export class PaymentService {
 
   async scheduleCancellation(workspaceId: string, at: Date): Promise<Subscription> {
     if (!this.provider.configured) throw new PaymentProviderUnconfiguredError()
+    if (await this.repo.getPendingSubscriptionChange(workspaceId))
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
     const current = (await this.billing.workspaceState(workspaceId)).subscription
     if (!current?.providerSubscriptionId || current.status !== 'ACTIVE')
       throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
@@ -529,6 +531,8 @@ export class PaymentService {
 
   async resumeSubscription(workspaceId: string, at: Date): Promise<Subscription> {
     if (!this.provider.configured) throw new PaymentProviderUnconfiguredError()
+    if (await this.repo.getPendingSubscriptionChange(workspaceId))
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
     const current = (await this.billing.workspaceState(workspaceId)).subscription
     if (!current?.providerSubscriptionId || current.status !== 'ACTIVE')
       throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
