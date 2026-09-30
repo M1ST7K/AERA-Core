@@ -181,6 +181,7 @@ export type AdminTemporaryEntitlementDto = AdminActionReasonDto & {
 export type AdminSyncRetryDto = AdminActionReasonDto
 export type AdminIntegrationDisableDto = AdminActionReasonDto
 export type AdminEntitlementRefreshDto = AdminActionReasonDto
+export type AdminWebhookRetryDto = AdminActionReasonDto
 
 export type AdminWorkspaceDetailDto = {
   workspace: {
