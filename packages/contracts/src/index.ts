@@ -226,6 +226,62 @@ export type EntitlementsDto = {
   values: EffectiveEntitlements
 }
 
+export type TeamMemberDto = {
+  userId: string
+  email: string
+  displayName: string
+  role: WorkspaceRole
+  status: 'invited' | 'active' | 'suspended'
+  joinedAt: string | null
+}
+
+export type TeamInviteDto = {
+  id: string
+  email: string
+  role: 'admin' | 'member'
+  status: 'PENDING' | 'EXPIRED' | 'ACCEPTED'
+  expiresAt: string
+  acceptedAt: string | null
+  createdAt: string
+}
+
+export type TeamDto = {
+  members: TeamMemberDto[]
+  invites: TeamInviteDto[]
+  capacity: {
+    used: number
+    pending: number
+    max: number
+  }
+}
+
+export type TeamInviteCreateDto = {
+  email: string
+  role: 'admin' | 'member'
+}
+
+export type TeamInviteCreateResultDto = {
+  invite: TeamInviteDto
+  delivery: 'sent' | 'pending'
+}
+
+export type TeamInviteAcceptDto = {
+  token: string
+}
+
+export type TeamInviteAcceptResultDto = {
+  workspaceId: string
+  membership: {
+    role: WorkspaceRole
+    status: 'active'
+    joinedAt: string | null
+  }
+}
+
+export type TeamMemberUpdateDto = {
+  role: 'admin' | 'member'
+}
+
 export type TrialSnapshotDto = {
   status: TrialStatus
   startedAt: string | null
