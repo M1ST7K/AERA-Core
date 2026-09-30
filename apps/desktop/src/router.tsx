@@ -10,7 +10,7 @@ import {
   useNavigate,
   useRouterState,
 } from '@tanstack/react-router'
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { getSessionState, logout, subscribeSession } from './api'
 import { useConnections, useEntitlements, useOnboarding } from './queries'
 import { OverviewPage } from './features/overview/Overview'
@@ -47,6 +47,49 @@ const BillingHistoryPage = lazyRouteComponent(
 const BillingResultPage = lazyRouteComponent(
   () => import('./pages/BillingResult'),
   'BillingResultPage',
+)
+
+function BillingOwnerGate({ children }: { children: ReactNode }) {
+  const { t } = useI18n()
+  const { workspace } = useWorkspace()
+  const navigate = useNavigate()
+
+  if (workspace.permissions.includes('billing.manage')) return children
+
+  return (
+    <div className="page">
+      <Card>
+        <EmptyState
+          title={t('billing.ownerOnly')}
+          action={
+            <button
+              type="button"
+              className="aera-button aera-button--secondary"
+              onClick={() => void navigate({ to: '/settings' })}
+            >
+              {t('nav.settings')}
+            </button>
+          }
+        />
+      </Card>
+    </div>
+  )
+}
+
+const BillingCenterRoute = () => (
+  <BillingOwnerGate>
+    <BillingPage />
+  </BillingOwnerGate>
+)
+const BillingHistoryRoute = () => (
+  <BillingOwnerGate>
+    <BillingHistoryPage />
+  </BillingOwnerGate>
+)
+const BillingResultRoute = () => (
+  <BillingOwnerGate>
+    <BillingResultPage />
+  </BillingOwnerGate>
 )
 
 const NAV = [
@@ -426,12 +469,12 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute, path: '/integrations/new', component: SourceWizardPage }),
   connectionRoute,
   createRoute({ getParentRoute, path: '/pricing', component: PricingPage }),
-  createRoute({ getParentRoute, path: '/billing/result', component: BillingResultPage }),
-  createRoute({ getParentRoute, path: '/settings/billing', component: BillingPage }),
+  createRoute({ getParentRoute, path: '/billing/result', component: BillingResultRoute }),
+  createRoute({ getParentRoute, path: '/settings/billing', component: BillingCenterRoute }),
   createRoute({
     getParentRoute,
     path: '/settings/billing/history',
-    component: BillingHistoryPage,
+    component: BillingHistoryRoute,
   }),
   createRoute({ getParentRoute, path: '/settings', component: SettingsPage }),
 ])
