@@ -589,15 +589,29 @@ export class PaymentService {
     )
       return { duplicate: true, processed: claim.event.status === 'PROCESSED' }
 
-    const processing: PaymentWebhookEvent = {
-      ...claim.event,
-      attempts: claim.event.attempts + 1,
-      error: null,
+    let processing: PaymentWebhookEvent
+    if (claim.outcome === 'EXISTING') {
+      if (claim.event.status === 'RECEIVED') return { duplicate: true, processed: false }
+      const retryClaim = await this.repo.claimFailedWebhookForRetry(
+        claim.event.id,
+        this.provider.key,
+      )
+      if (!retryClaim) {
+        const latest = await this.repo.getWebhookEventById(claim.event.id)
+        return { duplicate: true, processed: latest?.status === 'PROCESSED' }
+      }
+      processing = retryClaim
+    } else {
+      processing = {
+        ...claim.event,
+        attempts: claim.event.attempts + 1,
+        error: null,
+      }
+      await this.repo.saveWebhookEvent(processing)
     }
-    await this.repo.saveWebhookEvent(processing)
 
     try {
-      await this.applyProviderEvent(normalized, receivedAt)
+      await this.applyProviderEvent(processing.payload as PaymentProviderEvent, receivedAt)
       await this.repo.saveWebhookEvent({
         ...processing,
         status: 'PROCESSED',
