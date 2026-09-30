@@ -107,7 +107,7 @@ import {
   requireWithinLimit,
   requireWriteAccess,
 } from '@aera/entitlements'
-import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
+import { WorkspaceNotFoundError, enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import { Hono, type Context } from 'hono'
@@ -609,8 +609,10 @@ export function createApp(options: ApiOptions) {
   const adminWorkspaceRepo = async (workspaceId: string): Promise<WorkspaceRepository> => {
     try {
       return await store.forWorkspace(workspaceId)
-    } catch {
-      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    } catch (error) {
+      if (error instanceof WorkspaceNotFoundError)
+        throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+      throw error
     }
   }
 
