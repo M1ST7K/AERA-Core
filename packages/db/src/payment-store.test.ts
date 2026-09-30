@@ -94,7 +94,7 @@ afterAll(async () => {
 })
 
 describe('PostgreSQL payment persistence', () => {
-  it('loads annual base prices and monthly CRM add-on prices from migration 0016', async () => {
+  it('loads annual base prices and monthly CRM add-on prices from migration 0017', async () => {
     const annual = await billing.catalog(new Date('2026-09-29T12:00:00.000Z'), 'YEAR')
     expect(annual.map(({ plan, price }) => [plan.code, price.amountMinor])).toEqual([
       ['START', 2_990_000],
