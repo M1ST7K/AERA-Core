@@ -184,7 +184,7 @@ describe('payment HTTP lifecycle', () => {
       body: JSON.stringify({
         planCode: 'START',
         billingPeriod: 'MONTH',
-        addons: { crmSlots: 1 },
+        addons: { crmSlots: 0 },
       }),
     } as const
 
@@ -256,7 +256,7 @@ describe('payment HTTP lifecycle', () => {
       body: JSON.stringify({
         planCode: 'START',
         billingPeriod: 'MONTH',
-        addons: { crmSlots: 1 },
+        addons: { crmSlots: 0 },
       }),
     })
     expect(response.status).toBe(503)
