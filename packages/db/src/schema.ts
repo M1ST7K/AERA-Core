@@ -279,6 +279,34 @@ export const workspaceMemberships = pgTable(
   ],
 )
 
+export const workspaceInvites = pgTable(
+  'workspace_invites',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: workspaceRole('role').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    acceptedAt: tstz('accepted_at'),
+    createdBy: text('created_by').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('workspace_invites_token_hash_unique').on(t.tokenHash),
+    uniqueIndex('workspace_invites_workspace_pending_email_unique')
+      .on(t.workspaceId, t.email)
+      .where(sql`${t.acceptedAt} is null`),
+    index('workspace_invites_workspace_created_idx').on(t.workspaceId, t.createdAt),
+    index('workspace_invites_expires_idx').on(t.expiresAt),
+    check('workspace_invites_role_valid', sql`${t.role} in ('admin', 'member')`),
+    check('workspace_invites_email_normalized', sql`${t.email} = lower(trim(${t.email}))`),
+    check('workspace_invites_interval_valid', sql`${t.expiresAt} > ${t.createdAt}`),
+  ],
+)
+
 export const onboardingProgress = pgTable('onboarding_progress', {
   workspaceId: text('workspace_id')
     .primaryKey()
