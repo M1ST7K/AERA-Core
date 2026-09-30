@@ -175,8 +175,17 @@ export type BillingSubscriptionChangeDto = {
   id: string
   mode: SubscriptionChangeMode
   status: SubscriptionChangeStatus
+  targetPlanId: string
   targetTotalCrmSlots: number
   effectiveAt: string | null
+}
+
+export type BillingPendingChangeDto = BillingSubscriptionChangeDto & {
+  targetPlan: {
+    id: string
+    code: PlanCode
+    name: string
+  } | null
 }
 
 export type BillingSummaryDto = {
@@ -198,7 +207,7 @@ export type BillingSummaryDto = {
     used: number
   }
   paymentMethod: BillingPaymentMethodDto | null
-  pendingChange: BillingSubscriptionChangeDto | null
+  pendingChange: BillingPendingChangeDto | null
 }
 
 export type SubscriptionSnapshotDto = {
