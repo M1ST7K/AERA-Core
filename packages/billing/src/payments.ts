@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto'
 import type { EntitlementRepository } from '@aera/entitlements'
 import {
   CRM_EXTRA_SLOT_OPTIONS,
+  PLAN_CODES,
   type CheckoutAttempt,
   type CheckoutSelection,
   type Payment,
   type PaymentAttempt,
   type PaymentWebhookEvent,
   type Subscription,
+  type SubscriptionChangeRequest,
 } from '@aera/domain'
 import type { BillingFoundationService, CheckoutQuote } from './index'
 import {
@@ -31,6 +33,19 @@ export interface PaymentRepository {
   getPaymentByProviderId(provider: string, providerPaymentId: string): Promise<Payment | null>
   savePayment(payment: Payment): Promise<void>
   savePaymentAttempt(attempt: PaymentAttempt): Promise<void>
+  claimSubscriptionChange(
+    request: SubscriptionChangeRequest,
+  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; request: SubscriptionChangeRequest }>
+  saveSubscriptionChange(request: SubscriptionChangeRequest): Promise<void>
+  getSubscriptionChange(
+    workspaceId: string,
+    changeRequestId: string,
+  ): Promise<SubscriptionChangeRequest | null>
+  getSubscriptionChangeByIdempotencyKey(
+    workspaceId: string,
+    idempotencyKey: string,
+  ): Promise<SubscriptionChangeRequest | null>
+  getPendingSubscriptionChange(workspaceId: string): Promise<SubscriptionChangeRequest | null>
   claimWebhookEvent(
     event: PaymentWebhookEvent,
   ): Promise<{ outcome: 'CREATED' | 'EXISTING'; event: PaymentWebhookEvent }>
@@ -48,7 +63,12 @@ export class PaymentConflictError extends Error {
       | 'PROVIDER_SUBSCRIPTION_MISMATCH'
       | 'PAYMENT_NOT_FOUND'
       | 'REFUND_AMOUNT_INVALID'
-      | 'WEBHOOK_REPLAY_CONFLICT',
+      | 'WEBHOOK_REPLAY_CONFLICT'
+      | 'SUBSCRIPTION_CHANGE_NOT_FOUND'
+      | 'SUBSCRIPTION_CHANGE_MISMATCH'
+      | 'SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT'
+      | 'SUBSCRIPTION_CHANGE_NOT_ALLOWED'
+      | 'SUBSCRIPTION_CHANGE_NOOP',
   ) {
     super(code)
     this.name = 'PaymentConflictError'
@@ -60,12 +80,19 @@ export class PaymentValidationError extends Error {
     readonly code:
       | 'INVALID_CHECKOUT_SELECTION'
       | 'IDEMPOTENCY_KEY_REQUIRED'
-      | 'INVALID_PROVIDER_EVENT',
+      | 'INVALID_PROVIDER_EVENT'
+      | 'DOWNGRADE_KEEP_SELECTION_REQUIRED'
+      | 'INVALID_KEEP_INTEGRATION_SELECTION',
   ) {
     super(code)
     this.name = 'PaymentValidationError'
   }
 }
+
+export type SubscriptionChangeResult = Pick<
+  SubscriptionChangeRequest,
+  'id' | 'mode' | 'status' | 'targetTotalCrmSlots' | 'effectiveAt'
+>
 
 export type CheckoutResult = Pick<
   CheckoutAttempt,
@@ -82,6 +109,32 @@ function fingerprint(selection: CheckoutSelection): string {
       }),
     )
     .digest('hex')
+}
+
+function changeFingerprint(
+  selection: CheckoutSelection,
+  keepIntegrationIds: readonly string[],
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        planCode: selection.planCode,
+        billingPeriod: selection.billingPeriod,
+        extraCrmSlots: selection.extraCrmSlots,
+        keepIntegrationIds: [...keepIntegrationIds].sort(),
+      }),
+    )
+    .digest('hex')
+}
+
+function changeResult(request: SubscriptionChangeRequest): SubscriptionChangeResult {
+  return {
+    id: request.id,
+    mode: request.mode,
+    status: request.status,
+    targetTotalCrmSlots: request.targetTotalCrmSlots,
+    effectiveAt: request.effectiveAt,
+  }
 }
 
 function assertSelection(selection: CheckoutSelection): void {
@@ -144,8 +197,15 @@ export class PaymentService {
       checkout: () => string
       payment: () => string
       paymentAttempt: () => string
+      subscriptionChange: () => string
       webhook: () => string
     },
+    private readonly hooks: {
+      applyCrmSelection?: (
+        workspaceId: string,
+        keepIntegrationIds: readonly string[],
+      ) => Promise<void>
+    } = {},
   ) {}
 
   get providerConfigured(): boolean {
