@@ -928,6 +928,9 @@ export function createApp(options: ApiOptions) {
         endsAt: 'INVALID',
       })
     const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const subscriptionState = await billing.workspaceState(repo.workspaceId)
+    if (subscriptionState.subscription?.planId !== null)
+      throw new HttpError(409, 'TRIAL_EXTENSION_NOT_ALLOWED', 'errors.billingConflict')
     await auditAdminActionRequested(
       repo,
       operator.id,
