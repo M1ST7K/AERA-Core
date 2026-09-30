@@ -151,7 +151,12 @@ export class BillingFoundationService {
   }): Promise<Subscription> {
     const current = await this.repo.getSubscription(input.workspaceId)
     if (current) {
-      if (current.status !== 'NONE' && current.status !== 'TRIALING') return current
+      const trialOnlyLifecycle =
+        current.planId === null &&
+        (current.status === 'NONE' ||
+          current.status === 'TRIALING' ||
+          current.status === 'EXPIRED')
+      if (!trialOnlyLifecycle) return current
       if (current.trialStart !== null && current.trialStart !== input.trialStart)
         throw new Error('Subscription trial mirror conflicts with canonical TrialGrant')
       if (current.trialEnd !== null && input.trialEnd < current.trialEnd)
