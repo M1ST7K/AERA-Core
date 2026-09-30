@@ -4973,6 +4973,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "subscription_change_requests_workspace_open_unique": {
+          "name": "subscription_change_requests_workspace_open_unique",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {},
+          "where": "\"subscription_change_requests\".\"status\" in ('REQUESTED', 'PROVIDER_ACCEPTED')"
         }
       },
       "foreignKeys": {
