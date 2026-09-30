@@ -66,6 +66,7 @@ function subscription(row: typeof s.subscriptions.$inferSelect): Subscription {
     canceledAt: isoOrNull(row.canceledAt),
     providerCustomerId: row.providerCustomerId,
     providerSubscriptionId: row.providerSubscriptionId,
+    providerStateUpdatedAt: isoOrNull(row.providerStateUpdatedAt),
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   }
@@ -150,6 +151,7 @@ export class DrizzleBillingRepository implements BillingRepository {
           canceledAt: value.canceledAt,
           providerCustomerId: value.providerCustomerId,
           providerSubscriptionId: value.providerSubscriptionId,
+          providerStateUpdatedAt: value.providerStateUpdatedAt,
           updatedAt: value.updatedAt,
         })
         .where(
