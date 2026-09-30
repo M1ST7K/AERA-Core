@@ -67,6 +67,13 @@ export function subscribeSession(listener: () => void): () => void {
 
 export const getSessionState = (): SessionState => state
 
+/** Update only the local projection after the server has accepted a profile mutation. */
+export function updateSessionUser(user: UserDto): void {
+  if (state.status === 'signed_in') setState({ status: 'signed_in', user })
+  else if (state.status === 'verification_required')
+    setState({ status: 'verification_required', user })
+}
+
 async function adopt(session: AuthSessionDto): Promise<void> {
   accessToken = session.accessToken
   refreshToken = session.refreshToken
