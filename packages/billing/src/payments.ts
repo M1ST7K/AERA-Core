@@ -55,7 +55,8 @@ export class PaymentValidationError extends Error {
     readonly code:
       | 'INVALID_CHECKOUT_SELECTION'
       | 'IDEMPOTENCY_KEY_REQUIRED'
-      | 'CRM_ADDON_PERIOD_UNAVAILABLE',
+      | 'CRM_ADDON_PERIOD_UNAVAILABLE'
+      | 'INVALID_PROVIDER_EVENT',
   ) {
     super(code)
     this.name = 'PaymentValidationError'
@@ -84,13 +85,21 @@ function assertSelection(selection: CheckoutSelection): void {
     throw new PaymentValidationError('INVALID_CHECKOUT_SELECTION')
 }
 
+function providerTimestamp(value: string): number {
+  const parsed = Date.parse(value)
+  if (!Number.isFinite(parsed)) throw new PaymentValidationError('INVALID_PROVIDER_EVENT')
+  return parsed
+}
+
 function providerEventIsStale(subscription: Subscription, occurredAt: string): boolean {
+  const incoming = providerTimestamp(occurredAt)
   if (subscription.providerStateUpdatedAt === null) return false
-  const incoming = Date.parse(occurredAt)
-  const applied = Date.parse(subscription.providerStateUpdatedAt)
-  if (!Number.isFinite(incoming) || !Number.isFinite(applied))
-    throw new PaymentValidationError('INVALID_CHECKOUT_SELECTION')
-  return incoming < applied
+  return incoming < providerTimestamp(subscription.providerStateUpdatedAt)
+}
+
+function assertProviderPeriod(start: string, end: string): void {
+  if (providerTimestamp(end) <= providerTimestamp(start))
+    throw new PaymentValidationError('INVALID_PROVIDER_EVENT')
 }
 
 function checkoutResult(attempt: CheckoutAttempt): CheckoutResult {
@@ -355,6 +364,7 @@ export class PaymentService {
   ): Promise<void> {
     const current = (await this.billing.workspaceState(event.workspaceId)).subscription
     if (!current) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
+    assertProviderPeriod(event.periodStart, event.periodEnd)
     const staleLifecycle = providerEventIsStale(current, event.occurredAt)
 
     const checkout = event.checkoutAttemptId
