@@ -92,5 +92,21 @@ if ($beforeReal -ne $afterReal) {
   throw 'The real AERA refresh-token credential target changed during the native gate.'
 }
 
+if ($Release) {
+  Write-Host 'verify:windows-native building release NSIS bundle'
+  Push-Location 'apps/desktop'
+  try {
+    Invoke-Checked 'pnpm' @('tauri', 'build', '--bundles', 'nsis')
+  } finally {
+    Pop-Location
+  }
+
+  $bundles = @(Get-ChildItem 'apps/desktop/src-tauri/target/release/bundle/nsis/*.exe' -ErrorAction SilentlyContinue)
+  if ($bundles.Count -lt 1) {
+    throw 'Release NSIS build completed without producing an installer.'
+  }
+  Write-Host "verify:windows-native NSIS bundle ok ($($bundles.Count) installer(s))"
+}
+
 Write-Host 'verify:windows-native credential-store cleanup ok'
 Write-Host "verify:windows-native end $sha"
