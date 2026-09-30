@@ -60,7 +60,6 @@ describe('trial grants', () => {
 
   it('keeps the longest concurrent extension and rejects shortening', async () => {
     const store = new MemoryTenantStore()
-    await store.createOwnedWorkspace(workspace('extend_ws'), 'extend_user')
     expect(
       (
         await store.claimTrialGrant({
