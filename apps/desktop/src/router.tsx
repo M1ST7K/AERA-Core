@@ -228,6 +228,9 @@ function Layout() {
     session.status === 'signed_in'
       ? (session.user.displayName ?? session.user.email?.split('@')[0] ?? 'AERA')
       : 'AERA'
+  const platformOperator =
+    session.status === 'signed_in' &&
+    (session.user.platformRole === 'ADMIN' || session.user.platformRole === 'SUPPORT')
 
   return (
     <div className="shell" data-theme="pearl">
@@ -297,6 +300,16 @@ function Layout() {
           ))}
         </nav>
         <div className="sidebar__foot">
+          {platformOperator && (
+            <a href="#/admin" className="sidebar-settings-link sidebar-admin-link">
+              <svg className="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m12 3 7 3v5c0 4.8-2.8 8-7 10-4.2-2-7-5.2-7-10V6l7-3Z" />
+                <path d="M9 12h6" />
+                <path d="M12 9v6" />
+              </svg>
+              <span>AERA Admin</span>
+            </a>
+          )}
           <Link to="/settings" className="sidebar-settings-link">
             <NavIcon name="settings" />
             <span>{t('nav.settings')}</span>
