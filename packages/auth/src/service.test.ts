@@ -108,6 +108,111 @@ describe('auth service', () => {
     ])
   })
 
+  it('updates profile preferences without changing login identity', async () => {
+    const { auth } = setup()
+    const { user } = await auth.register(OWNER, 'desktop')
+    const updated = await auth.updateProfile(
+      user.id,
+      {
+        firstName: 'Max',
+        lastName: 'Banker',
+        locale: 'ru-RU',
+        timezone: 'Europe/Helsinki',
+      },
+      'desktop',
+    )
+    expect(updated).toMatchObject({
+      email: 'owner@example.com',
+      firstName: 'Max',
+      lastName: 'Banker',
+      displayName: 'Max Banker',
+      locale: 'ru-RU',
+      timezone: 'Europe/Helsinki',
+    })
+    expect(
+      (
+        await auth.login(
+          { email: 'owner@example.com', password: OWNER.password },
+          'desktop-2',
+        )
+      ).user.id,
+    ).toBe(user.id)
+  })
+
+  it('changes email only after new-address verification and revokes old sessions', async () => {
+    const { auth, delivery } = setup()
+    const { user, session } = await auth.register(OWNER, 'desktop')
+    await auth.verifyEmail(delivery.verification[0]!.token, 'web')
+
+    expect(await auth.requestEmailChange(user.id, 'NEW@example.com', 'desktop')).toBe('sent')
+    expect(delivery.emailChange).toHaveLength(1)
+    expect(delivery.emailChange[0]?.email).toBe('new@example.com')
+
+    await expectAuthError(
+      auth.login({ email: 'new@example.com', password: OWNER.password }, 'desktop'),
+      'INVALID_CREDENTIALS',
+    )
+
+    const changed = await auth.confirmEmailChange(delivery.emailChange[0]!.token, 'web')
+    expect(changed.email).toBe('new@example.com')
+    expect(changed.emailVerifiedAt).toBeTruthy()
+    await expectAuthError(auth.resolveAccess(session.accessToken), 'SESSION_REVOKED')
+    await expectAuthError(
+      auth.login({ email: 'owner@example.com', password: OWNER.password }, 'desktop'),
+      'INVALID_CREDENTIALS',
+    )
+    expect(
+      (
+        await auth.login(
+          { email: 'new@example.com', password: OWNER.password },
+          'desktop-new',
+        )
+      ).user.id,
+    ).toBe(user.id)
+  })
+
+  it('changes password after verifying the current password and revokes only other sessions', async () => {
+    const { auth } = setup()
+    const { user, session: current } = await auth.register(OWNER, 'desktop-current')
+    const other = await auth.login(
+      { email: OWNER.email, password: OWNER.password },
+      'desktop-other',
+    )
+
+    await expectAuthError(
+      auth.changePassword(
+        user.id,
+        current.sessionId,
+        'wrong current password',
+        'a secure replacement password',
+        'desktop-current',
+      ),
+      'INVALID_CREDENTIALS',
+    )
+
+    await auth.changePassword(
+      user.id,
+      current.sessionId,
+      OWNER.password,
+      'a secure replacement password',
+      'desktop-current',
+    )
+    expect((await auth.resolveAccess(current.accessToken)).userId).toBe(user.id)
+    await expectAuthError(auth.resolveAccess(other.session.accessToken), 'SESSION_REVOKED')
+    await expectAuthError(
+      auth.login({ email: user.email, password: OWNER.password }, 'desktop'),
+      'INVALID_CREDENTIALS',
+    )
+    expect(
+      (
+        await auth.login(
+          { email: user.email, password: 'a secure replacement password' },
+          'desktop',
+        )
+      ).user.id,
+    ).toBe(user.id)
+  })
+
   it('password reset is one-time and revokes all existing sessions', async () => {
     const { auth, delivery } = setup()
     const { user, session: first } = await auth.register(OWNER, 'desktop-a')
