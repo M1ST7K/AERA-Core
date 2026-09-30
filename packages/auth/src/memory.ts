@@ -2,6 +2,7 @@ import {
   EmailTakenError,
   type AuthAuditEvent,
   type AuthDeliveryMessage,
+  type AuthEmailChangeRecord,
   type AuthStore,
   type AuthTokenRecord,
   type AuthUser,
@@ -15,6 +16,7 @@ export class MemoryAuthStore implements AuthStore {
   private readonly users = new Map<string, AuthUser>()
   private readonly passwords = new Map<string, string>()
   private readonly sessions = new Map<string, StoredSession>()
+  private readonly emailChanges = new Map<string, AuthEmailChangeRecord>()
   private readonly verifications = new Map<string, AuthTokenRecord>()
   private readonly resets = new Map<string, AuthTokenRecord>()
   private readonly audit: AuthAuditEvent[] = []
@@ -41,6 +43,62 @@ export class MemoryAuthStore implements AuthStore {
 
   async getPasswordHash(userId: string): Promise<string | undefined> {
     return this.passwords.get(userId)
+  }
+
+  async updateUserProfile(
+    userId: string,
+    patch: {
+      firstName?: string
+      lastName?: string | null
+      locale?: string
+      timezone?: string
+    },
+    at: string,
+  ): Promise<AuthUser | undefined> {
+    const user = this.users.get(userId)
+    if (!user || user.status !== 'ACTIVE') return undefined
+    Object.assign(user, patch)
+    user.displayName = [user.firstName, user.lastName].filter(Boolean).join(' ')
+    user.updatedAt = at
+    return { ...user }
+  }
+
+  async replaceEmailChange(
+    record: AuthEmailChangeRecord,
+    invalidatedAt: string,
+  ): Promise<void> {
+    for (const item of this.emailChanges.values())
+      if (item.userId === record.userId && !item.usedAt) item.usedAt = invalidatedAt
+    this.emailChanges.set(record.tokenHash, { ...record })
+  }
+
+  async confirmEmailChange(tokenHash: string, at: string): Promise<AuthUser | undefined> {
+    const record = this.emailChanges.get(tokenHash)
+    if (!record || record.usedAt || record.expiresAt <= at) return undefined
+    const user = this.users.get(record.userId)
+    if (!user || user.status !== 'ACTIVE') return undefined
+    if ([...this.users.values()].some((candidate) => candidate.id !== user.id && candidate.email === record.email))
+      throw new EmailTakenError()
+    record.usedAt = at
+    user.email = record.email
+    user.emailVerifiedAt = at
+    user.updatedAt = at
+    await this.revokeUserSessions(user.id, at, 'email_changed')
+    return { ...user }
+  }
+
+  async changePassword(
+    userId: string,
+    passwordHash: string,
+    at: string,
+    exceptSessionId: string,
+  ): Promise<AuthUser | undefined> {
+    const user = this.users.get(userId)
+    if (!user || user.status !== 'ACTIVE') return undefined
+    this.passwords.set(userId, passwordHash)
+    user.updatedAt = at
+    await this.revokeUserSessions(userId, at, 'password_changed', exceptSessionId)
+    return { ...user }
   }
 
   async replaceEmailVerification(record: AuthTokenRecord, invalidatedAt: string): Promise<void> {
