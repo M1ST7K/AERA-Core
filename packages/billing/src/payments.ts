@@ -64,6 +64,7 @@ export class PaymentConflictError extends Error {
       | 'REFUND_AMOUNT_INVALID'
       | 'WEBHOOK_REPLAY_CONFLICT'
       | 'SUBSCRIPTION_CHANGE_NOT_FOUND'
+      | 'SUBSCRIPTION_CHANGE_MISMATCH'
       | 'SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT'
       | 'SUBSCRIPTION_CHANGE_NOT_ALLOWED'
       | 'SUBSCRIPTION_CHANGE_NOOP',
@@ -532,6 +533,8 @@ export class PaymentService {
     if (event.type === 'payment.succeeded') return this.applyPaymentSucceeded(event, at)
     if (event.type === 'payment.failed') return this.applyPaymentFailed(event, at)
     if (event.type === 'payment.refunded') return this.applyRefund(event, at)
+    if (event.type === 'subscription.configuration_changed')
+      return this.applySubscriptionConfigurationChanged(event, at)
 
     const current = (await this.billing.workspaceState(event.workspaceId)).subscription
     if (!current || current.providerSubscriptionId !== event.providerSubscriptionId)
@@ -550,6 +553,69 @@ export class PaymentService {
         : {}),
       providerStateUpdatedAt: event.occurredAt,
       at,
+    })
+  }
+
+  private async applySubscriptionConfigurationChanged(
+    event: Extract<PaymentProviderEvent, { type: 'subscription.configuration_changed' }>,
+    at: Date,
+  ): Promise<void> {
+    assertProviderPeriod(event.currentPeriodStart, event.currentPeriodEnd)
+    const request = await this.repo.getSubscriptionChange(event.workspaceId, event.changeRequestId)
+    if (!request) throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_FOUND')
+
+    if (
+      request.targetPlanId !== event.planId ||
+      request.targetPlanPriceId !== event.planPriceId ||
+      request.targetAddonPriceId !== event.crmAddonPriceId ||
+      request.targetExtraCrmSlots !== event.extraCrmSlots
+    )
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_MISMATCH')
+
+    const state = await this.billing.workspaceState(event.workspaceId)
+    const current = state.subscription
+    if (!current || current.providerSubscriptionId !== event.providerSubscriptionId)
+      throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
+    if (providerEventIsStale(current, event.occurredAt)) return
+
+    if (request.status === 'APPLIED') return
+    if (request.status !== 'PROVIDER_ACCEPTED')
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+
+    if (request.keepIntegrationIds.length > 0) {
+      if (!this.hooks.applyCrmSelection)
+        throw new Error('CRM downgrade application hook is not configured')
+      await this.hooks.applyCrmSelection(event.workspaceId, request.keepIntegrationIds)
+    }
+
+    const activated = await this.billing.activatePaidSubscription({
+      workspaceId: event.workspaceId,
+      planId: request.targetPlanId,
+      planPriceId: request.targetPlanPriceId,
+      crmAddonPriceId: request.targetAddonPriceId,
+      extraCrmSlots: request.targetExtraCrmSlots,
+      providerCustomerId: current.providerCustomerId,
+      providerSubscriptionId: current.providerSubscriptionId,
+      providerStateUpdatedAt: event.occurredAt,
+      currentPeriodStart: event.currentPeriodStart,
+      currentPeriodEnd: event.currentPeriodEnd,
+      at,
+    })
+    await this.writeCommercialEntitlements({
+      workspaceId: event.workspaceId,
+      subscriptionId: activated.subscription.id,
+      crmItemId: activated.crmItem.id,
+      totalCrmSlots: activated.crmItem.quantity,
+      startsAt: event.currentPeriodStart,
+      endsAt: event.currentPeriodEnd,
+      createdAt: at.toISOString(),
+    })
+    await this.repo.saveSubscriptionChange({
+      ...request,
+      status: 'APPLIED',
+      effectiveAt: request.effectiveAt ?? event.occurredAt,
+      appliedAt: event.occurredAt,
+      updatedAt: at.toISOString(),
     })
   }
 
