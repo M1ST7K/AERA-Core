@@ -13,6 +13,7 @@ import {
 } from '@aera/domain'
 import type { BillingFoundationService, CheckoutQuote } from './index'
 import {
+  isPaymentProviderEvent,
   PaymentProviderUnconfiguredError,
   type PaymentProvider,
   type PaymentProviderEvent,
@@ -53,6 +54,7 @@ export interface PaymentRepository {
     event: PaymentWebhookEvent,
   ): Promise<{ outcome: 'CREATED' | 'EXISTING'; event: PaymentWebhookEvent }>
   saveWebhookEvent(event: PaymentWebhookEvent): Promise<void>
+  getWebhookEventById(eventId: string): Promise<PaymentWebhookEvent | null>
 }
 
 export class PaymentConflictError extends Error {
@@ -67,6 +69,9 @@ export class PaymentConflictError extends Error {
       | 'PAYMENT_NOT_FOUND'
       | 'REFUND_AMOUNT_INVALID'
       | 'WEBHOOK_REPLAY_CONFLICT'
+      | 'WEBHOOK_NOT_FOUND'
+      | 'WEBHOOK_RETRY_NOT_ALLOWED'
+      | 'WEBHOOK_WORKSPACE_MISMATCH'
       | 'SUBSCRIPTION_CHANGE_NOT_FOUND'
       | 'SUBSCRIPTION_CHANGE_MISMATCH'
       | 'SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT'
@@ -603,6 +608,52 @@ export class PaymentService {
     }
   }
 
+  async retryWebhook(
+    workspaceId: string,
+    eventId: string,
+    at: Date,
+  ): Promise<{ eventId: string; processed: true; attempts: number }> {
+    const stored = await this.repo.getWebhookEventById(eventId)
+    if (!stored) throw new PaymentConflictError('WEBHOOK_NOT_FOUND')
+    if (stored.status !== 'FAILED')
+      throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
+    if (stored.provider !== this.provider.key)
+      throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
+    if (!isPaymentProviderEvent(stored.payload))
+      throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
+    if (stored.payload.workspaceId !== workspaceId)
+      throw new PaymentConflictError('WEBHOOK_WORKSPACE_MISMATCH')
+
+    const processing: PaymentWebhookEvent = {
+      ...stored,
+      attempts: stored.attempts + 1,
+      processedAt: null,
+      status: 'RECEIVED',
+      error: null,
+    }
+    await this.repo.saveWebhookEvent(processing)
+
+    try {
+      await this.applyProviderEvent(stored.payload, at)
+      const processed: PaymentWebhookEvent = {
+        ...processing,
+        status: 'PROCESSED',
+        processedAt: at.toISOString(),
+        error: null,
+      }
+      await this.repo.saveWebhookEvent(processed)
+      return { eventId: processed.id, processed: true, attempts: processed.attempts }
+    } catch (error) {
+      await this.repo.saveWebhookEvent({
+        ...processing,
+        status: 'FAILED',
+        processedAt: at.toISOString(),
+        error: error instanceof Error ? error.message.slice(0, 1000) : 'UNKNOWN',
+      })
+      throw error
+    }
+  }
+
   private async applyProviderEvent(event: PaymentProviderEvent, at: Date): Promise<void> {
     if (event.type === 'payment.succeeded') return this.applyPaymentSucceeded(event, at)
     if (event.type === 'payment.failed') return this.applyPaymentFailed(event, at)
@@ -1108,6 +1159,10 @@ export function memoryPaymentRepository(): PaymentRepository {
     },
     async saveWebhookEvent(event) {
       webhooks.set(`${event.provider}:${event.providerEventId}`, structuredClone(event))
+    },
+    async getWebhookEventById(eventId) {
+      const event = [...webhooks.values()].find((candidate) => candidate.id === eventId)
+      return event ? structuredClone(event) : null
     },
   }
 }
