@@ -502,7 +502,7 @@ export class PaymentService {
       createdAt: event.occurredAt,
     })
 
-    if (event.checkoutAttemptId) {
+    if (!alreadySettled && event.checkoutAttemptId) {
       const checkout = await this.repo.getCheckoutAttempt(event.workspaceId, event.checkoutAttemptId)
       if (checkout)
         await this.repo.saveCheckoutAttempt({
