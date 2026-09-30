@@ -1,10 +1,44 @@
 import { MemoryAuthDelivery } from '@aera/auth'
 import type { AdminSearchDto, AdminWorkspaceDetailDto, AuthSessionDto } from '@aera/contracts'
 import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import { MemoryTenantStore } from '@aera/ingestion'
 import { describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 
 describe('platform admin HTTP boundary', () => {
+  it('does not mask unexpected storage failures as workspace 404s', async () => {
+    class FailingAdminStore extends MemoryTenantStore {
+      override async forWorkspace(workspaceId: string) {
+        if (workspaceId === 'ws_storage_failure')
+          throw new Error('simulated storage failure')
+        return super.forWorkspace(workspaceId)
+      }
+    }
+
+    const boot = await bootstrapDemoApi({
+      corsOrigins: [],
+      store: new FailingAdminStore(),
+    })
+    const session = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    const headers = { authorization: `Bearer ${session.accessToken}` }
+
+    const missing = await boot.app.request('/v1/admin/workspaces/ws_missing', { headers })
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toMatchObject({
+      error: { code: 'WORKSPACE_NOT_FOUND' },
+    })
+
+    const failed = await boot.app.request('/v1/admin/workspaces/ws_storage_failure', {
+      headers,
+    })
+    expect(failed.status).toBe(500)
+    expect(await failed.json()).toMatchObject({
+      error: { code: 'INTERNAL' },
+    })
+  })
+
   it('ignores client-supplied platform role during public registration', async () => {
     const delivery = new MemoryAuthDelivery()
     const boot = await bootstrapDemoApi({ corsOrigins: [], authDelivery: delivery })
