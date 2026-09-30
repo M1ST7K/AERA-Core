@@ -637,7 +637,6 @@ export class PaymentService {
       crmItemId: activated.crmItem.id,
       totalCrmSlots: activated.crmItem.quantity,
       startsAt: event.currentPeriodStart,
-      endsAt: event.currentPeriodEnd,
       createdAt: at.toISOString(),
     })
     await this.repo.saveSubscriptionChange({
