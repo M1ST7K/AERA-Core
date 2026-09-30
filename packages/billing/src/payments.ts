@@ -616,6 +616,7 @@ export class PaymentService {
     if (!request) throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_FOUND')
 
     if (
+      request.provider !== this.provider.key ||
       request.targetPlanId !== event.planId ||
       request.targetPlanPriceId !== event.planPriceId ||
       request.targetAddonPriceId !== event.crmAddonPriceId ||
