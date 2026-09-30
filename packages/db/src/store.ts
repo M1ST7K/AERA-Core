@@ -23,6 +23,7 @@ import {
   type WorkspaceInvite,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
+  type WorkspaceMembershipUpdate,
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
@@ -360,6 +361,55 @@ export class DrizzleTenantStore implements TenantStore {
       joinedAt: r.joinedAt,
       createdAt: r.createdAt,
     }))
+  }
+
+  async updateWorkspaceMembership(
+    workspaceId: string,
+    userId: string,
+    patch: WorkspaceMembershipUpdate,
+  ): Promise<WorkspaceMembership | undefined> {
+    const values: Partial<typeof s.workspaceMemberships.$inferInsert> = {
+      ...(patch.role !== undefined ? { role: patch.role } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+    }
+    if (patch.status === 'active') values.joinedAt = sql`coalesce(${s.workspaceMemberships.joinedAt}, now())`
+    const [row] = await this.db
+      .update(s.workspaceMemberships)
+      .set(values)
+      .where(
+        and(
+          eq(s.workspaceMemberships.workspaceId, workspaceId),
+          eq(s.workspaceMemberships.userId, userId),
+          ne(s.workspaceMemberships.role, 'owner'),
+        ),
+      )
+      .returning()
+    return row
+      ? {
+          id: row.id,
+          workspaceId: row.workspaceId,
+          userId: row.userId,
+          role: row.role,
+          status: row.status,
+          invitedAt: row.invitedAt,
+          joinedAt: row.joinedAt,
+          createdAt: row.createdAt,
+        }
+      : undefined
+  }
+
+  async removeWorkspaceMembership(workspaceId: string, userId: string): Promise<boolean> {
+    const rows = await this.db
+      .delete(s.workspaceMemberships)
+      .where(
+        and(
+          eq(s.workspaceMemberships.workspaceId, workspaceId),
+          eq(s.workspaceMemberships.userId, userId),
+          ne(s.workspaceMemberships.role, 'owner'),
+        ),
+      )
+      .returning({ id: s.workspaceMemberships.id })
+    return rows.length === 1
   }
 
   async createWorkspaceInvite(
