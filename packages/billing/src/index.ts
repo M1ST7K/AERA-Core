@@ -107,6 +107,33 @@ export class BillingFoundationService {
     })
   }
 
+  async ensureSubscription(workspaceId: string, at: Date): Promise<Subscription> {
+    const current = await this.repo.getSubscription(workspaceId)
+    if (current) return current
+
+    const created: Subscription = {
+      id: this.ids.subscription(),
+      workspaceId,
+      planId: null,
+      status: 'NONE',
+      currentPeriodStart: null,
+      currentPeriodEnd: null,
+      trialStart: null,
+      trialEnd: null,
+      cancelAtPeriodEnd: false,
+      canceledAt: null,
+      providerCustomerId: null,
+      providerSubscriptionId: null,
+      providerStateUpdatedAt: null,
+      createdAt: at.toISOString(),
+      updatedAt: at.toISOString(),
+    }
+    await this.repo.saveSubscription(created)
+    const persisted = await this.repo.getSubscription(workspaceId)
+    if (!persisted) throw new Error('Subscription was not persisted')
+    return persisted
+  }
+
   async syncTrialSubscription(input: {
     workspaceId: string
     trialStart: string
