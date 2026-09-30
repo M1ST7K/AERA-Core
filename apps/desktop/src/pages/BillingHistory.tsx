@@ -1,11 +1,24 @@
 import { Card, EmptyState, Spinner, formatMoneyMinor, useI18n } from '@aera/ui'
 import { Link } from '@tanstack/react-router'
 import { useBillingPayments } from '../queries'
+import { useWorkspace } from '../state'
 import { PageHeader } from './common'
 
 export function BillingHistoryPage() {
   const { t, locale } = useI18n()
-  const payments = useBillingPayments()
+  const { workspace } = useWorkspace()
+  const canManageBilling = workspace.permissions.includes('billing.manage')
+  const payments = useBillingPayments(canManageBilling)
+
+  if (!canManageBilling)
+    return (
+      <div className="page billing-page">
+        <PageHeader title={t('billing.history.title')} />
+        <Card>
+          <EmptyState title={t('billing.ownerOnly')} />
+        </Card>
+      </div>
+    )
 
   if (payments.isPending) return <Spinner label={t('app.loading')} />
   if (payments.isError)
