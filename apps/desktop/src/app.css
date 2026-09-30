@@ -5292,3 +5292,21 @@ button.source-type:not(:disabled):hover {
     justify-content: space-between;
   }
 }
+
+
+.settings-team-role {
+  min-height: 34px;
+  padding: 6px 30px 6px 9px;
+  border: 1px solid var(--aera-border-strong);
+  border-radius: 9px;
+  background: var(--aera-surface);
+  color: var(--aera-text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.settings-team-role:focus {
+  outline: none;
+  border-color: #8cb2ff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+}
