@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CANONICAL_ANNUAL_PLAN_PRICES_RUB,
   CANONICAL_MONTHLY_CRM_ADDON_PRICES_RUB,
   CANONICAL_MONTHLY_PLAN_PRICES_RUB,
   CRM_ADDON_EXTRA_SLOTS,
   activeCrmAddonPrice,
   activePriceForPlan,
   assertIntegrationSlotState,
+  assertSubscriptionItemPricing,
   assertSubscriptionItemQuantity,
   priceIsActive,
   type IntegrationSlot,
@@ -34,12 +34,7 @@ describe('billing foundation domain', () => {
     })
   })
 
-  it('keeps approved annual and CRM add-on prices in backend minor units', () => {
-    expect(CANONICAL_ANNUAL_PLAN_PRICES_RUB).toEqual({
-      START: 2_990_000,
-      BUSINESS: 6_990_000,
-      PRO: 14_990_000,
-    })
+  it('keeps approved monthly CRM package prices in backend minor units', () => {
     expect(CANONICAL_MONTHLY_CRM_ADDON_PRICES_RUB).toEqual({
       PLUS_1: 149_000,
       PLUS_3: 349_000,
@@ -50,7 +45,7 @@ describe('billing foundation domain', () => {
       PLUS_1: 1,
       PLUS_3: 3,
       PLUS_5: 5,
-      UP_TO_10: 9,
+      UP_TO_10: 10,
     })
   })
 
@@ -69,9 +64,6 @@ describe('billing foundation domain', () => {
     expect(
       activeCrmAddonPrice([addon], 3, 'MONTH', new Date('2026-09-29T12:00:00.000Z'))?.id,
     ).toBe('crm_plus_3')
-    expect(
-      activeCrmAddonPrice([addon], 3, 'YEAR', new Date('2026-09-29T12:00:00.000Z')),
-    ).toBeNull()
     expect(() =>
       activeCrmAddonPrice(
         [addon, { ...addon, id: 'crm_plus_3_overlap' }],
@@ -99,8 +91,39 @@ describe('billing foundation domain', () => {
   it('validates base-plan and CRM-slot quantities independently', () => {
     expect(() => assertSubscriptionItemQuantity('BASE_PLAN', 1)).not.toThrow()
     expect(() => assertSubscriptionItemQuantity('BASE_PLAN', 2)).toThrow()
+    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 1)).not.toThrow()
+    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 3)).not.toThrow()
+    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 5)).not.toThrow()
     expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 10)).not.toThrow()
+    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 2)).toThrow()
     expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 11)).toThrow()
+  })
+
+  it('validates paid CRM package pricing references', () => {
+    expect(() =>
+      assertSubscriptionItemPricing({
+        type: 'BASE_PLAN',
+        planPriceId: 'price_start',
+        addonPriceId: null,
+        quantity: 1,
+      }),
+    ).not.toThrow()
+    expect(() =>
+      assertSubscriptionItemPricing({
+        type: 'CRM_SLOT',
+        planPriceId: null,
+        addonPriceId: 'crm_addon_plus_3',
+        quantity: 3,
+      }),
+    ).not.toThrow()
+    expect(() =>
+      assertSubscriptionItemPricing({
+        type: 'CRM_SLOT',
+        planPriceId: null,
+        addonPriceId: null,
+        quantity: 1,
+      }),
+    ).toThrow(/add-on price/)
   })
 
   it('keeps Integration separate from paid slot state', () => {
