@@ -382,18 +382,18 @@ export class PaymentService {
       amountMinor = checkout.amountMinor
       if (!staleLifecycle)
         activated = await this.billing.activatePaidSubscription({
-        workspaceId: event.workspaceId,
-        planId: checkout.planId,
-        planPriceId: checkout.planPriceId,
-        crmAddonPriceId: checkout.crmAddonPriceId,
-        extraCrmSlots: checkout.extraCrmSlots,
-        providerCustomerId: event.providerCustomerId,
-        providerSubscriptionId: event.providerSubscriptionId,
-        providerStateUpdatedAt: event.occurredAt,
-        currentPeriodStart: event.periodStart,
-        currentPeriodEnd: event.periodEnd,
-        at,
-      })
+          workspaceId: event.workspaceId,
+          planId: checkout.planId,
+          planPriceId: checkout.planPriceId,
+          crmAddonPriceId: checkout.crmAddonPriceId,
+          extraCrmSlots: checkout.extraCrmSlots,
+          providerCustomerId: event.providerCustomerId,
+          providerSubscriptionId: event.providerSubscriptionId,
+          providerStateUpdatedAt: event.occurredAt,
+          currentPeriodStart: event.periodStart,
+          currentPeriodEnd: event.periodEnd,
+          at,
+        })
       await this.repo.saveCheckoutAttempt({
         ...checkout,
         status: 'SUCCEEDED',
@@ -412,15 +412,15 @@ export class PaymentService {
       amountMinor = config.amountMinor
       if (!staleLifecycle)
         await this.billing.updateSubscriptionLifecycle({
-        workspaceId: event.workspaceId,
-        status: 'ACTIVE',
-        currentPeriodStart: event.periodStart,
-        currentPeriodEnd: event.periodEnd,
-        cancelAtPeriodEnd: false,
-        canceledAt: null,
-        providerStateUpdatedAt: event.occurredAt,
-        at,
-      })
+          workspaceId: event.workspaceId,
+          status: 'ACTIVE',
+          currentPeriodStart: event.periodStart,
+          currentPeriodEnd: event.periodEnd,
+          cancelAtPeriodEnd: false,
+          canceledAt: null,
+          providerStateUpdatedAt: event.occurredAt,
+          at,
+        })
     }
 
     const existing = await this.repo.getPaymentByProviderId(
