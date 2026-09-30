@@ -38,6 +38,7 @@ const ConnectionDetailPage = lazyRouteComponent(
   'ConnectionDetailPage',
 )
 const SettingsPage = lazyRouteComponent(() => import('./pages/Settings'), 'SettingsPage')
+const TeamPage = lazyRouteComponent(() => import('./pages/Team'), 'TeamPage')
 const PricingPage = lazyRouteComponent(() => import('./pages/Pricing'), 'PricingPage')
 const BillingPage = lazyRouteComponent(() => import('./pages/Billing'), 'BillingPage')
 const BillingHistoryPage = lazyRouteComponent(
@@ -75,6 +76,39 @@ function BillingOwnerGate({ children }: { children: ReactNode }) {
     </div>
   )
 }
+
+function TeamAccessGate({ children }: { children: ReactNode }) {
+  const { t } = useI18n()
+  const { workspace } = useWorkspace()
+  const navigate = useNavigate()
+
+  if (workspace.permissions.includes('members.read')) return children
+
+  return (
+    <div className="page">
+      <Card>
+        <EmptyState
+          title={t('team.manageDenied')}
+          action={
+            <button
+              type="button"
+              className="aera-button aera-button--secondary"
+              onClick={() => void navigate({ to: '/settings' })}
+            >
+              {t('nav.settings')}
+            </button>
+          }
+        />
+      </Card>
+    </div>
+  )
+}
+
+const TeamRoute = () => (
+  <TeamAccessGate>
+    <TeamPage />
+  </TeamAccessGate>
+)
 
 const BillingCenterRoute = () => (
   <BillingOwnerGate>
@@ -471,6 +505,7 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute, path: '/pricing', component: PricingPage }),
   createRoute({ getParentRoute, path: '/billing/result', component: BillingResultRoute }),
   createRoute({ getParentRoute, path: '/settings/billing', component: BillingCenterRoute }),
+  createRoute({ getParentRoute, path: '/settings/team', component: TeamRoute }),
   createRoute({
     getParentRoute,
     path: '/settings/billing/history',
