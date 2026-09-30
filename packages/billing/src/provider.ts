@@ -131,16 +131,75 @@ export const unconfiguredPaymentProvider: PaymentProvider = {
   },
 }
 
+function stringOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === 'string'
+}
+
+function positiveMinorAmount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
+}
+
+function nonNegativeMinorAmount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
 function validEvent(value: unknown): value is PaymentProviderEvent {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const event = value as Record<string, unknown>
-  return (
-    typeof event['type'] === 'string' &&
-    typeof event['providerEventId'] === 'string' &&
-    typeof event['workspaceId'] === 'string' &&
-    typeof event['occurredAt'] === 'string'
+  if (
+    typeof event['type'] !== 'string' ||
+    typeof event['providerEventId'] !== 'string' ||
+    typeof event['workspaceId'] !== 'string' ||
+    typeof event['occurredAt'] !== 'string'
   )
+    return false
+
+  if (event['type'] === 'payment.succeeded')
+    return (
+      stringOrNull(event['checkoutAttemptId']) &&
+      typeof event['providerPaymentId'] === 'string' &&
+      typeof event['providerAttemptId'] === 'string' &&
+      stringOrNull(event['providerInvoiceId']) &&
+      stringOrNull(event['documentUrl']) &&
+      positiveMinorAmount(event['amountMinor']) &&
+      event['currency'] === 'RUB' &&
+      stringOrNull(event['providerCustomerId']) &&
+      stringOrNull(event['providerSubscriptionId']) &&
+      typeof event['periodStart'] === 'string' &&
+      typeof event['periodEnd'] === 'string'
+    )
+
+  if (event['type'] === 'payment.failed')
+    return (
+      stringOrNull(event['checkoutAttemptId']) &&
+      typeof event['providerPaymentId'] === 'string' &&
+      typeof event['providerAttemptId'] === 'string' &&
+      positiveMinorAmount(event['amountMinor']) &&
+      event['currency'] === 'RUB' &&
+      stringOrNull(event['failureCode'])
+    )
+
+  if (event['type'] === 'subscription.status_changed')
+    return (
+      typeof event['providerSubscriptionId'] === 'string' &&
+      ['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD', 'CANCELED', 'EXPIRED'].includes(
+        String(event['status']),
+      ) &&
+      stringOrNull(event['currentPeriodStart']) &&
+      stringOrNull(event['currentPeriodEnd'])
+    )
+
+  if (event['type'] === 'payment.refunded')
+    return (
+      typeof event['providerPaymentId'] === 'string' &&
+      nonNegativeMinorAmount(event['refundedAmountMinor']) &&
+      (event['status'] === 'REFUNDED' || event['status'] === 'PARTIALLY_REFUNDED') &&
+      stringOrNull(event['documentUrl'])
+    )
+
+  return false
 }
+
 
 /**
  * Deterministic sandbox provider for contract/integration tests.
