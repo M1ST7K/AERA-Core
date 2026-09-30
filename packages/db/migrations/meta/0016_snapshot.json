@@ -3236,6 +3236,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "provider_state_updated_at": {
+          "name": "provider_state_updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
