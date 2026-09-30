@@ -326,7 +326,7 @@ export class BillingFoundationService {
     at: Date
   }): Promise<IntegrationSlot[]> {
     if (input.item.type !== 'CRM_SLOT') throw new Error('Only CRM_SLOT items materialize slots')
-    assertSubscriptionItemQuantity(input.item.type, input.item.quantity)
+    assertSubscriptionItemPricing(input.item)
     const all = await this.repo.listIntegrationSlots(input.item.workspaceId)
     const belonging = all.filter((slot) => slot.subscriptionItemId === input.item.id)
     const occupied = belonging.filter((slot) => slot.status === 'OCCUPIED')
