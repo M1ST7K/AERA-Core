@@ -5142,3 +5142,153 @@ button.source-type:not(:disabled):hover {
     flex-direction: column;
   }
 }
+
+
+/* Account settings detail surfaces. */
+.settings-nav-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.settings-nav-card {
+  min-width: 0;
+  padding: 18px 19px;
+  border: 1px solid var(--aera-border);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--aera-text);
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.035);
+  transition:
+    transform 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.settings-nav-card:hover {
+  transform: translateY(-1px);
+  border-color: #b9cbee;
+  box-shadow: 0 12px 30px rgba(16, 24, 40, 0.065);
+}
+
+.settings-nav-card strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 14px;
+}
+
+.settings-nav-card span {
+  display: block;
+  color: var(--aera-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settings-detail-page {
+  width: min(920px, 100%);
+  align-self: flex-start;
+}
+
+.settings-detail-card {
+  padding: 24px 26px;
+}
+
+.settings-form {
+  max-width: 720px;
+}
+
+.settings-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 40px;
+}
+
+.settings-permission-note {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid #e3e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: var(--aera-muted);
+  font-size: 12.5px;
+}
+
+.settings-invite-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.settings-team-list {
+  display: grid;
+  gap: 2px;
+}
+
+.settings-team-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 24px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--aera-border);
+}
+
+.settings-team-row:last-child {
+  border-bottom: 0;
+}
+
+.settings-team-row > div:first-child {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.settings-team-row strong {
+  overflow-wrap: anywhere;
+}
+
+.settings-team-row span {
+  color: var(--aera-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.settings-team-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  white-space: nowrap;
+}
+
+@media (max-width: 1040px) {
+  .settings-nav-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings-invite-form {
+    grid-template-columns: 1fr 160px;
+  }
+
+  .settings-invite-form .aera-button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+
+@media (max-width: 720px) {
+  .settings-nav-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-invite-form,
+  .settings-team-row {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-team-meta {
+    justify-content: space-between;
+  }
+}
