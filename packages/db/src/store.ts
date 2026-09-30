@@ -710,7 +710,11 @@ export class DrizzleTenantStore implements TenantStore {
     const [row] = await this.db
       .update(s.workspaces)
       .set({ status })
-      .where(eq(s.workspaces.id, workspaceId))
+      .where(
+        status === 'deleted'
+          ? eq(s.workspaces.id, workspaceId)
+          : and(eq(s.workspaces.id, workspaceId), ne(s.workspaces.status, 'deleted')),
+      )
       .returning()
     return row ? toWorkspace(row) : undefined
   }
