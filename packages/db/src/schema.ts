@@ -502,9 +502,9 @@ export const subscriptionItems = pgTable(
             and ${t.quantity} = 1)
           or (${t.type} = 'CRM_SLOT'
             and ${t.planPriceId} is null
-            and ${t.quantity} <= 10
+            and ${t.quantity} in (1, 2, 4, 6, 10)
             and ((${t.quantity} = 1 and ${t.addonPriceId} is null)
-              or (${t.quantity} > 1 and ${t.addonPriceId} is not null)))`,
+              or (${t.quantity} in (2, 4, 6, 10) and ${t.addonPriceId} is not null)))`,
     ),
   ],
 )
@@ -549,6 +549,9 @@ export const checkoutAttempts = pgTable(
       t.idempotencyKey,
     ),
     uniqueIndex('checkout_attempts_provider_session_unique').on(t.provider, t.providerSessionId),
+    uniqueIndex('checkout_attempts_workspace_open_unique')
+      .on(t.workspaceId)
+      .where(sql`${t.status} in ('CREATED', 'PROVIDER_PENDING')`),
     index('checkout_attempts_workspace_created_idx').on(t.workspaceId, t.createdAt),
     check(
       'checkout_attempts_extra_crm_slots_valid',
