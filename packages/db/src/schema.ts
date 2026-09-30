@@ -143,6 +143,8 @@ export const users = pgTable('users', {
   displayName: text('display_name').notNull(),
   firstName: text('first_name').notNull(),
   lastName: text('last_name'),
+  locale: text('locale').notNull().default('ru-RU'),
+  timezone: text('timezone').notNull().default('Europe/Moscow'),
   emailVerifiedAt: tstz('email_verified_at'),
   status: userStatus('status').notNull().default('ACTIVE'),
   createdAt: tstz('created_at').notNull().defaultNow(),
@@ -175,6 +177,25 @@ export const emailVerifications = pgTable(
   (t) => [
     index('email_verifications_user_idx').on(t.userId),
     index('email_verifications_expiry_idx').on(t.expiresAt),
+  ],
+)
+
+export const emailChangeRequests = pgTable(
+  'email_change_requests',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    createdAt: tstz('created_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    usedAt: tstz('used_at'),
+  },
+  (t) => [
+    index('email_change_requests_user_idx').on(t.userId),
+    index('email_change_requests_expiry_idx').on(t.expiresAt),
   ],
 )
 
@@ -276,6 +297,32 @@ export const workspaceMemberships = pgTable(
     uniqueIndex('workspace_memberships_workspace_user_unique').on(t.workspaceId, t.userId),
     index('workspace_memberships_user_idx').on(t.userId),
     index('workspace_memberships_workspace_status_idx').on(t.workspaceId, t.status),
+  ],
+)
+
+export const workspaceInvites = pgTable(
+  'workspace_invites',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: workspaceRole('role').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: tstz('expires_at').notNull(),
+    acceptedAt: tstz('accepted_at'),
+    revokedAt: tstz('revoked_at'),
+    createdBy: text('created_by').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('workspace_invites_open_email_unique')
+      .on(t.workspaceId, t.email)
+      .where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null`),
+    index('workspace_invites_workspace_idx').on(t.workspaceId, t.createdAt),
+    index('workspace_invites_expiry_idx').on(t.expiresAt),
+    check('workspace_invites_role_valid', sql`${t.role} in ('admin', 'member')`),
   ],
 )
 
