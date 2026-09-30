@@ -85,6 +85,11 @@ describe('trial grants', () => {
     expect(
       await store.extendTrial('extend_ws', '2026-10-18T10:00:00.000Z'),
     ).toBeUndefined()
+    const sameEndsAtRetry = await store.extendTrial(
+      'extend_ws',
+      '2026-10-20T10:00:00.000Z',
+    )
+    expect(sameEndsAtRetry?.endsAt).toBe('2026-10-20T10:00:00.000Z')
   })
 
 })
