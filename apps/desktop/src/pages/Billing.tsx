@@ -1,10 +1,13 @@
 import { Card, EmptyState, Spinner, formatMoneyMinor, useI18n } from '@aera/ui'
 import { Link } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import {
   useBillingSummary,
   useCancelSubscription,
   useResumeSubscription,
 } from '../queries'
+import { useWorkspace } from '../state'
 import { PageHeader } from './common'
 
 function displayDate(value: string | null, locale: string): string {
@@ -13,9 +16,27 @@ function displayDate(value: string | null, locale: string): string {
 
 export function BillingPage() {
   const { t, locale } = useI18n()
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
   const summary = useBillingSummary()
   const cancel = useCancelSubscription()
   const resume = useResumeSubscription()
+  const canManageBilling = workspace.permissions.includes('billing.manage')
+
+  useEffect(() => {
+    if (!summary.data || summary.data.pendingChange !== null) return
+    void Promise.all([
+      client.invalidateQueries({ queryKey: ['entitlements', workspace.id] }),
+      client.invalidateQueries({ queryKey: ['connections', workspace.id] }),
+      client.invalidateQueries({ queryKey: ['bootstrap'] }),
+    ])
+  }, [
+    client,
+    summary.data?.currentPlan?.id,
+    summary.data?.crm.purchasedTotal,
+    summary.data?.pendingChange,
+    workspace.id,
+  ])
 
   if (summary.isPending) return <Spinner label={t('app.loading')} />
   if (summary.isError)
@@ -35,17 +56,25 @@ export function BillingPage() {
   const data = summary.data
   const status = data.subscription?.status ?? 'NONE'
   const canCancel =
-    data.providerConfigured && status === 'ACTIVE' && !data.subscription?.cancelAtPeriodEnd
+    canManageBilling &&
+    data.providerConfigured &&
+    status === 'ACTIVE' &&
+    !data.subscription?.cancelAtPeriodEnd
   const canResume =
-    data.providerConfigured && status === 'ACTIVE' && data.subscription?.cancelAtPeriodEnd
+    canManageBilling &&
+    data.providerConfigured &&
+    status === 'ACTIVE' &&
+    data.subscription?.cancelAtPeriodEnd
 
   return (
     <div className="page billing-page">
       <PageHeader title={t('billing.center.title')}>
         <div className="billing-header-actions">
-          <Link to="/pricing" className="aera-button aera-button--secondary">
-            {t('billing.changePlan')}
-          </Link>
+          {canManageBilling && (
+            <Link to="/pricing" className="aera-button aera-button--secondary">
+              {t('billing.changePlan')}
+            </Link>
+          )}
           <Link to="/settings/billing/history" className="aera-button aera-button--secondary">
             {t('billing.history.title')}
           </Link>
@@ -133,9 +162,11 @@ export function BillingPage() {
                 })
               : t('billing.crm.noPaidCapacity')}
           </p>
-          <Link to="/pricing" className="link-button">
-            {t('billing.crm.change')}
-          </Link>
+          {canManageBilling && (
+            <Link to="/pricing" className="link-button">
+              {t('billing.crm.change')}
+            </Link>
+          )}
         </Card>
 
         <Card className="billing-section-card" title={t('billing.subscriptionActions')}>
@@ -162,13 +193,14 @@ export function BillingPage() {
               {resume.isPending ? t('app.loading') : t('billing.resume')}
             </button>
           )}
-          {!canCancel && !canResume && (
+          {canManageBilling && !canCancel && !canResume && (
             <Link to="/pricing" className="aera-button">
               {status === 'EXPIRED' || status === 'CANCELED'
                 ? t('billing.reactivate')
                 : t('billing.choosePlan')}
             </Link>
           )}
+          {!canManageBilling && <p className="aera-muted">{t('billing.ownerOnly')}</p>}
           {(cancel.isError || resume.isError) && (
             <p className="form-error">{t('errors.generic')}</p>
           )}
