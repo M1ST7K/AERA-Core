@@ -7,6 +7,20 @@ import type {
   BillingChangePlanDto,
   BillingCheckoutCreateDto,
   ActivatedSourceDto,
+  AdminEntitlementRefreshDto,
+  AdminIntegrationDisableDto,
+  AdminSearchDto,
+  AdminSyncRetryDto,
+  AdminSyncRetryResultDto,
+  AdminTemporaryEntitlementDto,
+  AdminTemporaryEntitlementResultDto,
+  AdminTrialExtensionDto,
+  AdminTrialExtensionResultDto,
+  AdminWebhookRetryDto,
+  AdminWebhookRetryResultDto,
+  AdminWorkspaceDetailDto,
+  AdminWorkspaceStatusChangeDto,
+  AdminWorkspaceStatusResultDto,
   ActivateRestSourceDto,
   ApiErrorDto,
   AuthAcceptedDto,
@@ -209,6 +223,54 @@ export function createApiClient(options: ApiClientOptions) {
     entitlements: (workspaceId?: string) =>
       request<EntitlementsDto>(
         `/me/entitlements${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
+      ),
+    adminSearch: (query: string) =>
+      request<AdminSearchDto>(`/admin/search?q=${encodeURIComponent(query)}`),
+    adminWorkspace: (workspaceId: string) =>
+      request<AdminWorkspaceDetailDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}`,
+      ),
+    adminSetWorkspaceStatus: (workspaceId: string, body: AdminWorkspaceStatusChangeDto) =>
+      request<AdminWorkspaceStatusResultDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/status`,
+        post(body),
+      ),
+    adminExtendTrial: (workspaceId: string, body: AdminTrialExtensionDto) =>
+      request<AdminTrialExtensionResultDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/trial/extend`,
+        post(body),
+      ),
+    adminGrantTemporaryEntitlement: (
+      workspaceId: string,
+      body: AdminTemporaryEntitlementDto,
+    ) =>
+      request<AdminTemporaryEntitlementResultDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/entitlements/temporary`,
+        post(body),
+      ),
+    adminRefreshEntitlements: (workspaceId: string, body: AdminEntitlementRefreshDto) =>
+      request<EntitlementsDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/entitlements/refresh`,
+        post(body),
+      ),
+    adminRetrySync: (workspaceId: string, connectionId: string, body: AdminSyncRetryDto) =>
+      request<AdminSyncRetryResultDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/integrations/${encodeURIComponent(connectionId)}/retry-sync`,
+        post(body),
+      ),
+    adminDisableIntegration: (
+      workspaceId: string,
+      connectionId: string,
+      body: AdminIntegrationDisableDto,
+    ) =>
+      request<void>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/integrations/${encodeURIComponent(connectionId)}/disable`,
+        post(body),
+      ),
+    adminRetryWebhook: (workspaceId: string, eventId: string, body: AdminWebhookRetryDto) =>
+      request<AdminWebhookRetryResultDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/webhooks/${encodeURIComponent(eventId)}/retry`,
+        post(body),
       ),
     createBillingCheckout: (
       workspaceId: string,
