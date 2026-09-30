@@ -1032,6 +1032,18 @@ export function memoryPaymentRepository(): PaymentRepository {
           outcome: 'EXISTING',
           request: structuredClone(subscriptionChanges.get(existingId)!),
         }
+
+      const open = [...subscriptionChanges.values()].find(
+        (candidate) =>
+          candidate.workspaceId === request.workspaceId &&
+          (candidate.status === 'REQUESTED' || candidate.status === 'PROVIDER_ACCEPTED'),
+      )
+      if (open)
+        return {
+          outcome: 'OPEN_CONFLICT',
+          request: structuredClone(open),
+        }
+
       subscriptionChangeKeys.set(key, request.id)
       subscriptionChanges.set(request.id, structuredClone(request))
       return { outcome: 'CREATED', request: structuredClone(request) }
