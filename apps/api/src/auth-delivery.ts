@@ -6,6 +6,19 @@ export type ResendAuthDeliveryConfig = {
   publicAppUrl: string
 }
 
+export type WorkspaceInviteDeliveryMessage = {
+  email: string
+  workspaceName: string
+  inviterName: string
+  role: 'admin' | 'member'
+  token: string
+  expiresAt: string
+}
+
+export interface WorkspaceInviteDelivery {
+  sendWorkspaceInvite(message: WorkspaceInviteDeliveryMessage): Promise<void>
+}
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -15,7 +28,7 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#039;')
 }
 
-export class ResendAuthDelivery implements AuthDelivery {
+export class ResendAuthDelivery implements AuthDelivery, WorkspaceInviteDelivery {
   constructor(
     private readonly config: ResendAuthDeliveryConfig,
     private readonly doFetch: typeof fetch = globalThis.fetch.bind(globalThis),
@@ -43,6 +56,34 @@ export class ResendAuthDelivery implements AuthDelivery {
       actionUrl: url.toString(),
       intro: 'Мы получили запрос на смену пароля вашего аккаунта AERA.',
     })
+  }
+
+  async sendWorkspaceInvite(message: WorkspaceInviteDeliveryMessage): Promise<void> {
+    const url = new URL('/team/accept', this.config.publicAppUrl)
+    url.hash = `token=${encodeURIComponent(message.token)}`
+    const actionUrl = escapeHtml(url.toString())
+    const expiresAt = new Date(message.expiresAt).toLocaleString('ru-RU', {
+      timeZone: 'UTC',
+      timeZoneName: 'short',
+    })
+    const role = message.role === 'admin' ? 'Администратор' : 'Участник'
+    const response = await this.doFetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${this.config.apiKey}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: this.config.from,
+        to: [message.email],
+        subject: `Приглашение в ${message.workspaceName} — AERA`,
+        html: `<p>Вас пригласил ${escapeHtml(message.inviterName)}.</p><p>Рабочее пространство: <strong>${escapeHtml(message.workspaceName)}</strong>.</p><p>Роль: ${role}.</p><p><a href="${actionUrl}">Принять приглашение</a></p><p>Ссылка действует до ${escapeHtml(expiresAt)}.</p>`,
+        text: `Вас пригласил ${message.inviterName}.\n\nРабочее пространство: ${message.workspaceName}\nРоль: ${role}\n\nПринять приглашение: ${url.toString()}\n\nСсылка действует до ${expiresAt}.`,
+        tags: [{ name: 'category', value: 'workspace_invite' }],
+      }),
+    })
+    if (!response.ok)
+      throw new Error(`Workspace invite delivery failed with status ${response.status}`)
   }
 
   private async send(input: {
