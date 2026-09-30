@@ -3505,7 +3505,7 @@
         },
         "subscription_items_shape_valid": {
           "name": "subscription_items_shape_valid",
-          "value": "(\"subscription_items\".\"type\" = 'BASE_PLAN' and \"subscription_items\".\"plan_price_id\" is not null and \"subscription_items\".\"addon_price_id\" is null and \"subscription_items\".\"quantity\" = 1) or (\"subscription_items\".\"type\" = 'CRM_SLOT' and \"subscription_items\".\"plan_price_id\" is null and \"subscription_items\".\"quantity\" <= 10 and ((\"subscription_items\".\"quantity\" = 1 and \"subscription_items\".\"addon_price_id\" is null) or (\"subscription_items\".\"quantity\" > 1 and \"subscription_items\".\"addon_price_id\" is not null)))"
+          "value": "(\"subscription_items\".\"type\" = 'BASE_PLAN' and \"subscription_items\".\"plan_price_id\" is not null and \"subscription_items\".\"addon_price_id\" is null and \"subscription_items\".\"quantity\" = 1) or (\"subscription_items\".\"type\" = 'CRM_SLOT' and \"subscription_items\".\"plan_price_id\" is null and \"subscription_items\".\"quantity\" in (1, 2, 4, 6, 10) and ((\"subscription_items\".\"quantity\" = 1 and \"subscription_items\".\"addon_price_id\" is null) or (\"subscription_items\".\"quantity\" in (2, 4, 6, 10) and \"subscription_items\".\"addon_price_id\" is not null)))"
         }
       },
       "isRLSEnabled": false
@@ -4189,6 +4189,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "checkout_attempts_workspace_open_unique": {
+          "name": "checkout_attempts_workspace_open_unique",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {},
+          "where": "\"checkout_attempts\".\"status\" in ('CREATED', 'PROVIDER_PENDING')"
         }
       },
       "foreignKeys": {
