@@ -74,7 +74,10 @@ function assertGrantValue(grant: EntitlementGrant): void {
     throw new Error(`Boolean entitlement ${grant.key} requires a boolean value`)
   if (
     (NUMBER_ENTITLEMENT_KEYS as readonly string[]).includes(grant.key) &&
-    (typeof grant.value !== 'number' || !Number.isFinite(grant.value) || grant.value < 0)
+    (typeof grant.value !== 'number' ||
+      !Number.isFinite(grant.value) ||
+      !Number.isInteger(grant.value) ||
+      grant.value < 0)
   )
     throw new Error(`Numeric entitlement ${grant.key} requires a non-negative number`)
 }
