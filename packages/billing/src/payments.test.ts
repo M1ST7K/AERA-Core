@@ -11,6 +11,7 @@ import {
 
 function setup(options: {
   applyCrmSelection?: (workspaceId: string, keepIntegrationIds: readonly string[]) => Promise<void>
+  currentCrmUsage?: (workspaceId: string) => Promise<number>
   failAcceptedChangeSaveOnce?: boolean
 } = {}) {
   const billingRepo = canonicalMemoryBillingRepository()
@@ -50,7 +51,10 @@ function setup(options: {
       subscriptionChange: () => 'change_1',
       webhook: () => `webhook_${++webhookSeq}`,
     },
-    options.applyCrmSelection ? { applyCrmSelection: options.applyCrmSelection } : {},
+    {
+      ...(options.applyCrmSelection ? { applyCrmSelection: options.applyCrmSelection } : {}),
+      ...(options.currentCrmUsage ? { currentCrmUsage: options.currentCrmUsage } : {}),
+    },
   )
   return { billing, entitlementRepo, entitlements, provider, paymentRepo, payments }
 }
@@ -121,6 +125,28 @@ describe('payment lifecycle', () => {
     await expect(fixture.provider.parseWebhook(request)).rejects.toMatchObject({
       code: 'PAYMENT_WEBHOOK_INVALID',
     })
+  })
+
+  it('rejects checkout capacity below current active CRM usage', async () => {
+    const fixture = setup({ currentCrmUsage: async () => 2 })
+
+    await expect(
+      fixture.payments.createCheckout({
+        workspaceId: 'ws_1',
+        selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+        idempotencyKey: 'insufficient-reactivation-capacity',
+        successUrl: 'https://app.aera.test/billing/result',
+        cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+        at: new Date('2026-09-29T09:00:00.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'CHECKOUT_CAPACITY_BELOW_USAGE' })
+
+    expect(
+      await fixture.paymentRepo.getCheckoutAttemptByIdempotencyKey(
+        'ws_1',
+        'insufficient-reactivation-capacity',
+      ),
+    ).toBeNull()
   })
 
   it('creates checkout before trial by materializing subscription NONE', async () => {
@@ -1283,6 +1309,24 @@ describe('payment lifecycle', () => {
         keepIntegrationIds: [],
         at: new Date('2026-09-30T12:00:01.000Z'),
       }),
+    ).rejects.toMatchObject({ code: 'SUBSCRIPTION_CHANGE_NOT_ALLOWED' })
+  })
+
+  it('blocks cancellation while a subscription change is pending', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture)
+
+    await fixture.payments.requestSubscriptionChange({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'BUSINESS', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'pending-before-cancel',
+      activeBusinessIntegrationIds: ['crm_1'],
+      keepIntegrationIds: [],
+      at: new Date('2026-09-30T12:00:00.000Z'),
+    })
+
+    await expect(
+      fixture.payments.scheduleCancellation('ws_1', new Date('2026-09-30T12:00:01.000Z')),
     ).rejects.toMatchObject({ code: 'SUBSCRIPTION_CHANGE_NOT_ALLOWED' })
   })
 
