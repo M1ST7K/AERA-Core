@@ -76,6 +76,7 @@ export type UserDto = {
   timezone: string
   emailVerifiedAt: string | null
   status: 'ACTIVE' | 'BLOCKED' | 'DELETED'
+  platformRole: 'USER' | 'ADMIN' | 'SUPPORT'
 }
 
 export type UpdateProfileDto = {
