@@ -36,6 +36,8 @@ Annual billing is not approved by the Blueprint and is not materialized in the P
 
 A workspace-scoped Idempotency-Key claims one CheckoutAttempt. Reusing the same key with the same request returns the existing attempt. Reusing it with a different request fingerprint is a conflict.
 
+Only one CREATED / PROVIDER_PENDING checkout may exist per workspace. A second commercial intent receives CHECKOUT_IN_PROGRESS rather than creating another provider session. If the process crashes after the durable claim, the same idempotency key resumes the CREATED attempt; provider adapters must make checkout creation idempotent by checkoutAttemptId.
+
 ### 3. Browser return URLs never activate access
 
 The result URL is server-configured. Provider redirects may only lead the UI to poll checkout status. Subscription activation is impossible from the success redirect.
@@ -78,6 +80,8 @@ The DB adapter validates these relationships in addition to relational foreign k
 ### 8. Entitlements are recalculated from approved commercial facts only
 
 Phase 7 materializes the already-approved CRM capacity rule: one included CRM plus the purchased CRM add-on package.
+
+Commercial grants remain valid through PAST_DUE / GRACE_PERIOD rather than expiring mechanically at current_period_end. When a later successful paid configuration removes the CRM add-on, the previous ADDON grant is explicitly ended at the new period start so stale paid capacity cannot survive reactivation or downgrade.
 
 It does not invent START / BUSINESS / PRO feature differences. Other PLAN entitlements remain behind the explicit plan-to-entitlements matrix boundary recorded in ADR-018.
 
