@@ -433,7 +433,7 @@ export const crmAddonPrices = pgTable(
       t.billingPeriod,
       t.activeFrom,
     ),
-    check('crm_addon_prices_slots_range', sql`${t.extraSlots} >= 1 and ${t.extraSlots} <= 10`),
+    check('crm_addon_prices_slots_range', sql`${t.extraSlots} >= 1 and ${t.extraSlots} <= 9`),
     check('crm_addon_prices_amount_positive', sql`${t.amountMinor} > 0`),
     check(
       'crm_addon_prices_interval_valid',
