@@ -59,9 +59,24 @@ export function BillingPage() {
     <div className="page billing-page">
       <PageHeader title={t('billing.center.title')}>
         <div className="billing-header-actions">
-          <Link to="/pricing" className="aera-button aera-button--secondary">
-            {t('billing.changePlan')}
-          </Link>
+          {status === 'ACTIVE' &&
+            !data.subscription?.cancelAtPeriodEnd &&
+            data.pendingChange === null &&
+            data.providerConfigured && (
+              <Link to="/pricing" className="aera-button aera-button--secondary">
+                {t('billing.changePlan')}
+              </Link>
+            )}
+          {(status === 'NONE' ||
+            status === 'TRIALING' ||
+            status === 'EXPIRED' ||
+            status === 'CANCELED') && (
+            <Link to="/pricing" className="aera-button aera-button--secondary">
+              {status === 'EXPIRED' || status === 'CANCELED'
+                ? t('billing.reactivate')
+                : t('billing.choosePlan')}
+            </Link>
+          )}
           <Link to="/settings/billing/history" className="aera-button aera-button--secondary">
             {t('billing.history.title')}
           </Link>
