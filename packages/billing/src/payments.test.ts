@@ -1407,17 +1407,36 @@ describe('payment lifecycle', () => {
       ),
     ).rejects.toMatchObject({ code: 'WEBHOOK_WORKSPACE_MISMATCH' })
 
-    expect(
-      await fixture.payments.retryWebhook(
+    const concurrentRetries = await Promise.allSettled([
+      fixture.payments.retryWebhook(
         'ws_1',
         'webhook_admin_retry',
         new Date('2026-09-29T12:02:01.000Z'),
       ),
-    ).toEqual({
+      fixture.payments.retryWebhook(
+        'ws_1',
+        'webhook_admin_retry',
+        new Date('2026-09-29T12:02:01.000Z'),
+      ),
+    ])
+    const retryWinners = concurrentRetries.filter(
+      (result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof fixture.payments.retryWebhook>>> =>
+        result.status === 'fulfilled',
+    )
+    const retryLosers = concurrentRetries.filter(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    )
+    expect(retryWinners).toHaveLength(1)
+    expect(retryWinners[0]!.value).toEqual({
       eventId: 'webhook_admin_retry',
       processed: true,
       attempts: 2,
     })
+    expect(retryLosers).toHaveLength(1)
+    expect(retryLosers[0]!.reason).toBeInstanceOf(PaymentConflictError)
+    expect((retryLosers[0]!.reason as PaymentConflictError).code).toBe(
+      'WEBHOOK_RETRY_NOT_ALLOWED',
+    )
     expect((await fixture.paymentRepo.getWebhookEventById('webhook_admin_retry'))).toMatchObject({
       status: 'PROCESSED',
       attempts: 2,
