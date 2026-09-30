@@ -781,7 +781,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/workspaces/:workspaceId/billing/checkout', async (c) => {
-    await access(c, 'billing.manage')
+    const { repo } = await access(c, 'billing.manage')
     const paymentRateKey = `${c.get('userId')}:${c.req.param('workspaceId')}`
     if (!paymentCreationLimiter.allow(paymentRateKey))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
@@ -800,6 +800,13 @@ export function createApp(options: ApiOptions) {
         ? (body['addons'] as Record<string, unknown>)
         : null
     const crmSlots = addons?.['crmSlots']
+    const rawKeep = body['keepIntegrationIds']
+    const keepIntegrationIds =
+      rawKeep === undefined
+        ? []
+        : Array.isArray(rawKeep) && rawKeep.every((value) => typeof value === 'string')
+          ? rawKeep
+          : null
 
     if (
       typeof planCode !== 'string' ||
@@ -807,9 +814,17 @@ export function createApp(options: ApiOptions) {
       typeof billingPeriod !== 'string' ||
       !(BILLING_PERIODS as readonly string[]).includes(billingPeriod) ||
       typeof crmSlots !== 'number' ||
-      !(CRM_EXTRA_SLOT_OPTIONS as readonly number[]).includes(crmSlots)
+      !(CRM_EXTRA_SLOT_OPTIONS as readonly number[]).includes(crmSlots) ||
+      keepIntegrationIds === null
     )
       throw new PaymentValidationError('INVALID_CHECKOUT_SELECTION')
+
+    const activeBusinessIntegrationIds = (await repo.listConnections())
+      .filter(
+        (connection) =>
+          connection.kind === 'business' && connection.health.status !== 'disconnected',
+      )
+      .map((connection) => connection.id)
 
     const resultBase = options.billingResultUrl
     const separator = resultBase.includes('?') ? '&' : '?'
@@ -821,6 +836,8 @@ export function createApp(options: ApiOptions) {
         extraCrmSlots: crmSlots as BillingCheckoutCreateDto['addons']['crmSlots'],
       },
       idempotencyKey,
+      activeBusinessIntegrationIds,
+      keepIntegrationIds,
       successUrl: `${resultBase}${separator}providerReturn=success`,
       cancelUrl: `${resultBase}${separator}providerReturn=cancel`,
       at: now(),
