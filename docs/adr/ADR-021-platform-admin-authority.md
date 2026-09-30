@@ -58,7 +58,11 @@ Internal read models may expose identifiers, statuses, timestamps and sanitized 
 
 Every Phase 10 mutation writes an append-only workspace or platform audit event with the real operator user id and sanitized metadata.
 
-### 7. Support Mode impersonation is not implemented by pretending
+### 7. Temporary entitlement actions are grant-only
+
+Phase 10 Admin may add temporary MANUAL entitlement authority, but it may not use that surface to reduce a customer's current effective access. Boolean grants only enable capabilities; numeric grants must be at least the current effective limit. Revocation/reduction requires a separately explicit lifecycle operation.
+
+### 8. Support Mode impersonation is not implemented by pretending
 
 Blueprint §51 marks impersonation as future work.
 
