@@ -106,6 +106,23 @@ function assertProviderPeriod(start: string, end: string): void {
     throw new PaymentValidationError('INVALID_PROVIDER_EVENT')
 }
 
+function canonicalJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalJsonValue)
+  if (value && typeof value === 'object') {
+    const object = value as Record<string, unknown>
+    return Object.fromEntries(
+      Object.keys(object)
+        .sort()
+        .map((key) => [key, canonicalJsonValue(object[key])]),
+    )
+  }
+  return value
+}
+
+function stableJson(value: unknown): string {
+  return JSON.stringify(canonicalJsonValue(value))
+}
+
 function checkoutResult(attempt: CheckoutAttempt): CheckoutResult {
   return {
     id: attempt.id,
@@ -315,7 +332,7 @@ export class PaymentService {
     if (
       claim.outcome === 'EXISTING' &&
       (claim.event.type !== seed.type ||
-        JSON.stringify(claim.event.payload) !== JSON.stringify(seed.payload))
+        stableJson(claim.event.payload) !== stableJson(seed.payload))
     )
       throw new PaymentConflictError('WEBHOOK_REPLAY_CONFLICT')
     if (
