@@ -9,10 +9,11 @@ import { PageHeader } from './common'
 export function BillingResultPage() {
   const { t } = useI18n()
   const { workspace } = useWorkspace()
+  const canManageBilling = workspace.permissions.includes('billing.manage')
   const client = useQueryClient()
   const search = useRouterState({ select: (state) => state.location.search as Record<string, unknown> })
   const checkoutId = typeof search['checkoutId'] === 'string' ? search['checkoutId'] : null
-  const checkout = useBillingCheckoutStatus(checkoutId)
+  const checkout = useBillingCheckoutStatus(checkoutId, canManageBilling)
   let redirectUrl: string | null = null
   if (checkoutId) {
     try {
@@ -40,6 +41,16 @@ export function BillingResultPage() {
       }
     }
   }, [checkoutId, client, status, workspace.id])
+
+  if (!canManageBilling)
+    return (
+      <div className="page billing-page">
+        <PageHeader title={t('billing.result.title')} />
+        <Card>
+          <EmptyState title={t('billing.ownerOnly')} />
+        </Card>
+      </div>
+    )
 
   if (!checkoutId)
     return (
