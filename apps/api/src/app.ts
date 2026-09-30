@@ -109,6 +109,7 @@ import {
 } from './present'
 import { RateLimiter } from './rate-limit'
 import { registerSourceRoutes } from './sources'
+import type { WorkspaceInvitationDelivery } from './team-delivery'
 
 export const API_BUILD_VERSION = '0.1.0'
 
@@ -270,6 +271,8 @@ export type ApiOptions = {
   payments?: PaymentService
   /** Trusted application result page. The client never supplies provider return URLs. */
   billingResultUrl?: string
+  /** One-time plaintext invite tokens cross only this delivery boundary. */
+  teamDelivery?: WorkspaceInvitationDelivery
   /** Exact deployed Git commit when supplied by the release image. */
   buildSha?: string
   /**
