@@ -457,7 +457,7 @@ export class PaymentService {
     }
     await this.repo.savePayment(payment)
     await this.repo.savePaymentAttempt({
-      id: `payment_attempt_${this.provider.key}_${event.providerAttemptId}`,
+      id: this.ids.paymentAttempt(),
       workspaceId: event.workspaceId,
       paymentId: payment.id,
       provider: this.provider.key,
@@ -520,7 +520,7 @@ export class PaymentService {
         }
     if (!alreadySettled) await this.repo.savePayment(payment)
     await this.repo.savePaymentAttempt({
-      id: `payment_attempt_${this.provider.key}_${event.providerAttemptId}`,
+      id: this.ids.paymentAttempt(),
       workspaceId: event.workspaceId,
       paymentId: payment.id,
       provider: this.provider.key,
