@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import {
   BillingCatalogError,
   BillingFoundationService,
@@ -13,6 +13,8 @@ import {
 } from '@aera/billing'
 import {
   AuthError,
+  hashToken,
+  isValidEmail,
   normalizeEmail,
   type AuthService,
   type AuthUser,
@@ -39,6 +41,16 @@ import type {
   DashboardDto,
   DataQualityDto,
   EntitlementsDto,
+  AcceptWorkspaceInviteDto,
+  CreateWorkspaceInviteDto,
+  TeamDto,
+  WorkspaceInviteAcceptedDto,
+  WorkspaceInviteCreatedDto,
+  EmailChangeConfirmDto,
+  EmailChangeRequestDto,
+  PasswordChangeDto,
+  UpdateProfileDto,
+  UserDto,
   FunnelDto,
   HealthDto,
   InsightsDto,
@@ -76,6 +88,7 @@ import {
   MemoryEntitlementRepository,
   limit,
   requireEnabled,
+  requireWithinLimit,
   requireWriteAccess,
 } from '@aera/entitlements'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
@@ -107,6 +120,7 @@ import {
 } from './present'
 import { RateLimiter } from './rate-limit'
 import { registerSourceRoutes } from './sources'
+import type { WorkspaceInvitationDelivery } from './team-delivery'
 
 export const API_BUILD_VERSION = '0.1.0'
 
@@ -268,6 +282,8 @@ export type ApiOptions = {
   payments?: PaymentService
   /** Trusted application result page. The client never supplies provider return URLs. */
   billingResultUrl?: string
+  /** One-time plaintext invite tokens cross only this delivery boundary. */
+  teamDelivery?: WorkspaceInvitationDelivery
   /** Exact deployed Git commit when supplied by the release image. */
   buildSha?: string
   /**
@@ -295,10 +311,20 @@ export type ApiOptions = {
 }
 
 const CURRENCY = /^[A-Z]{3}$/
+const WORKSPACE_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1_000
 
 function isTimeZone(value: string): boolean {
   try {
     new Intl.DateTimeFormat('en', { timeZone: value })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function isLocale(value: string): boolean {
+  try {
+    new Intl.Locale(value)
     return true
   } catch {
     return false
@@ -312,6 +338,8 @@ function userDto(user: AuthUser) {
     displayName: user.displayName,
     firstName: user.firstName,
     lastName: user.lastName,
+    locale: user.locale ?? 'ru-RU',
+    timezone: user.timezone ?? 'Europe/Moscow',
     emailVerifiedAt: user.emailVerifiedAt,
     status: user.status,
   } as const
@@ -1262,6 +1290,15 @@ export function createApp(options: ApiOptions) {
     )
   })
 
+  app.post('/auth/email-change/confirm', async (c) => {
+    const body = (await jsonObject(c)) as EmailChangeConfirmDto & Record<string, unknown>
+    const user = await auth.confirmEmailChange(
+      stringField(body, 'token', { max: 512 })!,
+      authContext(c),
+    )
+    return c.json<UserDto>(userDto(user))
+  })
+
   app.get('/me', async (c) => {
     const resolved = await requireAccess(c)
     const memberships = resolved.emailVerified
@@ -1325,6 +1362,66 @@ export function createApp(options: ApiOptions) {
     return c.json<EntitlementsDto>(await resolvedEntitlements(repo))
   })
 
+  app.patch('/me/profile', async (c) => {
+    const userId = await requireUser(c)
+    const body = (await jsonObject(c)) as UpdateProfileDto & Record<string, unknown>
+    const patch: UpdateProfileDto = {}
+    const fields: Record<string, string> = {}
+
+    if (body['firstName'] !== undefined) {
+      const firstName = stringField(body, 'firstName', { max: 120 })!.trim()
+      if (!firstName) fields['firstName'] = 'REQUIRED'
+      else patch.firstName = firstName
+    }
+    if (body['lastName'] !== undefined) {
+      if (body['lastName'] === null) patch.lastName = null
+      else {
+        const lastName = stringField(body, 'lastName', { max: 120 })!.trim()
+        patch.lastName = lastName || null
+      }
+    }
+    if (body['locale'] !== undefined) {
+      const locale = stringField(body, 'locale', { max: 35 })!.trim()
+      if (!isLocale(locale)) fields['locale'] = 'INVALID'
+      else patch.locale = locale
+    }
+    if (body['timezone'] !== undefined) {
+      const timezone = stringField(body, 'timezone', { max: 64 })!.trim()
+      if (!isTimeZone(timezone)) fields['timezone'] = 'INVALID'
+      else patch.timezone = timezone
+    }
+    if (Object.keys(fields).length > 0)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', fields)
+
+    return c.json<UserDto>(userDto(await auth.updateProfile(userId, patch, authContext(c))))
+  })
+
+  app.post('/me/email-change', async (c) => {
+    const userId = await requireVerifiedUser(c)
+    if (!verificationLimiter.allow(`email-change:${userId}`))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = (await jsonObject(c)) as EmailChangeRequestDto & Record<string, unknown>
+    await auth.requestEmailChange(
+      userId,
+      stringField(body, 'email', { max: 254 })!,
+      authContext(c),
+    )
+    return c.json<AuthAcceptedDto>({ accepted: true }, 202)
+  })
+
+  app.post('/me/password/change', async (c) => {
+    const resolved = await requireAccess(c)
+    const body = (await jsonObject(c)) as PasswordChangeDto & Record<string, unknown>
+    await auth.changePassword(
+      resolved.userId,
+      resolved.sessionId,
+      stringField(body, 'currentPassword', { max: 256 })!,
+      stringField(body, 'newPassword', { max: 256 })!,
+      authContext(c),
+    )
+    return c.body(null, 204)
+  })
+
   app.delete('/me', async (c) => {
     const userId = await requireUser(c)
     await auth.disableUser(userId)
@@ -1386,9 +1483,20 @@ export function createApp(options: ApiOptions) {
     const body = await jsonObject(c)
     const current = await repo.getWorkspace()
     const name = stringField(body, 'name', { max: 120, optional: true })?.trim()
+    const baseCurrency = stringField(body, 'baseCurrency', { max: 16, optional: true })
+      ?.trim()
+      .toUpperCase()
+    const timezone = stringField(body, 'timezone', { max: 64, optional: true })?.trim()
+    const locale = stringField(body, 'locale', { max: 35, optional: true })?.trim()
     const expected = body['expectedBusinessSources']
-    if (name !== undefined && name.length === 0)
-      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { name: 'REQUIRED' })
+    const fields: Record<string, string> = {}
+    if (name !== undefined && name.length === 0) fields['name'] = 'REQUIRED'
+    if (baseCurrency !== undefined && !CURRENCY.test(baseCurrency))
+      fields['baseCurrency'] = 'INVALID'
+    if (timezone !== undefined && !isTimeZone(timezone)) fields['timezone'] = 'INVALID'
+    if (locale !== undefined && !isLocale(locale)) fields['locale'] = 'INVALID'
+    if (Object.keys(fields).length > 0)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', fields)
     if (expected !== undefined) {
       const effective = await resolvedEntitlements(repo)
       const maxBusinessConnections = limit(effective.values, 'crm.integrations.max')
@@ -1404,6 +1512,9 @@ export function createApp(options: ApiOptions) {
     }
     const updated = await repo.updateWorkspace({
       ...(name !== undefined ? { name } : {}),
+      ...(baseCurrency !== undefined ? { baseCurrency } : {}),
+      ...(timezone !== undefined ? { timezone } : {}),
+      ...(locale !== undefined ? { locale } : {}),
       ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
     })
     await repo.appendAudit({
@@ -1415,6 +1526,9 @@ export function createApp(options: ApiOptions) {
       at: now().toISOString(),
       details: {
         ...(name !== undefined ? { name } : {}),
+        ...(baseCurrency !== undefined ? { baseCurrency } : {}),
+        ...(timezone !== undefined ? { timezone } : {}),
+        ...(locale !== undefined ? { locale } : {}),
         ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
       },
     })
@@ -1422,6 +1536,233 @@ export function createApp(options: ApiOptions) {
     return c.json<WorkspaceSummaryDto>(
       workspaceSummary(updated, role, limit(updatedValues, 'crm.integrations.max')),
     )
+  })
+
+  app.get('/workspaces/:workspaceId/team', async (c) => {
+    await access(c, 'members.read')
+    const workspaceId = c.req.param('workspaceId')
+    const at = now().toISOString()
+    const [memberships, invites] = await Promise.all([
+      store.listWorkspaceMemberships(workspaceId),
+      store.listWorkspaceInvites(workspaceId),
+    ])
+    const members = await Promise.all(
+      memberships.map(async (membership) => {
+        const user = await auth.store.getUser(membership.userId)
+        return {
+          userId: membership.userId,
+          email: user?.email ?? null,
+          displayName: user?.displayName ?? membership.userId,
+          role: membership.role,
+          status: membership.status,
+          joinedAt: membership.joinedAt,
+        }
+      }),
+    )
+    return c.json<TeamDto>({
+      members,
+      invites: invites
+        .filter(
+          (invite) =>
+            invite.acceptedAt === null && invite.revokedAt === null && invite.expiresAt > at,
+        )
+        .map((invite) => ({
+          id: invite.id,
+          email: invite.email,
+          role: invite.role,
+          expiresAt: invite.expiresAt,
+          createdAt: invite.createdAt,
+        })),
+    })
+  })
+
+  app.post('/workspaces/:workspaceId/team/invites', async (c) => {
+    const { repo } = await access(c, 'members.manage')
+    const workspaceId = repo.workspaceId
+    const body = (await jsonObject(c)) as CreateWorkspaceInviteDto & Record<string, unknown>
+    const email = normalizeEmail(stringField(body, 'email', { max: 254 })!)
+    const role = body['role']
+    if (!isValidEmail(email) || (role !== 'admin' && role !== 'member'))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+
+    const at = now()
+    const atIso = at.toISOString()
+    const [memberships, invites, effective] = await Promise.all([
+      store.listWorkspaceMemberships(workspaceId),
+      store.listWorkspaceInvites(workspaceId),
+      resolvedEntitlements(repo),
+    ])
+    const existingUser = await auth.store.findUserByEmail(email)
+    if (
+      existingUser &&
+      memberships.some(
+        (membership) =>
+          membership.userId === existingUser.id &&
+          (membership.status === 'active' || membership.status === 'suspended'),
+      )
+    )
+      throw new HttpError(409, 'MEMBER_ALREADY_EXISTS', 'errors.billingConflict')
+
+    const openInvites = invites.filter(
+      (invite) =>
+        invite.acceptedAt === null && invite.revokedAt === null && invite.expiresAt > atIso,
+    )
+    if (openInvites.some((invite) => invite.email === email))
+      throw new HttpError(409, 'INVITE_ALREADY_PENDING', 'errors.billingConflict')
+
+    const occupiedMembers = memberships.filter(
+      (membership) =>
+        membership.status === 'active' || membership.status === 'suspended',
+    ).length
+    requireWithinLimit(
+      effective.values,
+      'team.maxMembers',
+      occupiedMembers + openInvites.length,
+      1,
+    )
+
+    const token = `ait_${randomBytes(32).toString('base64url')}`
+    const expiresAt = new Date(at.getTime() + WORKSPACE_INVITE_TTL_MS).toISOString()
+    const claim = await store.createWorkspaceInvite({
+      id: `winv_${randomUUID()}`,
+      workspaceId,
+      email,
+      role,
+      tokenHash: hashToken(token),
+      expiresAt,
+      acceptedAt: null,
+      revokedAt: null,
+      createdBy: c.get('userId'),
+      createdAt: atIso,
+    })
+    if (claim.outcome === 'EXISTING')
+      throw new HttpError(409, 'INVITE_ALREADY_PENDING', 'errors.billingConflict')
+
+    let delivery: 'sent' | 'pending' = 'pending'
+    const inviter = await auth.store.getUser(c.get('userId'))
+    const workspace = await repo.getWorkspace()
+    if (options.teamDelivery) {
+      try {
+        await options.teamDelivery.sendWorkspaceInvitation({
+          email,
+          inviterName: inviter?.displayName ?? 'AERA',
+          workspaceName: workspace.name,
+          role,
+          token,
+          expiresAt,
+        })
+        delivery = 'sent'
+      } catch {
+        delivery = 'pending'
+      }
+    }
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: c.get('userId'),
+      action: 'TEAM_INVITE_CREATED',
+      targetType: 'workspace_invite',
+      targetId: claim.invite.id,
+      at: atIso,
+      details: {
+        emailHash: auth.hashIdentifier(email),
+        role,
+        delivery,
+      },
+    })
+    return c.json<WorkspaceInviteCreatedDto>(
+      {
+        invite: {
+          id: claim.invite.id,
+          email: claim.invite.email,
+          role: claim.invite.role,
+          expiresAt: claim.invite.expiresAt,
+          createdAt: claim.invite.createdAt,
+        },
+        delivery,
+      },
+      201,
+    )
+  })
+
+  app.delete('/workspaces/:workspaceId/team/invites/:inviteId', async (c) => {
+    const { repo } = await access(c, 'members.manage')
+    const at = now().toISOString()
+    const revoked = await store.revokeWorkspaceInvite(
+      repo.workspaceId,
+      c.req.param('inviteId'),
+      at,
+    )
+    if (!revoked) throw new HttpError(404, 'INVITE_NOT_FOUND', 'errors.notFound')
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: c.get('userId'),
+      action: 'TEAM_INVITE_REVOKED',
+      targetType: 'workspace_invite',
+      targetId: c.req.param('inviteId'),
+      at,
+      details: {},
+    })
+    return c.body(null, 204)
+  })
+
+  app.post('/me/invites/accept', async (c) => {
+    const userId = await requireVerifiedUser(c)
+    const user = await auth.store.getUser(userId)
+    if (!user) throw new AuthError('UNAUTHENTICATED')
+    const body = (await jsonObject(c)) as AcceptWorkspaceInviteDto & Record<string, unknown>
+    const tokenHash = hashToken(stringField(body, 'token', { max: 512 })!)
+    const invite = await store.getWorkspaceInviteByTokenHash(tokenHash)
+    const at = now().toISOString()
+    if (
+      !invite ||
+      invite.email !== user.email ||
+      invite.acceptedAt !== null ||
+      invite.revokedAt !== null ||
+      invite.expiresAt <= at
+    )
+      throw new HttpError(400, 'INVITE_INVALID', 'errors.validation')
+
+    const repo = await store.forWorkspace(invite.workspaceId)
+    const [memberships, effective] = await Promise.all([
+      store.listWorkspaceMemberships(invite.workspaceId),
+      resolvedEntitlements(repo),
+    ])
+    const alreadyMember = memberships.find(
+      (membership) =>
+        membership.userId === userId &&
+        (membership.status === 'active' || membership.status === 'suspended'),
+    )
+    if (!alreadyMember)
+      requireWithinLimit(
+        effective.values,
+        'team.maxMembers',
+        memberships.filter(
+          (membership) =>
+            membership.status === 'active' || membership.status === 'suspended',
+        ).length,
+        1,
+      )
+
+    const accepted = await store.acceptWorkspaceInvite({
+      tokenHash,
+      userId,
+      email: user.email,
+      at,
+    })
+    if (!accepted) throw new HttpError(400, 'INVITE_INVALID', 'errors.validation')
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: userId,
+      action: 'TEAM_INVITE_ACCEPTED',
+      targetType: 'workspace_invite',
+      targetId: accepted.id,
+      at,
+      details: { role: accepted.role },
+    })
+    return c.json<WorkspaceInviteAcceptedDto>({
+      workspaceId: accepted.workspaceId,
+      role: accepted.role,
+    })
   })
 
   app.get('/workspaces/:workspaceId/dashboard-layouts/overview', async (c) => {
