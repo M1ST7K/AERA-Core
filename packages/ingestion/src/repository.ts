@@ -25,6 +25,7 @@ import {
   type TrialClaimResult,
   type TrialGrant,
   type Workspace,
+  type WorkspaceStatus,
   type WorkspaceInvite,
   type WorkspaceInviteAcceptResult,
   type WorkspaceInviteClaimResult,
@@ -296,6 +297,8 @@ export interface TenantStore {
   getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined>
   getTrialGrantForUser(userId: string): Promise<TrialGrant | undefined>
   markTrialEnded(workspaceId: string, endedAt: string): Promise<boolean>
+  extendTrial(workspaceId: string, endsAt: string): Promise<TrialGrant | undefined>
+  setWorkspaceStatus(workspaceId: string, status: WorkspaceStatus): Promise<Workspace | undefined>
   listWorkspaceIds(): Promise<string[]>
   /** Membership is resolved server-side; callers never pass a trusted workspace id alone. */
   forWorkspace(workspaceId: string): Promise<WorkspaceRepository>
@@ -617,6 +620,24 @@ export class MemoryTenantStore implements TenantStore {
     if (!grant || grant.endedAt) return false
     grant.endedAt = endedAt
     return true
+  }
+
+  async extendTrial(workspaceId: string, endsAt: string): Promise<TrialGrant | undefined> {
+    const grant = this.trials.find((trial) => trial.workspaceId === workspaceId)
+    if (!grant || endsAt <= grant.startedAt || endsAt <= grant.endsAt) return undefined
+    grant.endsAt = endsAt
+    grant.endedAt = null
+    return clone(grant)
+  }
+
+  async setWorkspaceStatus(
+    workspaceId: string,
+    status: WorkspaceStatus,
+  ): Promise<Workspace | undefined> {
+    const data = this.data.get(workspaceId)
+    if (!data) return undefined
+    data.workspace = { ...data.workspace, status }
+    return clone(data.workspace)
   }
 
   async listWorkspaceIds(): Promise<string[]> {
