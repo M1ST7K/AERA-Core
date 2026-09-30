@@ -28,6 +28,10 @@ export function PricingPage() {
   const [error, setError] = useState<string | null>(null)
   const canManageBilling = workspace.permissions.includes('billing.manage')
 
+  useEffect(() => {
+    setKeepIntegrationIds([])
+  }, [extraSlots])
+
   if (pricing.isPending || billing.isPending || connections.isPending)
     return <Spinner label={t('app.loading')} />
   if (pricing.isError || billing.isError || connections.isError)
@@ -63,10 +67,6 @@ export function PricingPage() {
   const targetTotalCrmSlots = 1 + extraSlots
   const needsKeepSelection =
     billing.data.currentPlan !== null && businessConnections.length > targetTotalCrmSlots
-
-  useEffect(() => {
-    setKeepIntegrationIds([])
-  }, [extraSlots])
 
   const toggleKeep = (connectionId: string) => {
     setKeepIntegrationIds((current) =>
