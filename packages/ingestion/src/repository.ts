@@ -266,6 +266,13 @@ export interface WorkspaceRepository {
   setCursor(connectionId: string, kind: SyncJobKind, cursor: string | null): Promise<void>
 }
 
+export class WorkspaceNotFoundError extends Error {
+  constructor(readonly workspaceId: string) {
+    super('Workspace not found')
+    this.name = 'WorkspaceNotFoundError'
+  }
+}
+
 export interface TenantStore {
   createWorkspace(workspace: Workspace): Promise<void>
   /** Creates a workspace and its owner membership as one write. */
@@ -650,7 +657,7 @@ export class MemoryTenantStore implements TenantStore {
 
   async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
     const d = this.data.get(workspaceId)
-    if (!d) throw new Error('Workspace not found')
+    if (!d) throw new WorkspaceNotFoundError(workspaceId)
     const slotQueue = this.slotQueues.get(workspaceId) ?? new SerialQueue()
     this.slotQueues.set(workspaceId, slotQueue)
     const nextIssueId = () => `dq_${(this.issueSeq += 1)}`
