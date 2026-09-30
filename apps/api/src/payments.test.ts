@@ -154,7 +154,7 @@ describe('payment HTTP lifecycle', () => {
     expect(await effective.json()).toMatchObject({
       accessMode: 'FULL',
       values: {
-        'crm.integrations.max': 4,
+        'crm.integrations.max': 3,
         'team.maxMembers': 5,
         'history.days': 90,
         'api.enabled': false,
@@ -184,7 +184,7 @@ describe('payment HTTP lifecycle', () => {
       body: JSON.stringify({
         planCode: 'START',
         billingPeriod: 'MONTH',
-        addons: { crmSlots: 0 },
+        addons: { crmSlots: 1 },
       }),
     } as const
 
@@ -256,7 +256,7 @@ describe('payment HTTP lifecycle', () => {
       body: JSON.stringify({
         planCode: 'START',
         billingPeriod: 'MONTH',
-        addons: { crmSlots: 0 },
+        addons: { crmSlots: 1 },
       }),
     })
     expect(response.status).toBe(503)
