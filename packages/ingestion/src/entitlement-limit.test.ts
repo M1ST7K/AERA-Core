@@ -1,6 +1,6 @@
 import { MVP_ENTITLEMENTS, NO_CAPABILITIES } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
-import { MemoryTenantStore } from './repository'
+import { MemoryTenantStore, WorkspaceNotFoundError } from './repository'
 
 describe('resolved CRM entitlement limit', () => {
   it('can exceed the legacy workspace fallback while preserving atomic slot enforcement', async () => {
@@ -91,4 +91,12 @@ describe('workspace lifecycle invariants', () => {
       status: 'deleted',
     })
   })
+
+  it('returns a typed workspace absence', async () => {
+    const store = new MemoryTenantStore()
+    await expect(store.forWorkspace('missing_workspace')).rejects.toBeInstanceOf(
+      WorkspaceNotFoundError,
+    )
+  })
+
 })
