@@ -6,7 +6,7 @@ import type {
   PaymentWebhookEvent,
   SubscriptionChangeRequest,
 } from '@aera/domain'
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
