@@ -203,4 +203,28 @@ describe('account settings persistence', () => {
       ]),
     )
   })
+
+  it('keeps deleted workspace status terminal', async () => {
+    const tenants = new DrizzleTenantStore(pg.db)
+    await tenants.createWorkspace({
+      id: 'terminal_status_ws',
+      name: 'Terminal Status',
+      status: 'active',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: MVP_ENTITLEMENTS,
+      expectedBusinessSources: 1,
+    })
+
+    expect(await tenants.setWorkspaceStatus('terminal_status_ws', 'deleted')).toMatchObject({
+      status: 'deleted',
+    })
+    expect(await tenants.setWorkspaceStatus('terminal_status_ws', 'active')).toBeUndefined()
+    expect(
+      await (await tenants.forWorkspace('terminal_status_ws')).getWorkspace(),
+    ).toMatchObject({ status: 'deleted' })
+  })
+
 })
