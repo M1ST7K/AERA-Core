@@ -1,6 +1,7 @@
 import {
   EmailTakenError,
   type AuthAuditEvent,
+  type AuthEmailChangeRecord,
   type AuthStore,
   type AuthTokenRecord,
   type AuthUser,
@@ -21,6 +22,8 @@ function toUser(row: typeof s.users.$inferSelect): AuthUser {
     displayName: row.displayName,
     firstName: row.firstName,
     lastName: row.lastName,
+    locale: row.locale,
+    timezone: row.timezone,
     emailVerifiedAt: isoOrNull(row.emailVerifiedAt),
     status: row.status,
     createdAt: iso(row.createdAt),
@@ -83,6 +86,133 @@ export class DrizzleAuthStore implements AuthStore {
       .where(eq(s.passwordCredentials.userId, userId))
       .limit(1)
     return row?.hash
+  }
+
+  async updateUserProfile(
+    userId: string,
+    patch: {
+      firstName?: string
+      lastName?: string | null
+      locale?: string
+      timezone?: string
+    },
+    at: string,
+  ): Promise<AuthUser | undefined> {
+    const [current] = await this.db
+      .select()
+      .from(s.users)
+      .where(and(eq(s.users.id, userId), eq(s.users.status, 'ACTIVE')))
+      .limit(1)
+    if (!current) return undefined
+
+    const firstName = patch.firstName ?? current.firstName
+    const lastName = patch.lastName === undefined ? current.lastName : patch.lastName
+    const [row] = await this.db
+      .update(s.users)
+      .set({
+        ...(patch.firstName !== undefined ? { firstName: patch.firstName } : {}),
+        ...(patch.lastName !== undefined ? { lastName: patch.lastName } : {}),
+        ...(patch.locale !== undefined ? { locale: patch.locale } : {}),
+        ...(patch.timezone !== undefined ? { timezone: patch.timezone } : {}),
+        displayName: [firstName, lastName].filter(Boolean).join(' '),
+        updatedAt: at,
+      })
+      .where(and(eq(s.users.id, userId), eq(s.users.status, 'ACTIVE')))
+      .returning()
+    return row ? toUser(row) : undefined
+  }
+
+  async replaceEmailChange(
+    record: AuthEmailChangeRecord,
+    invalidatedAt: string,
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(s.emailChangeRequests)
+        .set({ usedAt: invalidatedAt })
+        .where(
+          and(
+            eq(s.emailChangeRequests.userId, record.userId),
+            isNull(s.emailChangeRequests.usedAt),
+          ),
+        )
+      await tx.insert(s.emailChangeRequests).values(record)
+    })
+  }
+
+  async confirmEmailChange(tokenHash: string, at: string): Promise<AuthUser | undefined> {
+    try {
+      return await this.db.transaction(async (tx) => {
+        const [request] = await tx
+          .update(s.emailChangeRequests)
+          .set({ usedAt: at })
+          .where(
+            and(
+              eq(s.emailChangeRequests.tokenHash, tokenHash),
+              isNull(s.emailChangeRequests.usedAt),
+              gt(s.emailChangeRequests.expiresAt, at),
+            ),
+          )
+          .returning({
+            userId: s.emailChangeRequests.userId,
+            email: s.emailChangeRequests.email,
+          })
+        if (!request) return undefined
+
+        const [row] = await tx
+          .update(s.users)
+          .set({
+            email: request.email,
+            emailVerifiedAt: at,
+            updatedAt: at,
+          })
+          .where(and(eq(s.users.id, request.userId), eq(s.users.status, 'ACTIVE')))
+          .returning()
+        if (!row) return undefined
+
+        await tx
+          .update(s.authSessions)
+          .set({ revokedAt: at, revokedReason: 'email_changed' })
+          .where(and(eq(s.authSessions.userId, row.id), isNull(s.authSessions.revokedAt)))
+        return toUser(row)
+      })
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new EmailTakenError()
+      throw error
+    }
+  }
+
+  async changePassword(
+    userId: string,
+    passwordHash: string,
+    at: string,
+    exceptSessionId: string,
+  ): Promise<AuthUser | undefined> {
+    return this.db.transaction(async (tx) => {
+      const [user] = await tx
+        .select()
+        .from(s.users)
+        .where(and(eq(s.users.id, userId), eq(s.users.status, 'ACTIVE')))
+        .limit(1)
+      if (!user) return undefined
+
+      await tx
+        .update(s.passwordCredentials)
+        .set({ passwordHash, updatedAt: at })
+        .where(eq(s.passwordCredentials.userId, userId))
+      await tx.update(s.users).set({ updatedAt: at }).where(eq(s.users.id, userId))
+      await tx
+        .update(s.authSessions)
+        .set({ revokedAt: at, revokedReason: 'password_changed' })
+        .where(
+          and(
+            eq(s.authSessions.userId, userId),
+            ne(s.authSessions.id, exceptSessionId),
+            isNull(s.authSessions.revokedAt),
+          ),
+        )
+      return toUser({ ...user, updatedAt: at })
+    })
   }
 
   async replaceEmailVerification(
