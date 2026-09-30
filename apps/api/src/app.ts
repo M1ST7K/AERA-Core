@@ -590,7 +590,7 @@ export function createApp(options: ApiOptions) {
   }
 
   const requireAdminMutation = async (c: Context<Env>): Promise<AuthUser> => {
-    const operator = await requireAdminMutation(c)
+    const operator = await requirePlatformRole(c, ['ADMIN'])
     if (!adminMutationLimiter.allow(operator.id))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     return operator
