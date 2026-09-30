@@ -594,6 +594,25 @@ export function createApp(options: ApiOptions) {
     }
   }
 
+  const auditAdminActionRequested = (
+    repo: WorkspaceRepository,
+    operatorId: string,
+    operation: string,
+    targetType: string,
+    targetId: string,
+    reason: string,
+    details: Record<string, string | number | boolean | null> = {},
+  ): Promise<void> =>
+    repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operatorId,
+      action: 'ADMIN_ACTION_REQUESTED',
+      targetType,
+      targetId,
+      at: now().toISOString(),
+      details: { operation, reason, ...details },
+    })
+
   /** Membership + permission are resolved server-side; frontend guards are never security. */
   const access = async (
     c: Context<Env>,
@@ -851,6 +870,15 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(409, 'DEMO_WORKSPACE_IMMUTABLE', 'errors.billingConflict')
     if ((before.status ?? 'active') === 'deleted')
       throw new HttpError(409, 'DELETED_WORKSPACE_IMMUTABLE', 'errors.billingConflict')
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'workspace_status_change',
+      'workspace',
+      repo.workspaceId,
+      reason,
+      { requestedStatus: status, previousStatus: before.status ?? 'active' },
+    )
     const updated = await store.setWorkspaceStatus(repo.workspaceId, status)
     if (!updated) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     await repo.appendAudit({
@@ -876,6 +904,15 @@ export function createApp(options: ApiOptions) {
         endsAt: 'INVALID',
       })
     const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'trial_extend',
+      'trial',
+      repo.workspaceId,
+      reason,
+      { requestedEndsAt: new Date(parsed).toISOString() },
+    )
     const extended = await store.extendTrial(repo.workspaceId, new Date(parsed).toISOString())
     if (!extended)
       throw new HttpError(409, 'TRIAL_EXTENSION_NOT_ALLOWED', 'errors.billingConflict')
@@ -925,6 +962,19 @@ export function createApp(options: ApiOptions) {
 
     const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
     const at = now()
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'temporary_entitlement_grant',
+      'workspace',
+      repo.workspaceId,
+      reason,
+      {
+        key: key as string,
+        value: value as boolean | number,
+        requestedEndsAt: endsAt.toISOString(),
+      },
+    )
     const grant = await entitlements.grantManual({
       id: `grant_admin_${randomUUID()}`,
       workspaceId: repo.workspaceId,
@@ -957,6 +1007,14 @@ export function createApp(options: ApiOptions) {
     const body = (await jsonObject(c)) as AdminEntitlementRefreshDto & Record<string, unknown>
     const reason = adminReason(body)
     const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'entitlements_refresh',
+      'workspace',
+      repo.workspaceId,
+      reason,
+    )
     const effective = await resolvedEntitlements(repo)
     await repo.appendAudit({
       id: `aud_${randomUUID()}`,
@@ -983,6 +1041,14 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
     if (!connection.capabilities.polling && !connection.capabilities.incrementalSync)
       throw new HttpError(400, 'SYNC_NOT_SUPPORTED', 'errors.syncNotSupported')
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'sync_retry',
+      'connection',
+      connection.id,
+      reason,
+    )
     const at = now().toISOString()
     const { job, created } = await enqueueSyncJob(repo, {
       id: `admin_sync_${randomUUID()}`,
@@ -1009,6 +1075,14 @@ export function createApp(options: ApiOptions) {
     const reason = adminReason(body)
     const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
     const at = now()
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'payment_webhook_retry',
+      'payment_webhook_event',
+      c.req.param('eventId'),
+      reason,
+    )
     try {
       const result = await payments.retryWebhook(
         repo.workspaceId,
@@ -1051,6 +1125,14 @@ export function createApp(options: ApiOptions) {
     const connection = await repo.getConnection(c.req.param('connectionId'))
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'integration_disable',
+      'connection',
+      connection.id,
+      reason,
+    )
     await options.runtime.removeConnection(repo, connection.id, operator.id)
     await repo.appendAudit({
       id: `aud_${randomUUID()}`,
