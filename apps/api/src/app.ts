@@ -14,6 +14,7 @@ import {
 import {
   AuthError,
   hashToken,
+  isValidEmail,
   normalizeEmail,
   type AuthService,
   type AuthUser,
@@ -1509,7 +1510,7 @@ export function createApp(options: ApiOptions) {
     const body = (await jsonObject(c)) as CreateWorkspaceInviteDto & Record<string, unknown>
     const email = normalizeEmail(stringField(body, 'email', { max: 254 })!)
     const role = body['role']
-    if (!email.includes('@') || (role !== 'admin' && role !== 'member'))
+    if (!isValidEmail(email) || (role !== 'admin' && role !== 'member'))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
 
     const at = now()
