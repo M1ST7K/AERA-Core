@@ -5,6 +5,7 @@ import {
   useCancelSubscription,
   useResumeSubscription,
 } from '../queries'
+import { useWorkspace } from '../state'
 import { PageHeader } from './common'
 
 function displayDate(value: string | null, locale: string): string {
@@ -13,9 +14,21 @@ function displayDate(value: string | null, locale: string): string {
 
 export function BillingPage() {
   const { t, locale } = useI18n()
-  const summary = useBillingSummary()
+  const { workspace } = useWorkspace()
+  const canManageBilling = workspace.permissions.includes('billing.manage')
+  const summary = useBillingSummary(canManageBilling)
   const cancel = useCancelSubscription()
   const resume = useResumeSubscription()
+
+  if (!canManageBilling)
+    return (
+      <div className="page billing-page">
+        <PageHeader title={t('billing.center.title')} />
+        <Card>
+          <EmptyState title={t('billing.ownerOnly')} />
+        </Card>
+      </div>
+    )
 
   if (summary.isPending) return <Spinner label={t('app.loading')} />
   if (summary.isError)
