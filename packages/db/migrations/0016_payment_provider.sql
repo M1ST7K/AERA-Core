@@ -46,7 +46,7 @@ CREATE TABLE "crm_addon_prices" (
   "active_from" timestamp with time zone NOT NULL,
   "active_until" timestamp with time zone,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
-  CONSTRAINT "crm_addon_prices_slots_range" CHECK ("crm_addon_prices"."extra_slots" >= 1 and "crm_addon_prices"."extra_slots" <= 9),
+  CONSTRAINT "crm_addon_prices_slots_range" CHECK ("crm_addon_prices"."extra_slots" >= 1 and "crm_addon_prices"."extra_slots" <= 10),
   CONSTRAINT "crm_addon_prices_amount_positive" CHECK ("crm_addon_prices"."amount_minor" > 0),
   CONSTRAINT "crm_addon_prices_interval_valid" CHECK ("crm_addon_prices"."active_until" is null or "crm_addon_prices"."active_until" > "crm_addon_prices"."active_from")
 );
@@ -78,9 +78,8 @@ CHECK (
   or
   ("type" = 'CRM_SLOT'
     and "plan_price_id" is null
-    and "quantity" <= 10
-    and (("quantity" = 1 and "addon_price_id" is null)
-      or ("quantity" > 1 and "addon_price_id" is not null)))
+    and "quantity" in (1, 3, 5, 10)
+    and "addon_price_id" is not null)
 );
 --> statement-breakpoint
 
@@ -105,7 +104,7 @@ CREATE TABLE "checkout_attempts" (
   "completed_at" timestamp with time zone,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-  CONSTRAINT "checkout_attempts_extra_crm_slots_valid" CHECK ("checkout_attempts"."extra_crm_slots" in (0, 1, 3, 5, 9)),
+  CONSTRAINT "checkout_attempts_extra_crm_slots_valid" CHECK ("checkout_attempts"."extra_crm_slots" in (1, 3, 5, 10)),
   CONSTRAINT "checkout_attempts_amount_positive" CHECK ("checkout_attempts"."amount_minor" > 0)
 );
 --> statement-breakpoint
@@ -248,4 +247,4 @@ VALUES
   ('crm_addon_plus_1_rub_month_20260929', 'PLUS_1', 1, 'RUB', 149000, 'MONTH', '2026-09-29T00:00:00.000Z'),
   ('crm_addon_plus_3_rub_month_20260929', 'PLUS_3', 3, 'RUB', 349000, 'MONTH', '2026-09-29T00:00:00.000Z'),
   ('crm_addon_plus_5_rub_month_20260929', 'PLUS_5', 5, 'RUB', 499000, 'MONTH', '2026-09-29T00:00:00.000Z'),
-  ('crm_addon_up_to_10_rub_month_20260929', 'UP_TO_10', 9, 'RUB', 799000, 'MONTH', '2026-09-29T00:00:00.000Z');
+  ('crm_addon_up_to_10_rub_month_20260929', 'UP_TO_10', 10, 'RUB', 799000, 'MONTH', '2026-09-29T00:00:00.000Z');
