@@ -11,3 +11,8 @@
 - New tenant-owned business data must be workspace-scoped. User identity is not a tenant boundary.
 
 - Organization in the product blueprint maps to the existing Workspace aggregate. Follow [ADR-016](../docs/adr/ADR-016-workspace-membership-authority.md): do not create a parallel organization table or duplicate owner_user_id authority; active Membership + centralized permissions are canonical.
+
+- Treat [AERA implementation status](../docs/product/AERA_IMPLEMENTATION_STATUS.md) as the canonical ledger for what is actually implemented, partial, divergent, or missing. Update it whenever a Blueprint phase changes status.
+- Keep exactly one canonical head per Blueprint implementation phase. Reconciliation/salvage branches are temporary; never start the next phase from a stale or superseded head.
+- Migration numbers are global across the repository. Before creating a migration, verify the canonical parent journal/snapshot; parallel branches must not independently claim the same migration number and then be merged blindly.
+- A phase is never called production-ready from static review alone. Real runtime/CI validation is required.
