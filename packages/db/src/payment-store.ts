@@ -6,7 +6,7 @@ import type {
   PaymentWebhookEvent,
   SubscriptionChangeRequest,
 } from '@aera/domain'
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, ne } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -143,25 +143,27 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     const uniqueKeep = [...new Set(attempt.keepIntegrationIds)]
     if (uniqueKeep.length !== attempt.keepIntegrationIds.length)
       throw new Error('Checkout keepIntegrationIds contains duplicates')
-    if (uniqueKeep.length > 0) {
-      const rows = await this.db
-        .select({
-          id: s.connections.id,
-          kind: s.connections.kind,
-          status: s.connections.status,
-        })
-        .from(s.connections)
-        .where(
-          and(
-            eq(s.connections.workspaceId, attempt.workspaceId),
-            inArray(s.connections.id, uniqueKeep),
-          ),
-        )
-      if (
-        rows.length !== uniqueKeep.length ||
-        rows.some((row) => row.kind !== 'business' || row.status === 'disconnected')
+
+    const activeBusiness = await this.db
+      .select({ id: s.connections.id })
+      .from(s.connections)
+      .where(
+        and(
+          eq(s.connections.workspaceId, attempt.workspaceId),
+          eq(s.connections.kind, 'business'),
+          ne(s.connections.status, 'disconnected'),
+        ),
       )
-        throw new Error('Checkout keepIntegrationIds contains inactive CRM')
+    const activeIds = new Set(activeBusiness.map(({ id }) => id))
+    if (uniqueKeep.some((id) => !activeIds.has(id)))
+      throw new Error('Checkout keepIntegrationIds contains inactive CRM')
+
+    const targetTotalCrmSlots = 1 + attempt.extraCrmSlots
+    if (activeBusiness.length > targetTotalCrmSlots) {
+      if (uniqueKeep.length !== targetTotalCrmSlots)
+        throw new Error('Checkout CRM keep selection does not match target capacity')
+    } else if (uniqueKeep.length > 0) {
+      throw new Error('Checkout CRM keep selection is unnecessary')
     }
 
     if (attempt.extraCrmSlots === 0) {
