@@ -690,4 +690,13 @@ export class DrizzlePaymentRepository implements PaymentRepository {
         ),
       )
   }
+
+  async getWebhookEventById(eventId: string): Promise<PaymentWebhookEvent | null> {
+    const [row] = await this.db
+      .select()
+      .from(s.paymentWebhookEvents)
+      .where(eq(s.paymentWebhookEvents.id, eventId))
+      .limit(1)
+    return row ? webhookEvent(row) : null
+  }
 }
