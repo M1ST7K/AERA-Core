@@ -84,6 +84,15 @@ function assertSelection(selection: CheckoutSelection): void {
     throw new PaymentValidationError('INVALID_CHECKOUT_SELECTION')
 }
 
+function providerEventIsStale(subscription: Subscription, occurredAt: string): boolean {
+  if (subscription.providerStateUpdatedAt === null) return false
+  const incoming = Date.parse(occurredAt)
+  const applied = Date.parse(subscription.providerStateUpdatedAt)
+  if (!Number.isFinite(incoming) || !Number.isFinite(applied))
+    throw new PaymentValidationError('INVALID_CHECKOUT_SELECTION')
+  return incoming < applied
+}
+
 function checkoutResult(attempt: CheckoutAttempt): CheckoutResult {
   return {
     id: attempt.id,
@@ -323,6 +332,7 @@ export class PaymentService {
     const current = (await this.billing.workspaceState(event.workspaceId)).subscription
     if (!current || current.providerSubscriptionId !== event.providerSubscriptionId)
       throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
+    if (providerEventIsStale(current, event.occurredAt)) return
 
     await this.billing.updateSubscriptionLifecycle({
       workspaceId: event.workspaceId,
@@ -334,6 +344,7 @@ export class PaymentService {
       ...(event.status === 'CANCELED'
         ? { cancelAtPeriodEnd: false, canceledAt: event.occurredAt }
         : {}),
+      providerStateUpdatedAt: event.occurredAt,
       at,
     })
   }
@@ -344,6 +355,7 @@ export class PaymentService {
   ): Promise<void> {
     const current = (await this.billing.workspaceState(event.workspaceId)).subscription
     if (!current) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
+    const staleLifecycle = providerEventIsStale(current, event.occurredAt)
 
     const checkout = event.checkoutAttemptId
       ? await this.repo.getCheckoutAttempt(event.workspaceId, event.checkoutAttemptId)
@@ -365,8 +377,11 @@ export class PaymentService {
       )
         throw new PaymentConflictError('CHECKOUT_AMOUNT_MISMATCH')
 
+      if (!event.providerSubscriptionId)
+        throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
       amountMinor = checkout.amountMinor
-      activated = await this.billing.activatePaidSubscription({
+      if (!staleLifecycle)
+        activated = await this.billing.activatePaidSubscription({
         workspaceId: event.workspaceId,
         planId: checkout.planId,
         planPriceId: checkout.planPriceId,
@@ -374,6 +389,7 @@ export class PaymentService {
         extraCrmSlots: checkout.extraCrmSlots,
         providerCustomerId: event.providerCustomerId,
         providerSubscriptionId: event.providerSubscriptionId,
+        providerStateUpdatedAt: event.occurredAt,
         currentPeriodStart: event.periodStart,
         currentPeriodEnd: event.periodEnd,
         at,
@@ -394,13 +410,15 @@ export class PaymentService {
       if (!config || config.amountMinor !== event.amountMinor)
         throw new PaymentConflictError('CHECKOUT_AMOUNT_MISMATCH')
       amountMinor = config.amountMinor
-      await this.billing.updateSubscriptionLifecycle({
+      if (!staleLifecycle)
+        await this.billing.updateSubscriptionLifecycle({
         workspaceId: event.workspaceId,
         status: 'ACTIVE',
         currentPeriodStart: event.periodStart,
         currentPeriodEnd: event.periodEnd,
         cancelAtPeriodEnd: false,
         canceledAt: null,
+        providerStateUpdatedAt: event.occurredAt,
         at,
       })
     }
@@ -441,6 +459,7 @@ export class PaymentService {
       createdAt: event.occurredAt,
     })
 
+    if (staleLifecycle) return
     const config = activated ?? (await this.billing.paidConfiguration(event.workspaceId))
     if (!config) throw new Error('Paid configuration missing after successful payment')
     await this.writeCommercialEntitlements({
@@ -460,6 +479,7 @@ export class PaymentService {
   ): Promise<void> {
     const current = (await this.billing.workspaceState(event.workspaceId)).subscription
     if (!current) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
+    const staleLifecycle = providerEventIsStale(current, event.occurredAt)
     const existing = await this.repo.getPaymentByProviderId(
       this.provider.key,
       event.providerPaymentId,
@@ -504,7 +524,7 @@ export class PaymentService {
 
     if (!alreadySettled && event.checkoutAttemptId) {
       const checkout = await this.repo.getCheckoutAttempt(event.workspaceId, event.checkoutAttemptId)
-      if (checkout)
+      if (checkout && checkout.status !== 'SUCCEEDED')
         await this.repo.saveCheckoutAttempt({
           ...checkout,
           status: 'FAILED',
@@ -512,10 +532,11 @@ export class PaymentService {
         })
     }
 
-    if (!alreadySettled && current.status === 'ACTIVE')
+    if (!alreadySettled && !staleLifecycle && current.status === 'ACTIVE')
       await this.billing.updateSubscriptionLifecycle({
         workspaceId: event.workspaceId,
         status: 'PAST_DUE',
+        providerStateUpdatedAt: event.occurredAt,
         at,
       })
   }
