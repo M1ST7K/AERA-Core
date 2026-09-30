@@ -29,6 +29,7 @@ import type {
   AuthSessionsDto,
   BootstrapDto,
   BillingPaymentsDto,
+  BillingSummaryDto,
   BillingCheckoutDto,
   BillingCheckoutCreateDto,
   ConnectionsDto,
@@ -829,6 +830,54 @@ export function createApp(options: ApiOptions) {
     return c.json<BillingCheckoutDto>(
       await payments.checkoutStatus(c.req.param('workspaceId'), c.req.param('checkoutId')),
     )
+  })
+
+  app.get('/workspaces/:workspaceId/billing', async (c) => {
+    const { repo } = await access(c, 'billing.manage')
+    const workspaceId = c.req.param('workspaceId')
+    const [state, configuration, connections] = await Promise.all([
+      billing.workspaceState(workspaceId),
+      billing.paidConfiguration(workspaceId),
+      repo.listConnections(),
+    ])
+    const businessUsed = connections.filter(
+      (connection) =>
+        connection.kind === 'business' && connection.health.status !== 'disconnected',
+    ).length
+
+    return c.json<BillingSummaryDto>({
+      providerConfigured: payments.providerConfigured,
+      subscription: subscriptionDto(state.subscription),
+      currentPlan: configuration
+        ? {
+            id: configuration.plan.id,
+            code: configuration.plan.code,
+            name: configuration.plan.name,
+          }
+        : null,
+      currentPrice: configuration
+        ? {
+            id: configuration.planPrice.id,
+            currency: configuration.planPrice.currency,
+            amountMinor: configuration.planPrice.amountMinor,
+            billingPeriod: configuration.planPrice.billingPeriod,
+            activeFrom: configuration.planPrice.activeFrom,
+          }
+        : null,
+      amountMinor: configuration?.amountMinor ?? null,
+      currency: 'RUB',
+      nextChargeAt:
+        state.subscription?.status === 'ACTIVE' && !state.subscription.cancelAtPeriodEnd
+          ? state.subscription.currentPeriodEnd
+          : null,
+      crm: {
+        included: configuration ? 1 : 0,
+        purchasedTotal: configuration?.crmItem.quantity ?? 0,
+        extraPurchased: configuration ? Math.max(0, configuration.crmItem.quantity - 1) : 0,
+        used: businessUsed,
+      },
+      paymentMethod: null,
+    })
   })
 
   app.get('/workspaces/:workspaceId/billing/payments', async (c) => {
