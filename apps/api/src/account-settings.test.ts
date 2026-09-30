@@ -176,5 +176,80 @@ describe('account settings HTTP', () => {
     expect(await stillFull.json()).toMatchObject({
       error: { code: 'LIMIT_EXCEEDED' },
     })
+
+    const promoted = await boot.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/team/members/${memberRegistration.user.id}`,
+      {
+        method: 'PATCH',
+        headers: ownerHeaders,
+        body: JSON.stringify({ role: 'admin' }),
+      },
+    )
+    expect(promoted.status).toBe(200)
+    expect(await promoted.json()).toMatchObject({
+      userId: memberRegistration.user.id,
+      role: 'admin',
+      status: 'active',
+    })
+
+    const adminCannotInviteAdmin = await boot.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/team/invites`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${memberRegistration.session.accessToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ email: 'forbidden-admin@example.com', role: 'admin' }),
+      },
+    )
+    expect(adminCannotInviteAdmin.status).toBe(403)
+
+    const suspended = await boot.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/team/members/${memberRegistration.user.id}`,
+      {
+        method: 'PATCH',
+        headers: ownerHeaders,
+        body: JSON.stringify({ status: 'suspended' }),
+      },
+    )
+    expect(suspended.status).toBe(200)
+    expect(await suspended.json()).toMatchObject({ role: 'admin', status: 'suspended' })
+    expect(
+      (
+        await boot.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/team`, {
+          headers: {
+            authorization: `Bearer ${memberRegistration.session.accessToken}`,
+          },
+        })
+      ).status,
+    ).toBe(404)
+
+    const ownerImmutable = await boot.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/team/members/user_demo_owner`,
+      {
+        method: 'PATCH',
+        headers: ownerHeaders,
+        body: JSON.stringify({ role: 'member' }),
+      },
+    )
+    expect(ownerImmutable.status).toBe(409)
+    expect(await ownerImmutable.json()).toMatchObject({
+      error: { code: 'SELF_MEMBERSHIP_CHANGE_FORBIDDEN' },
+    })
+
+    const removed = await boot.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/team/members/${memberRegistration.user.id}`,
+      { method: 'DELETE', headers: ownerHeaders },
+    )
+    expect(removed.status).toBe(204)
+    const afterRemoval = (await (
+      await boot.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/team`, {
+        headers: ownerHeaders,
+      })
+    ).json()) as TeamDto
+    expect(afterRemoval.members.some((member) => member.userId === memberRegistration.user.id)).toBe(
+      false,
+    )
   })
 })
