@@ -178,7 +178,7 @@ export type BillingSummaryDto = {
   currency: 'RUB'
   nextChargeAt: string | null
   crm: {
-    included: 1
+    included: number
     purchasedTotal: number
     extraPurchased: number
     used: number
