@@ -5114,7 +5114,11 @@
         },
         "subscription_change_requests_from_total_valid": {
           "name": "subscription_change_requests_from_total_valid",
-          "value": "\"subscription_change_requests\".\"from_total_crm_slots\" >= 1 and \"subscription_change_requests\".\"from_total_crm_slots\" <= 10"
+          "value": "\"subscription_change_requests\".\"from_total_crm_slots\" in (1, 2, 4, 6, 10) and ((\"subscription_change_requests\".\"from_total_crm_slots\" = 1 and \"subscription_change_requests\".\"from_addon_price_id\" is null) or (\"subscription_change_requests\".\"from_total_crm_slots\" > 1 and \"subscription_change_requests\".\"from_addon_price_id\" is not null))"
+        },
+        "subscription_change_requests_target_addon_shape": {
+          "name": "subscription_change_requests_target_addon_shape",
+          "value": "(\"subscription_change_requests\".\"target_extra_crm_slots\" = 0 and \"subscription_change_requests\".\"target_addon_price_id\" is null) or (\"subscription_change_requests\".\"target_extra_crm_slots\" > 0 and \"subscription_change_requests\".\"target_addon_price_id\" is not null)"
         }
       },
       "isRLSEnabled": false
