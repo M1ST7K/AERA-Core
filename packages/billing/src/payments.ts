@@ -95,17 +95,6 @@ function providerTimestamp(value: string): number {
   return parsed
 }
 
-function providerEventIsStale(subscription: Subscription, occurredAt: string): boolean {
-  const incoming = providerTimestamp(occurredAt)
-  if (subscription.providerStateUpdatedAt === null) return false
-  return incoming < providerTimestamp(subscription.providerStateUpdatedAt)
-}
-
-function assertProviderPeriod(start: string, end: string): void {
-  if (providerTimestamp(end) <= providerTimestamp(start))
-    throw new PaymentValidationError('INVALID_PROVIDER_EVENT')
-}
-
 function canonicalJsonValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalJsonValue)
   if (value && typeof value === 'object') {
@@ -121,6 +110,17 @@ function canonicalJsonValue(value: unknown): unknown {
 
 function stableJson(value: unknown): string {
   return JSON.stringify(canonicalJsonValue(value))
+}
+
+function providerEventIsStale(subscription: Subscription, occurredAt: string): boolean {
+  const incoming = providerTimestamp(occurredAt)
+  if (subscription.providerStateUpdatedAt === null) return false
+  return incoming < providerTimestamp(subscription.providerStateUpdatedAt)
+}
+
+function assertProviderPeriod(start: string, end: string): void {
+  if (providerTimestamp(end) <= providerTimestamp(start))
+    throw new PaymentValidationError('INVALID_PROVIDER_EVENT')
 }
 
 function checkoutResult(attempt: CheckoutAttempt): CheckoutResult {

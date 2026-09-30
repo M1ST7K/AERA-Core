@@ -62,6 +62,7 @@ describe('payment provider webhook validation', () => {
       PaymentWebhookInvalidError,
     )
   })
+
   it('rejects lifecycle status encoded as a non-string JSON value', async () => {
     const provider = new TestPaymentProvider('test-secret')
     const request = provider.signedWebhook({
