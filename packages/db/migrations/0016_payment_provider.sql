@@ -1,5 +1,7 @@
 ALTER TYPE "public"."billing_period" ADD VALUE IF NOT EXISTS 'YEAR';
 --> statement-breakpoint
+ALTER TABLE "subscriptions" ADD COLUMN "provider_state_updated_at" timestamp with time zone;
+--> statement-breakpoint
 
 CREATE TYPE "public"."checkout_attempt_status" AS ENUM(
   'CREATED',
