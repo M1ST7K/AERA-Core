@@ -147,6 +147,10 @@ function validTimestamp(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
 }
 
+function timestampOrNull(value: unknown): value is string | null {
+  return value === null || validTimestamp(value)
+}
+
 function validEvent(value: unknown): value is PaymentProviderEvent {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const event = value as Record<string, unknown>
@@ -189,8 +193,8 @@ function validEvent(value: unknown): value is PaymentProviderEvent {
       ['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD', 'CANCELED', 'EXPIRED'].includes(
         String(event['status']),
       ) &&
-      stringOrNull(event['currentPeriodStart']) &&
-      stringOrNull(event['currentPeriodEnd'])
+      timestampOrNull(event['currentPeriodStart']) &&
+      timestampOrNull(event['currentPeriodEnd'])
     )
 
   if (event['type'] === 'payment.refunded')
