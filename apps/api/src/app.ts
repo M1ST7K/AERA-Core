@@ -858,9 +858,14 @@ export function createApp(options: ApiOptions) {
     if (!adminSearchLimiter.allow(operator.id))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const query = (c.req.query('q') ?? '').trim()
-    if (query.length < 2 || query.length > 120)
+    if (query.length < 2 || query.length > 120 || !/[\p{L}\p{N}@]/u.test(query))
       throw new HttpError(400, 'INVALID_ADMIN_QUERY', 'errors.validation', {
-        q: query.length < 2 ? 'TOO_SHORT' : 'TOO_LONG',
+        q:
+          query.length < 2
+            ? 'TOO_SHORT'
+            : query.length > 120
+              ? 'TOO_LONG'
+              : 'MEANINGLESS',
       })
     return c.json<AdminSearchDto>(await admin.search(query))
   })
