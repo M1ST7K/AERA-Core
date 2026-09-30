@@ -55,6 +55,10 @@ export interface PaymentRepository {
   ): Promise<{ outcome: 'CREATED' | 'EXISTING'; event: PaymentWebhookEvent }>
   saveWebhookEvent(event: PaymentWebhookEvent): Promise<void>
   getWebhookEventById(eventId: string): Promise<PaymentWebhookEvent | null>
+  claimFailedWebhookForRetry(
+    eventId: string,
+    provider: string,
+  ): Promise<PaymentWebhookEvent | null>
   listWebhookEventsForWorkspace(
     workspaceId: string,
     limit?: number,
@@ -654,17 +658,14 @@ export class PaymentService {
     if (stored.payload.workspaceId !== workspaceId)
       throw new PaymentConflictError('WEBHOOK_WORKSPACE_MISMATCH')
 
-    const processing: PaymentWebhookEvent = {
-      ...stored,
-      attempts: stored.attempts + 1,
-      processedAt: null,
-      status: 'RECEIVED',
-      error: null,
-    }
-    await this.repo.saveWebhookEvent(processing)
+    const processing = await this.repo.claimFailedWebhookForRetry(
+      eventId,
+      this.provider.key,
+    )
+    if (!processing) throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
 
     try {
-      await this.applyProviderEvent(stored.payload, at)
+      await this.applyProviderEvent(processing.payload as PaymentProviderEvent, at)
       const processed: PaymentWebhookEvent = {
         ...processing,
         status: 'PROCESSED',
@@ -1193,6 +1194,25 @@ export function memoryPaymentRepository(): PaymentRepository {
     async getWebhookEventById(eventId) {
       const event = [...webhooks.values()].find((candidate) => candidate.id === eventId)
       return event ? structuredClone(event) : null
+    },
+    async claimFailedWebhookForRetry(eventId, provider) {
+      const entry = [...webhooks.entries()].find(
+        ([, candidate]) =>
+          candidate.id === eventId &&
+          candidate.provider === provider &&
+          candidate.status === 'FAILED',
+      )
+      if (!entry) return null
+      const [key, current] = entry
+      const claimed: PaymentWebhookEvent = {
+        ...current,
+        attempts: current.attempts + 1,
+        processedAt: null,
+        status: 'RECEIVED',
+        error: null,
+      }
+      webhooks.set(key, structuredClone(claimed))
+      return structuredClone(claimed)
     },
     async listWebhookEventsForWorkspace(workspaceId, limit = 50) {
       return [...webhooks.values()]
