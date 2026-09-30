@@ -239,6 +239,23 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     return row ? checkout(row) : null
   }
 
+  async getCheckoutAttemptByIdempotencyKey(
+    workspaceId: string,
+    idempotencyKey: string,
+  ): Promise<CheckoutAttempt | null> {
+    const [row] = await this.db
+      .select()
+      .from(s.checkoutAttempts)
+      .where(
+        and(
+          eq(s.checkoutAttempts.workspaceId, workspaceId),
+          eq(s.checkoutAttempts.idempotencyKey, idempotencyKey),
+        ),
+      )
+      .limit(1)
+    return row ? checkout(row) : null
+  }
+
   async listPayments(workspaceId: string): Promise<Payment[]> {
     return (
       await this.db
