@@ -362,13 +362,15 @@ export class DrizzleTenantStore implements TenantStore {
     }))
   }
 
-  async createWorkspaceInvite(invite): Promise<WorkspaceInvite> {
+  async createWorkspaceInvite(
+    invite,
+  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; invite: WorkspaceInvite }> {
     const [created] = await this.db
       .insert(s.workspaceInvites)
       .values(invite)
       .onConflictDoNothing()
       .returning()
-    if (created) return workspaceInvite(created)
+    if (created) return { outcome: 'CREATED', invite: workspaceInvite(created) }
 
     const [existing] = await this.db
       .select()
@@ -383,7 +385,7 @@ export class DrizzleTenantStore implements TenantStore {
       )
       .limit(1)
     if (!existing) throw new Error('Workspace invite conflict could not be resolved')
-    return workspaceInvite(existing)
+    return { outcome: 'EXISTING', invite: workspaceInvite(existing) }
   }
 
   async listWorkspaceInvites(workspaceId: string): Promise<WorkspaceInvite[]> {
@@ -394,6 +396,17 @@ export class DrizzleTenantStore implements TenantStore {
         .where(eq(s.workspaceInvites.workspaceId, workspaceId))
         .orderBy(desc(s.workspaceInvites.createdAt))
     ).map(workspaceInvite)
+  }
+
+  async getWorkspaceInviteByTokenHash(
+    tokenHash: string,
+  ): Promise<WorkspaceInvite | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(s.workspaceInvites)
+      .where(eq(s.workspaceInvites.tokenHash, tokenHash))
+      .limit(1)
+    return row ? workspaceInvite(row) : undefined
   }
 
   async acceptWorkspaceInvite(input): Promise<WorkspaceInvite | undefined> {
