@@ -1192,6 +1192,73 @@ describe('payment lifecycle', () => {
     expect(effective.values['crm.integrations.max']).toBe(4)
   })
 
+  it('rejects a next-period configuration webhook before the effective boundary', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture, 1)
+
+    const change = await fixture.payments.requestSubscriptionChange({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'early-downgrade',
+      activeBusinessIntegrationIds: ['crm_keep', 'crm_disconnect'],
+      keepIntegrationIds: ['crm_keep'],
+      at: new Date('2026-09-30T12:00:00.000Z'),
+    })
+
+    await expect(
+      fixture.payments.handleWebhook(
+        fixture.provider.signedWebhook({
+          type: 'subscription.configuration_changed',
+          providerEventId: 'evt_early_downgrade',
+          workspaceId: 'ws_1',
+          changeRequestId: change.id,
+          providerSubscriptionId: 'provider_sub_start',
+          planId: 'plan_start',
+          planPriceId: 'price_start_rub_month_20260929',
+          crmAddonPriceId: null,
+          extraCrmSlots: 0,
+          currentPeriodStart: '2026-10-29T12:05:00.000Z',
+          currentPeriodEnd: '2026-11-29T12:05:00.000Z',
+          occurredAt: '2026-10-20T12:00:00.000Z',
+        }),
+        new Date('2026-10-20T12:00:01.000Z'),
+      ),
+    ).rejects.toMatchObject({ code: 'SUBSCRIPTION_CHANGE_MISMATCH' })
+
+    expect(fixture.appliedCrmSelections).toEqual([])
+    expect((await fixture.billing.paidConfiguration('ws_1'))?.crmItem.quantity).toBe(2)
+    expect(await fixture.paymentRepo.getSubscriptionChange('ws_1', change.id)).toMatchObject({
+      status: 'PROVIDER_ACCEPTED',
+    })
+  })
+
+  it('requires an exact keep-list when a CRM downgrade would exceed target capacity', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture, 1)
+
+    await expect(
+      fixture.payments.requestSubscriptionChange({
+        workspaceId: 'ws_1',
+        selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+        idempotencyKey: 'missing-keep-selection',
+        activeBusinessIntegrationIds: ['crm_1', 'crm_2'],
+        keepIntegrationIds: [],
+        at: new Date('2026-09-30T12:00:00.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'DOWNGRADE_KEEP_SELECTION_REQUIRED' })
+
+    await expect(
+      fixture.payments.requestSubscriptionChange({
+        workspaceId: 'ws_1',
+        selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+        idempotencyKey: 'foreign-keep-selection',
+        activeBusinessIntegrationIds: ['crm_1', 'crm_2'],
+        keepIntegrationIds: ['crm_unknown'],
+        at: new Date('2026-09-30T12:00:01.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_KEEP_INTEGRATION_SELECTION' })
+  })
+
   it('keeps a CRM downgrade pending until next-period webhook and applies keep selection then', async () => {
     const fixture = setup()
     await activateStartPlan(fixture, 1)
