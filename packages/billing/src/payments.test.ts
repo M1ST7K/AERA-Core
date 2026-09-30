@@ -231,13 +231,13 @@ describe('payment lifecycle', () => {
     expect(effective.accessMode).toBe('FULL')
     expect(effective.values).toMatchObject({
       'analytics.dashboard': true,
-      'analytics.advanced': true,
+      'analytics.advanced': false,
       'crm.integrations.max': 4,
-      'exports.enabled': true,
-      'team.maxMembers': 15,
-      'history.days': 180,
-      'api.enabled': true,
-      'ai.enabled': true,
+      'exports.enabled': false,
+      'team.maxMembers': 5,
+      'history.days': 90,
+      'api.enabled': false,
+      'ai.enabled': false,
     })
 
     expect(await payments.checkoutStatus('ws_1', checkout.id)).toMatchObject({
