@@ -55,14 +55,17 @@ export function BillingPage() {
 
   const data = summary.data
   const status = data.subscription?.status ?? 'NONE'
+  const changePending = data.pendingChange !== null
   const canCancel =
     canManageBilling &&
     data.providerConfigured &&
+    !changePending &&
     status === 'ACTIVE' &&
     !data.subscription?.cancelAtPeriodEnd
   const canResume =
     canManageBilling &&
     data.providerConfigured &&
+    !changePending &&
     status === 'ACTIVE' &&
     data.subscription?.cancelAtPeriodEnd
 
@@ -97,6 +100,16 @@ export function BillingPage() {
           {t('billing.cancelScheduled', {
             at: displayDate(data.subscription.currentPeriodEnd, locale),
           })}
+        </div>
+      )}
+
+      {data.pendingChange && (
+        <div className="billing-notice" role="status">
+          {data.pendingChange.mode === 'NEXT_PERIOD'
+            ? t('billing.change.pendingNextPeriod', {
+                at: displayDate(data.pendingChange.effectiveAt, locale),
+              })
+            : t('billing.change.pendingImmediate')}
         </div>
       )}
 
@@ -172,6 +185,9 @@ export function BillingPage() {
         <Card className="billing-section-card" title={t('billing.subscriptionActions')}>
           {!data.providerConfigured && (
             <p className="aera-muted">{t('billing.providerUnavailable')}</p>
+          )}
+          {changePending && (
+            <p className="aera-muted">{t('billing.change.actionsLocked')}</p>
           )}
           {canCancel && (
             <button
