@@ -102,6 +102,18 @@ export type CheckoutResult = Pick<
   'id' | 'status' | 'amountMinor' | 'currency' | 'redirectUrl' | 'expiresAt'
 >
 
+function legacyCheckoutFingerprint(selection: CheckoutSelection): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        planCode: selection.planCode,
+        billingPeriod: selection.billingPeriod,
+        extraCrmSlots: selection.extraCrmSlots,
+      }),
+    )
+    .digest('hex')
+}
+
 function fingerprint(
   selection: CheckoutSelection,
   keepIntegrationIds: readonly string[] = [],
@@ -241,7 +253,11 @@ export class PaymentService {
       idempotencyKey,
     )
     if (existing) {
-      if (existing.requestFingerprint !== requestFingerprint)
+      const legacyCompatible =
+        keep.length === 0 &&
+        existing.keepIntegrationIds.length === 0 &&
+        existing.requestFingerprint === legacyCheckoutFingerprint(input.selection)
+      if (existing.requestFingerprint !== requestFingerprint && !legacyCompatible)
         throw new PaymentConflictError('CHECKOUT_IDEMPOTENCY_CONFLICT')
       if (existing.status === 'CREATED')
         return this.openProviderCheckout(existing, input.successUrl, input.cancelUrl, input.at)
