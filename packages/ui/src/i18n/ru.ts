@@ -350,6 +350,17 @@ export const ru = {
   'billing.resume': 'Продолжить подписку',
   'billing.backToCenter': 'Назад к подписке',
 
+  'billing.paymentRecoveryPending':
+    'Изменение тарифа временно недоступно, пока платёжный провайдер восстанавливает подписку.',
+  'billing.pendingChange.title': 'Следующее изменение подписки',
+  'billing.pendingChange.plan': 'Следующий тариф',
+  'billing.pendingChange.crm': 'CRM после изменения',
+  'billing.pendingChange.mode': 'Когда изменится',
+  'billing.pendingChange.nextPeriod': 'В следующем платёжном периоде',
+  'billing.pendingChange.immediate': 'После подтверждения провайдера',
+  'billing.pendingChange.effectiveAt': 'Плановая дата',
+
+
   'billing.crm.title': 'CRM-ёмкость',
   'billing.crm.used': 'занято подключений',
   'billing.crm.capacity': 'В тариф входит {included} CRM, дополнительно оплачено: {extra}.',
