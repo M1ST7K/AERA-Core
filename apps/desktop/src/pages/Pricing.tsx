@@ -39,16 +39,6 @@ export function PricingPage() {
     idempotencyKeys.current.clear()
   }, [workspace.id])
 
-  if (!canManageBilling)
-    return (
-      <div className="page billing-page">
-        <PageHeader title={t('billing.pricing.title')} />
-        <Card>
-          <EmptyState title={t('billing.ownerOnly')} />
-        </Card>
-      </div>
-    )
-
   if (
     pricing.isPending ||
     (canManageBilling && (billing.isPending || connections.isPending))
