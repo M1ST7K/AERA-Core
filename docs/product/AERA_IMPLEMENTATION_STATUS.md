@@ -41,7 +41,7 @@ This distinction is mandatory in future status reporting.
 | Phase 7 | Payment Provider core | `feat/product-logic-phase-7-payment-provider-final` / PR #11 | IMPLEMENTED / STATIC | Real production PSP is intentionally unconfigured; annual runtime billing is not enabled |
 | Phase 8 | Billing UI + Profile / Security / Company + Team invite foundation | `feat/product-logic-phase-8-unified` / PR #18 | RECONCILED / GATE BLOCKED | Billing/account tracks and Desktop settings routes are unified; migrations are linear through `0018_account_settings`; runner gate has not executed |
 | Phase 9 | Team | `feat/product-logic-phase-9-team-reconciled` / PR #19 | IMPLEMENTED / STATIC | Atomic invite capacity, role/status/removal management, OWNER/ADMIN authority boundaries, Desktop Team UX and race coverage are implemented; runner gate has not executed |
-| Phase 10 | Admin | `feat/product-logic-phase-10-admin` | IMPLEMENTED / STATIC | Separate platform ADMIN/SUPPORT authority, cross-tenant read models, audited support actions and Desktop operator control plane are implemented; runner gate has not executed |
+| Phase 10 | Admin | `feat/product-logic-phase-10-admin` / PR #20 | IMPLEMENTED / STATIC | Separate platform ADMIN/SUPPORT authority, cross-tenant read models, audited support actions and Desktop operator control plane are implemented; runner gate has not executed |
 | Phase 11 | Notifications | — | NOT STARTED | Auth/invite email delivery is not a notification subsystem; no preferences/in-app notification model |
 | Phase 12 | Hardening | — | PARTIAL | Strong targeted tests exist, but no complete security audit, backup/restore test, load test, end-to-end runtime gate |
 
