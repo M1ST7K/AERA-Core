@@ -48,7 +48,10 @@ export function BillingPage() {
   const data = summary.data
   const status = data.subscription?.status ?? 'NONE'
   const canCancel =
-    data.providerConfigured && status === 'ACTIVE' && !data.subscription?.cancelAtPeriodEnd
+    data.providerConfigured &&
+    status === 'ACTIVE' &&
+    !data.subscription?.cancelAtPeriodEnd &&
+    data.pendingChange === null
   const canResume =
     data.providerConfigured && status === 'ACTIVE' && data.subscription?.cancelAtPeriodEnd
 
@@ -74,6 +77,11 @@ export function BillingPage() {
         <div className="billing-notice billing-notice--danger" role="status">
           {t('billing.expired')}
           <Link to="/pricing">{t('billing.reactivate')}</Link>
+        </div>
+      )}
+      {data.pendingChange !== null && (
+        <div className="billing-notice" role="status">
+          {t('billing.change.pending')}
         </div>
       )}
       {data.subscription?.cancelAtPeriodEnd && (
