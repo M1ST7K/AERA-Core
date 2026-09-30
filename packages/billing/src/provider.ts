@@ -190,8 +190,9 @@ function validEvent(value: unknown): value is PaymentProviderEvent {
   if (event['type'] === 'subscription.status_changed')
     return (
       typeof event['providerSubscriptionId'] === 'string' &&
+      typeof event['status'] === 'string' &&
       ['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD', 'CANCELED', 'EXPIRED'].includes(
-        String(event['status']),
+        event['status'],
       ) &&
       timestampOrNull(event['currentPeriodStart']) &&
       timestampOrNull(event['currentPeriodEnd'])
