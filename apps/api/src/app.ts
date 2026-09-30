@@ -36,6 +36,11 @@ import type {
   DashboardDto,
   DataQualityDto,
   EntitlementsDto,
+  UserDto,
+  UpdateProfileDto,
+  PasswordChangeDto,
+  EmailChangeRequestDto,
+  EmailChangeConfirmDto,
   FunnelDto,
   HealthDto,
   InsightsDto,
@@ -302,6 +307,15 @@ function isTimeZone(value: string): boolean {
   }
 }
 
+function isLocale(value: string): boolean {
+  try {
+    new Intl.Locale(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function userDto(user: AuthUser) {
   return {
     id: user.id,
@@ -309,6 +323,8 @@ function userDto(user: AuthUser) {
     displayName: user.displayName,
     firstName: user.firstName,
     lastName: user.lastName,
+    locale: user.locale ?? 'ru-RU',
+    timezone: user.timezone ?? 'Europe/Moscow',
     emailVerifiedAt: user.emailVerifiedAt,
     status: user.status,
   } as const
@@ -918,6 +934,15 @@ export function createApp(options: ApiOptions) {
     return c.json<VerifyEmailResultDto>({ verified: true, user: userDto(user) })
   })
 
+  app.post('/auth/email-change/confirm', async (c) => {
+    const body = (await jsonObject(c)) as EmailChangeConfirmDto & Record<string, unknown>
+    const user = await auth.confirmEmailChange(
+      stringField(body, 'token', { max: 512 })!,
+      authContext(c),
+    )
+    return c.json<UserDto>(userDto(user))
+  })
+
   app.post('/auth/verify-email/resend', async (c) => {
     const userId = await requireUser(c)
     if (!verificationLimiter.allow(`user:${userId}`))
@@ -1201,6 +1226,66 @@ export function createApp(options: ApiOptions) {
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     return c.json<EntitlementsDto>(await resolvedEntitlements(repo))
+  })
+
+  app.patch('/me/profile', async (c) => {
+    const userId = await requireUser(c)
+    const body = (await jsonObject(c)) as UpdateProfileDto & Record<string, unknown>
+    const patch: UpdateProfileDto = {}
+    const fields: Record<string, string> = {}
+
+    if (body['firstName'] !== undefined) {
+      const firstName = stringField(body, 'firstName', { max: 120 })!.trim()
+      if (!firstName) fields['firstName'] = 'REQUIRED'
+      else patch.firstName = firstName
+    }
+    if (body['lastName'] !== undefined) {
+      if (body['lastName'] === null) patch.lastName = null
+      else {
+        const lastName = stringField(body, 'lastName', { max: 120 })!.trim()
+        patch.lastName = lastName || null
+      }
+    }
+    if (body['locale'] !== undefined) {
+      const locale = stringField(body, 'locale', { max: 35 })!.trim()
+      if (!isLocale(locale)) fields['locale'] = 'INVALID'
+      else patch.locale = locale
+    }
+    if (body['timezone'] !== undefined) {
+      const timezone = stringField(body, 'timezone', { max: 64 })!.trim()
+      if (!isTimeZone(timezone)) fields['timezone'] = 'INVALID'
+      else patch.timezone = timezone
+    }
+    if (Object.keys(fields).length > 0)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', fields)
+
+    return c.json<UserDto>(userDto(await auth.updateProfile(userId, patch, authContext(c))))
+  })
+
+  app.post('/me/email-change', async (c) => {
+    const userId = await requireVerifiedUser(c)
+    if (!verificationLimiter.allow(`email-change:${userId}`))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = (await jsonObject(c)) as EmailChangeRequestDto & Record<string, unknown>
+    await auth.requestEmailChange(
+      userId,
+      stringField(body, 'email', { max: 254 })!,
+      authContext(c),
+    )
+    return c.json<AuthAcceptedDto>({ accepted: true }, 202)
+  })
+
+  app.post('/me/password/change', async (c) => {
+    const resolved = await requireAccess(c)
+    const body = (await jsonObject(c)) as PasswordChangeDto & Record<string, unknown>
+    await auth.changePassword(
+      resolved.userId,
+      resolved.sessionId,
+      stringField(body, 'currentPassword', { max: 256 })!,
+      stringField(body, 'newPassword', { max: 256 })!,
+      authContext(c),
+    )
+    return c.body(null, 204)
   })
 
   app.delete('/me', async (c) => {
