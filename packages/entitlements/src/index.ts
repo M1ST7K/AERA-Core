@@ -161,6 +161,33 @@ export type EntitlementSnapshot = {
 export class EntitlementService {
   constructor(private readonly repo: EntitlementRepository) {}
 
+  async grantManual(input: {
+    id: string
+    workspaceId: string
+    key: EntitlementKey
+    value: boolean | number
+    sourceId: string
+    startsAt: string
+    endsAt: string
+    createdAt: string
+  }): Promise<EntitlementGrant> {
+    const starts = Date.parse(input.startsAt)
+    const ends = Date.parse(input.endsAt)
+    if (!Number.isFinite(starts) || !Number.isFinite(ends) || ends <= starts)
+      throw new Error('Manual entitlement interval is invalid')
+    const grant: EntitlementGrant = {
+      ...input,
+      sourceType: 'MANUAL',
+    }
+    assertGrantValue(grant)
+    await this.repo.saveGrant(grant)
+    return grant
+  }
+
+  async expireGrant(id: string, workspaceId: string, endsAt: string): Promise<void> {
+    await this.repo.expireGrant(id, workspaceId, endsAt)
+  }
+
   async resolveValues(workspace: Workspace, at: Date): Promise<EffectiveEntitlements> {
     const grants = await this.repo.listGrants(workspace.id)
     return resolveEntitlements(
