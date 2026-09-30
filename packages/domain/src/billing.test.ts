@@ -45,7 +45,7 @@ describe('billing foundation domain', () => {
       PLUS_1: 1,
       PLUS_3: 3,
       PLUS_5: 5,
-      UP_TO_10: 10,
+      UP_TO_10: 9,
     })
   })
 
@@ -92,10 +92,10 @@ describe('billing foundation domain', () => {
     expect(() => assertSubscriptionItemQuantity('BASE_PLAN', 1)).not.toThrow()
     expect(() => assertSubscriptionItemQuantity('BASE_PLAN', 2)).toThrow()
     expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 1)).not.toThrow()
-    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 3)).not.toThrow()
-    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 5)).not.toThrow()
+    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 2)).not.toThrow()
+    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 4)).not.toThrow()
+    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 6)).not.toThrow()
     expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 10)).not.toThrow()
-    expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 2)).toThrow()
     expect(() => assertSubscriptionItemQuantity('CRM_SLOT', 11)).toThrow()
   })
 
@@ -113,7 +113,7 @@ describe('billing foundation domain', () => {
         type: 'CRM_SLOT',
         planPriceId: null,
         addonPriceId: 'crm_addon_plus_3',
-        quantity: 3,
+        quantity: 4,
       }),
     ).not.toThrow()
     expect(() =>
@@ -123,7 +123,15 @@ describe('billing foundation domain', () => {
         addonPriceId: null,
         quantity: 1,
       }),
-    ).toThrow(/add-on price/)
+    ).not.toThrow()
+    expect(() =>
+      assertSubscriptionItemPricing({
+        type: 'CRM_SLOT',
+        planPriceId: null,
+        addonPriceId: 'crm_addon_plus_1',
+        quantity: 1,
+      }),
+    ).toThrow(/Included CRM slot/)
   })
 
   it('keeps Integration separate from paid slot state', () => {
