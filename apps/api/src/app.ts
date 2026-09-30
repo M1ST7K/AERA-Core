@@ -1349,9 +1349,20 @@ export function createApp(options: ApiOptions) {
     const body = await jsonObject(c)
     const current = await repo.getWorkspace()
     const name = stringField(body, 'name', { max: 120, optional: true })?.trim()
+    const baseCurrency = stringField(body, 'baseCurrency', { max: 16, optional: true })
+      ?.trim()
+      .toUpperCase()
+    const timezone = stringField(body, 'timezone', { max: 64, optional: true })?.trim()
+    const locale = stringField(body, 'locale', { max: 35, optional: true })?.trim()
     const expected = body['expectedBusinessSources']
-    if (name !== undefined && name.length === 0)
-      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { name: 'REQUIRED' })
+    const fields: Record<string, string> = {}
+    if (name !== undefined && name.length === 0) fields['name'] = 'REQUIRED'
+    if (baseCurrency !== undefined && !CURRENCY.test(baseCurrency))
+      fields['baseCurrency'] = 'INVALID'
+    if (timezone !== undefined && !isTimeZone(timezone)) fields['timezone'] = 'INVALID'
+    if (locale !== undefined && !isLocale(locale)) fields['locale'] = 'INVALID'
+    if (Object.keys(fields).length > 0)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', fields)
     if (expected !== undefined) {
       const effective = await resolvedEntitlements(repo)
       const maxBusinessConnections = limit(effective.values, 'crm.integrations.max')
@@ -1367,6 +1378,9 @@ export function createApp(options: ApiOptions) {
     }
     const updated = await repo.updateWorkspace({
       ...(name !== undefined ? { name } : {}),
+      ...(baseCurrency !== undefined ? { baseCurrency } : {}),
+      ...(timezone !== undefined ? { timezone } : {}),
+      ...(locale !== undefined ? { locale } : {}),
       ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
     })
     await repo.appendAudit({
@@ -1378,6 +1392,9 @@ export function createApp(options: ApiOptions) {
       at: now().toISOString(),
       details: {
         ...(name !== undefined ? { name } : {}),
+        ...(baseCurrency !== undefined ? { baseCurrency } : {}),
+        ...(timezone !== undefined ? { timezone } : {}),
+        ...(locale !== undefined ? { locale } : {}),
         ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
       },
     })
