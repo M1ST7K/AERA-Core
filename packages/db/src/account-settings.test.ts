@@ -5,6 +5,7 @@ import {
   PasswordIdentityProvider,
 } from '@aera/auth'
 import { MVP_ENTITLEMENTS } from '@aera/domain'
+import { WorkspaceNotFoundError } from '@aera/ingestion'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DrizzleAuthStore } from './auth-store'
@@ -225,6 +226,14 @@ describe('account settings persistence', () => {
     expect(
       await (await tenants.forWorkspace('terminal_status_ws')).getWorkspace(),
     ).toMatchObject({ status: 'deleted' })
+  })
+
+
+  it('returns a typed workspace absence', async () => {
+    const tenants = new DrizzleTenantStore(pg.db)
+    await expect(tenants.forWorkspace('missing_workspace')).rejects.toBeInstanceOf(
+      WorkspaceNotFoundError,
+    )
   })
 
 })
