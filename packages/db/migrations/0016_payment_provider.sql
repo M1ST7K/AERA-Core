@@ -78,8 +78,9 @@ CHECK (
   or
   ("type" = 'CRM_SLOT'
     and "plan_price_id" is null
-    and "quantity" in (1, 3, 5, 10)
-    and "addon_price_id" is not null)
+    and "quantity" in (1, 2, 4, 6, 10)
+    and (("quantity" = 1 and "addon_price_id" is null)
+      or ("quantity" in (2, 4, 6, 10) and "addon_price_id" is not null)))
 );
 --> statement-breakpoint
 
