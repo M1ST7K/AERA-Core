@@ -22,6 +22,16 @@ import type {
   DashboardDto,
   DataQualityDto,
   EntitlementsDto,
+  AcceptWorkspaceInviteDto,
+  CreateWorkspaceInviteDto,
+  TeamDto,
+  WorkspaceInviteAcceptedDto,
+  WorkspaceInviteCreatedDto,
+  EmailChangeConfirmDto,
+  EmailChangeRequestDto,
+  PasswordChangeDto,
+  UpdateProfileDto,
+  UserDto,
   FunnelDto,
   HealthDto,
   InsightsDto,
@@ -183,6 +193,17 @@ export function createApiClient(options: ApiClientOptions) {
         `/bootstrap${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
       ),
     me: () => request<MeDto>('/me'),
+    updateProfile: (body: UpdateProfileDto) =>
+      request<UserDto>('/me/profile', {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    requestEmailChange: (body: EmailChangeRequestDto) =>
+      request<AuthAcceptedDto>('/me/email-change', post(body)),
+    confirmEmailChange: (body: EmailChangeConfirmDto) =>
+      publicRequest<UserDto>('/auth/email-change/confirm', post(body)),
+    changePassword: (body: PasswordChangeDto) =>
+      request<void>('/me/password/change', post(body)),
     entitlements: (workspaceId?: string) =>
       request<EntitlementsDto>(
         `/me/entitlements${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
@@ -240,6 +261,18 @@ export function createApiClient(options: ApiClientOptions) {
         method: 'PATCH',
         body: JSON.stringify(body),
       }),
+
+    team: (workspaceId: string) =>
+      request<TeamDto>(`${ws(workspaceId)}/team`),
+    inviteTeamMember: (workspaceId: string, body: CreateWorkspaceInviteDto) =>
+      request<WorkspaceInviteCreatedDto>(`${ws(workspaceId)}/team/invites`, post(body)),
+    revokeTeamInvite: (workspaceId: string, inviteId: string) =>
+      request<void>(
+        `${ws(workspaceId)}/team/invites/${encodeURIComponent(inviteId)}`,
+        { method: 'DELETE' },
+      ),
+    acceptWorkspaceInvite: (body: AcceptWorkspaceInviteDto) =>
+      request<WorkspaceInviteAcceptedDto>('/me/invites/accept', post(body)),
 
     dashboardLayout: (workspaceId: string) =>
       request<DashboardLayoutResponseDto>(`${ws(workspaceId)}/dashboard-layouts/overview`),
