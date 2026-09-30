@@ -256,7 +256,10 @@ export class TestPaymentProvider implements PaymentProvider {
   }
 
   signedWebhook(event: PaymentProviderEvent): ProviderWebhookRequest {
-    const rawBody = JSON.stringify(event)
+    return this.signedRawWebhook(JSON.stringify(event))
+  }
+
+  signedRawWebhook(rawBody: string): ProviderWebhookRequest {
     return {
       rawBody,
       headers: { 'x-aera-test-signature': this.signature(rawBody) },
