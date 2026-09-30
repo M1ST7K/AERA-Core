@@ -341,12 +341,23 @@ function WorkspaceDetail({
                 {ENTITLEMENTS.map((key) => <option key={key} value={key}>{key}</option>)}
               </select>
               {entitlementIsBoolean ? (
-                <select value={entitlementValue} onChange={(event) => setEntitlementValue(event.target.value)}>
-                  <option value="true">true</option>
-                  <option value="false">false</option>
-                </select>
+                <input value="true" readOnly aria-label="Boolean entitlement grant value" />
               ) : (
-                <input type="number" min="0" value={entitlementValue} onChange={(event) => setEntitlementValue(event.target.value)} />
+                <input
+                  type="number"
+                  min={String(
+                    Math.max(
+                      0,
+                      Number(
+                        (data.entitlements.values as Record<string, boolean | number>)[entitlementKey] ??
+                          0,
+                      ),
+                    ),
+                  )}
+                  step="1"
+                  value={entitlementValue}
+                  onChange={(event) => setEntitlementValue(event.target.value)}
+                />
               )}
               <input type="datetime-local" value={entitlementEndsAt} onChange={(event) => setEntitlementEndsAt(event.target.value)} />
               <button
