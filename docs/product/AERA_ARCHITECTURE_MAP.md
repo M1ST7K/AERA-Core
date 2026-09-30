@@ -68,13 +68,13 @@ Connector packages sit behind integration-runtime/SDK boundaries.
 - EmailVerification
 - PasswordReset
 - AuthSession
-- future reconciled: EmailChangeRequest
+- EmailChangeRequest
 
 ### Tenant
 
 - Workspace
 - WorkspaceMembership
-- future reconciled: WorkspaceInvite
+- WorkspaceInvite
 
 Workspace is the implementation aggregate for Blueprint Organization.
 
@@ -195,9 +195,9 @@ apps/api/src/routes/
 
 The route modules should receive already-composed services/repositories. Do not move domain logic into route files.
 
-## 7. Current reconciliation target
+## 7. Current reconciliation result
 
-The next canonical code line must contain all of:
+`feat/product-logic-phase-8-unified` now contains:
 
 ```text
 Phase 7 payment-provider-final
@@ -217,7 +217,7 @@ Phase 7 payment-provider-final
               └── workspace invite/team backend
 ```
 
-Then Phase 9 Team must be rebuilt on that unified baseline.
+Phase 9 Team must now be rebuilt/reconciled on that unified baseline. The old Phase 9 branch is salvage-only and must not contribute its conflicting `0018_workspace_invites` migration.
 
 ## 8. Migration ownership rule
 
@@ -257,7 +257,7 @@ Temporary reconciliation branches may exist, but:
 
 Static review is not production readiness.
 
-The canonical stack still requires a real runner to execute:
+The canonical stack still requires a real runner to execute on the exact candidate head(s):
 
 - install with frozen lockfile
 - format
@@ -267,9 +267,10 @@ The canonical stack still requires a real runner to execute:
 - contract tests
 - PGlite migrations
 - real PostgreSQL migration/race tests
-- Desktop build
+- Desktop frontend build
 - tracking build
-- Rust fmt/clippy
+- Rust fmt/clippy/tests
+- Windows native release NSIS build
 - end-to-end identity → workspace → onboarding → trial → billing → entitlement → integration flow
 
 Until then, the correct label is **IMPLEMENTED / STATIC**.
