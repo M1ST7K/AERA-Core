@@ -384,6 +384,7 @@ export function createApp(options: ApiOptions) {
         checkout: () => `checkout_${randomUUID()}`,
         payment: () => `payment_${randomUUID()}`,
         paymentAttempt: () => `payment_attempt_${randomUUID()}`,
+        subscriptionChange: () => `subscription_change_${randomUUID()}`,
         webhook: () => `payment_webhook_${randomUUID()}`,
       },
     )
