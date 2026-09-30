@@ -3,6 +3,7 @@ import type { BillingFoundationService, PaymentService } from '@aera/billing'
 import type {
   AdminPaymentSearchDto,
   AdminSearchDto,
+  AdminUserDetailDto,
   AdminSubscriptionSearchDto,
   AdminWorkspaceDetailDto,
 } from '@aera/contracts'
@@ -33,6 +34,25 @@ async function mapLimit<T, R>(
 
 const includes = (haystack: Array<string | null | undefined>, query: string) =>
   haystack.some((value) => value?.toLowerCase().includes(query))
+
+function safeAuditDetails(
+  details: Record<string, unknown>,
+): Record<string, string | number | boolean | null | string[]> {
+  const safe: Record<string, string | number | boolean | null | string[]> = {}
+  for (const [key, value] of Object.entries(details)) {
+    if (/token|password|secret|hash|credential|cipher/i.test(key)) continue
+    if (
+      value === null ||
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'boolean'
+    )
+      safe[key] = value
+    else if (Array.isArray(value) && value.every((item) => typeof item === 'string'))
+      safe[key] = value
+  }
+  return safe
+}
 
 export class AdminReadService {
   constructor(
@@ -171,6 +191,82 @@ export class AdminReadService {
       subscriptions,
       payments: paymentMatches,
       integrations,
+    }
+  }
+
+  async user(userId: string): Promise<AdminUserDetailDto | null> {
+    const user = await this.auth.getUser(userId)
+    if (!user) return null
+
+    const [memberships, sessions, audit] = await Promise.all([
+      this.tenants.listMemberships(userId),
+      this.auth.listSessions(userId),
+      this.auth.listAuthAudit(userId, 100),
+    ])
+    const membershipRows = await mapLimit(memberships, SCAN_CONCURRENCY, async (membership) => {
+      try {
+        const repo = await this.tenants.forWorkspace(membership.workspaceId)
+        const workspace = await repo.getWorkspace()
+        return {
+          workspaceId: workspace.id,
+          workspaceName: workspace.name,
+          workspaceStatus: workspace.status ?? 'active',
+          role: membership.role,
+          membershipStatus: membership.status,
+          joinedAt: membership.joinedAt,
+        }
+      } catch {
+        return {
+          workspaceId: membership.workspaceId,
+          workspaceName: membership.workspaceId,
+          workspaceStatus: 'deleted' as const,
+          role: membership.role,
+          membershipStatus: membership.status,
+          joinedAt: membership.joinedAt,
+        }
+      }
+    })
+
+    return {
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        locale: user.locale ?? 'ru-RU',
+        timezone: user.timezone ?? 'Europe/Moscow',
+        emailVerifiedAt: user.emailVerifiedAt,
+        status: user.status,
+        platformRole: user.platformRole ?? 'USER',
+        createdAt: user.createdAt,
+        updatedAt: user.updatedAt,
+      },
+      memberships: membershipRows,
+      sessions: sessions
+        .slice()
+        .sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt))
+        .slice(0, 100)
+        .map((session) => ({
+          id: session.id,
+          client: session.client,
+          deviceId: session.deviceId,
+          userAgent: session.userAgent,
+          createdAt: session.createdAt,
+          lastUsedAt: session.lastUsedAt,
+          expiresAt: session.refreshExpiresAt,
+          revokedAt: session.revokedAt,
+          revokedReason: session.revokedReason,
+        })),
+      audit: audit.map((entry) => ({
+        id: entry.id,
+        action: entry.action,
+        targetType: entry.targetType,
+        targetId: entry.targetId,
+        at: entry.at,
+        requestId: entry.requestId,
+        details: safeAuditDetails(entry.details),
+      })),
     }
   }
 
