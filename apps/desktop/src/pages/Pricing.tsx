@@ -1,7 +1,7 @@
 import { ApiError } from '@aera/api-client'
 import { Card, EmptyState, Spinner, formatMoneyMinor, useI18n } from '@aera/ui'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   useBillingSummary,
   useChangeSubscriptionPlan,
@@ -26,6 +26,7 @@ export function PricingPage() {
   const [extraSlots, setExtraSlots] = useState<ExtraSlots>(0)
   const [keepIntegrationIds, setKeepIntegrationIds] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  const idempotencyKeys = useRef(new Map<string, string>())
 
   useEffect(() => {
     setKeepIntegrationIds([])
@@ -98,6 +99,18 @@ export function PricingPage() {
 
   const startBillingAction = async (planCode: 'START' | 'BUSINESS' | 'PRO') => {
     setError(null)
+    const actionFingerprint = JSON.stringify({
+      kind: billingData?.currentPlan ? 'change' : 'checkout',
+      planCode,
+      billingPeriod: 'MONTH',
+      extraSlots,
+      keepIntegrationIds: [...keepIntegrationIds].sort(),
+    })
+    let idempotencyKey = idempotencyKeys.current.get(actionFingerprint)
+    if (!idempotencyKey) {
+      idempotencyKey = `desktop_${crypto.randomUUID()}`
+      idempotencyKeys.current.set(actionFingerprint, idempotencyKey)
+    }
     try {
       if (billingData?.currentPlan) {
         if (needsKeepSelection && keepIntegrationIds.length !== targetTotalCrmSlots) {
@@ -111,8 +124,9 @@ export function PricingPage() {
             addons: { crmSlots: extraSlots },
             keepIntegrationIds: needsKeepSelection ? keepIntegrationIds : [],
           },
-          idempotencyKey: `desktop_change_${crypto.randomUUID()}`,
+          idempotencyKey,
         })
+        idempotencyKeys.current.delete(actionFingerprint)
         void navigate({ to: '/settings/billing' })
         return
       }
@@ -123,8 +137,9 @@ export function PricingPage() {
           billingPeriod: 'MONTH',
           addons: { crmSlots: extraSlots },
         },
-        idempotencyKey: `desktop_${crypto.randomUUID()}`,
+        idempotencyKey,
       })
+      idempotencyKeys.current.delete(actionFingerprint)
       if (result.redirectUrl) {
         try {
           window.sessionStorage.setItem(`aera.billing.redirect.${result.id}`, result.redirectUrl)
