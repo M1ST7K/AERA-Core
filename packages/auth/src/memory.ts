@@ -224,10 +224,15 @@ export class MemoryAuthStore implements AuthStore {
 /** Captures plaintext delivery tokens only in tests/local demo; never use in production. */
 export class MemoryAuthDelivery implements AuthDelivery {
   readonly verification: AuthDeliveryMessage[] = []
+  readonly emailChange: AuthDeliveryMessage[] = []
   readonly passwordReset: AuthDeliveryMessage[] = []
 
   async sendEmailVerification(message: AuthDeliveryMessage): Promise<void> {
     this.verification.push({ ...message })
+  }
+
+  async sendEmailChange(message: AuthDeliveryMessage): Promise<void> {
+    this.emailChange.push({ ...message })
   }
 
   async sendPasswordReset(message: AuthDeliveryMessage): Promise<void> {
