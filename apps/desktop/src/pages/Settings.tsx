@@ -125,6 +125,27 @@ export function SettingsPage() {
         </dl>
       </Card>
 
+      {!workspace.isDemo && (
+        <div className="settings-nav-grid">
+          <Link to="/settings/profile" className="settings-nav-card">
+            <strong>{t('settings.profile.title')}</strong>
+            <span>{t('settings.profile.navHint')}</span>
+          </Link>
+          <Link to="/settings/security" className="settings-nav-card">
+            <strong>{t('settings.securityPage.title')}</strong>
+            <span>{t('settings.securityPage.navHint')}</span>
+          </Link>
+          <Link to="/settings/company" className="settings-nav-card">
+            <strong>{t('settings.company.title')}</strong>
+            <span>{t('settings.company.navHint')}</span>
+          </Link>
+          <Link to="/settings/team" className="settings-nav-card">
+            <strong>{t('settings.team.title')}</strong>
+            <span>{t('settings.team.navHint')}</span>
+          </Link>
+        </div>
+      )}
+
       {!workspace.isDemo && workspace.permissions.includes('billing.manage') && (
         <Card className="settings-card settings-billing-entry" title={t('billing.center.title')}>
           <div className="settings-billing-entry__copy">
