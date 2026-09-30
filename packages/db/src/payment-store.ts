@@ -5,7 +5,7 @@ import type {
   PaymentAttempt,
   PaymentWebhookEvent,
 } from '@aera/domain'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -163,14 +163,15 @@ export class DrizzlePaymentRepository implements PaymentRepository {
 
   async claimCheckoutAttempt(
     attempt: CheckoutAttempt,
-  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; attempt: CheckoutAttempt }> {
+  ): Promise<{
+    outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'
+    attempt: CheckoutAttempt
+  }> {
     await this.assertCheckoutReferences(attempt)
     const [created] = await this.db
       .insert(s.checkoutAttempts)
       .values(attempt)
-      .onConflictDoNothing({
-        target: [s.checkoutAttempts.workspaceId, s.checkoutAttempts.idempotencyKey],
-      })
+      .onConflictDoNothing()
       .returning()
     if (created) return { outcome: 'CREATED', attempt: checkout(created) }
 
@@ -184,8 +185,21 @@ export class DrizzlePaymentRepository implements PaymentRepository {
         ),
       )
       .limit(1)
-    if (!existing) throw new Error('Checkout idempotency conflict could not be resolved')
-    return { outcome: 'EXISTING', attempt: checkout(existing) }
+    if (existing) return { outcome: 'EXISTING', attempt: checkout(existing) }
+
+    const [open] = await this.db
+      .select()
+      .from(s.checkoutAttempts)
+      .where(
+        and(
+          eq(s.checkoutAttempts.workspaceId, attempt.workspaceId),
+          inArray(s.checkoutAttempts.status, ['CREATED', 'PROVIDER_PENDING']),
+        ),
+      )
+      .limit(1)
+    if (open) return { outcome: 'OPEN_CONFLICT', attempt: checkout(open) }
+
+    throw new Error('Checkout uniqueness conflict could not be resolved')
   }
 
   async saveCheckoutAttempt(attempt: CheckoutAttempt): Promise<void> {
