@@ -359,6 +359,32 @@ describe('payment lifecycle', () => {
       'ai.enabled': false,
     })
 
+    const duringPastDue = await entitlements.resolve({
+      workspace: {
+        id: 'ws_1',
+        name: 'WS',
+        status: 'active',
+        baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: {
+          maxBusinessConnections: 3,
+          maxUsers: 5,
+          maxLocations: 3,
+          historyDays: 90,
+          aiEnabled: false,
+          advancedInsights: false,
+          exportEnabled: false,
+        },
+      },
+      trialStatus: 'EXPIRED',
+      subscriptionStatus: 'PAST_DUE',
+      at: new Date('2026-10-30T12:00:00.000Z'),
+    })
+    expect(duringPastDue.accessMode).toBe('FULL')
+    expect(duringPastDue.values['crm.integrations.max']).toBe(4)
+
     expect(await payments.checkoutStatus('ws_1', checkout.id)).toMatchObject({
       status: 'SUCCEEDED',
     })
