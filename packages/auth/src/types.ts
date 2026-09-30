@@ -8,6 +8,9 @@ export type AuthUser = {
   displayName: string
   firstName: string
   lastName: string | null
+  /** User-level UI preferences; workspace accounting settings remain workspace-owned. */
+  locale?: string
+  timezone?: string
   emailVerifiedAt: string | null
   status: AuthUserStatus
   createdAt: string
@@ -54,6 +57,16 @@ export type SessionRotation = Pick<
   | 'lastUsedAt'
 >
 
+export type AuthEmailChangeRecord = {
+  id: string
+  userId: string
+  email: string
+  tokenHash: string
+  createdAt: string
+  expiresAt: string
+  usedAt: string | null
+}
+
 export type AuthTokenRecord = {
   id: string
   userId: string
@@ -95,6 +108,27 @@ export interface AuthStore {
   findUserByEmail(email: string): Promise<AuthUser | undefined>
   getUser(userId: string): Promise<AuthUser | undefined>
   getPasswordHash(userId: string): Promise<string | undefined>
+  updateUserProfile(
+    userId: string,
+    patch: {
+      firstName?: string
+      lastName?: string | null
+      locale?: string
+      timezone?: string
+    },
+    at: string,
+  ): Promise<AuthUser | undefined>
+  replaceEmailChange(record: AuthEmailChangeRecord, invalidatedAt: string): Promise<void>
+  confirmEmailChange(
+    tokenHash: string,
+    at: string,
+  ): Promise<AuthUser | undefined>
+  changePassword(
+    userId: string,
+    passwordHash: string,
+    at: string,
+    exceptSessionId: string,
+  ): Promise<AuthUser | undefined>
 
   replaceEmailVerification(record: AuthTokenRecord, invalidatedAt: string): Promise<void>
   verifyEmailWithToken(tokenHash: string, at: string): Promise<AuthUser | undefined>
@@ -152,6 +186,7 @@ export const AUTH_ERROR_CODES = [
   'EMAIL_NOT_VERIFIED',
   'EMAIL_VERIFICATION_INVALID',
   'PASSWORD_RESET_INVALID',
+  'EMAIL_CHANGE_INVALID',
 ] as const
 export type AuthErrorCode = (typeof AUTH_ERROR_CODES)[number]
 
