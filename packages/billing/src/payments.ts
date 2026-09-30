@@ -633,6 +633,12 @@ export class PaymentService {
     if (request.status === 'APPLIED') return
     if (request.status !== 'PROVIDER_ACCEPTED')
       throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+    if (
+      request.mode === 'NEXT_PERIOD' &&
+      (request.effectiveAt === null ||
+        providerTimestamp(event.currentPeriodStart) < providerTimestamp(request.effectiveAt))
+    )
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
 
     const activated = await this.billing.activatePaidSubscription({
       workspaceId: event.workspaceId,
