@@ -485,7 +485,6 @@ export class PaymentService {
     if (!config) throw new Error('Paid configuration missing after successful payment')
     await this.writeCommercialEntitlements({
       workspaceId: event.workspaceId,
-      subscriptionId: config.subscription.id,
       crmItemId: config.crmItem.id,
       totalCrmSlots: config.crmItem.quantity,
       startsAt: event.periodStart,
@@ -591,39 +590,27 @@ export class PaymentService {
 
   private async writeCommercialEntitlements(input: {
     workspaceId: string
-    subscriptionId: string
     crmItemId: string
     totalCrmSlots: number
     startsAt: string
     endsAt: string
     createdAt: string
   }): Promise<void> {
-    // Every paid base plan includes exactly one CRM. Other START/BUSINESS/PRO feature
-    // differences remain outside Phase 7 until an explicit plan→entitlements matrix is approved.
+    // Paid CRM capacity is independent from plan features. Trial capacity is temporary;
+    // after payment the purchased CRM package is the commercial source of crm.integrations.max.
+    // Other START/BUSINESS/PRO feature differences stay outside Phase 7 until an explicitly
+    // approved plan→entitlements matrix exists.
     await this.entitlements.saveGrant({
-      id: `ent_plan_${input.subscriptionId}_crm_integrations_max`,
+      id: `ent_addon_${input.crmItemId}_crm_integrations_max`,
       workspaceId: input.workspaceId,
       key: 'crm.integrations.max',
-      value: 1,
-      sourceType: 'PLAN',
-      sourceId: input.subscriptionId,
+      value: input.totalCrmSlots,
+      sourceType: 'ADDON',
+      sourceId: input.crmItemId,
       startsAt: input.startsAt,
       endsAt: input.endsAt,
       createdAt: input.createdAt,
     })
-
-    if (input.totalCrmSlots > 1)
-      await this.entitlements.saveGrant({
-        id: `ent_addon_${input.crmItemId}_crm_integrations_max`,
-        workspaceId: input.workspaceId,
-        key: 'crm.integrations.max',
-        value: input.totalCrmSlots,
-        sourceType: 'ADDON',
-        sourceId: input.crmItemId,
-        startsAt: input.startsAt,
-        endsAt: input.endsAt,
-        createdAt: input.createdAt,
-      })
   }
 }
 
