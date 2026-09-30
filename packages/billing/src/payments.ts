@@ -20,7 +20,7 @@ import {
 export interface PaymentRepository {
   claimCheckoutAttempt(
     attempt: CheckoutAttempt,
-  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; attempt: CheckoutAttempt }>
+  ): Promise<{ outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'; attempt: CheckoutAttempt }>
   saveCheckoutAttempt(attempt: CheckoutAttempt): Promise<void>
   getCheckoutAttempt(workspaceId: string, checkoutAttemptId: string): Promise<CheckoutAttempt | null>
   getCheckoutAttemptByIdempotencyKey(
@@ -43,6 +43,7 @@ export class PaymentConflictError extends Error {
       | 'CHECKOUT_IDEMPOTENCY_CONFLICT'
       | 'CHECKOUT_NOT_FOUND'
       | 'CHECKOUT_ALREADY_ACTIVE'
+      | 'CHECKOUT_IN_PROGRESS'
       | 'CHECKOUT_AMOUNT_MISMATCH'
       | 'PROVIDER_SUBSCRIPTION_MISMATCH'
       | 'PAYMENT_NOT_FOUND'
@@ -193,6 +194,8 @@ export class PaymentService {
     }
 
     const claim = await this.repo.claimCheckoutAttempt(attempt)
+    if (claim.outcome === 'OPEN_CONFLICT')
+      throw new PaymentConflictError('CHECKOUT_IN_PROGRESS')
     if (claim.attempt.requestFingerprint !== requestFingerprint)
       throw new PaymentConflictError('CHECKOUT_IDEMPOTENCY_CONFLICT')
     if (claim.outcome === 'EXISTING' && claim.attempt.status !== 'CREATED')
@@ -206,10 +209,11 @@ export class PaymentService {
     cancelUrl: string,
     at: Date,
   ): Promise<CheckoutResult> {
+    let session: Awaited<ReturnType<PaymentProvider['createCheckout']>>
     try {
       // Provider adapters must make createCheckout idempotent by checkoutAttemptId.
       // This lets a CREATED attempt recover after a process crash without duplicating money intent.
-      const session = await this.provider.createCheckout({
+      session = await this.provider.createCheckout({
         checkoutAttemptId: attempt.id,
         workspaceId: attempt.workspaceId,
         subscriptionId: attempt.subscriptionId,
@@ -226,16 +230,6 @@ export class PaymentService {
           billingPeriod: attempt.billingPeriod,
         },
       })
-      const pending: CheckoutAttempt = {
-        ...attempt,
-        status: 'PROVIDER_PENDING',
-        providerSessionId: session.providerSessionId,
-        redirectUrl: session.redirectUrl,
-        expiresAt: session.expiresAt,
-        updatedAt: at.toISOString(),
-      }
-      await this.repo.saveCheckoutAttempt(pending)
-      return checkoutResult(pending)
     } catch (error) {
       await this.repo.saveCheckoutAttempt({
         ...attempt,
@@ -244,6 +238,19 @@ export class PaymentService {
       })
       throw error
     }
+
+    const pending: CheckoutAttempt = {
+      ...attempt,
+      status: 'PROVIDER_PENDING',
+      providerSessionId: session.providerSessionId,
+      redirectUrl: session.redirectUrl,
+      expiresAt: session.expiresAt,
+      updatedAt: at.toISOString(),
+    }
+    // If this persistence fails, leave the durable attempt in CREATED. The caller may retry
+    // the same Idempotency-Key and the provider adapter must return the same logical session.
+    await this.repo.saveCheckoutAttempt(pending)
+    return checkoutResult(pending)
   }
 
   async checkoutStatus(workspaceId: string, checkoutAttemptId: string): Promise<CheckoutResult> {
@@ -448,6 +455,10 @@ export class PaymentService {
       this.provider.key,
       event.providerPaymentId,
     )
+    const settledStatus =
+      existing?.status === 'REFUNDED' || existing?.status === 'PARTIALLY_REFUNDED'
+        ? existing.status
+        : 'SUCCEEDED'
     const payment: Payment = {
       id: existing?.id ?? this.ids.payment(),
       workspaceId: event.workspaceId,
@@ -458,7 +469,7 @@ export class PaymentService {
       providerInvoiceId: event.providerInvoiceId,
       amountMinor,
       currency: event.currency,
-      status: 'SUCCEEDED',
+      status: settledStatus,
       refundedAmountMinor: existing?.refundedAmountMinor ?? 0,
       documentUrl: event.documentUrl ?? existing?.documentUrl ?? null,
       createdAt: existing?.createdAt ?? event.occurredAt,
@@ -489,7 +500,6 @@ export class PaymentService {
       crmItemId: config.crmItem.id,
       totalCrmSlots: config.crmItem.quantity,
       startsAt: event.periodStart,
-      endsAt: event.periodEnd,
       createdAt: at.toISOString(),
     })
   }
@@ -501,6 +511,23 @@ export class PaymentService {
     const current = (await this.billing.workspaceState(event.workspaceId)).subscription
     if (!current) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
     const staleLifecycle = providerEventIsStale(current, event.occurredAt)
+    const checkout = event.checkoutAttemptId
+      ? await this.repo.getCheckoutAttempt(event.workspaceId, event.checkoutAttemptId)
+      : null
+    if (event.checkoutAttemptId) {
+      if (
+        !checkout ||
+        checkout.provider !== this.provider.key ||
+        checkout.amountMinor !== event.amountMinor ||
+        checkout.currency !== event.currency
+      )
+        throw new PaymentConflictError('CHECKOUT_AMOUNT_MISMATCH')
+    } else {
+      const config = await this.billing.paidConfiguration(event.workspaceId)
+      if (!config || config.amountMinor !== event.amountMinor || event.currency !== 'RUB')
+        throw new PaymentConflictError('CHECKOUT_AMOUNT_MISMATCH')
+    }
+
     const existing = await this.repo.getPaymentByProviderId(
       this.provider.key,
       event.providerPaymentId,
@@ -543,9 +570,8 @@ export class PaymentService {
       createdAt: event.occurredAt,
     })
 
-    if (!alreadySettled && event.checkoutAttemptId) {
-      const checkout = await this.repo.getCheckoutAttempt(event.workspaceId, event.checkoutAttemptId)
-      if (checkout && checkout.status !== 'SUCCEEDED')
+    if (!alreadySettled && checkout) {
+      if (checkout.status !== 'SUCCEEDED')
         await this.repo.saveCheckoutAttempt({
           ...checkout,
           status: 'FAILED',
@@ -578,7 +604,16 @@ export class PaymentService {
       event.providerPaymentId,
     )
     if (!payment) throw new PaymentConflictError('PAYMENT_NOT_FOUND')
-    if (event.refundedAmountMinor < 0 || event.refundedAmountMinor > payment.amountMinor)
+    if (payment.status === 'REFUNDED' && event.refundedAmountMinor <= payment.refundedAmountMinor)
+      return
+    if (event.refundedAmountMinor < payment.refundedAmountMinor) return
+    if (
+      event.refundedAmountMinor < 0 ||
+      event.refundedAmountMinor > payment.amountMinor ||
+      (event.status === 'REFUNDED' && event.refundedAmountMinor !== payment.amountMinor) ||
+      (event.status === 'PARTIALLY_REFUNDED' &&
+        (event.refundedAmountMinor <= 0 || event.refundedAmountMinor >= payment.amountMinor))
+    )
       throw new PaymentConflictError('REFUND_AMOUNT_INVALID')
     await this.repo.savePayment({
       ...payment,
@@ -595,7 +630,6 @@ export class PaymentService {
     crmItemId: string
     totalCrmSlots: number
     startsAt: string
-    endsAt: string
     createdAt: string
   }): Promise<void> {
     // Every paid base plan includes exactly one CRM. Other START/BUSINESS/PRO feature
@@ -608,7 +642,7 @@ export class PaymentService {
       sourceType: 'PLAN',
       sourceId: input.subscriptionId,
       startsAt: input.startsAt,
-      endsAt: input.endsAt,
+      endsAt: null,
       createdAt: input.createdAt,
     })
 
@@ -621,7 +655,7 @@ export class PaymentService {
         sourceType: 'ADDON',
         sourceId: input.crmItemId,
         startsAt: input.startsAt,
-        endsAt: input.endsAt,
+        endsAt: null,
         createdAt: input.createdAt,
       })
   }
@@ -638,7 +672,16 @@ export function memoryPaymentRepository(): PaymentRepository {
     async claimCheckoutAttempt(attempt) {
       const key = `${attempt.workspaceId}:${attempt.idempotencyKey}`
       const existingId = checkoutKeys.get(key)
-      if (existingId) return { outcome: 'EXISTING', attempt: structuredClone(checkouts.get(existingId)!) }
+      if (existingId)
+        return { outcome: 'EXISTING', attempt: structuredClone(checkouts.get(existingId)!) }
+
+      const open = [...checkouts.values()].find(
+        (candidate) =>
+          candidate.workspaceId === attempt.workspaceId &&
+          (candidate.status === 'CREATED' || candidate.status === 'PROVIDER_PENDING'),
+      )
+      if (open) return { outcome: 'OPEN_CONFLICT', attempt: structuredClone(open) }
+
       checkoutKeys.set(key, attempt.id)
       checkouts.set(attempt.id, structuredClone(attempt))
       return { outcome: 'CREATED', attempt: structuredClone(attempt) }
