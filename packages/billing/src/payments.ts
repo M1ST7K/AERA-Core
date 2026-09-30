@@ -340,6 +340,137 @@ export class PaymentService {
     return this.repo.listPayments(workspaceId)
   }
 
+  async pendingSubscriptionChange(
+    workspaceId: string,
+  ): Promise<SubscriptionChangeResult | null> {
+    const request = await this.repo.getPendingSubscriptionChange(workspaceId)
+    return request ? changeResult(request) : null
+  }
+
+  async requestSubscriptionChange(input: {
+    workspaceId: string
+    selection: CheckoutSelection
+    idempotencyKey: string
+    activeBusinessIntegrationIds: readonly string[]
+    keepIntegrationIds: readonly string[]
+    at: Date
+  }): Promise<SubscriptionChangeResult> {
+    if (!this.provider.configured) throw new PaymentProviderUnconfiguredError()
+    assertSelection(input.selection)
+    const idempotencyKey = input.idempotencyKey.trim()
+    if (!idempotencyKey) throw new PaymentValidationError('IDEMPOTENCY_KEY_REQUIRED')
+
+    const current = await this.billing.paidConfiguration(input.workspaceId)
+    if (
+      !current ||
+      current.subscription.status !== 'ACTIVE' ||
+      !current.subscription.providerSubscriptionId
+    )
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+
+    const target = await this.billing.quoteCheckout(input.selection, input.at)
+    if (
+      current.planPrice.id === target.planPrice.id &&
+      (current.addonPrice?.id ?? null) === (target.crmAddonPrice?.id ?? null)
+    )
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOOP')
+
+    const currentRank = PLAN_CODES.indexOf(current.plan.code)
+    const targetRank = PLAN_CODES.indexOf(target.plan.code)
+    const reducesPlan = targetRank < currentRank
+    const reducesCrm = target.totalCrmSlots < current.crmItem.quantity
+    const mode = reducesPlan || reducesCrm ? 'NEXT_PERIOD' : 'IMMEDIATE'
+
+    const active = [...new Set(input.activeBusinessIntegrationIds)]
+    const keep = [...new Set(input.keepIntegrationIds)]
+    if (keep.some((id) => !active.includes(id)))
+      throw new PaymentValidationError('INVALID_KEEP_INTEGRATION_SELECTION')
+    if (reducesCrm && active.length > target.totalCrmSlots) {
+      if (keep.length !== target.totalCrmSlots)
+        throw new PaymentValidationError('DOWNGRADE_KEEP_SELECTION_REQUIRED')
+    } else if (keep.length > 0) {
+      throw new PaymentValidationError('INVALID_KEEP_INTEGRATION_SELECTION')
+    }
+
+    const requestFingerprint = changeFingerprint(input.selection, keep)
+    const existing = await this.repo.getSubscriptionChangeByIdempotencyKey(
+      input.workspaceId,
+      idempotencyKey,
+    )
+    if (existing) {
+      if (existing.requestFingerprint !== requestFingerprint)
+        throw new PaymentConflictError('SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT')
+      return changeResult(existing)
+    }
+
+    const pendingChange = await this.repo.getPendingSubscriptionChange(input.workspaceId)
+    if (pendingChange) throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+
+    const request: SubscriptionChangeRequest = {
+      id: this.ids.subscriptionChange(),
+      workspaceId: input.workspaceId,
+      subscriptionId: current.subscription.id,
+      idempotencyKey,
+      requestFingerprint,
+      mode,
+      status: 'REQUESTED',
+      fromPlanPriceId: current.planPrice.id,
+      fromAddonPriceId: current.addonPrice?.id ?? null,
+      fromTotalCrmSlots: current.crmItem.quantity,
+      targetPlanId: target.plan.id,
+      targetPlanPriceId: target.planPrice.id,
+      targetAddonPriceId: target.crmAddonPrice?.id ?? null,
+      targetExtraCrmSlots: input.selection.extraCrmSlots,
+      targetTotalCrmSlots: target.totalCrmSlots,
+      keepIntegrationIds: keep,
+      provider: this.provider.key,
+      providerChangeId: null,
+      effectiveAt: null,
+      createdAt: input.at.toISOString(),
+      updatedAt: input.at.toISOString(),
+      appliedAt: null,
+    }
+    const claim = await this.repo.claimSubscriptionChange(request)
+    if (claim.request.requestFingerprint !== requestFingerprint)
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT')
+    if (claim.outcome === 'EXISTING') return changeResult(claim.request)
+
+    try {
+      const providerResult = await this.provider.changeSubscription({
+        changeRequestId: request.id,
+        providerSubscriptionId: current.subscription.providerSubscriptionId,
+        mode,
+        currentPeriodEnd: current.subscription.currentPeriodEnd,
+        target: {
+          planId: target.plan.id,
+          planPriceId: target.planPrice.id,
+          crmAddonPriceId: target.crmAddonPrice?.id ?? null,
+          extraCrmSlots: target.extraCrmSlots,
+          totalCrmSlots: target.totalCrmSlots,
+        },
+        keepIntegrationIds: keep,
+      })
+      const accepted: SubscriptionChangeRequest = {
+        ...request,
+        status: 'PROVIDER_ACCEPTED',
+        providerChangeId: providerResult.providerChangeId,
+        effectiveAt:
+          providerResult.effectiveAt ??
+          (mode === 'IMMEDIATE' ? input.at.toISOString() : current.subscription.currentPeriodEnd),
+        updatedAt: input.at.toISOString(),
+      }
+      await this.repo.saveSubscriptionChange(accepted)
+      return changeResult(accepted)
+    } catch (error) {
+      await this.repo.saveSubscriptionChange({
+        ...request,
+        status: 'FAILED',
+        updatedAt: input.at.toISOString(),
+      })
+      throw error
+    }
+  }
+
   async scheduleCancellation(workspaceId: string, at: Date): Promise<Subscription> {
     if (!this.provider.configured) throw new PaymentProviderUnconfiguredError()
     const current = (await this.billing.workspaceState(workspaceId)).subscription
