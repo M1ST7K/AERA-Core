@@ -1312,6 +1312,24 @@ describe('payment lifecycle', () => {
     ).rejects.toMatchObject({ code: 'SUBSCRIPTION_CHANGE_NOT_ALLOWED' })
   })
 
+  it('blocks cancellation while a subscription change is pending', async () => {
+    const fixture = setup()
+    await activateStartPlan(fixture)
+
+    await fixture.payments.requestSubscriptionChange({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'BUSINESS', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'pending-before-cancel',
+      activeBusinessIntegrationIds: ['crm_1'],
+      keepIntegrationIds: [],
+      at: new Date('2026-09-30T12:00:00.000Z'),
+    })
+
+    await expect(
+      fixture.payments.scheduleCancellation('ws_1', new Date('2026-09-30T12:00:01.000Z')),
+    ).rejects.toMatchObject({ code: 'SUBSCRIPTION_CHANGE_NOT_ALLOWED' })
+  })
+
   it('recovers a REQUESTED plan change after provider success persistence failure', async () => {
     const fixture = setup({ failAcceptedChangeSaveOnce: true })
     await activateStartPlan(fixture)
