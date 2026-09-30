@@ -988,6 +988,20 @@ export function createApp(options: ApiOptions) {
 
     const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
     const at = now()
+    const currentValues = await entitlements.resolveValues(await repo.getWorkspace(), at)
+    const currentValue = (currentValues as Record<string, boolean | number>)[key as string]
+    if (
+      (booleanKey && value !== true) ||
+      (numberKey &&
+        typeof value === 'number' &&
+        typeof currentValue === 'number' &&
+        value < currentValue)
+    )
+      throw new HttpError(
+        409,
+        'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED',
+        'errors.billingConflict',
+      )
     await auditAdminActionRequested(
       repo,
       operator.id,
