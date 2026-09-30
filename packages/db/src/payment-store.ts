@@ -4,6 +4,7 @@ import type {
   Payment,
   PaymentAttempt,
   PaymentWebhookEvent,
+  SubscriptionChangeRequest,
 } from '@aera/domain'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
@@ -55,6 +56,38 @@ function payment(row: typeof s.payments.$inferSelect): Payment {
     paidAt: isoOrNull(row.paidAt),
     failedAt: isoOrNull(row.failedAt),
     updatedAt: iso(row.updatedAt),
+  }
+}
+
+function subscriptionChange(
+  row: typeof s.subscriptionChangeRequests.$inferSelect,
+): SubscriptionChangeRequest {
+  const keep = row.keepIntegrationIds
+  if (!Array.isArray(keep) || !keep.every((value) => typeof value === 'string'))
+    throw new Error('Subscription change keepIntegrationIds is invalid')
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    subscriptionId: row.subscriptionId,
+    idempotencyKey: row.idempotencyKey,
+    requestFingerprint: row.requestFingerprint,
+    mode: row.mode,
+    status: row.status,
+    fromPlanPriceId: row.fromPlanPriceId,
+    fromAddonPriceId: row.fromAddonPriceId,
+    fromTotalCrmSlots: row.fromTotalCrmSlots,
+    targetPlanId: row.targetPlanId,
+    targetPlanPriceId: row.targetPlanPriceId,
+    targetAddonPriceId: row.targetAddonPriceId,
+    targetExtraCrmSlots: row.targetExtraCrmSlots as SubscriptionChangeRequest['targetExtraCrmSlots'],
+    targetTotalCrmSlots: row.targetTotalCrmSlots,
+    keepIntegrationIds: [...keep],
+    provider: row.provider,
+    providerChangeId: row.providerChangeId,
+    effectiveAt: isoOrNull(row.effectiveAt),
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+    appliedAt: isoOrNull(row.appliedAt),
   }
 }
 
@@ -388,6 +421,226 @@ export class DrizzlePaymentRepository implements PaymentRepository {
           finishedAt: value.finishedAt,
         },
       })
+  }
+
+  private async assertSubscriptionChangeReferences(
+    request: SubscriptionChangeRequest,
+  ): Promise<void> {
+    const [subscriptionRow] = await this.db
+      .select({
+        workspaceId: s.subscriptions.workspaceId,
+        planId: s.subscriptions.planId,
+      })
+      .from(s.subscriptions)
+      .where(eq(s.subscriptions.id, request.subscriptionId))
+      .limit(1)
+    if (
+      !subscriptionRow ||
+      subscriptionRow.workspaceId !== request.workspaceId ||
+      subscriptionRow.planId === null
+    )
+      throw new Error('Subscription change parent is outside paid workspace')
+
+    const currentItems = await this.db
+      .select({
+        type: s.subscriptionItems.type,
+        planPriceId: s.subscriptionItems.planPriceId,
+        addonPriceId: s.subscriptionItems.addonPriceId,
+        quantity: s.subscriptionItems.quantity,
+      })
+      .from(s.subscriptionItems)
+      .where(eq(s.subscriptionItems.subscriptionId, request.subscriptionId))
+    const baseItem = currentItems.find((item) => item.type === 'BASE_PLAN')
+    const crmItem = currentItems.find((item) => item.type === 'CRM_SLOT')
+    if (
+      !baseItem ||
+      !crmItem ||
+      baseItem.planPriceId !== request.fromPlanPriceId ||
+      crmItem.addonPriceId !== request.fromAddonPriceId ||
+      crmItem.quantity !== request.fromTotalCrmSlots
+    )
+      throw new Error('Subscription change source snapshot does not match current items')
+
+    const [fromPlanPrice] = await this.db
+      .select({ planId: s.planPrices.planId })
+      .from(s.planPrices)
+      .where(eq(s.planPrices.id, request.fromPlanPriceId))
+      .limit(1)
+    if (!fromPlanPrice || fromPlanPrice.planId !== subscriptionRow.planId)
+      throw new Error('Subscription change source plan price does not match subscription')
+
+    if (request.fromTotalCrmSlots === 1) {
+      if (request.fromAddonPriceId !== null)
+        throw new Error('Included CRM capacity cannot reference source add-on price')
+    } else {
+      if (request.fromAddonPriceId === null)
+        throw new Error('Paid source CRM capacity requires add-on price')
+      const [fromAddon] = await this.db
+        .select({ extraSlots: s.crmAddonPrices.extraSlots })
+        .from(s.crmAddonPrices)
+        .where(eq(s.crmAddonPrices.id, request.fromAddonPriceId))
+        .limit(1)
+      if (!fromAddon || fromAddon.extraSlots !== request.fromTotalCrmSlots - 1)
+        throw new Error('Source CRM add-on price does not match current capacity')
+    }
+
+    const [targetPlanPrice] = await this.db
+      .select({ planId: s.planPrices.planId })
+      .from(s.planPrices)
+      .where(eq(s.planPrices.id, request.targetPlanPriceId))
+      .limit(1)
+    if (!targetPlanPrice || targetPlanPrice.planId !== request.targetPlanId)
+      throw new Error('Target plan price does not match target plan')
+
+    if (request.targetExtraCrmSlots === 0) {
+      if (request.targetAddonPriceId !== null)
+        throw new Error('Base target capacity cannot reference add-on price')
+    } else {
+      if (request.targetAddonPriceId === null)
+        throw new Error('Paid target CRM capacity requires add-on price')
+      const [targetAddon] = await this.db
+        .select({ extraSlots: s.crmAddonPrices.extraSlots })
+        .from(s.crmAddonPrices)
+        .where(eq(s.crmAddonPrices.id, request.targetAddonPriceId))
+        .limit(1)
+      if (!targetAddon || targetAddon.extraSlots !== request.targetExtraCrmSlots)
+        throw new Error('Target CRM add-on price does not match selected capacity')
+    }
+
+    if (
+      request.keepIntegrationIds.some(
+        (connectionId) => typeof connectionId !== 'string' || connectionId.trim().length === 0,
+      ) ||
+      new Set(request.keepIntegrationIds).size !== request.keepIntegrationIds.length ||
+      request.keepIntegrationIds.length > request.targetTotalCrmSlots
+    )
+      throw new Error('Subscription change keep-selection shape is invalid')
+  }
+
+  async claimSubscriptionChange(
+    request: SubscriptionChangeRequest,
+  ): Promise<{
+    outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'
+    request: SubscriptionChangeRequest
+  }> {
+    await this.assertSubscriptionChangeReferences(request)
+
+    const [created] = await this.db
+      .insert(s.subscriptionChangeRequests)
+      .values(request)
+      .onConflictDoNothing()
+      .returning()
+    if (created) return { outcome: 'CREATED', request: subscriptionChange(created) }
+
+    const [existing] = await this.db
+      .select()
+      .from(s.subscriptionChangeRequests)
+      .where(
+        and(
+          eq(s.subscriptionChangeRequests.workspaceId, request.workspaceId),
+          eq(s.subscriptionChangeRequests.idempotencyKey, request.idempotencyKey),
+        ),
+      )
+      .limit(1)
+    if (existing) return { outcome: 'EXISTING', request: subscriptionChange(existing) }
+
+    const [open] = await this.db
+      .select()
+      .from(s.subscriptionChangeRequests)
+      .where(
+        and(
+          eq(s.subscriptionChangeRequests.workspaceId, request.workspaceId),
+          inArray(s.subscriptionChangeRequests.status, ['REQUESTED', 'PROVIDER_ACCEPTED']),
+        ),
+      )
+      .limit(1)
+    if (open) return { outcome: 'OPEN_CONFLICT', request: subscriptionChange(open) }
+
+    throw new Error('Subscription change uniqueness conflict could not be resolved')
+  }
+
+  async saveSubscriptionChange(request: SubscriptionChangeRequest): Promise<void> {
+    const [existing] = await this.db
+      .select({
+        workspaceId: s.subscriptionChangeRequests.workspaceId,
+        subscriptionId: s.subscriptionChangeRequests.subscriptionId,
+        idempotencyKey: s.subscriptionChangeRequests.idempotencyKey,
+        requestFingerprint: s.subscriptionChangeRequests.requestFingerprint,
+        provider: s.subscriptionChangeRequests.provider,
+      })
+      .from(s.subscriptionChangeRequests)
+      .where(eq(s.subscriptionChangeRequests.id, request.id))
+      .limit(1)
+    if (
+      !existing ||
+      existing.workspaceId !== request.workspaceId ||
+      existing.subscriptionId !== request.subscriptionId ||
+      existing.idempotencyKey !== request.idempotencyKey ||
+      existing.requestFingerprint !== request.requestFingerprint ||
+      existing.provider !== request.provider
+    )
+      throw new Error('Subscription change identity mutation rejected')
+
+    await this.db
+      .update(s.subscriptionChangeRequests)
+      .set({
+        mode: request.mode,
+        status: request.status,
+        providerChangeId: request.providerChangeId,
+        effectiveAt: request.effectiveAt,
+        updatedAt: request.updatedAt,
+        appliedAt: request.appliedAt,
+      })
+      .where(eq(s.subscriptionChangeRequests.id, request.id))
+  }
+
+  async getSubscriptionChange(
+    workspaceId: string,
+    changeRequestId: string,
+  ): Promise<SubscriptionChangeRequest | null> {
+    const [row] = await this.db
+      .select()
+      .from(s.subscriptionChangeRequests)
+      .where(
+        and(
+          eq(s.subscriptionChangeRequests.workspaceId, workspaceId),
+          eq(s.subscriptionChangeRequests.id, changeRequestId),
+        ),
+      )
+      .limit(1)
+    return row ? subscriptionChange(row) : null
+  }
+
+  async getSubscriptionChangeByIdempotencyKey(
+    workspaceId: string,
+    idempotencyKey: string,
+  ): Promise<SubscriptionChangeRequest | null> {
+    const [row] = await this.db
+      .select()
+      .from(s.subscriptionChangeRequests)
+      .where(
+        and(
+          eq(s.subscriptionChangeRequests.workspaceId, workspaceId),
+          eq(s.subscriptionChangeRequests.idempotencyKey, idempotencyKey),
+        ),
+      )
+      .limit(1)
+    return row ? subscriptionChange(row) : null
+  }
+
+  async getPendingSubscriptionChange(
+    workspaceId: string,
+  ): Promise<SubscriptionChangeRequest | null> {
+    const rows = await this.db
+      .select()
+      .from(s.subscriptionChangeRequests)
+      .where(eq(s.subscriptionChangeRequests.workspaceId, workspaceId))
+      .orderBy(desc(s.subscriptionChangeRequests.createdAt))
+    const row = rows.find(
+      (candidate) =>
+        candidate.status === 'REQUESTED' || candidate.status === 'PROVIDER_ACCEPTED',
+    )
+    return row ? subscriptionChange(row) : null
   }
 
   async claimWebhookEvent(
