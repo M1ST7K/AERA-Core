@@ -783,6 +783,9 @@ export function createApp(options: ApiOptions) {
     const paymentRateKey = `${c.get('userId')}:${c.req.param('workspaceId')}`
     if (!paymentCreationLimiter.allow(paymentRateKey))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const paymentRateKey = `${c.get('userId')}:${c.req.param('workspaceId')}`
+    if (!paymentCreationLimiter.allow(paymentRateKey))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     if (!options.billingResultUrl)
       throw new HttpError(503, 'PAYMENT_RETURN_URL_UNCONFIGURED', 'errors.paymentProviderUnavailable')
 
