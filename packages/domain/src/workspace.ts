@@ -74,6 +74,30 @@ export type WorkspaceMembershipInput = Pick<
 > &
   Partial<Pick<WorkspaceMembership, 'id' | 'status' | 'invitedAt' | 'joinedAt' | 'createdAt'>>
 
+export type WorkspaceInviteRole = Exclude<WorkspaceRole, 'owner'>
+
+export type WorkspaceInvite = {
+  id: string
+  workspaceId: string
+  email: string
+  role: WorkspaceInviteRole
+  tokenHash: string
+  expiresAt: string
+  acceptedAt: string | null
+  createdBy: string
+  createdAt: string
+}
+
+export type WorkspaceInviteInput = WorkspaceInvite
+
+export type WorkspaceInviteClaimResult =
+  | { outcome: 'CREATED' | 'REPLACED'; invite: WorkspaceInvite }
+  | { outcome: 'LIMIT_EXCEEDED' }
+
+export type WorkspaceInviteAcceptResult =
+  | { outcome: 'ACCEPTED'; invite: WorkspaceInvite; membership: WorkspaceMembership }
+  | { outcome: 'NOT_FOUND' | 'EXPIRED' | 'ALREADY_ACCEPTED' | 'EMAIL_MISMATCH' }
+
 
 /**
  * Business sources consume one of the (entitlement-limited) slots.
