@@ -81,7 +81,9 @@ export function PricingPage() {
   const startBillingAction = async (planCode: 'START' | 'BUSINESS' | 'PRO') => {
     setError(null)
     try {
-      if (billing.data.currentPlan) {
+      const canChangeExisting =
+        billing.data.currentPlan !== null && billing.data.subscription?.status === 'ACTIVE'
+      if (canChangeExisting) {
         if (needsKeepSelection && keepIntegrationIds.length !== targetTotalCrmSlots) {
           setError('billing.change.keepRequired')
           return
@@ -218,10 +220,11 @@ export function PricingPage() {
       <div className="billing-plan-grid">
         {pricing.data.plans.map((plan) => {
           const price = plan.prices.find((candidate) => candidate.billingPeriod === 'MONTH')
-          const current = billing.data.currentPlan?.id === plan.id
+          const activeSubscription = billing.data.subscription?.status === 'ACTIVE'
+          const current = activeSubscription && billing.data.currentPlan?.id === plan.id
           const sameConfiguration =
             current && billing.data.crm.extraPurchased === extraSlots
-          const changingExisting = billing.data.currentPlan !== null
+          const changingExisting = billing.data.currentPlan !== null && activeSubscription
           return (
             <Card key={plan.id} className={`billing-plan-card${current ? ' is-current' : ''}`}>
               <div className="billing-plan-card__head">
