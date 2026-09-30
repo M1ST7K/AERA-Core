@@ -33,7 +33,7 @@ export type PaymentAttemptStatus = (typeof PAYMENT_ATTEMPT_STATUSES)[number]
 export const WEBHOOK_EVENT_STATUSES = ['RECEIVED', 'PROCESSED', 'FAILED', 'IGNORED'] as const
 export type WebhookEventStatus = (typeof WEBHOOK_EVENT_STATUSES)[number]
 
-export const CRM_EXTRA_SLOT_OPTIONS = [0, 1, 3, 5, 9] as const
+export const CRM_EXTRA_SLOT_OPTIONS = [1, 3, 5, 10] as const
 export type CrmExtraSlotQuantity = (typeof CRM_EXTRA_SLOT_OPTIONS)[number]
 
 export type CheckoutSelection = {
