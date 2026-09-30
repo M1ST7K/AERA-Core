@@ -441,6 +441,26 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     )
       throw new Error('Subscription change parent is outside paid workspace')
 
+    const currentItems = await this.db
+      .select({
+        type: s.subscriptionItems.type,
+        planPriceId: s.subscriptionItems.planPriceId,
+        addonPriceId: s.subscriptionItems.addonPriceId,
+        quantity: s.subscriptionItems.quantity,
+      })
+      .from(s.subscriptionItems)
+      .where(eq(s.subscriptionItems.subscriptionId, request.subscriptionId))
+    const baseItem = currentItems.find((item) => item.type === 'BASE_PLAN')
+    const crmItem = currentItems.find((item) => item.type === 'CRM_SLOT')
+    if (
+      !baseItem ||
+      !crmItem ||
+      baseItem.planPriceId !== request.fromPlanPriceId ||
+      crmItem.addonPriceId !== request.fromAddonPriceId ||
+      crmItem.quantity !== request.fromTotalCrmSlots
+    )
+      throw new Error('Subscription change source snapshot does not match current items')
+
     const [fromPlanPrice] = await this.db
       .select({ planId: s.planPrices.planId })
       .from(s.planPrices)
@@ -488,6 +508,9 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     }
 
     if (
+      request.keepIntegrationIds.some(
+        (connectionId) => typeof connectionId !== 'string' || connectionId.trim().length === 0,
+      ) ||
       new Set(request.keepIntegrationIds).size !== request.keepIntegrationIds.length ||
       request.keepIntegrationIds.length > request.targetTotalCrmSlots
     )
