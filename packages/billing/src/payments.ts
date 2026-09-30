@@ -206,10 +206,11 @@ export class PaymentService {
     cancelUrl: string,
     at: Date,
   ): Promise<CheckoutResult> {
+    let session: Awaited<ReturnType<PaymentProvider['createCheckout']>>
     try {
       // Provider adapters must make createCheckout idempotent by checkoutAttemptId.
       // This lets a CREATED attempt recover after a process crash without duplicating money intent.
-      const session = await this.provider.createCheckout({
+      session = await this.provider.createCheckout({
         checkoutAttemptId: attempt.id,
         workspaceId: attempt.workspaceId,
         subscriptionId: attempt.subscriptionId,
@@ -226,16 +227,6 @@ export class PaymentService {
           billingPeriod: attempt.billingPeriod,
         },
       })
-      const pending: CheckoutAttempt = {
-        ...attempt,
-        status: 'PROVIDER_PENDING',
-        providerSessionId: session.providerSessionId,
-        redirectUrl: session.redirectUrl,
-        expiresAt: session.expiresAt,
-        updatedAt: at.toISOString(),
-      }
-      await this.repo.saveCheckoutAttempt(pending)
-      return checkoutResult(pending)
     } catch (error) {
       await this.repo.saveCheckoutAttempt({
         ...attempt,
@@ -244,6 +235,19 @@ export class PaymentService {
       })
       throw error
     }
+
+    const pending: CheckoutAttempt = {
+      ...attempt,
+      status: 'PROVIDER_PENDING',
+      providerSessionId: session.providerSessionId,
+      redirectUrl: session.redirectUrl,
+      expiresAt: session.expiresAt,
+      updatedAt: at.toISOString(),
+    }
+    // If this persistence fails, leave the durable attempt in CREATED. The caller may retry
+    // the same Idempotency-Key and the provider adapter must return the same logical session.
+    await this.repo.saveCheckoutAttempt(pending)
+    return checkoutResult(pending)
   }
 
   async checkoutStatus(workspaceId: string, checkoutAttemptId: string): Promise<CheckoutResult> {
