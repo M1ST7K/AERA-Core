@@ -71,6 +71,10 @@ export class BillingFoundationService {
       .filter((entry): entry is PricingCatalogEntry => entry !== null)
   }
 
+  async planById(planId: string): Promise<Plan | null> {
+    return (await this.repo.listPlans()).find((plan) => plan.id === planId) ?? null
+  }
+
   async quoteCheckout(selection: CheckoutSelection, at: Date): Promise<CheckoutQuote> {
     const catalog = await this.catalog(at, selection.billingPeriod)
     const entry = catalog.find(({ plan }) => plan.code === selection.planCode)
