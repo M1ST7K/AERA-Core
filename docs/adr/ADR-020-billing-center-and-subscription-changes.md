@@ -93,3 +93,24 @@ Provider redirect URL is recoverable from server checkout state after an app rel
 - destructive CRM changes are retry-safe;
 - direct repository calls cannot forge source or target commercial price snapshots;
 - Billing Center and payment history remain presentation over server-owned billing state.
+
+
+### 9. Desktop remains a projection of server billing state
+
+Pricing may be read without billing authority, but workspace billing summary, payment history, checkout status, plan changes, cancellation and resume remain server-authorized through `billing.manage`.
+
+Desktop sends only plan code, billing period, CRM add-on selection and downgrade keep-selection. It never sends trusted totals, proration or paid-state transitions.
+
+The Pricing screen keeps one idempotency key per unresolved commercial selection so a network retry reuses the same backend intent.
+
+### 10. Current and pending commercial state are both visible
+
+Billing Center renders the current persisted plan/price/capacity and any pending target plan/capacity/effective time.
+
+Past-due and grace-period states show recovery messaging instead of offering plan-change actions the backend would reject.
+
+Payment history is read-only evidence from durable Payment rows and provider document URLs. The client does not synthesize receipts or payment success.
+
+### 11. Historical configuration is not erased by catalog changes
+
+Current and pending subscriptions retain exact PlanPrice / CrmAddonPrice references. A hidden or retired public catalog entry must remain explainable in Billing Center through persisted billing identities rather than being inferred from the current offer list.
