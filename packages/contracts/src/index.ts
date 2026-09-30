@@ -173,6 +173,29 @@ export type BillingPaymentsDto = {
   payments: BillingPaymentDto[]
 }
 
+export type BillingSummaryDto = {
+  subscription: SubscriptionSnapshotDto | null
+  plan: {
+    id: string
+    code: PlanCode
+    name: string
+  } | null
+  price: {
+    id: string
+    amountMinor: number
+    currency: 'RUB'
+    billingPeriod: BillingPeriod
+  } | null
+  nextChargeAt: string | null
+  crm: {
+    used: number
+    total: number
+  }
+  paymentMethod: null
+  providerConfigured: boolean
+  changePlanAvailable: false
+}
+
 export type SubscriptionSnapshotDto = {
   id: string
   status: SubscriptionStatus
