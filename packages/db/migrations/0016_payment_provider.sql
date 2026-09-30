@@ -104,7 +104,7 @@ CREATE TABLE "checkout_attempts" (
   "completed_at" timestamp with time zone,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-  CONSTRAINT "checkout_attempts_extra_crm_slots_valid" CHECK ("checkout_attempts"."extra_crm_slots" in (1, 3, 5, 10)),
+  CONSTRAINT "checkout_attempts_extra_crm_slots_valid" CHECK ("checkout_attempts"."extra_crm_slots" in (0, 1, 3, 5, 9)),
   CONSTRAINT "checkout_attempts_amount_positive" CHECK ("checkout_attempts"."amount_minor" > 0)
 );
 --> statement-breakpoint
@@ -138,6 +138,10 @@ ON "checkout_attempts" USING btree ("workspace_id", "idempotency_key");
 --> statement-breakpoint
 CREATE UNIQUE INDEX "checkout_attempts_provider_session_unique"
 ON "checkout_attempts" USING btree ("provider", "provider_session_id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "checkout_attempts_workspace_open_unique"
+ON "checkout_attempts" USING btree ("workspace_id")
+WHERE "status" in ('CREATED', 'PROVIDER_PENDING');
 --> statement-breakpoint
 CREATE INDEX "checkout_attempts_workspace_created_idx"
 ON "checkout_attempts" USING btree ("workspace_id", "created_at");
