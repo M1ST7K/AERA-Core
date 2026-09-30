@@ -80,9 +80,24 @@ export function PricingPage() {
   const businessConnections = (canManageBilling ? connections.data?.connections ?? [] : []).filter(
     (connection) => connection.kind === 'business' && connection.status !== 'disconnected',
   )
+  const subscriptionStatus = billingData?.subscription?.status ?? 'NONE'
+  const cancelScheduled = billingData?.subscription?.cancelAtPeriodEnd ?? false
+  const hasPaidConfiguration = billingData?.currentPlan != null
+  const changingExisting =
+    hasPaidConfiguration && subscriptionStatus === 'ACTIVE' && !cancelScheduled
+  const checkoutEligible =
+    subscriptionStatus === 'NONE' ||
+    subscriptionStatus === 'TRIALING' ||
+    subscriptionStatus === 'CANCELED' ||
+    subscriptionStatus === 'EXPIRED'
+  const billingActionAllowed = changingExisting || checkoutEligible
   const targetTotalCrmSlots = 1 + extraSlots
   const needsKeepSelection =
-    billingData?.currentPlan != null && businessConnections.length > targetTotalCrmSlots
+    changingExisting && businessConnections.length > targetTotalCrmSlots
+  const checkoutCapacityTooLow =
+    !changingExisting &&
+    checkoutEligible &&
+    businessConnections.length > targetTotalCrmSlots
 
   const toggleKeep = (connectionId: string) => {
     setKeepIntegrationIds((current) =>
@@ -96,8 +111,17 @@ export function PricingPage() {
 
   const startBillingAction = async (planCode: 'START' | 'BUSINESS' | 'PRO') => {
     setError(null)
+    if (!billingActionAllowed) {
+      setError('billing.change.unavailableState')
+      return
+    }
+    if (checkoutCapacityTooLow) {
+      setError('billing.checkout.capacityTooLow')
+      return
+    }
+
     const actionFingerprint = JSON.stringify({
-      kind: billingData?.currentPlan ? 'change' : 'checkout',
+      kind: changingExisting ? 'change' : 'checkout',
       planCode,
       billingPeriod: 'MONTH',
       extraSlots,
@@ -109,7 +133,7 @@ export function PricingPage() {
       idempotencyKeys.current.set(actionFingerprint, idempotencyKey)
     }
     try {
-      if (billingData?.currentPlan) {
+      if (changingExisting) {
         if (needsKeepSelection && keepIntegrationIds.length !== targetTotalCrmSlots) {
           setError('billing.change.keepRequired')
           return
@@ -241,6 +265,26 @@ export function PricingPage() {
         </div>
       )}
 
+      {checkoutCapacityTooLow && (
+        <div className="billing-notice billing-notice--warning" role="status">
+          {t('billing.checkout.capacityTooLow', {
+            used: businessConnections.length,
+            target: targetTotalCrmSlots,
+          })}
+        </div>
+      )}
+
+      {canManageBilling &&
+        billingData !== null &&
+        !billingActionAllowed &&
+        billingData.pendingChange === null && (
+          <div className="billing-notice billing-notice--warning" role="status">
+            {subscriptionStatus === 'PAST_DUE' || subscriptionStatus === 'GRACE_PERIOD'
+              ? t('billing.paymentRecoveryPending')
+              : t('billing.change.unavailableState')}
+          </div>
+        )}
+
       {canManageBilling && billingData !== null && !billingData.providerConfigured && (
         <div className="billing-notice billing-notice--warning" role="status">
           {t('billing.providerUnavailable')}
@@ -252,8 +296,10 @@ export function PricingPage() {
           const price = plan.prices.find((candidate) => candidate.billingPeriod === 'MONTH')
           const current = billingData?.currentPlan?.id === plan.id
           const sameConfiguration =
-            current && billingData?.crm.extraPurchased === extraSlots
-          const changingExisting = billingData?.currentPlan != null
+            changingExisting && current && billingData?.crm.extraPurchased === extraSlots
+          const reactivating =
+            hasPaidConfiguration &&
+            (subscriptionStatus === 'EXPIRED' || subscriptionStatus === 'CANCELED')
           return (
             <Card key={plan.id} className={`billing-plan-card${current ? ' is-current' : ''}`}>
               <div className="billing-plan-card__head">
@@ -279,6 +325,8 @@ export function PricingPage() {
                   checkout.isPending ||
                   changePlan.isPending ||
                   billingData?.pendingChange != null ||
+                  !billingActionAllowed ||
+                  checkoutCapacityTooLow ||
                   sameConfiguration ||
                   (needsKeepSelection && keepIntegrationIds.length !== targetTotalCrmSlots)
                 }
@@ -290,7 +338,9 @@ export function PricingPage() {
                     ? t('app.loading')
                     : changingExisting
                       ? t('billing.change.submit')
-                      : t('billing.pricing.checkout')}
+                      : reactivating
+                        ? t('billing.reactivate')
+                        : t('billing.pricing.checkout')}
               </button>
             </Card>
           )
