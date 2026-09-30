@@ -285,4 +285,141 @@ describe('payment HTTP lifecycle', () => {
       error: { code: 'PAYMENT_PROVIDER_UNCONFIGURED' },
     })
   })
+  it('exposes pending plan change in billing summary and applies it only from provider webhook', async () => {
+    const fixture = await paidFixture()
+
+    const checkoutResponse = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing/checkout`,
+      {
+        method: 'POST',
+        headers: { ...fixture.headers, 'idempotency-key': 'api-change-base-checkout' },
+        body: JSON.stringify({
+          planCode: 'START',
+          billingPeriod: 'MONTH',
+          addons: { crmSlots: 0 },
+        }),
+      },
+    )
+    const checkout = (await checkoutResponse.json()) as { id: string }
+    await fixture.app.request('/v1/webhooks/payment-provider', {
+      method: 'POST',
+      headers: fixture.provider.signedWebhook({
+        type: 'payment.succeeded',
+        providerEventId: 'api_evt_change_base_paid',
+        workspaceId: fixture.workspaceId,
+        checkoutAttemptId: checkout.id,
+        providerPaymentId: 'api_pay_change_base',
+        providerAttemptId: 'api_attempt_change_base',
+        providerInvoiceId: null,
+        documentUrl: null,
+        amountMinor: 299_000,
+        currency: 'RUB',
+        providerCustomerId: 'api_customer_change',
+        providerSubscriptionId: 'api_provider_sub_change',
+        periodStart: '2026-09-29T12:05:00.000Z',
+        periodEnd: '2026-10-29T12:05:00.000Z',
+        occurredAt: '2026-09-29T12:05:00.000Z',
+      }).headers as Record<string, string>,
+      body: fixture.provider.signedWebhook({
+        type: 'payment.succeeded',
+        providerEventId: 'api_evt_change_base_paid',
+        workspaceId: fixture.workspaceId,
+        checkoutAttemptId: checkout.id,
+        providerPaymentId: 'api_pay_change_base',
+        providerAttemptId: 'api_attempt_change_base',
+        providerInvoiceId: null,
+        documentUrl: null,
+        amountMinor: 299_000,
+        currency: 'RUB',
+        providerCustomerId: 'api_customer_change',
+        providerSubscriptionId: 'api_provider_sub_change',
+        periodStart: '2026-09-29T12:05:00.000Z',
+        periodEnd: '2026-10-29T12:05:00.000Z',
+        occurredAt: '2026-09-29T12:05:00.000Z',
+      }).rawBody,
+    })
+
+    const before = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing`,
+      { headers: fixture.headers },
+    )
+    expect(await before.json()).toMatchObject({
+      currentPlan: { code: 'START' },
+      crm: { purchasedTotal: 1 },
+      pendingChange: null,
+    })
+
+    const changeResponse = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing/subscription/change-plan`,
+      {
+        method: 'POST',
+        headers: { ...fixture.headers, 'idempotency-key': 'api-upgrade-business-plus-one' },
+        body: JSON.stringify({
+          planCode: 'BUSINESS',
+          billingPeriod: 'MONTH',
+          addons: { crmSlots: 1 },
+          keepIntegrationIds: [],
+        }),
+      },
+    )
+    expect(changeResponse.status).toBe(202)
+    const change = (await changeResponse.json()) as {
+      id: string
+      mode: string
+      status: string
+      targetTotalCrmSlots: number
+    }
+    expect(change).toMatchObject({
+      mode: 'IMMEDIATE',
+      status: 'PROVIDER_ACCEPTED',
+      targetTotalCrmSlots: 2,
+    })
+
+    const pending = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing`,
+      { headers: fixture.headers },
+    )
+    expect(await pending.json()).toMatchObject({
+      currentPlan: { code: 'START' },
+      crm: { purchasedTotal: 1 },
+      pendingChange: {
+        id: change.id,
+        mode: 'IMMEDIATE',
+        status: 'PROVIDER_ACCEPTED',
+        targetTotalCrmSlots: 2,
+      },
+    })
+
+    const changed = fixture.provider.signedWebhook({
+      type: 'subscription.configuration_changed',
+      providerEventId: 'api_evt_upgrade_business_plus_one',
+      workspaceId: fixture.workspaceId,
+      changeRequestId: change.id,
+      providerSubscriptionId: 'api_provider_sub_change',
+      planId: 'plan_business',
+      planPriceId: 'price_business_rub_month_20260929',
+      crmAddonPriceId: 'crm_addon_plus_1_rub_month_20260929',
+      extraCrmSlots: 1,
+      currentPeriodStart: '2026-09-29T12:05:00.000Z',
+      currentPeriodEnd: '2026-10-29T12:05:00.000Z',
+      occurredAt: '2026-09-29T12:10:00.000Z',
+    })
+    const changedResponse = await fixture.app.request('/v1/webhooks/payment-provider', {
+      method: 'POST',
+      headers: changed.headers as Record<string, string>,
+      body: changed.rawBody,
+    })
+    expect(changedResponse.status).toBe(200)
+
+    const after = await fixture.app.request(
+      `/v1/workspaces/${fixture.workspaceId}/billing`,
+      { headers: fixture.headers },
+    )
+    expect(await after.json()).toMatchObject({
+      currentPlan: { code: 'BUSINESS' },
+      crm: { purchasedTotal: 2, extraPurchased: 1 },
+      pendingChange: null,
+    })
+  })
+
 })
