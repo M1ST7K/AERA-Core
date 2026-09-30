@@ -23,6 +23,10 @@ export interface PaymentRepository {
   ): Promise<{ outcome: 'CREATED' | 'EXISTING'; attempt: CheckoutAttempt }>
   saveCheckoutAttempt(attempt: CheckoutAttempt): Promise<void>
   getCheckoutAttempt(workspaceId: string, checkoutAttemptId: string): Promise<CheckoutAttempt | null>
+  getCheckoutAttemptByIdempotencyKey(
+    workspaceId: string,
+    idempotencyKey: string,
+  ): Promise<CheckoutAttempt | null>
   listPayments(workspaceId: string): Promise<Payment[]>
   getPaymentByProviderId(provider: string, providerPaymentId: string): Promise<Payment | null>
   savePayment(payment: Payment): Promise<void>
@@ -140,7 +144,21 @@ export class PaymentService {
   }): Promise<CheckoutResult> {
     if (!this.provider.configured) throw new PaymentProviderUnconfiguredError()
     assertSelection(input.selection)
-    if (!input.idempotencyKey.trim()) throw new PaymentValidationError('IDEMPOTENCY_KEY_REQUIRED')
+    const idempotencyKey = input.idempotencyKey.trim()
+    if (!idempotencyKey) throw new PaymentValidationError('IDEMPOTENCY_KEY_REQUIRED')
+    const requestFingerprint = fingerprint(input.selection)
+
+    const existing = await this.repo.getCheckoutAttemptByIdempotencyKey(
+      input.workspaceId,
+      idempotencyKey,
+    )
+    if (existing) {
+      if (existing.requestFingerprint !== requestFingerprint)
+        throw new PaymentConflictError('CHECKOUT_IDEMPOTENCY_CONFLICT')
+      if (existing.status === 'CREATED')
+        return this.openProviderCheckout(existing, input.successUrl, input.cancelUrl, input.at)
+      return checkoutResult(existing)
+    }
 
     const current = await this.billing.ensureSubscription(input.workspaceId, input.at)
     if (
@@ -151,13 +169,12 @@ export class PaymentService {
       throw new PaymentConflictError('CHECKOUT_ALREADY_ACTIVE')
 
     const quote: CheckoutQuote = await this.billing.quoteCheckout(input.selection, input.at)
-
     const attempt: CheckoutAttempt = {
       id: this.ids.checkout(),
       workspaceId: input.workspaceId,
       subscriptionId: current.id,
-      idempotencyKey: input.idempotencyKey,
-      requestFingerprint: fingerprint(input.selection),
+      idempotencyKey,
+      requestFingerprint,
       planId: quote.plan.id,
       planPriceId: quote.planPrice.id,
       crmAddonPriceId: quote.crmAddonPrice?.id ?? null,
@@ -176,28 +193,37 @@ export class PaymentService {
     }
 
     const claim = await this.repo.claimCheckoutAttempt(attempt)
-    if (claim.outcome === 'EXISTING') {
-      if (claim.attempt.requestFingerprint !== attempt.requestFingerprint)
-        throw new PaymentConflictError('CHECKOUT_IDEMPOTENCY_CONFLICT')
+    if (claim.attempt.requestFingerprint !== requestFingerprint)
+      throw new PaymentConflictError('CHECKOUT_IDEMPOTENCY_CONFLICT')
+    if (claim.outcome === 'EXISTING' && claim.attempt.status !== 'CREATED')
       return checkoutResult(claim.attempt)
-    }
+    return this.openProviderCheckout(claim.attempt, input.successUrl, input.cancelUrl, input.at)
+  }
 
+  private async openProviderCheckout(
+    attempt: CheckoutAttempt,
+    successUrl: string,
+    cancelUrl: string,
+    at: Date,
+  ): Promise<CheckoutResult> {
     try {
+      // Provider adapters must make createCheckout idempotent by checkoutAttemptId.
+      // This lets a CREATED attempt recover after a process crash without duplicating money intent.
       const session = await this.provider.createCheckout({
         checkoutAttemptId: attempt.id,
-        workspaceId: input.workspaceId,
-        subscriptionId: current.id,
-        amountMinor: quote.amountMinor,
-        currency: quote.currency,
-        description: `AERA ${quote.plan.name} / ${quote.billingPeriod}`,
-        successUrl: input.successUrl,
-        cancelUrl: input.cancelUrl,
+        workspaceId: attempt.workspaceId,
+        subscriptionId: attempt.subscriptionId,
+        amountMinor: attempt.amountMinor,
+        currency: attempt.currency,
+        description: `AERA ${attempt.planId} / ${attempt.billingPeriod}`,
+        successUrl,
+        cancelUrl,
         metadata: {
-          planId: quote.plan.id,
-          planPriceId: quote.planPrice.id,
-          crmAddonPriceId: quote.crmAddonPrice?.id ?? null,
-          extraCrmSlots: quote.extraCrmSlots,
-          billingPeriod: quote.billingPeriod,
+          planId: attempt.planId,
+          planPriceId: attempt.planPriceId,
+          crmAddonPriceId: attempt.crmAddonPriceId,
+          extraCrmSlots: attempt.extraCrmSlots,
+          billingPeriod: attempt.billingPeriod,
         },
       })
       const pending: CheckoutAttempt = {
@@ -206,7 +232,7 @@ export class PaymentService {
         providerSessionId: session.providerSessionId,
         redirectUrl: session.redirectUrl,
         expiresAt: session.expiresAt,
-        updatedAt: input.at.toISOString(),
+        updatedAt: at.toISOString(),
       }
       await this.repo.saveCheckoutAttempt(pending)
       return checkoutResult(pending)
@@ -214,7 +240,7 @@ export class PaymentService {
       await this.repo.saveCheckoutAttempt({
         ...attempt,
         status: 'FAILED',
-        updatedAt: input.at.toISOString(),
+        updatedAt: at.toISOString(),
       })
       throw error
     }
@@ -623,6 +649,11 @@ export function memoryPaymentRepository(): PaymentRepository {
     async getCheckoutAttempt(workspaceId, checkoutAttemptId) {
       const attempt = checkouts.get(checkoutAttemptId)
       return attempt?.workspaceId === workspaceId ? structuredClone(attempt) : null
+    },
+    async getCheckoutAttemptByIdempotencyKey(workspaceId, idempotencyKey) {
+      const id = checkoutKeys.get(`${workspaceId}:${idempotencyKey}`)
+      const attempt = id ? checkouts.get(id) : undefined
+      return attempt ? structuredClone(attempt) : null
     },
     async listPayments(workspaceId) {
       return [...payments.values()]
