@@ -19,11 +19,14 @@ import {
   type AuthService,
   type AuthUser,
   type IssuedSession,
+  type PlatformRole,
 } from '@aera/auth'
 import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tracking'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
+  AdminSearchDto,
+  AdminWorkspaceDetailDto,
   ApiErrorDto,
   AuthAcceptedDto,
   AuthConfigDto,
@@ -100,6 +103,7 @@ import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
 import { secureHeaders } from 'hono/secure-headers'
+import { AdminReadService } from './admin'
 import {
   authRequestContext,
   bearer,
@@ -421,6 +425,7 @@ export function createApp(options: ApiOptions) {
   const authContext = (c: Context<Env>) =>
     authRequestContext(c, auth.hashIdentifier.bind(auth), options.webProxyKey, now)
   const store: TenantStore = options.runtime.store
+  const admin = new AdminReadService(auth.store, store, billing, payments, entitlements, now)
   const loginLimiter = new RateLimiter(now, 10, 15 * 60_000)
   const verificationLimiter = new RateLimiter(now, 5, 15 * 60_000)
   const passwordResetLimiter = new RateLimiter(now, 5, 15 * 60_000)
@@ -542,6 +547,19 @@ export function createApp(options: ApiOptions) {
     const resolved = await requireAccess(c)
     if (!resolved.emailVerified) throw new AuthError('EMAIL_NOT_VERIFIED')
     return resolved.userId
+  }
+
+  const requirePlatformRole = async (
+    c: Context<Env>,
+    allowed: readonly PlatformRole[],
+  ): Promise<AuthUser> => {
+    const userId = await requireVerifiedUser(c)
+    const user = await auth.store.getUser(userId)
+    if (!user) throw new AuthError('UNAUTHENTICATED')
+    const role = user.platformRole ?? 'USER'
+    if (!allowed.includes(role))
+      throw new HttpError(403, 'PLATFORM_PERMISSION_DENIED', 'errors.forbidden')
+    return { ...user, platformRole: role }
   }
 
   /** Membership + permission are resolved server-side; frontend guards are never security. */
@@ -761,6 +779,23 @@ export function createApp(options: ApiOptions) {
       uptimeSeconds: Math.round((now().getTime() - startedAt) / 1000),
     }),
   )
+
+  app.get('/admin/search', async (c) => {
+    await requirePlatformRole(c, ['ADMIN', 'SUPPORT'])
+    const query = (c.req.query('q') ?? '').trim()
+    if (query.length < 2 || query.length > 120)
+      throw new HttpError(400, 'INVALID_ADMIN_QUERY', 'errors.validation', {
+        q: query.length < 2 ? 'TOO_SHORT' : 'TOO_LONG',
+      })
+    return c.json<AdminSearchDto>(await admin.search(query))
+  })
+
+  app.get('/admin/workspaces/:workspaceId', async (c) => {
+    await requirePlatformRole(c, ['ADMIN', 'SUPPORT'])
+    const detail = await admin.workspace(c.req.param('workspaceId'))
+    if (!detail) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    return c.json<AdminWorkspaceDetailDto>(detail)
+  })
 
   // Public synthetic fixture for the Universal REST wizard. It exposes no tenant data, secrets,
   // credentials or identifiers from production storage and is safe to use as an end-to-end smoke source.
