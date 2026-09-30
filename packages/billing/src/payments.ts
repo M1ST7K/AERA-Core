@@ -55,7 +55,6 @@ export class PaymentValidationError extends Error {
     readonly code:
       | 'INVALID_CHECKOUT_SELECTION'
       | 'IDEMPOTENCY_KEY_REQUIRED'
-      | 'CRM_ADDON_PERIOD_UNAVAILABLE'
       | 'INVALID_PROVIDER_EVENT',
   ) {
     super(code)
@@ -152,22 +151,7 @@ export class PaymentService {
     )
       throw new PaymentConflictError('CHECKOUT_ALREADY_ACTIVE')
 
-    let quote: CheckoutQuote
-    try {
-      quote = await this.billing.quoteCheckout(input.selection, input.at)
-    } catch (error) {
-      const code =
-        error && typeof error === 'object' && 'code' in error
-          ? (error as { code?: unknown }).code
-          : undefined
-      if (
-        code === 'CRM_ADDON_UNAVAILABLE' &&
-        input.selection.billingPeriod === 'YEAR' &&
-        input.selection.extraCrmSlots > 0
-      )
-        throw new PaymentValidationError('CRM_ADDON_PERIOD_UNAVAILABLE')
-      throw error
-    }
+    const quote: CheckoutQuote = await this.billing.quoteCheckout(input.selection, input.at)
 
     const attempt: CheckoutAttempt = {
       id: this.ids.checkout(),
@@ -474,7 +458,6 @@ export class PaymentService {
     if (!config) throw new Error('Paid configuration missing after successful payment')
     await this.writeCommercialEntitlements({
       workspaceId: event.workspaceId,
-      subscriptionId: config.subscription.id,
       crmItemId: config.crmItem.id,
       totalCrmSlots: config.crmItem.quantity,
       startsAt: event.periodStart,
@@ -580,40 +563,26 @@ export class PaymentService {
 
   private async writeCommercialEntitlements(input: {
     workspaceId: string
-    subscriptionId: string
     crmItemId: string
     totalCrmSlots: number
     startsAt: string
     endsAt: string
     createdAt: string
   }): Promise<void> {
-    // Phase 7 only materializes the commercial rule already approved by the product model:
-    // one included CRM plus an optional paid CRM package. Other START/BUSINESS/PRO feature
-    // differences require an explicitly approved plan→entitlements matrix and are not guessed here.
+    // Paid CRM capacity is an add-on entitlement, independent from plan features.
+    // START/BUSINESS/PRO feature differences remain outside Phase 7 until an explicit
+    // plan→entitlements matrix is approved.
     await this.entitlements.saveGrant({
-      id: `ent_plan_${input.subscriptionId}_crm_integrations_max`,
+      id: `ent_addon_${input.crmItemId}_crm_integrations_max`,
       workspaceId: input.workspaceId,
       key: 'crm.integrations.max',
-      value: 1,
-      sourceType: 'PLAN',
-      sourceId: input.subscriptionId,
+      value: input.totalCrmSlots,
+      sourceType: 'ADDON',
+      sourceId: input.crmItemId,
       startsAt: input.startsAt,
       endsAt: input.endsAt,
       createdAt: input.createdAt,
     })
-
-    if (input.totalCrmSlots > 1)
-      await this.entitlements.saveGrant({
-        id: `ent_addon_${input.crmItemId}_crm_integrations_max`,
-        workspaceId: input.workspaceId,
-        key: 'crm.integrations.max',
-        value: input.totalCrmSlots,
-        sourceType: 'ADDON',
-        sourceId: input.crmItemId,
-        startsAt: input.startsAt,
-        endsAt: input.endsAt,
-        createdAt: input.createdAt,
-      })
   }
 }
 
