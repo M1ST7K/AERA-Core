@@ -739,57 +739,39 @@ export function createApp(options: ApiOptions) {
 
   app.get('/pricing', async (c) => {
     const at = now()
-    const [monthlyPlans, annualPlans, monthlyAddons, annualAddons] = await Promise.all([
+    const [plans, addons] = await Promise.all([
       billing.catalog(at, 'MONTH'),
-      billing.catalog(at, 'YEAR'),
       billing.crmAddonCatalog(at, 'MONTH'),
-      billing.crmAddonCatalog(at, 'YEAR'),
     ])
-
-    const planPrices = new Map<string, PricingCatalogDto['plans'][number]>()
-    for (const { plan, price } of [...monthlyPlans, ...annualPlans]) {
-      const existing = planPrices.get(plan.id) ?? {
+    return c.json<PricingCatalogDto>({
+      plans: plans.map(({ plan, price }) => ({
         id: plan.id,
         code: plan.code,
         name: plan.name,
-        prices: [],
-      }
-      existing.prices.push({
+        prices: [
+          {
+            id: price.id,
+            currency: price.currency,
+            amountMinor: price.amountMinor,
+            billingPeriod: price.billingPeriod,
+            activeFrom: price.activeFrom,
+          },
+        ],
+      })),
+      crmAddons: addons.map((price) => ({
         id: price.id,
-        currency: price.currency,
-        amountMinor: price.amountMinor,
-        billingPeriod: price.billingPeriod,
-        activeFrom: price.activeFrom,
-      })
-      planPrices.set(plan.id, existing)
-    }
-    const addonPrices = new Map<string, PricingCatalogDto['crmAddons'][number]>()
-    for (const price of [...monthlyAddons, ...annualAddons]) {
-      const existing = addonPrices.get(price.code) ?? {
-        id: price.code,
         code: price.code,
-        extraSlots: price.extraSlots as 1 | 3 | 5 | 9,
-        prices: [],
-      }
-      existing.prices.push({
-        id: price.id,
-        currency: price.currency,
-        amountMinor: price.amountMinor,
-        billingPeriod: price.billingPeriod,
-        activeFrom: price.activeFrom,
-      })
-      addonPrices.set(price.code, existing)
-    }
-
-    return c.json<PricingCatalogDto>({
-      plans: PLAN_CODES.flatMap((code) => {
-        const entry = [...planPrices.values()].find((candidate) => candidate.code === code)
-        return entry ? [entry] : []
-      }),
-      crmAddons: ['PLUS_1', 'PLUS_3', 'PLUS_5', 'UP_TO_10'].flatMap((code) => {
-        const entry = addonPrices.get(code)
-        return entry ? [entry] : []
-      }),
+        crmSlots: price.extraSlots as 1 | 3 | 5 | 10,
+        prices: [
+          {
+            id: price.id,
+            currency: price.currency,
+            amountMinor: price.amountMinor,
+            billingPeriod: price.billingPeriod,
+            activeFrom: price.activeFrom,
+          },
+        ],
+      })),
     })
   })
 
