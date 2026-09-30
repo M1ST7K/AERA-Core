@@ -1,4 +1,5 @@
 import type { AuthDelivery, AuthDeliveryMessage } from '@aera/auth'
+import type { WorkspaceInvitationDelivery, WorkspaceInvitationMessage } from './team-delivery'
 
 export type ResendAuthDeliveryConfig = {
   apiKey: string
@@ -95,5 +96,40 @@ export class ResendAuthDelivery implements AuthDelivery {
       }),
     })
     if (!response.ok) throw new Error(`Auth email delivery failed with status ${response.status}`)
+  }
+}
+
+
+export class ResendWorkspaceInvitationDelivery implements WorkspaceInvitationDelivery {
+  constructor(
+    private readonly config: ResendAuthDeliveryConfig,
+    private readonly doFetch: typeof fetch = globalThis.fetch.bind(globalThis),
+  ) {}
+
+  async sendWorkspaceInvitation(message: WorkspaceInvitationMessage): Promise<void> {
+    const url = new URL('/accept-invite', this.config.publicAppUrl)
+    url.hash = `token=${encodeURIComponent(message.token)}`
+    const expiresAt = new Date(message.expiresAt).toLocaleString('ru-RU', {
+      timeZone: 'UTC',
+      timeZoneName: 'short',
+    })
+    const role = message.role === 'admin' ? 'администратор' : 'участник'
+    const response = await this.doFetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${this.config.apiKey}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: this.config.from,
+        to: [message.email],
+        subject: `Приглашение в ${message.workspaceName} — AERA`,
+        html: `<p>Вас пригласили в рабочее пространство <strong>${escapeHtml(message.workspaceName)}</strong> как ${escapeHtml(role)}.</p><p><a href="${escapeHtml(url.toString())}">Принять приглашение</a></p><p>Ссылка действует до ${escapeHtml(expiresAt)}.</p><p>Если вы не ожидали это приглашение, письмо можно проигнорировать.</p>`,
+        text: `Вас пригласили в рабочее пространство ${message.workspaceName} как ${role}.\n\nПринять приглашение: ${url.toString()}\n\nСсылка действует до ${expiresAt}.\n\nЕсли вы не ожидали это приглашение, письмо можно проигнорировать.`,
+        tags: [{ name: 'category', value: 'workspace_invitation' }],
+      }),
+    })
+    if (!response.ok)
+      throw new Error(`Workspace invitation delivery failed with status ${response.status}`)
   }
 }
