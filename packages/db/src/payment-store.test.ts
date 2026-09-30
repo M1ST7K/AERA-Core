@@ -369,4 +369,62 @@ describe('PostgreSQL payment persistence', () => {
     ).rejects.toThrow(/outside workspace/)
   })
 
+  it('enforces one pending subscription change per workspace', async () => {
+    const first = {
+      id: 'db_change_1',
+      workspaceId: 'payment_db_ws',
+      subscriptionId: 'payment_db_sub',
+      idempotencyKey: 'db-change-one',
+      requestFingerprint: 'change-one',
+      mode: 'IMMEDIATE' as const,
+      status: 'REQUESTED' as const,
+      fromPlanPriceId: 'price_start_rub_month_20260929',
+      fromAddonPriceId: null,
+      fromTotalCrmSlots: 1,
+      targetPlanId: 'plan_business',
+      targetPlanPriceId: 'price_business_rub_month_20260929',
+      targetAddonPriceId: 'crm_addon_plus_1_rub_month_20260929',
+      targetExtraCrmSlots: 1 as const,
+      targetTotalCrmSlots: 2,
+      keepIntegrationIds: [],
+      provider: 'test',
+      providerChangeId: null,
+      effectiveAt: null,
+      createdAt: '2026-09-29T13:00:00.000Z',
+      updatedAt: '2026-09-29T13:00:00.000Z',
+      appliedAt: null,
+    }
+    expect((await payments.claimSubscriptionChange(first)).outcome).toBe('CREATED')
+
+    const second = await payments.claimSubscriptionChange({
+      ...first,
+      id: 'db_change_2',
+      idempotencyKey: 'db-change-two',
+      requestFingerprint: 'change-two',
+      createdAt: '2026-09-29T13:00:01.000Z',
+      updatedAt: '2026-09-29T13:00:01.000Z',
+    })
+    expect(second.outcome).toBe('PENDING_CONFLICT')
+    expect(second.request.id).toBe('db_change_1')
+
+    await payments.saveSubscriptionChange({
+      ...first,
+      status: 'APPLIED',
+      providerChangeId: 'provider_change_1',
+      effectiveAt: '2026-09-29T13:00:00.000Z',
+      appliedAt: '2026-09-29T13:00:02.000Z',
+      updatedAt: '2026-09-29T13:00:02.000Z',
+    })
+
+    const afterApplied = await payments.claimSubscriptionChange({
+      ...first,
+      id: 'db_change_3',
+      idempotencyKey: 'db-change-three',
+      requestFingerprint: 'change-three',
+      createdAt: '2026-09-29T13:00:03.000Z',
+      updatedAt: '2026-09-29T13:00:03.000Z',
+    })
+    expect(afterApplied.outcome).toBe('CREATED')
+  })
+
 })
