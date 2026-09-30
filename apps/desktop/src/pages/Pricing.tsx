@@ -26,11 +26,20 @@ export function PricingPage() {
   const [extraSlots, setExtraSlots] = useState<ExtraSlots>(0)
   const [keepIntegrationIds, setKeepIntegrationIds] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
-  const canManageBilling = workspace.permissions.includes('billing.manage')
 
   useEffect(() => {
     setKeepIntegrationIds([])
   }, [extraSlots])
+
+  if (!canManageBilling)
+    return (
+      <div className="page billing-page">
+        <PageHeader title={t('billing.pricing.title')} />
+        <Card>
+          <EmptyState title={t('billing.ownerOnly')} />
+        </Card>
+      </div>
+    )
 
   if (
     pricing.isPending ||
