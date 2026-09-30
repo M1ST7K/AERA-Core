@@ -177,7 +177,7 @@ The package boundaries are healthier than the API entrypoint.
 
 `apps/api/src/app.ts` currently owns too many unrelated routes and composition responsibilities.
 
-After the Phase 8/9 reconciliation, split route registration without rewriting services:
+After the Phase 8–10 stacked gate, split route registration without rewriting services:
 
 ```text
 apps/api/src/routes/
@@ -221,14 +221,45 @@ Phase 9 Team reconciled
         ├── OWNER / ADMIN authority boundaries
         ├── Team audit events
         └── Desktop /settings/team
+        │
+        ▼
+Phase 10 Admin
+        ├── Identity platformRole: USER / ADMIN / SUPPORT
+        ├── platform authority != workspace authority
+        ├── 0019_platform_admin_role
+        ├── cross-tenant secret-safe search
+        ├── user + organization support read models
+        ├── audited ADMIN-only support actions
+        ├── durable FAILED payment-webhook replay
+        ├── SUPPORT read-only boundary
+        └── Desktop operator control plane outside WorkspaceProvider
 ```
 
 Canonical heads:
 
 - Phase 8: `feat/product-logic-phase-8-unified`
 - Phase 9: `feat/product-logic-phase-9-team-reconciled`
+- Phase 10: `feat/product-logic-phase-10-admin`
 
-The old `feat/product-logic-phase-9-team` branch is superseded. Its useful behavior was reconciled without importing its stale migration history. No Phase 9 schema migration is required because member management reuses the canonical membership/invite schema already present through `0018_account_settings`.
+The old `feat/product-logic-phase-9-team` branch is superseded. Phase 9 reuses the canonical membership/invite schema through `0018_account_settings`. Phase 10 owns `0019_platform_admin_role`.
+
+### Phase 10 authority boundary
+
+```text
+Identity
+  platformRole = USER | ADMIN | SUPPORT
+          │
+          ├── USER ─────────────── no /admin access
+          ├── SUPPORT ──────────── read-only /admin inspection
+          └── ADMIN ────────────── read + explicit audited support actions
+
+Workspace Membership
+  role = owner | admin | member
+          │
+          └── tenant-scoped only; never grants platform authority
+```
+
+Admin read models compose existing Auth, Workspace, Billing, Entitlements and Integration projections. They do not read connector credentials or expose token/password/session hashes. Support impersonation remains deliberately absent until a separately designed short-lived support-session model exists.
 
 ## 8. Migration ownership rule
 
@@ -247,10 +278,12 @@ Reconciliation procedure:
 7. run PGlite and real PostgreSQL migration smoke;
 8. only then open the replacement PR.
 
-Current known collision:
+Historical resolved collision:
 
 - Billing UI branch: `0017_subscription_change_requests.sql`
 - Account Settings branch: `0017_account_settings.sql`
+
+Canonical sequence is now `0017_subscription_change_requests` → `0018_account_settings` → `0019_platform_admin_role`.
 
 ## 9. Branching rule for remaining Blueprint work
 
