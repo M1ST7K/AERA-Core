@@ -371,6 +371,14 @@ export const ru = {
   'billing.pricing.serverTotal':
     'Итоговую сумму подтверждает сервер AERA по актуальным versioned prices. Приложение не передаёт доверенную сумму.',
 
+  'billing.change.keepTitle': 'Какие CRM оставить после снижения',
+  'billing.change.keepBody':
+    'Сейчас подключено {current} CRM, после изменения будет доступно {target}. Выберите подключения, которые должны остаться активными.',
+  'billing.change.keepCount': 'Выбрано: {selected} из {target}',
+  'billing.change.submit': 'Подтвердить изменение',
+  'billing.change.pending':
+    'Изменение подписки принято платёжным провайдером и вступит в силу после его подтверждения.',
+
   'billing.result.title': 'Проверка оплаты',
   'billing.result.missing': 'Не найден идентификатор checkout.',
   'billing.result.checking': 'Проверяем оплату…',
