@@ -55,7 +55,10 @@ export interface PaymentRepository {
   ): Promise<{ outcome: 'CREATED' | 'EXISTING'; event: PaymentWebhookEvent }>
   saveWebhookEvent(event: PaymentWebhookEvent): Promise<void>
   getWebhookEventById(eventId: string): Promise<PaymentWebhookEvent | null>
-  listWebhookEvents(limit?: number): Promise<PaymentWebhookEvent[]>
+  listWebhookEventsForWorkspace(
+    workspaceId: string,
+    limit?: number,
+  ): Promise<PaymentWebhookEvent[]>
 }
 
 export class PaymentConflictError extends Error {
@@ -625,7 +628,7 @@ export class PaymentService {
       attempts: number
     }>
   > {
-    const events = await this.repo.listWebhookEvents(Math.max(limit * 10, 100))
+    const events = await this.repo.listWebhookEventsForWorkspace(workspaceId, limit)
     return events
       .filter(
         (event) =>
@@ -1191,10 +1194,15 @@ export function memoryPaymentRepository(): PaymentRepository {
       const event = [...webhooks.values()].find((candidate) => candidate.id === eventId)
       return event ? structuredClone(event) : null
     },
-    async listWebhookEvents(limit = 500) {
+    async listWebhookEventsForWorkspace(workspaceId, limit = 50) {
       return [...webhooks.values()]
+        .filter(
+          (event) =>
+            typeof event.payload['workspaceId'] === 'string' &&
+            event.payload['workspaceId'] === workspaceId,
+        )
         .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
-        .slice(0, Math.max(1, Math.min(limit, 1000)))
+        .slice(0, Math.max(1, Math.min(limit, 100)))
         .map((event) => structuredClone(event))
     },
   }
