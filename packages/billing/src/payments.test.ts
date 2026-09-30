@@ -22,9 +22,10 @@ function setup() {
   let paymentSeq = 0
   let paymentAttemptSeq = 0
   let webhookSeq = 0
+  const paymentRepo = memoryPaymentRepository()
   const payments = new PaymentService(
     billing,
-    memoryPaymentRepository(),
+    paymentRepo,
     entitlementRepo,
     provider,
     {
@@ -34,7 +35,7 @@ function setup() {
       webhook: () => `webhook_${++webhookSeq}`,
     },
   )
-  return { billing, entitlementRepo, entitlements, provider, payments }
+  return { billing, entitlementRepo, entitlements, provider, paymentRepo, payments }
 }
 
 async function startTrial(billing: BillingFoundationService) {
@@ -146,6 +147,76 @@ describe('payment lifecycle', () => {
     ).rejects.toBeInstanceOf(PaymentConflictError)
 
     expect((await billing.workspaceState('ws_1')).subscription?.status).toBe('TRIALING')
+  })
+
+  it('returns the completed checkout on an idempotent retry after activation', async () => {
+    const fixture = setup()
+    const checkout = await activateStartPlan(fixture)
+
+    const repeated = await fixture.payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 1 },
+      idempotencyKey: 'activate-start',
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-09-29T12:06:00.000Z'),
+    })
+
+    expect(repeated).toMatchObject({
+      id: checkout.id,
+      status: 'SUCCEEDED',
+      amountMinor: 448_000,
+    })
+    expect((await fixture.billing.workspaceState('ws_1')).subscription?.status).toBe('ACTIVE')
+  })
+
+  it('resumes a CREATED checkout after a crash between DB claim and provider session', async () => {
+    const fixture = setup()
+    const at = new Date('2026-09-29T09:00:00.000Z')
+    const subscription = await fixture.billing.ensureSubscription('ws_1', at)
+    const quote = await fixture.billing.quoteCheckout(
+      { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 1 },
+      at,
+    )
+
+    await fixture.paymentRepo.claimCheckoutAttempt({
+      id: 'checkout_crash_recovery',
+      workspaceId: 'ws_1',
+      subscriptionId: subscription.id,
+      idempotencyKey: 'crash-recovery',
+      requestFingerprint: 'f4e62e3fb996e63578287798211504a3659611f895a01dc5d4687e8ca1541dc5',
+      planId: quote.plan.id,
+      planPriceId: quote.planPrice.id,
+      crmAddonPriceId: quote.crmAddonPrice?.id ?? null,
+      extraCrmSlots: 1,
+      billingPeriod: 'MONTH',
+      amountMinor: quote.amountMinor,
+      currency: 'RUB',
+      provider: 'test',
+      status: 'CREATED',
+      providerSessionId: null,
+      redirectUrl: null,
+      expiresAt: null,
+      completedAt: null,
+      createdAt: at.toISOString(),
+      updatedAt: at.toISOString(),
+    })
+
+    const recovered = await fixture.payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 1 },
+      idempotencyKey: 'crash-recovery',
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-09-29T09:00:01.000Z'),
+    })
+
+    expect(recovered).toMatchObject({
+      id: 'checkout_crash_recovery',
+      status: 'PROVIDER_PENDING',
+      amountMinor: 448_000,
+    })
+    expect(recovered.redirectUrl).toContain('checkout_crash_recovery')
   })
 
   it('activates only from a verified success webhook and writes commercial entitlements', async () => {
