@@ -32,6 +32,7 @@ function setup() {
       checkout: () => 'checkout_1',
       payment: () => `payment_${++paymentSeq}`,
       paymentAttempt: () => `attempt_${++paymentAttemptSeq}`,
+      subscriptionChange: () => 'change_1',
       webhook: () => `webhook_${++webhookSeq}`,
     },
   )
