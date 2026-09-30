@@ -1,4 +1,4 @@
-import type { BillingCheckoutCreateDto, ConnectionsDto, SyncUiState, UpdateDashboardLayoutDto } from '@aera/contracts'
+import type { BillingChangePlanDto, BillingCheckoutCreateDto, ConnectionsDto, SyncUiState, UpdateDashboardLayoutDto } from '@aera/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { useWorkspace } from './state'
@@ -70,6 +70,23 @@ export function useBillingPayments() {
     queryKey: ['billing-payments', workspace.id],
     queryFn: () => api.billingPayments(workspace.id),
     staleTime: 10_000,
+  })
+}
+
+export function useChangeSubscriptionPlan() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      change,
+      idempotencyKey,
+    }: {
+      change: BillingChangePlanDto
+      idempotencyKey: string
+    }) => api.changeSubscriptionPlan(workspace.id, change, idempotencyKey),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['billing-summary', workspace.id] })
+    },
   })
 }
 
