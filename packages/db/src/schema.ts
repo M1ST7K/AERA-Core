@@ -637,7 +637,14 @@ export const subscriptionChangeRequests = pgTable(
     ),
     check(
       'subscription_change_requests_from_total_valid',
-      sql`${t.fromTotalCrmSlots} >= 1 and ${t.fromTotalCrmSlots} <= 10`,
+      sql`${t.fromTotalCrmSlots} in (1, 2, 4, 6, 10)
+        and ((${t.fromTotalCrmSlots} = 1 and ${t.fromAddonPriceId} is null)
+          or (${t.fromTotalCrmSlots} > 1 and ${t.fromAddonPriceId} is not null))`,
+    ),
+    check(
+      'subscription_change_requests_target_addon_shape',
+      sql`(${t.targetExtraCrmSlots} = 0 and ${t.targetAddonPriceId} is null)
+        or (${t.targetExtraCrmSlots} > 0 and ${t.targetAddonPriceId} is not null)`,
     ),
   ],
 )
