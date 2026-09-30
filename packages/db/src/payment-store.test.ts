@@ -369,6 +369,63 @@ describe('PostgreSQL payment persistence', () => {
     ).rejects.toThrow(/outside workspace/)
   })
 
+  it('rejects subscription change price snapshots that do not match target configuration', async () => {
+    await billing.activatePaidSubscription({
+      workspaceId: 'payment_db_ws_2',
+      planId: 'plan_start',
+      planPriceId: 'price_start_rub_month_20260929',
+      crmAddonPriceId: null,
+      extraCrmSlots: 0,
+      providerCustomerId: 'db_customer_change_2',
+      providerSubscriptionId: 'db_provider_sub_change_2',
+      providerStateUpdatedAt: '2026-09-29T12:50:00.000Z',
+      currentPeriodStart: '2026-09-29T12:50:00.000Z',
+      currentPeriodEnd: '2026-10-29T12:50:00.000Z',
+      at: new Date('2026-09-29T12:50:00.000Z'),
+    })
+
+    const base = {
+      id: 'db_invalid_change',
+      workspaceId: 'payment_db_ws_2',
+      subscriptionId: 'payment_db_sub_2',
+      idempotencyKey: 'db-invalid-change',
+      requestFingerprint: 'invalid-change',
+      mode: 'IMMEDIATE' as const,
+      status: 'REQUESTED' as const,
+      fromPlanPriceId: 'price_start_rub_month_20260929',
+      fromAddonPriceId: null,
+      fromTotalCrmSlots: 1,
+      targetPlanId: 'plan_business',
+      targetPlanPriceId: 'price_start_rub_month_20260929',
+      targetAddonPriceId: null,
+      targetExtraCrmSlots: 0 as const,
+      targetTotalCrmSlots: 1,
+      keepIntegrationIds: [],
+      provider: 'test',
+      providerChangeId: null,
+      effectiveAt: null,
+      createdAt: '2026-09-29T12:51:00.000Z',
+      updatedAt: '2026-09-29T12:51:00.000Z',
+      appliedAt: null,
+    }
+    await expect(payments.claimSubscriptionChange(base)).rejects.toThrow(
+      /target price does not match target plan/,
+    )
+
+    await expect(
+      payments.claimSubscriptionChange({
+        ...base,
+        id: 'db_invalid_change_addon',
+        idempotencyKey: 'db-invalid-change-addon',
+        requestFingerprint: 'invalid-change-addon',
+        targetPlanPriceId: 'price_business_rub_month_20260929',
+        targetAddonPriceId: 'crm_addon_plus_1_rub_month_20260929',
+        targetExtraCrmSlots: 3,
+        targetTotalCrmSlots: 4,
+      }),
+    ).rejects.toThrow(/target add-on does not match CRM capacity/)
+  })
+
   it('enforces one pending subscription change per workspace', async () => {
     await billing.activatePaidSubscription({
       workspaceId: 'payment_db_ws',
