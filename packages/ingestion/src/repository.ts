@@ -269,8 +269,11 @@ export interface TenantStore {
   addMembership(membership: WorkspaceMembershipInput): Promise<void>
   listMemberships(userId: string): Promise<WorkspaceMembership[]>
   listWorkspaceMemberships(workspaceId: string): Promise<WorkspaceMembership[]>
-  createWorkspaceInvite(invite: WorkspaceInviteInput): Promise<WorkspaceInvite>
+  createWorkspaceInvite(
+    invite: WorkspaceInviteInput,
+  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; invite: WorkspaceInvite }>
   listWorkspaceInvites(workspaceId: string): Promise<WorkspaceInvite[]>
+  getWorkspaceInviteByTokenHash(tokenHash: string): Promise<WorkspaceInvite | undefined>
   acceptWorkspaceInvite(input: {
     tokenHash: string
     userId: string
@@ -403,7 +406,9 @@ export class MemoryTenantStore implements TenantStore {
       .map((membership) => ({ ...membership }))
   }
 
-  async createWorkspaceInvite(invite: WorkspaceInviteInput): Promise<WorkspaceInvite> {
+  async createWorkspaceInvite(
+    invite: WorkspaceInviteInput,
+  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; invite: WorkspaceInvite }> {
     const existing = [...this.invites.values()].find(
       (candidate) =>
         candidate.workspaceId === invite.workspaceId &&
@@ -411,9 +416,9 @@ export class MemoryTenantStore implements TenantStore {
         candidate.acceptedAt === null &&
         candidate.revokedAt === null,
     )
-    if (existing) return clone(existing)
+    if (existing) return { outcome: 'EXISTING', invite: clone(existing) }
     this.invites.set(invite.id, clone(invite))
-    return clone(invite)
+    return { outcome: 'CREATED', invite: clone(invite) }
   }
 
   async listWorkspaceInvites(workspaceId: string): Promise<WorkspaceInvite[]> {
@@ -421,6 +426,15 @@ export class MemoryTenantStore implements TenantStore {
       .filter((invite) => invite.workspaceId === workspaceId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map(clone)
+  }
+
+  async getWorkspaceInviteByTokenHash(
+    tokenHash: string,
+  ): Promise<WorkspaceInvite | undefined> {
+    const invite = [...this.invites.values()].find(
+      (candidate) => candidate.tokenHash === tokenHash,
+    )
+    return invite ? clone(invite) : undefined
   }
 
   async acceptWorkspaceInvite(input: {
