@@ -171,7 +171,7 @@ describe('PostgreSQL billing foundation', () => {
         type: 'CRM_SLOT',
         planPriceId: null,
         addonPriceId: 'crm_addon_plus_1_rub_month_20260929',
-        quantity: 3,
+        quantity: 4,
         createdAt: '2026-09-29T12:00:00.000Z',
         updatedAt: '2026-09-29T12:00:00.000Z',
       }),
