@@ -20,5 +20,6 @@
 - [ADR-018: Effective entitlements are the only product-access authority](ADR-018-entitlements-authority.md)
 
 - [ADR-019: Payment provider is webhook-authoritative and replay-safe](ADR-019-payment-provider-authority.md)
+- [ADR-020: Billing Center and provider-authoritative subscription changes](ADR-020-billing-center-and-subscription-changes.md)
 
 Every major deviation from the blueprint requires a new ADR.
