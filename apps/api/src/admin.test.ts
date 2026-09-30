@@ -5,6 +5,31 @@ import { describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 
 describe('platform admin HTTP boundary', () => {
+  it('ignores client-supplied platform role during public registration', async () => {
+    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const response = await boot.app.request('/v1/auth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: 'self-elevate@example.com',
+        password: 'long enough password',
+        firstName: 'Self',
+        platformRole: 'ADMIN',
+      }),
+    })
+    expect(response.status).toBe(201)
+    const registered = (await response.json()) as AuthSessionDto
+    expect(registered.user.platformRole).toBe('USER')
+
+    const adminAttempt = await boot.app.request('/v1/admin/search?q=self-elevate', {
+      headers: { authorization: `Bearer ${registered.accessToken}` },
+    })
+    expect(adminAttempt.status).toBe(403)
+    expect(await adminAttempt.json()).toMatchObject({
+      error: { code: 'PLATFORM_PERMISSION_DENIED' },
+    })
+  })
+
   it('keeps public registration at platform USER and denies customer access to /admin', async () => {
     const delivery = new MemoryAuthDelivery()
     const boot = await bootstrapDemoApi({ corsOrigins: [], authDelivery: delivery })
