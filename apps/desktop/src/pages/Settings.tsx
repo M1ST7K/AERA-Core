@@ -136,6 +136,19 @@ export function SettingsPage() {
           </Link>
         </Card>
       )}
+      {!workspace.isDemo && workspace.permissions.includes('members.read') && (
+        <Card className="settings-card settings-billing-entry" title={t('settings.teamEntry.title')}>
+          <div className="settings-billing-entry__copy">
+            <strong>{t('settings.teamEntry.title')}</strong>
+            <p>{t('settings.teamEntry.body')}</p>
+          </div>
+          <Link to="/settings/team" className="aera-button aera-button--secondary">
+            {t('settings.openTeam')}
+          </Link>
+        </Card>
+      )}
+
+
 
       {!workspace.isDemo && (
         <Card className="settings-card" title={t('settings.planTitle')}>
