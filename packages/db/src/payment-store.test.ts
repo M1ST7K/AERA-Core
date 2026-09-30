@@ -370,6 +370,20 @@ describe('PostgreSQL payment persistence', () => {
   })
 
   it('enforces one pending subscription change per workspace', async () => {
+    await billing.activatePaidSubscription({
+      workspaceId: 'payment_db_ws',
+      planId: 'plan_start',
+      planPriceId: 'price_start_rub_month_20260929',
+      crmAddonPriceId: null,
+      extraCrmSlots: 0,
+      providerCustomerId: 'db_customer_change',
+      providerSubscriptionId: 'db_provider_sub_change',
+      providerStateUpdatedAt: '2026-09-29T12:55:00.000Z',
+      currentPeriodStart: '2026-09-29T12:55:00.000Z',
+      currentPeriodEnd: '2026-10-29T12:55:00.000Z',
+      at: new Date('2026-09-29T12:55:00.000Z'),
+    })
+
     const first = {
       id: 'db_change_1',
       workspaceId: 'payment_db_ws',
