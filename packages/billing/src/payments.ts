@@ -235,6 +235,7 @@ export class PaymentService {
     const current = (await this.billing.workspaceState(workspaceId)).subscription
     if (!current?.providerSubscriptionId || current.status !== 'ACTIVE')
       throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
+    if (current.cancelAtPeriodEnd) return current
     await this.provider.scheduleCancellation(current.providerSubscriptionId)
     return this.billing.updateSubscriptionLifecycle({
       workspaceId,
@@ -249,6 +250,7 @@ export class PaymentService {
     const current = (await this.billing.workspaceState(workspaceId)).subscription
     if (!current?.providerSubscriptionId || current.status !== 'ACTIVE')
       throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
+    if (!current.cancelAtPeriodEnd) return current
     await this.provider.resumeSubscription(current.providerSubscriptionId)
     return this.billing.updateSubscriptionLifecycle({
       workspaceId,
