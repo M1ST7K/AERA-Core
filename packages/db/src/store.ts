@@ -701,7 +701,14 @@ export class DrizzleTenantStore implements TenantStore {
         ),
       )
       .returning()
-    return row ? trialGrant(row) : undefined
+    if (row) return trialGrant(row)
+
+    const [existing] = await this.db
+      .select()
+      .from(s.trialGrants)
+      .where(and(eq(s.trialGrants.workspaceId, workspaceId), eq(s.trialGrants.endsAt, endsAt)))
+      .limit(1)
+    return existing && existing.startedAt < endsAt ? trialGrant(existing) : undefined
   }
 
   async setWorkspaceStatus(
