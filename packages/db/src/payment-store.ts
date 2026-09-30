@@ -4,6 +4,7 @@ import type {
   Payment,
   PaymentAttempt,
   PaymentWebhookEvent,
+  SubscriptionChangeRequest,
 } from '@aera/domain'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
@@ -55,6 +56,38 @@ function payment(row: typeof s.payments.$inferSelect): Payment {
     paidAt: isoOrNull(row.paidAt),
     failedAt: isoOrNull(row.failedAt),
     updatedAt: iso(row.updatedAt),
+  }
+}
+
+function subscriptionChange(
+  row: typeof s.subscriptionChangeRequests.$inferSelect,
+): SubscriptionChangeRequest {
+  const keep = row.keepIntegrationIds
+  if (!Array.isArray(keep) || !keep.every((value) => typeof value === 'string'))
+    throw new Error('Subscription change keepIntegrationIds is invalid')
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    subscriptionId: row.subscriptionId,
+    idempotencyKey: row.idempotencyKey,
+    requestFingerprint: row.requestFingerprint,
+    mode: row.mode,
+    status: row.status,
+    fromPlanPriceId: row.fromPlanPriceId,
+    fromAddonPriceId: row.fromAddonPriceId,
+    fromTotalCrmSlots: row.fromTotalCrmSlots,
+    targetPlanId: row.targetPlanId,
+    targetPlanPriceId: row.targetPlanPriceId,
+    targetAddonPriceId: row.targetAddonPriceId,
+    targetExtraCrmSlots: row.targetExtraCrmSlots as SubscriptionChangeRequest['targetExtraCrmSlots'],
+    targetTotalCrmSlots: row.targetTotalCrmSlots,
+    keepIntegrationIds: [...keep],
+    provider: row.provider,
+    providerChangeId: row.providerChangeId,
+    effectiveAt: isoOrNull(row.effectiveAt),
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+    appliedAt: isoOrNull(row.appliedAt),
   }
 }
 
@@ -388,6 +421,127 @@ export class DrizzlePaymentRepository implements PaymentRepository {
           finishedAt: value.finishedAt,
         },
       })
+  }
+
+  async claimSubscriptionChange(
+    request: SubscriptionChangeRequest,
+  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; request: SubscriptionChangeRequest }> {
+    const [subscriptionRow] = await this.db
+      .select({ workspaceId: s.subscriptions.workspaceId })
+      .from(s.subscriptions)
+      .where(eq(s.subscriptions.id, request.subscriptionId))
+      .limit(1)
+    if (!subscriptionRow || subscriptionRow.workspaceId !== request.workspaceId)
+      throw new Error('Subscription change parent is outside workspace')
+
+    const [created] = await this.db
+      .insert(s.subscriptionChangeRequests)
+      .values(request)
+      .onConflictDoNothing({
+        target: [
+          s.subscriptionChangeRequests.workspaceId,
+          s.subscriptionChangeRequests.idempotencyKey,
+        ],
+      })
+      .returning()
+    if (created) return { outcome: 'CREATED', request: subscriptionChange(created) }
+
+    const [existing] = await this.db
+      .select()
+      .from(s.subscriptionChangeRequests)
+      .where(
+        and(
+          eq(s.subscriptionChangeRequests.workspaceId, request.workspaceId),
+          eq(s.subscriptionChangeRequests.idempotencyKey, request.idempotencyKey),
+        ),
+      )
+      .limit(1)
+    if (!existing) throw new Error('Subscription change idempotency conflict could not be resolved')
+    return { outcome: 'EXISTING', request: subscriptionChange(existing) }
+  }
+
+  async saveSubscriptionChange(request: SubscriptionChangeRequest): Promise<void> {
+    const [existing] = await this.db
+      .select({
+        workspaceId: s.subscriptionChangeRequests.workspaceId,
+        subscriptionId: s.subscriptionChangeRequests.subscriptionId,
+        idempotencyKey: s.subscriptionChangeRequests.idempotencyKey,
+        requestFingerprint: s.subscriptionChangeRequests.requestFingerprint,
+        provider: s.subscriptionChangeRequests.provider,
+      })
+      .from(s.subscriptionChangeRequests)
+      .where(eq(s.subscriptionChangeRequests.id, request.id))
+      .limit(1)
+    if (
+      !existing ||
+      existing.workspaceId !== request.workspaceId ||
+      existing.subscriptionId !== request.subscriptionId ||
+      existing.idempotencyKey !== request.idempotencyKey ||
+      existing.requestFingerprint !== request.requestFingerprint ||
+      existing.provider !== request.provider
+    )
+      throw new Error('Subscription change identity mutation rejected')
+
+    await this.db
+      .update(s.subscriptionChangeRequests)
+      .set({
+        mode: request.mode,
+        status: request.status,
+        providerChangeId: request.providerChangeId,
+        effectiveAt: request.effectiveAt,
+        updatedAt: request.updatedAt,
+        appliedAt: request.appliedAt,
+      })
+      .where(eq(s.subscriptionChangeRequests.id, request.id))
+  }
+
+  async getSubscriptionChange(
+    workspaceId: string,
+    changeRequestId: string,
+  ): Promise<SubscriptionChangeRequest | null> {
+    const [row] = await this.db
+      .select()
+      .from(s.subscriptionChangeRequests)
+      .where(
+        and(
+          eq(s.subscriptionChangeRequests.workspaceId, workspaceId),
+          eq(s.subscriptionChangeRequests.id, changeRequestId),
+        ),
+      )
+      .limit(1)
+    return row ? subscriptionChange(row) : null
+  }
+
+  async getSubscriptionChangeByIdempotencyKey(
+    workspaceId: string,
+    idempotencyKey: string,
+  ): Promise<SubscriptionChangeRequest | null> {
+    const [row] = await this.db
+      .select()
+      .from(s.subscriptionChangeRequests)
+      .where(
+        and(
+          eq(s.subscriptionChangeRequests.workspaceId, workspaceId),
+          eq(s.subscriptionChangeRequests.idempotencyKey, idempotencyKey),
+        ),
+      )
+      .limit(1)
+    return row ? subscriptionChange(row) : null
+  }
+
+  async getPendingSubscriptionChange(
+    workspaceId: string,
+  ): Promise<SubscriptionChangeRequest | null> {
+    const rows = await this.db
+      .select()
+      .from(s.subscriptionChangeRequests)
+      .where(eq(s.subscriptionChangeRequests.workspaceId, workspaceId))
+      .orderBy(desc(s.subscriptionChangeRequests.createdAt))
+    const row = rows.find(
+      (candidate) =>
+        candidate.status === 'REQUESTED' || candidate.status === 'PROVIDER_ACCEPTED',
+    )
+    return row ? subscriptionChange(row) : null
   }
 
   async claimWebhookEvent(
