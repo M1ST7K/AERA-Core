@@ -84,6 +84,35 @@ export function BillingPage() {
         </div>
       )}
 
+      {data.pendingChange && (
+        <Card className="billing-section-card billing-pending-change" title={t('billing.pendingChange.title')}>
+          <div className="billing-pending-change__grid">
+            <div>
+              <span>{t('billing.pendingChange.plan')}</span>
+              <strong>
+                {data.pendingChange.targetPlan?.name ?? data.pendingChange.targetPlanId}
+              </strong>
+            </div>
+            <div>
+              <span>{t('billing.pendingChange.crm')}</span>
+              <strong>{data.pendingChange.targetTotalCrmSlots}</strong>
+            </div>
+            <div>
+              <span>{t('billing.pendingChange.mode')}</span>
+              <strong>
+                {data.pendingChange.mode === 'NEXT_PERIOD'
+                  ? t('billing.pendingChange.nextPeriod')
+                  : t('billing.pendingChange.immediate')}
+              </strong>
+            </div>
+            <div>
+              <span>{t('billing.pendingChange.effectiveAt')}</span>
+              <strong>{displayDate(data.pendingChange.effectiveAt, locale)}</strong>
+            </div>
+          </div>
+        </Card>
+      )}
+
       <Card variant="premium" className="billing-current-card">
         <div className="billing-current-card__head">
           <div>
@@ -175,12 +204,19 @@ export function BillingPage() {
               {resume.isPending ? t('app.loading') : t('billing.resume')}
             </button>
           )}
-          {!canCancel && !canResume && (
-            <Link to="/pricing" className="aera-button">
-              {status === 'EXPIRED' || status === 'CANCELED'
-                ? t('billing.reactivate')
-                : t('billing.choosePlan')}
-            </Link>
+          {!canCancel &&
+            !canResume &&
+            status !== 'PAST_DUE' &&
+            status !== 'GRACE_PERIOD' &&
+            data.pendingChange === null && (
+              <Link to="/pricing" className="aera-button">
+                {status === 'EXPIRED' || status === 'CANCELED'
+                  ? t('billing.reactivate')
+                  : t('billing.choosePlan')}
+              </Link>
+            )}
+          {(status === 'PAST_DUE' || status === 'GRACE_PERIOD') && (
+            <p className="aera-muted">{t('billing.paymentRecoveryPending')}</p>
           )}
           {(cancel.isError || resume.isError) && (
             <p className="form-error">{t('errors.generic')}</p>
