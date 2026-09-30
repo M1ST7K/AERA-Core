@@ -500,7 +500,6 @@ export class PaymentService {
       crmItemId: config.crmItem.id,
       totalCrmSlots: config.crmItem.quantity,
       startsAt: event.periodStart,
-      endsAt: event.periodEnd,
       createdAt: at.toISOString(),
     })
   }
@@ -631,7 +630,6 @@ export class PaymentService {
     crmItemId: string
     totalCrmSlots: number
     startsAt: string
-    endsAt: string
     createdAt: string
   }): Promise<void> {
     // Every paid base plan includes exactly one CRM. Other START/BUSINESS/PRO feature
@@ -644,7 +642,7 @@ export class PaymentService {
       sourceType: 'PLAN',
       sourceId: input.subscriptionId,
       startsAt: input.startsAt,
-      endsAt: input.endsAt,
+      endsAt: null,
       createdAt: input.createdAt,
     })
 
@@ -657,7 +655,7 @@ export class PaymentService {
         sourceType: 'ADDON',
         sourceId: input.crmItemId,
         startsAt: input.startsAt,
-        endsAt: input.endsAt,
+        endsAt: null,
         createdAt: input.createdAt,
       })
   }
