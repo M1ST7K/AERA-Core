@@ -1,4 +1,5 @@
 import type { AuthDelivery, AuthDeliveryMessage } from '@aera/auth'
+import type { WorkspaceInvitationDelivery, WorkspaceInvitationMessage } from './team-delivery'
 
 export type ResendAuthDeliveryConfig = {
   apiKey: string
@@ -30,6 +31,20 @@ export class ResendAuthDelivery implements AuthDelivery {
       actionLabel: 'Подтвердить email',
       actionUrl: url.toString(),
       intro: 'Подтвердите адрес электронной почты, чтобы продолжить настройку AERA.',
+      category: 'email_verification',
+    })
+  }
+
+  sendEmailChange(message: AuthDeliveryMessage): Promise<void> {
+    const url = new URL('/confirm-email-change', this.config.publicAppUrl)
+    url.hash = `token=${encodeURIComponent(message.token)}`
+    return this.send({
+      message,
+      subject: 'Подтвердите новый email в AERA',
+      actionLabel: 'Подтвердить новый email',
+      actionUrl: url.toString(),
+      intro: 'Подтвердите новый адрес электронной почты для вашего аккаунта AERA.',
+      category: 'email_change',
     })
   }
 
@@ -42,6 +57,7 @@ export class ResendAuthDelivery implements AuthDelivery {
       actionLabel: 'Задать новый пароль',
       actionUrl: url.toString(),
       intro: 'Мы получили запрос на смену пароля вашего аккаунта AERA.',
+      category: 'password_reset',
     })
   }
 
@@ -51,6 +67,7 @@ export class ResendAuthDelivery implements AuthDelivery {
     actionLabel: string
     actionUrl: string
     intro: string
+    category: 'email_verification' | 'email_change' | 'password_reset'
   }): Promise<void> {
     const name = escapeHtml(input.message.firstName)
     const actionUrl = escapeHtml(input.actionUrl)
@@ -73,11 +90,46 @@ export class ResendAuthDelivery implements AuthDelivery {
         tags: [
           {
             name: 'category',
-            value: input.subject.includes('пароля') ? 'password_reset' : 'email_verification',
+            value: input.category,
           },
         ],
       }),
     })
     if (!response.ok) throw new Error(`Auth email delivery failed with status ${response.status}`)
+  }
+}
+
+
+export class ResendWorkspaceInvitationDelivery implements WorkspaceInvitationDelivery {
+  constructor(
+    private readonly config: ResendAuthDeliveryConfig,
+    private readonly doFetch: typeof fetch = globalThis.fetch.bind(globalThis),
+  ) {}
+
+  async sendWorkspaceInvitation(message: WorkspaceInvitationMessage): Promise<void> {
+    const url = new URL('/accept-invite', this.config.publicAppUrl)
+    url.hash = `token=${encodeURIComponent(message.token)}`
+    const expiresAt = new Date(message.expiresAt).toLocaleString('ru-RU', {
+      timeZone: 'UTC',
+      timeZoneName: 'short',
+    })
+    const role = message.role === 'admin' ? 'администратор' : 'участник'
+    const response = await this.doFetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${this.config.apiKey}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: this.config.from,
+        to: [message.email],
+        subject: `Приглашение в ${message.workspaceName} — AERA`,
+        html: `<p>Вас пригласили в рабочее пространство <strong>${escapeHtml(message.workspaceName)}</strong> как ${escapeHtml(role)}.</p><p><a href="${escapeHtml(url.toString())}">Принять приглашение</a></p><p>Ссылка действует до ${escapeHtml(expiresAt)}.</p><p>Если вы не ожидали это приглашение, письмо можно проигнорировать.</p>`,
+        text: `Вас пригласили в рабочее пространство ${message.workspaceName} как ${role}.\n\nПринять приглашение: ${url.toString()}\n\nСсылка действует до ${expiresAt}.\n\nЕсли вы не ожидали это приглашение, письмо можно проигнорировать.`,
+        tags: [{ name: 'category', value: 'workspace_invitation' }],
+      }),
+    })
+    if (!response.ok)
+      throw new Error(`Workspace invitation delivery failed with status ${response.status}`)
   }
 }
