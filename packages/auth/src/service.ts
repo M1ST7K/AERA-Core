@@ -3,6 +3,7 @@ import { DEFAULT_SCRYPT, hashPassword, verifyPassword, type ScryptParams } from 
 import {
   AuthError,
   type AuthDeliveryMessage,
+  type AuthEmailChangeRecord,
   type AuthRequestContext,
   type AuthStore,
   type AuthTokenRecord,
@@ -31,6 +32,7 @@ export interface IdentityProvider {
 
 export interface AuthDelivery {
   sendEmailVerification(message: AuthDeliveryMessage): Promise<void>
+  sendEmailChange(message: AuthDeliveryMessage): Promise<void>
   sendPasswordReset(message: AuthDeliveryMessage): Promise<void>
 }
 
@@ -386,6 +388,121 @@ export class AuthService {
     return user
   }
 
+  async updateProfile(
+    userId: string,
+    patch: {
+      firstName?: string
+      lastName?: string | null
+      locale?: string
+      timezone?: string
+    },
+    context: string | AuthRequestContext,
+  ): Promise<AuthUser> {
+    const current = await this.store.getUser(userId)
+    if (!active(current)) throw new AuthError('ACCOUNT_DISABLED')
+
+    const firstName = patch.firstName?.trim()
+    const lastName = patch.lastName === undefined ? undefined : patch.lastName?.trim() || null
+    const locale = patch.locale?.trim()
+    const timezone = patch.timezone?.trim()
+    if (
+      (firstName !== undefined && (firstName.length < 1 || firstName.length > 120)) ||
+      (lastName?.length ?? 0) > 120 ||
+      (locale !== undefined && (locale.length < 2 || locale.length > 35)) ||
+      (timezone !== undefined && (timezone.length < 1 || timezone.length > 64))
+    )
+      throw new AuthError('INVALID_DISPLAY_NAME')
+
+    const updated = await this.store.updateUserProfile(
+      userId,
+      {
+        ...(firstName !== undefined ? { firstName } : {}),
+        ...(lastName !== undefined ? { lastName } : {}),
+        ...(locale !== undefined ? { locale } : {}),
+        ...(timezone !== undefined ? { timezone } : {}),
+      },
+      this.now().toISOString(),
+    )
+    if (!updated) throw new AuthError('ACCOUNT_DISABLED')
+    await this.audit(userId, 'PROFILE_UPDATED', 'user', userId, requestContext(context), {
+      fields: Object.keys(patch),
+    })
+    return updated
+  }
+
+  async requestEmailChange(
+    userId: string,
+    email: string,
+    context: string | AuthRequestContext,
+  ): Promise<DeliveryState> {
+    const user = await this.store.getUser(userId)
+    if (!active(user)) throw new AuthError('ACCOUNT_DISABLED')
+    const nextEmail = normalizeEmail(email)
+    if (!EMAIL_PATTERN.test(nextEmail) || nextEmail.length > 254)
+      throw new AuthError('INVALID_EMAIL')
+    if (nextEmail === user.email) return 'sent'
+    const existing = await this.store.findUserByEmail(nextEmail)
+    if (existing && existing.id !== user.id) throw new AuthError('EMAIL_TAKEN')
+
+    const at = this.now()
+    const token = newToken('aec')
+    const record: AuthEmailChangeRecord = {
+      id: `emc_${randomUUID()}`,
+      userId,
+      email: nextEmail,
+      tokenHash: hashToken(token),
+      createdAt: at.toISOString(),
+      expiresAt: new Date(at.getTime() + this.verificationTtlMs).toISOString(),
+      usedAt: null,
+    }
+    await this.store.replaceEmailChange(record, at.toISOString())
+    const ctx = requestContext(context)
+    await this.audit(userId, 'EMAIL_CHANGE_REQUESTED', 'email_hash', this.hashIdentifier(nextEmail), ctx, {})
+    return this.deliver('email-change', { ...user, email: nextEmail }, token, record.expiresAt, ctx)
+  }
+
+  async confirmEmailChange(
+    token: string,
+    context: string | AuthRequestContext,
+  ): Promise<AuthUser> {
+    const ctx = requestContext(context)
+    const user = await this.store.confirmEmailChange(hashToken(token), this.now().toISOString())
+    if (!user) throw new AuthError('EMAIL_CHANGE_INVALID')
+    await this.audit(user.id, 'EMAIL_CHANGED', 'user', user.id, ctx, {
+      sessionsRevoked: true,
+    })
+    return user
+  }
+
+  async changePassword(
+    userId: string,
+    currentSessionId: string,
+    currentPassword: string,
+    newPassword: string,
+    context: string | AuthRequestContext,
+  ): Promise<void> {
+    const user = await this.store.getUser(userId)
+    if (!active(user)) throw new AuthError('ACCOUNT_DISABLED')
+    if (!(this.identity instanceof PasswordIdentityProvider))
+      throw new AuthError('INVALID_CREDENTIALS')
+    const authenticated = await this.identity.authenticate({
+      email: user.email,
+      password: currentPassword,
+    })
+    if (!authenticated || authenticated.id !== userId) throw new AuthError('INVALID_CREDENTIALS')
+    const hash = await this.identity.hash(newPassword)
+    const updated = await this.store.changePassword(
+      userId,
+      hash,
+      this.now().toISOString(),
+      currentSessionId,
+    )
+    if (!updated) throw new AuthError('ACCOUNT_DISABLED')
+    await this.audit(userId, 'PASSWORD_CHANGED', 'user', userId, requestContext(context), {
+      otherSessionsRevoked: true,
+    })
+  }
+
   async resendEmailVerification(
     userId: string,
     context: string | AuthRequestContext,
@@ -549,7 +666,7 @@ export class AuthService {
   }
 
   private async deliver(
-    kind: 'verification' | 'reset',
+    kind: 'verification' | 'email-change' | 'reset',
     user: AuthUser,
     token: string,
     expiresAt: string,
@@ -566,6 +683,7 @@ export class AuthService {
     }
     try {
       if (kind === 'verification') await delivery.sendEmailVerification(message)
+      else if (kind === 'email-change') await delivery.sendEmailChange(message)
       else await delivery.sendPasswordReset(message)
       return 'sent'
     } catch {
@@ -573,7 +691,9 @@ export class AuthService {
         user.id,
         kind === 'verification'
           ? 'EMAIL_VERIFICATION_DELIVERY_FAILED'
-          : 'PASSWORD_RESET_DELIVERY_FAILED',
+          : kind === 'email-change'
+            ? 'EMAIL_CHANGE_DELIVERY_FAILED'
+            : 'PASSWORD_RESET_DELIVERY_FAILED',
         'user',
         user.id,
         ctx,
