@@ -132,6 +132,8 @@ export const users = pgTable('users', {
   displayName: text('display_name').notNull(),
   firstName: text('first_name').notNull(),
   lastName: text('last_name'),
+  locale: text('locale').notNull().default('ru-RU'),
+  timezone: text('timezone').notNull().default('Europe/Moscow'),
   emailVerifiedAt: tstz('email_verified_at'),
   status: userStatus('status').notNull().default('ACTIVE'),
   createdAt: tstz('created_at').notNull().defaultNow(),
@@ -164,6 +166,25 @@ export const emailVerifications = pgTable(
   (t) => [
     index('email_verifications_user_idx').on(t.userId),
     index('email_verifications_expiry_idx').on(t.expiresAt),
+  ],
+)
+
+export const emailChangeRequests = pgTable(
+  'email_change_requests',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    createdAt: tstz('created_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    usedAt: tstz('used_at'),
+  },
+  (t) => [
+    index('email_change_requests_user_idx').on(t.userId),
+    index('email_change_requests_expiry_idx').on(t.expiresAt),
   ],
 )
 
