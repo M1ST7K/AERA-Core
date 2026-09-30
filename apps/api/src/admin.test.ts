@@ -6,7 +6,8 @@ import { bootstrapDemoApi } from './bootstrap'
 
 describe('platform admin HTTP boundary', () => {
   it('ignores client-supplied platform role during public registration', async () => {
-    const boot = await bootstrapDemoApi({ corsOrigins: [] })
+    const delivery = new MemoryAuthDelivery()
+    const boot = await bootstrapDemoApi({ corsOrigins: [], authDelivery: delivery })
     const response = await boot.app.request('/v1/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -20,6 +21,7 @@ describe('platform admin HTTP boundary', () => {
     expect(response.status).toBe(201)
     const registered = (await response.json()) as AuthSessionDto
     expect(registered.user.platformRole).toBe('USER')
+    await boot.auth.verifyEmail(delivery.verification.at(-1)!.token, 'self-elevate-test')
 
     const adminAttempt = await boot.app.request('/v1/admin/search?q=self-elevate', {
       headers: { authorization: `Bearer ${registered.accessToken}` },
