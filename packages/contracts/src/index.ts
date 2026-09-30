@@ -107,15 +107,16 @@ export type PricingPlanDto = {
   id: string
   code: PlanCode
   name: string
-  prices: PricingPriceDto[]
+  /** Phase 5-compatible monthly public price. */
+  price: PricingPriceDto
 }
 
 export type PricingCrmAddonDto = {
   id: string
   code: 'PLUS_1' | 'PLUS_3' | 'PLUS_5' | 'UP_TO_10'
-  /** Additional CRM capacity on top of the one CRM included in every paid plan. */
-  extraSlots: 1 | 3 | 5 | 9
-  prices: PricingPriceDto[]
+  /** Exact number of paid CRM integrations in this package. */
+  crmSlots: 1 | 3 | 5 | 10
+  price: PricingPriceDto
 }
 
 export type PricingCatalogDto = {
@@ -126,8 +127,8 @@ export type PricingCatalogDto = {
 export type BillingCheckoutCreateDto = {
   planCode: PlanCode
   billingPeriod: BillingPeriod
-  /** Extra paid CRM slots; every paid plan already includes one CRM. */
-  addons: { crmSlots: 0 | 1 | 3 | 5 | 9 }
+  /** Exact paid CRM package quantity. Trial capacity is separate from paid billing. */
+  addons: { crmSlots: 1 | 3 | 5 | 10 }
 }
 
 export type BillingCheckoutDto = {
