@@ -21,8 +21,11 @@ import {
   type TrialGrant,
   type Workspace,
   type WorkspaceInvite,
+  type WorkspaceInviteAcceptResult,
+  type WorkspaceInviteClaimResult,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
+  type WorkspaceMembershipUpdate,
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
@@ -362,30 +365,123 @@ export class DrizzleTenantStore implements TenantStore {
     }))
   }
 
-  async createWorkspaceInvite(
-    invite,
-  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; invite: WorkspaceInvite }> {
-    const [created] = await this.db
-      .insert(s.workspaceInvites)
-      .values(invite)
-      .onConflictDoNothing()
-      .returning()
-    if (created) return { outcome: 'CREATED', invite: workspaceInvite(created) }
-
-    const [existing] = await this.db
-      .select()
-      .from(s.workspaceInvites)
+  async updateWorkspaceMembership(
+    workspaceId: string,
+    userId: string,
+    patch: WorkspaceMembershipUpdate,
+  ): Promise<WorkspaceMembership | undefined> {
+    const values: Partial<typeof s.workspaceMemberships.$inferInsert> = {
+      ...(patch.role !== undefined ? { role: patch.role } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+    }
+    if (patch.status === 'active')
+      values.joinedAt = sql`coalesce(${s.workspaceMemberships.joinedAt}, now())`
+    const [row] = await this.db
+      .update(s.workspaceMemberships)
+      .set(values)
       .where(
         and(
-          eq(s.workspaceInvites.workspaceId, invite.workspaceId),
-          eq(s.workspaceInvites.email, invite.email),
-          isNull(s.workspaceInvites.acceptedAt),
-          isNull(s.workspaceInvites.revokedAt),
+          eq(s.workspaceMemberships.workspaceId, workspaceId),
+          eq(s.workspaceMemberships.userId, userId),
+          ne(s.workspaceMemberships.role, 'owner'),
         ),
       )
-      .limit(1)
-    if (!existing) throw new Error('Workspace invite conflict could not be resolved')
-    return { outcome: 'EXISTING', invite: workspaceInvite(existing) }
+      .returning()
+    return row
+      ? {
+          id: row.id,
+          workspaceId: row.workspaceId,
+          userId: row.userId,
+          role: row.role,
+          status: row.status,
+          invitedAt: row.invitedAt,
+          joinedAt: row.joinedAt,
+          createdAt: row.createdAt,
+        }
+      : undefined
+  }
+
+  async removeWorkspaceMembership(workspaceId: string, userId: string): Promise<boolean> {
+    const rows = await this.db
+      .delete(s.workspaceMemberships)
+      .where(
+        and(
+          eq(s.workspaceMemberships.workspaceId, workspaceId),
+          eq(s.workspaceMemberships.userId, userId),
+          ne(s.workspaceMemberships.role, 'owner'),
+        ),
+      )
+      .returning({ id: s.workspaceMemberships.id })
+    return rows.length === 1
+  }
+
+  async claimWorkspaceInvite(
+    invite,
+    maxMembers: number,
+  ): Promise<WorkspaceInviteClaimResult> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${`team:${invite.workspaceId}`}))`,
+      )
+
+      const [existing] = await tx
+        .select()
+        .from(s.workspaceInvites)
+        .where(
+          and(
+            eq(s.workspaceInvites.workspaceId, invite.workspaceId),
+            eq(s.workspaceInvites.email, invite.email),
+            isNull(s.workspaceInvites.acceptedAt),
+            isNull(s.workspaceInvites.revokedAt),
+          ),
+        )
+        .limit(1)
+
+      if (existing) {
+        const [updated] = await tx
+          .update(s.workspaceInvites)
+          .set({
+            role: invite.role,
+            tokenHash: invite.tokenHash,
+            expiresAt: invite.expiresAt,
+            createdBy: invite.createdBy,
+            createdAt: invite.createdAt,
+          })
+          .where(eq(s.workspaceInvites.id, existing.id))
+          .returning()
+        if (!updated) throw new Error('Workspace invite replacement failed')
+        return { outcome: 'REPLACED', invite: workspaceInvite(updated) }
+      }
+
+      const [[members], [pending]] = await Promise.all([
+        tx
+          .select({ value: count() })
+          .from(s.workspaceMemberships)
+          .where(
+            and(
+              eq(s.workspaceMemberships.workspaceId, invite.workspaceId),
+              inArray(s.workspaceMemberships.status, ['active', 'suspended']),
+            ),
+          ),
+        tx
+          .select({ value: count() })
+          .from(s.workspaceInvites)
+          .where(
+            and(
+              eq(s.workspaceInvites.workspaceId, invite.workspaceId),
+              isNull(s.workspaceInvites.acceptedAt),
+              isNull(s.workspaceInvites.revokedAt),
+              gt(s.workspaceInvites.expiresAt, invite.createdAt),
+            ),
+          ),
+      ])
+      if ((members?.value ?? 0) + (pending?.value ?? 0) >= maxMembers)
+        return { outcome: 'LIMIT_EXCEEDED' }
+
+      const [created] = await tx.insert(s.workspaceInvites).values(invite).returning()
+      if (!created) throw new Error('Workspace invite was not persisted')
+      return { outcome: 'CREATED', invite: workspaceInvite(created) }
+    })
   }
 
   async listWorkspaceInvites(workspaceId: string): Promise<WorkspaceInvite[]> {
@@ -409,45 +505,112 @@ export class DrizzleTenantStore implements TenantStore {
     return row ? workspaceInvite(row) : undefined
   }
 
-  async acceptWorkspaceInvite(input): Promise<WorkspaceInvite | undefined> {
+  async acceptWorkspaceInvite(input): Promise<WorkspaceInviteAcceptResult> {
     return this.db.transaction(async (tx) => {
+      const [found] = await tx
+        .select()
+        .from(s.workspaceInvites)
+        .where(eq(s.workspaceInvites.tokenHash, input.tokenHash))
+        .limit(1)
+      if (!found) return { outcome: 'NOT_FOUND' }
+
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${`team:${found.workspaceId}`}))`,
+      )
+
+      const [row] = await tx
+        .select()
+        .from(s.workspaceInvites)
+        .where(eq(s.workspaceInvites.id, found.id))
+        .limit(1)
+      if (!row) return { outcome: 'NOT_FOUND' }
+      if (row.revokedAt !== null) return { outcome: 'REVOKED' }
+      if (row.acceptedAt !== null) return { outcome: 'ALREADY_ACCEPTED' }
+      if (iso(row.expiresAt) <= input.at) return { outcome: 'EXPIRED' }
+      if (row.email !== input.email) return { outcome: 'EMAIL_MISMATCH' }
+
+      const [existingMembership] = await tx
+        .select()
+        .from(s.workspaceMemberships)
+        .where(
+          and(
+            eq(s.workspaceMemberships.workspaceId, row.workspaceId),
+            eq(s.workspaceMemberships.userId, input.userId),
+          ),
+        )
+        .limit(1)
+      if (
+        existingMembership &&
+        (existingMembership.status === 'active' || existingMembership.status === 'suspended')
+      )
+        return { outcome: 'ALREADY_MEMBER' }
+
+      const [[occupied]] = await Promise.all([
+        tx
+          .select({ value: count() })
+          .from(s.workspaceMemberships)
+          .where(
+            and(
+              eq(s.workspaceMemberships.workspaceId, row.workspaceId),
+              inArray(s.workspaceMemberships.status, ['active', 'suspended']),
+            ),
+          ),
+      ])
+      if ((occupied?.value ?? 0) >= input.maxMembers) return { outcome: 'LIMIT_EXCEEDED' }
+
       const [accepted] = await tx
         .update(s.workspaceInvites)
         .set({ acceptedAt: input.at })
         .where(
           and(
-            eq(s.workspaceInvites.tokenHash, input.tokenHash),
-            eq(s.workspaceInvites.email, input.email),
+            eq(s.workspaceInvites.id, row.id),
             isNull(s.workspaceInvites.acceptedAt),
             isNull(s.workspaceInvites.revokedAt),
-            gt(s.workspaceInvites.expiresAt, input.at),
           ),
         )
         .returning()
-      if (!accepted) return undefined
+      if (!accepted) return { outcome: 'ALREADY_ACCEPTED' }
 
-      await tx
+      const membershipValues: typeof s.workspaceMemberships.$inferInsert = {
+        id: existingMembership?.id ?? `mem_${randomUUID()}`,
+        workspaceId: row.workspaceId,
+        userId: input.userId,
+        role: row.role,
+        status: 'active',
+        invitedAt: existingMembership?.invitedAt ?? row.createdAt,
+        joinedAt: existingMembership?.joinedAt ?? input.at,
+        createdAt: existingMembership?.createdAt ?? row.createdAt,
+      }
+
+      const [membershipRow] = await tx
         .insert(s.workspaceMemberships)
-        .values({
-          id: `mem_${randomUUID()}`,
-          workspaceId: accepted.workspaceId,
-          userId: input.userId,
-          role: accepted.role,
-          status: 'active',
-          invitedAt: accepted.createdAt,
-          joinedAt: input.at,
-          createdAt: accepted.createdAt,
-        })
+        .values(membershipValues)
         .onConflictDoUpdate({
           target: [s.workspaceMemberships.workspaceId, s.workspaceMemberships.userId],
           set: {
-            role: accepted.role,
+            role: row.role,
             status: 'active',
-            invitedAt: sql`coalesce(${s.workspaceMemberships.invitedAt}, excluded.invited_at)`,
-            joinedAt: sql`coalesce(${s.workspaceMemberships.joinedAt}, excluded.joined_at)`,
+            invitedAt: membershipValues.invitedAt,
+            joinedAt: membershipValues.joinedAt,
           },
         })
-      return workspaceInvite(accepted)
+        .returning()
+      if (!membershipRow) throw new Error('Workspace membership was not persisted')
+
+      return {
+        outcome: 'ACCEPTED',
+        invite: workspaceInvite(accepted),
+        membership: {
+          id: membershipRow.id,
+          workspaceId: membershipRow.workspaceId,
+          userId: membershipRow.userId,
+          role: membershipRow.role,
+          status: membershipRow.status,
+          invitedAt: membershipRow.invitedAt,
+          joinedAt: membershipRow.joinedAt,
+          createdAt: membershipRow.createdAt,
+        },
+      }
     })
   }
 
