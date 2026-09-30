@@ -26,9 +26,12 @@ import {
   type TrialGrant,
   type Workspace,
   type WorkspaceInvite,
+  type WorkspaceInviteAcceptResult,
+  type WorkspaceInviteClaimResult,
   type WorkspaceInviteInput,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
+  type WorkspaceMembershipUpdate,
 } from '@aera/domain'
 
 /** Job states that still represent outstanding work for a connection. */
@@ -269,9 +272,16 @@ export interface TenantStore {
   addMembership(membership: WorkspaceMembershipInput): Promise<void>
   listMemberships(userId: string): Promise<WorkspaceMembership[]>
   listWorkspaceMemberships(workspaceId: string): Promise<WorkspaceMembership[]>
-  createWorkspaceInvite(
+  updateWorkspaceMembership(
+    workspaceId: string,
+    userId: string,
+    patch: WorkspaceMembershipUpdate,
+  ): Promise<WorkspaceMembership | undefined>
+  removeWorkspaceMembership(workspaceId: string, userId: string): Promise<boolean>
+  claimWorkspaceInvite(
     invite: WorkspaceInviteInput,
-  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; invite: WorkspaceInvite }>
+    maxMembers: number,
+  ): Promise<WorkspaceInviteClaimResult>
   listWorkspaceInvites(workspaceId: string): Promise<WorkspaceInvite[]>
   getWorkspaceInviteByTokenHash(tokenHash: string): Promise<WorkspaceInvite | undefined>
   acceptWorkspaceInvite(input: {
@@ -279,7 +289,8 @@ export interface TenantStore {
     userId: string
     email: string
     at: string
-  }): Promise<WorkspaceInvite | undefined>
+    maxMembers: number
+  }): Promise<WorkspaceInviteAcceptResult>
   revokeWorkspaceInvite(workspaceId: string, inviteId: string, at: string): Promise<boolean>
   claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult>
   getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined>
@@ -326,10 +337,20 @@ export class MemoryTenantStore implements TenantStore {
   private readonly data = new Map<string, WorkspaceData>()
   private readonly memberships: WorkspaceMembership[] = []
   private readonly invites = new Map<string, WorkspaceInvite>()
+  private readonly teamQueues = new Map<string, SerialQueue>()
   private readonly slotQueues = new Map<string, SerialQueue>()
   private readonly trialQueue = new SerialQueue()
   private readonly trials: TrialGrant[] = []
   private issueSeq = 0
+
+  private teamQueue(workspaceId: string): SerialQueue {
+    let queue = this.teamQueues.get(workspaceId)
+    if (!queue) {
+      queue = new SerialQueue()
+      this.teamQueues.set(workspaceId, queue)
+    }
+    return queue
+  }
 
   async createWorkspace(workspace: Workspace): Promise<void> {
     if (this.data.has(workspace.id)) throw new Error(`Workspace ${workspace.id} exists`)
@@ -406,19 +427,79 @@ export class MemoryTenantStore implements TenantStore {
       .map((membership) => ({ ...membership }))
   }
 
-  async createWorkspaceInvite(
-    invite: WorkspaceInviteInput,
-  ): Promise<{ outcome: 'CREATED' | 'EXISTING'; invite: WorkspaceInvite }> {
-    const existing = [...this.invites.values()].find(
-      (candidate) =>
-        candidate.workspaceId === invite.workspaceId &&
-        candidate.email === invite.email &&
-        candidate.acceptedAt === null &&
-        candidate.revokedAt === null,
+  async updateWorkspaceMembership(
+    workspaceId: string,
+    userId: string,
+    patch: WorkspaceMembershipUpdate,
+  ): Promise<WorkspaceMembership | undefined> {
+    const index = this.memberships.findIndex(
+      (membership) => membership.workspaceId === workspaceId && membership.userId === userId,
     )
-    if (existing) return { outcome: 'EXISTING', invite: clone(existing) }
-    this.invites.set(invite.id, clone(invite))
-    return { outcome: 'CREATED', invite: clone(invite) }
+    if (index === -1) return undefined
+    const current = this.memberships[index]!
+    if (current.role === 'owner') return undefined
+    const updated: WorkspaceMembership = {
+      ...current,
+      ...(patch.role !== undefined ? { role: patch.role } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      joinedAt:
+        patch.status === 'active' && current.joinedAt === null
+          ? new Date().toISOString()
+          : current.joinedAt,
+    }
+    this.memberships[index] = updated
+    return { ...updated }
+  }
+
+  async removeWorkspaceMembership(workspaceId: string, userId: string): Promise<boolean> {
+    const index = this.memberships.findIndex(
+      (membership) => membership.workspaceId === workspaceId && membership.userId === userId,
+    )
+    if (index === -1 || this.memberships[index]!.role === 'owner') return false
+    this.memberships.splice(index, 1)
+    return true
+  }
+
+  async claimWorkspaceInvite(
+    invite: WorkspaceInviteInput,
+    maxMembers: number,
+  ): Promise<WorkspaceInviteClaimResult> {
+    return this.teamQueue(invite.workspaceId).enqueue(async () => {
+      const existing = [...this.invites.values()].find(
+        (candidate) =>
+          candidate.workspaceId === invite.workspaceId &&
+          candidate.email === invite.email &&
+          candidate.acceptedAt === null &&
+          candidate.revokedAt === null,
+      )
+      if (existing) {
+        Object.assign(existing, {
+          role: invite.role,
+          tokenHash: invite.tokenHash,
+          expiresAt: invite.expiresAt,
+          createdBy: invite.createdBy,
+          createdAt: invite.createdAt,
+        })
+        return { outcome: 'REPLACED', invite: clone(existing) }
+      }
+
+      const occupiedMembers = this.memberships.filter(
+        (membership) =>
+          membership.workspaceId === invite.workspaceId &&
+          (membership.status === 'active' || membership.status === 'suspended'),
+      ).length
+      const pendingInvites = [...this.invites.values()].filter(
+        (candidate) =>
+          candidate.workspaceId === invite.workspaceId &&
+          candidate.acceptedAt === null &&
+          candidate.revokedAt === null &&
+          candidate.expiresAt > invite.createdAt,
+      ).length
+      if (occupiedMembers + pendingInvites >= maxMembers) return { outcome: 'LIMIT_EXCEEDED' }
+
+      this.invites.set(invite.id, clone(invite))
+      return { outcome: 'CREATED', invite: clone(invite) }
+    })
   }
 
   async listWorkspaceInvites(workspaceId: string): Promise<WorkspaceInvite[]> {
@@ -442,27 +523,54 @@ export class MemoryTenantStore implements TenantStore {
     userId: string
     email: string
     at: string
-  }): Promise<WorkspaceInvite | undefined> {
+    maxMembers: number
+  }): Promise<WorkspaceInviteAcceptResult> {
     const invite = [...this.invites.values()].find(
-      (candidate) =>
-        candidate.tokenHash === input.tokenHash &&
-        candidate.email === input.email &&
-        candidate.acceptedAt === null &&
-        candidate.revokedAt === null &&
-        candidate.expiresAt > input.at,
+      (candidate) => candidate.tokenHash === input.tokenHash,
     )
-    if (!invite) return undefined
-    invite.acceptedAt = input.at
-    await this.addMembership({
-      workspaceId: invite.workspaceId,
-      userId: input.userId,
-      role: invite.role,
-      status: 'active',
-      invitedAt: invite.createdAt,
-      joinedAt: input.at,
-      createdAt: invite.createdAt,
+    if (!invite) return { outcome: 'NOT_FOUND' }
+
+    return this.teamQueue(invite.workspaceId).enqueue(async () => {
+      if (invite.revokedAt !== null) return { outcome: 'REVOKED' }
+      if (invite.acceptedAt !== null) return { outcome: 'ALREADY_ACCEPTED' }
+      if (invite.expiresAt <= input.at) return { outcome: 'EXPIRED' }
+      if (invite.email !== input.email) return { outcome: 'EMAIL_MISMATCH' }
+
+      const index = this.memberships.findIndex(
+        (membership) =>
+          membership.workspaceId === invite.workspaceId && membership.userId === input.userId,
+      )
+      const existing = index === -1 ? undefined : this.memberships[index]
+      if (existing && (existing.status === 'active' || existing.status === 'suspended'))
+        return { outcome: 'ALREADY_MEMBER' }
+
+      const occupiedMembers = this.memberships.filter(
+        (membership) =>
+          membership.workspaceId === invite.workspaceId &&
+          (membership.status === 'active' || membership.status === 'suspended'),
+      ).length
+      if (occupiedMembers >= input.maxMembers) return { outcome: 'LIMIT_EXCEEDED' }
+
+      invite.acceptedAt = input.at
+      const membership: WorkspaceMembership = {
+        id: existing?.id ?? `mem_${randomUUID()}`,
+        workspaceId: invite.workspaceId,
+        userId: input.userId,
+        role: invite.role,
+        status: 'active',
+        invitedAt: existing?.invitedAt ?? invite.createdAt,
+        joinedAt: existing?.joinedAt ?? input.at,
+        createdAt: existing?.createdAt ?? invite.createdAt,
+      }
+      if (index === -1) this.memberships.push(membership)
+      else this.memberships[index] = membership
+
+      return {
+        outcome: 'ACCEPTED',
+        invite: clone(invite),
+        membership: clone(membership),
+      }
     })
-    return clone(invite)
   }
 
   async revokeWorkspaceInvite(
