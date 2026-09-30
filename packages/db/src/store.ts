@@ -20,6 +20,7 @@ import {
   type TrialClaimResult,
   type TrialGrant,
   type Workspace,
+  type WorkspaceInvite,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
 } from '@aera/domain'
@@ -35,7 +36,7 @@ import {
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, inArray, isNull, lte, max, ne, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, inArray, isNull, lte, max, ne, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
 
@@ -57,6 +58,21 @@ function rejectCrossWorkspace(expected: string, actual: string) {
 type RecordRow = typeof s.canonicalRecords.$inferSelect
 type ConnectionRow = typeof s.connections.$inferSelect
 type IssueRow = typeof s.dataQualityIssues.$inferSelect
+
+function workspaceInvite(row: typeof s.workspaceInvites.$inferSelect): WorkspaceInvite {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    email: row.email,
+    role: row.role as WorkspaceInvite['role'],
+    tokenHash: row.tokenHash,
+    expiresAt: iso(row.expiresAt),
+    acceptedAt: isoOrNull(row.acceptedAt),
+    revokedAt: isoOrNull(row.revokedAt),
+    createdBy: row.createdBy,
+    createdAt: iso(row.createdAt),
+  }
+}
 
 function toConnection(row: ConnectionRow): Connection {
   return {
@@ -344,6 +360,102 @@ export class DrizzleTenantStore implements TenantStore {
       joinedAt: r.joinedAt,
       createdAt: r.createdAt,
     }))
+  }
+
+  async createWorkspaceInvite(invite): Promise<WorkspaceInvite> {
+    const [created] = await this.db
+      .insert(s.workspaceInvites)
+      .values(invite)
+      .onConflictDoNothing()
+      .returning()
+    if (created) return workspaceInvite(created)
+
+    const [existing] = await this.db
+      .select()
+      .from(s.workspaceInvites)
+      .where(
+        and(
+          eq(s.workspaceInvites.workspaceId, invite.workspaceId),
+          eq(s.workspaceInvites.email, invite.email),
+          isNull(s.workspaceInvites.acceptedAt),
+          isNull(s.workspaceInvites.revokedAt),
+        ),
+      )
+      .limit(1)
+    if (!existing) throw new Error('Workspace invite conflict could not be resolved')
+    return workspaceInvite(existing)
+  }
+
+  async listWorkspaceInvites(workspaceId: string): Promise<WorkspaceInvite[]> {
+    return (
+      await this.db
+        .select()
+        .from(s.workspaceInvites)
+        .where(eq(s.workspaceInvites.workspaceId, workspaceId))
+        .orderBy(desc(s.workspaceInvites.createdAt))
+    ).map(workspaceInvite)
+  }
+
+  async acceptWorkspaceInvite(input): Promise<WorkspaceInvite | undefined> {
+    return this.db.transaction(async (tx) => {
+      const [accepted] = await tx
+        .update(s.workspaceInvites)
+        .set({ acceptedAt: input.at })
+        .where(
+          and(
+            eq(s.workspaceInvites.tokenHash, input.tokenHash),
+            eq(s.workspaceInvites.email, input.email),
+            isNull(s.workspaceInvites.acceptedAt),
+            isNull(s.workspaceInvites.revokedAt),
+            gt(s.workspaceInvites.expiresAt, input.at),
+          ),
+        )
+        .returning()
+      if (!accepted) return undefined
+
+      await tx
+        .insert(s.workspaceMemberships)
+        .values({
+          id: `mem_${randomUUID()}`,
+          workspaceId: accepted.workspaceId,
+          userId: input.userId,
+          role: accepted.role,
+          status: 'active',
+          invitedAt: accepted.createdAt,
+          joinedAt: input.at,
+          createdAt: accepted.createdAt,
+        })
+        .onConflictDoUpdate({
+          target: [s.workspaceMemberships.workspaceId, s.workspaceMemberships.userId],
+          set: {
+            role: accepted.role,
+            status: 'active',
+            invitedAt: sql`coalesce(${s.workspaceMemberships.invitedAt}, excluded.invited_at)`,
+            joinedAt: sql`coalesce(${s.workspaceMemberships.joinedAt}, excluded.joined_at)`,
+          },
+        })
+      return workspaceInvite(accepted)
+    })
+  }
+
+  async revokeWorkspaceInvite(
+    workspaceId: string,
+    inviteId: string,
+    at: string,
+  ): Promise<boolean> {
+    const rows = await this.db
+      .update(s.workspaceInvites)
+      .set({ revokedAt: at })
+      .where(
+        and(
+          eq(s.workspaceInvites.id, inviteId),
+          eq(s.workspaceInvites.workspaceId, workspaceId),
+          isNull(s.workspaceInvites.acceptedAt),
+          isNull(s.workspaceInvites.revokedAt),
+        ),
+      )
+      .returning({ id: s.workspaceInvites.id })
+    return rows.length === 1
   }
 
   async claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult> {
