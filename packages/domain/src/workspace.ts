@@ -96,7 +96,7 @@ export type WorkspaceInviteClaimResult =
 
 export type WorkspaceInviteAcceptResult =
   | { outcome: 'ACCEPTED'; invite: WorkspaceInvite; membership: WorkspaceMembership }
-  | { outcome: 'NOT_FOUND' | 'EXPIRED' | 'ALREADY_ACCEPTED' | 'EMAIL_MISMATCH' }
+  | { outcome: 'NOT_FOUND' | 'EXPIRED' | 'ALREADY_ACCEPTED' | 'EMAIL_MISMATCH' | 'ALREADY_MEMBER' }
 
 
 /**
