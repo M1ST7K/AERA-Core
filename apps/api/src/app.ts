@@ -44,6 +44,8 @@ import type {
   AcceptWorkspaceInviteDto,
   CreateWorkspaceInviteDto,
   TeamDto,
+  UpdateWorkspaceMemberDto,
+  TeamMemberDto,
   WorkspaceInviteAcceptedDto,
   WorkspaceInviteCreatedDto,
   EmailChangeConfirmDto,
@@ -723,6 +725,20 @@ export function createApp(options: ApiOptions) {
 
   const businessConnectionLimit = async (repo: WorkspaceRepository): Promise<number> =>
     limit((await resolvedEntitlements(repo)).values, 'crm.integrations.max')
+
+  const teamMemberDto = async (
+    membership: Awaited<ReturnType<TenantStore['listWorkspaceMemberships']>>[number],
+  ): Promise<TeamMemberDto> => {
+    const user = await auth.store.getUser(membership.userId)
+    return {
+      userId: membership.userId,
+      email: user?.email ?? null,
+      displayName: user?.displayName ?? membership.userId,
+      role: membership.role,
+      status: membership.status,
+      joinedAt: membership.joinedAt,
+    }
+  }
 
   const integrationWriteAccess = async (repo: WorkspaceRepository): Promise<void> => {
     const onboarding = await resolvedOnboarding(repo)
@@ -1546,19 +1562,7 @@ export function createApp(options: ApiOptions) {
       store.listWorkspaceMemberships(workspaceId),
       store.listWorkspaceInvites(workspaceId),
     ])
-    const members = await Promise.all(
-      memberships.map(async (membership) => {
-        const user = await auth.store.getUser(membership.userId)
-        return {
-          userId: membership.userId,
-          email: user?.email ?? null,
-          displayName: user?.displayName ?? membership.userId,
-          role: membership.role,
-          status: membership.status,
-          joinedAt: membership.joinedAt,
-        }
-      }),
-    )
+    const members = await Promise.all(memberships.map(teamMemberDto))
     return c.json<TeamDto>({
       members,
       invites: invites
@@ -1577,13 +1581,15 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/workspaces/:workspaceId/team/invites', async (c) => {
-    const { repo } = await access(c, 'members.manage')
+    const { repo, role: actorRole } = await access(c, 'members.manage')
     const workspaceId = repo.workspaceId
     const body = (await jsonObject(c)) as CreateWorkspaceInviteDto & Record<string, unknown>
     const email = normalizeEmail(stringField(body, 'email', { max: 254 })!)
     const role = body['role']
     if (!isValidEmail(email) || (role !== 'admin' && role !== 'member'))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+    if (actorRole !== 'owner' && role === 'admin')
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
 
     const at = now()
     const atIso = at.toISOString()
@@ -1701,6 +1707,85 @@ export function createApp(options: ApiOptions) {
       targetId: c.req.param('inviteId'),
       at,
       details: {},
+    })
+    return c.body(null, 204)
+  })
+
+  app.patch('/workspaces/:workspaceId/team/members/:userId', async (c) => {
+    const { repo, role: actorRole } = await access(c, 'members.manage')
+    const actorUserId = c.get('userId')
+    const targetUserId = c.req.param('userId')
+    if (actorUserId === targetUserId)
+      throw new HttpError(409, 'SELF_MEMBERSHIP_MUTATION_DENIED', 'errors.billingConflict')
+
+    const target = (await store.listWorkspaceMemberships(repo.workspaceId)).find(
+      (membership) => membership.userId === targetUserId,
+    )
+    if (!target) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+    if (target.role === 'owner' || (actorRole !== 'owner' && target.role === 'admin'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+
+    const body = (await jsonObject(c)) as UpdateWorkspaceMemberDto & Record<string, unknown>
+    const nextRole = body['role']
+    const nextStatus = body['status']
+    if (
+      (nextRole !== undefined && nextRole !== 'admin' && nextRole !== 'member') ||
+      (nextStatus !== undefined && nextStatus !== 'active' && nextStatus !== 'suspended') ||
+      (nextRole === undefined && nextStatus === undefined)
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+    if (actorRole !== 'owner' && nextRole === 'admin')
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+
+    const updated = await store.updateWorkspaceMembership(repo.workspaceId, targetUserId, {
+      ...(nextRole !== undefined ? { role: nextRole } : {}),
+      ...(nextStatus !== undefined ? { status: nextStatus } : {}),
+    })
+    if (!updated) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+
+    const at = now().toISOString()
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: actorUserId,
+      action: 'TEAM_MEMBER_UPDATED',
+      targetType: 'workspace_membership',
+      targetId: updated.id,
+      at,
+      details: {
+        targetUserId,
+        previousRole: target.role,
+        role: updated.role,
+        previousStatus: target.status,
+        status: updated.status,
+      },
+    })
+    return c.json<TeamMemberDto>(await teamMemberDto(updated))
+  })
+
+  app.delete('/workspaces/:workspaceId/team/members/:userId', async (c) => {
+    const { repo, role: actorRole } = await access(c, 'members.manage')
+    const actorUserId = c.get('userId')
+    const targetUserId = c.req.param('userId')
+    if (actorUserId === targetUserId)
+      throw new HttpError(409, 'SELF_MEMBERSHIP_MUTATION_DENIED', 'errors.billingConflict')
+
+    const target = (await store.listWorkspaceMemberships(repo.workspaceId)).find(
+      (membership) => membership.userId === targetUserId,
+    )
+    if (!target) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+    if (target.role === 'owner' || (actorRole !== 'owner' && target.role === 'admin'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+
+    const removed = await store.removeWorkspaceMembership(repo.workspaceId, targetUserId)
+    if (!removed) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: actorUserId,
+      action: 'TEAM_MEMBER_REMOVED',
+      targetType: 'workspace_membership',
+      targetId: target.id,
+      at: now().toISOString(),
+      details: { targetUserId, role: target.role, status: target.status },
     })
     return c.body(null, 204)
   })
