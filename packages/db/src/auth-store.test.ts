@@ -28,12 +28,14 @@ describe('PostgreSQL auth store', () => {
       { email: 'pg-owner@example.com', password: 'long enough password', displayName: 'PG' },
       'desktop',
     )
+    expect(user.platformRole).toBe('USER')
     const restarted = serviceOver(new DrizzleAuthStore(pg.db))
     const login = await restarted.login(
       { email: 'pg-owner@example.com', password: 'long enough password' },
       'desktop',
     )
     expect(login.user.id).toBe(user.id)
+    expect(login.user.platformRole).toBe('USER')
     const restored = await restarted.refresh(session.refreshToken)
     expect((await restarted.resolveAccess(restored.accessToken)).userId).toBe(user.id)
   })
