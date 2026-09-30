@@ -10,7 +10,7 @@ import {
   useNavigate,
   useRouterState,
 } from '@tanstack/react-router'
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { getSessionState, logout, subscribeSession } from './api'
 import { useConnections, useEntitlements, useOnboarding } from './queries'
 import { OverviewPage } from './features/overview/Overview'
@@ -38,6 +38,59 @@ const ConnectionDetailPage = lazyRouteComponent(
   'ConnectionDetailPage',
 )
 const SettingsPage = lazyRouteComponent(() => import('./pages/Settings'), 'SettingsPage')
+const PricingPage = lazyRouteComponent(() => import('./pages/Pricing'), 'PricingPage')
+const BillingPage = lazyRouteComponent(() => import('./pages/Billing'), 'BillingPage')
+const BillingHistoryPage = lazyRouteComponent(
+  () => import('./pages/BillingHistory'),
+  'BillingHistoryPage',
+)
+const BillingResultPage = lazyRouteComponent(
+  () => import('./pages/BillingResult'),
+  'BillingResultPage',
+)
+
+function BillingOwnerGate({ children }: { children: ReactNode }) {
+  const { t } = useI18n()
+  const { workspace } = useWorkspace()
+  const navigate = useNavigate()
+
+  if (workspace.permissions.includes('billing.manage')) return children
+
+  return (
+    <div className="page">
+      <Card>
+        <EmptyState
+          title={t('billing.ownerOnly')}
+          action={
+            <button
+              type="button"
+              className="aera-button aera-button--secondary"
+              onClick={() => void navigate({ to: '/settings' })}
+            >
+              {t('nav.settings')}
+            </button>
+          }
+        />
+      </Card>
+    </div>
+  )
+}
+
+const BillingCenterRoute = () => (
+  <BillingOwnerGate>
+    <BillingPage />
+  </BillingOwnerGate>
+)
+const BillingHistoryRoute = () => (
+  <BillingOwnerGate>
+    <BillingHistoryPage />
+  </BillingOwnerGate>
+)
+const BillingResultRoute = () => (
+  <BillingOwnerGate>
+    <BillingResultPage />
+  </BillingOwnerGate>
+)
 
 const NAV = [
   { to: '/', key: 'nav.overview', icon: 'overview' },
@@ -105,9 +158,13 @@ function Layout() {
   const accessMode = entitlements.data?.accessMode
   const commercialBlocked = onboardingReady && accessMode === 'BLOCKED'
   const readOnly = onboardingReady && accessMode === 'READ_ONLY'
+  const billingAccessibleRoute =
+    pathname === '/pricing' ||
+    pathname.startsWith('/billing/result') ||
+    pathname.startsWith('/settings')
   const onboardingSafeRoute =
     pathname === '/integrations/new' ||
-    pathname === '/settings' ||
+    billingAccessibleRoute ||
     /^\/integrations\/[^/]+$/.test(pathname)
   const onboardingBlocked =
     !onboardingReady && (onboarding.isPending || !onboardingSafeRoute)
@@ -362,7 +419,7 @@ function Layout() {
               {t('access.readOnly')}
             </div>
           )}
-          {commercialBlocked && pathname !== '/settings' ? (
+          {commercialBlocked && !billingAccessibleRoute ? (
             <div className="boot-error">
               <Card>
                 <EmptyState
@@ -411,6 +468,14 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute, path: '/integrations', component: IntegrationsPage }),
   createRoute({ getParentRoute, path: '/integrations/new', component: SourceWizardPage }),
   connectionRoute,
+  createRoute({ getParentRoute, path: '/pricing', component: PricingPage }),
+  createRoute({ getParentRoute, path: '/billing/result', component: BillingResultRoute }),
+  createRoute({ getParentRoute, path: '/settings/billing', component: BillingCenterRoute }),
+  createRoute({
+    getParentRoute,
+    path: '/settings/billing/history',
+    component: BillingHistoryRoute,
+  }),
   createRoute({ getParentRoute, path: '/settings', component: SettingsPage }),
 ])
 
