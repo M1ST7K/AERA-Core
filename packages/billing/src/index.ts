@@ -189,17 +189,12 @@ export class BillingFoundationService {
     return persisted
   }
 
-  async activatePaidSubscription(input: {
+  async applyPaidConfiguration(input: {
     workspaceId: string
     planId: string
     planPriceId: string
     crmAddonPriceId: string | null
     extraCrmSlots: number
-    providerCustomerId: string | null
-    providerSubscriptionId: string | null
-    providerStateUpdatedAt: string
-    currentPeriodStart: string
-    currentPeriodEnd: string
     at: Date
   }) {
     const subscription = await this.repo.getSubscription(input.workspaceId)
@@ -230,15 +225,6 @@ export class BillingFoundationService {
     const updated: Subscription = {
       ...subscription,
       planId: plan.id,
-      status: 'ACTIVE',
-      currentPeriodStart: input.currentPeriodStart,
-      currentPeriodEnd: input.currentPeriodEnd,
-      cancelAtPeriodEnd: false,
-      canceledAt: null,
-      providerCustomerId: input.providerCustomerId ?? subscription.providerCustomerId,
-      providerSubscriptionId:
-        input.providerSubscriptionId ?? subscription.providerSubscriptionId,
-      providerStateUpdatedAt: input.providerStateUpdatedAt,
       updatedAt: input.at.toISOString(),
     }
     await this.repo.saveSubscription(updated)
@@ -269,6 +255,46 @@ export class BillingFoundationService {
     await this.saveItem(baseItem)
     const slots = await this.reconcileCrmSlots({ item: crmItem, at: input.at })
     return { subscription: updated, plan, planPrice, addonPrice, baseItem, crmItem, slots }
+  }
+
+  async activatePaidSubscription(input: {
+    workspaceId: string
+    planId: string
+    planPriceId: string
+    crmAddonPriceId: string | null
+    extraCrmSlots: number
+    providerCustomerId: string | null
+    providerSubscriptionId: string | null
+    providerStateUpdatedAt: string
+    currentPeriodStart: string
+    currentPeriodEnd: string
+    at: Date
+  }) {
+    const configured = await this.applyPaidConfiguration({
+      workspaceId: input.workspaceId,
+      planId: input.planId,
+      planPriceId: input.planPriceId,
+      crmAddonPriceId: input.crmAddonPriceId,
+      extraCrmSlots: input.extraCrmSlots,
+      at: input.at,
+    })
+
+    const updated: Subscription = {
+      ...configured.subscription,
+      status: 'ACTIVE',
+      currentPeriodStart: input.currentPeriodStart,
+      currentPeriodEnd: input.currentPeriodEnd,
+      cancelAtPeriodEnd: false,
+      canceledAt: null,
+      providerCustomerId:
+        input.providerCustomerId ?? configured.subscription.providerCustomerId,
+      providerSubscriptionId:
+        input.providerSubscriptionId ?? configured.subscription.providerSubscriptionId,
+      providerStateUpdatedAt: input.providerStateUpdatedAt,
+      updatedAt: input.at.toISOString(),
+    }
+    await this.repo.saveSubscription(updated)
+    return { ...configured, subscription: updated }
   }
 
   async paidConfiguration(workspaceId: string) {
