@@ -103,14 +103,18 @@ function Root() {
     return <VerificationRequiredScreen email={session.user.email} />
   const isOperator =
     session.user.platformRole === 'ADMIN' || session.user.platformRole === 'SUPPORT'
-  if (isOperator && isAdminHash(hash))
-    return (
-      <AdminPage
-        onExit={() => {
-          window.location.hash = '#/'
-        }}
-      />
-    )
+  if (isAdminHash(hash)) {
+    if (isOperator)
+      return (
+        <AdminPage
+          onExit={() => {
+            window.location.hash = '#/'
+          }}
+        />
+      )
+    window.location.replace('#/')
+    return <Spinner label={t('app.loading')} />
+  }
   return <WorkspaceGate user={session.user} />
 }
 
