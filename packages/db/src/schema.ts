@@ -361,6 +361,7 @@ export const notifications = pgTable(
     actionUrl: text('action_url'),
     dedupeKey: text('dedupe_key').notNull(),
     createdAt: tstz('created_at').notNull(),
+    inAppVisible: boolean('in_app_visible').notNull().default(true),
     readAt: tstz('read_at'),
     emailState: notificationEmailState('email_state').notNull().default('PENDING'),
     emailAttempts: integer('email_attempts').notNull().default(0),
