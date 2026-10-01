@@ -56,9 +56,7 @@ export type NotificationPreference = {
 }
 
 export interface NotificationRepository {
-  create(
-    notification: Notification,
-  ): Promise<{ notification: Notification; created: boolean }>
+  create(notification: Notification): Promise<{ notification: Notification; created: boolean }>
   get(notificationId: string): Promise<Notification | null>
   listForUser(
     userId: string,
@@ -113,15 +111,15 @@ export class NotificationPreferenceError extends Error {
 export class NotificationService {
   constructor(private readonly repo: NotificationRepository) {}
 
-  async emit(input: EmitNotificationInput): Promise<{ notification: Notification; created: boolean }> {
+  async emit(
+    input: EmitNotificationInput,
+  ): Promise<{ notification: Notification; created: boolean }> {
     const preference = await this.repo.getPreference(input.userId, input.type)
     const mandatory = notificationIsMandatory(input.type)
     const inAppEnabled =
-      mandatory ||
-      ((input.channels?.inApp ?? true) && preference?.inAppEnabled !== false)
+      mandatory || ((input.channels?.inApp ?? true) && preference?.inAppEnabled !== false)
     const emailEnabled =
-      mandatory ||
-      ((input.channels?.email ?? true) && preference?.emailEnabled !== false)
+      mandatory || ((input.channels?.email ?? true) && preference?.emailEnabled !== false)
 
     const notification: Notification = {
       id: input.id,
@@ -315,8 +313,7 @@ export class MemoryNotificationRepository implements NotificationRepository {
     return [...this.notifications.values()]
       .filter(
         (notification) =>
-          notification.userId === userId &&
-          (!options.unreadOnly || notification.readAt === null),
+          notification.userId === userId && (!options.unreadOnly || notification.readAt === null),
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, Math.max(1, Math.min(options.limit ?? 50, 100)))
@@ -417,7 +414,6 @@ export class MemoryNotificationRepository implements NotificationRepository {
     return true
   }
 }
-
 
 export type ResendNotificationConfig = {
   apiKey: string

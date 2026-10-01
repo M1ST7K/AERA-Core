@@ -138,12 +138,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
     const [existing] = await this.db
       .select({ id: s.notifications.id })
       .from(s.notifications)
-      .where(
-        and(
-          eq(s.notifications.id, notificationId),
-          eq(s.notifications.userId, userId),
-        ),
-      )
+      .where(and(eq(s.notifications.id, notificationId), eq(s.notifications.userId, userId)))
       .limit(1)
     return existing !== undefined
   }
@@ -165,10 +160,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
       .select()
       .from(s.notificationPreferences)
       .where(
-        and(
-          eq(s.notificationPreferences.userId, userId),
-          eq(s.notificationPreferences.type, type),
-        ),
+        and(eq(s.notificationPreferences.userId, userId), eq(s.notificationPreferences.type, type)),
       )
       .limit(1)
     return row ? toPreference(row) : null
@@ -216,10 +208,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
       .where(
         or(
           and(
-            or(
-              eq(s.notifications.emailState, 'PENDING'),
-              eq(s.notifications.emailState, 'FAILED'),
-            ),
+            or(eq(s.notifications.emailState, 'PENDING'), eq(s.notifications.emailState, 'FAILED')),
             lte(s.notifications.emailNextAttemptAt, input.now),
           ),
           and(
@@ -281,8 +270,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
         emailState: input.status,
         emailSentAt: input.status === 'SENT' ? input.at : null,
         emailLastError: input.error ?? null,
-        emailNextAttemptAt:
-          input.status === 'FAILED' ? (input.nextAttemptAt ?? null) : null,
+        emailNextAttemptAt: input.status === 'FAILED' ? (input.nextAttemptAt ?? null) : null,
         emailLeaseOwner: null,
         emailLeaseUntil: null,
       })

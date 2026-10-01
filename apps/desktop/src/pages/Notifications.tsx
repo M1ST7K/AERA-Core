@@ -54,11 +54,7 @@ export function NotificationsPage() {
     },
   })
   const updatePreference = useMutation({
-    mutationFn: (input: {
-      type: NotificationType
-      emailEnabled: boolean
-      inAppEnabled: boolean
-    }) =>
+    mutationFn: (input: { type: NotificationType; emailEnabled: boolean; inAppEnabled: boolean }) =>
       api.updateNotificationPreference(input.type, {
         emailEnabled: input.emailEnabled,
         inAppEnabled: input.inAppEnabled,
@@ -101,7 +97,9 @@ export function NotificationsPage() {
                 key={item.id}
                 className={`notification-row ${item.readAt ? '' : 'is-unread'}`}
               >
-                <div className={`notification-dot notification-dot--${item.severity.toLowerCase()}`} />
+                <div
+                  className={`notification-dot notification-dot--${item.severity.toLowerCase()}`}
+                />
                 <div className="notification-copy">
                   <div className="notification-meta">
                     <span>{TYPE_LABELS[item.type]}</span>
