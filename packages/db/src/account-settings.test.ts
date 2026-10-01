@@ -228,7 +228,6 @@ describe('account settings persistence', () => {
     ).toMatchObject({ status: 'deleted' })
   })
 
-
   it('returns a typed workspace absence', async () => {
     const tenants = new DrizzleTenantStore(pg.db)
     await expect(tenants.forWorkspace('missing_workspace')).rejects.toBeInstanceOf(
