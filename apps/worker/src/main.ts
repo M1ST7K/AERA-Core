@@ -67,7 +67,7 @@ if (production) {
           ? {
               email: user.email,
               firstName: user.firstName,
-              active: user.status === 'ACTIVE' && !user.disabledAt,
+              status: user.status,
             }
           : null
       },
