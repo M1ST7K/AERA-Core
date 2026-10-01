@@ -1,5 +1,6 @@
 import { MemoryAuthDelivery } from '@aera/auth'
 import type { NotificationListDto, NotificationPreferencesDto } from '@aera/contracts'
+import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 
