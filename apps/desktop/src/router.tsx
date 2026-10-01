@@ -10,8 +10,9 @@ import {
   useNavigate,
   useRouterState,
 } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
-import { getSessionState, logout, subscribeSession } from './api'
+import { api, getSessionState, logout, subscribeSession } from './api'
 import { useConnections, useEntitlements, useOnboarding } from './queries'
 import { OverviewPage } from './features/overview/Overview'
 import { PERIOD_OPTIONS, useWorkspace, type PeriodDays } from './state'
@@ -38,6 +39,10 @@ const ConnectionDetailPage = lazyRouteComponent(
   'ConnectionDetailPage',
 )
 const SettingsPage = lazyRouteComponent(() => import('./pages/Settings'), 'SettingsPage')
+const NotificationsPage = lazyRouteComponent(
+  () => import('./pages/Notifications'),
+  'NotificationsPage',
+)
 const ProfileSettingsPage = lazyRouteComponent(
   () => import('./pages/ProfileSettings'),
   'ProfileSettingsPage',
@@ -169,6 +174,12 @@ function Layout() {
   const connections = useConnections()
   const onboarding = useOnboarding()
   const entitlements = useEntitlements()
+  const notificationSummary = useQuery({
+    queryKey: ['notifications-shell'],
+    queryFn: () => api.notifications({ unreadOnly: true, limit: 1 }),
+    staleTime: 15_000,
+    refetchInterval: 60_000,
+  })
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const onboardingReady = workspace.isDemo || onboarding.data?.currentStep === 'READY'
   const accessMode = entitlements.data?.accessMode
@@ -176,6 +187,7 @@ function Layout() {
   const readOnly = onboardingReady && accessMode === 'READ_ONLY'
   const billingAccessibleRoute =
     pathname === '/pricing' ||
+    pathname === '/notifications' ||
     pathname.startsWith('/billing/result') ||
     pathname.startsWith('/settings')
   const onboardingSafeRoute =
@@ -408,6 +420,22 @@ function Layout() {
               ))}
             </select>
           </label>
+          <Link
+            to="/notifications"
+            className="topbar-notifications"
+            aria-label="Уведомления"
+            title="Уведомления"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z" />
+              <path d="M10 21h4" />
+            </svg>
+            {(notificationSummary.data?.unreadCount ?? 0) > 0 && (
+              <span className="topbar-notifications__badge">
+                {Math.min(notificationSummary.data!.unreadCount, 99)}
+              </span>
+            )}
+          </Link>
           <div className="topbar-profile">
             <div className="topbar-profile__avatar">{userName.slice(0, 1).toUpperCase()}</div>
             <div className="topbar-profile__copy">
@@ -497,6 +525,7 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute, path: '/integrations', component: IntegrationsPage }),
   createRoute({ getParentRoute, path: '/integrations/new', component: SourceWizardPage }),
   connectionRoute,
+  createRoute({ getParentRoute, path: '/notifications', component: NotificationsPage }),
   createRoute({ getParentRoute, path: '/pricing', component: PricingPage }),
   createRoute({ getParentRoute, path: '/billing/result', component: BillingResultRoute }),
   createRoute({ getParentRoute, path: '/settings/profile', component: ProfileSettingsPage }),
