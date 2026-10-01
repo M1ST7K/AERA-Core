@@ -15,6 +15,7 @@ CREATE TABLE "notifications" (
   "action_url" text,
   "dedupe_key" text NOT NULL,
   "created_at" timestamp with time zone NOT NULL,
+  "in_app_visible" boolean DEFAULT true NOT NULL,
   "read_at" timestamp with time zone,
   "email_state" "notification_email_state" DEFAULT 'PENDING' NOT NULL,
   "email_attempts" integer DEFAULT 0 NOT NULL,
