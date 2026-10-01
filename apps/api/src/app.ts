@@ -618,7 +618,10 @@ export function createApp(options: ApiOptions) {
 
   const adminMutableWorkspace = async (
     workspaceId: string,
-  ): Promise<{ repo: WorkspaceRepository; workspace: Awaited<ReturnType<WorkspaceRepository['getWorkspace']>> }> => {
+  ): Promise<{
+    repo: WorkspaceRepository
+    workspace: Awaited<ReturnType<WorkspaceRepository['getWorkspace']>>
+  }> => {
     const repo = await adminWorkspaceRepo(workspaceId)
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') === 'deleted')
