@@ -544,6 +544,24 @@ describe('platform admin HTTP boundary', () => {
       status: 'deleted',
     })
 
+    const deletedGrant = await boot.app.request(
+      '/v1/admin/workspaces/ws_deleted_admin/entitlements/temporary',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          key: 'exports.enabled',
+          value: true,
+          endsAt: '2026-10-10T10:00:00.000Z',
+          reason: 'Attempt to mutate deleted workspace',
+        }),
+      },
+    )
+    expect(deletedGrant.status).toBe(409)
+    expect(await deletedGrant.json()).toMatchObject({
+      error: { code: 'DELETED_WORKSPACE_IMMUTABLE' },
+    })
+
     const fractional = await boot.app.request(
       '/v1/admin/workspaces/ws_deleted_admin/entitlements/temporary',
       {
