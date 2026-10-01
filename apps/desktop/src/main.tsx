@@ -87,6 +87,9 @@ function subscribeHash(listener: () => void): () => void {
 
 const hashSnapshot = () => window.location.hash
 
+const isAdminHash = (hash: string) =>
+  hash === '#/admin' || hash.startsWith('#/admin?') || hash.startsWith('#/admin#')
+
 function Root() {
   const { t } = useI18n()
   const session = useSyncExternalStore(subscribeSession, getSessionState)
@@ -100,7 +103,7 @@ function Root() {
     return <VerificationRequiredScreen email={session.user.email} />
   const isOperator =
     session.user.platformRole === 'ADMIN' || session.user.platformRole === 'SUPPORT'
-  if (isOperator && hash.startsWith('#/admin'))
+  if (isOperator && isAdminHash(hash))
     return <AdminPage onExit={() => { window.location.hash = '#/' }} />
   return <WorkspaceGate user={session.user} />
 }
