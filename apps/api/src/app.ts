@@ -101,6 +101,7 @@ import {
 import {
   EntitlementDeniedError,
   EntitlementService,
+  ManualEntitlementReductionError,
   MemoryEntitlementRepository,
   limit,
   requireEnabled,
@@ -517,8 +518,16 @@ export function createApp(options: ApiOptions) {
                     'errors.billingConflict',
                   )
                 : err
+    const entitlementHttp =
+      paymentHttp instanceof ManualEntitlementReductionError
+        ? new HttpError(
+            409,
+            'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED',
+            'errors.billingConflict',
+          )
+        : paymentHttp
     const translated =
-      paymentHttp instanceof EntitlementDeniedError
+      entitlementHttp instanceof EntitlementDeniedError
         ? new HttpError(
             paymentHttp.code === 'LIMIT_EXCEEDED' ? 409 : 403,
             paymentHttp.code,
@@ -526,7 +535,7 @@ export function createApp(options: ApiOptions) {
               ? 'errors.entitlementExceeded'
               : 'errors.forbidden',
           )
-        : paymentHttp
+        : entitlementHttp
     const http = translated instanceof AuthError ? httpErrorFromAuth(translated) : translated
     if (http instanceof HttpError) {
       return c.json<ApiErrorDto>(
