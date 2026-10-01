@@ -2303,6 +2303,27 @@ export function createApp(options: ApiOptions) {
         replaced: claim.outcome === 'REPLACED',
       },
     })
+    if (existingUser) {
+      try {
+        await notifications.emit({
+          id: `ntf_${randomUUID()}`,
+          userId: existingUser.id,
+          workspaceId,
+          type: 'INVITATION',
+          severity: 'INFO',
+          title: `Приглашение в ${workspace.name}`,
+          body: `Вас пригласили в рабочее пространство ${workspace.name}. Ссылка для принятия приглашения отправлена на email.`,
+          dedupeKey: `workspace-invite:${claim.invite.id}`,
+          createdAt: atIso,
+          channels: { email: false, inApp: true },
+        })
+      } catch (error) {
+        console.error(
+          `[api] ${c.get('requestId')} invitation notification enqueue failed`,
+          error instanceof Error ? error.name : 'unknown',
+        )
+      }
+    }
     return c.json<WorkspaceInviteCreatedDto>(
       {
         invite: {
