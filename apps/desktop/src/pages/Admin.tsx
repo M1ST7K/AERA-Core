@@ -501,7 +501,7 @@ function WorkspaceDetail({
   )
 }
 
-export function AdminPage({ onExit }: { onExit: () => void }) {
+export function AdminPage({ onExit }: { onExit?: () => void }) {
   const session = getSessionState()
   const role =
     session.status === 'signed_in' || session.status === 'verification_required'
@@ -559,8 +559,14 @@ export function AdminPage({ onExit }: { onExit: () => void }) {
         </div>
         <button type="button" className="admin-nav-button is-active" onClick={() => setSelected(null)}>Поиск</button>
         <div className="admin-sidebar-foot">
-          <button type="button" className="admin-nav-button" onClick={onExit}>← В продукт</button>
-          <button type="button" className="admin-nav-button" onClick={() => void logout()}>Выйти</button>
+          {onExit && (
+            <button type="button" className="admin-nav-button" onClick={onExit}>
+              ← В продукт
+            </button>
+          )}
+          <button type="button" className="admin-nav-button" onClick={() => void logout()}>
+            Выйти
+          </button>
         </div>
       </aside>
 
