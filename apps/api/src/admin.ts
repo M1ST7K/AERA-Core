@@ -338,11 +338,18 @@ export class AdminReadService {
         repo.listAudit(),
       ])
 
+    const owner = memberships.find(
+      (membership) => membership.role === 'owner' && membership.status === 'active',
+    )
+    const priorOwnerTrial =
+      !grant && owner ? await this.tenants.getTrialGrantForUser(owner.userId) : undefined
     const trialStatus: TrialStatus = grant
       ? Date.parse(grant.endsAt) > at.getTime()
         ? 'TRIALING'
         : 'EXPIRED'
-      : 'NOT_STARTED'
+      : !owner || priorOwnerTrial
+        ? 'INELIGIBLE'
+        : 'NOT_STARTED'
     const resolved = await this.entitlements.resolve({
       workspace,
       trialStatus,
