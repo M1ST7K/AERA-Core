@@ -38,13 +38,19 @@ export function NotificationsPage() {
   const markRead = useMutation({
     mutationFn: (id: string) => api.markNotificationRead(id),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ['notifications'] })
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['notifications'] }),
+        client.invalidateQueries({ queryKey: ['notifications-shell'] }),
+      ])
     },
   })
   const markAll = useMutation({
     mutationFn: () => api.markAllNotificationsRead(),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ['notifications'] })
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['notifications'] }),
+        client.invalidateQueries({ queryKey: ['notifications-shell'] }),
+      ])
     },
   })
   const updatePreference = useMutation({
