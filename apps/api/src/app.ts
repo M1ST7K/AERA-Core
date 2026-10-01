@@ -560,7 +560,7 @@ export function createApp(options: ApiOptions) {
               ? 'errors.entitlementExceeded'
               : 'errors.forbidden',
           )
-        : paymentHttp
+        : notificationHttp
     const http = translated instanceof AuthError ? httpErrorFromAuth(translated) : translated
     if (http instanceof HttpError) {
       return c.json<ApiErrorDto>(
