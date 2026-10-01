@@ -97,6 +97,10 @@ export type EmitNotificationInput = {
   actionUrl?: string | null
   dedupeKey: string
   createdAt: string
+  channels?: {
+    email?: boolean
+    inApp?: boolean
+  }
 }
 
 export class NotificationPreferenceError extends Error {
@@ -112,8 +116,12 @@ export class NotificationService {
   async emit(input: EmitNotificationInput): Promise<{ notification: Notification; created: boolean }> {
     const preference = await this.repo.getPreference(input.userId, input.type)
     const mandatory = notificationIsMandatory(input.type)
-    const inAppEnabled = mandatory || preference?.inAppEnabled !== false
-    const emailEnabled = mandatory || preference?.emailEnabled !== false
+    const inAppEnabled =
+      mandatory ||
+      ((input.channels?.inApp ?? true) && preference?.inAppEnabled !== false)
+    const emailEnabled =
+      mandatory ||
+      ((input.channels?.email ?? true) && preference?.emailEnabled !== false)
 
     const notification: Notification = {
       id: input.id,
@@ -407,5 +415,66 @@ export class MemoryNotificationRepository implements NotificationRepository {
     notification.emailLeaseOwner = null
     notification.emailLeaseUntil = null
     return true
+  }
+}
+
+
+export type ResendNotificationConfig = {
+  apiKey: string
+  from: string
+  publicAppUrl: string
+}
+
+function escapeNotificationHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#039;')
+}
+
+export class ResendNotificationEmailDelivery implements NotificationEmailDelivery {
+  constructor(
+    private readonly config: ResendNotificationConfig,
+    private readonly doFetch: typeof fetch = globalThis.fetch.bind(globalThis),
+  ) {}
+
+  async send(message: NotificationEmailMessage): Promise<void> {
+    const actionUrl = message.actionUrl
+      ? new URL(message.actionUrl, this.config.publicAppUrl).toString()
+      : null
+    const actionHtml = actionUrl
+      ? `<p><a href="${escapeNotificationHtml(actionUrl)}">Открыть AERA</a></p>`
+      : ''
+    const actionText = actionUrl ? `\n\nОткрыть AERA: ${actionUrl}` : ''
+    const response = await this.doFetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${this.config.apiKey}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: this.config.from,
+        to: [message.email],
+        subject: message.title,
+        html: `<p>Здравствуйте, ${escapeNotificationHtml(message.firstName)}.</p><p>${escapeNotificationHtml(message.body)}</p>${actionHtml}`,
+        text: `Здравствуйте, ${message.firstName}.\n\n${message.body}${actionText}`,
+        tags: [
+          { name: 'category', value: 'product_notification' },
+          { name: 'notification_type', value: message.type.toLowerCase() },
+        ],
+      }),
+    })
+    if (!response.ok)
+      throw new Error(`Notification email delivery failed with status ${response.status}`)
+  }
+}
+
+export class MemoryNotificationEmailDelivery implements NotificationEmailDelivery {
+  readonly messages: NotificationEmailMessage[] = []
+
+  async send(message: NotificationEmailMessage): Promise<void> {
+    this.messages.push(structuredClone(message))
   }
 }
