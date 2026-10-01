@@ -1401,7 +1401,6 @@ describe('payment lifecycle', () => {
     })
   })
 
-
   it('replays only a durable FAILED webhook and enforces workspace ownership', async () => {
     const fixture = setup()
     await startTrial(fixture.billing)
@@ -1459,8 +1458,11 @@ describe('payment lifecycle', () => {
       ),
     ])
     const retryWinners = concurrentRetries.filter(
-      (result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof fixture.payments.retryWebhook>>> =>
-        result.status === 'fulfilled',
+      (
+        result,
+      ): result is PromiseFulfilledResult<
+        Awaited<ReturnType<typeof fixture.payments.retryWebhook>>
+      > => result.status === 'fulfilled',
     )
     const retryLosers = concurrentRetries.filter(
       (result): result is PromiseRejectedResult => result.status === 'rejected',
