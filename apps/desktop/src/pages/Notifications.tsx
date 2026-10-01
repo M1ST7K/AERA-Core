@@ -1,8 +1,10 @@
-import type { NotificationPreferenceDto, NotificationType } from '@aera/contracts'
+import type { NotificationPreferenceDto } from '@aera/contracts'
 import { Card, EmptyState, Spinner } from '@aera/ui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api'
 import { PageHeader } from './common'
+
+type NotificationType = NotificationPreferenceDto['type']
 
 const TYPE_LABELS: Record<NotificationType, string> = {
   TRIAL_ENDING: 'Пробный период',
