@@ -37,6 +37,7 @@ export type Notification = {
   actionUrl: string | null
   dedupeKey: string
   createdAt: string
+  inAppVisible: boolean
   readAt: string | null
   emailState: NotificationEmailState
   emailAttempts: number
@@ -101,6 +102,26 @@ export type EmitNotificationInput = {
   }
 }
 
+export class NotificationValidationError extends Error {
+  constructor(readonly code: 'INVALID_ACTION_URL') {
+    super(code)
+    this.name = 'NotificationValidationError'
+  }
+}
+
+function internalActionUrl(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) return null
+  const trimmed = value.trim()
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    /[\u0000-\u001f\u007f]/u.test(trimmed)
+  )
+    throw new NotificationValidationError('INVALID_ACTION_URL')
+  return trimmed.slice(0, 1_000)
+}
+
 export class NotificationPreferenceError extends Error {
   constructor(readonly code: 'MANDATORY_NOTIFICATION') {
     super(code)
@@ -129,9 +150,10 @@ export class NotificationService {
       severity: input.severity,
       title: input.title.slice(0, 180),
       body: input.body.slice(0, 4_000),
-      actionUrl: input.actionUrl?.slice(0, 1_000) ?? null,
+      actionUrl: internalActionUrl(input.actionUrl),
       dedupeKey: input.dedupeKey.slice(0, 300),
       createdAt: input.createdAt,
+      inAppVisible: inAppEnabled,
       readAt: inAppEnabled ? null : input.createdAt,
       emailState: emailEnabled ? 'PENDING' : 'SKIPPED',
       emailAttempts: 0,
@@ -322,13 +344,16 @@ export class MemoryNotificationRepository implements NotificationRepository {
 
   async unreadCount(userId: string): Promise<number> {
     return [...this.notifications.values()].filter(
-      (notification) => notification.userId === userId && notification.readAt === null,
+      (notification) =>
+        notification.userId === userId &&
+        notification.inAppVisible &&
+        notification.readAt === null,
     ).length
   }
 
   async markRead(userId: string, notificationId: string, at: string): Promise<boolean> {
     const notification = this.notifications.get(notificationId)
-    if (!notification || notification.userId !== userId) return false
+    if (!notification || notification.userId !== userId || !notification.inAppVisible) return false
     notification.readAt ??= at
     return true
   }
@@ -336,7 +361,11 @@ export class MemoryNotificationRepository implements NotificationRepository {
   async markAllRead(userId: string, at: string): Promise<number> {
     let count = 0
     for (const notification of this.notifications.values()) {
-      if (notification.userId === userId && notification.readAt === null) {
+      if (
+        notification.userId === userId &&
+        notification.inAppVisible &&
+        notification.readAt === null
+      ) {
         notification.readAt = at
         count += 1
       }
