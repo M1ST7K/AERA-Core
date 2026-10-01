@@ -37,6 +37,7 @@ export type Notification = {
   actionUrl: string | null
   dedupeKey: string
   createdAt: string
+  inAppVisible: boolean
   readAt: string | null
   emailState: NotificationEmailState
   emailAttempts: number
@@ -134,7 +135,8 @@ export class NotificationService {
       actionUrl: input.actionUrl?.slice(0, 1_000) ?? null,
       dedupeKey: input.dedupeKey.slice(0, 300),
       createdAt: input.createdAt,
-      readAt: inAppEnabled ? null : input.createdAt,
+      inAppVisible: inAppEnabled,
+      readAt: null,
       emailState: emailEnabled ? 'PENDING' : 'SKIPPED',
       emailAttempts: 0,
       emailLastError: null,
@@ -316,6 +318,7 @@ export class MemoryNotificationRepository implements NotificationRepository {
       .filter(
         (notification) =>
           notification.userId === userId &&
+          notification.inAppVisible &&
           (!options.unreadOnly || notification.readAt === null),
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -325,13 +328,16 @@ export class MemoryNotificationRepository implements NotificationRepository {
 
   async unreadCount(userId: string): Promise<number> {
     return [...this.notifications.values()].filter(
-      (notification) => notification.userId === userId && notification.readAt === null,
+      (notification) =>
+        notification.userId === userId &&
+        notification.inAppVisible &&
+        notification.readAt === null,
     ).length
   }
 
   async markRead(userId: string, notificationId: string, at: string): Promise<boolean> {
     const notification = this.notifications.get(notificationId)
-    if (!notification || notification.userId !== userId) return false
+    if (!notification || notification.userId !== userId || !notification.inAppVisible) return false
     notification.readAt ??= at
     return true
   }
@@ -339,7 +345,11 @@ export class MemoryNotificationRepository implements NotificationRepository {
   async markAllRead(userId: string, at: string): Promise<number> {
     let count = 0
     for (const notification of this.notifications.values()) {
-      if (notification.userId === userId && notification.readAt === null) {
+      if (
+        notification.userId === userId &&
+        notification.inAppVisible &&
+        notification.readAt === null
+      ) {
         notification.readAt = at
         count += 1
       }
