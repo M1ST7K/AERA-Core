@@ -68,6 +68,9 @@ import type {
   HealthDto,
   InsightsDto,
   MeDto,
+  NotificationListDto,
+  NotificationPreferencesDto,
+  UpdateNotificationPreferenceDto,
   OnboardingProgressDto,
   PricingCatalogDto,
   RegistrationResultDto,
@@ -108,6 +111,15 @@ import {
   requireWriteAccess,
 } from '@aera/entitlements'
 import { WorkspaceNotFoundError, enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
+import {
+  MemoryNotificationRepository,
+  NOTIFICATION_TYPES,
+  NotificationPreferenceError,
+  NotificationService,
+  notificationIsMandatory,
+  type Notification,
+  type NotificationType,
+} from '@aera/notifications'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import { Hono, type Context } from 'hono'
@@ -297,6 +309,8 @@ export type ApiOptions = {
   entitlements?: EntitlementService
   /** Payment lifecycle; production may deliberately use an unconfigured provider adapter. */
   payments?: PaymentService
+  /** Durable user notification authority. */
+  notifications?: NotificationService
   /** Trusted application result page. The client never supplies provider return URLs. */
   billingResultUrl?: string
   /** One-time plaintext invite tokens cross only this delivery boundary. */
@@ -360,6 +374,20 @@ function userDto(user: AuthUser) {
     emailVerifiedAt: user.emailVerifiedAt,
     status: user.status,
     platformRole: user.platformRole ?? 'USER',
+  } as const
+}
+
+function notificationDto(notification: Notification) {
+  return {
+    id: notification.id,
+    workspaceId: notification.workspaceId,
+    type: notification.type,
+    severity: notification.severity,
+    title: notification.title,
+    body: notification.body,
+    actionUrl: notification.actionUrl,
+    createdAt: notification.createdAt,
+    readAt: notification.readAt,
   } as const
 }
 
@@ -434,6 +462,8 @@ export function createApp(options: ApiOptions) {
         webhook: () => `payment_webhook_${randomUUID()}`,
       },
     )
+  const notifications =
+    options.notifications ?? new NotificationService(new MemoryNotificationRepository())
   const authContext = (c: Context<Env>) =>
     authRequestContext(c, auth.hashIdentifier.bind(auth), options.webProxyKey, now)
   const store: TenantStore = options.runtime.store
@@ -517,12 +547,16 @@ export function createApp(options: ApiOptions) {
                     'errors.billingConflict',
                   )
                 : err
+    const notificationHttp =
+      paymentHttp instanceof NotificationPreferenceError
+        ? new HttpError(409, paymentHttp.code, 'errors.validation')
+        : paymentHttp
     const translated =
-      paymentHttp instanceof EntitlementDeniedError
+      notificationHttp instanceof EntitlementDeniedError
         ? new HttpError(
-            paymentHttp.code === 'LIMIT_EXCEEDED' ? 409 : 403,
-            paymentHttp.code,
-            paymentHttp.code === 'LIMIT_EXCEEDED'
+            notificationHttp.code === 'LIMIT_EXCEEDED' ? 409 : 403,
+            notificationHttp.code,
+            notificationHttp.code === 'LIMIT_EXCEEDED'
               ? 'errors.entitlementExceeded'
               : 'errors.forbidden',
           )
@@ -1748,6 +1782,102 @@ export function createApp(options: ApiOptions) {
       authContext(c),
     )
     return c.json<UserDto>(userDto(user))
+  })
+
+  app.get('/notifications', async (c) => {
+    const userId = await requireUser(c)
+    const unreadRaw = c.req.query('unreadOnly')
+    const unreadOnly =
+      unreadRaw === undefined || unreadRaw === 'false'
+        ? false
+        : unreadRaw === 'true'
+          ? true
+          : null
+    const limitRaw = c.req.query('limit')
+    const requestedLimit = limitRaw === undefined ? 50 : Number(limitRaw)
+    if (
+      unreadOnly === null ||
+      !Number.isInteger(requestedLimit) ||
+      requestedLimit < 1 ||
+      requestedLimit > 100
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+
+    const [items, unreadCount] = await Promise.all([
+      notifications.listForUser(userId, { unreadOnly, limit: requestedLimit }),
+      notifications.unreadCount(userId),
+    ])
+    return c.json<NotificationListDto>({
+      items: items.map(notificationDto),
+      unreadCount,
+    })
+  })
+
+  app.post('/notifications/:notificationId/read', async (c) => {
+    const userId = await requireUser(c)
+    const marked = await notifications.markRead(
+      userId,
+      c.req.param('notificationId'),
+      now().toISOString(),
+    )
+    if (!marked) throw new HttpError(404, 'NOTIFICATION_NOT_FOUND', 'errors.notFound')
+    return c.body(null, 204)
+  })
+
+  app.post('/notifications/read-all', async (c) => {
+    const userId = await requireUser(c)
+    await notifications.markAllRead(userId, now().toISOString())
+    return c.body(null, 204)
+  })
+
+  app.get('/notifications/preferences', async (c) => {
+    const userId = await requireUser(c)
+    const saved = new Map(
+      (await notifications.listPreferences(userId)).map((preference) => [
+        preference.type,
+        preference,
+      ]),
+    )
+    return c.json<NotificationPreferencesDto>({
+      items: NOTIFICATION_TYPES.map((type) => {
+        const preference = saved.get(type)
+        return {
+          type,
+          emailEnabled: notificationIsMandatory(type)
+            ? true
+            : (preference?.emailEnabled ?? true),
+          inAppEnabled: notificationIsMandatory(type)
+            ? true
+            : (preference?.inAppEnabled ?? true),
+          mandatory: notificationIsMandatory(type),
+        }
+      }),
+    })
+  })
+
+  app.patch('/notifications/preferences/:type', async (c) => {
+    const userId = await requireUser(c)
+    const type = c.req.param('type') as NotificationType
+    if (!(NOTIFICATION_TYPES as readonly string[]).includes(type))
+      throw new HttpError(404, 'NOTIFICATION_TYPE_NOT_FOUND', 'errors.notFound')
+    const body = (await jsonObject(c)) as UpdateNotificationPreferenceDto &
+      Record<string, unknown>
+    const emailEnabled = body['emailEnabled']
+    const inAppEnabled = body['inAppEnabled']
+    if (typeof emailEnabled !== 'boolean' || typeof inAppEnabled !== 'boolean')
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+    const preference = await notifications.setPreference(
+      userId,
+      type,
+      { emailEnabled, inAppEnabled },
+      now().toISOString(),
+    )
+    return c.json({
+      type,
+      emailEnabled: preference.emailEnabled,
+      inAppEnabled: preference.inAppEnabled,
+      mandatory: notificationIsMandatory(type),
+    })
   })
 
   app.get('/me', async (c) => {
