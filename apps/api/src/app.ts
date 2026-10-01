@@ -529,9 +529,9 @@ export function createApp(options: ApiOptions) {
     const translated =
       entitlementHttp instanceof EntitlementDeniedError
         ? new HttpError(
-            paymentHttp.code === 'LIMIT_EXCEEDED' ? 409 : 403,
-            paymentHttp.code,
-            paymentHttp.code === 'LIMIT_EXCEEDED'
+            entitlementHttp.code === 'LIMIT_EXCEEDED' ? 409 : 403,
+            entitlementHttp.code,
+            entitlementHttp.code === 'LIMIT_EXCEEDED'
               ? 'errors.entitlementExceeded'
               : 'errors.forbidden',
           )
