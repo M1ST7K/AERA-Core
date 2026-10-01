@@ -314,7 +314,7 @@ export type AdminWorkspaceDetailDto = {
     status: 'RECEIVED' | 'PROCESSED' | 'FAILED' | 'IGNORED'
     receivedAt: string
     processedAt: string | null
-    error: string | null
+    errorCode: string | null
     attempts: number
   }>
   audit: AdminAuditEntryDto[]
