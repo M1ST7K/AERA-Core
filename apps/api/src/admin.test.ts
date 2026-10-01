@@ -501,7 +501,6 @@ describe('platform admin HTTP boundary', () => {
     )
   })
 
-
   it('rejects deleted workspace resurrection and fractional capacity grants', async () => {
     const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const adminSession = (await (
@@ -540,7 +539,9 @@ describe('platform admin HTTP boundary', () => {
     expect(await resurrect.json()).toMatchObject({
       error: { code: 'DELETED_WORKSPACE_IMMUTABLE' },
     })
-    expect((await boot.runtime.store.forWorkspace('ws_deleted_admin')).getWorkspace()).resolves.toMatchObject({
+    expect(
+      (await boot.runtime.store.forWorkspace('ws_deleted_admin')).getWorkspace(),
+    ).resolves.toMatchObject({
       status: 'deleted',
     })
 
@@ -580,7 +581,6 @@ describe('platform admin HTTP boundary', () => {
       error: { code: 'VALIDATION_FAILED' },
     })
   })
-
 
   it('redacts arbitrary stored webhook error text from support read models', async () => {
     const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
@@ -644,12 +644,13 @@ describe('platform admin HTTP boundary', () => {
       { headers: { authorization: `Bearer ${adminSession.accessToken}` } },
     )
     expect(response.status).toBe(200)
-    const body = (await response.json()) as { audit: Array<{ id: string; details: Record<string, unknown> }> }
+    const body = (await response.json()) as {
+      audit: Array<{ id: string; details: Record<string, unknown> }>
+    }
     const entry = body.audit.find((candidate) => candidate.id === 'aud_admin_redaction')
     expect(entry?.details).toEqual({ reason: 'safe support context' })
     expect(JSON.stringify(body)).not.toContain('must-not-leak')
   })
-
 
   it('rejects temporary entitlement reductions', async () => {
     const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
