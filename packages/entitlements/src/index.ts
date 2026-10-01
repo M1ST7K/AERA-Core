@@ -249,13 +249,17 @@ export class MemoryEntitlementRepository implements EntitlementRepository {
       const at = new Date(grant.startsAt)
       const active = [...this.grants.values()].filter(
         (candidate) =>
-          candidate.id !== grant.id &&
           candidate.workspaceId === grant.workspaceId &&
           candidate.key === grant.key &&
           candidate.sourceType === 'MANUAL' &&
           grantIsActive(candidate, at),
       )
       if (
+        active.some(
+          (candidate) =>
+            candidate.sourceId !== grant.sourceId &&
+            Date.parse(candidate.startsAt) === Date.parse(grant.startsAt),
+        ) ||
         (typeof grant.value === 'boolean' &&
           grant.value === false &&
           active.some((candidate) => candidate.value === true)) ||
