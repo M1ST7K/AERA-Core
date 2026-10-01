@@ -137,6 +137,24 @@ export const syncJobState = pgEnum('sync_job_state', [
   'cancelled',
 ])
 export const dqSeverity = pgEnum('dq_severity', ['critical', 'high', 'medium', 'low', 'info'])
+export const notificationType = pgEnum('notification_type', [
+  'TRIAL_ENDING',
+  'PAYMENT_FAILED',
+  'SUBSCRIPTION_EXPIRED',
+  'CRM_DISCONNECTED',
+  'CRM_AUTH_REQUIRED',
+  'SYNC_FAILED',
+  'INVITATION',
+  'SECURITY_ALERT',
+])
+export const notificationSeverity = pgEnum('notification_severity', ['INFO', 'WARNING', 'CRITICAL'])
+export const notificationEmailState = pgEnum('notification_email_state', [
+  'PENDING',
+  'PROCESSING',
+  'SENT',
+  'FAILED',
+  'SKIPPED',
+])
 
 export const users = pgTable('users', {
   id: text('id').primaryKey(),
@@ -325,6 +343,61 @@ export const workspaceInvites = pgTable(
     index('workspace_invites_workspace_idx').on(t.workspaceId, t.createdAt),
     index('workspace_invites_expiry_idx').on(t.expiresAt),
     check('workspace_invites_role_valid', sql`${t.role} in ('admin', 'member')`),
+  ],
+)
+
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    workspaceId: text('workspace_id').references(() => workspaces.id, { onDelete: 'cascade' }),
+    type: notificationType('type').notNull(),
+    severity: notificationSeverity('severity').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    actionUrl: text('action_url'),
+    dedupeKey: text('dedupe_key').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    readAt: tstz('read_at'),
+    emailState: notificationEmailState('email_state').notNull().default('PENDING'),
+    emailAttempts: integer('email_attempts').notNull().default(0),
+    emailLastError: text('email_last_error'),
+    emailNextAttemptAt: tstz('email_next_attempt_at'),
+    emailSentAt: tstz('email_sent_at'),
+    emailLeaseOwner: text('email_lease_owner'),
+    emailLeaseUntil: tstz('email_lease_until'),
+  },
+  (t) => [
+    uniqueIndex('notifications_user_dedupe_unique').on(t.userId, t.dedupeKey),
+    index('notifications_user_created_idx').on(t.userId, t.createdAt),
+    index('notifications_user_unread_idx').on(t.userId, t.readAt),
+    index('notifications_email_due_idx').on(t.emailState, t.emailNextAttemptAt),
+    index('notifications_workspace_idx').on(t.workspaceId, t.createdAt),
+    check('notifications_email_attempts_non_negative', sql`${t.emailAttempts} >= 0`),
+  ],
+)
+
+export const notificationPreferences = pgTable(
+  'notification_preferences',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    type: notificationType('type').notNull(),
+    emailEnabled: boolean('email_enabled').notNull().default(true),
+    inAppEnabled: boolean('in_app_enabled').notNull().default(true),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.type] }),
+    index('notification_preferences_user_idx').on(t.userId),
+    check(
+      'notification_preferences_security_mandatory',
+      sql`${t.type} <> 'SECURITY_ALERT' or (${t.emailEnabled} = true and ${t.inAppEnabled} = true)`,
+    ),
   ],
 )
 
