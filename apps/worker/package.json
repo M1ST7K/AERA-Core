@@ -15,7 +15,8 @@
     "@aera/domain": "workspace:*",
     "@aera/ingestion": "workspace:*",
     "@aera/integration-runtime": "workspace:*",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.15",
+    "@aera/notifications": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.2"
