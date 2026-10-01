@@ -100,7 +100,7 @@ describe('notifications', () => {
       repo,
       {
         async get() {
-          return { email: 'owner@example.com', firstName: 'Owner', active: true }
+          return { email: 'owner@example.com', firstName: 'Owner', status: 'ACTIVE' as const }
         },
       },
       {
@@ -172,4 +172,37 @@ describe('notifications', () => {
     })
     expect(delivery.messages).toHaveLength(1)
   })
+
+  it('still emails mandatory security alerts to blocked accounts', async () => {
+    const repo = new MemoryNotificationRepository()
+    const service = new NotificationService(repo)
+    const delivery = new MemoryNotificationEmailDelivery()
+    await service.emit({
+      id: 'ntf_blocked_security',
+      userId: 'blocked_user',
+      type: 'SECURITY_ALERT',
+      severity: 'CRITICAL',
+      title: 'Account blocked',
+      body: 'Your account was blocked.',
+      dedupeKey: 'security:block',
+      createdAt: at,
+    })
+    const worker = new NotificationDeliveryWorker(
+      repo,
+      {
+        async get() {
+          return {
+            email: 'blocked@example.com',
+            firstName: 'Blocked',
+            status: 'BLOCKED' as const,
+          }
+        },
+      },
+      delivery,
+      { workerId: 'mailer_security', now: () => new Date(at) },
+    )
+    expect(await worker.tick()).toBe(1)
+    expect(delivery.messages).toHaveLength(1)
+  })
+
 })
