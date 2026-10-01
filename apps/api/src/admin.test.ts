@@ -160,6 +160,72 @@ describe('platform admin HTTP boundary', () => {
     expect(serialized).not.toMatch(/passwordHash|refreshHash|accessHash|ciphertext|tokenHash|documentUrl/i)
   })
 
+  it('shows trial ineligible after the owner used a trial elsewhere', async () => {
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
+    const at = ADMIN_NOW().toISOString()
+    await boot.auth.store.ensureUser({
+      id: 'trial_history_owner',
+      email: 'trial-history-owner@example.com',
+      displayName: 'Trial History Owner',
+      firstName: 'Trial',
+      lastName: 'Owner',
+      emailVerifiedAt: at,
+      status: 'ACTIVE',
+      platformRole: 'USER',
+      createdAt: at,
+      updatedAt: at,
+      disabledAt: null,
+    })
+    const makeWorkspace = (id: string) => ({
+      id,
+      name: id,
+      status: 'active' as const,
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: {
+        maxBusinessConnections: 3,
+        maxUsers: 5,
+        maxLocations: 3,
+        historyDays: 90,
+        aiEnabled: false,
+        advancedInsights: false,
+        exportEnabled: false,
+      },
+      expectedBusinessSources: 1,
+    })
+    await boot.runtime.store.createOwnedWorkspace(
+      makeWorkspace('ws_trial_consumed'),
+      'trial_history_owner',
+    )
+    await boot.runtime.store.createOwnedWorkspace(
+      makeWorkspace('ws_trial_ineligible'),
+      'trial_history_owner',
+    )
+    await boot.runtime.store.claimTrialGrant({
+      id: 'trial_history_grant',
+      userId: 'trial_history_owner',
+      workspaceId: 'ws_trial_consumed',
+      startedAt: '2026-09-29T10:00:00.000Z',
+      endsAt: '2026-10-06T10:00:00.000Z',
+      source: 'FIRST_INTEGRATION_ACTIVATED',
+      createdAt: '2026-09-29T10:00:00.000Z',
+    })
+
+    const adminSession = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    const response = await boot.app.request(
+      '/v1/admin/workspaces/ws_trial_ineligible',
+      { headers: { authorization: `Bearer ${adminSession.accessToken}` } },
+    )
+    expect(response.status).toBe(200)
+    expect((await response.json()) as AdminWorkspaceDetailDto).toMatchObject({
+      trial: { status: 'INELIGIBLE', startedAt: null, endsAt: null },
+    })
+  })
+
   it('allows SUPPORT to use read-only admin inspection without workspace membership', async () => {
     const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const at = ADMIN_NOW().toISOString()
