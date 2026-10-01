@@ -67,7 +67,7 @@ function WorkspaceGate({ user }: { user: UserDto }) {
   }
   if (bootstrap.data.state === 'WORKSPACE_REQUIRED') {
     if (user.platformRole === 'ADMIN' || user.platformRole === 'SUPPORT')
-      return <AdminPage onExit={() => { window.location.hash = '#/' }} />
+      return <AdminPage />
     return <CreateWorkspaceScreen onCreated={() => void bootstrap.refetch()} />
   }
   return (
