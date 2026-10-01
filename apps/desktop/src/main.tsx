@@ -42,6 +42,11 @@ function WorkspaceGate({ user }: { user: UserDto }) {
         ['entitlements', bootstrap.data.organization.id],
         bootstrap.data.entitlements,
       )
+    if (bootstrap.data?.notifications)
+      client.setQueryData(['notifications-shell'], {
+        items: [],
+        unreadCount: bootstrap.data.notifications.unreadCount,
+      })
   }, [bootstrap.data, client])
 
   if (bootstrap.isPending) return <Spinner label={t('app.loading')} />
