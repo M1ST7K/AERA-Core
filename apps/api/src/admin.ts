@@ -54,6 +54,12 @@ function safeAuditDetails(
   return safe
 }
 
+function safeWebhookErrorCode(error: string | null): string | null {
+  if (error === null) return null
+  const normalized = error.trim()
+  return /^[A-Z][A-Z0-9_]{1,80}$/.test(normalized) ? normalized : 'PROCESSING_FAILED'
+}
+
 function safeWorkspaceAuditDetails(
   details: Record<string, string | number | boolean | null>,
 ): Record<string, string | number | boolean | null> {
@@ -399,7 +405,10 @@ export class AdminReadService {
         paidAt: payment.paidAt,
         failedAt: payment.failedAt,
       })),
-      webhooks: webhooks.map((event) => ({ ...event })),
+      webhooks: webhooks.map(({ error, ...event }) => ({
+        ...event,
+        errorCode: safeWebhookErrorCode(error),
+      })),
       audit: audit
         .slice()
         .sort((a, b) => b.at.localeCompare(a.at))
