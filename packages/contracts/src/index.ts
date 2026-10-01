@@ -34,6 +34,7 @@ import type {
   WorkspaceRole,
   WorkspaceStatus,
 } from '@aera/domain'
+import type { NotificationSeverity, NotificationType } from '@aera/notifications'
 
 /**
  * Public API contracts (blueprint §48). The desktop client only ever sees these shapes:
@@ -97,6 +98,39 @@ export type PasswordChangeDto = {
 export type MeDto = {
   user: UserDto
   workspaces: WorkspaceSummaryDto[]
+}
+
+export type NotificationDto = {
+  id: string
+  workspaceId: string | null
+  type: NotificationType
+  severity: NotificationSeverity
+  title: string
+  body: string
+  actionUrl: string | null
+  createdAt: string
+  readAt: string | null
+}
+
+export type NotificationListDto = {
+  items: NotificationDto[]
+  unreadCount: number
+}
+
+export type NotificationPreferenceDto = {
+  type: NotificationType
+  emailEnabled: boolean
+  inAppEnabled: boolean
+  mandatory: boolean
+}
+
+export type NotificationPreferencesDto = {
+  items: NotificationPreferenceDto[]
+}
+
+export type UpdateNotificationPreferenceDto = {
+  emailEnabled: boolean
+  inAppEnabled: boolean
 }
 
 export type AdminUserSearchDto = {
