@@ -596,6 +596,17 @@ describe('platform admin HTTP boundary', () => {
         error: 'Authorization: Bearer must-not-leak',
         attempts: 1,
       },
+      {
+        id: 'webhook_safe_error',
+        provider: 'test',
+        providerEventId: 'provider_safe_error',
+        type: 'payment.failed',
+        status: 'FAILED',
+        receivedAt: '2026-09-30T09:58:00.000Z',
+        processedAt: '2026-09-30T09:58:01.000Z',
+        error: 'CHECKOUT_AMOUNT_MISMATCH',
+        attempts: 1,
+      },
     ]
 
     const adminSession = (await (
@@ -612,6 +623,10 @@ describe('platform admin HTTP boundary', () => {
         expect.objectContaining({
           id: 'webhook_unsafe_error',
           errorCode: 'PROCESSING_FAILED',
+        }),
+        expect.objectContaining({
+          id: 'webhook_safe_error',
+          errorCode: 'CHECKOUT_AMOUNT_MISMATCH',
         }),
       ]),
     )
