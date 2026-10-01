@@ -22,12 +22,14 @@ import {
   DrizzleAuthStore,
   DrizzleBillingRepository,
   DrizzleEntitlementRepository,
+  DrizzleNotificationRepository,
   DrizzlePaymentRepository,
   DrizzleTenantStore,
   type AeraDatabase,
 } from '@aera/db'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
+import { MemoryNotificationRepository, NotificationService } from '@aera/notifications'
 import {
   createBuiltinConnectorRegistry,
   CredentialVault,
@@ -133,6 +135,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   const entitlementRepo = new MemoryEntitlementRepository()
   const entitlements = new EntitlementService(entitlementRepo)
+  const notifications = new NotificationService(new MemoryNotificationRepository())
   const payments = new PaymentService(
     billing,
     memoryPaymentRepository(),
@@ -182,6 +185,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     teamDelivery: options.teamDelivery ?? new MemoryWorkspaceInvitationDelivery(),
     billing,
     entitlements,
+    notifications,
     payments,
     ...(options.billingResultUrl ? { billingResultUrl: options.billingResultUrl } : {}),
     now,
@@ -207,6 +211,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     auth,
     billing,
     entitlements,
+    notifications,
     payments,
     registry,
     dataset,
@@ -263,6 +268,7 @@ export async function bootstrapProductionApi(
   })
   const entitlementRepo = new DrizzleEntitlementRepository(pg.db)
   const entitlements = new EntitlementService(entitlementRepo)
+  const notifications = new NotificationService(new DrizzleNotificationRepository(pg.db))
   const payments = new PaymentService(
     billing,
     new DrizzlePaymentRepository(pg.db),
@@ -299,6 +305,7 @@ export async function bootstrapProductionApi(
     teamDelivery,
     billing,
     entitlements,
+    notifications,
     payments,
     billingResultUrl: config.billingResultUrl,
     now,
