@@ -265,6 +265,8 @@ function WorkspaceDetail({
   const numericEntitlementFloor =
     typeof currentEntitlementValue === 'number' ? currentEntitlementValue : 0
 
+  const workspaceMutable = data.workspace.status !== 'deleted'
+
   return (
     <div className="admin-detail-stack">
       <Card className="admin-hero-card">
@@ -288,7 +290,7 @@ function WorkspaceDetail({
         </div>
       </Card>
 
-      {canMutate && (
+      {canMutate && workspaceMutable && (
         <Card title="Support actions" className="admin-actions-card">
           <label className="field">
             <span>Причина действия</span>
@@ -425,7 +427,7 @@ function WorkspaceDetail({
               </div>
               <div className="admin-row-meta">
                 <StatusPill tone={integration.status === 'healthy' ? 'good' : 'warn'}>{integration.status}</StatusPill>
-                {canMutate && integration.status !== 'disconnected' && (
+                {canMutate && workspaceMutable && integration.status !== 'disconnected' && (
                   <>
                     <button type="button" className="link-button" disabled={busy !== null || !reasonValid} onClick={() => void run(`sync:${integration.id}`, () => api.adminRetrySync(workspaceId, integration.id, { reason }))}>Retry sync</button>
                     <button type="button" className="link-button link-button--danger" disabled={busy !== null || !reasonValid} onClick={() => {
@@ -462,7 +464,7 @@ function WorkspaceDetail({
                 <strong>{event.type}</strong>
                 <code>{event.status} · attempts {event.attempts}</code>
                 {event.error && <small>{event.error}</small>}
-                {canMutate && event.status === 'FAILED' && (
+                {canMutate && workspaceMutable && event.status === 'FAILED' && (
                   <button type="button" className="link-button" disabled={busy !== null || !reasonValid} onClick={() => void run(`webhook:${event.id}`, () => api.adminRetryWebhook(workspaceId, event.id, { reason }))}>Retry webhook</button>
                 )}
               </div>
