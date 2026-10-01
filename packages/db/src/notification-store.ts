@@ -166,7 +166,13 @@ export class DrizzleNotificationRepository implements NotificationRepository {
     const rows = await this.db
       .update(s.notifications)
       .set({ readAt: at })
-      .where(and(eq(s.notifications.userId, userId), isNull(s.notifications.readAt)))
+      .where(
+        and(
+          eq(s.notifications.userId, userId),
+          eq(s.notifications.inAppVisible, true),
+          isNull(s.notifications.readAt),
+        ),
+      )
       .returning({ id: s.notifications.id })
     return rows.length
   }
