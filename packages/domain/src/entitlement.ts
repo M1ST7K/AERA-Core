@@ -67,9 +67,7 @@ export const SAFE_ENTITLEMENT_DEFAULTS: EffectiveEntitlements = {
   'ai.enabled': false,
 }
 
-export function legacyWorkspaceEntitlements(
-  legacy: WorkspaceEntitlements,
-): EffectiveEntitlements {
+export function legacyWorkspaceEntitlements(legacy: WorkspaceEntitlements): EffectiveEntitlements {
   return {
     'analytics.dashboard': true,
     'analytics.advanced': legacy.advancedInsights,

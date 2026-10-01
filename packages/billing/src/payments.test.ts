@@ -9,11 +9,16 @@ import {
   memoryPaymentRepository,
 } from './index'
 
-function setup(options: {
-  applyCrmSelection?: (workspaceId: string, keepIntegrationIds: readonly string[]) => Promise<void>
-  currentCrmUsage?: (workspaceId: string) => Promise<number>
-  failAcceptedChangeSaveOnce?: boolean
-} = {}) {
+function setup(
+  options: {
+    applyCrmSelection?: (
+      workspaceId: string,
+      keepIntegrationIds: readonly string[],
+    ) => Promise<void>
+    currentCrmUsage?: (workspaceId: string) => Promise<number>
+    failAcceptedChangeSaveOnce?: boolean
+  } = {},
+) {
   const billingRepo = canonicalMemoryBillingRepository()
   let slotSeq = 0
   const billing = new BillingFoundationService(billingRepo, {
@@ -31,7 +36,9 @@ function setup(options: {
   let failAcceptedChangeSave = options.failAcceptedChangeSaveOnce ?? false
   const paymentRepo = {
     ...basePaymentRepo,
-    async saveSubscriptionChange(request: Parameters<typeof basePaymentRepo.saveSubscriptionChange>[0]) {
+    async saveSubscriptionChange(
+      request: Parameters<typeof basePaymentRepo.saveSubscriptionChange>[0],
+    ) {
       if (failAcceptedChangeSave && request.status === 'PROVIDER_ACCEPTED') {
         failAcceptedChangeSave = false
         throw new Error('simulated subscription-change persistence failure')
@@ -69,10 +76,7 @@ async function startTrial(billing: BillingFoundationService) {
   })
 }
 
-async function activateStartPlan(
-  fixture: ReturnType<typeof setup>,
-  extraCrmSlots: 0 | 1 = 0,
-) {
+async function activateStartPlan(fixture: ReturnType<typeof setup>, extraCrmSlots: 0 | 1 = 0) {
   await startTrial(fixture.billing)
   const amountMinor = extraCrmSlots === 1 ? 448_000 : 299_000
   const checkout = await fixture.payments.createCheckout({
@@ -531,7 +535,9 @@ describe('payment lifecycle', () => {
     })
 
     expect(reordered.rawBody).not.toBe(first.rawBody)
-    expect(await fixture.payments.handleWebhook(first, new Date('2026-09-29T12:05:01.000Z'))).toEqual({
+    expect(
+      await fixture.payments.handleWebhook(first, new Date('2026-09-29T12:05:01.000Z')),
+    ).toEqual({
       duplicate: false,
       processed: true,
     })
@@ -644,10 +650,7 @@ describe('payment lifecycle', () => {
       cancelAtPeriodEnd: true,
     })
     expect(
-      await fixture.payments.scheduleCancellation(
-        'ws_1',
-        new Date('2026-09-30T12:00:30.000Z'),
-      ),
+      await fixture.payments.scheduleCancellation('ws_1', new Date('2026-09-30T12:00:30.000Z')),
     ).toEqual(canceling)
 
     const resumed = await fixture.payments.resumeSubscription(
@@ -659,10 +662,7 @@ describe('payment lifecycle', () => {
       cancelAtPeriodEnd: false,
     })
     expect(
-      await fixture.payments.resumeSubscription(
-        'ws_1',
-        new Date('2026-09-30T12:01:30.000Z'),
-      ),
+      await fixture.payments.resumeSubscription('ws_1', new Date('2026-09-30T12:01:30.000Z')),
     ).toEqual(resumed)
   })
 
@@ -725,9 +725,7 @@ describe('payment lifecycle', () => {
       }),
       new Date('2026-10-30T12:00:01.000Z'),
     )
-    expect((await fixture.billing.workspaceState('ws_1')).subscription?.status).toBe(
-      'GRACE_PERIOD',
-    )
+    expect((await fixture.billing.workspaceState('ws_1')).subscription?.status).toBe('GRACE_PERIOD')
 
     await fixture.payments.handleWebhook(
       fixture.provider.signedWebhook({
@@ -1096,9 +1094,9 @@ describe('payment lifecycle', () => {
       status: 'EXPIRED',
       providerStateUpdatedAt: '2026-11-05T12:00:00.000Z',
     })
-    expect((await fixture.payments.paymentHistory('ws_1')).map((payment) => payment.providerPaymentId)).toContain(
-      'pay_stale_renewal',
-    )
+    expect(
+      (await fixture.payments.paymentHistory('ws_1')).map((payment) => payment.providerPaymentId),
+    ).toContain('pay_stale_renewal')
   })
 
   it('keeps refund state monotonic under out-of-order refund events', async () => {
@@ -1375,7 +1373,11 @@ describe('payment lifecycle', () => {
 
     const input = {
       workspaceId: 'ws_1',
-      selection: { planCode: 'BUSINESS' as const, billingPeriod: 'MONTH' as const, extraCrmSlots: 0 as const },
+      selection: {
+        planCode: 'BUSINESS' as const,
+        billingPeriod: 'MONTH' as const,
+        extraCrmSlots: 0 as const,
+      },
       idempotencyKey: 'recover-change',
       activeBusinessIntegrationIds: ['crm_1'],
       keepIntegrationIds: [] as string[],
@@ -1475,10 +1477,8 @@ describe('payment lifecycle', () => {
     })
     expect(retryLosers).toHaveLength(1)
     expect(retryLosers[0]!.reason).toBeInstanceOf(PaymentConflictError)
-    expect((retryLosers[0]!.reason as PaymentConflictError).code).toBe(
-      'WEBHOOK_RETRY_NOT_ALLOWED',
-    )
-    expect((await fixture.paymentRepo.getWebhookEventById('webhook_admin_retry'))).toMatchObject({
+    expect((retryLosers[0]!.reason as PaymentConflictError).code).toBe('WEBHOOK_RETRY_NOT_ALLOWED')
+    expect(await fixture.paymentRepo.getWebhookEventById('webhook_admin_retry')).toMatchObject({
       status: 'PROCESSED',
       attempts: 2,
       error: null,
@@ -1496,5 +1496,4 @@ describe('payment lifecycle', () => {
       ),
     ).rejects.toMatchObject({ code: 'WEBHOOK_RETRY_NOT_ALLOWED' })
   })
-
 })

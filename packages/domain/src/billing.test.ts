@@ -61,9 +61,9 @@ describe('billing foundation domain', () => {
       activeUntil: null,
       createdAt: '2026-09-01T00:00:00.000Z',
     }
-    expect(
-      activeCrmAddonPrice([addon], 3, 'MONTH', new Date('2026-09-29T12:00:00.000Z'))?.id,
-    ).toBe('crm_plus_3')
+    expect(activeCrmAddonPrice([addon], 3, 'MONTH', new Date('2026-09-29T12:00:00.000Z'))?.id).toBe(
+      'crm_plus_3',
+    )
     expect(() =>
       activeCrmAddonPrice(
         [addon, { ...addon, id: 'crm_plus_3_overlap' }],
@@ -84,7 +84,12 @@ describe('billing foundation domain', () => {
     const at = new Date('2026-09-29T12:00:00.000Z')
     expect(activePriceForPlan([price()], 'plan_start', 'MONTH', at)?.id).toBe('price_start_v1')
     expect(() =>
-      activePriceForPlan([price(), price({ id: 'price_start_overlap' })], 'plan_start', 'MONTH', at),
+      activePriceForPlan(
+        [price(), price({ id: 'price_start_overlap' })],
+        'plan_start',
+        'MONTH',
+        at,
+      ),
     ).toThrow(/Multiple active prices/)
   })
 

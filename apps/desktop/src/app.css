@@ -4579,7 +4579,6 @@ button.source-type:not(:disabled):hover {
   }
 }
 
-
 /* Identity phase 1: password recovery and device-session management. */
 .auth-forgot-link {
   align-self: flex-start;
@@ -4673,7 +4672,6 @@ button.source-type:not(:disabled):hover {
     flex-direction: column;
   }
 }
-
 
 /* Billing UI phase 8 */
 .billing-page {
@@ -4796,9 +4794,7 @@ button.source-type:not(:disabled):hover {
 
 .billing-plan-card.is-current {
   border-color: rgba(69, 116, 232, 0.42);
-  background:
-    radial-gradient(circle at 100% 0%, rgba(71, 116, 238, 0.09), transparent 35%),
-    #fff;
+  background: radial-gradient(circle at 100% 0%, rgba(71, 116, 238, 0.09), transparent 35%), #fff;
 }
 
 .billing-plan-card__head,
@@ -5143,7 +5139,6 @@ button.source-type:not(:disabled):hover {
   }
 }
 
-
 /* Account settings detail surfaces. */
 .settings-nav-grid {
   display: grid;
@@ -5293,7 +5288,6 @@ button.source-type:not(:disabled):hover {
   }
 }
 
-
 .settings-team-role {
   min-height: 34px;
   padding: 6px 30px 6px 9px;
@@ -5311,7 +5305,6 @@ button.source-type:not(:disabled):hover {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
 }
 
-
 /* Phase 10 — internal AERA operator control plane */
 .admin-shell {
   height: 100%;
@@ -5322,8 +5315,7 @@ button.source-type:not(:disabled):hover {
   color: var(--aera-text, #141b2d);
   background:
     radial-gradient(920px 560px at 7% -8%, rgba(221, 234, 255, 0.78), transparent 65%),
-    radial-gradient(760px 520px at 96% 8%, rgba(240, 234, 255, 0.54), transparent 67%),
-    #f3f6fb;
+    radial-gradient(760px 520px at 96% 8%, rgba(240, 234, 255, 0.54), transparent 67%), #f3f6fb;
 }
 
 .admin-sidebar {
@@ -5772,7 +5764,11 @@ button.source-type:not(:disabled):hover {
 .admin-timeline-row code {
   overflow-wrap: anywhere;
   color: #63728a;
-  font: 10px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+  font:
+    10px/1.45 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
 }
 
 .admin-timeline-row small,
@@ -5785,8 +5781,7 @@ button.source-type:not(:disabled):hover {
 .admin-actions-card {
   border-color: rgba(237, 205, 153, 0.72);
   background:
-    radial-gradient(80% 130% at 100% 0%, rgba(255, 239, 210, 0.44), transparent 66%),
-    #fffefa;
+    radial-gradient(80% 130% at 100% 0%, rgba(255, 239, 210, 0.44), transparent 66%), #fffefa;
 }
 
 .admin-actions-card textarea,

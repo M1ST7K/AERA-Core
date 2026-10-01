@@ -73,7 +73,9 @@ const rawRegister = (app: App, email: string, password = 'long enough password')
   })
 
 const verificationTokenFor = (email: string) => {
-  const message = [...delivery.verification].reverse().find((item) => item.email === email.toLowerCase())
+  const message = [...delivery.verification]
+    .reverse()
+    .find((item) => item.email === email.toLowerCase())
   if (!message) throw new Error(`missing verification delivery for ${email}`)
   return message.token
 }
@@ -161,9 +163,7 @@ describe('production composition', () => {
     expect(() =>
       loadApiConfig({ ...complete, AERA_SECURITY_HASH_KEY: complete.AERA_CREDENTIALS_KEY }),
     ).toThrow(/independent/)
-    expect(() => loadApiConfig({ ...complete, AERA_WEB_PROXY_KEY: 'c2hvcnQ=' })).toThrow(
-      /32 bytes/,
-    )
+    expect(() => loadApiConfig({ ...complete, AERA_WEB_PROXY_KEY: 'c2hvcnQ=' })).toThrow(/32 bytes/)
     expect(() =>
       loadApiConfig({ ...complete, AERA_WEB_PROXY_KEY: complete.AERA_SECURITY_HASH_KEY }),
     ).toThrow(/independent/)
@@ -334,9 +334,7 @@ describe('auth over HTTP (PostgreSQL)', () => {
       ).status,
     ).toBe(204)
 
-    expect(
-      (await call(api.app, 'GET', '/me', { token: second.body.accessToken })).status,
-    ).toBe(401)
+    expect((await call(api.app, 'GET', '/me', { token: second.body.accessToken })).status).toBe(401)
     expect((await call(api.app, 'GET', '/me', { token: first.accessToken })).status).toBe(200)
   })
 
@@ -514,10 +512,15 @@ describe('workspaces and authorization', () => {
       initialSyncCompleted: false,
     })
 
-    const selectedProvider = await call(api.app, 'POST', `/workspaces/${second.id}/onboarding/provider`, {
-      token: owner.accessToken,
-      body: { provider: 'rest' },
-    })
+    const selectedProvider = await call(
+      api.app,
+      'POST',
+      `/workspaces/${second.id}/onboarding/provider`,
+      {
+        token: owner.accessToken,
+        body: { provider: 'rest' },
+      },
+    )
     expect(selectedProvider.status).toBe(200)
     const afterSelection = await call<BootstrapDto>(
       api.app,

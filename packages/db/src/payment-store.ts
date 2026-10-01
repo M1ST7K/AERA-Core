@@ -79,7 +79,8 @@ function subscriptionChange(
     targetPlanId: row.targetPlanId,
     targetPlanPriceId: row.targetPlanPriceId,
     targetAddonPriceId: row.targetAddonPriceId,
-    targetExtraCrmSlots: row.targetExtraCrmSlots as SubscriptionChangeRequest['targetExtraCrmSlots'],
+    targetExtraCrmSlots:
+      row.targetExtraCrmSlots as SubscriptionChangeRequest['targetExtraCrmSlots'],
     targetTotalCrmSlots: row.targetTotalCrmSlots,
     keepIntegrationIds: [...keep],
     provider: row.provider,
@@ -194,9 +195,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       throw new Error('Payment checkout is outside subscription workspace or amount snapshot')
   }
 
-  async claimCheckoutAttempt(
-    attempt: CheckoutAttempt,
-  ): Promise<{
+  async claimCheckoutAttempt(attempt: CheckoutAttempt): Promise<{
     outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'
     attempt: CheckoutAttempt
   }> {
@@ -327,10 +326,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .select()
       .from(s.payments)
       .where(
-        and(
-          eq(s.payments.provider, provider),
-          eq(s.payments.providerPaymentId, providerPaymentId),
-        ),
+        and(eq(s.payments.provider, provider), eq(s.payments.providerPaymentId, providerPaymentId)),
       )
       .limit(1)
     return row ? payment(row) : null
@@ -517,9 +513,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       throw new Error('Subscription change keep-selection shape is invalid')
   }
 
-  async claimSubscriptionChange(
-    request: SubscriptionChangeRequest,
-  ): Promise<{
+  async claimSubscriptionChange(request: SubscriptionChangeRequest): Promise<{
     outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'
     request: SubscriptionChangeRequest
   }> {
@@ -637,8 +631,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .where(eq(s.subscriptionChangeRequests.workspaceId, workspaceId))
       .orderBy(desc(s.subscriptionChangeRequests.createdAt))
     const row = rows.find(
-      (candidate) =>
-        candidate.status === 'REQUESTED' || candidate.status === 'PROVIDER_ACCEPTED',
+      (candidate) => candidate.status === 'REQUESTED' || candidate.status === 'PROVIDER_ACCEPTED',
     )
     return row ? subscriptionChange(row) : null
   }
@@ -650,10 +643,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .insert(s.paymentWebhookEvents)
       .values(event)
       .onConflictDoNothing({
-        target: [
-          s.paymentWebhookEvents.provider,
-          s.paymentWebhookEvents.providerEventId,
-        ],
+        target: [s.paymentWebhookEvents.provider, s.paymentWebhookEvents.providerEventId],
       })
       .returning()
     if (created) return { outcome: 'CREATED', event: webhookEvent(created) }

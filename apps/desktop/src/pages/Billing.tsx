@@ -1,10 +1,6 @@
 import { Card, EmptyState, Spinner, formatMoneyMinor, useI18n } from '@aera/ui'
 import { Link } from '@tanstack/react-router'
-import {
-  useBillingSummary,
-  useCancelSubscription,
-  useResumeSubscription,
-} from '../queries'
+import { useBillingSummary, useCancelSubscription, useResumeSubscription } from '../queries'
 import { useWorkspace } from '../state'
 import { PageHeader } from './common'
 
@@ -108,7 +104,10 @@ export function BillingPage() {
       )}
 
       {data.pendingChange && (
-        <Card className="billing-section-card billing-pending-change" title={t('billing.pendingChange.title')}>
+        <Card
+          className="billing-section-card billing-pending-change"
+          title={t('billing.pendingChange.title')}
+        >
           <div className="billing-pending-change__grid">
             <div>
               <span>{t('billing.pendingChange.plan')}</span>

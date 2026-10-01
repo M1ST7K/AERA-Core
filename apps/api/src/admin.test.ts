@@ -11,8 +11,7 @@ describe('platform admin HTTP boundary', () => {
   it('does not mask unexpected storage failures as workspace 404s', async () => {
     class FailingAdminStore extends MemoryTenantStore {
       override async forWorkspace(workspaceId: string) {
-        if (workspaceId === 'ws_storage_failure')
-          throw new Error('simulated storage failure')
+        if (workspaceId === 'ws_storage_failure') throw new Error('simulated storage failure')
         return super.forWorkspace(workspaceId)
       }
     }
@@ -144,20 +143,23 @@ describe('platform admin HTTP boundary', () => {
       ]),
     )
 
-    const detailResponse = await boot.app.request(
-      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}`,
-      { headers },
-    )
+    const detailResponse = await boot.app.request(`/v1/admin/workspaces/${DEMO_WORKSPACE_ID}`, {
+      headers,
+    })
     expect(detailResponse.status).toBe(200)
     const detail = (await detailResponse.json()) as AdminWorkspaceDetailDto
     expect(detail.workspace.id).toBe(DEMO_WORKSPACE_ID)
     expect(detail.members).toEqual(
-      expect.arrayContaining([expect.objectContaining({ userId: 'user_demo_owner', role: 'owner' })]),
+      expect.arrayContaining([
+        expect.objectContaining({ userId: 'user_demo_owner', role: 'owner' }),
+      ]),
     )
     expect(detail.integrations.map((item) => item.id)).toContain(DEMO_CONNECTIONS.crm)
 
     const serialized = JSON.stringify(detail)
-    expect(serialized).not.toMatch(/passwordHash|refreshHash|accessHash|ciphertext|tokenHash|documentUrl/i)
+    expect(serialized).not.toMatch(
+      /passwordHash|refreshHash|accessHash|ciphertext|tokenHash|documentUrl/i,
+    )
   })
 
   it('shows trial ineligible after the owner used a trial elsewhere', async () => {
@@ -216,10 +218,9 @@ describe('platform admin HTTP boundary', () => {
     const adminSession = (await (
       await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
     ).json()) as AuthSessionDto
-    const response = await boot.app.request(
-      '/v1/admin/workspaces/ws_trial_ineligible',
-      { headers: { authorization: `Bearer ${adminSession.accessToken}` } },
-    )
+    const response = await boot.app.request('/v1/admin/workspaces/ws_trial_ineligible', {
+      headers: { authorization: `Bearer ${adminSession.accessToken}` },
+    })
     expect(response.status).toBe(200)
     expect((await response.json()) as AdminWorkspaceDetailDto).toMatchObject({
       trial: { status: 'INELIGIBLE', startedAt: null, endsAt: null },
@@ -245,10 +246,9 @@ describe('platform admin HTTP boundary', () => {
     const support = await boot.auth.issueSession('support_operator', 'support-test')
     expect(await boot.runtime.store.listMemberships('support_operator')).toEqual([])
 
-    const response = await boot.app.request(
-      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}`,
-      { headers: { authorization: `Bearer ${support.accessToken}` } },
-    )
+    const response = await boot.app.request(`/v1/admin/workspaces/${DEMO_WORKSPACE_ID}`, {
+      headers: { authorization: `Bearer ${support.accessToken}` },
+    })
     expect(response.status).toBe(200)
   })
 
@@ -414,7 +414,9 @@ describe('platform admin HTTP boundary', () => {
       body: JSON.stringify({ status: 'suspended', reason: 'Fraud review support case' }),
     })
     expect(suspend.status).toBe(200)
-    expect((await boot.runtime.store.forWorkspace('ws_admin_actions')).getWorkspace()).resolves.toMatchObject({
+    expect(
+      (await boot.runtime.store.forWorkspace('ws_admin_actions')).getWorkspace(),
+    ).resolves.toMatchObject({
       status: 'suspended',
     })
 
@@ -678,10 +680,9 @@ describe('platform admin HTTP boundary', () => {
     const adminSession = (await (
       await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
     ).json()) as AuthSessionDto
-    const response = await boot.app.request(
-      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}`,
-      { headers: { authorization: `Bearer ${adminSession.accessToken}` } },
-    )
+    const response = await boot.app.request(`/v1/admin/workspaces/${DEMO_WORKSPACE_ID}`, {
+      headers: { authorization: `Bearer ${adminSession.accessToken}` },
+    })
     expect(response.status).toBe(200)
     const body = (await response.json()) as AdminWorkspaceDetailDto
     expect(body.webhooks).toEqual(
@@ -720,10 +721,9 @@ describe('platform admin HTTP boundary', () => {
       } as unknown as Record<string, string | number | boolean | null>,
     })
 
-    const response = await boot.app.request(
-      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}`,
-      { headers: { authorization: `Bearer ${adminSession.accessToken}` } },
-    )
+    const response = await boot.app.request(`/v1/admin/workspaces/${DEMO_WORKSPACE_ID}`, {
+      headers: { authorization: `Bearer ${adminSession.accessToken}` },
+    })
     expect(response.status).toBe(200)
     const body = (await response.json()) as {
       audit: Array<{ id: string; details: Record<string, unknown> }>
@@ -838,5 +838,4 @@ describe('platform admin HTTP boundary', () => {
       error: { code: 'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED' },
     })
   })
-
 })

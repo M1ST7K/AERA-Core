@@ -25,7 +25,10 @@ export interface PaymentRepository {
     attempt: CheckoutAttempt,
   ): Promise<{ outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'; attempt: CheckoutAttempt }>
   saveCheckoutAttempt(attempt: CheckoutAttempt): Promise<void>
-  getCheckoutAttempt(workspaceId: string, checkoutAttemptId: string): Promise<CheckoutAttempt | null>
+  getCheckoutAttempt(
+    workspaceId: string,
+    checkoutAttemptId: string,
+  ): Promise<CheckoutAttempt | null>
   getCheckoutAttemptByIdempotencyKey(
     workspaceId: string,
     idempotencyKey: string,
@@ -34,9 +37,7 @@ export interface PaymentRepository {
   getPaymentByProviderId(provider: string, providerPaymentId: string): Promise<Payment | null>
   savePayment(payment: Payment): Promise<void>
   savePaymentAttempt(attempt: PaymentAttempt): Promise<void>
-  claimSubscriptionChange(
-    request: SubscriptionChangeRequest,
-  ): Promise<{
+  claimSubscriptionChange(request: SubscriptionChangeRequest): Promise<{
     outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'
     request: SubscriptionChangeRequest
   }>
@@ -55,14 +56,8 @@ export interface PaymentRepository {
   ): Promise<{ outcome: 'CREATED' | 'EXISTING'; event: PaymentWebhookEvent }>
   saveWebhookEvent(event: PaymentWebhookEvent): Promise<void>
   getWebhookEventById(eventId: string): Promise<PaymentWebhookEvent | null>
-  claimFailedWebhookForRetry(
-    eventId: string,
-    provider: string,
-  ): Promise<PaymentWebhookEvent | null>
-  listWebhookEventsForWorkspace(
-    workspaceId: string,
-    limit?: number,
-  ): Promise<PaymentWebhookEvent[]>
+  claimFailedWebhookForRetry(eventId: string, provider: string): Promise<PaymentWebhookEvent | null>
+  listWebhookEventsForWorkspace(workspaceId: string, limit?: number): Promise<PaymentWebhookEvent[]>
 }
 
 export class PaymentConflictError extends Error {
@@ -219,7 +214,10 @@ export class PaymentService {
       webhook: () => string
     },
     private readonly hooks: {
-      applyCrmSelection?: (workspaceId: string, keepIntegrationIds: readonly string[]) => Promise<void>
+      applyCrmSelection?: (
+        workspaceId: string,
+        keepIntegrationIds: readonly string[],
+      ) => Promise<void>
       currentCrmUsage?: (workspaceId: string) => Promise<number>
     } = {},
   ) {}
@@ -293,8 +291,7 @@ export class PaymentService {
     }
 
     const claim = await this.repo.claimCheckoutAttempt(attempt)
-    if (claim.outcome === 'OPEN_CONFLICT')
-      throw new PaymentConflictError('CHECKOUT_IN_PROGRESS')
+    if (claim.outcome === 'OPEN_CONFLICT') throw new PaymentConflictError('CHECKOUT_IN_PROGRESS')
     if (claim.attempt.requestFingerprint !== requestFingerprint)
       throw new PaymentConflictError('CHECKOUT_IDEMPOTENCY_CONFLICT')
     if (claim.outcome === 'EXISTING' && claim.attempt.status !== 'CREATED')
@@ -362,9 +359,7 @@ export class PaymentService {
     return this.repo.listPayments(workspaceId)
   }
 
-  async pendingSubscriptionChange(
-    workspaceId: string,
-  ): Promise<SubscriptionChangeResult | null> {
+  async pendingSubscriptionChange(workspaceId: string): Promise<SubscriptionChangeResult | null> {
     const request = await this.repo.getPendingSubscriptionChange(workspaceId)
     return request ? changeResult(request) : null
   }
@@ -663,8 +658,7 @@ export class PaymentService {
   ): Promise<{ eventId: string; processed: true; attempts: number }> {
     const stored = await this.repo.getWebhookEventById(eventId)
     if (!stored) throw new PaymentConflictError('WEBHOOK_NOT_FOUND')
-    if (stored.status !== 'FAILED')
-      throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
+    if (stored.status !== 'FAILED') throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
     if (stored.provider !== this.provider.key)
       throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
     if (!isPaymentProviderEvent(stored.payload))
@@ -672,10 +666,7 @@ export class PaymentService {
     if (stored.payload.workspaceId !== workspaceId)
       throw new PaymentConflictError('WEBHOOK_WORKSPACE_MISMATCH')
 
-    const processing = await this.repo.claimFailedWebhookForRetry(
-      eventId,
-      this.provider.key,
-    )
+    const processing = await this.repo.claimFailedWebhookForRetry(eventId, this.provider.key)
     if (!processing) throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
 
     try {
@@ -808,13 +799,12 @@ export class PaymentService {
       ? await this.repo.getCheckoutAttempt(event.workspaceId, event.checkoutAttemptId)
       : null
 
-    if (event.checkoutAttemptId && !checkout)
-      throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
+    if (event.checkoutAttemptId && !checkout) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
 
     let amountMinor: number
-    let activated:
-      | Awaited<ReturnType<BillingFoundationService['activatePaidSubscription']>>
-      | null = null
+    let activated: Awaited<
+      ReturnType<BillingFoundationService['activatePaidSubscription']>
+    > | null = null
 
     if (checkout) {
       if (
@@ -1140,14 +1130,20 @@ export function memoryPaymentRepository(): PaymentRepository {
           candidate.provider === payment.provider &&
           candidate.providerPaymentId === payment.providerPaymentId,
       )
-      payments.set(existing?.id ?? payment.id, structuredClone({ ...payment, id: existing?.id ?? payment.id }))
+      payments.set(
+        existing?.id ?? payment.id,
+        structuredClone({ ...payment, id: existing?.id ?? payment.id }),
+      )
     },
     async savePaymentAttempt(attempt) {
       const key = `${attempt.provider}:${attempt.providerAttemptId}`
       const existing = [...paymentAttempts.values()].find(
         (candidate) => `${candidate.provider}:${candidate.providerAttemptId}` === key,
       )
-      paymentAttempts.set(existing?.id ?? attempt.id, structuredClone({ ...attempt, id: existing?.id ?? attempt.id }))
+      paymentAttempts.set(
+        existing?.id ?? attempt.id,
+        structuredClone({ ...attempt, id: existing?.id ?? attempt.id }),
+      )
     },
     async claimSubscriptionChange(request) {
       const key = `${request.workspaceId}:${request.idempotencyKey}`

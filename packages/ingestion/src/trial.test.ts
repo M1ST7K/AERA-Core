@@ -26,12 +26,8 @@ describe('trial grants', () => {
 
   it('does not allow the same user to mint another trial by creating a new workspace', async () => {
     const store = new MemoryTenantStore()
-    const first = await store.claimTrialGrant(
-      claim('user_1', 'ws_1', '2026-09-29T10:00:00.000Z'),
-    )
-    const second = await store.claimTrialGrant(
-      claim('user_1', 'ws_2', '2026-09-30T10:00:00.000Z'),
-    )
+    const first = await store.claimTrialGrant(claim('user_1', 'ws_1', '2026-09-29T10:00:00.000Z'))
+    const second = await store.claimTrialGrant(claim('user_1', 'ws_2', '2026-09-30T10:00:00.000Z'))
 
     expect(first.outcome).toBe('CREATED')
     expect(second.outcome).toBe('USER_ALREADY_USED')
@@ -49,9 +45,7 @@ describe('trial grants', () => {
 
   it('marks expiry once without rewriting the original end time', async () => {
     const store = new MemoryTenantStore()
-    const first = await store.claimTrialGrant(
-      claim('user_1', 'ws_1', '2026-09-29T10:00:00.000Z'),
-    )
+    const first = await store.claimTrialGrant(claim('user_1', 'ws_1', '2026-09-29T10:00:00.000Z'))
 
     expect(await store.markTrialEnded('ws_1', first.grant.endsAt)).toBe(true)
     expect(await store.markTrialEnded('ws_1', '2026-10-10T10:00:00.000Z')).toBe(false)
@@ -82,14 +76,8 @@ describe('trial grants', () => {
     expect((await store.getTrialGrantForWorkspace('extend_ws'))?.endsAt).toBe(
       '2026-10-20T10:00:00.000Z',
     )
-    expect(
-      await store.extendTrial('extend_ws', '2026-10-18T10:00:00.000Z'),
-    ).toBeUndefined()
-    const sameEndsAtRetry = await store.extendTrial(
-      'extend_ws',
-      '2026-10-20T10:00:00.000Z',
-    )
+    expect(await store.extendTrial('extend_ws', '2026-10-18T10:00:00.000Z')).toBeUndefined()
+    const sameEndsAtRetry = await store.extendTrial('extend_ws', '2026-10-20T10:00:00.000Z')
     expect(sameEndsAtRetry?.endsAt).toBe('2026-10-20T10:00:00.000Z')
   })
-
 })

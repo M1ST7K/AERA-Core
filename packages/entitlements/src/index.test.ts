@@ -1,8 +1,4 @@
-import {
-  legacyWorkspaceEntitlements,
-  MVP_ENTITLEMENTS,
-  type EntitlementGrant,
-} from '@aera/domain'
+import { legacyWorkspaceEntitlements, MVP_ENTITLEMENTS, type EntitlementGrant } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
 import {
   can,

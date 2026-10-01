@@ -384,9 +384,7 @@ describe('PostgreSQL payment persistence', () => {
       createdAt: '2026-09-29T12:00:00.000Z',
       updatedAt: '2026-09-29T12:00:00.000Z',
     }
-    await expect(payments.claimCheckoutAttempt(crossCheckout)).rejects.toThrow(
-      /outside workspace/,
-    )
+    await expect(payments.claimCheckoutAttempt(crossCheckout)).rejects.toThrow(/outside workspace/)
 
     await expect(
       payments.savePayment({
@@ -546,5 +544,4 @@ describe('PostgreSQL payment persistence', () => {
       }),
     ).rejects.toThrow(/source snapshot does not match current items/)
   })
-
 })

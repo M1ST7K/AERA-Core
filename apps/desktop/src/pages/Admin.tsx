@@ -1,19 +1,12 @@
 import { ApiError } from '@aera/api-client'
-import type {
-  AdminSearchDto,
-  AdminUserDetailDto,
-  AdminWorkspaceDetailDto,
-} from '@aera/contracts'
+import type { AdminSearchDto, AdminUserDetailDto, AdminWorkspaceDetailDto } from '@aera/contracts'
 import type { EntitlementKey } from '@aera/domain'
 import { Card, EmptyState, Spinner } from '@aera/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type FormEvent } from 'react'
 import { api, getSessionState, logout } from '../api'
 
-type Selected =
-  | { kind: 'workspace'; id: string }
-  | { kind: 'user'; id: string }
-  | null
+type Selected = { kind: 'workspace'; id: string } | { kind: 'user'; id: string } | null
 
 const ENTITLEMENTS: EntitlementKey[] = [
   'analytics.dashboard',
@@ -34,8 +27,7 @@ const BOOLEAN_ENTITLEMENTS = new Set<EntitlementKey>([
   'ai.enabled',
 ])
 
-const fmt = (value: string | null) =>
-  value ? new Date(value).toLocaleString('ru-RU') : '—'
+const fmt = (value: string | null) => (value ? new Date(value).toLocaleString('ru-RU') : '—')
 
 function ErrorLine({ error }: { error: unknown }) {
   if (!error) return null
@@ -45,7 +37,11 @@ function ErrorLine({ error }: { error: unknown }) {
       : error instanceof Error
         ? error.message
         : 'Неизвестная ошибка'
-  return <p className="admin-error" role="alert">{text}</p>
+  return (
+    <p className="admin-error" role="alert">
+      {text}
+    </p>
+  )
 }
 
 function StatusPill({ children, tone = 'neutral' }: { children: string; tone?: string }) {
@@ -108,7 +104,9 @@ function SearchSection({
   ].filter((group) => group.items.length > 0)
 
   if (!groups.length)
-    return <EmptyState title="Ничего не найдено" body="Проверьте email, ID или название организации." />
+    return (
+      <EmptyState title="Ничего не найдено" body="Проверьте email, ID или название организации." />
+    )
 
   return (
     <div className="admin-search-groups">
@@ -117,7 +115,12 @@ function SearchSection({
           <h3>{group.title}</h3>
           <div className="admin-result-list">
             {group.items.map((item) => (
-              <button key={item.key} type="button" className="admin-result-row" onClick={item.select}>
+              <button
+                key={item.key}
+                type="button"
+                className="admin-result-row"
+                onClick={item.select}
+              >
                 <strong>{item.title}</strong>
                 <span>{item.meta}</span>
               </button>
@@ -148,79 +151,107 @@ function UserDetail({ userId }: { userId: string }) {
             <p>{data.user.email}</p>
           </div>
           <div className="admin-pill-row">
-            <StatusPill tone={data.user.status === 'ACTIVE' ? 'good' : 'bad'}>{data.user.status}</StatusPill>
-            <StatusPill tone={data.user.platformRole === 'USER' ? 'neutral' : 'accent'}>{data.user.platformRole}</StatusPill>
+            <StatusPill tone={data.user.status === 'ACTIVE' ? 'good' : 'bad'}>
+              {data.user.status}
+            </StatusPill>
+            <StatusPill tone={data.user.platformRole === 'USER' ? 'neutral' : 'accent'}>
+              {data.user.platformRole}
+            </StatusPill>
           </div>
         </div>
         <div className="admin-facts">
-          <span><b>ID</b>{data.user.id}</span>
-          <span><b>Email verified</b>{fmt(data.user.emailVerifiedAt)}</span>
-          <span><b>Создан</b>{fmt(data.user.createdAt)}</span>
-          <span><b>Обновлён</b>{fmt(data.user.updatedAt)}</span>
+          <span>
+            <b>ID</b>
+            {data.user.id}
+          </span>
+          <span>
+            <b>Email verified</b>
+            {fmt(data.user.emailVerifiedAt)}
+          </span>
+          <span>
+            <b>Создан</b>
+            {fmt(data.user.createdAt)}
+          </span>
+          <span>
+            <b>Обновлён</b>
+            {fmt(data.user.updatedAt)}
+          </span>
         </div>
       </Card>
 
       <div className="admin-grid-2">
         <Card title="Организации">
           <div className="admin-table-list">
-            {data.memberships.length ? data.memberships.map((membership) => (
-              <div className="admin-table-row" key={membership.workspaceId}>
-                <div>
-                  <strong>{membership.workspaceName}</strong>
-                  <span>{membership.workspaceId}</span>
+            {data.memberships.length ? (
+              data.memberships.map((membership) => (
+                <div className="admin-table-row" key={membership.workspaceId}>
+                  <div>
+                    <strong>{membership.workspaceName}</strong>
+                    <span>{membership.workspaceId}</span>
+                  </div>
+                  <div className="admin-row-meta">
+                    <StatusPill>{membership.role}</StatusPill>
+                    <StatusPill tone={membership.workspaceStatus === 'active' ? 'good' : 'warn'}>
+                      {membership.workspaceStatus}
+                    </StatusPill>
+                  </div>
                 </div>
-                <div className="admin-row-meta">
-                  <StatusPill>{membership.role}</StatusPill>
-                  <StatusPill tone={membership.workspaceStatus === 'active' ? 'good' : 'warn'}>{membership.workspaceStatus}</StatusPill>
-                </div>
-              </div>
-            )) : <p className="aera-muted">Нет членства в организациях.</p>}
+              ))
+            ) : (
+              <p className="aera-muted">Нет членства в организациях.</p>
+            )}
           </div>
         </Card>
 
         <Card title="Сессии">
           <div className="admin-table-list">
-            {data.sessions.length ? data.sessions.map((session) => (
-              <div className="admin-table-row" key={session.id}>
-                <div>
-                  <strong>{session.client}</strong>
-                  <span>{session.userAgent || session.deviceId}</span>
+            {data.sessions.length ? (
+              data.sessions.map((session) => (
+                <div className="admin-table-row" key={session.id}>
+                  <div>
+                    <strong>{session.client}</strong>
+                    <span>{session.userAgent || session.deviceId}</span>
+                  </div>
+                  <div className="admin-row-meta">
+                    <span>{fmt(session.lastUsedAt)}</span>
+                    <StatusPill tone={session.revokedAt ? 'warn' : 'good'}>
+                      {session.revokedAt ? 'revoked' : 'active'}
+                    </StatusPill>
+                  </div>
                 </div>
-                <div className="admin-row-meta">
-                  <span>{fmt(session.lastUsedAt)}</span>
-                  <StatusPill tone={session.revokedAt ? 'warn' : 'good'}>
-                    {session.revokedAt ? 'revoked' : 'active'}
-                  </StatusPill>
-                </div>
-              </div>
-            )) : <p className="aera-muted">Сессий нет.</p>}
+              ))
+            ) : (
+              <p className="aera-muted">Сессий нет.</p>
+            )}
           </div>
         </Card>
       </div>
 
       <Card title="Identity audit">
         <div className="admin-timeline">
-          {data.audit.length ? data.audit.map((entry) => (
-            <div className="admin-timeline-row" key={entry.id}>
-              <span>{fmt(entry.at)}</span>
-              <strong>{entry.action}</strong>
-              <code>{entry.targetType}:{entry.targetId}</code>
-              {Object.keys(entry.details).length > 0 && <small>{JSON.stringify(entry.details)}</small>}
-            </div>
-          )) : <p className="aera-muted">Событий нет.</p>}
+          {data.audit.length ? (
+            data.audit.map((entry) => (
+              <div className="admin-timeline-row" key={entry.id}>
+                <span>{fmt(entry.at)}</span>
+                <strong>{entry.action}</strong>
+                <code>
+                  {entry.targetType}:{entry.targetId}
+                </code>
+                {Object.keys(entry.details).length > 0 && (
+                  <small>{JSON.stringify(entry.details)}</small>
+                )}
+              </div>
+            ))
+          ) : (
+            <p className="aera-muted">Событий нет.</p>
+          )}
         </div>
       </Card>
     </div>
   )
 }
 
-function WorkspaceDetail({
-  workspaceId,
-  canMutate,
-}: {
-  workspaceId: string
-  canMutate: boolean
-}) {
+function WorkspaceDetail({ workspaceId, canMutate }: { workspaceId: string; canMutate: boolean }) {
   const client = useQueryClient()
   const detail = useQuery({
     queryKey: ['admin-workspace', workspaceId],
@@ -259,9 +290,9 @@ function WorkspaceDetail({
   const parsedEntitlementValue = entitlementIsBoolean
     ? entitlementValue === 'true'
     : Number(entitlementValue)
-  const currentEntitlementValue = (
-    data.entitlements.values as Record<string, boolean | number>
-  )[entitlementKey]
+  const currentEntitlementValue = (data.entitlements.values as Record<string, boolean | number>)[
+    entitlementKey
+  ]
   const numericEntitlementFloor =
     typeof currentEntitlementValue === 'number' ? currentEntitlementValue : 0
 
@@ -277,16 +308,33 @@ function WorkspaceDetail({
             <p>{data.workspace.id}</p>
           </div>
           <div className="admin-pill-row">
-            <StatusPill tone={data.workspace.status === 'active' ? 'good' : 'warn'}>{data.workspace.status}</StatusPill>
+            <StatusPill tone={data.workspace.status === 'active' ? 'good' : 'warn'}>
+              {data.workspace.status}
+            </StatusPill>
             {data.workspace.isDemo && <StatusPill tone="accent">DEMO</StatusPill>}
           </div>
         </div>
         <div className="admin-facts">
-          <span><b>Plan</b>{data.currentPlan?.name ?? '—'}</span>
-          <span><b>Subscription</b>{data.subscription?.status ?? '—'}</span>
-          <span><b>Trial</b>{data.trial.status}</span>
-          <span><b>CRM</b>{data.integrations.length}</span>
-          <span><b>Members</b>{data.members.length}</span>
+          <span>
+            <b>Plan</b>
+            {data.currentPlan?.name ?? '—'}
+          </span>
+          <span>
+            <b>Subscription</b>
+            {data.subscription?.status ?? '—'}
+          </span>
+          <span>
+            <b>Trial</b>
+            {data.trial.status}
+          </span>
+          <span>
+            <b>CRM</b>
+            {data.integrations.length}
+          </span>
+          <span>
+            <b>Members</b>
+            {data.members.length}
+          </span>
         </div>
       </Card>
 
@@ -294,7 +342,12 @@ function WorkspaceDetail({
         <Card title="Support actions" className="admin-actions-card">
           <label className="field">
             <span>Причина действия</span>
-            <textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={2} placeholder="Обязательная причина для audit trail" />
+            <textarea
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              rows={2}
+              placeholder="Обязательная причина для audit trail"
+            />
           </label>
           <div className="admin-action-row">
             <button
@@ -306,10 +359,14 @@ function WorkspaceDetail({
                 data.workspace.isDemo ||
                 data.workspace.status === 'deleted'
               }
-              onClick={() => void run('status', () => api.adminSetWorkspaceStatus(workspaceId, {
-                status: data.workspace.status === 'active' ? 'suspended' : 'active',
-                reason,
-              }))}
+              onClick={() =>
+                void run('status', () =>
+                  api.adminSetWorkspaceStatus(workspaceId, {
+                    status: data.workspace.status === 'active' ? 'suspended' : 'active',
+                    reason,
+                  }),
+                )
+              }
             >
               {data.workspace.status === 'deleted'
                 ? 'Workspace удалён'
@@ -321,7 +378,9 @@ function WorkspaceDetail({
               type="button"
               className="aera-button aera-button--secondary"
               disabled={busy !== null || !reasonValid}
-              onClick={() => void run('refresh', () => api.adminRefreshEntitlements(workspaceId, { reason }))}
+              onClick={() =>
+                void run('refresh', () => api.adminRefreshEntitlements(workspaceId, { reason }))
+              }
             >
               Пересчитать entitlements
             </button>
@@ -329,16 +388,26 @@ function WorkspaceDetail({
           <div className="admin-action-grid">
             <div>
               <strong>Продлить trial</strong>
-              <input type="datetime-local" value={trialEndsAt} onChange={(event) => setTrialEndsAt(event.target.value)} />
+              <input
+                type="datetime-local"
+                value={trialEndsAt}
+                onChange={(event) => setTrialEndsAt(event.target.value)}
+              />
               <button
                 type="button"
                 className="aera-button aera-button--secondary"
                 disabled={busy !== null || !reasonValid || !trialEndsAt}
-                onClick={() => void run('trial', () => api.adminExtendTrial(workspaceId, {
-                  endsAt: new Date(trialEndsAt).toISOString(),
-                  reason,
-                }))}
-              >Продлить</button>
+                onClick={() =>
+                  void run('trial', () =>
+                    api.adminExtendTrial(workspaceId, {
+                      endsAt: new Date(trialEndsAt).toISOString(),
+                      reason,
+                    }),
+                  )
+                }
+              >
+                Продлить
+              </button>
             </div>
             <div>
               <strong>Временный entitlement</strong>
@@ -346,9 +415,9 @@ function WorkspaceDetail({
                 value={entitlementKey}
                 onChange={(event) => {
                   const next = event.target.value as EntitlementKey
-                  const current = (
-                    data.entitlements.values as Record<string, boolean | number>
-                  )[next]
+                  const current = (data.entitlements.values as Record<string, boolean | number>)[
+                    next
+                  ]
                   setEntitlementKey(next)
                   setEntitlementValue(
                     BOOLEAN_ENTITLEMENTS.has(next)
@@ -357,7 +426,11 @@ function WorkspaceDetail({
                   )
                 }}
               >
-                {ENTITLEMENTS.map((key) => <option key={key} value={key}>{key}</option>)}
+                {ENTITLEMENTS.map((key) => (
+                  <option key={key} value={key}>
+                    {key}
+                  </option>
+                ))}
               </select>
               {entitlementIsBoolean ? (
                 <input value="true" readOnly aria-label="Boolean entitlement grant value" />
@@ -370,7 +443,11 @@ function WorkspaceDetail({
                   onChange={(event) => setEntitlementValue(event.target.value)}
                 />
               )}
-              <input type="datetime-local" value={entitlementEndsAt} onChange={(event) => setEntitlementEndsAt(event.target.value)} />
+              <input
+                type="datetime-local"
+                value={entitlementEndsAt}
+                onChange={(event) => setEntitlementEndsAt(event.target.value)}
+              />
               <button
                 type="button"
                 className="aera-button aera-button--secondary"
@@ -383,13 +460,19 @@ function WorkspaceDetail({
                       !Number.isInteger(parsedEntitlementValue as number) ||
                       (parsedEntitlementValue as number) < numericEntitlementFloor))
                 }
-                onClick={() => void run('grant', () => api.adminGrantTemporaryEntitlement(workspaceId, {
-                  key: entitlementKey,
-                  value: parsedEntitlementValue,
-                  endsAt: new Date(entitlementEndsAt).toISOString(),
-                  reason,
-                }))}
-              >Выдать временно</button>
+                onClick={() =>
+                  void run('grant', () =>
+                    api.adminGrantTemporaryEntitlement(workspaceId, {
+                      key: entitlementKey,
+                      value: parsedEntitlementValue,
+                      endsAt: new Date(entitlementEndsAt).toISOString(),
+                      reason,
+                    }),
+                  )
+                }
+              >
+                Выдать временно
+              </button>
             </div>
           </div>
           <ErrorLine error={actionError} />
@@ -401,8 +484,14 @@ function WorkspaceDetail({
           <div className="admin-table-list">
             {data.members.map((member) => (
               <div className="admin-table-row" key={member.userId}>
-                <div><strong>{member.displayName}</strong><span>{member.email ?? member.userId}</span></div>
-                <div className="admin-row-meta"><StatusPill>{member.role}</StatusPill><StatusPill>{member.status}</StatusPill></div>
+                <div>
+                  <strong>{member.displayName}</strong>
+                  <span>{member.email ?? member.userId}</span>
+                </div>
+                <div className="admin-row-meta">
+                  <StatusPill>{member.role}</StatusPill>
+                  <StatusPill>{member.status}</StatusPill>
+                </div>
               </div>
             ))}
           </div>
@@ -410,7 +499,10 @@ function WorkspaceDetail({
         <Card title="Entitlements">
           <div className="admin-entitlements">
             {Object.entries(data.entitlements.values).map(([key, value]) => (
-              <div key={key}><span>{key}</span><strong>{String(value)}</strong></div>
+              <div key={key}>
+                <span>{key}</span>
+                <strong>{String(value)}</strong>
+              </div>
             ))}
           </div>
         </Card>
@@ -422,18 +514,42 @@ function WorkspaceDetail({
             <div className="admin-table-row" key={integration.id}>
               <div>
                 <strong>{integration.displayName}</strong>
-                <span>{integration.providerKey} · {integration.id}</span>
+                <span>
+                  {integration.providerKey} · {integration.id}
+                </span>
                 {integration.lastErrorCode && <small>{integration.lastErrorCode}</small>}
               </div>
               <div className="admin-row-meta">
-                <StatusPill tone={integration.status === 'healthy' ? 'good' : 'warn'}>{integration.status}</StatusPill>
+                <StatusPill tone={integration.status === 'healthy' ? 'good' : 'warn'}>
+                  {integration.status}
+                </StatusPill>
                 {canMutate && workspaceMutable && integration.status !== 'disconnected' && (
                   <>
-                    <button type="button" className="link-button" disabled={busy !== null || !reasonValid} onClick={() => void run(`sync:${integration.id}`, () => api.adminRetrySync(workspaceId, integration.id, { reason }))}>Retry sync</button>
-                    <button type="button" className="link-button link-button--danger" disabled={busy !== null || !reasonValid} onClick={() => {
-                      if (window.confirm(`Отключить ${integration.displayName}?`))
-                        void run(`disable:${integration.id}`, () => api.adminDisableIntegration(workspaceId, integration.id, { reason }))
-                    }}>Отключить</button>
+                    <button
+                      type="button"
+                      className="link-button"
+                      disabled={busy !== null || !reasonValid}
+                      onClick={() =>
+                        void run(`sync:${integration.id}`, () =>
+                          api.adminRetrySync(workspaceId, integration.id, { reason }),
+                        )
+                      }
+                    >
+                      Retry sync
+                    </button>
+                    <button
+                      type="button"
+                      className="link-button link-button--danger"
+                      disabled={busy !== null || !reasonValid}
+                      onClick={() => {
+                        if (window.confirm(`Отключить ${integration.displayName}?`))
+                          void run(`disable:${integration.id}`, () =>
+                            api.adminDisableIntegration(workspaceId, integration.id, { reason }),
+                          )
+                      }}
+                    >
+                      Отключить
+                    </button>
                   </>
                 )}
               </div>
@@ -448,7 +564,9 @@ function WorkspaceDetail({
             {data.recentSync.map((job) => (
               <div className="admin-timeline-row" key={job.id}>
                 <span>{fmt(job.startedAt)}</span>
-                <strong>{job.kind} · {job.state}</strong>
+                <strong>
+                  {job.kind} · {job.state}
+                </strong>
                 <code>{job.connectionId}</code>
                 {job.errorCode && <small>{job.errorCode}</small>}
               </div>
@@ -458,32 +576,68 @@ function WorkspaceDetail({
 
         <Card title="Payment webhooks">
           <div className="admin-timeline">
-            {data.webhooks.length ? data.webhooks.map((event) => (
-              <div className="admin-timeline-row" key={event.id}>
-                <span>{fmt(event.receivedAt)}</span>
-                <strong>{event.type}</strong>
-                <code>{event.status} · attempts {event.attempts}</code>
-                {event.errorCode && <small>{event.errorCode}</small>}
-                {canMutate && workspaceMutable && event.status === 'FAILED' && (
-                  <button type="button" className="link-button" disabled={busy !== null || !reasonValid} onClick={() => void run(`webhook:${event.id}`, () => api.adminRetryWebhook(workspaceId, event.id, { reason }))}>Retry webhook</button>
-                )}
-              </div>
-            )) : <p className="aera-muted">Webhook events не найдены.</p>}
+            {data.webhooks.length ? (
+              data.webhooks.map((event) => (
+                <div className="admin-timeline-row" key={event.id}>
+                  <span>{fmt(event.receivedAt)}</span>
+                  <strong>{event.type}</strong>
+                  <code>
+                    {event.status} · attempts {event.attempts}
+                  </code>
+                  {event.errorCode && <small>{event.errorCode}</small>}
+                  {canMutate && workspaceMutable && event.status === 'FAILED' && (
+                    <button
+                      type="button"
+                      className="link-button"
+                      disabled={busy !== null || !reasonValid}
+                      onClick={() =>
+                        void run(`webhook:${event.id}`, () =>
+                          api.adminRetryWebhook(workspaceId, event.id, { reason }),
+                        )
+                      }
+                    >
+                      Retry webhook
+                    </button>
+                  )}
+                </div>
+              ))
+            ) : (
+              <p className="aera-muted">Webhook events не найдены.</p>
+            )}
           </div>
         </Card>
       </div>
 
       <Card title="Платежи">
         <div className="admin-table-list">
-          {data.payments.length ? data.payments.map((payment) => (
-            <div className="admin-table-row" key={payment.id}>
-              <div><strong>{payment.providerPaymentId}</strong><span>{fmt(payment.createdAt)}</span></div>
-              <div className="admin-row-meta">
-                <StatusPill tone={payment.status === 'SUCCEEDED' ? 'good' : payment.status === 'FAILED' ? 'bad' : 'neutral'}>{payment.status}</StatusPill>
-                <strong>{(payment.amountMinor / 100).toLocaleString('ru-RU')} {payment.currency}</strong>
+          {data.payments.length ? (
+            data.payments.map((payment) => (
+              <div className="admin-table-row" key={payment.id}>
+                <div>
+                  <strong>{payment.providerPaymentId}</strong>
+                  <span>{fmt(payment.createdAt)}</span>
+                </div>
+                <div className="admin-row-meta">
+                  <StatusPill
+                    tone={
+                      payment.status === 'SUCCEEDED'
+                        ? 'good'
+                        : payment.status === 'FAILED'
+                          ? 'bad'
+                          : 'neutral'
+                    }
+                  >
+                    {payment.status}
+                  </StatusPill>
+                  <strong>
+                    {(payment.amountMinor / 100).toLocaleString('ru-RU')} {payment.currency}
+                  </strong>
+                </div>
               </div>
-            </div>
-          )) : <p className="aera-muted">Платежей нет.</p>}
+            ))
+          ) : (
+            <p className="aera-muted">Платежей нет.</p>
+          )}
         </div>
       </Card>
 
@@ -493,8 +647,12 @@ function WorkspaceDetail({
             <div className="admin-timeline-row" key={entry.id}>
               <span>{fmt(entry.at)}</span>
               <strong>{entry.action}</strong>
-              <code>{entry.actorId} → {entry.targetType}:{entry.targetId}</code>
-              {Object.keys(entry.details).length > 0 && <small>{JSON.stringify(entry.details)}</small>}
+              <code>
+                {entry.actorId} → {entry.targetType}:{entry.targetId}
+              </code>
+              {Object.keys(entry.details).length > 0 && (
+                <small>{JSON.stringify(entry.details)}</small>
+              )}
             </div>
           ))}
         </div>
@@ -543,7 +701,9 @@ export function AdminPage({ onExit }: { onExit?: () => void }) {
   if (!canRead)
     return (
       <div className="admin-shell">
-        <Card><EmptyState title="Нет доступа к AERA Admin" /></Card>
+        <Card>
+          <EmptyState title="Нет доступа к AERA Admin" />
+        </Card>
       </div>
     )
 
@@ -552,14 +712,23 @@ export function AdminPage({ onExit }: { onExit?: () => void }) {
       <aside className="admin-sidebar">
         <div className="admin-brand">
           <span className="admin-brand-mark">A</span>
-          <div><strong>AERA Admin</strong><span>internal control plane</span></div>
+          <div>
+            <strong>AERA Admin</strong>
+            <span>internal control plane</span>
+          </div>
         </div>
         <div className="admin-operator">
           <span>Operator</span>
           <strong>{session.status === 'signed_in' ? session.user.email : '—'}</strong>
           <StatusPill tone={role === 'ADMIN' ? 'accent' : 'neutral'}>{role ?? 'USER'}</StatusPill>
         </div>
-        <button type="button" className="admin-nav-button is-active" onClick={() => setSelected(null)}>Поиск</button>
+        <button
+          type="button"
+          className="admin-nav-button is-active"
+          onClick={() => setSelected(null)}
+        >
+          Поиск
+        </button>
         <div className="admin-sidebar-foot">
           {onExit && (
             <button type="button" className="admin-nav-button" onClick={onExit}>
@@ -574,7 +743,10 @@ export function AdminPage({ onExit }: { onExit?: () => void }) {
 
       <main className="admin-main">
         <header className="admin-topbar">
-          <div><span className="admin-eyebrow">Phase 10 · Support operations</span><h1>Control plane</h1></div>
+          <div>
+            <span className="admin-eyebrow">Phase 10 · Support operations</span>
+            <h1>Control plane</h1>
+          </div>
           {!canMutate && <StatusPill tone="warn">READ ONLY SUPPORT</StatusPill>}
         </header>
 
@@ -586,7 +758,9 @@ export function AdminPage({ onExit }: { onExit?: () => void }) {
               placeholder="Email, user ID, organization, subscription, payment, integration…"
               aria-label="Admin search"
             />
-            <button type="submit" className="aera-button" disabled={query.trim().length < 2}>Найти</button>
+            <button type="submit" className="aera-button" disabled={query.trim().length < 2}>
+              Найти
+            </button>
           </form>
           {search.data && <span className="admin-search-count">Найдено: {resultCounts}</span>}
         </section>
@@ -606,7 +780,10 @@ export function AdminPage({ onExit }: { onExit?: () => void }) {
             <Card className="admin-welcome-card">
               <span className="admin-eyebrow">Поиск без tenant context</span>
               <h2>Найдите клиента или организацию</h2>
-              <p>Внутренний поиск работает по Identity, организациям, подпискам, платежам и интеграциям. Workspace OWNER не получает доступ к этой поверхности.</p>
+              <p>
+                Внутренний поиск работает по Identity, организациям, подпискам, платежам и
+                интеграциям. Workspace OWNER не получает доступ к этой поверхности.
+              </p>
             </Card>
           )}
         </section>

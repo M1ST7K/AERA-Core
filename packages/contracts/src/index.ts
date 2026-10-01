@@ -320,10 +320,7 @@ export type AdminWorkspaceDetailDto = {
   audit: AdminAuditEntryDto[]
 }
 
-export type BootstrapState =
-  | 'REGISTERED_UNVERIFIED'
-  | 'WORKSPACE_REQUIRED'
-  | 'WORKSPACE_READY'
+export type BootstrapState = 'REGISTERED_UNVERIFIED' | 'WORKSPACE_REQUIRED' | 'WORKSPACE_READY'
 
 export type BootstrapMembershipDto = {
   id: string

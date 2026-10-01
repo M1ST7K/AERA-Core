@@ -40,24 +40,24 @@ Connector packages sit behind integration-runtime/SDK boundaries.
 
 ## 2. Authority table
 
-| Concern | Authority | Never use as authority |
-|---|---|---|
-| User identity | `@aera/auth` + User persistence | Workspace, Desktop local state |
-| Authentication session | rotating server session | infinite JWT, tenant claim in token |
-| Tenant access | active WorkspaceMembership + centralized permission matrix | direct role comparisons in endpoints |
-| Workspace lifecycle | Workspace | User record |
-| Onboarding | OnboardingProgress backend reducer | current Desktop screen |
-| Trial | TrialGrant | registration date, workspace creation date |
-| Product commercial state | Billing: PlanPrice / Subscription / SubscriptionItem / IntegrationSlot | plan name checks in feature code |
-| Paid truth | verified provider webhook + Payment persistence | success redirect, frontend amount |
-| Product access | Effective Entitlements | Plan, Payment, frontend date arithmetic |
-| CRM capacity | effective `crm.integrations.max` + IntegrationSlots | number of Connection rows alone |
-| CRM connection lifecycle | integration/runtime repository | billing item |
-| Analytics facts | ingestion/analytics canonical records | Desktop calculations |
-| Secrets | encrypted credential store / server config | API responses, Desktop storage |
-| Audit | append-only audit log | application console logs |
-| UI route availability | server snapshot mirrored by route guards | route guard as security |
-| Billing change application | provider-confirmed subscription change webhook | HTTP change-plan response |
+| Concern                    | Authority                                                              | Never use as authority                     |
+| -------------------------- | ---------------------------------------------------------------------- | ------------------------------------------ |
+| User identity              | `@aera/auth` + User persistence                                        | Workspace, Desktop local state             |
+| Authentication session     | rotating server session                                                | infinite JWT, tenant claim in token        |
+| Tenant access              | active WorkspaceMembership + centralized permission matrix             | direct role comparisons in endpoints       |
+| Workspace lifecycle        | Workspace                                                              | User record                                |
+| Onboarding                 | OnboardingProgress backend reducer                                     | current Desktop screen                     |
+| Trial                      | TrialGrant                                                             | registration date, workspace creation date |
+| Product commercial state   | Billing: PlanPrice / Subscription / SubscriptionItem / IntegrationSlot | plan name checks in feature code           |
+| Paid truth                 | verified provider webhook + Payment persistence                        | success redirect, frontend amount          |
+| Product access             | Effective Entitlements                                                 | Plan, Payment, frontend date arithmetic    |
+| CRM capacity               | effective `crm.integrations.max` + IntegrationSlots                    | number of Connection rows alone            |
+| CRM connection lifecycle   | integration/runtime repository                                         | billing item                               |
+| Analytics facts            | ingestion/analytics canonical records                                  | Desktop calculations                       |
+| Secrets                    | encrypted credential store / server config                             | API responses, Desktop storage             |
+| Audit                      | append-only audit log                                                  | application console logs                   |
+| UI route availability      | server snapshot mirrored by route guards                               | route guard as security                    |
+| Billing change application | provider-confirmed subscription change webhook                         | HTTP change-plan response                  |
 
 ## 3. Canonical domain aggregates
 

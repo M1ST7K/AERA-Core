@@ -191,8 +191,7 @@ function Layout() {
     pathname === '/integrations/new' ||
     billingAccessibleRoute ||
     /^\/integrations\/[^/]+$/.test(pathname)
-  const onboardingBlocked =
-    !onboardingReady && (onboarding.isPending || !onboardingSafeRoute)
+  const onboardingBlocked = !onboardingReady && (onboarding.isPending || !onboardingSafeRoute)
 
   useEffect(() => {
     if (

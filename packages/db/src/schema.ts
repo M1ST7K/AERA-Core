@@ -40,9 +40,7 @@ export const onboardingStep = pgEnum('onboarding_step', [
   'SYNCING',
   'READY',
 ])
-export const trialGrantSource = pgEnum('trial_grant_source', [
-  'FIRST_INTEGRATION_ACTIVATED',
-])
+export const trialGrantSource = pgEnum('trial_grant_source', ['FIRST_INTEGRATION_ACTIVATED'])
 export const billingPeriod = pgEnum('billing_period', ['MONTH'])
 export const subscriptionStatus = pgEnum('subscription_status', [
   'NONE',
@@ -382,12 +380,7 @@ export const entitlementGrants = pgTable(
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [
-    index('entitlement_grants_effective_idx').on(
-      t.workspaceId,
-      t.key,
-      t.startsAt,
-      t.endsAt,
-    ),
+    index('entitlement_grants_effective_idx').on(t.workspaceId, t.key, t.startsAt, t.endsAt),
     index('entitlement_grants_source_idx').on(t.workspaceId, t.sourceType, t.sourceId),
     uniqueIndex('entitlement_grants_source_key_unique').on(
       t.workspaceId,
@@ -613,10 +606,7 @@ export const checkoutAttempts = pgTable(
       .on(t.workspaceId)
       .where(sql`${t.status} in ('CREATED', 'PROVIDER_PENDING')`),
     index('checkout_attempts_workspace_created_idx').on(t.workspaceId, t.createdAt),
-    check(
-      'checkout_attempts_extra_crm_slots_valid',
-      sql`${t.extraCrmSlots} in (0, 1, 3, 5, 9)`,
-    ),
+    check('checkout_attempts_extra_crm_slots_valid', sql`${t.extraCrmSlots} in (0, 1, 3, 5, 9)`),
     check('checkout_attempts_amount_positive', sql`${t.amountMinor} > 0`),
   ],
 )
@@ -653,7 +643,9 @@ export const subscriptionChangeRequests = pgTable(
     }),
     targetExtraCrmSlots: integer('target_extra_crm_slots').notNull(),
     targetTotalCrmSlots: integer('target_total_crm_slots').notNull(),
-    keepIntegrationIds: jsonb('keep_integration_ids').notNull().default(sql`'[]'::jsonb`),
+    keepIntegrationIds: jsonb('keep_integration_ids')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     provider: text('provider').notNull(),
     providerChangeId: text('provider_change_id'),
     effectiveAt: tstz('effective_at'),
@@ -783,10 +775,7 @@ export const paymentWebhookEvents = pgTable(
     attempts: integer('attempts').notNull().default(0),
   },
   (t) => [
-    uniqueIndex('payment_webhook_events_provider_event_unique').on(
-      t.provider,
-      t.providerEventId,
-    ),
+    uniqueIndex('payment_webhook_events_provider_event_unique').on(t.provider, t.providerEventId),
     index('payment_webhook_events_status_idx').on(t.status, t.receivedAt),
     check('payment_webhook_events_attempts_non_negative', sql`${t.attempts} >= 0`),
   ],

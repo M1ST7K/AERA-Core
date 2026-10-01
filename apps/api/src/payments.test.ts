@@ -353,10 +353,9 @@ describe('payment HTTP lifecycle', () => {
       targetTotalCrmSlots: 2,
     })
 
-    const before = await fixture.app.request(
-      `/v1/workspaces/${fixture.workspaceId}/billing`,
-      { headers: fixture.headers },
-    )
+    const before = await fixture.app.request(`/v1/workspaces/${fixture.workspaceId}/billing`, {
+      headers: fixture.headers,
+    })
     expect(await before.json()).toMatchObject({
       currentPlan: { code: 'START' },
       crm: { purchasedTotal: 1 },
@@ -384,10 +383,9 @@ describe('payment HTTP lifecycle', () => {
     })
     expect(webhook.status).toBe(200)
 
-    const after = await fixture.app.request(
-      `/v1/workspaces/${fixture.workspaceId}/billing`,
-      { headers: fixture.headers },
-    )
+    const after = await fixture.app.request(`/v1/workspaces/${fixture.workspaceId}/billing`, {
+      headers: fixture.headers,
+    })
     expect(await after.json()).toMatchObject({
       currentPlan: { code: 'BUSINESS' },
       crm: { purchasedTotal: 2, extraPurchased: 1 },
@@ -425,10 +423,9 @@ describe('payment HTTP lifecycle', () => {
       'content-type': 'application/json',
     }
 
-    const summary = await fixture.app.request(
-      `/v1/workspaces/${fixture.workspaceId}/billing`,
-      { headers },
-    )
+    const summary = await fixture.app.request(`/v1/workspaces/${fixture.workspaceId}/billing`, {
+      headers,
+    })
     expect(summary.status).toBe(403)
 
     const history = await fixture.app.request(
@@ -495,10 +492,9 @@ describe('payment HTTP lifecycle', () => {
       ).status,
     ).toBe(200)
 
-    const before = await fixture.app.request(
-      `/v1/workspaces/${fixture.workspaceId}/billing`,
-      { headers: fixture.headers },
-    )
+    const before = await fixture.app.request(`/v1/workspaces/${fixture.workspaceId}/billing`, {
+      headers: fixture.headers,
+    })
     expect(before.status).toBe(200)
     expect(await before.json()).toMatchObject({
       providerConfigured: true,
@@ -529,10 +525,9 @@ describe('payment HTTP lifecycle', () => {
       targetTotalCrmSlots: 2,
     })
 
-    const pending = await fixture.app.request(
-      `/v1/workspaces/${fixture.workspaceId}/billing`,
-      { headers: fixture.headers },
-    )
+    const pending = await fixture.app.request(`/v1/workspaces/${fixture.workspaceId}/billing`, {
+      headers: fixture.headers,
+    })
     expect(await pending.json()).toMatchObject({
       currentPlan: { code: 'START' },
       pendingChange: {
@@ -591,5 +586,4 @@ describe('payment HTTP lifecycle', () => {
       ).status,
     ).toBe(403)
   })
-
 })

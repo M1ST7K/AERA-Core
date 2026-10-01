@@ -203,8 +203,7 @@ describe('api: auth and tenancy', () => {
     const headers = { authorization: `Bearer ${member.accessToken}` }
 
     expect(
-      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/dashboard`, { headers }))
-        .status,
+      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/dashboard`, { headers })).status,
     ).toBe(200)
     expect(
       (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/connections`, { headers }))
@@ -247,8 +246,7 @@ describe('api: auth and tenancy', () => {
       status: 'suspended',
     })
     expect(
-      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/dashboard`, { headers }))
-        .status,
+      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/dashboard`, { headers })).status,
     ).toBe(404)
   })
 

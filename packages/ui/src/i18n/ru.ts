@@ -341,7 +341,8 @@ export const ru = {
   'settings.company.navHint': 'Название пространства, валюта, локаль и часовой пояс.',
   'settings.company.workspace': 'Параметры рабочего пространства',
   'settings.company.name': 'Название',
-  'settings.company.readOnly': 'Изменять параметры пространства может владелец или администратор с соответствующим правом.',
+  'settings.company.readOnly':
+    'Изменять параметры пространства может владелец или администратор с соответствующим правом.',
   'settings.team.title': 'Команда',
   'settings.team.navHint': 'Участники и приглашения в рабочее пространство.',
   'settings.team.ownerOnly': 'У вас нет права управлять участниками этого пространства.',
@@ -390,8 +391,7 @@ export const ru = {
     'Не удалось выполнить очередное списание. Данные остаются доступны — проверьте оплату до окончания льготного периода.',
   'billing.gracePeriod':
     'Идёт льготный период. Аналитика доступна, но новые платные действия могут быть ограничены.',
-  'billing.expired':
-    'Подписка истекла. Данные сохранены и доступны для чтения.',
+  'billing.expired': 'Подписка истекла. Данные сохранены и доступны для чтения.',
   'billing.reactivate': 'Возобновить подписку',
   'billing.cancelScheduled': 'Подписка будет отменена в конце оплаченного периода: {at}.',
   'billing.subscriptionActions': 'Управление подпиской',
@@ -408,7 +408,6 @@ export const ru = {
   'billing.pendingChange.nextPeriod': 'В следующем платёжном периоде',
   'billing.pendingChange.immediate': 'После подтверждения провайдера',
   'billing.pendingChange.effectiveAt': 'Плановая дата',
-
 
   'billing.crm.title': 'CRM-ёмкость',
   'billing.crm.used': 'занято подключений',
@@ -446,7 +445,8 @@ export const ru = {
 
   'billing.history.title': 'История платежей',
   'billing.history.empty': 'Платежей пока нет',
-  'billing.history.emptyBody': 'После первой подтверждённой оплаты здесь появятся операции и документы.',
+  'billing.history.emptyBody':
+    'После первой подтверждённой оплаты здесь появятся операции и документы.',
   'billing.history.date': 'Дата',
   'billing.history.description': 'Описание',
   'billing.history.amount': 'Сумма',

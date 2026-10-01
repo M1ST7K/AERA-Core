@@ -108,7 +108,12 @@ import {
   requireWithinLimit,
   requireWriteAccess,
 } from '@aera/entitlements'
-import { WorkspaceNotFoundError, enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
+import {
+  WorkspaceNotFoundError,
+  enqueueSyncJob,
+  type TenantStore,
+  type WorkspaceRepository,
+} from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import { Hono, type Context } from 'hono'
@@ -418,8 +423,7 @@ export function createApp(options: ApiOptions) {
       slot: () => `slot_${randomUUID()}`,
     })
   const fallbackEntitlementRepo = new MemoryEntitlementRepository()
-  const entitlements =
-    options.entitlements ?? new EntitlementService(fallbackEntitlementRepo)
+  const entitlements = options.entitlements ?? new EntitlementService(fallbackEntitlementRepo)
   const payments =
     options.payments ??
     new PaymentService(
@@ -490,7 +494,13 @@ export function createApp(options: ApiOptions) {
     return cors({
       origin: (origin) => (options.corsOrigins.includes(origin) ? origin : null),
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      allowHeaders: ['authorization', 'content-type', 'idempotency-key', 'x-aera-client', 'x-aera-device-id'],
+      allowHeaders: [
+        'authorization',
+        'content-type',
+        'idempotency-key',
+        'x-aera-client',
+        'x-aera-device-id',
+      ],
       exposeHeaders: ['x-request-id'],
       maxAge: 600,
     })(c, next)
@@ -510,8 +520,8 @@ export function createApp(options: ApiOptions) {
               : err instanceof PaymentConflictError
                 ? new HttpError(
                     err.code === 'CHECKOUT_NOT_FOUND' ||
-                    err.code === 'PAYMENT_NOT_FOUND' ||
-                    err.code === 'WEBHOOK_NOT_FOUND'
+                      err.code === 'PAYMENT_NOT_FOUND' ||
+                      err.code === 'WEBHOOK_NOT_FOUND'
                       ? 404
                       : 409,
                     err.code,
@@ -520,11 +530,7 @@ export function createApp(options: ApiOptions) {
                 : err
     const entitlementHttp =
       paymentHttp instanceof ManualEntitlementReductionError
-        ? new HttpError(
-            409,
-            'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED',
-            'errors.billingConflict',
-          )
+        ? new HttpError(409, 'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED', 'errors.billingConflict')
         : paymentHttp
     const translated =
       entitlementHttp instanceof EntitlementDeniedError
@@ -678,9 +684,7 @@ export function createApp(options: ApiOptions) {
     return { repo, role: membership.role }
   }
 
-  const resolvedOnboarding = async (
-    repo: WorkspaceRepository,
-  ): Promise<OnboardingProgressDto> => {
+  const resolvedOnboarding = async (repo: WorkspaceRepository): Promise<OnboardingProgressDto> => {
     let progress = await repo.getOnboarding()
     if (!progress.initialSyncCompleted) {
       const businessConnections = new Map(
@@ -712,9 +716,7 @@ export function createApp(options: ApiOptions) {
     return progress
   }
 
-  const resolvedTrial = async (
-    repo: WorkspaceRepository,
-  ): Promise<TrialSnapshotDto> => {
+  const resolvedTrial = async (repo: WorkspaceRepository): Promise<TrialSnapshotDto> => {
     const at = now()
     const existing = await store.getTrialGrantForWorkspace(repo.workspaceId)
     if (existing) {
@@ -882,12 +884,7 @@ export function createApp(options: ApiOptions) {
     const query = (c.req.query('q') ?? '').trim()
     if (query.length < 2 || query.length > 120 || !/[\p{L}\p{N}@]/u.test(query))
       throw new HttpError(400, 'INVALID_ADMIN_QUERY', 'errors.validation', {
-        q:
-          query.length < 2
-            ? 'TOO_SHORT'
-            : query.length > 120
-              ? 'TOO_LONG'
-              : 'MEANINGLESS',
+        q: query.length < 2 ? 'TOO_SHORT' : query.length > 120 ? 'TOO_LONG' : 'MEANINGLESS',
       })
     return c.json<AdminSearchDto>(await admin.search(query))
   })
@@ -915,9 +912,7 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         status: 'INVALID',
       })
-    const { repo, workspace: before } = await adminMutableWorkspace(
-      c.req.param('workspaceId'),
-    )
+    const { repo, workspace: before } = await adminMutableWorkspace(c.req.param('workspaceId'))
     if (before.isDemo)
       throw new HttpError(409, 'DEMO_WORKSPACE_IMMUTABLE', 'errors.billingConflict')
     await auditAdminActionRequested(
@@ -955,10 +950,7 @@ export function createApp(options: ApiOptions) {
       })
     const { repo } = await adminMutableWorkspace(c.req.param('workspaceId'))
     const subscriptionState = await billing.workspaceState(repo.workspaceId)
-    if (
-      subscriptionState.subscription !== null &&
-      subscriptionState.subscription.planId !== null
-    )
+    if (subscriptionState.subscription !== null && subscriptionState.subscription.planId !== null)
       throw new HttpError(409, 'TRIAL_EXTENSION_NOT_ALLOWED', 'errors.billingConflict')
     await auditAdminActionRequested(
       repo,
@@ -970,8 +962,7 @@ export function createApp(options: ApiOptions) {
       { requestedEndsAt: new Date(parsed).toISOString() },
     )
     const extended = await store.extendTrial(repo.workspaceId, new Date(parsed).toISOString())
-    if (!extended)
-      throw new HttpError(409, 'TRIAL_EXTENSION_NOT_ALLOWED', 'errors.billingConflict')
+    if (!extended) throw new HttpError(409, 'TRIAL_EXTENSION_NOT_ALLOWED', 'errors.billingConflict')
     await billing.syncTrialSubscription({
       workspaceId: repo.workspaceId,
       trialStart: extended.startedAt,
@@ -1031,11 +1022,7 @@ export function createApp(options: ApiOptions) {
         typeof currentValue === 'number' &&
         value < currentValue)
     )
-      throw new HttpError(
-        409,
-        'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED',
-        'errors.billingConflict',
-      )
+      throw new HttpError(409, 'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED', 'errors.billingConflict')
     await auditAdminActionRequested(
       repo,
       operator.id,
@@ -1073,7 +1060,10 @@ export function createApp(options: ApiOptions) {
         reason,
       },
     })
-    return c.json({ grant, values: await entitlements.resolveValues(await repo.getWorkspace(), at) }, 201)
+    return c.json(
+      { grant, values: await entitlements.resolveValues(await repo.getWorkspace(), at) },
+      201,
+    )
   })
 
   app.post('/admin/workspaces/:workspaceId/entitlements/refresh', async (c) => {
@@ -1157,11 +1147,7 @@ export function createApp(options: ApiOptions) {
       reason,
     )
     try {
-      const result = await payments.retryWebhook(
-        repo.workspaceId,
-        c.req.param('eventId'),
-        at,
-      )
+      const result = await payments.retryWebhook(repo.workspaceId, c.req.param('eventId'), at)
       await repo.appendAudit({
         id: `aud_${randomUUID()}`,
         actorId: operator.id,
@@ -1273,7 +1259,11 @@ export function createApp(options: ApiOptions) {
     if (!paymentCreationLimiter.allow(paymentRateKey))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     if (!options.billingResultUrl)
-      throw new HttpError(503, 'PAYMENT_RETURN_URL_UNCONFIGURED', 'errors.paymentProviderUnavailable')
+      throw new HttpError(
+        503,
+        'PAYMENT_RETURN_URL_UNCONFIGURED',
+        'errors.paymentProviderUnavailable',
+      )
 
     const idempotencyKey = c.req.header('idempotency-key')?.trim()
     if (!idempotencyKey || idempotencyKey.length > 200)
@@ -1333,8 +1323,7 @@ export function createApp(options: ApiOptions) {
     ])
     const pendingPlan = pendingChange ? await billing.planById(pendingChange.targetPlanId) : null
     const businessUsed = connections.filter(
-      (connection) =>
-        connection.kind === 'business' && connection.health.status !== 'disconnected',
+      (connection) => connection.kind === 'business' && connection.health.status !== 'disconnected',
     ).length
 
     return c.json<BillingSummaryDto>({
@@ -1424,9 +1413,7 @@ export function createApp(options: ApiOptions) {
     const crmSlots = addons?.['crmSlots']
     const rawKeep = body['keepIntegrationIds']
     const keepIntegrationIds =
-      Array.isArray(rawKeep) && rawKeep.every((value) => typeof value === 'string')
-        ? rawKeep
-        : null
+      Array.isArray(rawKeep) && rawKeep.every((value) => typeof value === 'string') ? rawKeep : null
 
     if (
       typeof planCode !== 'string' ||
@@ -1512,19 +1499,13 @@ export function createApp(options: ApiOptions) {
     const password = stringField(body, 'password', { max: 256 })!
     if (!loginLimiter.allow(`email:${email.trim().toLowerCase()}`))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    const { user, session } = await auth.login(
-      { email, password },
-      authContext(c),
-    )
+    const { user, session } = await auth.login({ email, password }, authContext(c))
     return c.json<AuthSessionDto>(sessionDto(user, session))
   })
 
   app.post('/auth/verify-email', async (c) => {
     const body = await jsonObject(c)
-    const user = await auth.verifyEmail(
-      stringField(body, 'token', { max: 512 })!,
-      authContext(c),
-    )
+    const user = await auth.verifyEmail(stringField(body, 'token', { max: 512 })!, authContext(c))
     return c.json<VerifyEmailResultDto>({ verified: true, user: userDto(user) })
   })
 
@@ -1569,10 +1550,7 @@ export function createApp(options: ApiOptions) {
     const user = await auth.store.getUser(options.demoUserId)
     if (!user) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     return c.json<AuthSessionDto>(
-      sessionDto(
-        user,
-        await auth.issueSession(user.id, authContext(c)),
-      ),
+      sessionDto(user, await auth.issueSession(user.id, authContext(c))),
     )
   })
 
@@ -1602,21 +1580,13 @@ export function createApp(options: ApiOptions) {
 
   app.delete('/auth/sessions/:sessionId', async (c) => {
     const resolved = await requireAccess(c)
-    await auth.revokeSession(
-      resolved.userId,
-      c.req.param('sessionId'),
-      authContext(c),
-    )
+    await auth.revokeSession(resolved.userId, c.req.param('sessionId'), authContext(c))
     return c.body(null, 204)
   })
 
   app.post('/auth/sessions/revoke-others', async (c) => {
     const resolved = await requireAccess(c)
-    await auth.revokeOtherSessions(
-      resolved.userId,
-      resolved.sessionId,
-      authContext(c),
-    )
+    await auth.revokeOtherSessions(resolved.userId, resolved.sessionId, authContext(c))
     return c.body(null, 204)
   })
 
@@ -1726,7 +1696,9 @@ export function createApp(options: ApiOptions) {
   app.get('/workspaces/:workspaceId/trial', async (c) => {
     const { repo } = await access(c, 'workspace.read')
     const workspace = await repo.getWorkspace()
-    return c.json<TrialSnapshotDto>(workspace.isDemo ? TRIAL_NOT_STARTED : await resolvedTrial(repo))
+    return c.json<TrialSnapshotDto>(
+      workspace.isDemo ? TRIAL_NOT_STARTED : await resolvedTrial(repo),
+    )
   })
 
   app.get('/workspaces/:workspaceId/onboarding', async (c) => {
@@ -1743,10 +1715,7 @@ export function createApp(options: ApiOptions) {
         provider: 'REQUIRED',
       })
     return c.json<OnboardingProgressDto>(
-      await repo.advanceOnboarding(
-        { type: 'PROVIDER_SELECTED', provider },
-        now().toISOString(),
-      ),
+      await repo.advanceOnboarding({ type: 'PROVIDER_SELECTED', provider }, now().toISOString()),
     )
   })
 
@@ -1816,8 +1785,7 @@ export function createApp(options: ApiOptions) {
     const membership = requested
       ? memberships.find((candidate) => candidate.workspaceId === requested)
       : memberships[0]
-    if (!membership)
-      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!membership) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     const repo = await store.forWorkspace(membership.workspaceId)
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
@@ -1864,11 +1832,7 @@ export function createApp(options: ApiOptions) {
     if (!verificationLimiter.allow(`email-change:${userId}`))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const body = (await jsonObject(c)) as EmailChangeRequestDto & Record<string, unknown>
-    await auth.requestEmailChange(
-      userId,
-      stringField(body, 'email', { max: 254 })!,
-      authContext(c),
-    )
+    await auth.requestEmailChange(userId, stringField(body, 'email', { max: 254 })!, authContext(c))
     return c.json<AuthAcceptedDto>({ accepted: true }, 202)
   })
 
@@ -1932,11 +1896,7 @@ export function createApp(options: ApiOptions) {
     })
     const workspaceValues = await entitlements.resolveValues(workspace, now())
     return c.json<WorkspaceSummaryDto>(
-      workspaceSummary(
-        workspace,
-        'owner',
-        limit(workspaceValues, 'crm.integrations.max'),
-      ),
+      workspaceSummary(workspace, 'owner', limit(workspaceValues, 'crm.integrations.max')),
       201,
     )
   })
@@ -2024,10 +1984,7 @@ export function createApp(options: ApiOptions) {
       }),
     )
     const openInvites = invites.filter(
-      (invite) =>
-        invite.acceptedAt === null &&
-        invite.revokedAt === null &&
-        invite.expiresAt > at,
+      (invite) => invite.acceptedAt === null && invite.revokedAt === null && invite.expiresAt > at,
     )
     return c.json<TeamDto>({
       members,
@@ -2040,8 +1997,7 @@ export function createApp(options: ApiOptions) {
       })),
       capacity: {
         used: memberships.filter(
-          (membership) =>
-            membership.status === 'active' || membership.status === 'suspended',
+          (membership) => membership.status === 'active' || membership.status === 'suspended',
         ).length,
         pending: openInvites.length,
         max: limit(effective.values, 'team.maxMembers'),
@@ -2235,11 +2191,7 @@ export function createApp(options: ApiOptions) {
   app.delete('/workspaces/:workspaceId/team/invites/:inviteId', async (c) => {
     const { repo } = await access(c, 'members.manage')
     const at = now().toISOString()
-    const revoked = await store.revokeWorkspaceInvite(
-      repo.workspaceId,
-      c.req.param('inviteId'),
-      at,
-    )
+    const revoked = await store.revokeWorkspaceInvite(repo.workspaceId, c.req.param('inviteId'), at)
     if (!revoked) throw new HttpError(404, 'INVITE_NOT_FOUND', 'errors.notFound')
     await repo.appendAudit({
       id: `aud_${randomUUID()}`,
@@ -2423,7 +2375,10 @@ export function createApp(options: ApiOptions) {
     )
     const effective = await resolvedEntitlements(repo)
     return c.json<ConnectionsDto>({
-      businessSlots: { used: business.length, max: limit(effective.values, 'crm.integrations.max') },
+      businessSlots: {
+        used: business.length,
+        max: limit(effective.values, 'crm.integrations.max'),
+      },
       connections: connections
         .filter((conn) => conn.health.status !== 'disconnected')
         .map((conn) => connectionDto(conn, records, at, latest.get(conn.id))),

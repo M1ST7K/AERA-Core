@@ -33,8 +33,7 @@ export type EffectiveEntitlementResolution = {
 export function grantIsActive(grant: EntitlementGrant, at: Date): boolean {
   const time = at.getTime()
   return (
-    time >= Date.parse(grant.startsAt) &&
-    (grant.endsAt === null || time < Date.parse(grant.endsAt))
+    time >= Date.parse(grant.startsAt) && (grant.endsAt === null || time < Date.parse(grant.endsAt))
   )
 }
 
@@ -82,17 +81,11 @@ function assertGrantValue(grant: EntitlementGrant): void {
     throw new Error(`Numeric entitlement ${grant.key} requires a non-negative number`)
 }
 
-export function can(
-  entitlements: EffectiveEntitlements,
-  key: BooleanEntitlementKey,
-): boolean {
+export function can(entitlements: EffectiveEntitlements, key: BooleanEntitlementKey): boolean {
   return entitlements[key]
 }
 
-export function limit(
-  entitlements: EffectiveEntitlements,
-  key: NumberEntitlementKey,
-): number {
+export function limit(entitlements: EffectiveEntitlements, key: NumberEntitlementKey): number {
   return entitlements[key]
 }
 
@@ -146,8 +139,7 @@ export function requireWithinLimit(
 }
 
 export function requireWriteAccess(mode: AccessMode): void {
-  if (mode !== 'FULL')
-    throw new EntitlementDeniedError('accessMode', 'WRITE_ACCESS_REQUIRED')
+  if (mode !== 'FULL') throw new EntitlementDeniedError('accessMode', 'WRITE_ACCESS_REQUIRED')
 }
 
 export class ManualEntitlementReductionError extends Error {
@@ -200,11 +192,8 @@ export class EntitlementService {
 
   async resolveValues(workspace: Workspace, at: Date): Promise<EffectiveEntitlements> {
     const grants = await this.repo.listGrants(workspace.id)
-    return resolveEntitlements(
-      grants,
-      at,
-      legacyWorkspaceEntitlements(workspace.entitlements),
-    ).values
+    return resolveEntitlements(grants, at, legacyWorkspaceEntitlements(workspace.entitlements))
+      .values
   }
 
   async resolve(input: {
@@ -265,8 +254,7 @@ export class MemoryEntitlementRepository implements EntitlementRepository {
           active.some((candidate) => candidate.value === true)) ||
         (typeof grant.value === 'number' &&
           active.some(
-            (candidate) =>
-              typeof candidate.value === 'number' && candidate.value > grant.value,
+            (candidate) => typeof candidate.value === 'number' && candidate.value > grant.value,
           ))
       )
         throw new ManualEntitlementReductionError()

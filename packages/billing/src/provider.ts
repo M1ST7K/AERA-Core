@@ -247,9 +247,7 @@ export function isPaymentProviderEvent(value: unknown): value is PaymentProvider
     return (
       typeof event['providerSubscriptionId'] === 'string' &&
       typeof event['status'] === 'string' &&
-      ['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD', 'CANCELED', 'EXPIRED'].includes(
-        event['status'],
-      ) &&
+      ['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD', 'CANCELED', 'EXPIRED'].includes(event['status']) &&
       timestampOrNull(event['currentPeriodStart']) &&
       timestampOrNull(event['currentPeriodEnd'])
     )

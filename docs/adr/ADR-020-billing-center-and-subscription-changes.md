@@ -94,7 +94,6 @@ Provider redirect URL is recoverable from server checkout state after an app rel
 - direct repository calls cannot forge source or target commercial price snapshots;
 - Billing Center and payment history remain presentation over server-owned billing state.
 
-
 ### 9. Desktop remains a projection of server billing state
 
 Pricing may be read without billing authority, but workspace billing summary, payment history, checkout status, plan changes, cancellation and resume remain server-authorized through `billing.manage`.

@@ -84,8 +84,7 @@ export type WorkspaceInvite = {
 export type WorkspaceInviteInput = WorkspaceInvite
 
 export type WorkspaceInviteClaimResult =
-  | { outcome: 'CREATED' | 'REPLACED'; invite: WorkspaceInvite }
-  | { outcome: 'LIMIT_EXCEEDED' }
+  { outcome: 'CREATED' | 'REPLACED'; invite: WorkspaceInvite } | { outcome: 'LIMIT_EXCEEDED' }
 
 export type WorkspaceInviteAcceptResult =
   | { outcome: 'ACCEPTED'; invite: WorkspaceInvite; membership: WorkspaceMembership }
@@ -110,7 +109,6 @@ export type WorkspaceMembershipUpdate = {
   role?: Exclude<WorkspaceRole, 'owner'>
   status?: Extract<WorkspaceMembershipStatus, 'active' | 'suspended'>
 }
-
 
 /**
  * Business sources consume one of the (entitlement-limited) slots.

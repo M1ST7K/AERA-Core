@@ -36,10 +36,7 @@ function WorkspaceGate({ user }: { user: UserDto }) {
   })
   useEffect(() => {
     if (bootstrap.data?.organization && bootstrap.data.onboarding)
-      client.setQueryData(
-        ['onboarding', bootstrap.data.organization.id],
-        bootstrap.data.onboarding,
-      )
+      client.setQueryData(['onboarding', bootstrap.data.organization.id], bootstrap.data.onboarding)
     if (bootstrap.data?.organization && bootstrap.data.entitlements)
       client.setQueryData(
         ['entitlements', bootstrap.data.organization.id],
@@ -56,7 +53,11 @@ function WorkspaceGate({ user }: { user: UserDto }) {
             title={t('app.apiUnavailable.title')}
             body={t('app.apiUnavailable.body', { url: API_URL })}
             action={
-              <button type="button" className="aera-button" onClick={() => void bootstrap.refetch()}>
+              <button
+                type="button"
+                className="aera-button"
+                onClick={() => void bootstrap.refetch()}
+              >
                 {t('app.retry')}
               </button>
             }
@@ -66,8 +67,7 @@ function WorkspaceGate({ user }: { user: UserDto }) {
     )
   }
   if (bootstrap.data.state === 'WORKSPACE_REQUIRED') {
-    if (user.platformRole === 'ADMIN' || user.platformRole === 'SUPPORT')
-      return <AdminPage />
+    if (user.platformRole === 'ADMIN' || user.platformRole === 'SUPPORT') return <AdminPage />
     return <CreateWorkspaceScreen onCreated={() => void bootstrap.refetch()} />
   }
   return (
@@ -104,7 +104,13 @@ function Root() {
   const isOperator =
     session.user.platformRole === 'ADMIN' || session.user.platformRole === 'SUPPORT'
   if (isOperator && isAdminHash(hash))
-    return <AdminPage onExit={() => { window.location.hash = '#/' }} />
+    return (
+      <AdminPage
+        onExit={() => {
+          window.location.hash = '#/'
+        }}
+      />
+    )
   return <WorkspaceGate user={session.user} />
 }
 

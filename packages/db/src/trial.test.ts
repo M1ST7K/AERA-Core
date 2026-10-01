@@ -84,13 +84,8 @@ describe('PostgreSQL trial grants', () => {
     expect((await store.getTrialGrantForWorkspace('trial_ws_1'))?.endsAt).toBe(
       '2026-10-20T10:00:00.000Z',
     )
-    expect(
-      await store.extendTrial('trial_ws_1', '2026-10-18T10:00:00.000Z'),
-    ).toBeUndefined()
-    const sameEndsAtRetry = await store.extendTrial(
-      'trial_ws_1',
-      '2026-10-20T10:00:00.000Z',
-    )
+    expect(await store.extendTrial('trial_ws_1', '2026-10-18T10:00:00.000Z')).toBeUndefined()
+    const sameEndsAtRetry = await store.extendTrial('trial_ws_1', '2026-10-20T10:00:00.000Z')
     expect(sameEndsAtRetry?.endsAt).toBe('2026-10-20T10:00:00.000Z')
   })
 

@@ -400,8 +400,7 @@ export class MemoryTenantStore implements TenantStore {
 
   async addMembership(membership: WorkspaceMembershipInput): Promise<void> {
     const index = this.memberships.findIndex(
-      (item) =>
-        item.workspaceId === membership.workspaceId && item.userId === membership.userId,
+      (item) => item.workspaceId === membership.workspaceId && item.userId === membership.userId,
     )
     const existing = index === -1 ? undefined : this.memberships[index]
     const now = new Date().toISOString()
@@ -413,14 +412,8 @@ export class MemoryTenantStore implements TenantStore {
       userId: membership.userId,
       role: membership.role,
       status,
-      invitedAt:
-        existing?.invitedAt ??
-        membership.invitedAt ??
-        (status === 'invited' ? now : null),
-      joinedAt:
-        existing?.joinedAt ??
-        membership.joinedAt ??
-        (status === 'active' ? now : null),
+      invitedAt: existing?.invitedAt ?? membership.invitedAt ?? (status === 'invited' ? now : null),
+      joinedAt: existing?.joinedAt ?? membership.joinedAt ?? (status === 'active' ? now : null),
       createdAt,
     }
     if (index === -1) this.memberships.push(normalized)
@@ -519,12 +512,8 @@ export class MemoryTenantStore implements TenantStore {
       .map(clone)
   }
 
-  async getWorkspaceInviteByTokenHash(
-    tokenHash: string,
-  ): Promise<WorkspaceInvite | undefined> {
-    const invite = [...this.invites.values()].find(
-      (candidate) => candidate.tokenHash === tokenHash,
-    )
+  async getWorkspaceInviteByTokenHash(tokenHash: string): Promise<WorkspaceInvite | undefined> {
+    const invite = [...this.invites.values()].find((candidate) => candidate.tokenHash === tokenHash)
     return invite ? clone(invite) : undefined
   }
 
@@ -583,11 +572,7 @@ export class MemoryTenantStore implements TenantStore {
     })
   }
 
-  async revokeWorkspaceInvite(
-    workspaceId: string,
-    inviteId: string,
-    at: string,
-  ): Promise<boolean> {
+  async revokeWorkspaceInvite(workspaceId: string, inviteId: string, at: string): Promise<boolean> {
     const invite = this.invites.get(inviteId)
     if (
       !invite ||
@@ -646,8 +631,7 @@ export class MemoryTenantStore implements TenantStore {
   ): Promise<Workspace | undefined> {
     const data = this.data.get(workspaceId)
     if (!data) return undefined
-    if ((data.workspace.status ?? 'active') === 'deleted' && status !== 'deleted')
-      return undefined
+    if ((data.workspace.status ?? 'active') === 'deleted' && status !== 'deleted') return undefined
     data.workspace = { ...data.workspace, status }
     return clone(data.workspace)
   }

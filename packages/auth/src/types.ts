@@ -123,10 +123,7 @@ export interface AuthStore {
     at: string,
   ): Promise<AuthUser | undefined>
   replaceEmailChange(record: AuthEmailChangeRecord, invalidatedAt: string): Promise<void>
-  confirmEmailChange(
-    tokenHash: string,
-    at: string,
-  ): Promise<AuthUser | undefined>
+  confirmEmailChange(tokenHash: string, at: string): Promise<AuthUser | undefined>
   changePassword(
     userId: string,
     passwordHash: string,

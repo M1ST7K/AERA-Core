@@ -117,7 +117,11 @@ export function ProfileSettingsPage() {
             />
           </Field>
           <div className="settings-form-actions">
-            <button type="submit" className="aera-button aera-button--secondary" disabled={sendingEmail}>
+            <button
+              type="submit"
+              className="aera-button aera-button--secondary"
+              disabled={sendingEmail}
+            >
               {sendingEmail ? t('app.loading') : t('settings.profile.changeEmail')}
             </button>
             {emailSent && <span className="settings-saved">{t('settings.profile.emailSent')}</span>}

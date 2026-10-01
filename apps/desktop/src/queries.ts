@@ -1,4 +1,10 @@
-import type { BillingChangePlanDto, BillingCheckoutCreateDto, ConnectionsDto, SyncUiState, UpdateDashboardLayoutDto } from '@aera/contracts'
+import type {
+  BillingChangePlanDto,
+  BillingCheckoutCreateDto,
+  ConnectionsDto,
+  SyncUiState,
+  UpdateDashboardLayoutDto,
+} from '@aera/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { useWorkspace } from './state'
@@ -127,8 +133,7 @@ export function useOnboarding() {
   return useQuery({
     queryKey: ['onboarding', workspace.id],
     queryFn: () => api.onboarding(workspace.id),
-    refetchInterval: (query) =>
-      query.state.data?.currentStep === 'READY' ? false : POLL_MS,
+    refetchInterval: (query) => (query.state.data?.currentStep === 'READY' ? false : POLL_MS),
   })
 }
 

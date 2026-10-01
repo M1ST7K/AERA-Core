@@ -145,10 +145,7 @@ export class DrizzleAuthStore implements AuthStore {
     return row ? toUser(row) : undefined
   }
 
-  async replaceEmailChange(
-    record: AuthEmailChangeRecord,
-    invalidatedAt: string,
-  ): Promise<void> {
+  async replaceEmailChange(record: AuthEmailChangeRecord, invalidatedAt: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       await tx
         .update(s.emailChangeRequests)
@@ -238,19 +235,13 @@ export class DrizzleAuthStore implements AuthStore {
     })
   }
 
-  async replaceEmailVerification(
-    record: AuthTokenRecord,
-    invalidatedAt: string,
-  ): Promise<void> {
+  async replaceEmailVerification(record: AuthTokenRecord, invalidatedAt: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       await tx
         .update(s.emailVerifications)
         .set({ usedAt: invalidatedAt })
         .where(
-          and(
-            eq(s.emailVerifications.userId, record.userId),
-            isNull(s.emailVerifications.usedAt),
-          ),
+          and(eq(s.emailVerifications.userId, record.userId), isNull(s.emailVerifications.usedAt)),
         )
       await tx.insert(s.emailVerifications).values(record)
     })

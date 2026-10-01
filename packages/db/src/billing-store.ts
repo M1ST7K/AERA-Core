@@ -156,10 +156,7 @@ export class DrizzleBillingRepository implements BillingRepository {
           updatedAt: value.updatedAt,
         })
         .where(
-          and(
-            eq(s.subscriptions.id, value.id),
-            eq(s.subscriptions.workspaceId, value.workspaceId),
-          ),
+          and(eq(s.subscriptions.id, value.id), eq(s.subscriptions.workspaceId, value.workspaceId)),
         )
       return
     }
@@ -284,7 +281,9 @@ export class DrizzleBillingRepository implements BillingRepository {
           )
           .limit(1)
         if (!connection || connection.kind !== 'business')
-          throw new Error('Integration slot assignment must target a business integration in workspace')
+          throw new Error(
+            'Integration slot assignment must target a business integration in workspace',
+          )
       }
 
       const [existing] = await tx

@@ -34,9 +34,7 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
   member: ['workspace.read', 'analytics.read', 'reports.read', 'dashboard.layout.manage'],
 }
 
-export function workspacePermissionsForRole(
-  role: WorkspaceRole,
-): readonly WorkspacePermission[] {
+export function workspacePermissionsForRole(role: WorkspaceRole): readonly WorkspacePermission[] {
   return ROLE_PERMISSIONS[role]
 }
 

@@ -177,9 +177,9 @@ export function hashToken(token: string): string {
 
 const newToken = (prefix: string) => `${prefix}_${randomBytes(32).toString('base64url')}`
 
-function requestContext(
-  input: string | AuthRequestContext,
-): Required<Omit<AuthRequestContext, 'ipHash'>> & {
+function requestContext(input: string | AuthRequestContext): Required<
+  Omit<AuthRequestContext, 'ipHash'>
+> & {
   ipHash: string | null
 } {
   if (typeof input === 'string') {
@@ -273,10 +273,7 @@ export class AuthService {
     return { user, session }
   }
 
-  async issueSession(
-    userId: string,
-    context: string | AuthRequestContext,
-  ): Promise<IssuedSession> {
+  async issueSession(userId: string, context: string | AuthRequestContext): Promise<IssuedSession> {
     const user = await this.store.getUser(userId)
     if (!active(user)) throw new AuthError('ACCOUNT_DISABLED')
     const ctx = requestContext(context)
@@ -462,14 +459,18 @@ export class AuthService {
     }
     await this.store.replaceEmailChange(record, at.toISOString())
     const ctx = requestContext(context)
-    await this.audit(userId, 'EMAIL_CHANGE_REQUESTED', 'email_hash', this.hashIdentifier(nextEmail), ctx, {})
+    await this.audit(
+      userId,
+      'EMAIL_CHANGE_REQUESTED',
+      'email_hash',
+      this.hashIdentifier(nextEmail),
+      ctx,
+      {},
+    )
     return this.deliver('email-change', { ...user, email: nextEmail }, token, record.expiresAt, ctx)
   }
 
-  async confirmEmailChange(
-    token: string,
-    context: string | AuthRequestContext,
-  ): Promise<AuthUser> {
+  async confirmEmailChange(token: string, context: string | AuthRequestContext): Promise<AuthUser> {
     const ctx = requestContext(context)
     let user: AuthUser | undefined
     try {

@@ -88,5 +88,4 @@ describe('PostgreSQL auth store', () => {
       expect.arrayContaining([expect.objectContaining({ email: 'unique@example.com' })]),
     )
   })
-
 })

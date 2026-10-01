@@ -97,5 +97,4 @@ describe('workspace lifecycle invariants', () => {
       WorkspaceNotFoundError,
     )
   })
-
 })

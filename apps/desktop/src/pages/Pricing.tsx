@@ -39,15 +39,9 @@ export function PricingPage() {
     idempotencyKeys.current.clear()
   }, [workspace.id])
 
-  if (
-    pricing.isPending ||
-    (canManageBilling && (billing.isPending || connections.isPending))
-  )
+  if (pricing.isPending || (canManageBilling && (billing.isPending || connections.isPending)))
     return <Spinner label={t('app.loading')} />
-  if (
-    pricing.isError ||
-    (canManageBilling && (billing.isError || connections.isError))
-  )
+  if (pricing.isError || (canManageBilling && (billing.isError || connections.isError)))
     return (
       <Card>
         <EmptyState
@@ -74,12 +68,12 @@ export function PricingPage() {
   const selectedAddon =
     extraSlots === 0
       ? null
-      : pricing.data.crmAddons.find((addon) => addon.extraSlots === extraSlots) ?? null
+      : (pricing.data.crmAddons.find((addon) => addon.extraSlots === extraSlots) ?? null)
 
   const billingData = canManageBilling ? (billing.data ?? null) : null
-  const businessConnections = (canManageBilling ? connections.data?.connections ?? [] : []).filter(
-    (connection) => connection.kind === 'business' && connection.status !== 'disconnected',
-  )
+  const businessConnections = (
+    canManageBilling ? (connections.data?.connections ?? []) : []
+  ).filter((connection) => connection.kind === 'business' && connection.status !== 'disconnected')
   const subscriptionStatus = billingData?.subscription?.status ?? 'NONE'
   const cancelScheduled = billingData?.subscription?.cancelAtPeriodEnd ?? false
   const hasPaidConfiguration = billingData?.currentPlan != null
@@ -92,12 +86,9 @@ export function PricingPage() {
     subscriptionStatus === 'EXPIRED'
   const billingActionAllowed = changingExisting || checkoutEligible
   const targetTotalCrmSlots = 1 + extraSlots
-  const needsKeepSelection =
-    changingExisting && businessConnections.length > targetTotalCrmSlots
+  const needsKeepSelection = changingExisting && businessConnections.length > targetTotalCrmSlots
   const checkoutCapacityTooLow =
-    !changingExisting &&
-    checkoutEligible &&
-    businessConnections.length > targetTotalCrmSlots
+    !changingExisting && checkoutEligible && businessConnections.length > targetTotalCrmSlots
 
   const toggleKeep = (connectionId: string) => {
     setKeepIntegrationIds((current) =>
@@ -236,7 +227,10 @@ export function PricingPage() {
             {businessConnections.map((connection) => {
               const checked = keepIntegrationIds.includes(connection.id)
               return (
-                <label key={connection.id} className={`billing-keep-item${checked ? ' is-selected' : ''}`}>
+                <label
+                  key={connection.id}
+                  className={`billing-keep-item${checked ? ' is-selected' : ''}`}
+                >
                   <input
                     type="checkbox"
                     checked={checked}
@@ -347,9 +341,7 @@ export function PricingPage() {
         })}
       </div>
 
-      {!canManageBilling && (
-        <p className="aera-muted">{t('billing.ownerOnly')}</p>
-      )}
+      {!canManageBilling && <p className="aera-muted">{t('billing.ownerOnly')}</p>}
       {error && (
         <p className="form-error" role="alert">
           {t(error)}

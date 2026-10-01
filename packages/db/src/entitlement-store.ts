@@ -83,10 +83,7 @@ export class DrizzleEntitlementRepository implements EntitlementRepository {
 
         const grantStart = Date.parse(grant.startsAt)
         for (const current of manual) {
-          if (
-            current.sourceId !== grant.sourceId &&
-            Date.parse(current.startsAt) >= grantStart
-          )
+          if (current.sourceId !== grant.sourceId && Date.parse(current.startsAt) >= grantStart)
             throw new ManualEntitlementReductionError()
 
           const activeAtGrantStart =
@@ -148,10 +145,6 @@ export class DrizzleEntitlementRepository implements EntitlementRepository {
     if (existing.workspaceId !== workspaceId)
       throw new Error('Entitlement grant expiry outside workspace rejected')
 
-    await this.db
-      .update(s.entitlementGrants)
-      .set({ endsAt })
-      .where(eq(s.entitlementGrants.id, id))
+    await this.db.update(s.entitlementGrants).set({ endsAt }).where(eq(s.entitlementGrants.id, id))
   }
-
 }
