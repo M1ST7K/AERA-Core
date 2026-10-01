@@ -733,6 +733,65 @@ describe('platform admin HTTP boundary', () => {
     expect(JSON.stringify(body)).not.toContain('must-not-leak')
   })
 
+  it('serializes concurrent temporary entitlement grants', async () => {
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
+    const adminSession = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    await boot.runtime.store.createWorkspace({
+      id: 'ws_entitlement_race',
+      name: 'Entitlement Race',
+      status: 'active',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: {
+        maxBusinessConnections: 3,
+        maxUsers: 5,
+        maxLocations: 3,
+        historyDays: 90,
+        aiEnabled: false,
+        advancedInsights: false,
+        exportEnabled: false,
+      },
+      expectedBusinessSources: 1,
+    })
+    const headers = {
+      authorization: `Bearer ${adminSession.accessToken}`,
+      'content-type': 'application/json',
+    }
+    const request = (value: number, reason: string) =>
+      boot.app.request('/v1/admin/workspaces/ws_entitlement_race/entitlements/temporary', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          key: 'history.days',
+          value,
+          endsAt: '2026-10-10T10:00:00.000Z',
+          reason,
+        }),
+      })
+
+    const responses = await Promise.all([
+      request(365, 'Concurrent high history grant'),
+      request(180, 'Concurrent lower history grant'),
+    ])
+    expect(responses.map((response) => response.status).sort()).toEqual([201, 409])
+
+    const conflict = responses.find((response) => response.status === 409)!
+    expect(await conflict.json()).toMatchObject({
+      error: { code: 'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED' },
+    })
+
+    const detail = await boot.app.request('/v1/admin/workspaces/ws_entitlement_race', {
+      headers,
+    })
+    expect(detail.status).toBe(200)
+    const effective = (await detail.json()) as AdminWorkspaceDetailDto
+    expect([180, 365]).toContain(effective.entitlements.values['history.days'])
+  })
+
   it('rejects temporary entitlement reductions', async () => {
     const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const adminSession = (await (
