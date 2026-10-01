@@ -58,6 +58,48 @@ export type BootstrapOptions = {
   billingResultUrl?: string
 }
 
+function securityNotificationHook(notifications: NotificationService) {
+  return async (event: import('@aera/auth').AuthSecurityEvent): Promise<void> => {
+    const copy: Record<
+      import('@aera/auth').AuthSecurityEvent['type'],
+      { title: string; body: string }
+    > = {
+      REFRESH_TOKEN_REUSE: {
+        title: 'Зафиксирована повторная попытка использовать сессию',
+        body: 'AERA обнаружила повторное использование refresh-токена и отозвала затронутую сессию. Проверьте активные устройства.',
+      },
+      EMAIL_CHANGED: {
+        title: 'Email аккаунта изменён',
+        body: 'Адрес электронной почты аккаунта AERA был изменён. Если это были не вы, проверьте активные сессии.',
+      },
+      PASSWORD_CHANGED: {
+        title: 'Пароль изменён',
+        body: 'Пароль аккаунта AERA был изменён, остальные активные сессии отозваны.',
+      },
+      PASSWORD_RESET_COMPLETED: {
+        title: 'Пароль восстановлен',
+        body: 'Пароль аккаунта AERA был сброшен через восстановление доступа, активные сессии отозваны.',
+      },
+      USER_BLOCKED: {
+        title: 'Доступ к аккаунту заблокирован',
+        body: 'Доступ к аккаунту AERA был заблокирован. Если это неожиданно, обратитесь в поддержку.',
+      },
+    }
+    const message = copy[event.type]
+    await notifications.emit({
+      id: `ntf_${randomUUID()}`,
+      userId: event.userId,
+      type: 'SECURITY_ALERT',
+      severity: 'CRITICAL',
+      title: message.title,
+      body: message.body,
+      actionUrl: '#/settings/security',
+      dedupeKey: `security:${event.auditId}`,
+      createdAt: event.at,
+    })
+  }
+}
+
 function paymentLifecycleHooks(runtime: IntegrationRuntime) {
   return {
     currentCrmUsage: async (workspaceId: string): Promise<number> => {
@@ -153,6 +195,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       now,
       registrationOpen: true,
       delivery: options.authDelivery ?? new MemoryAuthDelivery(),
+      onSecurityEvent: securityNotificationHook(notifications),
       ...(options.securityHashKeyBase64
         ? { securityHashKey: Buffer.from(options.securityHashKeyBase64, 'base64') }
         : {}),
@@ -290,6 +333,7 @@ export async function bootstrapProductionApi(
       registrationOpen: config.auth.registrationOpen,
       securityHashKey: Buffer.from(config.securityHashKeyBase64, 'base64'),
       delivery: authDelivery,
+      onSecurityEvent: securityNotificationHook(notifications),
     },
   )
   const app = createApp({
