@@ -22,6 +22,7 @@ const toNotification = (row: NotificationRow): Notification => ({
   actionUrl: row.actionUrl,
   dedupeKey: row.dedupeKey,
   createdAt: row.createdAt,
+  inAppVisible: row.inAppVisible,
   readAt: row.readAt,
   emailState: row.emailState,
   emailAttempts: row.emailAttempts,
@@ -59,6 +60,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
         actionUrl: notification.actionUrl,
         dedupeKey: notification.dedupeKey,
         createdAt: notification.createdAt,
+        inAppVisible: notification.inAppVisible,
         readAt: notification.readAt,
         emailState: notification.emailState,
         emailAttempts: notification.emailAttempts,
@@ -106,8 +108,12 @@ export class DrizzleNotificationRepository implements NotificationRepository {
       .from(s.notifications)
       .where(
         options.unreadOnly
-          ? and(eq(s.notifications.userId, userId), isNull(s.notifications.readAt))
-          : eq(s.notifications.userId, userId),
+          ? and(
+              eq(s.notifications.userId, userId),
+              eq(s.notifications.inAppVisible, true),
+              isNull(s.notifications.readAt),
+            )
+          : and(eq(s.notifications.userId, userId), eq(s.notifications.inAppVisible, true)),
       )
       .orderBy(desc(s.notifications.createdAt))
       .limit(Math.max(1, Math.min(options.limit ?? 50, 100)))
@@ -118,7 +124,13 @@ export class DrizzleNotificationRepository implements NotificationRepository {
     const [row] = await this.db
       .select({ value: count() })
       .from(s.notifications)
-      .where(and(eq(s.notifications.userId, userId), isNull(s.notifications.readAt)))
+      .where(
+        and(
+          eq(s.notifications.userId, userId),
+          eq(s.notifications.inAppVisible, true),
+          isNull(s.notifications.readAt),
+        ),
+      )
     return Number(row?.value ?? 0)
   }
 
@@ -130,6 +142,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
         and(
           eq(s.notifications.id, notificationId),
           eq(s.notifications.userId, userId),
+          eq(s.notifications.inAppVisible, true),
           isNull(s.notifications.readAt),
         ),
       )
@@ -138,7 +151,13 @@ export class DrizzleNotificationRepository implements NotificationRepository {
     const [existing] = await this.db
       .select({ id: s.notifications.id })
       .from(s.notifications)
-      .where(and(eq(s.notifications.id, notificationId), eq(s.notifications.userId, userId)))
+      .where(
+        and(
+          eq(s.notifications.id, notificationId),
+          eq(s.notifications.userId, userId),
+          eq(s.notifications.inAppVisible, true),
+        ),
+      )
       .limit(1)
     return existing !== undefined
   }
@@ -147,7 +166,13 @@ export class DrizzleNotificationRepository implements NotificationRepository {
     const rows = await this.db
       .update(s.notifications)
       .set({ readAt: at })
-      .where(and(eq(s.notifications.userId, userId), isNull(s.notifications.readAt)))
+      .where(
+        and(
+          eq(s.notifications.userId, userId),
+          eq(s.notifications.inAppVisible, true),
+          isNull(s.notifications.readAt),
+        ),
+      )
       .returning({ id: s.notifications.id })
     return rows.length
   }
