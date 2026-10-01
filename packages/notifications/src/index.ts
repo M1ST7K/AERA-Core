@@ -189,7 +189,11 @@ export class NotificationService {
 }
 
 export interface NotificationRecipientDirectory {
-  get(userId: string): Promise<{ email: string; firstName: string; active: boolean } | null>
+  get(userId: string): Promise<{
+    email: string
+    firstName: string
+    status: 'ACTIVE' | 'BLOCKED' | 'DELETED'
+  } | null>
 }
 
 export type NotificationEmailMessage = {
@@ -238,7 +242,11 @@ export class NotificationDeliveryWorker {
     await Promise.all(
       claimed.map(async (notification) => {
         const recipient = await this.recipients.get(notification.userId)
-        if (!recipient || !recipient.active) {
+        if (
+          !recipient ||
+          recipient.status === 'DELETED' ||
+          (recipient.status !== 'ACTIVE' && notification.type !== 'SECURITY_ALERT')
+        ) {
           await this.repo.completeEmail({
             notificationId: notification.id,
             workerId: this.options.workerId,
