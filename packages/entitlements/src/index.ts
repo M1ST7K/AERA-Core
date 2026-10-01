@@ -150,6 +150,13 @@ export function requireWriteAccess(mode: AccessMode): void {
     throw new EntitlementDeniedError('accessMode', 'WRITE_ACCESS_REQUIRED')
 }
 
+export class ManualEntitlementReductionError extends Error {
+  constructor() {
+    super('Manual entitlement grants cannot reduce active manual authority')
+    this.name = 'ManualEntitlementReductionError'
+  }
+}
+
 export interface EntitlementRepository {
   listGrants(workspaceId: string): Promise<EntitlementGrant[]>
   saveGrant(grant: EntitlementGrant): Promise<void>
@@ -237,6 +244,30 @@ export class MemoryEntitlementRepository implements EntitlementRepository {
         existing.sourceId !== grant.sourceId)
     )
       throw new Error('Entitlement grant identity mutation rejected')
+
+    if (grant.sourceType === 'MANUAL') {
+      const at = new Date(grant.startsAt)
+      const active = [...this.grants.values()].filter(
+        (candidate) =>
+          candidate.id !== grant.id &&
+          candidate.workspaceId === grant.workspaceId &&
+          candidate.key === grant.key &&
+          candidate.sourceType === 'MANUAL' &&
+          grantIsActive(candidate, at),
+      )
+      if (
+        (typeof grant.value === 'boolean' &&
+          grant.value === false &&
+          active.some((candidate) => candidate.value === true)) ||
+        (typeof grant.value === 'number' &&
+          active.some(
+            (candidate) =>
+              typeof candidate.value === 'number' && candidate.value > grant.value,
+          ))
+      )
+        throw new ManualEntitlementReductionError()
+    }
+
     this.grants.set(grant.id, structuredClone(grant))
   }
 
