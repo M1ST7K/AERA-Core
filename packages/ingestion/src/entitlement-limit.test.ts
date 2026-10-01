@@ -67,7 +67,6 @@ describe('resolved CRM entitlement limit', () => {
   })
 })
 
-
 describe('workspace lifecycle invariants', () => {
   it('keeps deleted workspace status terminal', async () => {
     const store = new MemoryTenantStore()
