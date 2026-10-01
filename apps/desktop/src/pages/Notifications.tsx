@@ -109,15 +109,16 @@ export function NotificationsPage() {
                   <p>{item.body}</p>
                   <div className="notification-actions">
                     {item.actionUrl && (
-                      <a
+                      <button
+                        type="button"
                         className="link-button"
-                        href={item.actionUrl}
                         onClick={() => {
                           if (!item.readAt) markRead.mutate(item.id)
+                          window.location.hash = `#${item.actionUrl}`
                         }}
                       >
                         Открыть
-                      </a>
+                      </button>
                     )}
                     {!item.readAt && (
                       <button
