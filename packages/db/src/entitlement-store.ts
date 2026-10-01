@@ -1,6 +1,6 @@
 import { ManualEntitlementReductionError, type EntitlementRepository } from '@aera/entitlements'
 import type { EntitlementGrant } from '@aera/domain'
-import { and, asc, eq, gt, isNull, lte, or, sql } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -64,11 +64,11 @@ export class DrizzleEntitlementRepository implements EntitlementRepository {
         throw new Error('Entitlement grant identity mutation rejected')
 
       if (grant.sourceType === 'MANUAL') {
-        const activeManual = await tx
+        const manual = await tx
           .select({
-            id: s.entitlementGrants.id,
             sourceId: s.entitlementGrants.sourceId,
             startsAt: s.entitlementGrants.startsAt,
+            endsAt: s.entitlementGrants.endsAt,
             booleanValue: s.entitlementGrants.booleanValue,
             numberValue: s.entitlementGrants.numberValue,
           })
@@ -78,26 +78,28 @@ export class DrizzleEntitlementRepository implements EntitlementRepository {
               eq(s.entitlementGrants.workspaceId, grant.workspaceId),
               eq(s.entitlementGrants.key, grant.key),
               eq(s.entitlementGrants.sourceType, 'MANUAL'),
-              lte(s.entitlementGrants.startsAt, grant.startsAt),
-              or(
-                isNull(s.entitlementGrants.endsAt),
-                gt(s.entitlementGrants.endsAt, grant.startsAt),
-              ),
             ),
           )
 
-        for (const current of activeManual) {
-          const sameSource = current.sourceId === grant.sourceId
-          if (!sameSource && iso(current.startsAt) === new Date(grant.startsAt).toISOString())
+        const grantStart = Date.parse(grant.startsAt)
+        for (const current of manual) {
+          if (
+            current.sourceId !== grant.sourceId &&
+            Date.parse(current.startsAt) >= grantStart
+          )
             throw new ManualEntitlementReductionError()
 
+          const activeAtGrantStart =
+            Date.parse(current.startsAt) <= grantStart &&
+            (current.endsAt === null || Date.parse(current.endsAt) > grantStart)
           if (
-            (typeof grant.value === 'boolean' &&
+            activeAtGrantStart &&
+            ((typeof grant.value === 'boolean' &&
               grant.value === false &&
               current.booleanValue === true) ||
-            (typeof grant.value === 'number' &&
-              current.numberValue !== null &&
-              current.numberValue > grant.value)
+              (typeof grant.value === 'number' &&
+                current.numberValue !== null &&
+                current.numberValue > grant.value))
           )
             throw new ManualEntitlementReductionError()
         }
