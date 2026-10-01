@@ -92,13 +92,13 @@ describe('PostgreSQL notification persistence', () => {
         workerId: 'mailer_a',
         now: '2026-10-01T06:02:00.000Z',
         leaseUntil: '2026-10-01T06:03:00.000Z',
-        limit: 1,
+        limit: 10,
       }),
       repo.claimEmailBatch({
         workerId: 'mailer_b',
         now: '2026-10-01T06:02:00.000Z',
         leaseUntil: '2026-10-01T06:03:00.000Z',
-        limit: 1,
+        limit: 10,
       }),
     ])
     const claimed = [...a, ...b].filter((row) => row.id === 'db_ntf_claim')
