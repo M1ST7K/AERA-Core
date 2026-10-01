@@ -463,7 +463,7 @@ function WorkspaceDetail({
                 <span>{fmt(event.receivedAt)}</span>
                 <strong>{event.type}</strong>
                 <code>{event.status} · attempts {event.attempts}</code>
-                {event.error && <small>{event.error}</small>}
+                {event.errorCode && <small>{event.errorCode}</small>}
                 {canMutate && workspaceMutable && event.status === 'FAILED' && (
                   <button type="button" className="link-button" disabled={busy !== null || !reasonValid} onClick={() => void run(`webhook:${event.id}`, () => api.adminRetryWebhook(workspaceId, event.id, { reason }))}>Retry webhook</button>
                 )}
