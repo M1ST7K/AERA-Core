@@ -103,4 +103,98 @@ describe('notification HTTP flow', () => {
     ).json()) as NotificationListDto
     expect(unread.unreadCount).toBe(0)
   })
+
+  it('creates one in-app invitation for an existing account', async () => {
+    const delivery = new MemoryAuthDelivery()
+    const boot = await bootstrapDemoApi({
+      now: NOW,
+      corsOrigins: [],
+      authDelivery: delivery,
+      scrypt: FAST,
+    })
+    const invitee = await boot.auth.register(
+      {
+        email: 'existing-invitee@example.com',
+        password: 'invitee test passphrase',
+        firstName: 'Invitee',
+      },
+      'desktop',
+    )
+    await boot.auth.verifyEmail(delivery.verification.at(-1)!.token, 'web')
+
+    const owner = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as import('@aera/contracts').AuthSessionDto
+    const response = await boot.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/team/invites`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${owner.accessToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ email: invitee.user.email, role: 'member' }),
+      },
+    )
+    expect(response.status).toBe(201)
+
+    const list = (await (
+      await boot.app.request('/v1/notifications', {
+        headers: { authorization: `Bearer ${invitee.session.accessToken}` },
+      })
+    ).json()) as NotificationListDto
+    expect(list.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'INVITATION',
+          workspaceId: DEMO_WORKSPACE_ID,
+        }),
+      ]),
+    )
+  })
+
+  it('does not let another user mark a notification as read', async () => {
+    const delivery = new MemoryAuthDelivery()
+    const boot = await bootstrapDemoApi({
+      now: NOW,
+      corsOrigins: [],
+      authDelivery: delivery,
+      scrypt: FAST,
+    })
+    const first = await boot.auth.register(
+      {
+        email: 'notification-a@example.com',
+        password: 'notification a passphrase',
+        firstName: 'A',
+      },
+      'desktop-a',
+    )
+    await boot.auth.verifyEmail(delivery.verification.at(-1)!.token, 'web-a')
+    const second = await boot.auth.register(
+      {
+        email: 'notification-b@example.com',
+        password: 'notification b passphrase',
+        firstName: 'B',
+      },
+      'desktop-b',
+    )
+    await boot.auth.verifyEmail(delivery.verification.at(-1)!.token, 'web-b')
+
+    await boot.notifications.emit({
+      id: 'ntf_private_a',
+      userId: first.user.id,
+      type: 'SECURITY_ALERT',
+      severity: 'CRITICAL',
+      title: 'Private',
+      body: 'Only user A may read this notification.',
+      dedupeKey: 'private:a',
+      createdAt: NOW().toISOString(),
+    })
+    const response = await boot.app.request('/v1/notifications/ntf_private_a/read', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${second.session.accessToken}` },
+    })
+    expect(response.status).toBe(404)
+  })
+
 })
