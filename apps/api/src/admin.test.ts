@@ -582,6 +582,43 @@ describe('platform admin HTTP boundary', () => {
   })
 
 
+  it('redacts arbitrary stored webhook error text from support read models', async () => {
+    const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
+    boot.payments.webhookHistory = async () => [
+      {
+        id: 'webhook_unsafe_error',
+        provider: 'test',
+        providerEventId: 'provider_unsafe_error',
+        type: 'payment.failed',
+        status: 'FAILED',
+        receivedAt: '2026-09-30T09:59:00.000Z',
+        processedAt: '2026-09-30T09:59:01.000Z',
+        error: 'Authorization: Bearer must-not-leak',
+        attempts: 1,
+      },
+    ]
+
+    const adminSession = (await (
+      await boot.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    const response = await boot.app.request(
+      `/v1/admin/workspaces/${DEMO_WORKSPACE_ID}`,
+      { headers: { authorization: `Bearer ${adminSession.accessToken}` } },
+    )
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as AdminWorkspaceDetailDto
+    expect(body.webhooks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'webhook_unsafe_error',
+          errorCode: 'PROCESSING_FAILED',
+        }),
+      ]),
+    )
+    expect(JSON.stringify(body)).not.toContain('must-not-leak')
+    expect(JSON.stringify(body)).not.toContain('Authorization: Bearer')
+  })
+
   it('redacts secret-like workspace audit detail keys from support read models', async () => {
     const boot = await bootstrapDemoApi({ now: ADMIN_NOW, corsOrigins: [] })
     const adminSession = (await (
