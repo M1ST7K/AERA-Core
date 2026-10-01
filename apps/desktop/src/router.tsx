@@ -108,6 +108,15 @@ const BillingResultRoute = () => (
   </BillingOwnerGate>
 )
 
+/**
+ * Root owns the actual platform Admin surface outside WorkspaceProvider.
+ * Registering the path here prevents TanStack hash history from treating #/admin as an
+ * unmatched route during the same hashchange tick before Root unmounts RouterProvider.
+ */
+function AdminBridgeRoute() {
+  return null
+}
+
 const NAV = [
   { to: '/', key: 'nav.overview', icon: 'overview' },
   { to: '/insights', key: 'nav.insights', icon: 'insights' },
@@ -488,6 +497,7 @@ export const connectionRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute, path: '/', component: OverviewPage }),
+  createRoute({ getParentRoute, path: '/admin', component: AdminBridgeRoute }),
   createRoute({ getParentRoute, path: '/funnel', component: FunnelPage }),
   createRoute({ getParentRoute, path: '/sources', component: SourcesPage }),
   createRoute({ getParentRoute, path: '/revenue', component: RevenuePage }),
