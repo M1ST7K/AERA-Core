@@ -335,7 +335,9 @@ export class MemoryNotificationRepository implements NotificationRepository {
     return [...this.notifications.values()]
       .filter(
         (notification) =>
-          notification.userId === userId && (!options.unreadOnly || notification.readAt === null),
+          notification.userId === userId &&
+          notification.inAppVisible &&
+          (!options.unreadOnly || notification.readAt === null),
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, Math.max(1, Math.min(options.limit ?? 50, 100)))
