@@ -13,6 +13,7 @@ export * from './auth-store'
 export * from './billing-store'
 export * from './entitlement-store'
 export * from './payment-store'
+export * from './notification-store'
 export { schema }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))
