@@ -178,7 +178,7 @@ export class ProductNotificationScanner {
     for (const connection of connections) {
       if (
         connection.health.status === 'disconnected' &&
-        connection.health.lastErrorCode !== null
+        connection.health.lastErrorCode != null
       ) {
         created += await this.emitTo(integrationRecipients, {
           workspaceId,
