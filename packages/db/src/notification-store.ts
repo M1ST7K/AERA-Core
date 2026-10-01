@@ -4,7 +4,7 @@ import type {
   NotificationRepository,
   NotificationType,
 } from '@aera/notifications'
-import { and, asc, count, desc, eq, isNull, lte, or } from 'drizzle-orm'
+import { and, asc, count, desc, eq, isNull, lte, or, sql } from 'drizzle-orm'
 import type { AeraDatabase } from './types'
 import * as s from './schema'
 
@@ -238,7 +238,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
         .update(s.notifications)
         .set({
           emailState: 'PROCESSING',
-          emailAttempts: s.notifications.emailAttempts,
+          emailAttempts: sql`${s.notifications.emailAttempts} + 1`,
           emailLastError: null,
           emailLeaseOwner: input.workerId,
           emailLeaseUntil: input.leaseUntil,
@@ -262,20 +262,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
           ),
         )
         .returning()
-      if (!row) continue
-      // Increment attempts only after winning the CAS claim.
-      const [counted] = await this.db
-        .update(s.notifications)
-        .set({ emailAttempts: row.emailAttempts + 1 })
-        .where(
-          and(
-            eq(s.notifications.id, row.id),
-            eq(s.notifications.emailState, 'PROCESSING'),
-            eq(s.notifications.emailLeaseOwner, input.workerId),
-          ),
-        )
-        .returning()
-      if (counted) claimed.push(toNotification(counted))
+      if (row) claimed.push(toNotification(row))
     }
     return claimed
   }
