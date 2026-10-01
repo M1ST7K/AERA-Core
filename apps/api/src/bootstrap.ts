@@ -8,6 +8,7 @@ import {
   unconfiguredPaymentProvider,
 } from '@aera/billing'
 import { EntitlementService, MemoryEntitlementRepository } from '@aera/entitlements'
+import { MemoryNotificationRepository, NotificationService } from '@aera/notifications'
 import {
   AuthService,
   type AuthDelivery,
@@ -22,6 +23,7 @@ import {
   DrizzleAuthStore,
   DrizzleBillingRepository,
   DrizzleEntitlementRepository,
+  DrizzleNotificationRepository,
   DrizzlePaymentRepository,
   DrizzleTenantStore,
   type AeraDatabase,
@@ -126,6 +128,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   const entitlementRepo = new MemoryEntitlementRepository()
   const entitlements = new EntitlementService(entitlementRepo)
+  const notifications = new NotificationService(new MemoryNotificationRepository())
   const payments = new PaymentService(
     billing,
     memoryPaymentRepository(),
@@ -175,6 +178,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     teamDelivery: options.teamDelivery ?? new MemoryWorkspaceInvitationDelivery(),
     billing,
     entitlements,
+    notifications,
     payments,
     ...(options.billingResultUrl ? { billingResultUrl: options.billingResultUrl } : {}),
     now,
@@ -194,7 +198,18 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
   })
-  return { app, runtime, auth, billing, entitlements, payments, registry, dataset, syncIdle: () => drain }
+  return {
+    app,
+    runtime,
+    auth,
+    billing,
+    entitlements,
+    notifications,
+    payments,
+    registry,
+    dataset,
+    syncIdle: () => drain,
+  }
 }
 
 export type ProductionApiConfig = {
@@ -246,6 +261,7 @@ export async function bootstrapProductionApi(
   })
   const entitlementRepo = new DrizzleEntitlementRepository(pg.db)
   const entitlements = new EntitlementService(entitlementRepo)
+  const notifications = new NotificationService(new DrizzleNotificationRepository(pg.db))
   const payments = new PaymentService(
     billing,
     new DrizzlePaymentRepository(pg.db),
@@ -282,6 +298,7 @@ export async function bootstrapProductionApi(
     teamDelivery,
     billing,
     entitlements,
+    notifications,
     payments,
     billingResultUrl: config.billingResultUrl,
     now,
@@ -293,5 +310,15 @@ export async function bootstrapProductionApi(
     webProxyKey: Buffer.from(config.webProxyKeyBase64, 'base64'),
     restEgress: config.restEgress,
   })
-  return { app, runtime, auth, billing, entitlements, payments, registry, close: pg.close }
+  return {
+    app,
+    runtime,
+    auth,
+    billing,
+    entitlements,
+    notifications,
+    payments,
+    registry,
+    close: pg.close,
+  }
 }
