@@ -5472,6 +5472,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "in_app_visible": {
+          "name": "in_app_visible",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
         "read_at": {
           "name": "read_at",
           "type": "timestamp with time zone",
