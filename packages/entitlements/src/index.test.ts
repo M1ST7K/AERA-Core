@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest'
 import {
   can,
   grantIsActive,
+  ManualEntitlementReductionError,
+  MemoryEntitlementRepository,
   limit,
   requireWithinLimit,
   resolveAccessMode,
@@ -78,6 +80,62 @@ describe('entitlements resolver', () => {
         new Date('2026-09-29T12:00:00.000Z'),
       ),
     ).toThrow(/requires a boolean value/)
+  })
+
+  it('keeps overlapping manual grants monotonic', async () => {
+    const repo = new MemoryEntitlementRepository()
+    await repo.saveGrant(
+      grant({
+        id: 'manual_high',
+        value: 100,
+        sourceType: 'MANUAL',
+        sourceId: 'support_high',
+        startsAt: '2026-09-29T12:00:00.001Z',
+      }),
+    )
+
+    await expect(
+      repo.saveGrant(
+        grant({
+          id: 'manual_lower',
+          value: 50,
+          sourceType: 'MANUAL',
+          sourceId: 'support_lower',
+          startsAt: '2026-09-29T12:00:00.002Z',
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ManualEntitlementReductionError)
+
+    const resolved = resolveEntitlements(
+      await repo.listGrants('ws_1'),
+      new Date('2026-09-29T12:00:01.000Z'),
+    )
+    expect(limit(resolved.values, 'crm.integrations.max')).toBe(100)
+  })
+
+  it('rejects a backdated competing manual source', async () => {
+    const repo = new MemoryEntitlementRepository()
+    await repo.saveGrant(
+      grant({
+        id: 'manual_later',
+        value: 50,
+        sourceType: 'MANUAL',
+        sourceId: 'support_later',
+        startsAt: '2026-09-29T12:00:00.002Z',
+      }),
+    )
+
+    await expect(
+      repo.saveGrant(
+        grant({
+          id: 'manual_backdated',
+          value: 100,
+          sourceType: 'MANUAL',
+          sourceId: 'support_backdated',
+          startsAt: '2026-09-29T12:00:00.001Z',
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ManualEntitlementReductionError)
   })
 
   it('keeps pre-trial access blocked unless the workspace is commercially exempt', () => {
