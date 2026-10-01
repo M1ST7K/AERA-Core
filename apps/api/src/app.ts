@@ -616,6 +616,16 @@ export function createApp(options: ApiOptions) {
     }
   }
 
+  const adminMutableWorkspace = async (
+    workspaceId: string,
+  ): Promise<{ repo: WorkspaceRepository; workspace: Awaited<ReturnType<WorkspaceRepository['getWorkspace']>> }> => {
+    const repo = await adminWorkspaceRepo(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') === 'deleted')
+      throw new HttpError(409, 'DELETED_WORKSPACE_IMMUTABLE', 'errors.billingConflict')
+    return { repo, workspace }
+  }
+
   const auditAdminActionRequested = (
     repo: WorkspaceRepository,
     operatorId: string,
@@ -893,12 +903,11 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         status: 'INVALID',
       })
-    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
-    const before = await repo.getWorkspace()
+    const { repo, workspace: before } = await adminMutableWorkspace(
+      c.req.param('workspaceId'),
+    )
     if (before.isDemo)
       throw new HttpError(409, 'DEMO_WORKSPACE_IMMUTABLE', 'errors.billingConflict')
-    if ((before.status ?? 'active') === 'deleted')
-      throw new HttpError(409, 'DELETED_WORKSPACE_IMMUTABLE', 'errors.billingConflict')
     await auditAdminActionRequested(
       repo,
       operator.id,
@@ -932,7 +941,7 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         endsAt: 'INVALID',
       })
-    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const { repo } = await adminMutableWorkspace(c.req.param('workspaceId'))
     const subscriptionState = await billing.workspaceState(repo.workspaceId)
     if (
       subscriptionState.subscription !== null &&
@@ -999,9 +1008,9 @@ export function createApp(options: ApiOptions) {
     )
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
 
-    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const { repo, workspace } = await adminMutableWorkspace(c.req.param('workspaceId'))
     const at = now()
-    const currentValues = await entitlements.resolveValues(await repo.getWorkspace(), at)
+    const currentValues = await entitlements.resolveValues(workspace, at)
     const currentValue = (currentValues as Record<string, boolean | number>)[key as string]
     if (
       (booleanKey && value !== true) ||
@@ -1059,7 +1068,7 @@ export function createApp(options: ApiOptions) {
     const operator = await requireAdminMutation(c)
     const body = (await jsonObject(c)) as AdminEntitlementRefreshDto & Record<string, unknown>
     const reason = adminReason(body)
-    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const { repo } = await adminMutableWorkspace(c.req.param('workspaceId'))
     await auditAdminActionRequested(
       repo,
       operator.id,
@@ -1085,8 +1094,7 @@ export function createApp(options: ApiOptions) {
     const operator = await requireAdminMutation(c)
     const body = (await jsonObject(c)) as AdminSyncRetryDto & Record<string, unknown>
     const reason = adminReason(body)
-    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
-    const workspace = await repo.getWorkspace()
+    const { repo, workspace } = await adminMutableWorkspace(c.req.param('workspaceId'))
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(409, 'WORKSPACE_NOT_ACTIVE', 'errors.billingConflict')
     const connection = await repo.getConnection(c.req.param('connectionId'))
@@ -1126,7 +1134,7 @@ export function createApp(options: ApiOptions) {
     const operator = await requireAdminMutation(c)
     const body = (await jsonObject(c)) as AdminWebhookRetryDto & Record<string, unknown>
     const reason = adminReason(body)
-    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const { repo } = await adminMutableWorkspace(c.req.param('workspaceId'))
     const at = now()
     await auditAdminActionRequested(
       repo,
@@ -1174,7 +1182,7 @@ export function createApp(options: ApiOptions) {
     const operator = await requireAdminMutation(c)
     const body = (await jsonObject(c)) as AdminIntegrationDisableDto & Record<string, unknown>
     const reason = adminReason(body)
-    const repo = await adminWorkspaceRepo(c.req.param('workspaceId'))
+    const { repo } = await adminMutableWorkspace(c.req.param('workspaceId'))
     const connection = await repo.getConnection(c.req.param('connectionId'))
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
