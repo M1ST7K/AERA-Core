@@ -4,7 +4,7 @@ import {
   DesktopAuthorizationService,
   type AuthService,
 } from '@aera/auth'
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import { authRequestContext, jsonObject, stringField, type Env } from './http'
 import { RateLimiter } from './rate-limit'
 
@@ -17,13 +17,13 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#039;')
 }
 
-function browserHeaders(headers: Headers): void {
-  headers.set('cache-control', 'no-store, max-age=0')
-  headers.set('pragma', 'no-cache')
-  headers.set('referrer-policy', 'no-referrer')
-  headers.set('x-frame-options', 'DENY')
-  headers.set('x-content-type-options', 'nosniff')
-  headers.set(
+function browserHeaders(c: Context<Env>): void {
+  c.header('cache-control', 'no-store, max-age=0')
+  c.header('pragma', 'no-cache')
+  c.header('referrer-policy', 'no-referrer')
+  c.header('x-frame-options', 'DENY')
+  c.header('x-content-type-options', 'nosniff')
+  c.header(
     'content-security-policy',
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   )
@@ -108,44 +108,42 @@ export function registerDesktopAuthRoutes(
   deps: { auth: AuthService; desktopAuth: DesktopAuthorizationService; now: () => Date },
 ): void {
   const limiter = new RateLimiter(deps.now, 10, 60_000)
-  const context = (c: Parameters<typeof authRequestContext>[0], browser = false) => {
+  const context = (c: Context<Env>, browser = false) => {
     const base = authRequestContext(c, (value) => deps.auth.hashIdentifier(value), undefined, deps.now)
     return browser ? { ...base, client: 'browser/desktop-auth' } : base
   }
 
   app.get('/auth/desktop/authorize', (c) => {
+    browserHeaders(c)
     try {
       const request = deps.desktopAuth.validateStart({
         codeChallenge: c.req.query('code_challenge') ?? '',
         redirectUri: c.req.query('redirect_uri') ?? '',
         state: c.req.query('state') ?? '',
       })
-      browserHeaders(c.res.headers)
       return c.html(authorizationHtml(request))
     } catch (error) {
-      if (error instanceof DesktopAuthorizationError) {
-        browserHeaders(c.res.headers)
+      if (error instanceof DesktopAuthorizationError)
         return c.html('Некорректный запрос авторизации AERA.', 400)
-      }
       throw error
     }
   })
 
   app.post('/auth/desktop/authorize', async (c) => {
+    browserHeaders(c)
+    let validated: ReturnType<DesktopAuthorizationService['validateStart']> | null = null
     try {
       const body = (await c.req.parseBody()) as Record<string, string | File>
       const email = stringFormField(body, 'email', 254)
       const password = stringFormField(body, 'password', 256)
-      const request = {
+      validated = deps.desktopAuth.validateStart({
         codeChallenge: stringFormField(body, 'code_challenge', 128),
         redirectUri: stringFormField(body, 'redirect_uri', 256),
         state: stringFormField(body, 'state', 128),
-      }
-      const validated = deps.desktopAuth.validateStart(request)
-      if (!limiter.allow(`email:${deps.auth.hashIdentifier(email.trim().toLowerCase())}`)) {
-        browserHeaders(c.res.headers)
+      })
+      if (!limiter.allow(`email:${deps.auth.hashIdentifier(email.trim().toLowerCase())}`))
         return c.html(authorizationHtml({ ...validated, error: true }), 429)
-      }
+
       const granted = await deps.desktopAuth.authorizePassword(
         { email, password, ...validated },
         context(c, true),
@@ -153,25 +151,11 @@ export function registerDesktopAuthRoutes(
       const redirect = new URL(granted.redirectUri)
       redirect.searchParams.set('code', granted.code)
       redirect.searchParams.set('state', granted.state)
-      browserHeaders(c.res.headers)
       return c.redirect(redirect.toString(), 303)
     } catch (error) {
       if (error instanceof DesktopAuthorizationError) {
-        if (error.code === 'INVALID_CREDENTIALS') {
-          const body = (await c.req.parseBody().catch(() => ({}))) as Record<string, string | File>
-          try {
-            const request = deps.desktopAuth.validateStart({
-              codeChallenge: stringFormField(body, 'code_challenge', 128),
-              redirectUri: stringFormField(body, 'redirect_uri', 256),
-              state: stringFormField(body, 'state', 128),
-            })
-            browserHeaders(c.res.headers)
-            return c.html(authorizationHtml({ ...request, error: true }), 401)
-          } catch {
-            // Fall through to the generic request error below.
-          }
-        }
-        browserHeaders(c.res.headers)
+        if (error.code === 'INVALID_CREDENTIALS' && validated)
+          return c.html(authorizationHtml({ ...validated, error: true }), 401)
         return c.html('Некорректный запрос авторизации AERA.', 400)
       }
       throw error
