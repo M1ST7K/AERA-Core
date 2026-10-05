@@ -287,7 +287,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   registerHealthRoutes(app, { now, ...(options.buildSha ? { buildSha: options.buildSha } : {}) })
   registerDesktopAuthRoutes(app, { auth, desktopAuth, now })
-  registerWorkspaceLifecycleRoutes(app, { auth, store: runtime.store, billing, now })
+  registerWorkspaceLifecycleRoutes(app, { auth, store: runtime.store, billing, payments, now })
   return {
     app,
     runtime,
@@ -428,6 +428,7 @@ export async function bootstrapProductionApi(
     auth,
     store: runtime.store,
     billing,
+    payments,
     deleteWorkspace: (workspaceId) => workspaceLifecycle.deleteIfBillingSafe(workspaceId),
     now,
   })
