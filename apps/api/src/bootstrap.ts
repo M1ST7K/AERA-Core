@@ -7,12 +7,15 @@ import {
   type PaymentProvider,
   unconfiguredPaymentProvider,
 } from '@aera/billing'
+import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { EntitlementService, MemoryEntitlementRepository } from '@aera/entitlements'
 import {
   AuthService,
+  DesktopAuthorizationService,
   type AuthDelivery,
   MemoryAuthDelivery,
   MemoryAuthStore,
+  MemoryDesktopAuthorizationRepository,
   PasswordIdentityProvider,
   type AuthStore,
   type ScryptParams,
@@ -21,13 +24,13 @@ import {
   createPostgresDb,
   DrizzleAuthStore,
   DrizzleBillingRepository,
+  DrizzleDesktopAuthorizationRepository,
   DrizzleEntitlementRepository,
   DrizzleNotificationRepository,
   DrizzlePaymentRepository,
   DrizzleTenantStore,
   type AeraDatabase,
 } from '@aera/db'
-import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import { MemoryNotificationRepository, NotificationService } from '@aera/notifications'
 import {
@@ -42,6 +45,7 @@ import {
   ResendWorkspaceInvitationDelivery,
   type ResendAuthDeliveryConfig,
 } from './auth-delivery'
+import { registerDesktopAuthRoutes } from './desktop-auth'
 import {
   MemoryWorkspaceInvitationDelivery,
   type WorkspaceInvitationDelivery,
@@ -208,6 +212,11 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
         : {}),
     },
   )
+  const desktopAuth = new DesktopAuthorizationService(
+    auth,
+    new MemoryDesktopAuthorizationRepository(),
+    { now },
+  )
   // The demo has no separate worker process: queued jobs run in-process, one drain at a time.
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
@@ -248,10 +257,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
   })
+  registerDesktopAuthRoutes(app, { auth, desktopAuth, now })
   return {
     app,
     runtime,
     auth,
+    desktopAuth,
     billing,
     entitlements,
     notifications,
@@ -343,6 +354,11 @@ export async function bootstrapProductionApi(
       onSecurityEvent: securityNotificationHook(notifications),
     },
   )
+  const desktopAuth = new DesktopAuthorizationService(
+    auth,
+    new DrizzleDesktopAuthorizationRepository(pg.db),
+    { now },
+  )
   const app = createApp({
     runtime,
     auth,
@@ -361,10 +377,12 @@ export async function bootstrapProductionApi(
     webProxyKey: Buffer.from(config.webProxyKeyBase64, 'base64'),
     restEgress: config.restEgress,
   })
+  registerDesktopAuthRoutes(app, { auth, desktopAuth, now })
   return {
     app,
     runtime,
     auth,
+    desktopAuth,
     billing,
     entitlements,
     notifications,
