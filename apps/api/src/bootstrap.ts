@@ -52,6 +52,7 @@ import {
   MemoryWorkspaceInvitationDelivery,
   type WorkspaceInvitationDelivery,
 } from './team-delivery'
+import { registerWorkspaceLifecycleRoutes } from './workspace-lifecycle'
 
 export type BootstrapOptions = {
   now?: () => Date
@@ -261,6 +262,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   registerHealthRoutes(app, { now, ...(options.buildSha ? { buildSha: options.buildSha } : {}) })
   registerDesktopAuthRoutes(app, { auth, desktopAuth, now })
+  registerWorkspaceLifecycleRoutes(app, { auth, store: runtime.store, billing, now })
   return {
     app,
     runtime,
@@ -390,6 +392,7 @@ export async function bootstrapProductionApi(
     },
   })
   registerDesktopAuthRoutes(app, { auth, desktopAuth, now })
+  registerWorkspaceLifecycleRoutes(app, { auth, store: runtime.store, billing, now })
   return {
     app,
     runtime,
