@@ -136,7 +136,7 @@ describe('Phase 12 hardening: tenant isolation', () => {
       )
     }
 
-    const victimRecord = await boot.runtime.store.getWorkspace(victim)
-    expect(victimRecord?.name).toBe('Victim Workspace')
+    const victimRecord = await (await boot.runtime.store.forWorkspace(victim)).getWorkspace()
+    expect(victimRecord.name).toBe('Victim Workspace')
   })
 })
