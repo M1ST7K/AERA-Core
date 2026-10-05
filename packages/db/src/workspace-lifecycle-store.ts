@@ -1,30 +1,6 @@
-import type { Subscription } from '@aera/domain'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
-
-const iso = (value: string): string => new Date(value).toISOString()
-const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
-
-function subscription(row: typeof s.subscriptions.$inferSelect): Subscription {
-  return {
-    id: row.id,
-    workspaceId: row.workspaceId,
-    planId: row.planId,
-    status: row.status,
-    currentPeriodStart: isoOrNull(row.currentPeriodStart),
-    currentPeriodEnd: isoOrNull(row.currentPeriodEnd),
-    trialStart: isoOrNull(row.trialStart),
-    trialEnd: isoOrNull(row.trialEnd),
-    cancelAtPeriodEnd: row.cancelAtPeriodEnd,
-    canceledAt: isoOrNull(row.canceledAt),
-    providerCustomerId: row.providerCustomerId,
-    providerSubscriptionId: row.providerSubscriptionId,
-    providerStateUpdatedAt: isoOrNull(row.providerStateUpdatedAt),
-    createdAt: iso(row.createdAt),
-    updatedAt: iso(row.updatedAt),
-  }
-}
 
 export type WorkspaceDeletionCommit =
   | 'DELETED'
@@ -35,7 +11,7 @@ export type WorkspaceDeletionCommit =
 /**
  * Cross-domain lifecycle boundary for commercial operations that must never race with workspace
  * deletion. The workspace row is the lock row. Checkout/subscription-change claims and recurring
- * billing resume take the same row lock in their repositories, while invitation acceptance is
+ * billing updates take the same row lock in their repositories, while invitation creation is also
  * fenced by the team advisory lock.
  */
 export class DrizzleWorkspaceLifecycleStore {
@@ -54,7 +30,7 @@ export class DrizzleWorkspaceLifecycleStore {
       if (workspace.status === 'deleted') return 'DELETED'
 
       // These rows represent commercial operations that may still activate or reconfigure paid
-      // service. Because their creation also locks the workspace row, this check is race-free.
+      // service. Their claims also lock the workspace row, making this check race-free.
       const [pendingCheckout] = await tx
         .select({ id: s.checkoutAttempts.id })
         .from(s.checkoutAttempts)
@@ -103,39 +79,6 @@ export class DrizzleWorkspaceLifecycleStore {
         .where(and(eq(s.workspaces.id, workspaceId), eq(s.workspaces.status, workspace.status)))
         .returning({ id: s.workspaces.id })
       return deleted ? 'DELETED' : 'NOT_FOUND'
-    })
-  }
-
-  /**
-   * Commits the local half of a provider resume only while the workspace is still active.
-   * Locking the workspace row serializes this with deleteIfBillingSafe across API processes.
-   */
-  async commitSubscriptionResumeIfActive(input: {
-    workspaceId: string
-    subscriptionId: string
-    at: string
-  }): Promise<Subscription | null> {
-    return this.db.transaction(async (tx) => {
-      const [workspace] = await tx
-        .select({ status: s.workspaces.status })
-        .from(s.workspaces)
-        .where(eq(s.workspaces.id, input.workspaceId))
-        .for('update')
-        .limit(1)
-      if (!workspace || workspace.status !== 'active') return null
-
-      const [row] = await tx
-        .update(s.subscriptions)
-        .set({ cancelAtPeriodEnd: false, canceledAt: null, updatedAt: input.at })
-        .where(
-          and(
-            eq(s.subscriptions.id, input.subscriptionId),
-            eq(s.subscriptions.workspaceId, input.workspaceId),
-            eq(s.subscriptions.status, 'ACTIVE'),
-          ),
-        )
-        .returning()
-      return row ? subscription(row) : null
     })
   }
 }
