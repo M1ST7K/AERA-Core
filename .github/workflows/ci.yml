@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
-      # Disposable, job-scoped database for the real-PostgreSQL race suite and destructive
-      # backup/restore verification. Nothing outside this job uses it.
+      # Disposable, job-scoped database for destructive migration/race/restore verification.
+      # Nothing outside this job uses it.
       postgres:
         image: postgres:16
         env:
@@ -87,6 +87,10 @@ jobs:
         env:
           AERA_TEST_DATABASE_URL: postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race
           AERA_REQUIRE_REAL_PG: '1'
+      - name: Desktop PKCE one-time exchange race (real PostgreSQL)
+        run: pnpm --filter @aera/db test:desktop-auth-postgres-race
+        env:
+          AERA_TEST_DATABASE_URL: postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race
       - name: Blueprint API flow
         run: pnpm test:api-flow
       - name: Phase 12 authenticated API load smoke
