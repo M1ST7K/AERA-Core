@@ -93,6 +93,11 @@ jobs:
         run: pnpm --filter @aera/db test:desktop-auth-postgres-race
         env:
           AERA_TEST_DATABASE_URL: postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race
+      - name: Workspace delete versus subscription resume race (real PostgreSQL)
+        run: pnpm --filter @aera/db test:workspace-lifecycle-postgres-race
+        env:
+          AERA_TEST_DATABASE_URL: postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race
+          AERA_WORKSPACE_LIFECYCLE_RACE_ITERATIONS: '40'
       - name: Blueprint API flow
         run: pnpm test:api-flow
       - name: Phase 12 authenticated API load smoke
