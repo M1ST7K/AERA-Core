@@ -81,9 +81,12 @@ export function updateSessionUser(user: UserDto): void {
 }
 
 async function adopt(session: AuthSessionDto): Promise<void> {
+  // Fail closed: a native Desktop session is not made usable in memory until its rotating
+  // refresh token has been durably accepted by the OS credential store. Otherwise a keychain
+  // failure could leave the UI signed out while authenticated requests still carry an access token.
+  await saveRefreshToken(session.refreshToken)
   accessToken = session.accessToken
   refreshToken = session.refreshToken
-  await saveRefreshToken(session.refreshToken)
   setState({
     status: session.emailVerificationRequired ? 'verification_required' : 'signed_in',
     user: session.user,
