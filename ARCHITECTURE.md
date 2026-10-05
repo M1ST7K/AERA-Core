@@ -15,7 +15,9 @@ Blueprint v2 is intentionally based on the canonical Phase 10 stack and evolves 
 `Observe -> Detect -> Investigate -> Prove -> Act` without creating parallel Identity, Onboarding, Trial,
 Billing, Entitlement, IntegrationSlot or authorization authorities.
 
-Until v2 is explicitly adopted, v1 remains the canonical behavior contract.
+Until v2 is explicitly adopted, v1 remains the canonical behavior contract. The v2 documentation PR must stay
+stacked on the actual canonical Phase 10 head until the earlier stack is runtime-validated/merged or the branch
+is safely rebased onto its merged successor.
 
 The machine checked dependency rules are in [tooling/ci/repository.test.mjs](tooling/ci/repository.test.mjs). Production infrastructure isolation is checked by [infra/isolation/isolation.mjs](infra/isolation/isolation.mjs). Run `pnpm test:repo` and `pnpm test:deploy-contract` when changing these boundaries.
 
