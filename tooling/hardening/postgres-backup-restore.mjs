@@ -12,6 +12,17 @@ if (!databaseUrl) {
   throw new Error('DATABASE_URL or AERA_HARDENING_DATABASE_URL is required')
 }
 
+const target = new URL(databaseUrl)
+const loopbackHosts = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
+if (
+  !loopbackHosts.has(target.hostname) &&
+  process.env.AERA_HARDENING_ALLOW_REMOTE_DESTRUCTIVE !== '1'
+) {
+  throw new Error(
+    'Remote backup/restore probes are disabled by default; set AERA_HARDENING_ALLOW_REMOTE_DESTRUCTIVE=1 only for an explicitly disposable staging database',
+  )
+}
+
 function postgresConnection(url, databaseOverride) {
   const parsed = new URL(url)
   if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
