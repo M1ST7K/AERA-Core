@@ -74,6 +74,14 @@ const compose = () => {
           DATABASE_URL: databaseUrl,
           AERA_CREDENTIALS_KEY: Buffer.alloc(32, 7).toString('base64'),
         },
+        healthcheck: {
+          test: [
+            'CMD',
+            'node',
+            '-e',
+            "fetch('http://127.0.0.1:8788/health/ready').then(r=>process.exit(r.ok?0:1))",
+          ],
+        },
       },
     },
   }
@@ -234,6 +242,17 @@ for (const [name, mutate] of [
         'node',
         '-e',
         "fetch('http://127.0.0.1:8787/v1/health/live')",
+      ]
+    },
+  ],
+  [
+    'worker liveness used as readiness',
+    (c) => {
+      c.services.worker.healthcheck.test = [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:8788/health/live')",
       ]
     },
   ],
