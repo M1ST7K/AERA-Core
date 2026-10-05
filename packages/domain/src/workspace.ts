@@ -97,6 +97,7 @@ export type WorkspaceInviteAcceptResult =
         | 'EMAIL_MISMATCH'
         | 'ALREADY_MEMBER'
         | 'LIMIT_EXCEEDED'
+        | 'WORKSPACE_INACTIVE'
     }
 
 export type WorkspaceMembershipInput = Pick<
