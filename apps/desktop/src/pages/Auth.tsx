@@ -6,6 +6,7 @@ import {
   api,
   checkEmailVerification,
   login,
+  loginWithBrowser,
   logout,
   openDemo,
   register,
@@ -21,6 +22,7 @@ type Mode = 'login' | 'register' | 'forgot'
 
 export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
   const { t } = useI18n()
+  const nativeDesktop = hasSecureStore()
   const [mode, setMode] = useState<Mode>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -50,6 +52,20 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
       })
       .finally(() => setBusy(false))
   }, [config.data?.demoAvailable])
+
+  const browserLogin = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await loginWithBrowser()
+    } catch (cause) {
+      setError(
+        cause instanceof ApiError ? cause : new ApiError(0, 'NETWORK', 'auth.networkError', null),
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -94,144 +110,167 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
             )}
           </div>
         )}
-        {mode === 'forgot' ? (
-          <div className="auth-reset-head">
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => {
-                setMode('login')
-                setResetRequested(false)
-                setError(null)
-              }}
-            >
-              {t('auth.reset.back')}
-            </button>
-            <strong>{t('auth.reset.title')}</strong>
+
+        {nativeDesktop ? (
+          <div className="form">
+            <div>
+              <strong>{t('auth.login')}</strong>
+              <p className="aera-muted auth-reset-note">
+                Вход откроется в системном браузере. Пароль никогда не вводится и не хранится в
+                приложении AERA Desktop.
+              </p>
+            </div>
+            {error && (
+              <div className="form-error" role="alert">
+                {t(error.messageKey)}
+              </div>
+            )}
+            <Button type="button" onClick={() => void browserLogin()} disabled={busy}>
+              {busy ? t('app.loading') : 'Войти через браузер'}
+            </Button>
+            <p className="aera-muted note">{t('auth.persistence.desktop')}</p>
           </div>
         ) : (
-          <div className="auth-tabs" role="tablist">
-            {(['login', 'register'] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                role="tab"
-                aria-selected={mode === m}
-                className={`auth-tab${mode === m ? ' is-active' : ''}`}
-                onClick={() => {
-                  setMode(m)
-                  setResetRequested(false)
-                  setError(null)
-                }}
-                disabled={m === 'register' && config.data?.registrationOpen === false}
-              >
-                {t(`auth.${m}`)}
-              </button>
-            ))}
-          </div>
-        )}
-        <form className="form" onSubmit={(e) => void submit(e)}>
-          {mode === 'register' && (
-            <label className="field">
-              <span>{t('auth.displayName')}</span>
-              <Input
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                autoComplete="name"
-                required
-              />
-              <FieldError code={fields['displayName']} />
-            </label>
-          )}
-          <label className="field">
-            <span>{t('auth.email')}</span>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="username"
-              required
-            />
-            <FieldError code={fields['email']} />
-          </label>
-          {mode !== 'forgot' && (
-            <div className="field">
-              <label className="field-label" htmlFor="auth-password">
-                {t('auth.password')}
-              </label>
-              <div className="password-control">
-                <input
-                  id="auth-password"
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                  minLength={mode === 'register' ? 10 : undefined}
-                  required
-                />
+          <>
+            {mode === 'forgot' ? (
+              <div className="auth-reset-head">
                 <button
                   type="button"
-                  className="password-control__toggle"
-                  aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
-                  aria-pressed={showPassword}
-                  onClick={() => setShowPassword((value) => !value)}
-                >
-                  {showPassword ? (
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="m3 3 18 18" />
-                      <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" />
-                      <path d="M9.5 4.4A10.8 10.8 0 0 1 12 4c5.4 0 9 5.2 9 8a8.8 8.8 0 0 1-2 3.5" />
-                      <path d="M6.1 6.1C4.1 7.5 3 10 3 12c0 2.8 3.6 8 9 8 1.4 0 2.7-.3 3.8-.9" />
-                    </svg>
-                  ) : (
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M3 12s3.5-8 9-8 9 8 9 8-3.5 8-9 8-9-8-9-8Z" />
-                      <circle cx="12" cy="12" r="2.5" />
-                    </svg>
-                  )}
-                </button>
-              </div>
-              {mode === 'register' && <span className="hint">{t('auth.passwordHint')}</span>}
-              {mode === 'login' && (
-                <button
-                  type="button"
-                  className="link-button auth-forgot-link"
+                  className="link-button"
                   onClick={() => {
-                    setMode('forgot')
+                    setMode('login')
                     setResetRequested(false)
                     setError(null)
-                    setPassword('')
                   }}
                 >
-                  {t('auth.forgotPassword')}
+                  {t('auth.reset.back')}
                 </button>
+                <strong>{t('auth.reset.title')}</strong>
+              </div>
+            ) : (
+              <div className="auth-tabs" role="tablist">
+                {(['login', 'register'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === m}
+                    className={`auth-tab${mode === m ? ' is-active' : ''}`}
+                    onClick={() => {
+                      setMode(m)
+                      setResetRequested(false)
+                      setError(null)
+                    }}
+                    disabled={m === 'register' && config.data?.registrationOpen === false}
+                  >
+                    {t(`auth.${m}`)}
+                  </button>
+                ))}
+              </div>
+            )}
+            <form className="form" onSubmit={(e) => void submit(e)}>
+              {mode === 'register' && (
+                <label className="field">
+                  <span>{t('auth.displayName')}</span>
+                  <Input
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    autoComplete="name"
+                    required
+                  />
+                  <FieldError code={fields['displayName']} />
+                </label>
               )}
-            </div>
-          )}
-          {mode === 'forgot' && (
-            <p className="aera-muted auth-reset-note">{t('auth.reset.body')}</p>
-          )}
-          {resetRequested && (
-            <div className="auth-reason" role="status">
-              {t('auth.reset.accepted')}
-            </div>
-          )}
-          {error && (
-            <div className="form-error" role="alert">
-              {t(error.messageKey)}
-            </div>
-          )}
-          <button type="submit" className="aera-button" disabled={busy || resetRequested}>
-            {busy
-              ? t('app.loading')
-              : mode === 'forgot'
-                ? t('auth.reset.request')
-                : t(`auth.submit.${mode}`)}
-          </button>
-        </form>
-        <p className="aera-muted note">
-          {hasSecureStore() ? t('auth.persistence.desktop') : t('auth.persistence.browser')}
-        </p>
+              <label className="field">
+                <span>{t('auth.email')}</span>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="username"
+                  required
+                />
+                <FieldError code={fields['email']} />
+              </label>
+              {mode !== 'forgot' && (
+                <div className="field">
+                  <label className="field-label" htmlFor="auth-password">
+                    {t('auth.password')}
+                  </label>
+                  <div className="password-control">
+                    <input
+                      id="auth-password"
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                      minLength={mode === 'register' ? 10 : undefined}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="password-control__toggle"
+                      aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
+                      aria-pressed={showPassword}
+                      onClick={() => setShowPassword((value) => !value)}
+                    >
+                      {showPassword ? (
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="m3 3 18 18" />
+                          <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" />
+                          <path d="M9.5 4.4A10.8 10.8 0 0 1 12 4c5.4 0 9 5.2 9 8a8.8 8.8 0 0 1-2 3.5" />
+                          <path d="M6.1 6.1C4.1 7.5 3 10 3 12c0 2.8 3.6 8 9 8 1.4 0 2.7-.3 3.8-.9" />
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M3 12s3.5-8 9-8 9 8 9 8-3.5 8-9 8-9-8-9-8Z" />
+                          <circle cx="12" cy="12" r="2.5" />
+                        </svg>
+                      )}
+                    </button>
+                  </div>
+                  {mode === 'register' && <span className="hint">{t('auth.passwordHint')}</span>}
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      className="link-button auth-forgot-link"
+                      onClick={() => {
+                        setMode('forgot')
+                        setResetRequested(false)
+                        setError(null)
+                        setPassword('')
+                      }}
+                    >
+                      {t('auth.forgotPassword')}
+                    </button>
+                  )}
+                </div>
+              )}
+              {mode === 'forgot' && (
+                <p className="aera-muted auth-reset-note">{t('auth.reset.body')}</p>
+              )}
+              {resetRequested && (
+                <div className="auth-reason" role="status">
+                  {t('auth.reset.accepted')}
+                </div>
+              )}
+              {error && (
+                <div className="form-error" role="alert">
+                  {t(error.messageKey)}
+                </div>
+              )}
+              <button type="submit" className="aera-button" disabled={busy || resetRequested}>
+                {busy
+                  ? t('app.loading')
+                  : mode === 'forgot'
+                    ? t('auth.reset.request')
+                    : t(`auth.submit.${mode}`)}
+              </button>
+            </form>
+            <p className="aera-muted note">{t('auth.persistence.browser')}</p>
+          </>
+        )}
+
         {config.data?.demoAvailable && (
           <button
             type="button"
