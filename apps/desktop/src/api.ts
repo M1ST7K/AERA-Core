@@ -1,6 +1,12 @@
 import { ApiError, createApiClient } from '@aera/api-client'
 import type { AuthSessionDto, UserDto } from '@aera/contracts'
-import { clearRefreshToken, loadRefreshToken, saveRefreshToken } from './secure-store'
+import {
+  clearRefreshToken,
+  hasSecureStore,
+  invokeNative,
+  loadRefreshToken,
+  saveRefreshToken,
+} from './secure-store'
 
 const configuredApiUrl = import.meta.env.VITE_AERA_API_URL
 const officialRelease = import.meta.env.VITE_AERA_RELEASE === '1'
@@ -163,6 +169,67 @@ async function doRestore(): Promise<void> {
   }
 }
 
+function randomBase64Url(bytes: number): string {
+  const value = crypto.getRandomValues(new Uint8Array(bytes))
+  let binary = ''
+  for (const byte of value) binary += String.fromCharCode(byte)
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '')
+}
+
+async function pkceChallenge(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+  let binary = ''
+  for (const byte of new Uint8Array(digest)) binary += String.fromCharCode(byte)
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '')
+}
+
+type CallbackRegistration = { id: string; redirectUri: string }
+
+/**
+ * Native Desktop sign-in. The password is entered only in the system browser. The WebView keeps
+ * the PKCE verifier in memory and receives only a one-time authorization code over loopback.
+ */
+export async function loginWithBrowser(): Promise<void> {
+  if (!hasSecureStore()) throw new Error('Browser PKCE login is available only in AERA Desktop')
+
+  const verifier = randomBase64Url(32)
+  const challenge = await pkceChallenge(verifier)
+  const state = randomBase64Url(32)
+  const callback = await invokeNative<CallbackRegistration>('auth_callback_prepare', {
+    expectedState: state,
+  })
+
+  const authorizationUrl = new URL(`${API_URL}/auth/desktop/authorize`)
+  authorizationUrl.searchParams.set('code_challenge', challenge)
+  authorizationUrl.searchParams.set('redirect_uri', callback.redirectUri)
+  authorizationUrl.searchParams.set('state', state)
+
+  try {
+    await invokeNative('open_external_url', { url: authorizationUrl.toString() })
+    const code = await invokeNative<string>('auth_callback_wait', { id: callback.id })
+    const response = await fetch(`${API_URL}/auth/desktop/exchange`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-aera-client': APP_CLIENT,
+        'x-aera-device-id': DEVICE_ID,
+      },
+      body: JSON.stringify({ code, codeVerifier: verifier, redirectUri: callback.redirectUri }),
+    })
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as
+        | { error?: { code?: string } }
+        | null
+      throw new Error(body?.error?.code ?? `DESKTOP_AUTH_EXCHANGE_${response.status}`)
+    }
+    await adopt((await response.json()) as AuthSessionDto)
+  } catch (error) {
+    await invokeNative('auth_callback_cancel', { id: callback.id }).catch(() => undefined)
+    throw error
+  }
+}
+
+/** Plain-browser development compatibility only; native Desktop uses loginWithBrowser(). */
 export async function login(email: string, password: string): Promise<void> {
   await adopt(await api.login({ email, password }))
 }
