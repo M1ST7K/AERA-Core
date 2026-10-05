@@ -58,6 +58,14 @@ const compose = () => {
           AERA_AUTH_REGISTRATION: 'open',
           AERA_API_CORS_ORIGINS: 'tauri://localhost',
         },
+        healthcheck: {
+          test: [
+            'CMD',
+            'node',
+            '-e',
+            "fetch('http://127.0.0.1:8787/v1/health/ready').then(r=>process.exit(r.ok?0:1))",
+          ],
+        },
       },
       worker: {
         ...hardened,
@@ -216,6 +224,17 @@ for (const [name, mutate] of [
     'password mismatch',
     (c) => {
       c.services.db.environment.POSTGRES_PASSWORD = 'other'
+    },
+  ],
+  [
+    'API liveness used as readiness',
+    (c) => {
+      c.services.api.healthcheck.test = [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:8787/v1/health/live')",
+      ]
     },
   ],
 ]) {
