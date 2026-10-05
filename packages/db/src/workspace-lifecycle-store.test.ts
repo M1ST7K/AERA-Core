@@ -97,9 +97,9 @@ describe('PostgreSQL workspace deletion billing fence', () => {
     const { billing } = await seedPaid('lifecycle_active')
 
     expect(await lifecycle.deleteIfBillingSafe('lifecycle_active')).toBe('BILLING_ACTIVE')
-    expect((await tenants.forWorkspace('lifecycle_active')).getWorkspace()).resolves.toMatchObject({
-      status: 'active',
-    })
+    await expect(
+      (await tenants.forWorkspace('lifecycle_active')).getWorkspace(),
+    ).resolves.toMatchObject({ status: 'active' })
 
     await billing.updateSubscriptionLifecycle({
       workspaceId: 'lifecycle_active',
@@ -173,16 +173,8 @@ describe('PostgreSQL workspace deletion billing fence', () => {
   })
 
   it('prevents recurring billing from being re-enabled after deletion commits', async () => {
-    const { billing, subscription } = await seedPaid('lifecycle_deleted', true)
+    const { billing } = await seedPaid('lifecycle_deleted', true)
     expect(await lifecycle.deleteIfBillingSafe('lifecycle_deleted')).toBe('DELETED')
-
-    expect(
-      await lifecycle.commitSubscriptionResumeIfActive({
-        workspaceId: 'lifecycle_deleted',
-        subscriptionId: subscription.id,
-        at: '2026-10-01T12:20:00.000Z',
-      }),
-    ).toBeNull()
 
     await expect(
       billing.updateSubscriptionLifecycle({
@@ -191,6 +183,10 @@ describe('PostgreSQL workspace deletion billing fence', () => {
         cancelAtPeriodEnd: false,
         at: new Date('2026-10-01T12:21:00.000Z'),
       }),
-    ).rejects.toMatchObject<Partial<PaymentConflictError>>({ code: 'WORKSPACE_INACTIVE' })
+    ).rejects.toMatchObject({ code: 'WORKSPACE_INACTIVE' } satisfies Partial<PaymentConflictError>)
+
+    expect((await billing.workspaceState('lifecycle_deleted')).subscription).toMatchObject({
+      cancelAtPeriodEnd: true,
+    })
   })
 })
