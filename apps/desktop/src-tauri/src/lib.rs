@@ -145,8 +145,13 @@ mod store {
     }
 }
 
+struct CallbackHandle {
+    result: mpsc::Receiver<Result<String, String>>,
+    cancel: mpsc::Sender<()>,
+}
+
 #[derive(Default)]
-struct DesktopAuthCallbacks(Mutex<HashMap<String, mpsc::Receiver<Result<String, String>>>>);
+struct DesktopAuthCallbacks(Mutex<HashMap<String, CallbackHandle>>);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -202,6 +207,7 @@ fn run_callback_listener(
     listener: TcpListener,
     expected_state: String,
     sender: mpsc::Sender<Result<String, String>>,
+    cancel: mpsc::Receiver<()>,
 ) {
     if listener.set_nonblocking(true).is_err() {
         let _ = sender.send(Err("callback listener configuration failed".into()));
@@ -209,6 +215,10 @@ fn run_callback_listener(
     }
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
+        match cancel.try_recv() {
+            Ok(()) | Err(mpsc::TryRecvError::Disconnected) => return,
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
         if Instant::now() >= deadline {
             let _ = sender.send(Err("desktop authorization timed out".into()));
             return;
@@ -295,12 +305,19 @@ fn auth_callback_prepare(
     );
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
     let (sender, receiver) = mpsc::channel();
+    let (cancel_sender, cancel_receiver) = mpsc::channel();
     callbacks
         .0
         .lock()
         .map_err(|_| "callback state unavailable")?
-        .insert(id.clone(), receiver);
-    thread::spawn(move || run_callback_listener(listener, expected_state, sender));
+        .insert(
+            id.clone(),
+            CallbackHandle {
+                result: receiver,
+                cancel: cancel_sender,
+            },
+        );
+    thread::spawn(move || run_callback_listener(listener, expected_state, sender, cancel_receiver));
     Ok(CallbackRegistration { id, redirect_uri })
 }
 
@@ -309,13 +326,14 @@ fn auth_callback_wait(
     id: String,
     callbacks: State<'_, DesktopAuthCallbacks>,
 ) -> Result<String, String> {
-    let receiver = callbacks
+    let handle = callbacks
         .0
         .lock()
         .map_err(|_| "callback state unavailable")?
         .remove(&id)
         .ok_or_else(|| "authorization callback not found".to_string())?;
-    receiver
+    handle
+        .result
         .recv_timeout(Duration::from_secs(125))
         .map_err(|_| "desktop authorization timed out".to_string())?
 }
@@ -325,11 +343,14 @@ fn auth_callback_cancel(
     id: String,
     callbacks: State<'_, DesktopAuthCallbacks>,
 ) -> Result<(), String> {
-    callbacks
+    if let Some(handle) = callbacks
         .0
         .lock()
         .map_err(|_| "callback state unavailable")?
-        .remove(&id);
+        .remove(&id)
+    {
+        let _ = handle.cancel.send(());
+    }
     Ok(())
 }
 
