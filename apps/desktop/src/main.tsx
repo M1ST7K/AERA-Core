@@ -154,6 +154,8 @@ function Root() {
       />
     )
   }
+
+  const resolvedConfig = appConfig.data
   if (compatibility === 'maintenance') {
     return (
       <SystemGateScreen
@@ -171,7 +173,7 @@ function Root() {
     return (
       <SystemGateScreen
         title="Нужно обновить AERA Desktop"
-        body={`Установлена версия ${CURRENT_DESKTOP_VERSION}. Для безопасной работы требуется версия ${appConfig.data.minimumDesktopVersion} или новее. Актуальная версия — ${appConfig.data.latestDesktopVersion}.`}
+        body={`Установлена версия ${CURRENT_DESKTOP_VERSION}. Для безопасной работы требуется версия ${resolvedConfig.minimumDesktopVersion} или новее. Актуальная версия — ${resolvedConfig.latestDesktopVersion}.`}
         action={
           <button type="button" className="aera-button" onClick={() => void appConfig.refetch()}>
             Проверить снова
@@ -185,7 +187,7 @@ function Root() {
     <>
       {compatibility === 'update_available' && (
         <div className="auth-reason" role="status">
-          Доступна AERA Desktop {appConfig.data.latestDesktopVersion}. Сейчас установлена{' '}
+          Доступна AERA Desktop {resolvedConfig.latestDesktopVersion}. Сейчас установлена{' '}
           {CURRENT_DESKTOP_VERSION}; обновление не обязательно для продолжения работы.
         </div>
       )}
