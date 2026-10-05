@@ -26,9 +26,13 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false } },
 })
 
-// Nothing from a previous account may stay in memory after sign-out.
+// Nothing from a previous account may stay in memory after sign-out. Keep only the public,
+// account-independent app-config query; clearing it would create a restore/sign-out refetch loop.
 subscribeSession(() => {
-  if (getSessionState().status !== 'signed_in') queryClient.clear()
+  if (getSessionState().status !== 'signed_in') {
+    queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'app-config' })
+    queryClient.getMutationCache().clear()
+  }
 })
 
 function WorkspaceGate({ user }: { user: UserDto }) {
@@ -124,7 +128,7 @@ function Root() {
   const hash = useSyncExternalStore(subscribeHash, hashSnapshot)
   const appConfig = useQuery({
     queryKey: ['app-config'],
-    queryFn: fetchAppConfig,
+    queryFn: () => fetchAppConfig(API_URL),
     retry: 0,
     staleTime: 0,
     refetchInterval: 60_000,
