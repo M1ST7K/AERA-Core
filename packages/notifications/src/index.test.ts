@@ -6,6 +6,7 @@ import {
   NotificationPreferenceError,
   NotificationService,
   NotificationValidationError,
+  ResendNotificationEmailDelivery,
 } from './index'
 
 const at = '2026-10-01T06:00:00.000Z'
@@ -133,7 +134,7 @@ describe('notifications domain', () => {
     )
 
     expect(await worker.tick()).toBe(1)
-    expect((await repo.get('notification_1'))).toMatchObject({
+    expect(await repo.get('notification_1')).toMatchObject({
       emailState: 'FAILED',
       emailAttempts: 1,
       emailNextAttemptAt: '2026-10-01T06:00:30.000Z',
@@ -149,10 +150,108 @@ describe('notifications domain', () => {
       },
     )
     expect(await later.tick()).toBe(1)
-    expect((await repo.get('notification_1'))).toMatchObject({
+    expect(await repo.get('notification_1')).toMatchObject({
       emailState: 'SENT',
       emailAttempts: 2,
       emailNextAttemptAt: null,
     })
+  })
+
+  it('fences an older overlapping tick even when the same process reclaims the expired lease', async () => {
+    const repo = new MemoryNotificationRepository()
+    const service = new NotificationService(repo)
+    await service.emit(event({ dedupeKey: 'overlapping-claim' }))
+
+    let currentNow = new Date(at)
+    let sends = 0
+    let releaseFirst!: () => void
+    let signalFirstStarted!: () => void
+    const firstStarted = new Promise<void>((resolve) => {
+      signalFirstStarted = resolve
+    })
+    const firstBlocked = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+
+    const worker = new NotificationDeliveryWorker(
+      repo,
+      { get: async () => ({ email: 'user@example.com', firstName: 'User', active: true }) },
+      {
+        send: async () => {
+          sends += 1
+          if (sends === 1) {
+            signalFirstStarted()
+            await firstBlocked
+            return
+          }
+          throw new Error('second claim failed')
+        },
+      },
+      {
+        workerId: 'same_process',
+        now: () => currentNow,
+        leaseMs: 1_000,
+        maxAttempts: 5,
+      },
+    )
+
+    const staleTick = worker.tick()
+    await firstStarted
+
+    currentNow = new Date('2026-10-01T06:00:02.000Z')
+    expect(await worker.tick()).toBe(1)
+    expect(await repo.get('notification_1')).toMatchObject({
+      emailState: 'FAILED',
+      emailAttempts: 2,
+      emailLastError: 'second claim failed',
+    })
+
+    releaseFirst()
+    expect(await staleTick).toBe(1)
+    expect(await repo.get('notification_1')).toMatchObject({
+      emailState: 'FAILED',
+      emailAttempts: 2,
+      emailLastError: 'second claim failed',
+    })
+  })
+
+  it('uses one stable Resend idempotency key for every retry of the same notification', async () => {
+    const requests: RequestInit[] = []
+    const doFetch: typeof fetch = async (_input, init) => {
+      requests.push(init ?? {})
+      return new Response(JSON.stringify({ id: 'email_1' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    const delivery = new ResendNotificationEmailDelivery(
+      {
+        apiKey: 're_test',
+        from: 'AERA <notifications@example.com>',
+        publicAppUrl: 'https://app.aera.example',
+      },
+      doFetch,
+    )
+    const message = {
+      notificationId: 'notification_1',
+      userId: 'user_1',
+      email: 'user@example.com',
+      firstName: 'User',
+      type: 'PAYMENT_FAILED' as const,
+      severity: 'CRITICAL' as const,
+      title: 'Payment failed',
+      body: 'Update payment method.',
+      actionUrl: '/settings/billing',
+    }
+
+    await delivery.send(message)
+    await delivery.send(message)
+
+    expect(requests).toHaveLength(2)
+    for (const request of requests) {
+      expect(request.headers).toMatchObject({
+        'idempotency-key': 'aera-notification/notification_1',
+      })
+    }
   })
 })
