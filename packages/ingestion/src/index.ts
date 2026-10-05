@@ -1,4 +1,5 @@
 export * from './repository'
+export * from './lifecycle-memory-store'
 export * from './pipeline'
 export * from './sync'
 export * from './reprocess'
