@@ -22,7 +22,9 @@ type Mode = 'login' | 'register' | 'forgot'
 
 export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
   const { t } = useI18n()
-  const nativeDesktop = hasSecureStore()
+  // Official Desktop builds must never fall back to password entry inside the WebView if the
+  // native bridge is unavailable. They fail closed on the browser-PKCE path instead.
+  const nativeDesktop = import.meta.env.VITE_AERA_RELEASE === '1' || hasSecureStore()
   const [mode, setMode] = useState<Mode>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
