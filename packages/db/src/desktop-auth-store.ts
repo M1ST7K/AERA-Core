@@ -3,36 +3,13 @@ import type {
   DesktopAuthorizationRepository,
 } from '@aera/auth'
 import { and, eq, gt, isNull } from 'drizzle-orm'
-import { index, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
-import { users } from './schema'
+import { desktopAuthorizationCodes } from './desktop-auth-schema'
 import type { AeraDatabase } from './store'
 
-const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
-
 /**
- * Protocol-scoped table. It intentionally contains only hashes and PKCE binding data; the
+ * Protocol-scoped repository. The table contains only hashes and PKCE binding data; the
  * plaintext authorization code exists only in the browser redirect and Desktop loopback flow.
  */
-export const desktopAuthorizationCodes = pgTable(
-  'desktop_authorization_codes',
-  {
-    id: text('id').primaryKey(),
-    userId: text('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    codeHash: text('code_hash').notNull().unique(),
-    codeChallenge: text('code_challenge').notNull(),
-    redirectUri: text('redirect_uri').notNull(),
-    createdAt: tstz('created_at').notNull(),
-    expiresAt: tstz('expires_at').notNull(),
-    usedAt: tstz('used_at'),
-  },
-  (t) => [
-    index('desktop_authorization_codes_user_idx').on(t.userId),
-    index('desktop_authorization_codes_expiry_idx').on(t.expiresAt),
-  ],
-)
-
 export class DrizzleDesktopAuthorizationRepository implements DesktopAuthorizationRepository {
   constructor(private readonly db: AeraDatabase) {}
 
