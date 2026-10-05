@@ -5,9 +5,11 @@ import { migrate as migratePglite } from 'drizzle-orm/pglite/migrator'
 import { drizzle as drizzlePostgres } from 'drizzle-orm/postgres-js'
 import { migrate as migratePostgres } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
-import * as schema from './schema'
+import * as desktopAuthSchema from './desktop-auth-schema'
+import * as coreSchema from './schema'
 
 export * from './schema'
+export * from './desktop-auth-schema'
 export * from './store'
 export * from './auth-store'
 export * from './desktop-auth-store'
@@ -15,7 +17,7 @@ export * from './billing-store'
 export * from './entitlement-store'
 export * from './payment-store'
 export * from './notification-store'
-export { schema }
+export const schema = { ...coreSchema, ...desktopAuthSchema }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))
 
