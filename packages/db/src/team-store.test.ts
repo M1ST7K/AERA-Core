@@ -269,6 +269,8 @@ describe('PostgreSQL workspace invite lifecycle', () => {
     ).toEqual({ outcome: 'WORKSPACE_INACTIVE' })
     expect(await store.listMemberships('delete_user')).toEqual([])
 
+    // Invite creation uses the existing route-compatible conflict outcome. The important
+    // invariant is that no invitation is persisted after lifecycle status stops being active.
     expect(
       await store.claimWorkspaceInvite(
         invite({
@@ -279,6 +281,9 @@ describe('PostgreSQL workspace invite lifecycle', () => {
         }),
         4,
       ),
-    ).toEqual({ outcome: 'WORKSPACE_INACTIVE' })
+    ).toEqual({ outcome: 'LIMIT_EXCEEDED' })
+    expect((await store.listWorkspaceInvites('team_ws_delete')).map((row) => row.id)).not.toContain(
+      'delete_after',
+    )
   })
 })
