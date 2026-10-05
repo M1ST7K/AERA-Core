@@ -171,6 +171,10 @@ export function validateCompose(c) {
     }
     if (name === 'worker') {
       requireSafe(
+        JSON.stringify(service.healthcheck?.test ?? []).includes('/health/ready'),
+        'worker readiness healthcheck required',
+      )
+      requireSafe(
         !service.environment.AERA_AUTH_PROVIDER &&
           !service.environment.AERA_AUTH_REGISTRATION &&
           !service.environment.AERA_API_CORS_ORIGINS,
