@@ -251,6 +251,15 @@ function grantStateChanged(existing: EntitlementGrant | undefined, next: Entitle
   )
 }
 
+function sameGrantSource(a: EntitlementGrant, b: EntitlementGrant): boolean {
+  return (
+    a.workspaceId === b.workspaceId &&
+    a.key === b.key &&
+    a.sourceType === b.sourceType &&
+    a.sourceId === b.sourceId
+  )
+}
+
 export class MemoryEntitlementRepository implements EntitlementRepository {
   private readonly grants = new Map<string, EntitlementGrant>()
   readonly events: EntitlementsChangedEvent[] = []
@@ -264,15 +273,17 @@ export class MemoryEntitlementRepository implements EntitlementRepository {
   }
 
   async saveGrant(grant: EntitlementGrant): Promise<void> {
-    const existing = this.grants.get(grant.id)
-    if (
-      existing &&
-      (existing.workspaceId !== grant.workspaceId ||
-        existing.key !== grant.key ||
-        existing.sourceType !== grant.sourceType ||
-        existing.sourceId !== grant.sourceId)
-    )
+    const existingById = this.grants.get(grant.id)
+    if (existingById && !sameGrantSource(existingById, grant))
       throw new Error('Entitlement grant identity mutation rejected')
+
+    const existingBySource = [...this.grants.values()].find((candidate) =>
+      sameGrantSource(candidate, grant),
+    )
+    const existing = existingById ?? existingBySource
+    const persisted: EntitlementGrant = existing
+      ? { ...grant, id: existing.id, createdAt: existing.createdAt }
+      : grant
 
     if (grant.sourceType === 'MANUAL') {
       const at = new Date(grant.startsAt)
@@ -300,10 +311,11 @@ export class MemoryEntitlementRepository implements EntitlementRepository {
         throw new ManualEntitlementReductionError()
     }
 
-    const changed = grantStateChanged(existing, grant)
-    this.grants.set(grant.id, structuredClone(grant))
+    const changed = grantStateChanged(existing, persisted)
+    if (existing && existing.id !== persisted.id) this.grants.delete(existing.id)
+    this.grants.set(persisted.id, structuredClone(persisted))
     if (changed)
-      this.events.push(entitlementChangeEvent(grant, 'UPSERT', this.now().toISOString()))
+      this.events.push(entitlementChangeEvent(persisted, 'UPSERT', this.now().toISOString()))
   }
 
   async expireGrant(id: string, workspaceId: string, endsAt: string): Promise<void> {
