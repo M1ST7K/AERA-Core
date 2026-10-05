@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
-      # Disposable, job-scoped database for the real-PostgreSQL race suite, which drops and
-      # recreates its schemas. Nothing else uses it.
+      # Disposable, job-scoped database for the real-PostgreSQL race suite and destructive
+      # backup/restore verification. Nothing outside this job uses it.
       postgres:
         image: postgres:16
         env:
@@ -74,6 +74,14 @@ jobs:
         run: pnpm db:migrate
         env:
           DATABASE_URL: postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race
+      - name: Install PostgreSQL backup/restore client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Phase 12 PostgreSQL backup/restore gate
+        run: pnpm test:hardening:backup
+        env:
+          DATABASE_URL: postgres://aera_ci:aera_ci@localhost:5432/aera_ci_race
       - name: Unit and integration suite (PGlite, memory and real PostgreSQL race suite)
         run: pnpm test
         env:
@@ -81,6 +89,12 @@ jobs:
           AERA_REQUIRE_REAL_PG: '1'
       - name: Blueprint API flow
         run: pnpm test:api-flow
+      - name: Phase 12 authenticated API load smoke
+        run: pnpm test:hardening:load
+        env:
+          AERA_LOAD_REQUESTS: '240'
+          AERA_LOAD_CONCURRENCY: '24'
+          AERA_LOAD_MAX_P95_MS: '2000'
       - name: Connector contract suite
         run: pnpm test:contracts
       - name: Build desktop frontend
