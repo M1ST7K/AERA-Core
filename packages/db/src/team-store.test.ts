@@ -33,37 +33,24 @@ const invite = (
   ...patch,
 })
 
+const workspace = (id: string, name: string) => ({
+  id,
+  name,
+  status: 'active' as const,
+  baseCurrency: 'RUB',
+  timezone: 'Europe/Moscow',
+  locale: 'ru-RU',
+  isDemo: false,
+  entitlements: MVP_ENTITLEMENTS,
+  expectedBusinessSources: 1,
+})
+
 beforeAll(async () => {
   pg = await createPgliteDb()
   store = new DrizzleTenantStore(pg.db)
-  await store.createOwnedWorkspace(
-    {
-      id: 'team_ws',
-      name: 'Team Workspace',
-      status: 'active',
-      baseCurrency: 'RUB',
-      timezone: 'Europe/Moscow',
-      locale: 'ru-RU',
-      isDemo: false,
-      entitlements: MVP_ENTITLEMENTS,
-      expectedBusinessSources: 1,
-    },
-    'owner_user',
-  )
-  await store.createOwnedWorkspace(
-    {
-      id: 'team_ws_race',
-      name: 'Team Race',
-      status: 'active',
-      baseCurrency: 'RUB',
-      timezone: 'Europe/Moscow',
-      locale: 'ru-RU',
-      isDemo: false,
-      entitlements: MVP_ENTITLEMENTS,
-      expectedBusinessSources: 1,
-    },
-    'owner_race',
-  )
+  await store.createOwnedWorkspace(workspace('team_ws', 'Team Workspace'), 'owner_user')
+  await store.createOwnedWorkspace(workspace('team_ws_race', 'Team Race'), 'owner_race')
+  await store.createOwnedWorkspace(workspace('team_ws_delete', 'Team Delete'), 'owner_delete')
 }, 60_000)
 
 afterAll(async () => {
@@ -251,5 +238,47 @@ describe('PostgreSQL workspace invite lifecycle', () => {
       role: 'admin',
       status: 'active',
     })
+  })
+
+  it('fences invite creation and acceptance once workspace deletion commits', async () => {
+    expect(
+      await store.claimWorkspaceInvite(
+        invite({
+          id: 'delete_pending',
+          workspaceId: 'team_ws_delete',
+          email: 'delete@example.com',
+          tokenHash: 'delete_hash',
+        }),
+        4,
+      ),
+    ).toMatchObject({ outcome: 'CREATED' })
+
+    expect(await store.setWorkspaceStatus('team_ws_delete', 'deleted')).toMatchObject({
+      id: 'team_ws_delete',
+      status: 'deleted',
+    })
+
+    expect(
+      await store.acceptWorkspaceInvite({
+        tokenHash: 'delete_hash',
+        userId: 'delete_user',
+        email: 'delete@example.com',
+        at: '2026-09-30T12:30:00.000Z',
+        maxMembers: 4,
+      }),
+    ).toEqual({ outcome: 'WORKSPACE_INACTIVE' })
+    expect(await store.listMemberships('delete_user')).toEqual([])
+
+    expect(
+      await store.claimWorkspaceInvite(
+        invite({
+          id: 'delete_after',
+          workspaceId: 'team_ws_delete',
+          email: 'after@example.com',
+          tokenHash: 'after_delete_hash',
+        }),
+        4,
+      ),
+    ).toEqual({ outcome: 'WORKSPACE_INACTIVE' })
   })
 })
