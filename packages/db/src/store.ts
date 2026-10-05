@@ -436,7 +436,7 @@ export class DrizzleTenantStore implements TenantStore {
         .from(s.workspaces)
         .where(eq(s.workspaces.id, invite.workspaceId))
         .limit(1)
-      if (!workspace || workspace.status !== 'active') return { outcome: 'WORKSPACE_INACTIVE' }
+      if (!workspace || workspace.status !== 'active') return { outcome: 'LIMIT_EXCEEDED' }
 
       const [existing] = await tx
         .select()
