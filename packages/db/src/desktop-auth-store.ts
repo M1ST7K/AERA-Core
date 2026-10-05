@@ -4,6 +4,7 @@ import type {
 } from '@aera/auth'
 import { and, eq, gt, isNull } from 'drizzle-orm'
 import { index, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { users } from './schema'
 import type { AeraDatabase } from './store'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -16,7 +17,9 @@ export const desktopAuthorizationCodes = pgTable(
   'desktop_authorization_codes',
   {
     id: text('id').primaryKey(),
-    userId: text('user_id').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
     codeHash: text('code_hash').notNull().unique(),
     codeChallenge: text('code_challenge').notNull(),
     redirectUri: text('redirect_uri').notNull(),
