@@ -5,20 +5,24 @@
  */
 export const hasSecureStore = (): boolean => '__TAURI_INTERNALS__' in window
 
-async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke: tauriInvoke } = await import('@tauri-apps/api/core')
-  return tauriInvoke<T>(command, args)
+export async function invokeNative<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  if (!hasSecureStore()) throw new Error('Native AERA shell is unavailable')
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<T>(command, args)
 }
 
 export async function loadRefreshToken(): Promise<string | null> {
   if (!hasSecureStore()) return null
-  return (await invoke<string | null>('session_load')) ?? null
+  return (await invokeNative<string | null>('session_load')) ?? null
 }
 
 export async function saveRefreshToken(token: string): Promise<void> {
-  if (hasSecureStore()) await invoke('session_save', { token })
+  if (hasSecureStore()) await invokeNative('session_save', { token })
 }
 
 export async function clearRefreshToken(): Promise<void> {
-  if (hasSecureStore()) await invoke('session_clear')
+  if (hasSecureStore()) await invokeNative('session_clear')
 }
