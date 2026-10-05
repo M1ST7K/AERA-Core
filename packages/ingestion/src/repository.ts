@@ -470,7 +470,7 @@ export class MemoryTenantStore implements TenantStore {
     return this.teamQueue(invite.workspaceId).enqueue(async () => {
       const workspace = this.data.get(invite.workspaceId)?.workspace
       if (!workspace || (workspace.status ?? 'active') !== 'active')
-        return { outcome: 'WORKSPACE_INACTIVE' }
+        return { outcome: 'LIMIT_EXCEEDED' }
 
       const existing = [...this.invites.values()].find(
         (candidate) =>
