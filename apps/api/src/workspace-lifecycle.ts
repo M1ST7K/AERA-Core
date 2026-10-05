@@ -11,6 +11,8 @@ type WorkspaceDeletionResult = {
   status: 'deleted'
 }
 
+type AtomicDeletionResult = 'DELETED' | 'BILLING_ACTIVE' | 'NOT_FOUND'
+
 /**
  * Blueprint §68: destructive workspace lifecycle is deliberately isolated from normal settings.
  * Reauthentication proves recent possession of the account credential; exact-name confirmation
@@ -22,6 +24,8 @@ export function registerWorkspaceLifecycleRoutes(
     auth: AuthService
     store: TenantStore
     billing: BillingFoundationService
+    /** Production injects a DB transaction that re-checks billing under the workspace row lock. */
+    deleteWorkspace?: (workspaceId: string) => Promise<AtomicDeletionResult>
     now?: () => Date
   },
 ): void {
@@ -66,8 +70,8 @@ export function registerWorkspaceLifecycleRoutes(
     if (!authenticated || authenticated.id !== resolved.userId)
       throw new HttpError(401, 'REAUTHENTICATION_FAILED', 'errors.auth.INVALID_CREDENTIALS')
 
-    // Do not create an orphaned recurring charge. The owner must first explicitly schedule
-    // cancellation through Billing; terminal/trial states and already-cancel-at-period-end are safe.
+    // Fast user-facing check. Production repeats this inside the same DB transaction that writes
+    // `deleted`, so a concurrent resume can never invalidate the decision after this point.
     const subscription = (await options.billing.workspaceState(workspaceId)).subscription
     const recurringPaidSubscription =
       subscription !== null &&
@@ -97,9 +101,21 @@ export function registerWorkspaceLifecycleRoutes(
       },
     })
 
-    const deleted = await options.store.setWorkspaceStatus(workspaceId, 'deleted')
-    if (!deleted || deleted.status !== 'deleted')
-      throw new HttpError(409, 'WORKSPACE_DELETE_CONFLICT', 'errors.billingConflict')
+    if (options.deleteWorkspace) {
+      const outcome = await options.deleteWorkspace(workspaceId)
+      if (outcome === 'BILLING_ACTIVE')
+        throw new HttpError(
+          409,
+          'WORKSPACE_SUBSCRIPTION_CANCELLATION_REQUIRED',
+          'errors.billingConflict',
+        )
+      if (outcome !== 'DELETED')
+        throw new HttpError(409, 'WORKSPACE_DELETE_CONFLICT', 'errors.billingConflict')
+    } else {
+      const deleted = await options.store.setWorkspaceStatus(workspaceId, 'deleted')
+      if (!deleted || deleted.status !== 'deleted')
+        throw new HttpError(409, 'WORKSPACE_DELETE_CONFLICT', 'errors.billingConflict')
+    }
 
     await repo.appendAudit({
       id: `aud_${randomUUID()}`,
