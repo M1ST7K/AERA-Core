@@ -85,7 +85,7 @@ export type WorkspaceInviteInput = WorkspaceInvite
 
 export type WorkspaceInviteClaimResult =
   | { outcome: 'CREATED' | 'REPLACED'; invite: WorkspaceInvite }
-  | { outcome: 'LIMIT_EXCEEDED' | 'WORKSPACE_INACTIVE' }
+  | { outcome: 'LIMIT_EXCEEDED' }
 
 export type WorkspaceInviteAcceptResult =
   | { outcome: 'ACCEPTED'; invite: WorkspaceInvite; membership: WorkspaceMembership }
