@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
-import type { BillingFoundationService } from '@aera/billing'
+import type { BillingFoundationService, PaymentService } from '@aera/billing'
 import type { TenantStore } from '@aera/ingestion'
 import type { Hono } from 'hono'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
@@ -11,7 +11,7 @@ type WorkspaceDeletionResult = {
   status: 'deleted'
 }
 
-type AtomicDeletionResult = 'DELETED' | 'BILLING_ACTIVE' | 'NOT_FOUND'
+type AtomicDeletionResult = 'DELETED' | 'BILLING_ACTIVE' | 'BILLING_PENDING' | 'NOT_FOUND'
 
 /**
  * Blueprint §68: destructive workspace lifecycle is deliberately isolated from normal settings.
@@ -24,6 +24,7 @@ export function registerWorkspaceLifecycleRoutes(
     auth: AuthService
     store: TenantStore
     billing: BillingFoundationService
+    payments: PaymentService
     /** Production injects a DB transaction that re-checks billing under the workspace row lock. */
     deleteWorkspace?: (workspaceId: string) => Promise<AtomicDeletionResult>
     now?: () => Date
@@ -70,9 +71,16 @@ export function registerWorkspaceLifecycleRoutes(
     if (!authenticated || authenticated.id !== resolved.userId)
       throw new HttpError(401, 'REAUTHENTICATION_FAILED', 'errors.auth.INVALID_CREDENTIALS')
 
-    // Fast user-facing check. Production repeats this inside the same DB transaction that writes
-    // `deleted`, so a concurrent resume can never invalidate the decision after this point.
-    const subscription = (await options.billing.workspaceState(workspaceId)).subscription
+    // Fast user-facing check. Production repeats these checks inside the same DB transaction that
+    // writes `deleted`, so a concurrent checkout/change/resume cannot invalidate the decision.
+    const [subscription, pendingCheckout, pendingChange] = await Promise.all([
+      options.billing.workspaceState(workspaceId).then((state) => state.subscription),
+      options.payments.pendingCheckout(workspaceId),
+      options.payments.pendingSubscriptionChange(workspaceId),
+    ])
+    if (pendingCheckout || pendingChange)
+      throw new HttpError(409, 'WORKSPACE_BILLING_OPERATION_PENDING', 'errors.billingConflict')
+
     const recurringPaidSubscription =
       subscription !== null &&
       subscription.planId !== null &&
@@ -98,6 +106,8 @@ export function registerWorkspaceLifecycleRoutes(
         requestId: c.get('requestId'),
         subscriptionStatus: subscription?.status ?? 'NONE',
         cancellationScheduled: subscription?.cancelAtPeriodEnd ?? false,
+        pendingCheckout: false,
+        pendingSubscriptionChange: false,
       },
     })
 
@@ -109,6 +119,8 @@ export function registerWorkspaceLifecycleRoutes(
           'WORKSPACE_SUBSCRIPTION_CANCELLATION_REQUIRED',
           'errors.billingConflict',
         )
+      if (outcome === 'BILLING_PENDING')
+        throw new HttpError(409, 'WORKSPACE_BILLING_OPERATION_PENDING', 'errors.billingConflict')
       if (outcome !== 'DELETED')
         throw new HttpError(409, 'WORKSPACE_DELETE_CONFLICT', 'errors.billingConflict')
     } else {
