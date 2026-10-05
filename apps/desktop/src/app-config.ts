@@ -1,5 +1,4 @@
 import type { AppConfigDto } from '@aera/contracts/app-config'
-import { API_URL } from './api'
 
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 
@@ -48,7 +47,7 @@ export function desktopCompatibility(
   return 'ok'
 }
 
-function appConfig(value: unknown): AppConfigDto {
+export function parseAppConfig(value: unknown, currentVersion = CURRENT_DESKTOP_VERSION): AppConfigDto {
   if (!value || typeof value !== 'object') throw new Error('Invalid app config response')
   const candidate = value as Partial<AppConfigDto>
   if (
@@ -64,16 +63,19 @@ function appConfig(value: unknown): AppConfigDto {
     maintenance: candidate.maintenance,
   }
   // Parsing here makes malformed server policy fail before auth/session restoration.
-  desktopCompatibility(result)
+  desktopCompatibility(result, currentVersion)
   return result
 }
 
-export async function fetchAppConfig(): Promise<AppConfigDto> {
-  const response = await fetch(`${API_URL}/app-config`, {
+export async function fetchAppConfig(
+  apiUrl: string,
+  currentVersion = CURRENT_DESKTOP_VERSION,
+): Promise<AppConfigDto> {
+  const response = await fetch(`${apiUrl.replace(/\/$/, '')}/app-config`, {
     method: 'GET',
     cache: 'no-store',
     headers: { accept: 'application/json' },
   })
   if (!response.ok) throw new Error(`APP_CONFIG_${response.status}`)
-  return appConfig(await response.json())
+  return parseAppConfig(await response.json(), currentVersion)
 }
