@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   BillingFoundationService,
+  PaymentService,
   canonicalMemoryBillingRepository,
   memoryPaymentRepository,
   type PaymentProvider,
@@ -48,7 +49,6 @@ import {
 } from './auth-delivery'
 import { registerDesktopAuthRoutes } from './desktop-auth'
 import { registerHealthRoutes } from './health'
-import { LifecycleSafePaymentService } from './lifecycle-safe-payments'
 import {
   MemoryWorkspaceInvitationDelivery,
   type WorkspaceInvitationDelivery,
@@ -141,14 +141,6 @@ function paymentLifecycleHooks(runtime: IntegrationRuntime) {
   }
 }
 
-async function workspaceActive(store: TenantStore, workspaceId: string): Promise<boolean> {
-  try {
-    return (await (await store.forWorkspace(workspaceId)).getWorkspace()).status === 'active'
-  } catch {
-    return false
-  }
-}
-
 /**
  * Local/demo composition: the fictional demo workspace is provisioned through the real
  * connector pipeline, and real accounts can be registered next to it.
@@ -194,12 +186,11 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const entitlementRepo = new MemoryEntitlementRepository()
   const entitlements = new EntitlementService(entitlementRepo)
   const notifications = new NotificationService(new MemoryNotificationRepository())
-  const paymentProvider = options.paymentProvider ?? unconfiguredPaymentProvider
-  const payments = new LifecycleSafePaymentService(
+  const payments = new PaymentService(
     billing,
     memoryPaymentRepository(),
     entitlementRepo,
-    paymentProvider,
+    options.paymentProvider ?? unconfiguredPaymentProvider,
     {
       checkout: () => `checkout_${randomUUID()}`,
       payment: () => `payment_${randomUUID()}`,
@@ -208,21 +199,6 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       webhook: () => `payment_webhook_${randomUUID()}`,
     },
     paymentLifecycleHooks(runtime),
-    {
-      workspaceActive: (workspaceId) => workspaceActive(runtime.store, workspaceId),
-      commitResumeIfActive: async ({ workspaceId, subscriptionId, at }) => {
-        if (!(await workspaceActive(runtime.store, workspaceId))) return null
-        const current = (await billing.workspaceState(workspaceId)).subscription
-        if (!current || current.id !== subscriptionId || current.status !== 'ACTIVE') return null
-        return billing.updateSubscriptionLifecycle({
-          workspaceId,
-          status: 'ACTIVE',
-          cancelAtPeriodEnd: false,
-          canceledAt: null,
-          at: new Date(at),
-        })
-      },
-    },
   )
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
@@ -354,12 +330,11 @@ export async function bootstrapProductionApi(
   const entitlementRepo = new DrizzleEntitlementRepository(pg.db)
   const entitlements = new EntitlementService(entitlementRepo)
   const notifications = new NotificationService(new DrizzleNotificationRepository(pg.db))
-  const paymentProvider = options.paymentProvider ?? unconfiguredPaymentProvider
-  const payments = new LifecycleSafePaymentService(
+  const payments = new PaymentService(
     billing,
     new DrizzlePaymentRepository(pg.db),
     entitlementRepo,
-    paymentProvider,
+    options.paymentProvider ?? unconfiguredPaymentProvider,
     {
       checkout: () => `checkout_${randomUUID()}`,
       payment: () => `payment_${randomUUID()}`,
@@ -368,11 +343,6 @@ export async function bootstrapProductionApi(
       webhook: () => `payment_webhook_${randomUUID()}`,
     },
     paymentLifecycleHooks(runtime),
-    {
-      workspaceActive: (workspaceId) => workspaceActive(runtime.store, workspaceId),
-      commitResumeIfActive: (input) =>
-        workspaceLifecycle.commitSubscriptionResumeIfActive(input),
-    },
   )
   const authDelivery = options.authDelivery ?? new ResendAuthDelivery(config.auth.email)
   const teamDelivery =
