@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { PaymentConflictError } from '@aera/billing'
 import { eq, sql } from 'drizzle-orm'
 import {
   createPostgresDb,
+  DrizzleBillingRepository,
   DrizzleWorkspaceLifecycleStore,
   migrateDatabaseUrl,
   plans,
@@ -63,14 +65,26 @@ try {
       updatedAt: createdAt,
     })
 
-    const resumeStore = new DrizzleWorkspaceLifecycleStore(connections[index % 2]!.db)
+    const resumeRepo = new DrizzleBillingRepository(connections[index % 2]!.db)
     const deleteStore = new DrizzleWorkspaceLifecycleStore(connections[(index + 1) % 2]!.db)
+    const current = await resumeRepo.getSubscription(workspaceId)
+    if (!current) throw new Error('Lifecycle race subscription was not seeded')
+
     const [resumed, deletion] = await Promise.all([
-      resumeStore.commitSubscriptionResumeIfActive({
-        workspaceId,
-        subscriptionId,
-        at: new Date(Date.parse(createdAt) + 1_000).toISOString(),
-      }),
+      (async () => {
+        try {
+          await resumeRepo.saveSubscription({
+            ...current,
+            cancelAtPeriodEnd: false,
+            canceledAt: null,
+            updatedAt: new Date(Date.parse(createdAt) + 1_000).toISOString(),
+          })
+          return resumeRepo.getSubscription(workspaceId)
+        } catch (error) {
+          if (error instanceof PaymentConflictError && error.code === 'WORKSPACE_INACTIVE') return null
+          throw error
+        }
+      })(),
       deleteStore.deleteIfBillingSafe(workspaceId),
     ])
 
