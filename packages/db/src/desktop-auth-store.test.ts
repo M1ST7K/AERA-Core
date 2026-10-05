@@ -1,10 +1,10 @@
-import { AuthService, PasswordIdentityProvider, hashToken } from '@aera/auth'
+import { randomUUID } from 'node:crypto'
+import { hashToken, type AuthUser } from '@aera/auth'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DrizzleAuthStore } from './auth-store'
 import { DrizzleDesktopAuthorizationCodeRepository } from './desktop-auth-store'
 import { createPgliteDb, type PgliteDb } from './index'
 
-const FAST = { N: 2 ** 10, r: 8, p: 1 }
 const NOW = '2026-10-05T13:00:00.000Z'
 let pg: { db: PgliteDb; close: () => Promise<void> }
 
@@ -16,21 +16,25 @@ afterAll(async () => {
   await pg.close()
 })
 
-async function user() {
-  const authStore = new DrizzleAuthStore(pg.db)
-  const auth = new AuthService(new PasswordIdentityProvider(authStore, { scrypt: FAST }), authStore, {
-    registrationOpen: true,
-  })
-  return (
-    await auth.register(
-      {
-        email: `pkce-${crypto.randomUUID()}@example.com`,
-        password: 'desktop pkce test password',
-        firstName: 'PKCE',
-      },
-      'desktop-pkce-test',
-    )
-  ).user
+async function user(): Promise<AuthUser> {
+  const id = `usr_${randomUUID()}`
+  const owner: AuthUser = {
+    id,
+    email: `pkce-${randomUUID()}@example.com`,
+    displayName: 'PKCE',
+    firstName: 'PKCE',
+    lastName: null,
+    locale: 'ru-RU',
+    timezone: 'Europe/Moscow',
+    emailVerifiedAt: NOW,
+    status: 'ACTIVE',
+    platformRole: 'USER',
+    createdAt: NOW,
+    updatedAt: NOW,
+    disabledAt: null,
+  }
+  await new DrizzleAuthStore(pg.db).ensureUser(owner)
+  return owner
 }
 
 describe('PostgreSQL desktop authorization code store', () => {
@@ -39,7 +43,7 @@ describe('PostgreSQL desktop authorization code store', () => {
     const repo = new DrizzleDesktopAuthorizationCodeRepository(pg.db)
     const code = `dac_${'a'.repeat(43)}`
     const record = {
-      id: `dau_${crypto.randomUUID()}`,
+      id: `dau_${randomUUID()}`,
       userId: owner.id,
       codeHash: hashToken(code),
       codeChallenge: 'c'.repeat(43),
@@ -73,7 +77,7 @@ describe('PostgreSQL desktop authorization code store', () => {
     const owner = await user()
     const repo = new DrizzleDesktopAuthorizationCodeRepository(pg.db)
     const record = {
-      id: `dau_${crypto.randomUUID()}`,
+      id: `dau_${randomUUID()}`,
       userId: owner.id,
       codeHash: hashToken(`dac_${'b'.repeat(43)}`),
       codeChallenge: 'd'.repeat(43),
