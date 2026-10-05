@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { hashToken, normalizeEmail, type AuthService } from './service'
-import type { AuthAuditEvent, AuthRequestContext, IssuedSession } from './index'
+import { hashToken, normalizeEmail, type AuthService, type IssuedSession } from './service'
+import type { AuthAuditEvent, AuthRequestContext } from './types'
 
 export type DesktopAuthorizationCode = {
   id: string
