@@ -18,9 +18,10 @@ type WorkspaceBillingLifecycle = {
 
 /**
  * PaymentService specialization for the only customer billing transition that can resurrect a
- * recurring charge: resume. A provider call may race a workspace soft-delete across processes,
- * so the local commit is fenced by the workspace lifecycle row. If deletion wins after the
- * provider resumed, immediately compensate by scheduling cancellation again.
+ * recurring charge: resume. The local enabling transition is committed under the workspace row
+ * lock before touching the provider. Therefore deletion either wins first (provider is never
+ * resumed) or sees recurring billing enabled and refuses to delete. Provider failure restores the
+ * safer cancel-at-period-end state.
  */
 export class LifecycleSafePaymentService extends PaymentService {
   constructor(
@@ -43,37 +44,31 @@ export class LifecycleSafePaymentService extends PaymentService {
       throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
     if (!current.cancelAtPeriodEnd) return current
     if (!(await this.workspaceLifecycle.workspaceActive(workspaceId)))
-      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+      throw new PaymentConflictError('WORKSPACE_INACTIVE')
 
-    await this.lifecycleProvider.resumeSubscription(current.providerSubscriptionId)
+    // Reserve the commercially enabling transition under the workspace lifecycle lock. If
+    // deletion already won, the provider is never called. If this wins, delete observes
+    // cancelAtPeriodEnd=false and must refuse until the resume either succeeds or rolls back.
+    const committed = await this.workspaceLifecycle.commitResumeIfActive({
+      workspaceId,
+      subscriptionId: current.id,
+      at: at.toISOString(),
+    })
+    if (!committed) throw new PaymentConflictError('WORKSPACE_INACTIVE')
 
     try {
-      const committed = await this.workspaceLifecycle.commitResumeIfActive({
+      await this.lifecycleProvider.resumeSubscription(current.providerSubscriptionId)
+      return committed
+    } catch (error) {
+      // Prefer a false-negative resume over an orphaned recurring charge. Tightening cancellation
+      // is allowed even if another lifecycle action started after our reservation.
+      await this.lifecycleBilling.updateSubscriptionLifecycle({
         workspaceId,
-        subscriptionId: current.id,
-        at: at.toISOString(),
+        status: 'ACTIVE',
+        cancelAtPeriodEnd: true,
+        at,
       })
-      if (committed) return committed
-    } catch (commitError) {
-      try {
-        await this.lifecycleProvider.scheduleCancellation(current.providerSubscriptionId)
-      } catch (compensationError) {
-        throw new AggregateError(
-          [commitError, compensationError],
-          'Workspace resume commit failed and provider cancellation compensation also failed',
-        )
-      }
-      throw commitError
+      throw error
     }
-
-    try {
-      await this.lifecycleProvider.scheduleCancellation(current.providerSubscriptionId)
-    } catch (compensationError) {
-      throw new AggregateError(
-        [new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED'), compensationError],
-        'Workspace was deleted during subscription resume and provider cancellation compensation failed',
-      )
-    }
-    throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
   }
 }
