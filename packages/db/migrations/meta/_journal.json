@@ -148,6 +148,13 @@
       "when": 1790845200000,
       "tag": "0020_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1791194400000,
+      "tag": "0021_desktop_auth_pkce",
+      "breakpoints": true
     }
   ]
 }
