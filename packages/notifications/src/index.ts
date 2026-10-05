@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 export const NOTIFICATION_TYPES = [
   'TRIAL_ENDING',
   'PAYMENT_FAILED',
@@ -246,8 +248,11 @@ export class NotificationDeliveryWorker {
     const now = this.options.now?.() ?? new Date()
     const leaseMs = this.options.leaseMs ?? 60_000
     const maxAttempts = this.options.maxAttempts ?? 5
+    // Lease ownership belongs to this concrete claim, not to the long-lived process. This fences
+    // an older overlapping tick if its lease expires and the same process legitimately reclaims.
+    const leaseOwner = `${this.options.workerId}:${randomUUID()}`
     const claimed = await this.repo.claimEmailBatch({
-      workerId: this.options.workerId,
+      workerId: leaseOwner,
       now: now.toISOString(),
       leaseUntil: new Date(now.getTime() + leaseMs).toISOString(),
       limit,
@@ -259,7 +264,7 @@ export class NotificationDeliveryWorker {
         if (!recipient || !recipient.active) {
           await this.repo.completeEmail({
             notificationId: notification.id,
-            workerId: this.options.workerId,
+            workerId: leaseOwner,
             status: 'SKIPPED',
             at: now.toISOString(),
             error: 'RECIPIENT_UNAVAILABLE',
@@ -281,7 +286,7 @@ export class NotificationDeliveryWorker {
           })
           await this.repo.completeEmail({
             notificationId: notification.id,
-            workerId: this.options.workerId,
+            workerId: leaseOwner,
             status: 'SENT',
             at: now.toISOString(),
           })
@@ -289,7 +294,7 @@ export class NotificationDeliveryWorker {
           const exhausted = notification.emailAttempts >= maxAttempts
           await this.repo.completeEmail({
             notificationId: notification.id,
-            workerId: this.options.workerId,
+            workerId: leaseOwner,
             status: 'FAILED',
             at: now.toISOString(),
             nextAttemptAt: exhausted
@@ -480,6 +485,7 @@ export class ResendNotificationEmailDelivery implements NotificationEmailDeliver
       headers: {
         authorization: `Bearer ${this.config.apiKey}`,
         'content-type': 'application/json',
+        'idempotency-key': `aera-notification/${message.notificationId}`,
       },
       body: JSON.stringify({
         from: this.config.from,
