@@ -1,6 +1,6 @@
 # AERA Phase 12 — Security & Resilience Hardening Audit
 
-Status: **STATIC REVIEW COMPLETE / RUNTIME EVIDENCE REQUIRED**  
+Status: **STATIC HARDENING IMPLEMENTED / RELEASE GATE BLOCKED**  
 Date: 2026-10-05  
 Blueprint: `docs/product/AERA_PRODUCT_LOGIC_BLUEPRINT_V1.md` Phase 12
 
@@ -49,19 +49,20 @@ Critical trust boundaries:
 | Blueprint hardening area | Existing control / evidence in code | Phase 12 addition | Static verdict | Runtime evidence still required |
 | --- | --- | --- | --- | --- |
 | Security audit | Auth/session hardening, production fail-closed config, secret vault, strict CORS, request/body limits, internal action URLs, platform-role separation | This threat/control ledger | REVIEWED | Full CI + production configuration acceptance |
+| Desktop Auth / PKCE (§45) | Session rotation and OS credential-store refresh-token persistence already existed | Browser authorization-code + S256 PKCE, strict loopback redirect, one-time durable codes, native callback listener, browser-only password entry and atomic consume race coverage | IMPLEMENTED STATICALLY | Generate canonical `0021_snapshot.json`; execute TS/API/DB/Rust/Windows gates on exact head |
 | Tenant isolation | Workspace-bound repositories, server-side membership resolution, foreign workspace returns 404 | `apps/api/src/hardening.test.ts` cross-tenant read/mutation matrix using two ordinary users and two workspaces | COVERED STATICALLY | Execute test on exact head; real PostgreSQL tenant-isolation acceptance remains desirable |
 | Payment failures | Provider-authoritative state, amount/currency checks, lifecycle ordering, checkout recovery | Existing billing/payment suites inventoried into this phase | COVERED STATICALLY | Exact-head suite + real PSP sandbox acceptance |
 | Webhook replay | Signed webhook validation, durable event ids, duplicate handling, provider lifecycle watermark | Existing concurrent/duplicate/late-event tests inventoried | COVERED STATICALLY | Exact-head suite + provider sandbox replay acceptance |
-| Concurrency | DB uniqueness/advisory locks, sync leases/fencing, notification delivery claims, team capacity locks | Phase 11 notification claim fencing retained; existing race suites are mandatory Phase 12 evidence | COVERED STATICALLY | Real PostgreSQL race suite must execute |
+| Concurrency | DB uniqueness/advisory locks, sync leases/fencing, notification delivery claims, team capacity locks | Phase 11 notification claim fencing plus atomic Desktop authorization-code consume coverage | COVERED STATICALLY | Real PostgreSQL race suite must execute |
 | Integration failures | Retry/dead-letter/degraded/auth-required states, secret-safe connector runtime | Existing integration acceptance/error tests inventoried | COVERED STATICALLY | Exact-head connector/integration suite |
 | Access control | Centralized workspace permissions, owner/admin/member matrix, separate platformRole | Cross-tenant negative matrix added; existing Team/Admin tests remain required | COVERED STATICALLY | Exact-head API flow |
 | Backup/restore | Previously missing as executable evidence | `tooling/hardening/postgres-backup-restore.mjs`: real `pg_dump` → empty restore DB → `pg_restore` → data/schema verification | IMPLEMENTED STATICALLY | CI PostgreSQL step must execute successfully |
 | Load test | Previously missing | `tooling/hardening/api-load-smoke.mjs`: authenticated concurrent HTTP mix with zero-error and p95 gate | BASELINE IMPLEMENTED | CI load smoke must execute; production-like capacity test before broad rollout |
-| Release gate | Existing migration/type/test/build/Rust gates | CI now includes backup/restore + authenticated load smoke | DEFINED | No GitHub Actions run is currently accepted as exact-head evidence |
+| Release gate | Existing migration/type/test/build/Rust gates | CI now includes backup/restore, load smoke, Rust tests and repository migration journal/snapshot parity | DEFINED / BLOCKED | GitHub Actions currently creates zero-step jobs with `runner_id=0`; no runtime evidence is accepted |
 
 ## 3. Security findings by boundary
 
-### 3.1 Identity and sessions
+### 3.1 Identity, sessions and Desktop PKCE
 
 Controls:
 
@@ -70,12 +71,31 @@ Controls:
 - refresh-token rotation detects reuse;
 - security-sensitive auth changes append durable audit events;
 - password/email/account-block events enqueue mandatory security notifications best-effort after the mutation, so notification-provider failure cannot falsify the auth result;
-- production auth configuration fails closed when required provider/security keys are absent or reused across cryptographic purposes.
+- production auth configuration fails closed when required provider/security keys are absent or reused across cryptographic purposes;
+- native Desktop login now follows Blueprint §45: Desktop opens the system browser and never receives or renders the password in an official release;
+- the browser receives a validated authorization request containing S256 `code_challenge`, random state and an exact loopback callback URI;
+- redirects are restricted to `http://127.0.0.1:<ephemeral-port>/callback`; userinfo, query, fragment, privileged ports and non-loopback hosts are rejected;
+- plaintext authorization codes are returned only through the loopback callback and only their SHA-256 hashes are persisted;
+- authorization codes expire after two minutes and are bound to both PKCE challenge and exact redirect URI;
+- PostgreSQL consumption is one atomic `UPDATE ... WHERE unused AND unexpired AND challenge AND redirect RETURNING`, so concurrent exchange has one winner;
+- wrong verifier or redirect does not burn the legitimate code;
+- replay after successful exchange is rejected;
+- the Tauri callback validates source loopback address, path, state and code shape before returning the code to the WebView;
+- refresh tokens remain stored only through the native OS credential-store boundary; access tokens remain memory-only.
 
-Residual risk:
+Static acceptance evidence:
 
-- Desktop browser PKCE remains an explicit Blueprint v1 identity compatibility gap. It must not be misreported as complete merely because password/session flows are hardened.
-- Real Resend/provider acceptance is still required.
+- `packages/auth/src/desktop-pkce.test.ts` covers invalid redirect, wrong verifier, wrong redirect, successful exchange and replay rejection;
+- `apps/api/src/desktop-auth.test.ts` proves browser password entry, no browser session cookie, loopback code return and exchange;
+- `packages/db/src/desktop-auth-store.test.ts` proves atomic concurrent consume and non-destructive mismatch handling;
+- the explicit Blueprint `test:api-flow` includes the API and DB Desktop PKCE acceptance suites;
+- Tauri unit tests cover state shape, allowed external URLs and callback parsing.
+
+Residual risk / blocker:
+
+- migration `0021_desktop_auth_pkce.sql` and journal entry exist, but the canonical Drizzle `0021_snapshot.json` has not been generated yet. Repository CI now rejects journal/snapshot drift, so this is an explicit release blocker rather than hidden schema debt;
+- none of the PKCE TypeScript, database, Rust or Windows paths have executed on the exact candidate because GitHub Actions jobs currently terminate before acquiring a runner;
+- real Resend/provider acceptance is still required for transactional email flows.
 
 ### 3.2 Tenant isolation and horizontal privilege escalation
 
@@ -140,7 +160,8 @@ Controls:
 - Team capacity has atomic storage-level protection;
 - notification rows are deduplicated by user + dedupe key;
 - notification delivery uses a unique per-claim lease owner so a stale overlapping tick cannot complete a later reclaim;
-- external notification send uses a stable provider idempotency key per notification.
+- external notification send uses a stable provider idempotency key per notification;
+- Desktop authorization codes are consumed atomically and exactly once at the persistence boundary.
 
 Residual risk:
 
@@ -220,28 +241,28 @@ This is a deterministic regression/load smoke, not a final capacity benchmark. B
 
 The candidate is release-eligible only when the exact commit successfully executes all of the following:
 
-1. repository/deploy-contract checks;
+1. repository/deploy-contract checks, including migration journal ↔ snapshot ↔ SQL parity;
 2. format/lint/typecheck;
 3. fresh PGlite migrations through current;
 4. fresh PostgreSQL migrations through current;
 5. PostgreSQL backup/restore gate;
-6. full unit/integration suite including real-PG race tests;
-7. Blueprint API flow including Phase 12 tenant negative matrix;
+6. full unit/integration suite including real-PG race tests and Desktop authorization-code concurrency;
+7. Blueprint API flow including Desktop PKCE and Phase 12 tenant negative matrix;
 8. authenticated API load smoke;
 9. connector contract suite;
 10. Desktop + tracking builds and client-bundle secret scan;
-11. Rust fmt/clippy/tests where applicable;
+11. Rust fmt/clippy/tests, including native callback validation;
 12. Windows NSIS release build and production smoke on the actual release artifact.
 
 A missing, skipped, zero-step or red job is a failed gate, not an implicit pass.
 
 ## 7. Open blockers before production-ready status
 
-- GitHub Actions has not yet produced accepted exact-head runtime evidence for the stacked Blueprint candidate.
-- Desktop PKCE remains incomplete.
+- `packages/db/migrations/0021_desktop_auth_pkce.sql` is journaled but `packages/db/migrations/meta/0021_snapshot.json` is missing. The repository gate now fails closed on this mismatch. The snapshot must be generated by the canonical Drizzle toolchain; it must not be fabricated manually.
+- GitHub Actions run #1536 on commit `54770cc1d507115a878adb3369d410c0e398f7ee` created both expected jobs, but both finished with `steps=[]`, `runner_id=0` and no runner name. Therefore no repository, migration, type, test, build or Rust step executed; this is infrastructure evidence, not a code-test result.
 - Real email-provider acceptance remains incomplete.
 - Real payment-provider sandbox/production acceptance remains unavailable until the PSP adapter/configuration is intentionally enabled.
 - Production-like capacity testing with representative data volume is still required beyond the deterministic CI load smoke.
 - Backup schedule, retention, off-host copy, encryption and restore-drill ownership are operational controls and must be defined before production launch.
 
-Until these are closed, Phase 12 may be described as **implemented/static hardening with executable gates**, not production-ready.
+Until these are closed, Phase 12 may be described as **implemented/static hardening with Desktop PKCE and executable gates, release-blocked by migration metadata and runtime infrastructure**, not production-ready.
