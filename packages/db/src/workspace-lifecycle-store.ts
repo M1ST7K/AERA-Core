@@ -1,5 +1,5 @@
 import type { Subscription } from '@aera/domain'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -26,13 +26,17 @@ function subscription(row: typeof s.subscriptions.$inferSelect): Subscription {
   }
 }
 
-export type WorkspaceDeletionCommit = 'DELETED' | 'BILLING_ACTIVE' | 'NOT_FOUND'
+export type WorkspaceDeletionCommit =
+  | 'DELETED'
+  | 'BILLING_ACTIVE'
+  | 'BILLING_PENDING'
+  | 'NOT_FOUND'
 
 /**
- * Cross-domain lifecycle boundary for the two operations that must never race:
- * deleting a workspace and re-enabling recurring billing. The workspace row is the lock row.
- * Invitation acceptance uses the same team advisory lock during deletion so no membership can
- * be activated after the lifecycle decision commits.
+ * Cross-domain lifecycle boundary for commercial operations that must never race with workspace
+ * deletion. The workspace row is the lock row. Checkout/subscription-change claims and recurring
+ * billing resume take the same row lock in their repositories, while invitation acceptance is
+ * fenced by the team advisory lock.
  */
 export class DrizzleWorkspaceLifecycleStore {
   constructor(private readonly db: AeraDatabase) {}
@@ -48,6 +52,32 @@ export class DrizzleWorkspaceLifecycleStore {
         .limit(1)
       if (!workspace) return 'NOT_FOUND'
       if (workspace.status === 'deleted') return 'DELETED'
+
+      // These rows represent commercial operations that may still activate or reconfigure paid
+      // service. Because their creation also locks the workspace row, this check is race-free.
+      const [pendingCheckout] = await tx
+        .select({ id: s.checkoutAttempts.id })
+        .from(s.checkoutAttempts)
+        .where(
+          and(
+            eq(s.checkoutAttempts.workspaceId, workspaceId),
+            inArray(s.checkoutAttempts.status, ['CREATED', 'PROVIDER_PENDING']),
+          ),
+        )
+        .limit(1)
+      if (pendingCheckout) return 'BILLING_PENDING'
+
+      const [pendingChange] = await tx
+        .select({ id: s.subscriptionChangeRequests.id })
+        .from(s.subscriptionChangeRequests)
+        .where(
+          and(
+            eq(s.subscriptionChangeRequests.workspaceId, workspaceId),
+            inArray(s.subscriptionChangeRequests.status, ['REQUESTED', 'PROVIDER_ACCEPTED']),
+          ),
+        )
+        .limit(1)
+      if (pendingChange) return 'BILLING_PENDING'
 
       const [current] = await tx
         .select({
