@@ -320,6 +320,19 @@ fn auth_callback_wait(
         .map_err(|_| "desktop authorization timed out".to_string())?
 }
 
+#[tauri::command]
+fn auth_callback_cancel(
+    id: String,
+    callbacks: State<'_, DesktopAuthCallbacks>,
+) -> Result<(), String> {
+    callbacks
+        .0
+        .lock()
+        .map_err(|_| "callback state unavailable")?
+        .remove(&id);
+    Ok(())
+}
+
 fn allowed_external_url(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 4_096
@@ -372,6 +385,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             auth_callback_prepare,
             auth_callback_wait,
+            auth_callback_cancel,
             open_external_url,
             session_load,
             session_save,
