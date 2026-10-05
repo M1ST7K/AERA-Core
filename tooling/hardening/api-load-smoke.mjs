@@ -31,16 +31,16 @@ async function waitForHealth() {
   let lastError
   for (let attempt = 0; attempt < 120; attempt += 1) {
     try {
-      const response = await fetch(`${baseUrl}/v1/health`)
+      const response = await fetch(`${baseUrl}/v1/health/ready`)
       if (response.ok) return
-      lastError = new Error(`health returned ${response.status}`)
+      lastError = new Error(`readiness returned ${response.status}`)
     } catch (error) {
       lastError = error
     }
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
   throw new Error(
-    `API did not become healthy: ${lastError instanceof Error ? lastError.message : String(lastError)}\n${serverOutput}`,
+    `API did not become ready: ${lastError instanceof Error ? lastError.message : String(lastError)}\n${serverOutput}`,
   )
 }
 
