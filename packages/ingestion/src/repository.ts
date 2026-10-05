@@ -468,6 +468,10 @@ export class MemoryTenantStore implements TenantStore {
     maxMembers: number,
   ): Promise<WorkspaceInviteClaimResult> {
     return this.teamQueue(invite.workspaceId).enqueue(async () => {
+      const workspace = this.data.get(invite.workspaceId)?.workspace
+      if (!workspace || (workspace.status ?? 'active') !== 'active')
+        return { outcome: 'WORKSPACE_INACTIVE' }
+
       const existing = [...this.invites.values()].find(
         (candidate) =>
           candidate.workspaceId === invite.workspaceId &&
@@ -530,6 +534,9 @@ export class MemoryTenantStore implements TenantStore {
     if (!invite) return { outcome: 'NOT_FOUND' }
 
     return this.teamQueue(invite.workspaceId).enqueue(async () => {
+      const workspace = this.data.get(invite.workspaceId)?.workspace
+      if (!workspace || (workspace.status ?? 'active') !== 'active')
+        return { outcome: 'WORKSPACE_INACTIVE' }
       if (invite.revokedAt !== null) return { outcome: 'REVOKED' }
       if (invite.acceptedAt !== null) return { outcome: 'ALREADY_ACCEPTED' }
       if (invite.expiresAt <= input.at) return { outcome: 'EXPIRED' }
@@ -629,11 +636,13 @@ export class MemoryTenantStore implements TenantStore {
     workspaceId: string,
     status: WorkspaceStatus,
   ): Promise<Workspace | undefined> {
-    const data = this.data.get(workspaceId)
-    if (!data) return undefined
-    if ((data.workspace.status ?? 'active') === 'deleted' && status !== 'deleted') return undefined
-    data.workspace = { ...data.workspace, status }
-    return clone(data.workspace)
+    return this.teamQueue(workspaceId).enqueue(async () => {
+      const data = this.data.get(workspaceId)
+      if (!data) return undefined
+      if ((data.workspace.status ?? 'active') === 'deleted' && status !== 'deleted') return undefined
+      data.workspace = { ...data.workspace, status }
+      return clone(data.workspace)
+    })
   }
 
   async listWorkspaceIds(): Promise<string[]> {
