@@ -25,9 +25,10 @@
     "test:hardening:backup": "node tooling/hardening/postgres-backup-restore.mjs",
     "test:hardening:load": "node tooling/hardening/api-load-smoke.mjs",
     "test:deploy-contract": "pnpm test:isolation && node tooling/ci/run-production-deploy-test.mjs",
+    "test:migration-drift": "node tooling/ci/migration-drift.mjs",
     "db:generate": "pnpm --filter @aera/db generate",
     "db:migrate": "pnpm --filter @aera/db migrate",
-    "check": "pnpm test:repo && pnpm lint && pnpm typecheck && pnpm test",
+    "check": "pnpm test:repo && pnpm test:migration-drift && pnpm lint && pnpm typecheck && pnpm test",
     "build:desktop": "pnpm --filter @aera/desktop build",
     "build:desktop:release": "node tooling/release/build-desktop-release.mjs",
     "build:tracking": "pnpm --filter @aera/tracking build",
@@ -39,7 +40,7 @@
     "clean:local:dry": "powershell -NoProfile -ExecutionPolicy Bypass -File tooling/windows/clean-local.ps1 -DryRun",
     "test:isolation": "node --test tooling/ci/isolation.test.mjs",
     "test:repo": "node --test tooling/ci/repository.test.mjs",
-    "repo:health": "pnpm test:repo"
+    "repo:health": "pnpm test:repo && pnpm test:migration-drift"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
