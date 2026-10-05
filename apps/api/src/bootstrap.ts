@@ -22,6 +22,7 @@ import {
 } from '@aera/auth'
 import {
   createPostgresDb,
+  desktopAuthorizationCodes,
   DrizzleAuthStore,
   DrizzleBillingRepository,
   DrizzleDesktopAuthorizationRepository,
@@ -46,6 +47,7 @@ import {
   type ResendAuthDeliveryConfig,
 } from './auth-delivery'
 import { registerDesktopAuthRoutes } from './desktop-auth'
+import { registerHealthRoutes } from './health'
 import {
   MemoryWorkspaceInvitationDelivery,
   type WorkspaceInvitationDelivery,
@@ -257,6 +259,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
   })
+  registerHealthRoutes(app, { now, ...(options.buildSha ? { buildSha: options.buildSha } : {}) })
   registerDesktopAuthRoutes(app, { auth, desktopAuth, now })
   return {
     app,
@@ -376,6 +379,15 @@ export async function bootstrapProductionApi(
     corsOrigins: config.corsOrigins,
     webProxyKey: Buffer.from(config.webProxyKeyBase64, 'base64'),
     restEgress: config.restEgress,
+  })
+  registerHealthRoutes(app, {
+    now,
+    ...(options.buildSha ? { buildSha: options.buildSha } : {}),
+    readiness: async () => {
+      // Read from the newest protocol table so readiness also fails if current migrations were
+      // not applied, instead of merely proving that a TCP connection to PostgreSQL exists.
+      await pg.db.select({ id: desktopAuthorizationCodes.id }).from(desktopAuthorizationCodes).limit(1)
+    },
   })
   registerDesktopAuthRoutes(app, { auth, desktopAuth, now })
   return {
