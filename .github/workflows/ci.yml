@@ -63,6 +63,8 @@ jobs:
           git push origin HEAD:"${GITHUB_REF_NAME}"
       - run: pnpm format:check
       - run: pnpm test:repo
+      - name: Canonical Drizzle schema/migration drift
+        run: pnpm test:migration-drift
       - run: pnpm test:deploy-contract
       - run: pnpm lint
       - run: pnpm typecheck
