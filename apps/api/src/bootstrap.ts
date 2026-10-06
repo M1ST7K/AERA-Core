@@ -120,7 +120,8 @@ export type ProductionApiConfig = {
   credentialsKeyBase64: string
   corsOrigins: readonly string[]
   auth: { provider: 'password'; registrationOpen: boolean }
-  email: { provider: 'resend'; apiKey: string; from: string; verifyUrl: string }
+  /** loadApiConfig always supplies this in real production; optional only for injected test composition. */
+  email?: { provider: 'resend'; apiKey: string; from: string; verifyUrl: string }
   restEgress: EgressPolicy
 }
 
@@ -152,18 +153,24 @@ export async function bootstrapProductionApi(
   })
   const verificationMailer =
     options.verificationMailer ??
-    new ResendVerificationMailer({
-      apiKey: config.email.apiKey,
-      from: config.email.from,
-      verifyUrl: config.email.verifyUrl,
-    })
+    (config.email
+      ? new ResendVerificationMailer({
+          apiKey: config.email.apiKey,
+          from: config.email.from,
+          verifyUrl: config.email.verifyUrl,
+        })
+      : undefined)
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
       ...(options.scrypt ? { scrypt: options.scrypt } : {}),
     }),
     authStore,
-    { now, registrationOpen: config.auth.registrationOpen, verificationMailer },
+    {
+      now,
+      registrationOpen: config.auth.registrationOpen,
+      ...(verificationMailer ? { verificationMailer } : {}),
+    },
   )
   const app = createApp({
     runtime,
