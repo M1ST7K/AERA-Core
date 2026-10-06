@@ -64,9 +64,25 @@ function isOrigin(value: string): boolean {
   }
 }
 
+function isHttpsVerificationUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return (
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      url.pathname !== '/'
+    )
+  } catch {
+    return false
+  }
+}
+
 /**
  * Production starts only with explicit configuration and fails closed otherwise: no default
- * origins, no generated encryption key, no implicit auth provider, no demo data.
+ * origins, no generated encryption key, no implicit auth/email provider, no demo data.
  */
 export function loadApiConfig(env: Env): ApiConfig {
   const environment = env['AERA_ENV'] ?? 'local'
@@ -121,6 +137,22 @@ export function loadApiConfig(env: Env): ApiConfig {
   const corsOrigins = origins(rawOrigins)
   if (corsOrigins.length === 0 || !corsOrigins.every(isOrigin))
     throw new ConfigError('AERA_API_CORS_ORIGINS must list exact origins')
+
+  const emailProvider = env['AERA_EMAIL_PROVIDER']
+  if (!emailProvider) throw missing('AERA_EMAIL_PROVIDER')
+  if (emailProvider !== 'resend')
+    throw new ConfigError(`AERA_EMAIL_PROVIDER "${emailProvider}" is not supported`)
+  const resendApiKey = env['AERA_RESEND_API_KEY']?.trim()
+  if (!resendApiKey) throw missing('AERA_RESEND_API_KEY')
+  const emailFrom = env['AERA_EMAIL_FROM']?.trim()
+  if (!emailFrom) throw missing('AERA_EMAIL_FROM')
+  const emailVerifyUrl = env['AERA_EMAIL_VERIFY_URL']?.trim()
+  if (!emailVerifyUrl) throw missing('AERA_EMAIL_VERIFY_URL')
+  if (!isHttpsVerificationUrl(emailVerifyUrl))
+    throw new ConfigError(
+      'AERA_EMAIL_VERIFY_URL must be an HTTPS URL with a path and without credentials, query, or fragment',
+    )
+
   return {
     mode: 'production',
     production: {
@@ -128,6 +160,12 @@ export function loadApiConfig(env: Env): ApiConfig {
       credentialsKeyBase64,
       corsOrigins,
       auth: { provider, registrationOpen: registration === 'open' },
+      email: {
+        provider: emailProvider,
+        apiKey: resendApiKey,
+        from: emailFrom,
+        verifyUrl: emailVerifyUrl,
+      },
       restEgress,
     },
     buildSha: commitSha,
