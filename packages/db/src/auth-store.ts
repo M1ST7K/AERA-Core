@@ -7,26 +7,9 @@ import {
   type StoredSession,
 } from '@aera/auth'
 import { and, eq, gt, isNull, type SQL } from 'drizzle-orm'
-import { pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { emailVerificationState } from './auth-schema'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
-
-const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
-
-/** Auth-only state kept next to the identity adapter, outside the tenant/business schema. */
-const emailVerificationState = pgTable(
-  'email_verification_state',
-  {
-    userId: text('user_id')
-      .primaryKey()
-      .references(() => s.users.id, { onDelete: 'cascade' }),
-    verifiedAt: tstz('verified_at'),
-    tokenHash: text('token_hash'),
-    challengeCreatedAt: tstz('challenge_created_at'),
-    expiresAt: tstz('expires_at'),
-  },
-  (t) => [uniqueIndex('email_verification_state_token_uq').on(t.tokenHash)],
-)
 
 const iso = (value: string): string => new Date(value).toISOString()
 const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
@@ -54,8 +37,9 @@ function toSession(row: typeof s.authSessions.$inferSelect): StoredSession {
 }
 
 function isUniqueViolation(error: unknown): boolean {
-  for (let e: unknown = error; e && typeof e === 'object'; e = (e as { cause?: unknown }).cause)
-    if ((e as { code?: unknown }).code === '23505') return true
+  for (let current: unknown = error; current && typeof current === 'object'; current = (current as { cause?: unknown }).cause) {
+    if ((current as { code?: unknown }).code === '23505') return true
+  }
   return false
 }
 
