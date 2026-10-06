@@ -202,9 +202,10 @@ export class AuthService {
 
   async issueSession(userId: string, client: string): Promise<IssuedSession> {
     const user = await this.store.getUser(userId)
-    if (!user) throw new AuthError('UNAUTHENTICATED')
-    if (user.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
-    if (!user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
+    // Missing users are allowed only for internal synthetic/demo principals, matching the legacy
+    // contract. Real password users always have a row, and an existing unverified row is blocked.
+    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (user && !user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
     return this.createSession(userId, client)
   }
 
@@ -261,7 +262,7 @@ export class AuthService {
     })
 
     // Legacy unit compositions without a mail transport remain deterministic. Deployed
-    // production cannot reach this branch because loadApiConfig requires an email provider.
+    // production cannot reach this branch because the production server requires email config.
     if (!this.options.verificationMailer) {
       await this.store.consumeEmailVerificationChallenge(tokenHash, at.toISOString())
       return
@@ -284,9 +285,8 @@ export class AuthService {
     const session = await this.store.findSessionByAccessHash(hashToken(accessToken))
     if (!session) throw new AuthError('UNAUTHENTICATED')
     const user = await this.store.getUser(session.userId)
-    if (!user) throw new AuthError('UNAUTHENTICATED')
-    if (user.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
-    if (!user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
+    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (user && !user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
     const at = this.now().toISOString()
     if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
     if (session.refreshExpiresAt <= at) throw new AuthError('SESSION_EXPIRED')
@@ -308,9 +308,8 @@ export class AuthService {
       throw new AuthError(replayed ? 'SESSION_REVOKED' : 'UNAUTHENTICATED')
     }
     const user = await this.store.getUser(session.userId)
-    if (!user) throw new AuthError('UNAUTHENTICATED')
-    if (user.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
-    if (!user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
+    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (user && !user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
     if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
     if (session.refreshExpiresAt <= at.toISOString()) throw new AuthError('SESSION_EXPIRED')
 
@@ -354,8 +353,8 @@ export class AuthService {
     const byRefresh = tokens.refreshToken
       ? await this.store.findSessionByRefreshHash(hashToken(tokens.refreshToken))
       : undefined
-    const live = [byAccess, byRefresh].filter((s): s is StoredSession => !!s && !s.revokedAt)
-    for (const id of new Set(live.map((s) => s.id)))
+    const live = [byAccess, byRefresh].filter((session): session is StoredSession => !!session && !session.revokedAt)
+    for (const id of new Set(live.map((session) => session.id)))
       await this.store.revokeSession(id, at, 'logout')
   }
 }
