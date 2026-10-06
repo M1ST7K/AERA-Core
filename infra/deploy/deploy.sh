@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 COMPOSE_FILE="$ROOT/infra/docker/compose.yml"
+ENV_FILE="${AERA_ENV_FILE:-/etc/aera/aera.env}"
 PUBLIC_HEALTH_URL=""
 WAIT_SECONDS="${AERA_DEPLOY_WAIT_SECONDS:-120}"
 
@@ -11,7 +12,7 @@ fail() {
   exit 1
 }
 
-for command_name in git docker curl node; do
+for command_name in git docker curl node grep; do
   command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"
 done
 
@@ -31,6 +32,16 @@ if [[ -n "${AERA_BUILD_SHA:-}" ]]; then
 fi
 sha="$head_sha"
 export AERA_BUILD_SHA="$sha"
+
+# Registration is unsafe to publish without a working verification transport. Validate presence
+# before any build/migration/container mutation; the API performs full semantic validation again.
+[[ -f "$ENV_FILE" ]] || fail "missing production environment file: $ENV_FILE"
+grep -Eq '^AERA_EMAIL_PROVIDER=resend[[:space:]]*$' "$ENV_FILE" ||
+  fail "AERA_EMAIL_PROVIDER=resend is required in $ENV_FILE"
+grep -Eq '^AERA_RESEND_API_KEY=.+$' "$ENV_FILE" || fail "AERA_RESEND_API_KEY is required in $ENV_FILE"
+grep -Eq '^AERA_EMAIL_FROM=.+$' "$ENV_FILE" || fail "AERA_EMAIL_FROM is required in $ENV_FILE"
+grep -Eq '^AERA_EMAIL_VERIFY_URL=https://[^[:space:]]+/.+$' "$ENV_FILE" ||
+  fail "AERA_EMAIL_VERIFY_URL must be an HTTPS URL with a path in $ENV_FILE"
 
 # Fail closed before any Docker mutation, migration or HTTP request.
 PUBLIC_HEALTH_URL="$(node "$ROOT/infra/isolation/isolation.mjs" "$ROOT")" || fail "dedicated infrastructure verification failed"
