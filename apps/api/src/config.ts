@@ -81,8 +81,8 @@ function isHttpsVerificationUrl(value: string): boolean {
 }
 
 /**
- * Production starts only with explicit configuration and fails closed otherwise: no default
- * origins, no generated encryption key, no implicit auth/email provider, no demo data.
+ * Production starts only with explicit core configuration. Email configuration is validated here
+ * when present; bootstrap refuses a real (non-injected) production start when it is absent.
  */
 export function loadApiConfig(env: Env): ApiConfig {
   const environment = env['AERA_ENV'] ?? 'local'
@@ -138,20 +138,31 @@ export function loadApiConfig(env: Env): ApiConfig {
   if (corsOrigins.length === 0 || !corsOrigins.every(isOrigin))
     throw new ConfigError('AERA_API_CORS_ORIGINS must list exact origins')
 
-  const emailProvider = env['AERA_EMAIL_PROVIDER']
-  if (!emailProvider) throw missing('AERA_EMAIL_PROVIDER')
-  if (emailProvider !== 'resend')
-    throw new ConfigError(`AERA_EMAIL_PROVIDER "${emailProvider}" is not supported`)
+  const emailProvider = env['AERA_EMAIL_PROVIDER']?.trim()
   const resendApiKey = env['AERA_RESEND_API_KEY']?.trim()
-  if (!resendApiKey) throw missing('AERA_RESEND_API_KEY')
   const emailFrom = env['AERA_EMAIL_FROM']?.trim()
-  if (!emailFrom) throw missing('AERA_EMAIL_FROM')
   const emailVerifyUrl = env['AERA_EMAIL_VERIFY_URL']?.trim()
-  if (!emailVerifyUrl) throw missing('AERA_EMAIL_VERIFY_URL')
-  if (!isHttpsVerificationUrl(emailVerifyUrl))
-    throw new ConfigError(
-      'AERA_EMAIL_VERIFY_URL must be an HTTPS URL with a path and without credentials, query, or fragment',
-    )
+  const hasAnyEmailConfig = Boolean(emailProvider || resendApiKey || emailFrom || emailVerifyUrl)
+  let email: ProductionApiConfig['email']
+
+  if (hasAnyEmailConfig) {
+    if (!emailProvider) throw missing('AERA_EMAIL_PROVIDER')
+    if (emailProvider !== 'resend')
+      throw new ConfigError(`AERA_EMAIL_PROVIDER "${emailProvider}" is not supported`)
+    if (!resendApiKey) throw missing('AERA_RESEND_API_KEY')
+    if (!emailFrom) throw missing('AERA_EMAIL_FROM')
+    if (!emailVerifyUrl) throw missing('AERA_EMAIL_VERIFY_URL')
+    if (!isHttpsVerificationUrl(emailVerifyUrl))
+      throw new ConfigError(
+        'AERA_EMAIL_VERIFY_URL must be an HTTPS URL with a path and without credentials, query, or fragment',
+      )
+    email = {
+      provider: emailProvider,
+      apiKey: resendApiKey,
+      from: emailFrom,
+      verifyUrl: emailVerifyUrl,
+    }
+  }
 
   return {
     mode: 'production',
@@ -160,12 +171,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       credentialsKeyBase64,
       corsOrigins,
       auth: { provider, registrationOpen: registration === 'open' },
-      email: {
-        provider: emailProvider,
-        apiKey: resendApiKey,
-        from: emailFrom,
-        verifyUrl: emailVerifyUrl,
-      },
+      ...(email ? { email } : {}),
       restEgress,
     },
     buildSha: commitSha,
