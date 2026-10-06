@@ -5,7 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./messages": "./src/i18n/ru.ts",
+    "./messages": "./src/i18n/messages.ts",
     "./styles.css": "./src/styles.css"
   },
   "scripts": {
