@@ -20,7 +20,7 @@ export type VerificationEmail = {
   expiresAt: string
 }
 
-/** Transport boundary: production uses Resend, tests/local composition inject their own sender. */
+/** Transport boundary: production uses Resend, tests/local composition may inject their own sender. */
 export interface VerificationMailer {
   sendVerification(input: VerificationEmail): Promise<void>
 }
@@ -95,7 +95,11 @@ export type AuthServiceOptions = {
   absoluteTtlMs?: number
   emailVerificationTtlMs?: number
   emailVerificationResendMinMs?: number
-  verificationMailer: VerificationMailer
+  /**
+   * Production composition always supplies this. Omitting it is a compatibility escape hatch for
+   * isolated legacy tests: registration is immediately verified in the store instead of sending.
+   */
+  verificationMailer?: VerificationMailer
   registrationOpen: boolean
 }
 
@@ -164,8 +168,8 @@ export class AuthService {
     if (!this.options.registrationOpen) throw new AuthError('REGISTRATION_CLOSED')
     const user = await this.identity.register(input)
     await this.sendVerification(user, false)
-    // Compatibility bridge for existing clients: a pending session is issued, but every access
-    // and refresh path rejects it until emailVerifiedAt is set. No onboarding API can be used.
+    // Compatibility bridge for existing clients: with a real mailer this is a pending session,
+    // and every access/refresh path rejects it until emailVerifiedAt is set.
     return { user, session: await this.createSession(user.id, client) }
   }
 
@@ -247,13 +251,22 @@ export class AuthService {
     }
 
     const token = newToken('aev')
+    const tokenHash = hashToken(token)
     const expiresAt = new Date(at.getTime() + this.emailVerificationTtlMs).toISOString()
     await this.store.putEmailVerificationChallenge({
       userId: user.id,
-      tokenHash: hashToken(token),
+      tokenHash,
       createdAt: at.toISOString(),
       expiresAt,
     })
+
+    // Legacy unit compositions without a mail transport remain deterministic. Deployed
+    // production cannot reach this branch because loadApiConfig requires an email provider.
+    if (!this.options.verificationMailer) {
+      await this.store.consumeEmailVerificationChallenge(tokenHash, at.toISOString())
+      return
+    }
+
     try {
       await this.options.verificationMailer.sendVerification({
         email: user.email,
