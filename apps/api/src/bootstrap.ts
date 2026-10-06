@@ -4,6 +4,7 @@ import {
   PasswordIdentityProvider,
   type AuthStore,
   type ScryptParams,
+  type VerificationMailer,
 } from '@aera/auth'
 import { createPostgresDb, DrizzleAuthStore, DrizzleTenantStore, type AeraDatabase } from '@aera/db'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
@@ -15,6 +16,8 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
+import { ConsoleVerificationMailer, ResendVerificationMailer } from './email'
+import { registerEmailVerificationRoutes } from './email-verification'
 
 export type BootstrapOptions = {
   now?: () => Date
@@ -27,6 +30,8 @@ export type BootstrapOptions = {
   /** Tests lower the password hashing cost; production always uses the default. */
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
+  verificationMailer?: VerificationMailer
+  localVerificationUrl?: string
 }
 
 /**
@@ -50,19 +55,27 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
   const authStore = options.authStore ?? new MemoryAuthStore()
+  const seededAt = now().toISOString()
   await authStore.ensureUser({
     id: DEMO_USER_ID,
     email: 'demo-owner@aera.invalid',
     displayName: 'Демо-владелец',
-    createdAt: now().toISOString(),
+    createdAt: seededAt,
+    emailVerifiedAt: seededAt,
   })
+  const verificationMailer =
+    options.verificationMailer ??
+    new ConsoleVerificationMailer({
+      from: 'AERA local <noreply@localhost>',
+      verifyUrl: options.localVerificationUrl ?? 'http://localhost:3000/verify-email',
+    })
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
       ...(options.scrypt ? { scrypt: options.scrypt } : {}),
     }),
     authStore,
-    { now, registrationOpen: true },
+    { now, registrationOpen: true, verificationMailer },
   )
   // The demo has no separate worker process: queued jobs run in-process, one drain at a time.
   let drain: Promise<unknown> = Promise.resolve()
@@ -98,6 +111,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
   })
+  registerEmailVerificationRoutes(app, { auth, now })
   return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
 }
 
@@ -106,6 +120,7 @@ export type ProductionApiConfig = {
   credentialsKeyBase64: string
   corsOrigins: readonly string[]
   auth: { provider: 'password'; registrationOpen: boolean }
+  email: { provider: 'resend'; apiKey: string; from: string; verifyUrl: string }
   restEgress: EgressPolicy
 }
 
@@ -119,6 +134,7 @@ export async function bootstrapProductionApi(
     now?: () => Date
     buildSha?: string
     scrypt?: ScryptParams
+    verificationMailer?: VerificationMailer
     /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
@@ -134,13 +150,20 @@ export async function bootstrapProductionApi(
     resolver: registry.resolve,
     now,
   })
+  const verificationMailer =
+    options.verificationMailer ??
+    new ResendVerificationMailer({
+      apiKey: config.email.apiKey,
+      from: config.email.from,
+      verifyUrl: config.email.verifyUrl,
+    })
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
       ...(options.scrypt ? { scrypt: options.scrypt } : {}),
     }),
     authStore,
-    { now, registrationOpen: config.auth.registrationOpen },
+    { now, registrationOpen: config.auth.registrationOpen, verificationMailer },
   )
   const app = createApp({
     runtime,
@@ -153,5 +176,6 @@ export async function bootstrapProductionApi(
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
   })
+  registerEmailVerificationRoutes(app, { auth, now })
   return { app, runtime, auth, registry, close: pg.close }
 }
