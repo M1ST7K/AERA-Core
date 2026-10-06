@@ -39,6 +39,6 @@ export function registerEmailVerificationRoutes(
         throw error
       }
     }
-    return c.body(null, 202)
+    return c.json({ accepted: true as const }, 202)
   })
 }
