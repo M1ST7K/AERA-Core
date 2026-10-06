@@ -138,8 +138,19 @@ export async function login(email: string, password: string): Promise<void> {
   await adopt(await api.login({ email, password }))
 }
 
-export async function register(email: string, password: string, displayName: string) {
-  await adopt(await api.register({ email, password, displayName }))
+/**
+ * Registration creates the account and verification email but must not sign the desktop in.
+ * The backend still returns a compatibility pending session; revoke it immediately and return
+ * only the user identity so the UI can show the verification-required state.
+ */
+export async function register(
+  email: string,
+  password: string,
+  displayName: string,
+): Promise<UserDto> {
+  const session = await api.register({ email, password, displayName })
+  await api.logout(session.refreshToken).catch(() => undefined)
+  return session.user
 }
 
 export async function openDemo(): Promise<void> {
