@@ -8,6 +8,11 @@ let close: (() => Promise<void>) | undefined
 let app
 
 if (config.mode === 'production') {
+  if (!config.production.email) {
+    throw new Error(
+      'Production email verification is required: configure AERA_EMAIL_PROVIDER, AERA_RESEND_API_KEY, AERA_EMAIL_FROM and AERA_EMAIL_VERIFY_URL',
+    )
+  }
   const ctx = await bootstrapProductionApi(config.production, {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
   })
