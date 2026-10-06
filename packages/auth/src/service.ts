@@ -13,6 +13,18 @@ export interface IdentityProvider {
   authenticate(input: { email: string; password: string }): Promise<AuthUser | null>
 }
 
+export type VerificationEmail = {
+  email: string
+  displayName: string
+  token: string
+  expiresAt: string
+}
+
+/** Transport boundary: production uses Resend, tests/local composition inject their own sender. */
+export interface VerificationMailer {
+  sendVerification(input: VerificationEmail): Promise<void>
+}
+
 export const PASSWORD_MIN_LENGTH = 10
 export const PASSWORD_MAX_LENGTH = 256
 const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/
@@ -48,6 +60,7 @@ export class PasswordIdentityProvider implements IdentityProvider {
       email,
       displayName,
       createdAt: (this.options.now?.() ?? new Date()).toISOString(),
+      emailVerifiedAt: null,
       disabledAt: null,
     }
     await this.store.createPasswordUser(user, await hashPassword(input.password, this.scrypt()))
@@ -80,6 +93,9 @@ export type AuthServiceOptions = {
   refreshTtlMs?: number
   /** Hard ceiling on a session's life regardless of refreshes. */
   absoluteTtlMs?: number
+  emailVerificationTtlMs?: number
+  emailVerificationResendMinMs?: number
+  verificationMailer: VerificationMailer
   registrationOpen: boolean
 }
 
@@ -100,6 +116,8 @@ const DAY = 86_400_000
 export const DEFAULT_ACCESS_TTL_MS = 15 * MINUTE
 export const DEFAULT_REFRESH_TTL_MS = 30 * DAY
 export const DEFAULT_ABSOLUTE_TTL_MS = 90 * DAY
+export const DEFAULT_EMAIL_VERIFICATION_TTL_MS = DAY
+export const DEFAULT_EMAIL_VERIFICATION_RESEND_MIN_MS = MINUTE
 
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
@@ -117,6 +135,8 @@ export class AuthService {
   private readonly accessTtlMs: number
   private readonly refreshTtlMs: number
   private readonly absoluteTtlMs: number
+  private readonly emailVerificationTtlMs: number
+  private readonly emailVerificationResendMinMs: number
 
   constructor(
     readonly identity: IdentityProvider,
@@ -127,6 +147,10 @@ export class AuthService {
     this.accessTtlMs = options.accessTtlMs ?? DEFAULT_ACCESS_TTL_MS
     this.refreshTtlMs = options.refreshTtlMs ?? DEFAULT_REFRESH_TTL_MS
     this.absoluteTtlMs = options.absoluteTtlMs ?? DEFAULT_ABSOLUTE_TTL_MS
+    this.emailVerificationTtlMs =
+      options.emailVerificationTtlMs ?? DEFAULT_EMAIL_VERIFICATION_TTL_MS
+    this.emailVerificationResendMinMs =
+      options.emailVerificationResendMinMs ?? DEFAULT_EMAIL_VERIFICATION_RESEND_MIN_MS
   }
 
   get registrationOpen(): boolean {
@@ -139,7 +163,27 @@ export class AuthService {
   ): Promise<{ user: AuthUser; session: IssuedSession }> {
     if (!this.options.registrationOpen) throw new AuthError('REGISTRATION_CLOSED')
     const user = await this.identity.register(input)
-    return { user, session: await this.issueSession(user.id, client) }
+    await this.sendVerification(user, false)
+    // Compatibility bridge for existing clients: a pending session is issued, but every access
+    // and refresh path rejects it until emailVerifiedAt is set. No onboarding API can be used.
+    return { user, session: await this.createSession(user.id, client) }
+  }
+
+  async resendVerification(email: string): Promise<void> {
+    const user = await this.store.findUserByEmail(normalizeEmail(email))
+    // Deliberately indistinguishable for unknown/already-verified addresses.
+    if (!user || user.disabledAt || user.emailVerifiedAt) return
+    await this.sendVerification(user, true)
+  }
+
+  async verifyEmail(token: string): Promise<AuthUser> {
+    if (!token || token.length > 512) throw new AuthError('INVALID_VERIFICATION_TOKEN')
+    const user = await this.store.consumeEmailVerificationChallenge(
+      hashToken(token),
+      this.now().toISOString(),
+    )
+    if (!user) throw new AuthError('INVALID_VERIFICATION_TOKEN')
+    return user
   }
 
   async login(
@@ -148,12 +192,19 @@ export class AuthService {
   ): Promise<{ user: AuthUser; session: IssuedSession }> {
     const user = await this.identity.authenticate(input)
     if (!user) throw new AuthError('INVALID_CREDENTIALS')
+    if (!user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
     return { user, session: await this.issueSession(user.id, client) }
   }
 
   async issueSession(userId: string, client: string): Promise<IssuedSession> {
     const user = await this.store.getUser(userId)
-    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (!user) throw new AuthError('UNAUTHENTICATED')
+    if (user.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (!user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
+    return this.createSession(userId, client)
+  }
+
+  private async createSession(userId: string, client: string): Promise<IssuedSession> {
     const at = this.now()
     const accessToken = newToken('aat')
     const refreshToken = newToken('art')
@@ -184,12 +235,45 @@ export class AuthService {
     }
   }
 
+  private async sendVerification(user: AuthUser, respectCooldown: boolean): Promise<void> {
+    const at = this.now()
+    if (respectCooldown) {
+      const current = await this.store.getEmailVerificationChallenge(user.id)
+      if (
+        current &&
+        at.getTime() - Date.parse(current.createdAt) < this.emailVerificationResendMinMs
+      )
+        return
+    }
+
+    const token = newToken('aev')
+    const expiresAt = new Date(at.getTime() + this.emailVerificationTtlMs).toISOString()
+    await this.store.putEmailVerificationChallenge({
+      userId: user.id,
+      tokenHash: hashToken(token),
+      createdAt: at.toISOString(),
+      expiresAt,
+    })
+    try {
+      await this.options.verificationMailer.sendVerification({
+        email: user.email,
+        displayName: user.displayName,
+        token,
+        expiresAt,
+      })
+    } catch {
+      throw new AuthError('EMAIL_DELIVERY_FAILED')
+    }
+  }
+
   async resolveAccess(accessToken: string | undefined): Promise<ResolvedAccess> {
     if (!accessToken) throw new AuthError('UNAUTHENTICATED')
     const session = await this.store.findSessionByAccessHash(hashToken(accessToken))
     if (!session) throw new AuthError('UNAUTHENTICATED')
     const user = await this.store.getUser(session.userId)
-    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (!user) throw new AuthError('UNAUTHENTICATED')
+    if (user.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (!user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
     const at = this.now().toISOString()
     if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
     if (session.refreshExpiresAt <= at) throw new AuthError('SESSION_EXPIRED')
@@ -211,7 +295,9 @@ export class AuthService {
       throw new AuthError(replayed ? 'SESSION_REVOKED' : 'UNAUTHENTICATED')
     }
     const user = await this.store.getUser(session.userId)
-    if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (!user) throw new AuthError('UNAUTHENTICATED')
+    if (user.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
+    if (!user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
     if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
     if (session.refreshExpiresAt <= at.toISOString()) throw new AuthError('SESSION_EXPIRED')
 
