@@ -7,7 +7,9 @@ export type VerificationEmailConfig = {
 
 function verificationUrl(base: string, token: string): string {
   const url = new URL(base)
-  url.searchParams.set('token', token)
+  // Fragments are never sent in HTTP requests, so the one-time token stays out of access logs
+  // and Referer headers. The website reads it client-side, clears the fragment and POSTs it.
+  url.hash = `token=${encodeURIComponent(token)}`
   return url.toString()
 }
 
