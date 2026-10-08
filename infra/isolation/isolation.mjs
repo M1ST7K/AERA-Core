@@ -144,7 +144,10 @@ export function validateCompose(c) {
         +service.pids_limit === 256,
       'application container hardening required',
     )
-    requireSafe(!service.environment.POSTGRES_PASSWORD, 'application must not receive raw DB password')
+    requireSafe(
+      !service.environment.POSTGRES_PASSWORD,
+      'application must not receive raw DB password',
+    )
     validateDbUrl(service, c.services.db.environment.POSTGRES_PASSWORD)
 
     if (name === 'migrate') {
