@@ -1,8 +1,15 @@
 import type { TelegramStore } from '@aera/db'
 import type { TenantStore } from '@aera/ingestion'
-import { analyzeWorkspace, defaultPeriods, selectHomeKpis } from '@aera/semantic-layer'
+import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
-import { composeDigest, composeSignalAlert, escapeHtml } from './telegram-text'
+import {
+  BUSINESS_SIGNALS,
+  composeDigest,
+  composeSignalAlert,
+  escapeHtml,
+  periodLabel,
+  windowFor,
+} from './telegram-text'
 
 /** Daily digest and alert window: the last 7 days against the 7 days before. */
 const WINDOW_DAYS = 7
@@ -109,82 +116,86 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
           const workspace = await repo.getWorkspace()
           const state = await getState(account.telegramUserId)
 
+          const local = localDateHour(at, workspace.timezone)
+          const digestDue =
+            account.digestEnabled && local.hour === 9 && state.lastDigestDate !== local.date
+          // The analysis is the expensive part of a sweep: run it only when something may be sent.
+          if (!account.criticalAlertsEnabled && !digestDue) continue
+          const window = windowFor(at, WINDOW_DAYS, workspace.entitlements.historyDays)
           const analysis = await analyzeWorkspace(repo, {
-            ...defaultPeriods(at, Math.min(WINDOW_DAYS, workspace.entitlements.historyDays)),
+            period: window.period,
+            comparison: window.comparison,
             now: at,
           })
 
           if (account.criticalAlertsEnabled) {
             const issues = await repo.listDataQualityIssues()
-            const severe = issues
-              .filter((issue) => issue.severity === 'critical' || issue.severity === 'high')
-              .map((issue) => issue.id)
-            const broken = analysis.connections
-              .filter((connection) =>
-                ['action_required', 'rate_limited'].includes(connection.health.status),
-              )
-              .map((connection) => `${connection.id}:${connection.health.status}`)
-            // Business signals are keyed by type and local day, so a persisting change is
-            // reported once a day rather than on every sweep.
-            const local = localDateHour(at, workspace.timezone)
-            const signals = analysis.insights.filter((insight) => insight.severity === 'critical')
-            const keys = [
-              ...severe,
-              ...broken,
-              ...signals.map((insight) => `signal:${insight.type}:${local.date}`),
-            ].sort()
-            const fingerprint = keys.join('|') || null
-            if (fingerprint && fingerprint !== state.lastAlertFingerprint) {
-              const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
-              const fresh = signals.filter(
-                (insight) => !known.has(`signal:${insight.type}:${local.date}`),
-              )
-              const dataProblem =
-                (severe.length > 0 || broken.length > 0) &&
-                [...severe, ...broken].some((key) => !known.has(key))
-              if (fresh.length > 0)
-                await send(
-                  options.config,
-                  account.telegramUserId,
-                  composeSignalAlert(workspace.name, fresh),
+            const dataKeys = [
+              ...issues
+                .filter((issue) => issue.severity === 'critical' || issue.severity === 'high')
+                .map((issue) => `issue:${issue.id}`),
+              ...analysis.connections
+                .filter((connection) =>
+                  ['action_required', 'rate_limited'].includes(connection.health.status),
                 )
-              if (dataProblem)
-                await send(
-                  options.config,
-                  account.telegramUserId,
-                  `<b>⚠️ Проблема с данными · ${escapeHtml(workspace.name)}</b>\n\nКритичных и высоких проблем данных: <b>${severe.length}</b>\nИнтеграций, требующих внимания: <b>${broken.length}</b>\n\nПока проблема не устранена, затронутые показатели могут быть неполными.`,
-                )
-              await setState(
+                .map((connection) => `connection:${connection.id}:${connection.health.status}`),
+            ]
+            // Business signals are keyed by type and local day: a persisting change is reported
+            // once a day. Data and integration problems are reported once until they change.
+            const signals = analysis.insights.filter(
+              (insight) => insight.severity === 'critical' && BUSINESS_SIGNALS.has(insight.type),
+            )
+            const signalKey = (type: string) => `signal:${type}:${local.date}`
+            const current = [...dataKeys, ...signals.map((s) => signalKey(s.type))]
+            const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
+            // Delivered keys are remembered after every successful send, so a failure of a
+            // later message never makes an earlier one repeat.
+            const delivered = new Set(current.filter((key) => known.has(key)))
+            const remember = (keys: string[]) =>
+              setState(
                 account.telegramUserId,
-                { lastAlertFingerprint: fingerprint },
+                {
+                  lastAlertFingerprint:
+                    [...new Set([...delivered, ...keys])].sort().join('|') || null,
+                },
                 at.toISOString(),
-              )
-            } else if (!fingerprint && state.lastAlertFingerprint) {
-              await setState(
-                account.telegramUserId,
-                { lastAlertFingerprint: null },
-                at.toISOString(),
-              )
-            }
-          }
+              ).then(() => keys.forEach((key) => delivered.add(key)))
 
-          if (account.digestEnabled) {
-            const local = localDateHour(at, workspace.timezone)
-            if (local.hour === 9 && state.lastDigestDate !== local.date) {
+            const fresh = signals.filter((s) => !known.has(signalKey(s.type)))
+            if (fresh.length > 0) {
               await send(
                 options.config,
                 account.telegramUserId,
-                composeDigest(analysis, {
-                  kpis: selectHomeKpis(analysis.connections),
-                  periodLabel: 'Последние 7 дней по сравнению с предыдущими 7',
-                }),
+                composeSignalAlert(workspace.name, fresh),
               )
-              await setState(
-                account.telegramUserId,
-                { lastDigestDate: local.date },
-                at.toISOString(),
-              )
+              await remember(fresh.map((s) => signalKey(s.type)))
             }
+            const newData = dataKeys.filter((key) => !known.has(key))
+            if (newData.length > 0) {
+              const issueCount = dataKeys.filter((key) => key.startsWith('issue:')).length
+              const brokenCount = dataKeys.length - issueCount
+              await send(
+                options.config,
+                account.telegramUserId,
+                `<b>⚠️ Проблема с данными · ${escapeHtml(workspace.name)}</b>\n\nКритичных и высоких проблем данных: <b>${issueCount}</b>\nИнтеграций, требующих внимания: <b>${brokenCount}</b>\n\nПока проблема не устранена, затронутые показатели могут быть неполными.`,
+              )
+              await remember(newData)
+            }
+            // Resolved problems are forgotten, so a recurrence is reported again.
+            const stale = [...known].some((key) => !current.includes(key))
+            if (stale && fresh.length === 0 && newData.length === 0) await remember([])
+          }
+
+          if (digestDue) {
+            await send(
+              options.config,
+              account.telegramUserId,
+              composeDigest(analysis, {
+                kpis: selectHomeKpis(analysis.connections),
+                periodLabel: `${periodLabel(window.days)[0]!.toUpperCase()}${periodLabel(window.days).slice(1)} по сравнению с предыдущим периодом той же длины`,
+              }),
+            )
+            await setState(account.telegramUserId, { lastDigestDate: local.date }, at.toISOString())
           }
         } catch (error) {
           console.error(

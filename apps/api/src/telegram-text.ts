@@ -229,9 +229,9 @@ export function composeDigest(analysis: WorkspaceAnalysis, options: DigestOption
   return parts.join('\n')
 }
 
-export function composeSummary(analysis: WorkspaceAnalysis): string {
+export function composeSummary(analysis: WorkspaceAnalysis, days: number): string {
   return [
-    `<b>${escapeHtml(analysis.workspace.name)} · за 7 дней</b>`,
+    `<b>${escapeHtml(analysis.workspace.name)} · ${escapeHtml(periodLabel(days))}</b>`,
     '',
     ...selectHomeKpis(analysis.connections).map((key) => metricLine(key, analysis)),
     '',
@@ -276,35 +276,84 @@ export function composeSignalAlert(workspaceName: string, insights: readonly Ins
 // ---------------------------------------------------------------------------------------------
 
 export type QuestionIntent =
-  | { kind: 'metric'; metric: MetricKey; days: number; periodLabel: string }
-  | { kind: 'changes'; days: number; periodLabel: string }
+  | { kind: 'metric'; metric: MetricKey | 'revenue'; days: number }
+  | { kind: 'changes'; days: number }
   | { kind: 'sources' }
 
+const DAY_MS = 86_400_000
+
+/**
+ * The single place the bot turns "N days" into periods. A request longer than the workspace
+ * history is shortened, and callers must label the answer with the returned `days`.
+ */
+export function windowFor(now: Date, requestedDays: number, historyDays: number) {
+  const days = Math.max(1, Math.min(requestedDays, historyDays))
+  const to = now.getTime()
+  const from = to - days * DAY_MS
+  return {
+    days,
+    period: { from: new Date(from).toISOString(), to: new Date(to).toISOString() },
+    comparison: {
+      from: new Date(from - days * DAY_MS).toISOString(),
+      to: new Date(from).toISOString(),
+    },
+  }
+}
+
+function plural(n: number, one: string, few: string, many: string) {
+  const mod10 = n % 10
+  const mod100 = n % 100
+  if (mod10 === 1 && mod100 !== 11) return one
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few
+  return many
+}
+
+export function periodLabel(days: number): string {
+  if (days === 1) return 'за последние сутки'
+  return `за ${days} ${plural(days, 'день', 'дня', 'дней')}`
+}
+
+/** Matches at the start of a word: JavaScript's \b does not understand Cyrillic. */
+const at = (stem: string) => new RegExp(`(?<![а-яa-z])(?:${stem})`)
+
 const TOPICS: Array<[RegExp, MetricKey | 'changes' | 'sources' | 'revenue']> = [
-  [/(что\s+(изменил|случил|происход)|почему|главн|сигнал|инсайт|проблем)/, 'changes'],
-  [/(источник|интеграц|синхрон|подключ|amo|crm|срм|данные\s+обнов)/, 'sources'],
-  [/(конверси)/, 'lead_to_completed_rate'],
-  [/(отмен)/, 'cancellation_rate'],
-  [/(проигр|отказ|слил)/, 'lost_outcomes'],
-  [/(средн\w*\s+чек|чек)/, 'avg_verified_revenue_per_completed'],
-  [/(в\s+работе|воронк|открыт\w*\s+сдел|пайплайн)/, 'expected_revenue'],
-  [/(выручк|оборот|продал\w*\s+на|денег|деньги)/, 'revenue'],
-  [/(сдел|продаж|выигр)/, 'completed_outcomes'],
-  [/(заяв|обращ|лид)/, 'new_intents'],
-  [/(клиент)/, 'customers'],
+  [at('что\\s+(?:изменил|случил|происход)|почему|главн|сигнал|инсайт'), 'changes'],
+  [at('конверси'), 'lead_to_completed_rate'],
+  [at('отмен'), 'cancellation_rate'],
+  [at('проигр|отказ|слил'), 'lost_outcomes'],
+  [at('средн[а-я]*\\s+чек|чек(?![а-я])'), 'avg_verified_revenue_per_completed'],
+  [at('в\\s+работе|воронк|пайплайн|открыт[а-я]*\\s+сдел'), 'expected_revenue'],
+  [at('выручк|оборот|денег|деньги|оплат'), 'revenue'],
+  [at('сдел(?:к|ок)|продаж|выигр'), 'completed_outcomes'],
+  [at('заяв|обращени|лид'), 'new_intents'],
+  [at('клиент'), 'customers'],
+  [at('источник|интеграц|синхрониз|подключени|обновля'), 'sources'],
 ]
 
-function periodOf(text: string): { days: number; periodLabel: string } {
-  const n = text.match(/(\d{1,3})\s*(дн|день|дня)/)
-  if (n) {
-    const days = Math.min(365, Math.max(1, Number(n[1])))
-    return { days, periodLabel: `за ${days} дн.` }
-  }
-  if (/(сегодня|вчера|сутк)/.test(text)) return { days: 1, periodLabel: 'за последние сутки' }
-  if (/квартал/.test(text)) return { days: 90, periodLabel: 'за 90 дней' }
-  if (/(месяц|30)/.test(text)) return { days: 30, periodLabel: 'за 30 дней' }
-  if (/год/.test(text)) return { days: 365, periodLabel: 'за 365 дней' }
-  return { days: 7, periodLabel: 'за 7 дней' }
+const WORD_NUMBERS: Record<string, number> = {
+  две: 2,
+  два: 2,
+  три: 3,
+  четыре: 4,
+  пять: 5,
+  шесть: 6,
+}
+
+function periodOf(text: string): number {
+  const number = '(\\d{1,3}|две|два|три|четыре|пять|шесть)'
+  const count = (m: RegExpMatchArray) => WORD_NUMBERS[m[1]!] ?? Number(m[1])
+  const days = text.match(new RegExp(`(?<![\\d])${number}\\s*(?:дн|день|дня|сут)`))
+  if (days) return count(days)
+  const weeks = text.match(new RegExp(`(?<![\\d])${number}\\s*недел`))
+  if (weeks) return count(weeks) * 7
+  const months = text.match(new RegExp(`(?<![\\d])${number}\\s*месяц`))
+  if (months) return count(months) * 30
+  if (at('полгода|пол\\s+года').test(text)) return 182
+  if (at('сегодня|вчера|сутк').test(text)) return 1
+  if (at('квартал').test(text)) return 90
+  if (at('месяц').test(text)) return 30
+  if (at('год(?![а-я])|года(?![а-я])|за\\s+год').test(text)) return 365
+  return 7
 }
 
 export function interpretQuestion(input: string): QuestionIntent | null {
@@ -312,66 +361,85 @@ export function interpretQuestion(input: string): QuestionIntent | null {
   const topic = TOPICS.find(([pattern]) => pattern.test(text))?.[1]
   if (!topic) return null
   if (topic === 'sources') return { kind: 'sources' }
-  const period = periodOf(text)
-  if (topic === 'changes') return { kind: 'changes', ...period }
-  // "Revenue" resolves to the best revenue the workspace can support at answer time.
-  return {
-    kind: 'metric',
-    metric: topic === 'revenue' ? 'verified_paid_revenue' : topic,
-    ...period,
-  }
+  const days = Math.min(365, Math.max(1, periodOf(text)))
+  if (topic === 'changes') return { kind: 'changes', days }
+  return { kind: 'metric', metric: topic, days }
 }
 
 export const QUESTION_HELP = [
   'Я пока понимаю вопросы о выручке, сделках, конверсии, отменах, проигранных сделках, обращениях, клиентах, источниках данных и о том, что изменилось.',
   '',
-  'Например: «сколько сделок за месяц», «что с конверсией за 30 дней», «что изменилось за неделю».',
+  'Например: «сколько сделок за месяц», «что с конверсией за 2 недели», «что изменилось за неделю».',
 ].join('\n')
 
-function revenueMetric(analysis: WorkspaceAnalysis): MetricKey {
-  const paid = analysis.current.metrics.verified_paid_revenue
-  return paid.availability === 'unavailable' ? 'committed_revenue' : 'verified_paid_revenue'
+function valueLine(analysis: WorkspaceAnalysis, key: MetricKey): string {
+  const metric = analysis.current.metrics[key]
+  const previous = analysis.comparison.metrics[key]
+  const change = formatChange(metric, previous)
+  return `<b>${escapeHtml(formatValue(metric))}</b>${
+    previous && previous.value !== null
+      ? ` — было ${escapeHtml(formatValue(previous))}${change ? ` (${escapeHtml(change)})` : ''}`
+      : ''
+  }`
 }
 
-/** Answers with the number, its change, how it is calculated and how far it can be trusted. */
+/**
+ * Answers with the number, its change, how it is calculated and how far it can be trusted.
+ * `days` is the window actually analysed, which may be shorter than the one asked for.
+ */
 export function answerMetric(
   analysis: WorkspaceAnalysis,
   intent: Extract<QuestionIntent, { kind: 'metric' }>,
+  days: number,
 ): string {
-  const key = intent.metric === 'verified_paid_revenue' ? revenueMetric(analysis) : intent.metric
+  // "Revenue" always means paid revenue. CRM deal value is shown separately and labelled,
+  // never substituted for it.
+  const key: MetricKey = intent.metric === 'revenue' ? 'verified_paid_revenue' : intent.metric
   const metric = analysis.current.metrics[key]
-  const label = escapeHtml(METRIC_LABELS[key] ?? key)
-  const lines = [`<b>${label} ${escapeHtml(intent.periodLabel)}</b>`]
+  const lines = [`<b>${escapeHtml(METRIC_LABELS[key] ?? key)} ${escapeHtml(periodLabel(days))}</b>`]
+  if (days < intent.days)
+    lines.push(`<i>Доступная история — ${escapeHtml(periodLabel(days).slice(3))}.</i>`)
   if (metric.value === null) {
     const reason = metric.unavailableReason ? UNAVAILABLE[metric.unavailableReason] : 'нет данных'
     lines.push('', `Не могу ответить: ${escapeHtml(reason)}.`)
-    return lines.join('\n')
+  } else {
+    lines.push(
+      '',
+      valueLine(analysis, key),
+      '',
+      `Как посчитано: ${escapeHtml(HOW[key] ?? 'по единой модели метрик AERA')}.`,
+      `Надёжность: ${escapeHtml(TRUST[metric.trust])}.`,
+    )
   }
-  const previous = analysis.comparison.metrics[key]
-  const change = formatChange(metric, previous)
-  lines.push(
-    '',
-    `<b>${escapeHtml(formatValue(metric))}</b>${
-      previous?.value !== null && previous !== undefined
-        ? ` — было ${escapeHtml(formatValue(previous))}${change ? ` (${escapeHtml(change)})` : ''}`
-        : ''
-    }`,
-    '',
-    `Как посчитано: ${escapeHtml(HOW[key] ?? 'по единой модели метрик AERA')}.`,
-    `Надёжность: ${escapeHtml(TRUST[metric.trust])}.`,
-  )
-  if (key === 'committed_revenue')
-    lines.push('<i>Это сумма сделок из CRM, а не подтверждённые оплаты.</i>')
+  const deals = analysis.current.metrics.committed_revenue
+  if (intent.metric === 'revenue' && metric.value === null && deals.value !== null)
+    lines.push(
+      '',
+      `${escapeHtml(METRIC_LABELS.committed_revenue!)}: ${valueLine(analysis, 'committed_revenue')}`,
+      '<i>Это сумма выигранных сделок из CRM, а не подтверждённые оплаты.</i>',
+    )
   return lines.join('\n')
 }
 
-export function answerChanges(analysis: WorkspaceAnalysis, periodLabel: string): string {
+export function answerChanges(analysis: WorkspaceAnalysis, days: number): string {
   const top = topInsights(analysis.insights, 5)
   return [
-    `<b>Что изменилось ${escapeHtml(periodLabel)}</b>`,
+    `<b>Что изменилось ${escapeHtml(periodLabel(days))}</b>`,
     '',
     ...(top.length ? insightLines(top) : ['Значимых изменений не найдено.']),
     '',
     dataStateLine(analysis.connections),
   ].join('\n')
 }
+
+/** Insight types about the business itself; data and integration problems alert separately. */
+export const BUSINESS_SIGNALS: ReadonlySet<Insight['type']> = new Set([
+  'REVENUE_DROP',
+  'LEAD_TO_OUTCOME_DROP',
+  'OUTCOME_COMPLETION_DROP',
+  'AVERAGE_VALUE_DROP',
+  'CANCELLATION_SPIKE',
+  'COMPLETED_OUTCOMES_DROP',
+  'NEW_INTENTS_DROP',
+  'SOURCE_QUALITY_GAP',
+])

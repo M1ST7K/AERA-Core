@@ -3,7 +3,7 @@ import type { AuthService } from '@aera/auth'
 import type { TelegramAccount, TelegramStore } from '@aera/db'
 import { roleAllows, type WorkspaceRole } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
-import { analyzeWorkspace, defaultPeriods, selectHomeKpis } from '@aera/semantic-layer'
+import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { metricsDto, insightDtos, connectionDto, latestJobs, sourceRowDto } from './present'
 import { parsePeriods } from './period'
@@ -15,8 +15,10 @@ import {
   composeInsightList,
   composeSources,
   composeSummary,
+  escapeHtml,
   interpretQuestion,
   QUESTION_HELP,
+  windowFor,
 } from './telegram-text'
 
 export type TelegramRuntimeConfig = {
@@ -125,9 +127,6 @@ class TelegramBotApi {
   }
 }
 
-const escapeHtml = (value: string): string =>
-  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-
 const appUrl = (config: TelegramRuntimeConfig, tab?: string) =>
   `${config.publicBaseUrl}${APP_PATH}${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`
 
@@ -147,11 +146,19 @@ function mainKeyboard(config: TelegramRuntimeConfig): InlineKeyboard {
   }
 }
 
-/** Bot answers use rolling windows (7 days by default), bounded by the history entitlement. */
-async function windowAnalysis(repo: WorkspaceRepository, now: Date, days: number) {
+/**
+ * Bot answers use rolling windows bounded by the history entitlement. Callers label the answer
+ * with the returned `days`, which can be shorter than requested.
+ */
+async function windowAnalysis(repo: WorkspaceRepository, now: Date, requestedDays: number) {
   const workspace = await repo.getWorkspace()
-  const span = Math.max(1, Math.min(days, workspace.entitlements.historyDays))
-  return analyzeWorkspace(repo, { ...defaultPeriods(now, span), now })
+  const window = windowFor(now, requestedDays, workspace.entitlements.historyDays)
+  const analysis = await analyzeWorkspace(repo, {
+    period: window.period,
+    comparison: window.comparison,
+    now,
+  })
+  return { analysis, days: window.days }
 }
 
 async function telegramAnalysis(repo: WorkspaceRepository, now: Date) {
@@ -557,9 +564,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         }
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         let reply: string | null = null
-        if (query.data === 'summary') reply = composeSummary(await windowAnalysis(repo, now(), 7))
-        else if (query.data === 'insights')
-          reply = composeInsightList(await windowAnalysis(repo, now(), 7))
+        if (query.data === 'summary') {
+          const { analysis, days } = await windowAnalysis(repo, now(), 7)
+          reply = composeSummary(analysis, days)
+        } else if (query.data === 'insights')
+          reply = composeInsightList((await windowAnalysis(repo, now(), 7)).analysis)
         else if (query.data === 'sources') reply = composeSources(await repo.listConnections())
         if (reply) await bot.sendMessage(query.message.chat.id, reply, mainKeyboard(options.config))
         return c.json({ ok: true })
@@ -676,9 +685,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         await bot.sendMessage(message.chat.id, body, mainKeyboard(options.config))
       } else if (command === '/summary' && resolved) {
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
+        const { analysis, days } = await windowAnalysis(repo, now(), 7)
         await bot.sendMessage(
           message.chat.id,
-          composeSummary(await windowAnalysis(repo, now(), 7)),
+          composeSummary(analysis, days),
           mainKeyboard(options.config),
         )
       } else if (command === '/support') {
@@ -702,7 +712,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           'Чтобы пользоваться AERA в Telegram, сначала свяжите аккаунт.',
           mainKeyboard(options.config),
         )
-      } else if (text.startsWith('/')) {
+      } else if (text.length === 0 || text.startsWith('/')) {
+        // Stickers, photos, voice notes and unknown commands get the menu, not a data query.
         await bot.sendMessage(
           message.chat.id,
           'Откройте AERA или выберите быстрый раздел ниже.',
@@ -712,13 +723,15 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         // Plain text is a question about the business. Numbers come from the semantic layer.
         const intent = interpretQuestion(text.slice(0, 500))
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
-        const reply = !intent
-          ? QUESTION_HELP
-          : intent.kind === 'sources'
-            ? composeSources(await repo.listConnections())
-            : intent.kind === 'changes'
-              ? answerChanges(await windowAnalysis(repo, now(), intent.days), intent.periodLabel)
-              : answerMetric(await windowAnalysis(repo, now(), intent.days), intent)
+        let reply = QUESTION_HELP
+        if (intent?.kind === 'sources') reply = composeSources(await repo.listConnections())
+        else if (intent) {
+          const { analysis, days } = await windowAnalysis(repo, now(), intent.days)
+          reply =
+            intent.kind === 'changes'
+              ? answerChanges(analysis, days)
+              : answerMetric(analysis, intent, days)
+        }
         await bot.sendMessage(message.chat.id, reply, mainKeyboard(options.config))
       }
     } catch (error) {

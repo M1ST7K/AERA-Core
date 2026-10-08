@@ -12,6 +12,8 @@ import {
   formatChange,
   formatValue,
   interpretQuestion,
+  periodLabel,
+  windowFor,
 } from './telegram-text'
 
 type Analysis = Awaited<ReturnType<typeof analyzeWorkspace>>
@@ -44,10 +46,16 @@ describe('telegram: questions', () => {
   it.each([
     ['Сколько сделок за месяц?', 'completed_outcomes', 30],
     ['что с конверсией', 'lead_to_completed_rate', 7],
-    ['Выручка за 14 дней', 'verified_paid_revenue', 14],
+    ['Выручка за 14 дней', 'revenue', 14],
     ['сколько заявок вчера', 'new_intents', 1],
     ['какой средний чек за квартал', 'avg_verified_revenue_per_completed', 90],
     ['сколько проигранных сделок', 'lost_outcomes', 7],
+    ['сколько человек оставили заявки', 'new_intents', 7],
+    ['сколько сделок в amoCRM', 'completed_outcomes', 7],
+    ['конверсия за 2 недели', 'lead_to_completed_rate', 14],
+    ['сделки за 3 месяца', 'completed_outcomes', 90],
+    ['выручка за полгода', 'revenue', 182],
+    ['у нас 130 клиентов?', 'customers', 7],
   ])('%s → %s for %i days', (text, metric, days) => {
     expect(interpretQuestion(text)).toMatchObject({ kind: 'metric', metric, days })
   })
@@ -68,7 +76,7 @@ describe('telegram: questions', () => {
   it('answers with the number, its change, how it is calculated and trust', () => {
     const intent = interpretQuestion('сколько сделок за месяц')!
     if (intent.kind !== 'metric') throw new Error('expected metric intent')
-    const reply = answerMetric(analysis, intent)
+    const reply = answerMetric(analysis, intent, 30)
     expect(reply).toContain('Завершённые сделки за 30 дней')
     expect(reply).toContain('Как посчитано:')
     expect(reply).toContain('Надёжность:')
@@ -90,13 +98,49 @@ describe('telegram: questions', () => {
         },
       },
     }
-    const reply = answerMetric(unavailable, {
-      kind: 'metric',
-      metric: 'cancellation_rate',
-      days: 7,
-      periodLabel: 'за 7 дней',
-    })
+    const reply = answerMetric(
+      unavailable,
+      { kind: 'metric', metric: 'cancellation_rate', days: 7 },
+      7,
+    )
     expect(reply).toContain('Не могу ответить: ждём первую синхронизацию.')
+  })
+
+  it('never substitutes CRM deal value for paid revenue', () => {
+    const crmOnly = {
+      ...analysis,
+      current: {
+        ...analysis.current,
+        metrics: {
+          ...analysis.current.metrics,
+          verified_paid_revenue: {
+            ...analysis.current.metrics.verified_paid_revenue,
+            value: null,
+            availability: 'unavailable' as const,
+            unavailableReason: 'SOURCE_NOT_CONNECTED' as const,
+          },
+          committed_revenue: { ...analysis.current.metrics.committed_revenue, value: 1_250_000_00 },
+        },
+      },
+    }
+    const reply = answerMetric(crmOnly, { kind: 'metric', metric: 'revenue', days: 30 }, 30)
+    expect(reply).toContain('<b>Оплаченная выручка за 30 дней</b>')
+    expect(reply).toContain('Не могу ответить: нет подключённого источника')
+    expect(reply).toContain('а не подтверждённые оплаты')
+  })
+
+  it('labels the window actually analysed when history is shorter than asked', () => {
+    const reply = answerMetric(
+      analysis,
+      { kind: 'metric', metric: 'completed_outcomes', days: 365 },
+      30,
+    )
+    expect(reply).toContain('за 30 дней')
+    expect(reply).not.toContain('365')
+    expect(windowFor(new Date('2026-10-08T00:00:00Z'), 365, 30).days).toBe(30)
+    expect(periodLabel(1)).toBe('за последние сутки')
+    expect(periodLabel(21)).toBe('за 21 день')
+    expect(periodLabel(14)).toBe('за 14 дней')
   })
 })
 
@@ -113,7 +157,7 @@ describe('telegram: digest and alerts', () => {
   })
 
   it('never prints raw message keys or statuses', () => {
-    expect(answerChanges(analysis, 'за 30 дней')).not.toMatch(/insight\.[a-zA-Z]/)
+    expect(answerChanges(analysis, 30)).not.toMatch(/insight\.[a-zA-Z]/)
     expect(composeSources(analysis.connections)).not.toMatch(/\b(healthy|degraded|syncing)\b/)
   })
 
