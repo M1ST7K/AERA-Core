@@ -8,6 +8,7 @@ import {
 import {
   createPostgresDb,
   DrizzleAuthStore,
+  DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
   DrizzleTenantStore,
   MemoryTelegramStore,
@@ -22,6 +23,7 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
+import { startTelegramNotificationScheduler } from './telegram-notifications'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 
 export type BootstrapOptions = {
@@ -172,13 +174,34 @@ export async function bootstrapProductionApi(
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
   })
-  if (options.telegram)
+
+  let stopTelegramNotifications: (() => void) | undefined
+  if (options.telegram) {
+    const telegramStore = new DrizzleTelegramStore(pg.db)
     registerTelegramRoutes(app, {
       runtime,
       auth,
-      telegramStore: new DrizzleTelegramStore(pg.db),
+      telegramStore,
       config: options.telegram,
       now,
     })
-  return { app, runtime, auth, registry, close: pg.close }
+    stopTelegramNotifications = startTelegramNotificationScheduler({
+      tenantStore: runtime.store,
+      telegramStore,
+      deliveryStore: new DrizzleTelegramDeliveryStore(pg.db),
+      config: options.telegram,
+      now,
+    })
+  }
+
+  return {
+    app,
+    runtime,
+    auth,
+    registry,
+    close: async () => {
+      stopTelegramNotifications?.()
+      await pg.close()
+    },
+  }
 }
