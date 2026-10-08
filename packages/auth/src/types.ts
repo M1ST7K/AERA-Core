@@ -1,3 +1,12 @@
+export type RegistrationLegalAcceptance = {
+  /** Published Terms version explicitly accepted during self-service registration. */
+  termsVersion: string
+  /** Published Privacy policy version explicitly accepted during self-service registration. */
+  privacyPolicyVersion: string
+  /** Server timestamp; never supplied by the browser. */
+  acceptedAt: string
+}
+
 export type AuthUser = {
   id: string
   /** Lower-cased; unique. */
@@ -6,6 +15,8 @@ export type AuthUser = {
   phone?: string | null
   displayName: string
   createdAt: string
+  /** Immutable evidence of the legal versions accepted at first self-service phone registration. */
+  registrationLegalAcceptance?: RegistrationLegalAcceptance | null
   /** Null until ownership of the email address has been proved. */
   emailVerifiedAt?: string | null
   /** Null until ownership of the phone number has been proved. */
@@ -71,6 +82,7 @@ export interface AuthStore {
   getPasswordHash(userId: string): Promise<string | undefined>
   /**
    * Changes the phone only while its ownership is still pending and clears every old challenge.
+   * Registration legal acceptance is immutable and must survive this correction.
    * Returns undefined when the account cannot be corrected anymore.
    */
   replacePendingPhone(userId: string, phone: string): Promise<AuthUser | undefined>
