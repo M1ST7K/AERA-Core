@@ -178,12 +178,21 @@ export function validateCompose(c) {
 }
 export function validateInventory(containers, networks, volumes) {
   rejectForeign(JSON.stringify({ containers, networks, volumes }))
+  const allowedProjects = new Set(['aera-production', 'aera-website-production'])
   requireSafe(
-    containers.every((c) => c.Config?.Labels?.['com.docker.compose.project'] === 'aera-production'),
+    containers.every((c) => allowedProjects.has(c.Config?.Labels?.['com.docker.compose.project'])),
     'non-AERA containers on dedicated daemon',
   )
   requireSafe(
-    networks.every((n) => ['bridge', 'host', 'none', 'aera-production_aera'].includes(n)),
+    networks.every((n) =>
+      [
+        'bridge',
+        'host',
+        'none',
+        'aera-production_aera',
+        'aera-website-production_default',
+      ].includes(n),
+    ),
     'non-AERA Docker network',
   )
   requireSafe(
