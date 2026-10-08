@@ -4,8 +4,18 @@ export type AuthUser = {
   email: string
   displayName: string
   createdAt: string
+  /** Null until ownership of the email address has been proved. */
+  emailVerifiedAt?: string | null
   /** Null/absent while active. Disabled accounts cannot authenticate or refresh sessions. */
   disabledAt?: string | null
+}
+
+export type EmailVerificationChallenge = {
+  userId: string
+  /** SHA-256 only. The plaintext token exists only long enough to send the email. */
+  tokenHash: string
+  createdAt: string
+  expiresAt: string
 }
 
 /** A desktop session. Only SHA-256 hashes of the tokens are ever persisted. */
@@ -36,8 +46,8 @@ export type SessionRotation = Pick<
 >
 
 /**
- * Persistence port for identities and sessions. PostgreSQL in production; the memory
- * implementation exists for tests and the local demo only.
+ * Persistence port for identities, verification challenges and sessions. PostgreSQL in
+ * production; the memory implementation exists for tests and the local demo only.
  */
 export interface AuthStore {
   /** Inserts the user and their password hash together; throws EmailTakenError on conflict. */
@@ -47,6 +57,12 @@ export interface AuthStore {
   findUserByEmail(email: string): Promise<AuthUser | undefined>
   getUser(userId: string): Promise<AuthUser | undefined>
   getPasswordHash(userId: string): Promise<string | undefined>
+
+  /** Replaces any older challenge for the same user. */
+  putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void>
+  getEmailVerificationChallenge(userId: string): Promise<EmailVerificationChallenge | undefined>
+  /** Atomically consumes a live token and marks the user verified. */
+  consumeEmailVerificationChallenge(tokenHash: string, at: string): Promise<AuthUser | undefined>
 
   insertSession(session: StoredSession): Promise<void>
   findSessionByAccessHash(accessHash: string): Promise<StoredSession | undefined>
@@ -72,6 +88,9 @@ export const AUTH_ERROR_CODES = [
   'INVALID_EMAIL',
   'WEAK_PASSWORD',
   'INVALID_DISPLAY_NAME',
+  'EMAIL_NOT_VERIFIED',
+  'INVALID_VERIFICATION_TOKEN',
+  'EMAIL_DELIVERY_FAILED',
   'UNAUTHENTICATED',
   'ACCESS_TOKEN_EXPIRED',
   'SESSION_EXPIRED',

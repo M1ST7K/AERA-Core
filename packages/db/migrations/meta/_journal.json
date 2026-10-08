@@ -2,68 +2,15 @@
   "version": "7",
   "dialect": "postgresql",
   "entries": [
-    {
-      "idx": 0,
-      "version": "7",
-      "when": 1790235032953,
-      "tag": "0000_previous_sphinx",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1790236829010,
-      "tag": "0001_membership_idp_users",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1790236829892,
-      "tag": "0002_audit_log_append_only",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1790242540235,
-      "tag": "0003_regular_wild_child",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1790242978176,
-      "tag": "0004_sync_job_fencing_active_unique",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1790257707567,
-      "tag": "0005_real_product_auth_rest_config",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "7",
-      "when": 1790273920169,
-      "tag": "0006_smart_enchantress",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "7",
-      "when": 1790335703221,
-      "tag": "0007_dark_ares",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "7",
-      "when": 1791460800000,
-      "tag": "0008_telegram_client_admin",
-      "breakpoints": true
-    }
+    { "idx": 0, "version": "7", "when": 1790235032953, "tag": "0000_previous_sphinx", "breakpoints": true },
+    { "idx": 1, "version": "7", "when": 1790236829010, "tag": "0001_membership_idp_users", "breakpoints": true },
+    { "idx": 2, "version": "7", "when": 1790236829892, "tag": "0002_audit_log_append_only", "breakpoints": true },
+    { "idx": 3, "version": "7", "when": 1790242540235, "tag": "0003_regular_wild_child", "breakpoints": true },
+    { "idx": 4, "version": "7", "when": 1790242978176, "tag": "0004_sync_job_fencing_active_unique", "breakpoints": true },
+    { "idx": 5, "version": "7", "when": 1790257707567, "tag": "0005_real_product_auth_rest_config", "breakpoints": true },
+    { "idx": 6, "version": "7", "when": 1790273920169, "tag": "0006_smart_enchantress", "breakpoints": true },
+    { "idx": 7, "version": "7", "when": 1790335703221, "tag": "0007_dark_ares", "breakpoints": true },
+    { "idx": 8, "version": "7", "when": 1791460800000, "tag": "0008_telegram_client_admin", "breakpoints": true },
+    { "idx": 9, "version": "7", "when": 1791480000000, "tag": "0009_email_verification", "breakpoints": true }
   ]
 }
