@@ -27,3 +27,11 @@ Deliberately **not** installed:
 - the remaining ~280 skills (other stacks or unrelated domains).
 
 Repository rules in `AGENTS.md` and `.ai/rules.md` take precedence over any skill.
+
+## Design skills and hook (everything-claude-code)
+
+Added on request for UI/UX work, from the same ECC commit and license: `ecc-frontend-design-direction`,
+`ecc-design-system`, `ecc-accessibility`, `ecc-frontend-a11y`, and the read-only
+`design-quality-check` PostToolUse hook (`.claude/hooks/ecc-design-quality-check.cjs`, wired by
+`.claude/hooks/design-check.cjs` in `.claude/settings.json`). The hook only reads the edited
+frontend file and returns a design checklist; it makes no network calls and changes nothing.

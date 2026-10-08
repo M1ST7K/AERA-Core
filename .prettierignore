@@ -16,3 +16,4 @@ docs/product/PRICING.md
 .claude/skills/_licenses
 .claude/agents/telegram-security-reviewer.md
 .claude/skills/ecc-*
+.claude/hooks/ecc-design-quality-check.cjs

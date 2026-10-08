@@ -43,6 +43,8 @@ export default tseslint.config(
       'artifacts/**',
       'apps/desktop/src-tauri/**',
       'packages/db/migrations/**',
+      // Claude Code agent hooks: CommonJS scripts run by the agent harness, not product code.
+      '.claude/hooks/**',
     ],
   },
   js.configs.recommended,

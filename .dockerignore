@@ -16,3 +16,4 @@ artifacts
 apps/desktop
 apps/tracking
 **/target
+.claude
