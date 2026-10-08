@@ -78,7 +78,8 @@ export interface AuthStore {
 
   /**
    * Stores the provider request only while this user's phone is still unverified.
-   * Returns false when verification won a race with an in-flight send.
+   * Returns false when verification won a race with an in-flight send; callers must treat that
+   * as a successful no-op rather than restoring challenge state or reporting delivery failure.
    */
   putPhoneVerificationChallenge(challenge: PhoneVerificationChallenge): Promise<boolean>
   getPhoneVerificationChallenge(userId: string): Promise<PhoneVerificationChallenge | undefined>
