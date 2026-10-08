@@ -19,12 +19,12 @@ Never recolour the dot, never add a crossbar to the Λ, never put the mark next 
 ## Telegram
 
 - `telegram-description-picture-640x360.png`: static picture shown in an empty chat before /start.
-- `telegram-description-animation-640x360.mp4` (preferred) / `.gif`: the same picture animated. The
-  stroke draws in like a chart line, breaks off, and the orange dot appears with a pulse. 4 s loop.
+- `telegram-description-animation-640x360.mp4` (preferred) / `.gif`: the same picture as a seamless
+  loop. The mark stays still; the signal dot beats twice and sends out two fading rings every 2.4 s.
 - `telegram-bot-avatar-640.png`: bot profile photo (Telegram crops it to a circle).
 
 Upload: @BotFather → /mybots → the bot → Edit Bot → Edit Description Picture (PNG, or the MP4/GIF
 for the animation) and Edit Botpic (avatar).
 
-Sources: `src/brand.py` holds the geometry; `src/header.py` renders the picture and animation
-frames (`telegram-description-picture.html` is its static output, rendered at 640×360).
+Sources: `src/brand.py` holds the geometry; `src/header.py` renders the picture, `src/loop.py` the
+animation frames (`telegram-description-picture.html` is its static output, rendered at 640×360).
