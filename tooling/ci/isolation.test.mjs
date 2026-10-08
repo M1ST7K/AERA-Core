@@ -229,9 +229,19 @@ for (const [name, mutate] of [
 test('dedicated daemon inventory', () => {
   validateInventory([], ['bridge', 'host', 'none'], [])
   validateInventory(
-    [{ Config: { Labels: { 'com.docker.compose.project': 'aera-production' } } }],
-    ['aera-production_aera'],
+    [
+      { Config: { Labels: { 'com.docker.compose.project': 'aera-production' } } },
+      { Config: { Labels: { 'com.docker.compose.project': 'aera-website-production' } } },
+    ],
+    ['aera-production_aera', 'aera-website-production_default'],
     ['aera-production_aera_pgdata'],
+  )
+  assert.throws(() =>
+    validateInventory(
+      [{ Config: { Labels: { 'com.docker.compose.project': 'aera-website-staging' } } }],
+      [],
+      [],
+    ),
   )
   assert.throws(() => validateInventory([{ Config: { Labels: {} } }], [], []))
   assert.throws(() => validateInventory([], ['shared'], []))
