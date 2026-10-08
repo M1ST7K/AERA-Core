@@ -41,4 +41,10 @@ describe('production verification transports', () => {
       loadApiConfig(productionEnv({ TELEGRAM_GATEWAY_SENDER_USERNAME: '@aera' })),
     ).toThrow(ConfigError)
   })
+
+  it('fails closed when the Gateway access token has an invalid format', () => {
+    expect(() =>
+      loadApiConfig(productionEnv({ TELEGRAM_GATEWAY_ACCESS_TOKEN: 'bad token with spaces' })),
+    ).toThrow(ConfigError)
+  })
 })
