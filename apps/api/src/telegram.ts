@@ -267,7 +267,6 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       'cache-control': 'no-store',
       'content-security-policy':
         "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'self'",
-      'x-frame-options': 'SAMEORIGIN',
     }),
   )
 
