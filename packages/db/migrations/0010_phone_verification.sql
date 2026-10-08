@@ -5,6 +5,9 @@ CREATE TABLE "phone_verification_state" (
   "request_id" text,
   "challenge_created_at" timestamp with time zone,
   "expires_at" timestamp with time zone,
+  "registration_terms_version" text,
+  "registration_privacy_policy_version" text,
+  "registration_legal_accepted_at" timestamp with time zone,
   CONSTRAINT "phone_verification_state_user_id_users_id_fk"
     FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action
 );
