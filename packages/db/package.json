@@ -9,7 +9,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "generate": "drizzle-kit generate",
-    "migrate": "tsx src/migrate.ts"
+    "migrate": "tsx src/migrate.ts",
+    "admin:bootstrap-account": "tsx src/admin-bootstrap-account.ts"
   },
   "dependencies": {
     "@aera/auth": "workspace:*",
