@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import { pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { users } from './schema'
 
@@ -31,7 +32,9 @@ export const phoneVerificationState = pgTable(
     expiresAt: tstz('expires_at'),
   },
   (table) => [
-    uniqueIndex('phone_verification_state_phone_uq').on(table.phoneNumber),
+    uniqueIndex('phone_verification_state_phone_uq')
+      .on(table.phoneNumber)
+      .where(sql`${table.verifiedAt} is not null`),
     uniqueIndex('phone_verification_state_request_uq').on(table.requestId),
   ],
 )
