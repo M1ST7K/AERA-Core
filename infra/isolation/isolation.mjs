@@ -117,7 +117,9 @@ export function validateCompose(c) {
       requireSafe(
         !service.environment.DATABASE_URL &&
           !service.environment.AERA_CREDENTIALS_KEY &&
-          !service.environment.AERA_AUTH_PROVIDER,
+          !service.environment.AERA_AUTH_PROVIDER &&
+          !service.environment.TELEGRAM_GATEWAY_ACCESS_TOKEN &&
+          !service.environment.TELEGRAM_GATEWAY_SENDER_USERNAME,
         'database must not receive application secrets',
       )
       requireSafe(
@@ -149,6 +151,14 @@ export function validateCompose(c) {
       'application must not receive raw DB password',
     )
     validateDbUrl(service, c.services.db.environment.POSTGRES_PASSWORD)
+
+    if (name !== 'api') {
+      requireSafe(
+        !service.environment.TELEGRAM_GATEWAY_ACCESS_TOKEN &&
+          !service.environment.TELEGRAM_GATEWAY_SENDER_USERNAME,
+        'Telegram Gateway configuration must be isolated to the API container',
+      )
+    }
 
     if (name === 'migrate') {
       requireSafe(
