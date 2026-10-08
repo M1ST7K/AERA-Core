@@ -25,6 +25,7 @@ export function registerPhoneRegistrationRoutes(
   app.post('/auth/phone-registration/register', async (c) => {
     const body = await jsonObject(c)
     const email = stringField(body, 'email', { max: 254 })!
+    const emailKey = normalizeEmail(email)
     const phone = stringField(body, 'phone', { max: 16 })!
     if (body['legalAccepted'] !== true)
       throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', { legalAccepted: 'REQUIRED' })
@@ -33,10 +34,19 @@ export function registerPhoneRegistrationRoutes(
     const phoneKey = normalizePhone(phone)
     if (
       !registrationGlobal.allow('all') ||
-      !registrationByEmail.allow(normalizeEmail(email)) ||
+      !registrationByEmail.allow(emailKey) ||
       !registrationByPhone.allow(phoneKey)
     )
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+
+    const recordAcceptance = async (userId: string) => {
+      const recorded = await options.auth.store.recordRegistrationLegalAcceptance(userId, {
+        termsVersion,
+        privacyPolicyVersion,
+        acceptedAt: now().toISOString(),
+      })
+      if (!recorded) throw new Error('Registration legal acceptance could not be persisted')
+    }
 
     let registration: Awaited<ReturnType<AuthService['registerPhone']>>
     try {
@@ -54,16 +64,19 @@ export function registerPhoneRegistrationRoutes(
       // phone account just because the recovery password was wrong.
       if (error instanceof AuthError && error.code === 'INVALID_CREDENTIALS')
         throw new HttpError(400, 'REGISTRATION_FAILED', 'errors.auth.REGISTRATION_FAILED')
+
+      // A new user (or an authenticated correction) can be persisted before Gateway delivery
+      // fails. Record the accepted legal versions before returning PHONE_DELIVERY_FAILED so a
+      // later enumeration-safe resend can still lead to a verifiable account.
+      if (error instanceof AuthError && error.code === 'PHONE_DELIVERY_FAILED') {
+        const pending = await options.auth.store.findUserByEmail(emailKey)
+        if (pending?.phone === phoneKey && !pending.phoneVerifiedAt) await recordAcceptance(pending.id)
+      }
       throw error
     }
 
     const { user, session } = registration
-    const acceptanceRecorded = await options.auth.store.recordRegistrationLegalAcceptance(user.id, {
-      termsVersion,
-      privacyPolicyVersion,
-      acceptedAt: now().toISOString(),
-    })
-    if (!acceptanceRecorded) throw new Error('Registration legal acceptance could not be persisted')
+    await recordAcceptance(user.id)
 
     await options.auth.logout({
       accessToken: session.accessToken,
