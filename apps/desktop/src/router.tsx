@@ -134,14 +134,14 @@ function Layout() {
         >
           <defs>
             <linearGradient id="sidebar-liquid-ribbon" x1="0" y1="1" x2="1" y2="0">
-              <stop offset="0" stopColor="#a7b8ff" stopOpacity="0.58" />
-              <stop offset="0.42" stopColor="#d5c5ff" stopOpacity="0.35" />
-              <stop offset="1" stopColor="#a8e4ff" stopOpacity="0.12" />
+              <stop offset="0" stopColor="var(--aera-paper-soft)" stopOpacity="0.62" />
+              <stop offset="0.42" stopColor="var(--aera-paper)" stopOpacity="0.4" />
+              <stop offset="1" stopColor="var(--aera-cream)" stopOpacity="0.1" />
             </linearGradient>
             <linearGradient id="sidebar-liquid-glint" x1="0" y1="1" x2="1" y2="0">
-              <stop offset="0" stopColor="#ffffff" stopOpacity="0.12" />
-              <stop offset="0.55" stopColor="#ffffff" stopOpacity="0.82" />
-              <stop offset="1" stopColor="#ffffff" stopOpacity="0.16" />
+              <stop offset="0" stopColor="var(--aera-cream)" stopOpacity="0.12" />
+              <stop offset="0.55" stopColor="var(--aera-cream)" stopOpacity="0.82" />
+              <stop offset="1" stopColor="var(--aera-cream)" stopOpacity="0.16" />
             </linearGradient>
           </defs>
           <path
