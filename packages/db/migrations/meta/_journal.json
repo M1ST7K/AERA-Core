@@ -57,6 +57,13 @@
       "when": 1790335703221,
       "tag": "0007_dark_ares",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1791460800000,
+      "tag": "0008_telegram_client_admin",
+      "breakpoints": true
     }
   ]
 }
