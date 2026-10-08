@@ -3,6 +3,7 @@ import {
   MemoryAuthStore,
   PasswordIdentityProvider,
   type AuthStore,
+  type PhoneVerificationProvider,
   type ScryptParams,
   type VerificationMailer,
 } from '@aera/auth'
@@ -27,6 +28,7 @@ import {
 import { createApp } from './app'
 import { ConsoleVerificationMailer, ResendVerificationMailer } from './email'
 import { registerEmailVerificationRoutes } from './email-verification'
+import { registerPhoneRegistrationRoutes } from './phone-registration'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
@@ -43,6 +45,7 @@ export type BootstrapOptions = {
   telegram?: TelegramRuntimeConfig
   amoTransport?: AmoTransport
   verificationMailer?: VerificationMailer
+  phoneVerificationProvider?: PhoneVerificationProvider
   localVerificationUrl?: string
 }
 
@@ -86,7 +89,14 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       ...(options.scrypt ? { scrypt: options.scrypt } : {}),
     }),
     authStore,
-    { now, registrationOpen: true, verificationMailer },
+    {
+      now,
+      registrationOpen: true,
+      verificationMailer,
+      ...(options.phoneVerificationProvider
+        ? { phoneVerificationProvider: options.phoneVerificationProvider }
+        : {}),
+    },
   )
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
@@ -120,6 +130,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
+  if (options.phoneVerificationProvider) registerPhoneRegistrationRoutes(app, { auth, now })
   if (options.telegram) {
     registerTelegramExperience(app, options.telegram)
     registerTelegramRoutes(app, {
@@ -151,6 +162,7 @@ export async function bootstrapProductionApi(
     scrypt?: ScryptParams
     telegram?: TelegramRuntimeConfig
     verificationMailer?: VerificationMailer
+    phoneVerificationProvider?: PhoneVerificationProvider
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
 ) {
@@ -158,9 +170,10 @@ export async function bootstrapProductionApi(
     config.auth.registrationOpen &&
     !options.database &&
     !options.verificationMailer &&
+    !options.phoneVerificationProvider &&
     !config.email
   )
-    throw new Error('Production email verification transport is required')
+    throw new Error('Production verification transport is required')
 
   const now = options.now ?? (() => new Date())
   const pg = options.database ?? createPostgresDb(config.databaseUrl)
@@ -192,6 +205,9 @@ export async function bootstrapProductionApi(
       now,
       registrationOpen: config.auth.registrationOpen,
       ...(verificationMailer ? { verificationMailer } : {}),
+      ...(options.phoneVerificationProvider
+        ? { phoneVerificationProvider: options.phoneVerificationProvider }
+        : {}),
     },
   )
   const app = createApp({
@@ -204,6 +220,7 @@ export async function bootstrapProductionApi(
     restEgress: config.restEgress,
   })
   registerEmailVerificationRoutes(app, { auth, now })
+  if (options.phoneVerificationProvider) registerPhoneRegistrationRoutes(app, { auth, now })
 
   let stopTelegramNotifications: (() => void) | undefined
   if (options.telegram) {

@@ -4,8 +4,17 @@ import { loadApiConfig } from './config'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
 import { startTelegramPolling } from './telegram-polling'
+import { TelegramGatewayPhoneVerificationProvider } from './telegram-gateway'
 
 const config = loadApiConfig(process.env)
+const gatewayAccessToken = process.env['TELEGRAM_GATEWAY_ACCESS_TOKEN']?.trim()
+const gatewaySenderUsername = process.env['TELEGRAM_GATEWAY_SENDER_USERNAME']?.trim()
+const phoneVerificationProvider = gatewayAccessToken
+  ? new TelegramGatewayPhoneVerificationProvider({
+      accessToken: gatewayAccessToken,
+      ...(gatewaySenderUsername ? { senderUsername: gatewaySenderUsername } : {}),
+    })
+  : undefined
 
 let close: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
@@ -15,6 +24,7 @@ if (config.mode === 'production') {
   const ctx = await bootstrapProductionApi(config.production, {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
     ...(config.telegram ? { telegram: config.telegram } : {}),
+    ...(phoneVerificationProvider ? { phoneVerificationProvider } : {}),
   })
   app = ctx.app
   close = ctx.close
@@ -25,6 +35,7 @@ if (config.mode === 'production') {
     restEgress: config.restEgress,
     ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}),
     ...(config.telegram ? { telegram: config.telegram } : {}),
+    ...(phoneVerificationProvider ? { phoneVerificationProvider } : {}),
   })
   app = ctx.app
 }
@@ -80,7 +91,6 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
       const api = app
       stopPolling = startTelegramPolling({
         config: telegram,
-        // Same route, same secret check, same handlers as a webhook delivery.
         dispatch: async (update, secret) => {
           await api.request('/v1/telegram/webhook', {
             method: 'POST',

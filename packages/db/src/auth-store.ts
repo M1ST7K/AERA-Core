@@ -3,24 +3,33 @@ import {
   type AuthStore,
   type AuthUser,
   type EmailVerificationChallenge,
+  type PhoneVerificationChallenge,
   type SessionRotation,
   type StoredSession,
 } from '@aera/auth'
 import { and, eq, gt, isNull, type SQL } from 'drizzle-orm'
-import { emailVerificationState } from './auth-schema'
+import { emailVerificationState, phoneVerificationState } from './auth-schema'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
 const iso = (value: string): string => new Date(value).toISOString()
 const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
 
-function toUser(row: typeof s.users.$inferSelect, emailVerifiedAt: string | null): AuthUser {
+type PhoneState = { phoneNumber: string; verifiedAt: string | null } | undefined
+
+function toUser(
+  row: typeof s.users.$inferSelect,
+  emailVerifiedAt: string | null,
+  phone: PhoneState,
+): AuthUser {
   return {
     id: row.id,
     email: row.email,
+    phone: phone?.phoneNumber ?? null,
     displayName: row.displayName,
     createdAt: iso(row.createdAt),
     emailVerifiedAt: isoOrNull(emailVerifiedAt),
+    phoneVerifiedAt: isoOrNull(phone?.verifiedAt ?? null),
     disabledAt: isoOrNull(row.disabledAt),
   }
 }
@@ -66,6 +75,13 @@ export class DrizzleAuthStore implements AuthStore {
           userId: user.id,
           verifiedAt: user.emailVerifiedAt ?? null,
         })
+        if (user.phone) {
+          await tx.insert(phoneVerificationState).values({
+            userId: user.id,
+            phoneNumber: user.phone,
+            verifiedAt: user.phoneVerifiedAt ?? null,
+          })
+        }
       })
     } catch (error) {
       if (isUniqueViolation(error)) throw new EmailTakenError()
@@ -88,15 +104,35 @@ export class DrizzleAuthStore implements AuthStore {
       .insert(emailVerificationState)
       .values({ userId: user.id, verifiedAt: user.emailVerifiedAt ?? null })
       .onConflictDoNothing()
+    if (user.phone) {
+      await this.db
+        .insert(phoneVerificationState)
+        .values({
+          userId: user.id,
+          phoneNumber: user.phone,
+          verifiedAt: user.phoneVerifiedAt ?? null,
+        })
+        .onConflictDoNothing()
+    }
   }
 
   private async userFromRow(row: typeof s.users.$inferSelect): Promise<AuthUser> {
-    const [state] = await this.db
-      .select({ verifiedAt: emailVerificationState.verifiedAt })
-      .from(emailVerificationState)
-      .where(eq(emailVerificationState.userId, row.id))
-      .limit(1)
-    return toUser(row, state?.verifiedAt ?? null)
+    const [[emailState], [phoneState]] = await Promise.all([
+      this.db
+        .select({ verifiedAt: emailVerificationState.verifiedAt })
+        .from(emailVerificationState)
+        .where(eq(emailVerificationState.userId, row.id))
+        .limit(1),
+      this.db
+        .select({
+          phoneNumber: phoneVerificationState.phoneNumber,
+          verifiedAt: phoneVerificationState.verifiedAt,
+        })
+        .from(phoneVerificationState)
+        .where(eq(phoneVerificationState.userId, row.id))
+        .limit(1),
+    ])
+    return toUser(row, emailState?.verifiedAt ?? null, phoneState)
   }
 
   async findUserByEmail(email: string): Promise<AuthUser | undefined> {
@@ -172,6 +208,52 @@ export class DrizzleAuthStore implements AuthStore {
     return this.getUser(rows[0]!.userId)
   }
 
+  async putPhoneVerificationChallenge(challenge: PhoneVerificationChallenge): Promise<void> {
+    await this.db
+      .update(phoneVerificationState)
+      .set({
+        requestId: challenge.requestId,
+        challengeCreatedAt: challenge.createdAt,
+        expiresAt: challenge.expiresAt,
+      })
+      .where(eq(phoneVerificationState.userId, challenge.userId))
+  }
+
+  async getPhoneVerificationChallenge(
+    userId: string,
+  ): Promise<PhoneVerificationChallenge | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(phoneVerificationState)
+      .where(eq(phoneVerificationState.userId, userId))
+      .limit(1)
+    if (!row?.requestId || !row.challengeCreatedAt || !row.expiresAt) return undefined
+    return {
+      userId: row.userId,
+      requestId: row.requestId,
+      createdAt: iso(row.challengeCreatedAt),
+      expiresAt: iso(row.expiresAt),
+    }
+  }
+
+  async consumePhoneVerificationChallenge(
+    requestId: string,
+    at: string,
+  ): Promise<AuthUser | undefined> {
+    const rows = await this.db
+      .update(phoneVerificationState)
+      .set({ verifiedAt: at, requestId: null, challengeCreatedAt: null, expiresAt: null })
+      .where(
+        and(
+          eq(phoneVerificationState.requestId, requestId),
+          gt(phoneVerificationState.expiresAt, at),
+        ),
+      )
+      .returning({ userId: phoneVerificationState.userId })
+    if (rows.length !== 1) return undefined
+    return this.getUser(rows[0]!.userId)
+  }
+
   async insertSession(session: StoredSession): Promise<void> {
     await this.db.insert(s.authSessions).values(session)
   }
@@ -231,6 +313,10 @@ export class DrizzleAuthStore implements AuthStore {
         .update(emailVerificationState)
         .set({ tokenHash: null, challengeCreatedAt: null, expiresAt: null })
         .where(eq(emailVerificationState.userId, userId))
+      await tx
+        .update(phoneVerificationState)
+        .set({ requestId: null, challengeCreatedAt: null, expiresAt: null })
+        .where(eq(phoneVerificationState.userId, userId))
       await tx
         .update(s.authSessions)
         .set({ revokedAt: at, revokedReason: 'account_disabled' })

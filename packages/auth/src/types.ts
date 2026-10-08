@@ -2,10 +2,14 @@ export type AuthUser = {
   id: string
   /** Lower-cased; unique. */
   email: string
+  /** E.164 phone number for registrations that use phone verification. */
+  phone?: string | null
   displayName: string
   createdAt: string
   /** Null until ownership of the email address has been proved. */
   emailVerifiedAt?: string | null
+  /** Null until ownership of the phone number has been proved. */
+  phoneVerifiedAt?: string | null
   /** Null/absent while active. Disabled accounts cannot authenticate or refresh sessions. */
   disabledAt?: string | null
 }
@@ -14,6 +18,14 @@ export type EmailVerificationChallenge = {
   userId: string
   /** SHA-256 only. The plaintext token exists only long enough to send the email. */
   tokenHash: string
+  createdAt: string
+  expiresAt: string
+}
+
+export type PhoneVerificationChallenge = {
+  userId: string
+  /** Opaque request identifier issued by the phone-verification provider. */
+  requestId: string
   createdAt: string
   expiresAt: string
 }
@@ -61,8 +73,14 @@ export interface AuthStore {
   /** Replaces any older challenge for the same user. */
   putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void>
   getEmailVerificationChallenge(userId: string): Promise<EmailVerificationChallenge | undefined>
-  /** Atomically consumes a live token and marks the user verified. */
+  /** Atomically consumes a live token and marks the email verified. */
   consumeEmailVerificationChallenge(tokenHash: string, at: string): Promise<AuthUser | undefined>
+
+  /** Replaces any older phone challenge for the same user. */
+  putPhoneVerificationChallenge(challenge: PhoneVerificationChallenge): Promise<void>
+  getPhoneVerificationChallenge(userId: string): Promise<PhoneVerificationChallenge | undefined>
+  /** Atomically consumes a live provider request and marks the phone verified. */
+  consumePhoneVerificationChallenge(requestId: string, at: string): Promise<AuthUser | undefined>
 
   insertSession(session: StoredSession): Promise<void>
   findSessionByAccessHash(accessHash: string): Promise<StoredSession | undefined>
@@ -86,11 +104,16 @@ export const AUTH_ERROR_CODES = [
   'INVALID_CREDENTIALS',
   'EMAIL_TAKEN',
   'INVALID_EMAIL',
+  'INVALID_PHONE',
   'WEAK_PASSWORD',
   'INVALID_DISPLAY_NAME',
   'EMAIL_NOT_VERIFIED',
+  'VERIFICATION_REQUIRED',
   'INVALID_VERIFICATION_TOKEN',
+  'INVALID_PHONE_CODE',
   'EMAIL_DELIVERY_FAILED',
+  'PHONE_DELIVERY_FAILED',
+  'PHONE_VERIFICATION_UNAVAILABLE',
   'UNAUTHENTICATED',
   'ACCESS_TOKEN_EXPIRED',
   'SESSION_EXPIRED',

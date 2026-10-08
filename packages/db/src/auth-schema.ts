@@ -17,3 +17,21 @@ export const emailVerificationState = pgTable(
   },
   (table) => [uniqueIndex('email_verification_state_token_uq').on(table.tokenHash)],
 )
+
+export const phoneVerificationState = pgTable(
+  'phone_verification_state',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    phoneNumber: text('phone_number').notNull(),
+    verifiedAt: tstz('verified_at'),
+    requestId: text('request_id'),
+    challengeCreatedAt: tstz('challenge_created_at'),
+    expiresAt: tstz('expires_at'),
+  },
+  (table) => [
+    uniqueIndex('phone_verification_state_phone_uq').on(table.phoneNumber),
+    uniqueIndex('phone_verification_state_request_uq').on(table.requestId),
+  ],
+)

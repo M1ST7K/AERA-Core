@@ -3,6 +3,7 @@ import {
   type AuthStore,
   type AuthUser,
   type EmailVerificationChallenge,
+  type PhoneVerificationChallenge,
   type SessionRotation,
   type StoredSession,
 } from './types'
@@ -13,9 +14,15 @@ export class MemoryAuthStore implements AuthStore {
   private readonly passwords = new Map<string, string>()
   private readonly sessions = new Map<string, StoredSession>()
   private readonly verificationChallenges = new Map<string, EmailVerificationChallenge>()
+  private readonly phoneVerificationChallenges = new Map<string, PhoneVerificationChallenge>()
 
   async createPasswordUser(user: AuthUser, passwordHash: string): Promise<void> {
-    if ([...this.users.values()].some((u) => u.email === user.email)) throw new EmailTakenError()
+    if (
+      [...this.users.values()].some(
+        (u) => u.email === user.email || (!!user.phone && u.phone === user.phone),
+      )
+    )
+      throw new EmailTakenError()
     this.users.set(user.id, { ...user })
     this.passwords.set(user.id, passwordHash)
   }
@@ -64,6 +71,32 @@ export class MemoryAuthStore implements AuthStore {
     return { ...user }
   }
 
+  async putPhoneVerificationChallenge(challenge: PhoneVerificationChallenge): Promise<void> {
+    this.phoneVerificationChallenges.set(challenge.userId, { ...challenge })
+  }
+
+  async getPhoneVerificationChallenge(
+    userId: string,
+  ): Promise<PhoneVerificationChallenge | undefined> {
+    const challenge = this.phoneVerificationChallenges.get(userId)
+    return challenge ? { ...challenge } : undefined
+  }
+
+  async consumePhoneVerificationChallenge(
+    requestId: string,
+    at: string,
+  ): Promise<AuthUser | undefined> {
+    const challenge = [...this.phoneVerificationChallenges.values()].find(
+      (item) => item.requestId === requestId,
+    )
+    if (!challenge || challenge.expiresAt <= at) return undefined
+    const user = this.users.get(challenge.userId)
+    if (!user || user.disabledAt) return undefined
+    this.phoneVerificationChallenges.delete(challenge.userId)
+    user.phoneVerifiedAt = at
+    return { ...user }
+  }
+
   async insertSession(session: StoredSession): Promise<void> {
     this.sessions.set(session.id, { ...session })
   }
@@ -107,6 +140,7 @@ export class MemoryAuthStore implements AuthStore {
     if (!user) return false
     user.disabledAt = at
     this.verificationChallenges.delete(userId)
+    this.phoneVerificationChallenges.delete(userId)
     for (const session of this.sessions.values())
       if (session.userId === userId && !session.revokedAt)
         Object.assign(session, { revokedAt: at, revokedReason: 'account_disabled' })
