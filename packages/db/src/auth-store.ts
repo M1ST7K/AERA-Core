@@ -262,18 +262,25 @@ export class DrizzleAuthStore implements AuthStore {
     requestId: string,
     at: string,
   ): Promise<AuthUser | undefined> {
-    const rows = await this.db
-      .update(phoneVerificationState)
-      .set({ verifiedAt: at, requestId: null, challengeCreatedAt: null, expiresAt: null })
-      .where(
-        and(
-          eq(phoneVerificationState.requestId, requestId),
-          gt(phoneVerificationState.expiresAt, at),
-        ),
-      )
-      .returning({ userId: phoneVerificationState.userId })
-    if (rows.length !== 1) return undefined
-    return this.getUser(rows[0]!.userId)
+    try {
+      const rows = await this.db
+        .update(phoneVerificationState)
+        .set({ verifiedAt: at, requestId: null, challengeCreatedAt: null, expiresAt: null })
+        .where(
+          and(
+            eq(phoneVerificationState.requestId, requestId),
+            gt(phoneVerificationState.expiresAt, at),
+          ),
+        )
+        .returning({ userId: phoneVerificationState.userId })
+      if (rows.length !== 1) return undefined
+      return this.getUser(rows[0]!.userId)
+    } catch (error) {
+      // Only one account may own a verified phone. Pending registrations intentionally do not
+      // reserve the number, so a competing verification loses atomically at this unique index.
+      if (isUniqueViolation(error)) return undefined
+      throw error
+    }
   }
 
   async insertSession(session: StoredSession): Promise<void> {
