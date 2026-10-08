@@ -7,7 +7,7 @@ import {
   type SessionRotation,
   type StoredSession,
 } from '@aera/auth'
-import { and, eq, gt, isNull, type SQL } from 'drizzle-orm'
+import { and, eq, gt, isNull, lte, or, type SQL } from 'drizzle-orm'
 import { emailVerificationState, phoneVerificationState } from './auth-schema'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
@@ -234,6 +234,28 @@ export class DrizzleAuthStore implements AuthStore {
       createdAt: iso(row.challengeCreatedAt),
       expiresAt: iso(row.expiresAt),
     }
+  }
+
+  async claimPhoneVerificationResend(
+    userId: string,
+    at: string,
+    notAfter: string,
+  ): Promise<boolean> {
+    const rows = await this.db
+      .update(phoneVerificationState)
+      .set({ challengeCreatedAt: at })
+      .where(
+        and(
+          eq(phoneVerificationState.userId, userId),
+          isNull(phoneVerificationState.verifiedAt),
+          or(
+            isNull(phoneVerificationState.challengeCreatedAt),
+            lte(phoneVerificationState.challengeCreatedAt, notAfter),
+          ),
+        ),
+      )
+      .returning({ userId: phoneVerificationState.userId })
+    return rows.length === 1
   }
 
   async consumePhoneVerificationChallenge(
