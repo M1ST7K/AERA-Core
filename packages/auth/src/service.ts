@@ -83,14 +83,14 @@ export class PasswordIdentityProvider implements IdentityProvider {
     const displayName = input.displayName.trim()
     if (displayName.length < 1 || displayName.length > 120)
       throw new AuthError('INVALID_DISPLAY_NAME')
+    const phone = input.phone === undefined ? undefined : normalizePhone(input.phone)
     const user: AuthUser = {
       id: `usr_${randomUUID()}`,
       email,
-      phone: input.phone === undefined ? null : normalizePhone(input.phone),
+      ...(phone ? { phone, phoneVerifiedAt: null } : {}),
       displayName,
       createdAt: (this.options.now?.() ?? new Date()).toISOString(),
       emailVerifiedAt: null,
-      phoneVerifiedAt: null,
       disabledAt: null,
     }
     await this.store.createPasswordUser(user, await hashPassword(input.password, this.scrypt()))
@@ -159,6 +159,8 @@ export function hashToken(token: string): string {
 
 const newToken = (prefix: string) => `${prefix}_${randomBytes(32).toString('base64url')}`
 const isVerified = (user: AuthUser): boolean => Boolean(user.emailVerifiedAt || user.phoneVerifiedAt)
+const unverifiedCode = (user: AuthUser): 'EMAIL_NOT_VERIFIED' | 'VERIFICATION_REQUIRED' =>
+  user.phone ? 'VERIFICATION_REQUIRED' : 'EMAIL_NOT_VERIFIED'
 
 export class AuthService {
   private readonly now: () => Date
@@ -201,9 +203,9 @@ export class AuthService {
     client: string,
   ): Promise<{ user: AuthUser; session: IssuedSession }> {
     if (!this.options.registrationOpen) throw new AuthError('REGISTRATION_CLOSED')
-    if (this.options.phoneVerificationProvider && !input.phone) throw new AuthError('INVALID_PHONE')
     const user = await this.identity.register(input)
-    if (this.options.phoneVerificationProvider) await this.sendPhoneVerification(user, false)
+    if (user.phone && this.options.phoneVerificationProvider)
+      await this.sendPhoneVerification(user, false)
     else await this.sendEmailVerification(user, false)
     return { user, session: await this.createSession(user.id, client) }
   }
@@ -263,14 +265,14 @@ export class AuthService {
   ): Promise<{ user: AuthUser; session: IssuedSession }> {
     const user = await this.identity.authenticate(input)
     if (!user) throw new AuthError('INVALID_CREDENTIALS')
-    if (!isVerified(user)) throw new AuthError('VERIFICATION_REQUIRED')
+    if (!isVerified(user)) throw new AuthError(unverifiedCode(user))
     return { user, session: await this.issueSession(user.id, client) }
   }
 
   async issueSession(userId: string, client: string): Promise<IssuedSession> {
     const user = await this.store.getUser(userId)
     if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
-    if (user && !isVerified(user)) throw new AuthError('VERIFICATION_REQUIRED')
+    if (user && !isVerified(user)) throw new AuthError(unverifiedCode(user))
     return this.createSession(userId, client)
   }
 
@@ -376,7 +378,7 @@ export class AuthService {
     if (!session) throw new AuthError('UNAUTHENTICATED')
     const user = await this.store.getUser(session.userId)
     if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
-    if (user && !isVerified(user)) throw new AuthError('VERIFICATION_REQUIRED')
+    if (user && !isVerified(user)) throw new AuthError(unverifiedCode(user))
     const at = this.now().toISOString()
     if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
     if (session.refreshExpiresAt <= at) throw new AuthError('SESSION_EXPIRED')
@@ -399,7 +401,7 @@ export class AuthService {
     }
     const user = await this.store.getUser(session.userId)
     if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
-    if (user && !isVerified(user)) throw new AuthError('VERIFICATION_REQUIRED')
+    if (user && !isVerified(user)) throw new AuthError(unverifiedCode(user))
     if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
     if (session.refreshExpiresAt <= at.toISOString()) throw new AuthError('SESSION_EXPIRED')
 
