@@ -2,18 +2,13 @@ import { serve } from '@hono/node-server'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import { loadApiConfig } from './config'
 import { configureTelegramExperience } from './telegram-experience'
+import { TelegramGatewayPhoneVerificationProvider } from './telegram-gateway'
 import { configureTelegramBot } from './telegram'
 import { startTelegramPolling } from './telegram-polling'
-import { TelegramGatewayPhoneVerificationProvider } from './telegram-gateway'
 
 const config = loadApiConfig(process.env)
-const gatewayAccessToken = process.env['TELEGRAM_GATEWAY_ACCESS_TOKEN']?.trim()
-const gatewaySenderUsername = process.env['TELEGRAM_GATEWAY_SENDER_USERNAME']?.trim()
-const phoneVerificationProvider = gatewayAccessToken
-  ? new TelegramGatewayPhoneVerificationProvider({
-      accessToken: gatewayAccessToken,
-      ...(gatewaySenderUsername ? { senderUsername: gatewaySenderUsername } : {}),
-    })
+const phoneVerificationProvider = config.phoneGateway
+  ? new TelegramGatewayPhoneVerificationProvider(config.phoneGateway)
   : undefined
 
 let close: (() => Promise<void>) | undefined

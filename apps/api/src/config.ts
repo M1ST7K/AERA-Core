@@ -1,6 +1,7 @@
 import { parseEgressAllowlist, type EgressPolicy } from '@aera/connector-rest'
 import { isValidCredentialsKey } from '@aera/integration-runtime'
 import type { ProductionApiConfig } from './bootstrap'
+import type { PhoneGatewayConfig } from './telegram-gateway'
 import type { TelegramRuntimeConfig } from './telegram'
 
 export const LOCAL_DESKTOP_ORIGINS = [
@@ -18,6 +19,7 @@ export type ApiConfig =
       mode: 'production'
       production: ProductionApiConfig
       telegram?: TelegramRuntimeConfig
+      phoneGateway?: PhoneGatewayConfig
       buildSha: string | null
       host: string
       port: number
@@ -28,6 +30,7 @@ export type ApiConfig =
       credentialsKeyBase64?: string
       restEgress: EgressPolicy
       telegram?: TelegramRuntimeConfig
+      phoneGateway?: PhoneGatewayConfig
       buildSha: string | null
       host: string
       port: number
@@ -43,6 +46,7 @@ export class ConfigError extends Error {
 const KNOWN_ENVIRONMENTS = ['production', 'local', 'development', 'test']
 const GIT_SHA = /^[0-9a-f]{7,40}$/i
 const TELEGRAM_SECRET = /^[A-Za-z0-9_-]{16,256}$/
+const TELEGRAM_USERNAME = /^[A-Za-z0-9_]{1,64}$/
 
 function buildSha(env: Env): string | null {
   const value = env['AERA_BUILD_SHA']?.trim()
@@ -81,6 +85,27 @@ function isHttpsVerificationUrl(value: string): boolean {
     )
   } catch {
     return false
+  }
+}
+
+function phoneGatewayConfig(env: Env): PhoneGatewayConfig | undefined {
+  const accessToken = env['TELEGRAM_GATEWAY_ACCESS_TOKEN']?.trim()
+  const rawSender = env['TELEGRAM_GATEWAY_SENDER_USERNAME']?.trim()
+  if (!accessToken) {
+    if (rawSender)
+      throw new ConfigError(
+        'TELEGRAM_GATEWAY_ACCESS_TOKEN is required with TELEGRAM_GATEWAY_SENDER_USERNAME',
+      )
+    return undefined
+  }
+  const senderUsername = rawSender?.replace(/^@/, '')
+  if (senderUsername && !TELEGRAM_USERNAME.test(senderUsername))
+    throw new ConfigError(
+      'TELEGRAM_GATEWAY_SENDER_USERNAME must contain only letters, digits or underscores',
+    )
+  return {
+    accessToken,
+    ...(senderUsername ? { senderUsername } : {}),
   }
 }
 
@@ -145,6 +170,7 @@ export function loadApiConfig(env: Env): ApiConfig {
     throw new ConfigError((error as Error).message)
   }
   const telegram = telegramConfig(env, environment === 'production')
+  const phoneGateway = phoneGatewayConfig(env)
 
   if (environment !== 'production') {
     const key = env['AERA_CREDENTIALS_KEY']
@@ -154,6 +180,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       ...(key ? { credentialsKeyBase64: key } : {}),
       restEgress,
       ...(telegram ? { telegram } : {}),
+      ...(phoneGateway ? { phoneGateway } : {}),
       buildSha: commitSha,
       host,
       port,
@@ -213,11 +240,12 @@ export function loadApiConfig(env: Env): ApiConfig {
       databaseUrl,
       credentialsKeyBase64,
       corsOrigins,
-      auth: { provider, registrationOpen: registration === 'open' && Boolean(email) },
+      auth: { provider, registrationOpen: registration === 'open' && Boolean(email || phoneGateway) },
       ...(email ? { email } : {}),
       restEgress,
     },
     ...(telegram ? { telegram } : {}),
+    ...(phoneGateway ? { phoneGateway } : {}),
     buildSha: commitSha,
     host,
     port,

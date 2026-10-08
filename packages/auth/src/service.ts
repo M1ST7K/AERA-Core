@@ -203,6 +203,8 @@ export class AuthService {
     client: string,
   ): Promise<{ user: AuthUser; session: IssuedSession }> {
     if (!this.options.registrationOpen) throw new AuthError('REGISTRATION_CLOSED')
+    if (!input.phone && this.options.phoneVerificationProvider && !this.options.verificationMailer)
+      throw new AuthError('INVALID_PHONE')
     const user = await this.identity.register(input)
     if (user.phone && this.options.phoneVerificationProvider)
       await this.sendPhoneVerification(user, false)

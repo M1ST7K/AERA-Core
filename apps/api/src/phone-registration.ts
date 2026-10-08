@@ -1,4 +1,4 @@
-import { AuthError, normalizeEmail, type AuthService } from '@aera/auth'
+import { AuthError, normalizeEmail, normalizePhone, type AuthService } from '@aera/auth'
 import type { Hono } from 'hono'
 import { clientLabel, HttpError, jsonObject, stringField, type Env } from './http'
 import { RateLimiter } from './rate-limit'
@@ -20,17 +20,18 @@ export function registerPhoneRegistrationRoutes(
     const body = await jsonObject(c)
     const email = stringField(body, 'email', { max: 254 })!
     const phone = stringField(body, 'phone', { max: 16 })!
+    const phoneKey = normalizePhone(phone)
     if (
       !registrationGlobal.allow('all') ||
       !registrationByEmail.allow(normalizeEmail(email)) ||
-      !registrationByPhone.allow(phone.trim())
+      !registrationByPhone.allow(phoneKey)
     )
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
 
     const { user, session } = await options.auth.register(
       {
         email,
-        phone,
+        phone: phoneKey,
         password: stringField(body, 'password', { max: 256 })!,
         displayName: stringField(body, 'displayName', { max: 120 })!,
       },
