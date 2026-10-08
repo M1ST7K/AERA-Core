@@ -51,6 +51,15 @@ export class MemoryAuthStore implements AuthStore {
     return this.passwords.get(userId)
   }
 
+  async replacePendingPhone(userId: string, phone: string): Promise<AuthUser | undefined> {
+    const user = this.users.get(userId)
+    if (!user || user.disabledAt || !user.phone || user.phoneVerifiedAt) return undefined
+    user.phone = phone
+    this.phoneVerificationChallenges.delete(userId)
+    this.phoneVerificationResendClaims.delete(userId)
+    return { ...user }
+  }
+
   async putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void> {
     this.verificationChallenges.set(challenge.userId, { ...challenge })
   }
