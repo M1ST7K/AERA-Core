@@ -69,6 +69,11 @@ export interface AuthStore {
   findUserByEmail(email: string): Promise<AuthUser | undefined>
   getUser(userId: string): Promise<AuthUser | undefined>
   getPasswordHash(userId: string): Promise<string | undefined>
+  /**
+   * Changes the phone only while its ownership is still pending and clears every old challenge.
+   * Returns undefined when the account cannot be corrected anymore.
+   */
+  replacePendingPhone(userId: string, phone: string): Promise<AuthUser | undefined>
 
   /** Replaces any older challenge for the same user. */
   putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void>
