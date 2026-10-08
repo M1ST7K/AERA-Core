@@ -77,9 +77,15 @@ export class MemoryAuthStore implements AuthStore {
     return { ...user }
   }
 
-  async putPhoneVerificationChallenge(challenge: PhoneVerificationChallenge): Promise<void> {
+  async putPhoneVerificationChallenge(challenge: PhoneVerificationChallenge): Promise<boolean> {
+    const user = this.users.get(challenge.userId)
+    if (!user || user.disabledAt || user.phoneVerifiedAt) {
+      this.phoneVerificationResendClaims.delete(challenge.userId)
+      return false
+    }
     this.phoneVerificationChallenges.set(challenge.userId, { ...challenge })
     this.phoneVerificationResendClaims.delete(challenge.userId)
+    return true
   }
 
   async getPhoneVerificationChallenge(
@@ -94,6 +100,8 @@ export class MemoryAuthStore implements AuthStore {
     at: string,
     notAfter: string,
   ): Promise<boolean> {
+    const user = this.users.get(userId)
+    if (!user || user.disabledAt || user.phoneVerifiedAt) return false
     const challengeAt = this.phoneVerificationChallenges.get(userId)?.createdAt
     const claimedAt = this.phoneVerificationResendClaims.get(userId)
     const latest = [challengeAt, claimedAt]
