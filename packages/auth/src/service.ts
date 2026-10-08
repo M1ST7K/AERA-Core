@@ -367,6 +367,8 @@ export class AuthService {
         ttlSeconds: Math.max(30, Math.min(3600, Math.floor(this.phoneVerificationTtlMs / 1000))),
         codeLength: this.phoneVerificationCodeLength,
       })
+      // Verification can succeed while the provider call is still in flight. In that case the
+      // store refuses this late replacement so a verified account cannot regain stale OTP state.
       await this.store.putPhoneVerificationChallenge({
         userId: user.id,
         requestId: sent.requestId,
