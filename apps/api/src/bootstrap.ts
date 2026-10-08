@@ -4,6 +4,7 @@ import {
   PasswordIdentityProvider,
   type AuthStore,
   type ScryptParams,
+  type VerificationMailer,
 } from '@aera/auth'
 import {
   createPostgresDb,
@@ -24,6 +25,8 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
+import { ConsoleVerificationMailer, ResendVerificationMailer } from './email'
+import { registerEmailVerificationRoutes } from './email-verification'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
@@ -33,99 +36,53 @@ export type BootstrapOptions = {
   buildSha?: string
   corsOrigins?: readonly string[]
   credentialsKeyBase64?: string
-  /** Defaults to the in-memory store; pass a DrizzleTenantStore to run on PostgreSQL. */
   store?: TenantStore
   authStore?: AuthStore
-  /** Tests lower the password hashing cost; production always uses the default. */
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
   telegram?: TelegramRuntimeConfig
   amoTransport?: AmoTransport
+  verificationMailer?: VerificationMailer
+  localVerificationUrl?: string
 }
 
-/**
- * Local/demo composition: the fictional demo workspace is provisioned through the real
- * connector pipeline, and real accounts can be registered next to it.
- */
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
-  const { DEMO_CONNECTIONS, DEMO_USER_ID, DEMO_WORKSPACE_ID, provisionDemoWorkspace } =
-    await import('@aera/integration-runtime/demo')
+  const { DEMO_CONNECTIONS, DEMO_USER_ID, DEMO_WORKSPACE_ID, provisionDemoWorkspace } = await import('@aera/integration-runtime/demo')
   const now = options.now ?? (() => new Date())
-  const vault = new CredentialVault(
-    options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {},
-  )
+  const vault = new CredentialVault(options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {})
   const restEgress = options.restEgress ?? DEFAULT_EGRESS_POLICY
-  const registry = createBuiltinConnectorRegistry({
-    restEgress,
-    ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
-  })
-  const runtime = new IntegrationRuntime({
-    store: options.store ?? new MemoryTenantStore(),
-    vault,
-    resolver: registry.resolve,
-    now,
-  })
+  const registry = createBuiltinConnectorRegistry({ restEgress, ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}) })
+  const runtime = new IntegrationRuntime({ store: options.store ?? new MemoryTenantStore(), vault, resolver: registry.resolve, now })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
   const authStore = options.authStore ?? new MemoryAuthStore()
-  await authStore.ensureUser({
-    id: DEMO_USER_ID,
-    email: 'demo-owner@aera.invalid',
-    displayName: 'Демо-владелец',
-    createdAt: now().toISOString(),
-  })
+  const seededAt = now().toISOString()
+  await authStore.ensureUser({ id: DEMO_USER_ID, email: 'demo-owner@aera.invalid', displayName: 'Демо-владелец', createdAt: seededAt, emailVerifiedAt: seededAt })
+  const verificationMailer = options.verificationMailer ?? new ConsoleVerificationMailer({ from: 'AERA local <noreply@localhost>', verifyUrl: options.localVerificationUrl ?? 'http://localhost:3000/verify-email' })
   const auth = new AuthService(
-    new PasswordIdentityProvider(authStore, {
-      now,
-      ...(options.scrypt ? { scrypt: options.scrypt } : {}),
-    }),
+    new PasswordIdentityProvider(authStore, { now, ...(options.scrypt ? { scrypt: options.scrypt } : {}) }),
     authStore,
-    { now, registrationOpen: true },
+    { now, registrationOpen: true, verificationMailer },
   )
-  // The demo has no separate worker process: queued jobs run in-process, one drain at a time.
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
-    drain = drain
-      .then(async () =>
-        runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), {
-          limit: 4,
-          now,
-        }),
-      )
-      .catch((error: unknown) =>
-        console.error('[api] demo sync failed:', error instanceof Error ? error.message : error),
-      )
+    drain = drain.then(async () => runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), { limit: 4, now })).catch((error: unknown) => console.error('[api] demo sync failed:', error instanceof Error ? error.message : error))
   }
   const app = createApp({
     runtime,
     auth,
     now,
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
-    trackingSites: new Map([
-      [
-        dataset.siteKey,
-        {
-          workspaceId: DEMO_WORKSPACE_ID,
-          connectionId: DEMO_CONNECTIONS.tracking,
-          allowedOrigins: ['https://client-site.example'],
-        },
-      ],
-    ]),
+    trackingSites: new Map([[dataset.siteKey, { workspaceId: DEMO_WORKSPACE_ID, connectionId: DEMO_CONNECTIONS.tracking, allowedOrigins: ['https://client-site.example'] }]]),
     corsOrigins: options.corsOrigins ?? [],
     demoUserId: DEMO_USER_ID,
     onSyncEnqueued,
     restEgress,
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
   })
+  registerEmailVerificationRoutes(app, { auth, now })
   if (options.telegram) {
     registerTelegramExperience(app, options.telegram)
-    registerTelegramRoutes(app, {
-      runtime,
-      auth,
-      telegramStore: new MemoryTelegramStore(),
-      config: options.telegram,
-      now,
-      onSyncEnqueued,
-    })
+    registerTelegramRoutes(app, { runtime, auth, telegramStore: new MemoryTelegramStore(), config: options.telegram, now, onSyncEnqueued })
   }
   return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
 }
@@ -135,13 +92,10 @@ export type ProductionApiConfig = {
   credentialsKeyBase64: string
   corsOrigins: readonly string[]
   auth: { provider: 'password'; registrationOpen: boolean }
+  email?: { provider: 'resend'; apiKey: string; from: string; verifyUrl: string }
   restEgress: EgressPolicy
 }
 
-/**
- * Production composition: PostgreSQL for tenants, identities and sessions; no demo data, no
- * demo session route, no in-process sync. apps/worker executes the durable queue.
- */
 export async function bootstrapProductionApi(
   config: ProductionApiConfig,
   options: {
@@ -149,59 +103,42 @@ export async function bootstrapProductionApi(
     buildSha?: string
     scrypt?: ScryptParams
     telegram?: TelegramRuntimeConfig
-    /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
+    verificationMailer?: VerificationMailer
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
 ) {
+  if (config.auth.registrationOpen && !options.database && !options.verificationMailer && !config.email)
+    throw new Error('Production email verification transport is required')
+
   const now = options.now ?? (() => new Date())
   const pg = options.database ?? createPostgresDb(config.databaseUrl)
   const store = new DrizzleTenantStore(pg.db)
   const authStore = new DrizzleAuthStore(pg.db)
   const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress })
-  const runtime = new IntegrationRuntime({
-    store,
-    vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
-    resolver: registry.resolve,
-    now,
-  })
+  const runtime = new IntegrationRuntime({ store, vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }), resolver: registry.resolve, now })
+  const verificationMailer = options.verificationMailer ?? (config.email ? new ResendVerificationMailer({ apiKey: config.email.apiKey, from: config.email.from, verifyUrl: config.email.verifyUrl }) : undefined)
   const auth = new AuthService(
-    new PasswordIdentityProvider(authStore, {
-      now,
-      ...(options.scrypt ? { scrypt: options.scrypt } : {}),
-    }),
+    new PasswordIdentityProvider(authStore, { now, ...(options.scrypt ? { scrypt: options.scrypt } : {}) }),
     authStore,
-    { now, registrationOpen: config.auth.registrationOpen },
+    { now, registrationOpen: config.auth.registrationOpen, ...(verificationMailer ? { verificationMailer } : {}) },
   )
   const app = createApp({
     runtime,
     auth,
     now,
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
-    // Tracking intake stays disabled in production until site keys and origin allowlists are
-    // persisted; an in-memory map would silently change which sites are accepted on restart.
     trackingSites: new Map(),
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
   })
+  registerEmailVerificationRoutes(app, { auth, now })
 
   let stopTelegramNotifications: (() => void) | undefined
   if (options.telegram) {
     const telegramStore = new DrizzleTelegramStore(pg.db)
     registerTelegramExperience(app, options.telegram)
-    registerTelegramRoutes(app, {
-      runtime,
-      auth,
-      telegramStore,
-      config: options.telegram,
-      now,
-    })
-    stopTelegramNotifications = startTelegramNotificationScheduler({
-      tenantStore: runtime.store,
-      telegramStore,
-      deliveryStore: new DrizzleTelegramDeliveryStore(pg.db),
-      config: options.telegram,
-      now,
-    })
+    registerTelegramRoutes(app, { runtime, auth, telegramStore, config: options.telegram, now })
+    stopTelegramNotifications = startTelegramNotificationScheduler({ tenantStore: runtime.store, telegramStore, deliveryStore: new DrizzleTelegramDeliveryStore(pg.db), config: options.telegram, now })
   }
 
   return {

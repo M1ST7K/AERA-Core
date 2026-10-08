@@ -138,6 +138,8 @@ export function createApiClient(options: ApiClientOptions) {
     login: (body: LoginDto) => publicRequest<AuthSessionDto>('/auth/login', post(body)),
     refresh: (refreshToken: string) =>
       publicRequest<AuthSessionDto>('/auth/refresh', post({ refreshToken })),
+    resendEmailVerification: (email: string) =>
+      publicRequest<{ accepted: true }>('/auth/email-verification/resend', post({ email })),
     logout: (refreshToken: string | null) =>
       send<void>('/auth/logout', post(refreshToken ? { refreshToken } : {}), true),
     demoSession: () => publicRequest<AuthSessionDto>('/auth/demo-session', post({})),

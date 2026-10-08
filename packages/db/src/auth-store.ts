@@ -2,22 +2,25 @@ import {
   EmailTakenError,
   type AuthStore,
   type AuthUser,
+  type EmailVerificationChallenge,
   type SessionRotation,
   type StoredSession,
 } from '@aera/auth'
-import { and, eq, isNull, type SQL } from 'drizzle-orm'
+import { and, eq, gt, isNull, type SQL } from 'drizzle-orm'
+import { emailVerificationState } from './auth-schema'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
 const iso = (value: string): string => new Date(value).toISOString()
 const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
 
-function toUser(row: typeof s.users.$inferSelect): AuthUser {
+function toUser(row: typeof s.users.$inferSelect, emailVerifiedAt: string | null): AuthUser {
   return {
     id: row.id,
     email: row.email,
     displayName: row.displayName,
     createdAt: iso(row.createdAt),
+    emailVerifiedAt: isoOrNull(emailVerifiedAt),
     disabledAt: isoOrNull(row.disabledAt),
   }
 }
@@ -34,8 +37,9 @@ function toSession(row: typeof s.authSessions.$inferSelect): StoredSession {
 }
 
 function isUniqueViolation(error: unknown): boolean {
-  for (let e: unknown = error; e && typeof e === 'object'; e = (e as { cause?: unknown }).cause)
-    if ((e as { code?: unknown }).code === '23505') return true
+  for (let current: unknown = error; current && typeof current === 'object'; current = (current as { cause?: unknown }).cause) {
+    if ((current as { code?: unknown }).code === '23505') return true
+  }
   return false
 }
 
@@ -46,8 +50,18 @@ export class DrizzleAuthStore implements AuthStore {
   async createPasswordUser(user: AuthUser, passwordHash: string): Promise<void> {
     try {
       await this.db.transaction(async (tx) => {
-        await tx.insert(s.users).values(user)
+        await tx.insert(s.users).values({
+          id: user.id,
+          email: user.email,
+          displayName: user.displayName,
+          createdAt: user.createdAt,
+          disabledAt: user.disabledAt ?? null,
+        })
         await tx.insert(s.passwordCredentials).values({ userId: user.id, passwordHash })
+        await tx.insert(emailVerificationState).values({
+          userId: user.id,
+          verifiedAt: user.emailVerifiedAt ?? null,
+        })
       })
     } catch (error) {
       if (isUniqueViolation(error)) throw new EmailTakenError()
@@ -56,17 +70,39 @@ export class DrizzleAuthStore implements AuthStore {
   }
 
   async ensureUser(user: AuthUser): Promise<void> {
-    await this.db.insert(s.users).values(user).onConflictDoNothing()
+    await this.db
+      .insert(s.users)
+      .values({
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        createdAt: user.createdAt,
+        disabledAt: user.disabledAt ?? null,
+      })
+      .onConflictDoNothing()
+    await this.db
+      .insert(emailVerificationState)
+      .values({ userId: user.id, verifiedAt: user.emailVerifiedAt ?? null })
+      .onConflictDoNothing()
+  }
+
+  private async userFromRow(row: typeof s.users.$inferSelect): Promise<AuthUser> {
+    const [state] = await this.db
+      .select({ verifiedAt: emailVerificationState.verifiedAt })
+      .from(emailVerificationState)
+      .where(eq(emailVerificationState.userId, row.id))
+      .limit(1)
+    return toUser(row, state?.verifiedAt ?? null)
   }
 
   async findUserByEmail(email: string): Promise<AuthUser | undefined> {
     const [row] = await this.db.select().from(s.users).where(eq(s.users.email, email)).limit(1)
-    return row ? toUser(row) : undefined
+    return row ? this.userFromRow(row) : undefined
   }
 
   async getUser(userId: string): Promise<AuthUser | undefined> {
     const [row] = await this.db.select().from(s.users).where(eq(s.users.id, userId)).limit(1)
-    return row ? toUser(row) : undefined
+    return row ? this.userFromRow(row) : undefined
   }
 
   async getPasswordHash(userId: string): Promise<string | undefined> {
@@ -76,6 +112,57 @@ export class DrizzleAuthStore implements AuthStore {
       .where(eq(s.passwordCredentials.userId, userId))
       .limit(1)
     return row?.hash
+  }
+
+  async putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void> {
+    await this.db
+      .insert(emailVerificationState)
+      .values({
+        userId: challenge.userId,
+        tokenHash: challenge.tokenHash,
+        challengeCreatedAt: challenge.createdAt,
+        expiresAt: challenge.expiresAt,
+      })
+      .onConflictDoUpdate({
+        target: emailVerificationState.userId,
+        set: {
+          tokenHash: challenge.tokenHash,
+          challengeCreatedAt: challenge.createdAt,
+          expiresAt: challenge.expiresAt,
+        },
+      })
+  }
+
+  async getEmailVerificationChallenge(
+    userId: string,
+  ): Promise<EmailVerificationChallenge | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(emailVerificationState)
+      .where(eq(emailVerificationState.userId, userId))
+      .limit(1)
+    if (!row?.tokenHash || !row.challengeCreatedAt || !row.expiresAt) return undefined
+    return {
+      userId: row.userId,
+      tokenHash: row.tokenHash,
+      createdAt: iso(row.challengeCreatedAt),
+      expiresAt: iso(row.expiresAt),
+    }
+  }
+
+  async consumeEmailVerificationChallenge(tokenHash: string, at: string): Promise<AuthUser | undefined> {
+    const rows = await this.db
+      .update(emailVerificationState)
+      .set({ verifiedAt: at, tokenHash: null, challengeCreatedAt: null, expiresAt: null })
+      .where(
+        and(
+          eq(emailVerificationState.tokenHash, tokenHash),
+          gt(emailVerificationState.expiresAt, at),
+        ),
+      )
+      .returning({ userId: emailVerificationState.userId })
+    if (rows.length !== 1) return undefined
+    return this.getUser(rows[0]!.userId)
   }
 
   async insertSession(session: StoredSession): Promise<void> {
@@ -133,6 +220,10 @@ export class DrizzleAuthStore implements AuthStore {
         .where(eq(s.users.id, userId))
         .returning({ id: s.users.id })
       if (users.length !== 1) return false
+      await tx
+        .update(emailVerificationState)
+        .set({ tokenHash: null, challengeCreatedAt: null, expiresAt: null })
+        .where(eq(emailVerificationState.userId, userId))
       await tx
         .update(s.authSessions)
         .set({ revokedAt: at, revokedReason: 'account_disabled' })

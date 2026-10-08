@@ -1,0 +1,44 @@
+import { AuthError, normalizeEmail, type AuthService } from '@aera/auth'
+import type { Hono } from 'hono'
+import { HttpError, jsonObject, stringField, type Env } from './http'
+import { RateLimiter } from './rate-limit'
+
+export function registerEmailVerificationRoutes(
+  app: Hono<Env>,
+  options: { auth: AuthService; now?: () => Date },
+): void {
+  const now = options.now ?? (() => new Date())
+  const resendByEmail = new RateLimiter(now, 4, 15 * 60_000)
+  const resendGlobal = new RateLimiter(now, 80, 5 * 60_000, 1)
+  const verifyGlobal = new RateLimiter(now, 300, 5 * 60_000, 1)
+
+  app.post('/auth/email-verification/verify', async (c) => {
+    if (!verifyGlobal.allow('all'))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = await jsonObject(c)
+    const token = stringField(body, 'token', { max: 512 })!
+    const user = await options.auth.verifyEmail(token)
+    return c.json({ verified: true as const, email: user.email })
+  })
+
+  app.post('/auth/email-verification/resend', async (c) => {
+    const body = await jsonObject(c)
+    const email = stringField(body, 'email', { max: 254 })!
+    const key = normalizeEmail(email)
+    if (!resendGlobal.allow('all') || !resendByEmail.allow(key))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+
+    try {
+      await options.auth.resendVerification(email)
+    } catch (error) {
+      // Do not turn mail-provider health into an account-enumeration oracle. Registration exposes
+      // delivery failure directly; resend deliberately returns the same response for every email.
+      if (error instanceof AuthError && error.code === 'EMAIL_DELIVERY_FAILED') {
+        console.error('[api] verification resend delivery failed')
+      } else {
+        throw error
+      }
+    }
+    return c.json({ accepted: true as const }, 202)
+  })
+}

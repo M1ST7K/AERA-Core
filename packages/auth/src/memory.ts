@@ -2,6 +2,7 @@ import {
   EmailTakenError,
   type AuthStore,
   type AuthUser,
+  type EmailVerificationChallenge,
   type SessionRotation,
   type StoredSession,
 } from './types'
@@ -11,6 +12,7 @@ export class MemoryAuthStore implements AuthStore {
   private readonly users = new Map<string, AuthUser>()
   private readonly passwords = new Map<string, string>()
   private readonly sessions = new Map<string, StoredSession>()
+  private readonly verificationChallenges = new Map<string, EmailVerificationChallenge>()
 
   async createPasswordUser(user: AuthUser, passwordHash: string): Promise<void> {
     if ([...this.users.values()].some((u) => u.email === user.email)) throw new EmailTakenError()
@@ -34,6 +36,29 @@ export class MemoryAuthStore implements AuthStore {
 
   async getPasswordHash(userId: string): Promise<string | undefined> {
     return this.passwords.get(userId)
+  }
+
+  async putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void> {
+    this.verificationChallenges.set(challenge.userId, { ...challenge })
+  }
+
+  async getEmailVerificationChallenge(
+    userId: string,
+  ): Promise<EmailVerificationChallenge | undefined> {
+    const challenge = this.verificationChallenges.get(userId)
+    return challenge ? { ...challenge } : undefined
+  }
+
+  async consumeEmailVerificationChallenge(tokenHash: string, at: string): Promise<AuthUser | undefined> {
+    const challenge = [...this.verificationChallenges.values()].find(
+      (item) => item.tokenHash === tokenHash,
+    )
+    if (!challenge || challenge.expiresAt <= at) return undefined
+    const user = this.users.get(challenge.userId)
+    if (!user || user.disabledAt) return undefined
+    this.verificationChallenges.delete(challenge.userId)
+    user.emailVerifiedAt = at
+    return { ...user }
   }
 
   async insertSession(session: StoredSession): Promise<void> {
@@ -78,6 +103,7 @@ export class MemoryAuthStore implements AuthStore {
     const user = this.users.get(userId)
     if (!user) return false
     user.disabledAt = at
+    this.verificationChallenges.delete(userId)
     for (const session of this.sessions.values())
       if (session.userId === userId && !session.revokedAt)
         Object.assign(session, { revokedAt: at, revokedReason: 'account_disabled' })
