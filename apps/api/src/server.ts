@@ -29,39 +29,76 @@ if (config.mode === 'production') {
   app = ctx.app
 }
 
+async function retryTelegramSetup(
+  label: string,
+  task: () => Promise<unknown>,
+  attempts = 5,
+): Promise<void> {
+  let lastError: unknown
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await task()
+      if (attempt > 1) console.warn(`[telegram] ${label} setup recovered on attempt ${attempt}`)
+      return
+    } catch (error) {
+      lastError = error
+      if (attempt < attempts)
+        await new Promise((resolve) => setTimeout(resolve, Math.min(attempt * 1_500, 6_000)))
+    }
+  }
+  throw lastError
+}
+
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.warn(
     `[api] AERA API listening on http://${info.address}:${info.port}/v1 (${
       config.mode === 'production' ? 'production, no demo session' : 'local demo workspace'
     })`,
   )
-  if (config.telegram)
-    void configureTelegramBot(config.telegram)
-      .then(() => configureTelegramExperience(config.telegram!))
-      .then(() => {
-        if (config.telegram?.updateMode !== 'polling' || !app) return
-        const api = app
-        stopPolling = startTelegramPolling({
-          config: config.telegram,
-          // Same route, same secret check, same handlers as a webhook delivery.
-          dispatch: async (update, secret) => {
-            await api.request('/v1/telegram/webhook', {
-              method: 'POST',
-              headers: {
-                'content-type': 'application/json',
-                'x-telegram-bot-api-secret-token': secret,
-              },
-              body: JSON.stringify(update),
-            })
-          },
-        })
-      })
-      .catch((error: unknown) =>
+  if (config.telegram) {
+    const telegram = config.telegram
+    void (async () => {
+      try {
+        await retryTelegramSetup('base', () => configureTelegramBot(telegram))
+      } catch (error) {
         console.error(
-          '[telegram] configuration failed:',
+          '[telegram] base configuration failed after retries:',
           error instanceof Error ? error.message : error,
-        ),
-      )
+        )
+      }
+
+      try {
+        await retryTelegramSetup('experience', () => configureTelegramExperience(telegram))
+      } catch (error) {
+        console.error(
+          '[telegram] experience configuration failed after retries:',
+          error instanceof Error ? error.message : error,
+        )
+      }
+
+      if (telegram.updateMode !== 'polling' || !app) return
+      const api = app
+      stopPolling = startTelegramPolling({
+        config: telegram,
+        // Same route, same secret check, same handlers as a webhook delivery.
+        dispatch: async (update, secret) => {
+          await api.request('/v1/telegram/webhook', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-telegram-bot-api-secret-token': secret,
+            },
+            body: JSON.stringify(update),
+          })
+        },
+      })
+    })().catch((error: unknown) =>
+      console.error(
+        '[telegram] startup failed:',
+        error instanceof Error ? error.message : error,
+      ),
+    )
+  }
 })
 
 async function shutdown() {
