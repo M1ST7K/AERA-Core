@@ -1,6 +1,7 @@
 import { parseEgressAllowlist, type EgressPolicy } from '@aera/connector-rest'
 import { isValidCredentialsKey } from '@aera/integration-runtime'
 import type { ProductionApiConfig } from './bootstrap'
+import type { TelegramRuntimeConfig } from './telegram'
 
 export const LOCAL_DESKTOP_ORIGINS = [
   'http://localhost:1420',
@@ -16,6 +17,7 @@ export type ApiConfig =
   | {
       mode: 'production'
       production: ProductionApiConfig
+      telegram?: TelegramRuntimeConfig
       buildSha: string | null
       host: string
       port: number
@@ -25,6 +27,7 @@ export type ApiConfig =
       corsOrigins: string[]
       credentialsKeyBase64?: string
       restEgress: EgressPolicy
+      telegram?: TelegramRuntimeConfig
       buildSha: string | null
       host: string
       port: number
@@ -39,6 +42,7 @@ export class ConfigError extends Error {
 
 const KNOWN_ENVIRONMENTS = ['production', 'local', 'development', 'test']
 const GIT_SHA = /^[0-9a-f]{7,40}$/i
+const TELEGRAM_SECRET = /^[A-Za-z0-9_-]{16,256}$/
 
 function buildSha(env: Env): string | null {
   const value = env['AERA_BUILD_SHA']?.trim()
@@ -64,6 +68,40 @@ function isOrigin(value: string): boolean {
   }
 }
 
+function telegramConfig(env: Env, production: boolean): TelegramRuntimeConfig | undefined {
+  const botToken = env['TELEGRAM_BOT_TOKEN']?.trim()
+  if (!botToken) return undefined
+  const publicBaseUrl = env['TELEGRAM_PUBLIC_BASE_URL']?.trim()
+  if (!publicBaseUrl) throw new ConfigError('TELEGRAM_PUBLIC_BASE_URL is required with TELEGRAM_BOT_TOKEN')
+  let url: URL
+  try {
+    url = new URL(publicBaseUrl)
+  } catch {
+    throw new ConfigError('TELEGRAM_PUBLIC_BASE_URL must be an absolute URL')
+  }
+  if ((production && url.protocol !== 'https:') || url.origin !== publicBaseUrl)
+    throw new ConfigError('TELEGRAM_PUBLIC_BASE_URL must be an exact HTTPS origin in production')
+  const webhookSecret = env['TELEGRAM_WEBHOOK_SECRET']?.trim()
+  if (!webhookSecret || !TELEGRAM_SECRET.test(webhookSecret))
+    throw new ConfigError('TELEGRAM_WEBHOOK_SECRET must be 16-256 letters, digits, underscores or hyphens')
+  const adminUserIds = (env['TELEGRAM_ADMIN_IDS'] ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
+  if (!adminUserIds.every((value) => /^\d+$/.test(value)))
+    throw new ConfigError('TELEGRAM_ADMIN_IDS must contain numeric Telegram user ids')
+  const bootstrap = env['TELEGRAM_ADMIN_BOOTSTRAP_CODE']?.trim()
+  if (bootstrap && bootstrap.length < 16)
+    throw new ConfigError('TELEGRAM_ADMIN_BOOTSTRAP_CODE must be at least 16 characters')
+  return {
+    botToken,
+    publicBaseUrl,
+    webhookSecret,
+    adminUserIds,
+    ...(bootstrap ? { adminBootstrapCode: bootstrap } : {}),
+  }
+}
+
 /**
  * Production starts only with explicit configuration and fails closed otherwise: no default
  * origins, no generated encryption key, no implicit auth provider, no demo data.
@@ -86,6 +124,7 @@ export function loadApiConfig(env: Env): ApiConfig {
   } catch (error) {
     throw new ConfigError((error as Error).message)
   }
+  const telegram = telegramConfig(env, environment === 'production')
 
   if (environment !== 'production') {
     const key = env['AERA_CREDENTIALS_KEY']
@@ -94,6 +133,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       corsOrigins: origins(env['AERA_API_CORS_ORIGINS'] ?? LOCAL_DESKTOP_ORIGINS.join(',')),
       ...(key ? { credentialsKeyBase64: key } : {}),
       restEgress,
+      ...(telegram ? { telegram } : {}),
       buildSha: commitSha,
       host,
       port,
@@ -130,6 +170,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       auth: { provider, registrationOpen: registration === 'open' },
       restEgress,
     },
+    ...(telegram ? { telegram } : {}),
     buildSha: commitSha,
     host,
     port,
