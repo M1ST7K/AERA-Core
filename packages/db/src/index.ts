@@ -5,12 +5,16 @@ import { migrate as migratePglite } from 'drizzle-orm/pglite/migrator'
 import { drizzle as drizzlePostgres } from 'drizzle-orm/postgres-js'
 import { migrate as migratePostgres } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
-import * as schema from './schema'
+import * as coreSchema from './schema'
+import * as telegramSchema from './telegram-schema'
 
 export * from './schema'
+export * from './telegram-schema'
 export * from './store'
 export * from './auth-store'
-export { schema }
+export * from './telegram-store'
+export * from './telegram-delivery-store'
+export const schema = { ...coreSchema, ...telegramSchema }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))
 

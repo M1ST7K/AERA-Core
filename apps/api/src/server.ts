@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import { loadApiConfig } from './config'
+import { configureTelegramBot } from './telegram'
 
 const config = loadApiConfig(process.env)
 
@@ -10,6 +11,7 @@ let app
 if (config.mode === 'production') {
   const ctx = await bootstrapProductionApi(config.production, {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
+    ...(config.telegram ? { telegram: config.telegram } : {}),
   })
   app = ctx.app
   close = ctx.close
@@ -19,6 +21,7 @@ if (config.mode === 'production') {
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
     ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}),
+    ...(config.telegram ? { telegram: config.telegram } : {}),
   })
   app = ctx.app
 }
@@ -29,6 +32,13 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
       config.mode === 'production' ? 'production, no demo session' : 'local demo workspace'
     })`,
   )
+  if (config.telegram)
+    void configureTelegramBot(config.telegram).catch((error: unknown) =>
+      console.error(
+        '[telegram] configuration failed:',
+        error instanceof Error ? error.message : error,
+      ),
+    )
 })
 
 async function shutdown() {

@@ -5,7 +5,15 @@ import {
   type AuthStore,
   type ScryptParams,
 } from '@aera/auth'
-import { createPostgresDb, DrizzleAuthStore, DrizzleTenantStore, type AeraDatabase } from '@aera/db'
+import {
+  createPostgresDb,
+  DrizzleAuthStore,
+  DrizzleTelegramDeliveryStore,
+  DrizzleTelegramStore,
+  DrizzleTenantStore,
+  MemoryTelegramStore,
+  type AeraDatabase,
+} from '@aera/db'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
@@ -15,6 +23,8 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
+import { startTelegramNotificationScheduler } from './telegram-notifications'
+import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 
 export type BootstrapOptions = {
   now?: () => Date
@@ -27,6 +37,7 @@ export type BootstrapOptions = {
   /** Tests lower the password hashing cost; production always uses the default. */
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
+  telegram?: TelegramRuntimeConfig
 }
 
 /**
@@ -98,6 +109,15 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
   })
+  if (options.telegram)
+    registerTelegramRoutes(app, {
+      runtime,
+      auth,
+      telegramStore: new MemoryTelegramStore(),
+      config: options.telegram,
+      now,
+      onSyncEnqueued,
+    })
   return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
 }
 
@@ -119,6 +139,7 @@ export async function bootstrapProductionApi(
     now?: () => Date
     buildSha?: string
     scrypt?: ScryptParams
+    telegram?: TelegramRuntimeConfig
     /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
@@ -153,5 +174,34 @@ export async function bootstrapProductionApi(
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
   })
-  return { app, runtime, auth, registry, close: pg.close }
+
+  let stopTelegramNotifications: (() => void) | undefined
+  if (options.telegram) {
+    const telegramStore = new DrizzleTelegramStore(pg.db)
+    registerTelegramRoutes(app, {
+      runtime,
+      auth,
+      telegramStore,
+      config: options.telegram,
+      now,
+    })
+    stopTelegramNotifications = startTelegramNotificationScheduler({
+      tenantStore: runtime.store,
+      telegramStore,
+      deliveryStore: new DrizzleTelegramDeliveryStore(pg.db),
+      config: options.telegram,
+      now,
+    })
+  }
+
+  return {
+    app,
+    runtime,
+    auth,
+    registry,
+    close: async () => {
+      stopTelegramNotifications?.()
+      await pg.close()
+    },
+  }
 }
