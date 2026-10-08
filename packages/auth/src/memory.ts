@@ -4,6 +4,7 @@ import {
   type AuthUser,
   type EmailVerificationChallenge,
   type PhoneVerificationChallenge,
+  type RegistrationLegalAcceptance,
   type SessionRotation,
   type StoredSession,
 } from './types'
@@ -49,6 +50,17 @@ export class MemoryAuthStore implements AuthStore {
 
   async getPasswordHash(userId: string): Promise<string | undefined> {
     return this.passwords.get(userId)
+  }
+
+  async recordRegistrationLegalAcceptance(
+    userId: string,
+    acceptance: RegistrationLegalAcceptance,
+  ): Promise<boolean> {
+    const user = this.users.get(userId)
+    if (!user || !user.phone) return false
+    if (!user.registrationLegalAcceptance)
+      user.registrationLegalAcceptance = { ...acceptance }
+    return true
   }
 
   async replacePendingPhone(userId: string, phone: string): Promise<AuthUser | undefined> {
