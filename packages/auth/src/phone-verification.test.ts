@@ -64,9 +64,10 @@ describe('phone verification', () => {
     const verified = await auth.verifyPhone(user.email, '123456')
     expect(verified.phoneVerifiedAt).toBeTruthy()
     expect(await store.getPhoneVerificationChallenge(user.id)).toBeUndefined()
-    expect((await auth.login({ email: user.email, password: 'correct horse battery' }, 'website')).user.id).toBe(
-      user.id,
-    )
+    await expectAuthError(auth.verifyPhone(user.email, '123456'), 'INVALID_PHONE_CODE')
+    expect(
+      (await auth.login({ email: user.email, password: 'correct horse battery' }, 'website')).user.id,
+    ).toBe(user.id)
   })
 
   it('keeps legacy email registration on email verification when no phone is supplied', async () => {
