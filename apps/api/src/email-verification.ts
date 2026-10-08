@@ -1,5 +1,5 @@
 import { AuthError, normalizeEmail, type AuthService } from '@aera/auth'
-import { Hono } from 'hono'
+import type { Hono } from 'hono'
 import { HttpError, jsonObject, stringField, type Env } from './http'
 import { RateLimiter } from './rate-limit'
 

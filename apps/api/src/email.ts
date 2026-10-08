@@ -16,16 +16,11 @@ function verificationUrl(base: string, token: string): string {
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
     switch (character) {
-      case '&':
-        return '&amp;'
-      case '<':
-        return '&lt;'
-      case '>':
-        return '&gt;'
-      case '"':
-        return '&quot;'
-      default:
-        return '&#39;'
+      case '&': return '&amp;'
+      case '<': return '&lt;'
+      case '>': return '&gt;'
+      case '"': return '&quot;'
+      default: return '&#39;'
     }
   })
 }
@@ -53,7 +48,7 @@ export class ConsoleVerificationMailer implements VerificationMailer {
 
   async sendVerification(input: VerificationEmail): Promise<void> {
     const { url } = message(input, this.config)
-    console.info(`[api] local email verification URL for ${input.email}: ${url}`)
+    console.warn(`[api] local email verification URL for ${input.email}: ${url}`)
   }
 }
 
