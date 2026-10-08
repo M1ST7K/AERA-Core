@@ -369,12 +369,13 @@ export class AuthService {
       })
       // Verification can succeed while the provider call is still in flight. In that case the
       // store refuses this late replacement so a verified account cannot regain stale OTP state.
-      await this.store.putPhoneVerificationChallenge({
+      const stored = await this.store.putPhoneVerificationChallenge({
         userId: user.id,
         requestId: sent.requestId,
         createdAt: at.toISOString(),
         expiresAt,
       })
+      if (!stored) return
     } catch {
       throw new AuthError('PHONE_DELIVERY_FAILED')
     }
