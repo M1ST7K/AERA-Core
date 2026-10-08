@@ -31,6 +31,7 @@ export type ApiConfig =
       restEgress: EgressPolicy
       telegram?: TelegramRuntimeConfig
       phoneGateway?: PhoneGatewayConfig
+      registrationLegalVersions?: NonNullable<ProductionApiConfig['registrationLegalVersions']>
       buildSha: string | null
       host: string
       port: number
@@ -113,6 +114,21 @@ function phoneGatewayConfig(env: Env): PhoneGatewayConfig | undefined {
   }
 }
 
+function registrationLegalVersions(
+  env: Env,
+): NonNullable<ProductionApiConfig['registrationLegalVersions']> | undefined {
+  const termsVersion = env['AERA_REGISTRATION_TERMS_VERSION']?.trim()
+  const privacyPolicyVersion = env['AERA_REGISTRATION_PRIVACY_POLICY_VERSION']?.trim()
+  if (!termsVersion && !privacyPolicyVersion) return undefined
+  if (!termsVersion || !privacyPolicyVersion)
+    throw new ConfigError(
+      'AERA_REGISTRATION_TERMS_VERSION and AERA_REGISTRATION_PRIVACY_POLICY_VERSION must be configured together',
+    )
+  if (termsVersion.length > 64 || privacyPolicyVersion.length > 64)
+    throw new ConfigError('Registration legal versions must be at most 64 characters')
+  return { termsVersion, privacyPolicyVersion }
+}
+
 function telegramConfig(env: Env, production: boolean): TelegramRuntimeConfig | undefined {
   const botToken = env['TELEGRAM_BOT_TOKEN']?.trim()
   if (!botToken) return undefined
@@ -175,6 +191,7 @@ export function loadApiConfig(env: Env): ApiConfig {
   }
   const telegram = telegramConfig(env, environment === 'production')
   const phoneGateway = phoneGatewayConfig(env)
+  const legalVersions = registrationLegalVersions(env)
 
   if (environment !== 'production') {
     const key = env['AERA_CREDENTIALS_KEY']
@@ -185,6 +202,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       restEgress,
       ...(telegram ? { telegram } : {}),
       ...(phoneGateway ? { phoneGateway } : {}),
+      ...(legalVersions ? { registrationLegalVersions: legalVersions } : {}),
       buildSha: commitSha,
       host,
       port,
@@ -207,6 +225,10 @@ export function loadApiConfig(env: Env): ApiConfig {
   if (!registration) throw missing('AERA_AUTH_REGISTRATION')
   if (registration !== 'open' && registration !== 'closed')
     throw new ConfigError('AERA_AUTH_REGISTRATION must be "open" or "closed"')
+  if (registration === 'open' && phoneGateway && !legalVersions)
+    throw new ConfigError(
+      'AERA_REGISTRATION_TERMS_VERSION and AERA_REGISTRATION_PRIVACY_POLICY_VERSION are required when phone registration is open',
+    )
   const rawOrigins = env['AERA_API_CORS_ORIGINS']
   if (!rawOrigins) throw missing('AERA_API_CORS_ORIGINS')
   const corsOrigins = origins(rawOrigins)
@@ -246,6 +268,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       corsOrigins,
       auth: { provider, registrationOpen: registration === 'open' && Boolean(email || phoneGateway) },
       ...(email ? { email } : {}),
+      ...(legalVersions ? { registrationLegalVersions: legalVersions } : {}),
       restEgress,
     },
     ...(telegram ? { telegram } : {}),
