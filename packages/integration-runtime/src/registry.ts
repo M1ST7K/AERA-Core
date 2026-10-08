@@ -1,5 +1,10 @@
 import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
 import {
+  AMOCRM_CONNECTOR_KEY,
+  createAmoConnectorFromConfig,
+  type AmoTransport,
+} from '@aera/connector-amocrm'
+import {
   GENERIC_ENTITY_TYPES,
   GENERIC_WEBHOOK_KEY,
   createGenericWebhookConnector,
@@ -60,6 +65,8 @@ export class ConnectorRegistry {
 export type BuiltinRegistryOptions = {
   /** Outbound policy for user-configured REST endpoints; defaults to public HTTPS only. */
   restEgress?: EgressPolicy
+  /** Test seam for the amoCRM API; production uses HTTPS to the account's fixed host. */
+  amoTransport?: AmoTransport
 }
 
 export function createBuiltinConnectorRegistry(
@@ -76,6 +83,9 @@ export function createBuiltinConnectorRegistry(
       policy: options.restEgress ?? DEFAULT_EGRESS_POLICY,
     })
   })
+  registry.register(AMOCRM_CONNECTOR_KEY, (connection) =>
+    createAmoConnectorFromConfig(connection.config ?? {}, options.amoTransport),
+  )
   registry.register(GENERIC_WEBHOOK_KEY, (connection) =>
     createGenericWebhookConnector({
       entityTypes: GENERIC_ENTITY_TYPES.filter(

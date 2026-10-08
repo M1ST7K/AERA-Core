@@ -44,6 +44,9 @@ importers:
       '@aera/connector-aera-tracking':
         specifier: workspace:*
         version: link:../../packages/connector-aera-tracking
+      '@aera/connector-amocrm':
+        specifier: workspace:*
+        version: link:../../packages/connector-amocrm
       '@aera/connector-rest':
         specifier: workspace:*
         version: link:../../packages/connector-rest
@@ -212,6 +215,19 @@ importers:
         specifier: workspace:*
         version: link:../domain
 
+  packages/connector-amocrm:
+    dependencies:
+      '@aera/connector-sdk':
+        specifier: workspace:*
+        version: link:../connector-sdk
+      '@aera/domain':
+        specifier: workspace:*
+        version: link:../domain
+    devDependencies:
+      '@aera/connector-testkit':
+        specifier: workspace:*
+        version: link:../connector-testkit
+
   packages/connector-generic-webhook:
     dependencies:
       '@aera/connector-sdk':
@@ -352,6 +368,9 @@ importers:
       '@aera/connector-aera-tracking':
         specifier: workspace:*
         version: link:../connector-aera-tracking
+      '@aera/connector-amocrm':
+        specifier: workspace:*
+        version: link:../connector-amocrm
       '@aera/connector-generic-webhook':
         specifier: workspace:*
         version: link:../connector-generic-webhook

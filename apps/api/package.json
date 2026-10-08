@@ -11,6 +11,7 @@
   "dependencies": {
     "@aera/auth": "workspace:*",
     "@aera/connector-aera-tracking": "workspace:*",
+    "@aera/connector-amocrm": "workspace:*",
     "@aera/connector-rest": "workspace:*",
     "@aera/connector-sdk": "workspace:*",
     "@aera/contracts": "workspace:*",

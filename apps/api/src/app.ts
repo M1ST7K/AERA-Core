@@ -7,6 +7,7 @@ import {
   type IssuedSession,
 } from '@aera/auth'
 import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tracking'
+import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
@@ -61,6 +62,7 @@ import {
   workspaceSummary,
 } from './present'
 import { RateLimiter } from './rate-limit'
+import { registerAmoRoutes } from './amocrm'
 import { registerSourceRoutes } from './sources'
 
 export const API_BUILD_VERSION = '0.1.0'
@@ -237,6 +239,8 @@ export type ApiOptions = {
   now?: () => Date
   /** Outbound policy for user-configured REST sources; defaults to public HTTPS only. */
   restEgress?: EgressPolicy
+  /** Test seam for amoCRM onboarding probes; production uses HTTPS to the account host. */
+  amoTransport?: AmoTransport
 }
 
 const CURRENCY = /^[A-Z]{3}$/
@@ -737,6 +741,14 @@ export function createApp(options: ApiOptions) {
     now,
     access,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
+  })
+
+  registerAmoRoutes(app, {
+    runtime: options.runtime,
+    now,
+    access,
+    ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
+    ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
   })
 
   // Provider webhooks: authenticated by signature, never by session.
