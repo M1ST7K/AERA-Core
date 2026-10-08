@@ -208,15 +208,22 @@ export class DrizzleAuthStore implements AuthStore {
     return this.getUser(rows[0]!.userId)
   }
 
-  async putPhoneVerificationChallenge(challenge: PhoneVerificationChallenge): Promise<void> {
-    await this.db
+  async putPhoneVerificationChallenge(challenge: PhoneVerificationChallenge): Promise<boolean> {
+    const rows = await this.db
       .update(phoneVerificationState)
       .set({
         requestId: challenge.requestId,
         challengeCreatedAt: challenge.createdAt,
         expiresAt: challenge.expiresAt,
       })
-      .where(eq(phoneVerificationState.userId, challenge.userId))
+      .where(
+        and(
+          eq(phoneVerificationState.userId, challenge.userId),
+          isNull(phoneVerificationState.verifiedAt),
+        ),
+      )
+      .returning({ userId: phoneVerificationState.userId })
+    return rows.length === 1
   }
 
   async getPhoneVerificationChallenge(
