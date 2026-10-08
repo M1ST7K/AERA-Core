@@ -216,6 +216,32 @@ export class AuthService {
     return { user, session: await this.createSession(user.id, client) }
   }
 
+  /**
+   * Website phone registration is resumable: the same unverified account may replace a mistyped
+   * number only after proving its password. The previous provider request becomes unusable.
+   */
+  async registerPhone(
+    input: { email: string; phone: string; password: string; displayName: string },
+    client: string,
+  ): Promise<{ user: AuthUser; session: IssuedSession }> {
+    if (!this.options.registrationOpen) throw new AuthError('REGISTRATION_CLOSED')
+    if (!this.options.phoneVerificationProvider)
+      throw new AuthError('PHONE_VERIFICATION_UNAVAILABLE')
+
+    const email = normalizeEmail(input.email)
+    const existing = await this.store.findUserByEmail(email)
+    if (!existing) return this.register(input, client)
+    if (!existing.phone || existing.phoneVerifiedAt) throw new AuthError('EMAIL_TAKEN')
+
+    const authenticated = await this.identity.authenticate({ email, password: input.password })
+    if (!authenticated || authenticated.id !== existing.id) throw new AuthError('INVALID_CREDENTIALS')
+
+    const updated = await this.store.replacePendingPhone(existing.id, normalizePhone(input.phone))
+    if (!updated) throw new AuthError('EMAIL_TAKEN')
+    await this.sendPhoneVerification(updated, false)
+    return { user: updated, session: await this.createSession(updated.id, client) }
+  }
+
   async resendVerification(email: string): Promise<void> {
     const user = await this.store.findUserByEmail(normalizeEmail(email))
     if (!user || user.disabledAt || user.emailVerifiedAt || user.phone) return
