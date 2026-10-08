@@ -43,7 +43,9 @@ type TgCallback = {
 type TgUpdate = { update_id: number; message?: TgMessage; callback_query?: TgCallback }
 
 type InlineKeyboard = {
-  inline_keyboard: Array<Array<{ text: string; callback_data?: string; web_app?: { url: string } }>>
+  inline_keyboard: Array<
+    Array<{ text: string; callback_data?: string; web_app?: { url: string }; url?: string }>
+  >
 }
 
 export type ValidatedTelegramInit = {
@@ -53,6 +55,7 @@ export type ValidatedTelegramInit = {
 }
 
 const APP_PATH = '/v1/telegram/app'
+const PRICING_URL = 'https://aera.5-23-54-14.sslip.io/pricing'
 const MAX_INIT_AGE_SECONDS = 6 * 60 * 60
 
 function safeEqualHex(expectedHex: string, actualHex: string): boolean {
@@ -125,14 +128,18 @@ const appUrl = (config: TelegramRuntimeConfig, tab?: string) =>
 function mainKeyboard(config: TelegramRuntimeConfig): InlineKeyboard {
   return {
     inline_keyboard: [
-      [{ text: 'Открыть AERA', web_app: { url: appUrl(config) } }],
+      [{ text: '🚀 AERA', web_app: { url: appUrl(config) } }],
       [
-        { text: 'Сводка', callback_data: 'summary' },
-        { text: 'Инсайты', callback_data: 'insights' },
+        { text: '📊 Аналитика', callback_data: 'summary' },
+        { text: '💡 Инсайты', callback_data: 'insights' },
       ],
       [
-        { text: 'Источники', callback_data: 'sources' },
-        { text: 'Поддержка', web_app: { url: appUrl(config, 'support') } },
+        { text: '💳 Оплата и тариф', url: PRICING_URL },
+        { text: '🔌 Интеграции', web_app: { url: appUrl(config, 'sources') } },
+      ],
+      [
+        { text: '🆘 Поддержка', web_app: { url: appUrl(config, 'support') } },
+        { text: '⚙️ Настройки', web_app: { url: appUrl(config, 'settings') } },
       ],
     ],
   }
@@ -721,6 +728,27 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           `<b>${escapeHtml(analysis.workspace.name)}</b>\n\n${lines.map(escapeHtml).join('\n')}`,
           mainKeyboard(options.config),
         )
+      } else if (command === '/billing' || command === '/pay') {
+        await bot.sendMessage(
+          message.chat.id,
+          '<b>Тариф и оплата AERA</b>\n\nВыберите тариф, проверьте условия и перейдите к оплате на защищённой странице AERA.',
+          { inline_keyboard: [[{ text: '💳 Открыть тарифы', url: PRICING_URL }]] },
+        )
+      } else if (command === '/integrations') {
+        await bot.sendMessage(
+          message.chat.id,
+          'Подключения CRM и состояние синхронизации доступны в разделе «Интеграции».',
+          {
+            inline_keyboard: [
+              [
+                {
+                  text: '🔌 Открыть интеграции',
+                  web_app: { url: appUrl(options.config, 'sources') },
+                },
+              ],
+            ],
+          },
+        )
       } else if (command === '/support') {
         await bot.sendMessage(
           message.chat.id,
@@ -729,8 +757,23 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
             inline_keyboard: [
               [
                 {
-                  text: 'Написать в поддержку',
+                  text: '🆘 Написать в поддержку',
                   web_app: { url: appUrl(options.config, 'support') },
+                },
+              ],
+            ],
+          },
+        )
+      } else if (command === '/settings') {
+        await bot.sendMessage(
+          message.chat.id,
+          'Управляйте Telegram-уведомлениями и настройками AERA.',
+          {
+            inline_keyboard: [
+              [
+                {
+                  text: '⚙️ Открыть настройки',
+                  web_app: { url: appUrl(options.config, 'settings') },
                 },
               ],
             ],
@@ -776,14 +819,17 @@ export async function configureTelegramBot(config: TelegramRuntimeConfig) {
     }),
     bot.call('setMyCommands', {
       commands: [
-        { command: 'start', description: 'Открыть AERA' },
-        { command: 'app', description: 'Mini App' },
-        { command: 'summary', description: 'Короткая сводка' },
+        { command: 'start', description: 'Главное меню AERA' },
+        { command: 'app', description: 'Открыть AERA' },
+        { command: 'summary', description: 'Короткая аналитика' },
+        { command: 'billing', description: 'Оплата и тариф' },
+        { command: 'integrations', description: 'CRM и интеграции' },
         { command: 'support', description: 'Поддержка' },
+        { command: 'settings', description: 'Настройки' },
       ],
     }),
     bot.call('setChatMenuButton', {
-      menu_button: { type: 'web_app', text: 'Открыть AERA', web_app: { url: appUrl(config) } },
+      menu_button: { type: 'web_app', text: 'AERA', web_app: { url: appUrl(config) } },
     }),
     bot.call('setWebhook', {
       url: webhookUrl,
