@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { MemoryAuthStore } from './memory'
 import {
   AuthService,
+  hashToken,
   PasswordIdentityProvider,
   type PhoneVerificationProvider,
   type VerificationEmail,
@@ -41,6 +42,10 @@ describe('phone verification', () => {
       { registrationOpen: true, phoneVerificationProvider: provider },
     )
 
+    // `/auth/config` uses this getter for the legacy desktop/email form. Phone-only production
+    // must not advertise that form even though the dedicated phone registration route can work.
+    expect(auth.registrationOpen).toBe(false)
+
     const { user, session } = await auth.register(
       {
         email: 'phone@example.com',
@@ -68,6 +73,104 @@ describe('phone verification', () => {
     expect(
       (await auth.login({ email: user.email, password: 'correct horse battery' }, 'website')).user.id,
     ).toBe(user.id)
+  })
+
+  it('does not let email verification bypass a required phone challenge', async () => {
+    const store = new MemoryAuthStore()
+    let emailSends = 0
+    const provider: PhoneVerificationProvider = {
+      async sendVerification() {
+        return { requestId: 'phone-required' }
+      },
+      async checkVerification() {
+        return 'invalid'
+      },
+    }
+    const auth = new AuthService(
+      new PasswordIdentityProvider(store, { scrypt: FAST }),
+      store,
+      {
+        registrationOpen: true,
+        phoneVerificationProvider: provider,
+        verificationMailer: {
+          async sendVerification() {
+            emailSends += 1
+          },
+        },
+      },
+    )
+
+    const { user } = await auth.register(
+      {
+        email: 'phone-channel@example.com',
+        phone: '+79991234569',
+        password: 'correct horse battery',
+        displayName: 'Phone Channel',
+      },
+      'website',
+    )
+    await auth.resendVerification(user.email)
+    expect(emailSends).toBe(0)
+
+    // Even a stale/legacy email token must never satisfy an account that selected phone proof.
+    const token = 'legacy-email-token'
+    const now = new Date()
+    await store.putEmailVerificationChallenge({
+      userId: user.id,
+      tokenHash: hashToken(token),
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + 60_000).toISOString(),
+    })
+    await auth.verifyEmail(token)
+    await expectAuthError(
+      auth.login({ email: user.email, password: 'correct horse battery' }, 'website'),
+      'VERIFICATION_REQUIRED',
+    )
+  })
+
+  it('does not reserve an unverified phone forever and grants verified ownership once', async () => {
+    const store = new MemoryAuthStore()
+    let sends = 0
+    const codes = new Map<string, string>()
+    const provider: PhoneVerificationProvider = {
+      async sendVerification() {
+        sends += 1
+        const requestId = `same-phone-${sends}`
+        codes.set(requestId, sends === 1 ? '111111' : '222222')
+        return { requestId }
+      },
+      async checkVerification({ requestId, code }) {
+        return codes.get(requestId) === code ? 'valid' : 'invalid'
+      },
+    }
+    const auth = new AuthService(
+      new PasswordIdentityProvider(store, { scrypt: FAST }),
+      store,
+      { registrationOpen: true, phoneVerificationProvider: provider },
+    )
+
+    const first = await auth.register(
+      {
+        email: 'first-phone@example.com',
+        phone: '+79991234570',
+        password: 'correct horse battery',
+        displayName: 'First Phone',
+      },
+      'website',
+    )
+    const second = await auth.register(
+      {
+        email: 'second-phone@example.com',
+        phone: '+79991234570',
+        password: 'correct horse battery',
+        displayName: 'Second Phone',
+      },
+      'website',
+    )
+
+    expect(sends).toBe(2)
+    expect((await auth.verifyPhone(first.user.email, '111111')).phoneVerifiedAt).toBeTruthy()
+    await expectAuthError(auth.verifyPhone(second.user.email, '222222'), 'INVALID_PHONE_CODE')
   })
 
   it('atomically serializes concurrent resends before contacting the provider', async () => {
@@ -152,6 +255,7 @@ describe('phone verification', () => {
       },
     )
 
+    expect(auth.registrationOpen).toBe(true)
     const { user, session } = await auth.register(
       {
         email: 'legacy@example.com',
