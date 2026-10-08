@@ -3,6 +3,11 @@ import type { Hono } from 'hono'
 import { clientLabel, HttpError, jsonObject, stringField, type Env } from './http'
 import { RateLimiter } from './rate-limit'
 
+export type RegistrationLegalVersions = {
+  termsVersion: string
+  privacyPolicyVersion: string
+}
+
 function requiredVersion(body: Record<string, unknown>, key: string): string {
   const value = stringField(body, key, { max: 64 })!.trim()
   if (!value) throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', { [key]: 'INVALID' })
@@ -11,7 +16,11 @@ function requiredVersion(body: Record<string, unknown>, key: string): string {
 
 export function registerPhoneRegistrationRoutes(
   app: Hono<Env>,
-  options: { auth: AuthService; now?: () => Date },
+  options: {
+    auth: AuthService
+    now?: () => Date
+    legalVersions?: RegistrationLegalVersions
+  },
 ): void {
   const now = options.now ?? (() => new Date())
   const registrationByEmail = new RateLimiter(now, 5, 15 * 60_000)
@@ -24,13 +33,25 @@ export function registerPhoneRegistrationRoutes(
 
   app.post('/auth/phone-registration/register', async (c) => {
     const body = await jsonObject(c)
+    if (!options.legalVersions)
+      throw new HttpError(503, 'REGISTRATION_CLOSED', 'errors.auth.REGISTRATION_CLOSED')
+
     const email = stringField(body, 'email', { max: 254 })!
     const emailKey = normalizeEmail(email)
     const phone = stringField(body, 'phone', { max: 16 })!
     if (body['legalAccepted'] !== true)
       throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', { legalAccepted: 'REQUIRED' })
-    const termsVersion = requiredVersion(body, 'termsVersion')
-    const privacyPolicyVersion = requiredVersion(body, 'privacyPolicyVersion')
+    const requestedTermsVersion = requiredVersion(body, 'termsVersion')
+    const requestedPrivacyPolicyVersion = requiredVersion(body, 'privacyPolicyVersion')
+    if (
+      requestedTermsVersion !== options.legalVersions.termsVersion ||
+      requestedPrivacyPolicyVersion !== options.legalVersions.privacyPolicyVersion
+    )
+      throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', {
+        termsVersion: 'MISMATCH',
+        privacyPolicyVersion: 'MISMATCH',
+      })
+
     const phoneKey = normalizePhone(phone)
     if (
       !registrationGlobal.allow('all') ||
@@ -41,8 +62,8 @@ export function registerPhoneRegistrationRoutes(
 
     const recordAcceptance = async (userId: string) => {
       const recorded = await options.auth.store.recordRegistrationLegalAcceptance(userId, {
-        termsVersion,
-        privacyPolicyVersion,
+        termsVersion: options.legalVersions!.termsVersion,
+        privacyPolicyVersion: options.legalVersions!.privacyPolicyVersion,
         acceptedAt: now().toISOString(),
       })
       if (!recorded) throw new Error('Registration legal acceptance could not be persisted')
