@@ -236,7 +236,13 @@ export class AuthService {
     const authenticated = await this.identity.authenticate({ email, password: input.password })
     if (!authenticated || authenticated.id !== existing.id) throw new AuthError('INVALID_CREDENTIALS')
 
-    const updated = await this.store.replacePendingPhone(existing.id, normalizePhone(input.phone))
+    const phone = normalizePhone(input.phone)
+    if (phone === existing.phone) {
+      await this.resendPhoneVerification(email)
+      return { user: existing, session: await this.createSession(existing.id, client) }
+    }
+
+    const updated = await this.store.replacePendingPhone(existing.id, phone)
     if (!updated) throw new AuthError('EMAIL_TAKEN')
     await this.sendPhoneVerification(updated, false)
     return { user: updated, session: await this.createSession(updated.id, client) }
