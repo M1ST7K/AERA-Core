@@ -31,6 +31,9 @@ if (config.mode === 'production') {
     ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}),
     ...(config.telegram ? { telegram: config.telegram } : {}),
     ...(phoneVerificationProvider ? { phoneVerificationProvider } : {}),
+    ...(config.registrationLegalVersions
+      ? { registrationLegalVersions: config.registrationLegalVersions }
+      : {}),
   })
   app = ctx.app
 }
