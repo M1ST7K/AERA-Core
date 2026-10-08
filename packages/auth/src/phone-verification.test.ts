@@ -70,6 +70,61 @@ describe('phone verification', () => {
     ).toBe(user.id)
   })
 
+  it('atomically serializes concurrent resends before contacting the provider', async () => {
+    let now = new Date('2026-10-08T10:00:00.000Z')
+    const store = new MemoryAuthStore()
+    let sends = 0
+    let releaseResend!: () => void
+    let signalResendStarted!: () => void
+    const resendGate = new Promise<void>((resolve) => {
+      releaseResend = resolve
+    })
+    const resendStarted = new Promise<void>((resolve) => {
+      signalResendStarted = resolve
+    })
+    const provider: PhoneVerificationProvider = {
+      async sendVerification() {
+        sends += 1
+        if (sends === 2) {
+          signalResendStarted()
+          await resendGate
+        }
+        return { requestId: `gateway-request-${sends}` }
+      },
+      async checkVerification() {
+        return 'invalid'
+      },
+    }
+    const auth = new AuthService(
+      new PasswordIdentityProvider(store, { now: () => now, scrypt: FAST }),
+      store,
+      { now: () => now, registrationOpen: true, phoneVerificationProvider: provider },
+    )
+
+    const { user } = await auth.register(
+      {
+        email: 'race@example.com',
+        phone: '+79991234568',
+        password: 'correct horse battery',
+        displayName: 'Race User',
+      },
+      'website',
+    )
+    expect(sends).toBe(1)
+
+    now = new Date(now.getTime() + 60_001)
+    const first = auth.resendPhoneVerification(user.email)
+    await resendStarted
+    const second = auth.resendPhoneVerification(user.email)
+    await second
+    expect(sends).toBe(2)
+    releaseResend()
+    await first
+
+    expect(sends).toBe(2)
+    expect((await store.getPhoneVerificationChallenge(user.id))?.requestId).toBe('gateway-request-2')
+  })
+
   it('keeps legacy email registration on email verification when no phone is supplied', async () => {
     const store = new MemoryAuthStore()
     let phoneSends = 0
