@@ -30,6 +30,10 @@ export const phoneVerificationState = pgTable(
     requestId: text('request_id'),
     challengeCreatedAt: tstz('challenge_created_at'),
     expiresAt: tstz('expires_at'),
+    /** Immutable first-registration evidence; phone corrections never update these fields. */
+    registrationTermsVersion: text('registration_terms_version'),
+    registrationPrivacyPolicyVersion: text('registration_privacy_policy_version'),
+    registrationLegalAcceptedAt: tstz('registration_legal_accepted_at'),
   },
   (table) => [
     uniqueIndex('phone_verification_state_phone_uq')
