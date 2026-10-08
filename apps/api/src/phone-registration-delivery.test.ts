@@ -11,6 +11,10 @@ const CONFIG: ProductionApiConfig = {
   credentialsKeyBase64: KEY,
   corsOrigins: ['https://aera.example.com'],
   auth: { provider: 'password', registrationOpen: true },
+  registrationLegalVersions: {
+    termsVersion: 'terms-1.0',
+    privacyPolicyVersion: 'privacy-1.0',
+  },
   restEgress: { allowlist: [] },
 }
 
