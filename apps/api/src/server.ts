@@ -93,10 +93,7 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
         },
       })
     })().catch((error: unknown) =>
-      console.error(
-        '[telegram] startup failed:',
-        error instanceof Error ? error.message : error,
-      ),
+      console.error('[telegram] startup failed:', error instanceof Error ? error.message : error),
     )
   }
 })
