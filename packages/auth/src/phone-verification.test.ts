@@ -312,7 +312,7 @@ describe('phone verification', () => {
     )
 
     expect(auth.registrationOpen).toBe(true)
-    const { user, session } = await auth.register(
+    const { session } = await auth.register(
       {
         email: 'legacy@example.com',
         password: 'correct horse battery',
