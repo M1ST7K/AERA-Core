@@ -20,6 +20,8 @@ export const telegramAccounts = pgTable(
     digestEnabled: boolean('digest_enabled').notNull().default(true),
     criticalAlertsEnabled: boolean('critical_alerts_enabled').notNull().default(true),
     isPlatformAdmin: boolean('is_platform_admin').notNull().default(false),
+    lastAlertFingerprint: text('last_alert_fingerprint'),
+    lastDigestDate: text('last_digest_date'),
     linkedAt: tstz('linked_at').notNull().defaultNow(),
     lastSeenAt: tstz('last_seen_at').notNull().defaultNow(),
   },
