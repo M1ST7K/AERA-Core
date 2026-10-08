@@ -28,7 +28,10 @@ import {
 import { createApp } from './app'
 import { ConsoleVerificationMailer, ResendVerificationMailer } from './email'
 import { registerEmailVerificationRoutes } from './email-verification'
-import { registerPhoneRegistrationRoutes } from './phone-registration'
+import {
+  registerPhoneRegistrationRoutes,
+  type RegistrationLegalVersions,
+} from './phone-registration'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
@@ -46,6 +49,7 @@ export type BootstrapOptions = {
   amoTransport?: AmoTransport
   verificationMailer?: VerificationMailer
   phoneVerificationProvider?: PhoneVerificationProvider
+  registrationLegalVersions?: RegistrationLegalVersions
   localVerificationUrl?: string
 }
 
@@ -130,7 +134,15 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
-  if (options.phoneVerificationProvider) registerPhoneRegistrationRoutes(app, { auth, now })
+  if (options.phoneVerificationProvider)
+    registerPhoneRegistrationRoutes(app, {
+      auth,
+      now,
+      legalVersions: options.registrationLegalVersions ?? {
+        termsVersion: 'local',
+        privacyPolicyVersion: 'local',
+      },
+    })
   if (options.telegram) {
     registerTelegramExperience(app, options.telegram)
     registerTelegramRoutes(app, {
@@ -151,6 +163,7 @@ export type ProductionApiConfig = {
   corsOrigins: readonly string[]
   auth: { provider: 'password'; registrationOpen: boolean }
   email?: { provider: 'resend'; apiKey: string; from: string; verifyUrl: string }
+  registrationLegalVersions?: RegistrationLegalVersions
   restEgress: EgressPolicy
 }
 
@@ -220,7 +233,14 @@ export async function bootstrapProductionApi(
     restEgress: config.restEgress,
   })
   registerEmailVerificationRoutes(app, { auth, now })
-  if (options.phoneVerificationProvider) registerPhoneRegistrationRoutes(app, { auth, now })
+  if (options.phoneVerificationProvider)
+    registerPhoneRegistrationRoutes(app, {
+      auth,
+      now,
+      ...(config.registrationLegalVersions
+        ? { legalVersions: config.registrationLegalVersions }
+        : {}),
+    })
 
   let stopTelegramNotifications: (() => void) | undefined
   if (options.telegram) {
