@@ -14,6 +14,8 @@ export const INSIGHT_TYPES = [
   'LEAD_TO_OUTCOME_DROP',
   'OUTCOME_COMPLETION_DROP',
   'CANCELLATION_SPIKE',
+  'COMPLETED_OUTCOMES_DROP',
+  'NEW_INTENTS_DROP',
   'REVENUE_DROP',
   'AVERAGE_VALUE_DROP',
   'SOURCE_QUALITY_GAP',
@@ -90,6 +92,8 @@ function comparisonRule(
     titleKey: string
     nextView: Insight['nextView']
     minCurrent?: number
+    /** Ignore changes measured against a base this small (counts are noisy below it). */
+    minComparison?: number
   },
 ): InsightRule {
   return {
@@ -105,6 +109,7 @@ function comparisonRule(
         options.direction === 'drop' ? delta <= -options.threshold : delta >= options.threshold
       if (!triggered || (options.minCurrent !== undefined && (a.value ?? 0) < options.minCurrent))
         return null
+      if (options.minComparison !== undefined && (b.value ?? 0) < options.minComparison) return null
       return {
         id: `${key}:${current.period.from}`,
         type: key,
@@ -148,6 +153,20 @@ export const INSIGHT_RULES: InsightRule[] = [
     threshold: RELATIVE_DROP,
     titleKey: 'insight.averageValueDrop',
     nextView: 'revenue',
+  }),
+  comparisonRule('COMPLETED_OUTCOMES_DROP', 'completed_outcomes', {
+    direction: 'drop',
+    threshold: 0.2,
+    titleKey: 'insight.completedOutcomesDrop',
+    nextView: 'funnel',
+    minComparison: 10,
+  }),
+  comparisonRule('NEW_INTENTS_DROP', 'new_intents', {
+    direction: 'drop',
+    threshold: 0.2,
+    titleKey: 'insight.newIntentsDrop',
+    nextView: 'funnel',
+    minComparison: 20,
   }),
   comparisonRule('CANCELLATION_SPIKE', 'cancellation_rate', {
     direction: 'rise',

@@ -1,0 +1,29 @@
+# Project skills
+
+| Skill / agent                                                           | Source                                                                                                                                                  | License                                            |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `aera-telegram-bot`                                                     | AERA (this repository)                                                                                                                                  | —                                                  |
+| `tg-rich-messages`, `tg-rich-digest`, `tg-rich-streaming`               | [serejaris/telegram-skills](https://github.com/serejaris/telegram-skills) @ `30353ba` (python tests removed)                                            | MIT, `_licenses/serejaris-telegram-skills.LICENSE` |
+| `telegram-bot`, `telegram-mini-app`, agent `telegram-security-reviewer` | [daniilganiev/telegram-dev](https://github.com/daniilganiev/telegram-dev) @ `9facb10` (skills only; its hooks, TON and payment skills are not vendored) | MIT, `_licenses/daniilganiev-telegram-dev.LICENSE` |
+
+Third-party skills were reviewed before vendoring: their scripts contact only
+`api.telegram.org`, read the bot token from an environment variable, run no shell commands and
+send no data elsewhere. Re-review the diff when updating them.
+
+## everything-claude-code (selected skills)
+
+From [affaan-m/everything-claude-code](https://github.com/affaan-m/everything-claude-code) @ `ef648e0`,
+MIT, `_licenses/affaan-m-everything-claude-code.LICENSE`. Renamed with an `ecc-` prefix so they
+never shadow built-in commands such as `/security-review`; content is otherwise unchanged:
+`ecc-tdd-workflow`, `ecc-verification-loop`, `ecc-security-review`, `ecc-api-design`,
+`ecc-backend-patterns`, `ecc-postgres-patterns`, `ecc-docker-patterns`, `ecc-search-first`.
+
+Deliberately **not** installed:
+
+- the ECC plugin itself: it registers 24 hooks (every tool call, every stop, session memory,
+  cost tracking, an edit gate) that would change agent behaviour in this repository;
+- `security-scan` (needs a global npm package and an Anthropic API key);
+- `coding-standards` (conflicts with the style rules in `AGENTS.md`);
+- the remaining ~280 skills (other stacks or unrelated domains).
+
+Repository rules in `AGENTS.md` and `.ai/rules.md` take precedence over any skill.

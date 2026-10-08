@@ -3,10 +3,12 @@ import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import { loadApiConfig } from './config'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
+import { startTelegramPolling } from './telegram-polling'
 
 const config = loadApiConfig(process.env)
 
 let close: (() => Promise<void>) | undefined
+let stopPolling: (() => Promise<void>) | undefined
 let app
 
 if (config.mode === 'production') {
@@ -36,6 +38,24 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
   if (config.telegram)
     void configureTelegramBot(config.telegram)
       .then(() => configureTelegramExperience(config.telegram!))
+      .then(() => {
+        if (config.telegram?.updateMode !== 'polling' || !app) return
+        const api = app
+        stopPolling = startTelegramPolling({
+          config: config.telegram,
+          // Same route, same secret check, same handlers as a webhook delivery.
+          dispatch: async (update, secret) => {
+            await api.request('/v1/telegram/webhook', {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                'x-telegram-bot-api-secret-token': secret,
+              },
+              body: JSON.stringify(update),
+            })
+          },
+        })
+      })
       .catch((error: unknown) =>
         console.error(
           '[telegram] configuration failed:',
@@ -46,6 +66,7 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
 
 async function shutdown() {
   server.close()
+  if (stopPolling) await stopPolling()
   if (close) await close()
 }
 

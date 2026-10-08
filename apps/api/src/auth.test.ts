@@ -104,6 +104,19 @@ describe('production composition', () => {
     expect(() => loadApiConfig({ ...complete, AERA_REST_EGRESS_ALLOWLIST: '*' })).toThrow(
       ConfigError,
     )
+    const telegram = {
+      ...complete,
+      TELEGRAM_BOT_TOKEN: '123:TEST',
+      TELEGRAM_PUBLIC_BASE_URL: 'https://aera-api.example.com',
+      TELEGRAM_WEBHOOK_SECRET: 'webhook-secret-123456',
+    }
+    expect(loadApiConfig(telegram).telegram?.updateMode).toBe('webhook')
+    expect(
+      loadApiConfig({ ...telegram, TELEGRAM_UPDATE_MODE: 'polling' }).telegram?.updateMode,
+    ).toBe('polling')
+    expect(() => loadApiConfig({ ...telegram, TELEGRAM_UPDATE_MODE: 'push' })).toThrow(
+      /TELEGRAM_UPDATE_MODE/,
+    )
     const allow = loadApiConfig({ ...complete, AERA_REST_EGRESS_ALLOWLIST: 'erp.corp:8443' })
     expect(allow.mode === 'production' && allow.production.restEgress.allowlist).toEqual([
       'erp.corp:8443',
