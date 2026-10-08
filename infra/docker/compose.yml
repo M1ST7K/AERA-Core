@@ -45,6 +45,8 @@ services:
       TELEGRAM_WEBHOOK_SECRET:
       TELEGRAM_ADMIN_IDS:
       TELEGRAM_ADMIN_BOOTSTRAP_CODE:
+      TELEGRAM_GATEWAY_ACCESS_TOKEN:
+      TELEGRAM_GATEWAY_SENDER_USERNAME:
     volumes:
       - aera_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -83,6 +85,8 @@ services:
       TELEGRAM_WEBHOOK_SECRET:
       TELEGRAM_ADMIN_IDS:
       TELEGRAM_ADMIN_BOOTSTRAP_CODE:
+      TELEGRAM_GATEWAY_ACCESS_TOKEN:
+      TELEGRAM_GATEWAY_SENDER_USERNAME:
     command: ['pnpm', 'db:migrate']
     depends_on:
       db:
@@ -135,6 +139,8 @@ services:
       TELEGRAM_WEBHOOK_SECRET:
       TELEGRAM_ADMIN_IDS:
       TELEGRAM_ADMIN_BOOTSTRAP_CODE:
+      TELEGRAM_GATEWAY_ACCESS_TOKEN:
+      TELEGRAM_GATEWAY_SENDER_USERNAME:
     command: ['pnpm', '--filter', '@aera/worker', 'start']
     depends_on:
       migrate:
