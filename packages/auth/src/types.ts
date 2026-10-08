@@ -81,6 +81,14 @@ export interface AuthStore {
   getUser(userId: string): Promise<AuthUser | undefined>
   getPasswordHash(userId: string): Promise<string | undefined>
   /**
+   * Records the first legal versions accepted for a phone registration. The first record wins;
+   * later phone corrections/resends must never rewrite registration evidence.
+   */
+  recordRegistrationLegalAcceptance(
+    userId: string,
+    acceptance: RegistrationLegalAcceptance,
+  ): Promise<boolean>
+  /**
    * Changes the phone only while its ownership is still pending and clears every old challenge.
    * Registration legal acceptance is immutable and must survive this correction.
    * Returns undefined when the account cannot be corrected anymore.
