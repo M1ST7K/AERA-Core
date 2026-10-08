@@ -40,6 +40,11 @@ services:
       AERA_REST_EGRESS_ALLOWLIST:
       AERA_REST_EGRESS_NAT64_PREFIXES:
       AERA_SYNC_INTERVAL_MS:
+      TELEGRAM_BOT_TOKEN:
+      TELEGRAM_PUBLIC_BASE_URL:
+      TELEGRAM_WEBHOOK_SECRET:
+      TELEGRAM_ADMIN_IDS:
+      TELEGRAM_ADMIN_BOOTSTRAP_CODE:
     volumes:
       - aera_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -73,6 +78,11 @@ services:
       AERA_REST_EGRESS_ALLOWLIST:
       AERA_REST_EGRESS_NAT64_PREFIXES:
       AERA_SYNC_INTERVAL_MS:
+      TELEGRAM_BOT_TOKEN:
+      TELEGRAM_PUBLIC_BASE_URL:
+      TELEGRAM_WEBHOOK_SECRET:
+      TELEGRAM_ADMIN_IDS:
+      TELEGRAM_ADMIN_BOOTSTRAP_CODE:
     command: ['pnpm', 'db:migrate']
     depends_on:
       db:
@@ -120,6 +130,11 @@ services:
       AERA_AUTH_PROVIDER:
       AERA_AUTH_REGISTRATION:
       AERA_API_CORS_ORIGINS:
+      TELEGRAM_BOT_TOKEN:
+      TELEGRAM_PUBLIC_BASE_URL:
+      TELEGRAM_WEBHOOK_SECRET:
+      TELEGRAM_ADMIN_IDS:
+      TELEGRAM_ADMIN_BOOTSTRAP_CODE:
     command: ['pnpm', '--filter', '@aera/worker', 'start']
     depends_on:
       migrate:
