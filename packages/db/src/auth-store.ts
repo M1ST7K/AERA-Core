@@ -4,6 +4,7 @@ import {
   type AuthUser,
   type EmailVerificationChallenge,
   type PhoneVerificationChallenge,
+  type RegistrationLegalAcceptance,
   type SessionRotation,
   type StoredSession,
 } from '@aera/auth'
@@ -15,7 +16,29 @@ import * as s from './schema'
 const iso = (value: string): string => new Date(value).toISOString()
 const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
 
-type PhoneState = { phoneNumber: string; verifiedAt: string | null } | undefined
+type PhoneState =
+  | {
+      phoneNumber: string
+      verifiedAt: string | null
+      registrationTermsVersion: string | null
+      registrationPrivacyPolicyVersion: string | null
+      registrationLegalAcceptedAt: string | null
+    }
+  | undefined
+
+function legalAcceptance(phone: PhoneState): RegistrationLegalAcceptance | null {
+  if (
+    !phone?.registrationTermsVersion ||
+    !phone.registrationPrivacyPolicyVersion ||
+    !phone.registrationLegalAcceptedAt
+  )
+    return null
+  return {
+    termsVersion: phone.registrationTermsVersion,
+    privacyPolicyVersion: phone.registrationPrivacyPolicyVersion,
+    acceptedAt: iso(phone.registrationLegalAcceptedAt),
+  }
+}
 
 function toUser(
   row: typeof s.users.$inferSelect,
@@ -28,6 +51,7 @@ function toUser(
     phone: phone?.phoneNumber ?? null,
     displayName: row.displayName,
     createdAt: iso(row.createdAt),
+    registrationLegalAcceptance: legalAcceptance(phone),
     emailVerifiedAt: isoOrNull(emailVerifiedAt),
     phoneVerifiedAt: isoOrNull(phone?.verifiedAt ?? null),
     disabledAt: isoOrNull(row.disabledAt),
@@ -80,6 +104,10 @@ export class DrizzleAuthStore implements AuthStore {
             userId: user.id,
             phoneNumber: user.phone,
             verifiedAt: user.phoneVerifiedAt ?? null,
+            registrationTermsVersion: user.registrationLegalAcceptance?.termsVersion ?? null,
+            registrationPrivacyPolicyVersion:
+              user.registrationLegalAcceptance?.privacyPolicyVersion ?? null,
+            registrationLegalAcceptedAt: user.registrationLegalAcceptance?.acceptedAt ?? null,
           })
         }
       })
@@ -111,6 +139,10 @@ export class DrizzleAuthStore implements AuthStore {
           userId: user.id,
           phoneNumber: user.phone,
           verifiedAt: user.phoneVerifiedAt ?? null,
+          registrationTermsVersion: user.registrationLegalAcceptance?.termsVersion ?? null,
+          registrationPrivacyPolicyVersion:
+            user.registrationLegalAcceptance?.privacyPolicyVersion ?? null,
+          registrationLegalAcceptedAt: user.registrationLegalAcceptance?.acceptedAt ?? null,
         })
         .onConflictDoNothing()
     }
@@ -127,6 +159,9 @@ export class DrizzleAuthStore implements AuthStore {
         .select({
           phoneNumber: phoneVerificationState.phoneNumber,
           verifiedAt: phoneVerificationState.verifiedAt,
+          registrationTermsVersion: phoneVerificationState.registrationTermsVersion,
+          registrationPrivacyPolicyVersion: phoneVerificationState.registrationPrivacyPolicyVersion,
+          registrationLegalAcceptedAt: phoneVerificationState.registrationLegalAcceptedAt,
         })
         .from(phoneVerificationState)
         .where(eq(phoneVerificationState.userId, row.id))
@@ -152,6 +187,34 @@ export class DrizzleAuthStore implements AuthStore {
       .where(eq(s.passwordCredentials.userId, userId))
       .limit(1)
     return row?.hash
+  }
+
+  async recordRegistrationLegalAcceptance(
+    userId: string,
+    acceptance: RegistrationLegalAcceptance,
+  ): Promise<boolean> {
+    const rows = await this.db
+      .update(phoneVerificationState)
+      .set({
+        registrationTermsVersion: acceptance.termsVersion,
+        registrationPrivacyPolicyVersion: acceptance.privacyPolicyVersion,
+        registrationLegalAcceptedAt: acceptance.acceptedAt,
+      })
+      .where(
+        and(
+          eq(phoneVerificationState.userId, userId),
+          isNull(phoneVerificationState.registrationLegalAcceptedAt),
+        ),
+      )
+      .returning({ userId: phoneVerificationState.userId })
+    if (rows.length === 1) return true
+
+    const [existing] = await this.db
+      .select({ acceptedAt: phoneVerificationState.registrationLegalAcceptedAt })
+      .from(phoneVerificationState)
+      .where(eq(phoneVerificationState.userId, userId))
+      .limit(1)
+    return Boolean(existing?.acceptedAt)
   }
 
   async replacePendingPhone(userId: string, phone: string): Promise<AuthUser | undefined> {
