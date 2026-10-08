@@ -116,9 +116,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 12
-    networks:
-      - aera
-      - telegram-egress
+    networks: [aera]
 
   worker:
     <<: *app-hardening
@@ -156,8 +154,6 @@ services:
 
 networks:
   aera:
-    driver: bridge
-  telegram-egress:
     driver: bridge
     enable_ipv6: true
     ipam:
