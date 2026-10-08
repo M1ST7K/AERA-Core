@@ -28,7 +28,7 @@ export function registerPhoneRegistrationRoutes(
     )
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
 
-    const { user, session } = await options.auth.register(
+    const { user, session } = await options.auth.registerPhone(
       {
         email,
         phone: phoneKey,
