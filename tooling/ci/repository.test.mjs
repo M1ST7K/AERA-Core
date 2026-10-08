@@ -26,6 +26,7 @@ test('repository root contains only owned entries', () => {
     '.git',
     '.github',
     '.ai',
+    '.claude',
     '.cursor',
     '.vscode',
     '.local',

@@ -7,3 +7,11 @@ apps/desktop/src-tauri/gen
 packages/db/migrations/meta
 # Owner-authored planning sources; preserved byte-for-byte.
 docs/product/PRICING.md
+# Vendored third-party skills; preserved byte-for-byte (see .claude/skills/README.md).
+.claude/skills/tg-rich-messages
+.claude/skills/tg-rich-digest
+.claude/skills/tg-rich-streaming
+.claude/skills/telegram-bot
+.claude/skills/telegram-mini-app
+.claude/skills/_licenses
+.claude/agents/telegram-security-reviewer.md
