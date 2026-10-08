@@ -57,9 +57,9 @@ beforeAll(async () => {
 afterAll(async () => pg.close())
 
 describe('email verification HTTP flow', () => {
-  it('fails before opening the production database when verification email is not configured', async () => {
+  it('fails before opening the production database when no verification transport is configured', async () => {
     await expect(bootstrapProductionApi(CONFIG)).rejects.toThrow(
-      'Production email verification transport is required',
+      'Production verification transport is required',
     )
   })
 
