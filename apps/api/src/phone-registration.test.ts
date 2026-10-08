@@ -13,6 +13,11 @@ const CONFIG: ProductionApiConfig = {
   auth: { provider: 'password', registrationOpen: true },
   restEgress: { allowlist: [] },
 }
+const LEGAL = {
+  legalAccepted: true,
+  termsVersion: 'terms-1.0',
+  privacyPolicyVersion: 'privacy-1.0',
+} as const
 
 let clock = new Date('2026-10-08T18:00:00.000Z')
 const now = () => clock
@@ -49,6 +54,22 @@ async function call<T>(method: string, path: string, body?: unknown) {
   return { status: response.status, body: (text ? JSON.parse(text) : null) as T, text }
 }
 
+function registrationBody(
+  email: string,
+  phone: string,
+  password = 'long enough password',
+  versions: { termsVersion: string; privacyPolicyVersion: string } = LEGAL,
+) {
+  return {
+    email,
+    phone,
+    password,
+    displayName: email.split('@')[0],
+    legalAccepted: true,
+    ...versions,
+  }
+}
+
 beforeAll(async () => {
   pg = await createPgliteDb()
   api = await bootstrapProductionApi(CONFIG, {
@@ -62,28 +83,36 @@ beforeAll(async () => {
 afterAll(async () => pg.close())
 
 describe('phone registration HTTP flow', () => {
-  it('registers without exposing a session or provider request id, then verifies and logs in', async () => {
+  it('records legal versions, exposes no session/provider id, then verifies and logs in', async () => {
+    const acceptedAt = clock.toISOString()
     const registered = await call<{
       user: { id: string; email: string; displayName: string }
       verificationRequired: boolean
-    }>('POST', '/auth/phone-registration/register', {
-      email: 'phone-http@example.com',
-      phone: '+79991234567',
-      password: 'long enough password',
-      displayName: 'Phone HTTP',
-    })
+    }>(
+      'POST',
+      '/auth/phone-registration/register',
+      registrationBody('phone-http@example.com', '+79991234567'),
+    )
 
     expect(registered.status).toBe(201)
     expect(registered.body).toEqual({
       user: expect.objectContaining({
         email: 'phone-http@example.com',
-        displayName: 'Phone HTTP',
+        displayName: 'phone-http',
       }),
       verificationRequired: true,
     })
     expect(registered.text).not.toContain('accessToken')
     expect(registered.text).not.toContain('refreshToken')
     expect(registered.text).not.toContain('requestId')
+    expect(registered.text).not.toContain('termsVersion')
+
+    const stored = await api.auth.store.findUserByEmail('phone-http@example.com')
+    expect(stored?.registrationLegalAcceptance).toEqual({
+      termsVersion: LEGAL.termsVersion,
+      privacyPolicyVersion: LEGAL.privacyPolicyVersion,
+      acceptedAt,
+    })
 
     const blocked = await call<ApiErrorDto>('POST', '/auth/login', {
       email: 'phone-http@example.com',
@@ -104,11 +133,8 @@ describe('phone registration HTTP flow', () => {
       '/auth/phone-registration/verify',
       { email: 'phone-http@example.com', code: '123456' },
     )
-    expect(verified).toEqual({
-      status: 200,
-      body: { verified: true, email: 'phone-http@example.com' },
-      text: JSON.stringify({ verified: true, email: 'phone-http@example.com' }),
-    })
+    expect(verified.status).toBe(200)
+    expect(verified.body).toEqual({ verified: true, email: 'phone-http@example.com' })
 
     const login = await call<AuthSessionDto>('POST', '/auth/login', {
       email: 'phone-http@example.com',
@@ -118,32 +144,91 @@ describe('phone registration HTTP flow', () => {
     expect(login.body.user.email).toBe('phone-http@example.com')
   })
 
-  it('does not reveal a pending account when recovery password is wrong', async () => {
-    await call('POST', '/auth/phone-registration/register', {
-      email: 'pending-private@example.com',
-      phone: '+79991234568',
+  it('requires explicit legal acceptance metadata on the public registration route', async () => {
+    const missing = await call<ApiErrorDto>('POST', '/auth/phone-registration/register', {
+      email: 'no-legal@example.com',
+      phone: '+79991234571',
       password: 'long enough password',
-      displayName: 'Pending Private',
+      displayName: 'No Legal',
+    })
+    expect(missing.status).toBe(400)
+    expect(missing.body.error.code).toBe('INVALID_BODY')
+  })
+
+  it('does not verify an internally-created phone account until legal acceptance is recorded', async () => {
+    const internal = await api.auth.registerPhone(
+      {
+        email: 'no-acceptance@example.com',
+        phone: '+79991234572',
+        password: 'long enough password',
+        displayName: 'No Acceptance',
+      },
+      'internal-test',
+    )
+    await api.auth.logout({
+      accessToken: internal.session.accessToken,
+      refreshToken: internal.session.refreshToken,
     })
 
-    const correction = await call<ApiErrorDto>('POST', '/auth/phone-registration/register', {
-      email: 'pending-private@example.com',
-      phone: '+79991234569',
-      password: 'wrong password!!',
-      displayName: 'Pending Private',
+    const verify = await call<ApiErrorDto>('POST', '/auth/phone-registration/verify', {
+      email: 'no-acceptance@example.com',
+      code: '123456',
     })
+    expect(verify.status).toBe(400)
+    expect(verify.body.error.code).toBe('INVALID_PHONE_CODE')
+  })
+
+  it('keeps first legal acceptance immutable when a pending phone is corrected', async () => {
+    const acceptedAt = clock.toISOString()
+    await call(
+      'POST',
+      '/auth/phone-registration/register',
+      registrationBody('acceptance@example.com', '+79991234573'),
+    )
+    clock = new Date(clock.getTime() + 61_000)
+
+    const corrected = await call(
+      'POST',
+      '/auth/phone-registration/register',
+      registrationBody('acceptance@example.com', '+79991234574', 'long enough password', {
+        termsVersion: 'terms-2.0',
+        privacyPolicyVersion: 'privacy-2.0',
+      }),
+    )
+    expect(corrected.status).toBe(201)
+
+    const stored = await api.auth.store.findUserByEmail('acceptance@example.com')
+    expect(stored?.phone).toBe('+79991234574')
+    expect(stored?.registrationLegalAcceptance).toEqual({
+      termsVersion: LEGAL.termsVersion,
+      privacyPolicyVersion: LEGAL.privacyPolicyVersion,
+      acceptedAt,
+    })
+  })
+
+  it('does not reveal a pending account when recovery password is wrong', async () => {
+    await call(
+      'POST',
+      '/auth/phone-registration/register',
+      registrationBody('pending-private@example.com', '+79991234568'),
+    )
+
+    const correction = await call<ApiErrorDto>(
+      'POST',
+      '/auth/phone-registration/register',
+      registrationBody('pending-private@example.com', '+79991234569', 'wrong password!!'),
+    )
     expect(correction.status).toBe(400)
     expect(correction.body.error.code).toBe('REGISTRATION_FAILED')
     expect(correction.text).not.toContain('INVALID_CREDENTIALS')
   })
 
   it('keeps resend enumeration-safe even when the Gateway delivery call fails', async () => {
-    await call('POST', '/auth/phone-registration/register', {
-      email: 'resend-phone@example.com',
-      phone: '+79991234570',
-      password: 'long enough password',
-      displayName: 'Resend Phone',
-    })
+    await call(
+      'POST',
+      '/auth/phone-registration/register',
+      registrationBody('resend-phone@example.com', '+79991234570'),
+    )
     clock = new Date(clock.getTime() + 61_000)
     failSend = true
     try {
