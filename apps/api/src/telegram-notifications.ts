@@ -2,6 +2,10 @@ import type { TelegramStore } from '@aera/db'
 import type { TenantStore } from '@aera/ingestion'
 import { analyzeWorkspace, defaultPeriods, selectHomeKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
+import { composeDigest, composeSignalAlert, escapeHtml } from './telegram-text'
+
+/** Daily digest and alert window: the last 7 days against the 7 days before. */
+const WINDOW_DAYS = 7
 
 export type TelegramDeliveryState = {
   lastAlertFingerprint: string | null
@@ -20,40 +24,6 @@ type SchedulerOptions = {
   config: TelegramRuntimeConfig
   now?: () => Date
   intervalMs?: number
-}
-
-const escapeHtml = (value: unknown) =>
-  String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-
-const metricName: Record<string, string> = {
-  verified_paid_revenue: 'Подтверждённая выручка',
-  expected_revenue: 'Ожидаемая выручка',
-  completed_outcomes: 'Завершено',
-  lead_to_completed_rate: 'Конверсия',
-  revenue_attribution_coverage: 'Атрибуция выручки',
-  avg_verified_revenue_per_completed: 'Средний чек',
-  cancellation_rate: 'Отмены',
-  new_intents: 'Новые обращения',
-}
-
-function formatMetric(metric: {
-  key: string
-  value: number | null
-  unit: string
-  currency?: string
-}) {
-  if (metric.value === null) return '—'
-  if (metric.unit === 'money')
-    return new Intl.NumberFormat('ru-RU', {
-      style: 'currency',
-      currency: metric.currency ?? 'RUB',
-      maximumFractionDigits: 0,
-    }).format(metric.value)
-  if (metric.unit === 'ratio') return `${Math.round(metric.value * 100)}%`
-  return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(metric.value)
 }
 
 function localDateHour(date: Date, timeZone: string) {
@@ -86,8 +56,8 @@ async function send(config: TelegramRuntimeConfig, chatId: string, text: string)
         inline_keyboard: [
           [
             {
-              text: 'Открыть AERA',
-              web_app: { url: `${config.publicBaseUrl}/v1/telegram/app` },
+              text: 'Разобрать в AERA',
+              web_app: { url: `${config.publicBaseUrl}/v1/telegram/app?tab=insights` },
             },
           ],
         ],
@@ -139,26 +109,51 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
           const workspace = await repo.getWorkspace()
           const state = await getState(account.telegramUserId)
 
+          const analysis = await analyzeWorkspace(repo, {
+            ...defaultPeriods(at, Math.min(WINDOW_DAYS, workspace.entitlements.historyDays)),
+            now: at,
+          })
+
           if (account.criticalAlertsEnabled) {
-            const [issues, connections] = await Promise.all([
-              repo.listDataQualityIssues(),
-              repo.listConnections(),
-            ])
+            const issues = await repo.listDataQualityIssues()
             const severe = issues
               .filter((issue) => issue.severity === 'critical' || issue.severity === 'high')
               .map((issue) => issue.id)
-            const broken = connections
+            const broken = analysis.connections
               .filter((connection) =>
                 ['action_required', 'rate_limited'].includes(connection.health.status),
               )
               .map((connection) => `${connection.id}:${connection.health.status}`)
-            const fingerprint = [...severe, ...broken].sort().join('|') || null
+            // Business signals are keyed by type and local day, so a persisting change is
+            // reported once a day rather than on every sweep.
+            const local = localDateHour(at, workspace.timezone)
+            const signals = analysis.insights.filter((insight) => insight.severity === 'critical')
+            const keys = [
+              ...severe,
+              ...broken,
+              ...signals.map((insight) => `signal:${insight.type}:${local.date}`),
+            ].sort()
+            const fingerprint = keys.join('|') || null
             if (fingerprint && fingerprint !== state.lastAlertFingerprint) {
-              await send(
-                options.config,
-                account.telegramUserId,
-                `<b>⚠️ AERA обнаружила проблему</b>\n\nWorkspace: ${escapeHtml(workspace.name)}\nКритичных/высоких проблем данных: <b>${severe.length}</b>\nИнтеграций, требующих внимания: <b>${broken.length}</b>\n\nОткройте AERA, чтобы посмотреть детали.`,
+              const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
+              const fresh = signals.filter(
+                (insight) => !known.has(`signal:${insight.type}:${local.date}`),
               )
+              const dataProblem =
+                (severe.length > 0 || broken.length > 0) &&
+                [...severe, ...broken].some((key) => !known.has(key))
+              if (fresh.length > 0)
+                await send(
+                  options.config,
+                  account.telegramUserId,
+                  composeSignalAlert(workspace.name, fresh),
+                )
+              if (dataProblem)
+                await send(
+                  options.config,
+                  account.telegramUserId,
+                  `<b>⚠️ Проблема с данными · ${escapeHtml(workspace.name)}</b>\n\nКритичных и высоких проблем данных: <b>${severe.length}</b>\nИнтеграций, требующих внимания: <b>${broken.length}</b>\n\nПока проблема не устранена, затронутые показатели могут быть неполными.`,
+                )
               await setState(
                 account.telegramUserId,
                 { lastAlertFingerprint: fingerprint },
@@ -176,18 +171,13 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
           if (account.digestEnabled) {
             const local = localDateHour(at, workspace.timezone)
             if (local.hour === 9 && state.lastDigestDate !== local.date) {
-              const analysis = await analyzeWorkspace(repo, {
-                ...defaultPeriods(at, 30),
-                now: at,
-              })
-              const lines = selectHomeKpis(analysis.connections).map((key) => {
-                const metric = analysis.current.metrics[key]
-                return `• <b>${escapeHtml(metricName[key] ?? key)}</b>: ${escapeHtml(formatMetric(metric))}`
-              })
               await send(
                 options.config,
                 account.telegramUserId,
-                `<b>Доброе утро · ${escapeHtml(workspace.name)}</b>\n\n${lines.join('\n') || 'Пока недостаточно данных для сводки.'}\n\n<i>Сводка AERA за последние 30 дней.</i>`,
+                composeDigest(analysis, {
+                  kpis: selectHomeKpis(analysis.connections),
+                  periodLabel: 'Последние 7 дней по сравнению с предыдущими 7',
+                }),
               )
               await setState(
                 account.telegramUserId,

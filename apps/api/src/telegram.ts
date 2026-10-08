@@ -3,12 +3,21 @@ import type { AuthService } from '@aera/auth'
 import type { TelegramAccount, TelegramStore } from '@aera/db'
 import { roleAllows, type WorkspaceRole } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
-import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
+import { analyzeWorkspace, defaultPeriods, selectHomeKpis } from '@aera/semantic-layer'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { metricsDto, insightDtos, connectionDto, latestJobs, sourceRowDto } from './present'
 import { parsePeriods } from './period'
 import type { ApiApp } from './app'
 import { telegramMiniAppHtml } from './telegram-miniapp'
+import {
+  answerChanges,
+  answerMetric,
+  composeInsightList,
+  composeSources,
+  composeSummary,
+  interpretQuestion,
+  QUESTION_HELP,
+} from './telegram-text'
 
 export type TelegramRuntimeConfig = {
   botToken: string
@@ -128,7 +137,7 @@ function mainKeyboard(config: TelegramRuntimeConfig): InlineKeyboard {
       [{ text: 'Открыть AERA', web_app: { url: appUrl(config) } }],
       [
         { text: 'Сводка', callback_data: 'summary' },
-        { text: 'Инсайты', callback_data: 'insights' },
+        { text: 'Что изменилось', callback_data: 'insights' },
       ],
       [
         { text: 'Источники', callback_data: 'sources' },
@@ -138,29 +147,11 @@ function mainKeyboard(config: TelegramRuntimeConfig): InlineKeyboard {
   }
 }
 
-const metricName: Record<string, string> = {
-  customers: 'Клиенты',
-  new_intents: 'Новые лиды',
-  completed_outcomes: 'Завершено',
-  lead_to_completed_rate: 'Конверсия',
-  expected_revenue: 'Ожидаемая выручка',
-  verified_paid_revenue: 'Оплаченная выручка',
-  repeat_customer_rate: 'Повторные клиенты',
-  revenue_attribution_coverage: 'Атрибуция выручки',
-}
-
-function formatMetric(metric: {
-  key: string
-  value: number | null
-  unit: string
-  currency?: string
-}) {
-  if (metric.value === null) return `${metricName[metric.key] ?? metric.key}: —`
-  const name = metricName[metric.key] ?? metric.key
-  if (metric.unit === 'money')
-    return `${name}: ${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(metric.value)} ${metric.currency ?? '₽'}`
-  if (metric.unit === 'ratio') return `${name}: ${(metric.value * 100).toFixed(1)}%`
-  return `${name}: ${new Intl.NumberFormat('ru-RU').format(metric.value)}`
+/** Bot answers use rolling windows (7 days by default), bounded by the history entitlement. */
+async function windowAnalysis(repo: WorkspaceRepository, now: Date, days: number) {
+  const workspace = await repo.getWorkspace()
+  const span = Math.max(1, Math.min(days, workspace.entitlements.historyDays))
+  return analyzeWorkspace(repo, { ...defaultPeriods(now, span), now })
 }
 
 async function telegramAnalysis(repo: WorkspaceRepository, now: Date) {
@@ -565,39 +556,12 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           return c.json({ ok: true })
         }
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
-        const analysis = await telegramAnalysis(repo, now())
-        if (query.data === 'summary') {
-          const lines = metricsDto(analysis, selectHomeKpis(analysis.connections))
-            .slice(0, 5)
-            .map(formatMetric)
-          await bot.sendMessage(
-            query.message.chat.id,
-            `<b>${escapeHtml(analysis.workspace.name)}</b>\n\n${lines.map(escapeHtml).join('\n')}`,
-            mainKeyboard(options.config),
-          )
-        } else if (query.data === 'insights') {
-          const insights = insightDtos(analysis).slice(0, 5)
-          const text = insights.length
-            ? insights.map((x, i) => `${i + 1}. ${escapeHtml(x.titleKey)}`).join('\n')
-            : 'Новых существенных инсайтов сейчас нет.'
-          await bot.sendMessage(
-            query.message.chat.id,
-            `<b>Инсайты AERA</b>\n\n${text}`,
-            mainKeyboard(options.config),
-          )
-        } else if (query.data === 'sources') {
-          const connections = await repo.listConnections()
-          const text =
-            connections
-              .filter((x) => x.health.status !== 'disconnected')
-              .map((x) => `• ${escapeHtml(x.displayName)} — ${escapeHtml(x.health.status)}`)
-              .join('\n') || 'Источники пока не подключены.'
-          await bot.sendMessage(
-            query.message.chat.id,
-            `<b>Источники данных</b>\n\n${text}`,
-            mainKeyboard(options.config),
-          )
-        }
+        let reply: string | null = null
+        if (query.data === 'summary') reply = composeSummary(await windowAnalysis(repo, now(), 7))
+        else if (query.data === 'insights')
+          reply = composeInsightList(await windowAnalysis(repo, now(), 7))
+        else if (query.data === 'sources') reply = composeSources(await repo.listConnections())
+        if (reply) await bot.sendMessage(query.message.chat.id, reply, mainKeyboard(options.config))
         return c.json({ ok: true })
       }
 
@@ -712,13 +676,9 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         await bot.sendMessage(message.chat.id, body, mainKeyboard(options.config))
       } else if (command === '/summary' && resolved) {
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
-        const analysis = await telegramAnalysis(repo, now())
-        const lines = metricsDto(analysis, selectHomeKpis(analysis.connections))
-          .slice(0, 5)
-          .map(formatMetric)
         await bot.sendMessage(
           message.chat.id,
-          `<b>${escapeHtml(analysis.workspace.name)}</b>\n\n${lines.map(escapeHtml).join('\n')}`,
+          composeSummary(await windowAnalysis(repo, now(), 7)),
           mainKeyboard(options.config),
         )
       } else if (command === '/support') {
@@ -742,12 +702,24 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           'Чтобы пользоваться AERA в Telegram, сначала свяжите аккаунт.',
           mainKeyboard(options.config),
         )
-      } else {
+      } else if (text.startsWith('/')) {
         await bot.sendMessage(
           message.chat.id,
           'Откройте AERA или выберите быстрый раздел ниже.',
           mainKeyboard(options.config),
         )
+      } else {
+        // Plain text is a question about the business. Numbers come from the semantic layer.
+        const intent = interpretQuestion(text.slice(0, 500))
+        const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
+        const reply = !intent
+          ? QUESTION_HELP
+          : intent.kind === 'sources'
+            ? composeSources(await repo.listConnections())
+            : intent.kind === 'changes'
+              ? answerChanges(await windowAnalysis(repo, now(), intent.days), intent.periodLabel)
+              : answerMetric(await windowAnalysis(repo, now(), intent.days), intent)
+        await bot.sendMessage(message.chat.id, reply, mainKeyboard(options.config))
       }
     } catch (error) {
       console.error(

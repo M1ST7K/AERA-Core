@@ -1,0 +1,129 @@
+import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import { analyzeWorkspace, defaultPeriods, selectHomeKpis } from '@aera/semantic-layer'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { bootstrapDemoApi } from './bootstrap'
+import {
+  answerChanges,
+  answerMetric,
+  composeDigest,
+  composeSignalAlert,
+  composeSources,
+  describeInsight,
+  formatChange,
+  formatValue,
+  interpretQuestion,
+} from './telegram-text'
+
+type Analysis = Awaited<ReturnType<typeof analyzeWorkspace>>
+let analysis: Analysis
+
+beforeAll(async () => {
+  const now = new Date()
+  const api = await bootstrapDemoApi({ now: () => now })
+  const repo = await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+  analysis = await analyzeWorkspace(repo, { ...defaultPeriods(now, 30), now })
+})
+
+describe('telegram: formatting', () => {
+  it('formats money from minor units', () => {
+    expect(formatValue({ value: 138_370_000, unit: 'money', currency: 'RUB' })).toBe('1,4 млн ₽')
+    expect(formatValue({ value: 4_850_000, unit: 'money', currency: 'RUB' })).toMatch(/^48\s500 ₽$/)
+    expect(formatValue({ value: null, unit: 'money', currency: 'RUB' })).toBe('—')
+    expect(formatValue({ value: 0.511, unit: 'ratio' })).toBe('51,1%')
+  })
+
+  it('shows ratio changes in percentage points and counts relatively', () => {
+    expect(formatChange({ value: 0.31, unit: 'ratio' }, { value: 0.4 })).toBe('−9 п.п.')
+    expect(formatChange({ value: 88, unit: 'count' }, { value: 100 })).toBe('−12%')
+    expect(formatChange({ value: 5, unit: 'count' }, { value: 0 })).toBeNull()
+    expect(formatChange({ value: 5, unit: 'count' }, { value: null })).toBeNull()
+  })
+})
+
+describe('telegram: questions', () => {
+  it.each([
+    ['Сколько сделок за месяц?', 'completed_outcomes', 30],
+    ['что с конверсией', 'lead_to_completed_rate', 7],
+    ['Выручка за 14 дней', 'verified_paid_revenue', 14],
+    ['сколько заявок вчера', 'new_intents', 1],
+    ['какой средний чек за квартал', 'avg_verified_revenue_per_completed', 90],
+    ['сколько проигранных сделок', 'lost_outcomes', 7],
+  ])('%s → %s for %i days', (text, metric, days) => {
+    expect(interpretQuestion(text)).toMatchObject({ kind: 'metric', metric, days })
+  })
+
+  it('routes "what changed" and data-source questions', () => {
+    expect(interpretQuestion('Что изменилось за неделю?')).toMatchObject({
+      kind: 'changes',
+      days: 7,
+    })
+    expect(interpretQuestion('почему упали продажи')).toMatchObject({ kind: 'changes' })
+    expect(interpretQuestion('amoCRM синхронизируется?')).toEqual({ kind: 'sources' })
+  })
+
+  it('admits what it does not understand instead of guessing', () => {
+    expect(interpretQuestion('расскажи анекдот')).toBeNull()
+  })
+
+  it('answers with the number, its change, how it is calculated and trust', () => {
+    const intent = interpretQuestion('сколько сделок за месяц')!
+    if (intent.kind !== 'metric') throw new Error('expected metric intent')
+    const reply = answerMetric(analysis, intent)
+    expect(reply).toContain('Завершённые сделки за 30 дней')
+    expect(reply).toContain('Как посчитано:')
+    expect(reply).toContain('Надёжность:')
+  })
+
+  it('says why a number is unavailable', () => {
+    const unavailable = {
+      ...analysis,
+      current: {
+        ...analysis.current,
+        metrics: {
+          ...analysis.current.metrics,
+          cancellation_rate: {
+            ...analysis.current.metrics.cancellation_rate,
+            value: null,
+            availability: 'unavailable' as const,
+            unavailableReason: 'AWAITING_FIRST_SYNC' as const,
+          },
+        },
+      },
+    }
+    const reply = answerMetric(unavailable, {
+      kind: 'metric',
+      metric: 'cancellation_rate',
+      days: 7,
+      periodLabel: 'за 7 дней',
+    })
+    expect(reply).toContain('Не могу ответить: ждём первую синхронизацию.')
+  })
+})
+
+describe('telegram: digest and alerts', () => {
+  it('leads with what changed, then numbers, then data state', () => {
+    const text = composeDigest(analysis, {
+      kpis: selectHomeKpis(analysis.connections),
+      periodLabel: 'Последние 30 дней',
+    })
+    const order = ['<b>Главное</b>', '<b>Показатели</b>']
+    expect(text.indexOf(order[0]!)).toBeLessThan(text.indexOf(order[1]!))
+    expect(text).not.toMatch(/insight\.[a-zA-Z]/)
+    expect(text).not.toMatch(/\b(healthy|action_required|rate_limited)\b/)
+  })
+
+  it('never prints raw message keys or statuses', () => {
+    expect(answerChanges(analysis, 'за 30 дней')).not.toMatch(/insight\.[a-zA-Z]/)
+    expect(composeSources(analysis.connections)).not.toMatch(/\b(healthy|degraded|syncing)\b/)
+  })
+
+  it('escapes provider-controlled text', () => {
+    const insight = {
+      ...analysis.insights[0]!,
+      type: 'SOURCE_QUALITY_GAP' as const,
+      params: { channel: '<script>', rate: 10, overall: 40 },
+    }
+    expect(describeInsight(insight)).toContain('&lt;script&gt;')
+    expect(composeSignalAlert('A & B', [insight])).toContain('A &amp; B')
+  })
+})

@@ -168,6 +168,8 @@ export const ru = {
   'insight.completionDrop': 'Доля завершённых сделок снизилась на {percent}%',
   'insight.averageValueDrop': 'Средний чек снизился на {percent}%',
   'insight.cancellationSpike': 'Доля отмен выросла на {percent}%',
+  'insight.completedOutcomesDrop': 'Завершённых сделок стало меньше на {percent}%',
+  'insight.newIntentsDrop': 'Новых обращений стало меньше на {percent}%',
   'insight.sourceQualityGap':
     'Канал «{channel}» конвертирует хуже среднего: {rate}% против {overall}%',
   'insight.attributionCoverageLow': 'Источник известен только для {percent}% выручки',
