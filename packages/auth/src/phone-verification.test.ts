@@ -228,6 +228,62 @@ describe('phone verification', () => {
     expect((await store.getPhoneVerificationChallenge(user.id))?.requestId).toBe('gateway-request-2')
   })
 
+  it('does not restore challenge state when verification wins an in-flight resend race', async () => {
+    let now = new Date('2026-10-08T12:00:00.000Z')
+    const store = new MemoryAuthStore()
+    let sends = 0
+    let releaseResend!: () => void
+    let signalResendStarted!: () => void
+    const resendGate = new Promise<void>((resolve) => {
+      releaseResend = resolve
+    })
+    const resendStarted = new Promise<void>((resolve) => {
+      signalResendStarted = resolve
+    })
+    const provider: PhoneVerificationProvider = {
+      async sendVerification() {
+        sends += 1
+        if (sends === 2) {
+          signalResendStarted()
+          await resendGate
+          return { requestId: 'replacement-after-verify' }
+        }
+        return { requestId: 'original-before-verify' }
+      },
+      async checkVerification({ requestId, code }) {
+        return requestId === 'original-before-verify' && code === '123456' ? 'valid' : 'invalid'
+      },
+    }
+    const auth = new AuthService(
+      new PasswordIdentityProvider(store, { now: () => now, scrypt: FAST }),
+      store,
+      { now: () => now, registrationOpen: true, phoneVerificationProvider: provider },
+    )
+
+    const { user } = await auth.register(
+      {
+        email: 'verify-wins@example.com',
+        phone: '+79991234571',
+        password: 'correct horse battery',
+        displayName: 'Verify Wins',
+      },
+      'website',
+    )
+    now = new Date(now.getTime() + 60_001)
+
+    const resend = auth.resendPhoneVerification(user.email)
+    await resendStarted
+    const verified = await auth.verifyPhone(user.email, '123456')
+    expect(verified.phoneVerifiedAt).toBeTruthy()
+    expect(await store.getPhoneVerificationChallenge(user.id)).toBeUndefined()
+
+    releaseResend()
+    await resend
+    expect(sends).toBe(2)
+    expect((await store.getUser(user.id))?.phoneVerifiedAt).toBeTruthy()
+    expect(await store.getPhoneVerificationChallenge(user.id)).toBeUndefined()
+  })
+
   it('keeps legacy email registration on email verification when no phone is supplied', async () => {
     const store = new MemoryAuthStore()
     let phoneSends = 0
