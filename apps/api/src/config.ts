@@ -98,6 +98,10 @@ function phoneGatewayConfig(env: Env): PhoneGatewayConfig | undefined {
       )
     return undefined
   }
+  if (!TELEGRAM_SECRET.test(accessToken))
+    throw new ConfigError(
+      'TELEGRAM_GATEWAY_ACCESS_TOKEN must be 16-256 letters, digits, underscores or hyphens',
+    )
   const senderUsername = rawSender?.replace(/^@/, '')
   if (senderUsername && !TELEGRAM_USERNAME.test(senderUsername))
     throw new ConfigError(
