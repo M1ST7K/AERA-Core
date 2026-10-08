@@ -76,8 +76,11 @@ export interface AuthStore {
   /** Atomically consumes a live token and marks the email verified. */
   consumeEmailVerificationChallenge(tokenHash: string, at: string): Promise<AuthUser | undefined>
 
-  /** Stores the current provider request for this user's phone verification. */
-  putPhoneVerificationChallenge(challenge: PhoneVerificationChallenge): Promise<void>
+  /**
+   * Stores the provider request only while this user's phone is still unverified.
+   * Returns false when verification won a race with an in-flight send.
+   */
+  putPhoneVerificationChallenge(challenge: PhoneVerificationChallenge): Promise<boolean>
   getPhoneVerificationChallenge(userId: string): Promise<PhoneVerificationChallenge | undefined>
   /**
    * Atomically claims a resend slot when no send happened after `notAfter`.
