@@ -3,6 +3,12 @@ import type { Hono } from 'hono'
 import { clientLabel, HttpError, jsonObject, stringField, type Env } from './http'
 import { RateLimiter } from './rate-limit'
 
+function requiredVersion(body: Record<string, unknown>, key: string): string {
+  const value = stringField(body, key, { max: 64 })!.trim()
+  if (!value) throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', { [key]: 'INVALID' })
+  return value
+}
+
 export function registerPhoneRegistrationRoutes(
   app: Hono<Env>,
   options: { auth: AuthService; now?: () => Date },
@@ -20,6 +26,10 @@ export function registerPhoneRegistrationRoutes(
     const body = await jsonObject(c)
     const email = stringField(body, 'email', { max: 254 })!
     const phone = stringField(body, 'phone', { max: 16 })!
+    if (body['legalAccepted'] !== true)
+      throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', { legalAccepted: 'REQUIRED' })
+    const termsVersion = requiredVersion(body, 'termsVersion')
+    const privacyPolicyVersion = requiredVersion(body, 'privacyPolicyVersion')
     const phoneKey = normalizePhone(phone)
     if (
       !registrationGlobal.allow('all') ||
@@ -48,6 +58,13 @@ export function registerPhoneRegistrationRoutes(
     }
 
     const { user, session } = registration
+    const acceptanceRecorded = await options.auth.store.recordRegistrationLegalAcceptance(user.id, {
+      termsVersion,
+      privacyPolicyVersion,
+      acceptedAt: now().toISOString(),
+    })
+    if (!acceptanceRecorded) throw new Error('Registration legal acceptance could not be persisted')
+
     await options.auth.logout({
       accessToken: session.accessToken,
       refreshToken: session.refreshToken,
@@ -68,6 +85,11 @@ export function registerPhoneRegistrationRoutes(
     const key = normalizeEmail(email)
     if (!verifyGlobal.allow('all') || !verifyByEmail.allow(key))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+
+    const pending = await options.auth.store.findUserByEmail(key)
+    if (!pending?.registrationLegalAcceptance)
+      throw new HttpError(400, 'INVALID_PHONE_CODE', 'errors.auth.INVALID_PHONE_CODE')
+
     const user = await options.auth.verifyPhone(email, code)
     return c.json({ verified: true as const, email: user.email })
   })
