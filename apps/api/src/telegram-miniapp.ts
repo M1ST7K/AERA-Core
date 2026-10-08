@@ -26,8 +26,8 @@ export function telegramMiniAppHtml(): string {
     .num{font-variant-numeric:tabular-nums;letter-spacing:-.02em}
     .top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0 18px}
     .brand{display:flex;align-items:center;gap:10px;min-width:0}
-    .mark{width:30px;height:30px;flex:none;border-radius:9px;background:#0b0c10;display:grid;place-items:center;box-shadow:inset 0 0 0 1px var(--line)}
-    .mark svg{width:20px;height:20px}
+    .mark{width:30px;height:30px;flex:none;border-radius:9px;background:#f2eee6;display:grid;place-items:center;box-shadow:inset 0 0 0 1px var(--line)}
+    .mark svg{width:22px;height:22px}
     .brand b{font-size:13px;font-weight:600;letter-spacing:.18em}
     .brand span{display:block;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52vw}
     .ws{appearance:none;border:1px solid var(--line);background:transparent;border-radius:999px;padding:6px 12px;font-size:13px;color:var(--muted);max-width:46vw;text-overflow:ellipsis}
@@ -86,7 +86,7 @@ export function telegramMiniAppHtml(): string {
 <body><main class="shell" id="app"></main><nav class="nav" id="nav" hidden><div id="navInner"></div></nav>
 <script>
 (function(){
- var MARK='<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="#f2eee6"><rect x="10" y="3" width="4" height="18" rx="2"/><rect x="10" y="3" width="4" height="18" rx="2" transform="rotate(60 12 12)"/><rect x="10" y="3" width="4" height="18" rx="2" transform="rotate(120 12 12)"/></g></svg>';
+ var MARK='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 20.4 L12 3.8 L15.98 12.99" fill="none" stroke="#0b0c10" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19.3" cy="19.9" r="2.9" fill="#ff805c"/></svg>';
  var ICON={overview:'<path d="M4 19V10M10 19V5M16 19v-6M22 19H2"/>',insights:'<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',sources:'<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',support:'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M19 12h2M3 12h2M12 3v2M12 19v2M17 7l1.4-1.4M5.6 18.4 7 17M17 17l1.4 1.4M5.6 5.6 7 7"/>',admin:'<path d="M12 3l8 4v5c0 4.4-3.4 8.3-8 9-4.6-.7-8-4.6-8-9V7z"/>'};
  var LABEL={overview:'Обзор',insights:'Изменения',sources:'Источники',support:'Поддержка',settings:'Уведомления',admin:'Админ'};
  var tg=window.Telegram&&window.Telegram.WebApp;var root=document.getElementById('app');

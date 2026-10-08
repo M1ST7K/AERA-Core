@@ -14,6 +14,7 @@ import { getSessionState, logout, subscribeSession } from './api'
 import { useConnections } from './queries'
 import { OverviewPage } from './features/overview/Overview'
 import { PERIOD_OPTIONS, useWorkspace, type PeriodDays } from './state'
+import { BrandMark } from './BrandMark'
 
 const FunnelPage = lazyRouteComponent(() => import('./pages/Funnel'), 'FunnelPage')
 const SourcesPage = lazyRouteComponent(
@@ -169,10 +170,7 @@ function Layout() {
           />
         </svg>
         <div className="brand">
-          <span className="brand__mark" aria-hidden="true">
-            <i className="brand__diamond brand__diamond--a" />
-            <i className="brand__diamond brand__diamond--b" />
-          </span>
+          <BrandMark className="brand__mark" />
           <span className="brand__name">{t('app.name')}</span>
         </div>
         <nav className="nav">

@@ -1,4 +1,5 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { BrandMark } from './BrandMark'
 
 const desktopWindow = '__TAURI_INTERNALS__' in window ? getCurrentWindow() : null
 
@@ -12,10 +13,7 @@ export function WindowChrome() {
         data-tauri-drag-region
         onDoubleClick={() => void desktopWindow.toggleMaximize()}
       >
-        <span className="window-chrome__brand-mark" data-tauri-drag-region aria-hidden="true">
-          <i className="window-chrome__diamond window-chrome__diamond--a" />
-          <i className="window-chrome__diamond window-chrome__diamond--b" />
-        </span>
+        <BrandMark className="window-chrome__brand-mark" data-tauri-drag-region />
         <span className="window-chrome__name" data-tauri-drag-region>
           AERA
         </span>

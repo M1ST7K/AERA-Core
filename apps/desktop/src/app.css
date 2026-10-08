@@ -1821,31 +1821,13 @@ a.aera-button.is-disabled {
 
 .brand__mark {
   position: relative;
+  display: block;
   width: 34px;
   height: 34px;
-  border-radius: 0;
+  flex: 0 0 auto;
+  border-radius: 9px;
   background: transparent;
-  box-shadow: none;
-}
-
-.brand__diamond {
-  position: absolute;
-  top: 8px;
-  width: 17px;
-  height: 17px;
-  border-radius: 4px;
-  transform: rotate(45deg);
-  box-shadow: 0 5px 14px rgba(50, 98, 220, 0.18);
-}
-
-.brand__diamond--a {
-  left: 3px;
-  background: linear-gradient(145deg, #8658f5, #5b83fb);
-}
-
-.brand__diamond--b {
-  right: 3px;
-  background: linear-gradient(145deg, #52c7e9, #4b8af6);
+  box-shadow: 0 6px 16px rgba(11, 12, 16, 0.08);
 }
 
 .brand__name {
@@ -2730,25 +2712,9 @@ a.aera-button.is-disabled {
   height: 58px;
   display: block;
   flex: 0 0 auto;
-  border-radius: 0;
+  border-radius: 15px;
   background: transparent;
   box-shadow: none;
-}
-
-.auth-screen .auth-brand > .brand__mark .brand__diamond {
-  top: 16px;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  box-shadow: 0 9px 22px rgba(50, 98, 220, 0.2);
-}
-
-.auth-screen .auth-brand > .brand__mark .brand__diamond--a {
-  left: 5px;
-}
-
-.auth-screen .auth-brand > .brand__mark .brand__diamond--b {
-  right: 5px;
 }
 
 /* -------------------------------------------------------------------------- */

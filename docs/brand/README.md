@@ -1,8 +1,30 @@
 # Brand assets
 
-`telegram-description-picture-640x360.png` — the picture shown in an empty chat with the bot,
-before /start. Just the logo, no text or infographics: the cream AERA mark on ink with the orange
-core from the site icon, a soft top light and fine grain — the same mark as the bot avatar.
-Telegram requires exactly 640×360. Source: `telegram-description-picture.html` (render at 640×360).
+## Mark
 
-Upload: @BotFather → /mybots → the bot → Edit Bot → Edit Description Picture.
+A Λ whose right stroke breaks off and continues as an orange dot: the one number that moved,
+which AERA noticed. Ink `#0b0c10` on cream `#f2eee6`, signal orange `#ff805c`. Cream is the
+primary background.
+
+| File                                            | Use                                                                                                           |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `aera-mark.svg` / `aera-mark-cream.svg`         | Mark on light / dark backgrounds, 40 px and up                                                                |
+| `aera-mark-small.svg`                           | Heavier stroke and bigger dot for 16–32 px (favicons, tiles)                                                  |
+| `aera-wordmark.svg` / `aera-wordmark-cream.svg` | Logotype ΛERΛ. drawn from the mark's strokes; the dot ends the word. Use it alone, without the mark beside it |
+| `aera-app-icon.svg` / `aera-app-icon-small.svg` | Cream rounded tile with the mark                                                                              |
+
+Never recolour the dot, never add a crossbar to the Λ, never put the mark next to the wordmark
+(the wordmark already carries the signal).
+
+## Telegram
+
+- `telegram-description-picture-640x360.png`: static picture shown in an empty chat before /start.
+- `telegram-description-animation-640x360.mp4` (preferred) / `.gif`: the same picture animated. The
+  stroke draws in like a chart line, breaks off, and the orange dot appears with a pulse. 4 s loop.
+- `telegram-bot-avatar-640.png`: bot profile photo (Telegram crops it to a circle).
+
+Upload: @BotFather → /mybots → the bot → Edit Bot → Edit Description Picture (PNG, or the MP4/GIF
+for the animation) and Edit Botpic (avatar).
+
+Sources: `src/brand.py` holds the geometry; `src/header.py` renders the picture and animation
+frames (`telegram-description-picture.html` is its static output, rendered at 640×360).

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, login, openDemo, register, restoreSession, type SignedOutReason } from '../api'
 import { hasSecureStore } from '../secure-store'
 import { FieldError } from './form'
+import { BrandMark } from '../BrandMark'
 
 type Mode = 'login' | 'register'
 
@@ -58,10 +59,7 @@ export function AuthScreen({ reason }: { reason: SignedOutReason | null }) {
   return (
     <div className="auth-screen">
       <div className="auth-brand">
-        <span className="brand__mark" aria-hidden="true">
-          <i className="brand__diamond brand__diamond--a" />
-          <i className="brand__diamond brand__diamond--b" />
-        </span>
+        <BrandMark className="brand__mark" />
         <div>
           <div className="auth-brand__name">{t('app.name')}</div>
           <div className="aera-muted">{t('app.tagline')}</div>
