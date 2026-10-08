@@ -37,10 +37,16 @@ export type TelegramSupportTicket = {
 
 export interface TelegramStore {
   getAccount(telegramUserId: string): Promise<TelegramAccount | undefined>
-  upsertAccount(input: Omit<TelegramAccount, 'linkedAt'> & { linkedAt?: string }): Promise<TelegramAccount>
+  upsertAccount(
+    input: Omit<TelegramAccount, 'linkedAt'> & { linkedAt?: string },
+  ): Promise<TelegramAccount>
   listAccounts(): Promise<TelegramAccount[]>
   setWorkspace(telegramUserId: string, workspaceId: string, at: string): Promise<void>
-  setPreferences(telegramUserId: string, patch: Partial<TelegramPreferences>, at: string): Promise<void>
+  setPreferences(
+    telegramUserId: string,
+    patch: Partial<TelegramPreferences>,
+    at: string,
+  ): Promise<void>
   setPlatformAdmin(telegramUserId: string, value: boolean, at: string): Promise<void>
   countPlatformAdmins(): Promise<number>
   unlink(telegramUserId: string): Promise<void>
@@ -54,7 +60,11 @@ export interface TelegramStore {
   }): Promise<TelegramSupportTicket>
   listUserTickets(telegramUserId: string): Promise<TelegramSupportTicket[]>
   listOpenTickets(limit?: number): Promise<TelegramSupportTicket[]>
-  resolveTicket(id: string, adminReply: string, at: string): Promise<TelegramSupportTicket | undefined>
+  resolveTicket(
+    id: string,
+    adminReply: string,
+    at: string,
+  ): Promise<TelegramSupportTicket | undefined>
 }
 
 const iso = (value: string): string => new Date(value).toISOString()
@@ -109,7 +119,9 @@ export class DrizzleTelegramStore implements TelegramStore {
   }
 
   async listAccounts() {
-    return (await this.db.select().from(telegramAccounts).orderBy(asc(telegramAccounts.linkedAt))).map(account)
+    return (
+      await this.db.select().from(telegramAccounts).orderBy(asc(telegramAccounts.linkedAt))
+    ).map(account)
   }
 
   async setWorkspace(telegramUserId: string, workspaceId: string, at: string) {
@@ -142,7 +154,9 @@ export class DrizzleTelegramStore implements TelegramStore {
   }
 
   async unlink(telegramUserId: string) {
-    await this.db.delete(telegramAccounts).where(eq(telegramAccounts.telegramUserId, telegramUserId))
+    await this.db
+      .delete(telegramAccounts)
+      .where(eq(telegramAccounts.telegramUserId, telegramUserId))
   }
 
   async createTicket(input: {

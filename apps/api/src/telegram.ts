@@ -54,7 +54,6 @@ export type ValidatedTelegramInit = {
 
 const APP_PATH = '/v1/telegram/app'
 const MAX_INIT_AGE_SECONDS = 6 * 60 * 60
-const isDigits = (value: string) => /^\d+$/.test(value)
 
 function safeEqualHex(expectedHex: string, actualHex: string): boolean {
   if (!/^[a-f0-9]{64}$/i.test(expectedHex) || !/^[a-f0-9]{64}$/i.test(actualHex)) return false
@@ -101,7 +100,8 @@ class TelegramBotApi {
       signal: AbortSignal.timeout(10_000),
     })
     const body = (await response.json()) as { ok: boolean; result?: T; description?: string }
-    if (!response.ok || !body.ok) throw new Error(`Telegram ${method}: ${body.description ?? response.status}`)
+    if (!response.ok || !body.ok)
+      throw new Error(`Telegram ${method}: ${body.description ?? response.status}`)
     return body.result as T
   }
 
@@ -149,7 +149,12 @@ const metricName: Record<string, string> = {
   revenue_attribution_coverage: 'Атрибуция выручки',
 }
 
-function formatMetric(metric: { key: string; value: number | null; unit: string; currency?: string }) {
+function formatMetric(metric: {
+  key: string
+  value: number | null
+  unit: string
+  currency?: string
+}) {
   if (metric.value === null) return `${metricName[metric.key] ?? metric.key}: —`
   const name = metricName[metric.key] ?? metric.key
   if (metric.unit === 'money')
@@ -223,7 +228,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     let membership = memberships.find((item) => item.workspaceId === account.workspaceId)
     if (!membership && memberships[0]) {
       membership = memberships[0]
-      await options.telegramStore.setWorkspace(telegramUserId, membership.workspaceId, now().toISOString())
+      await options.telegramStore.setWorkspace(
+        telegramUserId,
+        membership.workspaceId,
+        now().toISOString(),
+      )
     }
     if (!membership) return undefined
     return { account: { ...account, workspaceId: membership.workspaceId }, membership, memberships }
@@ -268,7 +277,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const tgId = String(init.user.id)
       const resolved = await resolveAccount(tgId)
       if (!resolved)
-        return c.json({ linked: false, telegram: { firstName: init.user.first_name }, admin: configuredAdmins.has(tgId) })
+        return c.json({
+          linked: false,
+          telegram: { firstName: init.user.first_name },
+          admin: configuredAdmins.has(tgId),
+        })
       const user = await options.auth.store.getUser(resolved.account.userId)
       const workspaces = await Promise.all(
         resolved.memberships.map(async (membership) => ({
@@ -280,7 +293,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       return c.json({
         linked: true,
         telegram: { firstName: init.user.first_name, username: init.user.username ?? null },
-        user: { displayName: user?.displayName ?? init.user.first_name, email: user?.email ?? null },
+        user: {
+          displayName: user?.displayName ?? init.user.first_name,
+          email: user?.email ?? null,
+        },
         workspaces: workspaces.map((item) => ({ id: item.id, name: item.name, role: item.role })),
         preferences: {
           notificationsEnabled: resolved.account.notificationsEnabled,
@@ -299,7 +315,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
   app.post('/telegram/api/link', async (c) => {
     try {
       const init = initFromHeader(c.req.header('x-telegram-init-data'))
-      const body = (await c.req.json()) as { email?: string; password?: string; workspaceId?: string }
+      const body = (await c.req.json()) as {
+        email?: string
+        password?: string
+        workspaceId?: string
+      }
       if (!body.email || !body.password) return c.json({ error: 'VALIDATION_FAILED' }, 400)
       const { user, session } = await options.auth.login(
         { email: body.email, password: body.password },
@@ -327,7 +347,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         })
         return c.json({ ok: true })
       } finally {
-        await options.auth.logout({ accessToken: session.accessToken, refreshToken: session.refreshToken })
+        await options.auth.logout({
+          accessToken: session.accessToken,
+          refreshToken: session.refreshToken,
+        })
       }
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'LINK_FAILED' }, 401)
@@ -340,7 +363,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const body = (await c.req.json()) as { workspaceId?: string }
       const membership = ctx.memberships.find((item) => item.workspaceId === body.workspaceId)
       if (!membership) return c.json({ error: 'WORKSPACE_NOT_FOUND' }, 404)
-      await options.telegramStore.setWorkspace(String(ctx.init.user.id), membership.workspaceId, now().toISOString())
+      await options.telegramStore.setWorkspace(
+        String(ctx.init.user.id),
+        membership.workspaceId,
+        now().toISOString(),
+      )
       return c.json({ ok: true })
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'TELEGRAM_ERROR' }, 401)
@@ -354,7 +381,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const patch: Record<string, boolean> = {}
       for (const key of ['notificationsEnabled', 'digestEnabled', 'criticalAlertsEnabled'])
         if (typeof body[key] === 'boolean') patch[key] = body[key] as boolean
-      await options.telegramStore.setPreferences(String(ctx.init.user.id), patch, now().toISOString())
+      await options.telegramStore.setPreferences(
+        String(ctx.init.user.id),
+        patch,
+        now().toISOString(),
+      )
       return c.json({ ok: true })
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'TELEGRAM_ERROR' }, 401)
@@ -367,7 +398,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       if (!roleAllows(ctx.membership.role, 'admin')) return c.json({ error: 'FORBIDDEN' }, 403)
       const repo = await tenantStore.forWorkspace(ctx.membership.workspaceId)
       const connection = await repo.getConnection(c.req.param('connectionId'))
-      if (!connection || connection.health.status === 'disconnected') return c.json({ error: 'NOT_FOUND' }, 404)
+      if (!connection || connection.health.status === 'disconnected')
+        return c.json({ error: 'NOT_FOUND' }, 404)
       const at = now().toISOString()
       const { job, created } = await enqueueSyncJob(repo, {
         id: `telegram_${crypto.randomUUID()}`,
@@ -433,7 +465,9 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
             id,
             name: workspace.name,
             connections: connections.filter((x) => x.health.status !== 'disconnected').length,
-            degraded: connections.filter((x) => ['degraded', 'action_required', 'rate_limited'].includes(x.health.status)).length,
+            degraded: connections.filter((x) =>
+              ['degraded', 'action_required', 'rate_limited'].includes(x.health.status),
+            ).length,
             qualityIssues: issues.length,
           }
         }),
@@ -461,11 +495,23 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const body = (await c.req.json()) as { message?: string }
       const message = body.message?.trim().slice(0, 3500)
       if (!message) return c.json({ error: 'MESSAGE_REQUIRED' }, 400)
-      const accounts = (await options.telegramStore.listAccounts()).filter((x) => x.notificationsEnabled)
-      const results = await Promise.allSettled(
-        accounts.map((item) => bot.sendMessage(item.telegramUserId, `<b>AERA</b>\n\n${escapeHtml(message)}`, mainKeyboard(options.config))),
+      const accounts = (await options.telegramStore.listAccounts()).filter(
+        (x) => x.notificationsEnabled,
       )
-      return c.json({ ok: true, sent: results.filter((x) => x.status === 'fulfilled').length, total: accounts.length })
+      const results = await Promise.allSettled(
+        accounts.map((item) =>
+          bot.sendMessage(
+            item.telegramUserId,
+            `<b>AERA</b>\n\n${escapeHtml(message)}`,
+            mainKeyboard(options.config),
+          ),
+        ),
+      )
+      return c.json({
+        ok: true,
+        sent: results.filter((x) => x.status === 'fulfilled').length,
+        total: accounts.length,
+      })
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'TELEGRAM_ERROR' }, 401)
     }
@@ -478,9 +524,17 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const body = (await c.req.json()) as { message?: string }
       const message = body.message?.trim().slice(0, 3500)
       if (!message) return c.json({ error: 'MESSAGE_REQUIRED' }, 400)
-      const ticket = await options.telegramStore.resolveTicket(c.req.param('ticketId'), message, now().toISOString())
+      const ticket = await options.telegramStore.resolveTicket(
+        c.req.param('ticketId'),
+        message,
+        now().toISOString(),
+      )
       if (!ticket) return c.json({ error: 'NOT_FOUND' }, 404)
-      await bot.sendMessage(ticket.telegramUserId, `<b>Поддержка AERA ответила</b>\n\n${escapeHtml(message)}`, mainKeyboard(options.config))
+      await bot.sendMessage(
+        ticket.telegramUserId,
+        `<b>Поддержка AERA ответила</b>\n\n${escapeHtml(message)}`,
+        mainKeyboard(options.config),
+      )
       return c.json({ ok: true })
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'TELEGRAM_ERROR' }, 401)
@@ -490,7 +544,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
   app.post('/telegram/webhook', async (c) => {
     const secret = c.req.header('x-telegram-bot-api-secret-token') ?? ''
     const expected = options.config.webhookSecret
-    if (secret.length !== expected.length || !timingSafeEqual(Buffer.from(secret), Buffer.from(expected)))
+    if (
+      secret.length !== expected.length ||
+      !timingSafeEqual(Buffer.from(secret), Buffer.from(expected))
+    )
       return c.json({ ok: false }, 401)
     const update = (await c.req.json()) as TgUpdate
     try {
@@ -501,27 +558,46 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         const resolved = await resolveAccount(tgId)
         if (!query.message) return c.json({ ok: true })
         if (!resolved) {
-          await bot.sendMessage(query.message.chat.id, 'Сначала свяжите аккаунт AERA.', mainKeyboard(options.config))
+          await bot.sendMessage(
+            query.message.chat.id,
+            'Сначала свяжите аккаунт AERA.',
+            mainKeyboard(options.config),
+          )
           return c.json({ ok: true })
         }
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         const analysis = await telegramAnalysis(repo, now())
         if (query.data === 'summary') {
-          const lines = metricsDto(analysis, selectHomeKpis(analysis.connections)).slice(0, 5).map(formatMetric)
-          await bot.sendMessage(query.message.chat.id, `<b>${escapeHtml(analysis.workspace.name)}</b>\n\n${lines.map(escapeHtml).join('\n')}`, mainKeyboard(options.config))
+          const lines = metricsDto(analysis, selectHomeKpis(analysis.connections))
+            .slice(0, 5)
+            .map(formatMetric)
+          await bot.sendMessage(
+            query.message.chat.id,
+            `<b>${escapeHtml(analysis.workspace.name)}</b>\n\n${lines.map(escapeHtml).join('\n')}`,
+            mainKeyboard(options.config),
+          )
         } else if (query.data === 'insights') {
           const insights = insightDtos(analysis).slice(0, 5)
           const text = insights.length
             ? insights.map((x, i) => `${i + 1}. ${escapeHtml(x.titleKey)}`).join('\n')
             : 'Новых существенных инсайтов сейчас нет.'
-          await bot.sendMessage(query.message.chat.id, `<b>Инсайты AERA</b>\n\n${text}`, mainKeyboard(options.config))
+          await bot.sendMessage(
+            query.message.chat.id,
+            `<b>Инсайты AERA</b>\n\n${text}`,
+            mainKeyboard(options.config),
+          )
         } else if (query.data === 'sources') {
           const connections = await repo.listConnections()
-          const text = connections
-            .filter((x) => x.health.status !== 'disconnected')
-            .map((x) => `• ${escapeHtml(x.displayName)} — ${escapeHtml(x.health.status)}`)
-            .join('\n') || 'Источники пока не подключены.'
-          await bot.sendMessage(query.message.chat.id, `<b>Источники данных</b>\n\n${text}`, mainKeyboard(options.config))
+          const text =
+            connections
+              .filter((x) => x.health.status !== 'disconnected')
+              .map((x) => `• ${escapeHtml(x.displayName)} — ${escapeHtml(x.health.status)}`)
+              .join('\n') || 'Источники пока не подключены.'
+          await bot.sendMessage(
+            query.message.chat.id,
+            `<b>Источники данных</b>\n\n${text}`,
+            mainKeyboard(options.config),
+          )
         }
         return c.json({ ok: true })
       }
@@ -536,14 +612,28 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       if (command === '/claim') {
         const code = text.slice(text.indexOf(' ') + 1).trim()
         if (!resolved) {
-          await bot.sendMessage(message.chat.id, 'Сначала свяжите аккаунт через Mini App.', mainKeyboard(options.config))
-        } else if (!options.config.adminBootstrapCode || code !== options.config.adminBootstrapCode) {
+          await bot.sendMessage(
+            message.chat.id,
+            'Сначала свяжите аккаунт через Mini App.',
+            mainKeyboard(options.config),
+          )
+        } else if (
+          !options.config.adminBootstrapCode ||
+          code !== options.config.adminBootstrapCode
+        ) {
           await bot.sendMessage(message.chat.id, 'Код администратора неверный.')
-        } else if ((await options.telegramStore.countPlatformAdmins()) > 0 && !resolved.account.isPlatformAdmin) {
+        } else if (
+          (await options.telegramStore.countPlatformAdmins()) > 0 &&
+          !resolved.account.isPlatformAdmin
+        ) {
           await bot.sendMessage(message.chat.id, 'Главный администратор уже назначен.')
         } else {
           await options.telegramStore.setPlatformAdmin(tgId, true, now().toISOString())
-          await bot.sendMessage(message.chat.id, '<b>Режим администратора активирован.</b>\nТеперь вам доступна административная панель.', mainKeyboard(options.config))
+          await bot.sendMessage(
+            message.chat.id,
+            '<b>Режим администратора активирован.</b>\nТеперь вам доступна административная панель.',
+            mainKeyboard(options.config),
+          )
         }
         return c.json({ ok: true })
       }
@@ -558,7 +648,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           await bot.sendMessage(
             message.chat.id,
             `<b>AERA Admin</b>\n\nWorkspace: ${ids.length}\nTelegram-клиентов: ${accounts.length}\nОткрытых обращений: ${tickets.length}`,
-            { inline_keyboard: [[{ text: 'Открыть Admin', web_app: { url: appUrl(options.config, 'admin') } }]] },
+            {
+              inline_keyboard: [
+                [{ text: 'Открыть Admin', web_app: { url: appUrl(options.config, 'admin') } }],
+              ],
+            },
           )
         }
         return c.json({ ok: true })
@@ -568,10 +662,19 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         const match = text.match(/^\/reply(?:@\w+)?\s+(tgs_[\w-]+)\s+([\s\S]+)$/i)
         if (!match) await bot.sendMessage(message.chat.id, 'Формат: /reply TICKET_ID текст ответа')
         else {
-          const ticket = await options.telegramStore.resolveTicket(match[1]!, match[2]!, now().toISOString())
-          if (!ticket) await bot.sendMessage(message.chat.id, 'Обращение не найдено или уже закрыто.')
+          const ticket = await options.telegramStore.resolveTicket(
+            match[1]!,
+            match[2]!,
+            now().toISOString(),
+          )
+          if (!ticket)
+            await bot.sendMessage(message.chat.id, 'Обращение не найдено или уже закрыто.')
           else {
-            await bot.sendMessage(ticket.telegramUserId, `<b>Поддержка AERA ответила</b>\n\n${escapeHtml(match[2]!)}`, mainKeyboard(options.config))
+            await bot.sendMessage(
+              ticket.telegramUserId,
+              `<b>Поддержка AERA ответила</b>\n\n${escapeHtml(match[2]!)}`,
+              mainKeyboard(options.config),
+            )
             await bot.sendMessage(message.chat.id, 'Ответ отправлен клиенту.')
           }
         }
@@ -582,9 +685,22 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         const body = text.replace(/^\/broadcast(?:@\w+)?\s*/i, '').trim()
         if (!body) await bot.sendMessage(message.chat.id, 'Формат: /broadcast текст сообщения')
         else {
-          const accounts = (await options.telegramStore.listAccounts()).filter((x) => x.notificationsEnabled)
-          const results = await Promise.allSettled(accounts.map((x) => bot.sendMessage(x.telegramUserId, `<b>AERA</b>\n\n${escapeHtml(body)}`, mainKeyboard(options.config))))
-          await bot.sendMessage(message.chat.id, `Рассылка завершена: ${results.filter((x) => x.status === 'fulfilled').length}/${accounts.length}.`)
+          const accounts = (await options.telegramStore.listAccounts()).filter(
+            (x) => x.notificationsEnabled,
+          )
+          const results = await Promise.allSettled(
+            accounts.map((x) =>
+              bot.sendMessage(
+                x.telegramUserId,
+                `<b>AERA</b>\n\n${escapeHtml(body)}`,
+                mainKeyboard(options.config),
+              ),
+            ),
+          )
+          await bot.sendMessage(
+            message.chat.id,
+            `Рассылка завершена: ${results.filter((x) => x.status === 'fulfilled').length}/${accounts.length}.`,
+          )
         }
         return c.json({ ok: true })
       }
@@ -598,19 +714,47 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       } else if (command === '/summary' && resolved) {
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         const analysis = await telegramAnalysis(repo, now())
-        const lines = metricsDto(analysis, selectHomeKpis(analysis.connections)).slice(0, 5).map(formatMetric)
-        await bot.sendMessage(message.chat.id, `<b>${escapeHtml(analysis.workspace.name)}</b>\n\n${lines.map(escapeHtml).join('\n')}`, mainKeyboard(options.config))
+        const lines = metricsDto(analysis, selectHomeKpis(analysis.connections))
+          .slice(0, 5)
+          .map(formatMetric)
+        await bot.sendMessage(
+          message.chat.id,
+          `<b>${escapeHtml(analysis.workspace.name)}</b>\n\n${lines.map(escapeHtml).join('\n')}`,
+          mainKeyboard(options.config),
+        )
       } else if (command === '/support') {
-        await bot.sendMessage(message.chat.id, 'Опишите вопрос в форме поддержки — обращение сразу увидит администратор AERA.', {
-          inline_keyboard: [[{ text: 'Написать в поддержку', web_app: { url: appUrl(options.config, 'support') } }]],
-        })
+        await bot.sendMessage(
+          message.chat.id,
+          'Опишите вопрос в форме поддержки — обращение сразу увидит администратор AERA.',
+          {
+            inline_keyboard: [
+              [
+                {
+                  text: 'Написать в поддержку',
+                  web_app: { url: appUrl(options.config, 'support') },
+                },
+              ],
+            ],
+          },
+        )
       } else if (!resolved) {
-        await bot.sendMessage(message.chat.id, 'Чтобы пользоваться AERA в Telegram, сначала свяжите аккаунт.', mainKeyboard(options.config))
+        await bot.sendMessage(
+          message.chat.id,
+          'Чтобы пользоваться AERA в Telegram, сначала свяжите аккаунт.',
+          mainKeyboard(options.config),
+        )
       } else {
-        await bot.sendMessage(message.chat.id, 'Откройте AERA или выберите быстрый раздел ниже.', mainKeyboard(options.config))
+        await bot.sendMessage(
+          message.chat.id,
+          'Откройте AERA или выберите быстрый раздел ниже.',
+          mainKeyboard(options.config),
+        )
       }
     } catch (error) {
-      console.error('[telegram] webhook update failed', error instanceof Error ? error.message : error)
+      console.error(
+        '[telegram] webhook update failed',
+        error instanceof Error ? error.message : error,
+      )
     }
     return c.json({ ok: true })
   })
@@ -623,7 +767,8 @@ export async function configureTelegramBot(config: TelegramRuntimeConfig) {
   await Promise.all([
     bot.call('setMyName', { name: 'AERA' }),
     bot.call('setMyDescription', {
-      description: 'AERA превращает данные CRM и других систем в понятную бизнес-аналитику: показатели, инсайты, качество данных и контроль синхронизации.',
+      description:
+        'AERA превращает данные CRM и других систем в понятную бизнес-аналитику: показатели, инсайты, качество данных и контроль синхронизации.',
       language_code: 'ru',
     }),
     bot.call('setMyShortDescription', {

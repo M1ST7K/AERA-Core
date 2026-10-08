@@ -10,11 +10,7 @@ export type TelegramDeliveryState = {
 
 export type TelegramDeliveryStore = {
   get(telegramUserId: string): Promise<TelegramDeliveryState | undefined>
-  update(
-    telegramUserId: string,
-    patch: Partial<TelegramDeliveryState>,
-    at: string,
-  ): Promise<void>
+  update(telegramUserId: string, patch: Partial<TelegramDeliveryState>, at: string): Promise<void>
 }
 
 type SchedulerOptions = {
@@ -43,7 +39,12 @@ const metricName: Record<string, string> = {
   new_intents: 'Новые обращения',
 }
 
-function formatMetric(metric: { key: string; value: number | null; unit: string; currency?: string }) {
+function formatMetric(metric: {
+  key: string
+  value: number | null
+  unit: string
+  currency?: string
+}) {
   if (metric.value === null) return '—'
   if (metric.unit === 'money')
     return new Intl.NumberFormat('ru-RU', {
@@ -72,11 +73,7 @@ function localDateHour(date: Date, timeZone: string) {
   }
 }
 
-async function send(
-  config: TelegramRuntimeConfig,
-  chatId: string,
-  text: string,
-): Promise<void> {
+async function send(config: TelegramRuntimeConfig, chatId: string, text: string): Promise<void> {
   const response = await fetch(`https://api.telegram.org/bot${config.botToken}/sendMessage`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -98,7 +95,10 @@ async function send(
     }),
     signal: AbortSignal.timeout(10_000),
   })
-  const body = (await response.json().catch(() => null)) as { ok?: boolean; description?: string } | null
+  const body = (await response.json().catch(() => null)) as {
+    ok?: boolean
+    description?: string
+  } | null
   if (!response.ok || !body?.ok)
     throw new Error(`Telegram notification failed: ${body?.description ?? response.status}`)
 }
@@ -146,7 +146,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             ])
             const severe = issues
               .filter((issue) => issue.severity === 'critical' || issue.severity === 'high')
-              .map((issue) => issue.issueKey)
+              .map((issue) => issue.id)
             const broken = connections
               .filter((connection) =>
                 ['action_required', 'rate_limited'].includes(connection.health.status),

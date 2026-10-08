@@ -72,7 +72,8 @@ function telegramConfig(env: Env, production: boolean): TelegramRuntimeConfig | 
   const botToken = env['TELEGRAM_BOT_TOKEN']?.trim()
   if (!botToken) return undefined
   const publicBaseUrl = env['TELEGRAM_PUBLIC_BASE_URL']?.trim()
-  if (!publicBaseUrl) throw new ConfigError('TELEGRAM_PUBLIC_BASE_URL is required with TELEGRAM_BOT_TOKEN')
+  if (!publicBaseUrl)
+    throw new ConfigError('TELEGRAM_PUBLIC_BASE_URL is required with TELEGRAM_BOT_TOKEN')
   let url: URL
   try {
     url = new URL(publicBaseUrl)
@@ -83,7 +84,9 @@ function telegramConfig(env: Env, production: boolean): TelegramRuntimeConfig | 
     throw new ConfigError('TELEGRAM_PUBLIC_BASE_URL must be an exact HTTPS origin in production')
   const webhookSecret = env['TELEGRAM_WEBHOOK_SECRET']?.trim()
   if (!webhookSecret || !TELEGRAM_SECRET.test(webhookSecret))
-    throw new ConfigError('TELEGRAM_WEBHOOK_SECRET must be 16-256 letters, digits, underscores or hyphens')
+    throw new ConfigError(
+      'TELEGRAM_WEBHOOK_SECRET must be 16-256 letters, digits, underscores or hyphens',
+    )
   const adminUserIds = (env['TELEGRAM_ADMIN_IDS'] ?? '')
     .split(',')
     .map((value) => value.trim())

@@ -34,7 +34,10 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
   )
   if (config.telegram)
     void configureTelegramBot(config.telegram).catch((error: unknown) =>
-      console.error('[telegram] configuration failed:', error instanceof Error ? error.message : error),
+      console.error(
+        '[telegram] configuration failed:',
+        error instanceof Error ? error.message : error,
+      ),
     )
 })
 
