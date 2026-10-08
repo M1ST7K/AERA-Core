@@ -238,8 +238,8 @@ export class AuthService {
     const provider = this.options.phoneVerificationProvider
     if (!provider) throw new AuthError('PHONE_VERIFICATION_UNAVAILABLE')
     const user = await this.store.findUserByEmail(normalizeEmail(email))
-    if (!user || user.disabledAt || !user.phone) throw new AuthError('INVALID_PHONE_CODE')
-    if (user.phoneVerifiedAt) return user
+    if (!user || user.disabledAt || !user.phone || user.phoneVerifiedAt)
+      throw new AuthError('INVALID_PHONE_CODE')
     const challenge = await this.store.getPhoneVerificationChallenge(user.id)
     const now = this.now()
     if (!challenge || challenge.expiresAt <= now.toISOString())
