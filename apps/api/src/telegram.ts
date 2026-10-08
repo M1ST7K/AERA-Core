@@ -8,7 +8,7 @@ import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { connectionDto, latestJobs } from './present'
 import type { ApiApp } from './app'
 import { SUMMARY_BUTTON } from './telegram-experience'
-import { telegramMiniAppHtml } from './telegram-miniapp'
+import { telegramMiniAppHtml, telegramWebAppSdk } from './telegram-miniapp'
 import {
   answerChanges,
   answerMetric,
@@ -275,11 +275,19 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     await Promise.allSettled([...recipients].map((id) => bot.sendMessage(id, text)))
   }
 
+  app.get('/telegram/sdk.js', (c) =>
+    c.body(telegramWebAppSdk(), 200, {
+      'content-type': 'application/javascript; charset=utf-8',
+      'cache-control': 'public, max-age=86400',
+      'x-content-type-options': 'nosniff',
+    }),
+  )
+
   app.get('/telegram/app', (c) =>
     c.html(telegramMiniAppHtml(), 200, {
       'cache-control': 'no-store',
       'content-security-policy':
-        "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'self'",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'self'",
     }),
   )
 

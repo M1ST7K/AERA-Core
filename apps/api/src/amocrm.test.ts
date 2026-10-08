@@ -30,7 +30,16 @@ beforeAll(async () => {
   amo.users.push({ id: 501, name: 'Иванова' })
   for (let i = 0; i < 3; i += 1) amo.addLead({ price: 10_000 * (i + 1) })
   amo.updateLead(amo.leads[0]!.id, { status_id: 142 })
-  api = await bootstrapDemoApi({ now, amoTransport: amo.transport })
+  const verification = new Map<string, string>()
+  api = await bootstrapDemoApi({
+    now,
+    amoTransport: amo.transport,
+    verificationMailer: {
+      sendVerification: async (input) => {
+        verification.set(input.email, input.token)
+      },
+    },
+  })
   const reg = await api.app.request('/v1/auth/register', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -41,6 +50,12 @@ beforeAll(async () => {
     }),
   })
   token = ((await reg.json()) as AuthSessionDto).accessToken
+  // Workspaces are created only after the email is verified.
+  await api.app.request('/v1/auth/email-verification/verify', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: verification.get('owner@amo.example') }),
+  })
   const ws = await call<WorkspaceSummaryDto>('POST', '/workspaces', {
     name: 'Amo Co',
     baseCurrency: 'RUB',

@@ -46,7 +46,15 @@ beforeAll(async () => {
       return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 })
     }),
   )
-  api = await bootstrapDemoApi({ telegram: config })
+  const verification = new Map<string, string>()
+  api = await bootstrapDemoApi({
+    telegram: config,
+    verificationMailer: {
+      sendVerification: async (input) => {
+        verification.set(input.email, input.token)
+      },
+    },
+  })
   const reg = await api.app.request('/v1/auth/register', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -57,6 +65,13 @@ beforeAll(async () => {
     }),
   })
   const user = ((await reg.json()) as { user: { id: string } }).user
+  // Only a verified email can link a Telegram account.
+  const verified = await api.app.request('/v1/auth/email-verification/verify', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: verification.get('anna@design.example') }),
+  })
+  expect(verified.status).toBe(200)
   await api.runtime.store.addMembership({
     workspaceId: DEMO_WORKSPACE_ID,
     userId: user.id,
@@ -86,6 +101,29 @@ const webhook = (update: unknown) =>
 
 const RAW =
   /insight\.[a-zA-Z]|\b(healthy|degraded|action_required|rate_limited|syncing|WARNING|critical|warning)\b/
+
+describe('Mini App shell', () => {
+  it('loads the Telegram SDK from our own origin, never from telegram.org', async () => {
+    const page = await api.app.request('/v1/telegram/app')
+    expect(page.status).toBe(200)
+    const html = await page.text()
+    expect(html).toContain('<script src="sdk.js?64"></script>')
+    expect(html).not.toContain('telegram.org/js')
+    expect(page.headers.get('content-security-policy')).toContain(
+      "script-src 'self' 'unsafe-inline';",
+    )
+
+    const sdk = await api.app.request('/v1/telegram/sdk.js')
+    expect(sdk.status).toBe(200)
+    expect(sdk.headers.get('content-type')).toContain('application/javascript')
+    expect(await sdk.text()).toContain('Telegram.WebApp')
+  })
+
+  it('falls back to launch parameters in the URL when the SDK did not load', async () => {
+    const html = await (await api.app.request('/v1/telegram/app')).text()
+    expect(html).toContain('tgWebAppData')
+  })
+})
 
 describe('Mini App state', () => {
   async function state(query = '') {

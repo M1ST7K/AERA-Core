@@ -43,6 +43,8 @@ export default tseslint.config(
       'artifacts/**',
       'apps/desktop/src-tauri/**',
       'packages/db/migrations/**',
+      // Vendored Telegram Mini App SDK, served byte-for-byte.
+      'apps/api/src/vendor/**',
       // Claude Code agent hooks: CommonJS scripts run by the agent harness, not product code.
       '.claude/hooks/**',
     ],

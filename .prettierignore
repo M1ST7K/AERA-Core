@@ -17,3 +17,5 @@ docs/product/PRICING.md
 .claude/agents/telegram-security-reviewer.md
 .claude/skills/ecc-*
 .claude/hooks/ecc-design-quality-check.cjs
+# Vendored Telegram Mini App SDK; preserved byte-for-byte (see apps/api/src/vendor/README.md).
+apps/api/src/vendor/telegram-web-app.js

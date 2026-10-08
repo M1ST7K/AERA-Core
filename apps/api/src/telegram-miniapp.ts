@@ -6,6 +6,19 @@
  * The script is plain ES5-style string concatenation on purpose: this file is a template
  * literal, so the embedded code must not use template literals of its own.
  */
+import { readFileSync } from 'node:fs'
+
+let sdk: string | null = null
+
+/**
+ * The Telegram Mini App SDK, vendored and served from our own origin: telegram.org is often
+ * unreachable from Russian networks, and a failed SDK load leaves the app without initData.
+ */
+export function telegramWebAppSdk(): string {
+  sdk ??= readFileSync(new URL('./vendor/telegram-web-app.js', import.meta.url), 'utf8')
+  return sdk
+}
+
 export function telegramMiniAppHtml(): string {
   return `<!doctype html>
 <html lang="ru">
@@ -14,7 +27,7 @@ export function telegramMiniAppHtml(): string {
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <meta name="color-scheme" content="light dark" />
   <title>AERA</title>
-  <script src="https://telegram.org/js/telegram-web-app.js?64"></script>
+  <script src="sdk.js?64"></script>
   <style>
     :root{--bg:#f2eee6;--surface:#fffaf1;--surface2:#e8e2d8;--ink:#0b0c10;--muted:#6b6860;--line:rgba(11,12,16,.1);--accent:#ff805c;--pos:#2c6639;--neg:#a3261a;--warn:#7a4a00;--ok:#2c6639;--nav:rgba(255,250,241,.92)}
     [data-theme=dark]{--bg:#0b0c10;--surface:#14151b;--surface2:#1c1d24;--ink:#f2eee6;--muted:#9a978f;--line:rgba(255,250,241,.1);--pos:#8acb9b;--neg:#ff7a6b;--warn:#ffc266;--ok:#8acb9b;--nav:rgba(20,21,27,.92)}
@@ -89,7 +102,7 @@ export function telegramMiniAppHtml(): string {
  var MARK='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 20.4 L12 3.8 L15.98 12.99" fill="none" stroke="#0b0c10" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19.3" cy="19.9" r="2.9" fill="#ff805c"/></svg>';
  var ICON={overview:'<path d="M4 19V10M10 19V5M16 19v-6M22 19H2"/>',insights:'<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',sources:'<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',support:'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M19 12h2M3 12h2M12 3v2M12 19v2M17 7l1.4-1.4M5.6 18.4 7 17M17 17l1.4 1.4M5.6 5.6 7 7"/>',admin:'<path d="M12 3l8 4v5c0 4.4-3.4 8.3-8 9-4.6-.7-8-4.6-8-9V7z"/>'};
  var LABEL={overview:'Обзор',insights:'Изменения',sources:'Источники',support:'Поддержка',settings:'Уведомления',admin:'Админ'};
- var tg=window.Telegram&&window.Telegram.WebApp;var root=document.getElementById('app');
+ function launchParams(){var out={};try{var h=location.hash.slice(1);if(!h){var s=sessionStorage.getItem('__telegram__initParams');if(s){return JSON.parse(s)}}h.split('&').forEach(function(p){var i=p.indexOf('=');if(i>0){out[decodeURIComponent(p.slice(0,i))]=decodeURIComponent(p.slice(i+1))}})}catch(e){}return out} function fallbackWebApp(){var p=launchParams();if(!p.tgWebAppData)return null;var theme={};try{theme=JSON.parse(p.tgWebAppThemeParams||'{}')}catch(e){}var bg=theme.bg_color||'';var dark=false;if(/^#[0-9a-f]{6}$/i.test(bg)){var n=parseInt(bg.slice(1),16);dark=((n>>16)*299+((n>>8)&255)*587+(n&255)*114)/1000<128}var noop=function(){};return {initData:p.tgWebAppData,colorScheme:dark?'dark':'light',platform:p.tgWebAppPlatform||'unknown',ready:noop,expand:noop,onEvent:noop,setHeaderColor:noop,setBackgroundColor:noop,setBottomBarColor:noop,openLink:function(u){location.href=u},openTelegramLink:function(u){location.href=u},close:noop,showAlert:function(m,cb){alert(m);if(cb)cb()},showConfirm:function(m,cb){cb(confirm(m))}}} var tg=(window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.initData)?window.Telegram.WebApp:(fallbackWebApp()||(window.Telegram&&window.Telegram.WebApp));var root=document.getElementById('app');
  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]})}
  function applyTheme(){var dark=tg&&tg.colorScheme==='dark';document.documentElement.setAttribute('data-theme',dark?'dark':'light');var bg=dark?'#0b0c10':'#f2eee6';try{tg.setHeaderColor(bg);tg.setBackgroundColor(bg);tg.setBottomBarColor(dark?'#14151b':'#fffaf1')}catch(e){}}
  if(!tg||!tg.initData){applyTheme();root.innerHTML='<div class="center"><div><div class="mark" style="margin:0 auto 16px">'+MARK+'</div><h1>Откройте AERA в Telegram</h1><p class="muted">Приложение работает только внутри Telegram: так мы проверяем, что это вы.</p></div></div>';return}
