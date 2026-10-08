@@ -154,6 +154,21 @@ export class DrizzleAuthStore implements AuthStore {
     return row?.hash
   }
 
+  async replacePendingPhone(userId: string, phone: string): Promise<AuthUser | undefined> {
+    const rows = await this.db
+      .update(phoneVerificationState)
+      .set({ phoneNumber: phone, requestId: null, challengeCreatedAt: null, expiresAt: null })
+      .where(
+        and(
+          eq(phoneVerificationState.userId, userId),
+          isNull(phoneVerificationState.verifiedAt),
+        ),
+      )
+      .returning({ userId: phoneVerificationState.userId })
+    if (rows.length !== 1) return undefined
+    return this.getUser(userId)
+  }
+
   async putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void> {
     await this.db
       .insert(emailVerificationState)
