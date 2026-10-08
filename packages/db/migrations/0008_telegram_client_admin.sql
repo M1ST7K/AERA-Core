@@ -9,6 +9,8 @@ CREATE TABLE "telegram_accounts" (
   "digest_enabled" boolean DEFAULT true NOT NULL,
   "critical_alerts_enabled" boolean DEFAULT true NOT NULL,
   "is_platform_admin" boolean DEFAULT false NOT NULL,
+  "last_alert_fingerprint" text,
+  "last_digest_date" text,
   "linked_at" timestamp with time zone DEFAULT now() NOT NULL,
   "last_seen_at" timestamp with time zone DEFAULT now() NOT NULL,
   CONSTRAINT "telegram_accounts_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action,
