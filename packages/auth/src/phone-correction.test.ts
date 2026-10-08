@@ -63,6 +63,19 @@ describe('pending phone correction', () => {
     expect((await store.getUser(first.user.id))?.phone).toBe('+79990000001')
     expect(sends).toBe(1)
 
+    const unchanged = await auth.registerPhone(
+      {
+        email: first.user.email,
+        phone: '+79990000001',
+        password: 'correct horse battery',
+        displayName: first.user.displayName,
+      },
+      'website',
+    )
+    expect(unchanged.user.id).toBe(first.user.id)
+    expect((await store.getPhoneVerificationChallenge(first.user.id))?.requestId).toBe('request-1')
+    expect(sends).toBe(1)
+
     const corrected = await auth.registerPhone(
       {
         email: first.user.email,
