@@ -1,0 +1,216 @@
+import { timingSafeEqual } from 'node:crypto'
+import type { ApiApp } from './app'
+import type { TelegramRuntimeConfig } from './telegram'
+
+type InlineButton = {
+  text: string
+  callback_data?: string
+  web_app?: { url: string }
+}
+
+type InlineKeyboard = { inline_keyboard: InlineButton[][] }
+
+type TelegramUpdate = {
+  message?: {
+    chat?: { id?: number; type?: string }
+    from?: { first_name?: string }
+    text?: string
+  }
+  callback_query?: {
+    id?: string
+    data?: string
+    message?: { chat?: { id?: number } }
+  }
+}
+
+const APP_PATH = '/v1/telegram/app'
+
+const appUrl = (config: TelegramRuntimeConfig, tab?: string) =>
+  `${config.publicBaseUrl}${APP_PATH}${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`
+
+function secureEqual(actual: string, expected: string): boolean {
+  if (actual.length !== expected.length) return false
+  return timingSafeEqual(Buffer.from(actual), Buffer.from(expected))
+}
+
+class TelegramApi {
+  constructor(private readonly token: string) {}
+
+  async call<T = unknown>(method: string, payload: Record<string, unknown> = {}): Promise<T> {
+    const response = await fetch(`https://api.telegram.org/bot${this.token}/${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10_000),
+    })
+    const body = (await response.json()) as { ok: boolean; result?: T; description?: string }
+    if (!response.ok || !body.ok)
+      throw new Error(`Telegram ${method}: ${body.description ?? response.status}`)
+    return body.result as T
+  }
+
+  sendMessage(chatId: string | number, text: string, replyMarkup?: InlineKeyboard) {
+    return this.call('sendMessage', {
+      chat_id: chatId,
+      text,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    })
+  }
+}
+
+export function telegramProductMenu(config: TelegramRuntimeConfig): InlineKeyboard {
+  return {
+    inline_keyboard: [
+      [{ text: '🚀 AERA', web_app: { url: appUrl(config) } }],
+      [
+        { text: '📊 Аналитика', web_app: { url: appUrl(config, 'overview') } },
+        { text: '💡 Инсайты', web_app: { url: appUrl(config, 'insights') } },
+      ],
+      [
+        { text: '💳 Тариф и оплата', callback_data: 'experience:billing' },
+        { text: '🔌 Интеграции', web_app: { url: appUrl(config, 'sources') } },
+      ],
+      [
+        { text: '🆘 Поддержка', web_app: { url: appUrl(config, 'support') } },
+        { text: '⚙️ Настройки', web_app: { url: appUrl(config, 'settings') } },
+      ],
+    ],
+  }
+}
+
+function billingKeyboard(config: TelegramRuntimeConfig): InlineKeyboard {
+  return {
+    inline_keyboard: [
+      [{ text: '💬 Вопрос по оплате', web_app: { url: appUrl(config, 'support') } }],
+      [{ text: '← Главное меню', callback_data: 'experience:menu' }],
+    ],
+  }
+}
+
+export const telegramBillingText =
+  '<b>Тариф и оплата AERA</b>\n\n' +
+  'START — <b>2 990 ₽/мес</b>\n' +
+  'BUSINESS — <b>6 990 ₽/мес</b>\n' +
+  'PRO — <b>14 990 ₽/мес</b>\n\n' +
+  'Пробный период — 7 дней после активации первой интеграции.\n\n' +
+  'Пока управление оплатой и сменой тарифа доступно через поддержку AERA.'
+
+const welcomeText = (name?: string) =>
+  `<b>${name ? `${name}, ` : ''}AERA на связи.</b>\n\n` +
+  'Аналитика бизнеса, инсайты, интеграции, тариф и поддержка — в одном меню.'
+
+export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeConfig) {
+  const bot = new TelegramApi(config.botToken)
+
+  app.use('/telegram/webhook', async (c, next) => {
+    const secret = c.req.header('x-telegram-bot-api-secret-token') ?? ''
+    if (!secureEqual(secret, config.webhookSecret)) return next()
+
+    const update = (await c.req.raw.clone().json().catch(() => null)) as TelegramUpdate | null
+    if (!update) return next()
+
+    const callback = update.callback_query
+    if (callback?.id && callback.message?.chat?.id) {
+      if (callback.data === 'experience:billing') {
+        await bot.call('answerCallbackQuery', { callback_query_id: callback.id })
+        await bot.sendMessage(
+          callback.message.chat.id,
+          telegramBillingText,
+          billingKeyboard(config),
+        )
+        return c.json({ ok: true })
+      }
+      if (callback.data === 'experience:menu') {
+        await bot.call('answerCallbackQuery', { callback_query_id: callback.id })
+        await bot.sendMessage(
+          callback.message.chat.id,
+          '<b>Главное меню AERA</b>\n\nВыберите нужный раздел.',
+          telegramProductMenu(config),
+        )
+        return c.json({ ok: true })
+      }
+    }
+
+    const message = update.message
+    if (!message?.chat?.id || message.chat.type !== 'private') return next()
+    const text = message.text?.trim() ?? ''
+    const command = text.split(/\s+/, 1)[0]?.split('@')[0]?.toLowerCase()
+
+    if (command === '/start' || command === '/menu' || command === '/app') {
+      await bot.sendMessage(
+        message.chat.id,
+        welcomeText(message.from?.first_name),
+        telegramProductMenu(config),
+      )
+      return c.json({ ok: true })
+    }
+
+    if (command === '/payment' || command === '/pricing') {
+      await bot.sendMessage(message.chat.id, telegramBillingText, billingKeyboard(config))
+      return c.json({ ok: true })
+    }
+
+    if (command === '/integrations') {
+      await bot.sendMessage(
+        message.chat.id,
+        '<b>Интеграции AERA</b>\n\nПодключайте CRM и другие источники, следите за синхронизацией и состоянием данных.',
+        {
+          inline_keyboard: [
+            [{ text: '🔌 Открыть интеграции', web_app: { url: appUrl(config, 'sources') } }],
+            [{ text: '← Главное меню', callback_data: 'experience:menu' }],
+          ],
+        },
+      )
+      return c.json({ ok: true })
+    }
+
+    if (command === '/settings') {
+      await bot.sendMessage(
+        message.chat.id,
+        '<b>Настройки AERA</b>\n\nУведомления, дайджесты и критичные сигналы.',
+        {
+          inline_keyboard: [
+            [{ text: '⚙️ Открыть настройки', web_app: { url: appUrl(config, 'settings') } }],
+            [{ text: '← Главное меню', callback_data: 'experience:menu' }],
+          ],
+        },
+      )
+      return c.json({ ok: true })
+    }
+
+    return next()
+  })
+}
+
+export async function configureTelegramExperience(config: TelegramRuntimeConfig) {
+  const bot = new TelegramApi(config.botToken)
+  await Promise.all([
+    bot.call('setMyName', { name: 'AERA' }),
+    bot.call('setMyDescription', {
+      description:
+        'AERA — бизнес-аналитика в Telegram: показатели, инсайты, интеграции, тариф и поддержка.',
+      language_code: 'ru',
+    }),
+    bot.call('setMyShortDescription', {
+      short_description: 'AERA — аналитика бизнеса в Telegram',
+      language_code: 'ru',
+    }),
+    bot.call('setMyCommands', {
+      commands: [
+        { command: 'start', description: 'Главное меню AERA' },
+        { command: 'menu', description: 'Все разделы' },
+        { command: 'app', description: 'Открыть AERA' },
+        { command: 'summary', description: 'Короткая сводка' },
+        { command: 'payment', description: 'Тариф и оплата' },
+        { command: 'integrations', description: 'Интеграции' },
+        { command: 'support', description: 'Поддержка' },
+        { command: 'settings', description: 'Настройки' },
+      ],
+    }),
+    bot.call('setChatMenuButton', {
+      menu_button: { type: 'web_app', text: 'AERA', web_app: { url: appUrl(config) } },
+    }),
+  ])
+}
