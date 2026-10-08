@@ -20,7 +20,12 @@ export class MemoryAuthStore implements AuthStore {
   async createPasswordUser(user: AuthUser, passwordHash: string): Promise<void> {
     if (
       [...this.users.values()].some(
-        (u) => u.email === user.email || (!!user.phone && u.phone === user.phone),
+        (u) =>
+          u.email === user.email ||
+          (!!user.phone &&
+            !!user.phoneVerifiedAt &&
+            u.phone === user.phone &&
+            !!u.phoneVerifiedAt),
       )
     )
       throw new EmailTakenError()
@@ -109,7 +114,14 @@ export class MemoryAuthStore implements AuthStore {
     )
     if (!challenge || challenge.expiresAt <= at) return undefined
     const user = this.users.get(challenge.userId)
-    if (!user || user.disabledAt) return undefined
+    if (!user || user.disabledAt || !user.phone) return undefined
+    const phoneTaken = [...this.users.values()].some(
+      (candidate) =>
+        candidate.id !== user.id &&
+        candidate.phone === user.phone &&
+        Boolean(candidate.phoneVerifiedAt),
+    )
+    if (phoneTaken) return undefined
     this.phoneVerificationChallenges.delete(challenge.userId)
     this.phoneVerificationResendClaims.delete(challenge.userId)
     user.phoneVerifiedAt = at
