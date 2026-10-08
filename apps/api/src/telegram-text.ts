@@ -216,17 +216,30 @@ function metricLine(
 export function dataProblems(
   connections: readonly Connection[],
   insights: readonly Insight[] = [],
+  openIssues = 0,
 ): string[] {
   const active = connections.filter((c) => c.health.status !== 'disconnected')
-  const broken = active
-    .filter((c) => ['degraded', 'action_required', 'rate_limited'].includes(c.health.status))
-    .map((c) => `${c.displayName} — ${connectionStatusLabel(c.health.status)}`)
-  return [...broken, ...insights.filter((i) => !isBusinessSignal(i)).map(insightText)]
+  const brokenConnections = active.filter((c) =>
+    ['degraded', 'action_required', 'rate_limited'].includes(c.health.status),
+  )
+  const brokenNames = new Set(brokenConnections.map((c) => c.displayName))
+  // A stale-data insight about a connection already listed as broken repeats the same problem.
+  const covered = (insight: Insight) =>
+    insight.type === 'CONNECTION_STALE' &&
+    String(insight.params['connections'] ?? '')
+      .split(', ')
+      .every((name) => brokenNames.has(name))
+  return [
+    ...brokenConnections.map((c) => `${c.displayName} — ${connectionStatusLabel(c.health.status)}`),
+    ...insights.filter((i) => !isBusinessSignal(i) && !covered(i)).map(insightText),
+    ...(openIssues > 0 ? [`Критичных и высоких проблем качества данных: ${openIssues}`] : []),
+  ]
 }
 
 export function dataState(
   connections: readonly Connection[],
   insights: readonly Insight[] = [],
+  openIssues = 0,
 ): { ok: boolean; title: string; items: string[]; text: string } {
   if (!connections.some((c) => c.health.status !== 'disconnected'))
     return {
@@ -235,7 +248,7 @@ export function dataState(
       items: [],
       text: 'Источники пока не подключены.',
     }
-  const items = dataProblems(connections, insights)
+  const items = dataProblems(connections, insights, openIssues)
   return items.length === 0
     ? {
         ok: true,
@@ -294,7 +307,12 @@ export function presentMetric(
   const previous = analysis.comparison.metrics[key]
   const changeText = formatChange(metric, previous)
   let tone: PresentedMetric['tone'] = 'neutral'
-  if (metric.value !== null && previous?.value != null && metric.value !== previous.value) {
+  if (
+    changeText !== null &&
+    changeText !== 'без изменений' &&
+    metric.value !== null &&
+    previous?.value != null
+  ) {
     const up = metric.value > previous.value
     tone = up !== LOWER_IS_BETTER.has(key) ? 'positive' : 'negative'
   }
@@ -324,11 +342,11 @@ export type PresentedInsight = {
   detail: string | null
 }
 
-export function presentInsight(insight: Insight): PresentedInsight {
+export function presentInsight(insight: Insight, currency: string): PresentedInsight {
   const evidence = insight.evidence.find((e) => e.unit !== 'text' && e.current !== null)
   const fmt = (value: number | null) =>
     evidence && value !== null
-      ? formatValue({ value, unit: evidence.unit as MetricResult['unit'] })
+      ? formatValue({ value, unit: evidence.unit as MetricResult['unit'], currency })
       : null
   const now = evidence ? fmt(evidence.current) : null
   const before = evidence ? fmt(evidence.comparison) : null
@@ -446,6 +464,12 @@ function plural(n: number, one: string, few: string, many: string) {
   if (mod10 === 1 && mod100 !== 11) return one
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few
   return many
+}
+
+/** "За 7 дней в сравнении с предыдущими 7 днями". */
+export function comparisonLabel(days: number): string {
+  if (days === 1) return 'За последние сутки в сравнении с предыдущими сутками'
+  return `За ${days} ${plural(days, 'день', 'дня', 'дней')} в сравнении с предыдущими ${days} ${plural(days, 'днём', 'днями', 'днями')}`
 }
 
 export function periodLabel(days: number): string {

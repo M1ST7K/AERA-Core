@@ -12,7 +12,12 @@ import {
   formatChange,
   formatValue,
   interpretQuestion,
+  comparisonLabel,
+  dataProblems,
+  dataState,
   periodLabel,
+  presentInsight,
+  presentMetric,
   windowFor,
 } from './telegram-text'
 
@@ -192,5 +197,77 @@ describe('telegram: data problems vs business changes', () => {
     expect(main).not.toContain('Данные устарели')
     expect(text).toContain('Онлайн-записи')
     expect(text).not.toContain('все источники в порядке')
+  })
+})
+
+describe('telegram: review fixes', () => {
+  it('shows evidence money in the workspace currency', () => {
+    const insight = {
+      ...analysis.insights[0]!,
+      type: 'REVENUE_DROP' as const,
+      evidence: [
+        {
+          metricKey: 'verified_paid_revenue',
+          current: 120_000,
+          comparison: 150_000,
+          unit: 'money' as const,
+        },
+      ],
+    }
+    expect(presentInsight(insight, 'USD').detail).toMatch(/^Сейчас 1\s200 USD, было 1\s500 USD$/)
+  })
+
+  it('keeps a negligible change neutral', () => {
+    const tiny = {
+      ...analysis,
+      current: {
+        ...analysis.current,
+        metrics: {
+          ...analysis.current.metrics,
+          lead_to_completed_rate: {
+            ...analysis.current.metrics.lead_to_completed_rate,
+            value: 0.2502,
+          },
+        },
+      },
+      comparison: {
+        ...analysis.comparison,
+        metrics: {
+          ...analysis.comparison.metrics,
+          lead_to_completed_rate: {
+            ...analysis.comparison.metrics.lead_to_completed_rate,
+            value: 0.25,
+          },
+        },
+      },
+    }
+    expect(presentMetric('lead_to_completed_rate', tiny)).toMatchObject({
+      changeText: 'без изменений',
+      tone: 'neutral',
+    })
+  })
+
+  it('reports one problem once and counts open data-quality issues', () => {
+    const connection = {
+      ...analysis.connections[0]!,
+      displayName: 'amoCRM',
+      health: { ...analysis.connections[0]!.health, status: 'degraded' as const },
+    }
+    const stale = {
+      ...analysis.insights[0]!,
+      type: 'CONNECTION_STALE' as const,
+      params: { connections: 'amoCRM', count: 1 },
+    }
+    expect(dataProblems([connection], [stale])).toEqual(['amoCRM — работает с ошибками'])
+    const healthy = { ...connection, health: { ...connection.health, status: 'healthy' as const } }
+    const state = dataState([healthy], [], 2)
+    expect(state.ok).toBe(false)
+    expect(state.items).toEqual(['Критичных и высоких проблем качества данных: 2'])
+  })
+
+  it('writes a complete comparison sentence', () => {
+    expect(comparisonLabel(7)).toBe('За 7 дней в сравнении с предыдущими 7 днями')
+    expect(comparisonLabel(1)).toBe('За последние сутки в сравнении с предыдущими сутками')
+    expect(comparisonLabel(30)).toBe('За 30 дней в сравнении с предыдущими 30 днями')
   })
 })

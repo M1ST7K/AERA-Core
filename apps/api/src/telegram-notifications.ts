@@ -7,7 +7,7 @@ import {
   composeDigest,
   composeSignalAlert,
   escapeHtml,
-  periodLabel,
+  comparisonLabel,
   windowFor,
 } from './telegram-text'
 
@@ -192,7 +192,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               account.telegramUserId,
               composeDigest(analysis, {
                 kpis: selectHomeKpis(analysis.connections),
-                periodLabel: `${periodLabel(window.days)} в сравнении с предыдущими ${window.days}`,
+                periodLabel: comparisonLabel(window.days),
               }),
             )
             await setState(account.telegramUserId, { lastDigestDate: local.date }, at.toISOString())

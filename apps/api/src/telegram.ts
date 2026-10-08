@@ -19,6 +19,7 @@ import {
   dataState,
   escapeHtml,
   interpretQuestion,
+  isBusinessSignal,
   periodLabel,
   presentInsight,
   presentMetric,
@@ -170,11 +171,27 @@ async function dashboardPayload(
   now: Date,
   requestedDays: number,
 ) {
-  const days = (APP_WINDOWS as readonly number[]).includes(requestedDays) ? requestedDays : 7
-  const { analysis, days: analysed } = await windowAnalysis(repo, now, days)
+  const workspace = await repo.getWorkspace()
+  const history = workspace.entitlements.historyDays
+  // Offer only windows the history entitlement covers, so a tapped window is the one analysed.
+  const windows = APP_WINDOWS.filter((w) => w <= history)
+  const offered = windows.length > 0 ? windows : [Math.max(1, history)]
+  const requested = offered.includes(requestedDays) ? requestedDays : offered[0]!
+  const { analysis, days: analysed } = await windowAnalysis(repo, now, requested)
   const [records, jobs] = await Promise.all([repo.listRecords(), repo.listSyncJobs()])
   const latest = latestJobs(jobs)
-  const insights = topInsights(analysis.insights, 12).map(presentInsight)
+  const currency = analysis.workspace.baseCurrency
+  const present = (i: (typeof analysis.insights)[number]) => presentInsight(i, currency)
+  // Ranked per kind, so data problems never push business changes out of the list.
+  const insights = [
+    ...topInsights(analysis.insights.filter(isBusinessSignal), 8).map(present),
+    ...topInsights(
+      analysis.insights.filter((i) => !isBusinessSignal(i)),
+      8,
+    ).map(present),
+  ]
+  const openIssues =
+    (analysis.dataQuality.bySeverity.critical ?? 0) + (analysis.dataQuality.bySeverity.high ?? 0)
   return {
     workspace: {
       id: analysis.workspace.id,
@@ -182,11 +199,11 @@ async function dashboardPayload(
       role,
       currency: analysis.workspace.baseCurrency,
     },
-    period: { days: analysed, label: periodLabel(analysed) },
-    windows: APP_WINDOWS,
+    period: { days: analysed, requested, label: periodLabel(analysed) },
+    windows: offered,
     kpis: selectHomeKpis(analysis.connections).map((key) => presentMetric(key, analysis)),
     insights,
-    dataState: dataState(analysis.connections, analysis.insights),
+    dataState: dataState(analysis.connections, analysis.insights, openIssues),
     connections: analysis.connections
       .filter((item) => item.health.status !== 'disconnected')
       .map((item) => ({
@@ -686,7 +703,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           ? `<b>${name}, AERA на связи.</b>\n\nБыстрая аналитика, состояние источников, инсайты и поддержка — прямо в Telegram.`
           : `<b>${name}, добро пожаловать в AERA.</b>\n\nОткройте Mini App и один раз свяжите аккаунт AERA. Пароль после привязки не хранится в Telegram.`
         await bot.sendMessage(message.chat.id, body, mainKeyboard(options.config))
-      } else if (command === '/summary' && resolved) {
+      } else if ((command === '/summary' || text === SUMMARY_BUTTON) && resolved) {
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         const { analysis, days } = await windowAnalysis(repo, now(), 7)
         await bot.sendMessage(
@@ -715,10 +732,6 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           'Чтобы пользоваться AERA в Telegram, сначала свяжите аккаунт.',
           mainKeyboard(options.config),
         )
-      } else if (text === SUMMARY_BUTTON && resolved) {
-        const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
-        const { analysis, days } = await windowAnalysis(repo, now(), 7)
-        await bot.sendMessage(message.chat.id, composeSummary(analysis, days))
       } else if (text.length === 0 || text.startsWith('/')) {
         // Stickers, photos, voice notes and unknown commands get the menu, not a data query.
         await bot.sendMessage(

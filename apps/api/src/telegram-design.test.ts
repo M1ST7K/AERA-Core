@@ -95,7 +95,7 @@ describe('Mini App state', () => {
     expect(res.status).toBe(200)
     return (await res.json()) as {
       dashboard: {
-        period: { days: number; label: string }
+        period: { days: number; requested: number; label: string }
         kpis: Array<{ label: string; formatted: string; changeText: string | null; tone: string }>
         insights: Array<{
           text: string
@@ -124,9 +124,10 @@ describe('Mini App state', () => {
   })
 
   it('uses the same 7-day window as the chat by default and accepts 30 and 90', async () => {
-    expect((await state()).dashboard.period).toEqual({ days: 7, label: 'за 7 дней' })
+    expect((await state()).dashboard.period).toEqual({ days: 7, requested: 7, label: 'за 7 дней' })
     expect((await state('?days=30')).dashboard.period.days).toBe(30)
     expect((await state('?days=5')).dashboard.period.days).toBe(7)
+    expect((await state('?days=30')).dashboard.period.requested).toBe(30)
   })
 
   it('reports data problems separately from business changes', async () => {
@@ -183,6 +184,23 @@ describe('chat menu', () => {
     }
     const texts = sent.map((s) => String(s.payload['text'] ?? '')).join('\n')
     expect(texts).not.toMatch(/на связи/)
+  })
+
+  it('escapes the user name in the welcome message', async () => {
+    await webhook({
+      update_id: 4,
+      message: {
+        message_id: 9,
+        chat: { id: 4242, type: 'private' },
+        from: { id: 4242, first_name: 'A<B&C' },
+        text: '/start',
+      },
+    })
+    const text = sent
+      .filter((s) => s.method === 'sendMessage')
+      .map((s) => String(s.payload['text']))
+      .join('\n')
+    expect(text).toContain('A&lt;B&amp;C')
   })
 
   it('answers the "Сводка" keyboard button with the summary', async () => {

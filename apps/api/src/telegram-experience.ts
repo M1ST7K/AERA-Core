@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { ApiApp } from './app'
 import type { TelegramRuntimeConfig } from './telegram'
+import { escapeHtml } from './telegram-text'
 
 type InlineButton = {
   text: string
@@ -144,7 +145,7 @@ export const telegramBillingText =
 const MENU_TEXT = '<b>Разделы AERA</b>'
 
 const welcomeText = (name?: string) =>
-  `<b>${name ? `Здравствуйте, ${name}.` : 'Здравствуйте.'}</b>\n\n` +
+  `<b>${name ? `Здравствуйте, ${escapeHtml(name)}.` : 'Здравствуйте.'}</b>\n\n` +
   'Каждое утро AERA присылает сводку: что изменилось в бизнесе и насколько можно доверять цифрам. ' +
   'Если что-то пойдёт не так, сообщим в течение дня.\n\n' +
   'Спросите текстом — например, «сколько сделок за месяц» — или откройте приложение.'
