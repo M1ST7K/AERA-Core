@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import { loadApiConfig } from './config'
+import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
 
 const config = loadApiConfig(process.env)
@@ -33,12 +34,14 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
     })`,
   )
   if (config.telegram)
-    void configureTelegramBot(config.telegram).catch((error: unknown) =>
-      console.error(
-        '[telegram] configuration failed:',
-        error instanceof Error ? error.message : error,
-      ),
-    )
+    void configureTelegramBot(config.telegram)
+      .then(() => configureTelegramExperience(config.telegram!))
+      .catch((error: unknown) =>
+        console.error(
+          '[telegram] configuration failed:',
+          error instanceof Error ? error.message : error,
+        ),
+      )
 })
 
 async function shutdown() {
