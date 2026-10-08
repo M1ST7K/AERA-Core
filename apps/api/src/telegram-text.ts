@@ -120,45 +120,67 @@ export function formatChange(
   return `${rel > 0 ? '+' : '−'}${number(Math.abs(rel) * 100)}%`
 }
 
-const percent = (params: Insight['params']) => escapeHtml(params['percent'] ?? '')
-
-/** One sentence per insight. Wording mirrors the desktop messages; contribution ≠ cause. */
-export function describeInsight(insight: Insight): string {
+/** One plain-text sentence per insight. Wording mirrors the desktop; contribution ≠ cause. */
+export function insightText(insight: Insight): string {
   const p = insight.params
+  const v = (key: string) => String(p[key] ?? '')
   switch (insight.type) {
     case 'REVENUE_DROP':
-      return `Оплаченная выручка снизилась на ${percent(p)}%`
+      return `Оплаченная выручка снизилась на ${v('percent')}%`
     case 'LEAD_TO_OUTCOME_DROP':
-      return `Конверсия обращений снизилась на ${percent(p)}%`
+      return `Конверсия обращений снизилась на ${v('percent')}%`
     case 'OUTCOME_COMPLETION_DROP':
-      return `Доля доведённых до результата сделок снизилась на ${percent(p)}%`
+      return `Доля доведённых до результата сделок снизилась на ${v('percent')}%`
     case 'AVERAGE_VALUE_DROP':
-      return `Средний чек снизился на ${percent(p)}%`
+      return `Средний чек снизился на ${v('percent')}%`
     case 'CANCELLATION_SPIKE':
-      return `Доля отмен выросла на ${percent(p)}%`
+      return `Доля отмен выросла на ${v('percent')}%`
     case 'COMPLETED_OUTCOMES_DROP':
-      return `Завершённых сделок стало меньше на ${percent(p)}%`
+      return `Завершённых сделок стало меньше на ${v('percent')}%`
     case 'NEW_INTENTS_DROP':
-      return `Новых обращений стало меньше на ${percent(p)}%`
+      return `Новых обращений стало меньше на ${v('percent')}%`
     case 'SOURCE_QUALITY_GAP':
-      return `Канал «${escapeHtml(p['channel'])}» конвертирует хуже среднего: ${escapeHtml(p['rate'])}% против ${escapeHtml(p['overall'])}%`
+      return `Канал «${v('channel')}» конвертирует хуже среднего: ${v('rate')}% против ${v('overall')}%`
     case 'ATTRIBUTION_COVERAGE_LOW':
-      return `Источник известен только для ${percent(p)}% выручки`
+      return `Источник известен только для ${v('percent')}% выручки`
     case 'CONNECTION_STALE':
-      return `Данные устарели: ${escapeHtml(p['connections'])}`
+      return `Данные устарели: ${v('connections')}`
     case 'SCHEMA_MAPPING_BROKEN':
-      return `Нарушено сопоставление данных (${escapeHtml(p['count'])})`
+      return `Нарушено сопоставление данных (${v('count')})`
     case 'UNMATCHED_PAYMENT_SPIKE':
-      return `Оплаты без связанной сделки: ${escapeHtml(p['count'])}`
+      return `Оплаты без связанной сделки: ${v('count')}`
     case 'CROSS_SOURCE_CONFLICT_SPIKE':
-      return `Расхождений между системами: ${escapeHtml(p['count'])}`
+      return `Расхождений между системами: ${v('count')}`
   }
 }
+
+/** HTML-safe variant for Telegram messages. */
+export const describeInsight = (insight: Insight) => escapeHtml(insightText(insight))
+
+/** Insight types about the business itself; data and integration problems are reported apart. */
+export const BUSINESS_SIGNALS: ReadonlySet<Insight['type']> = new Set([
+  'REVENUE_DROP',
+  'LEAD_TO_OUTCOME_DROP',
+  'OUTCOME_COMPLETION_DROP',
+  'AVERAGE_VALUE_DROP',
+  'CANCELLATION_SPIKE',
+  'COMPLETED_OUTCOMES_DROP',
+  'NEW_INTENTS_DROP',
+  'SOURCE_QUALITY_GAP',
+])
+
+export const isBusinessSignal = (insight: Insight) => BUSINESS_SIGNALS.has(insight.type)
 
 const SEVERITY_ICON: Record<Insight['severity'], string> = {
   critical: '🔴',
   warning: '🟠',
-  info: '🔵',
+  info: '⚪',
+}
+
+export const SEVERITY_LABEL: Record<Insight['severity'], string> = {
+  critical: 'Критично',
+  warning: 'Внимание',
+  info: 'К сведению',
 }
 
 const rank = (insight: Insight) =>
@@ -170,9 +192,9 @@ export function topInsights(insights: readonly Insight[], limit = 3): Insight[] 
 }
 
 export function insightLines(insights: readonly Insight[]): string[] {
-  return insights.map((insight, index) => {
-    const degraded = insight.trust === 'DEGRADED' ? ' <i>(данные неполные)</i>' : ''
-    return `${index + 1}. ${SEVERITY_ICON[insight.severity]} ${describeInsight(insight)}${degraded}`
+  return insights.map((insight) => {
+    const degraded = insight.trust === 'DEGRADED' ? ' <i>— данные неполные</i>' : ''
+    return `${SEVERITY_ICON[insight.severity]} ${describeInsight(insight)}${degraded}`
   })
 }
 
@@ -184,24 +206,140 @@ function metricLine(
   const label = escapeHtml(METRIC_LABELS[key] ?? key)
   if (metric.value === null) {
     const reason = metric.unavailableReason ? UNAVAILABLE[metric.unavailableReason] : 'нет данных'
-    return `• ${label}: — <i>(${escapeHtml(reason)})</i>`
+    return `${label}: — <i>${escapeHtml(reason)}</i>`
   }
   const change = formatChange(metric, analysis.comparison.metrics[key])
-  return `• ${label}: <b>${escapeHtml(formatValue(metric))}</b>${change ? ` (${escapeHtml(change)})` : ''}`
+  return `${label}: <b>${escapeHtml(formatValue(metric))}</b>${change ? `  ${escapeHtml(change)}` : ''}`
 }
 
-export function dataStateLine(connections: readonly Connection[]): string {
+/** Plain-text list of what makes the numbers less reliable right now. */
+export function dataProblems(
+  connections: readonly Connection[],
+  insights: readonly Insight[] = [],
+): string[] {
   const active = connections.filter((c) => c.health.status !== 'disconnected')
-  if (active.length === 0) return '⚪ Источники пока не подключены.'
-  const broken = active.filter((c) =>
-    ['degraded', 'action_required', 'rate_limited'].includes(c.health.status),
-  )
-  if (broken.length === 0) return '✅ Все источники в порядке.'
-  return `⚠️ Требуют внимания: ${broken
-    .map(
-      (c) => `${escapeHtml(c.displayName)} — ${escapeHtml(connectionStatusLabel(c.health.status))}`,
-    )
-    .join('; ')}. Цифры по ним могут быть неполными.`
+  const broken = active
+    .filter((c) => ['degraded', 'action_required', 'rate_limited'].includes(c.health.status))
+    .map((c) => `${c.displayName} — ${connectionStatusLabel(c.health.status)}`)
+  return [...broken, ...insights.filter((i) => !isBusinessSignal(i)).map(insightText)]
+}
+
+export function dataState(
+  connections: readonly Connection[],
+  insights: readonly Insight[] = [],
+): { ok: boolean; title: string; items: string[]; text: string } {
+  if (!connections.some((c) => c.health.status !== 'disconnected'))
+    return {
+      ok: false,
+      title: 'Источники пока не подключены',
+      items: [],
+      text: 'Источники пока не подключены.',
+    }
+  const items = dataProblems(connections, insights)
+  return items.length === 0
+    ? {
+        ok: true,
+        title: 'Все источники в порядке',
+        items,
+        text: 'Данные: все источники в порядке.',
+      }
+    : {
+        ok: false,
+        title: 'Данные требуют внимания',
+        items,
+        text: `Данные требуют внимания: ${items.join('; ')}. Затронутые показатели могут быть неполными.`,
+      }
+}
+
+/** Short data line for chat messages; the full list lives in the app. */
+export function dataStateLine(
+  connections: readonly Connection[],
+  insights: readonly Insight[] = [],
+): string {
+  const state = dataState(connections, insights)
+  if (state.ok || state.items.length === 0) return `<i>${escapeHtml(state.text)}</i>`
+  const rest = state.items.length - 1
+  return `<i>Данные требуют внимания: ${escapeHtml(state.items[0]!)}${
+    rest > 0 ? ` и ещё ${rest}` : ''
+  }. Цифры могут быть неполными — подробности в AERA.</i>`
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mini App presentation: the app renders these strings as they are, so wording and number
+// formatting have one owner (this module) for the chat and the app.
+// ---------------------------------------------------------------------------------------------
+
+/** Metrics where a smaller value is the better outcome. */
+const LOWER_IS_BETTER: ReadonlySet<MetricKey> = new Set([
+  'cancellation_rate',
+  'cancelled_outcomes',
+  'lost_outcomes',
+  'refunded_revenue',
+])
+
+export type PresentedMetric = {
+  key: MetricKey
+  label: string
+  formatted: string
+  changeText: string | null
+  tone: 'positive' | 'negative' | 'neutral'
+  note: string | null
+}
+
+export function presentMetric(
+  key: MetricKey,
+  analysis: Pick<WorkspaceAnalysis, 'current' | 'comparison'>,
+): PresentedMetric {
+  const metric = analysis.current.metrics[key]
+  const previous = analysis.comparison.metrics[key]
+  const changeText = formatChange(metric, previous)
+  let tone: PresentedMetric['tone'] = 'neutral'
+  if (metric.value !== null && previous?.value != null && metric.value !== previous.value) {
+    const up = metric.value > previous.value
+    tone = up !== LOWER_IS_BETTER.has(key) ? 'positive' : 'negative'
+  }
+  return {
+    key,
+    label: METRIC_LABELS[key] ?? key,
+    formatted: formatValue(metric),
+    changeText,
+    tone,
+    note:
+      metric.value === null
+        ? metric.unavailableReason
+          ? UNAVAILABLE[metric.unavailableReason]
+          : 'нет данных'
+        : metric.trust === 'DEGRADED'
+          ? 'данные неполные'
+          : null,
+  }
+}
+
+export type PresentedInsight = {
+  id: string
+  kind: 'business' | 'data'
+  severity: Insight['severity']
+  severityLabel: string
+  text: string
+  detail: string | null
+}
+
+export function presentInsight(insight: Insight): PresentedInsight {
+  const evidence = insight.evidence.find((e) => e.unit !== 'text' && e.current !== null)
+  const fmt = (value: number | null) =>
+    evidence && value !== null
+      ? formatValue({ value, unit: evidence.unit as MetricResult['unit'] })
+      : null
+  const now = evidence ? fmt(evidence.current) : null
+  const before = evidence ? fmt(evidence.comparison) : null
+  return {
+    id: insight.id,
+    kind: isBusinessSignal(insight) ? 'business' : 'data',
+    severity: insight.severity,
+    severityLabel: SEVERITY_LABEL[insight.severity],
+    text: insightText(insight),
+    detail: now ? (before ? `Сейчас ${now}, было ${before}` : `Сейчас ${now}`) : null,
+  }
 }
 
 export type DigestOptions = { kpis: readonly MetricKey[]; periodLabel: string }
@@ -211,20 +349,20 @@ export type DigestOptions = { kpis: readonly MetricKey[]; periodLabel: string }
  * the data behind them can be trusted.
  */
 export function composeDigest(analysis: WorkspaceAnalysis, options: DigestOptions): string {
-  const top = topInsights(analysis.insights)
+  const top = topInsights(analysis.insights.filter(isBusinessSignal))
   const parts = [
-    `<b>Доброе утро · ${escapeHtml(analysis.workspace.name)}</b>`,
+    `<b>Утренняя сводка · ${escapeHtml(analysis.workspace.name)}</b>`,
     `<i>${escapeHtml(options.periodLabel)}</i>`,
     '',
     '<b>Главное</b>',
-    ...(top.length ? insightLines(top) : ['Значимых изменений не найдено.']),
+    ...(top.length ? insightLines(top) : ['Значимых изменений нет.']),
     '',
     '<b>Показатели</b>',
     ...options.kpis.map((key) => metricLine(key, analysis)),
     '',
-    dataStateLine(analysis.connections),
+    dataStateLine(analysis.connections, analysis.insights),
     '',
-    '<i>Спросите меня текстом, например: «что с конверсией за месяц?»</i>',
+    '<i>Можно спросить текстом: «что с конверсией за месяц?»</i>',
   ]
   return parts.join('\n')
 }
@@ -235,23 +373,25 @@ export function composeSummary(analysis: WorkspaceAnalysis, days: number): strin
     '',
     ...selectHomeKpis(analysis.connections).map((key) => metricLine(key, analysis)),
     '',
-    dataStateLine(analysis.connections),
+    dataStateLine(analysis.connections, analysis.insights),
   ].join('\n')
 }
 
 export function composeInsightList(analysis: WorkspaceAnalysis): string {
-  const top = topInsights(analysis.insights, 5)
+  const top = topInsights(analysis.insights.filter(isBusinessSignal), 5)
   return [
     '<b>Что изменилось</b>',
     '',
-    ...(top.length ? insightLines(top) : ['Значимых изменений за период не найдено.']),
+    ...(top.length ? insightLines(top) : ['Значимых изменений за период нет.']),
+    '',
+    dataStateLine(analysis.connections, analysis.insights),
   ].join('\n')
 }
 
 export function composeSources(connections: readonly Connection[]): string {
   const active = connections.filter((c) => c.health.status !== 'disconnected')
   const lines = active.map(
-    (c) => `• ${escapeHtml(c.displayName)} — ${escapeHtml(connectionStatusLabel(c.health.status))}`,
+    (c) => `${escapeHtml(c.displayName)} — ${escapeHtml(connectionStatusLabel(c.health.status))}`,
   )
   return [
     '<b>Источники данных</b>',
@@ -262,7 +402,7 @@ export function composeSources(connections: readonly Connection[]): string {
 
 export function composeSignalAlert(workspaceName: string, insights: readonly Insight[]): string {
   return [
-    `<b>⚠️ AERA заметила изменения · ${escapeHtml(workspaceName)}</b>`,
+    `<b>AERA заметила изменения · ${escapeHtml(workspaceName)}</b>`,
     '',
     ...insightLines(insights),
     '',
@@ -422,24 +562,12 @@ export function answerMetric(
 }
 
 export function answerChanges(analysis: WorkspaceAnalysis, days: number): string {
-  const top = topInsights(analysis.insights, 5)
+  const top = topInsights(analysis.insights.filter(isBusinessSignal), 5)
   return [
     `<b>Что изменилось ${escapeHtml(periodLabel(days))}</b>`,
     '',
-    ...(top.length ? insightLines(top) : ['Значимых изменений не найдено.']),
+    ...(top.length ? insightLines(top) : ['Значимых изменений нет.']),
     '',
-    dataStateLine(analysis.connections),
+    dataStateLine(analysis.connections, analysis.insights),
   ].join('\n')
 }
-
-/** Insight types about the business itself; data and integration problems alert separately. */
-export const BUSINESS_SIGNALS: ReadonlySet<Insight['type']> = new Set([
-  'REVENUE_DROP',
-  'LEAD_TO_OUTCOME_DROP',
-  'OUTCOME_COMPLETION_DROP',
-  'AVERAGE_VALUE_DROP',
-  'CANCELLATION_SPIKE',
-  'COMPLETED_OUTCOMES_DROP',
-  'NEW_INTENTS_DROP',
-  'SOURCE_QUALITY_GAP',
-])

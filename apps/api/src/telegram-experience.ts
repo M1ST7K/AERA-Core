@@ -74,41 +74,42 @@ class TelegramApi {
   }
 }
 
+/** Text of the reply-keyboard buttons that the main handler answers in the chat. */
+export const SUMMARY_BUTTON = 'Сводка'
+export const CHANGES_BUTTON = 'Что изменилось'
+
+/** Four quiet buttons under the input field; everything else lives in the app. */
 function persistentMenu(config: TelegramRuntimeConfig): ReplyKeyboard {
   return {
     keyboard: [
+      [{ text: SUMMARY_BUTTON }, { text: CHANGES_BUTTON }],
       [
-        { text: '🚀 AERA', web_app: { url: appUrl(config) } },
-        { text: '📊 Аналитика', web_app: { url: appUrl(config, 'overview') } },
+        { text: 'Открыть AERA', web_app: { url: appUrl(config) } },
+        { text: 'Поддержка', web_app: { url: appUrl(config, 'support') } },
       ],
-      [{ text: '💡 Инсайты', web_app: { url: appUrl(config, 'insights') } }, { text: '💳 Оплата' }],
-      [
-        { text: '🔌 Интеграции', web_app: { url: appUrl(config, 'sources') } },
-        { text: '🆘 Поддержка', web_app: { url: appUrl(config, 'support') } },
-      ],
-      [{ text: '⚙️ Настройки', web_app: { url: appUrl(config, 'settings') } }, { text: '☰ Меню' }],
     ],
     resize_keyboard: true,
     is_persistent: true,
-    input_field_placeholder: 'AERA — выберите раздел',
+    input_field_placeholder: 'Спросите про выручку, сделки или конверсию',
   }
 }
 
-export function telegramProductMenu(_config: TelegramRuntimeConfig): InlineKeyboard {
+/** Every section opens the app directly: one tap, no intermediate messages. */
+export function telegramProductMenu(config: TelegramRuntimeConfig): InlineKeyboard {
   return {
     inline_keyboard: [
-      [{ text: '🚀 Открыть AERA', callback_data: 'experience:open:app' }],
+      [{ text: 'Открыть AERA', web_app: { url: appUrl(config) } }],
       [
-        { text: '📊 Аналитика', callback_data: 'experience:open:overview' },
-        { text: '💡 Инсайты', callback_data: 'experience:open:insights' },
+        { text: 'Показатели', web_app: { url: appUrl(config, 'overview') } },
+        { text: 'Изменения', web_app: { url: appUrl(config, 'insights') } },
       ],
       [
-        { text: '💳 Тариф и оплата', callback_data: 'experience:billing' },
-        { text: '🔌 Интеграции', callback_data: 'experience:open:sources' },
+        { text: 'Источники', web_app: { url: appUrl(config, 'sources') } },
+        { text: 'Уведомления', web_app: { url: appUrl(config, 'settings') } },
       ],
       [
-        { text: '🆘 Поддержка', callback_data: 'experience:open:support' },
-        { text: '⚙️ Настройки', callback_data: 'experience:open:settings' },
+        { text: 'Тариф', callback_data: 'experience:billing' },
+        { text: 'Поддержка', web_app: { url: appUrl(config, 'support') } },
       ],
     ],
   }
@@ -118,7 +119,7 @@ function backKeyboard(config: TelegramRuntimeConfig, label: string, tab?: string
   return {
     inline_keyboard: [
       [{ text: label, web_app: { url: appUrl(config, tab) } }],
-      [{ text: '← Главное меню', callback_data: 'experience:menu' }],
+      [{ text: 'Все разделы', callback_data: 'experience:menu' }],
     ],
   }
 }
@@ -126,8 +127,8 @@ function backKeyboard(config: TelegramRuntimeConfig, label: string, tab?: string
 function billingKeyboard(config: TelegramRuntimeConfig): InlineKeyboard {
   return {
     inline_keyboard: [
-      [{ text: '💬 Вопрос по оплате', web_app: { url: appUrl(config, 'support') } }],
-      [{ text: '← Главное меню', callback_data: 'experience:menu' }],
+      [{ text: 'Задать вопрос об оплате', web_app: { url: appUrl(config, 'support') } }],
+      [{ text: 'Все разделы', callback_data: 'experience:menu' }],
     ],
   }
 }
@@ -140,44 +141,48 @@ export const telegramBillingText =
   'Пробный период — 7 дней после активации первой интеграции.\n\n' +
   'Пока управление оплатой и сменой тарифа доступно через поддержку AERA.'
 
+const MENU_TEXT = '<b>Разделы AERA</b>'
+
 const welcomeText = (name?: string) =>
-  `<b>${name ? `${name}, ` : ''}AERA на связи.</b>\n\n` +
-  'Основное меню закреплено под строкой ввода. Быстрые разделы также доступны ниже.'
+  `<b>${name ? `Здравствуйте, ${name}.` : 'Здравствуйте.'}</b>\n\n` +
+  'Каждое утро AERA присылает сводку: что изменилось в бизнесе и насколько можно доверять цифрам. ' +
+  'Если что-то пойдёт не так, сообщим в течение дня.\n\n' +
+  'Спросите текстом — например, «сколько сделок за месяц» — или откройте приложение.'
 
 const sectionCopy: Record<string, { title: string; body: string; label: string; tab?: string }> = {
   app: {
     title: 'AERA',
     body: 'Откройте рабочее пространство AERA со всеми показателями и действиями.',
-    label: '🚀 Открыть AERA',
+    label: 'Открыть AERA',
   },
   overview: {
     title: 'Аналитика',
     body: 'Ключевые KPI, динамика бизнеса и состояние данных.',
-    label: '📊 Открыть аналитику',
+    label: 'Открыть аналитику',
     tab: 'overview',
   },
   insights: {
     title: 'Инсайты',
     body: 'Сигналы AERA о важных изменениях и точках внимания.',
-    label: '💡 Открыть инсайты',
+    label: 'Открыть инсайты',
     tab: 'insights',
   },
   sources: {
     title: 'Интеграции',
     body: 'CRM и другие источники, синхронизация и состояние подключений.',
-    label: '🔌 Открыть интеграции',
+    label: 'Открыть интеграции',
     tab: 'sources',
   },
   support: {
     title: 'Поддержка',
     body: 'Напишите команде AERA — обращения и ответы сохраняются в Mini App.',
-    label: '🆘 Открыть поддержку',
+    label: 'Открыть поддержку',
     tab: 'support',
   },
   settings: {
     title: 'Настройки',
     body: 'Уведомления, дайджесты и критичные сигналы Telegram.',
-    label: '⚙️ Открыть настройки',
+    label: 'Открыть настройки',
     tab: 'settings',
   },
 }
@@ -196,7 +201,9 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
     if (!update) return next()
 
     const callback = update.callback_query
-    if (callback?.id && callback.message?.chat?.id) {
+    // Only this menu's own buttons are handled here; summaries, answers and their buttons belong
+    // to the main handler and are never deleted.
+    if (callback?.id && callback.message?.chat?.id && callback.data?.startsWith('experience:')) {
       const chatId = callback.message.chat.id
       await bot.call('answerCallbackQuery', { callback_query_id: callback.id })
       await bot.deleteMessage(chatId, callback.message.message_id).catch(() => undefined)
@@ -206,11 +213,7 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
         return c.json({ ok: true })
       }
       if (callback.data === 'experience:menu') {
-        await bot.sendMessage(
-          chatId,
-          '<b>Главное меню AERA</b>\n\nВыберите нужный раздел.',
-          telegramProductMenu(config),
-        )
+        await bot.sendMessage(chatId, MENU_TEXT, telegramProductMenu(config))
         return c.json({ ok: true })
       }
       if (callback.data?.startsWith('experience:open:')) {
@@ -225,6 +228,7 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
           return c.json({ ok: true })
         }
       }
+      return c.json({ ok: true })
     }
 
     const message = update.message
@@ -232,19 +236,20 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
     const text = message.text?.trim() ?? ''
     const command = text.split(/\s+/, 1)[0]?.split('@')[0]?.toLowerCase()
 
-    if (command === '/start' || command === '/menu' || command === '/app' || text === '☰ Меню') {
-      if (text === '☰ Меню')
-        await bot.deleteMessage(message.chat.id, message.message_id).catch(() => undefined)
+    if (command === '/start' || command === '/app') {
       await bot.sendMessage(
         message.chat.id,
         welcomeText(message.from?.first_name),
         persistentMenu(config),
       )
-      await bot.sendMessage(
-        message.chat.id,
-        '<b>Главное меню AERA</b>\n\nВыберите нужный раздел.',
-        telegramProductMenu(config),
-      )
+      return c.json({ ok: true })
+    }
+
+    // '☰ Меню' is the button of the previous keyboard, still shown to users until /start.
+    if (command === '/menu' || text === '☰ Меню') {
+      if (text === '☰ Меню')
+        await bot.deleteMessage(message.chat.id, message.message_id).catch(() => undefined)
+      await bot.sendMessage(message.chat.id, MENU_TEXT, telegramProductMenu(config))
       return c.json({ ok: true })
     }
 
@@ -259,7 +264,7 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
       await bot.sendMessage(
         message.chat.id,
         '<b>Интеграции AERA</b>\n\nПодключайте CRM и другие источники, следите за синхронизацией и состоянием данных.',
-        backKeyboard(config, '🔌 Открыть интеграции', 'sources'),
+        backKeyboard(config, 'Открыть интеграции', 'sources'),
       )
       return c.json({ ok: true })
     }
@@ -268,7 +273,7 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
       await bot.sendMessage(
         message.chat.id,
         '<b>Настройки AERA</b>\n\nУведомления, дайджесты и критичные сигналы.',
-        backKeyboard(config, '⚙️ Открыть настройки', 'settings'),
+        backKeyboard(config, 'Открыть настройки', 'settings'),
       )
       return c.json({ ok: true })
     }
@@ -277,33 +282,34 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
   })
 }
 
+const DESCRIPTION =
+  'AERA следит за показателями вашей CRM и каждое утро присылает сводку: что изменилось, где ' +
+  'искать причину и насколько можно доверять цифрам. Вопросы можно задавать обычным текстом.'
+const SHORT_DESCRIPTION = 'Сводка изменений в бизнесе каждое утро'
+
 export async function configureTelegramExperience(config: TelegramRuntimeConfig) {
   const bot = new TelegramApi(config.botToken)
   await Promise.all([
     bot.call('setMyName', { name: 'AERA' }),
-    bot.call('setMyDescription', {
-      description:
-        'AERA — бизнес-аналитика в Telegram: показатели, инсайты, интеграции, тариф и поддержка.',
-      language_code: 'ru',
-    }),
+    bot.call('setMyDescription', { description: DESCRIPTION, language_code: 'ru' }),
     bot.call('setMyShortDescription', {
-      short_description: 'AERA — аналитика бизнеса в Telegram',
+      short_description: SHORT_DESCRIPTION,
       language_code: 'ru',
     }),
     bot.call('setMyCommands', {
       commands: [
-        { command: 'start', description: 'Главное меню AERA' },
-        { command: 'menu', description: 'Все разделы' },
-        { command: 'app', description: 'Открыть AERA' },
-        { command: 'summary', description: 'Короткая сводка' },
-        { command: 'payment', description: 'Тариф и оплата' },
-        { command: 'integrations', description: 'Интеграции' },
+        { command: 'summary', description: 'Сводка за 7 дней' },
+        { command: 'menu', description: 'Разделы AERA' },
+        { command: 'payment', description: 'Тариф' },
         { command: 'support', description: 'Поддержка' },
-        { command: 'settings', description: 'Настройки' },
+        { command: 'start', description: 'Начать заново' },
       ],
     }),
     bot.call('setChatMenuButton', {
-      menu_button: { type: 'commands' },
+      menu_button: { type: 'web_app', text: 'AERA', web_app: { url: appUrl(config) } },
     }),
+    // Without language_code the texts apply to every interface language without its own.
+    bot.call('setMyDescription', { description: DESCRIPTION }),
+    bot.call('setMyShortDescription', { short_description: SHORT_DESCRIPTION }),
   ])
 }

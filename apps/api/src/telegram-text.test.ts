@@ -171,3 +171,26 @@ describe('telegram: digest and alerts', () => {
     expect(composeSignalAlert('A & B', [insight])).toContain('A &amp; B')
   })
 })
+
+describe('telegram: data problems vs business changes', () => {
+  it('never lists stale data under "Главное" while claiming sources are fine', () => {
+    const stale = {
+      ...analysis.insights[0]!,
+      type: 'CONNECTION_STALE' as const,
+      severity: 'warning' as const,
+      params: { connections: 'Онлайн-записи', count: 1 },
+    }
+    const healthy = analysis.connections.map((c) => ({
+      ...c,
+      health: { ...c.health, status: 'healthy' as const },
+    }))
+    const text = composeDigest(
+      { ...analysis, connections: healthy, insights: [stale] },
+      { kpis: [], periodLabel: 'За 7 дней' },
+    )
+    const main = text.slice(text.indexOf('<b>Главное</b>'), text.indexOf('<b>Показатели</b>'))
+    expect(main).not.toContain('Данные устарели')
+    expect(text).toContain('Онлайн-записи')
+    expect(text).not.toContain('все источники в порядке')
+  })
+})

@@ -85,7 +85,7 @@ describe('telegram notification scheduler', () => {
     await s.sweep()
     await s.sweep()
     s.stop()
-    const digests = sent.filter((t) => t.includes('Доброе утро'))
+    const digests = sent.filter((t) => t.includes('Утренняя сводка'))
     expect(digests).toHaveLength(1)
     expect(digests[0]).toContain('<b>Главное</b>')
     expect(digests[0]).not.toMatch(/insight\.[a-zA-Z]|\b(healthy|action_required)\b/)

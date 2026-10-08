@@ -5,9 +5,9 @@ import { roleAllows, type WorkspaceRole } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
-import { metricsDto, insightDtos, connectionDto, latestJobs, sourceRowDto } from './present'
-import { parsePeriods } from './period'
+import { connectionDto, latestJobs } from './present'
 import type { ApiApp } from './app'
+import { SUMMARY_BUTTON } from './telegram-experience'
 import { telegramMiniAppHtml } from './telegram-miniapp'
 import {
   answerChanges,
@@ -15,9 +15,15 @@ import {
   composeInsightList,
   composeSources,
   composeSummary,
+  connectionStatusLabel,
+  dataState,
   escapeHtml,
   interpretQuestion,
+  periodLabel,
+  presentInsight,
+  presentMetric,
   QUESTION_HELP,
+  topInsights,
   windowFor,
 } from './telegram-text'
 
@@ -132,20 +138,12 @@ class TelegramBotApi {
 const appUrl = (config: TelegramRuntimeConfig, tab?: string) =>
   `${config.publicBaseUrl}${APP_PATH}${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`
 
+/**
+ * One action under a bot message. The reply keyboard already offers the summary and changes;
+ * the 'summary', 'insights' and 'sources' callbacks stay supported for older messages.
+ */
 function mainKeyboard(config: TelegramRuntimeConfig): InlineKeyboard {
-  return {
-    inline_keyboard: [
-      [{ text: 'Открыть AERA', web_app: { url: appUrl(config) } }],
-      [
-        { text: 'Сводка', callback_data: 'summary' },
-        { text: 'Что изменилось', callback_data: 'insights' },
-      ],
-      [
-        { text: 'Источники', callback_data: 'sources' },
-        { text: 'Поддержка', web_app: { url: appUrl(config, 'support') } },
-      ],
-    ],
-  }
+  return { inline_keyboard: [[{ text: 'Открыть AERA', web_app: { url: appUrl(config) } }]] }
 }
 
 /**
@@ -163,16 +161,20 @@ async function windowAnalysis(repo: WorkspaceRepository, now: Date, requestedDay
   return { analysis, days: window.days }
 }
 
-async function telegramAnalysis(repo: WorkspaceRepository, now: Date) {
-  const workspace = await repo.getWorkspace()
-  const periods = parsePeriods({ days: '30' }, now, workspace.entitlements.historyDays)
-  return analyzeWorkspace(repo, { ...periods, now })
-}
+/** Windows the Mini App offers; the default matches the chat (7 days). */
+const APP_WINDOWS = [7, 30, 90] as const
 
-async function dashboardPayload(repo: WorkspaceRepository, role: WorkspaceRole, now: Date) {
-  const analysis = await telegramAnalysis(repo, now)
+async function dashboardPayload(
+  repo: WorkspaceRepository,
+  role: WorkspaceRole,
+  now: Date,
+  requestedDays: number,
+) {
+  const days = (APP_WINDOWS as readonly number[]).includes(requestedDays) ? requestedDays : 7
+  const { analysis, days: analysed } = await windowAnalysis(repo, now, days)
   const [records, jobs] = await Promise.all([repo.listRecords(), repo.listSyncJobs()])
   const latest = latestJobs(jobs)
+  const insights = topInsights(analysis.insights, 12).map(presentInsight)
   return {
     workspace: {
       id: analysis.workspace.id,
@@ -180,23 +182,17 @@ async function dashboardPayload(repo: WorkspaceRepository, role: WorkspaceRole, 
       role,
       currency: analysis.workspace.baseCurrency,
     },
-    period: analysis.current.period,
-    kpis: metricsDto(analysis, selectHomeKpis(analysis.connections)).slice(0, 6),
-    insights: insightDtos(analysis).slice(0, 8),
-    sources: analysis.current.sources.slice(0, 8).map(sourceRowDto),
+    period: { days: analysed, label: periodLabel(analysed) },
+    windows: APP_WINDOWS,
+    kpis: selectHomeKpis(analysis.connections).map((key) => presentMetric(key, analysis)),
+    insights,
+    dataState: dataState(analysis.connections, analysis.insights),
     connections: analysis.connections
       .filter((item) => item.health.status !== 'disconnected')
-      .map((item) => connectionDto(item, records, now, latest.get(item.id))),
-    dataQuality: {
-      openIssues: analysis.dataQuality.issues.length,
-      bySeverity: analysis.dataQuality.bySeverity,
-      issues: analysis.dataQuality.issues.slice(0, 8).map((item) => ({
-        id: item.id,
-        severity: item.severity,
-        messageKey: item.messageKey,
-        recommendedActionKey: item.recommendedActionKey,
+      .map((item) => ({
+        ...connectionDto(item, records, now, latest.get(item.id)),
+        statusLabel: connectionStatusLabel(item.health.status),
       })),
-    },
     generatedAt: now.toISOString(),
   }
 }
@@ -303,7 +299,12 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           criticalAlertsEnabled: resolved.account.criticalAlertsEnabled,
         },
         admin: isAdmin(tgId, resolved.account),
-        dashboard: await dashboardPayload(repo, resolved.membership.role, now()),
+        dashboard: await dashboardPayload(
+          repo,
+          resolved.membership.role,
+          now(),
+          Number(c.req.query('days') ?? 7),
+        ),
         tickets: await options.telegramStore.listUserTickets(tgId),
       })
     } catch (error) {
@@ -714,6 +715,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           'Чтобы пользоваться AERA в Telegram, сначала свяжите аккаунт.',
           mainKeyboard(options.config),
         )
+      } else if (text === SUMMARY_BUTTON && resolved) {
+        const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
+        const { analysis, days } = await windowAnalysis(repo, now(), 7)
+        await bot.sendMessage(message.chat.id, composeSummary(analysis, days))
       } else if (text.length === 0 || text.startsWith('/')) {
         // Stickers, photos, voice notes and unknown commands get the menu, not a data query.
         await bot.sendMessage(

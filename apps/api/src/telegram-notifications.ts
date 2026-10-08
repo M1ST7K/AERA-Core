@@ -192,7 +192,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               account.telegramUserId,
               composeDigest(analysis, {
                 kpis: selectHomeKpis(analysis.connections),
-                periodLabel: `${periodLabel(window.days)[0]!.toUpperCase()}${periodLabel(window.days).slice(1)} по сравнению с предыдущим периодом той же длины`,
+                periodLabel: `${periodLabel(window.days)} в сравнении с предыдущими ${window.days}`,
               }),
             )
             await setState(account.telegramUserId, { lastDigestDate: local.date }, at.toISOString())
