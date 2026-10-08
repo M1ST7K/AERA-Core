@@ -96,8 +96,12 @@ function telegramConfig(env: Env, production: boolean): TelegramRuntimeConfig | 
   const bootstrap = env['TELEGRAM_ADMIN_BOOTSTRAP_CODE']?.trim()
   if (bootstrap && bootstrap.length < 16)
     throw new ConfigError('TELEGRAM_ADMIN_BOOTSTRAP_CODE must be at least 16 characters')
+  const updateMode = env['TELEGRAM_UPDATE_MODE']?.trim() || 'webhook'
+  if (updateMode !== 'webhook' && updateMode !== 'polling')
+    throw new ConfigError('TELEGRAM_UPDATE_MODE must be "webhook" or "polling"')
   return {
     botToken,
+    updateMode,
     publicBaseUrl,
     webhookSecret,
     adminUserIds,

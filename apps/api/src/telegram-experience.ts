@@ -108,7 +108,10 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
     const secret = c.req.header('x-telegram-bot-api-secret-token') ?? ''
     if (!secureEqual(secret, config.webhookSecret)) return next()
 
-    const update = (await c.req.raw.clone().json().catch(() => null)) as TelegramUpdate | null
+    const update = (await c.req.raw
+      .clone()
+      .json()
+      .catch(() => null)) as TelegramUpdate | null
     if (!update) return next()
 
     const callback = update.callback_query

@@ -23,6 +23,8 @@ import {
 
 export type TelegramRuntimeConfig = {
   botToken: string
+  /** `webhook` (default) or `polling` for hosts Telegram cannot reach. */
+  updateMode?: 'webhook' | 'polling'
   publicBaseUrl: string
   webhookSecret: string
   adminBootstrapCode?: string
@@ -770,12 +772,19 @@ export async function configureTelegramBot(config: TelegramRuntimeConfig) {
     bot.call('setChatMenuButton', {
       menu_button: { type: 'web_app', text: 'Открыть AERA', web_app: { url: appUrl(config) } },
     }),
-    bot.call('setWebhook', {
-      url: webhookUrl,
-      secret_token: config.webhookSecret,
-      allowed_updates: ['message', 'callback_query'],
-      drop_pending_updates: false,
-    }),
+    // In polling mode the poller removes the webhook itself (telegram-polling.ts).
+    config.updateMode === 'polling'
+      ? Promise.resolve()
+      : bot.call('setWebhook', {
+          url: webhookUrl,
+          secret_token: config.webhookSecret,
+          allowed_updates: ['message', 'callback_query'],
+          drop_pending_updates: false,
+        }),
   ])
-  console.warn(`[telegram] configured @${me.username ?? me.id} -> ${webhookUrl}`)
+  console.warn(
+    `[telegram] configured @${me.username ?? me.id} -> ${
+      config.updateMode === 'polling' ? 'long polling' : webhookUrl
+    }`,
+  )
 }
