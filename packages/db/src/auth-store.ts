@@ -37,7 +37,11 @@ function toSession(row: typeof s.authSessions.$inferSelect): StoredSession {
 }
 
 function isUniqueViolation(error: unknown): boolean {
-  for (let current: unknown = error; current && typeof current === 'object'; current = (current as { cause?: unknown }).cause) {
+  for (
+    let current: unknown = error;
+    current && typeof current === 'object';
+    current = (current as { cause?: unknown }).cause
+  ) {
     if ((current as { code?: unknown }).code === '23505') return true
   }
   return false
@@ -150,7 +154,10 @@ export class DrizzleAuthStore implements AuthStore {
     }
   }
 
-  async consumeEmailVerificationChallenge(tokenHash: string, at: string): Promise<AuthUser | undefined> {
+  async consumeEmailVerificationChallenge(
+    tokenHash: string,
+    at: string,
+  ): Promise<AuthUser | undefined> {
     const rows = await this.db
       .update(emailVerificationState)
       .set({ verifiedAt: at, tokenHash: null, challengeCreatedAt: null, expiresAt: null })

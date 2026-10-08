@@ -13,8 +13,7 @@ export function registerEmailVerificationRoutes(
   const verifyGlobal = new RateLimiter(now, 300, 5 * 60_000, 1)
 
   app.post('/auth/email-verification/verify', async (c) => {
-    if (!verifyGlobal.allow('all'))
-      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    if (!verifyGlobal.allow('all')) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const body = await jsonObject(c)
     const token = stringField(body, 'token', { max: 512 })!
     const user = await options.auth.verifyEmail(token)

@@ -353,7 +353,9 @@ export class AuthService {
     const byRefresh = tokens.refreshToken
       ? await this.store.findSessionByRefreshHash(hashToken(tokens.refreshToken))
       : undefined
-    const live = [byAccess, byRefresh].filter((session): session is StoredSession => !!session && !session.revokedAt)
+    const live = [byAccess, byRefresh].filter(
+      (session): session is StoredSession => !!session && !session.revokedAt,
+    )
     for (const id of new Set(live.map((session) => session.id)))
       await this.store.revokeSession(id, at, 'logout')
   }

@@ -117,8 +117,11 @@ describe('email verification HTTP flow', () => {
     clock = new Date(clock.getTime() + 61_000)
 
     expect(
-      (await call('POST', '/auth/email-verification/resend', { body: { email: 'resend@example.com' } }))
-        .status,
+      (
+        await call('POST', '/auth/email-verification/resend', {
+          body: { email: 'resend@example.com' },
+        })
+      ).status,
     ).toBe(202)
     const second = delivered.get('resend@example.com')!.token
     expect(second).not.toBe(first)
@@ -130,8 +133,11 @@ describe('email verification HTTP flow', () => {
     expect(oldToken.body.error.code).toBe('INVALID_VERIFICATION_TOKEN')
 
     expect(
-      (await call('POST', '/auth/email-verification/resend', { body: { email: 'unknown@example.com' } }))
-        .status,
+      (
+        await call('POST', '/auth/email-verification/resend', {
+          body: { email: 'unknown@example.com' },
+        })
+      ).status,
     ).toBe(202)
   })
 })

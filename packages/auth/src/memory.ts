@@ -49,7 +49,10 @@ export class MemoryAuthStore implements AuthStore {
     return challenge ? { ...challenge } : undefined
   }
 
-  async consumeEmailVerificationChallenge(tokenHash: string, at: string): Promise<AuthUser | undefined> {
+  async consumeEmailVerificationChallenge(
+    tokenHash: string,
+    at: string,
+  ): Promise<AuthUser | undefined> {
     const challenge = [...this.verificationChallenges.values()].find(
       (item) => item.tokenHash === tokenHash,
     )

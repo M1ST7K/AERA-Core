@@ -23,7 +23,9 @@ export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.m
 export type PgliteDb = ReturnType<typeof drizzlePglite<typeof schema>>
 export type PostgresDb = ReturnType<typeof drizzlePostgres<typeof schema>>
 
-export async function createPgliteDb(dataDir?: string): Promise<{ db: PgliteDb; close: () => Promise<void> }> {
+export async function createPgliteDb(
+  dataDir?: string,
+): Promise<{ db: PgliteDb; close: () => Promise<void> }> {
   const client = dataDir === undefined ? new PGlite() : new PGlite(dataDir)
   const db = drizzlePglite(client, { schema })
   await migratePglite(db, { migrationsFolder: MIGRATIONS_FOLDER })
@@ -32,11 +34,19 @@ export async function createPgliteDb(dataDir?: string): Promise<{ db: PgliteDb; 
 
 export async function migrateDatabaseUrl(databaseUrl: string): Promise<void> {
   const client = postgres(databaseUrl, { max: 1 })
-  try { await migratePostgres(drizzlePostgres(client, { schema }), { migrationsFolder: MIGRATIONS_FOLDER }) }
-  finally { await client.end() }
+  try {
+    await migratePostgres(drizzlePostgres(client, { schema }), {
+      migrationsFolder: MIGRATIONS_FOLDER,
+    })
+  } finally {
+    await client.end()
+  }
 }
 
-export function createPostgresDb(databaseUrl: string): { db: PostgresDb; close: () => Promise<void> } {
+export function createPostgresDb(databaseUrl: string): {
+  db: PostgresDb
+  close: () => Promise<void>
+} {
   const client = postgres(databaseUrl)
   return { db: drizzlePostgres(client, { schema }), close: () => client.end() }
 }

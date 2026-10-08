@@ -47,32 +47,72 @@ export type BootstrapOptions = {
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
-  const { DEMO_CONNECTIONS, DEMO_USER_ID, DEMO_WORKSPACE_ID, provisionDemoWorkspace } = await import('@aera/integration-runtime/demo')
+  const { DEMO_CONNECTIONS, DEMO_USER_ID, DEMO_WORKSPACE_ID, provisionDemoWorkspace } =
+    await import('@aera/integration-runtime/demo')
   const now = options.now ?? (() => new Date())
-  const vault = new CredentialVault(options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {})
+  const vault = new CredentialVault(
+    options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {},
+  )
   const restEgress = options.restEgress ?? DEFAULT_EGRESS_POLICY
-  const registry = createBuiltinConnectorRegistry({ restEgress, ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}) })
-  const runtime = new IntegrationRuntime({ store: options.store ?? new MemoryTenantStore(), vault, resolver: registry.resolve, now })
+  const registry = createBuiltinConnectorRegistry({
+    restEgress,
+    ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
+  })
+  const runtime = new IntegrationRuntime({
+    store: options.store ?? new MemoryTenantStore(),
+    vault,
+    resolver: registry.resolve,
+    now,
+  })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
   const authStore = options.authStore ?? new MemoryAuthStore()
   const seededAt = now().toISOString()
-  await authStore.ensureUser({ id: DEMO_USER_ID, email: 'demo-owner@aera.invalid', displayName: 'Демо-владелец', createdAt: seededAt, emailVerifiedAt: seededAt })
-  const verificationMailer = options.verificationMailer ?? new ConsoleVerificationMailer({ from: 'AERA local <noreply@localhost>', verifyUrl: options.localVerificationUrl ?? 'http://localhost:3000/verify-email' })
+  await authStore.ensureUser({
+    id: DEMO_USER_ID,
+    email: 'demo-owner@aera.invalid',
+    displayName: 'Демо-владелец',
+    createdAt: seededAt,
+    emailVerifiedAt: seededAt,
+  })
+  const verificationMailer =
+    options.verificationMailer ??
+    new ConsoleVerificationMailer({
+      from: 'AERA local <noreply@localhost>',
+      verifyUrl: options.localVerificationUrl ?? 'http://localhost:3000/verify-email',
+    })
   const auth = new AuthService(
-    new PasswordIdentityProvider(authStore, { now, ...(options.scrypt ? { scrypt: options.scrypt } : {}) }),
+    new PasswordIdentityProvider(authStore, {
+      now,
+      ...(options.scrypt ? { scrypt: options.scrypt } : {}),
+    }),
     authStore,
     { now, registrationOpen: true, verificationMailer },
   )
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
-    drain = drain.then(async () => runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), { limit: 4, now })).catch((error: unknown) => console.error('[api] demo sync failed:', error instanceof Error ? error.message : error))
+    drain = drain
+      .then(async () =>
+        runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), { limit: 4, now }),
+      )
+      .catch((error: unknown) =>
+        console.error('[api] demo sync failed:', error instanceof Error ? error.message : error),
+      )
   }
   const app = createApp({
     runtime,
     auth,
     now,
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
-    trackingSites: new Map([[dataset.siteKey, { workspaceId: DEMO_WORKSPACE_ID, connectionId: DEMO_CONNECTIONS.tracking, allowedOrigins: ['https://client-site.example'] }]]),
+    trackingSites: new Map([
+      [
+        dataset.siteKey,
+        {
+          workspaceId: DEMO_WORKSPACE_ID,
+          connectionId: DEMO_CONNECTIONS.tracking,
+          allowedOrigins: ['https://client-site.example'],
+        },
+      ],
+    ]),
     corsOrigins: options.corsOrigins ?? [],
     demoUserId: DEMO_USER_ID,
     onSyncEnqueued,
@@ -82,7 +122,14 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerEmailVerificationRoutes(app, { auth, now })
   if (options.telegram) {
     registerTelegramExperience(app, options.telegram)
-    registerTelegramRoutes(app, { runtime, auth, telegramStore: new MemoryTelegramStore(), config: options.telegram, now, onSyncEnqueued })
+    registerTelegramRoutes(app, {
+      runtime,
+      auth,
+      telegramStore: new MemoryTelegramStore(),
+      config: options.telegram,
+      now,
+      onSyncEnqueued,
+    })
   }
   return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
 }
@@ -107,7 +154,12 @@ export async function bootstrapProductionApi(
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
 ) {
-  if (config.auth.registrationOpen && !options.database && !options.verificationMailer && !config.email)
+  if (
+    config.auth.registrationOpen &&
+    !options.database &&
+    !options.verificationMailer &&
+    !config.email
+  )
     throw new Error('Production email verification transport is required')
 
   const now = options.now ?? (() => new Date())
@@ -115,12 +167,32 @@ export async function bootstrapProductionApi(
   const store = new DrizzleTenantStore(pg.db)
   const authStore = new DrizzleAuthStore(pg.db)
   const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress })
-  const runtime = new IntegrationRuntime({ store, vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }), resolver: registry.resolve, now })
-  const verificationMailer = options.verificationMailer ?? (config.email ? new ResendVerificationMailer({ apiKey: config.email.apiKey, from: config.email.from, verifyUrl: config.email.verifyUrl }) : undefined)
+  const runtime = new IntegrationRuntime({
+    store,
+    vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
+    resolver: registry.resolve,
+    now,
+  })
+  const verificationMailer =
+    options.verificationMailer ??
+    (config.email
+      ? new ResendVerificationMailer({
+          apiKey: config.email.apiKey,
+          from: config.email.from,
+          verifyUrl: config.email.verifyUrl,
+        })
+      : undefined)
   const auth = new AuthService(
-    new PasswordIdentityProvider(authStore, { now, ...(options.scrypt ? { scrypt: options.scrypt } : {}) }),
+    new PasswordIdentityProvider(authStore, {
+      now,
+      ...(options.scrypt ? { scrypt: options.scrypt } : {}),
+    }),
     authStore,
-    { now, registrationOpen: config.auth.registrationOpen, ...(verificationMailer ? { verificationMailer } : {}) },
+    {
+      now,
+      registrationOpen: config.auth.registrationOpen,
+      ...(verificationMailer ? { verificationMailer } : {}),
+    },
   )
   const app = createApp({
     runtime,
@@ -138,7 +210,13 @@ export async function bootstrapProductionApi(
     const telegramStore = new DrizzleTelegramStore(pg.db)
     registerTelegramExperience(app, options.telegram)
     registerTelegramRoutes(app, { runtime, auth, telegramStore, config: options.telegram, now })
-    stopTelegramNotifications = startTelegramNotificationScheduler({ tenantStore: runtime.store, telegramStore, deliveryStore: new DrizzleTelegramDeliveryStore(pg.db), config: options.telegram, now })
+    stopTelegramNotifications = startTelegramNotificationScheduler({
+      tenantStore: runtime.store,
+      telegramStore,
+      deliveryStore: new DrizzleTelegramDeliveryStore(pg.db),
+      config: options.telegram,
+      now,
+    })
   }
 
   return {
