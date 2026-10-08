@@ -57,6 +57,12 @@ beforeAll(async () => {
 afterAll(async () => pg.close())
 
 describe('email verification HTTP flow', () => {
+  it('fails before opening the production database when verification email is not configured', async () => {
+    await expect(bootstrapProductionApi(CONFIG)).rejects.toThrow(
+      'Production email verification transport is required',
+    )
+  })
+
   it('blocks account access until a one-time verification token is consumed', async () => {
     const registered = await call<AuthSessionDto>('POST', '/auth/register', {
       body: {
