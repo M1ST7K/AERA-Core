@@ -28,15 +28,26 @@ export function registerPhoneRegistrationRoutes(
     )
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
 
-    const { user, session } = await options.auth.registerPhone(
-      {
-        email,
-        phone: phoneKey,
-        password: stringField(body, 'password', { max: 256 })!,
-        displayName: stringField(body, 'displayName', { max: 120 })!,
-      },
-      clientLabel(c),
-    )
+    let registration: Awaited<ReturnType<AuthService['registerPhone']>>
+    try {
+      registration = await options.auth.registerPhone(
+        {
+          email,
+          phone: phoneKey,
+          password: stringField(body, 'password', { max: 256 })!,
+          displayName: stringField(body, 'displayName', { max: 120 })!,
+        },
+        clientLabel(c),
+      )
+    } catch (error) {
+      // A public registration endpoint must not reveal that the email belongs to a pending
+      // phone account just because the recovery password was wrong.
+      if (error instanceof AuthError && error.code === 'INVALID_CREDENTIALS')
+        throw new HttpError(400, 'REGISTRATION_FAILED', 'errors.auth.REGISTRATION_FAILED')
+      throw error
+    }
+
+    const { user, session } = registration
     await options.auth.logout({
       accessToken: session.accessToken,
       refreshToken: session.refreshToken,
