@@ -349,12 +349,12 @@ export class AuthService {
     if (!provider || !user.phone) throw new AuthError('INVALID_PHONE')
     const at = this.now()
     if (respectCooldown) {
-      const current = await this.store.getPhoneVerificationChallenge(user.id)
-      if (
-        current &&
-        at.getTime() - Date.parse(current.createdAt) < this.phoneVerificationResendMinMs
+      const claimed = await this.store.claimPhoneVerificationResend(
+        user.id,
+        at.toISOString(),
+        new Date(at.getTime() - this.phoneVerificationResendMinMs).toISOString(),
       )
-        return
+      if (!claimed) return
     }
     const expiresAt = new Date(at.getTime() + this.phoneVerificationTtlMs).toISOString()
     try {
