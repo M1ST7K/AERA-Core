@@ -9,7 +9,8 @@ shows verified revenue, funnel, attribution and data quality in a Windows deskto
 > данных в десктоп-приложении для Windows. Интерфейс — на русском.
 
 The shipped workspace is a **clearly labelled fictional demo** (mock CRM, mock commerce, website
-tracking). No real provider is connected yet.
+tracking). Real accounts connect through the amoCRM connector, the universal REST connector or
+the generic webhook.
 
 ## Principles (non-negotiable)
 
@@ -28,7 +29,7 @@ tracking). No real provider is connected yet.
 | ------------------------------ | ----------------------------------------------------------------------- |
 | `packages/domain`              | Canonical entities, capabilities, mapping, authority, revenue, trust    |
 | `packages/connector-sdk`       | Connector contract, sync cursors, webhook signing                       |
-| `packages/connector-*`         | Mock CRM/commerce, generic webhook, AERA tracking connectors            |
+| `packages/connector-*`         | amoCRM, universal REST, generic webhook, AERA tracking, mock connectors |
 | `packages/connector-testkit`   | Contract tests every connector must pass                                |
 | `packages/ingestion`           | Idempotent ingestion pipeline, `TenantStore` interface, in-memory store |
 | `packages/identity`            | Identity graph (union-find, ambiguous → unattributed)                   |
@@ -108,7 +109,7 @@ an operator can verify which code is actually running.
 - [Windows release](docs/runbooks/release-windows.md)
 - [ADRs](docs/adr/README.md)
 - [Architecture](docs/architecture/overview.md)
-- [Connector authoring](docs/connectors/authoring.md), [generic webhook](docs/connectors/generic-webhook.md)
+- [Connector authoring](docs/connectors/authoring.md), [generic webhook](docs/connectors/generic-webhook.md), [amoCRM](docs/connectors/amocrm.md)
 - [Security](docs/security/overview.md)
 - [Metric catalog](docs/metrics/catalog.md)
 - [Runbooks](docs/runbooks/)

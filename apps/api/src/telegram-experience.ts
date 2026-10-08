@@ -81,18 +81,12 @@ function persistentMenu(config: TelegramRuntimeConfig): ReplyKeyboard {
         { text: '🚀 AERA', web_app: { url: appUrl(config) } },
         { text: '📊 Аналитика', web_app: { url: appUrl(config, 'overview') } },
       ],
-      [
-        { text: '💡 Инсайты', web_app: { url: appUrl(config, 'insights') } },
-        { text: '💳 Оплата' },
-      ],
+      [{ text: '💡 Инсайты', web_app: { url: appUrl(config, 'insights') } }, { text: '💳 Оплата' }],
       [
         { text: '🔌 Интеграции', web_app: { url: appUrl(config, 'sources') } },
         { text: '🆘 Поддержка', web_app: { url: appUrl(config, 'support') } },
       ],
-      [
-        { text: '⚙️ Настройки', web_app: { url: appUrl(config, 'settings') } },
-        { text: '☰ Меню' },
-      ],
+      [{ text: '⚙️ Настройки', web_app: { url: appUrl(config, 'settings') } }, { text: '☰ Меню' }],
     ],
     resize_keyboard: true,
     is_persistent: true,
@@ -241,7 +235,11 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
     if (command === '/start' || command === '/menu' || command === '/app' || text === '☰ Меню') {
       if (text === '☰ Меню')
         await bot.deleteMessage(message.chat.id, message.message_id).catch(() => undefined)
-      await bot.sendMessage(message.chat.id, welcomeText(message.from?.first_name), persistentMenu(config))
+      await bot.sendMessage(
+        message.chat.id,
+        welcomeText(message.from?.first_name),
+        persistentMenu(config),
+      )
       await bot.sendMessage(
         message.chat.id,
         '<b>Главное меню AERA</b>\n\nВыберите нужный раздел.',

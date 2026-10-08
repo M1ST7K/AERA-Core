@@ -229,6 +229,19 @@ export type RestTestResultDto = {
   code: string
 }
 
+/** amoCRM onboarding probe: account and pipelines with the suggested meaning of every stage. */
+export type AmoTestResultDto =
+  | {
+      ok: true
+      account: { descriptor: string; name: string | null; currency: string }
+      pipelines: Array<{
+        id: string
+        name: string
+        statuses: Array<{ key: string; name: string; state: string }>
+      }>
+    }
+  | { ok: false; code: string }
+
 export type RestSampleRequestDto = {
   connection: RestConnectionDto
   resource: RestResourceDto

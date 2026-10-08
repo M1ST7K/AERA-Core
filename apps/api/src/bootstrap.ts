@@ -14,6 +14,7 @@ import {
   MemoryTelegramStore,
   type AeraDatabase,
 } from '@aera/db'
+import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
@@ -39,6 +40,7 @@ export type BootstrapOptions = {
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
   telegram?: TelegramRuntimeConfig
+  amoTransport?: AmoTransport
 }
 
 /**
@@ -53,7 +55,10 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     options.credentialsKeyBase64 ? { keyBase64: options.credentialsKeyBase64 } : {},
   )
   const restEgress = options.restEgress ?? DEFAULT_EGRESS_POLICY
-  const registry = createBuiltinConnectorRegistry({ restEgress })
+  const registry = createBuiltinConnectorRegistry({
+    restEgress,
+    ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
+  })
   const runtime = new IntegrationRuntime({
     store: options.store ?? new MemoryTenantStore(),
     vault,
@@ -109,6 +114,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     demoUserId: DEMO_USER_ID,
     onSyncEnqueued,
     restEgress,
+    ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
   })
   if (options.telegram) {
     registerTelegramExperience(app, options.telegram)
