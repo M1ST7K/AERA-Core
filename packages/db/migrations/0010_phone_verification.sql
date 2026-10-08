@@ -10,7 +10,8 @@ CREATE TABLE "phone_verification_state" (
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX "phone_verification_state_phone_uq"
-  ON "phone_verification_state" USING btree ("phone_number");
+  ON "phone_verification_state" USING btree ("phone_number")
+  WHERE "verified_at" IS NOT NULL;
 --> statement-breakpoint
 CREATE UNIQUE INDEX "phone_verification_state_request_uq"
   ON "phone_verification_state" USING btree ("request_id");
