@@ -23,6 +23,7 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
+import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 
@@ -109,7 +110,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
   })
-  if (options.telegram)
+  if (options.telegram) {
+    registerTelegramExperience(app, options.telegram)
     registerTelegramRoutes(app, {
       runtime,
       auth,
@@ -118,6 +120,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       now,
       onSyncEnqueued,
     })
+  }
   return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
 }
 
@@ -178,6 +181,7 @@ export async function bootstrapProductionApi(
   let stopTelegramNotifications: (() => void) | undefined
   if (options.telegram) {
     const telegramStore = new DrizzleTelegramStore(pg.db)
+    registerTelegramExperience(app, options.telegram)
     registerTelegramRoutes(app, {
       runtime,
       auth,
