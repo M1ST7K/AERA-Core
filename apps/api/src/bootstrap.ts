@@ -140,6 +140,12 @@ export async function bootstrapProductionApi(
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
 ) {
+  // Real production composition may never silently fall back to auto-verifying registrations.
+  // Injected databases are test composition and may omit email config for legacy test coverage.
+  if (!options.database && !options.verificationMailer && !config.email) {
+    throw new Error('Production email verification transport is required')
+  }
+
   const now = options.now ?? (() => new Date())
   const pg = options.database ?? createPostgresDb(config.databaseUrl)
   const store = new DrizzleTenantStore(pg.db)
