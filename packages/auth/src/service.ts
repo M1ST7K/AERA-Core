@@ -158,7 +158,8 @@ export function hashToken(token: string): string {
 }
 
 const newToken = (prefix: string) => `${prefix}_${randomBytes(32).toString('base64url')}`
-const isVerified = (user: AuthUser): boolean => Boolean(user.emailVerifiedAt || user.phoneVerifiedAt)
+const isVerified = (user: AuthUser): boolean =>
+  user.phone ? Boolean(user.phoneVerifiedAt) : Boolean(user.emailVerifiedAt)
 const unverifiedCode = (user: AuthUser): 'EMAIL_NOT_VERIFIED' | 'VERIFICATION_REQUIRED' =>
   user.phone ? 'VERIFICATION_REQUIRED' : 'EMAIL_NOT_VERIFIED'
 
@@ -194,8 +195,9 @@ export class AuthService {
       options.phoneVerificationCodeLength ?? DEFAULT_PHONE_VERIFICATION_CODE_LENGTH
   }
 
+  /** Public legacy/email registration capability consumed by the desktop client. */
   get registrationOpen(): boolean {
-    return this.options.registrationOpen
+    return this.options.registrationOpen && Boolean(this.options.verificationMailer)
   }
 
   async register(
@@ -203,6 +205,8 @@ export class AuthService {
     client: string,
   ): Promise<{ user: AuthUser; session: IssuedSession }> {
     if (!this.options.registrationOpen) throw new AuthError('REGISTRATION_CLOSED')
+    if (input.phone && !this.options.phoneVerificationProvider)
+      throw new AuthError('PHONE_VERIFICATION_UNAVAILABLE')
     if (!input.phone && this.options.phoneVerificationProvider && !this.options.verificationMailer)
       throw new AuthError('INVALID_PHONE')
     const user = await this.identity.register(input)
@@ -214,7 +218,7 @@ export class AuthService {
 
   async resendVerification(email: string): Promise<void> {
     const user = await this.store.findUserByEmail(normalizeEmail(email))
-    if (!user || user.disabledAt || user.emailVerifiedAt) return
+    if (!user || user.disabledAt || user.emailVerifiedAt || user.phone) return
     await this.sendEmailVerification(user, true)
   }
 
