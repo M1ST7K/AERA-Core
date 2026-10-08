@@ -272,25 +272,78 @@ describe('workspaces and authorization', () => {
     const { body: session } = await register(api.app, 'validate@example.com')
     const bad = await call<ApiErrorDto>(api.app, 'POST', '/workspaces', {
       token: session.accessToken,
-      body: { name: '', baseCurrency: 'RUB', timezone: 'Europe/Moscow', expectedBusinessSources: 0 },
+      body: { name: '', baseCurrency: 'rubles', timezone: 'Mars/Base', expectedBusinessSources: 4 },
     })
     expect(bad.status).toBe(400)
-    expect(bad.body.error.code).toBe('VALIDATION_FAILED')
-    expect(bad.body.error.fields).toEqual(
-      expect.objectContaining({ name: expect.any(String), expectedBusinessSources: expect.any(String) }),
-    )
+    expect(bad.body.error.fields).toEqual({
+      name: 'REQUIRED',
+      baseCurrency: 'INVALID',
+      timezone: 'INVALID',
+      expectedBusinessSources: 'OUT_OF_RANGE',
+    })
   })
 
-  it('rejects cross-workspace data paths', async () => {
-    const { body: first } = await register(api.app, 'one@example.com')
-    const { body: second } = await register(api.app, 'two@example.com')
-    const ws1 = await createWorkspace(api.app, first.accessToken, 'One')
-    const ws2 = await createWorkspace(api.app, second.accessToken, 'Two')
-    expect(ws1.status).toBe(201)
-    expect(ws2.status).toBe(201)
-    const forbidden = await call<ApiErrorDto>(api.app, 'GET', `/workspaces/${ws2.body.id}`, {
-      token: first.accessToken,
+  it('denies cross-workspace access and keeps viewers read-only', async () => {
+    const { body: a } = await register(api.app, 'tenant-a@example.com')
+    const { body: b } = await register(api.app, 'tenant-b@example.com')
+    const { body: wsA } = await createWorkspace(api.app, a.accessToken, 'A')
+    for (const path of ['/dashboard', '/connections', '/revenue']) {
+      const res = await call(api.app, 'GET', `/workspaces/${wsA.id}${path}`, {
+        token: b.accessToken,
+      })
+      expect(res.status, path).toBe(404)
+    }
+    expect(
+      (
+        await call(api.app, 'PATCH', `/workspaces/${wsA.id}`, {
+          token: b.accessToken,
+          body: { name: 'hijack' },
+        })
+      ).status,
+    ).toBe(404)
+
+    await api.runtime.store.addMembership({
+      workspaceId: wsA.id,
+      userId: b.user.id,
+      role: 'viewer',
     })
-    expect(forbidden.status).toBe(404)
+    expect(
+      (await call(api.app, 'GET', `/workspaces/${wsA.id}/dashboard`, { token: b.accessToken }))
+        .status,
+    ).toBe(200)
+    const patch = await call<ApiErrorDto>(api.app, 'PATCH', `/workspaces/${wsA.id}`, {
+      token: b.accessToken,
+      body: { expectedBusinessSources: 3 },
+    })
+    expect(patch.status).toBe(403)
+
+    const owner = await call<WorkspaceSummaryDto>(api.app, 'PATCH', `/workspaces/${wsA.id}`, {
+      token: a.accessToken,
+      body: { expectedBusinessSources: 3 },
+    })
+    expect(owner.body.expectedBusinessSources).toBe(3)
+  })
+
+  it('an empty real workspace renders unknown metrics, never zeros', async () => {
+    const { body: session } = await register(api.app, 'empty@example.com')
+    const { body: ws } = await createWorkspace(api.app, session.accessToken, 'Empty')
+    const dashboard = await call<{ kpis: unknown[]; workspace: WorkspaceSummaryDto }>(
+      api.app,
+      'GET',
+      `/workspaces/${ws.id}/dashboard`,
+      { token: session.accessToken },
+    )
+    expect(dashboard.body.workspace.isDemo).toBe(false)
+    expect(dashboard.body.kpis).toEqual([])
+    const revenue = await call<{ metrics: Array<{ value: number | null; availability: string }> }>(
+      api.app,
+      'GET',
+      `/workspaces/${ws.id}/revenue`,
+      { token: session.accessToken },
+    )
+    for (const metric of revenue.body.metrics) {
+      expect(metric.value).toBeNull()
+      expect(metric.availability).toBe('unavailable')
+    }
   })
 })
