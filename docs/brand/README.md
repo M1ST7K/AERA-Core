@@ -26,5 +26,7 @@ Never recolour the dot, never add a crossbar to the Λ, never put the mark next 
 Upload: @BotFather → /mybots → the bot → Edit Bot → Edit Description Picture (PNG, or the MP4/GIF
 for the animation) and Edit Botpic (avatar).
 
-Sources: `src/brand.py` holds the geometry; `src/header.py` renders the picture, `src/loop.py` the
+Sources: `src/brand.py` holds the geometry; `src/kern.py` sets the wordmark's letter positions
+optically (equal white area between each pair of letters, counters depth-limited), so the diagonal
+Λ, the open E and the round R read as evenly spaced; `src/header.py` renders the picture, `src/loop.py` the
 animation frames (`telegram-description-picture.html` is its static output, rendered at 640×360).

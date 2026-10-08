@@ -24,7 +24,7 @@ def mark_svg(fg=INK, ac=OR, small=False, bg=None, rx=0, size=None, pad=0):
 # --- Wordmark ΛERΛ. drawn from the same strokes (cap height 16, baseline 20)
 def wordmark_parts():
     sw=2.9
-    A1=0; E=17.6; R=31.4; A2=45.2
+    A1=0; E=17.91; R=31.28; A2=47.7
     ax,ay,bx,by=A2+6.5,4,A2+13,20
     L=math.hypot(bx-ax,by-ay); ex,ey=ax+(bx-ax)/L*10.6, ay+(by-ay)/L*10.6
     d=(f'M{A1} 20 L{A1+6.5} 4 L{A1+13} 20 '
