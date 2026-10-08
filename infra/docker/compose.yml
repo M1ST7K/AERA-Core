@@ -155,6 +155,10 @@ services:
 networks:
   aera:
     driver: bridge
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd42:23:54:14::/64
 
 volumes:
   aera_pgdata:
