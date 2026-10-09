@@ -155,10 +155,7 @@ async function nextSmtpLine(
 ): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(socketError() ?? new Error('SMTP reply timed out')),
-      timeoutMs,
-    )
+    timer = setTimeout(() => reject(socketError() ?? new Error('SMTP reply timed out')), timeoutMs)
   })
   try {
     const result = await Promise.race([iterator.next(), timeout])
@@ -214,7 +211,9 @@ async function sendSmtpDelivery(delivery: SmtpDelivery): Promise<void> {
   try {
     assertReply(await read(), [220], 'greeting')
     await command('EHLO aera-platform.ru', [250], 'EHLO')
-    const auth = Buffer.from(`\0${delivery.username}\0${delivery.password}`, 'utf8').toString('base64')
+    const auth = Buffer.from(`\0${delivery.username}\0${delivery.password}`, 'utf8').toString(
+      'base64',
+    )
     await command(`AUTH PLAIN ${auth}`, [235], 'authentication')
     await command(`MAIL FROM:<${delivery.envelopeFrom}>`, [250], 'MAIL FROM')
     await command(`RCPT TO:<${delivery.recipient}>`, [250, 251], 'RCPT TO')
