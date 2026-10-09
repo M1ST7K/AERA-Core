@@ -5,7 +5,7 @@ import { SmtpVerificationMailer, type SmtpDelivery, type SmtpSender } from './em
 const INPUT: VerificationEmail = {
   email: 'new-user@example.com',
   displayName: 'Новый пользователь',
-  token: 'aev_secret-token',
+  token: 'aev_0123456789abcdef_483921',
   expiresAt: '2026-10-09T15:00:00.000Z',
 }
 
@@ -22,7 +22,7 @@ function smtpMailer(sender: SmtpSender, from = 'AERA <info@aera-platform.ru>') {
 }
 
 describe('SMTP verification mailer', () => {
-  it('builds an implicit-TLS SMTP delivery without exposing the verification token in headers', async () => {
+  it('builds a branded code email without exposing the opaque token in headers', async () => {
     let delivery: SmtpDelivery | undefined
     const sender: SmtpSender = async (value) => {
       delivery = value
@@ -43,6 +43,7 @@ describe('SMTP verification mailer', () => {
     expect(delivery?.data).toContain('Content-Transfer-Encoding: base64')
     expect(delivery?.data).not.toContain(INPUT.token)
     expect(delivery?.data).not.toContain('Bcc:')
+    expect(delivery?.data).not.toContain('483921')
   })
 
   it('rejects CRLF header injection before opening the SMTP transport', async () => {

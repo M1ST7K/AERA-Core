@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import { connect as connectTls, type TLSSocket } from 'node:tls'
-import type { VerificationEmail, VerificationMailer } from '@aera/auth'
+import {
+  verificationCodeFromToken,
+  type VerificationEmail,
+  type VerificationMailer,
+} from '@aera/auth'
 
 export type VerificationEmailConfig = {
   from: string
@@ -21,11 +25,11 @@ export type SmtpDelivery = {
 
 export type SmtpSender = (delivery: SmtpDelivery) => Promise<void>
 
-function verificationUrl(base: string, token: string): string {
+function registrationUrl(base: string): string {
   const url = new URL(base)
-  // Fragments are never sent in HTTP requests, so the one-time token stays out of access logs
-  // and Referer headers. The website reads it client-side, clears the fragment and POSTs it.
-  url.hash = `token=${encodeURIComponent(token)}`
+  url.pathname = '/register'
+  url.search = ''
+  url.hash = ''
   return url.toString()
 }
 
@@ -47,20 +51,90 @@ function escapeHtml(value: string): string {
 }
 
 function message(input: VerificationEmail, config: VerificationEmailConfig) {
-  const url = verificationUrl(config.verifyUrl, input.token)
+  const code = verificationCodeFromToken(input.token)
+  if (!code) throw new Error('verification email token does not contain a six-digit code')
+  const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`
   const name = input.displayName.trim() || 'пользователь AERA'
-  const expires = new Date(input.expiresAt).toLocaleString('ru-RU', { timeZone: 'UTC' })
+  const url = registrationUrl(config.verifyUrl)
   const text = [
     `Здравствуйте, ${name}.`,
     '',
-    'Подтвердите электронную почту для аккаунта AERA:',
+    'Ваш код подтверждения AERA:',
+    formattedCode,
+    '',
+    'Код действует 10 минут.',
+    'Вернитесь на страницу регистрации и введите эти шесть цифр:',
     url,
     '',
-    `Ссылка действует до ${expires} UTC.`,
     'Если вы не создавали аккаунт AERA, просто проигнорируйте это письмо.',
   ].join('\n')
-  const html = `<!doctype html><html><body style="font-family:Arial,sans-serif;background:#f2eee6;color:#0b0c10;padding:32px"><div style="max-width:560px;margin:0 auto;background:#fffaf1;border-radius:24px;padding:32px"><p style="letter-spacing:.16em;font-size:12px">AERA</p><h1 style="font-size:28px;line-height:1.1">Подтвердите электронную почту</h1><p>Здравствуйте, ${escapeHtml(name)}.</p><p>Подтвердите адрес, чтобы завершить создание аккаунта и перейти к подключению первой интеграции.</p><p style="margin:28px 0"><a href="${escapeHtml(url)}" style="display:inline-block;background:#0b0c10;color:#fffaf1;text-decoration:none;padding:14px 22px;border-radius:999px">Подтвердить почту</a></p><p style="font-size:13px;color:#68655f">Ссылка действует до ${escapeHtml(expires)} UTC. Если вы не создавали аккаунт AERA, письмо можно проигнорировать.</p></div></body></html>`
-  return { url, text, html }
+  const html = `<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Код подтверждения AERA</title>
+  </head>
+  <body style="margin:0;padding:0;background:#0b0c10;color:#0b0c10;font-family:Arial,Helvetica,sans-serif;-webkit-text-size-adjust:100%;">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">Код подтверждения AERA действует 10 минут.</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#0b0c10;">
+      <tr>
+        <td align="center" style="padding:40px 16px 48px;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:600px;">
+            <tr>
+              <td style="padding:0 6px 20px;color:#fffaf1;font-size:18px;font-weight:800;letter-spacing:.18em;">AERA</td>
+            </tr>
+            <tr>
+              <td style="overflow:hidden;border:1px solid rgba(255,250,241,.14);border-radius:28px;background:#fffaf1;box-shadow:0 30px 70px rgba(0,0,0,.24);">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                  <tr>
+                    <td style="height:6px;background:#7e8cba;font-size:0;line-height:0;">&nbsp;</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:42px 42px 18px;">
+                      <div style="margin:0 0 12px;color:#7a746a;font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;">Подтверждение регистрации</div>
+                      <h1 style="margin:0;color:#0b0c10;font-size:34px;line-height:1.08;letter-spacing:-.04em;">Один шаг — и аккаунт готов.</h1>
+                      <p style="margin:20px 0 0;color:#56524c;font-size:16px;line-height:1.65;">Здравствуйте, ${escapeHtml(name)}. Введите код ниже на странице регистрации AERA.</p>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding:10px 42px 6px;">
+                      <div style="padding:24px 18px;border-radius:20px;background:#0b0c10;text-align:center;">
+                        <div style="margin:0 0 9px;color:#9ba4c9;font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;">Ваш код</div>
+                        <div style="color:#fffaf1;font-size:42px;font-weight:800;line-height:1;letter-spacing:.18em;font-variant-numeric:tabular-nums;">${escapeHtml(formattedCode)}</div>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding:18px 42px 12px;">
+                      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                        <tr>
+                          <td style="padding:14px 16px;border:1px solid #ded8cd;border-radius:14px;background:#f6f0e6;color:#625d55;font-size:13px;line-height:1.45;">
+                            Код действует <strong style="color:#0b0c10;">10 минут</strong>. Повторная отправка создаст новый код и отменит предыдущий.
+                          </td>
+                        </tr>
+                      </table>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding:14px 42px 42px;">
+                      <a href="${escapeHtml(url)}" style="display:inline-block;padding:14px 22px;border-radius:999px;background:#0b0c10;color:#fffaf1;text-decoration:none;font-size:14px;font-weight:700;">Вернуться к регистрации</a>
+                      <p style="margin:22px 0 0;color:#8a8379;font-size:12px;line-height:1.6;">Если вы не создавали аккаунт AERA, ничего делать не нужно. Никому не сообщайте этот код.</p>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:20px 6px 0;color:rgba(255,250,241,.46);font-size:11px;line-height:1.55;">AERA · aera-platform.ru<br>Аналитика CRM без ручной сборки отчётов.</td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`
+  return { code, url, text, html }
 }
 
 function headerValue(value: string, label: string): string {
@@ -87,7 +161,7 @@ function smtpMessage(input: VerificationEmail, config: VerificationEmailConfig):
   const from = headerValue(config.from, 'from')
   const recipient = mailbox(input.email, 'recipient')
   const boundary = `aera-${randomUUID()}`
-  const subject = `=?UTF-8?B?${Buffer.from('Подтвердите почту — AERA', 'utf8').toString('base64')}?=`
+  const subject = `=?UTF-8?B?${Buffer.from('Код подтверждения — AERA', 'utf8').toString('base64')}?=`
   return [
     `From: ${from}`,
     `To: ${recipient}`,
@@ -234,8 +308,8 @@ export class ConsoleVerificationMailer implements VerificationMailer {
   constructor(private readonly config: VerificationEmailConfig) {}
 
   async sendVerification(input: VerificationEmail): Promise<void> {
-    const { url } = message(input, this.config)
-    console.warn(`[api] local email verification URL for ${input.email}: ${url}`)
+    const { code } = message(input, this.config)
+    console.warn(`[api] local email verification code for ${input.email}: ${code}`)
   }
 }
 
@@ -261,7 +335,7 @@ export class ResendVerificationMailer implements VerificationMailer {
       body: JSON.stringify({
         from: this.options.from,
         to: [input.email],
-        subject: 'Подтвердите почту — AERA',
+        subject: 'Код подтверждения — AERA',
         text: body.text,
         html: body.html,
       }),

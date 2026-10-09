@@ -10,11 +10,29 @@ export function registerEmailVerificationRoutes(
   const now = options.now ?? (() => new Date())
   const resendByEmail = new RateLimiter(now, 4, 15 * 60_000)
   const resendGlobal = new RateLimiter(now, 80, 5 * 60_000, 1)
+  const verifyByEmail = new RateLimiter(now, 8, 10 * 60_000)
   const verifyGlobal = new RateLimiter(now, 300, 5 * 60_000, 1)
 
   app.post('/auth/email-verification/verify', async (c) => {
     if (!verifyGlobal.allow('all')) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const body = await jsonObject(c)
+
+    if (typeof body.email === 'string' || typeof body.code === 'string') {
+      const email = stringField(body, 'email', { max: 254 })!
+      const code = stringField(body, 'code', { max: 6 })!
+      const key = normalizeEmail(email)
+      if (!/^\d{6}$/.test(code))
+        throw new HttpError(
+          400,
+          'INVALID_VERIFICATION_TOKEN',
+          'errors.auth.INVALID_VERIFICATION_TOKEN',
+        )
+      if (!verifyByEmail.allow(key)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+      const user = await options.auth.verifyEmailCode(email, code)
+      return c.json({ verified: true as const, email: user.email })
+    }
+
+    // Compatibility path for one-time links issued before the six-digit code rollout.
     const token = stringField(body, 'token', { max: 512 })!
     const user = await options.auth.verifyEmail(token)
     return c.json({ verified: true as const, email: user.email })

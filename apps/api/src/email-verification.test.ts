@@ -1,4 +1,4 @@
-import type { VerificationEmail } from '@aera/auth'
+import { verificationCodeFromToken, type VerificationEmail } from '@aera/auth'
 import type { ApiErrorDto, AuthSessionDto } from '@aera/contracts'
 import { createPgliteDb, type PgliteDb } from '@aera/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -63,7 +63,7 @@ describe('email verification HTTP flow', () => {
     )
   })
 
-  it('blocks account access until a one-time verification token is consumed', async () => {
+  it('blocks account access until a one-time six-digit code is consumed', async () => {
     const registered = await call<AuthSessionDto>('POST', '/auth/register', {
       body: {
         email: 'verify@example.com',
@@ -73,7 +73,9 @@ describe('email verification HTTP flow', () => {
     })
     expect(registered.status).toBe(201)
     const delivery = delivered.get('verify@example.com')
-    expect(delivery?.token).toMatch(/^aev_/)
+    const code = verificationCodeFromToken(delivery!.token)
+    expect(code).toMatch(/^\d{6}$/)
+    expect(Date.parse(delivery!.expiresAt) - clock.getTime()).toBe(10 * 60_000)
 
     const before = await call<ApiErrorDto>('GET', '/me', {
       token: registered.body.accessToken,
@@ -90,7 +92,7 @@ describe('email verification HTTP flow', () => {
     const verified = await call<{ verified: boolean; email: string }>(
       'POST',
       '/auth/email-verification/verify',
-      { body: { token: delivery!.token } },
+      { body: { email: 'verify@example.com', code } },
     )
     expect(verified).toEqual({
       status: 200,
@@ -99,10 +101,28 @@ describe('email verification HTTP flow', () => {
     expect((await call('GET', '/me', { token: registered.body.accessToken })).status).toBe(200)
 
     const replay = await call<ApiErrorDto>('POST', '/auth/email-verification/verify', {
-      body: { token: delivery!.token },
+      body: { email: 'verify@example.com', code },
     })
     expect(replay.status).toBe(400)
     expect(replay.body.error.code).toBe('INVALID_VERIFICATION_TOKEN')
+  })
+
+  it('expires a code after ten minutes', async () => {
+    await call<AuthSessionDto>('POST', '/auth/register', {
+      body: {
+        email: 'expired@example.com',
+        password: 'long enough password',
+        displayName: 'Expired',
+      },
+    })
+    const code = verificationCodeFromToken(delivered.get('expired@example.com')!.token)!
+    clock = new Date(clock.getTime() + 10 * 60_000 + 1)
+
+    const result = await call<ApiErrorDto>('POST', '/auth/email-verification/verify', {
+      body: { email: 'expired@example.com', code },
+    })
+    expect(result.status).toBe(400)
+    expect(result.body.error.code).toBe('INVALID_VERIFICATION_TOKEN')
   })
 
   it('replaces the challenge on resend and does not reveal unknown addresses', async () => {
@@ -113,7 +133,7 @@ describe('email verification HTTP flow', () => {
         displayName: 'Resend',
       },
     })
-    const first = delivered.get('resend@example.com')!.token
+    const first = verificationCodeFromToken(delivered.get('resend@example.com')!.token)!
     clock = new Date(clock.getTime() + 61_000)
 
     expect(
@@ -123,14 +143,13 @@ describe('email verification HTTP flow', () => {
         })
       ).status,
     ).toBe(202)
-    const second = delivered.get('resend@example.com')!.token
-    expect(second).not.toBe(first)
+    const second = verificationCodeFromToken(delivered.get('resend@example.com')!.token)!
 
-    const oldToken = await call<ApiErrorDto>('POST', '/auth/email-verification/verify', {
-      body: { token: first },
+    const oldCode = await call<ApiErrorDto>('POST', '/auth/email-verification/verify', {
+      body: { email: 'resend@example.com', code: first },
     })
-    expect(oldToken.status).toBe(400)
-    expect(oldToken.body.error.code).toBe('INVALID_VERIFICATION_TOKEN')
+    expect(oldCode.status).toBe(400)
+    expect(oldCode.body.error.code).toBe('INVALID_VERIFICATION_TOKEN')
 
     expect(
       (
@@ -139,5 +158,24 @@ describe('email verification HTTP flow', () => {
         })
       ).status,
     ).toBe(202)
+
+    expect(second).toMatch(/^\d{6}$/)
+  })
+
+  it('keeps legacy verification links valid for challenges issued before the code rollout', async () => {
+    await call<AuthSessionDto>('POST', '/auth/register', {
+      body: {
+        email: 'legacy@example.com',
+        password: 'long enough password',
+        displayName: 'Legacy',
+      },
+    })
+    const token = delivered.get('legacy@example.com')!.token
+    const verified = await call<{ verified: boolean; email: string }>(
+      'POST',
+      '/auth/email-verification/verify',
+      { body: { token } },
+    )
+    expect(verified.status).toBe(200)
   })
 })
