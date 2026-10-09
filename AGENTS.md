@@ -25,8 +25,8 @@ Decisions: [docs/adr/](docs/adr/README.md). Durable agent guidance: [.ai/rules.m
 9. **Tenancy.** Every table row carries `workspace_id`; every query goes through
    `TenantStore.forWorkspace(id)`. `audit_log` and `mapping_profiles` are append-only (DB triggers).
 10. **Demo data is fictional** and labelled as demo in the UI.
-11. **UI:** Russian, all strings via i18n keys in `packages/ui/src/i18n/ru.ts`; light theme with a
-    blue accent.
+11. **UI:** Russian, all strings via i18n keys in `packages/ui/src/i18n/ru.ts`; light theme on the AERA
+    brand (`docs/brand/README.md`): ink on warm paper, orange only as the signal accent.
 12. **Tauri:** minimal capabilities (`capabilities/default.json`), strict CSP. Adding a permission
     or `connect-src` origin needs an ADR note.
 13. **Releases:** never commit signing keys; unsigned builds are not releases.

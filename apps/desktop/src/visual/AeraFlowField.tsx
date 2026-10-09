@@ -21,19 +21,19 @@ export function AeraFlowField({ className = '', variant = 'pearl' }: AeraFlowFie
     >
       <defs>
         <linearGradient id={primary} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="var(--pearl-white)" stopOpacity="0.72" />
-          <stop offset="0.36" stopColor="var(--pearl-blue)" stopOpacity="0.62" />
-          <stop offset="0.68" stopColor="var(--pearl-lilac)" stopOpacity="0.56" />
-          <stop offset="1" stopColor="var(--pearl-cyan)" stopOpacity="0.42" />
+          <stop offset="0" stopColor="var(--flow-cream)" stopOpacity="0.72" />
+          <stop offset="0.36" stopColor="var(--flow-stone)" stopOpacity="0.62" />
+          <stop offset="0.68" stopColor="var(--flow-sand)" stopOpacity="0.56" />
+          <stop offset="1" stopColor="var(--flow-mist)" stopOpacity="0.42" />
         </linearGradient>
         <linearGradient id={secondary} x1="1" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="var(--pearl-violet)" stopOpacity="0.44" />
-          <stop offset="0.5" stopColor="var(--pearl-white)" stopOpacity="0.7" />
-          <stop offset="1" stopColor="var(--pearl-pink)" stopOpacity="0.36" />
+          <stop offset="0" stopColor="var(--flow-steel)" stopOpacity="0.44" />
+          <stop offset="0.5" stopColor="var(--flow-cream)" stopOpacity="0.7" />
+          <stop offset="1" stopColor="var(--flow-shell)" stopOpacity="0.36" />
         </linearGradient>
         <radialGradient id={haze} cx="50%" cy="50%" r="50%">
-          <stop offset="0" stopColor="var(--pearl-blue)" stopOpacity="0.48" />
-          <stop offset="1" stopColor="var(--pearl-white)" stopOpacity="0" />
+          <stop offset="0" stopColor="var(--flow-stone)" stopOpacity="0.48" />
+          <stop offset="1" stopColor="var(--flow-cream)" stopOpacity="0" />
         </radialGradient>
         <filter id={`soft-${id}`} x="-25%" y="-25%" width="150%" height="150%">
           <feGaussianBlur stdDeviation="12" />
