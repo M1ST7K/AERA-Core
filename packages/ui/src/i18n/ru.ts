@@ -236,7 +236,7 @@ export const ru = {
   'dq.connection.MAPPING_INVALID': '«{connection}»: сопоставление некорректно',
   'dq.action.configureCurrency': 'Укажите курс или исключите записи в другой валюте',
   'dq.action.configureLinkRule': 'Настройте правило связи заказов и сделок',
-  'dq.action.contactSupport': 'Обратитесь в поддержку',
+  'dq.action.contactSupport': 'Напишите в поддержку в Telegram-боте @aera_platform_bot',
   'dq.action.mapStatus': 'Сопоставьте статус в настройках интеграции',
   'dq.action.none': 'Действий не требуется',
   'dq.action.passLeadId': 'Передавайте aera_lead_id из форм сайта в систему продаж',
@@ -361,7 +361,7 @@ export const ru = {
   'errors.auth.REFRESH_CONFLICT': 'Не удалось обновить сессию. Войдите снова.',
   'errors.auth.REGISTRATION_CLOSED': 'Регистрация сейчас закрыта.',
   'errors.auth.ACCOUNT_DISABLED':
-    'Аккаунт отключён. Войдите в другой аккаунт или обратитесь в поддержку.',
+    'Аккаунт отключён. Войдите в другой аккаунт или напишите в Telegram-бот @aera_platform_bot.',
   'errors.source.AUTH_EXPIRED': 'Срок доступа к системе истёк.',
   'errors.source.AUTH_REVOKED': 'Доступ к системе отозван.',
   'errors.source.AUTH_SCOPE_MISSING': 'Недостаточно прав доступа к системе.',
@@ -422,7 +422,7 @@ export const ru = {
   'settings.disableAccountHint':
     'Доступ будет отключён сразу на всех устройствах, а активные сессии — отозваны.',
   'settings.disableAccountConfirm':
-    'Отключить аккаунт и завершить все активные сессии? Это действие потребует обращения в поддержку для повторной активации.',
+    'Отключить аккаунт и завершить все активные сессии? Это действие потребует обращения в Telegram-бот @aera_platform_bot для повторной активации.',
 
   'integrations.addSource': 'Добавить подключение',
   'integrations.planned': 'в плане: {count}',

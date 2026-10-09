@@ -463,7 +463,7 @@ describe('Postgres tenant store (PGlite)', () => {
     const { job } = await restarted.sync(repo, DEMO_CONNECTIONS.crm, 'reconciliation')
     expect(job.state).toBe('succeeded')
     expect((await repo.listRecords()).length).toBe(before)
-  })
+  }, 30_000) // two PGlite runtimes with every migration; slow on a loaded runner
 
   it('keeps expected and verified paid revenue separate in the database', () => {
     const m = postgres.current.metrics
