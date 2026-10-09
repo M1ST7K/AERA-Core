@@ -25,7 +25,11 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
-import { ConsoleVerificationMailer, ResendVerificationMailer } from './email'
+import {
+  ConsoleVerificationMailer,
+  ResendVerificationMailer,
+  SmtpVerificationMailer,
+} from './email'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
@@ -139,7 +143,17 @@ export type ProductionApiConfig = {
   credentialsKeyBase64: string
   corsOrigins: readonly string[]
   auth: { provider: 'password'; registrationOpen: boolean }
-  email?: { provider: 'resend'; apiKey: string; from: string; verifyUrl: string }
+  email?:
+    | { provider: 'resend'; apiKey: string; from: string; verifyUrl: string }
+    | {
+        provider: 'smtp'
+        host: string
+        port: number
+        username: string
+        password: string
+        from: string
+        verifyUrl: string
+      }
   restEgress: EgressPolicy
 }
 
@@ -175,13 +189,22 @@ export async function bootstrapProductionApi(
   })
   const verificationMailer =
     options.verificationMailer ??
-    (config.email
+    (config.email?.provider === 'resend'
       ? new ResendVerificationMailer({
           apiKey: config.email.apiKey,
           from: config.email.from,
           verifyUrl: config.email.verifyUrl,
         })
-      : undefined)
+      : config.email?.provider === 'smtp'
+        ? new SmtpVerificationMailer({
+            host: config.email.host,
+            port: config.email.port,
+            username: config.email.username,
+            password: config.email.password,
+            from: config.email.from,
+            verifyUrl: config.email.verifyUrl,
+          })
+        : undefined)
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
