@@ -193,13 +193,13 @@ export function loadApiConfig(env: Env): ApiConfig {
   const emailVerifyUrl = env['AERA_EMAIL_VERIFY_URL']?.trim()
   const hasAnyEmailConfig = Boolean(
     emailProvider ||
-      resendApiKey ||
-      smtpHost ||
-      smtpPortRaw ||
-      smtpUsername ||
-      smtpPassword ||
-      emailFrom ||
-      emailVerifyUrl,
+    resendApiKey ||
+    smtpHost ||
+    smtpPortRaw ||
+    smtpUsername ||
+    smtpPassword ||
+    emailFrom ||
+    emailVerifyUrl,
   )
   let email: ProductionApiConfig['email']
   if (hasAnyEmailConfig) {
