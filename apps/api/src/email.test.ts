@@ -58,7 +58,10 @@ describe('SMTP verification mailer', () => {
     const mailer = smtpMailer(sender)
 
     await expect(
-      mailer.sendVerification({ ...INPUT, email: 'victim@example.com\r\nBcc: attacker@example.com' }),
+      mailer.sendVerification({
+        ...INPUT,
+        email: 'victim@example.com\r\nBcc: attacker@example.com',
+      }),
     ).rejects.toThrow('SMTP recipient header is invalid')
     expect(sender).not.toHaveBeenCalled()
   })
