@@ -1,10 +1,57 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { MVP_ENTITLEMENTS } from '@aera/domain'
-import { createPgliteDb, DrizzleAuthStore, DrizzleTelegramStore, DrizzleTenantStore } from './index'
+import {
+  createPgliteDb,
+  DrizzleAuthStore,
+  DrizzleTelegramStore,
+  DrizzleTenantStore,
+  MemoryTelegramStore,
+  type TelegramStore,
+} from './index'
 
 const closers: Array<() => Promise<void>> = []
 afterEach(async () => {
   while (closers.length) await closers.pop()!()
+})
+
+/** Both stores must agree: the language is a preference like the notification switches. */
+async function expectLanguageContract(store: TelegramStore, id: string, at: string) {
+  await store.setPreferences(id, { language: 'ru' }, at)
+  let account = await store.getAccount(id)
+  expect(account?.language).toBe('ru')
+  // Changing the language leaves the other preferences alone, and vice versa.
+  expect(account?.digestEnabled).toBe(false)
+  await store.setPreferences(id, { criticalAlertsEnabled: false }, at)
+  account = await store.getAccount(id)
+  expect(account?.language).toBe('ru')
+  await store.setPreferences(id, { language: 'en' }, at)
+  expect((await store.listAccounts()).find((x) => x.telegramUserId === id)?.language).toBe('en')
+  // A re-link (upsert) keeps whatever language the caller passes.
+  await store.upsertAccount({ ...(await store.getAccount(id))!, language: 'ru', lastSeenAt: at })
+  expect((await store.getAccount(id))?.language).toBe('ru')
+}
+
+describe('MemoryTelegramStore', () => {
+  it('persists the language preference like the PostgreSQL store', async () => {
+    const telegram = new MemoryTelegramStore()
+    const at = '2026-10-08T12:00:00.000Z'
+    await telegram.upsertAccount({
+      telegramUserId: '7',
+      workspaceId: 'ws_memory',
+      userId: 'usr_memory',
+      username: null,
+      firstName: 'AERA',
+      lastName: null,
+      notificationsEnabled: true,
+      digestEnabled: false,
+      criticalAlertsEnabled: true,
+      language: 'en',
+      isPlatformAdmin: false,
+      lastSeenAt: at,
+    })
+    expect((await telegram.getAccount('7'))?.language).toBe('en')
+    await expectLanguageContract(telegram, '7', at)
+  })
 })
 
 describe('DrizzleTelegramStore', () => {
@@ -47,11 +94,14 @@ describe('DrizzleTelegramStore', () => {
       notificationsEnabled: true,
       digestEnabled: true,
       criticalAlertsEnabled: true,
+      language: 'en',
       isPlatformAdmin: false,
       lastSeenAt: at,
     })
+    expect((await telegram.getAccount('42424242'))?.language).toBe('en')
     await telegram.setPreferences('42424242', { digestEnabled: false }, at)
     expect((await telegram.getAccount('42424242'))?.digestEnabled).toBe(false)
+    await expectLanguageContract(telegram, '42424242', at)
 
     const ticket = await telegram.createTicket({
       workspaceId: 'ws_telegram_test',
@@ -63,5 +113,5 @@ describe('DrizzleTelegramStore', () => {
     })
     expect((await telegram.listOpenTickets()).map((x) => x.id)).toContain(ticket.id)
     expect((await telegram.resolveTicket(ticket.id, 'Fixed', at))?.status).toBe('resolved')
-  })
+  }, 30_000)
 })

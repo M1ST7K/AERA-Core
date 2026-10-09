@@ -3,7 +3,14 @@ import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 import type { TelegramRuntimeConfig } from './telegram'
-import { DESCRIPTION, SHORT_DESCRIPTION } from './telegram-experience'
+import {
+  BOT_PROFILE,
+  configureTelegramExperience,
+  DESCRIPTION,
+  DESCRIPTION_EN,
+  SHORT_DESCRIPTION,
+  SHORT_DESCRIPTION_EN,
+} from './telegram-experience'
 
 /**
  * Design contract for the bot and Mini App: no raw keys or English statuses reach users, the
@@ -18,11 +25,17 @@ const config: TelegramRuntimeConfig = {
   updateMode: 'webhook',
 }
 
-function initData() {
+function initData(user: Record<string, unknown> = {}) {
   const values: Record<string, string> = {
     auth_date: String(Math.floor(Date.now() / 1000)),
     query_id: 'AAdesign',
-    user: JSON.stringify({ id: 4242, first_name: 'Анна', username: 'anna' }),
+    user: JSON.stringify({
+      id: 4242,
+      first_name: 'Анна',
+      username: 'anna',
+      language_code: 'ru',
+      ...user,
+    }),
   }
   const check = Object.entries(values)
     .sort(([a], [b]) => a.localeCompare(b))
@@ -292,5 +305,216 @@ describe('plain wording', () => {
     expect(html).toContain('/register')
     expect(html).toContain('role="switch"')
     expect(html).not.toMatch(/Утренняя/)
+  })
+})
+
+describe('language', () => {
+  const CYRILLIC = /[а-яё]/i
+  const texts = () =>
+    sent.filter((s) => s.method === 'sendMessage').map((s) => String(s.payload['text']))
+  const message = (text: string, from: Record<string, unknown> = {}) =>
+    webhook({
+      update_id: 100,
+      message: {
+        message_id: 100,
+        chat: { id: Number(from['id'] ?? 4242), type: 'private' },
+        from: { id: 4242, first_name: 'Анна', ...from },
+        text,
+      },
+    })
+  const choose = (lang: string) =>
+    webhook({
+      update_id: 101,
+      callback_query: {
+        id: `q-${lang}`,
+        data: `language:${lang}`,
+        from: { id: 4242, first_name: 'Анна', language_code: 'ru' },
+        message: { message_id: 51, chat: { id: 4242, type: 'private' } },
+      },
+    })
+  async function appState() {
+    const res = await api.app.request('/v1/telegram/api/state', {
+      headers: { 'x-telegram-init-data': initData() },
+    })
+    return (await res.json()) as {
+      language: string
+      preferences: { language: string }
+      workspaces: Array<{ name: string }>
+      dashboard: {
+        period: { label: string }
+        kpis: Array<{
+          label: string
+          formatted: string
+          changeText: string | null
+          note: string | null
+        }>
+        insights: Array<{ text: string; severityLabel: string; detail: string | null }>
+        connections: Array<{ displayName: string; statusLabel: string }>
+        dataState: { title: string; text: string; items: string[] }
+      }
+    }
+  }
+
+  afterEach(async () => {
+    // Every test starts from Russian, the language the account was linked with.
+    await choose('ru')
+    sent = []
+  })
+
+  it('offers «Русский» / «English» with /language', async () => {
+    await message('/language')
+    const markup = sent.find((s) => s.method === 'sendMessage')!.payload['reply_markup'] as {
+      inline_keyboard: Array<Array<{ text: string; callback_data: string }>>
+    }
+    const buttons = markup.inline_keyboard.flat()
+    expect(buttons.map((b) => b.callback_data)).toEqual(['language:ru', 'language:en'])
+    expect(buttons.map((b) => b.text.replace('✓ ', ''))).toEqual(['Русский', 'English'])
+  })
+
+  it('switches the chat, the reply keyboard and the Mini App to English and back', async () => {
+    await choose('en')
+    const confirm = sent.find((s) => s.method === 'sendMessage')!
+    expect(confirm.payload['text']).toBe('Done: the bot and the app are now in English.')
+    const keyboard = (
+      confirm.payload['reply_markup'] as { keyboard: Array<Array<{ text: string }>> }
+    ).keyboard
+      .flat()
+      .map((b) => b.text)
+    expect(keyboard).toEqual(['Summary', 'What changed', 'Open AERA', 'Support'])
+
+    const state = await appState()
+    expect(state.language).toBe('en')
+    expect(state.preferences.language).toBe('en')
+    const names = [
+      ...state.workspaces.map((w) => w.name),
+      ...state.dashboard.connections.map((c) => c.displayName),
+    ]
+    const strip = (text: string) =>
+      names.reduce((out, n) => out.replaceAll(n, ''), text).replace(/“[^”]*”/g, '')
+    const { dashboard } = state
+    const shown = [
+      dashboard.period.label,
+      dashboard.dataState.title,
+      dashboard.dataState.text,
+      ...dashboard.dataState.items,
+      ...dashboard.kpis.flatMap((k) => [k.label, k.formatted, k.changeText ?? '', k.note ?? '']),
+      ...dashboard.insights.flatMap((i) => [i.text, i.severityLabel, i.detail ?? '']),
+      ...dashboard.connections.map((c) => c.statusLabel),
+    ]
+    for (const text of shown) {
+      expect(text).not.toMatch(RAW)
+      expect(strip(text)).not.toMatch(CYRILLIC)
+    }
+    expect(dashboard.period.label).toBe('in the last 7 days')
+
+    sent = []
+    await message('Summary')
+    expect(texts().join('\n')).toContain('in the last 7 days')
+    sent = []
+    // The Russian button of an older keyboard still works and answers in English.
+    await message('Что изменилось')
+    expect(texts().join('\n')).toContain('What changed in the last 7 days')
+    sent = []
+    await message('how many deals this month?')
+    expect(texts().join('\n')).toContain('Completed deals in the last 30 days')
+    sent = []
+    await message('/start')
+    const welcome = texts().join('\n')
+    expect(welcome).toContain('Hello, Анна.')
+    expect(welcome.replace('Анна', '')).not.toMatch(CYRILLIC)
+    sent = []
+    await message('/payment')
+    expect(texts().join('\n')).toContain('2,990 ₽/month')
+
+    await choose('ru')
+    expect((await appState()).language).toBe('ru')
+    sent = []
+    await message('Сводка')
+    expect(texts().join('\n')).toContain('за 7 дней')
+  })
+
+  it('switches the language from the Mini App settings and validates it', async () => {
+    const patch = (body: unknown) =>
+      api.app.request('/v1/telegram/api/preferences', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', 'x-telegram-init-data': initData() },
+        body: JSON.stringify(body),
+      })
+    expect((await patch({ language: 'de' })).status).toBe(400)
+    expect((await patch({ language: 'en' })).status).toBe(200)
+    expect((await appState()).language).toBe('en')
+    // The chat keyboard follows the new language.
+    const keyboard = sent.find((s) => s.method === 'sendMessage')?.payload['reply_markup'] as
+      { keyboard: Array<Array<{ text: string }>> } | undefined
+    expect(keyboard?.keyboard[0]?.[0]?.text).toBe('Summary')
+    expect((await patch({ language: 'ru' })).status).toBe(200)
+    expect((await appState()).language).toBe('ru')
+  })
+
+  it('follows Telegram language_code until the account is linked', async () => {
+    await message('/start', { id: 777, first_name: 'Bob', language_code: 'en-US' })
+    const en = texts().join('\n')
+    expect(en).toContain('Hello, Bob.')
+    expect(en).not.toMatch(CYRILLIC)
+    sent = []
+    await message('/start', { id: 777, first_name: 'Bob', language_code: 'uk' })
+    expect(texts().join('\n')).toContain('Здравствуйте, Bob.')
+    sent = []
+    await message('how many deals?', { id: 777, first_name: 'Bob', language_code: 'de' })
+    expect(texts().join('\n')).toContain('First open AERA and sign in')
+    sent = []
+    await message('/language', { id: 777, first_name: 'Bob', language_code: 'en' })
+    expect(texts().join('\n')).toContain('then your language choice will be saved')
+
+    const res = await api.app.request('/v1/telegram/api/state', {
+      headers: {
+        'x-telegram-init-data': initData({ id: 777, first_name: 'Bob', language_code: 'en' }),
+      },
+    })
+    expect(((await res.json()) as { linked: boolean; language: string }).language).toBe('en')
+  })
+
+  it('ships both dictionaries and the language switch in the Mini App', async () => {
+    const html = await (await api.app.request('/v1/telegram/app')).text()
+    expect(html).toContain("tab_settings:'Уведомления'")
+    expect(html).toContain("tab_settings:'Notifications'")
+    expect(html).toContain('data-lang')
+    expect(html).toContain("'English'")
+    expect(html).toContain('state.language')
+    // The embedded script is ES5 concatenation inside a template literal.
+    const script = html.split('<script>')[1]!.split('</script>')[0]!
+    expect(script).not.toContain('`')
+    expect(() => new Function(script)).not.toThrow()
+  })
+
+  it('configures the bot profile for ru, en and the default language', async () => {
+    const calls: Array<{ method: string; payload: Record<string, unknown> }> = []
+    await configureTelegramExperience(config, async (method, payload) => {
+      calls.push({ method, payload })
+    })
+    for (const method of [
+      'setMyName',
+      'setMyDescription',
+      'setMyShortDescription',
+      'setMyCommands',
+    ])
+      expect(
+        calls.filter((c) => c.method === method).map((c) => c.payload['language_code'] ?? null),
+      ).toEqual(['ru', 'en', null])
+    const commands = (code: string | null) =>
+      calls.find(
+        (c) => c.method === 'setMyCommands' && (c.payload['language_code'] ?? null) === code,
+      )!.payload['commands'] as Array<{ command: string; description: string }>
+    expect(commands('ru').map((c) => c.command)).toContain('language')
+    expect(commands(null).map((c) => c.command)).toContain('language')
+    expect(commands('ru')).toEqual(BOT_PROFILE.ru.commands)
+    for (const c of commands(null)) expect(c.description.replace('Язык', '')).not.toMatch(CYRILLIC)
+    const defaultDescription = calls.find(
+      (c) => c.method === 'setMyDescription' && !c.payload['language_code'],
+    )!.payload['description']
+    expect(defaultDescription).toBe(DESCRIPTION_EN)
+    expect(DESCRIPTION_EN.length).toBeLessThanOrEqual(512)
+    expect(SHORT_DESCRIPTION_EN.length).toBeLessThanOrEqual(120)
+    expect(`${DESCRIPTION_EN}${SHORT_DESCRIPTION_EN}`).not.toMatch(CYRILLIC)
   })
 })

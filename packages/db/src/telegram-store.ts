@@ -3,10 +3,16 @@ import { and, asc, desc, eq } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import { telegramAccounts, telegramSupportTickets } from './telegram-schema'
 
+/** Languages the bot and the Mini App speak. */
+export type TelegramLanguage = 'ru' | 'en'
+
+export const TELEGRAM_LANGUAGES: readonly TelegramLanguage[] = ['ru', 'en']
+
 export type TelegramPreferences = {
   notificationsEnabled: boolean
   digestEnabled: boolean
   criticalAlertsEnabled: boolean
+  language: TelegramLanguage
 }
 
 export type TelegramAccount = TelegramPreferences & {
@@ -110,6 +116,7 @@ export class DrizzleTelegramStore implements TelegramStore {
           notificationsEnabled: input.notificationsEnabled,
           digestEnabled: input.digestEnabled,
           criticalAlertsEnabled: input.criticalAlertsEnabled,
+          language: input.language,
           isPlatformAdmin: input.isPlatformAdmin,
         },
       })

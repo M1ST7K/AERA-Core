@@ -25,6 +25,7 @@ function account(patch: Partial<TelegramAccount> = {}): TelegramAccount {
     notificationsEnabled: true,
     digestEnabled: true,
     criticalAlertsEnabled: true,
+    language: 'ru',
     ...patch,
   }
 }
@@ -70,6 +71,8 @@ async function run(accounts: TelegramAccount[], fetchImpl: typeof fetch) {
     stop,
   }
 }
+
+const CYRILLIC = /[а-яё]/i
 
 const okFetch = (sent: string[]) =>
   vi.fn(async (_url: unknown, init?: { body?: unknown }) => {
@@ -120,4 +123,44 @@ describe('telegram notification scheduler', () => {
     // Every distinct alert text is delivered at most once.
     expect(new Set(sent).size).toBe(sent.length)
   })
+})
+
+describe('telegram notification language', () => {
+  it('sends the digest and alerts in the account language', async () => {
+    const bodies: Array<{ text: string; reply_markup: { inline_keyboard: { text: string }[][] } }> =
+      []
+    const capture = vi.fn(async (_url: unknown, init?: { body?: unknown }) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }) as unknown as typeof fetch
+    const s = await run([account({ language: 'en' })], capture)
+    await s.first()
+    s.stop()
+    const api = await bootstrapDemoApi()
+    const repo = await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const names = [
+      (await repo.getWorkspace()).name,
+      ...(await repo.listConnections()).map((c) => c.displayName),
+    ]
+    const strip = (text: string) =>
+      names.reduce((out, name) => out.replaceAll(name, ''), text).replace(/«[^»]*»|“[^”]*”/g, '')
+    const digest = bodies.find((b) => b.text.includes('<b>Summary ·'))
+    expect(digest).toBeDefined()
+    expect(digest!.text).toContain('<b>Key changes</b>')
+    expect(digest!.text).toContain('Last 7 days compared with the previous 7 days')
+    for (const body of bodies) {
+      expect(body.reply_markup.inline_keyboard[0]![0]!.text).toBe('View in AERA')
+      expect(body.text).not.toMatch(/insight\.[a-zA-Z]|\b(healthy|action_required)\b/)
+      expect(strip(body.text)).not.toMatch(CYRILLIC)
+    }
+  }, 30_000)
+
+  it('keeps Russian for Russian accounts', async () => {
+    const sent: string[] = []
+    const s = await run([account({ criticalAlertsEnabled: false, language: 'ru' })], okFetch(sent))
+    await s.first()
+    s.stop()
+    expect(sent.some((t) => t.includes('<b>Сводка ·'))).toBe(true)
+    expect(sent.some((t) => t.includes('Summary'))).toBe(false)
+  }, 30_000)
 })

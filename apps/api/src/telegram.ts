@@ -1,13 +1,13 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
-import type { TelegramAccount, TelegramStore } from '@aera/db'
+import type { TelegramAccount, TelegramLanguage, TelegramStore } from '@aera/db'
 import { roleAllows, type WorkspaceRole } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { connectionDto, latestJobs } from './present'
 import type { ApiApp } from './app'
-import { SUMMARY_BUTTON } from './telegram-experience'
+import { isChangesButton, isSummaryButton, persistentMenu } from './telegram-experience'
 import { telegramMiniAppHtml, telegramWebAppSdk } from './telegram-miniapp'
 import {
   answerChanges,
@@ -20,12 +20,15 @@ import {
   escapeHtml,
   interpretQuestion,
   isBusinessSignal,
+  isLang,
+  languageFromCode,
   periodLabel,
   presentInsight,
   presentMetric,
-  QUESTION_HELP,
+  questionHelp,
   topInsights,
   windowFor,
+  type Lang,
 } from './telegram-text'
 
 export type TelegramRuntimeConfig = {
@@ -64,6 +67,89 @@ type TgUpdate = { update_id: number; message?: TgMessage; callback_query?: TgCal
 
 type InlineKeyboard = {
   inline_keyboard: Array<Array<{ text: string; callback_data?: string; web_app?: { url: string } }>>
+}
+
+type ReplyMarkup = InlineKeyboard | ReturnType<typeof persistentMenu>
+
+/** Chat texts of the main handler. Business numbers and their wording live in telegram-text.ts. */
+const BOT_TEXT = {
+  ru: {
+    open: 'Открыть AERA',
+    signInFirst: 'Сначала откройте AERA и войдите в аккаунт.',
+    signInToSee:
+      'Сначала откройте AERA и войдите в аккаунт — так бот узнает, чьи данные показывать.',
+    wrongAdminCode: 'Код администратора неверный.',
+    adminTaken: 'Главный администратор уже назначен.',
+    adminOn:
+      '<b>Режим администратора активирован.</b>\nТеперь вам доступна административная панель.',
+    adminOnly: 'Эта команда доступна только администратору AERA.',
+    adminStats: (workspaces: number, accounts: number, tickets: number) =>
+      `<b>Администрирование AERA</b>\n\nКомпаний: ${workspaces}\nTelegram-клиентов: ${accounts}\nОткрытых обращений: ${tickets}`,
+    openAdmin: 'Открыть админку',
+    replyFormat: 'Формат: /reply TICKET_ID текст ответа',
+    ticketMissing: 'Обращение не найдено или уже закрыто.',
+    replySent: 'Ответ отправлен клиенту.',
+    supportReplied: 'Поддержка AERA ответила',
+    broadcastFormat: 'Формат: /broadcast текст сообщения',
+    broadcastDone: (sent: number, total: number) => `Рассылка завершена: ${sent}/${total}.`,
+    startLinked: (name: string) =>
+      `<b>${name}, здравствуйте.</b>\n\nСводка, изменения и подключения — в AERA. Вопрос можно задать обычным сообщением.`,
+    startUnlinked: (name: string) =>
+      `<b>${name}, здравствуйте.</b>\n\nОткройте AERA и один раз войдите в аккаунт. Пароль в Telegram не сохраняется.`,
+    support: 'Опишите вопрос — ответим здесь же, в Telegram.',
+    writeSupport: 'Написать в поддержку',
+    openOrAsk: 'Откройте AERA или задайте вопрос обычным сообщением.',
+    defaultSubject: 'Вопрос по AERA',
+    newTicket: 'Новый запрос в поддержку',
+    languagePrompt: '<b>Язык</b>\n\nВыберите язык бота и приложения.',
+    languageSet: 'Готово: бот и приложение теперь на русском.',
+    languageNeedsLink:
+      'Сначала откройте AERA и войдите в аккаунт — тогда выбор языка сохранится. Пока бот говорит на языке вашего Telegram.',
+  },
+  en: {
+    open: 'Open AERA',
+    signInFirst: 'First open AERA and sign in.',
+    signInToSee: 'First open AERA and sign in — this is how the bot knows whose data to show.',
+    wrongAdminCode: 'The admin code is wrong.',
+    adminTaken: 'The main admin is already set.',
+    adminOn: '<b>Admin mode is on.</b>\nYou now have access to the admin panel.',
+    adminOnly: 'This command is only for AERA admins.',
+    adminStats: (workspaces: number, accounts: number, tickets: number) =>
+      `<b>AERA admin</b>\n\nCompanies: ${workspaces}\nTelegram users: ${accounts}\nOpen requests: ${tickets}`,
+    openAdmin: 'Open admin panel',
+    replyFormat: 'Format: /reply TICKET_ID reply text',
+    ticketMissing: 'Request not found or already closed.',
+    replySent: 'Reply sent to the customer.',
+    supportReplied: 'AERA support replied',
+    broadcastFormat: 'Format: /broadcast message text',
+    broadcastDone: (sent: number, total: number) => `Broadcast finished: ${sent}/${total}.`,
+    startLinked: (name: string) =>
+      `<b>Hello, ${name}.</b>\n\nSummary, changes and connections are in AERA. You can ask a question in a plain message.`,
+    startUnlinked: (name: string) =>
+      `<b>Hello, ${name}.</b>\n\nOpen AERA and sign in once. Your password is not stored in Telegram.`,
+    support: 'Describe your question — we will reply right here, in Telegram.',
+    writeSupport: 'Message support',
+    openOrAsk: 'Open AERA or ask a question in a plain message.',
+    defaultSubject: 'Question about AERA',
+    newTicket: 'New support request',
+    languagePrompt: '<b>Language</b>\n\nChoose the language of the bot and the app.',
+    languageSet: 'Done: the bot and the app are now in English.',
+    languageNeedsLink:
+      'First open AERA and sign in — then your language choice will be saved. Until then the bot uses your Telegram language.',
+  },
+} satisfies Record<Lang, Record<string, unknown>>
+
+/** «Русский» / «English» buttons; the current language is ticked. */
+function languageKeyboard(current: Lang): InlineKeyboard {
+  const mark = (lang: Lang, label: string) => `${lang === current ? '✓ ' : ''}${label}`
+  return {
+    inline_keyboard: [
+      [
+        { text: mark('ru', 'Русский'), callback_data: 'language:ru' },
+        { text: mark('en', 'English'), callback_data: 'language:en' },
+      ],
+    ],
+  }
 }
 
 export type ValidatedTelegramInit = {
@@ -125,7 +211,7 @@ class TelegramBotApi {
     return body.result as T
   }
 
-  sendMessage(chatId: string | number, text: string, replyMarkup?: InlineKeyboard) {
+  sendMessage(chatId: string | number, text: string, replyMarkup?: ReplyMarkup) {
     return this.call('sendMessage', {
       chat_id: chatId,
       text,
@@ -143,8 +229,8 @@ const appUrl = (config: TelegramRuntimeConfig, tab?: string) =>
  * One action under a bot message. The reply keyboard already offers the summary and changes;
  * the 'summary', 'insights' and 'sources' callbacks stay supported for older messages.
  */
-function mainKeyboard(config: TelegramRuntimeConfig): InlineKeyboard {
-  return { inline_keyboard: [[{ text: 'Открыть AERA', web_app: { url: appUrl(config) } }]] }
+function mainKeyboard(config: TelegramRuntimeConfig, lang: Lang = 'ru'): InlineKeyboard {
+  return { inline_keyboard: [[{ text: BOT_TEXT[lang].open, web_app: { url: appUrl(config) } }]] }
 }
 
 /**
@@ -170,6 +256,7 @@ async function dashboardPayload(
   role: WorkspaceRole,
   now: Date,
   requestedDays: number,
+  lang: Lang,
 ) {
   const workspace = await repo.getWorkspace()
   const history = workspace.entitlements.historyDays
@@ -181,7 +268,7 @@ async function dashboardPayload(
   const [records, jobs] = await Promise.all([repo.listRecords(), repo.listSyncJobs()])
   const latest = latestJobs(jobs)
   const currency = analysis.workspace.baseCurrency
-  const present = (i: (typeof analysis.insights)[number]) => presentInsight(i, currency)
+  const present = (i: (typeof analysis.insights)[number]) => presentInsight(i, currency, lang)
   // Ranked per kind, so data problems never push business changes out of the list.
   const insights = [
     ...topInsights(analysis.insights.filter(isBusinessSignal), 8).map(present),
@@ -199,16 +286,16 @@ async function dashboardPayload(
       role,
       currency: analysis.workspace.baseCurrency,
     },
-    period: { days: analysed, requested, label: periodLabel(analysed) },
+    period: { days: analysed, requested, label: periodLabel(analysed, lang) },
     windows: offered,
-    kpis: selectHomeKpis(analysis.connections).map((key) => presentMetric(key, analysis)),
+    kpis: selectHomeKpis(analysis.connections).map((key) => presentMetric(key, analysis, lang)),
     insights,
-    dataState: dataState(analysis.connections, analysis.insights, openIssues),
+    dataState: dataState(analysis.connections, analysis.insights, openIssues, lang),
     connections: analysis.connections
       .filter((item) => item.health.status !== 'disconnected')
       .map((item) => ({
         ...connectionDto(item, records, now, latest.get(item.id)),
-        statusLabel: connectionStatusLabel(item.health.status),
+        statusLabel: connectionStatusLabel(item.health.status, lang),
       })),
     generatedAt: now.toISOString(),
   }
@@ -268,12 +355,18 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     return { init, ...resolved, admin: isAdmin(String(init.user.id), resolved.account) }
   }
 
-  const sendAdminAlert = async (text: string) => {
+  /** Each admin gets the alert in their own language; admins without an account get Russian. */
+  const sendAdminAlert = async (text: (lang: Lang) => string) => {
     const accounts = await options.telegramStore.listAccounts()
-    const recipients = new Set<string>([...configuredAdmins])
-    for (const item of accounts) if (item.isPlatformAdmin) recipients.add(item.telegramUserId)
-    await Promise.allSettled([...recipients].map((id) => bot.sendMessage(id, text)))
+    const recipients = new Map<string, Lang>([...configuredAdmins].map((id) => [id, 'ru']))
+    for (const item of accounts)
+      if (item.isPlatformAdmin || recipients.has(item.telegramUserId))
+        recipients.set(item.telegramUserId, item.language)
+    await Promise.allSettled([...recipients].map(([id, lang]) => bot.sendMessage(id, text(lang))))
   }
+
+  const languageOf = async (telegramUserId: string): Promise<Lang> =>
+    (await options.telegramStore.getAccount(telegramUserId))?.language ?? 'ru'
 
   app.get('/telegram/sdk.js', (c) =>
     c.body(telegramWebAppSdk(), 200, {
@@ -299,9 +392,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       if (!resolved)
         return c.json({
           linked: false,
+          language: languageFromCode(init.user.language_code),
           telegram: { firstName: init.user.first_name },
           admin: configuredAdmins.has(tgId),
         })
+      const lang = resolved.account.language
       const user = await options.auth.store.getUser(resolved.account.userId)
       const workspaces = await Promise.all(
         resolved.memberships.map(async (membership) => ({
@@ -312,6 +407,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
       return c.json({
         linked: true,
+        language: lang,
         telegram: { firstName: init.user.first_name, username: init.user.username ?? null },
         user: {
           displayName: user?.displayName ?? init.user.first_name,
@@ -322,6 +418,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           notificationsEnabled: resolved.account.notificationsEnabled,
           digestEnabled: resolved.account.digestEnabled,
           criticalAlertsEnabled: resolved.account.criticalAlertsEnabled,
+          language: lang,
         },
         admin: isAdmin(tgId, resolved.account),
         dashboard: await dashboardPayload(
@@ -329,6 +426,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           resolved.membership.role,
           now(),
           Number(c.req.query('days') ?? 7),
+          lang,
         ),
         tickets: await options.telegramStore.listUserTickets(tgId),
       })
@@ -357,6 +455,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           : memberships[0]
         if (!membership) return c.json({ error: 'WORKSPACE_NOT_FOUND' }, 404)
         const at = now().toISOString()
+        // A re-link keeps the language the user chose; a first link follows Telegram's language.
+        const previous = await options.telegramStore.getAccount(String(init.user.id))
         await options.telegramStore.upsertAccount({
           telegramUserId: String(init.user.id),
           workspaceId: membership.workspaceId,
@@ -367,6 +467,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           notificationsEnabled: true,
           digestEnabled: true,
           criticalAlertsEnabled: true,
+          language: previous?.language ?? languageFromCode(init.user.language_code),
           isPlatformAdmin: configuredAdmins.has(String(init.user.id)),
           lastSeenAt: at,
         })
@@ -403,14 +504,29 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     try {
       const ctx = await requireTelegramAccount(c.req.header('x-telegram-init-data'))
       const body = (await c.req.json()) as Record<string, unknown>
-      const patch: Record<string, boolean> = {}
-      for (const key of ['notificationsEnabled', 'digestEnabled', 'criticalAlertsEnabled'])
+      const patch: {
+        notificationsEnabled?: boolean
+        digestEnabled?: boolean
+        criticalAlertsEnabled?: boolean
+        language?: TelegramLanguage
+      } = {}
+      for (const key of ['notificationsEnabled', 'digestEnabled', 'criticalAlertsEnabled'] as const)
         if (typeof body[key] === 'boolean') patch[key] = body[key] as boolean
-      await options.telegramStore.setPreferences(
-        String(ctx.init.user.id),
-        patch,
-        now().toISOString(),
-      )
+      if (body['language'] !== undefined) {
+        if (!isLang(body['language'])) return c.json({ error: 'VALIDATION_FAILED' }, 400)
+        patch.language = body['language']
+      }
+      const tgId = String(ctx.init.user.id)
+      await options.telegramStore.setPreferences(tgId, patch, now().toISOString())
+      // The reply keyboard under the chat is re-sent in the new language.
+      if (patch.language && patch.language !== ctx.account.language)
+        await bot
+          .sendMessage(
+            tgId,
+            BOT_TEXT[patch.language].languageSet,
+            persistentMenu(options.config, patch.language),
+          )
+          .catch(() => undefined)
       return c.json({ ok: true })
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'TELEGRAM_ERROR' }, 401)
@@ -443,7 +559,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     try {
       const ctx = await requireTelegramAccount(c.req.header('x-telegram-init-data'))
       const body = (await c.req.json()) as { subject?: string; message?: string }
-      const subject = body.subject?.trim().slice(0, 120) || 'Вопрос по AERA'
+      const subject =
+        body.subject?.trim().slice(0, 120) || BOT_TEXT[ctx.account.language].defaultSubject
       const message = body.message?.trim().slice(0, 4000)
       if (!message) return c.json({ error: 'MESSAGE_REQUIRED' }, 400)
       const ticket = await options.telegramStore.createTicket({
@@ -455,7 +572,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         at: now().toISOString(),
       })
       await sendAdminAlert(
-        `<b>Новый запрос в поддержку</b>\n${escapeHtml(subject)}\n\n${escapeHtml(message)}\n\n<code>${ticket.id}</code>`,
+        (lang) =>
+          `<b>${BOT_TEXT[lang].newTicket}</b>\n${escapeHtml(subject)}\n\n${escapeHtml(message)}\n\n<code>${ticket.id}</code>`,
       )
       return c.json({ ok: true, ticket })
     } catch (error) {
@@ -528,7 +646,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           bot.sendMessage(
             item.telegramUserId,
             `<b>AERA</b>\n\n${escapeHtml(message)}`,
-            mainKeyboard(options.config),
+            mainKeyboard(options.config, item.language),
           ),
         ),
       )
@@ -555,10 +673,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         now().toISOString(),
       )
       if (!ticket) return c.json({ error: 'NOT_FOUND' }, 404)
+      const customerLang = await languageOf(ticket.telegramUserId)
       await bot.sendMessage(
         ticket.telegramUserId,
-        `<b>Поддержка AERA ответила</b>\n\n${escapeHtml(message)}`,
-        mainKeyboard(options.config),
+        `<b>${BOT_TEXT[customerLang].supportReplied}</b>\n\n${escapeHtml(message)}`,
+        mainKeyboard(options.config, customerLang),
       )
       return c.json({ ok: true })
     } catch (error) {
@@ -582,11 +701,35 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         const tgId = String(query.from.id)
         const resolved = await resolveAccount(tgId)
         if (!query.message) return c.json({ ok: true })
+        const lang = resolved?.account.language ?? languageFromCode(query.from.language_code)
+        const chosen = query.data?.startsWith('language:') ? query.data.slice(9) : null
+        if (chosen !== null) {
+          if (!isLang(chosen)) return c.json({ ok: true })
+          if (!resolved) {
+            await bot.sendMessage(
+              query.message.chat.id,
+              BOT_TEXT[chosen].languageNeedsLink,
+              mainKeyboard(options.config, chosen),
+            )
+            return c.json({ ok: true })
+          }
+          await options.telegramStore.setPreferences(
+            tgId,
+            { language: chosen },
+            now().toISOString(),
+          )
+          await bot.sendMessage(
+            query.message.chat.id,
+            BOT_TEXT[chosen].languageSet,
+            persistentMenu(options.config, chosen),
+          )
+          return c.json({ ok: true })
+        }
         if (!resolved) {
           await bot.sendMessage(
             query.message.chat.id,
-            'Сначала откройте AERA и войдите в аккаунт.',
-            mainKeyboard(options.config),
+            BOT_TEXT[lang].signInFirst,
+            mainKeyboard(options.config, lang),
           )
           return c.json({ ok: true })
         }
@@ -594,11 +737,13 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         let reply: string | null = null
         if (query.data === 'summary') {
           const { analysis, days } = await windowAnalysis(repo, now(), 7)
-          reply = composeSummary(analysis, days)
+          reply = composeSummary(analysis, days, lang)
         } else if (query.data === 'insights')
-          reply = composeInsightList((await windowAnalysis(repo, now(), 7)).analysis)
-        else if (query.data === 'sources') reply = composeSources(await repo.listConnections())
-        if (reply) await bot.sendMessage(query.message.chat.id, reply, mainKeyboard(options.config))
+          reply = composeInsightList((await windowAnalysis(repo, now(), 7)).analysis, lang)
+        else if (query.data === 'sources')
+          reply = composeSources(await repo.listConnections(), lang)
+        if (reply)
+          await bot.sendMessage(query.message.chat.id, reply, mainKeyboard(options.config, lang))
         return c.json({ ok: true })
       }
 
@@ -608,49 +753,44 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const text = message.text?.trim() ?? ''
       const resolved = await resolveAccount(tgId)
       const command = text.split(/\s+/, 1)[0]?.split('@')[0]?.toLowerCase()
+      // Until the account is linked, every message follows its own Telegram language.
+      const lang = resolved?.account.language ?? languageFromCode(message.from.language_code)
+      const t = BOT_TEXT[lang]
 
       if (command === '/claim') {
         const code = text.slice(text.indexOf(' ') + 1).trim()
         if (!resolved) {
-          await bot.sendMessage(
-            message.chat.id,
-            'Сначала откройте AERA и войдите в аккаунт.',
-            mainKeyboard(options.config),
-          )
+          await bot.sendMessage(message.chat.id, t.signInFirst, mainKeyboard(options.config, lang))
         } else if (
           !options.config.adminBootstrapCode ||
           code !== options.config.adminBootstrapCode
         ) {
-          await bot.sendMessage(message.chat.id, 'Код администратора неверный.')
+          await bot.sendMessage(message.chat.id, t.wrongAdminCode)
         } else if (
           (await options.telegramStore.countPlatformAdmins()) > 0 &&
           !resolved.account.isPlatformAdmin
         ) {
-          await bot.sendMessage(message.chat.id, 'Главный администратор уже назначен.')
+          await bot.sendMessage(message.chat.id, t.adminTaken)
         } else {
           await options.telegramStore.setPlatformAdmin(tgId, true, now().toISOString())
-          await bot.sendMessage(
-            message.chat.id,
-            '<b>Режим администратора активирован.</b>\nТеперь вам доступна административная панель.',
-            mainKeyboard(options.config),
-          )
+          await bot.sendMessage(message.chat.id, t.adminOn, mainKeyboard(options.config, lang))
         }
         return c.json({ ok: true })
       }
 
       if (command === '/admin') {
         if (!isAdmin(tgId, resolved?.account)) {
-          await bot.sendMessage(message.chat.id, 'Эта команда доступна только администратору AERA.')
+          await bot.sendMessage(message.chat.id, t.adminOnly)
         } else {
           const ids = await tenantStore.listWorkspaceIds()
           const accounts = await options.telegramStore.listAccounts()
           const tickets = await options.telegramStore.listOpenTickets()
           await bot.sendMessage(
             message.chat.id,
-            `<b>Администрирование AERA</b>\n\nКомпаний: ${ids.length}\nTelegram-клиентов: ${accounts.length}\nОткрытых обращений: ${tickets.length}`,
+            t.adminStats(ids.length, accounts.length, tickets.length),
             {
               inline_keyboard: [
-                [{ text: 'Открыть админку', web_app: { url: appUrl(options.config, 'admin') } }],
+                [{ text: t.openAdmin, web_app: { url: appUrl(options.config, 'admin') } }],
               ],
             },
           )
@@ -660,22 +800,22 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
 
       if (command === '/reply' && isAdmin(tgId, resolved?.account)) {
         const match = text.match(/^\/reply(?:@\w+)?\s+(tgs_[\w-]+)\s+([\s\S]+)$/i)
-        if (!match) await bot.sendMessage(message.chat.id, 'Формат: /reply TICKET_ID текст ответа')
+        if (!match) await bot.sendMessage(message.chat.id, t.replyFormat)
         else {
           const ticket = await options.telegramStore.resolveTicket(
             match[1]!,
             match[2]!,
             now().toISOString(),
           )
-          if (!ticket)
-            await bot.sendMessage(message.chat.id, 'Обращение не найдено или уже закрыто.')
+          if (!ticket) await bot.sendMessage(message.chat.id, t.ticketMissing)
           else {
+            const customerLang = await languageOf(ticket.telegramUserId)
             await bot.sendMessage(
               ticket.telegramUserId,
-              `<b>Поддержка AERA ответила</b>\n\n${escapeHtml(match[2]!)}`,
-              mainKeyboard(options.config),
+              `<b>${BOT_TEXT[customerLang].supportReplied}</b>\n\n${escapeHtml(match[2]!)}`,
+              mainKeyboard(options.config, customerLang),
             )
-            await bot.sendMessage(message.chat.id, 'Ответ отправлен клиенту.')
+            await bot.sendMessage(message.chat.id, t.replySent)
           }
         }
         return c.json({ ok: true })
@@ -683,7 +823,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
 
       if (command === '/broadcast' && isAdmin(tgId, resolved?.account)) {
         const body = text.replace(/^\/broadcast(?:@\w+)?\s*/i, '').trim()
-        if (!body) await bot.sendMessage(message.chat.id, 'Формат: /broadcast текст сообщения')
+        if (!body) await bot.sendMessage(message.chat.id, t.broadcastFormat)
         else {
           const accounts = (await options.telegramStore.listAccounts()).filter(
             (x) => x.notificationsEnabled,
@@ -693,70 +833,74 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
               bot.sendMessage(
                 x.telegramUserId,
                 `<b>AERA</b>\n\n${escapeHtml(body)}`,
-                mainKeyboard(options.config),
+                mainKeyboard(options.config, x.language),
               ),
             ),
           )
           await bot.sendMessage(
             message.chat.id,
-            `Рассылка завершена: ${results.filter((x) => x.status === 'fulfilled').length}/${accounts.length}.`,
+            t.broadcastDone(
+              results.filter((x) => x.status === 'fulfilled').length,
+              accounts.length,
+            ),
           )
         }
         return c.json({ ok: true })
       }
 
-      if (command === '/start' || command === '/app') {
+      if (command === '/language') {
+        if (!resolved)
+          await bot.sendMessage(
+            message.chat.id,
+            t.languageNeedsLink,
+            mainKeyboard(options.config, lang),
+          )
+        else await bot.sendMessage(message.chat.id, t.languagePrompt, languageKeyboard(lang))
+      } else if (command === '/start' || command === '/app') {
         const name = escapeHtml(message.from.first_name)
-        const body = resolved
-          ? `<b>${name}, здравствуйте.</b>\n\nСводка, изменения и подключения — в AERA. Вопрос можно задать обычным сообщением.`
-          : `<b>${name}, здравствуйте.</b>\n\nОткройте AERA и один раз войдите в аккаунт. Пароль в Telegram не сохраняется.`
-        await bot.sendMessage(message.chat.id, body, mainKeyboard(options.config))
-      } else if ((command === '/summary' || text === SUMMARY_BUTTON) && resolved) {
+        const body = resolved ? t.startLinked(name) : t.startUnlinked(name)
+        await bot.sendMessage(message.chat.id, body, mainKeyboard(options.config, lang))
+      } else if ((command === '/summary' || isSummaryButton(text)) && resolved) {
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         const { analysis, days } = await windowAnalysis(repo, now(), 7)
         await bot.sendMessage(
           message.chat.id,
-          composeSummary(analysis, days),
-          mainKeyboard(options.config),
+          composeSummary(analysis, days, lang),
+          mainKeyboard(options.config, lang),
+        )
+      } else if (isChangesButton(text) && resolved) {
+        const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
+        const { analysis, days } = await windowAnalysis(repo, now(), 7)
+        await bot.sendMessage(
+          message.chat.id,
+          answerChanges(analysis, days, lang),
+          mainKeyboard(options.config, lang),
         )
       } else if (command === '/support') {
-        await bot.sendMessage(message.chat.id, 'Опишите вопрос — ответим здесь же, в Telegram.', {
+        await bot.sendMessage(message.chat.id, t.support, {
           inline_keyboard: [
-            [
-              {
-                text: 'Написать в поддержку',
-                web_app: { url: appUrl(options.config, 'support') },
-              },
-            ],
+            [{ text: t.writeSupport, web_app: { url: appUrl(options.config, 'support') } }],
           ],
         })
       } else if (!resolved) {
-        await bot.sendMessage(
-          message.chat.id,
-          'Сначала откройте AERA и войдите в аккаунт — так бот узнает, чьи данные показывать.',
-          mainKeyboard(options.config),
-        )
+        await bot.sendMessage(message.chat.id, t.signInToSee, mainKeyboard(options.config, lang))
       } else if (text.length === 0 || text.startsWith('/')) {
         // Stickers, photos, voice notes and unknown commands get the menu, not a data query.
-        await bot.sendMessage(
-          message.chat.id,
-          'Откройте AERA или задайте вопрос обычным сообщением.',
-          mainKeyboard(options.config),
-        )
+        await bot.sendMessage(message.chat.id, t.openOrAsk, mainKeyboard(options.config, lang))
       } else {
         // Plain text is a question about the business. Numbers come from the semantic layer.
         const intent = interpretQuestion(text.slice(0, 500))
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
-        let reply = QUESTION_HELP
-        if (intent?.kind === 'sources') reply = composeSources(await repo.listConnections())
+        let reply = questionHelp(lang)
+        if (intent?.kind === 'sources') reply = composeSources(await repo.listConnections(), lang)
         else if (intent) {
           const { analysis, days } = await windowAnalysis(repo, now(), intent.days)
           reply =
             intent.kind === 'changes'
-              ? answerChanges(analysis, days)
-              : answerMetric(analysis, intent, days)
+              ? answerChanges(analysis, days, lang)
+              : answerMetric(analysis, intent, days, lang)
         }
-        await bot.sendMessage(message.chat.id, reply, mainKeyboard(options.config))
+        await bot.sendMessage(message.chat.id, reply, mainKeyboard(options.config, lang))
       }
     } catch (error) {
       console.error(

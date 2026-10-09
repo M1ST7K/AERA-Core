@@ -29,7 +29,13 @@ user-visible text), `telegram-notifications.ts` (digest and alert scheduler),
 - Order of a digest: **what changed** → key numbers with change → data state → hint that the
   user can ask a question.
 - At most 3 items in "Главное", 5 in lists. Severity icons: 🔴 critical, 🟠 warning, 🔵 info.
-- Ratios change in п.п., counts and money in %. Russian number format (`ru-RU`).
+- Ratios change in п.п. / pp, counts and money in %. Number format `ru-RU` for Russian,
+  `en-US` for English (₽ stays for RUB).
+- **Two languages.** Every user-visible text exists in Russian and English. Text functions take
+  `lang` last (default `ru`); the account's `language` (`telegram_accounts.language`) decides,
+  and before linking the message's `from.language_code` (`ru`/`uk`/`be`/`kk` → ru, else en, see
+  `languageFromCode`). The Mini App picks its dictionary from `state.language`; `/language` and
+  the Mini App settings switch it. Reply-keyboard buttons are recognised in both languages.
 - Every proactive message carries one action button (open the relevant Mini App tab).
 - Keep one message under ~1 500 characters; Telegram's hard limit is 4 096.
 - For long structured reports consider Rich Messages (`tg-rich-messages`, `tg-rich-digest`

@@ -125,11 +125,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   registerEmailVerificationRoutes(app, { auth, now })
   if (options.telegram) {
-    registerTelegramExperience(app, options.telegram)
+    const telegramStore = new MemoryTelegramStore()
+    registerTelegramExperience(app, options.telegram, telegramStore)
     registerTelegramRoutes(app, {
       runtime,
       auth,
-      telegramStore: new MemoryTelegramStore(),
+      telegramStore,
       config: options.telegram,
       now,
       onSyncEnqueued,
@@ -231,7 +232,7 @@ export async function bootstrapProductionApi(
   let stopTelegramNotifications: (() => void) | undefined
   if (options.telegram) {
     const telegramStore = new DrizzleTelegramStore(pg.db)
-    registerTelegramExperience(app, options.telegram)
+    registerTelegramExperience(app, options.telegram, telegramStore)
     registerTelegramRoutes(app, { runtime, auth, telegramStore, config: options.telegram, now })
     stopTelegramNotifications = startTelegramNotificationScheduler({
       tenantStore: runtime.store,

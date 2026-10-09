@@ -4,11 +4,12 @@ import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
 import {
   BUSINESS_SIGNALS,
+  composeDataProblemAlert,
   composeDigest,
   composeSignalAlert,
-  escapeHtml,
   comparisonLabel,
   windowFor,
+  type Lang,
 } from './telegram-text'
 
 /** Daily digest and alert window: the last 7 days against the 7 days before. */
@@ -50,7 +51,14 @@ function localDateHour(date: Date, timeZone: string) {
   }
 }
 
-async function send(config: TelegramRuntimeConfig, chatId: string, text: string): Promise<void> {
+const VIEW_BUTTON: Record<Lang, string> = { ru: 'Посмотреть в AERA', en: 'View in AERA' }
+
+async function send(
+  config: TelegramRuntimeConfig,
+  chatId: string,
+  text: string,
+  lang: Lang,
+): Promise<void> {
   const response = await fetch(`https://api.telegram.org/bot${config.botToken}/sendMessage`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -63,7 +71,7 @@ async function send(config: TelegramRuntimeConfig, chatId: string, text: string)
         inline_keyboard: [
           [
             {
-              text: 'Посмотреть в AERA',
+              text: VIEW_BUTTON[lang],
               web_app: { url: `${config.publicBaseUrl}/v1/telegram/app?tab=insights` },
             },
           ],
@@ -115,6 +123,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
           const repo = await options.tenantStore.forWorkspace(account.workspaceId)
           const workspace = await repo.getWorkspace()
           const state = await getState(account.telegramUserId)
+          const lang = account.language
 
           const local = localDateHour(at, workspace.timezone)
           const digestDue =
@@ -166,7 +175,8 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               await send(
                 options.config,
                 account.telegramUserId,
-                composeSignalAlert(workspace.name, fresh),
+                composeSignalAlert(workspace.name, fresh, lang),
+                lang,
               )
               await remember(fresh.map((s) => signalKey(s.type)))
             }
@@ -177,7 +187,8 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               await send(
                 options.config,
                 account.telegramUserId,
-                `<b>⚠️ Проблема с данными · ${escapeHtml(workspace.name)}</b>\n\nСерьёзных ошибок в данных: <b>${issueCount}</b>\nПодключений с ошибками: <b>${brokenCount}</b>\n\nПока это не исправлено, часть цифр может быть неполной.`,
+                composeDataProblemAlert(workspace.name, issueCount, brokenCount, lang),
+                lang,
               )
               await remember(newData)
             }
@@ -190,10 +201,15 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             await send(
               options.config,
               account.telegramUserId,
-              composeDigest(analysis, {
-                kpis: selectHomeKpis(analysis.connections),
-                periodLabel: comparisonLabel(window.days),
-              }),
+              composeDigest(
+                analysis,
+                {
+                  kpis: selectHomeKpis(analysis.connections),
+                  periodLabel: comparisonLabel(window.days, lang),
+                },
+                lang,
+              ),
+              lang,
             )
             await setState(account.telegramUserId, { lastDigestDate: local.date }, at.toISOString())
           }

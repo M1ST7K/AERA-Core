@@ -1,3 +1,4 @@
+import type { TelegramLanguage } from '@aera/db'
 import type { Connection, MetricResult, TrustClass } from '@aera/domain'
 import type { MetricKey } from '@aera/metrics'
 import { selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -5,9 +6,25 @@ import { selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
 type Insight = WorkspaceAnalysis['insights'][number]
 
 /**
- * Russian Telegram texts built from the semantic layer. Every number here comes from the
- * deterministic analysis; nothing is estimated or invented. Output is Telegram HTML.
+ * Telegram texts in Russian and English, built from the semantic layer. Every number here comes
+ * from the deterministic analysis; nothing is estimated or invented. Output is Telegram HTML.
+ * Every function takes the account language last and defaults to Russian.
  */
+
+export type Lang = TelegramLanguage
+
+/** Telegram interface languages answered in Russian; everything else gets English. */
+const RUSSIAN_SPEAKING = new Set(['ru', 'uk', 'be', 'kk'])
+
+/** Maps Telegram's `language_code` (an IETF tag such as `ru` or `en-US`) to a bot language. */
+export function languageFromCode(code: string | null | undefined): Lang {
+  const base = (code ?? '').toLowerCase().split(/[-_]/, 1)[0] ?? ''
+  return RUSSIAN_SPEAKING.has(base) ? 'ru' : 'en'
+}
+
+export const isLang = (value: unknown): value is Lang => value === 'ru' || value === 'en'
+
+const pick = <T>(lang: Lang, ru: T, en: T): T => (lang === 'en' ? en : ru)
 
 export const escapeHtml = (value: unknown) =>
   String(value ?? '')
@@ -41,6 +58,36 @@ export const METRIC_LABELS: Partial<Record<MetricKey, string>> = {
   revenue_attribution_coverage: 'Доля выручки с известным источником',
 }
 
+const METRIC_LABELS_EN: Partial<Record<MetricKey, string>> = {
+  sessions: 'Website visits',
+  new_intents: 'New requests',
+  leads: 'Leads',
+  qualified_leads: 'Qualified leads',
+  committed_outcomes: 'Confirmed deals',
+  completed_outcomes: 'Completed deals',
+  cancelled_outcomes: 'Cancellations',
+  lost_outcomes: 'Lost deals',
+  verified_paid_revenue: 'Paid revenue',
+  refunded_revenue: 'Refunds',
+  net_verified_revenue: 'Net revenue',
+  expected_revenue: 'Open deals, not paid (value)',
+  committed_revenue: 'Won deals, not paid (value)',
+  attributed_verified_revenue: 'Revenue with a known source',
+  repeat_customer_rate: 'Repeat customers',
+  customers: 'Customers',
+  avg_verified_revenue_per_completed: 'Average sale (paid)',
+  lead_to_committed_rate: 'Leads that became deals',
+  committed_to_completed_rate: 'Deals seen through to the end',
+  lead_to_completed_rate: 'Lead conversion',
+  cancellation_rate: 'Cancellation rate',
+  outcome_attribution_coverage: 'Deals with a known source',
+  revenue_attribution_coverage: 'Revenue with a known source (share)',
+}
+
+/** The metric's name for users; never the raw key. */
+export const metricLabel = (key: MetricKey, lang: Lang = 'ru'): string =>
+  pick(lang, METRIC_LABELS, METRIC_LABELS_EN)[key] ?? METRIC_LABELS[key] ?? key
+
 const HOW: Partial<Record<MetricKey, string>> = {
   new_intents: 'новые обращения, заявки и сделки, созданные за период',
   completed_outcomes: 'сделки, созданные за период и дошедшие до успешного этапа',
@@ -54,6 +101,19 @@ const HOW: Partial<Record<MetricKey, string>> = {
   customers: 'число клиентов в источниках на конец периода',
 }
 
+const HOW_EN: Partial<Record<MetricKey, string>> = {
+  new_intents: 'new requests, leads and deals created in the period',
+  completed_outcomes: 'deals created in the period that reached a successful stage',
+  lost_outcomes: 'deals created in the period and closed as lost',
+  verified_paid_revenue: 'only confirmed payments from the payment source',
+  expected_revenue: 'value of open deals created in the period',
+  committed_revenue: 'value of won deals with no confirmed payment',
+  lead_to_completed_rate: 'completed deals ÷ new requests',
+  cancellation_rate: 'cancelled deals ÷ all deals in the period',
+  avg_verified_revenue_per_completed: 'paid revenue ÷ completed deals',
+  customers: 'number of customers in the sources at the end of the period',
+}
+
 const UNAVAILABLE: Record<NonNullable<MetricResult['unavailableReason']>, string> = {
   SOURCE_NOT_CONNECTED: 'нет подключённого источника с такими данными',
   CAPABILITY_MISSING: 'подключённые источники не передают эти данные',
@@ -61,6 +121,22 @@ const UNAVAILABLE: Record<NonNullable<MetricResult['unavailableReason']>, string
   INSUFFICIENT_DATA: 'данных пока недостаточно',
   MAPPING_REQUIRED: 'нужно указать, какие этапы и поля CRM что означают',
   SPEND_SOURCE_NOT_CONNECTED: 'не подключён источник расходов',
+}
+
+const UNAVAILABLE_EN: typeof UNAVAILABLE = {
+  SOURCE_NOT_CONNECTED: 'no connected source has this data',
+  CAPABILITY_MISSING: 'the connected sources do not send this data',
+  AWAITING_FIRST_SYNC: 'waiting for the first data load',
+  INSUFFICIENT_DATA: 'not enough data yet',
+  MAPPING_REQUIRED: 'the CRM stages and fields need to be set up',
+  SPEND_SOURCE_NOT_CONNECTED: 'no ad spend source is connected',
+}
+
+/** Why a metric is `—`, in plain words. */
+function unavailableReason(metric: Pick<MetricResult, 'unavailableReason'>, lang: Lang): string {
+  return metric.unavailableReason
+    ? pick(lang, UNAVAILABLE, UNAVAILABLE_EN)[metric.unavailableReason]
+    : pick(lang, 'нет данных', 'no data')
 }
 
 const TRUST: Record<TrustClass, string> = {
@@ -73,6 +149,16 @@ const TRUST: Record<TrustClass, string> = {
   UNAVAILABLE: 'недоступно',
 }
 
+const TRUST_EN: typeof TRUST = {
+  VERIFIED: 'confirmed by the source',
+  OBSERVED: 'as reported by the source',
+  ESTIMATED: 'estimate',
+  ATTRIBUTED: 'source known exactly',
+  DERIVED: 'calculated from other numbers',
+  DEGRADED: 'data is incomplete — check the sources',
+  UNAVAILABLE: 'unavailable',
+}
+
 const CONNECTION_STATUS: Record<string, string> = {
   healthy: 'в порядке',
   syncing: 'загружает данные',
@@ -83,47 +169,76 @@ const CONNECTION_STATUS: Record<string, string> = {
   pending: 'ждёт первой загрузки данных',
 }
 
-export function connectionStatusLabel(status: string): string {
-  return CONNECTION_STATUS[status] ?? status
+const CONNECTION_STATUS_EN: Record<string, string> = {
+  healthy: 'working',
+  syncing: 'loading data',
+  degraded: 'working with errors',
+  action_required: 'needs action',
+  rate_limited: 'the CRM is limiting requests for now',
+  disconnected: 'disconnected',
+  pending: 'waiting for the first data load',
 }
 
-const number = (value: number, digits = 0) =>
-  new Intl.NumberFormat('ru-RU', { maximumFractionDigits: digits }).format(value)
+/** A connection status in plain words; an unknown status is never shown raw. */
+export function connectionStatusLabel(status: string, lang: Lang = 'ru'): string {
+  return (
+    pick(lang, CONNECTION_STATUS, CONNECTION_STATUS_EN)[status] ??
+    pick(lang, 'состояние неизвестно', 'status unknown')
+  )
+}
 
-export function formatValue(metric: Pick<MetricResult, 'value' | 'unit' | 'currency'>): string {
+/** Number format of the language: `ru-RU` or `en-US`. */
+export const numberLocale = (lang: Lang) => pick(lang, 'ru-RU', 'en-US')
+
+const number = (value: number, digits = 0, lang: Lang = 'ru') =>
+  new Intl.NumberFormat(numberLocale(lang), { maximumFractionDigits: digits }).format(value)
+
+/** Money metrics are integer minor units: the value is divided by 100 here and only here. */
+export function formatValue(
+  metric: Pick<MetricResult, 'value' | 'unit' | 'currency'>,
+  lang: Lang = 'ru',
+): string {
   if (metric.value === null) return '—'
   if (metric.unit === 'money') {
     const major = metric.value / 100
     const currency = metric.currency ?? 'RUB'
+    const symbol = currency === 'RUB' ? '₽' : currency
     if (Math.abs(major) >= 1_000_000)
-      return `${number(major / 1_000_000, 1)} млн ${currency === 'RUB' ? '₽' : currency}`
-    return `${number(major)} ${currency === 'RUB' ? '₽' : currency}`
+      return lang === 'en'
+        ? `${number(major / 1_000_000, 1, lang)}M ${symbol}`
+        : `${number(major / 1_000_000, 1)} млн ${symbol}`
+    return `${number(major, 0, lang)} ${symbol}`
   }
-  if (metric.unit === 'ratio') return `${number(metric.value * 100, 1)}%`
-  return number(metric.value, 1)
+  if (metric.unit === 'ratio') return `${number(metric.value * 100, 1, lang)}%`
+  return number(metric.value, 1, lang)
 }
+
+/** "No change" in the given language; also used to keep a negligible change neutral. */
+export const noChangeText = (lang: Lang = 'ru') => pick(lang, 'без изменений', 'no change')
 
 /** Relative change for counts and money, percentage points for ratios. */
 export function formatChange(
   current: Pick<MetricResult, 'value' | 'unit'>,
   previous: Pick<MetricResult, 'value'> | undefined,
+  lang: Lang = 'ru',
 ): string | null {
   if (current.value === null || previous?.value === null || previous === undefined) return null
   if (current.unit === 'ratio') {
     const pp = (current.value - previous.value!) * 100
-    if (Math.abs(pp) < 0.05) return 'без изменений'
-    return `${pp > 0 ? '+' : '−'}${number(Math.abs(pp), 1)} п.п.`
+    if (Math.abs(pp) < 0.05) return noChangeText(lang)
+    return `${pp > 0 ? '+' : '−'}${number(Math.abs(pp), 1, lang)} ${pick(lang, 'п.п.', 'pp')}`
   }
   if (previous.value === 0) return null
   const rel = (current.value - previous.value!) / Math.abs(previous.value!)
-  if (Math.abs(rel) < 0.005) return 'без изменений'
-  return `${rel > 0 ? '+' : '−'}${number(Math.abs(rel) * 100)}%`
+  if (Math.abs(rel) < 0.005) return noChangeText(lang)
+  return `${rel > 0 ? '+' : '−'}${number(Math.abs(rel) * 100, 0, lang)}%`
 }
 
 /** One plain-text sentence per insight. Wording mirrors the desktop; contribution ≠ cause. */
-export function insightText(insight: Insight): string {
+export function insightText(insight: Insight, lang: Lang = 'ru'): string {
   const p = insight.params
   const v = (key: string) => String(p[key] ?? '')
+  if (lang === 'en') return insightTextEn(insight, v)
   switch (insight.type) {
     case 'REVENUE_DROP':
       return `Оплаченная выручка снизилась на ${v('percent')}%`
@@ -154,8 +269,40 @@ export function insightText(insight: Insight): string {
   }
 }
 
+function insightTextEn(insight: Insight, v: (key: string) => string): string {
+  switch (insight.type) {
+    case 'REVENUE_DROP':
+      return `Paid revenue fell by ${v('percent')}%`
+    case 'LEAD_TO_OUTCOME_DROP':
+      return `Lead conversion fell by ${v('percent')}%`
+    case 'OUTCOME_COMPLETION_DROP':
+      return `Deals seen through to the end fell by ${v('percent')}%`
+    case 'AVERAGE_VALUE_DROP':
+      return `Average sale fell by ${v('percent')}%`
+    case 'CANCELLATION_SPIKE':
+      return `Cancellation rate rose by ${v('percent')}%`
+    case 'COMPLETED_OUTCOMES_DROP':
+      return `Completed deals fell by ${v('percent')}%`
+    case 'NEW_INTENTS_DROP':
+      return `New requests fell by ${v('percent')}%`
+    case 'SOURCE_QUALITY_GAP':
+      return `Leads from “${v('channel')}” become deals less often than average: ${v('rate')}% vs ${v('overall')}%`
+    case 'ATTRIBUTION_COVERAGE_LOW':
+      return `The source is known for only ${v('percent')}% of revenue`
+    case 'CONNECTION_STALE':
+      return `Data is out of date: ${v('connections')}`
+    case 'SCHEMA_MAPPING_BROKEN':
+      return `CRM stage or field settings are broken: ${v('count')}`
+    case 'UNMATCHED_PAYMENT_SPIKE':
+      return `Payments with no linked deal: ${v('count')}`
+    case 'CROSS_SOURCE_CONFLICT_SPIKE':
+      return `Data in different systems does not match: ${v('count')}`
+  }
+}
+
 /** HTML-safe variant for Telegram messages. */
-export const describeInsight = (insight: Insight) => escapeHtml(insightText(insight))
+export const describeInsight = (insight: Insight, lang: Lang = 'ru') =>
+  escapeHtml(insightText(insight, lang))
 
 /** Insight types about the business itself; data and integration problems are reported apart. */
 export const BUSINESS_SIGNALS: ReadonlySet<Insight['type']> = new Set([
@@ -183,6 +330,15 @@ export const SEVERITY_LABEL: Record<Insight['severity'], string> = {
   info: 'К сведению',
 }
 
+const SEVERITY_LABEL_EN: typeof SEVERITY_LABEL = {
+  critical: 'Critical',
+  warning: 'Attention',
+  info: 'For your information',
+}
+
+export const severityLabel = (severity: Insight['severity'], lang: Lang = 'ru') =>
+  pick(lang, SEVERITY_LABEL, SEVERITY_LABEL_EN)[severity]
+
 const rank = (insight: Insight) =>
   (insight.severity === 'critical' ? 2 : insight.severity === 'warning' ? 1 : 0) * 10 +
   Math.min(9, Math.abs(insight.magnitude ?? 0) * 10)
@@ -191,25 +347,27 @@ export function topInsights(insights: readonly Insight[], limit = 3): Insight[] 
   return [...insights].sort((a, b) => rank(b) - rank(a)).slice(0, limit)
 }
 
-export function insightLines(insights: readonly Insight[]): string[] {
+export function insightLines(insights: readonly Insight[], lang: Lang = 'ru'): string[] {
   return insights.map((insight) => {
-    const degraded = insight.trust === 'DEGRADED' ? ' <i>— данные неполные</i>' : ''
-    return `${SEVERITY_ICON[insight.severity]} ${describeInsight(insight)}${degraded}`
+    const degraded =
+      insight.trust === 'DEGRADED'
+        ? pick(lang, ' <i>— данные неполные</i>', ' <i>— data is incomplete</i>')
+        : ''
+    return `${SEVERITY_ICON[insight.severity]} ${describeInsight(insight, lang)}${degraded}`
   })
 }
 
 function metricLine(
   key: MetricKey,
   analysis: Pick<WorkspaceAnalysis, 'current' | 'comparison'>,
+  lang: Lang = 'ru',
 ): string {
   const metric = analysis.current.metrics[key]
-  const label = escapeHtml(METRIC_LABELS[key] ?? key)
-  if (metric.value === null) {
-    const reason = metric.unavailableReason ? UNAVAILABLE[metric.unavailableReason] : 'нет данных'
-    return `${label}: — <i>${escapeHtml(reason)}</i>`
-  }
-  const change = formatChange(metric, analysis.comparison.metrics[key])
-  return `${label}: <b>${escapeHtml(formatValue(metric))}</b>${change ? `  ${escapeHtml(change)}` : ''}`
+  const label = escapeHtml(metricLabel(key, lang))
+  if (metric.value === null)
+    return `${label}: — <i>${escapeHtml(unavailableReason(metric, lang))}</i>`
+  const change = formatChange(metric, analysis.comparison.metrics[key], lang)
+  return `${label}: <b>${escapeHtml(formatValue(metric, lang))}</b>${change ? `  ${escapeHtml(change)}` : ''}`
 }
 
 /** Plain-text list of what makes the numbers less reliable right now. */
@@ -217,6 +375,7 @@ export function dataProblems(
   connections: readonly Connection[],
   insights: readonly Insight[] = [],
   openIssues = 0,
+  lang: Lang = 'ru',
 ): string[] {
   const active = connections.filter((c) => c.health.status !== 'disconnected')
   const brokenConnections = active.filter((c) =>
@@ -230,9 +389,13 @@ export function dataProblems(
       .split(', ')
       .every((name) => brokenNames.has(name))
   return [
-    ...brokenConnections.map((c) => `${c.displayName} — ${connectionStatusLabel(c.health.status)}`),
-    ...insights.filter((i) => !isBusinessSignal(i) && !covered(i)).map(insightText),
-    ...(openIssues > 0 ? [`Серьёзных ошибок в данных: ${openIssues}`] : []),
+    ...brokenConnections.map(
+      (c) => `${c.displayName} — ${connectionStatusLabel(c.health.status, lang)}`,
+    ),
+    ...insights.filter((i) => !isBusinessSignal(i) && !covered(i)).map((i) => insightText(i, lang)),
+    ...(openIssues > 0
+      ? [`${pick(lang, 'Серьёзных ошибок в данных', 'Serious data errors')}: ${openIssues}`]
+      : []),
   ]
 }
 
@@ -240,15 +403,32 @@ export function dataState(
   connections: readonly Connection[],
   insights: readonly Insight[] = [],
   openIssues = 0,
+  lang: Lang = 'ru',
 ): { ok: boolean; title: string; items: string[]; text: string } {
   if (!connections.some((c) => c.health.status !== 'disconnected'))
-    return {
-      ok: false,
-      title: 'CRM и другие системы пока не подключены',
-      items: [],
-      text: 'CRM и другие системы пока не подключены.',
-    }
-  const items = dataProblems(connections, insights, openIssues)
+    return lang === 'en'
+      ? {
+          ok: false,
+          title: 'CRM and other systems are not connected yet',
+          items: [],
+          text: 'CRM and other systems are not connected yet.',
+        }
+      : {
+          ok: false,
+          title: 'CRM и другие системы пока не подключены',
+          items: [],
+          text: 'CRM и другие системы пока не подключены.',
+        }
+  const items = dataProblems(connections, insights, openIssues, lang)
+  if (lang === 'en')
+    return items.length === 0
+      ? { ok: true, title: 'Data is fine', items, text: 'Data: all fine, connections are working.' }
+      : {
+          ok: false,
+          title: 'Data needs attention',
+          items,
+          text: `Data needs attention: ${items.join('; ')}. Affected numbers may be incomplete.`,
+        }
   return items.length === 0
     ? {
         ok: true,
@@ -268,10 +448,15 @@ export function dataState(
 export function dataStateLine(
   connections: readonly Connection[],
   insights: readonly Insight[] = [],
+  lang: Lang = 'ru',
 ): string {
-  const state = dataState(connections, insights)
+  const state = dataState(connections, insights, 0, lang)
   if (state.ok || state.items.length === 0) return `<i>${escapeHtml(state.text)}</i>`
   const rest = state.items.length - 1
+  if (lang === 'en')
+    return `<i>Data needs attention: ${escapeHtml(state.items[0]!)}${
+      rest > 0 ? ` and ${rest} more` : ''
+    }. Numbers may be incomplete, details in AERA.</i>`
   return `<i>Данные требуют внимания: ${escapeHtml(state.items[0]!)}${
     rest > 0 ? ` и ещё ${rest}` : ''
   }. Цифры могут быть неполными, подробности в AERA.</i>`
@@ -302,14 +487,15 @@ export type PresentedMetric = {
 export function presentMetric(
   key: MetricKey,
   analysis: Pick<WorkspaceAnalysis, 'current' | 'comparison'>,
+  lang: Lang = 'ru',
 ): PresentedMetric {
   const metric = analysis.current.metrics[key]
   const previous = analysis.comparison.metrics[key]
-  const changeText = formatChange(metric, previous)
+  const changeText = formatChange(metric, previous, lang)
   let tone: PresentedMetric['tone'] = 'neutral'
   if (
     changeText !== null &&
-    changeText !== 'без изменений' &&
+    changeText !== noChangeText(lang) &&
     metric.value !== null &&
     previous?.value != null
   ) {
@@ -318,17 +504,15 @@ export function presentMetric(
   }
   return {
     key,
-    label: METRIC_LABELS[key] ?? key,
-    formatted: formatValue(metric),
+    label: metricLabel(key, lang),
+    formatted: formatValue(metric, lang),
     changeText,
     tone,
     note:
       metric.value === null
-        ? metric.unavailableReason
-          ? UNAVAILABLE[metric.unavailableReason]
-          : 'нет данных'
+        ? unavailableReason(metric, lang)
         : metric.trust === 'DEGRADED'
-          ? 'данные неполные'
+          ? pick(lang, 'данные неполные', 'data is incomplete')
           : null,
   }
 }
@@ -342,11 +526,15 @@ export type PresentedInsight = {
   detail: string | null
 }
 
-export function presentInsight(insight: Insight, currency: string): PresentedInsight {
+export function presentInsight(
+  insight: Insight,
+  currency: string,
+  lang: Lang = 'ru',
+): PresentedInsight {
   const evidence = insight.evidence.find((e) => e.unit !== 'text' && e.current !== null)
   const fmt = (value: number | null) =>
     evidence && value !== null
-      ? formatValue({ value, unit: evidence.unit as MetricResult['unit'], currency })
+      ? formatValue({ value, unit: evidence.unit as MetricResult['unit'], currency }, lang)
       : null
   const now = evidence ? fmt(evidence.current) : null
   const before = evidence ? fmt(evidence.comparison) : null
@@ -354,9 +542,17 @@ export function presentInsight(insight: Insight, currency: string): PresentedIns
     id: insight.id,
     kind: isBusinessSignal(insight) ? 'business' : 'data',
     severity: insight.severity,
-    severityLabel: SEVERITY_LABEL[insight.severity],
-    text: insightText(insight),
-    detail: now ? (before ? `Сейчас ${now}, было ${before}` : `Сейчас ${now}`) : null,
+    severityLabel: severityLabel(insight.severity, lang),
+    text: insightText(insight, lang),
+    detail: now
+      ? lang === 'en'
+        ? before
+          ? `Now ${now}, was ${before}`
+          : `Now ${now}`
+        : before
+          ? `Сейчас ${now}, было ${before}`
+          : `Сейчас ${now}`
+      : null,
   }
 }
 
@@ -366,66 +562,113 @@ export type DigestOptions = { kpis: readonly MetricKey[]; periodLabel: string }
  * The daily digest: what changed first, then the key numbers with their change, then whether
  * the data behind them can be trusted.
  */
-export function composeDigest(analysis: WorkspaceAnalysis, options: DigestOptions): string {
+export function composeDigest(
+  analysis: WorkspaceAnalysis,
+  options: DigestOptions,
+  lang: Lang = 'ru',
+): string {
   const top = topInsights(analysis.insights.filter(isBusinessSignal))
   const parts = [
-    `<b>Сводка · ${escapeHtml(analysis.workspace.name)}</b>`,
+    `<b>${pick(lang, 'Сводка', 'Summary')} · ${escapeHtml(analysis.workspace.name)}</b>`,
     `<i>${escapeHtml(options.periodLabel)}</i>`,
     '',
-    '<b>Главное</b>',
-    ...(top.length ? insightLines(top) : ['Значимых изменений нет.']),
+    pick(lang, '<b>Главное</b>', '<b>Key changes</b>'),
+    ...(top.length
+      ? insightLines(top, lang)
+      : [pick(lang, 'Значимых изменений нет.', 'No significant changes.')]),
     '',
-    '<b>Показатели</b>',
-    ...options.kpis.map((key) => metricLine(key, analysis)),
+    pick(lang, '<b>Показатели</b>', '<b>Numbers</b>'),
+    ...options.kpis.map((key) => metricLine(key, analysis, lang)),
     '',
-    dataStateLine(analysis.connections, analysis.insights),
+    dataStateLine(analysis.connections, analysis.insights, lang),
     '',
-    '<i>Можно спросить обычным сообщением, например: «что с конверсией за месяц?»</i>',
+    pick(
+      lang,
+      '<i>Можно спросить обычным сообщением, например: «что с конверсией за месяц?»</i>',
+      '<i>You can ask in a plain message, for example: “how is conversion this month?”</i>',
+    ),
   ]
   return parts.join('\n')
 }
 
-export function composeSummary(analysis: WorkspaceAnalysis, days: number): string {
+export function composeSummary(
+  analysis: WorkspaceAnalysis,
+  days: number,
+  lang: Lang = 'ru',
+): string {
   return [
-    `<b>${escapeHtml(analysis.workspace.name)} · ${escapeHtml(periodLabel(days))}</b>`,
+    `<b>${escapeHtml(analysis.workspace.name)} · ${escapeHtml(periodLabel(days, lang))}</b>`,
     '',
-    ...selectHomeKpis(analysis.connections).map((key) => metricLine(key, analysis)),
+    ...selectHomeKpis(analysis.connections).map((key) => metricLine(key, analysis, lang)),
     '',
-    dataStateLine(analysis.connections, analysis.insights),
+    dataStateLine(analysis.connections, analysis.insights, lang),
   ].join('\n')
 }
 
-export function composeInsightList(analysis: WorkspaceAnalysis): string {
+export function composeInsightList(analysis: WorkspaceAnalysis, lang: Lang = 'ru'): string {
   const top = topInsights(analysis.insights.filter(isBusinessSignal), 5)
   return [
-    '<b>Что изменилось</b>',
+    pick(lang, '<b>Что изменилось</b>', '<b>What changed</b>'),
     '',
-    ...(top.length ? insightLines(top) : ['Значимых изменений за период нет.']),
+    ...(top.length
+      ? insightLines(top, lang)
+      : [
+          pick(lang, 'Значимых изменений за период нет.', 'No significant changes in this period.'),
+        ]),
     '',
-    dataStateLine(analysis.connections, analysis.insights),
+    dataStateLine(analysis.connections, analysis.insights, lang),
   ].join('\n')
 }
 
-export function composeSources(connections: readonly Connection[]): string {
+export function composeSources(connections: readonly Connection[], lang: Lang = 'ru'): string {
   const active = connections.filter((c) => c.health.status !== 'disconnected')
   const lines = active.map(
-    (c) => `${escapeHtml(c.displayName)} — ${escapeHtml(connectionStatusLabel(c.health.status))}`,
+    (c) =>
+      `${escapeHtml(c.displayName)} — ${escapeHtml(connectionStatusLabel(c.health.status, lang))}`,
   )
   return [
-    '<b>Подключённые системы</b>',
+    pick(lang, '<b>Подключённые системы</b>', '<b>Connected systems</b>'),
     '',
-    ...(lines.length ? lines : ['CRM и другие системы пока не подключены.']),
+    ...(lines.length
+      ? lines
+      : [
+          pick(
+            lang,
+            'CRM и другие системы пока не подключены.',
+            'CRM and other systems are not connected yet.',
+          ),
+        ]),
   ].join('\n')
 }
 
-export function composeSignalAlert(workspaceName: string, insights: readonly Insight[]): string {
+export function composeSignalAlert(
+  workspaceName: string,
+  insights: readonly Insight[],
+  lang: Lang = 'ru',
+): string {
   return [
-    `<b>AERA заметила изменения · ${escapeHtml(workspaceName)}</b>`,
+    `<b>${pick(lang, 'AERA заметила изменения', 'AERA noticed changes')} · ${escapeHtml(workspaceName)}</b>`,
     '',
-    ...insightLines(insights),
+    ...insightLines(insights, lang),
     '',
-    '<i>Это то, что видно по данным, а не доказанная причина. Подробности в AERA.</i>',
+    pick(
+      lang,
+      '<i>Это то, что видно по данным, а не доказанная причина. Подробности в AERA.</i>',
+      '<i>This is what the data shows, not a proven cause. Details in AERA.</i>',
+    ),
   ].join('\n')
+}
+
+/** Alert about broken data: how many serious errors and broken connections there are. */
+export function composeDataProblemAlert(
+  workspaceName: string,
+  issueCount: number,
+  brokenCount: number,
+  lang: Lang = 'ru',
+): string {
+  if (lang === 'en')
+    return `<b>⚠️ Data problem · ${escapeHtml(workspaceName)}</b>\n\nSerious data errors: <b>${issueCount}</b>\nConnections with errors: <b>${brokenCount}</b>\n\nUntil this is fixed, some numbers may be incomplete.`
+  return `<b>⚠️ Проблема с данными · ${escapeHtml(workspaceName)}</b>\n\nСерьёзных ошибок в данных: <b>${issueCount}</b>\nПодключений с ошибками: <b>${brokenCount}</b>\n\nПока это не исправлено, часть цифр может быть неполной.`
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -467,31 +710,78 @@ function plural(n: number, one: string, few: string, many: string) {
 }
 
 /** "За 7 дней в сравнении с предыдущими 7 днями". */
-export function comparisonLabel(days: number): string {
+export function comparisonLabel(days: number, lang: Lang = 'ru'): string {
+  if (lang === 'en')
+    return days === 1
+      ? 'Last 24 hours compared with the previous 24 hours'
+      : `Last ${days} days compared with the previous ${days} days`
   if (days === 1) return 'За последние сутки в сравнении с предыдущими сутками'
   return `За ${days} ${plural(days, 'день', 'дня', 'дней')} в сравнении с предыдущими ${days} ${plural(days, 'днём', 'днями', 'днями')}`
 }
 
-export function periodLabel(days: number): string {
+export function periodLabel(days: number, lang: Lang = 'ru'): string {
+  if (lang === 'en') return days === 1 ? 'in the last 24 hours' : `in the last ${days} days`
   if (days === 1) return 'за последние сутки'
   return `за ${days} ${plural(days, 'день', 'дня', 'дней')}`
+}
+
+/** "Доступная история — 30 дней." when the history is shorter than the question asked. */
+function historyNote(days: number, lang: Lang): string {
+  if (lang === 'en') return `Available history: ${days === 1 ? '24 hours' : `${days} days`}.`
+  return `Доступная история — ${periodLabel(days).slice(3)}.`
 }
 
 /** Matches at the start of a word: JavaScript's \b does not understand Cyrillic. */
 const at = (stem: string) => new RegExp(`(?<![а-яa-z])(?:${stem})`)
 
+/**
+ * Russian stems first, then English words, in one pattern per topic. The order of topics is the
+ * priority: "what changed" wins over a metric, revenue wins over deals ("sales revenue").
+ */
 const TOPICS: Array<[RegExp, MetricKey | 'changes' | 'sources' | 'revenue']> = [
-  [at('что\\s+(?:изменил|случил|происход)|почему|главн|сигнал|инсайт'), 'changes'],
-  [at('конверси'), 'lead_to_completed_rate'],
-  [at('отмен'), 'cancellation_rate'],
-  [at('проигр|отказ|слил'), 'lost_outcomes'],
-  [at('средн[а-я]*\\s+чек|чек(?![а-я])'), 'avg_verified_revenue_per_completed'],
-  [at('в\\s+работе|воронк|пайплайн|открыт[а-я]*\\s+сдел'), 'expected_revenue'],
-  [at('выручк|оборот|денег|деньги|оплат'), 'revenue'],
-  [at('сдел(?:к|ок)|продаж|выигр'), 'completed_outcomes'],
-  [at('заяв|обращени|лид'), 'new_intents'],
-  [at('клиент'), 'customers'],
-  [at('источник|интеграц|синхрониз|подключени|обновля'), 'sources'],
+  [
+    at(
+      'что\\s+(?:изменил|случил|происход)|почему|главн|сигнал|инсайт' +
+        "|what\\s+(?:has\\s+|have\\s+)?(?:changed|happened)|what'?s\\s+(?:new|changed|happening)|why(?![a-z])|changes(?![a-z])|signals?(?![a-z])|insights?(?![a-z])",
+    ),
+    'changes',
+  ],
+  [at('конверси|conversion|convert'), 'lead_to_completed_rate'],
+  [at('отмен|cancel'), 'cancellation_rate'],
+  [at('проигр|отказ|слил|lost(?![a-z])|los(?:e|ing)(?![a-z])'), 'lost_outcomes'],
+  [
+    at(
+      'средн[а-я]*\\s+чек|чек(?![а-я])|average\\s+(?:check|sale|order|deal|ticket|purchase)|avg\\s+(?:check|sale|order|deal)|aov(?![a-z])',
+    ),
+    'avg_verified_revenue_per_completed',
+  ],
+  [
+    at(
+      'в\\s+работе|воронк|пайплайн|открыт[а-я]*\\s+сдел|pipeline|funnel|in\\s+progress|open\\s+deals?(?![a-z])',
+    ),
+    'expected_revenue',
+  ],
+  [
+    at(
+      'выручк|оборот|денег|деньги|оплат|revenue|income|money|turnover|earn|paid(?![a-z])|payments?(?![a-z])',
+    ),
+    'revenue',
+  ],
+  [
+    at('сдел(?:к|ок)|продаж|выигр|deals?(?![a-z])|sales?(?![a-z])|sold|won(?![a-z])'),
+    'completed_outcomes',
+  ],
+  [
+    at('заяв|обращени|лид|leads?(?![a-z])|requests?(?![a-z])|inquir|enquir|applications?(?![a-z])'),
+    'new_intents',
+  ],
+  [at('клиент|customers?(?![a-z])|clients?(?![a-z])|buyers?(?![a-z])'), 'customers'],
+  [
+    at(
+      'источник|интеграц|синхрониз|подключени|обновля|sources?(?![a-z])|integrations?(?![a-z])|sync|connect',
+    ),
+    'sources',
+  ],
 ]
 
 const WORD_NUMBERS: Record<string, number> = {
@@ -501,27 +791,34 @@ const WORD_NUMBERS: Record<string, number> = {
   четыре: 4,
   пять: 5,
   шесть: 6,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
 }
 
 function periodOf(text: string): number {
-  const number = '(\\d{1,3}|две|два|три|четыре|пять|шесть)'
+  const number =
+    '(\\d{1,3}|две|два|три|четыре|пять|шесть|(?<![a-z])(?:one|two|three|four|five|six))'
   const count = (m: RegExpMatchArray) => WORD_NUMBERS[m[1]!] ?? Number(m[1])
-  const days = text.match(new RegExp(`(?<![\\d])${number}\\s*(?:дн|день|дня|сут)`))
+  const days = text.match(new RegExp(`(?<![\\d])${number}\\s*(?:дн|день|дня|сут|-?days?(?![a-z]))`))
   if (days) return count(days)
-  const weeks = text.match(new RegExp(`(?<![\\d])${number}\\s*недел`))
+  const weeks = text.match(new RegExp(`(?<![\\d])${number}\\s*(?:недел|-?weeks?(?![a-z]))`))
   if (weeks) return count(weeks) * 7
-  const months = text.match(new RegExp(`(?<![\\d])${number}\\s*месяц`))
+  const months = text.match(new RegExp(`(?<![\\d])${number}\\s*(?:месяц|-?months?(?![a-z]))`))
   if (months) return count(months) * 30
-  if (at('полгода|пол\\s+года').test(text)) return 182
-  if (at('сегодня|вчера|сутк').test(text)) return 1
-  if (at('квартал').test(text)) return 90
-  if (at('месяц').test(text)) return 30
-  if (at('год(?![а-я])|года(?![а-я])|за\\s+год').test(text)) return 365
+  if (at('полгода|пол\\s+года|half\\s+(?:a\\s+)?year').test(text)) return 182
+  if (at('сегодня|вчера|сутк|today|yesterday|24\\s*hours').test(text)) return 1
+  if (at('квартал|quarter').test(text)) return 90
+  if (at('месяц|month').test(text)) return 30
+  if (at('год(?![а-я])|года(?![а-я])|за\\s+год|year').test(text)) return 365
   return 7
 }
 
 export function interpretQuestion(input: string): QuestionIntent | null {
-  const text = input.toLowerCase().replaceAll('ё', 'е')
+  const text = input.toLowerCase().replaceAll('ё', 'е').replaceAll('’', "'")
   const topic = TOPICS.find(([pattern]) => pattern.test(text))?.[1]
   if (!topic) return null
   if (topic === 'sources') return { kind: 'sources' }
@@ -536,13 +833,21 @@ export const QUESTION_HELP = [
   'Например: «сколько сделок за месяц», «что с конверсией за 2 недели», «что изменилось за неделю».',
 ].join('\n')
 
-function valueLine(analysis: WorkspaceAnalysis, key: MetricKey): string {
+export const QUESTION_HELP_EN = [
+  'For now I understand questions about revenue, deals, conversion, cancellations, lost deals, leads, customers, connected systems and what changed.',
+  '',
+  'For example: “how many deals this month”, “conversion for 2 weeks”, “what changed this week”.',
+].join('\n')
+
+export const questionHelp = (lang: Lang = 'ru') => pick(lang, QUESTION_HELP, QUESTION_HELP_EN)
+
+function valueLine(analysis: WorkspaceAnalysis, key: MetricKey, lang: Lang): string {
   const metric = analysis.current.metrics[key]
   const previous = analysis.comparison.metrics[key]
-  const change = formatChange(metric, previous)
-  return `<b>${escapeHtml(formatValue(metric))}</b>${
+  const change = formatChange(metric, previous, lang)
+  return `<b>${escapeHtml(formatValue(metric, lang))}</b>${
     previous && previous.value !== null
-      ? ` — было ${escapeHtml(formatValue(previous))}${change ? ` (${escapeHtml(change)})` : ''}`
+      ? ` — ${pick(lang, 'было', 'was')} ${escapeHtml(formatValue(previous, lang))}${change ? ` (${escapeHtml(change)})` : ''}`
       : ''
   }`
 }
@@ -555,43 +860,58 @@ export function answerMetric(
   analysis: WorkspaceAnalysis,
   intent: Extract<QuestionIntent, { kind: 'metric' }>,
   days: number,
+  lang: Lang = 'ru',
 ): string {
   // "Revenue" always means paid revenue. CRM deal value is shown separately and labelled,
   // never substituted for it.
   const key: MetricKey = intent.metric === 'revenue' ? 'verified_paid_revenue' : intent.metric
   const metric = analysis.current.metrics[key]
-  const lines = [`<b>${escapeHtml(METRIC_LABELS[key] ?? key)} ${escapeHtml(periodLabel(days))}</b>`]
-  if (days < intent.days)
-    lines.push(`<i>Доступная история — ${escapeHtml(periodLabel(days).slice(3))}.</i>`)
+  const lines = [
+    `<b>${escapeHtml(metricLabel(key, lang))} ${escapeHtml(periodLabel(days, lang))}</b>`,
+  ]
+  if (days < intent.days) lines.push(`<i>${escapeHtml(historyNote(days, lang))}</i>`)
   if (metric.value === null) {
-    const reason = metric.unavailableReason ? UNAVAILABLE[metric.unavailableReason] : 'нет данных'
-    lines.push('', `Не могу ответить: ${escapeHtml(reason)}.`)
+    const reason = unavailableReason(metric, lang)
+    lines.push('', `${pick(lang, 'Не могу ответить', "Can't answer")}: ${escapeHtml(reason)}.`)
   } else {
+    const how =
+      pick(lang, HOW, HOW_EN)[key] ??
+      pick(lang, 'по общим правилам расчёта AERA', 'by the standard AERA rules')
     lines.push(
       '',
-      valueLine(analysis, key),
+      valueLine(analysis, key, lang),
       '',
-      `Как посчитано: ${escapeHtml(HOW[key] ?? 'по общим правилам расчёта AERA')}.`,
-      `Надёжность: ${escapeHtml(TRUST[metric.trust])}.`,
+      `${pick(lang, 'Как посчитано', 'How it is calculated')}: ${escapeHtml(how)}.`,
+      `${pick(lang, 'Надёжность', 'Reliability')}: ${escapeHtml(pick(lang, TRUST, TRUST_EN)[metric.trust])}.`,
     )
   }
   const deals = analysis.current.metrics.committed_revenue
   if (intent.metric === 'revenue' && metric.value === null && deals.value !== null)
     lines.push(
       '',
-      `${escapeHtml(METRIC_LABELS.committed_revenue!)}: ${valueLine(analysis, 'committed_revenue')}`,
-      '<i>Это сумма выигранных сделок из CRM, а не подтверждённые оплаты.</i>',
+      `${escapeHtml(metricLabel('committed_revenue', lang))}: ${valueLine(analysis, 'committed_revenue', lang)}`,
+      pick(
+        lang,
+        '<i>Это сумма выигранных сделок из CRM, а не подтверждённые оплаты.</i>',
+        '<i>This is the value of won deals in the CRM, not confirmed payments.</i>',
+      ),
     )
   return lines.join('\n')
 }
 
-export function answerChanges(analysis: WorkspaceAnalysis, days: number): string {
+export function answerChanges(
+  analysis: WorkspaceAnalysis,
+  days: number,
+  lang: Lang = 'ru',
+): string {
   const top = topInsights(analysis.insights.filter(isBusinessSignal), 5)
   return [
-    `<b>Что изменилось ${escapeHtml(periodLabel(days))}</b>`,
+    `<b>${pick(lang, 'Что изменилось', 'What changed')} ${escapeHtml(periodLabel(days, lang))}</b>`,
     '',
-    ...(top.length ? insightLines(top) : ['Значимых изменений нет.']),
+    ...(top.length
+      ? insightLines(top, lang)
+      : [pick(lang, 'Значимых изменений нет.', 'No significant changes.')]),
     '',
-    dataStateLine(analysis.connections, analysis.insights),
+    dataStateLine(analysis.connections, analysis.insights, lang),
   ].join('\n')
 }

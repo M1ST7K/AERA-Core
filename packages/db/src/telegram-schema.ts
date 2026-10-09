@@ -19,6 +19,10 @@ export const telegramAccounts = pgTable(
     notificationsEnabled: boolean('notifications_enabled').notNull().default(true),
     digestEnabled: boolean('digest_enabled').notNull().default(true),
     criticalAlertsEnabled: boolean('critical_alerts_enabled').notNull().default(true),
+    /** Language of the bot and Mini App for this account: `ru` or `en`. */
+    language: text('language', { enum: ['ru', 'en'] })
+      .notNull()
+      .default('ru'),
     isPlatformAdmin: boolean('is_platform_admin').notNull().default(false),
     lastAlertFingerprint: text('last_alert_fingerprint'),
     lastDigestDate: text('last_digest_date'),

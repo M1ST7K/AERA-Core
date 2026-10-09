@@ -9,6 +9,9 @@ import {
   composeSignalAlert,
   composeSources,
   describeInsight,
+  composeDataProblemAlert,
+  composeInsightList,
+  composeSummary,
   formatChange,
   formatValue,
   interpretQuestion,
@@ -18,6 +21,9 @@ import {
   periodLabel,
   presentInsight,
   presentMetric,
+  QUESTION_HELP,
+  questionHelp,
+  languageFromCode,
   windowFor,
 } from './telegram-text'
 
@@ -269,5 +275,255 @@ describe('telegram: review fixes', () => {
     expect(comparisonLabel(7)).toBe('За 7 дней в сравнении с предыдущими 7 днями')
     expect(comparisonLabel(1)).toBe('За последние сутки в сравнении с предыдущими сутками')
     expect(comparisonLabel(30)).toBe('За 30 дней в сравнении с предыдущими 30 днями')
+  })
+})
+
+// ---------------------------------------------------------------------------------------------
+// English
+// ---------------------------------------------------------------------------------------------
+
+const CYRILLIC = /[а-яё]/i
+const RAW_KEYS = /insight\.[a-zA-Z]|\b(healthy|degraded|action_required|rate_limited|syncing)\b/
+
+/** Workspace, connection and channel names come from the user or provider and are not translated. */
+function withoutNames(text: string, a: Analysis = analysis): string {
+  const names = [
+    a.workspace.name,
+    ...a.connections.map((c) => c.displayName),
+    ...a.insights.flatMap((i) => Object.values(i.params).map(String)),
+  ]
+    .filter((x) => x.length > 0)
+    .sort((x, y) => y.length - x.length)
+  let out = text
+  for (const name of names) {
+    out = out.replaceAll(name, '')
+    out = out.replaceAll(
+      name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+      '',
+    )
+  }
+  return out
+}
+
+describe('telegram: language choice', () => {
+  it.each([
+    ['ru', 'ru'],
+    ['uk', 'ru'],
+    ['be', 'ru'],
+    ['kk', 'ru'],
+    ['ru-RU', 'ru'],
+    ['en', 'en'],
+    ['en-US', 'en'],
+    ['de', 'en'],
+    ['', 'en'],
+    [undefined, 'en'],
+  ])('language_code %s → %s', (code, lang) => {
+    expect(languageFromCode(code)).toBe(lang)
+  })
+})
+
+describe('telegram: English formatting', () => {
+  it('formats money from minor units with en-US numbers and keeps ₽', () => {
+    expect(formatValue({ value: 138_370_000, unit: 'money', currency: 'RUB' }, 'en')).toBe('1.4M ₽')
+    expect(formatValue({ value: 4_850_000, unit: 'money', currency: 'RUB' }, 'en')).toBe('48,500 ₽')
+    expect(formatValue({ value: 120_000, unit: 'money', currency: 'USD' }, 'en')).toBe('1,200 USD')
+    expect(formatValue({ value: null, unit: 'money', currency: 'RUB' }, 'en')).toBe('—')
+    expect(formatValue({ value: 0.511, unit: 'ratio' }, 'en')).toBe('51.1%')
+  })
+
+  it('shows ratio changes in pp and counts relatively', () => {
+    expect(formatChange({ value: 0.31, unit: 'ratio' }, { value: 0.4 }, 'en')).toBe('−9 pp')
+    expect(formatChange({ value: 0.2502, unit: 'ratio' }, { value: 0.25 }, 'en')).toBe('no change')
+    expect(formatChange({ value: 88, unit: 'count' }, { value: 100 }, 'en')).toBe('−12%')
+  })
+
+  it('labels periods in plain English', () => {
+    expect(periodLabel(1, 'en')).toBe('in the last 24 hours')
+    expect(periodLabel(30, 'en')).toBe('in the last 30 days')
+    expect(comparisonLabel(7, 'en')).toBe('Last 7 days compared with the previous 7 days')
+  })
+})
+
+describe('telegram: English questions', () => {
+  it.each([
+    ['How many deals this month?', 'completed_outcomes', 30],
+    ['how are sales this week', 'completed_outcomes', 7],
+    ["what's our conversion", 'lead_to_completed_rate', 7],
+    ['Revenue for 14 days', 'revenue', 14],
+    ['sales revenue this quarter', 'revenue', 90],
+    ['how many leads yesterday', 'new_intents', 1],
+    ['new requests today', 'new_intents', 1],
+    ['average check for the quarter', 'avg_verified_revenue_per_completed', 90],
+    ['how many lost deals', 'lost_outcomes', 7],
+    ['cancellations for 2 weeks', 'cancellation_rate', 14],
+    ['deals for 3 months', 'completed_outcomes', 90],
+    ['revenue for half a year', 'revenue', 182],
+    ['how many customers this year', 'customers', 365],
+    ['deals in the pipeline', 'expected_revenue', 7],
+    ['conversion for two weeks', 'lead_to_completed_rate', 14],
+  ])('%s → %s for %i days', (text, metric, days) => {
+    expect(interpretQuestion(text)).toMatchObject({ kind: 'metric', metric, days })
+  })
+
+  it('routes "what changed" and data-source questions', () => {
+    expect(interpretQuestion('What changed this week?')).toMatchObject({ kind: 'changes', days: 7 })
+    expect(interpretQuestion('what happened in the last 30 days')).toMatchObject({
+      kind: 'changes',
+      days: 30,
+    })
+    expect(interpretQuestion('why did sales drop')).toMatchObject({ kind: 'changes' })
+    expect(interpretQuestion('is the integration working?')).toEqual({ kind: 'sources' })
+    expect(interpretQuestion('are my sources syncing')).toEqual({ kind: 'sources' })
+    expect(interpretQuestion('tell me a joke')).toBeNull()
+  })
+
+  it('keeps Russian help as it was and has a plain English one', () => {
+    expect(questionHelp('ru')).toBe(QUESTION_HELP)
+    expect(questionHelp()).toBe(QUESTION_HELP)
+    expect(questionHelp('en')).not.toMatch(CYRILLIC)
+    expect(questionHelp('en')).toContain('what changed')
+  })
+})
+
+describe('telegram: English answers, digests and alerts', () => {
+  it('answers with the number, its change, how it is calculated and trust', () => {
+    const reply = answerMetric(
+      analysis,
+      { kind: 'metric', metric: 'completed_outcomes', days: 30 },
+      30,
+      'en',
+    )
+    expect(reply).toContain('Completed deals in the last 30 days')
+    expect(reply).toContain('How it is calculated:')
+    expect(reply).toContain('Reliability:')
+    expect(withoutNames(reply)).not.toMatch(CYRILLIC)
+  })
+
+  it('labels a shorter history in English', () => {
+    const reply = answerMetric(
+      analysis,
+      { kind: 'metric', metric: 'completed_outcomes', days: 365 },
+      30,
+      'en',
+    )
+    expect(reply).toContain('Available history: 30 days.')
+    expect(reply).not.toContain('365')
+  })
+
+  it('says why a number is unavailable, with —', () => {
+    const unavailable = {
+      ...analysis,
+      current: {
+        ...analysis.current,
+        metrics: {
+          ...analysis.current.metrics,
+          cancellation_rate: {
+            ...analysis.current.metrics.cancellation_rate,
+            value: null,
+            availability: 'unavailable' as const,
+            unavailableReason: 'AWAITING_FIRST_SYNC' as const,
+          },
+        },
+      },
+    }
+    expect(
+      answerMetric(unavailable, { kind: 'metric', metric: 'cancellation_rate', days: 7 }, 7, 'en'),
+    ).toContain("Can't answer: waiting for the first data load.")
+    const kpi = presentMetric('cancellation_rate', unavailable, 'en')
+    expect(kpi.formatted).toBe('—')
+    expect(kpi.note).toBe('waiting for the first data load')
+  })
+
+  it('never calls CRM deal value revenue', () => {
+    const crmOnly = {
+      ...analysis,
+      current: {
+        ...analysis.current,
+        metrics: {
+          ...analysis.current.metrics,
+          verified_paid_revenue: {
+            ...analysis.current.metrics.verified_paid_revenue,
+            value: null,
+            availability: 'unavailable' as const,
+            unavailableReason: 'SOURCE_NOT_CONNECTED' as const,
+          },
+          committed_revenue: { ...analysis.current.metrics.committed_revenue, value: 1_250_000_00 },
+        },
+      },
+    }
+    const reply = answerMetric(crmOnly, { kind: 'metric', metric: 'revenue', days: 30 }, 30, 'en')
+    expect(reply).toContain('<b>Paid revenue in the last 30 days</b>')
+    expect(reply).toContain('Won deals, not paid (value)')
+    expect(reply).toContain('1.3M ₽')
+    expect(reply).toContain('not confirmed payments')
+    expect(reply).not.toMatch(CYRILLIC)
+  })
+
+  it('writes the digest in English: changes, numbers, data state, hint', () => {
+    const text = composeDigest(
+      analysis,
+      { kpis: selectHomeKpis(analysis.connections), periodLabel: comparisonLabel(30, 'en') },
+      'en',
+    )
+    expect(text).toContain('<b>Summary ·')
+    expect(text.indexOf('<b>Key changes</b>')).toBeLessThan(text.indexOf('<b>Numbers</b>'))
+    expect(text).toContain('You can ask in a plain message')
+    expect(text).not.toMatch(RAW_KEYS)
+    expect(withoutNames(text)).not.toMatch(CYRILLIC)
+  })
+
+  it('has no Cyrillic in English summaries, lists and Mini App texts', () => {
+    const texts = [
+      composeSummary(analysis, 7, 'en'),
+      composeInsightList(analysis, 'en'),
+      answerChanges(analysis, 30, 'en'),
+      composeSources(analysis.connections, 'en'),
+      dataState(analysis.connections, analysis.insights, 2, 'en').text,
+      ...analysis.insights.map((i) => JSON.stringify(presentInsight(i, 'RUB', 'en'))),
+      ...selectHomeKpis(analysis.connections).map((k) =>
+        JSON.stringify(presentMetric(k, analysis, 'en')),
+      ),
+    ]
+    for (const text of texts) {
+      expect(text).not.toMatch(RAW_KEYS)
+      expect(withoutNames(text)).not.toMatch(CYRILLIC)
+    }
+  })
+
+  it('adds the contribution-is-not-cause caveat and escapes names in English alerts', () => {
+    const insight = {
+      ...analysis.insights[0]!,
+      type: 'SOURCE_QUALITY_GAP' as const,
+      severity: 'critical' as const,
+      params: { channel: '<script>', rate: 10, overall: 40 },
+    }
+    const alert = composeSignalAlert('A & B', [insight], 'en')
+    expect(alert).toContain('A &amp; B')
+    expect(alert).toContain('&lt;script&gt;')
+    expect(alert).toContain('not a proven cause')
+    expect(alert).not.toMatch(CYRILLIC)
+    const data = composeDataProblemAlert('A & B', 2, 1, 'en')
+    expect(data).toContain('A &amp; B')
+    expect(data).not.toMatch(CYRILLIC)
+    expect(composeDataProblemAlert('Тест', 2, 1)).toContain('Проблема с данными')
+  })
+
+  it('shows evidence money ÷ 100 in English', () => {
+    const insight = {
+      ...analysis.insights[0]!,
+      type: 'REVENUE_DROP' as const,
+      evidence: [
+        {
+          metricKey: 'verified_paid_revenue',
+          current: 120_000,
+          comparison: 150_000,
+          unit: 'money' as const,
+        },
+      ],
+    }
+    expect(presentInsight(insight, 'RUB', 'en')).toMatchObject({
+      detail: 'Now 1,200 ₽, was 1,500 ₽',
+      severityLabel: expect.not.stringMatching(CYRILLIC),
+    })
   })
 })
