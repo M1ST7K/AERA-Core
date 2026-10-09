@@ -22,7 +22,11 @@ export function registerEmailVerificationRoutes(
       const code = stringField(body, 'code', { max: 6 })!
       const key = normalizeEmail(email)
       if (!/^\d{6}$/.test(code))
-        throw new HttpError(400, 'INVALID_VERIFICATION_TOKEN', 'errors.invalidVerificationToken')
+        throw new HttpError(
+          400,
+          'INVALID_VERIFICATION_TOKEN',
+          'errors.auth.INVALID_VERIFICATION_TOKEN',
+        )
       if (!verifyByEmail.allow(key)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
       const user = await options.auth.verifyEmailCode(email, code)
       return c.json({ verified: true as const, email: user.email })
