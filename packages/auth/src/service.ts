@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { DEFAULT_SCRYPT, hashPassword, verifyPassword, type ScryptParams } from './password'
 import { AuthError, type AuthStore, type AuthUser, type StoredSession } from './types'
 
@@ -16,11 +16,12 @@ export interface IdentityProvider {
 export type VerificationEmail = {
   email: string
   displayName: string
+  /** Opaque server token. The mailer renders only its six-digit suffix as the user-facing code. */
   token: string
   expiresAt: string
 }
 
-/** Transport boundary: production uses Resend, tests/local composition may inject their own sender. */
+/** Transport boundary: production uses Resend/SMTP, tests/local composition may inject a sender. */
 export interface VerificationMailer {
   sendVerification(input: VerificationEmail): Promise<void>
 }
@@ -28,6 +29,8 @@ export interface VerificationMailer {
 export const PASSWORD_MIN_LENGTH = 10
 export const PASSWORD_MAX_LENGTH = 256
 const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/
+const VERIFICATION_CODE_PATTERN = /^\d{6}$/
+const VERIFICATION_TOKEN_PATTERN = /^aev_[a-f0-9]{16}_(\d{6})$/
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase()
@@ -120,7 +123,7 @@ const DAY = 86_400_000
 export const DEFAULT_ACCESS_TTL_MS = 15 * MINUTE
 export const DEFAULT_REFRESH_TTL_MS = 30 * DAY
 export const DEFAULT_ABSOLUTE_TTL_MS = 90 * DAY
-export const DEFAULT_EMAIL_VERIFICATION_TTL_MS = DAY
+export const DEFAULT_EMAIL_VERIFICATION_TTL_MS = 10 * MINUTE
 export const DEFAULT_EMAIL_VERIFICATION_RESEND_MIN_MS = MINUTE
 
 export function hashToken(token: string): string {
@@ -128,6 +131,20 @@ export function hashToken(token: string): string {
 }
 
 const newToken = (prefix: string) => `${prefix}_${randomBytes(32).toString('base64url')}`
+
+function verificationToken(email: string, createdAt: string, code: string): string {
+  const fingerprint = hashToken(`${normalizeEmail(email)}:${createdAt}`).slice(0, 16)
+  return `aev_${fingerprint}_${code}`
+}
+
+export function verificationCodeFromToken(token: string): string | undefined {
+  return VERIFICATION_TOKEN_PATTERN.exec(token)?.[1]
+}
+
+function newVerificationToken(email: string, createdAt: string): string {
+  const code = randomInt(0, 1_000_000).toString().padStart(6, '0')
+  return verificationToken(email, createdAt, code)
+}
 
 /**
  * Vendor-neutral session lifecycle: short-lived opaque access tokens, rotating refresh tokens
@@ -180,6 +197,7 @@ export class AuthService {
     await this.sendVerification(user, true)
   }
 
+  /** Legacy opaque-token verification kept so links issued before the code rollout still work. */
   async verifyEmail(token: string): Promise<AuthUser> {
     if (!token || token.length > 512) throw new AuthError('INVALID_VERIFICATION_TOKEN')
     const user = await this.store.consumeEmailVerificationChallenge(
@@ -188,6 +206,19 @@ export class AuthService {
     )
     if (!user) throw new AuthError('INVALID_VERIFICATION_TOKEN')
     return user
+  }
+
+  /** Verifies a six-digit code without revealing whether the supplied email exists. */
+  async verifyEmailCode(email: string, code: string): Promise<AuthUser> {
+    const normalized = normalizeEmail(email)
+    if (normalized.length > 254 || !VERIFICATION_CODE_PATTERN.test(code))
+      throw new AuthError('INVALID_VERIFICATION_TOKEN')
+    const user = await this.store.findUserByEmail(normalized)
+    if (!user || user.disabledAt || user.emailVerifiedAt)
+      throw new AuthError('INVALID_VERIFICATION_TOKEN')
+    const challenge = await this.store.getEmailVerificationChallenge(user.id)
+    if (!challenge) throw new AuthError('INVALID_VERIFICATION_TOKEN')
+    return this.verifyEmail(verificationToken(normalized, challenge.createdAt, code))
   }
 
   async login(
@@ -251,13 +282,14 @@ export class AuthService {
         return
     }
 
-    const token = newToken('aev')
+    const createdAt = at.toISOString()
+    const token = newVerificationToken(user.email, createdAt)
     const tokenHash = hashToken(token)
     const expiresAt = new Date(at.getTime() + this.emailVerificationTtlMs).toISOString()
     await this.store.putEmailVerificationChallenge({
       userId: user.id,
       tokenHash,
-      createdAt: at.toISOString(),
+      createdAt,
       expiresAt,
     })
 
