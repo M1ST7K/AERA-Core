@@ -36,11 +36,10 @@ describe('phone verification', () => {
         return code === '123456' ? 'valid' : 'invalid'
       },
     }
-    const auth = new AuthService(
-      new PasswordIdentityProvider(store, { scrypt: FAST }),
-      store,
-      { registrationOpen: true, phoneVerificationProvider: provider },
-    )
+    const auth = new AuthService(new PasswordIdentityProvider(store, { scrypt: FAST }), store, {
+      registrationOpen: true,
+      phoneVerificationProvider: provider,
+    })
 
     // `/auth/config` uses this getter for the legacy desktop/email form. Phone-only production
     // must not advertise that form even though the dedicated phone registration route can work.
@@ -71,7 +70,8 @@ describe('phone verification', () => {
     expect(await store.getPhoneVerificationChallenge(user.id)).toBeUndefined()
     await expectAuthError(auth.verifyPhone(user.email, '123456'), 'INVALID_PHONE_CODE')
     expect(
-      (await auth.login({ email: user.email, password: 'correct horse battery' }, 'website')).user.id,
+      (await auth.login({ email: user.email, password: 'correct horse battery' }, 'website')).user
+        .id,
     ).toBe(user.id)
   })
 
@@ -86,19 +86,15 @@ describe('phone verification', () => {
         return 'invalid'
       },
     }
-    const auth = new AuthService(
-      new PasswordIdentityProvider(store, { scrypt: FAST }),
-      store,
-      {
-        registrationOpen: true,
-        phoneVerificationProvider: provider,
-        verificationMailer: {
-          async sendVerification() {
-            emailSends += 1
-          },
+    const auth = new AuthService(new PasswordIdentityProvider(store, { scrypt: FAST }), store, {
+      registrationOpen: true,
+      phoneVerificationProvider: provider,
+      verificationMailer: {
+        async sendVerification() {
+          emailSends += 1
         },
       },
-    )
+    })
 
     const { user } = await auth.register(
       {
@@ -143,11 +139,10 @@ describe('phone verification', () => {
         return codes.get(requestId) === code ? 'valid' : 'invalid'
       },
     }
-    const auth = new AuthService(
-      new PasswordIdentityProvider(store, { scrypt: FAST }),
-      store,
-      { registrationOpen: true, phoneVerificationProvider: provider },
-    )
+    const auth = new AuthService(new PasswordIdentityProvider(store, { scrypt: FAST }), store, {
+      registrationOpen: true,
+      phoneVerificationProvider: provider,
+    })
 
     const first = await auth.register(
       {
@@ -225,7 +220,9 @@ describe('phone verification', () => {
     await first
 
     expect(sends).toBe(2)
-    expect((await store.getPhoneVerificationChallenge(user.id))?.requestId).toBe('gateway-request-2')
+    expect((await store.getPhoneVerificationChallenge(user.id))?.requestId).toBe(
+      'gateway-request-2',
+    )
   })
 
   it('does not restore challenge state when verification wins an in-flight resend race', async () => {
@@ -297,19 +294,15 @@ describe('phone verification', () => {
         return 'invalid'
       },
     }
-    const auth = new AuthService(
-      new PasswordIdentityProvider(store, { scrypt: FAST }),
-      store,
-      {
-        registrationOpen: true,
-        phoneVerificationProvider: provider,
-        verificationMailer: {
-          async sendVerification(input) {
-            email = input
-          },
+    const auth = new AuthService(new PasswordIdentityProvider(store, { scrypt: FAST }), store, {
+      registrationOpen: true,
+      phoneVerificationProvider: provider,
+      verificationMailer: {
+        async sendVerification(input) {
+          email = input
         },
       },
-    )
+    })
 
     expect(auth.registrationOpen).toBe(true)
     const { session } = await auth.register(

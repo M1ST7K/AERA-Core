@@ -23,10 +23,7 @@ export class MemoryAuthStore implements AuthStore {
       [...this.users.values()].some(
         (u) =>
           u.email === user.email ||
-          (!!user.phone &&
-            !!user.phoneVerifiedAt &&
-            u.phone === user.phone &&
-            !!u.phoneVerifiedAt),
+          (!!user.phone && !!user.phoneVerifiedAt && u.phone === user.phone && !!u.phoneVerifiedAt),
       )
     )
       throw new EmailTakenError()
@@ -58,8 +55,7 @@ export class MemoryAuthStore implements AuthStore {
   ): Promise<boolean> {
     const user = this.users.get(userId)
     if (!user || !user.phone) return false
-    if (!user.registrationLegalAcceptance)
-      user.registrationLegalAcceptance = { ...acceptance }
+    if (!user.registrationLegalAcceptance) user.registrationLegalAcceptance = { ...acceptance }
     return true
   }
 

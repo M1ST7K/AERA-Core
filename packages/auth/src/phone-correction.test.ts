@@ -30,11 +30,10 @@ describe('pending phone correction', () => {
         return expectedCodes.get(requestId) === code ? 'valid' : 'invalid'
       },
     }
-    const auth = new AuthService(
-      new PasswordIdentityProvider(store, { scrypt: FAST }),
-      store,
-      { registrationOpen: true, phoneVerificationProvider: provider },
-    )
+    const auth = new AuthService(new PasswordIdentityProvider(store, { scrypt: FAST }), store, {
+      registrationOpen: true,
+      phoneVerificationProvider: provider,
+    })
 
     const first = await auth.registerPhone(
       {

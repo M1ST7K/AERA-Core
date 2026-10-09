@@ -266,7 +266,10 @@ export function loadApiConfig(env: Env): ApiConfig {
       databaseUrl,
       credentialsKeyBase64,
       corsOrigins,
-      auth: { provider, registrationOpen: registration === 'open' && Boolean(email || phoneGateway) },
+      auth: {
+        provider,
+        registrationOpen: registration === 'open' && Boolean(email || phoneGateway),
+      },
       ...(email ? { email } : {}),
       ...(legalVersions ? { registrationLegalVersions: legalVersions } : {}),
       restEgress,

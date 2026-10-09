@@ -39,10 +39,7 @@ export interface PhoneVerificationProvider {
     ttlSeconds: number
     codeLength: number
   }): Promise<{ requestId: string }>
-  checkVerification(input: {
-    requestId: string
-    code: string
-  }): Promise<PhoneVerificationResult>
+  checkVerification(input: { requestId: string; code: string }): Promise<PhoneVerificationResult>
 }
 
 export const PASSWORD_MIN_LENGTH = 10
@@ -234,7 +231,8 @@ export class AuthService {
     if (!existing.phone || existing.phoneVerifiedAt) throw new AuthError('EMAIL_TAKEN')
 
     const authenticated = await this.identity.authenticate({ email, password: input.password })
-    if (!authenticated || authenticated.id !== existing.id) throw new AuthError('INVALID_CREDENTIALS')
+    if (!authenticated || authenticated.id !== existing.id)
+      throw new AuthError('INVALID_CREDENTIALS')
 
     const phone = normalizePhone(input.phone)
     if (phone === existing.phone) {
@@ -257,7 +255,8 @@ export class AuthService {
   async resendPhoneVerification(email: string): Promise<void> {
     const user = await this.store.findUserByEmail(normalizeEmail(email))
     if (!user || user.disabledAt || user.phoneVerifiedAt || !user.phone) return
-    if (!this.options.phoneVerificationProvider) throw new AuthError('PHONE_VERIFICATION_UNAVAILABLE')
+    if (!this.options.phoneVerificationProvider)
+      throw new AuthError('PHONE_VERIFICATION_UNAVAILABLE')
     await this.sendPhoneVerification(user, true)
   }
 

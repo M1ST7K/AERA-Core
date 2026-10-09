@@ -222,10 +222,7 @@ export class DrizzleAuthStore implements AuthStore {
       .update(phoneVerificationState)
       .set({ phoneNumber: phone, requestId: null, challengeCreatedAt: null, expiresAt: null })
       .where(
-        and(
-          eq(phoneVerificationState.userId, userId),
-          isNull(phoneVerificationState.verifiedAt),
-        ),
+        and(eq(phoneVerificationState.userId, userId), isNull(phoneVerificationState.verifiedAt)),
       )
       .returning({ userId: phoneVerificationState.userId })
     if (rows.length !== 1) return undefined

@@ -63,5 +63,5 @@ describe('DrizzleTelegramStore', () => {
     })
     expect((await telegram.listOpenTickets()).map((x) => x.id)).toContain(ticket.id)
     expect((await telegram.resolveTicket(ticket.id, 'Fixed', at))?.status).toBe('resolved')
-  })
+  }, 30_000) // a fresh PGlite with every migration takes ~3 s, more on a loaded CI runner
 })

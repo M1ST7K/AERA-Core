@@ -56,7 +56,9 @@ export function registerPhoneRegistrationRoutes(
 
     if (!hasExistingAcceptance) {
       if (body['legalAccepted'] !== true)
-        throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', { legalAccepted: 'REQUIRED' })
+        throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', {
+          legalAccepted: 'REQUIRED',
+        })
       const requestedTermsVersion = requiredVersion(body, 'termsVersion')
       const requestedPrivacyPolicyVersion = requiredVersion(body, 'privacyPolicyVersion')
       if (
@@ -101,7 +103,8 @@ export function registerPhoneRegistrationRoutes(
       // lead to a verifiable account. Existing recovery accounts already have immutable evidence.
       if (error instanceof AuthError && error.code === 'PHONE_DELIVERY_FAILED') {
         const pending = await options.auth.store.findUserByEmail(emailKey)
-        if (pending?.phone === phoneKey && !pending.phoneVerifiedAt) await recordAcceptance(pending.id)
+        if (pending?.phone === phoneKey && !pending.phoneVerifiedAt)
+          await recordAcceptance(pending.id)
       }
       throw error
     }

@@ -18,7 +18,6 @@ const CONFIG: ProductionApiConfig = {
   registrationLegalVersions: TRUSTED_LEGAL,
   restEgress: { allowlist: [] },
 }
-const LEGAL = { legalAccepted: true, ...TRUSTED_LEGAL } as const
 
 let clock = new Date('2026-10-08T18:00:00.000Z')
 const now = () => clock
