@@ -43,6 +43,7 @@ export class ConfigError extends Error {
 const KNOWN_ENVIRONMENTS = ['production', 'local', 'development', 'test']
 const GIT_SHA = /^[0-9a-f]{7,40}$/i
 const TELEGRAM_SECRET = /^[A-Za-z0-9_-]{16,256}$/
+const SMTP_HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/
 
 function buildSha(env: Env): string | null {
   const value = env['AERA_BUILD_SHA']?.trim()
@@ -184,26 +185,63 @@ export function loadApiConfig(env: Env): ApiConfig {
 
   const emailProvider = env['AERA_EMAIL_PROVIDER']?.trim()
   const resendApiKey = env['AERA_RESEND_API_KEY']?.trim()
+  const smtpHost = env['AERA_SMTP_HOST']?.trim()
+  const smtpPortRaw = env['AERA_SMTP_PORT']?.trim()
+  const smtpUsername = env['AERA_SMTP_USERNAME']?.trim()
+  const smtpPassword = env['AERA_SMTP_PASSWORD']
   const emailFrom = env['AERA_EMAIL_FROM']?.trim()
   const emailVerifyUrl = env['AERA_EMAIL_VERIFY_URL']?.trim()
-  const hasAnyEmailConfig = Boolean(emailProvider || resendApiKey || emailFrom || emailVerifyUrl)
+  const hasAnyEmailConfig = Boolean(
+    emailProvider ||
+      resendApiKey ||
+      smtpHost ||
+      smtpPortRaw ||
+      smtpUsername ||
+      smtpPassword ||
+      emailFrom ||
+      emailVerifyUrl,
+  )
   let email: ProductionApiConfig['email']
   if (hasAnyEmailConfig) {
     if (!emailProvider) throw missing('AERA_EMAIL_PROVIDER')
-    if (emailProvider !== 'resend')
-      throw new ConfigError(`AERA_EMAIL_PROVIDER "${emailProvider}" is not supported`)
-    if (!resendApiKey) throw missing('AERA_RESEND_API_KEY')
     if (!emailFrom) throw missing('AERA_EMAIL_FROM')
     if (!emailVerifyUrl) throw missing('AERA_EMAIL_VERIFY_URL')
     if (!isHttpsVerificationUrl(emailVerifyUrl))
       throw new ConfigError(
         'AERA_EMAIL_VERIFY_URL must be an HTTPS URL with a path and without credentials, query, or fragment',
       )
-    email = {
-      provider: emailProvider,
-      apiKey: resendApiKey,
-      from: emailFrom,
-      verifyUrl: emailVerifyUrl,
+
+    if (emailProvider === 'resend') {
+      if (!resendApiKey) throw missing('AERA_RESEND_API_KEY')
+      email = {
+        provider: emailProvider,
+        apiKey: resendApiKey,
+        from: emailFrom,
+        verifyUrl: emailVerifyUrl,
+      }
+    } else if (emailProvider === 'smtp') {
+      if (!smtpHost) throw missing('AERA_SMTP_HOST')
+      if (!SMTP_HOST.test(smtpHost) || smtpHost.includes('..'))
+        throw new ConfigError('AERA_SMTP_HOST must be a DNS hostname')
+      if (!smtpPortRaw) throw missing('AERA_SMTP_PORT')
+      const smtpPort = Number(smtpPortRaw)
+      if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65_535)
+        throw new ConfigError('AERA_SMTP_PORT must be a TCP port')
+      if (!smtpUsername) throw missing('AERA_SMTP_USERNAME')
+      if (!smtpPassword) throw missing('AERA_SMTP_PASSWORD')
+      if (/[\r\n\0]/.test(smtpUsername) || smtpPassword.includes('\0'))
+        throw new ConfigError('SMTP credentials contain invalid control characters')
+      email = {
+        provider: emailProvider,
+        host: smtpHost,
+        port: smtpPort,
+        username: smtpUsername,
+        password: smtpPassword,
+        from: emailFrom,
+        verifyUrl: emailVerifyUrl,
+      }
+    } else {
+      throw new ConfigError(`AERA_EMAIL_PROVIDER "${emailProvider}" is not supported`)
     }
   }
 
