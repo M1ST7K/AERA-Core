@@ -39,19 +39,6 @@ export function registerPhoneRegistrationRoutes(
     const email = stringField(body, 'email', { max: 254 })!
     const emailKey = normalizeEmail(email)
     const phone = stringField(body, 'phone', { max: 16 })!
-    if (body['legalAccepted'] !== true)
-      throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', { legalAccepted: 'REQUIRED' })
-    const requestedTermsVersion = requiredVersion(body, 'termsVersion')
-    const requestedPrivacyPolicyVersion = requiredVersion(body, 'privacyPolicyVersion')
-    if (
-      requestedTermsVersion !== options.legalVersions.termsVersion ||
-      requestedPrivacyPolicyVersion !== options.legalVersions.privacyPolicyVersion
-    )
-      throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', {
-        termsVersion: 'MISMATCH',
-        privacyPolicyVersion: 'MISMATCH',
-      })
-
     const phoneKey = normalizePhone(phone)
     if (
       !registrationGlobal.allow('all') ||
@@ -60,7 +47,30 @@ export function registerPhoneRegistrationRoutes(
     )
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
 
+    // Legal acceptance is recorded once, at first self-service account creation. A later
+    // password-authenticated correction of the still-pending phone is recovery, not a new
+    // agreement. This keeps the audit record honest and immutable instead of pretending that
+    // correction implicitly accepted whatever document versions happen to be current later.
+    const existing = await options.auth.store.findUserByEmail(emailKey)
+    const hasExistingAcceptance = Boolean(existing?.registrationLegalAcceptance)
+
+    if (!hasExistingAcceptance) {
+      if (body['legalAccepted'] !== true)
+        throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', { legalAccepted: 'REQUIRED' })
+      const requestedTermsVersion = requiredVersion(body, 'termsVersion')
+      const requestedPrivacyPolicyVersion = requiredVersion(body, 'privacyPolicyVersion')
+      if (
+        requestedTermsVersion !== options.legalVersions.termsVersion ||
+        requestedPrivacyPolicyVersion !== options.legalVersions.privacyPolicyVersion
+      )
+        throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', {
+          termsVersion: 'MISMATCH',
+          privacyPolicyVersion: 'MISMATCH',
+        })
+    }
+
     const recordAcceptance = async (userId: string) => {
+      if (hasExistingAcceptance) return
       const recorded = await options.auth.store.recordRegistrationLegalAcceptance(userId, {
         termsVersion: options.legalVersions!.termsVersion,
         privacyPolicyVersion: options.legalVersions!.privacyPolicyVersion,
@@ -86,9 +96,9 @@ export function registerPhoneRegistrationRoutes(
       if (error instanceof AuthError && error.code === 'INVALID_CREDENTIALS')
         throw new HttpError(400, 'REGISTRATION_FAILED', 'errors.auth.REGISTRATION_FAILED')
 
-      // A new user (or an authenticated correction) can be persisted before Gateway delivery
-      // fails. Record the accepted legal versions before returning PHONE_DELIVERY_FAILED so a
-      // later enumeration-safe resend can still lead to a verifiable account.
+      // A new user can be persisted before Gateway delivery fails. Record the accepted legal
+      // versions before returning PHONE_DELIVERY_FAILED so an enumeration-safe resend can still
+      // lead to a verifiable account. Existing recovery accounts already have immutable evidence.
       if (error instanceof AuthError && error.code === 'PHONE_DELIVERY_FAILED') {
         const pending = await options.auth.store.findUserByEmail(emailKey)
         if (pending?.phone === phoneKey && !pending.phoneVerifiedAt) await recordAcceptance(pending.id)
