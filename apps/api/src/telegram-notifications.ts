@@ -63,7 +63,7 @@ async function send(config: TelegramRuntimeConfig, chatId: string, text: string)
         inline_keyboard: [
           [
             {
-              text: 'Разобрать в AERA',
+              text: 'Посмотреть в AERA',
               web_app: { url: `${config.publicBaseUrl}/v1/telegram/app?tab=insights` },
             },
           ],
@@ -177,7 +177,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               await send(
                 options.config,
                 account.telegramUserId,
-                `<b>⚠️ Проблема с данными · ${escapeHtml(workspace.name)}</b>\n\nКритичных и высоких проблем данных: <b>${issueCount}</b>\nИнтеграций, требующих внимания: <b>${brokenCount}</b>\n\nПока проблема не устранена, затронутые показатели могут быть неполными.`,
+                `<b>⚠️ Проблема с данными · ${escapeHtml(workspace.name)}</b>\n\nСерьёзных ошибок в данных: <b>${issueCount}</b>\nПодключений с ошибками: <b>${brokenCount}</b>\n\nПока это не исправлено, часть цифр может быть неполной.`,
               )
               await remember(newData)
             }

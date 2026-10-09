@@ -108,7 +108,7 @@ describe('telegram: questions', () => {
       { kind: 'metric', metric: 'cancellation_rate', days: 7 },
       7,
     )
-    expect(reply).toContain('Не могу ответить: ждём первую синхронизацию.')
+    expect(reply).toContain('Не могу ответить: ждём первую загрузку данных.')
   })
 
   it('never substitutes CRM deal value for paid revenue', () => {
@@ -262,7 +262,7 @@ describe('telegram: review fixes', () => {
     const healthy = { ...connection, health: { ...connection.health, status: 'healthy' as const } }
     const state = dataState([healthy], [], 2)
     expect(state.ok).toBe(false)
-    expect(state.items).toEqual(['Критичных и высоких проблем качества данных: 2'])
+    expect(state.items).toEqual(['Серьёзных ошибок в данных: 2'])
   })
 
   it('writes a complete comparison sentence', () => {

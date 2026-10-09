@@ -3,6 +3,7 @@ import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 import type { TelegramRuntimeConfig } from './telegram'
+import { DESCRIPTION, SHORT_DESCRIPTION } from './telegram-experience'
 
 /**
  * Design contract for the bot and Mini App: no raw keys or English statuses reach users, the
@@ -256,5 +257,40 @@ describe('chat menu', () => {
       .map((s) => String(s.payload['text']))
       .join('\n')
     expect(text).toContain('за 7 дней')
+  })
+})
+
+describe('plain wording', () => {
+  // The owner asked for plain Russian: no "morning" framing and no analytics jargon.
+  const JARGON = /утр|KPI|инсайт|дайджест|Mini App|воркспейс|workspace/i
+
+  it('keeps the bot profile texts plain and within Telegram limits', () => {
+    expect(DESCRIPTION.length).toBeLessThanOrEqual(512)
+    expect(SHORT_DESCRIPTION.length).toBeLessThanOrEqual(120)
+    expect(`${DESCRIPTION}\n${SHORT_DESCRIPTION}`).not.toMatch(JARGON)
+  })
+
+  it('greets without jargon', async () => {
+    await webhook({
+      update_id: 5,
+      message: {
+        message_id: 10,
+        chat: { id: 4242, type: 'private' },
+        from: { id: 4242, first_name: 'Анна' },
+        text: '/start',
+      },
+    })
+    const text = sent.map((s) => String(s.payload['text'] ?? '')).join('\n')
+    expect(text).toContain('Здравствуйте, Анна.')
+    expect(text).not.toMatch(JARGON)
+  })
+
+  it('explains why the Mini App sign-in failed and links to registration', async () => {
+    const html = await (await api.app.request('/v1/telegram/app')).text()
+    expect(html).toContain('EMAIL_NOT_VERIFIED:')
+    expect(html).toContain('WORKSPACE_NOT_FOUND:')
+    expect(html).toContain('/register')
+    expect(html).toContain('role="switch"')
+    expect(html).not.toMatch(/Утренняя/)
   })
 })

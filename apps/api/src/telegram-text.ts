@@ -19,7 +19,7 @@ export const METRIC_LABELS: Partial<Record<MetricKey, string>> = {
   sessions: 'Визиты на сайт',
   new_intents: 'Новые обращения',
   leads: 'Заявки',
-  qualified_leads: 'Квалифицированные заявки',
+  qualified_leads: 'Целевые заявки',
   committed_outcomes: 'Подтверждённые сделки',
   completed_outcomes: 'Завершённые сделки',
   cancelled_outcomes: 'Отмены',
@@ -33,12 +33,12 @@ export const METRIC_LABELS: Partial<Record<MetricKey, string>> = {
   repeat_customer_rate: 'Доля повторных клиентов',
   customers: 'Клиенты',
   avg_verified_revenue_per_completed: 'Средний чек (оплачено)',
-  lead_to_committed_rate: 'Конверсия в подтверждение',
-  committed_to_completed_rate: 'Доведение до результата',
+  lead_to_committed_rate: 'Доля заявок, дошедших до сделки',
+  committed_to_completed_rate: 'Доля сделок, доведённых до конца',
   lead_to_completed_rate: 'Конверсия обращений',
   cancellation_rate: 'Доля отмен',
-  outcome_attribution_coverage: 'Покрытие атрибуции (сделки)',
-  revenue_attribution_coverage: 'Покрытие атрибуции выручки',
+  outcome_attribution_coverage: 'Доля сделок с известным источником',
+  revenue_attribution_coverage: 'Доля выручки с известным источником',
 }
 
 const HOW: Partial<Record<MetricKey, string>> = {
@@ -57,30 +57,30 @@ const HOW: Partial<Record<MetricKey, string>> = {
 const UNAVAILABLE: Record<NonNullable<MetricResult['unavailableReason']>, string> = {
   SOURCE_NOT_CONNECTED: 'нет подключённого источника с такими данными',
   CAPABILITY_MISSING: 'подключённые источники не передают эти данные',
-  AWAITING_FIRST_SYNC: 'ждём первую синхронизацию',
+  AWAITING_FIRST_SYNC: 'ждём первую загрузку данных',
   INSUFFICIENT_DATA: 'данных пока недостаточно',
-  MAPPING_REQUIRED: 'нужно сопоставить этапы или поля',
+  MAPPING_REQUIRED: 'нужно указать, какие этапы и поля CRM что означают',
   SPEND_SOURCE_NOT_CONNECTED: 'не подключён источник расходов',
 }
 
 const TRUST: Record<TrustClass, string> = {
   VERIFIED: 'подтверждено источником',
-  OBSERVED: 'наблюдение по данным источника',
+  OBSERVED: 'по данным источника',
   ESTIMATED: 'оценка',
-  ATTRIBUTED: 'с атрибуцией по точным идентификаторам',
-  DERIVED: 'расчётный показатель',
+  ATTRIBUTED: 'источник определён точно',
+  DERIVED: 'рассчитано из других показателей',
   DEGRADED: 'данные неполные — проверьте источники',
   UNAVAILABLE: 'недоступно',
 }
 
 const CONNECTION_STATUS: Record<string, string> = {
   healthy: 'в порядке',
-  syncing: 'синхронизируется',
+  syncing: 'загружает данные',
   degraded: 'работает с ошибками',
   action_required: 'нужно действие',
-  rate_limited: 'превышен лимит запросов',
+  rate_limited: 'CRM временно ограничила запросы',
   disconnected: 'отключён',
-  pending: 'ожидает первой синхронизации',
+  pending: 'ждёт первой загрузки данных',
 }
 
 export function connectionStatusLabel(status: string): string {
@@ -130,7 +130,7 @@ export function insightText(insight: Insight): string {
     case 'LEAD_TO_OUTCOME_DROP':
       return `Конверсия обращений снизилась на ${v('percent')}%`
     case 'OUTCOME_COMPLETION_DROP':
-      return `Доля доведённых до результата сделок снизилась на ${v('percent')}%`
+      return `Сделок, доведённых до конца, стало меньше на ${v('percent')}%`
     case 'AVERAGE_VALUE_DROP':
       return `Средний чек снизился на ${v('percent')}%`
     case 'CANCELLATION_SPIKE':
@@ -140,17 +140,17 @@ export function insightText(insight: Insight): string {
     case 'NEW_INTENTS_DROP':
       return `Новых обращений стало меньше на ${v('percent')}%`
     case 'SOURCE_QUALITY_GAP':
-      return `Канал «${v('channel')}» конвертирует хуже среднего: ${v('rate')}% против ${v('overall')}%`
+      return `Заявки из канала «${v('channel')}» доходят до сделки реже среднего: ${v('rate')}% против ${v('overall')}%`
     case 'ATTRIBUTION_COVERAGE_LOW':
       return `Источник известен только для ${v('percent')}% выручки`
     case 'CONNECTION_STALE':
       return `Данные устарели: ${v('connections')}`
     case 'SCHEMA_MAPPING_BROKEN':
-      return `Нарушено сопоставление данных (${v('count')})`
+      return `Сбились настройки этапов или полей CRM: ${v('count')}`
     case 'UNMATCHED_PAYMENT_SPIKE':
       return `Оплаты без связанной сделки: ${v('count')}`
     case 'CROSS_SOURCE_CONFLICT_SPIKE':
-      return `Расхождений между системами: ${v('count')}`
+      return `Данные в разных системах не совпадают: ${v('count')}`
   }
 }
 
@@ -174,7 +174,7 @@ export const isBusinessSignal = (insight: Insight) => BUSINESS_SIGNALS.has(insig
 const SEVERITY_ICON: Record<Insight['severity'], string> = {
   critical: '🔴',
   warning: '🟠',
-  info: '⚪',
+  info: '🔵',
 }
 
 export const SEVERITY_LABEL: Record<Insight['severity'], string> = {
@@ -232,7 +232,7 @@ export function dataProblems(
   return [
     ...brokenConnections.map((c) => `${c.displayName} — ${connectionStatusLabel(c.health.status)}`),
     ...insights.filter((i) => !isBusinessSignal(i) && !covered(i)).map(insightText),
-    ...(openIssues > 0 ? [`Критичных и высоких проблем качества данных: ${openIssues}`] : []),
+    ...(openIssues > 0 ? [`Серьёзных ошибок в данных: ${openIssues}`] : []),
   ]
 }
 
@@ -244,17 +244,17 @@ export function dataState(
   if (!connections.some((c) => c.health.status !== 'disconnected'))
     return {
       ok: false,
-      title: 'Источники пока не подключены',
+      title: 'CRM и другие системы пока не подключены',
       items: [],
-      text: 'Источники пока не подключены.',
+      text: 'CRM и другие системы пока не подключены.',
     }
   const items = dataProblems(connections, insights, openIssues)
   return items.length === 0
     ? {
         ok: true,
-        title: 'Все источники в порядке',
+        title: 'Данные в порядке',
         items,
-        text: 'Данные: все источники в порядке.',
+        text: 'Данные: всё в порядке, подключения работают.',
       }
     : {
         ok: false,
@@ -274,7 +274,7 @@ export function dataStateLine(
   const rest = state.items.length - 1
   return `<i>Данные требуют внимания: ${escapeHtml(state.items[0]!)}${
     rest > 0 ? ` и ещё ${rest}` : ''
-  }. Цифры могут быть неполными — подробности в AERA.</i>`
+  }. Цифры могут быть неполными, подробности в AERA.</i>`
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -363,13 +363,13 @@ export function presentInsight(insight: Insight, currency: string): PresentedIns
 export type DigestOptions = { kpis: readonly MetricKey[]; periodLabel: string }
 
 /**
- * The morning digest: what changed first, then the key numbers with their change, then whether
+ * The daily digest: what changed first, then the key numbers with their change, then whether
  * the data behind them can be trusted.
  */
 export function composeDigest(analysis: WorkspaceAnalysis, options: DigestOptions): string {
   const top = topInsights(analysis.insights.filter(isBusinessSignal))
   const parts = [
-    `<b>Утренняя сводка · ${escapeHtml(analysis.workspace.name)}</b>`,
+    `<b>Сводка · ${escapeHtml(analysis.workspace.name)}</b>`,
     `<i>${escapeHtml(options.periodLabel)}</i>`,
     '',
     '<b>Главное</b>',
@@ -380,7 +380,7 @@ export function composeDigest(analysis: WorkspaceAnalysis, options: DigestOption
     '',
     dataStateLine(analysis.connections, analysis.insights),
     '',
-    '<i>Можно спросить текстом: «что с конверсией за месяц?»</i>',
+    '<i>Можно спросить обычным сообщением, например: «что с конверсией за месяц?»</i>',
   ]
   return parts.join('\n')
 }
@@ -412,9 +412,9 @@ export function composeSources(connections: readonly Connection[]): string {
     (c) => `${escapeHtml(c.displayName)} — ${escapeHtml(connectionStatusLabel(c.health.status))}`,
   )
   return [
-    '<b>Источники данных</b>',
+    '<b>Подключённые системы</b>',
     '',
-    ...(lines.length ? lines : ['Источники пока не подключены.']),
+    ...(lines.length ? lines : ['CRM и другие системы пока не подключены.']),
   ].join('\n')
 }
 
@@ -424,7 +424,7 @@ export function composeSignalAlert(workspaceName: string, insights: readonly Ins
     '',
     ...insightLines(insights),
     '',
-    '<i>Это наблюдение по данным, а не доказанная причина. Подробности — в AERA.</i>',
+    '<i>Это то, что видно по данным, а не доказанная причина. Подробности в AERA.</i>',
   ].join('\n')
 }
 
@@ -531,7 +531,7 @@ export function interpretQuestion(input: string): QuestionIntent | null {
 }
 
 export const QUESTION_HELP = [
-  'Я пока понимаю вопросы о выручке, сделках, конверсии, отменах, проигранных сделках, обращениях, клиентах, источниках данных и о том, что изменилось.',
+  'Пока я понимаю вопросы о выручке, сделках, конверсии, отменах, проигранных сделках, заявках, клиентах, подключённых системах и о том, что изменилось.',
   '',
   'Например: «сколько сделок за месяц», «что с конверсией за 2 недели», «что изменилось за неделю».',
 ].join('\n')
@@ -571,7 +571,7 @@ export function answerMetric(
       '',
       valueLine(analysis, key),
       '',
-      `Как посчитано: ${escapeHtml(HOW[key] ?? 'по единой модели метрик AERA')}.`,
+      `Как посчитано: ${escapeHtml(HOW[key] ?? 'по общим правилам расчёта AERA')}.`,
       `Надёжность: ${escapeHtml(TRUST[metric.trust])}.`,
     )
   }

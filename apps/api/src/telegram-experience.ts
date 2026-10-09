@@ -105,11 +105,11 @@ export function telegramProductMenu(config: TelegramRuntimeConfig): InlineKeyboa
         { text: 'Изменения', web_app: { url: appUrl(config, 'insights') } },
       ],
       [
-        { text: 'Источники', web_app: { url: appUrl(config, 'sources') } },
+        { text: 'Подключения', web_app: { url: appUrl(config, 'sources') } },
         { text: 'Уведомления', web_app: { url: appUrl(config, 'settings') } },
       ],
       [
-        { text: 'Тариф', callback_data: 'experience:billing' },
+        { text: 'Тарифы', callback_data: 'experience:billing' },
         { text: 'Поддержка', web_app: { url: appUrl(config, 'support') } },
       ],
     ],
@@ -135,55 +135,56 @@ function billingKeyboard(config: TelegramRuntimeConfig): InlineKeyboard {
 }
 
 export const telegramBillingText =
-  '<b>Тариф и оплата AERA</b>\n\n' +
+  '<b>Тарифы AERA</b>\n\n' +
   'START — <b>2 990 ₽/мес</b>\n' +
   'BUSINESS — <b>6 990 ₽/мес</b>\n' +
   'PRO — <b>14 990 ₽/мес</b>\n\n' +
-  'Пробный период — 7 дней после активации первой интеграции.\n\n' +
-  'Пока управление оплатой и сменой тарифа доступно через поддержку AERA.'
+  '7 дней бесплатно. Отсчёт начинается, когда AERA получит первые данные из CRM.\n\n' +
+  'Оплатить или сменить тариф пока можно через поддержку — напишите нам.'
 
 const MENU_TEXT = '<b>Разделы AERA</b>'
 
 const welcomeText = (name?: string) =>
   `<b>${name ? `Здравствуйте, ${escapeHtml(name)}.` : 'Здравствуйте.'}</b>\n\n` +
-  'Каждое утро AERA присылает сводку: что изменилось в бизнесе и насколько можно доверять цифрам. ' +
-  'Если что-то пойдёт не так, сообщим в течение дня.\n\n' +
-  'Спросите текстом — например, «сколько сделок за месяц» — или откройте приложение.'
+  'AERA следит за продажами в вашей CRM. Раз в день пришлём короткую сводку, а если что-то ' +
+  'резко изменится — напишем сразу.\n\n' +
+  'Чтобы начать, откройте AERA кнопкой ниже и войдите в аккаунт. Потом можно спрашивать обычным ' +
+  'сообщением, например: «сколько сделок за месяц».'
 
 const sectionCopy: Record<string, { title: string; body: string; label: string; tab?: string }> = {
   app: {
     title: 'AERA',
-    body: 'Откройте рабочее пространство AERA со всеми показателями и действиями.',
+    body: 'Все показатели, изменения и настройки в одном месте.',
     label: 'Открыть AERA',
   },
   overview: {
-    title: 'Аналитика',
-    body: 'Ключевые KPI, динамика бизнеса и состояние данных.',
-    label: 'Открыть аналитику',
+    title: 'Показатели',
+    body: 'Главные цифры за период, их изменение и состояние данных.',
+    label: 'Открыть показатели',
     tab: 'overview',
   },
   insights: {
-    title: 'Инсайты',
-    body: 'Сигналы AERA о важных изменениях и точках внимания.',
-    label: 'Открыть инсайты',
+    title: 'Изменения',
+    body: 'Что заметно изменилось в продажах и где стоит присмотреться.',
+    label: 'Открыть изменения',
     tab: 'insights',
   },
   sources: {
-    title: 'Интеграции',
-    body: 'CRM и другие источники, синхронизация и состояние подключений.',
-    label: 'Открыть интеграции',
+    title: 'Подключения',
+    body: 'CRM и другие системы: когда обновлялись данные и всё ли работает.',
+    label: 'Открыть подключения',
     tab: 'sources',
   },
   support: {
     title: 'Поддержка',
-    body: 'Напишите команде AERA — обращения и ответы сохраняются в Mini App.',
-    label: 'Открыть поддержку',
+    body: 'Напишите нам — ответ придёт сюда, в Telegram.',
+    label: 'Написать в поддержку',
     tab: 'support',
   },
   settings: {
-    title: 'Настройки',
-    body: 'Уведомления, дайджесты и критичные сигналы Telegram.',
-    label: 'Открыть настройки',
+    title: 'Уведомления',
+    body: 'Ежедневная сводка и срочные сообщения: что присылать в этот чат.',
+    label: 'Открыть уведомления',
     tab: 'settings',
   },
 }
@@ -264,8 +265,8 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
     if (command === '/integrations') {
       await bot.sendMessage(
         message.chat.id,
-        '<b>Интеграции AERA</b>\n\nПодключайте CRM и другие источники, следите за синхронизацией и состоянием данных.',
-        backKeyboard(config, 'Открыть интеграции', 'sources'),
+        '<b>Подключения</b>\n\nCRM и другие системы: когда обновлялись данные и всё ли работает.',
+        backKeyboard(config, 'Открыть подключения', 'sources'),
       )
       return c.json({ ok: true })
     }
@@ -273,8 +274,8 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
     if (command === '/settings') {
       await bot.sendMessage(
         message.chat.id,
-        '<b>Настройки AERA</b>\n\nУведомления, дайджесты и критичные сигналы.',
-        backKeyboard(config, 'Открыть настройки', 'settings'),
+        '<b>Уведомления</b>\n\nЕжедневная сводка и срочные сообщения: что присылать в этот чат.',
+        backKeyboard(config, 'Открыть уведомления', 'settings'),
       )
       return c.json({ ok: true })
     }
@@ -283,10 +284,13 @@ export function registerTelegramExperience(app: ApiApp, config: TelegramRuntimeC
   })
 }
 
-const DESCRIPTION =
-  'AERA следит за показателями вашей CRM и каждое утро присылает сводку: что изменилось, где ' +
-  'искать причину и насколько можно доверять цифрам. Вопросы можно задавать обычным текстом.'
-const SHORT_DESCRIPTION = 'Сводка изменений в бизнесе каждое утро'
+/** Shown on the empty chat screen before /start (up to 512 characters). */
+export const DESCRIPTION =
+  'AERA следит за продажами в вашей CRM и пишет сюда, когда что-то меняется: заявок стало ' +
+  'меньше, упала конверсия, вырос процент отмен. Раз в день — короткая сводка с главными ' +
+  'цифрами. Вопросы можно задавать обычными сообщениями: «сколько сделок за месяц?»'
+/** Bot profile and share card (up to 120 characters). */
+export const SHORT_DESCRIPTION = 'Следит за продажами в CRM и пишет, когда что-то меняется'
 
 export async function configureTelegramExperience(config: TelegramRuntimeConfig) {
   const bot = new TelegramApi(config.botToken)
@@ -300,8 +304,8 @@ export async function configureTelegramExperience(config: TelegramRuntimeConfig)
     bot.call('setMyCommands', {
       commands: [
         { command: 'summary', description: 'Сводка за 7 дней' },
-        { command: 'menu', description: 'Разделы AERA' },
-        { command: 'payment', description: 'Тариф' },
+        { command: 'menu', description: 'Все разделы' },
+        { command: 'payment', description: 'Тарифы и оплата' },
         { command: 'support', description: 'Поддержка' },
         { command: 'start', description: 'Начать заново' },
       ],

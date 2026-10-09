@@ -585,7 +585,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         if (!resolved) {
           await bot.sendMessage(
             query.message.chat.id,
-            'Сначала свяжите аккаунт AERA.',
+            'Сначала откройте AERA и войдите в аккаунт.',
             mainKeyboard(options.config),
           )
           return c.json({ ok: true })
@@ -614,7 +614,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         if (!resolved) {
           await bot.sendMessage(
             message.chat.id,
-            'Сначала свяжите аккаунт через Mini App.',
+            'Сначала откройте AERA и войдите в аккаунт.',
             mainKeyboard(options.config),
           )
         } else if (
@@ -647,10 +647,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           const tickets = await options.telegramStore.listOpenTickets()
           await bot.sendMessage(
             message.chat.id,
-            `<b>AERA Admin</b>\n\nWorkspace: ${ids.length}\nTelegram-клиентов: ${accounts.length}\nОткрытых обращений: ${tickets.length}`,
+            `<b>Администрирование AERA</b>\n\nКомпаний: ${ids.length}\nTelegram-клиентов: ${accounts.length}\nОткрытых обращений: ${tickets.length}`,
             {
               inline_keyboard: [
-                [{ text: 'Открыть Admin', web_app: { url: appUrl(options.config, 'admin') } }],
+                [{ text: 'Открыть админку', web_app: { url: appUrl(options.config, 'admin') } }],
               ],
             },
           )
@@ -708,8 +708,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       if (command === '/start' || command === '/app') {
         const name = escapeHtml(message.from.first_name)
         const body = resolved
-          ? `<b>${name}, AERA на связи.</b>\n\nБыстрая аналитика, состояние источников, инсайты и поддержка — прямо в Telegram.`
-          : `<b>${name}, добро пожаловать в AERA.</b>\n\nОткройте Mini App и один раз свяжите аккаунт AERA. Пароль после привязки не хранится в Telegram.`
+          ? `<b>${name}, здравствуйте.</b>\n\nСводка, изменения и подключения — в AERA. Вопрос можно задать обычным сообщением.`
+          : `<b>${name}, здравствуйте.</b>\n\nОткройте AERA и один раз войдите в аккаунт. Пароль в Telegram не сохраняется.`
         await bot.sendMessage(message.chat.id, body, mainKeyboard(options.config))
       } else if ((command === '/summary' || text === SUMMARY_BUTTON) && resolved) {
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
@@ -720,31 +720,27 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           mainKeyboard(options.config),
         )
       } else if (command === '/support') {
-        await bot.sendMessage(
-          message.chat.id,
-          'Опишите вопрос в форме поддержки — обращение сразу увидит администратор AERA.',
-          {
-            inline_keyboard: [
-              [
-                {
-                  text: 'Написать в поддержку',
-                  web_app: { url: appUrl(options.config, 'support') },
-                },
-              ],
+        await bot.sendMessage(message.chat.id, 'Опишите вопрос — ответим здесь же, в Telegram.', {
+          inline_keyboard: [
+            [
+              {
+                text: 'Написать в поддержку',
+                web_app: { url: appUrl(options.config, 'support') },
+              },
             ],
-          },
-        )
+          ],
+        })
       } else if (!resolved) {
         await bot.sendMessage(
           message.chat.id,
-          'Чтобы пользоваться AERA в Telegram, сначала свяжите аккаунт.',
+          'Сначала откройте AERA и войдите в аккаунт — так бот узнает, чьи данные показывать.',
           mainKeyboard(options.config),
         )
       } else if (text.length === 0 || text.startsWith('/')) {
         // Stickers, photos, voice notes and unknown commands get the menu, not a data query.
         await bot.sendMessage(
           message.chat.id,
-          'Откройте AERA или выберите быстрый раздел ниже.',
+          'Откройте AERA или задайте вопрос обычным сообщением.',
           mainKeyboard(options.config),
         )
       } else {
@@ -776,38 +772,15 @@ export async function configureTelegramBot(config: TelegramRuntimeConfig) {
   const bot = new TelegramBotApi(config.botToken)
   const webhookUrl = `${config.publicBaseUrl}/v1/telegram/webhook`
   const me = await bot.call<{ id: number; username?: string }>('getMe')
-  await Promise.all([
-    bot.call('setMyName', { name: 'AERA' }),
-    bot.call('setMyDescription', {
-      description:
-        'AERA превращает данные CRM и других систем в понятную бизнес-аналитику: показатели, инсайты, качество данных и контроль синхронизации.',
-      language_code: 'ru',
-    }),
-    bot.call('setMyShortDescription', {
-      short_description: 'Бизнес-аналитика AERA в Telegram',
-      language_code: 'ru',
-    }),
-    bot.call('setMyCommands', {
-      commands: [
-        { command: 'start', description: 'Открыть AERA' },
-        { command: 'app', description: 'Mini App' },
-        { command: 'summary', description: 'Короткая сводка' },
-        { command: 'support', description: 'Поддержка' },
-      ],
-    }),
-    bot.call('setChatMenuButton', {
-      menu_button: { type: 'web_app', text: 'Открыть AERA', web_app: { url: appUrl(config) } },
-    }),
-    // In polling mode the poller removes the webhook itself (telegram-polling.ts).
-    config.updateMode === 'polling'
-      ? Promise.resolve()
-      : bot.call('setWebhook', {
-          url: webhookUrl,
-          secret_token: config.webhookSecret,
-          allowed_updates: ['message', 'callback_query'],
-          drop_pending_updates: false,
-        }),
-  ])
+  // Name, descriptions, commands and the menu button are set in telegram-experience.ts.
+  // In polling mode the poller removes the webhook itself (telegram-polling.ts).
+  if (config.updateMode !== 'polling')
+    await bot.call('setWebhook', {
+      url: webhookUrl,
+      secret_token: config.webhookSecret,
+      allowed_updates: ['message', 'callback_query'],
+      drop_pending_updates: false,
+    })
   console.warn(
     `[telegram] configured @${me.username ?? me.id} -> ${
       config.updateMode === 'polling' ? 'long polling' : webhookUrl
