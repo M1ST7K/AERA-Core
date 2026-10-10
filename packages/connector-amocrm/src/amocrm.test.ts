@@ -1,6 +1,11 @@
-import { ConnectorError, createRawEnvelope, type ConnectorContext } from '@aera/connector-sdk'
+import {
+  ConnectorError,
+  createRawEnvelope,
+  oauthCredentials,
+  type ConnectorContext,
+} from '@aera/connector-sdk'
 import { describe, expect, it } from 'vitest'
-import { inspectToken, parseAmoAddress, parseAmoConfig } from './config'
+import { inspectToken, parseAmoAddress, parseAmoConfig, parseAmoReferer } from './config'
 import {
   amoClientFor,
   createAmoConnector,
@@ -9,6 +14,7 @@ import {
   fetchAmoPipelines,
 } from './connector'
 import { FakeAmo, jwt } from './fake-amo'
+import { amoAuthorizeUrl, exchangeAmoCode } from './transport'
 
 const START = 1_790_000_000
 const now = () => new Date(START * 1000)
@@ -234,5 +240,127 @@ describe('amoCRM setup helpers', () => {
     const error = await fetchAmoAccount(client).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(ConnectorError)
     expect((error as ConnectorError).code).toBe('PROVIDER_UNAVAILABLE')
+  })
+})
+
+describe('amoCRM OAuth', () => {
+  const client = {
+    clientId: 'amo-client',
+    clientSecret: 'amo-secret',
+    redirectUri: 'https://aera.example/api/connect/callback/amocrm',
+  }
+  const account = { subdomain: 'acme', zone: 'amocrm.ru' as const }
+
+  async function connected() {
+    const amo = new FakeAmo(START)
+    amo.codes.add('code-1')
+    const tokens = await exchangeAmoCode({
+      config: account,
+      client,
+      code: 'code-1',
+      transport: amo.transport,
+      now,
+    })
+    let stored: Record<string, string> = oauthCredentials(tokens)
+    const saves: Array<Record<string, string>> = []
+    const store = {
+      load: async () => stored,
+      save: async (c: Readonly<Record<string, string>>) => {
+        stored = { ...c }
+        saves.push(stored)
+      },
+    }
+    return { amo, tokens, store, saves, stored: () => stored }
+  }
+
+  it('parses only {subdomain}.{fixed zone} as the account host (SSRF guard)', () => {
+    expect(parseAmoReferer('acme.amocrm.ru')).toEqual({ ok: true, ...account })
+    expect(parseAmoReferer('Acme.Kommo.com')).toEqual({
+      ok: true,
+      subdomain: 'acme',
+      zone: 'kommo.com',
+    })
+    for (const bad of [
+      'evil.example.com',
+      'acme.amocrm.ru.evil.com',
+      'acme.amocrm.ru:8443',
+      'https://acme.amocrm.ru',
+      'a.b.amocrm.ru',
+      '127.0.0.1',
+      'acme.amocrm.ru/x',
+      '',
+      undefined,
+    ])
+      expect(parseAmoReferer(bad).ok).toBe(false)
+  })
+
+  it('builds the consent URL without a redirect_uri', () => {
+    const url = new URL(amoAuthorizeUrl('amo-client', 's.t'))
+    expect(url.origin + url.pathname).toBe('https://www.amocrm.ru/oauth')
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      client_id: 'amo-client',
+      state: 's.t',
+      mode: 'post_message',
+    })
+  })
+
+  it('exchanges the code at the account host and rejects a reused code', async () => {
+    const { amo } = await connected()
+    expect(amo.tokenRequests[0]).toMatchObject({
+      grant_type: 'authorization_code',
+      redirect_uri: client.redirectUri,
+    })
+    expect(amo.requests[0]).toBe('/oauth2/access_token')
+    await expect(
+      exchangeAmoCode({ config: account, client, code: 'code-1', transport: amo.transport, now }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+  })
+
+  it('refreshes near expiry, persists the rotated pair first, and serialises concurrent calls', async () => {
+    const { amo, store, saves, stored } = await connected()
+    const later = () => new Date((START + 86_400 - 60) * 1000)
+    const connector = createAmoConnector({
+      config: { ...account, currency: 'RUB' },
+      transport: amo.transport,
+      oauth: client,
+    })
+    const ctx: ConnectorContext = {
+      workspaceId: 'ws',
+      connectionId: 'conn-refresh',
+      credentials: stored(),
+      credentialStore: store,
+      config: {},
+      historyFrom: '2025-01-01T00:00:00.000Z',
+      now: later,
+      logger: { info() {}, warn() {}, error() {} },
+    }
+    const [a, b] = await Promise.all([connector.testConnection(ctx), connector.testConnection(ctx)])
+    expect(a.ok && b.ok).toBe(true)
+    // Single-use refresh tokens: exactly one refresh, persisted before use.
+    expect(amo.tokenRequests.filter((r) => r['grant_type'] === 'refresh_token')).toHaveLength(1)
+    expect(saves).toHaveLength(1)
+    expect(stored()['refreshToken']).toBe('refresh-2')
+    expect(amo.refreshTokens.has('refresh-1')).toBe(false)
+  })
+
+  it('needs re-authorisation when the refresh token is refused', async () => {
+    const { amo, store, stored } = await connected()
+    amo.refreshTokens.clear()
+    const connector = createAmoConnector({
+      config: { ...account, currency: 'RUB' },
+      transport: amo.transport,
+      oauth: client,
+    })
+    const result = await connector.testConnection({
+      workspaceId: 'ws',
+      connectionId: 'conn-revoked',
+      credentials: stored(),
+      credentialStore: store,
+      config: {},
+      historyFrom: '2025-01-01T00:00:00.000Z',
+      now: () => new Date((START + 90_000) * 1000),
+      logger: { info() {}, warn() {}, error() {} },
+    })
+    expect(result).toMatchObject({ ok: false, code: 'AUTH_REVOKED' })
   })
 })

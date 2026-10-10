@@ -57,9 +57,50 @@ export class FakeAmo {
     return row
   }
 
-  transport: AmoTransport = async ({ url, headers }) => {
+  /** OAuth: authorization codes → issued, and refresh tokens that are still unused. */
+  codes = new Set<string>()
+  refreshTokens = new Set<string>()
+  tokenRequests: Array<Record<string, string>> = []
+  private issued = 0
+
+  private issueTokens(): AmoResponse {
+    this.issued += 1
+    const access = jwt({ exp: this.clock + 86_400, n: this.issued })
+    const refresh = `refresh-${this.issued}`
+    this.accepted.add(access)
+    this.refreshTokens.add(refresh)
+    return {
+      status: 200,
+      headers: {},
+      body: {
+        token_type: 'Bearer',
+        expires_in: 86_400,
+        access_token: access,
+        refresh_token: refresh,
+      },
+    }
+  }
+
+  private token(body: Record<string, string>): AmoResponse {
+    this.tokenRequests.push(body)
+    if (body['client_id'] !== 'amo-client' || body['client_secret'] !== 'amo-secret')
+      return { status: 401, headers: {}, body: { hint: 'client' } }
+    if (body['grant_type'] === 'authorization_code' && this.codes.delete(body['code'] ?? ''))
+      return this.issueTokens()
+    // Refresh tokens are single-use, as in amoCRM.
+    if (
+      body['grant_type'] === 'refresh_token' &&
+      this.refreshTokens.delete(body['refresh_token'] ?? '')
+    )
+      return this.issueTokens()
+    return { status: 400, headers: {}, body: { hint: 'grant' } }
+  }
+
+  transport: AmoTransport = async ({ url, headers, method, body }) => {
     const parsed = new URL(url)
     this.requests.push(`${parsed.pathname}${parsed.search}`)
+    if (method === 'POST' && parsed.pathname === '/oauth2/access_token')
+      return this.token(JSON.parse(body ?? '{}') as Record<string, string>)
     if (this.failNext === 'rate') {
       this.failNext = null
       return { status: 429, headers: { 'retry-after': '3' }, body: null }

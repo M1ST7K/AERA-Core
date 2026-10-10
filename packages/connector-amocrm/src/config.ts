@@ -1,10 +1,13 @@
 export const AMOCRM_CONNECTOR_KEY = 'amocrm'
 
-/** amoCRM accounts live on one of two hosted zones; the account host is never user-supplied. */
-export const AMOCRM_ZONES = ['amocrm.ru', 'kommo.com'] as const
+/** amoCRM accounts live on a fixed list of hosted zones; the account host is never user-supplied. */
+export const AMOCRM_ZONES = ['amocrm.ru', 'amocrm.com', 'kommo.com'] as const
 export type AmoZone = (typeof AMOCRM_ZONES)[number]
 
-/** Non-secret connection configuration. The access token lives only in the credential vault. */
+/**
+ * Non-secret connection configuration. Tokens live only in the credential vault: either a
+ * long-lived token (`accessToken`) or an OAuth set (`accessToken`, `refreshToken`, `expiresAt`).
+ */
 export type AmoConfig = {
   subdomain: string
   zone: AmoZone
@@ -89,4 +92,18 @@ export function inspectToken(token: string | undefined, now: Date): TokenState {
   return exp * 1000 <= now.getTime()
     ? { kind: 'expired', expiresAt }
     : { kind: 'usable', expiresAt }
+}
+
+/**
+ * The account host amoCRM reports after OAuth consent (`referer`). It is attacker-reachable
+ * input, so only `{subdomain}.{fixed zone}` is accepted — never a URL, port, path or userinfo.
+ */
+export function parseAmoReferer(
+  input: unknown,
+): { ok: true; subdomain: string; zone: AmoZone } | { ok: false } {
+  if (typeof input !== 'string' || input.length > 120) return { ok: false }
+  const host = input.trim().toLowerCase()
+  const match = /^([a-z0-9-]+)\.(amocrm\.ru|amocrm\.com|kommo\.com)$/.exec(host)
+  if (!match || !SUBDOMAIN.test(match[1]!) || !isAmoZone(match[2])) return { ok: false }
+  return { ok: true, subdomain: match[1]!, zone: match[2] }
 }

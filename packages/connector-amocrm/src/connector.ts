@@ -9,6 +9,7 @@ import {
   type ConnectorContext,
   type ConnectorDefinition,
   type NormalizedEnvelope,
+  type OAuthClientConfig,
   type ProviderSchemaMetadata,
   type RawConnectorEvent,
   type SyncBatch,
@@ -304,21 +305,43 @@ export type AmoConnectorOptions = {
   transport?: AmoTransport
   /** Tests use small pages to exercise pagination. */
   pageSize?: number
+  /**
+   * The AERA OAuth integration (server configuration). Needed to refresh connections made
+   * through OAuth consent; long-lived-token connections ignore it.
+   */
+  oauth?: OAuthClientConfig | undefined
 }
 
 export function amoClientFor(
-  ctx: Pick<ConnectorContext, 'credentials' | 'now'>,
+  ctx: Pick<ConnectorContext, 'credentials' | 'now'> &
+    Partial<Pick<ConnectorContext, 'workspaceId' | 'connectionId' | 'credentialStore'>>,
   config: Pick<AmoConfig, 'subdomain' | 'zone'>,
   transport: AmoTransport = fetchTransport,
+  oauth?: OAuthClientConfig,
 ): AmoClient {
-  return createAmoClient({ config, token: ctx.credentials['accessToken'], transport, now: ctx.now })
+  return createAmoClient({
+    config,
+    token: ctx.credentials['accessToken'],
+    credentials: ctx.credentials,
+    transport,
+    now: ctx.now,
+    ...(oauth
+      ? {
+          oauth: {
+            client: oauth,
+            key: `${ctx.workspaceId ?? ''}:${ctx.connectionId ?? `${config.subdomain}.${config.zone}`}`,
+            store: ctx.credentialStore,
+          },
+        }
+      : {}),
+  })
 }
 
 export function createAmoConnector(options: AmoConnectorOptions): ConnectorDefinition {
   const transport = options.transport ?? fetchTransport
   const pageSize = Math.min(AMO_MAX_PAGE_SIZE, Math.max(1, options.pageSize ?? AMO_MAX_PAGE_SIZE))
   const { config } = options
-  const client = (ctx: ConnectorContext) => amoClientFor(ctx, config, transport)
+  const client = (ctx: ConnectorContext) => amoClientFor(ctx, config, transport, options.oauth)
 
   return defineConnector({
     key: AMOCRM_CONNECTOR_KEY,
@@ -435,9 +458,14 @@ export function createAmoConnector(options: AmoConnectorOptions): ConnectorDefin
 export function createAmoConnectorFromConfig(
   stored: Readonly<Record<string, unknown>>,
   transport?: AmoTransport,
+  oauth?: OAuthClientConfig,
 ): ConnectorDefinition {
   const parsed = parseAmoConfig(stored)
   if (!parsed.ok)
     throw new ConnectorError('VALIDATION_FAILED', 'Stored amoCRM configuration is invalid')
-  return createAmoConnector({ config: parsed.value, ...(transport ? { transport } : {}) })
+  return createAmoConnector({
+    config: parsed.value,
+    ...(transport ? { transport } : {}),
+    ...(oauth ? { oauth } : {}),
+  })
 }
