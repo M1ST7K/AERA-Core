@@ -31,6 +31,18 @@ export const PAYMENT_ATTEMPT_STATUSES = [
 export type PaymentAttemptStatus = (typeof PAYMENT_ATTEMPT_STATUSES)[number]
 
 export const WEBHOOK_EVENT_STATUSES = ['RECEIVED', 'PROCESSED', 'FAILED', 'IGNORED'] as const
+export const SUBSCRIPTION_CHANGE_MODES = ['IMMEDIATE', 'NEXT_PERIOD'] as const
+export type SubscriptionChangeMode = (typeof SUBSCRIPTION_CHANGE_MODES)[number]
+
+export const SUBSCRIPTION_CHANGE_STATUSES = [
+  'REQUESTED',
+  'PROVIDER_ACCEPTED',
+  'APPLIED',
+  'FAILED',
+  'CANCELED',
+] as const
+export type SubscriptionChangeStatus = (typeof SUBSCRIPTION_CHANGE_STATUSES)[number]
+
 export type WebhookEventStatus = (typeof WEBHOOK_EVENT_STATUSES)[number]
 
 export const CRM_EXTRA_SLOT_OPTIONS = [0, 1, 3, 5, 9] as const
@@ -95,6 +107,31 @@ export type PaymentAttempt = {
   startedAt: string
   finishedAt: string | null
   createdAt: string
+}
+
+export type SubscriptionChangeRequest = {
+  id: string
+  workspaceId: string
+  subscriptionId: string
+  idempotencyKey: string
+  requestFingerprint: string
+  mode: SubscriptionChangeMode
+  status: SubscriptionChangeStatus
+  fromPlanPriceId: string
+  fromAddonPriceId: string | null
+  fromTotalCrmSlots: number
+  targetPlanId: string
+  targetPlanPriceId: string
+  targetAddonPriceId: string | null
+  targetExtraCrmSlots: CrmExtraSlotQuantity
+  targetTotalCrmSlots: number
+  keepIntegrationIds: string[]
+  provider: string
+  providerChangeId: string | null
+  effectiveAt: string | null
+  createdAt: string
+  updatedAt: string
+  appliedAt: string | null
 }
 
 export type PaymentWebhookEvent = {

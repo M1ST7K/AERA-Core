@@ -29,7 +29,10 @@ import type {
   AuthSessionsDto,
   BootstrapDto,
   BillingPaymentsDto,
+  BillingSummaryDto,
   BillingCheckoutDto,
+  BillingSubscriptionChangeDto,
+  BillingChangePlanDto,
   BillingCheckoutCreateDto,
   ConnectionsDto,
   DashboardLayoutResponseDto,
@@ -831,6 +834,68 @@ export function createApp(options: ApiOptions) {
     )
   })
 
+  app.get('/workspaces/:workspaceId/billing', async (c) => {
+    const { repo } = await access(c, 'billing.manage')
+    const workspaceId = c.req.param('workspaceId')
+    const [state, configuration, connections, pendingChange] = await Promise.all([
+      billing.workspaceState(workspaceId),
+      billing.paidConfiguration(workspaceId),
+      repo.listConnections(),
+      payments.pendingSubscriptionChange(workspaceId),
+    ])
+    const pendingPlan = pendingChange ? await billing.planById(pendingChange.targetPlanId) : null
+    const businessUsed = connections.filter(
+      (connection) =>
+        connection.kind === 'business' && connection.health.status !== 'disconnected',
+    ).length
+
+    return c.json<BillingSummaryDto>({
+      providerConfigured: payments.providerConfigured,
+      subscription: subscriptionDto(state.subscription),
+      currentPlan: configuration
+        ? {
+            id: configuration.plan.id,
+            code: configuration.plan.code,
+            name: configuration.plan.name,
+          }
+        : null,
+      currentPrice: configuration
+        ? {
+            id: configuration.planPrice.id,
+            currency: configuration.planPrice.currency,
+            amountMinor: configuration.planPrice.amountMinor,
+            billingPeriod: configuration.planPrice.billingPeriod,
+            activeFrom: configuration.planPrice.activeFrom,
+          }
+        : null,
+      amountMinor: configuration?.amountMinor ?? null,
+      currency: 'RUB',
+      nextChargeAt:
+        state.subscription?.status === 'ACTIVE' && !state.subscription.cancelAtPeriodEnd
+          ? state.subscription.currentPeriodEnd
+          : null,
+      crm: {
+        included: configuration ? 1 : 0,
+        purchasedTotal: configuration?.crmItem.quantity ?? 0,
+        extraPurchased: configuration ? Math.max(0, configuration.crmItem.quantity - 1) : 0,
+        used: businessUsed,
+      },
+      paymentMethod: null,
+      pendingChange: pendingChange
+        ? {
+            ...pendingChange,
+            targetPlan: pendingPlan
+              ? {
+                  id: pendingPlan.id,
+                  code: pendingPlan.code,
+                  name: pendingPlan.name,
+                }
+              : null,
+          }
+        : null,
+    })
+  })
+
   app.get('/workspaces/:workspaceId/billing/payments', async (c) => {
     await access(c, 'billing.manage')
     const rows = await payments.paymentHistory(c.req.param('workspaceId'))
@@ -849,6 +914,63 @@ export function createApp(options: ApiOptions) {
         failedAt: payment.failedAt,
       })),
     })
+  })
+
+  app.post('/workspaces/:workspaceId/billing/subscription/change-plan', async (c) => {
+    const { repo } = await access(c, 'billing.manage')
+    const rateKey = `${c.get('userId')}:${c.req.param('workspaceId')}:change`
+    if (!paymentCreationLimiter.allow(rateKey))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+
+    const idempotencyKey = c.req.header('idempotency-key')?.trim()
+    if (!idempotencyKey || idempotencyKey.length > 200)
+      throw new PaymentValidationError('IDEMPOTENCY_KEY_REQUIRED')
+
+    const body = (await jsonObject(c)) as BillingChangePlanDto & Record<string, unknown>
+    const planCode = body['planCode']
+    const billingPeriod = body['billingPeriod']
+    const addons =
+      body['addons'] && typeof body['addons'] === 'object' && !Array.isArray(body['addons'])
+        ? (body['addons'] as Record<string, unknown>)
+        : null
+    const crmSlots = addons?.['crmSlots']
+    const rawKeep = body['keepIntegrationIds']
+    const keepIntegrationIds =
+      Array.isArray(rawKeep) && rawKeep.every((value) => typeof value === 'string')
+        ? rawKeep
+        : null
+
+    if (
+      typeof planCode !== 'string' ||
+      !(PLAN_CODES as readonly string[]).includes(planCode) ||
+      typeof billingPeriod !== 'string' ||
+      !(BILLING_PERIODS as readonly string[]).includes(billingPeriod) ||
+      typeof crmSlots !== 'number' ||
+      !(CRM_EXTRA_SLOT_OPTIONS as readonly number[]).includes(crmSlots) ||
+      keepIntegrationIds === null
+    )
+      throw new PaymentValidationError('INVALID_CHECKOUT_SELECTION')
+
+    const activeBusinessIntegrationIds = (await repo.listConnections())
+      .filter(
+        (connection) =>
+          connection.kind === 'business' && connection.health.status !== 'disconnected',
+      )
+      .map((connection) => connection.id)
+
+    const result = await payments.requestSubscriptionChange({
+      workspaceId: c.req.param('workspaceId'),
+      selection: {
+        planCode: planCode as BillingChangePlanDto['planCode'],
+        billingPeriod: billingPeriod as BillingChangePlanDto['billingPeriod'],
+        extraCrmSlots: crmSlots as BillingChangePlanDto['addons']['crmSlots'],
+      },
+      idempotencyKey,
+      activeBusinessIntegrationIds,
+      keepIntegrationIds,
+      at: now(),
+    })
+    return c.json<BillingSubscriptionChangeDto>(result, 202)
   })
 
   app.post('/workspaces/:workspaceId/billing/subscription/cancel', async (c) => {

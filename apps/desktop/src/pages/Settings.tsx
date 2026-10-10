@@ -1,6 +1,7 @@
 import { ApiError } from '@aera/api-client'
 import { Card, useI18n } from '@aera/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { api, disableAccount } from '../api'
 import { hasSecureStore } from '../secure-store'
@@ -123,6 +124,18 @@ export function SettingsPage() {
           </div>
         </dl>
       </Card>
+
+      {!workspace.isDemo && workspace.permissions.includes('billing.manage') && (
+        <Card className="settings-card settings-billing-entry" title={t('billing.center.title')}>
+          <div className="settings-billing-entry__copy">
+            <strong>{t('billing.settingsEntry.title')}</strong>
+            <p>{t('billing.settingsEntry.body')}</p>
+          </div>
+          <Link to="/settings/billing" className="aera-button aera-button--secondary">
+            {t('billing.openCenter')}
+          </Link>
+        </Card>
+      )}
 
       {!workspace.isDemo && (
         <Card className="settings-card" title={t('settings.planTitle')}>

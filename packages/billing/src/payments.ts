@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto'
 import type { EntitlementRepository } from '@aera/entitlements'
 import {
   CRM_EXTRA_SLOT_OPTIONS,
+  PLAN_CODES,
   type CheckoutAttempt,
   type CheckoutSelection,
   type Payment,
   type PaymentAttempt,
   type PaymentWebhookEvent,
   type Subscription,
+  type SubscriptionChangeRequest,
 } from '@aera/domain'
 import type { BillingFoundationService, CheckoutQuote } from './index'
 import {
@@ -31,6 +33,22 @@ export interface PaymentRepository {
   getPaymentByProviderId(provider: string, providerPaymentId: string): Promise<Payment | null>
   savePayment(payment: Payment): Promise<void>
   savePaymentAttempt(attempt: PaymentAttempt): Promise<void>
+  claimSubscriptionChange(
+    request: SubscriptionChangeRequest,
+  ): Promise<{
+    outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'
+    request: SubscriptionChangeRequest
+  }>
+  saveSubscriptionChange(request: SubscriptionChangeRequest): Promise<void>
+  getSubscriptionChange(
+    workspaceId: string,
+    changeRequestId: string,
+  ): Promise<SubscriptionChangeRequest | null>
+  getSubscriptionChangeByIdempotencyKey(
+    workspaceId: string,
+    idempotencyKey: string,
+  ): Promise<SubscriptionChangeRequest | null>
+  getPendingSubscriptionChange(workspaceId: string): Promise<SubscriptionChangeRequest | null>
   claimWebhookEvent(
     event: PaymentWebhookEvent,
   ): Promise<{ outcome: 'CREATED' | 'EXISTING'; event: PaymentWebhookEvent }>
@@ -48,7 +66,12 @@ export class PaymentConflictError extends Error {
       | 'PROVIDER_SUBSCRIPTION_MISMATCH'
       | 'PAYMENT_NOT_FOUND'
       | 'REFUND_AMOUNT_INVALID'
-      | 'WEBHOOK_REPLAY_CONFLICT',
+      | 'WEBHOOK_REPLAY_CONFLICT'
+      | 'SUBSCRIPTION_CHANGE_NOT_FOUND'
+      | 'SUBSCRIPTION_CHANGE_MISMATCH'
+      | 'SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT'
+      | 'SUBSCRIPTION_CHANGE_NOT_ALLOWED'
+      | 'SUBSCRIPTION_CHANGE_NOOP',
   ) {
     super(code)
     this.name = 'PaymentConflictError'
@@ -60,12 +83,20 @@ export class PaymentValidationError extends Error {
     readonly code:
       | 'INVALID_CHECKOUT_SELECTION'
       | 'IDEMPOTENCY_KEY_REQUIRED'
-      | 'INVALID_PROVIDER_EVENT',
+      | 'INVALID_PROVIDER_EVENT'
+      | 'DOWNGRADE_KEEP_SELECTION_REQUIRED'
+      | 'INVALID_KEEP_INTEGRATION_SELECTION'
+      | 'CHECKOUT_CAPACITY_BELOW_USAGE',
   ) {
     super(code)
     this.name = 'PaymentValidationError'
   }
 }
+
+export type SubscriptionChangeResult = Pick<
+  SubscriptionChangeRequest,
+  'id' | 'mode' | 'status' | 'targetPlanId' | 'targetTotalCrmSlots' | 'effectiveAt'
+>
 
 export type CheckoutResult = Pick<
   CheckoutAttempt,
@@ -82,6 +113,33 @@ function fingerprint(selection: CheckoutSelection): string {
       }),
     )
     .digest('hex')
+}
+
+function changeFingerprint(
+  selection: CheckoutSelection,
+  keepIntegrationIds: readonly string[],
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        planCode: selection.planCode,
+        billingPeriod: selection.billingPeriod,
+        extraCrmSlots: selection.extraCrmSlots,
+        keepIntegrationIds: [...keepIntegrationIds].sort(),
+      }),
+    )
+    .digest('hex')
+}
+
+function changeResult(request: SubscriptionChangeRequest): SubscriptionChangeResult {
+  return {
+    id: request.id,
+    mode: request.mode,
+    status: request.status,
+    targetPlanId: request.targetPlanId,
+    targetTotalCrmSlots: request.targetTotalCrmSlots,
+    effectiveAt: request.effectiveAt,
+  }
 }
 
 function assertSelection(selection: CheckoutSelection): void {
@@ -144,8 +202,13 @@ export class PaymentService {
       checkout: () => string
       payment: () => string
       paymentAttempt: () => string
+      subscriptionChange: () => string
       webhook: () => string
     },
+    private readonly hooks: {
+      applyCrmSelection?: (workspaceId: string, keepIntegrationIds: readonly string[]) => Promise<void>
+      currentCrmUsage?: (workspaceId: string) => Promise<number>
+    } = {},
   ) {}
 
   get providerConfigured(): boolean {
@@ -187,6 +250,12 @@ export class PaymentService {
       throw new PaymentConflictError('CHECKOUT_ALREADY_ACTIVE')
 
     const quote: CheckoutQuote = await this.billing.quoteCheckout(input.selection, input.at)
+    const currentCrmUsage = this.hooks.currentCrmUsage
+      ? await this.hooks.currentCrmUsage(input.workspaceId)
+      : 0
+    if (currentCrmUsage > quote.totalCrmSlots)
+      throw new PaymentValidationError('CHECKOUT_CAPACITY_BELOW_USAGE')
+
     const attempt: CheckoutAttempt = {
       id: this.ids.checkout(),
       workspaceId: input.workspaceId,
@@ -280,8 +349,174 @@ export class PaymentService {
     return this.repo.listPayments(workspaceId)
   }
 
+  async pendingSubscriptionChange(
+    workspaceId: string,
+  ): Promise<SubscriptionChangeResult | null> {
+    const request = await this.repo.getPendingSubscriptionChange(workspaceId)
+    return request ? changeResult(request) : null
+  }
+
+  async requestSubscriptionChange(input: {
+    workspaceId: string
+    selection: CheckoutSelection
+    idempotencyKey: string
+    activeBusinessIntegrationIds: readonly string[]
+    keepIntegrationIds: readonly string[]
+    at: Date
+  }): Promise<SubscriptionChangeResult> {
+    if (!this.provider.configured) throw new PaymentProviderUnconfiguredError()
+    assertSelection(input.selection)
+    const idempotencyKey = input.idempotencyKey.trim()
+    if (!idempotencyKey) throw new PaymentValidationError('IDEMPOTENCY_KEY_REQUIRED')
+
+    const current = await this.billing.paidConfiguration(input.workspaceId)
+    if (
+      !current ||
+      current.subscription.status !== 'ACTIVE' ||
+      current.subscription.cancelAtPeriodEnd ||
+      !current.subscription.providerSubscriptionId
+    )
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+
+    const target = await this.billing.quoteCheckout(input.selection, input.at)
+    if (
+      current.planPrice.id === target.planPrice.id &&
+      (current.addonPrice?.id ?? null) === (target.crmAddonPrice?.id ?? null)
+    )
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOOP')
+
+    const currentRank = PLAN_CODES.indexOf(current.plan.code)
+    const targetRank = PLAN_CODES.indexOf(target.plan.code)
+    const reducesPlan = targetRank < currentRank
+    const reducesCrm = target.totalCrmSlots < current.crmItem.quantity
+    const mode = reducesPlan || reducesCrm ? 'NEXT_PERIOD' : 'IMMEDIATE'
+    if (mode === 'NEXT_PERIOD' && current.subscription.currentPeriodEnd === null)
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+
+    const active = [...new Set(input.activeBusinessIntegrationIds)]
+    const keep = [...new Set(input.keepIntegrationIds)]
+    if (keep.some((id) => !active.includes(id)))
+      throw new PaymentValidationError('INVALID_KEEP_INTEGRATION_SELECTION')
+    if (reducesCrm && active.length > target.totalCrmSlots) {
+      if (keep.length !== target.totalCrmSlots)
+        throw new PaymentValidationError('DOWNGRADE_KEEP_SELECTION_REQUIRED')
+    } else if (keep.length > 0) {
+      throw new PaymentValidationError('INVALID_KEEP_INTEGRATION_SELECTION')
+    }
+
+    const requestFingerprint = changeFingerprint(input.selection, keep)
+    const existing = await this.repo.getSubscriptionChangeByIdempotencyKey(
+      input.workspaceId,
+      idempotencyKey,
+    )
+    if (existing) {
+      if (existing.requestFingerprint !== requestFingerprint)
+        throw new PaymentConflictError('SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT')
+      if (existing.status === 'REQUESTED')
+        return this.openProviderSubscriptionChange(existing, current.subscription, input.at)
+      return changeResult(existing)
+    }
+
+    const request: SubscriptionChangeRequest = {
+      id: this.ids.subscriptionChange(),
+      workspaceId: input.workspaceId,
+      subscriptionId: current.subscription.id,
+      idempotencyKey,
+      requestFingerprint,
+      mode,
+      status: 'REQUESTED',
+      fromPlanPriceId: current.planPrice.id,
+      fromAddonPriceId: current.addonPrice?.id ?? null,
+      fromTotalCrmSlots: current.crmItem.quantity,
+      targetPlanId: target.plan.id,
+      targetPlanPriceId: target.planPrice.id,
+      targetAddonPriceId: target.crmAddonPrice?.id ?? null,
+      targetExtraCrmSlots: input.selection.extraCrmSlots,
+      targetTotalCrmSlots: target.totalCrmSlots,
+      keepIntegrationIds: keep,
+      provider: this.provider.key,
+      providerChangeId: null,
+      effectiveAt: null,
+      createdAt: input.at.toISOString(),
+      updatedAt: input.at.toISOString(),
+      appliedAt: null,
+    }
+
+    const claim = await this.repo.claimSubscriptionChange(request)
+    if (claim.outcome === 'OPEN_CONFLICT')
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+    if (claim.request.requestFingerprint !== requestFingerprint)
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT')
+    if (claim.outcome === 'EXISTING' && claim.request.status !== 'REQUESTED')
+      return changeResult(claim.request)
+    return this.openProviderSubscriptionChange(claim.request, current.subscription, input.at)
+  }
+
+  private async openProviderSubscriptionChange(
+    request: SubscriptionChangeRequest,
+    subscription: Subscription,
+    at: Date,
+  ): Promise<SubscriptionChangeResult> {
+    if (request.provider !== this.provider.key || !subscription.providerSubscriptionId)
+      throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
+
+    let providerResult: Awaited<ReturnType<PaymentProvider['changeSubscription']>>
+    try {
+      // Provider adapters must make this idempotent by changeRequestId. A REQUESTED row can
+      // therefore recover after a crash between the provider response and our durable update.
+      providerResult = await this.provider.changeSubscription({
+        changeRequestId: request.id,
+        providerSubscriptionId: subscription.providerSubscriptionId,
+        mode: request.mode,
+        currentPeriodEnd: subscription.currentPeriodEnd,
+        target: {
+          planId: request.targetPlanId,
+          planPriceId: request.targetPlanPriceId,
+          crmAddonPriceId: request.targetAddonPriceId,
+          extraCrmSlots: request.targetExtraCrmSlots,
+          totalCrmSlots: request.targetTotalCrmSlots,
+        },
+        keepIntegrationIds: request.keepIntegrationIds,
+      })
+      if (!providerResult.providerChangeId.trim())
+        throw new PaymentValidationError('INVALID_PROVIDER_EVENT')
+      if (providerResult.effectiveAt !== null) providerTimestamp(providerResult.effectiveAt)
+      if (
+        request.mode === 'NEXT_PERIOD' &&
+        subscription.currentPeriodEnd !== null &&
+        providerResult.effectiveAt !== null &&
+        providerTimestamp(providerResult.effectiveAt) <
+          providerTimestamp(subscription.currentPeriodEnd)
+      )
+        throw new PaymentValidationError('INVALID_PROVIDER_EVENT')
+    } catch (error) {
+      await this.repo.saveSubscriptionChange({
+        ...request,
+        status: 'FAILED',
+        updatedAt: at.toISOString(),
+      })
+      throw error
+    }
+
+    const accepted: SubscriptionChangeRequest = {
+      ...request,
+      status: 'PROVIDER_ACCEPTED',
+      providerChangeId: providerResult.providerChangeId,
+      effectiveAt:
+        providerResult.effectiveAt ??
+        (request.mode === 'IMMEDIATE' ? at.toISOString() : subscription.currentPeriodEnd),
+      updatedAt: at.toISOString(),
+    }
+    // Persistence failure intentionally leaves REQUESTED durable. Same Idempotency-Key retries
+    // the same provider changeRequestId instead of minting a second commercial operation.
+    await this.repo.saveSubscriptionChange(accepted)
+    return changeResult(accepted)
+  }
+
   async scheduleCancellation(workspaceId: string, at: Date): Promise<Subscription> {
     if (!this.provider.configured) throw new PaymentProviderUnconfiguredError()
+    if (await this.repo.getPendingSubscriptionChange(workspaceId))
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
     const current = (await this.billing.workspaceState(workspaceId)).subscription
     if (!current?.providerSubscriptionId || current.status !== 'ACTIVE')
       throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
@@ -372,6 +607,8 @@ export class PaymentService {
     if (event.type === 'payment.succeeded') return this.applyPaymentSucceeded(event, at)
     if (event.type === 'payment.failed') return this.applyPaymentFailed(event, at)
     if (event.type === 'payment.refunded') return this.applyRefund(event, at)
+    if (event.type === 'subscription.configuration_changed')
+      return this.applySubscriptionConfigurationChanged(event, at)
 
     const current = (await this.billing.workspaceState(event.workspaceId)).subscription
     if (!current || current.providerSubscriptionId !== event.providerSubscriptionId)
@@ -390,6 +627,75 @@ export class PaymentService {
         : {}),
       providerStateUpdatedAt: event.occurredAt,
       at,
+    })
+  }
+
+  private async applySubscriptionConfigurationChanged(
+    event: Extract<PaymentProviderEvent, { type: 'subscription.configuration_changed' }>,
+    at: Date,
+  ): Promise<void> {
+    assertProviderPeriod(event.currentPeriodStart, event.currentPeriodEnd)
+    const request = await this.repo.getSubscriptionChange(event.workspaceId, event.changeRequestId)
+    if (!request) throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_FOUND')
+
+    if (
+      request.provider !== this.provider.key ||
+      request.targetPlanId !== event.planId ||
+      request.targetPlanPriceId !== event.planPriceId ||
+      request.targetAddonPriceId !== event.crmAddonPriceId ||
+      request.targetExtraCrmSlots !== event.extraCrmSlots
+    )
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_MISMATCH')
+
+    const state = await this.billing.workspaceState(event.workspaceId)
+    const current = state.subscription
+    if (!current || current.providerSubscriptionId !== event.providerSubscriptionId)
+      throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
+    if (providerEventIsStale(current, event.occurredAt)) return
+
+    if (request.status === 'APPLIED') return
+    if (request.status !== 'PROVIDER_ACCEPTED')
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+    if (
+      request.mode === 'NEXT_PERIOD' &&
+      (request.effectiveAt === null ||
+        providerTimestamp(event.currentPeriodStart) < providerTimestamp(request.effectiveAt))
+    )
+      throw new PaymentConflictError('SUBSCRIPTION_CHANGE_NOT_ALLOWED')
+
+    const activated = await this.billing.activatePaidSubscription({
+      workspaceId: event.workspaceId,
+      planId: request.targetPlanId,
+      planPriceId: request.targetPlanPriceId,
+      crmAddonPriceId: request.targetAddonPriceId,
+      extraCrmSlots: request.targetExtraCrmSlots,
+      providerCustomerId: current.providerCustomerId,
+      providerSubscriptionId: current.providerSubscriptionId,
+      providerStateUpdatedAt: event.occurredAt,
+      currentPeriodStart: event.currentPeriodStart,
+      currentPeriodEnd: event.currentPeriodEnd,
+      at,
+    })
+    await this.writeCommercialEntitlements({
+      workspaceId: event.workspaceId,
+      subscriptionId: activated.subscription.id,
+      crmItemId: activated.crmItem.id,
+      totalCrmSlots: activated.crmItem.quantity,
+      startsAt: event.currentPeriodStart,
+      endsAt: event.currentPeriodEnd,
+      createdAt: at.toISOString(),
+    })
+    if (request.keepIntegrationIds.length > 0) {
+      if (!this.hooks.applyCrmSelection)
+        throw new Error('CRM downgrade application hook is not configured')
+      await this.hooks.applyCrmSelection(event.workspaceId, request.keepIntegrationIds)
+    }
+    await this.repo.saveSubscriptionChange({
+      ...request,
+      status: 'APPLIED',
+      effectiveAt: request.effectiveAt ?? event.occurredAt,
+      appliedAt: event.occurredAt,
+      updatedAt: at.toISOString(),
     })
   }
 
@@ -685,6 +991,8 @@ export function memoryPaymentRepository(): PaymentRepository {
   const checkoutKeys = new Map<string, string>()
   const payments = new Map<string, Payment>()
   const paymentAttempts = new Map<string, PaymentAttempt>()
+  const subscriptionChanges = new Map<string, SubscriptionChangeRequest>()
+  const subscriptionChangeKeys = new Map<string, string>()
   const webhooks = new Map<string, PaymentWebhookEvent>()
 
   return {
@@ -744,6 +1052,52 @@ export function memoryPaymentRepository(): PaymentRepository {
         (candidate) => `${candidate.provider}:${candidate.providerAttemptId}` === key,
       )
       paymentAttempts.set(existing?.id ?? attempt.id, structuredClone({ ...attempt, id: existing?.id ?? attempt.id }))
+    },
+    async claimSubscriptionChange(request) {
+      const key = `${request.workspaceId}:${request.idempotencyKey}`
+      const existingId = subscriptionChangeKeys.get(key)
+      if (existingId)
+        return {
+          outcome: 'EXISTING',
+          request: structuredClone(subscriptionChanges.get(existingId)!),
+        }
+
+      const open = [...subscriptionChanges.values()].find(
+        (candidate) =>
+          candidate.workspaceId === request.workspaceId &&
+          (candidate.status === 'REQUESTED' || candidate.status === 'PROVIDER_ACCEPTED'),
+      )
+      if (open)
+        return {
+          outcome: 'OPEN_CONFLICT',
+          request: structuredClone(open),
+        }
+
+      subscriptionChangeKeys.set(key, request.id)
+      subscriptionChanges.set(request.id, structuredClone(request))
+      return { outcome: 'CREATED', request: structuredClone(request) }
+    },
+    async saveSubscriptionChange(request) {
+      subscriptionChanges.set(request.id, structuredClone(request))
+    },
+    async getSubscriptionChange(workspaceId, changeRequestId) {
+      const request = subscriptionChanges.get(changeRequestId)
+      return request?.workspaceId === workspaceId ? structuredClone(request) : null
+    },
+    async getSubscriptionChangeByIdempotencyKey(workspaceId, idempotencyKey) {
+      const id = subscriptionChangeKeys.get(`${workspaceId}:${idempotencyKey}`)
+      const request = id ? subscriptionChanges.get(id) : undefined
+      return request ? structuredClone(request) : null
+    },
+    async getPendingSubscriptionChange(workspaceId) {
+      const pending = [...subscriptionChanges.values()]
+        .filter(
+          (request) =>
+            request.workspaceId === workspaceId &&
+            (request.status === 'REQUESTED' || request.status === 'PROVIDER_ACCEPTED'),
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+      return pending ? structuredClone(pending) : null
     },
     async claimWebhookEvent(event) {
       const key = `${event.provider}:${event.providerEventId}`
