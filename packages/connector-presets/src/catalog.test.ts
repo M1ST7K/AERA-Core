@@ -8,6 +8,7 @@ import { createRawEnvelope, type NormalizedEnvelope } from '@aera/connector-sdk'
 import { describe, expect, it } from 'vitest'
 import {
   buildGenericEvent,
+  compileOAuthPreset,
   presetCatalog,
   PRESETS,
   presetById,
@@ -387,5 +388,41 @@ describe('catalog', () => {
     if (process.env['UPDATE_CATALOG'] === '1')
       writeFileSync(file, `${JSON.stringify(presetCatalog(), null, 2)}\n`)
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(presetCatalog())
+  })
+})
+
+describe('direct key links', () => {
+  it('are HTTPS, use only the preset fields as placeholders and come with steps', () => {
+    const withLinks = PRESETS.filter((p) => p.keyUrl)
+    expect(withLinks.map((p) => p.id).sort()).toEqual([
+      'cloudpayments',
+      'pipedrive',
+      'stripe',
+      'yookassa',
+    ])
+    for (const preset of withLinks) {
+      const filled = preset.keyUrl!.replace(/\{\{([a-zA-Z]+)\}\}/g, (_m, key: string) => {
+        expect(preset.fields.map((f) => f.key)).toContain(key)
+        return 'example.test'
+      })
+      expect(new URL(filled).protocol).toBe('https:')
+      expect(preset.keySteps?.ru && preset.keySteps.en).toBeTruthy()
+    }
+  })
+
+  it('are exposed only where known', () => {
+    expect(publicPreset(presetById('stripe')!, 'en')).toMatchObject({
+      keyUrl: 'https://dashboard.stripe.com/apikeys',
+      keySteps: expect.stringContaining('restricted key'),
+    })
+    expect(publicPreset(presetById('ozon')!, 'ru')).not.toHaveProperty('keyUrl')
+  })
+
+  it('compiles the Bitrix24 template on OAuth without asking for the webhook', () => {
+    const compiled = compileOAuthPreset(presetById('bitrix24')!, { portal: 'acme.bitrix24.ru' })
+    expect(compiled.config.auth).toEqual({ kind: 'oauth2', client: 'bitrix24', paramName: 'auth' })
+    expect(compiled.config.baseUrl).toBe('https://acme.bitrix24.ru/rest')
+    expect(compiled.secrets).toEqual({})
+    expect(() => compileOAuthPreset(presetById('stripe')!, {})).toThrow()
   })
 })

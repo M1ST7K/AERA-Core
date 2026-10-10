@@ -68,6 +68,13 @@ type PresetBase = {
   fields: PresetField[]
   /** Known limits of the integration, shown to the customer. */
   notes?: Localized
+  /**
+   * Direct link to the page where the key is issued, only when the provider's official docs
+   * name that page. May contain `{{field}}` placeholders of this preset's fields.
+   */
+  keyUrl?: string
+  /** Short path to the key on that page, from the same docs. */
+  keySteps?: Localized
 }
 
 export type NativePreset = PresetBase & { method: 'native'; connectorKey: string }
@@ -75,6 +82,12 @@ export type NativePreset = PresetBase & { method: 'native'; connectorKey: string
 export type ApiPreset = PresetBase & {
   method: 'api'
   build: (values: FieldValues) => RestTemplate
+  /**
+   * The same template authenticated by OAuth consent instead of a pasted secret: `client` names
+   * the server-configured OAuth application, `paramName` the query parameter for the token
+   * (Bearer header when absent). Secret fields are not asked for in this mode.
+   */
+  oauth?: { client: string; paramName?: string }
   /**
    * Values read from the system with the customer's credentials before building, for ids the
    * customer cannot easily find (e.g. the organization URI). One authenticated GET.

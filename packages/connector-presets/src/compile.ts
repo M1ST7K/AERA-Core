@@ -138,6 +138,29 @@ export function compilePreset(preset: Preset, raw: unknown): CompiledApiPreset {
   }
 }
 
+/**
+ * The preset's template on the provider-neutral `oauth2` auth kind: tokens come from the
+ * OAuth consent flow (vault), not from customer input, so secret fields are not read.
+ */
+export function compileOAuthPreset(preset: Preset, raw: unknown): CompiledApiPreset {
+  if (preset.method !== 'api' || !preset.oauth)
+    throw new PresetError({ preset: 'OAUTH_NOT_SUPPORTED' })
+  const { client, paramName } = preset.oauth
+  const plain: Preset = { ...preset, fields: preset.fields.filter((f) => !f.secret) }
+  const compiled = compilePreset(
+    {
+      ...plain,
+      method: 'api',
+      build: (values) => ({
+        ...preset.build(values),
+        auth: { kind: 'oauth2', client, ...(paramName ? { paramName } : {}) },
+      }),
+    } as Preset,
+    raw,
+  )
+  return { ...compiled, secrets: {} }
+}
+
 const prefixed = (prefix: string, errors: Record<string, string>) =>
   Object.fromEntries(Object.entries(errors).map(([k, v]) => [`${prefix}.${k}`, v]))
 
@@ -268,6 +291,8 @@ export function publicPreset(preset: Preset, locale: 'ru' | 'en') {
     docsUrl: preset.docsUrl,
     reads: preset.reads[locale],
     notes: preset.notes?.[locale] ?? null,
+    ...(preset.keyUrl ? { keyUrl: preset.keyUrl } : {}),
+    ...(preset.keySteps ? { keySteps: preset.keySteps[locale] } : {}),
     fields: preset.fields.map(field),
     integrators:
       preset.method === 'integrator'

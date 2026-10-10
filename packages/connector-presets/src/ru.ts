@@ -81,6 +81,8 @@ const bitrix24: ApiPreset = {
       ),
     ),
   ],
+  // OAuth apps call REST with the token in the `auth` parameter (apidocs.bitrix24.ru/settings/oauth).
+  oauth: { client: 'bitrix24', paramName: 'auth' },
   build: (v) => {
     const list = (key: string, entityType: string, path: string) => ({
       key,
@@ -955,6 +957,12 @@ const yookassa: ApiPreset = {
   region: 'ru',
   method: 'api',
   docsUrl: 'https://yookassa.ru/developers/api#get_payments_list',
+  // yookassa.ru/developers/using-api/interaction-format names this page for the secret key.
+  keyUrl: 'https://yookassa.ru/my/merchant/integration/api-keys',
+  keySteps: L(
+    'Интеграция → Ключи API: секретный ключ. shopId — в разделе Настройки → Магазин.',
+    'Integration → API keys: the secret key. The shopId is under Settings → Shop.',
+  ),
   reads: L(
     'Платежи (успешные — как подтверждённые) и возвраты.',
     'Payments (succeeded ones as confirmed) and refunds.',
@@ -1025,6 +1033,13 @@ const cloudpayments: ApiPreset = {
   region: 'ru',
   method: 'api',
   docsUrl: 'https://developers.cloudpayments.ru/#vygruzka-spiska-tranzaktsiy-za-proizvolnyy-period',
+  // developers.cloudpayments.ru: the back office is merchant.cloudpayments.ru; Public ID and
+  // API Secret are in the site settings there.
+  keyUrl: 'https://merchant.cloudpayments.ru',
+  keySteps: L(
+    'Личный кабинет → настройки сайта: Public ID и пароль для API (API Secret).',
+    'Back office → site settings: Public ID and API password (API Secret).',
+  ),
   reads: L(
     'Транзакции за период: завершённые оплаты как подтверждённые платежи.',
     'Transactions for a period: completed charges as confirmed payments.',

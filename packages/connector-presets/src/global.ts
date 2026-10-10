@@ -83,6 +83,12 @@ const pipedrive: ApiPreset = {
   region: 'global',
   method: 'api',
   docsUrl: 'https://developers.pipedrive.com/docs/api/v1/Deals#getDeals',
+  // pipedrive.readme.io/docs/how-to-find-the-api-token links this page.
+  keyUrl: 'https://app.pipedrive.com/settings/api',
+  keySteps: L(
+    'Personal preferences → API: Your personal API token.',
+    'Personal preferences → API: Your personal API token.',
+  ),
   reads: L(
     'Сделки (сумма, валюта, статус) и персоны.',
     'Deals (value, currency, status) and persons.',
@@ -1080,6 +1086,12 @@ const stripe: ApiPreset = {
   region: 'global',
   method: 'api',
   docsUrl: 'https://docs.stripe.com/api/charges/list',
+  // docs.stripe.com/keys: keys are created on the Dashboard API keys page.
+  keyUrl: 'https://dashboard.stripe.com/apikeys',
+  keySteps: L(
+    'API keys → Create restricted key: Charges, Refunds, Customers — Read.',
+    'API keys → Create restricted key: Charges, Refunds, Customers — Read.',
+  ),
   reads: L(
     'Платежи (успешные — как подтверждённые), возвраты и клиентов.',
     'Charges (succeeded ones as confirmed), refunds and customers.',
