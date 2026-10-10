@@ -4549,3 +4549,107 @@ button.source-type:not(:disabled):hover {
     display: none;
   }
 }
+
+/* Integration catalog (PresetPicker). */
+.source-type--catalog::before {
+  content: '50';
+}
+
+.preset-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.preset-group + .preset-group {
+  margin-top: 20px;
+}
+
+.preset-group h3,
+.preset-instructions h3 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--aera-muted);
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.preset-card {
+  font: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--aera-border);
+  border-radius: var(--aera-radius);
+  background: var(--aera-surface);
+  cursor: pointer;
+}
+
+.preset-card:hover,
+.preset-card:focus-visible {
+  border-color: var(--aera-accent);
+}
+
+.preset-card__head,
+.preset-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.preset-meta {
+  justify-content: flex-start;
+  margin-bottom: 12px;
+}
+
+.preset-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f4f2ee;
+  color: var(--aera-muted);
+  white-space: nowrap;
+}
+
+.preset-badge--native {
+  background: #fff1e0;
+  color: var(--aera-accent);
+}
+
+.preset-instructions {
+  margin-top: 16px;
+}
+
+.preset-instructions ol {
+  padding-left: 20px;
+  line-height: 1.5;
+}
+
+.preset-platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.preset-event pre {
+  overflow-x: auto;
+  padding: 12px;
+  border-radius: 10px;
+  background: #f7f5f1;
+  font-size: 12px;
+}

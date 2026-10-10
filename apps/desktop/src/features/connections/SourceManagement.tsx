@@ -49,7 +49,12 @@ export function SourceManagement({
   const navigate = useNavigate()
   const [displayName, setDisplayName] = useState(connection.displayName)
   const [baseUrl, setBaseUrl] = useState(source.baseUrl)
-  const [authKind, setAuthKind] = useState<RestAuthDto['kind']>(source.authKind)
+  // Catalog-built sources (other auth kinds) are not edited here; see ConnectionDetail.
+  const [authKind, setAuthKind] = useState<RestAuthDto['kind']>(
+    source.authKind === 'api_key_header' || source.authKind === 'basic'
+      ? source.authKind
+      : 'bearer',
+  )
   const [headerName, setHeaderName] = useState(source.headerName ?? 'X-Api-Key')
   const [resources, setResources] = useState<RestResourceDto[]>(() => source.resources)
   const [headersText, setHeadersText] = useState('')

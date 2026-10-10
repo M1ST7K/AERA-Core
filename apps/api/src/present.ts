@@ -190,6 +190,7 @@ export function sourceDescription(connection: Connection): ConnectionDetailDto['
     baseUrl: config['baseUrl'],
     authKind: (auth.kind ?? 'bearer') as NonNullable<ConnectionDetailDto['source']>['authKind'],
     headerName: auth.headerName ?? null,
+    template: typeof config['template'] === 'string' ? config['template'] : null,
     staticHeaderNames: Object.keys((config['staticHeaders'] ?? {}) as Record<string, string>),
     resources: resourcesOf(connection),
   }

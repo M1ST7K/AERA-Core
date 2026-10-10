@@ -164,15 +164,16 @@ export type ConnectionDto = {
 }
 
 export type RestAuthDto =
-  | { kind: 'bearer' }
-  | { kind: 'api_key_header'; headerName: string }
-  | { kind: 'basic'; passwordOptional?: true }
-  /** Kinds below are produced by catalog presets; the hand-built wizard offers the three above. */
-  | { kind: 'header_template'; headerName: string; template: string }
-  | { kind: 'query_param'; paramName: string }
-  | { kind: 'path_secret' }
-  | { kind: 'body_template'; fields: Array<keyof RestSecretsDto> }
-  | { kind: 'token_exchange'; headerName: string }
+  { kind: 'bearer' } | { kind: 'api_key_header'; headerName: string } | { kind: 'basic' }
+
+/** Every strategy a stored source may use; catalog presets add the kinds after `basic`. */
+export type RestAuthKindDto =
+  | RestAuthDto['kind']
+  | 'header_template'
+  | 'query_param'
+  | 'path_secret'
+  | 'body_template'
+  | 'token_exchange'
 
 /** Sent to the API only; never returned and never stored on the desktop. */
 export type RestSecretsDto = {
@@ -353,8 +354,10 @@ export type ConnectionDetailDto = {
   connection: ConnectionDto
   source: {
     baseUrl: string
-    authKind: RestAuthDto['kind']
+    authKind: RestAuthKindDto
     headerName: string | null
+    /** Catalog preset the source was built from; such sources are managed by the preset. */
+    template: string | null
     staticHeaderNames: string[]
     resources: RestResourceDto[]
   } | null

@@ -17,13 +17,14 @@ import type {
 } from '@aera/contracts'
 import { MAPPABLE_STATES, type CanonicalType, type OutcomeState } from '@aera/domain'
 import { Card, useI18n } from '@aera/ui'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { api } from '../../api'
 import { useConnection, useConnections } from '../../queries'
 import { useWorkspace } from '../../state'
 import { PageHeader, SyncStateBadge } from '../../pages/common'
 import { Field, FieldError } from '../../pages/form'
+import { PresetPicker } from './PresetPicker'
 
 export const ENTITY_TYPES = [
   'customer',
@@ -57,7 +58,8 @@ const RELATION_TARGET: Record<'customer' | 'lead' | 'outcome', (t: string) => bo
   outcome: (t) => OUTCOME_TYPES.has(t),
 }
 
-type Step = 'type' | 'connection' | 'resources' | 'mapping' | 'statuses' | 'review' | 'progress'
+type Step =
+  'type' | 'catalog' | 'connection' | 'resources' | 'mapping' | 'statuses' | 'review' | 'progress'
 const STEPS: Step[] = [
   'type',
   'connection',
@@ -196,6 +198,7 @@ export function SourceWizardPage() {
   const { t } = useI18n()
   const { workspace } = useWorkspace()
   const connections = useConnections()
+  const navigate = useNavigate()
   const [step, setStep] = useState<Step>('type')
   const [displayName, setDisplayName] = useState('')
   const [baseUrl, setBaseUrl] = useState('https://')
@@ -371,7 +374,7 @@ export function SourceWizardPage() {
   return (
     <div className="page wizard">
       {header}
-      <Stepper step={step} />
+      {step !== 'catalog' && <Stepper step={step} />}
       {errors['_'] && (
         <div className="form-error" role="alert">
           {t(errors['_'])}
@@ -390,13 +393,32 @@ export function SourceWizardPage() {
             <strong>{t('wizard.type.rest')}</strong>
             <span className="aera-muted">{t('wizard.type.restBody')}</span>
           </button>
-          <div className="source-type is-disabled" aria-disabled="true">
-            <strong>{t('wizard.type.official')}</strong>
-            <span className="aera-muted">{t('wizard.type.officialBody')}</span>
-            <span className="badge">{t('wizard.comingLater')}</span>
-          </div>
+          <button
+            type="button"
+            className="source-type source-type--catalog"
+            onClick={() => setStep('catalog')}
+            disabled={slotsFull}
+            data-testid="source-type-catalog"
+          >
+            <strong>{t('wizard.type.catalog')}</strong>
+            <span className="aera-muted">{t('wizard.type.catalogBody')}</span>
+          </button>
           {slotsFull && <p className="form-error">{t('integrations.slotsFull')}</p>}
         </div>
+      )}
+
+      {step === 'catalog' && (
+        <PresetPicker
+          onActivated={(result) => {
+            setActivated(result)
+            setStep('progress')
+            void connections.refetch()
+          }}
+          onClose={() => {
+            void connections.refetch()
+            void navigate({ to: '/integrations' })
+          }}
+        />
       )}
 
       {step === 'connection' && (

@@ -456,7 +456,11 @@ export function ConnectionDetailPage() {
                     <h2>{t('detail.source')}</h2>
                   </div>
                 </div>
-                <SourceManagement connection={c} source={d.source} />
+                {d.source.template === null ? (
+                  <SourceManagement connection={c} source={d.source} />
+                ) : (
+                  <p className="aera-muted note">{t('presets.managedByCatalog')}</p>
+                )}
               </section>
             )}
 
