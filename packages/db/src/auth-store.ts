@@ -225,7 +225,9 @@ export class DrizzleAuthStore implements AuthStore {
       const [challenge] = await tx
         .select({ userId: passwordResetState.userId })
         .from(passwordResetState)
-        .where(and(eq(passwordResetState.tokenHash, tokenHash), gt(passwordResetState.expiresAt, at)))
+        .where(
+          and(eq(passwordResetState.tokenHash, tokenHash), gt(passwordResetState.expiresAt, at)),
+        )
         .limit(1)
       if (!challenge) return undefined
 
