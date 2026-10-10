@@ -180,8 +180,12 @@ function newVerificationToken(email: string, createdAt: string): string {
 type NormalizedSessionContext = Required<AuthSessionContext>
 
 function cleanMetadata(value: string | undefined, max: number): string {
-  return (value ?? '')
-    .replace(/[\u0000-\u001f\u007f]/g, '')
+  return [...(value ?? '')]
+    .filter((character) => {
+      const code = character.charCodeAt(0)
+      return code >= 32 && code !== 127
+    })
+    .join('')
     .trim()
     .slice(0, max)
 }
@@ -245,9 +249,7 @@ export class AuthService {
       email: input.email,
       password: input.password,
       displayName: input.displayName,
-      legalConsent: input.legalConsent
-        ? { ...input.legalConsent, client: ctx.client }
-        : undefined,
+      legalConsent: input.legalConsent ? { ...input.legalConsent, client: ctx.client } : undefined,
     })
     await this.sendVerification(user, false)
     // Compatibility bridge for existing clients: with a real mailer this is a pending session,
@@ -296,10 +298,7 @@ export class AuthService {
     return { user, session: await this.issueSession(user.id, context) }
   }
 
-  async issueSession(
-    userId: string,
-    context: string | AuthSessionContext,
-  ): Promise<IssuedSession> {
+  async issueSession(userId: string, context: string | AuthSessionContext): Promise<IssuedSession> {
     const user = await this.store.getUser(userId)
     // Missing users are allowed only for internal synthetic/demo principals, matching the legacy
     // contract. Real password users always have a row, and an existing unverified row is blocked.
