@@ -41,6 +41,7 @@ export default tseslint.config(
       '**/coverage/**',
       '.local/**',
       'artifacts/**',
+      'brag-output*/**',
       'apps/desktop/src-tauri/**',
       'packages/db/migrations/**',
       // Vendored Telegram Mini App SDK, served byte-for-byte.

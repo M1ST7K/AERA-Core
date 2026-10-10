@@ -31,6 +31,8 @@ test('repository root contains only owned entries', () => {
     '.vscode',
     '.local',
     'artifacts',
+    // Local, git-ignored output of the vendored brag-slim skill (launch videos).
+    'brag-output',
     'node_modules',
     'apps',
     'packages',
