@@ -83,6 +83,7 @@ type AttributesFor<T extends CanonicalType> = T extends 'customer'
             ? Partial<
                 Pick<
                   MarketingPerformanceEntity,
+                  | 'eventType'
                   | 'periodStart'
                   | 'periodEnd'
                   | 'campaignId'
