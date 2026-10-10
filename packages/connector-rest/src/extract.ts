@@ -97,7 +97,8 @@ export function extractRecord(
   }
   if (map.amount) {
     const raw = readPath(record, map.amount.path)
-    if (raw !== undefined && raw !== null) {
+    // An empty value is unknown, never zero.
+    if (raw !== undefined && raw !== null && !(typeof raw === 'string' && raw.trim() === '')) {
       const minor = currency ? toMinorUnits(raw, map.amount.unit, currency) : undefined
       if (!currency) invalid.push('currency_missing')
       else if (minor === undefined) invalid.push('amount')

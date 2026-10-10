@@ -89,6 +89,16 @@ function placeholderValue(template: JsonTemplate | undefined, sent: unknown, nam
   return found
 }
 
+/** Every constant leaf of the template equals the sent body: tells POST resources apart. */
+function bodyMatches(template: JsonTemplate, sent: unknown): boolean {
+  if (typeof template === 'string') return /\{\{/.test(template) || template === sent
+  if (template === null || typeof template !== 'object') return template === sent
+  if (sent === null || typeof sent !== 'object') return false
+  return Object.entries(template).every(([k, t]) =>
+    bodyMatches(t, (sent as Record<string, unknown>)[k]),
+  )
+}
+
 function emulator(config: RestConfig, fixture: Fixture) {
   const seen: Seen[] = []
   const base = new URL(config.baseUrl).pathname.replace(/\/$/, '')
@@ -116,7 +126,10 @@ function emulator(config: RestConfig, fixture: Fixture) {
     }
     const path = decodeURIComponent(request.url.pathname)
     const resource = config.resources.find(
-      (r) => path.endsWith(decodeURIComponent(r.path)) && (r.method ?? 'GET') === req.method,
+      (r) =>
+        path.endsWith(decodeURIComponent(r.path)) &&
+        (r.method ?? 'GET') === req.method &&
+        (!r.body || bodyMatches(r.body, req.body)),
     )
     if (!resource) return { status: 404, headers: {}, body: null, bytes: 0, durationMs: 1 }
     return ok(page(resource, req))

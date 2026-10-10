@@ -1,5 +1,6 @@
 import type { GenericEvent } from '@aera/connector-generic-webhook'
 import {
+  createRestClient,
   parseFieldMaps,
   parseRestConfig,
   parseRestSecrets,
@@ -7,6 +8,7 @@ import {
   readPath,
   scalarString,
   type RestConfig,
+  type RestConnectorOptions,
   type RestSecrets,
 } from '@aera/connector-rest'
 import type { EntityFieldMap, MappingProfile } from '@aera/domain'
@@ -36,6 +38,7 @@ const MAX_VALUE = 4_096
 export function readPresetValues(
   preset: Preset,
   raw: unknown,
+  options: { beforeDiscovery?: boolean } = {},
 ): { values: Record<string, string>; secrets: RestSecrets } {
   const input = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<
     string,
@@ -61,6 +64,13 @@ export function readPresetValues(
     else if (field.secret) secrets[field.secret] = value
     else values[field.key] = value
   }
+  if (preset.method === 'api' && !options.beforeDiscovery)
+    for (const key of Object.keys(preset.discover?.values ?? {})) {
+      const given = input[key]
+      if (typeof given === 'string' && given.length <= 512 && /^[\x21-\x7e]+$/.test(given))
+        values[key] = given
+      else errors[key] = 'NOT_DISCOVERED'
+    }
   if (Object.keys(errors).length > 0) throw new PresetError(errors)
   return { values, secrets }
 }
@@ -70,6 +80,40 @@ export type CompiledApiPreset = {
   secrets: RestSecrets
   fieldMaps: Record<string, EntityFieldMap>
   statusMaps: MappingProfile['statusMaps']
+}
+
+/**
+ * Runs the preset's discovery request (if any) and returns the input extended with the
+ * discovered values. Discovered values never override what the customer entered.
+ */
+export async function discoverPresetValues(
+  preset: Preset,
+  raw: unknown,
+  options: Omit<RestConnectorOptions, 'config' | 'capabilities'>,
+): Promise<Record<string, unknown>> {
+  const input = { ...((raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>) }
+  if (preset.method !== 'api' || !preset.discover) return input
+  const { secrets } = readPresetValues(preset, input, { beforeDiscovery: true })
+  const config = parseRestConfig({
+    baseUrl: preset.discover.baseUrl,
+    auth: preset.discover.auth,
+    resources: [
+      { key: 'discover', entityType: 'customer', path: preset.discover.path, idPath: 'id' },
+    ],
+  })
+  if (!config.ok) throw new PresetError(prefixed('discover', config.errors))
+  const client = createRestClient({ ...options, config: config.value })
+  const response = await client.request(
+    config.value.resources[0]!,
+    secrets as Record<string, string>,
+    null,
+  )
+  for (const [key, path] of Object.entries(preset.discover.values)) {
+    const value = scalarString(readPath(response.body, path))
+    if (!value) throw new PresetError({ [key]: 'NOT_DISCOVERED' })
+    if (input[key] === undefined || input[key] === '') input[key] = value
+  }
+  return input
 }
 
 /** Builds and validates the REST configuration, mapping and vault secrets of an API preset. */

@@ -75,6 +75,16 @@ export type NativePreset = PresetBase & { method: 'native'; connectorKey: string
 export type ApiPreset = PresetBase & {
   method: 'api'
   build: (values: FieldValues) => RestTemplate
+  /**
+   * Values read from the system with the customer's credentials before building, for ids the
+   * customer cannot easily find (e.g. the organization URI). One authenticated GET.
+   */
+  discover?: {
+    baseUrl: string
+    auth: Record<string, unknown>
+    path: string
+    values: Record<string, string>
+  }
 }
 
 /** Where a canonical event field comes from in the record the integration platform delivers. */
