@@ -1,5 +1,8 @@
 import type {
   ApiErrorDto,
+  BillingAccountDto,
+  BillingQuoteDto,
+  CheckoutDto,
   ConnectionsDto,
   DashboardDto,
   DataQualityDto,
@@ -7,6 +10,7 @@ import type {
   HealthDto,
   InsightsDto,
   MeDto,
+  PricingCatalogDto,
   RevenueDto,
   SessionDto,
   SourcesDto,
@@ -96,6 +100,33 @@ export function createApiClient(options: ApiClientOptions) {
     dataQuality: (workspaceId: string) =>
       request<DataQualityDto>(`${ws(workspaceId)}/data-quality`),
     connections: (workspaceId: string) => request<ConnectionsDto>(`${ws(workspaceId)}/connections`),
+    pricing: () => request<PricingCatalogDto>('/pricing'),
+    billing: (workspaceId: string) => request<BillingAccountDto>(`${ws(workspaceId)}/billing`),
+    billingPreview: (workspaceId: string, body: unknown) =>
+      request<BillingQuoteDto>(`${ws(workspaceId)}/billing/preview`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    billingCheckout: (workspaceId: string, body: unknown) =>
+      request<CheckoutDto>(`${ws(workspaceId)}/billing/checkout`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    billingCancel: (workspaceId: string) =>
+      request<BillingAccountDto>(`${ws(workspaceId)}/billing/cancel`, {
+        method: 'POST',
+        body: '{}',
+      }),
+    billingReactivate: (workspaceId: string) =>
+      request<BillingAccountDto>(`${ws(workspaceId)}/billing/reactivate`, {
+        method: 'POST',
+        body: '{}',
+      }),
+    billingStartTrial: (workspaceId: string) =>
+      request<BillingAccountDto>(`${ws(workspaceId)}/billing/start-trial`, {
+        method: 'POST',
+        body: '{}',
+      }),
     syncConnection: (workspaceId: string, connectionId: string) =>
       request<{ jobId: string; state: string }>(
         `${ws(workspaceId)}/connections/${encodeURIComponent(connectionId)}/sync`,

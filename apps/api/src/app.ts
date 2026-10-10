@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import type { BillingService } from '@aera/billing'
 import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tracking'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
   ApiErrorDto,
+  BillingAccountDto,
+  CheckoutDto,
   ConnectionsDto,
   DashboardDto,
   DataQualityDto,
@@ -15,7 +18,7 @@ import type {
   SourcesDto,
   TrackingAcceptedDto,
 } from '@aera/contracts'
-import { roleAllows, type WorkspaceRole } from '@aera/domain'
+import { roleAllows, publicCatalog, type WorkspaceRole } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -33,6 +36,7 @@ import {
   workspaceSummary,
 } from './present'
 import { RateLimiter, SessionStore } from './sessions'
+import { accountDto, mapBillingError, parseCheckout, usageContextFor } from './billing-http'
 
 export const API_BUILD_VERSION = '0.1.0'
 
@@ -85,13 +89,14 @@ export type ApiOptions = {
   onSyncEnqueued?: (workspaceId: string) => void
   now?: () => Date
   sessions?: SessionStore
+  billing?: BillingService
 }
 
 type Env = { Variables: { requestId: string; userId: string } }
 
 class HttpError extends Error {
   constructor(
-    readonly status: 400 | 401 | 403 | 404 | 413 | 429,
+    readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 503,
     readonly code: string,
     readonly messageKey: string,
   ) {
@@ -167,6 +172,13 @@ export function createApp(options: ApiOptions) {
         err.status,
       )
     }
+    const billing = mapBillingError(err)
+    if (billing) {
+      return c.json<ApiErrorDto>(
+        { error: { code: billing.code, messageKey: billing.messageKey, requestId } },
+        billing.status,
+      )
+    }
     console.error(`[api] ${requestId} unhandled`, err instanceof Error ? err.name : 'unknown')
     return c.json<ApiErrorDto>(
       { error: { code: 'INTERNAL', messageKey: 'errors.internal', requestId } },
@@ -229,6 +241,101 @@ export function createApp(options: ApiOptions) {
       uptimeSeconds: Math.round((now().getTime() - startedAt) / 1000),
     }),
   )
+
+  const billing = () => {
+    if (!options.billing) throw new HttpError(503, 'BILLING_UNAVAILABLE', 'billing.unavailable')
+    return options.billing
+  }
+
+  app.get('/pricing', (c) => {
+    const catalog = options.billing?.catalog() ?? publicCatalog()
+    return c.json({
+      ...catalog,
+      providerConfigured: options.billing?.configured ?? false,
+    })
+  })
+
+  app.post('/billing/webhooks', async (c) => {
+    const rawBody = await c.req.text()
+    const headers: Record<string, string | undefined> = {}
+    c.req.raw.headers.forEach((value, key) => (headers[key] = value))
+    await billing().handleWebhook({ headers, rawBody }, now())
+    return c.json({ ok: true })
+  })
+
+  app.get('/workspaces/:workspaceId/billing', async (c) => {
+    const { repo, role } = await access(c)
+    const overview = await billing().overview(
+      repo.workspaceId,
+      now(),
+      await usageContextFor(store, repo.workspaceId),
+    )
+    if (!overview) throw new HttpError(404, 'BILLING_NOT_STARTED', 'billing.notStarted')
+    const dto = accountDto(overview, now())
+    if (role === 'viewer') {
+      return c.json<BillingAccountDto>({
+        ...dto,
+        invoices: [],
+      })
+    }
+    return c.json<BillingAccountDto>(dto)
+  })
+
+  app.post('/workspaces/:workspaceId/billing/start-trial', async (c) => {
+    const { repo } = await access(c, 'admin')
+    await billing().startTrial(repo.workspaceId, c.get('userId'), now())
+    const overview = await billing().overview(
+      repo.workspaceId,
+      now(),
+      await usageContextFor(store, repo.workspaceId),
+    )
+    return c.json(accountDto(overview!, now()), 201)
+  })
+
+  app.post('/workspaces/:workspaceId/billing/preview', async (c) => {
+    const { repo } = await access(c, 'admin')
+    const quote = await billing().preview(
+      repo.workspaceId,
+      parseCheckout(await c.req.json()),
+      now(),
+      await usageContextFor(store, repo.workspaceId),
+    )
+    return c.json(quote)
+  })
+
+  app.post('/workspaces/:workspaceId/billing/checkout', async (c) => {
+    const { repo } = await access(c, 'admin')
+    const session = await billing().checkout(
+      repo.workspaceId,
+      parseCheckout(await c.req.json()),
+      now(),
+      { successUrl: 'aera://billing/success', cancelUrl: 'aera://billing/cancel' },
+      await usageContextFor(store, repo.workspaceId),
+    )
+    return c.json<CheckoutDto>({ id: session.id, url: session.url, quote: session.quote })
+  })
+
+  app.post('/workspaces/:workspaceId/billing/cancel', async (c) => {
+    const { repo } = await access(c, 'admin')
+    await billing().scheduleCancel(repo.workspaceId, c.get('userId'), now())
+    const overview = await billing().overview(
+      repo.workspaceId,
+      now(),
+      await usageContextFor(store, repo.workspaceId),
+    )
+    return c.json(accountDto(overview!, now()))
+  })
+
+  app.post('/workspaces/:workspaceId/billing/reactivate', async (c) => {
+    const { repo } = await access(c, 'admin')
+    await billing().reactivate(repo.workspaceId, c.get('userId'), now())
+    const overview = await billing().overview(
+      repo.workspaceId,
+      now(),
+      await usageContextFor(store, repo.workspaceId),
+    )
+    return c.json(accountDto(overview!, now()))
+  })
 
   app.post('/auth/demo-session', (c) => {
     if (!options.demoUserId) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
@@ -360,6 +467,18 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
     if (!connection.capabilities.polling && !connection.capabilities.incrementalSync) {
       throw new HttpError(400, 'SYNC_NOT_SUPPORTED', 'errors.syncNotSupported')
+    }
+    if (options.billing) {
+      const account = await options.billing.getAccount(repo.workspaceId, now())
+      if (account && !account.exempt) {
+        const overview = await options.billing.overview(
+          repo.workspaceId,
+          now(),
+          await usageContextFor(store, repo.workspaceId),
+        )
+        if (overview && !overview.entitlements.writesAllowed)
+          throw new HttpError(409, 'BILLING_PAUSED', 'billing.paused')
+      }
     }
     const at = now().toISOString()
     // Repeated clicks while a sync is pending return the pending job instead of adding another.

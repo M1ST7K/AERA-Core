@@ -362,3 +362,41 @@ describe('api: tracking intake', () => {
     expect(res.status).toBe(400)
   })
 })
+
+describe('api: billing', () => {
+  it('publishes the approved catalog without a card-required trial', async () => {
+    const res = await ctx.app.request('/v1/pricing')
+    expect(res.status).toBe(200)
+    const catalog = (await res.json()) as {
+      trialDays: number
+      cardRequiredForTrial: boolean
+      plans: Array<{ id: string; monthlyMinor: number | null; recommended: boolean }>
+      providerConfigured: boolean
+    }
+    expect(catalog.trialDays).toBe(7)
+    expect(catalog.cardRequiredForTrial).toBe(false)
+    expect(catalog.providerConfigured).toBe(false)
+    expect(catalog.plans.find((p) => p.id === 'business')).toMatchObject({
+      monthlyMinor: 699_000,
+      recommended: true,
+    })
+    expect(catalog.plans.find((p) => p.id === 'enterprise')?.monthlyMinor).toBeNull()
+  })
+
+  it('shows demo billing as exempt and refuses fake checkout', async () => {
+    const account = await (await get(`/workspaces/${DEMO_WORKSPACE_ID}/billing`)).json()
+    expect(account).toMatchObject({ exempt: true, invoices: [] })
+    const checkout = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/billing/checkout`, {
+      method: 'POST',
+      headers: { ...auth(), 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'subscribe', planId: 'business', interval: 'year' }),
+    })
+    expect(checkout.status).toBe(409)
+    const body = (await checkout.json()) as { error: { messageKey: string } }
+    expect(body.error.messageKey).toBe('billing.demoExempt')
+  })
+
+  it('does not let another workspace read billing', async () => {
+    expect((await get('/workspaces/ws_other/billing')).status).toBe(404)
+  })
+})

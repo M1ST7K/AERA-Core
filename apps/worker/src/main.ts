@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto'
+import { BillingService, unconfiguredBillingProvider } from '@aera/billing'
 import { createServer } from 'node:http'
 import { hostname } from 'node:os'
-import { createPostgresDb, DrizzleTenantStore } from '@aera/db'
+import { createPostgresDb, DrizzleBillingRepository, DrizzleTenantStore } from '@aera/db'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
@@ -20,6 +22,7 @@ const production = environment === 'production'
 
 let store: TenantStore
 let closeDb: (() => Promise<void>) | undefined
+let billing: BillingService | undefined
 
 if (production) {
   const databaseUrl = process.env['DATABASE_URL']
@@ -29,6 +32,10 @@ if (production) {
   const pg = createPostgresDb(databaseUrl)
   closeDb = pg.close
   store = new DrizzleTenantStore(pg.db)
+  billing = new BillingService(new DrizzleBillingRepository(pg.db), unconfiguredBillingProvider, {
+    event: () => randomUUID(),
+    invoice: () => randomUUID(),
+  })
 } else {
   store = new MemoryTenantStore()
 }
@@ -52,7 +59,7 @@ const logFailure = (what: string) => (error: unknown) =>
 setInterval(() => {
   runtime.store
     .listWorkspaceIds()
-    .then((ids) => scheduleDurableSyncs(runtime.store, ids, Date.now(), SYNC_INTERVAL_MS))
+    .then((ids) => scheduleDurableSyncs(runtime.store, ids, Date.now(), SYNC_INTERVAL_MS, billing))
     .catch(logFailure('scheduling'))
 }, 30_000)
 setInterval(() => worker.tick().catch(logFailure('tick')), TICK_MS)

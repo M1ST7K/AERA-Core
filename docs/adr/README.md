@@ -12,5 +12,6 @@
 - [ADR-010: PostgreSQL with workspace-scoped repositories](ADR-010-postgresql-tenancy.md)
 - [ADR-011: Read-only integrations in the MVP](ADR-011-read-only-mvp-integrations.md)
 - [ADR-012: Code signing and updater strategy](ADR-012-updater-signing-strategy.md)
+- [ADR-013: Commercial billing without a fabricated payment processor](ADR-013-commercial-billing.md)
 
 Every major deviation from the blueprint requires a new ADR.

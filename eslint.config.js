@@ -20,6 +20,7 @@ const CORE_PACKAGES = [
   'packages/db',
   'packages/ui',
   'packages/api-client',
+  'packages/billing',
 ]
 
 const connectorImportBan = {

@@ -1,4 +1,6 @@
-import { createPostgresDb, DrizzleTenantStore } from '@aera/db'
+import { randomUUID } from 'node:crypto'
+import { BillingService, memoryBillingRepository, unconfiguredBillingProvider } from '@aera/billing'
+import { DrizzleBillingRepository, createPostgresDb, DrizzleTenantStore } from '@aera/db'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
@@ -10,6 +12,7 @@ import {
   provisionDemoWorkspace,
   runDueSyncJobs,
 } from '@aera/integration-runtime'
+import { emptyBillingAccount } from '@aera/domain'
 import { createApp } from './app'
 import { SessionStore } from './sessions'
 
@@ -51,6 +54,18 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
         console.error('[api] demo sync failed:', error instanceof Error ? error.message : error),
       )
   }
+  const billingRepo = memoryBillingRepository()
+  await billingRepo.saveAccount({
+    ...emptyBillingAccount(DEMO_WORKSPACE_ID, now()),
+    exempt: true,
+    status: 'active',
+    planId: null,
+    interval: null,
+  })
+  const billing = new BillingService(billingRepo, unconfiguredBillingProvider, {
+    event: () => randomUUID(),
+    invoice: () => randomUUID(),
+  })
   const app = createApp({
     runtime,
     now,
@@ -69,6 +84,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     corsOrigins: options.corsOrigins ?? [],
     demoUserId: DEMO_USER_ID,
     onSyncEnqueued,
+    billing,
   })
   return { app, runtime, sessions, dataset, syncIdle: () => drain }
 }
@@ -90,6 +106,11 @@ export async function bootstrapProductionApi(options: {
     now,
   })
   const sessions = new SessionStore(now)
+  const billing = new BillingService(
+    new DrizzleBillingRepository(pg.db),
+    unconfiguredBillingProvider,
+    { event: () => randomUUID(), invoice: () => randomUUID() },
+  )
   const app = createApp({
     runtime,
     now,
@@ -99,6 +120,7 @@ export async function bootstrapProductionApi(options: {
     // persisted; an in-memory map would silently change which sites are accepted on restart.
     trackingSites: new Map(),
     corsOrigins: options.corsOrigins,
+    billing,
   })
   return { app, runtime, sessions, registry, close: pg.close }
 }

@@ -7,12 +7,14 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router'
+import { BillingPage } from './pages/Billing'
 import { CustomersPage } from './pages/Customers'
 import { DataQualityPage } from './pages/DataQuality'
 import { FunnelPage } from './pages/Funnel'
 import { InsightsPage } from './pages/Insights'
 import { IntegrationsPage } from './pages/Integrations'
 import { OverviewPage } from './pages/Overview'
+import { PricingPage } from './pages/Pricing'
 import { RevenuePage } from './pages/Revenue'
 import { SettingsPage } from './pages/Settings'
 import { SourcesPage } from './pages/Sources'
@@ -27,6 +29,8 @@ const NAV = [
   { to: '/insights', key: 'nav.insights' },
   { to: '/data-quality', key: 'nav.dataQuality' },
   { to: '/integrations', key: 'nav.integrations' },
+  { to: '/pricing', key: 'nav.pricing' },
+  { to: '/billing', key: 'nav.billing' },
   { to: '/settings', key: 'nav.settings' },
 ] as const
 
@@ -90,6 +94,8 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute, path: '/insights', component: InsightsPage }),
   createRoute({ getParentRoute, path: '/data-quality', component: DataQualityPage }),
   createRoute({ getParentRoute, path: '/integrations', component: IntegrationsPage }),
+  createRoute({ getParentRoute, path: '/pricing', component: PricingPage }),
+  createRoute({ getParentRoute, path: '/billing', component: BillingPage }),
   createRoute({ getParentRoute, path: '/settings', component: SettingsPage }),
 ])
 

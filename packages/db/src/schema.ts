@@ -414,6 +414,86 @@ export const metricFacts = pgTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.metricKey, t.dimensionsKey, t.dateBucket] })],
 )
 
+export const billingAccounts = pgTable('billing_accounts', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  exempt: boolean('exempt').notNull().default(false),
+  status: text('status').notNull(),
+  planId: text('plan_id'),
+  interval: text('interval'),
+  trialStartedAt: tstz('trial_started_at'),
+  trialEndsAt: tstz('trial_ends_at'),
+  currentPeriodStart: tstz('current_period_start'),
+  currentPeriodEnd: tstz('current_period_end'),
+  cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
+  scheduledPlanId: text('scheduled_plan_id'),
+  scheduledInterval: text('scheduled_interval'),
+  crmPackageId: text('crm_package_id').notNull().default('none'),
+  addons: jsonb('addons').notNull(),
+  scheduledAddons: jsonb('scheduled_addons'),
+  autoTopUp: jsonb('auto_top_up').notNull(),
+  extraAiActions: integer('extra_ai_actions').notNull().default(0),
+  retentionDays: integer('retention_days').notNull().default(30),
+  pastDueSince: tstz('past_due_since'),
+  providerCustomerId: text('provider_customer_id'),
+  providerSubscriptionId: text('provider_subscription_id'),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+})
+
+export const billingUsage = pgTable(
+  'billing_usage',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    periodStart: tstz('period_start').notNull(),
+    periodEnd: tstz('period_end').notNull(),
+    aiActionsUsed: integer('ai_actions_used').notNull().default(0),
+    automationExecutionsUsed: integer('automation_executions_used').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.periodStart] })],
+)
+
+export const billingInvoices = pgTable(
+  'billing_invoices',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    providerInvoiceId: text('provider_invoice_id').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text('currency').notNull(),
+    status: text('status').notNull(),
+    hostedUrl: text('hosted_url'),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('billing_invoices_provider_idx').on(t.workspaceId, t.providerInvoiceId),
+    index('billing_invoices_workspace_idx').on(t.workspaceId),
+  ],
+)
+
+export const billingEvents = pgTable(
+  'billing_events',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    type: text('type').notNull(),
+    at: tstz('at').notNull(),
+    actorId: text('actor_id'),
+    providerEventId: text('provider_event_id'),
+    details: jsonb('details').notNull(),
+  },
+  (t) => [
+    uniqueIndex('billing_events_provider_event_idx').on(t.providerEventId),
+    index('billing_events_workspace_idx').on(t.workspaceId),
+  ],
+)
+
 export const TENANT_TABLES = [
   workspaceMemberships,
   connections,
@@ -429,4 +509,8 @@ export const TENANT_TABLES = [
   syncJobs,
   syncCursors,
   metricFacts,
+  billingAccounts,
+  billingUsage,
+  billingInvoices,
+  billingEvents,
 ] as const

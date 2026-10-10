@@ -38,6 +38,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@aera/billing':
+        specifier: workspace:*
+        version: link:../../packages/billing
       '@aera/connector-aera-tracking':
         specifier: workspace:*
         version: link:../../packages/connector-aera-tracking
@@ -139,12 +142,15 @@ importers:
 
   apps/worker:
     dependencies:
-      '@aera/db':
+      '@aera/billing':
         specifier: workspace:*
-        version: link:../../packages/db
+        version: link:../../packages/billing
       '@aera/connector-sdk':
         specifier: workspace:*
         version: link:../../packages/connector-sdk
+      '@aera/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@aera/domain':
         specifier: workspace:*
         version: link:../../packages/domain
@@ -176,6 +182,12 @@ importers:
       '@aera/identity':
         specifier: workspace:*
         version: link:../identity
+
+  packages/billing:
+    dependencies:
+      '@aera/domain':
+        specifier: workspace:*
+        version: link:../domain
 
   packages/connector-aera-tracking:
     dependencies:
@@ -250,6 +262,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@aera/billing':
+        specifier: workspace:*
+        version: link:../billing
       '@aera/connector-sdk':
         specifier: workspace:*
         version: link:../connector-sdk
