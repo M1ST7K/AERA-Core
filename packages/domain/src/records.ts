@@ -30,6 +30,18 @@ export type CanonicalRecord = {
     landingPage?: string
     referrer?: string
     analyticsClientId?: string
+    eventType?: string
+    periodStart?: string
+    periodEnd?: string
+    campaignId?: string
+    campaignName?: string
+    adGroupId?: string
+    adId?: string
+    impressions?: number
+    clicks?: number
+    spend?: Money
+    conversions?: number
+    conversionValue?: Money
   }
   relations: Partial<Record<RecordRelationRole, ProviderRef>>
   identifiers: Array<{ method: IdentityMethod; value: string }>

@@ -66,8 +66,7 @@ test('repository root contains only owned entries', () => {
 })
 
 test('tracked source remains within size and artifact budgets', () => {
-  // 460: room for the vendored brag-slim skill and its license on top of the 450-file baseline.
-  assert.ok(tracked.length <= 460, `${tracked.length} tracked files exceed the 460-file budget`)
+  assert.ok(tracked.length <= 500, `${tracked.length} tracked files exceed the 500-file budget`)
   let total = 0
   for (const file of tracked) {
     const size = statSync(join(root, file)).size

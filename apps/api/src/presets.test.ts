@@ -115,13 +115,16 @@ describe('api: connector presets', () => {
     expect((await call('GET', '/connector-presets', undefined, false)).status).toBe(401)
     const ru = await call<ConnectorPresetsDto>('GET', '/connector-presets')
     expect(ru.status).toBe(200)
-    expect(ru.body.presets).toHaveLength(50)
+    expect(ru.body.presets).toHaveLength(72)
     const bitrix = ru.body.presets.find((p) => p.id === 'bitrix24')!
     expect(bitrix).toMatchObject({ method: 'api', category: 'crm', region: 'ru' })
     expect(bitrix.fields.find((f) => f.key === 'webhook')).toMatchObject({
       secret: true,
       label: 'Код входящего вебхука',
     })
+    expect(ru.body.presets.find((p) => p.id === 'generic_webhook')?.fields).toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'entityTypes', secret: false })]),
+    )
     expect(ru.text).not.toMatch(/"(resources|fieldMaps|statusMaps|baseUrl)":/)
     const en = await call<ConnectorPresetsDto>('GET', '/connector-presets?locale=en')
     expect(en.body.presets.find((p) => p.id === 'tilda')!.instructions!.steps[0]).toMatch(/^Open/)
@@ -231,7 +234,28 @@ describe('api: connector presets', () => {
       attributes: { expectedValue: { amountMinor: 500_000, currency: 'EUR' } },
     })
     const connection = (await repo.listConnections()).find((c) => c.id === res.body.connection.id)!
-    expect(connection.config).toEqual({ verification: 'token', template: 'salesforce' })
+    expect(connection.kind).toBe('auxiliary')
+    expect(connection.config).toEqual({
+      verification: 'token',
+      template: 'salesforce',
+      entityTypes: ['opportunity'],
+    })
+  })
+
+  it('declares only selected capabilities for the native generic webhook', async () => {
+    const res = await call<ActivatedPresetSourceDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/generic_webhook`,
+      { values: { entityTypes: 'marketing_performance' } },
+    )
+    expect(res.status).toBe(201)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = (await repo.listConnections()).find((c) => c.id === res.body.connection.id)!
+    expect(connection.kind).toBe('auxiliary')
+    expect(connection.capabilities.marketingPerformance).toBe(true)
+    expect(connection.capabilities.leads).toBe(false)
+    expect(connection.capabilities.payments).toBe(false)
+    expect(connection.config).toMatchObject({ entityTypes: ['marketing_performance'] })
   })
 
   it('creates the native amoCRM connection through its own onboarding path', async () => {

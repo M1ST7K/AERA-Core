@@ -3,11 +3,18 @@ import {
   type AuthStore,
   type AuthUser,
   type EmailVerificationChallenge,
+  type PasswordResetChallenge,
   type SessionRotation,
+  type StoredLegalConsent,
   type StoredSession,
 } from '@aera/auth'
-import { and, eq, gt, isNull, type SQL } from 'drizzle-orm'
-import { emailVerificationState } from './auth-schema'
+import { and, desc, eq, gt, isNull, type SQL } from 'drizzle-orm'
+import {
+  authSessionMetadata,
+  emailVerificationState,
+  passwordResetState,
+  registrationLegalConsents,
+} from './auth-schema'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -36,6 +43,10 @@ function toSession(row: typeof s.authSessions.$inferSelect): StoredSession {
   }
 }
 
+function toLegalConsent(row: typeof registrationLegalConsents.$inferSelect): StoredLegalConsent {
+  return { ...row, acceptedAt: iso(row.acceptedAt) }
+}
+
 function isUniqueViolation(error: unknown): boolean {
   for (
     let current: unknown = error;
@@ -51,7 +62,11 @@ function isUniqueViolation(error: unknown): boolean {
 export class DrizzleAuthStore implements AuthStore {
   constructor(private readonly db: AeraDatabase) {}
 
-  async createPasswordUser(user: AuthUser, passwordHash: string): Promise<void> {
+  async createPasswordUser(
+    user: AuthUser,
+    passwordHash: string,
+    legalConsent?: StoredLegalConsent,
+  ): Promise<void> {
     try {
       await this.db.transaction(async (tx) => {
         await tx.insert(s.users).values({
@@ -66,6 +81,7 @@ export class DrizzleAuthStore implements AuthStore {
           userId: user.id,
           verifiedAt: user.emailVerifiedAt ?? null,
         })
+        if (legalConsent) await tx.insert(registrationLegalConsents).values(legalConsent)
       })
     } catch (error) {
       if (isUniqueViolation(error)) throw new EmailTakenError()
@@ -116,6 +132,15 @@ export class DrizzleAuthStore implements AuthStore {
       .where(eq(s.passwordCredentials.userId, userId))
       .limit(1)
     return row?.hash
+  }
+
+  async listLegalConsents(userId: string): Promise<StoredLegalConsent[]> {
+    const rows = await this.db
+      .select()
+      .from(registrationLegalConsents)
+      .where(eq(registrationLegalConsents.userId, userId))
+      .orderBy(registrationLegalConsents.acceptedAt)
+    return rows.map(toLegalConsent)
   }
 
   async putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void> {
@@ -172,13 +197,98 @@ export class DrizzleAuthStore implements AuthStore {
     return this.getUser(rows[0]!.userId)
   }
 
+  async putPasswordResetChallenge(challenge: PasswordResetChallenge): Promise<void> {
+    await this.db
+      .insert(passwordResetState)
+      .values({
+        userId: challenge.userId,
+        tokenHash: challenge.tokenHash,
+        challengeCreatedAt: challenge.createdAt,
+        expiresAt: challenge.expiresAt,
+      })
+      .onConflictDoUpdate({
+        target: passwordResetState.userId,
+        set: {
+          tokenHash: challenge.tokenHash,
+          challengeCreatedAt: challenge.createdAt,
+          expiresAt: challenge.expiresAt,
+        },
+      })
+  }
+
+  async resetPasswordWithChallenge(
+    tokenHash: string,
+    passwordHash: string,
+    at: string,
+  ): Promise<AuthUser | undefined> {
+    const userId = await this.db.transaction(async (tx) => {
+      const [challenge] = await tx
+        .select({ userId: passwordResetState.userId })
+        .from(passwordResetState)
+        .where(
+          and(eq(passwordResetState.tokenHash, tokenHash), gt(passwordResetState.expiresAt, at)),
+        )
+        .limit(1)
+      if (!challenge) return undefined
+
+      const credentials = await tx
+        .update(s.passwordCredentials)
+        .set({ passwordHash })
+        .where(eq(s.passwordCredentials.userId, challenge.userId))
+        .returning({ userId: s.passwordCredentials.userId })
+      if (credentials.length !== 1) return undefined
+
+      await tx.delete(passwordResetState).where(eq(passwordResetState.userId, challenge.userId))
+      await tx
+        .update(s.authSessions)
+        .set({ revokedAt: at, revokedReason: 'password_reset' })
+        .where(and(eq(s.authSessions.userId, challenge.userId), isNull(s.authSessions.revokedAt)))
+      return challenge.userId
+    })
+    return userId ? this.getUser(userId) : undefined
+  }
+
   async insertSession(session: StoredSession): Promise<void> {
-    await this.db.insert(s.authSessions).values(session)
+    const { deviceId, userAgent, ...baseSession } = session
+    await this.db.transaction(async (tx) => {
+      await tx.insert(s.authSessions).values(baseSession)
+      if (deviceId && userAgent)
+        await tx.insert(authSessionMetadata).values({
+          sessionId: session.id,
+          deviceId,
+          userAgent,
+        })
+    })
   }
 
   private async findBy(condition: SQL) {
     const [row] = await this.db.select().from(s.authSessions).where(condition).limit(1)
     return row ? toSession(row) : undefined
+  }
+
+  private async withMetadata(session: StoredSession): Promise<StoredSession> {
+    const [metadata] = await this.db
+      .select()
+      .from(authSessionMetadata)
+      .where(eq(authSessionMetadata.sessionId, session.id))
+      .limit(1)
+    return metadata
+      ? { ...session, deviceId: metadata.deviceId, userAgent: metadata.userAgent }
+      : session
+  }
+
+  async getSession(sessionId: string): Promise<StoredSession | undefined> {
+    const session = await this.findBy(eq(s.authSessions.id, sessionId))
+    return session ? this.withMetadata(session) : undefined
+  }
+
+  async listSessions(userId: string): Promise<StoredSession[]> {
+    const rows = await this.db
+      .select()
+      .from(s.authSessions)
+      .where(eq(s.authSessions.userId, userId))
+      .orderBy(desc(s.authSessions.lastUsedAt))
+    return Promise.all(rows.map((row) => this.withMetadata(toSession(row))))
   }
 
   findSessionByAccessHash(accessHash: string) {
@@ -231,6 +341,7 @@ export class DrizzleAuthStore implements AuthStore {
         .update(emailVerificationState)
         .set({ tokenHash: null, challengeCreatedAt: null, expiresAt: null })
         .where(eq(emailVerificationState.userId, userId))
+      await tx.delete(passwordResetState).where(eq(passwordResetState.userId, userId))
       await tx
         .update(s.authSessions)
         .set({ revokedAt: at, revokedReason: 'account_disabled' })

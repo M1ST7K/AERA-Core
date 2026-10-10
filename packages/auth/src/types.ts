@@ -10,6 +10,27 @@ export type AuthUser = {
   disabledAt?: string | null
 }
 
+/** Legal choices supplied by a first-party registration surface. Server time is added by AuthService. */
+export type RegistrationLegalConsentInput = {
+  termsVersion: string
+  privacyVersion: string
+  personalDataConsentVersion: string
+  marketingAccepted: boolean
+  marketingConsentVersion: string | null
+  effectiveDate: string
+  source: string
+}
+
+/** Append-only evidence of legal choices captured when the password account is created. */
+export type StoredLegalConsent = RegistrationLegalConsentInput & {
+  id: string
+  userId: string
+  /** SHA-256 of the normalized registration email, retained as evidence without duplicating plaintext. */
+  emailHash: string
+  client: string
+  acceptedAt: string
+}
+
 export type EmailVerificationChallenge = {
   userId: string
   /** SHA-256 only. The plaintext token exists only long enough to send the email. */
@@ -18,7 +39,25 @@ export type EmailVerificationChallenge = {
   expiresAt: string
 }
 
-/** A desktop session. Only SHA-256 hashes of the tokens are ever persisted. */
+export type PasswordResetChallenge = {
+  userId: string
+  /** SHA-256 only. Plaintext exists only in the outbound recovery message. */
+  tokenHash: string
+  createdAt: string
+  expiresAt: string
+}
+
+/**
+ * Metadata attached when a session is created. The server generates a stable id for the session
+ * when the client does not provide one; userAgent is display-only and never trusted for auth.
+ */
+export type AuthSessionContext = {
+  client: string
+  deviceId?: string
+  userAgent?: string
+}
+
+/** A desktop/browser session. Only SHA-256 hashes of the tokens are ever persisted. */
 export type StoredSession = {
   id: string
   userId: string
@@ -29,6 +68,9 @@ export type StoredSession = {
   previousRefreshHash: string | null
   refreshExpiresAt: string
   client: string
+  /** Added in migration 0013; old sessions may legitimately have no metadata row. */
+  deviceId?: string | null
+  userAgent?: string | null
   createdAt: string
   lastUsedAt: string
   revokedAt: string | null
@@ -46,17 +88,22 @@ export type SessionRotation = Pick<
 >
 
 /**
- * Persistence port for identities, verification challenges and sessions. PostgreSQL in
- * production; the memory implementation exists for tests and the local demo only.
+ * Persistence port for identities, verification/recovery challenges, legal evidence and sessions.
+ * PostgreSQL in production; the memory implementation exists for tests and the local demo only.
  */
 export interface AuthStore {
-  /** Inserts the user and their password hash together; throws EmailTakenError on conflict. */
-  createPasswordUser(user: AuthUser, passwordHash: string): Promise<void>
+  /** Inserts the user, password hash and optional registration-consent evidence atomically. */
+  createPasswordUser(
+    user: AuthUser,
+    passwordHash: string,
+    legalConsent?: StoredLegalConsent,
+  ): Promise<void>
   /** Local/demo seeding only: inserts the user when missing. */
   ensureUser(user: AuthUser): Promise<void>
   findUserByEmail(email: string): Promise<AuthUser | undefined>
   getUser(userId: string): Promise<AuthUser | undefined>
   getPasswordHash(userId: string): Promise<string | undefined>
+  listLegalConsents(userId: string): Promise<StoredLegalConsent[]>
 
   /** Replaces any older challenge for the same user. */
   putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void>
@@ -64,7 +111,23 @@ export interface AuthStore {
   /** Atomically consumes a live token and marks the user verified. */
   consumeEmailVerificationChallenge(tokenHash: string, at: string): Promise<AuthUser | undefined>
 
+  /** Replaces the older recovery token for the same user. */
+  putPasswordResetChallenge(challenge: PasswordResetChallenge): Promise<void>
+  /**
+   * Atomically consumes a live reset token, replaces the password hash and revokes all sessions.
+   * Returns the account when the token was valid, otherwise undefined.
+   */
+  resetPasswordWithChallenge(
+    tokenHash: string,
+    passwordHash: string,
+    at: string,
+  ): Promise<AuthUser | undefined>
+
   insertSession(session: StoredSession): Promise<void>
+  /** Reads one session by opaque server id. Token hashes never leave the auth package. */
+  getSession(sessionId: string): Promise<StoredSession | undefined>
+  /** Lists every session owned by a user so account security can project safe metadata. */
+  listSessions(userId: string): Promise<StoredSession[]>
   findSessionByAccessHash(accessHash: string): Promise<StoredSession | undefined>
   findSessionByRefreshHash(refreshHash: string): Promise<StoredSession | undefined>
   findSessionByPreviousRefreshHash(refreshHash: string): Promise<StoredSession | undefined>
@@ -90,11 +153,13 @@ export const AUTH_ERROR_CODES = [
   'INVALID_DISPLAY_NAME',
   'EMAIL_NOT_VERIFIED',
   'INVALID_VERIFICATION_TOKEN',
+  'PASSWORD_RESET_INVALID',
   'EMAIL_DELIVERY_FAILED',
   'UNAUTHENTICATED',
   'ACCESS_TOKEN_EXPIRED',
   'SESSION_EXPIRED',
   'SESSION_REVOKED',
+  'SESSION_NOT_FOUND',
   'REFRESH_TOKEN_REUSED',
   'REFRESH_CONFLICT',
   'REGISTRATION_CLOSED',

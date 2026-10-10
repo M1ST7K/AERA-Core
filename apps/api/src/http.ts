@@ -1,10 +1,10 @@
-import type { AuthError } from '@aera/auth'
+import type { AuthError, AuthSessionContext } from '@aera/auth'
 import { type AuthErrorCode } from '@aera/auth'
 import type { Context } from 'hono'
 
 export type Env = { Variables: { requestId: string; userId: string } }
 
-export type HttpStatus = 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 502
+export type HttpStatus = 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 500 | 502
 
 export class HttpError extends Error {
   constructor(
@@ -26,11 +26,13 @@ const AUTH_STATUS: Record<AuthErrorCode, HttpStatus> = {
   INVALID_DISPLAY_NAME: 400,
   EMAIL_NOT_VERIFIED: 403,
   INVALID_VERIFICATION_TOKEN: 400,
+  PASSWORD_RESET_INVALID: 400,
   EMAIL_DELIVERY_FAILED: 502,
   UNAUTHENTICATED: 401,
   ACCESS_TOKEN_EXPIRED: 401,
   SESSION_EXPIRED: 401,
   SESSION_REVOKED: 401,
+  SESSION_NOT_FOUND: 404,
   REFRESH_TOKEN_REUSED: 401,
   REFRESH_CONFLICT: 401,
   REGISTRATION_CLOSED: 403,
@@ -41,6 +43,13 @@ export function httpErrorFromAuth(error: AuthError): HttpError {
   // A public registration response must not reveal whether an address already exists.
   if (error.code === 'EMAIL_TAKEN')
     return new HttpError(400, 'REGISTRATION_FAILED', 'errors.auth.REGISTRATION_FAILED')
+  // Session ids are private opaque identifiers; use the generic message so another account can
+  // never learn whether the requested id exists through wording or localization differences.
+  if (error.code === 'SESSION_NOT_FOUND')
+    return new HttpError(404, 'SESSION_NOT_FOUND', 'errors.notFound')
+  // A reset token is secret input; the response deliberately gives no extra token-state detail.
+  if (error.code === 'PASSWORD_RESET_INVALID')
+    return new HttpError(400, 'PASSWORD_RESET_INVALID', 'errors.invalidBody')
   return new HttpError(AUTH_STATUS[error.code], error.code, `errors.auth.${error.code}`)
 }
 
@@ -69,8 +78,21 @@ export function stringField(
   return value
 }
 
-/** Client label stored on the session, e.g. `desktop/0.1.0`. Never trusted for authorization. */
-export function clientLabel(c: Context): string {
-  const raw = c.req.header('x-aera-client') ?? 'unknown'
-  return raw.replace(/[^\w./ -]/g, '').slice(0, 64) || 'unknown'
+/**
+ * Safe display metadata captured when a session is created. It is never used for authorization;
+ * the opaque session/token remains the sole security credential. Device ids are server-generated
+ * unless a future trusted first-party client explicitly supplies one through a separate contract.
+ */
+export function clientLabel(c: Context): AuthSessionContext {
+  const rawClient = c.req.header('x-aera-client') ?? 'unknown'
+  const client = rawClient.replace(/[^\w./ -]/g, '').slice(0, 64) || 'unknown'
+  const userAgent = [...(c.req.header('user-agent') ?? '')]
+    .filter((character) => {
+      const code = character.charCodeAt(0)
+      return code >= 32 && code !== 127
+    })
+    .join('')
+    .trim()
+    .slice(0, 512)
+  return { client, ...(userAgent ? { userAgent } : {}) }
 }

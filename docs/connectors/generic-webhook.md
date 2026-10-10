@@ -2,7 +2,8 @@
 
 Any system that can send HTTP requests can feed AERA using the **AERA Generic Event** format.
 Capabilities are declared when the endpoint is configured (which entity types the system will
-send). They are never inferred from the sender.
+send). They are never inferred from the sender. Select only the entity types the sender actually
+produces; this selection controls which AERA metrics consider the source eligible.
 
 ## Endpoint
 
@@ -44,30 +45,81 @@ A single event or an array of events:
 }
 ```
 
-| Field         | Rules                                                             |
-| ------------- | ----------------------------------------------------------------- |
-| `event_id`    | Unique per event; used for idempotency.                           |
-| `occurred_at` | ISO-8601 business time. Older events never overwrite newer state. |
-| `entity_type` | `customer`, `lead`, `opportunity`, `booking`, `order`, `payment`  |
-| `operation`   | `created`, `updated`, `deleted`                                   |
-| `external_id` | Stable id of the record in the sending system.                    |
+| Field         | Rules                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------ |
+| `event_id`    | Unique per event; used for idempotency.                                                    |
+| `occurred_at` | ISO-8601 business time. Older events never overwrite newer state.                          |
+| `entity_type` | `customer`, `lead`, `opportunity`, `booking`, `order`, `payment`, `marketing_performance` |
+| `operation`   | `created`, `updated`, `deleted`                                                            |
+| `external_id` | Stable id of the record in the sending system.                                             |
 
 ### Fields by entity type
 
-| Entity                        | Fields                                                                                                                                                      |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| customer                      | `label`                                                                                                                                                     |
-| lead                          | `status`, `customer_id`, `aera_lead_id`                                                                                                                     |
-| opportunity / booking / order | `status`, `amount_minor` + `currency` (expected value), `customer_id`, `lead_id`, `aera_lead_id`                                                            |
-| payment                       | `amount_minor`, `currency`, `confirmed` (only `true` counts as verified), `direction` (`incoming` or `refund`), `outcome_type`, `outcome_id`, `customer_id` |
+| Entity                        | Fields                                                                                                                                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| customer                      | `label`                                                                                                                                                                                                                                                             |
+| lead                          | `status`, `customer_id`, `aera_lead_id`                                                                                                                                                                                                                             |
+| opportunity / booking / order | `status`, `amount_minor` + `currency` (expected value), `customer_id`, `lead_id`, `aera_lead_id`                                                                                                                                                                    |
+| payment                       | `amount_minor`, `currency`, `confirmed` (only `true` counts as verified), `direction` (`incoming` or `refund`), `outcome_type`, `outcome_id`, `customer_id`                                                                                                         |
+| marketing_performance         | optional `event_type`; `period_start`, `period_end`, `campaign_id`, `campaign_name`, `ad_group_id`, `ad_id`, `impressions`, `clicks`, `spend_minor` + `currency` (or `spend`), `conversions`, `conversion_value_minor` (or `conversion_value`) |
 
-- Money is an **integer in minor units** (kopecks, cents) in `amount_minor` with an ISO-4217
-  currency. Senders that cannot convert may send `amount` in major units (`"1234.50"`); AERA
-  converts it by the currency's exponent.
-- `status` values are native. They are mapped to canonical outcome states in the integration's
-  mapping settings; unmapped statuses show up in Data Quality.
+- `marketing_performance` is intentionally broad enough for both aggregate ad reports and discrete
+  marketing events. For email/messaging events set `event_type` to a stable value such as
+  `email_open`, `email_click`, `subscribed` or `unsubscribed`; do not invent spend fields when the
+  source does not provide them.
+- Money is an **integer in minor units** (kopecks, cents) in `amount_minor`, `spend_minor` or
+  `conversion_value_minor` with an ISO-4217 currency. Senders that cannot convert may send
+  `amount`, `spend` or `conversion_value` in major units (`"1234.50"`); AERA converts it by the
+  currency's exponent.
+- Numeric metrics such as `impressions`, `clicks` and `conversions` may be JSON numbers or plain
+  numeric strings. Values outside JavaScript's safe-integer range are ignored rather than rounded.
+- For the native **Any system with a webhook** connector, `status` is part of the AERA contract, not
+  an arbitrary provider label. Send one of the canonical states supported by the entity type:
+  `created`, `qualified`, `committed`, `completed`, `cancelled`, `lost` and, for orders where
+  applicable, `refunded`. Integrator presets may provide their own explicit status mapping.
 - Pass `aera_lead_id` (generated by the AERA tracking snippet on your forms) to make
   attribution deterministic.
+
+### Advertising example
+
+```json
+{
+  "event_id": "campaign-42:2026-10-10",
+  "occurred_at": "2026-10-10T23:59:59Z",
+  "entity_type": "marketing_performance",
+  "operation": "updated",
+  "external_id": "campaign-42",
+  "fields": {
+    "period_start": "2026-10-10T00:00:00Z",
+    "period_end": "2026-10-10T23:59:59Z",
+    "campaign_id": "campaign-42",
+    "campaign_name": "Search",
+    "impressions": 12000,
+    "clicks": 321,
+    "spend": "1234.56",
+    "currency": "RUB",
+    "conversions": 17,
+    "conversion_value": "8000.00"
+  }
+}
+```
+
+### Email event example
+
+```json
+{
+  "event_id": "open-123",
+  "occurred_at": "2026-10-10T14:20:00Z",
+  "entity_type": "marketing_performance",
+  "operation": "created",
+  "external_id": "open-123",
+  "fields": {
+    "event_type": "email_open",
+    "campaign_id": "newsletter-42",
+    "campaign_name": "October newsletter"
+  }
+}
+```
 
 ## Signing example (Node)
 
