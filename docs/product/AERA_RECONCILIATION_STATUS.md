@@ -9,11 +9,11 @@ This file records which repository line is authoritative and how legacy Blueprin
 
 - `main` is the only deployable core branch.
 - `M1ST7K/AERA-Website:main` is the only deployable website branch.
-- A legacy Blueprint branch or PR is a **source for salvage**, not a deploy target.
+- Legacy Blueprint branches/PRs are historical **salvage sources**, never deploy targets.
 - New product work must branch from current `main`, never from an old Phase branch.
 - Production readiness is proven by executed gates and health checks, not by a green-looking or zero-step GitHub job.
 
-## 2. Production snapshot at this audit
+## 2. Production/runtime snapshot
 
 The runtime release verified during the 2026-10-11 reconciliation was:
 
@@ -22,11 +22,11 @@ The runtime release verified during the 2026-10-11 reconciliation was:
 - Core public health: `https://api.aera-platform.ru/v1/health`
 - Website public health: `https://aera-platform.ru/api/health`
 
-Later documentation/CI-only commits may advance `main` without requiring a runtime rebuild. Always compare the deployed health `commitSha` with the code change being evaluated.
+`main` may advance after that verified runtime snapshot. Never infer deployment from Git history alone; compare the public health `commitSha` with the candidate being evaluated.
 
 ## 3. Reconciliations already completed on current main
 
-Recent production-safe ports include:
+Recent production-safe/current-main ports include:
 
 - PR #39 — required integration catalog and marketing ingestion.
 - PR #41 — integration production hardening.
@@ -34,63 +34,65 @@ Recent production-safe ports include:
 - PR #46 — account session listing/revocation ported from the old identity line.
 - PR #47 — secure password recovery ported onto the real production migration chain.
 - PR #48 — fail-closed release-gate hardening recovered from the legacy architecture reconciliation line.
+- PR #49 — canonical reconciliation ledger and branch rules on current `main`.
+- PR #50 — final missing device/session metadata slice from legacy identity work, including additive migration `0013_auth_session_metadata` and migration regressions.
 
-These ports are authoritative even when an older Blueprint PR still contains a similar implementation.
+Identity salvage from old PR #4 is therefore complete enough to retire #4 as an open merge candidate. Future identity changes are normal `main`-based product work, not Blueprint-stack reconciliation.
 
-## 4. Divergent legacy PRs
+## 4. Legacy PR disposition
 
-The remaining old PRs are not a linear stack that can be merged safely:
+The old Blueprint PRs are now explicitly closed and retained only as historical sources:
 
 ### PR #4 — Phase 1 identity lifecycle foundation
 
-This branch accumulated hundreds of later stacked commits. It diverges from current production `main` and uses an old migration/history line. Parts of its identity work have already been reimplemented safely in PRs #46 and #47.
-
-**Rule:** do not merge #4 wholesale. Audit its promised features and port only missing behavior in focused PRs from current `main`.
+**State:** closed, not merged.  
+**Disposition:** legacy reference only. Identity work that remained useful was reimplemented selectively on current `main` through #25/#37/#38/#46/#47/#50.
 
 ### PR #17 — architecture reconciliation
 
-Its runtime-independent release-gate hardening has been salvaged through PR #48. The old PR still points at a divergent Phase-8 baseline.
-
-**Rule:** keep it as historical design input only; do not merge its branch into production.
+**State:** closed, not merged.  
+**Disposition:** superseded. Its useful fail-closed gate work lives on current `main` through #48; this ledger from #49 is the current architecture/reconciliation authority.
 
 ### PR #18 — unified Billing + Account Settings reconciliation
 
-This branch contains substantial product work that is still valuable, but it is based on a different migration/history line. In particular, legacy Blueprint packages such as `@aera/billing` and `@aera/entitlements` are not present as standalone packages in current `main`.
+**State:** closed, not merged.  
+**Disposition:** primary historical salvage source for Billing / Entitlements / Account Settings / Team-related logic. It remains valuable for reading, but no branch or migration from it has direct production authority.
 
-**Rule:** #18 is the primary source for future Billing/Entitlements/Account Settings salvage, but every slice must be rebuilt on the current migration chain.
+No legacy PR should be reopened merely to make it mergeable. Missing behavior must be rebuilt in focused PRs from current `main`.
 
 ## 5. Migration authority
 
-The current production line owns migration numbering. At this audit the chain includes:
+The current production line owns migration numbering. At this audit the active chain includes:
 
 - `0009_email_verification.sql`
 - `0010_telegram_language.sql`
 - `0011_registration_legal_consents.sql`
 - `0012_password_reset_state.sql`
+- `0013_auth_session_metadata.sql`
 
 Legacy Phase branches used overlapping numbers for unrelated product migrations. Those files must never be copied into `main` under their historical numbers.
 
-For every salvage PR:
+For every salvage/product PR with schema changes:
 
 1. read the current migration journal and latest SQL migration on `main`;
 2. allocate the next global migration number;
-3. regenerate/repair any snapshot metadata required by the current DB tooling;
+3. regenerate/repair snapshot metadata required by the current DB tooling;
 4. run a fresh PGlite migration chain;
 5. run a real PostgreSQL migration chain before release.
 
-## 6. Salvage order from legacy Blueprint work
+## 6. Current salvage/product order
 
-Use small PRs with one authority boundary at a time:
+The identity reconciliation stage is complete. Continue in small authority-boundary PRs:
 
-1. **Identity remainder** — audit #4 for lifecycle/security behavior not already present after #46/#47.
-2. **Workspace authorization and lifecycle** — membership authority, permissions, onboarding/trial state.
-3. **Billing foundation** — plans, prices, subscription commercial state and payment-provider authority.
-4. **Entitlements** — effective access as a separate authority from payment/subscription state.
-5. **Billing Center / Account Settings** — server-authoritative projections and account/company settings from #18.
-6. **Team / Admin / Notifications** — only after the underlying workspace/account authorities exist on current `main`.
-7. **Desktop projections** — UI follows typed contracts and server authority; it never becomes the billing/auth source of truth.
+1. **Workspace authorization and lifecycle** — membership authority, explicit permission matrix, workspace lifecycle, backend-owned onboarding state and trial trigger/anti-abuse on the current production model.
+2. **Billing foundation** — canonical plans/prices, subscription commercial state, CRM capacity/items and provider-authoritative payment lifecycle rebuilt on current migrations.
+3. **Entitlements** — effective product access as a separate server authority from payment/subscription state.
+4. **Billing Center / Account Settings** — server-authoritative billing projections, profile/security/company settings and typed contracts, selectively salvaged from #18.
+5. **Team / Admin / Notifications** — only after workspace/account/billing authorities exist on current `main`.
+6. **Desktop projections** — UI follows typed contracts and server authority; Desktop never becomes the billing/auth source of truth.
+7. **Blueprint v2 product loop** — Signals → Evidence → Investigations → Ask AERA, only after the v1 authority foundations above are reconciled on the actual production line.
 
-Do not move to the next slice until the current slice has tests, migration evidence where applicable, and an explicit rollback-safe deployment plan.
+Do not move to the next authority boundary until the current slice has tests, migration evidence where applicable, and a rollback-safe deployment plan.
 
 ## 7. Mandatory release gate
 
