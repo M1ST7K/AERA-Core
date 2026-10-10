@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type {
   CanonicalType,
   IdentityMethod,
+  MarketingPerformanceEntity,
   Money,
   PaymentDirection,
   WebSessionEntity,
@@ -58,7 +59,12 @@ export type RawIngestionEnvelope = {
 }
 
 export type NormalizedOperation =
-  'created' | 'updated' | 'deleted' | 'state_changed' | 'payment_recorded' | 'refunded'
+  | 'created'
+  | 'updated'
+  | 'deleted'
+  | 'state_changed'
+  | 'payment_recorded'
+  | 'refunded'
 
 export type RelationRole = 'customer' | 'lead' | 'outcome' | 'product' | 'staff' | 'location'
 
@@ -73,7 +79,24 @@ type AttributesFor<T extends CanonicalType> = T extends 'customer'
         : T extends 'web_session'
           ? Pick<WebSessionEntity, 'utm' | 'clickIds'> &
               Partial<Pick<WebSessionEntity, 'landingPage' | 'referrer' | 'analyticsClientId'>>
-          : { displayLabel: string }
+          : T extends 'marketing_performance'
+            ? Partial<
+                Pick<
+                  MarketingPerformanceEntity,
+                  | 'periodStart'
+                  | 'periodEnd'
+                  | 'campaignId'
+                  | 'campaignName'
+                  | 'adGroupId'
+                  | 'adId'
+                  | 'impressions'
+                  | 'clicks'
+                  | 'spend'
+                  | 'conversions'
+                  | 'conversionValue'
+                >
+              >
+            : { displayLabel: string }
 
 type EnvelopeBase = {
   workspaceId: string
