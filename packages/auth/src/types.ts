@@ -47,7 +47,17 @@ export type PasswordResetChallenge = {
   expiresAt: string
 }
 
-/** A desktop session. Only SHA-256 hashes of the tokens are ever persisted. */
+/**
+ * Metadata attached when a session is created. The server generates a stable id for the session
+ * when the client does not provide one; userAgent is display-only and never trusted for auth.
+ */
+export type AuthSessionContext = {
+  client: string
+  deviceId?: string
+  userAgent?: string
+}
+
+/** A desktop/browser session. Only SHA-256 hashes of the tokens are ever persisted. */
 export type StoredSession = {
   id: string
   userId: string
@@ -58,6 +68,9 @@ export type StoredSession = {
   previousRefreshHash: string | null
   refreshExpiresAt: string
   client: string
+  /** Added in migration 0013; old sessions may legitimately have no metadata row. */
+  deviceId?: string | null
+  userAgent?: string | null
   createdAt: string
   lastUsedAt: string
   revokedAt: string | null
