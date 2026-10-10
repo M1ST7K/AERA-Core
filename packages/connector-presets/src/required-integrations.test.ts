@@ -104,13 +104,23 @@ describe('required integration catalog', () => {
     }
   })
 
-  it('uses a schedule for report actions and an event trigger for telephony', () => {
+  it('uses provider triggers for ad spend and schedules only provider report actions', () => {
     const direct = presetById('yandex_direct') as IntegratorPreset
+    const ga4 = presetById('google_analytics_4') as IntegratorPreset
+    const avito = presetById('avito_ads') as IntegratorPreset
     const sipuni = presetById('sipuni') as IntegratorPreset
-    expect(integratorSteps(direct, 'ru')[1]).toContain('по расписанию')
-    expect(integratorSteps(direct, 'en')[1]).toContain('scheduled automation')
+    expect(integratorSteps(direct, 'ru')[1]).toContain('с триггером Яндекс Директ')
+    expect(integratorSteps(direct, 'en')[1]).toContain('Yandex Direct trigger')
+    expect(integratorSteps(ga4, 'ru')[1]).toContain('по расписанию')
+    expect(integratorSteps(avito, 'en')[1]).toContain('scheduled automation')
     expect(integratorSteps(sipuni, 'ru')[1]).toContain('с триггером Sipuni')
-    expect(integratorSteps(sipuni, 'en')[1]).toContain('Sipuni trigger')
+  })
+
+  it('does not advertise unsupported TikTok spend import', () => {
+    const tiktok = presetById('tiktok_ads') as IntegratorPreset
+    expect(tiktok.reads.ru).toContain('Lead Generation')
+    expect(tiktok.events[0]?.entityType).toBe('lead')
+    expect(tiktok.events[0]?.sourceKind).toBe('trigger')
   })
 })
 
