@@ -128,11 +128,12 @@ export type WebSessionEntity = EntityBase & {
 }
 
 /**
- * One provider reporting row for a bounded period/campaign/ad. Fields are optional because
- * advertising APIs expose different dimensions and may omit unavailable metrics rather than zero.
+ * One marketing reporting row or discrete campaign event. Advertising APIs usually fill the
+ * numeric fields; email/messaging platforms may instead set `eventType` (open, click, unsubscribe…).
  */
 export type MarketingPerformanceEntity = EntityBase & {
   type: 'marketing_performance'
+  eventType?: string
   periodStart?: string
   periodEnd?: string
   campaignId?: string
