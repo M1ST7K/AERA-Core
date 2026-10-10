@@ -26,13 +26,28 @@ export * from './memory'
 import { AuthService as ServiceAuthService } from './service'
 import type { AuthSessionContext, RegistrationLegalConsentInput } from './types'
 
-const WEBSITE_LEGAL_CLIENT = /^website\/legal\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)\/(\d{4}-\d{2}-\d{2})$/
+const WEBSITE_LEGAL_CLIENT =
+  /^website\/legal\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)\/(\d{4}-\d{2}-\d{2})$/
 
 function consentFromClient(client: string): RegistrationLegalConsentInput | undefined {
   const match = WEBSITE_LEGAL_CLIENT.exec(client)
   if (!match) return undefined
-  const [, termsVersion, privacyVersion, personalDataConsentVersion, marketingMarker, effectiveDate] = match
-  if (!termsVersion || !privacyVersion || !personalDataConsentVersion || !marketingMarker || !effectiveDate) return undefined
+  const [
+    ,
+    termsVersion,
+    privacyVersion,
+    personalDataConsentVersion,
+    marketingMarker,
+    effectiveDate,
+  ] = match
+  if (
+    !termsVersion ||
+    !privacyVersion ||
+    !personalDataConsentVersion ||
+    !marketingMarker ||
+    !effectiveDate
+  )
+    return undefined
 
   return {
     termsVersion,
