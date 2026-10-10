@@ -1014,6 +1014,118 @@ const RU_FIXTURES: Record<string, Fixture> = {
       expect(r.headers['authorization']).toBeUndefined()
     },
   },
+  // Reports service example "clicks and cost" (yandex.com/dev/direct/doc/en/example), TSV with
+  // skipReportHeader / skipReportSummary: header row, then one row per campaign per day.
+  'yandex-direct': {
+    values: { token: 'y0_direct-token', currency: 'RUB', utmCampaign: 'id' },
+    records: {
+      campaign_days: [
+        {
+          Date: d('01'),
+          CampaignId: '10002',
+          CampaignName: 'Поиск',
+          Impressions: '120',
+          Clicks: '6',
+          Cost: '90.20',
+        },
+        {
+          Date: d('01'),
+          CampaignId: '10007',
+          CampaignName: 'РСЯ',
+          Impressions: '30000',
+          Clicks: '397',
+          Cost: '1496.50',
+        },
+      ],
+    },
+    expected: [
+      {
+        resource: 'campaign_days',
+        id: `${d('01')}:10002`,
+        type: 'ad_spend',
+        amountMinor: 9_020,
+        currency: 'RUB',
+        campaign: '10002',
+        occurredAt: '2026-09-01T00:00:00.000Z',
+      },
+      {
+        resource: 'campaign_days',
+        id: `${d('01')}:10007`,
+        type: 'ad_spend',
+        amountMinor: 149_650,
+        campaign: '10007',
+      },
+    ],
+    auth: (r) => {
+      expect(r.method).toBe('POST')
+      expect(r.url.toString()).toBe('https://api.direct.yandex.com/json/v501/reports')
+      expect(r.headers['authorization']).toBe('Bearer y0_direct-token')
+      expect(r.headers['returnMoneyInMicros']).toBe('false')
+      expect(r.headers['skipReportHeader']).toBe('true')
+      expect(r.headers['skipReportSummary']).toBe('true')
+      expect(r.headers['Client-Login']).toBeUndefined()
+      expect(r.body).toMatchObject({
+        params: {
+          SelectionCriteria: { DateFrom: '2026-07-01', DateTo: '2026-10-01' },
+          ReportName: 'AERA 2026-07-01 2026-10-01',
+          ReportType: 'CAMPAIGN_PERFORMANCE_REPORT',
+          DateRangeType: 'CUSTOM_DATE',
+          Format: 'TSV',
+          IncludeVAT: 'YES',
+        },
+      })
+    },
+  },
+  // v3 statistics example (ads.vk.ru/en/doc/api/info/Statistics): per-object totals of the
+  // requested period; AERA asks one day at a time.
+  'vk-ads': {
+    values: { currency: 'RUB' },
+    envelope: { total: { base: {} }, limit: 1, offset: 0, count: 1 },
+    records: {
+      campaign_days: [
+        {
+          __day: d('10'),
+          id: 857683,
+          user_id: 55555,
+          total: { base: { shows: 75881, clicks: 270, goals: 0, spent: '23328.92' } },
+        },
+        {
+          __day: d('10'),
+          id: 857690,
+          user_id: 55555,
+          total: { base: { shows: 1000, clicks: 3, goals: 0, spent: '0' } },
+        },
+        {
+          __day: d('11'),
+          id: 857683,
+          user_id: 55555,
+          total: { base: { shows: 500, clicks: 1, goals: 0, spent: '150.5' } },
+        },
+      ],
+    },
+    expected: [
+      {
+        resource: 'campaign_days',
+        id: `857683:${d('10')}`,
+        type: 'ad_spend',
+        amountMinor: 2_332_892,
+        currency: 'RUB',
+        campaign: '857683',
+        occurredAt: '2026-09-10T00:00:00.000Z',
+      },
+      { resource: 'campaign_days', id: `857690:${d('10')}`, type: 'ad_spend', amountMinor: 0 },
+      { resource: 'campaign_days', id: `857683:${d('11')}`, type: 'ad_spend', amountMinor: 15_050 },
+    ],
+    auth: (r) => {
+      expect(r.url.origin + r.url.pathname).toBe(
+        'https://ads.vk.com/api/v3/statistics/campaigns/day.json',
+      )
+      expect(r.headers['authorization']).toBe('Bearer oauth-access-token')
+      expect(r.url.searchParams.get('date_from')).toBe('2026-07-01')
+      expect(r.url.searchParams.get('date_to')).toBe('2026-07-01')
+      expect(r.url.searchParams.get('fields')).toBe('base')
+    },
+  },
 }
 
 describePresetFixtures('RU api presets', RU_PRESETS, RU_FIXTURES)

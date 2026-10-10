@@ -10,9 +10,11 @@ import {
   PresetError,
   PRESETS,
   presetById,
+  isOAuthOnly,
   publicPreset,
   type IntegratorPreset,
   type Preset,
+  type WebhookPreset,
 } from '@aera/connector-presets'
 import { DraftError, validateRestDraft } from '@aera/connector-rest'
 import { isConnectorError } from '@aera/connector-sdk'
@@ -64,7 +66,7 @@ function valuesOf(body: Record<string, unknown>): Record<string, unknown> {
 async function createIntegratorSource(
   repo: WorkspaceRepository,
   deps: PresetRouteDeps,
-  preset: IntegratorPreset,
+  preset: IntegratorPreset | WebhookPreset,
   displayName: string,
   actorId: string,
 ): Promise<ActivatedPresetSourceDto> {
@@ -131,7 +133,7 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
     const displayName = displayNameOf(body, preset)
     const actorId = c.get('userId')
 
-    if (preset.method === 'integrator')
+    if (preset.method === 'integrator' || preset.method === 'webhook')
       return c.json<ActivatedPresetSourceDto>(
         await createIntegratorSource(repo, deps, preset, displayName, actorId),
         201,
@@ -148,6 +150,9 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
       return c.json<ActivatedPresetSourceDto>({ ...activated, webhook: null }, 201)
     }
 
+    // OAuth-only systems have no key to paste: they connect through /sources/oauth/:provider.
+    if (isOAuthOnly(preset))
+      throw new HttpError(409, 'OAUTH_REQUIRED', 'errors.oauthRequired', { provider: preset.id })
     const transport = deps.restTransport ? { transport: deps.restTransport } : {}
     const input = await discoverPresetValues(preset, values, {
       policy: deps.restEgress,

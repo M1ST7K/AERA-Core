@@ -9,6 +9,8 @@ import {
   text,
   timezoneField,
   trimUrl,
+  utmCampaignField,
+  utmCampaignMap,
   UUID,
 } from './compile'
 import type { ApiPreset, NativePreset, Preset } from './types'
@@ -1674,6 +1676,149 @@ const uis: ApiPreset = {
   }),
 }
 
+// ---------------------------------------------------------------------------------------------
+// Ad cabinets (ADR-018): spend per day × campaign, auxiliary sources that take no business slot.
+
+const yandexDirect: ApiPreset = {
+  id: 'yandex-direct',
+  name: 'Яндекс Директ',
+  category: 'advertising',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://yandex.ru/dev/direct/doc/ru/spec',
+  reads: L(
+    'Расходы, показы и клики по каждой кампании за каждый день (сервис Reports, отчёт CAMPAIGN_PERFORMANCE_REPORT).',
+    'Cost, impressions and clicks per campaign per day (Reports service, CAMPAIGN_PERFORMANCE_REPORT).',
+  ),
+  notes: L(
+    'Суммы — в валюте аккаунта, с НДС. Если Директ готовит отчёт в офлайн-режиме, AERA повторит запрос через указанное Директом время. Перечитываются последние 7 дней: Директ уточняет недавнюю статистику.',
+    'Amounts are in the account currency, VAT included. When Direct builds the report offline, AERA asks again after the delay Direct names. The last 7 days are re-read because Direct restates recent statistics.',
+  ),
+  fields: [
+    text(
+      'clientLogin',
+      L('Логин клиента (для агентств)', 'Client login (agencies)'),
+      L(
+        'Только для агентского аккаунта: логин клиента в Директе. Обычному рекламодателю оставьте пустым.',
+        'Agency accounts only: the client login in Direct. Leave empty for a direct advertiser.',
+      ),
+      { optional: true, pattern: /^[A-Za-z0-9._-]{1,64}$/ },
+    ),
+    currencyField(),
+    utmCampaignField(),
+    secret(
+      'token',
+      'token',
+      L('OAuth-токен Яндекса', 'Yandex OAuth token'),
+      L(
+        'Токен пользователя Директа из вашего приложения Яндекс ID с доступом к API Директа. Проще — кнопка «Подключить через Яндекс», когда она доступна.',
+        'A Direct user token from your Yandex ID app with Direct API access. Simpler: the "Connect with Yandex" button when available.',
+      ),
+    ),
+  ],
+  oauth: { client: 'yandex-direct' },
+  build: (v) => ({
+    baseUrl: 'https://api.direct.yandex.com/json/v501',
+    auth: { kind: 'bearer' },
+    staticHeaders: {
+      'Accept-Language': 'ru',
+      processingMode: 'auto',
+      returnMoneyInMicros: 'false',
+      skipReportHeader: 'true',
+      skipReportSummary: 'true',
+      ...(v['clientLogin'] ? { 'Client-Login': v['clientLogin'] } : {}),
+    },
+    resources: [
+      {
+        key: 'campaign_days',
+        entityType: 'ad_spend',
+        path: '/reports',
+        method: 'POST',
+        body: {
+          params: {
+            SelectionCriteria: { DateFrom: '{{since}}', DateTo: '{{now}}' },
+            FieldNames: ['Date', 'CampaignId', 'CampaignName', 'Impressions', 'Clicks', 'Cost'],
+            ReportName: 'AERA {{since}} {{now}}',
+            ReportType: 'CAMPAIGN_PERFORMANCE_REPORT',
+            DateRangeType: 'CUSTOM_DATE',
+            Format: 'TSV',
+            IncludeVAT: 'YES',
+          },
+        },
+        dateFormat: 'date',
+        maxLookbackDays: 365,
+        responseFormat: 'tsv',
+        retryOn: { statuses: [201, 202], header: 'retryIn' },
+        idPath: 'Date',
+        idSuffixPaths: ['CampaignId'],
+        createdAtPath: 'Date',
+      },
+    ],
+    fieldMaps: {
+      campaign_days: {
+        amount: { path: 'Cost', unit: 'major' },
+        currency: { fixed: v['currency']! },
+        campaignId: { path: 'CampaignId' },
+        campaignName: { path: 'CampaignName' },
+        impressions: { path: 'Impressions' },
+        clicks: { path: 'Clicks' },
+        ...utmCampaignMap(v['utmCampaign'], 'CampaignId'),
+      },
+    },
+  }),
+}
+
+const vkAds: ApiPreset = {
+  id: 'vk-ads',
+  name: 'VK Реклама',
+  category: 'advertising',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://ads.vk.ru/en/doc/api/info/Statistics',
+  reads: L(
+    'Расходы (списания), показы и клики по каждой кампании за каждый день. Кабинеты myTarget работают на той же платформе.',
+    'Spend (write-offs), impressions and clicks per campaign per day. myTarget accounts run on the same platform.',
+  ),
+  notes: L(
+    'Только через OAuth: ключи API выдаются приложениям, а у одного приложения не больше 5 токенов на кабинет, поэтому вставлять ключ вручную нельзя. Статистика по дням доступна за последние 365 дней; названия кампаний API статистики не отдаёт (в отчёте — ID).',
+    'OAuth only: API keys are issued to applications, with at most 5 tokens per account and app, so a key cannot be pasted. Daily statistics cover the last 365 days; the statistics API returns campaign IDs, not names.',
+  ),
+  fields: [currencyField(), utmCampaignField()],
+  oauth: { client: 'vk-ads' },
+  build: (v) => ({
+    baseUrl: 'https://ads.vk.com/api/v3',
+    auth: { kind: 'oauth2', client: 'vk-ads' },
+    resources: [
+      {
+        key: 'campaign_days',
+        entityType: 'ad_spend',
+        path: '/statistics/campaigns/day.json',
+        query: { date_to: '{{now}}', fields: 'base' },
+        updatedSinceParam: 'date_from',
+        dateFormat: 'date',
+        window: 'daily',
+        maxLookbackDays: 365,
+        responseRoot: 'items',
+        pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+        pageSize: 200,
+        idPath: 'id',
+        idSuffixPaths: ['_day'],
+        createdAtPath: '_day',
+      },
+    ],
+    fieldMaps: {
+      campaign_days: {
+        amount: { path: 'total.base.spent', unit: 'major' },
+        currency: { fixed: v['currency']! },
+        campaignId: { path: 'id' },
+        impressions: { path: 'total.base.shows' },
+        clicks: { path: 'total.base.clicks' },
+        ...utmCampaignMap(v['utmCampaign'], 'id'),
+      },
+    },
+  }),
+}
+
 export const RU_PRESETS: Preset[] = [
   amocrm,
   bitrix24,
@@ -1697,4 +1842,6 @@ export const RU_PRESETS: Preset[] = [
   yandexMetrica,
   yandexMarket,
   uis,
+  yandexDirect,
+  vkAds,
 ]

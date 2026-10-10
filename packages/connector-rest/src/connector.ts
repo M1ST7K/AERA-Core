@@ -482,9 +482,12 @@ export function createRestClient(options: RestConnectorOptions) {
       )
     const p = resource.pagination
     const day = resource.window === 'daily' ? page?.day : undefined
-    const fetched = (tsv ? root : root.slice(0, resource.pageSize * 2)).map((r: unknown) =>
-      day && r && typeof r === 'object' && !Array.isArray(r) ? { ...r, _day: day } : r,
-    )
+    const limit = tsv ? MAX_TSV_ROWS : (resource.fixedPageSize ?? resource.pageSize * 2)
+    const fetched = root
+      .slice(0, limit)
+      .map((r: unknown) =>
+        day && r && typeof r === 'object' && !Array.isArray(r) ? { ...r, _day: day } : r,
+      )
     const filter = resource.recordFilter
     const records = filter
       ? fetched.filter((r) => {

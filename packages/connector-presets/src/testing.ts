@@ -46,6 +46,8 @@ export type Expected = {
   direction?: 'incoming' | 'refund'
   occurredAt?: string
   customer?: string
+  /** Ad spend rows: the platform campaign id. */
+  campaign?: string
 }
 
 export type Fixture = {
@@ -132,11 +134,34 @@ function emulator(config: RestConfig, fixture: Fixture) {
         (!r.body || bodyMatches(r.body, req.body)),
     )
     if (!resource) return { status: 404, headers: {}, body: null, bytes: 0, durationMs: 1 }
-    return ok(page(resource, req))
+    const payload = page(resource, req)
+    return ok(
+      resource.responseFormat === 'tsv' ? toTsv(payload as Record<string, unknown>[]) : payload,
+    )
+  }
+
+  /** Report text as the provider writes it: a header row, then one tab-separated row each. */
+  function toTsv(rows: Record<string, unknown>[]) {
+    const header = Object.keys(rows[0] ?? {})
+    return [header, ...rows.map((r) => header.map((h) => String(r[h] ?? '')))]
+      .map((cells) => cells.join('\t'))
+      .join('\n')
   }
 
   function page(resource: RestResource, req: Seen) {
-    const records = fixture.records[resource.key] ?? []
+    let records = fixture.records[resource.key] ?? []
+    if (resource.window === 'daily') {
+      // Per-day totals APIs: the fixture marks each record with the day it belongs to.
+      const day = resource.updatedSinceParam
+        ? req.url.searchParams.get(resource.updatedSinceParam)
+        : null
+      records = records
+        .filter((r) => (r as { __day?: string }).__day === day)
+        .map((r) => {
+          const { __day: _day, ...rest } = r as Record<string, unknown>
+          return rest
+        })
+    }
     const p = resource.pagination
     const inBody = 'in' in p && p.in === 'body'
     const param = (name: string, placeholder: string) =>
@@ -177,11 +202,21 @@ export async function runPreset(preset: ApiPreset, fixture: Fixture) {
     ...compiled.config,
     resources: compiled.config.resources.map((r) => ({ ...r, pageSize: 1 })),
   }
+  // The live probe sees daily records already stamped with their `_day`.
+  const samples = Object.fromEntries(
+    Object.entries(fixture.records).map(([key, rows]) => [
+      key,
+      rows.map((r) => {
+        const { __day: day, ...rest } = r as Record<string, unknown>
+        return day === undefined ? r : { ...rest, _day: day }
+      }),
+    ]),
+  )
   const validation = validateMapping(
     compiled.config,
     compiled.fieldMaps,
     compiled.statusMaps,
-    fixture.records,
+    samples,
   )
   const { seen, transport } = emulator(config, fixture)
   const mapping: MappingProfile = {
@@ -203,7 +238,14 @@ export async function runPreset(preset: ApiPreset, fixture: Fixture) {
   const ctx = {
     workspaceId: 'ws',
     connectionId: 'conn',
-    credentials: compiled.secrets as Record<string, string>,
+    credentials:
+      compiled.config.auth.kind === 'oauth2'
+        ? {
+            accessToken: 'oauth-access-token',
+            refreshToken: 'oauth-refresh-token',
+            expiresAt: new Date(NOW.getTime() + 3_600_000).toISOString(),
+          }
+        : (compiled.secrets as Record<string, string>),
     config: config as unknown as Record<string, unknown>,
     mapping,
     historyFrom: HISTORY_FROM,
@@ -240,7 +282,7 @@ export async function runPreset(preset: ApiPreset, fixture: Fixture) {
 }
 
 function money(e: NormalizedEnvelope) {
-  if (e.canonicalType === 'payment') return e.attributes.amount
+  if (e.canonicalType === 'payment' || e.canonicalType === 'ad_spend') return e.attributes.amount
   if (
     e.canonicalType === 'opportunity' ||
     e.canonicalType === 'booking' ||
@@ -268,6 +310,8 @@ export function assertExpected(normalized: NormalizedEnvelope[], expected: Expec
     if (want.status !== undefined) expect(got.nativeStatus).toBe(want.status)
     if (want.occurredAt) expect(got.occurredAt).toBe(want.occurredAt)
     if (want.customer) expect(got.relations.customer?.providerEntityId).toBe(want.customer)
+    if (want.campaign && got.canonicalType === 'ad_spend')
+      expect(got.attributes.campaign.id).toBe(want.campaign)
     if (got.canonicalType === 'payment') {
       if (want.confirmed !== undefined) expect(got.attributes.confirmed).toBe(want.confirmed)
       if (want.direction) expect(got.attributes.direction).toBe(want.direction)

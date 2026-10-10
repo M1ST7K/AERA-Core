@@ -20,6 +20,7 @@ import type {
   Preset,
   PresetField,
   WebhookEventMapping,
+  WebhookPreset,
 } from './types'
 
 export class PresetError extends Error {
@@ -114,6 +115,11 @@ export async function discoverPresetValues(
     if (input[key] === undefined || input[key] === '') input[key] = value
   }
   return input
+}
+
+/** An `api` preset that can be connected only through OAuth consent (no key to paste). */
+export function isOAuthOnly(preset: Preset): boolean {
+  return preset.method === 'api' && !!preset.oauth && !preset.fields.some((f) => f.secret)
 }
 
 /** Builds and validates the REST configuration, mapping and vault secrets of an API preset. */
@@ -254,6 +260,24 @@ export function integratorSteps(preset: IntegratorPreset, locale: 'ru' | 'en'): 
       ]
 }
 
+/** Instructions for a system that posts to the AERA webhook itself (`webhook` presets). */
+export function webhookSteps(preset: WebhookPreset, locale: 'ru' | 'en'): string[] {
+  const events = preset.events.map((e) => e.trigger[locale]).join('; ')
+  return locale === 'ru'
+    ? [
+        `Откройте в ${preset.name} настройку исходящего вебхука (HTTP-запроса) на событие: ${events}.`,
+        'Метод POST, адрес — URL вебхука AERA, заголовки Content-Type: application/json и X-AERA-Token: секрет AERA (или Authorization: Bearer секрет).',
+        'Тело запроса — JSON по шаблону ниже: замените {{…}} на поля события. event_id должен меняться при каждом изменении записи; суммы можно передавать как есть — AERA переведёт их в копейки/центы по валюте.',
+        'Отправьте тестовое событие и убедитесь, что AERA ответила 2xx. Повторная отправка того же event_id безопасна.',
+      ]
+    : [
+        `In ${preset.name}, open the outgoing webhook (HTTP request) setting for: ${events}.`,
+        'Method POST, URL — the AERA webhook URL, headers Content-Type: application/json and X-AERA-Token: the AERA secret (or Authorization: Bearer secret).',
+        'The body is JSON following the template below: replace {{…}} with the event fields. event_id must change whenever the record changes; amounts may be sent as-is — AERA converts them to minor units by currency.',
+        'Send a test event and check that AERA answered 2xx. Re-sending the same event_id is safe.',
+      ]
+}
+
 export type PublicPresetField = {
   key: string
   label: string
@@ -298,11 +322,16 @@ export function publicPreset(preset: Preset, locale: 'ru' | 'en') {
       preset.method === 'integrator'
         ? preset.integrators.map((i) => ({ id: i.id, name: INTEGRATOR_NAMES[i.id], url: i.url }))
         : [],
+    ...(preset.method === 'api' && preset.oauth ? { oauth: true as const } : {}),
+    ...(preset.method === 'api' && isOAuthOnly(preset) ? { oauthOnly: true as const } : {}),
     instructions:
-      preset.method === 'integrator'
+      preset.method === 'integrator' || preset.method === 'webhook'
         ? {
             reason: preset.reason[locale],
-            steps: integratorSteps(preset, locale),
+            steps:
+              preset.method === 'integrator'
+                ? integratorSteps(preset, locale)
+                : webhookSteps(preset, locale),
             events: preset.events.map((e) => ({
               entityType: e.entityType,
               trigger: e.trigger[locale],
@@ -324,6 +353,7 @@ export function catalogSummary(presets: readonly Preset[]) {
     region: p.region,
     method: p.method,
     integrators: p.method === 'integrator' ? p.integrators.map((i) => i.id) : [],
+    ...(p.method === 'api' && p.oauth ? { oauth: true as const } : {}),
     docsUrl: p.docsUrl,
     description: { ru: p.reads.ru, en: p.reads.en },
   }))
@@ -396,3 +426,28 @@ export const trimUrl = (value: string | undefined) => (value ?? '').replace(/\/+
 export const ACCOUNT = /^(?:https?:\/\/)?[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\/?$/i
 
 export const L = (ru: string, en: string): Localized => ({ ru, en })
+
+/**
+ * Ad platforms: whether the campaign's links carry its id as `utm_campaign`. Only when the
+ * customer says so does AERA compute per-campaign ROMI (ADR-018); it never guesses.
+ */
+export const utmCampaignField = (): PresetField =>
+  text(
+    'utmCampaign',
+    L('utm_campaign в ссылках объявлений', 'utm_campaign in ad links'),
+    L(
+      'Выберите «ID кампании», если ссылки объявлений передают utm_campaign, равный ID кампании (макросом площадки). Тогда AERA посчитает ROMI по каждой кампании; иначе — только общий.',
+      'Choose "Campaign ID" if ad links pass utm_campaign equal to the campaign ID (via the platform macro). AERA then computes ROMI per campaign; otherwise only the total.',
+    ),
+    {
+      default: 'none',
+      options: [
+        { value: 'none', label: L('Не передаётся', 'Not passed') },
+        { value: 'id', label: L('ID кампании', 'Campaign ID') },
+      ],
+    },
+  )
+
+/** The `utm` rule of an ad spend field map for {@link utmCampaignField}. */
+export const utmCampaignMap = (value: string | undefined, campaignIdPath: string) =>
+  value === 'id' ? { utm: { campaign: { path: campaignIdPath } } } : {}

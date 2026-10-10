@@ -346,6 +346,8 @@ export const ru = {
   'errors.notRestSource': 'Этот источник нельзя настроить как REST API.',
   'errors.entitlementExceeded': 'Достигнут лимит бизнес-источников для этого пространства.',
   'errors.oauthNotConfigured': 'Подключение в один клик для этой системы пока недоступно.',
+  'errors.oauthRequired':
+    'Эта система подключается только кнопкой «Подключить» (вход через OAuth).',
   'errors.oauthStateInvalid': 'Ссылка подключения недействительна. Начните подключение заново.',
   'errors.oauthStateExpired': 'Время на подключение истекло. Начните заново.',
   'errors.oauthExchangeFailed': 'Система не подтвердила доступ. Попробуйте подключить ещё раз.',
@@ -581,6 +583,7 @@ export const ru = {
   'presets.category.accounting': 'Учёт и ERP',
   'presets.category.booking': 'Онлайн-запись',
   'presets.category.analytics': 'Аналитика и коллтрекинг',
+  'presets.category.advertising': 'Рекламные кабинеты',
   'presets.category.marketing': 'Маркетинг и формы',
   'presets.category.support': 'Поддержка',
   'presets.category.other': 'Другое',

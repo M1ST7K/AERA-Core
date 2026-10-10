@@ -15,6 +15,7 @@ const START = 1_790_000_000
 const now = () => new Date(START * 1000)
 const AMO_TOKEN = jwt({ exp: START + 86_400 })
 const HUBSPOT_TOKEN = 'pat-na1-secret-value'
+const DIRECT_TOKEN = 'y0_direct-secret'
 const amo = new FakeAmo(START)
 amo.accepted.add(AMO_TOKEN)
 
@@ -29,6 +30,15 @@ async function hubspot(request: SafeRequest): Promise<JsonResponse> {
     bytes: 0,
     durationMs: 1,
   })
+  // Yandex Direct Reports service: a TSV report with the column header row only.
+  if (request.url.host === 'api.direct.yandex.com') {
+    if (request.headers['authorization'] !== `Bearer ${DIRECT_TOKEN}`)
+      return { status: 401, headers: {}, body: null, bytes: 0, durationMs: 1 }
+    const day = new Date((START - 86_400) * 1000).toISOString().slice(0, 10)
+    return ok(
+      `Date\tCampaignId\tCampaignName\tImpressions\tClicks\tCost\n${day}\t42\tПоиск\t100\t5\t1500.00\n`,
+    )
+  }
   if (request.headers['authorization'] !== `Bearer ${HUBSPOT_TOKEN}`)
     return { status: 401, headers: {}, body: null, bytes: 0, durationMs: 1 }
   const at = new Date((START - 3_600) * 1000).toISOString()
@@ -115,7 +125,18 @@ describe('api: connector presets', () => {
     expect((await call('GET', '/connector-presets', undefined, false)).status).toBe(401)
     const ru = await call<ConnectorPresetsDto>('GET', '/connector-presets')
     expect(ru.status).toBe(200)
-    expect(ru.body.presets).toHaveLength(50)
+    expect(ru.body.presets).toHaveLength(56)
+    expect(ru.body.presets.find((p) => p.id === 'vk-ads')).toMatchObject({
+      category: 'advertising',
+      oauth: true,
+      oauthOnly: true,
+      fields: [
+        expect.objectContaining({ key: 'currency' }),
+        expect.objectContaining({ key: 'utmCampaign' }),
+      ],
+    })
+    expect(ru.body.presets.find((p) => p.id === 'yandex-direct')).toMatchObject({ oauth: true })
+    expect(ru.body.presets.find((p) => p.id === 'yandex-direct')).not.toHaveProperty('oauthOnly')
     const bitrix = ru.body.presets.find((p) => p.id === 'bitrix24')!
     expect(bitrix).toMatchObject({ method: 'api', category: 'crm', region: 'ru' })
     expect(bitrix.fields.find((f) => f.key === 'webhook')).toMatchObject({
@@ -245,6 +266,37 @@ describe('api: connector presets', () => {
     const repo = await api.runtime.store.forWorkspace(workspaceId)
     const connection = (await repo.listConnections()).find((c) => c.id === res.body.connection.id)!
     expect(connection.providerKey).toBe('amocrm')
+  })
+
+  it('connects an ad cabinet as an auxiliary source even when all business slots are used', async () => {
+    const res = await call<ActivatedPresetSourceDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/yandex-direct`,
+      { values: { token: DIRECT_TOKEN, currency: 'RUB' } },
+    )
+    expect(res.status).toBe(201)
+    expect(res.text).not.toContain(DIRECT_TOKEN)
+    await api.syncIdle()
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = (await repo.listConnections()).find((c) => c.id === res.body.connection.id)!
+    expect(connection).toMatchObject({ kind: 'auxiliary', category: 'advertising' })
+    expect(connection.capabilities.adSpend).toBe(true)
+    const spend = (await repo.listRecords()).filter((r) => r.connectionId === connection.id)
+    expect(spend).toHaveLength(1)
+    expect(spend[0]).toMatchObject({
+      canonicalType: 'ad_spend',
+      attributes: { amount: { amountMinor: 150_000, currency: 'RUB' }, campaign: { id: '42' } },
+    })
+  })
+
+  it('refuses a key for an OAuth-only system and points to the consent flow', async () => {
+    const res = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/vk-ads`,
+      { values: { currency: 'RUB' } },
+    )
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('OAUTH_REQUIRED')
   })
 
   it('requires the admin role', async () => {

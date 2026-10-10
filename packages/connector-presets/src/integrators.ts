@@ -1,5 +1,5 @@
 import { L } from './compile'
-import type { Integrator, IntegratorPreset, Preset } from './types'
+import type { Integrator, IntegratorPreset, Preset, WebhookPreset } from './types'
 
 /**
  * Systems without a usable token-based API: their data reaches AERA's generic webhook through
@@ -345,7 +345,67 @@ const paypal: IntegratorPreset = {
   ],
 }
 
-export const RU_INTEGRATOR_PRESETS: Preset[] = [megaplan, tilda]
+/**
+ * Any system that can send its own JSON to a URL (forms, quizzes, telephony and chat services
+ * with an outgoing-webhook setting): it posts AERA Generic Events straight to the AERA webhook.
+ * The paths below are the customer's own field names, shown as `{{…}}` in the body template.
+ */
+const anyWebhook: WebhookPreset = {
+  id: 'any-webhook',
+  name: 'Любая система с вебхуком',
+  category: 'other',
+  region: 'ru',
+  method: 'webhook',
+  docsUrl: 'https://github.com/M1ST7K/aera/blob/main/docs/connectors/generic-webhook.md',
+  reason: L(
+    'Для систем без готового пресета, которые умеют отправлять HTTP-запрос с собственным JSON (квизы, формы, телефония, чаты). Если система умеет только свой формат — подключите её через Albato, Make или Zapier и отправляйте этот же шаблон.',
+    'For systems without a ready preset that can send an HTTP request with custom JSON (quizzes, forms, telephony, chats). If the system only sends its own format, route it through Albato, Make or Zapier and send this same template.',
+  ),
+  reads: L(
+    'Заявки, сделки или заказы и оплаты — в формате AERA Generic Event.',
+    'Leads, deals or orders and payments — in AERA Generic Event form.',
+  ),
+  notes: L(
+    'Передавайте в заявке aera_lead_id (его заполняет трекинг AERA на сайте) — тогда источник рекламы определяется однозначно.',
+    'Pass aera_lead_id with each lead (filled by the AERA site tracking) so the ad source is attributed deterministically.',
+  ),
+  fields: [],
+  events: [
+    {
+      entityType: 'lead',
+      trigger: L('Новая заявка или обращение', 'New lead or enquiry'),
+      externalId: 'id',
+      eventId: ['id', 'updated_at'],
+      occurredAt: 'updated_at',
+      fields: { status: 'status', aera_lead_id: 'aera_lead_id' },
+    },
+    {
+      entityType: 'order',
+      trigger: L('Новый или изменённый заказ', 'New or updated order'),
+      externalId: 'id',
+      eventId: ['id', 'updated_at'],
+      occurredAt: 'updated_at',
+      fields: {
+        amount: 'total',
+        currency: 'currency',
+        status: 'status',
+        customer_id: 'customer_id',
+        aera_lead_id: 'aera_lead_id',
+      },
+    },
+    {
+      entityType: 'payment',
+      trigger: L('Поступившая оплата', 'Received payment'),
+      externalId: 'id',
+      eventId: ['id'],
+      occurredAt: 'paid_at',
+      fields: { amount: 'amount', currency: 'currency', outcome_id: 'order_id' },
+      constants: { outcome_type: 'order', confirmed: true, direction: 'incoming' },
+    },
+  ],
+}
+
+export const RU_INTEGRATOR_PRESETS: Preset[] = [megaplan, tilda, anyWebhook]
 export const GLOBAL_INTEGRATOR_PRESETS: Preset[] = [
   salesforce,
   zoho,

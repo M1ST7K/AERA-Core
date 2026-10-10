@@ -9,11 +9,14 @@ import { describe, expect, it } from 'vitest'
 import {
   buildGenericEvent,
   compileOAuthPreset,
+  compilePreset,
   presetCatalog,
   PRESETS,
   presetById,
   publicPreset,
+  isOAuthOnly,
   type IntegratorPreset,
+  type WebhookPreset,
 } from './index'
 
 const SECRET = 'whsec-0123456789abcdef'
@@ -21,6 +24,54 @@ const NOW = '2026-10-01T12:00:00.000Z'
 
 /** What each platform trigger delivers, in the system's own API field names (docs examples). */
 const SAMPLES: Record<string, Array<{ record: unknown; expect: Record<string, unknown> }>> = {
+  // The customer's own system: field names are whatever it sends.
+  'any-webhook': [
+    {
+      record: {
+        id: 'q-77',
+        status: 'new',
+        aera_lead_id: 'al_9',
+        updated_at: '2026-09-21T09:00:00Z',
+      },
+      expect: { type: 'lead', id: 'q-77', status: 'new', aeraLeadId: 'al_9' },
+    },
+    {
+      record: {
+        id: 'ord-5',
+        total: '1250.50',
+        currency: 'RUB',
+        status: 'paid',
+        customer_id: 'c-1',
+        updated_at: '2026-09-21T10:00:00Z',
+      },
+      expect: {
+        type: 'order',
+        id: 'ord-5',
+        amountMinor: 125_050,
+        currency: 'RUB',
+        status: 'paid',
+        customer: 'c-1',
+      },
+    },
+    {
+      record: {
+        id: 'pay-5',
+        amount: 1250.5,
+        currency: 'RUB',
+        order_id: 'ord-5',
+        paid_at: '2026-09-21T10:05:00Z',
+      },
+      expect: {
+        type: 'payment',
+        id: 'pay-5',
+        amountMinor: 125_050,
+        currency: 'RUB',
+        outcome: 'ord-5',
+        confirmed: true,
+        direction: 'incoming',
+      },
+    },
+  ],
   megaplan: [
     {
       record: {
@@ -226,9 +277,15 @@ const SAMPLES: Record<string, Array<{ record: unknown; expect: Record<string, un
   ],
 }
 
-const integrators = PRESETS.filter((p): p is IntegratorPreset => p.method === 'integrator')
+const integrators = PRESETS.filter(
+  (p): p is IntegratorPreset | WebhookPreset => p.method === 'integrator' || p.method === 'webhook',
+)
 
-async function deliver(preset: IntegratorPreset, body: string, headers: Record<string, string>) {
+async function deliver(
+  preset: IntegratorPreset | WebhookPreset,
+  body: string,
+  headers: Record<string, string>,
+) {
   const connector = createGenericWebhookConnector({
     entityTypes: [...GENERIC_ENTITY_TYPES],
     verification: 'token',
@@ -327,17 +384,49 @@ describe('integrator presets: webhook mapping', () => {
 })
 
 describe('catalog', () => {
-  it('has 50 systems with unique ids and every method represented', () => {
-    expect(PRESETS).toHaveLength(50)
-    expect(new Set(PRESETS.map((p) => p.id)).size).toBe(50)
+  it('has 56 systems with unique ids and every method represented', () => {
+    expect(PRESETS).toHaveLength(56)
+    expect(new Set(PRESETS.map((p) => p.id)).size).toBe(56)
     const count = (m: string) => PRESETS.filter((p) => p.method === m).length
-    expect({ native: count('native'), api: count('api'), integrator: count('integrator') }).toEqual(
-      {
-        native: 1,
-        api: 41,
-        integrator: 8,
-      },
-    )
+    expect({
+      native: count('native'),
+      api: count('api'),
+      integrator: count('integrator'),
+      webhook: count('webhook'),
+    }).toEqual({ native: 1, api: 46, integrator: 8, webhook: 1 })
+  })
+
+  it('ids are URL-safe; OAuth providers use the preset id as their client', () => {
+    for (const p of PRESETS) expect(p.id, p.id).toMatch(/^[a-z0-9][a-z0-9_-]{0,47}$/)
+    for (const p of PRESETS)
+      if (p.method === 'api' && p.oauth && p.id !== 'bitrix24') {
+        expect(p.oauth.client, p.id).toBe(p.id)
+        expect(p.id, p.id).toMatch(/^[a-z0-9][a-z0-9-]{0,47}$/)
+      }
+    expect(PRESETS.filter(isOAuthOnly).map((p) => p.id)).toEqual([
+      'vk-ads',
+      'google-ads',
+      'google-analytics',
+    ])
+  })
+
+  it('ad cabinets are spend-only sources (auxiliary, no business slot)', () => {
+    const ads = PRESETS.filter((p) => p.category === 'advertising')
+    expect(ads.map((p) => p.id)).toEqual(['yandex-direct', 'vk-ads', 'google-ads', 'meta-ads'])
+    for (const p of ads) {
+      if (p.method !== 'api') throw new Error(p.id)
+      const values = Object.fromEntries(
+        p.fields.map((f) => [
+          f.key,
+          f.secret ? 'secret-value' : (f.default ?? f.placeholder ?? '1234567890'),
+        ]),
+      )
+      const compiled = isOAuthOnly(p) ? compileOAuthPreset(p, values) : compilePreset(p, values)
+      expect(
+        compiled.config.resources.every((r) => r.entityType === 'ad_spend'),
+        p.id,
+      ).toBe(true)
+    }
   })
 
   it('documents every preset and every input in Russian and English', () => {
@@ -347,11 +436,9 @@ describe('catalog', () => {
       for (const f of p.fields) {
         expect(f.label.ru && f.label.en && f.help.ru && f.help.en, `${p.id}.${f.key}`).toBeTruthy()
       }
+      // Every api preset takes a key, except OAuth-only systems (connected by consent only).
       if (p.method === 'api')
-        expect(
-          p.fields.some((f) => f.secret),
-          p.id,
-        ).toBe(true)
+        expect(p.fields.some((f) => f.secret) || isOAuthOnly(p), p.id).toBe(true)
       if (p.method === 'integrator') {
         expect(p.integrators.length, p.id).toBeGreaterThan(0)
         for (const i of p.integrators) expect(i.url).toMatch(/^https:\/\//)

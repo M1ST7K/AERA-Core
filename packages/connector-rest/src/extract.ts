@@ -23,7 +23,7 @@ const RFC_2822 =
  */
 export function parseTimestamp(
   value: unknown,
-  options: { timezone?: string; format?: 'iso' | 'dmy' } = {},
+  options: { timezone?: string; format?: 'iso' | 'dmy' | 'compact' } = {},
 ): string | undefined | null {
   if (value === undefined || value === null || value === '') return undefined
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -44,6 +44,11 @@ export function parseTimestamp(
     if (!m) return null
     const time = m[4] ? (m[4].length === 5 ? `${m[4]}:00` : m[4]) : '00:00:00'
     return at(`${m[3]}-${m[2]}-${m[1]}T${time}${offset}`)
+  }
+  if (options.format === 'compact') {
+    // YYYYMMDD calendar days (e.g. analytics report dimensions), read at the configured offset.
+    const m = /^(\d{4})(\d{2})(\d{2})$/.exec(trimmed)
+    return m ? at(`${m[1]}-${m[2]}-${m[3]}T00:00:00${offset}`) : null
   }
   if (RFC_2822.test(trimmed)) return at(trimmed)
   if (!/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return null

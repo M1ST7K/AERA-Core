@@ -16,13 +16,14 @@ export const PRESET_CATEGORIES = [
   'accounting',
   'booking',
   'analytics',
+  'advertising',
   'marketing',
   'support',
   'other',
 ] as const
 export type PresetCategory = (typeof PRESET_CATEGORIES)[number]
 export type PresetRegion = 'ru' | 'global'
-export type PresetMethod = 'native' | 'api' | 'integrator'
+export type PresetMethod = 'native' | 'api' | 'integrator' | 'webhook'
 export type Integrator = 'albato' | 'make' | 'zapier' | 'apix-drive'
 
 export type Localized = { ru: string; en: string }
@@ -84,8 +85,10 @@ export type ApiPreset = PresetBase & {
   build: (values: FieldValues) => RestTemplate
   /**
    * The same template authenticated by OAuth consent instead of a pasted secret: `client` names
-   * the server-configured OAuth application, `paramName` the query parameter for the token
-   * (Bearer header when absent). Secret fields are not asked for in this mode.
+   * the server-configured OAuth application (equal to the preset id for new providers),
+   * `paramName` the query parameter for the token (Bearer header when absent). Secret fields are
+   * not asked for in this mode. A preset with `oauth` and no secret field is OAuth-only: its
+   * template already uses the `oauth2` auth kind and it cannot be connected with a key.
    */
   oauth?: { client: string; paramName?: string }
   /**
@@ -138,7 +141,19 @@ export type IntegratorPreset = PresetBase & {
   statusMaps?: StatusMaps
 }
 
-export type Preset = NativePreset | ApiPreset | IntegratorPreset
+/**
+ * A system that can POST its own JSON to a URL: the customer points it at the AERA webhook
+ * directly, with the body in AERA Generic Event form (token-verified, ADR-016).
+ */
+export type WebhookPreset = PresetBase & {
+  method: 'webhook'
+  /** What the customer configures in the sending system. */
+  reason: Localized
+  events: WebhookEventMapping[]
+  statusMaps?: StatusMaps
+}
+
+export type Preset = NativePreset | ApiPreset | IntegratorPreset | WebhookPreset
 
 export const CONNECTION_CATEGORY = {
   crm: 'crm',
@@ -149,6 +164,7 @@ export const CONNECTION_CATEGORY = {
   accounting: 'erp',
   booking: 'bookings',
   analytics: 'other',
+  advertising: 'advertising',
   marketing: 'other',
   support: 'other',
   other: 'other',

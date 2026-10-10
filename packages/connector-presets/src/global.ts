@@ -8,7 +8,10 @@ import {
   secret,
   SUBDOMAIN,
   text,
+  timezoneField,
   trimUrl,
+  utmCampaignField,
+  utmCampaignMap,
 } from './compile'
 import type { ApiPreset, Preset } from './types'
 
@@ -1583,6 +1586,243 @@ const airtable: ApiPreset = {
   },
 }
 
+// ---------------------------------------------------------------------------------------------
+// Ad cabinets and analytics (ADR-018).
+
+const AD_ACCOUNT = /^(?:act_)?\d{1,20}$/
+const GOOGLE_CUSTOMER = /^\d{3}-?\d{3}-?\d{4}$/
+const digitsOf = (value: string | undefined) => (value ?? '').replace(/\D/g, '')
+
+const googleAds: ApiPreset = {
+  id: 'google-ads',
+  name: 'Google Ads',
+  category: 'advertising',
+  region: 'global',
+  method: 'api',
+  docsUrl: 'https://developers.google.com/google-ads/api/rest/common/search',
+  reads: L(
+    'Расходы, показы и клики по каждой кампании за каждый день (GAQL-запрос к ресурсу campaign).',
+    'Cost, impressions and clicks per campaign per day (a GAQL query on the campaign resource).',
+  ),
+  notes: L(
+    'Только через OAuth: Google Ads API требует OAuth-входа и developer token приложения AERA. Стоимость приходит в микроединицах валюты аккаунта; AERA переводит её точно.',
+    'OAuth only: the Google Ads API needs an OAuth sign-in plus the AERA app developer token. Cost arrives in micros of the account currency; AERA converts it exactly.',
+  ),
+  fields: [
+    text(
+      'customerId',
+      L('ID клиента Google Ads', 'Google Ads customer ID'),
+      L(
+        'Десять цифр вверху кабинета Google Ads, например 123-456-7890.',
+        'The ten digits at the top of Google Ads, e.g. 123-456-7890.',
+      ),
+      { pattern: GOOGLE_CUSTOMER, placeholder: '123-456-7890' },
+    ),
+    text(
+      'loginCustomerId',
+      L('ID управляющего аккаунта (MCC)', 'Manager account (MCC) ID'),
+      L(
+        'Только если доступ к аккаунту идёт через управляющий аккаунт: его ID. Иначе оставьте пустым.',
+        'Only when access goes through a manager account: its ID. Otherwise leave empty.',
+      ),
+      { optional: true, pattern: GOOGLE_CUSTOMER },
+    ),
+    currencyField('USD'),
+    utmCampaignField(),
+  ],
+  oauth: { client: 'google-ads' },
+  build: (v) => ({
+    baseUrl: 'https://googleads.googleapis.com/v25',
+    auth: { kind: 'oauth2', client: 'google-ads' },
+    staticHeaders: v['loginCustomerId']
+      ? { 'login-customer-id': digitsOf(v['loginCustomerId']) }
+      : {},
+    resources: [
+      {
+        key: 'campaign_days',
+        entityType: 'ad_spend',
+        path: `/customers/${digitsOf(v['customerId'])}/googleAds:search`,
+        method: 'POST',
+        body: {
+          query:
+            "SELECT segments.date, campaign.id, campaign.name, metrics.cost_micros, metrics.impressions, metrics.clicks FROM campaign WHERE segments.date BETWEEN '{{since}}' AND '{{now}}'",
+          pageToken: '{{cursor}}',
+        },
+        dateFormat: 'date',
+        maxLookbackDays: 365,
+        responseRoot: 'results',
+        // Google fixes the page size (10,000 rows); `nextPageToken` continues the result set.
+        pagination: { kind: 'cursor', in: 'body', nextCursorPath: 'nextPageToken' },
+        fixedPageSize: 10_000,
+        idPath: 'segments.date',
+        idSuffixPaths: ['campaign.id'],
+        createdAtPath: 'segments.date',
+      },
+    ],
+    fieldMaps: {
+      campaign_days: {
+        amount: { path: 'metrics.costMicros', unit: 'micro' },
+        currency: { fixed: v['currency']! },
+        campaignId: { path: 'campaign.id' },
+        campaignName: { path: 'campaign.name' },
+        impressions: { path: 'metrics.impressions' },
+        clicks: { path: 'metrics.clicks' },
+        ...utmCampaignMap(v['utmCampaign'], 'campaign.id'),
+      },
+    },
+  }),
+}
+
+const metaAds: ApiPreset = {
+  id: 'meta-ads',
+  name: 'Meta Ads (Facebook, Instagram)',
+  category: 'advertising',
+  region: 'global',
+  method: 'api',
+  docsUrl: 'https://developers.facebook.com/docs/marketing-api/reference/ad-account/insights/',
+  reads: L(
+    'Расходы, показы и клики по каждой кампании за каждый день (Insights рекламного аккаунта, level=campaign).',
+    'Spend, impressions and clicks per campaign per day (ad account Insights, level=campaign).',
+  ),
+  notes: L(
+    'Нужен токен с правом ads_read — например, токен системного пользователя в Meta Business Manager. Валюта берётся из отчёта (account_currency).',
+    'Needs a token with ads_read — for example a system user token in Meta Business Manager. The currency comes from the report (account_currency).',
+  ),
+  fields: [
+    text(
+      'adAccountId',
+      L('ID рекламного аккаунта', 'Ad account ID'),
+      L(
+        'Число из Ads Manager (можно с префиксом act_).',
+        'The number from Ads Manager (the act_ prefix is optional).',
+      ),
+      { pattern: AD_ACCOUNT, placeholder: 'act_1234567890' },
+    ),
+    utmCampaignField(),
+    secret(
+      'accessToken',
+      'apiKey',
+      L('Токен доступа (ads_read)', 'Access token (ads_read)'),
+      L(
+        'Business Manager → Пользователи → Системные пользователи → Сгенерировать токен с правом ads_read для этого рекламного аккаунта.',
+        'Business Manager → Users → System users → Generate token with ads_read for this ad account.',
+      ),
+    ),
+  ],
+  build: (v) => ({
+    baseUrl: 'https://graph.facebook.com/v25.0',
+    auth: { kind: 'query_param', paramName: 'access_token' },
+    resources: [
+      {
+        key: 'campaign_days',
+        entityType: 'ad_spend',
+        path: `/act_${digitsOf(v['adAccountId'])}/insights`,
+        query: {
+          level: 'campaign',
+          time_increment: '1',
+          fields: 'campaign_id,campaign_name,spend,impressions,clicks,date_start,account_currency',
+          time_range: '{"since":"{{since}}","until":"{{now}}"}',
+        },
+        dateFormat: 'date',
+        maxLookbackDays: 365,
+        responseRoot: 'data',
+        pagination: {
+          kind: 'cursor',
+          cursorParam: 'after',
+          nextCursorPath: 'paging.cursors.after',
+          sizeParam: 'limit',
+        },
+        pageSize: 100,
+        idPath: 'date_start',
+        idSuffixPaths: ['campaign_id'],
+        createdAtPath: 'date_start',
+      },
+    ],
+    fieldMaps: {
+      campaign_days: {
+        amount: { path: 'spend', unit: 'major' },
+        currency: { path: 'account_currency' },
+        campaignId: { path: 'campaign_id' },
+        campaignName: { path: 'campaign_name' },
+        impressions: { path: 'impressions' },
+        clicks: { path: 'clicks' },
+        ...utmCampaignMap(v['utmCampaign'], 'campaign_id'),
+      },
+    },
+  }),
+}
+
+const googleAnalytics: ApiPreset = {
+  id: 'google-analytics',
+  name: 'Google Analytics 4',
+  category: 'analytics',
+  region: 'global',
+  method: 'api',
+  docsUrl:
+    'https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport',
+  reads: L(
+    'Покупки электронной коммерции по ID транзакции и доходу (purchaseRevenue) — как заказы с сайта (ожидаемая, не оплаченная выручка).',
+    'E-commerce purchases by transaction ID and purchaseRevenue — as site-reported orders (expected, not paid revenue).',
+  ),
+  notes: L(
+    'Только через OAuth (Google Analytics Data API). Нужна настроенная электронная коммерция; данные GA4 не подтверждают оплату.',
+    'OAuth only (Google Analytics Data API). E-commerce must be set up; GA4 data never confirms a payment.',
+  ),
+  fields: [
+    text(
+      'propertyId',
+      L('ID ресурса GA4', 'GA4 property ID'),
+      L(
+        'Администратор → Настройки ресурса → Идентификатор ресурса (только цифры).',
+        'Admin → Property settings → Property ID (digits only).',
+      ),
+      { pattern: DIGITS, placeholder: '123456789' },
+    ),
+    currencyField('USD'),
+    timezoneField('+00:00'),
+  ],
+  oauth: { client: 'google-analytics' },
+  build: (v) => ({
+    baseUrl: 'https://analyticsdata.googleapis.com/v1beta',
+    auth: { kind: 'oauth2', client: 'google-analytics' },
+    timezone: v['timezone']!,
+    resources: [
+      {
+        key: 'purchases',
+        entityType: 'order',
+        path: `/properties/${v['propertyId']}:runReport`,
+        method: 'POST',
+        body: {
+          dateRanges: [{ startDate: '{{since}}', endDate: '{{now}}' }],
+          dimensions: [{ name: 'transactionId' }, { name: 'date' }],
+          metrics: [{ name: 'purchaseRevenue' }],
+          dimensionFilter: {
+            notExpression: {
+              filter: { fieldName: 'transactionId', stringFilter: { value: '(not set)' } },
+            },
+          },
+          limit: '{{limit}}',
+          offset: '{{offset}}',
+        },
+        dateFormat: 'date',
+        maxLookbackDays: 365,
+        responseRoot: 'rows',
+        pagination: { kind: 'offset', in: 'body' },
+        pageSize: 200,
+        idPath: 'dimensionValues[0].value',
+        createdAtPath: 'dimensionValues[1].value',
+        timestampFormat: 'compact',
+      },
+    ],
+    fieldMaps: {
+      purchases: {
+        amount: { path: 'metricValues[0].value', unit: 'major' },
+        currency: { fixed: v['currency']! },
+      },
+    },
+  }),
+}
+
 export const GLOBAL_PRESETS: Preset[] = [
   hubspot,
   pipedrive,
@@ -1604,4 +1844,7 @@ export const GLOBAL_PRESETS: Preset[] = [
   intercom,
   calendly,
   airtable,
+  googleAds,
+  metaAds,
+  googleAnalytics,
 ]

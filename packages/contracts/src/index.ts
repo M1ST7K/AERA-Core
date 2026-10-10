@@ -489,7 +489,7 @@ export type HealthDto = {
 }
 
 /** Integration catalog (GET /v1/connector-presets). Labels are already localized. */
-export type ConnectorPresetMethodDto = 'native' | 'api' | 'integrator'
+export type ConnectorPresetMethodDto = 'native' | 'api' | 'integrator' | 'webhook'
 
 export type ConnectorPresetFieldDto = {
   key: string
@@ -517,6 +517,10 @@ export type ConnectorPresetDto = {
   keyUrl?: string
   /** Short path to the key on that page; omitted when unknown. */
   keySteps?: string
+  /** Present when the system can be connected by OAuth consent (`GET /v1/oauth/providers`). */
+  oauth?: true
+  /** Present when OAuth is the only way: the preset has no key to paste. */
+  oauthOnly?: true
   fields: ConnectorPresetFieldDto[]
   integrators: Array<{ id: string; name: string; url: string }>
   instructions: {

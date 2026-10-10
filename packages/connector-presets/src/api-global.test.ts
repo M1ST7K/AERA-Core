@@ -1025,6 +1025,150 @@ const GLOBAL_FIXTURES: Record<string, Fixture> = {
       expect(r.url.searchParams.get('returnFieldsByFieldId')).toBe('true')
     },
   },
+  // googleAds:search REST JSON (camelCase, int64 as strings), one row per campaign per date.
+  'google-ads': {
+    values: { customerId: '123-456-7890', currency: 'USD', utmCampaign: 'id' },
+    records: {
+      campaign_days: [
+        {
+          segments: { date: '2026-09-10' },
+          campaign: {
+            resourceName: 'customers/1234567890/campaigns/111',
+            id: '111',
+            name: 'Brand',
+          },
+          metrics: { costMicros: '12345670000', impressions: '1000', clicks: '50' },
+        },
+        {
+          segments: { date: '2026-09-10' },
+          campaign: {
+            resourceName: 'customers/1234567890/campaigns/222',
+            id: '222',
+            name: 'Search',
+          },
+          metrics: { costMicros: '0', impressions: '0', clicks: '0' },
+        },
+      ],
+    },
+    envelope: { fieldMask: 'segments.date,campaign.id,campaign.name,metrics.costMicros' },
+    expected: [
+      {
+        resource: 'campaign_days',
+        id: '2026-09-10:111',
+        type: 'ad_spend',
+        amountMinor: 1_234_567,
+        currency: 'USD',
+        campaign: '111',
+        occurredAt: '2026-09-10T00:00:00.000Z',
+      },
+      { resource: 'campaign_days', id: '2026-09-10:222', type: 'ad_spend', amountMinor: 0 },
+    ],
+    auth: (r) => {
+      expect(r.method).toBe('POST')
+      expect(r.url.toString()).toBe(
+        'https://googleads.googleapis.com/v25/customers/1234567890/googleAds:search',
+      )
+      expect(r.headers['authorization']).toBe('Bearer oauth-access-token')
+      expect(r.headers['login-customer-id']).toBeUndefined()
+      expect(r.body?.['query']).toBe(
+        "SELECT segments.date, campaign.id, campaign.name, metrics.cost_micros, metrics.impressions, metrics.clicks FROM campaign WHERE segments.date BETWEEN '2026-07-01' AND '2026-10-01'",
+      )
+      expect(r.body).not.toHaveProperty('pageToken')
+    },
+  },
+  // Ad account Insights with level=campaign and time_increment=1: `spend` is a numeric string.
+  'meta-ads': {
+    values: { adAccountId: 'act_1234567890', accessToken: 'EAAB-system-user' },
+    records: {
+      campaign_days: [
+        {
+          campaign_id: '2384',
+          campaign_name: 'Lead gen',
+          spend: '45.67',
+          impressions: '3000',
+          clicks: '41',
+          date_start: '2026-09-12',
+          date_stop: '2026-09-12',
+          account_currency: 'EUR',
+        },
+        {
+          campaign_id: '2390',
+          campaign_name: 'Retargeting',
+          spend: '0.5',
+          impressions: '20',
+          clicks: '0',
+          date_start: '2026-09-12',
+          date_stop: '2026-09-12',
+          account_currency: 'EUR',
+        },
+      ],
+    },
+    expected: [
+      {
+        resource: 'campaign_days',
+        id: '2026-09-12:2384',
+        type: 'ad_spend',
+        amountMinor: 4_567,
+        currency: 'EUR',
+        campaign: '2384',
+      },
+      { resource: 'campaign_days', id: '2026-09-12:2390', type: 'ad_spend', amountMinor: 50 },
+    ],
+    auth: (r) => {
+      expect(r.url.pathname).toBe('/v25.0/act_1234567890/insights')
+      expect(r.url.searchParams.get('access_token')).toBe('EAAB-system-user')
+      expect(r.url.searchParams.get('level')).toBe('campaign')
+      expect(r.url.searchParams.get('time_increment')).toBe('1')
+      expect(r.url.searchParams.get('time_range')).toBe(
+        '{"since":"2026-07-01","until":"2026-10-01"}',
+      )
+      expect(r.headers['authorization']).toBeUndefined()
+    },
+  },
+  // runReport rows: dimensionValues / metricValues in request order; `date` is YYYYMMDD.
+  'google-analytics': {
+    values: { propertyId: '123456789', currency: 'USD', timezone: '+00:00' },
+    envelope: {
+      dimensionHeaders: [{ name: 'transactionId' }, { name: 'date' }],
+      metricHeaders: [{ name: 'purchaseRevenue', type: 'TYPE_CURRENCY' }],
+      rowCount: 2,
+      kind: 'analyticsData#runReport',
+    },
+    records: {
+      purchases: [
+        {
+          dimensionValues: [{ value: 'T-1001' }, { value: '20260915' }],
+          metricValues: [{ value: '129.99' }],
+        },
+        {
+          dimensionValues: [{ value: 'T-1002' }, { value: '20260916' }],
+          metricValues: [{ value: '20' }],
+        },
+      ],
+    },
+    expected: [
+      {
+        resource: 'purchases',
+        id: 'T-1001',
+        type: 'order',
+        amountMinor: 12_999,
+        currency: 'USD',
+        occurredAt: '2026-09-15T00:00:00.000Z',
+      },
+      { resource: 'purchases', id: 'T-1002', type: 'order', amountMinor: 2_000 },
+    ],
+    auth: (r) => {
+      expect(r.url.pathname).toBe('/v1beta/properties/123456789:runReport')
+      expect(r.headers['authorization']).toBe('Bearer oauth-access-token')
+      expect(r.body).toMatchObject({
+        dateRanges: [{ startDate: '2026-07-01', endDate: '2026-10-01' }],
+        dimensions: [{ name: 'transactionId' }, { name: 'date' }],
+        metrics: [{ name: 'purchaseRevenue' }],
+        limit: 1,
+        offset: 0,
+      })
+    },
+  },
 }
 
 describePresetFixtures('global api presets', GLOBAL_PRESETS, GLOBAL_FIXTURES)

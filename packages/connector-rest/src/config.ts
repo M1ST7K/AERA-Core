@@ -131,7 +131,7 @@ export type RestResource = {
   /** Only records whose value at `path` equals one of `values` are read. */
   recordFilter?: { path: string; values: string[] }
   /** How record timestamps are written: ISO-8601/Unix/RFC 2822 (default) or day-first. */
-  timestampFormat?: 'iso' | 'dmy'
+  timestampFormat?: 'iso' | 'dmy' | 'compact'
   /**
    * Further paths joined to `idPath` with ':' to form the external id, for report rows that are
    * unique only per combination (e.g. day and campaign).
@@ -152,6 +152,11 @@ export type RestResource = {
    * day) for APIs that return totals per requested period; each record gets `_day` (YYYY-MM-DD).
    */
   window?: 'daily'
+  /**
+   * Providers that decide the page size themselves (no size parameter): the number of records a
+   * page may hold, instead of twice `pageSize`.
+   */
+  fixedPageSize?: number
 }
 
 export type RestConfig = {
@@ -597,8 +602,23 @@ export function parseResource(
     else recordFilter = { path, values: values as string[] }
   }
   const timestampFormat = raw['timestampFormat']
-  if (timestampFormat !== undefined && timestampFormat !== 'iso' && timestampFormat !== 'dmy')
+  if (
+    timestampFormat !== undefined &&
+    timestampFormat !== 'iso' &&
+    timestampFormat !== 'dmy' &&
+    timestampFormat !== 'compact'
+  )
     errors[`${prefix}.timestampFormat`] = 'UNSUPPORTED'
+  const fixedPageSize = raw['fixedPageSize']
+  if (
+    fixedPageSize !== undefined &&
+    !(
+      Number.isInteger(fixedPageSize) &&
+      (fixedPageSize as number) >= 1 &&
+      (fixedPageSize as number) <= 10_000
+    )
+  )
+    errors[`${prefix}.fixedPageSize`] = 'OUT_OF_RANGE'
   const suffixes = raw['idSuffixPaths']
   if (
     suffixes !== undefined &&
@@ -655,7 +675,10 @@ export function parseResource(
     ...(dateFormat ? { dateFormat: dateFormat as DateFormat } : {}),
     ...(typeof lookback === 'number' ? { maxLookbackDays: lookback } : {}),
     ...(recordFilter ? { recordFilter } : {}),
-    ...(timestampFormat === 'dmy' ? { timestampFormat: 'dmy' as const } : {}),
+    ...(timestampFormat === 'dmy' || timestampFormat === 'compact'
+      ? { timestampFormat: timestampFormat as 'dmy' | 'compact' }
+      : {}),
+    ...(typeof fixedPageSize === 'number' ? { fixedPageSize } : {}),
     ...(Array.isArray(suffixes) ? { idSuffixPaths: suffixes as string[] } : {}),
     ...(responseFormat === 'tsv' ? { responseFormat: 'tsv' as const } : {}),
     ...(retryOn ? { retryOn } : {}),

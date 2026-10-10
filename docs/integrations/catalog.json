@@ -21,6 +21,7 @@
       "region": "ru",
       "method": "api",
       "integrators": [],
+      "oauth": true,
       "docsUrl": "https://apidocs.bitrix24.ru/api-reference/crm/deals/crm-deal-list.html",
       "description": {
         "ru": "Сделки (сумма, валюта, стадия), лиды и контакты CRM через входящий вебхук.",
@@ -288,6 +289,34 @@
       }
     },
     {
+      "id": "yandex-direct",
+      "name": "Яндекс Директ",
+      "category": "advertising",
+      "region": "ru",
+      "method": "api",
+      "integrators": [],
+      "oauth": true,
+      "docsUrl": "https://yandex.ru/dev/direct/doc/ru/spec",
+      "description": {
+        "ru": "Расходы, показы и клики по каждой кампании за каждый день (сервис Reports, отчёт CAMPAIGN_PERFORMANCE_REPORT).",
+        "en": "Cost, impressions and clicks per campaign per day (Reports service, CAMPAIGN_PERFORMANCE_REPORT)."
+      }
+    },
+    {
+      "id": "vk-ads",
+      "name": "VK Реклама",
+      "category": "advertising",
+      "region": "ru",
+      "method": "api",
+      "integrators": [],
+      "oauth": true,
+      "docsUrl": "https://ads.vk.ru/en/doc/api/info/Statistics",
+      "description": {
+        "ru": "Расходы (списания), показы и клики по каждой кампании за каждый день. Кабинеты myTarget работают на той же платформе.",
+        "en": "Spend (write-offs), impressions and clicks per campaign per day. myTarget accounts run on the same platform."
+      }
+    },
+    {
       "id": "megaplan",
       "name": "Мегаплан",
       "category": "crm",
@@ -311,6 +340,19 @@
       "description": {
         "ru": "Заявки с форм как обращения и заказы из корзины (сумма заказа).",
         "en": "Form submissions as leads and cart orders (order total)."
+      }
+    },
+    {
+      "id": "any-webhook",
+      "name": "Любая система с вебхуком",
+      "category": "other",
+      "region": "ru",
+      "method": "webhook",
+      "integrators": [],
+      "docsUrl": "https://github.com/M1ST7K/aera/blob/main/docs/connectors/generic-webhook.md",
+      "description": {
+        "ru": "Заявки, сделки или заказы и оплаты — в формате AERA Generic Event.",
+        "en": "Leads, deals or orders and payments — in AERA Generic Event form."
       }
     },
     {
@@ -571,6 +613,47 @@
       "description": {
         "ru": "Записи одной таблицы как сделки, заказы, обращения или клиенты: сумма и статус из выбранных полей.",
         "en": "Records of one table as deals, orders, leads or customers: amount and status from chosen fields."
+      }
+    },
+    {
+      "id": "google-ads",
+      "name": "Google Ads",
+      "category": "advertising",
+      "region": "global",
+      "method": "api",
+      "integrators": [],
+      "oauth": true,
+      "docsUrl": "https://developers.google.com/google-ads/api/rest/common/search",
+      "description": {
+        "ru": "Расходы, показы и клики по каждой кампании за каждый день (GAQL-запрос к ресурсу campaign).",
+        "en": "Cost, impressions and clicks per campaign per day (a GAQL query on the campaign resource)."
+      }
+    },
+    {
+      "id": "meta-ads",
+      "name": "Meta Ads (Facebook, Instagram)",
+      "category": "advertising",
+      "region": "global",
+      "method": "api",
+      "integrators": [],
+      "docsUrl": "https://developers.facebook.com/docs/marketing-api/reference/ad-account/insights/",
+      "description": {
+        "ru": "Расходы, показы и клики по каждой кампании за каждый день (Insights рекламного аккаунта, level=campaign).",
+        "en": "Spend, impressions and clicks per campaign per day (ad account Insights, level=campaign)."
+      }
+    },
+    {
+      "id": "google-analytics",
+      "name": "Google Analytics 4",
+      "category": "analytics",
+      "region": "global",
+      "method": "api",
+      "integrators": [],
+      "oauth": true,
+      "docsUrl": "https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport",
+      "description": {
+        "ru": "Покупки электронной коммерции по ID транзакции и доходу (purchaseRevenue) — как заказы с сайта (ожидаемая, не оплаченная выручка).",
+        "en": "E-commerce purchases by transaction ID and purchaseRevenue — as site-reported orders (expected, not paid revenue)."
       }
     },
     {
