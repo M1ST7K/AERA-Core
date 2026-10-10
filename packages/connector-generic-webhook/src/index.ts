@@ -13,7 +13,7 @@ import {
   type NormalizedEnvelope,
   type RawConnectorEvent,
 } from '@aera/connector-sdk'
-import { CAPABILITY_FOR_TYPE, defineCapabilities, type CanonicalType } from '@aera/domain'
+import { CAPABILITY_FOR_TYPE, defineCapabilities, type CanonicalType, type Money } from '@aera/domain'
 
 export const GENERIC_WEBHOOK_KEY = 'generic-webhook'
 
@@ -24,6 +24,7 @@ export const GENERIC_ENTITY_TYPES = [
   'booking',
   'order',
   'payment',
+  'marketing_performance',
 ] as const
 export type GenericEntityType = (typeof GENERIC_ENTITY_TYPES)[number]
 
@@ -94,7 +95,7 @@ export function createGenericWebhookConnector(options: {
   const definition = defineConnector({
     key: GENERIC_WEBHOOK_KEY,
     displayName: 'Generic Webhook',
-    version: '1.0.0',
+    version: '1.1.0',
     categories: ['custom_api', 'other'],
     emits: [...options.entityTypes] as CanonicalType[],
     authStrategy: { kind: 'hmac_webhook' },
@@ -139,17 +140,19 @@ export function createGenericWebhookConnector(options: {
       if (!options.entityTypes.includes(type)) return []
       const presentFields = presentFieldsOf(payload)
       const currency = readString(payload, 'currency')?.trim().toUpperCase()
-      // `amount` (major units, e.g. "1 234,50") is accepted for senders that cannot convert.
-      const major = payload['amount']
-      const amountMinor =
-        readNumber(payload, 'amount_minor') ??
-        (currency && (typeof major === 'string' || typeof major === 'number')
-          ? toMinorUnits(major, 'major', currency)
-          : undefined)
-      const money =
-        amountMinor !== undefined && currency
+      const moneyFrom = (minorKey: string, majorKey: string): Money | undefined => {
+        const major = payload[majorKey]
+        const amountMinor =
+          readNumber(payload, minorKey) ??
+          (currency && (typeof major === 'string' || typeof major === 'number')
+            ? toMinorUnits(major, 'major', currency)
+            : undefined)
+        return amountMinor !== undefined && currency
           ? { amountMinor: Math.round(amountMinor), currency }
           : undefined
+      }
+      // `amount` (major units, e.g. "1 234,50") is accepted for senders that cannot convert.
+      const money = moneyFrom('amount_minor', 'amount')
       const aeraLeadId = readString(payload, 'aera_lead_id')
       const identifiers = aeraLeadId ? [{ method: 'aera_lead_id' as const, value: aeraLeadId }] : []
       const customer = ref('customer', readString(payload, 'customer_id'))
@@ -212,6 +215,36 @@ export function createGenericWebhookConnector(options: {
                     ? 'refunded'
                     : 'payment_recorded',
               relations: { ...(customer ? { customer } : {}), ...(outcome ? { outcome } : {}) },
+              presentFields,
+            }),
+          ]
+        }
+        case 'marketing_performance': {
+          const spend = moneyFrom('spend_minor', 'spend')
+          const conversionValue = moneyFrom('conversion_value_minor', 'conversion_value')
+          const number = (key: string) => {
+            const value = readNumber(payload, key)
+            return value !== undefined && Number.isFinite(value) ? value : undefined
+          }
+          const attributes = {
+            periodStart: readString(payload, 'period_start'),
+            periodEnd: readString(payload, 'period_end'),
+            campaignId: readString(payload, 'campaign_id'),
+            campaignName: readString(payload, 'campaign_name'),
+            adGroupId: readString(payload, 'ad_group_id'),
+            adId: readString(payload, 'ad_id'),
+            impressions: number('impressions'),
+            clicks: number('clicks'),
+            spend,
+            conversions: number('conversions'),
+            conversionValue,
+          }
+          return [
+            buildEnvelope(envelope, {
+              canonicalType: 'marketing_performance',
+              attributes: Object.fromEntries(
+                Object.entries(attributes).filter(([, value]) => value !== undefined),
+              ),
               presentFields,
             }),
           ]
