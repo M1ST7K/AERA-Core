@@ -39,6 +39,14 @@ export type EmailVerificationChallenge = {
   expiresAt: string
 }
 
+export type PasswordResetChallenge = {
+  userId: string
+  /** SHA-256 only. Plaintext exists only in the outbound recovery message. */
+  tokenHash: string
+  createdAt: string
+  expiresAt: string
+}
+
 /** A desktop session. Only SHA-256 hashes of the tokens are ever persisted. */
 export type StoredSession = {
   id: string
@@ -67,7 +75,7 @@ export type SessionRotation = Pick<
 >
 
 /**
- * Persistence port for identities, verification challenges, legal evidence and sessions.
+ * Persistence port for identities, verification/recovery challenges, legal evidence and sessions.
  * PostgreSQL in production; the memory implementation exists for tests and the local demo only.
  */
 export interface AuthStore {
@@ -89,6 +97,18 @@ export interface AuthStore {
   getEmailVerificationChallenge(userId: string): Promise<EmailVerificationChallenge | undefined>
   /** Atomically consumes a live token and marks the user verified. */
   consumeEmailVerificationChallenge(tokenHash: string, at: string): Promise<AuthUser | undefined>
+
+  /** Replaces the older recovery token for the same user. */
+  putPasswordResetChallenge(challenge: PasswordResetChallenge): Promise<void>
+  /**
+   * Atomically consumes a live reset token, replaces the password hash and revokes all sessions.
+   * Returns the account when the token was valid, otherwise undefined.
+   */
+  resetPasswordWithChallenge(
+    tokenHash: string,
+    passwordHash: string,
+    at: string,
+  ): Promise<AuthUser | undefined>
 
   insertSession(session: StoredSession): Promise<void>
   /** Reads one session by opaque server id. Token hashes never leave the auth package. */
@@ -120,6 +140,7 @@ export const AUTH_ERROR_CODES = [
   'INVALID_DISPLAY_NAME',
   'EMAIL_NOT_VERIFIED',
   'INVALID_VERIFICATION_TOKEN',
+  'PASSWORD_RESET_INVALID',
   'EMAIL_DELIVERY_FAILED',
   'UNAUTHENTICATED',
   'ACCESS_TOKEN_EXPIRED',
