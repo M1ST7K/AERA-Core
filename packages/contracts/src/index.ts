@@ -164,7 +164,15 @@ export type ConnectionDto = {
 }
 
 export type RestAuthDto =
-  { kind: 'bearer' } | { kind: 'api_key_header'; headerName: string } | { kind: 'basic' }
+  | { kind: 'bearer' }
+  | { kind: 'api_key_header'; headerName: string }
+  | { kind: 'basic'; passwordOptional?: true }
+  /** Kinds below are produced by catalog presets; the hand-built wizard offers the three above. */
+  | { kind: 'header_template'; headerName: string; template: string }
+  | { kind: 'query_param'; paramName: string }
+  | { kind: 'path_secret' }
+  | { kind: 'body_template'; fields: Array<keyof RestSecretsDto> }
+  | { kind: 'token_exchange'; headerName: string }
 
 /** Sent to the API only; never returned and never stored on the desktop. */
 export type RestSecretsDto = {
@@ -469,4 +477,51 @@ export type HealthDto = {
   version: string
   commitSha: string | null
   uptimeSeconds: number
+}
+
+/** Integration catalog (GET /v1/connector-presets). Labels are already localized. */
+export type ConnectorPresetMethodDto = 'native' | 'api' | 'integrator'
+
+export type ConnectorPresetFieldDto = {
+  key: string
+  label: string
+  help: string
+  /** Secret inputs go to the server vault and are never returned. */
+  secret: boolean
+  placeholder: string | null
+  optional: boolean
+  default: string | null
+  pattern: string | null
+  options: Array<{ value: string; label: string }> | null
+}
+
+export type ConnectorPresetDto = {
+  id: string
+  name: string
+  category: string
+  region: 'ru' | 'global'
+  method: ConnectorPresetMethodDto
+  docsUrl: string
+  reads: string
+  notes: string | null
+  fields: ConnectorPresetFieldDto[]
+  integrators: Array<{ id: string; name: string; url: string }>
+  instructions: {
+    reason: string
+    steps: string[]
+    events: Array<{ entityType: string; trigger: string; bodyTemplate: Record<string, unknown> }>
+  } | null
+}
+
+export type ConnectorPresetsDto = { locale: 'ru' | 'en'; presets: ConnectorPresetDto[] }
+
+/** Sent to the API only; secret values are never stored on the desktop. */
+export type CreatePresetSourceDto = { displayName?: string; values: Record<string, string> }
+
+export type ActivatedPresetSourceDto = Omit<ActivatedSourceDto, 'jobId' | 'jobState'> & {
+  /** null for webhook sources: data arrives when the platform sends it, no sync job runs. */
+  jobId: string | null
+  jobState: SyncJobState | null
+  /** Integrator presets only: where the platform posts events. The secret is shown once. */
+  webhook: { path: string; header: string; secret: string } | null
 }

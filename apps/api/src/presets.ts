@@ -1,0 +1,191 @@
+import { randomBytes } from 'node:crypto'
+import {
+  createGenericWebhookConnector,
+  type GenericEntityType,
+} from '@aera/connector-generic-webhook'
+import {
+  compilePreset,
+  CONNECTION_CATEGORY,
+  discoverPresetValues,
+  PresetError,
+  PRESETS,
+  presetById,
+  publicPreset,
+  type IntegratorPreset,
+  type Preset,
+} from '@aera/connector-presets'
+import { DraftError, validateRestDraft } from '@aera/connector-rest'
+import { isConnectorError } from '@aera/connector-sdk'
+import type {
+  ActivatedPresetSourceDto,
+  ConnectorPresetDto,
+  ConnectorPresetsDto,
+} from '@aera/contracts'
+import { EntitlementError, type ConnectionCategory } from '@aera/domain'
+import type { WorkspaceRepository } from '@aera/ingestion'
+import type { Context, Hono } from 'hono'
+import { activateAmoSource, type AmoRouteDeps } from './amocrm'
+import { HttpError, jsonObject, type Env } from './http'
+import { connectionDto } from './present'
+import { RateLimiter } from './rate-limit'
+import { activateRestSource, assertDraftValid, type SourceRouteDeps } from './sources'
+
+export type PresetRouteDeps = SourceRouteDeps &
+  Pick<AmoRouteDeps, 'amoTransport'> & {
+    requireUser: (c: Context<Env>) => Promise<string>
+  }
+
+const localeOf = (c: Context<Env>): 'ru' | 'en' => (c.req.query('locale') === 'en' ? 'en' : 'ru')
+
+function presetErrorFields(error: unknown): never {
+  if (error instanceof PresetError)
+    throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', error.errors)
+  if (isConnectorError(error))
+    throw new HttpError(502, `SOURCE_${error.code}`, `errors.source.${error.code}`)
+  if (error instanceof DraftError)
+    throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', error.errors)
+  throw error
+}
+
+function displayNameOf(body: Record<string, unknown>, preset: Preset): string {
+  const requested = typeof body['displayName'] === 'string' ? body['displayName'].trim() : ''
+  if (requested.length > 80)
+    throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { displayName: 'INVALID' })
+  return requested || preset.name
+}
+
+function valuesOf(body: Record<string, unknown>): Record<string, unknown> {
+  const values = body['values']
+  if (!values || typeof values !== 'object' || Array.isArray(values))
+    throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { values: 'REQUIRED' })
+  return values as Record<string, unknown>
+}
+
+async function createIntegratorSource(
+  repo: WorkspaceRepository,
+  deps: PresetRouteDeps,
+  preset: IntegratorPreset,
+  displayName: string,
+  actorId: string,
+): Promise<ActivatedPresetSourceDto> {
+  const entityTypes = [...new Set(preset.events.map((e) => e.entityType))] as GenericEntityType[]
+  // Shown once in the response; afterwards it exists only encrypted in the vault.
+  const secret = randomBytes(32).toString('base64url')
+  let connection
+  try {
+    connection = await deps.runtime.addConnection(repo, {
+      connector: createGenericWebhookConnector({ entityTypes, verification: 'token' }),
+      displayName,
+      accountDescriptor: preset.name,
+      category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
+      credentials: { webhookSecret: secret },
+      actorId,
+      config: { verification: 'token', template: preset.id },
+      mapping: { statusMaps: preset.statusMaps ?? {}, requiredFields: [] },
+    })
+  } catch (error) {
+    if (error instanceof EntitlementError)
+      throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
+    throw error
+  }
+  const now = deps.now()
+  return {
+    connection: connectionDto(connection, [], now),
+    jobId: null,
+    jobState: null,
+    webhook: {
+      path: `/v1/webhooks/${encodeURIComponent(repo.workspaceId)}/${encodeURIComponent(connection.id)}`,
+      header: 'X-AERA-Token',
+      secret,
+    },
+  }
+}
+
+/**
+ * Integration catalog: lists presets and creates a connection from one. Every provider call
+ * runs here, server-side, through the existing REST / amoCRM / generic-webhook paths.
+ */
+export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
+  const limiter = new RateLimiter(deps.now, 30, 60_000)
+  const cache = new Map<'ru' | 'en', ConnectorPresetDto[]>()
+
+  app.get('/connector-presets', async (c) => {
+    await deps.requireUser(c)
+    const locale = localeOf(c)
+    let presets = cache.get(locale)
+    if (!presets) {
+      presets = PRESETS.map((p) => publicPreset(p, locale))
+      cache.set(locale, presets)
+    }
+    c.header('cache-control', 'private, max-age=300')
+    return c.json<ConnectorPresetsDto>({ locale, presets })
+  })
+
+  app.post('/workspaces/:workspaceId/sources/presets/:presetId', async (c) => {
+    const { repo } = await deps.access(c, 'admin')
+    if (!limiter.allow(c.get('userId')))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const preset = presetById(c.req.param('presetId'))
+    if (!preset) throw new HttpError(404, 'PRESET_NOT_FOUND', 'errors.presetNotFound')
+    const body = await jsonObject(c)
+    const displayName = displayNameOf(body, preset)
+    const actorId = c.get('userId')
+
+    if (preset.method === 'integrator')
+      return c.json<ActivatedPresetSourceDto>(
+        await createIntegratorSource(repo, deps, preset, displayName, actorId),
+        201,
+      )
+
+    const values = valuesOf(body)
+    if (preset.method === 'native') {
+      const activated = await activateAmoSource(
+        repo,
+        deps,
+        { address: values['address'], accessToken: values['accessToken'], displayName },
+        actorId,
+      )
+      return c.json<ActivatedPresetSourceDto>({ ...activated, webhook: null }, 201)
+    }
+
+    const transport = deps.restTransport ? { transport: deps.restTransport } : {}
+    const input = await discoverPresetValues(preset, values, {
+      policy: deps.restEgress,
+      ...transport,
+    }).catch(presetErrorFields)
+    const compiled = (() => {
+      try {
+        return compilePreset(preset, input)
+      } catch (error) {
+        return presetErrorFields(error)
+      }
+    })()
+    // The existing probe: one live page of every resource, validated against the mapping.
+    const draft = await validateRestDraft(
+      {
+        connection: {
+          baseUrl: compiled.config.baseUrl,
+          auth: compiled.config.auth,
+          staticHeaders: compiled.config.staticHeaders,
+          ...(compiled.config.timezone ? { timezone: compiled.config.timezone } : {}),
+          template: preset.id,
+        },
+        resources: compiled.config.resources,
+        secrets: compiled.secrets,
+        fieldMaps: compiled.fieldMaps,
+        statusMaps: compiled.statusMaps,
+      },
+      { policy: deps.restEgress, ...transport },
+    ).catch(presetErrorFields)
+    assertDraftValid(draft)
+    const activated = await activateRestSource(repo, deps, {
+      draft,
+      secrets: compiled.secrets,
+      displayName,
+      links: [],
+      actorId,
+      category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
+    })
+    return c.json<ActivatedPresetSourceDto>({ ...activated, webhook: null }, 201)
+  })
+}

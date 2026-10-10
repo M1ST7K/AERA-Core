@@ -1,4 +1,7 @@
 import type {
+  ActivatedPresetSourceDto,
+  ConnectorPresetsDto,
+  CreatePresetSourceDto,
   ActivatedSourceDto,
   ActivateRestSourceDto,
   ApiErrorDto,
@@ -200,6 +203,13 @@ export function createApiClient(options: ApiClientOptions) {
     disconnectConnection: (workspaceId: string, connectionId: string) =>
       request<void>(conn(workspaceId, connectionId), { method: 'DELETE' }),
 
+    connectorPresets: (locale: 'ru' | 'en' = 'ru') =>
+      request<ConnectorPresetsDto>(`/connector-presets?locale=${locale}`),
+    createPresetSource: (workspaceId: string, presetId: string, body: CreatePresetSourceDto) =>
+      request<ActivatedPresetSourceDto>(
+        `${ws(workspaceId)}/sources/presets/${encodeURIComponent(presetId)}`,
+        post(body),
+      ),
     testRestSource: (workspaceId: string, body: RestTestRequestDto) =>
       request<RestTestResultDto>(`${ws(workspaceId)}/sources/rest/test`, post(body)),
     sampleRestSource: (workspaceId: string, body: RestSampleRequestDto) =>

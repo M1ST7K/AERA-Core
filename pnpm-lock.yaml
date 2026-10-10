@@ -47,6 +47,12 @@ importers:
       '@aera/connector-amocrm':
         specifier: workspace:*
         version: link:../../packages/connector-amocrm
+      '@aera/connector-generic-webhook':
+        specifier: workspace:*
+        version: link:../../packages/connector-generic-webhook
+      '@aera/connector-presets':
+        specifier: workspace:*
+        version: link:../../packages/connector-presets
       '@aera/connector-rest':
         specifier: workspace:*
         version: link:../../packages/connector-rest

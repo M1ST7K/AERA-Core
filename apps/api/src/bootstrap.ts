@@ -16,7 +16,7 @@ import {
   type AeraDatabase,
 } from '@aera/db'
 import type { AmoTransport } from '@aera/connector-amocrm'
-import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
+import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
@@ -46,6 +46,8 @@ export type BootstrapOptions = {
   restEgress?: EgressPolicy
   telegram?: TelegramRuntimeConfig
   amoTransport?: AmoTransport
+  /** Test seam for REST providers (catalog probes and in-process demo syncs). */
+  restTransport?: RestTransport
   verificationMailer?: VerificationMailer
   localVerificationUrl?: string
 }
@@ -61,6 +63,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const registry = createBuiltinConnectorRegistry({
     restEgress,
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
+    ...(options.restTransport ? { restTransport: options.restTransport } : {}),
   })
   const runtime = new IntegrationRuntime({
     store: options.store ?? new MemoryTenantStore(),
@@ -122,6 +125,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
+    ...(options.restTransport ? { restTransport: options.restTransport } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
   if (options.telegram) {

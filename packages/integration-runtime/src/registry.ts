@@ -15,6 +15,7 @@ import {
   parseRestConfig,
   REST_CONNECTOR_KEY,
   type EgressPolicy,
+  type RestTransport,
 } from '@aera/connector-rest'
 import { ConnectorError, type ConnectorDefinition } from '@aera/connector-sdk'
 import { CAPABILITY_FOR_TYPE, type Connection } from '@aera/domain'
@@ -67,6 +68,8 @@ export type BuiltinRegistryOptions = {
   restEgress?: EgressPolicy
   /** Test seam for the amoCRM API; production uses HTTPS to the account's fixed host. */
   amoTransport?: AmoTransport
+  /** Test seam for REST providers; production uses the hardened HTTP client. */
+  restTransport?: RestTransport
 }
 
 export function createBuiltinConnectorRegistry(
@@ -81,6 +84,7 @@ export function createBuiltinConnectorRegistry(
       config: parsed.value,
       capabilities: connection.capabilities,
       policy: options.restEgress ?? DEFAULT_EGRESS_POLICY,
+      ...(options.restTransport ? { transport: options.restTransport } : {}),
     })
   })
   registry.register(AMOCRM_CONNECTOR_KEY, (connection) =>

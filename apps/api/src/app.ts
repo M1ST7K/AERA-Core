@@ -8,7 +8,7 @@ import {
 } from '@aera/auth'
 import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tracking'
 import type { AmoTransport } from '@aera/connector-amocrm'
-import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
+import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
   ApiErrorDto,
@@ -63,6 +63,7 @@ import {
 } from './present'
 import { RateLimiter } from './rate-limit'
 import { registerAmoRoutes } from './amocrm'
+import { registerPresetRoutes } from './presets'
 import { registerSourceRoutes } from './sources'
 
 export const API_BUILD_VERSION = '0.1.0'
@@ -241,6 +242,8 @@ export type ApiOptions = {
   restEgress?: EgressPolicy
   /** Test seam for amoCRM onboarding probes; production uses HTTPS to the account host. */
   amoTransport?: AmoTransport
+  /** Test seam for catalog preset probes; production uses the hardened HTTP client. */
+  restTransport?: RestTransport
 }
 
 const CURRENCY = /^[A-Z]{3}$/
@@ -749,6 +752,17 @@ export function createApp(options: ApiOptions) {
     access,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
+  })
+
+  registerPresetRoutes(app, {
+    runtime: options.runtime,
+    restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    now,
+    access,
+    requireUser,
+    ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
+    ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
+    ...(options.restTransport ? { restTransport: options.restTransport } : {}),
   })
 
   // Provider webhooks: authenticated by signature, never by session.

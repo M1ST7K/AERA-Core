@@ -18,7 +18,10 @@ import {
   validateRestDraft,
   type EgressPolicy,
   type MappingChange,
+  type DraftValidation,
   type RestConfig,
+  type RestSecrets,
+  type RestTransport,
 } from '@aera/connector-rest'
 import { isConnectorError } from '@aera/connector-sdk'
 import type {
@@ -37,6 +40,7 @@ import {
   isOutcomeBearing,
   type CanonicalRecord,
   type Connection,
+  type ConnectionCategory,
   type MappingProfile,
   type WorkspaceRole,
 } from '@aera/domain'
@@ -56,6 +60,8 @@ export type SourceRouteDeps = {
     minRole?: WorkspaceRole,
   ) => Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }>
   onSyncEnqueued?: (workspaceId: string) => void
+  /** Test seam for provider calls made by catalog presets; production never sets it. */
+  restTransport?: RestTransport
 }
 
 function draftError(error: unknown): never {
@@ -190,6 +196,82 @@ async function validateLinks(
   return result
 }
 
+/** A draft whose mapping has errors against the live sample cannot be activated. */
+export function assertDraftValid(draft: DraftValidation): void {
+  if (!draft.valid)
+    throw new HttpError(
+      422,
+      'MAPPING_INVALID',
+      'errors.mappingInvalid',
+      Object.fromEntries(
+        draft.issues
+          .filter((i) => i.severity === 'error')
+          .map((i) => [`${i.resource}.${i.field}`, i.code]),
+      ),
+    )
+}
+
+/**
+ * Creates the REST connection (secrets to the vault, mapping version 1, link rules) and queues
+ * the initial sync. Shared by the hand-built wizard and catalog presets.
+ */
+export async function activateRestSource(
+  repo: WorkspaceRepository,
+  deps: Pick<
+    SourceRouteDeps,
+    'runtime' | 'restEgress' | 'now' | 'onSyncEnqueued' | 'restTransport'
+  >,
+  input: {
+    draft: DraftValidation
+    secrets: RestSecrets
+    displayName: string
+    links: LinkRuleDto[]
+    actorId: string
+    category?: ConnectionCategory
+  },
+): Promise<ActivatedSourceDto> {
+  const { draft, now } = { ...input, now: deps.now }
+  let connection: Connection
+  try {
+    connection = await deps.runtime.addConnection(repo, {
+      connector: createRestConnector({
+        config: draft.config,
+        capabilities: draft.capabilities,
+        policy: deps.restEgress,
+        ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+      }),
+      displayName: input.displayName,
+      accountDescriptor: new URL(draft.config.baseUrl).host,
+      category: input.category ?? 'custom_api',
+      credentials: secretsForVault(input.secrets),
+      actorId: input.actorId,
+      config: draft.config as unknown as Record<string, unknown>,
+      mapping: {
+        statusMaps: draft.statusMaps,
+        fieldMaps: draft.fieldMaps,
+        requiredFields: requiredFieldsFor(draft.config, draft.fieldMaps),
+      },
+      linkRules: input.links.map((l) => ({ ...l, method: 'exact_external_id' as const })),
+    })
+  } catch (error) {
+    if (error instanceof EntitlementError)
+      throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
+    throw error
+  }
+  const { job } = await enqueueSyncJob(repo, {
+    id: `initial_${randomUUID()}`,
+    connectionId: connection.id,
+    kind: 'initial',
+    at: now().toISOString(),
+  })
+  deps.onSyncEnqueued?.(repo.workspaceId)
+  return {
+    connection: connectionDto(connection, [], now(), job),
+    jobId: job.id,
+    jobState: job.state,
+  }
+}
+
 /**
  * REST source wizard and management. Every provider call runs here, server-side; the desktop
  * never talks to a provider and never receives a stored secret back.
@@ -255,17 +337,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       },
       { policy },
     ).catch(draftError)
-    if (!draft.valid)
-      throw new HttpError(
-        422,
-        'MAPPING_INVALID',
-        'errors.mappingInvalid',
-        Object.fromEntries(
-          draft.issues
-            .filter((i) => i.severity === 'error')
-            .map((i) => [`${i.resource}.${i.field}`, i.code]),
-        ),
-      )
+    assertDraftValid(draft)
     const xrefFields = new Set(
       Object.values(draft.fieldMaps).flatMap((m) => (m.crossReferences ?? []).map((x) => x.field)),
     )
@@ -273,44 +345,14 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const secrets = parseRestSecrets(draft.config.auth, body['secrets'])
     if (!secrets.ok)
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', secrets.errors)
-    let connection: Connection
-    try {
-      connection = await runtime.addConnection(repo, {
-        connector: createRestConnector({
-          config: draft.config,
-          capabilities: draft.capabilities,
-          policy,
-        }),
-        displayName,
-        accountDescriptor: new URL(draft.config.baseUrl).host,
-        category: 'custom_api',
-        credentials: secretsForVault(secrets.value),
-        actorId: c.get('userId'),
-        config: draft.config as unknown as Record<string, unknown>,
-        mapping: {
-          statusMaps: draft.statusMaps,
-          fieldMaps: draft.fieldMaps,
-          requiredFields: requiredFieldsFor(draft.config, draft.fieldMaps),
-        },
-        linkRules: links.map((l) => ({ ...l, method: 'exact_external_id' as const })),
-      })
-    } catch (error) {
-      if (error instanceof EntitlementError)
-        throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
-      throw error
-    }
-    const at = now().toISOString()
-    const { job } = await enqueueSyncJob(repo, {
-      id: `initial_${randomUUID()}`,
-      connectionId: connection.id,
-      kind: 'initial',
-      at,
+    const activated = await activateRestSource(repo, deps, {
+      draft,
+      secrets: secrets.value,
+      displayName,
+      links,
+      actorId: c.get('userId'),
     })
-    deps.onSyncEnqueued?.(repo.workspaceId)
-    return c.json<ActivatedSourceDto>(
-      { connection: connectionDto(connection, [], now(), job), jobId: job.id, jobState: job.state },
-      201,
-    )
+    return c.json<ActivatedSourceDto>(activated, 201)
   })
 
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {

@@ -13,7 +13,7 @@ import {
 import { isConnectorError } from '@aera/connector-sdk'
 import type { ActivatedSourceDto, AmoTestResultDto } from '@aera/contracts'
 import { EntitlementError, MAPPABLE_STATES, type OutcomeState } from '@aera/domain'
-import { enqueueSyncJob } from '@aera/ingestion'
+import { enqueueSyncJob, type WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { HttpError, jsonObject, type Env } from './http'
 import { connectionDto } from './present'
@@ -46,21 +46,11 @@ function sourceError(error: unknown): never {
  * integration. Every amoCRM call runs here, server-side; the token goes straight to the vault.
  */
 export function registerAmoRoutes(app: Hono<Env>, deps: AmoRouteDeps) {
-  const { runtime, now, access } = deps
+  const { now, access } = deps
   const transport = deps.amoTransport ?? fetchTransport
   const limiter = new RateLimiter(now, 30, 60_000)
 
-  async function probe(body: Record<string, unknown>) {
-    const draft = readDraft(body)
-    const client = amoClientFor(
-      { credentials: { accessToken: draft.token }, now },
-      draft,
-      transport,
-    )
-    const account = await fetchAmoAccount(client)
-    const pipelines = await fetchAmoPipelines(client)
-    return { draft, account, pipelines }
-  }
+  const probe = (body: Record<string, unknown>) => probeAmo(body, transport, now)
 
   async function guarded(c: Context<Env>) {
     const ctx = await access(c, 'admin')
@@ -99,60 +89,88 @@ export function registerAmoRoutes(app: Hono<Env>, deps: AmoRouteDeps) {
 
   app.post('/workspaces/:workspaceId/sources/amocrm', async (c) => {
     const { body, repo } = await guarded(c)
-    const { draft, account, pipelines } = await probe(body).catch(sourceError)
-    const statusMap = defaultAmoStatusMap(pipelines)
-    const overrides = body['statusMap']
-    if (overrides !== undefined) {
-      if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides))
-        throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { statusMap: 'INVALID' })
-      const allowed = MAPPABLE_STATES.opportunity ?? []
-      for (const [key, state] of Object.entries(overrides as Record<string, unknown>)) {
-        if (!(key in statusMap) || !allowed.includes(state as OutcomeState))
-          throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', {
-            [`statusMap.${key}`]: 'INVALID',
-          })
-        statusMap[key] = state as OutcomeState
-      }
-    }
-    const requested = typeof body['displayName'] === 'string' ? body['displayName'].trim() : ''
-    const displayName = (requested || account.name || 'amoCRM').slice(0, 80)
-    const config: AmoConfig = {
-      subdomain: draft.subdomain,
-      zone: draft.zone,
-      currency: account.currency,
-    }
-    let connection
-    try {
-      connection = await runtime.addConnection(repo, {
-        connector: createAmoConnector({ config, transport }),
-        displayName,
-        accountDescriptor: `${draft.subdomain}.${draft.zone}`,
-        category: 'crm',
-        credentials: { accessToken: draft.token },
-        actorId: c.get('userId'),
-        config,
-        mapping: {
-          statusMaps: { opportunity: statusMap },
-          requiredFields: [
-            { providerEntityType: 'lead', canonicalType: 'opportunity', fields: ['status'] },
-          ],
-        },
-      })
-    } catch (error) {
-      if (error instanceof EntitlementError)
-        throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
-      throw error
-    }
-    const { job } = await enqueueSyncJob(repo, {
-      id: `initial_${randomUUID()}`,
-      connectionId: connection.id,
-      kind: 'initial',
-      at: now().toISOString(),
-    })
-    deps.onSyncEnqueued?.(repo.workspaceId)
     return c.json<ActivatedSourceDto>(
-      { connection: connectionDto(connection, [], now(), job), jobId: job.id, jobState: job.state },
+      await activateAmoSource(repo, deps, body, c.get('userId')),
       201,
     )
   })
+}
+
+/**
+ * Probes the account with the pasted token, derives stage meanings and creates the connection.
+ * Shared by the amoCRM route and the integration catalog.
+ */
+export async function activateAmoSource(
+  repo: WorkspaceRepository,
+  deps: AmoRouteDeps,
+  body: Record<string, unknown>,
+  actorId: string,
+): Promise<ActivatedSourceDto> {
+  const { now } = deps
+  const transport = deps.amoTransport ?? fetchTransport
+  const probe = (b: Record<string, unknown>) => probeAmo(b, transport, now)
+  const { draft, account, pipelines } = await probe(body).catch(sourceError)
+  const statusMap = defaultAmoStatusMap(pipelines)
+  const overrides = body['statusMap']
+  if (overrides !== undefined) {
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides))
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { statusMap: 'INVALID' })
+    const allowed = MAPPABLE_STATES.opportunity ?? []
+    for (const [key, state] of Object.entries(overrides as Record<string, unknown>)) {
+      if (!(key in statusMap) || !allowed.includes(state as OutcomeState))
+        throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', {
+          [`statusMap.${key}`]: 'INVALID',
+        })
+      statusMap[key] = state as OutcomeState
+    }
+  }
+  const requested = typeof body['displayName'] === 'string' ? body['displayName'].trim() : ''
+  const displayName = (requested || account.name || 'amoCRM').slice(0, 80)
+  const config: AmoConfig = {
+    subdomain: draft.subdomain,
+    zone: draft.zone,
+    currency: account.currency,
+  }
+  let connection
+  try {
+    connection = await deps.runtime.addConnection(repo, {
+      connector: createAmoConnector({ config, transport }),
+      displayName,
+      accountDescriptor: `${draft.subdomain}.${draft.zone}`,
+      category: 'crm',
+      credentials: { accessToken: draft.token },
+      actorId,
+      config,
+      mapping: {
+        statusMaps: { opportunity: statusMap },
+        requiredFields: [
+          { providerEntityType: 'lead', canonicalType: 'opportunity', fields: ['status'] },
+        ],
+      },
+    })
+  } catch (error) {
+    if (error instanceof EntitlementError)
+      throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
+    throw error
+  }
+  const { job } = await enqueueSyncJob(repo, {
+    id: `initial_${randomUUID()}`,
+    connectionId: connection.id,
+    kind: 'initial',
+    at: now().toISOString(),
+  })
+  deps.onSyncEnqueued?.(repo.workspaceId)
+  return {
+    connection: connectionDto(connection, [], now(), job),
+    jobId: job.id,
+    jobState: job.state,
+  }
+}
+
+async function probeAmo(body: Record<string, unknown>, transport: AmoTransport, now: () => Date) {
+  const draft = readDraft(body)
+  const client = amoClientFor({ credentials: { accessToken: draft.token }, now }, draft, transport)
+  const account = await fetchAmoAccount(client)
+  const pipelines = await fetchAmoPipelines(client)
+  return { draft, account, pipelines }
 }

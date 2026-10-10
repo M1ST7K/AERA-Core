@@ -1,0 +1,256 @@
+import { FakeAmo, jwt } from '@aera/connector-amocrm/testing'
+import { buildGenericEvent, presetById, type IntegratorPreset } from '@aera/connector-presets'
+import type { JsonResponse, SafeRequest } from '@aera/connector-rest'
+import type {
+  ActivatedPresetSourceDto,
+  ApiErrorDto,
+  AuthSessionDto,
+  ConnectorPresetsDto,
+  WorkspaceSummaryDto,
+} from '@aera/contracts'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { bootstrapDemoApi } from './bootstrap'
+
+const START = 1_790_000_000
+const now = () => new Date(START * 1000)
+const AMO_TOKEN = jwt({ exp: START + 86_400 })
+const HUBSPOT_TOKEN = 'pat-na1-secret-value'
+const amo = new FakeAmo(START)
+amo.accepted.add(AMO_TOKEN)
+
+/** HubSpot CRM v3 list responses (docs shape); no network. */
+const requests: SafeRequest[] = []
+async function hubspot(request: SafeRequest): Promise<JsonResponse> {
+  requests.push(request)
+  const ok = (body: unknown): JsonResponse => ({
+    status: 200,
+    headers: {},
+    body,
+    bytes: 0,
+    durationMs: 1,
+  })
+  if (request.headers['authorization'] !== `Bearer ${HUBSPOT_TOKEN}`)
+    return { status: 401, headers: {}, body: null, bytes: 0, durationMs: 1 }
+  const at = new Date((START - 3_600) * 1000).toISOString()
+  if (request.url.pathname === '/crm/v3/objects/deals')
+    return ok({
+      results: [
+        {
+          id: '1',
+          properties: { amount: '1200.50', dealstage: 'closedwon' },
+          createdAt: at,
+          updatedAt: at,
+        },
+        {
+          id: '2',
+          properties: { amount: null, dealstage: 'appointmentscheduled' },
+          createdAt: at,
+          updatedAt: at,
+        },
+      ],
+    })
+  if (request.url.pathname === '/crm/v3/objects/contacts')
+    return ok({
+      results: [{ id: '9', properties: { firstname: 'Ann' }, createdAt: at, updatedAt: at }],
+    })
+  return { status: 404, headers: {}, body: null, bytes: 0, durationMs: 1 }
+}
+
+let api: Awaited<ReturnType<typeof bootstrapDemoApi>>
+let token: string
+let workspaceId: string
+
+async function call<T>(method: string, path: string, body?: unknown, auth = true) {
+  const res = await api.app.request(`/v1${path}`, {
+    method,
+    headers: {
+      ...(auth ? { authorization: `Bearer ${token}` } : {}),
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  })
+  const text = await res.text()
+  return { status: res.status, body: (text ? JSON.parse(text) : null) as T, text }
+}
+
+beforeAll(async () => {
+  for (let i = 0; i < 2; i += 1) amo.addLead({ price: 10_000 * (i + 1) })
+  const verification = new Map<string, string>()
+  api = await bootstrapDemoApi({
+    now,
+    amoTransport: amo.transport,
+    restTransport: hubspot,
+    verificationMailer: {
+      sendVerification: async (input) => {
+        verification.set(input.email, input.token)
+      },
+    },
+  })
+  const reg = await api.app.request('/v1/auth/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      email: 'owner@presets.example',
+      password: 'long enough password',
+      displayName: 'Owner',
+    }),
+  })
+  token = ((await reg.json()) as AuthSessionDto).accessToken
+  await api.app.request('/v1/auth/email-verification/verify', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: verification.get('owner@presets.example') }),
+  })
+  const ws = await call<WorkspaceSummaryDto>('POST', '/workspaces', {
+    name: 'Preset Co',
+    baseCurrency: 'USD',
+    timezone: 'Europe/Moscow',
+    expectedBusinessSources: 3,
+  })
+  workspaceId = ws.body.id
+}, 30_000)
+
+describe('api: connector presets', () => {
+  it('lists the localized catalog to signed-in users only, without internals', async () => {
+    expect((await call('GET', '/connector-presets', undefined, false)).status).toBe(401)
+    const ru = await call<ConnectorPresetsDto>('GET', '/connector-presets')
+    expect(ru.status).toBe(200)
+    expect(ru.body.presets).toHaveLength(50)
+    const bitrix = ru.body.presets.find((p) => p.id === 'bitrix24')!
+    expect(bitrix).toMatchObject({ method: 'api', category: 'crm', region: 'ru' })
+    expect(bitrix.fields.find((f) => f.key === 'webhook')).toMatchObject({
+      secret: true,
+      label: 'Код входящего вебхука',
+    })
+    expect(ru.text).not.toMatch(/"(resources|fieldMaps|statusMaps|baseUrl)":/)
+    const en = await call<ConnectorPresetsDto>('GET', '/connector-presets?locale=en')
+    expect(en.body.presets.find((p) => p.id === 'tilda')!.instructions!.steps[0]).toMatch(/^Open/)
+  })
+
+  it('validates required values and never echoes secrets', async () => {
+    const res = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/hubspot`,
+      {
+        values: { currency: 'usd' },
+      },
+    )
+    expect(res.status).toBe(422)
+    expect(res.body.error.fields).toEqual({ token: 'REQUIRED', currency: 'INVALID_FORMAT' })
+    const unknown = await call('POST', `/workspaces/${workspaceId}/sources/presets/nope`, {
+      values: {},
+    })
+    expect(unknown.status).toBe(404)
+    const rejected = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/hubspot`,
+      {
+        values: { token: 'wrong-token' },
+      },
+    )
+    expect(rejected.status).toBe(422)
+    expect(rejected.text).not.toContain('wrong-token')
+  })
+
+  it('creates a REST connection from an api preset, probes it and syncs canonical records', async () => {
+    const res = await call<ActivatedPresetSourceDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/hubspot`,
+      { values: { token: HUBSPOT_TOKEN } },
+    )
+    expect(res.status).toBe(201)
+    expect(res.text).not.toContain(HUBSPOT_TOKEN)
+    expect(res.body.webhook).toBeNull()
+    expect(res.body.connection.displayName).toBe('HubSpot')
+    await api.syncIdle()
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = (await repo.listConnections()).find((c) => c.id === res.body.connection.id)!
+    expect(connection.providerKey).toBe('rest-api')
+    expect(connection.category).toBe('crm')
+    expect(connection.config).toMatchObject({
+      baseUrl: 'https://api.hubapi.com',
+      template: 'hubspot',
+    })
+    expect(JSON.stringify(connection.config)).not.toContain(HUBSPOT_TOKEN)
+    const vault = await api.runtime.vault.get(repo, { workspaceId, connectionId: connection.id })
+    expect(vault).toEqual({ token: HUBSPOT_TOKEN })
+    const deals = (await repo.listRecords()).filter(
+      (r) => r.connectionId === connection.id && r.canonicalType === 'opportunity',
+    )
+    expect(deals).toHaveLength(2)
+    const won = deals.find((d) => d.source.providerEntityId === '1')!
+    expect(won.state).toBe('completed')
+    expect(won.attributes.expectedValue).toEqual({ amountMinor: 120_050, currency: 'USD' })
+    expect(
+      deals.find((d) => d.source.providerEntityId === '2')!.attributes.expectedValue ?? null,
+    ).toBeNull()
+  })
+
+  it('creates a token-verified webhook source for an integrator preset', async () => {
+    const res = await call<ActivatedPresetSourceDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/salesforce`,
+      { displayName: 'Salesforce EU' },
+    )
+    expect(res.status).toBe(201)
+    expect(res.body.jobId).toBeNull()
+    const webhook = res.body.webhook!
+    expect(webhook.path).toBe(`/v1/webhooks/${workspaceId}/${res.body.connection.id}`)
+    expect(webhook.secret.length).toBeGreaterThanOrEqual(43)
+    const preset = presetById('salesforce') as IntegratorPreset
+    const body = JSON.stringify(
+      buildGenericEvent(preset.events[0]!, {
+        Id: '006A',
+        Amount: 5000,
+        CurrencyIsoCode: 'EUR',
+        StageName: 'Closed Won',
+        LastModifiedDate: new Date((START - 60) * 1000).toISOString(),
+      }),
+    )
+    const post = (headers: Record<string, string>) =>
+      api.app.request(webhook.path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body,
+      })
+    expect((await post({ 'x-aera-token': 'guess' })).status).toBe(401)
+    const accepted = await post({ [webhook.header]: webhook.secret })
+    expect(accepted.status).toBe(200)
+    expect(await accepted.json()).toEqual({ accepted: 1, duplicates: 0 })
+    expect(await (await post({ [webhook.header]: webhook.secret })).json()).toEqual({
+      accepted: 0,
+      duplicates: 1,
+    })
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const record = (await repo.listRecords()).find(
+      (r) => r.connectionId === res.body.connection.id,
+    )!
+    expect(record).toMatchObject({
+      canonicalType: 'opportunity',
+      state: 'completed',
+      attributes: { expectedValue: { amountMinor: 500_000, currency: 'EUR' } },
+    })
+    const connection = (await repo.listConnections()).find((c) => c.id === res.body.connection.id)!
+    expect(connection.config).toEqual({ verification: 'token', template: 'salesforce' })
+  })
+
+  it('creates the native amoCRM connection through its own onboarding path', async () => {
+    const res = await call<ActivatedPresetSourceDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/amocrm`,
+      { values: { address: 'demo.amocrm.ru', accessToken: AMO_TOKEN } },
+    )
+    expect(res.status).toBe(201)
+    expect(res.text).not.toContain(AMO_TOKEN)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = (await repo.listConnections()).find((c) => c.id === res.body.connection.id)!
+    expect(connection.providerKey).toBe('amocrm')
+  })
+
+  it('requires the admin role', async () => {
+    const res = await call('POST', `/workspaces/other-workspace/sources/presets/hubspot`, {
+      values: {},
+    })
+    expect(res.status).toBe(404)
+  })
+})
