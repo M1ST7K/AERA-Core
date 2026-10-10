@@ -1,6 +1,13 @@
 import { serve } from '@hono/node-server'
+import type { AuthService, PasswordResetMailer } from '@aera/auth'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import { loadApiConfig } from './config'
+import {
+  ConsolePasswordResetMailer,
+  ResendPasswordResetMailer,
+  SmtpPasswordResetMailer,
+} from './password-reset-email'
+import { registerPasswordResetRoutes } from './password-reset'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
 import { startTelegramPolling } from './telegram-polling'
@@ -10,6 +17,8 @@ const config = loadApiConfig(process.env)
 let close: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
 let app
+let auth: AuthService
+let passwordResetMailer: PasswordResetMailer | undefined
 
 if (config.mode === 'production') {
   const ctx = await bootstrapProductionApi(config.production, {
@@ -18,7 +27,26 @@ if (config.mode === 'production') {
     ...(config.oauth ? { oauth: config.oauth } : {}),
   })
   app = ctx.app
+  auth = ctx.auth
   close = ctx.close
+  const email = config.production.email
+  passwordResetMailer =
+    email?.provider === 'resend'
+      ? new ResendPasswordResetMailer({
+          apiKey: email.apiKey,
+          from: email.from,
+          baseUrl: email.verifyUrl,
+        })
+      : email?.provider === 'smtp'
+        ? new SmtpPasswordResetMailer({
+            host: email.host,
+            port: email.port,
+            username: email.username,
+            password: email.password,
+            from: email.from,
+            baseUrl: email.verifyUrl,
+          })
+        : undefined
 } else {
   const ctx = await bootstrapDemoApi({
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
@@ -29,7 +57,14 @@ if (config.mode === 'production') {
     ...(config.oauth ? { oauth: config.oauth } : {}),
   })
   app = ctx.app
+  auth = ctx.auth
+  passwordResetMailer = new ConsolePasswordResetMailer('http://localhost:3000')
 }
+
+registerPasswordResetRoutes(app, {
+  auth,
+  ...(passwordResetMailer ? { mailer: passwordResetMailer } : {}),
+})
 
 async function retryTelegramSetup(
   label: string,
