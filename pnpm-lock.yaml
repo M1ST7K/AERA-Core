@@ -257,6 +257,21 @@ importers:
         specifier: workspace:*
         version: link:../connector-testkit
 
+  packages/connector-presets:
+    dependencies:
+      '@aera/connector-generic-webhook':
+        specifier: workspace:*
+        version: link:../connector-generic-webhook
+      '@aera/connector-rest':
+        specifier: workspace:*
+        version: link:../connector-rest
+      '@aera/connector-sdk':
+        specifier: workspace:*
+        version: link:../connector-sdk
+      '@aera/domain':
+        specifier: workspace:*
+        version: link:../domain
+
   packages/connector-rest:
     dependencies:
       '@aera/connector-sdk':

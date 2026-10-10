@@ -1,0 +1,1685 @@
+import {
+  ACCOUNT,
+  BASE_URL,
+  currencyField,
+  DIGITS,
+  hostOf,
+  L,
+  secret,
+  text,
+  timezoneField,
+  trimUrl,
+  UUID,
+} from './compile'
+import type { ApiPreset, NativePreset, Preset } from './types'
+
+/**
+ * Systems popular in Russia and the CIS. Every `api` preset follows the cited public
+ * documentation; `build` returns plain configuration for the provider-neutral REST connector.
+ */
+
+const amocrm: NativePreset = {
+  id: 'amocrm',
+  name: 'amoCRM',
+  category: 'crm',
+  region: 'ru',
+  method: 'native',
+  connectorKey: 'amocrm',
+  docsUrl: 'https://www.amocrm.ru/developers/content/crm_platform/api-reference',
+  reads: L(
+    'Сделки, этапы воронок и суммы сделок (ожидаемая выручка).',
+    'Deals, pipeline stages and deal values (expected revenue).',
+  ),
+  fields: [
+    text(
+      'address',
+      L('Адрес аккаунта', 'Account address'),
+      L('Например, mycompany.amocrm.ru.', 'For example mycompany.amocrm.ru.'),
+      { pattern: ACCOUNT, placeholder: 'mycompany.amocrm.ru' },
+    ),
+    secret(
+      'accessToken',
+      'token',
+      L('Долгосрочный токен', 'Long-lived token'),
+      L(
+        'amoCRM → Настройки → Интеграции → Создать интеграцию (внешняя) → Ключи и доступы → Долгосрочный токен.',
+        'amoCRM → Settings → Integrations → Create integration (external) → Keys and scopes → Long-lived token.',
+      ),
+    ),
+  ],
+}
+
+const bitrix24: ApiPreset = {
+  id: 'bitrix24',
+  name: 'Битрикс24',
+  category: 'crm',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://apidocs.bitrix24.ru/api-reference/crm/deals/crm-deal-list.html',
+  reads: L(
+    'Сделки (сумма, валюта, стадия), лиды и контакты CRM через входящий вебхук.',
+    'CRM deals (amount, currency, stage), leads and contacts through an inbound webhook.',
+  ),
+  notes: L(
+    'Вебхуку достаточно права «CRM (crm)». Битрикс24 отдаёт по 50 записей за запрос.',
+    'The webhook only needs the "CRM (crm)" scope. Bitrix24 returns 50 records per request.',
+  ),
+  fields: [
+    text(
+      'portal',
+      L('Адрес портала', 'Portal address'),
+      L('Например, mycompany.bitrix24.ru.', 'For example mycompany.bitrix24.ru.'),
+      { pattern: ACCOUNT, placeholder: 'mycompany.bitrix24.ru' },
+    ),
+    secret(
+      'webhook',
+      'token',
+      L('Код входящего вебхука', 'Inbound webhook code'),
+      L(
+        'Разработчикам → Другое → Входящий вебхук, права «CRM». Из адреса https://портал/rest/1/abc123/ скопируйте часть 1/abc123.',
+        'Developer resources → Other → Inbound webhook with the "CRM" scope. From https://portal/rest/1/abc123/ copy the part 1/abc123.',
+      ),
+    ),
+  ],
+  build: (v) => {
+    const list = (key: string, entityType: string, path: string) => ({
+      key,
+      entityType,
+      path,
+      query: { 'order[ID]': 'ASC' },
+      responseRoot: 'result',
+      pagination: { kind: 'offset', offsetParam: 'start' },
+      pageSize: 50,
+      idPath: 'ID',
+      createdAtPath: 'DATE_CREATE',
+      updatedAtPath: 'DATE_MODIFY',
+      updatedSinceParam: 'filter[>DATE_MODIFY]',
+    })
+    return {
+      baseUrl: `https://${hostOf(v['portal'])}/rest`,
+      auth: { kind: 'path_secret' },
+      resources: [
+        list('deals', 'opportunity', '/crm.deal.list.json'),
+        list('leads', 'lead', '/crm.lead.list.json'),
+        list('contacts', 'customer', '/crm.contact.list.json'),
+      ],
+      fieldMaps: {
+        deals: {
+          amount: { path: 'OPPORTUNITY', unit: 'major' },
+          currency: { path: 'CURRENCY_ID' },
+          status: { path: 'STAGE_ID' },
+          relations: {
+            customer: { path: 'CONTACT_ID', target: 'contacts' },
+            lead: { path: 'LEAD_ID', target: 'leads' },
+          },
+        },
+        leads: {
+          status: { path: 'STATUS_ID' },
+          relations: { customer: { path: 'CONTACT_ID', target: 'contacts' } },
+        },
+        contacts: { label: { path: 'NAME' } },
+      },
+      statusMaps: {
+        opportunity: { NEW: 'created', WON: 'completed', LOSE: 'lost' },
+        lead: { NEW: 'created', CONVERTED: 'completed', JUNK: 'lost' },
+      },
+    }
+  },
+}
+
+const retailcrm: ApiPreset = {
+  id: 'retailcrm',
+  name: 'RetailCRM',
+  category: 'ecommerce',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://docs.retailcrm.ru/Developers/API/APIVersions/APIv5',
+  reads: L(
+    'Заказы (сумма, статус, клиент) и клиенты.',
+    'Orders (total, status, customer) and customers.',
+  ),
+  fields: [
+    text(
+      'account',
+      L('Адрес системы', 'Account address'),
+      L('Например, mycompany.retailcrm.ru.', 'For example mycompany.retailcrm.ru.'),
+      { pattern: ACCOUNT, placeholder: 'mycompany.retailcrm.ru' },
+    ),
+    secret(
+      'apiKey',
+      'apiKey',
+      L('API-ключ', 'API key'),
+      L(
+        'Администрирование → Интеграция → Ключи доступа к API → Добавить; достаточно прав на чтение заказов и клиентов.',
+        'Administration → Integration → API access keys → Add; read access to orders and customers is enough.',
+      ),
+    ),
+    currencyField(),
+    timezoneField(),
+  ],
+  build: (v) => ({
+    baseUrl: `https://${hostOf(v['account'], 'retailcrm.ru')}/api/v5`,
+    auth: { kind: 'api_key_header', headerName: 'X-API-KEY' },
+    timezone: v['timezone']!,
+    resources: [
+      {
+        key: 'orders',
+        entityType: 'order',
+        path: '/orders',
+        responseRoot: 'orders',
+        pagination: { kind: 'page', pageParam: 'page', sizeParam: 'limit', firstPage: 1 },
+        pageSize: 100,
+        idPath: 'id',
+        createdAtPath: 'createdAt',
+      },
+      {
+        key: 'customers',
+        entityType: 'customer',
+        path: '/customers',
+        responseRoot: 'customers',
+        pagination: { kind: 'page', pageParam: 'page', sizeParam: 'limit', firstPage: 1 },
+        pageSize: 100,
+        idPath: 'id',
+        createdAtPath: 'createdAt',
+      },
+    ],
+    fieldMaps: {
+      orders: {
+        amount: { path: 'totalSumm', unit: 'major' },
+        currency: { fixed: v['currency']! },
+        status: { path: 'status' },
+        relations: { customer: { path: 'customer.id', target: 'customers' } },
+      },
+      customers: { label: { path: 'firstName' } },
+    },
+    statusMaps: {
+      order: { new: 'created', complete: 'completed', 'cancel-other': 'cancelled' },
+    },
+  }),
+}
+
+const ONEC_CONFIGURATIONS = {
+  /** «Управление торговлей 11», «Комплексная автоматизация 2», «1С:ERP». */
+  ut11: {
+    orders: 'Document_ЗаказКлиента',
+    payments: 'Document_ПоступлениеБезналичныхДенежныхСредств',
+    customers: 'Catalog_Партнеры',
+    customerKey: 'Партнер_Key',
+  },
+  /** «Управление нашей фирмой». */
+  unf: {
+    orders: 'Document_ЗаказПокупателя',
+    payments: 'Document_ПоступлениеНаСчет',
+    customers: 'Catalog_Контрагенты',
+    customerKey: 'Контрагент_Key',
+  },
+} as const
+
+const onec: ApiPreset = {
+  id: 'onec_odata',
+  name: '1С:Предприятие (OData)',
+  category: 'accounting',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://its.1c.ru/db/v8326doc#bookmark:dev:TI000001358',
+  reads: L(
+    'Заказы клиентов, безналичные поступления (проведённые) и партнёров/контрагентов через стандартный интерфейс OData.',
+    'Customer orders, posted bank receipts and counterparties through the standard OData interface.',
+  ),
+  notes: L(
+    'Публикация базы на веб-сервере с включённым OData и пользователь только с правом чтения. Адрес из локальной сети подключается только после разрешения администратора AERA.',
+    'The infobase must be published with OData enabled and a read-only user. A local-network address works only after the AERA operator allows it.',
+  ),
+  fields: [
+    text(
+      'baseUrl',
+      L('Адрес публикации базы', 'Infobase publication URL'),
+      L(
+        'Адрес, по которому база открывается в браузере, например https://1c.company.ru/trade.',
+        'The URL the infobase opens at in a browser, e.g. https://1c.company.ru/trade.',
+      ),
+      { pattern: BASE_URL, placeholder: 'https://1c.company.ru/trade' },
+    ),
+    text(
+      'configuration',
+      L('Конфигурация', 'Configuration'),
+      L('Определяет имена документов OData.', 'Determines the OData document names.'),
+      {
+        default: 'ut11',
+        options: [
+          { value: 'ut11', label: L('УТ 11 / КА 2 / ERP', 'Trade 11 / CA 2 / ERP') },
+          { value: 'unf', label: L('Управление нашей фирмой', 'Small business (UNF)') },
+        ],
+      },
+    ),
+    secret(
+      'username',
+      'username',
+      L('Пользователь 1С', '1C user'),
+      L(
+        'Отдельный пользователь с ролью только на чтение и правом «Стандартный интерфейс OData».',
+        'A separate read-only user with the "Standard OData interface" right.',
+      ),
+    ),
+    secret(
+      'password',
+      'password',
+      L('Пароль', 'Password'),
+      L('Пароль этого пользователя.', 'The password of that user.'),
+    ),
+    currencyField(),
+    timezoneField(),
+  ],
+  build: (v) => {
+    const c = ONEC_CONFIGURATIONS[v['configuration'] as keyof typeof ONEC_CONFIGURATIONS]
+    const entity = (name: string) => `/odata/standard.odata/${encodeURIComponent(name)}`
+    const resource = (key: string, entityType: string, name: string, dated: boolean) => ({
+      key,
+      entityType,
+      path: entity(name),
+      query: { $format: 'json', ...(dated ? { $orderby: 'Date' } : {}) },
+      responseRoot: 'value',
+      pagination: { kind: 'offset', offsetParam: '$skip', limitParam: '$top' },
+      pageSize: 100,
+      idPath: 'Ref_Key',
+      ...(dated ? { createdAtPath: 'Date' } : {}),
+      recordFilter: { path: 'DeletionMark', values: ['false'] },
+    })
+    return {
+      baseUrl: trimUrl(v['baseUrl']),
+      auth: { kind: 'basic' },
+      timezone: v['timezone']!,
+      resources: [
+        resource('orders', 'order', c.orders, true),
+        resource('payments', 'payment', c.payments, true),
+        resource('customers', 'customer', c.customers, false),
+      ],
+      fieldMaps: {
+        orders: {
+          amount: { path: 'СуммаДокумента', unit: 'major' },
+          currency: { fixed: v['currency']! },
+          status: { path: 'Статус' },
+          relations: { customer: { path: c.customerKey, target: 'customers' } },
+        },
+        payments: {
+          amount: { path: 'СуммаДокумента', unit: 'major' },
+          currency: { fixed: v['currency']! },
+          confirmed: { path: 'Posted', values: ['true'] },
+        },
+        customers: { label: { path: 'Description' } },
+      },
+      statusMaps: {
+        order: {
+          НеСогласован: 'created',
+          Согласован: 'qualified',
+          КОбеспечению: 'committed',
+          КОтгрузке: 'committed',
+          Закрыт: 'completed',
+        },
+      },
+    }
+  },
+}
+
+const moysklad: ApiPreset = {
+  id: 'moysklad',
+  name: 'МойСклад',
+  category: 'ecommerce',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://dev.moysklad.ru/doc/api/remap/1.2/',
+  reads: L(
+    'Заказы покупателей (сумма, статус), входящие платежи (проведённые) и контрагентов.',
+    'Customer orders (total, status), incoming payments (posted) and counterparties.',
+  ),
+  fields: [
+    secret(
+      'token',
+      'token',
+      L('Токен доступа', 'Access token'),
+      L(
+        'Настройки → Пользователи → выберите пользователя с правами на чтение → Токены → Создать токен.',
+        'Settings → Users → pick a read-only user → Tokens → Create token.',
+      ),
+    ),
+    currencyField(),
+  ],
+  build: (v) => {
+    const list = (key: string, entityType: string, path: string, expand: string) => ({
+      key,
+      entityType,
+      path,
+      query: { expand, order: 'created,asc' },
+      responseRoot: 'rows',
+      pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+      // expand works with at most 100 rows per request.
+      pageSize: 100,
+      idPath: 'id',
+      createdAtPath: 'created',
+      updatedAtPath: 'updated',
+    })
+    return {
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      auth: { kind: 'bearer' },
+      // The JSON API writes all dates in Moscow time without an offset.
+      timezone: '+03:00',
+      resources: [
+        list('orders', 'order', '/entity/customerorder', 'state,agent'),
+        list('payments', 'payment', '/entity/paymentin', 'agent'),
+        list('counterparties', 'customer', '/entity/counterparty', 'owner'),
+      ],
+      fieldMaps: {
+        orders: {
+          amount: { path: 'sum', unit: 'minor' },
+          currency: { fixed: v['currency']! },
+          status: { path: 'state.name' },
+          relations: { customer: { path: 'agent.id', target: 'counterparties' } },
+        },
+        payments: {
+          amount: { path: 'sum', unit: 'minor' },
+          currency: { fixed: v['currency']! },
+          confirmed: { path: 'applicable', values: ['true'] },
+          relations: { customer: { path: 'agent.id', target: 'counterparties' } },
+        },
+        counterparties: { label: { path: 'name' } },
+      },
+      statusMaps: {
+        order: {
+          Новый: 'created',
+          Подтвержден: 'committed',
+          Собран: 'committed',
+          Отгружен: 'committed',
+          Доставлен: 'completed',
+          Возврат: 'refunded',
+          Отменен: 'cancelled',
+        },
+      },
+    }
+  },
+}
+
+const yclients: ApiPreset = {
+  id: 'yclients',
+  name: 'YCLIENTS',
+  category: 'booking',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://developers.yclients.com/ru/',
+  reads: L(
+    'Записи клиентов: дата визита, статус посещения (пришёл / не пришёл / подтвердил).',
+    'Client appointments: visit time and attendance status (arrived / no-show / confirmed).',
+  ),
+  notes: L(
+    'Стоимость записи в API разбита по услугам, поэтому сумма не передаётся (будет «—»).',
+    'The API splits appointment cost by service, so no total is read (shown as "—").',
+  ),
+  fields: [
+    text(
+      'companyId',
+      L('ID филиала', 'Location (company) ID'),
+      L(
+        'Число в адресе журнала записи: yclients.com/timetable/123456.',
+        'The number in the schedule URL: yclients.com/timetable/123456.',
+      ),
+      { pattern: DIGITS, placeholder: '123456' },
+    ),
+    secret(
+      'partnerToken',
+      'token',
+      L('Партнёрский токен', 'Partner token'),
+      L(
+        'Выдаётся в кабинете разработчика YCLIENTS (developers.yclients.com) после регистрации интеграции.',
+        'Issued in the YCLIENTS developer account (developers.yclients.com) after registering an integration.',
+      ),
+    ),
+    secret(
+      'userToken',
+      'apiKey',
+      L('Пользовательский токен', 'User token'),
+      L(
+        'Получается методом авторизации пользователя (/api/v1/auth) для сотрудника с правом просмотра журнала.',
+        'Obtained via the user auth method (/api/v1/auth) for a staff member allowed to view the schedule.',
+      ),
+    ),
+  ],
+  build: (v) => ({
+    baseUrl: 'https://api.yclients.com/api/v1',
+    auth: {
+      kind: 'header_template',
+      headerName: 'Authorization',
+      template: 'Bearer {{secret:token}}, User {{secret:apiKey}}',
+    },
+    staticHeaders: { Accept: 'application/vnd.yclients.v2+json' },
+    resources: [
+      {
+        key: 'records',
+        entityType: 'booking',
+        path: `/records/${v['companyId']}`,
+        responseRoot: 'data',
+        pagination: { kind: 'page', pageParam: 'page', sizeParam: 'count', firstPage: 1 },
+        pageSize: 100,
+        idPath: 'id',
+        createdAtPath: 'create_date',
+        updatedAtPath: 'last_change_date',
+        updatedSinceParam: 'changed_after',
+        dateFormat: 'date',
+        recordFilter: { path: 'deleted', values: ['false'] },
+      },
+    ],
+    fieldMaps: { records: { status: { path: 'attendance' } } },
+    statusMaps: {
+      booking: { '0': 'created', '2': 'committed', '1': 'completed', '-1': 'lost' },
+    },
+  }),
+}
+
+const salesap: ApiPreset = {
+  id: 'salesap',
+  name: 'SalesapCRM (S2)',
+  category: 'crm',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://app.salesap.ru/api/v1',
+  reads: L('Сделки (сумма, этап) и контакты.', 'Deals (amount, stage) and contacts.'),
+  notes: L(
+    'Этапы приходят как идентификаторы; сопоставьте их с исходами в настройках маппинга.',
+    'Stages arrive as ids; map them to outcomes in the mapping settings.',
+  ),
+  fields: [
+    secret(
+      'token',
+      'token',
+      L('API-токен', 'API token'),
+      L(
+        'Профиль пользователя → API → Сгенерировать токен (лучше для пользователя с правами только на чтение).',
+        'User profile → API → Generate token (preferably for a read-only user).',
+      ),
+    ),
+    currencyField(),
+  ],
+  build: (v) => {
+    const list = (key: string, entityType: string, path: string) => ({
+      key,
+      entityType,
+      path,
+      responseRoot: 'data',
+      pagination: {
+        kind: 'page',
+        pageParam: 'page[number]',
+        sizeParam: 'page[size]',
+        firstPage: 1,
+      },
+      pageSize: 100,
+      idPath: 'id',
+      createdAtPath: 'attributes.created-at',
+      updatedAtPath: 'attributes.updated-at',
+    })
+    return {
+      baseUrl: 'https://app.salesap.ru/api/v1',
+      auth: { kind: 'bearer' },
+      staticHeaders: { Accept: 'application/vnd.api+json' },
+      resources: [
+        list('deals', 'opportunity', '/deals'),
+        list('contacts', 'customer', '/contacts'),
+      ],
+      fieldMaps: {
+        deals: {
+          amount: { path: 'attributes.amount', unit: 'major' },
+          currency: { fixed: v['currency']! },
+          status: { path: 'relationships.stage.data.id' },
+        },
+        contacts: { label: { path: 'attributes.first-name' } },
+      },
+    }
+  },
+}
+
+const moyklass: ApiPreset = {
+  id: 'moyklass',
+  name: 'Мой Класс',
+  category: 'crm',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://api.moyklass.com/',
+  reads: L(
+    'Учеников, записи в группы (цена, статус) и платежи с возвратами.',
+    'Students, group enrolments (price, status) and payments with refunds.',
+  ),
+  fields: [
+    secret(
+      'apiKey',
+      'apiKey',
+      L('API-ключ компании', 'Company API key'),
+      L(
+        'Настройки → Интеграции → API → Создать ключ. AERA сама получает по нему временный токен.',
+        'Settings → Integrations → API → Create key. AERA exchanges it for a short-lived token.',
+      ),
+    ),
+    currencyField(),
+  ],
+  build: (v) => {
+    const list = (
+      key: string,
+      entityType: string,
+      path: string,
+      root: string,
+      created: string,
+    ) => ({
+      key,
+      entityType,
+      path,
+      responseRoot: root,
+      pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+      pageSize: 100,
+      idPath: 'id',
+      createdAtPath: created,
+    })
+    return {
+      baseUrl: 'https://api.moyklass.com/v1/company',
+      auth: {
+        kind: 'token_exchange',
+        path: '/auth/getToken',
+        body: { apiKey: '{{secret:apiKey}}' },
+        fields: ['apiKey'],
+        tokenPath: 'accessToken',
+        headerName: 'x-access-token',
+        template: '{{access_token}}',
+        ttlSeconds: 3_000,
+      },
+      resources: [
+        {
+          ...list('users', 'customer', '/users', 'users', 'createdAt'),
+          updatedAtPath: 'updatedAt',
+        },
+        { ...list('joins', 'booking', '/joins', 'joins', 'createdAt'), updatedAtPath: 'updatedAt' },
+        {
+          ...list('payments', 'payment', '/payments', 'payments', 'date'),
+          recordFilter: { path: 'optype', values: ['income', 'refund'] },
+        },
+      ],
+      fieldMaps: {
+        users: { label: { path: 'name' } },
+        joins: {
+          amount: { path: 'price', unit: 'major' },
+          currency: { fixed: v['currency']! },
+          status: { path: 'statusId' },
+          relations: { customer: { path: 'userId', target: 'users' } },
+        },
+        payments: {
+          amount: { path: 'summa', unit: 'major' },
+          currency: { fixed: v['currency']! },
+          confirmed: { always: true },
+          refund: { path: 'optype', values: ['refund'] },
+          relations: { customer: { path: 'userId', target: 'users' } },
+        },
+      },
+    }
+  },
+}
+
+const planfix: ApiPreset = {
+  id: 'planfix',
+  name: 'Планфикс',
+  category: 'crm',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://help.planfix.com/restapidocs/',
+  reads: L(
+    'Задачи/сделки (статус, контрагент) и контакты.',
+    'Tasks/deals (status, counterparty) and contacts.',
+  ),
+  fields: [
+    text(
+      'account',
+      L('Адрес аккаунта', 'Account address'),
+      L('Например, mycompany.planfix.ru.', 'For example mycompany.planfix.ru.'),
+      { pattern: ACCOUNT, placeholder: 'mycompany.planfix.ru' },
+    ),
+    secret(
+      'token',
+      'token',
+      L('Токен REST API', 'REST API token'),
+      L(
+        'Управление аккаунтом → Интеграции → Доступ к REST API → Добавить токен с правами на чтение задач и контактов.',
+        'Account management → Integrations → REST API access → Add a token with read access to tasks and contacts.',
+      ),
+    ),
+  ],
+  build: (v) => {
+    const list = (
+      key: string,
+      entityType: string,
+      path: string,
+      root: string,
+      fields: string,
+      created: string,
+      updated?: string,
+    ) => ({
+      key,
+      entityType,
+      path,
+      method: 'POST',
+      body: { offset: '{{offset}}', pageSize: '{{limit}}', fields },
+      responseRoot: root,
+      pagination: { kind: 'offset', in: 'body' },
+      pageSize: 100,
+      idPath: 'id',
+      createdAtPath: created,
+      ...(updated ? { updatedAtPath: updated } : {}),
+    })
+    return {
+      baseUrl: `https://${hostOf(v['account'], 'planfix.ru')}/rest`,
+      auth: { kind: 'bearer' },
+      resources: [
+        list(
+          'tasks',
+          'opportunity',
+          '/task/list',
+          'tasks',
+          'id,name,status,dateTime,counterparty',
+          'dateTime.datetime',
+        ),
+        list(
+          'contacts',
+          'customer',
+          '/contact/list',
+          'contacts',
+          'id,name,lastname,createdDate,dateOfLastUpdate',
+          'createdDate.datetime',
+          'dateOfLastUpdate.datetime',
+        ),
+      ],
+      fieldMaps: {
+        tasks: {
+          status: { path: 'status.name' },
+          relations: { customer: { path: 'counterparty.id', target: 'contacts' } },
+        },
+        contacts: { label: { path: 'name' } },
+      },
+      statusMaps: {
+        opportunity: {
+          Новая: 'created',
+          'В работе': 'qualified',
+          Выполненная: 'completed',
+          Отклоненная: 'lost',
+          Отмененная: 'cancelled',
+        },
+      },
+    }
+  },
+}
+
+const insales: ApiPreset = {
+  id: 'insales',
+  name: 'InSales',
+  category: 'ecommerce',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://api.insales.ru/',
+  reads: L(
+    'Заказы (сумма, статус доставки), оплаченные заказы как подтверждённые платежи и покупателей.',
+    'Orders (total, fulfilment status), paid orders as confirmed payments, and customers.',
+  ),
+  fields: [
+    text(
+      'shop',
+      L('Адрес магазина', 'Shop address'),
+      L(
+        'Технический адрес, например myshop.myinsales.ru.',
+        'Technical address, e.g. myshop.myinsales.ru.',
+      ),
+      { pattern: ACCOUNT, placeholder: 'myshop.myinsales.ru' },
+    ),
+    secret(
+      'identifier',
+      'username',
+      L('Идентификатор приложения', 'App identifier'),
+      L(
+        'Приложения → Разработчикам → Создать новый ключ доступа: поле «Идентификатор».',
+        'Apps → For developers → Create access key: the "Identifier" field.',
+      ),
+    ),
+    secret(
+      'password',
+      'password',
+      L('Пароль приложения', 'App password'),
+      L('Поле «Пароль» того же ключа доступа.', 'The "Password" field of the same access key.'),
+    ),
+    currencyField(),
+  ],
+  build: (v) => {
+    const orders = (key: string, entityType: string) => ({
+      key,
+      entityType,
+      path: '/orders.json',
+      pagination: { kind: 'page', pageParam: 'page', sizeParam: 'per_page', firstPage: 1 },
+      pageSize: 100,
+      idPath: 'id',
+      createdAtPath: 'created_at',
+      updatedAtPath: 'updated_at',
+      updatedSinceParam: 'updated_since',
+    })
+    return {
+      baseUrl: `https://${hostOf(v['shop'], 'myinsales.ru')}/admin`,
+      auth: { kind: 'basic' },
+      resources: [
+        orders('orders', 'order'),
+        {
+          ...orders('paid_orders', 'payment'),
+          recordFilter: { path: 'financial_status', values: ['paid'] },
+        },
+        {
+          key: 'clients',
+          entityType: 'customer',
+          path: '/clients.json',
+          pagination: { kind: 'page', pageParam: 'page', sizeParam: 'per_page', firstPage: 1 },
+          pageSize: 100,
+          idPath: 'id',
+          createdAtPath: 'created_at',
+          updatedAtPath: 'updated_at',
+        },
+      ],
+      fieldMaps: {
+        orders: {
+          amount: { path: 'total_price', unit: 'major' },
+          currency: { fixed: v['currency']! },
+          status: { path: 'fulfillment_status' },
+          relations: { customer: { path: 'client.id', target: 'clients' } },
+        },
+        paid_orders: {
+          amount: { path: 'total_price', unit: 'major' },
+          currency: { fixed: v['currency']! },
+          confirmed: { path: 'financial_status', values: ['paid'] },
+          relations: {
+            outcome: { path: 'id', target: 'orders' },
+            customer: { path: 'client.id', target: 'clients' },
+          },
+        },
+        clients: { label: { path: 'name' } },
+      },
+      statusMaps: {
+        order: {
+          new: 'created',
+          accepted: 'committed',
+          approved: 'committed',
+          dispatched: 'committed',
+          delivered: 'completed',
+          returned: 'refunded',
+          declined: 'cancelled',
+        },
+      },
+    }
+  },
+}
+
+const ozon: ApiPreset = {
+  id: 'ozon',
+  name: 'Ozon Seller',
+  category: 'marketplace',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://docs.ozon.ru/api/seller/',
+  reads: L(
+    'Отправления FBS и FBO: статусы и даты заказов.',
+    'FBS and FBO postings: order statuses and dates.',
+  ),
+  notes: L(
+    'Цена в отправлениях указана по товарам, итога нет — сумма заказа не передаётся («—»).',
+    'Postings carry per-product prices only, no total — the order amount is not read ("—").',
+  ),
+  fields: [
+    text(
+      'clientId',
+      L('Client ID', 'Client ID'),
+      L(
+        'Личный кабинет продавца → Настройки → Seller API.',
+        'Seller account → Settings → Seller API.',
+      ),
+      { pattern: DIGITS, placeholder: '123456' },
+    ),
+    secret(
+      'apiKey',
+      'apiKey',
+      L('API-ключ', 'API key'),
+      L(
+        'Настройки → Seller API → Сгенерировать ключ с ролью «Только чтение» (Read only).',
+        'Settings → Seller API → Generate a key with the "Read only" role.',
+      ),
+    ),
+  ],
+  build: (v) => {
+    const postings = (key: string, path: string, root: string, created: string) => ({
+      key,
+      entityType: 'order',
+      path,
+      method: 'POST',
+      body: {
+        dir: 'ASC',
+        filter: { since: '{{since}}', to: '{{now}}' },
+        limit: '{{limit}}',
+        offset: '{{offset}}',
+      },
+      responseRoot: root,
+      pagination: { kind: 'offset', in: 'body' },
+      pageSize: 100,
+      idPath: 'posting_number',
+      createdAtPath: created,
+      maxLookbackDays: 360,
+    })
+    return {
+      baseUrl: 'https://api-seller.ozon.ru',
+      auth: { kind: 'api_key_header', headerName: 'Api-Key' },
+      staticHeaders: { 'Client-Id': v['clientId']! },
+      resources: [
+        postings('fbs_postings', '/v3/posting/fbs/list', 'result.postings', 'in_process_at'),
+        postings('fbo_postings', '/v2/posting/fbo/list', 'result', 'created_at'),
+      ],
+      fieldMaps: {
+        fbs_postings: { status: { path: 'status' } },
+        fbo_postings: { status: { path: 'status' } },
+      },
+      statusMaps: {
+        order: {
+          awaiting_registration: 'created',
+          awaiting_packaging: 'committed',
+          awaiting_deliver: 'committed',
+          delivering: 'committed',
+          delivered: 'completed',
+          cancelled: 'cancelled',
+        },
+      },
+    }
+  },
+}
+
+const wildberries: ApiPreset = {
+  id: 'wildberries',
+  name: 'Wildberries',
+  category: 'marketplace',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://dev.wildberries.ru/openapi/orders-fbs',
+  reads: L(
+    'Сборочные задания FBS: заказы и их стоимость.',
+    'FBS assembly orders and their prices.',
+  ),
+  notes: L(
+    'Заказы со складов WB (FBO) этим методом не отдаются. API отдаёт не более 30 дней истории.',
+    'Orders shipped from WB warehouses (FBO) are not returned by this method. History is limited to 30 days.',
+  ),
+  fields: [
+    secret(
+      'token',
+      'token',
+      L('Токен API', 'API token'),
+      L(
+        'Профиль → Настройки → Доступ к API → Создать токен с категорией «Маркетплейс» и уровнем «Только на чтение».',
+        'Profile → Settings → API access → Create a token with the "Marketplace" category and read-only access.',
+      ),
+    ),
+  ],
+  build: () => ({
+    baseUrl: 'https://marketplace-api.wildberries.ru',
+    auth: { kind: 'header_template', headerName: 'Authorization', template: '{{secret:token}}' },
+    resources: [
+      {
+        key: 'orders',
+        entityType: 'order',
+        path: '/api/v3/orders',
+        responseRoot: 'orders',
+        pagination: {
+          kind: 'cursor',
+          cursorParam: 'next',
+          nextCursorPath: 'next',
+          firstCursor: '0',
+          sizeParam: 'limit',
+        },
+        pageSize: 200,
+        idPath: 'id',
+        createdAtPath: 'createdAt',
+        updatedSinceParam: 'dateFrom',
+        dateFormat: 'unix',
+        maxLookbackDays: 30,
+      },
+    ],
+    fieldMaps: {
+      orders: { amount: { path: 'convertedPrice', unit: 'minor' }, currency: { fixed: 'RUB' } },
+    },
+  }),
+}
+
+const yookassa: ApiPreset = {
+  id: 'yookassa',
+  name: 'ЮKassa',
+  category: 'payments',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://yookassa.ru/developers/api#get_payments_list',
+  reads: L(
+    'Платежи (успешные — как подтверждённые) и возвраты.',
+    'Payments (succeeded ones as confirmed) and refunds.',
+  ),
+  fields: [
+    secret(
+      'shopId',
+      'username',
+      L('shopId', 'shopId'),
+      L(
+        'Личный кабинет → Интеграция → Ключи API: shopId.',
+        'Merchant profile → Integration → API keys: shopId.',
+      ),
+    ),
+    secret(
+      'secretKey',
+      'password',
+      L('Секретный ключ', 'Secret key'),
+      L(
+        'Там же: «Выпустить секретный ключ». Ключ используется только для чтения списков.',
+        'Same page: "Issue secret key". It is used only to read lists.',
+      ),
+    ),
+  ],
+  build: () => {
+    const list = (key: string, path: string) => ({
+      key,
+      entityType: 'payment',
+      path,
+      responseRoot: 'items',
+      pagination: {
+        kind: 'cursor',
+        cursorParam: 'cursor',
+        nextCursorPath: 'next_cursor',
+        sizeParam: 'limit',
+      },
+      pageSize: 100,
+      idPath: 'id',
+      createdAtPath: 'created_at',
+      updatedSinceParam: 'created_at.gte',
+    })
+    return {
+      baseUrl: 'https://api.yookassa.ru/v3',
+      auth: { kind: 'basic' },
+      resources: [list('payments', '/payments'), list('refunds', '/refunds')],
+      fieldMaps: {
+        payments: {
+          amount: { path: 'amount.value', unit: 'major' },
+          currency: { path: 'amount.currency' },
+          confirmed: { path: 'status', values: ['succeeded'] },
+        },
+        refunds: {
+          amount: { path: 'amount.value', unit: 'major' },
+          currency: { path: 'amount.currency' },
+          confirmed: { path: 'status', values: ['succeeded'] },
+          // Every record of this resource is a refund, whatever its status.
+          refund: { path: 'status', values: ['pending', 'succeeded', 'canceled'] },
+        },
+      },
+    }
+  },
+}
+
+const cloudpayments: ApiPreset = {
+  id: 'cloudpayments',
+  name: 'CloudPayments',
+  category: 'payments',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://developers.cloudpayments.ru/#vygruzka-spiska-tranzaktsiy-za-proizvolnyy-period',
+  reads: L(
+    'Транзакции за период: завершённые оплаты как подтверждённые платежи.',
+    'Transactions for a period: completed charges as confirmed payments.',
+  ),
+  fields: [
+    secret(
+      'publicId',
+      'username',
+      L('Public ID', 'Public ID'),
+      L(
+        'Личный кабинет → Сайты → Настройки → Public ID.',
+        'Back office → Sites → Settings → Public ID.',
+      ),
+    ),
+    secret(
+      'apiSecret',
+      'password',
+      L('Пароль для API', 'API secret'),
+      L('Там же: «Пароль для API».', 'Same page: "API secret".'),
+    ),
+  ],
+  build: () => ({
+    baseUrl: 'https://api.cloudpayments.ru',
+    auth: { kind: 'basic' },
+    resources: [
+      {
+        key: 'transactions',
+        entityType: 'payment',
+        path: '/v2/payments/list',
+        method: 'POST',
+        body: {
+          CreatedDateGte: '{{since}}',
+          CreatedDateLte: '{{now}}',
+          PageNumber: '{{page}}',
+          TimeZone: 'UTC',
+        },
+        responseRoot: 'Model',
+        pagination: { kind: 'page', firstPage: 1, in: 'body' },
+        // Fixed by the API: 100 records per page, oldest first.
+        pageSize: 100,
+        idPath: 'TransactionId',
+        createdAtPath: 'CreatedDateIso',
+      },
+    ],
+    fieldMaps: {
+      transactions: {
+        amount: { path: 'Amount', unit: 'major' },
+        currency: { path: 'Currency' },
+        confirmed: { path: 'Status', values: ['Completed'] },
+      },
+    },
+  }),
+}
+
+const tbank: ApiPreset = {
+  id: 'tbank',
+  name: 'Т-Банк (Т-Бизнес, эквайринг)',
+  category: 'payments',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://developer.tbank.ru/docs/api/get-api-v-1-statement',
+  reads: L(
+    'Поступления на расчётный счёт (в т.ч. возмещение по эквайрингу) как подтверждённые платежи.',
+    'Incoming credits to the business account (incl. acquiring settlements) as confirmed payments.',
+  ),
+  notes: L(
+    'Интернет-эквайринг T-Bank не отдаёт список операций; AERA читает зачисления по выписке.',
+    'T-Bank internet acquiring has no list method; AERA reads credits from the account statement.',
+  ),
+  fields: [
+    text(
+      'accountNumber',
+      L('Номер расчётного счёта', 'Account number'),
+      L('20 цифр счёта в Т-Бизнесе.', 'The 20-digit account number in T-Business.'),
+      { pattern: /^\d{20}$/ },
+    ),
+    secret(
+      'token',
+      'token',
+      L('Токен T-API', 'T-API token'),
+      L(
+        'Т-Бизнес → Интеграции → T-API → Выпустить токен с доступом только к выписке.',
+        'T-Business → Integrations → T-API → Issue a token with statement-only access.',
+      ),
+    ),
+    currencyField(),
+  ],
+  build: (v) => ({
+    baseUrl: 'https://business.tbank.ru/openapi',
+    auth: { kind: 'bearer' },
+    resources: [
+      {
+        key: 'credits',
+        entityType: 'payment',
+        path: '/api/v1/statement',
+        query: { accountNumber: v['accountNumber']!, to: '{{now}}', withBalances: 'false' },
+        responseRoot: 'operations',
+        pagination: {
+          kind: 'cursor',
+          cursorParam: 'cursor',
+          nextCursorPath: 'nextCursor',
+          sizeParam: 'limit',
+        },
+        pageSize: 200,
+        idPath: 'operationId',
+        createdAtPath: 'operationDate',
+        updatedSinceParam: 'from',
+        recordFilter: { path: 'typeOfOperation', values: ['Credit'] },
+      },
+    ],
+    fieldMaps: {
+      credits: {
+        amount: { path: 'operationAmount', unit: 'major' },
+        currency: { fixed: v['currency']! },
+        confirmed: { always: true },
+      },
+    },
+  }),
+}
+
+const ecwid: ApiPreset = {
+  id: 'ecwid',
+  name: 'Ecwid',
+  category: 'ecommerce',
+  region: 'global',
+  method: 'api',
+  docsUrl: 'https://api-docs.ecwid.com/reference/search-orders',
+  reads: L(
+    'Заказы (сумма, статус выполнения), оплаченные заказы как платежи и покупателей.',
+    'Orders (total, fulfilment status), paid orders as payments, and customers.',
+  ),
+  fields: [
+    text(
+      'storeId',
+      L('ID магазина', 'Store ID'),
+      L(
+        'Панель управления → внизу страницы «Store ID».',
+        'Control panel → "Store ID" in the page footer.',
+      ),
+      { pattern: DIGITS },
+    ),
+    secret(
+      'token',
+      'token',
+      L('Секретный токен', 'Secret token'),
+      L(
+        'Панель → Приложения → Мои приложения → ваше приложение → Секретный токен (права read_orders, read_customers).',
+        'Control panel → Apps → My apps → your app → Secret token (read_orders, read_customers).',
+      ),
+    ),
+    currencyField('USD'),
+  ],
+  build: (v) => {
+    const orders = (key: string, entityType: string) => ({
+      key,
+      entityType,
+      path: '/orders',
+      responseRoot: 'items',
+      pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+      pageSize: 100,
+      idPath: 'id',
+      createdAtPath: 'createTimestamp',
+      updatedAtPath: 'updateTimestamp',
+      updatedSinceParam: 'updatedFrom',
+      dateFormat: 'unix',
+    })
+    return {
+      baseUrl: `https://app.ecwid.com/api/v3/${v['storeId']}`,
+      auth: { kind: 'bearer' },
+      resources: [
+        orders('orders', 'order'),
+        {
+          ...orders('paid_orders', 'payment'),
+          recordFilter: { path: 'paymentStatus', values: ['PAID'] },
+        },
+        {
+          key: 'customers',
+          entityType: 'customer',
+          path: '/customers',
+          responseRoot: 'items',
+          pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+          pageSize: 100,
+          idPath: 'id',
+          createdAtPath: 'registered',
+        },
+      ],
+      fieldMaps: {
+        orders: {
+          amount: { path: 'total', unit: 'major' },
+          currency: { fixed: v['currency']! },
+          status: { path: 'fulfillmentStatus' },
+          relations: { customer: { path: 'customerId', target: 'customers' } },
+        },
+        paid_orders: {
+          amount: { path: 'total', unit: 'major' },
+          currency: { fixed: v['currency']! },
+          confirmed: { path: 'paymentStatus', values: ['PAID'] },
+          relations: {
+            outcome: { path: 'id', target: 'orders' },
+            customer: { path: 'customerId', target: 'customers' },
+          },
+        },
+        customers: { label: { path: 'name' } },
+      },
+      statusMaps: {
+        order: {
+          AWAITING_PROCESSING: 'created',
+          PROCESSING: 'committed',
+          SHIPPED: 'committed',
+          DELIVERED: 'completed',
+          WILL_NOT_DELIVER: 'cancelled',
+          RETURNED: 'refunded',
+        },
+      },
+    }
+  },
+}
+
+const iiko: ApiPreset = {
+  id: 'iiko',
+  name: 'iiko (iikoCloud)',
+  category: 'sales',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://api-ru.iiko.services/',
+  reads: L(
+    'Заказы доставки: сумма, статус, время создания.',
+    'Delivery orders: total, status, creation time.',
+  ),
+  notes: L(
+    'iikoCloud API отдаёт заказы доставки; продажи в зале доступны только через отчёты iikoServer.',
+    'iikoCloud API returns delivery orders; dine-in sales are only in iikoServer reports.',
+  ),
+  fields: [
+    secret(
+      'apiLogin',
+      'apiKey',
+      L('API-логин', 'API login'),
+      L(
+        'iikoWeb → Настройки → Внешние системы (API-логины) → Добавить. AERA сама получает по нему временный токен.',
+        'iikoWeb → Settings → External systems (API logins) → Add. AERA exchanges it for a short-lived token.',
+      ),
+    ),
+    text(
+      'organizationId',
+      L('ID организации', 'Organization ID'),
+      L(
+        'UUID ресторана: iikoWeb → Организации, или метод /api/1/organizations.',
+        'Restaurant UUID: iikoWeb → Organizations, or the /api/1/organizations method.',
+      ),
+      { pattern: UUID },
+    ),
+    currencyField(),
+    timezoneField(),
+  ],
+  build: (v) => ({
+    baseUrl: 'https://api-ru.iiko.services',
+    auth: {
+      kind: 'token_exchange',
+      path: '/api/1/access_token',
+      body: { apiLogin: '{{secret:apiKey}}' },
+      fields: ['apiKey'],
+      tokenPath: 'token',
+      headerName: 'Authorization',
+      template: 'Bearer {{access_token}}',
+      ttlSeconds: 3_000,
+    },
+    timezone: v['timezone']!,
+    resources: [
+      {
+        key: 'deliveries',
+        entityType: 'order',
+        path: '/api/1/deliveries/by_delivery_date_and_status',
+        method: 'POST',
+        body: {
+          organizationIds: [v['organizationId']!],
+          deliveryDateFrom: '{{since}}',
+          deliveryDateTo: '{{now}}',
+        },
+        dateFormat: 'ymd_hms_ms',
+        responseRoot: 'ordersByOrganizations[0].orders',
+        pageSize: 200,
+        idPath: 'id',
+        createdAtPath: 'order.whenCreated',
+      },
+    ],
+    fieldMaps: {
+      deliveries: {
+        amount: { path: 'order.sum', unit: 'major' },
+        currency: { fixed: v['currency']! },
+        status: { path: 'order.status' },
+      },
+    },
+    statusMaps: {
+      order: {
+        Unconfirmed: 'created',
+        WaitCooking: 'committed',
+        ReadyForCooking: 'committed',
+        CookingStarted: 'committed',
+        CookingCompleted: 'committed',
+        Waiting: 'committed',
+        OnWay: 'committed',
+        Delivered: 'completed',
+        Closed: 'completed',
+        Cancelled: 'cancelled',
+      },
+    },
+  }),
+}
+
+const roistat: ApiPreset = {
+  id: 'roistat',
+  name: 'Roistat',
+  category: 'analytics',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://help-ru.roistat.com/API/methods/',
+  reads: L(
+    'Сделки из CRM, собранные Roistat: выручка и статус (оплачена / отменена / в работе).',
+    'CRM deals collected by Roistat: revenue and status (paid / cancelled / in progress).',
+  ),
+  fields: [
+    text(
+      'projectId',
+      L('Номер проекта', 'Project number'),
+      L('Настройки проекта → Номер проекта.', 'Project settings → Project number.'),
+      { pattern: DIGITS },
+    ),
+    secret(
+      'apiKey',
+      'apiKey',
+      L('API-ключ', 'API key'),
+      L('Настройки профиля → API-ключ.', 'Profile settings → API key.'),
+    ),
+    currencyField(),
+  ],
+  build: (v) => ({
+    baseUrl: 'https://cloud.roistat.com/api/v1',
+    auth: { kind: 'api_key_header', headerName: 'Api-key' },
+    resources: [
+      {
+        key: 'orders',
+        entityType: 'order',
+        path: '/project/integration/order/list',
+        query: { project: v['projectId']! },
+        method: 'POST',
+        body: { limit: '{{limit}}', offset: '{{offset}}' },
+        responseRoot: 'data',
+        pagination: { kind: 'offset', in: 'body' },
+        pageSize: 100,
+        idPath: 'id',
+        createdAtPath: 'creation_date',
+        updatedAtPath: 'update_date',
+      },
+    ],
+    fieldMaps: {
+      orders: {
+        amount: { path: 'revenue', unit: 'major' },
+        currency: { fixed: v['currency']! },
+        status: { path: 'status.type' },
+      },
+    },
+    statusMaps: { order: { progress: 'qualified', paid: 'completed', canceled: 'cancelled' } },
+  }),
+}
+
+const calltouch: ApiPreset = {
+  id: 'calltouch',
+  name: 'Calltouch',
+  category: 'analytics',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://www.calltouch.ru/support/api-metod-vygruzki-zhurnala-zvonkov/',
+  reads: L(
+    'Журнал звонков как обращения: дата, успешность звонка.',
+    'The call log as leads: call time and whether the call succeeded.',
+  ),
+  fields: [
+    text(
+      'siteId',
+      L('ID сайта', 'Site ID'),
+      L('Интеграции → API: «ID сайта».', 'Integrations → API: "Site ID".'),
+      { pattern: DIGITS },
+    ),
+    secret(
+      'token',
+      'apiKey',
+      L('Токен API (clientApiId)', 'API token (clientApiId)'),
+      L('Интеграции → API: токен из 45 символов.', 'Integrations → API: the 45-character token.'),
+    ),
+    timezoneField(),
+  ],
+  build: (v) => ({
+    baseUrl: 'https://api.calltouch.ru/calls-service/RestAPI',
+    auth: { kind: 'query_param', paramName: 'clientApiId' },
+    timezone: v['timezone']!,
+    resources: [
+      {
+        key: 'calls',
+        entityType: 'lead',
+        path: `/${v['siteId']}/calls-diary/calls`,
+        query: { dateTo: '{{now}}' },
+        updatedSinceParam: 'dateFrom',
+        dateFormat: 'dmy',
+        responseRoot: 'records',
+        pagination: { kind: 'page', pageParam: 'page', sizeParam: 'limit', firstPage: 1 },
+        pageSize: 200,
+        idPath: 'callId',
+        createdAtPath: 'date',
+        timestampFormat: 'dmy',
+      },
+    ],
+    fieldMaps: { calls: { status: { path: 'successful' } } },
+    statusMaps: { lead: { true: 'qualified', false: 'lost' } },
+  }),
+}
+
+const yandexMetrica: ApiPreset = {
+  id: 'yandex_metrica',
+  name: 'Яндекс Метрика',
+  category: 'analytics',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://yandex.ru/dev/metrika/ru/stat/',
+  reads: L(
+    'Покупки электронной коммерции по ID покупки и доходу — как заказы с сайта (ожидаемая, не оплаченная выручка).',
+    'E-commerce purchases by purchase ID and revenue — as site-reported orders (expected, not paid revenue).',
+  ),
+  notes: L(
+    'Нужна настроенная электронная коммерция. Данные Метрики не подтверждают оплату.',
+    'E-commerce tracking must be set up. Metrica data never confirms a payment.',
+  ),
+  fields: [
+    text(
+      'counterId',
+      L('Номер счётчика', 'Counter ID'),
+      L(
+        'Список счётчиков Метрики, номер рядом с названием.',
+        'Metrica counters list, the number next to the name.',
+      ),
+      { pattern: DIGITS },
+    ),
+    secret(
+      'token',
+      'token',
+      L('OAuth-токен', 'OAuth token'),
+      L(
+        'Создайте приложение на oauth.yandex.ru с правом «Получение статистики» и получите отладочный токен.',
+        'Create an app at oauth.yandex.ru with the "Read statistics" permission and get a debug token.',
+      ),
+    ),
+    currencyField(),
+  ],
+  build: (v) => ({
+    baseUrl: 'https://api-metrika.yandex.net/stat/v1',
+    auth: {
+      kind: 'header_template',
+      headerName: 'Authorization',
+      template: 'OAuth {{secret:token}}',
+    },
+    resources: [
+      {
+        key: 'purchases',
+        entityType: 'order',
+        path: '/data',
+        query: {
+          ids: v['counterId']!,
+          metrics: 'ym:s:ecommerceRevenue',
+          dimensions: 'ym:s:purchaseID,ym:s:date',
+          date2: 'today',
+          accuracy: 'full',
+        },
+        updatedSinceParam: 'date1',
+        dateFormat: 'date',
+        responseRoot: 'data',
+        pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit', firstOffset: 1 },
+        pageSize: 200,
+        idPath: 'dimensions[0].name',
+        createdAtPath: 'dimensions[1].name',
+      },
+    ],
+    fieldMaps: {
+      purchases: {
+        amount: { path: 'metrics[0]', unit: 'major' },
+        currency: { fixed: v['currency']! },
+      },
+    },
+  }),
+}
+
+const yandexMarket: ApiPreset = {
+  id: 'yandex_market',
+  name: 'Яндекс Маркет',
+  category: 'marketplace',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://yandex.ru/dev/market/partner-api/doc/ru/reference/orders/getBusinessOrders',
+  reads: L(
+    'Заказы кабинета: сумма к оплате покупателем, статус, даты.',
+    'Business account orders: buyer payment total, status, dates.',
+  ),
+  notes: L(
+    'API отдаёт изменения не более чем за 30 дней.',
+    'The API returns changes for at most 30 days.',
+  ),
+  fields: [
+    text(
+      'businessId',
+      L('ID кабинета', 'Business ID'),
+      L(
+        'Кабинет продавца → Настройки → «ID кабинета».',
+        'Seller account → Settings → "Business ID".',
+      ),
+      { pattern: DIGITS },
+    ),
+    secret(
+      'apiKey',
+      'apiKey',
+      L('API-ключ', 'API key'),
+      L(
+        'Настройки → API и модули → Создать токен с доступом «Получение информации о заказах» (только чтение).',
+        'Settings → API and modules → Create a token with "Order information" (read-only) access.',
+      ),
+    ),
+  ],
+  build: (v) => ({
+    baseUrl: 'https://api.partner.market.yandex.ru',
+    auth: { kind: 'api_key_header', headerName: 'Api-Key' },
+    resources: [
+      {
+        key: 'orders',
+        entityType: 'order',
+        path: `/v1/businesses/${v['businessId']}/orders`,
+        method: 'POST',
+        body: { dates: { updateDateFrom: '{{since}}', updateDateTo: '{{now}}' } },
+        responseRoot: 'orders',
+        pagination: {
+          kind: 'cursor',
+          cursorParam: 'page_token',
+          nextCursorPath: 'paging.nextPageToken',
+          sizeParam: 'limit',
+        },
+        pageSize: 50,
+        idPath: 'orderId',
+        createdAtPath: 'creationDate',
+        updatedAtPath: 'updateDate',
+        maxLookbackDays: 30,
+      },
+    ],
+    fieldMaps: {
+      orders: {
+        // Market reports the currency as "RUR"; amounts are roubles.
+        amount: { path: 'prices.payment.value', unit: 'major' },
+        currency: { fixed: 'RUB' },
+        status: { path: 'status' },
+      },
+    },
+    statusMaps: {
+      order: {
+        UNPAID: 'created',
+        PROCESSING: 'committed',
+        DELIVERY: 'committed',
+        PICKUP: 'committed',
+        DELIVERED: 'completed',
+        CANCELLED: 'cancelled',
+      },
+    },
+  }),
+}
+
+const uis: ApiPreset = {
+  id: 'uis',
+  name: 'UIS',
+  category: 'analytics',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://www.uiscom.ru/academiya/spravochnyj-centr/dokumentatsiya-api/data_api/',
+  reads: L(
+    'Отчёт по звонкам как обращения: время звонка, потерян ли звонок.',
+    'The calls report as leads: call time and whether the call was lost.',
+  ),
+  notes: L(
+    'UIS Data API отдаёт не больше 3 месяцев за запрос.',
+    'UIS Data API returns at most 3 months per request.',
+  ),
+  fields: [
+    secret(
+      'token',
+      'token',
+      L('Постоянный токен Data API', 'Data API permanent token'),
+      L(
+        'Личный кабинет → Сервисы → API → Ключи API → Добавить ключ с правом на чтение отчётов.',
+        'Account → Services → API → API keys → Add a key with report read access.',
+      ),
+    ),
+    timezoneField(),
+  ],
+  build: (v) => ({
+    baseUrl: 'https://dataapi.uiscom.ru',
+    auth: { kind: 'body_template', fields: ['token'] },
+    timezone: v['timezone']!,
+    resources: [
+      {
+        key: 'calls',
+        entityType: 'lead',
+        path: '/v2.0',
+        method: 'POST',
+        body: {
+          jsonrpc: '2.0',
+          id: 'aera',
+          method: 'get.calls_report',
+          params: {
+            access_token: '{{secret:token}}',
+            date_from: '{{since}}',
+            date_till: '{{now}}',
+            limit: '{{limit}}',
+            offset: '{{offset}}',
+            fields: ['id', 'start_time', 'is_lost', 'communication_id'],
+          },
+        },
+        dateFormat: 'ymd_hms',
+        maxLookbackDays: 90,
+        responseRoot: 'result.data',
+        pagination: { kind: 'offset', in: 'body' },
+        pageSize: 200,
+        idPath: 'id',
+        createdAtPath: 'start_time',
+      },
+    ],
+    fieldMaps: { calls: { status: { path: 'is_lost' } } },
+    statusMaps: { lead: { false: 'qualified', true: 'lost' } },
+  }),
+}
+
+export const RU_PRESETS: Preset[] = [
+  amocrm,
+  bitrix24,
+  retailcrm,
+  onec,
+  moysklad,
+  yclients,
+  salesap,
+  moyklass,
+  planfix,
+  insales,
+  ozon,
+  wildberries,
+  yookassa,
+  cloudpayments,
+  tbank,
+  ecwid,
+  iiko,
+  roistat,
+  calltouch,
+  yandexMetrica,
+  yandexMarket,
+  uis,
+]

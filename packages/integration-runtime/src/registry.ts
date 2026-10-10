@@ -91,6 +91,7 @@ export function createBuiltinConnectorRegistry(
       entityTypes: GENERIC_ENTITY_TYPES.filter(
         (type) => connection.capabilities[CAPABILITY_FOR_TYPE[type]],
       ),
+      verification: connection.config?.['verification'] === 'token' ? 'token' : 'hmac',
     }),
   )
   return registry

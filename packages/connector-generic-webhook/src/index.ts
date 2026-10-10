@@ -5,7 +5,9 @@ import {
   presentFieldsOf,
   readNumber,
   readString,
+  toMinorUnits,
   verifyWebhookSignature,
+  verifyWebhookToken,
   type ConnectorDefinition,
   type EntityRef,
   type NormalizedEnvelope,
@@ -67,8 +69,12 @@ function parseEvents(body: string): GenericEvent[] {
  * Capabilities are declared by the customer when configuring the endpoint: which entity types
  * their system will send. Never inferred from the sender's name.
  */
+export type WebhookVerification = 'hmac' | 'token'
+
 export function createGenericWebhookConnector(options: {
   entityTypes: GenericEntityType[]
+  /** `hmac` (default) for senders that sign; `token` for no-code platforms (see the ADR). */
+  verification?: WebhookVerification
 }): ConnectorDefinition {
   const flags = Object.fromEntries(options.entityTypes.map((t) => [CAPABILITY_FOR_TYPE[t], true]))
   const hasOutcomes = options.entityTypes.some(
@@ -114,7 +120,8 @@ export function createGenericWebhookConnector(options: {
       const secret = ctx.credentials.webhookSecret
       if (!secret)
         throw new ConnectorError('WEBHOOK_SIGNATURE_INVALID', 'No signing secret configured')
-      verifyWebhookSignature(secret, request)
+      if (options.verification === 'token') verifyWebhookToken(secret, request)
+      else verifyWebhookSignature(secret, request)
       return parseEvents(request.body)
         .filter((e) => options.entityTypes.includes(e.entity_type))
         .map((e) => ({
@@ -131,11 +138,17 @@ export function createGenericWebhookConnector(options: {
       const type = envelope.providerEntityType as GenericEntityType
       if (!options.entityTypes.includes(type)) return []
       const presentFields = presentFieldsOf(payload)
-      const amountMinor = readNumber(payload, 'amount_minor')
-      const currency = readString(payload, 'currency')
+      const currency = readString(payload, 'currency')?.trim().toUpperCase()
+      // `amount` (major units, e.g. "1 234,50") is accepted for senders that cannot convert.
+      const major = payload['amount']
+      const amountMinor =
+        readNumber(payload, 'amount_minor') ??
+        (currency && (typeof major === 'string' || typeof major === 'number')
+          ? toMinorUnits(major, 'major', currency)
+          : undefined)
       const money =
         amountMinor !== undefined && currency
-          ? { amountMinor: Math.round(amountMinor), currency: currency.toUpperCase() }
+          ? { amountMinor: Math.round(amountMinor), currency }
           : undefined
       const aeraLeadId = readString(payload, 'aera_lead_id')
       const identifiers = aeraLeadId ? [{ method: 'aera_lead_id' as const, value: aeraLeadId }] : []
@@ -190,7 +203,7 @@ export function createGenericWebhookConnector(options: {
               attributes: {
                 direction: refund ? 'refund' : 'incoming',
                 amount: money,
-                confirmed: payload.confirmed === true,
+                confirmed: payload.confirmed === true || payload.confirmed === 'true',
               },
               operation:
                 envelope.eventType === 'deleted'

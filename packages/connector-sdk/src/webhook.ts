@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { ConnectorError } from './errors'
 
 export type WebhookRequest = {
@@ -36,4 +36,20 @@ export function verifyWebhookSignature(secret: string, request: WebhookRequest):
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
     throw new ConnectorError('WEBHOOK_SIGNATURE_INVALID', 'Signature mismatch')
   }
+}
+
+export const AERA_TOKEN_HEADER = 'x-aera-token'
+
+/**
+ * Shared-secret verification for senders that cannot compute an HMAC (no-code integration
+ * platforms): the secret travels in `x-aera-token` or `Authorization: Bearer` over HTTPS and is
+ * compared in constant time. Replays are harmless because events are idempotent by `event_id`.
+ */
+export function verifyWebhookToken(secret: string, request: WebhookRequest): void {
+  const bearer = /^Bearer\s+(.+)$/i.exec(request.headers['authorization'] ?? '')?.[1]
+  const presented = request.headers[AERA_TOKEN_HEADER] ?? bearer
+  if (!presented) throw new ConnectorError('WEBHOOK_SIGNATURE_INVALID', 'Missing webhook token')
+  const digest = (value: string) => createHash('sha256').update(value).digest()
+  if (!timingSafeEqual(digest(presented.trim()), digest(secret)))
+    throw new ConnectorError('WEBHOOK_SIGNATURE_INVALID', 'Webhook token mismatch')
 }

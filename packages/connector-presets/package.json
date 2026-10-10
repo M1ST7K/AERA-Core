@@ -1,0 +1,19 @@
+{
+  "name": "@aera/connector-presets",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "catalog:write": "cd ../.. && UPDATE_CATALOG=1 vitest run --project connectors packages/connector-presets/src/catalog.test.ts"
+  },
+  "dependencies": {
+    "@aera/connector-generic-webhook": "workspace:*",
+    "@aera/connector-rest": "workspace:*",
+    "@aera/connector-sdk": "workspace:*",
+    "@aera/domain": "workspace:*"
+  }
+}
