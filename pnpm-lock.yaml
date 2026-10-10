@@ -59,6 +59,9 @@ importers:
       '@aera/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@aera/entitlements':
+        specifier: workspace:*
+        version: link:../../packages/entitlements
       '@aera/domain':
         specifier: workspace:*
         version: link:../../packages/domain
@@ -277,6 +280,9 @@ importers:
 
   packages/billing:
     dependencies:
+      '@aera/entitlements':
+        specifier: workspace:*
+        version: link:../entitlements
       '@aera/domain':
         specifier: workspace:*
         version: link:../domain
@@ -307,6 +313,9 @@ importers:
       '@aera/connector-sdk':
         specifier: workspace:*
         version: link:../connector-sdk
+      '@aera/entitlements':
+        specifier: workspace:*
+        version: link:../entitlements
       '@aera/domain':
         specifier: workspace:*
         version: link:../domain
@@ -331,6 +340,12 @@ importers:
         version: 0.31.11
 
   packages/domain: {}
+
+  packages/entitlements:
+    dependencies:
+      '@aera/domain':
+        specifier: workspace:*
+        version: link:../domain
 
   packages/identity:
     dependencies:

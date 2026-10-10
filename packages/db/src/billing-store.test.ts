@@ -106,6 +106,7 @@ describe('PostgreSQL billing foundation', () => {
         subscriptionId: ws1.id,
         type: 'CRM_SLOT',
         planPriceId: null,
+        addonPriceId: null,
         quantity: 1,
         createdAt: '2026-09-29T12:00:00.000Z',
         updatedAt: '2026-09-29T12:00:00.000Z',
@@ -121,7 +122,8 @@ describe('PostgreSQL billing foundation', () => {
       subscriptionId: ws1.id,
       type: 'CRM_SLOT',
       planPriceId: null,
-      quantity: 2,
+      addonPriceId: 'crm_addon_plus_3_rub_month_20260929',
+      quantity: 4,
       createdAt: '2026-09-29T12:00:00.000Z',
       updatedAt: '2026-09-29T12:00:00.000Z',
     })
@@ -138,4 +140,42 @@ describe('PostgreSQL billing foundation', () => {
       }),
     ).rejects.toThrow(/outside workspace/)
   })
+  it('rejects subscription item price references that do not match commercial shape', async () => {
+    const ws2 = (await service.workspaceState('billing_ws_2')).subscription!
+    await repo.saveSubscription({
+      ...ws2,
+      planId: 'plan_business',
+      updatedAt: '2026-09-29T12:00:00.000Z',
+    })
+
+    await expect(
+      service.saveItem({
+        id: 'wrong_base_price',
+        workspaceId: 'billing_ws_2',
+        subscriptionId: ws2.id,
+        type: 'BASE_PLAN',
+        planPriceId: 'price_start_rub_month_20260929',
+        addonPriceId: null,
+        quantity: 1,
+        createdAt: '2026-09-29T12:00:00.000Z',
+        updatedAt: '2026-09-29T12:00:00.000Z',
+      }),
+    ).rejects.toThrow(/does not match subscription plan/)
+
+    const ws1 = (await service.workspaceState('billing_ws_1')).subscription!
+    await expect(
+      service.saveItem({
+        id: 'wrong_addon_capacity',
+        workspaceId: 'billing_ws_1',
+        subscriptionId: ws1.id,
+        type: 'CRM_SLOT',
+        planPriceId: null,
+        addonPriceId: 'crm_addon_plus_1_rub_month_20260929',
+        quantity: 4,
+        createdAt: '2026-09-29T12:00:00.000Z',
+        updatedAt: '2026-09-29T12:00:00.000Z',
+      }),
+    ).rejects.toThrow(/does not match slot quantity/)
+  })
+
 })

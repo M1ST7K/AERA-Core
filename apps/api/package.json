@@ -17,6 +17,7 @@
     "@aera/contracts": "workspace:*",
     "@aera/db": "workspace:*",
     "@aera/domain": "workspace:*",
+    "@aera/entitlements": "workspace:*",
     "@aera/ingestion": "workspace:*",
     "@aera/integration-runtime": "workspace:*",
     "@aera/metrics": "workspace:*",

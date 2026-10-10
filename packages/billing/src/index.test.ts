@@ -37,6 +37,7 @@ function memoryRepo(): BillingRepository {
   return {
     listPlans: async () => structuredClone(plans),
     listPlanPrices: async () => structuredClone(prices),
+    listCrmAddonPrices: async () => [],
     getSubscription: async (workspaceId) => structuredClone(subscriptions.get(workspaceId) ?? null),
     saveSubscription: async (subscription) => {
       subscriptions.set(subscription.workspaceId, structuredClone(subscription))
@@ -112,20 +113,26 @@ describe('billing foundation service', () => {
       subscriptionId: 'sub_1',
       type: 'CRM_SLOT',
       planPriceId: null,
-      quantity: 3,
+      addonPriceId: 'crm_addon_plus_3_test',
+      quantity: 4,
       createdAt: '2026-09-29T12:00:00.000Z',
       updatedAt: '2026-09-29T12:00:00.000Z',
     }
 
     let slots = await service.reconcileCrmSlots({ item, at: new Date(item.createdAt) })
-    expect(slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(3)
+    expect(slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(4)
 
     slots = await service.reconcileCrmSlots({
-      item: { ...item, quantity: 1, updatedAt: '2026-09-29T13:00:00.000Z' },
+      item: {
+        ...item,
+        addonPriceId: null,
+        quantity: 1,
+        updatedAt: '2026-09-29T13:00:00.000Z',
+      },
       at: new Date('2026-09-29T13:00:00.000Z'),
     })
     expect(slots.filter((slot) => slot.status === 'AVAILABLE')).toHaveLength(1)
-    expect(slots.filter((slot) => slot.status === 'SUSPENDED')).toHaveLength(2)
+    expect(slots.filter((slot) => slot.status === 'SUSPENDED')).toHaveLength(3)
   })
 
   it('refuses to reduce CRM quantity below occupied integrations before mutating the item', async () => {
@@ -141,7 +148,8 @@ describe('billing foundation service', () => {
       subscriptionId: 'sub_1',
       type: 'CRM_SLOT',
       planPriceId: null,
-      quantity: 2,
+      addonPriceId: 'crm_addon_plus_3_test',
+      quantity: 4,
       createdAt: '2026-09-29T12:00:00.000Z',
       updatedAt: '2026-09-29T12:00:00.000Z',
     }
@@ -155,12 +163,17 @@ describe('billing foundation service', () => {
 
     await expect(
       service.reconcileCrmSlots({
-        item: { ...item, quantity: 1, updatedAt: '2026-09-29T13:00:00.000Z' },
+        item: {
+          ...item,
+          addonPriceId: null,
+          quantity: 1,
+          updatedAt: '2026-09-29T13:00:00.000Z',
+        },
         at: new Date('2026-09-29T13:00:00.000Z'),
       }),
     ).rejects.toThrow(/below occupied integrations/)
 
-    expect((await repo.listSubscriptionItems('ws_1'))[0]?.quantity).toBe(2)
+    expect((await repo.listSubscriptionItems('ws_1'))[0]?.quantity).toBe(4)
   })
 
   it('fake provider cannot claim payment success', () => {

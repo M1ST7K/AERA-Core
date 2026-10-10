@@ -38,6 +38,11 @@ function WorkspaceGate({ userId }: { userId: string }) {
         ['onboarding', bootstrap.data.organization.id],
         bootstrap.data.onboarding,
       )
+    if (bootstrap.data?.organization && bootstrap.data.entitlements)
+      client.setQueryData(
+        ['entitlements', bootstrap.data.organization.id],
+        bootstrap.data.entitlements,
+      )
   }, [bootstrap.data, client])
 
   if (bootstrap.isPending) return <Spinner label={t('app.loading')} />

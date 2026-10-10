@@ -1,5 +1,7 @@
 import type {
+  AccessMode,
   BillingPeriod,
+  CheckoutAttemptStatus,
   ConnectionCategory,
   ConnectionKind,
   ConnectionStatus,
@@ -9,15 +11,19 @@ import type {
   DashboardLayout,
   DashboardWidgetLayout,
   DataQualitySeverity,
+  EffectiveEntitlements,
   MetricAvailability,
   MetricProvenance,
   MetricUnavailableReason,
   MetricUnit,
   OnboardingStep,
+  PaymentStatus,
   OutcomeState,
   Period,
   PlanCode,
   RevenueType,
+  SubscriptionChangeMode,
+  SubscriptionChangeStatus,
   SubscriptionStatus,
   SyncJobState,
   TrialStatus,
@@ -91,21 +97,117 @@ export type BootstrapMembershipDto = {
   permissions: WorkspacePermission[]
 }
 
+export type PricingPriceDto = {
+  id: string
+  currency: 'RUB'
+  amountMinor: number
+  billingPeriod: BillingPeriod
+  activeFrom: string
+}
+
 export type PricingPlanDto = {
   id: string
   code: PlanCode
   name: string
-  price: {
-    id: string
-    currency: 'RUB'
-    amountMinor: number
-    billingPeriod: BillingPeriod
-    activeFrom: string
-  }
+  prices: PricingPriceDto[]
+}
+
+export type PricingCrmAddonDto = {
+  id: string
+  code: 'PLUS_1' | 'PLUS_3' | 'PLUS_5' | 'UP_TO_10'
+  /** Additional CRM capacity on top of the one CRM included in every paid plan. */
+  extraSlots: 1 | 3 | 5 | 9
+  prices: PricingPriceDto[]
 }
 
 export type PricingCatalogDto = {
   plans: PricingPlanDto[]
+  crmAddons: PricingCrmAddonDto[]
+}
+
+export type BillingCheckoutCreateDto = {
+  planCode: PlanCode
+  billingPeriod: BillingPeriod
+  /** Extra paid CRM slots; every paid plan already includes one CRM. */
+  addons: { crmSlots: 0 | 1 | 3 | 5 | 9 }
+}
+
+export type BillingCheckoutDto = {
+  id: string
+  status: CheckoutAttemptStatus
+  amountMinor: number
+  currency: 'RUB'
+  redirectUrl: string | null
+  expiresAt: string | null
+}
+
+export type BillingPaymentDto = {
+  id: string
+  providerPaymentId: string
+  providerInvoiceId: string | null
+  amountMinor: number
+  currency: 'RUB'
+  status: PaymentStatus
+  refundedAmountMinor: number
+  documentUrl: string | null
+  createdAt: string
+  paidAt: string | null
+  failedAt: string | null
+}
+
+export type BillingPaymentsDto = {
+  payments: BillingPaymentDto[]
+}
+
+export type BillingPaymentMethodDto = {
+  kind: 'card' | 'bank' | 'provider'
+  label: string
+  brand: string | null
+  last4: string | null
+  expiresAt: string | null
+}
+
+export type BillingChangePlanDto = BillingCheckoutCreateDto & {
+  keepIntegrationIds: string[]
+}
+
+export type BillingSubscriptionChangeDto = {
+  id: string
+  mode: SubscriptionChangeMode
+  status: SubscriptionChangeStatus
+  targetPlanId: string
+  targetTotalCrmSlots: number
+  effectiveAt: string | null
+}
+
+export type BillingPendingChangeDto = BillingSubscriptionChangeDto & {
+  targetPlan: {
+    id: string
+    code: PlanCode
+    name: string
+  } | null
+}
+
+export type BillingSummaryDto = {
+  providerConfigured: boolean
+  subscription: SubscriptionSnapshotDto | null
+  currentPlan: {
+    id: string
+    code: PlanCode
+    name: string
+  } | null
+  currentPrice: PricingPriceDto | null
+  amountMinor: number | null
+  currency: 'RUB'
+  nextChargeAt: string | null
+  crm: {
+    included: number
+    purchasedTotal: number
+    extraPurchased: number
+    used: number
+  }
+  paymentMethod: BillingPaymentMethodDto | null
+  pendingChange: BillingPendingChangeDto | null
 }
 
 export type SubscriptionSnapshotDto = {
@@ -117,6 +219,11 @@ export type SubscriptionSnapshotDto = {
   trialStart: string | null
   trialEnd: string | null
   cancelAtPeriodEnd: boolean
+}
+
+export type EntitlementsDto = {
+  accessMode: AccessMode
+  values: EffectiveEntitlements
 }
 
 export type TrialSnapshotDto = {
@@ -144,15 +251,7 @@ export type BootstrapDto = {
   organizations: WorkspaceSummaryDto[]
   organization: WorkspaceSummaryDto | null
   membership: BootstrapMembershipDto | null
-  entitlements: {
-    maxBusinessConnections: number
-    maxUsers: number
-    maxLocations: number
-    historyDays: number
-    aiEnabled: boolean
-    advancedInsights: boolean
-    exportEnabled: boolean
-  } | null
+  entitlements: EntitlementsDto | null
   /** Filled by later blueprint phases without adding extra startup requests. */
   subscription: SubscriptionSnapshotDto | null
   trial: TrialSnapshotDto | null

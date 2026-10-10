@@ -138,6 +138,8 @@ export type DataQualityInput = Omit<
 export type ConnectionCreationBundle = {
   connection: Connection
   credential: StoredConnectorCredential
+  /** Resolved server-side entitlement limit. Legacy callers omit it and use workspace fallback. */
+  maxBusinessConnections?: number
   audit: Omit<AuditEntry, 'workspaceId'>
   /** First mapping version, committed with the connection so it never runs unmapped. */
   mapping?: MappingProfile
@@ -485,7 +487,14 @@ export class MemoryTenantStore implements TenantStore {
           }),
         )
       },
-      createConnectionBundle: ({ connection, credential, audit, mapping, linkRules = [] }) => {
+      createConnectionBundle: ({
+        connection,
+        credential,
+        audit,
+        mapping,
+        linkRules = [],
+        maxBusinessConnections,
+      }) => {
         const write = async () => {
           if (connection.workspaceId !== workspaceId)
             throw new Error('Cross-workspace write rejected')
@@ -502,10 +511,12 @@ export class MemoryTenantStore implements TenantStore {
               throw new Error('Link rule target connection does not exist')
           let committed = connection
           if (connection.kind === 'business') {
-            const business = [...d.connections.values()].filter((c) => c.kind === 'business')
+            const business = [...d.connections.values()].filter(
+              (c) => c.kind === 'business' && c.health.status !== 'disconnected',
+            )
             assertBusinessSourceSlotAvailable(
               business.length,
-              d.workspace.entitlements.maxBusinessConnections,
+              maxBusinessConnections ?? d.workspace.entitlements.maxBusinessConnections,
             )
             committed = {
               ...connection,

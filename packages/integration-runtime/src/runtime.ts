@@ -81,6 +81,8 @@ export class IntegrationRuntime {
       category?: ConnectionCategory
       credentials: Record<string, string>
       actorId: string
+      /** Server-resolved entitlement limit; never supplied by a client. */
+      maxBusinessConnections?: number
       id?: string
       config?: Record<string, unknown>
       /** Mapping version 1, committed atomically with the connection. */
@@ -92,7 +94,8 @@ export class IntegrationRuntime {
     const workspace = await repo.getWorkspace()
     const existing = await repo.listConnections()
     const kind = input.kind ?? 'business'
-    if (kind === 'business') assertCanAddBusinessConnection(workspace, existing)
+    if (kind === 'business')
+      assertCanAddBusinessConnection(workspace, existing, input.maxBusinessConnections)
     const at = this.now().toISOString()
     const connection: Connection = {
       id: input.id ?? `conn_${randomUUID()}`,
@@ -124,6 +127,9 @@ export class IntegrationRuntime {
     const created = await repo.createConnectionBundle({
       connection,
       credential,
+      ...(input.maxBusinessConnections !== undefined
+        ? { maxBusinessConnections: input.maxBusinessConnections }
+        : {}),
       audit: {
         id: randomUUID(),
         actorId: input.actorId,

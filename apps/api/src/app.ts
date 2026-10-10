@@ -1,5 +1,16 @@
 import { randomUUID } from 'node:crypto'
-import { BillingFoundationService, canonicalMemoryBillingRepository } from '@aera/billing'
+import {
+  BillingCatalogError,
+  BillingFoundationService,
+  PaymentConflictError,
+  PaymentProviderUnconfiguredError,
+  PaymentService,
+  PaymentValidationError,
+  PaymentWebhookInvalidError,
+  canonicalMemoryBillingRepository,
+  memoryPaymentRepository,
+  unconfiguredPaymentProvider,
+} from '@aera/billing'
 import {
   AuthError,
   normalizeEmail,
@@ -17,10 +28,17 @@ import type {
   AuthSessionDto,
   AuthSessionsDto,
   BootstrapDto,
+  BillingPaymentsDto,
+  BillingSummaryDto,
+  BillingCheckoutDto,
+  BillingSubscriptionChangeDto,
+  BillingChangePlanDto,
+  BillingCheckoutCreateDto,
   ConnectionsDto,
   DashboardLayoutResponseDto,
   DashboardDto,
   DataQualityDto,
+  EntitlementsDto,
   FunnelDto,
   HealthDto,
   InsightsDto,
@@ -37,6 +55,9 @@ import type {
   WorkspaceSummaryDto,
 } from '@aera/contracts'
 import {
+  BILLING_PERIODS,
+  CRM_EXTRA_SLOT_OPTIONS,
+  PLAN_CODES,
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
   TRIAL_INELIGIBLE,
@@ -49,6 +70,14 @@ import {
   type WorkspacePermission,
   type WorkspaceRole,
 } from '@aera/domain'
+import {
+  EntitlementDeniedError,
+  EntitlementService,
+  MemoryEntitlementRepository,
+  limit,
+  requireEnabled,
+  requireWriteAccess,
+} from '@aera/entitlements'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -59,7 +88,6 @@ import { secureHeaders } from 'hono/secure-headers'
 import {
   authRequestContext,
   bearer,
-  clientLabel,
   HttpError,
   httpErrorFromAuth,
   jsonObject,
@@ -234,6 +262,12 @@ export type ApiOptions = {
   auth: AuthService
   /** Billing is a separate authority from auth, trial and entitlements. */
   billing?: BillingFoundationService
+  /** Centralized product-access resolver; frontend guards are display-only. */
+  entitlements?: EntitlementService
+  /** Payment lifecycle; production may deliberately use an unconfigured provider adapter. */
+  payments?: PaymentService
+  /** Trusted application result page. The client never supplies provider return URLs. */
+  billingResultUrl?: string
   /** Exact deployed Git commit when supplied by the release image. */
   buildSha?: string
   /**
@@ -334,7 +368,25 @@ export function createApp(options: ApiOptions) {
     options.billing ??
     new BillingFoundationService(canonicalMemoryBillingRepository(), {
       subscription: () => `sub_${randomUUID()}`,
+      slot: () => `slot_${randomUUID()}`,
     })
+  const fallbackEntitlementRepo = new MemoryEntitlementRepository()
+  const entitlements =
+    options.entitlements ?? new EntitlementService(fallbackEntitlementRepo)
+  const payments =
+    options.payments ??
+    new PaymentService(
+      billing,
+      memoryPaymentRepository(),
+      fallbackEntitlementRepo,
+      unconfiguredPaymentProvider,
+      {
+        checkout: () => `checkout_${randomUUID()}`,
+        payment: () => `payment_${randomUUID()}`,
+        paymentAttempt: () => `payment_attempt_${randomUUID()}`,
+        webhook: () => `payment_webhook_${randomUUID()}`,
+      },
+    )
   const authContext = (c: Context<Env>) =>
     authRequestContext(c, auth.hashIdentifier.bind(auth), options.webProxyKey, now)
   const store: TenantStore = options.runtime.store
@@ -348,6 +400,7 @@ export function createApp(options: ApiOptions) {
   const registrationGlobalLimiter = new RateLimiter(now, 30, 5 * 60_000, 1)
   const trackingLimiter = new RateLimiter(now, 600, 60_000)
   const trackingSiteLimiter = new RateLimiter(now, 6_000, 60_000)
+  const paymentCreationLimiter = new RateLimiter(now, 10, 60_000)
   const startedAt = now().getTime()
   const app = new Hono<Env>().basePath('/v1')
 
@@ -383,7 +436,7 @@ export function createApp(options: ApiOptions) {
     return cors({
       origin: (origin) => (options.corsOrigins.includes(origin) ? origin : null),
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      allowHeaders: ['authorization', 'content-type', 'x-aera-client', 'x-aera-device-id'],
+      allowHeaders: ['authorization', 'content-type', 'idempotency-key', 'x-aera-client', 'x-aera-device-id'],
       exposeHeaders: ['x-request-id'],
       maxAge: 600,
     })(c, next)
@@ -391,7 +444,33 @@ export function createApp(options: ApiOptions) {
 
   app.onError((err, c) => {
     const requestId = c.get('requestId') ?? 'unknown'
-    const http = err instanceof AuthError ? httpErrorFromAuth(err) : err
+    const paymentHttp =
+      err instanceof PaymentProviderUnconfiguredError
+        ? new HttpError(503, err.code, 'errors.paymentProviderUnavailable')
+        : err instanceof PaymentWebhookInvalidError
+          ? new HttpError(401, err.code, 'errors.paymentWebhookInvalid')
+          : err instanceof PaymentValidationError
+            ? new HttpError(400, err.code, 'errors.validation')
+            : err instanceof BillingCatalogError
+              ? new HttpError(409, err.code, 'errors.billingUnavailable')
+              : err instanceof PaymentConflictError
+                ? new HttpError(
+                    err.code === 'CHECKOUT_NOT_FOUND' || err.code === 'PAYMENT_NOT_FOUND' ? 404 : 409,
+                    err.code,
+                    'errors.billingConflict',
+                  )
+                : err
+    const translated =
+      paymentHttp instanceof EntitlementDeniedError
+        ? new HttpError(
+            paymentHttp.code === 'LIMIT_EXCEEDED' ? 409 : 403,
+            paymentHttp.code,
+            paymentHttp.code === 'LIMIT_EXCEEDED'
+              ? 'errors.entitlementExceeded'
+              : 'errors.forbidden',
+          )
+        : paymentHttp
+    const http = translated instanceof AuthError ? httpErrorFromAuth(translated) : translated
     if (http instanceof HttpError) {
       return c.json<ApiErrorDto>(
         {
@@ -590,20 +669,51 @@ export function createApp(options: ApiOptions) {
       workspaceId: repo.workspaceId,
       trialStart: claim.grant.startedAt,
       trialEnd: claim.grant.endsAt,
-      status: snapshot.status,
+      status: snapshot.status === 'EXPIRED' ? 'EXPIRED' : 'TRIALING',
       at,
     })
     return snapshot
+  }
+
+  const resolvedEntitlements = async (
+    repo: WorkspaceRepository,
+    trial?: TrialSnapshotDto,
+  ): Promise<EntitlementsDto> => {
+    const workspace = await repo.getWorkspace()
+    const trialSnapshotValue =
+      trial ?? (workspace.isDemo ? TRIAL_NOT_STARTED : await resolvedTrial(repo))
+    const subscription = workspace.isDemo
+      ? null
+      : (await billing.workspaceState(workspace.id)).subscription
+    return entitlements.resolve({
+      workspace,
+      trialStatus: trialSnapshotValue.status,
+      subscriptionStatus: subscription?.status ?? null,
+      at: now(),
+    })
+  }
+
+  const businessConnectionLimit = async (repo: WorkspaceRepository): Promise<number> =>
+    limit((await resolvedEntitlements(repo)).values, 'crm.integrations.max')
+
+  const integrationWriteAccess = async (repo: WorkspaceRepository): Promise<void> => {
+    const onboarding = await resolvedOnboarding(repo)
+    if (onboarding.currentStep !== 'READY') return
+    const effective = await resolvedEntitlements(repo)
+    requireWriteAccess(effective.accessMode)
   }
 
   const analysisFor = async (
     c: Context<Env>,
     repo: WorkspaceRepository,
   ): Promise<WorkspaceAnalysis> => {
-    const workspace = await repo.getWorkspace()
     const at = now()
+    const effective = await resolvedEntitlements(repo)
+    if (effective.accessMode === 'BLOCKED')
+      throw new HttpError(403, 'ACCESS_BLOCKED', 'errors.accessBlocked')
+    requireEnabled(effective.values, 'analytics.dashboard')
     try {
-      const periods = parsePeriods(c.req.query(), at, workspace.entitlements.historyDays)
+      const periods = parsePeriods(c.req.query(), at, limit(effective.values, 'history.days'))
       return await analyzeWorkspace(repo, { ...periods, now: at })
     } catch (err) {
       if (err instanceof PeriodError)
@@ -632,21 +742,249 @@ export function createApp(options: ApiOptions) {
   )
 
   app.get('/pricing', async (c) => {
-    const entries = await billing.catalog(now())
+    const at = now()
+    const [plans, addons] = await Promise.all([
+      billing.catalog(at, 'MONTH'),
+      billing.crmAddonCatalog(at, 'MONTH'),
+    ])
     return c.json<PricingCatalogDto>({
-      plans: entries.map(({ plan, price }) => ({
+      plans: plans.map(({ plan, price }) => ({
         id: plan.id,
         code: plan.code,
         name: plan.name,
-        price: {
-          id: price.id,
-          currency: price.currency,
-          amountMinor: price.amountMinor,
-          billingPeriod: price.billingPeriod,
-          activeFrom: price.activeFrom,
-        },
+        prices: [
+          {
+            id: price.id,
+            currency: price.currency,
+            amountMinor: price.amountMinor,
+            billingPeriod: price.billingPeriod,
+            activeFrom: price.activeFrom,
+          },
+        ],
+      })),
+      crmAddons: addons.map((price) => ({
+        id: price.id,
+        code: price.code,
+        extraSlots: price.extraSlots as 1 | 3 | 5 | 9,
+        prices: [
+          {
+            id: price.id,
+            currency: price.currency,
+            amountMinor: price.amountMinor,
+            billingPeriod: price.billingPeriod,
+            activeFrom: price.activeFrom,
+          },
+        ],
       })),
     })
+  })
+
+  app.post('/workspaces/:workspaceId/billing/checkout', async (c) => {
+    await access(c, 'billing.manage')
+    const paymentRateKey = `${c.get('userId')}:${c.req.param('workspaceId')}`
+    if (!paymentCreationLimiter.allow(paymentRateKey))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    if (!options.billingResultUrl)
+      throw new HttpError(503, 'PAYMENT_RETURN_URL_UNCONFIGURED', 'errors.paymentProviderUnavailable')
+
+    const idempotencyKey = c.req.header('idempotency-key')?.trim()
+    if (!idempotencyKey || idempotencyKey.length > 200)
+      throw new PaymentValidationError('IDEMPOTENCY_KEY_REQUIRED')
+
+    const body = (await jsonObject(c)) as BillingCheckoutCreateDto & Record<string, unknown>
+    const planCode = body['planCode']
+    const billingPeriod = body['billingPeriod']
+    const addons =
+      body['addons'] && typeof body['addons'] === 'object' && !Array.isArray(body['addons'])
+        ? (body['addons'] as Record<string, unknown>)
+        : null
+    const crmSlots = addons?.['crmSlots']
+
+    if (
+      typeof planCode !== 'string' ||
+      !(PLAN_CODES as readonly string[]).includes(planCode) ||
+      typeof billingPeriod !== 'string' ||
+      !(BILLING_PERIODS as readonly string[]).includes(billingPeriod) ||
+      typeof crmSlots !== 'number' ||
+      !(CRM_EXTRA_SLOT_OPTIONS as readonly number[]).includes(crmSlots)
+    )
+      throw new PaymentValidationError('INVALID_CHECKOUT_SELECTION')
+
+    const resultBase = options.billingResultUrl
+    const separator = resultBase.includes('?') ? '&' : '?'
+    const checkout = await payments.createCheckout({
+      workspaceId: c.req.param('workspaceId'),
+      selection: {
+        planCode: planCode as BillingCheckoutCreateDto['planCode'],
+        billingPeriod: billingPeriod as BillingCheckoutCreateDto['billingPeriod'],
+        extraCrmSlots: crmSlots as BillingCheckoutCreateDto['addons']['crmSlots'],
+      },
+      idempotencyKey,
+      successUrl: `${resultBase}${separator}providerReturn=success`,
+      cancelUrl: `${resultBase}${separator}providerReturn=cancel`,
+      at: now(),
+    })
+    return c.json<BillingCheckoutDto>(checkout, 201)
+  })
+
+  app.get('/workspaces/:workspaceId/billing/checkout/:checkoutId/status', async (c) => {
+    await access(c, 'billing.manage')
+    return c.json<BillingCheckoutDto>(
+      await payments.checkoutStatus(c.req.param('workspaceId'), c.req.param('checkoutId')),
+    )
+  })
+
+  app.get('/workspaces/:workspaceId/billing', async (c) => {
+    const { repo } = await access(c, 'billing.manage')
+    const workspaceId = c.req.param('workspaceId')
+    const [state, configuration, connections, pendingChange] = await Promise.all([
+      billing.workspaceState(workspaceId),
+      billing.paidConfiguration(workspaceId),
+      repo.listConnections(),
+      payments.pendingSubscriptionChange(workspaceId),
+    ])
+    const pendingPlan = pendingChange ? await billing.planById(pendingChange.targetPlanId) : null
+    const businessUsed = connections.filter(
+      (connection) =>
+        connection.kind === 'business' && connection.health.status !== 'disconnected',
+    ).length
+
+    return c.json<BillingSummaryDto>({
+      providerConfigured: payments.providerConfigured,
+      subscription: subscriptionDto(state.subscription),
+      currentPlan: configuration
+        ? {
+            id: configuration.plan.id,
+            code: configuration.plan.code,
+            name: configuration.plan.name,
+          }
+        : null,
+      currentPrice: configuration
+        ? {
+            id: configuration.planPrice.id,
+            currency: configuration.planPrice.currency,
+            amountMinor: configuration.planPrice.amountMinor,
+            billingPeriod: configuration.planPrice.billingPeriod,
+            activeFrom: configuration.planPrice.activeFrom,
+          }
+        : null,
+      amountMinor: configuration?.amountMinor ?? null,
+      currency: 'RUB',
+      nextChargeAt:
+        state.subscription?.status === 'ACTIVE' && !state.subscription.cancelAtPeriodEnd
+          ? state.subscription.currentPeriodEnd
+          : null,
+      crm: {
+        included: configuration ? 1 : 0,
+        purchasedTotal: configuration?.crmItem.quantity ?? 0,
+        extraPurchased: configuration ? Math.max(0, configuration.crmItem.quantity - 1) : 0,
+        used: businessUsed,
+      },
+      paymentMethod: null,
+      pendingChange: pendingChange
+        ? {
+            ...pendingChange,
+            targetPlan: pendingPlan
+              ? {
+                  id: pendingPlan.id,
+                  code: pendingPlan.code,
+                  name: pendingPlan.name,
+                }
+              : null,
+          }
+        : null,
+    })
+  })
+
+  app.get('/workspaces/:workspaceId/billing/payments', async (c) => {
+    await access(c, 'billing.manage')
+    const rows = await payments.paymentHistory(c.req.param('workspaceId'))
+    return c.json<BillingPaymentsDto>({
+      payments: rows.map((payment) => ({
+        id: payment.id,
+        providerPaymentId: payment.providerPaymentId,
+        providerInvoiceId: payment.providerInvoiceId,
+        amountMinor: payment.amountMinor,
+        currency: payment.currency,
+        status: payment.status,
+        refundedAmountMinor: payment.refundedAmountMinor,
+        documentUrl: payment.documentUrl,
+        createdAt: payment.createdAt,
+        paidAt: payment.paidAt,
+        failedAt: payment.failedAt,
+      })),
+    })
+  })
+
+  app.post('/workspaces/:workspaceId/billing/subscription/change-plan', async (c) => {
+    const { repo } = await access(c, 'billing.manage')
+    const rateKey = `${c.get('userId')}:${c.req.param('workspaceId')}:change`
+    if (!paymentCreationLimiter.allow(rateKey))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+
+    const idempotencyKey = c.req.header('idempotency-key')?.trim()
+    if (!idempotencyKey || idempotencyKey.length > 200)
+      throw new PaymentValidationError('IDEMPOTENCY_KEY_REQUIRED')
+
+    const body = (await jsonObject(c)) as BillingChangePlanDto & Record<string, unknown>
+    const planCode = body['planCode']
+    const billingPeriod = body['billingPeriod']
+    const addons =
+      body['addons'] && typeof body['addons'] === 'object' && !Array.isArray(body['addons'])
+        ? (body['addons'] as Record<string, unknown>)
+        : null
+    const crmSlots = addons?.['crmSlots']
+    const rawKeep = body['keepIntegrationIds']
+    const keepIntegrationIds =
+      Array.isArray(rawKeep) && rawKeep.every((value) => typeof value === 'string')
+        ? rawKeep
+        : null
+
+    if (
+      typeof planCode !== 'string' ||
+      !(PLAN_CODES as readonly string[]).includes(planCode) ||
+      typeof billingPeriod !== 'string' ||
+      !(BILLING_PERIODS as readonly string[]).includes(billingPeriod) ||
+      typeof crmSlots !== 'number' ||
+      !(CRM_EXTRA_SLOT_OPTIONS as readonly number[]).includes(crmSlots) ||
+      keepIntegrationIds === null
+    )
+      throw new PaymentValidationError('INVALID_CHECKOUT_SELECTION')
+
+    const activeBusinessIntegrationIds = (await repo.listConnections())
+      .filter(
+        (connection) =>
+          connection.kind === 'business' && connection.health.status !== 'disconnected',
+      )
+      .map((connection) => connection.id)
+
+    const result = await payments.requestSubscriptionChange({
+      workspaceId: c.req.param('workspaceId'),
+      selection: {
+        planCode: planCode as BillingChangePlanDto['planCode'],
+        billingPeriod: billingPeriod as BillingChangePlanDto['billingPeriod'],
+        extraCrmSlots: crmSlots as BillingChangePlanDto['addons']['crmSlots'],
+      },
+      idempotencyKey,
+      activeBusinessIntegrationIds,
+      keepIntegrationIds,
+      at: now(),
+    })
+    return c.json<BillingSubscriptionChangeDto>(result, 202)
+  })
+
+  app.post('/workspaces/:workspaceId/billing/subscription/cancel', async (c) => {
+    await access(c, 'billing.manage')
+    return c.json<SubscriptionSnapshotDto>(
+      subscriptionDto(await payments.scheduleCancellation(c.req.param('workspaceId'), now()))!,
+    )
+  })
+
+  app.post('/workspaces/:workspaceId/billing/subscription/resume', async (c) => {
+    await access(c, 'billing.manage')
+    return c.json<SubscriptionSnapshotDto>(
+      subscriptionDto(await payments.resumeSubscription(c.req.param('workspaceId'), now()))!,
+    )
   })
 
   app.get('/auth/config', (c) =>
@@ -825,12 +1163,17 @@ export function createApp(options: ApiOptions) {
       await Promise.all(
         memberships.map(async (membership) => {
           const workspace = await (await store.forWorkspace(membership.workspaceId)).getWorkspace()
-          return { membership, workspace }
+          const values = await entitlements.resolveValues(workspace, now())
+          return {
+            membership,
+            workspace,
+            maxBusinessSources: limit(values, 'crm.integrations.max'),
+          }
         }),
       )
     ).filter(({ workspace }) => (workspace.status ?? 'active') === 'active')
-    const organizations = candidates.map(({ membership, workspace }) =>
-      workspaceSummary(workspace, membership.role),
+    const organizations = candidates.map(({ membership, workspace, maxBusinessSources }) =>
+      workspaceSummary(workspace, membership.role, maxBusinessSources),
     )
 
     const requested = c.req.query('workspaceId')
@@ -861,11 +1204,19 @@ export function createApp(options: ApiOptions) {
     const selectedSubscription = workspace.isDemo
       ? null
       : subscriptionDto((await billing.workspaceState(workspace.id)).subscription)
+    const selectedEntitlements = await resolvedEntitlements(
+      selectedRepo,
+      selectedTrial ?? TRIAL_NOT_STARTED,
+    )
     return c.json<BootstrapDto>({
       user: userDto(user),
       state: 'WORKSPACE_READY',
       organizations,
-      organization: workspaceSummary(workspace, selectedMembership.role),
+      organization: workspaceSummary(
+        workspace,
+        selectedMembership.role,
+        limit(selectedEntitlements.values, 'crm.integrations.max'),
+      ),
       membership: {
         id: selectedMembership.id,
         workspaceId: selectedMembership.workspaceId,
@@ -876,7 +1227,7 @@ export function createApp(options: ApiOptions) {
         joinedAt: selectedMembership.joinedAt,
         permissions: [...workspacePermissionsForRole(selectedMembership.role)],
       },
-      entitlements: { ...workspace.entitlements },
+      entitlements: selectedEntitlements,
       subscription: selectedSubscription,
       trial: selectedTrial,
       onboarding: await resolvedOnboarding(selectedRepo),
@@ -922,12 +1273,19 @@ export function createApp(options: ApiOptions) {
       await Promise.all(
         memberships.map(async (membership) => {
           const workspace = await (await store.forWorkspace(membership.workspaceId)).getWorkspace()
-          return { membership, workspace }
+          const values = await entitlements.resolveValues(workspace, now())
+          return {
+            membership,
+            workspace,
+            maxBusinessSources: limit(values, 'crm.integrations.max'),
+          }
         }),
       )
     )
       .filter(({ workspace }) => (workspace.status ?? 'active') === 'active')
-      .map(({ membership, workspace }) => workspaceSummary(workspace, membership.role))
+      .map(({ membership, workspace, maxBusinessSources }) =>
+        workspaceSummary(workspace, membership.role, maxBusinessSources),
+      )
     const user = await auth.store.getUser(resolved.userId)
     return c.json<MeDto>({
       user: user
@@ -943,6 +1301,28 @@ export function createApp(options: ApiOptions) {
           },
       workspaces,
     })
+  })
+
+  app.get('/me/entitlements', async (c) => {
+    const userId = await requireVerifiedUser(c)
+    const memberships = (await store.listMemberships(userId))
+      .filter((membership) => membership.status === 'active')
+      .sort(
+        (a, b) =>
+          (a.joinedAt ?? a.createdAt).localeCompare(b.joinedAt ?? b.createdAt) ||
+          a.workspaceId.localeCompare(b.workspaceId),
+      )
+    const requested = c.req.query('workspaceId')
+    const membership = requested
+      ? memberships.find((candidate) => candidate.workspaceId === requested)
+      : memberships[0]
+    if (!membership)
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    const repo = await store.forWorkspace(membership.workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    return c.json<EntitlementsDto>(await resolvedEntitlements(repo))
   })
 
   app.delete('/me', async (c) => {
@@ -990,7 +1370,15 @@ export function createApp(options: ApiOptions) {
         expectedBusinessSources: workspace.expectedBusinessSources ?? null,
       },
     })
-    return c.json<WorkspaceSummaryDto>(workspaceSummary(workspace, 'owner'), 201)
+    const workspaceValues = await entitlements.resolveValues(workspace, now())
+    return c.json<WorkspaceSummaryDto>(
+      workspaceSummary(
+        workspace,
+        'owner',
+        limit(workspaceValues, 'crm.integrations.max'),
+      ),
+      201,
+    )
   })
 
   app.patch('/workspaces/:workspaceId', async (c) => {
@@ -1001,10 +1389,19 @@ export function createApp(options: ApiOptions) {
     const expected = body['expectedBusinessSources']
     if (name !== undefined && name.length === 0)
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { name: 'REQUIRED' })
-    if (expected !== undefined && !isValidExpectedBusinessSources(expected, current.entitlements))
-      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
-        expectedBusinessSources: 'OUT_OF_RANGE',
-      })
+    if (expected !== undefined) {
+      const effective = await resolvedEntitlements(repo)
+      const maxBusinessConnections = limit(effective.values, 'crm.integrations.max')
+      if (
+        typeof expected !== 'number' ||
+        !Number.isInteger(expected) ||
+        expected < 1 ||
+        expected > maxBusinessConnections
+      )
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          expectedBusinessSources: 'OUT_OF_RANGE',
+        })
+    }
     const updated = await repo.updateWorkspace({
       ...(name !== undefined ? { name } : {}),
       ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
@@ -1021,7 +1418,10 @@ export function createApp(options: ApiOptions) {
         ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
       },
     })
-    return c.json<WorkspaceSummaryDto>(workspaceSummary(updated, role))
+    const updatedValues = await entitlements.resolveValues(updated, now())
+    return c.json<WorkspaceSummaryDto>(
+      workspaceSummary(updated, role, limit(updatedValues, 'crm.integrations.max')),
+    )
   })
 
   app.get('/workspaces/:workspaceId/dashboard-layouts/overview', async (c) => {
@@ -1048,10 +1448,15 @@ export function createApp(options: ApiOptions) {
     const [records, jobs] = await Promise.all([repo.listRecords(), repo.listSyncJobs()])
     const latest = latestJobs(jobs)
     const at = now()
+    const workspaceValues = await entitlements.resolveValues(analysis.workspace, at)
     return c.json<DashboardDto>({
       period: analysis.current.period,
       comparison: analysis.comparison.period,
-      workspace: workspaceSummary(analysis.workspace, role),
+      workspace: workspaceSummary(
+        analysis.workspace,
+        role,
+        limit(workspaceValues, 'crm.integrations.max'),
+      ),
       kpis: metricsDto(analysis, selectHomeKpis(analysis.connections)),
       summary: analysis.connections.some(
         (conn) => conn.kind === 'business' && conn.health.status !== 'disconnected',
@@ -1145,8 +1550,9 @@ export function createApp(options: ApiOptions) {
     const business = connections.filter(
       (conn) => conn.kind === 'business' && conn.health.status !== 'disconnected',
     )
+    const effective = await resolvedEntitlements(repo)
     return c.json<ConnectionsDto>({
-      businessSlots: { used: business.length, max: workspace.entitlements.maxBusinessConnections },
+      businessSlots: { used: business.length, max: limit(effective.values, 'crm.integrations.max') },
       connections: connections
         .filter((conn) => conn.health.status !== 'disconnected')
         .map((conn) => connectionDto(conn, records, at, latest.get(conn.id))),
@@ -1155,6 +1561,8 @@ export function createApp(options: ApiOptions) {
 
   app.post('/workspaces/:workspaceId/connections/:connectionId/sync', async (c) => {
     const { repo } = await access(c, 'integrations.manage')
+    const effective = await resolvedEntitlements(repo)
+    requireWriteAccess(effective.accessMode)
     const connection = await repo.getConnection(c.req.param('connectionId'))
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
@@ -1187,7 +1595,20 @@ export function createApp(options: ApiOptions) {
     restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
     now,
     access,
+    businessConnectionLimit,
+    integrationWriteAccess,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
+  })
+
+  // Payment provider webhook: signature-authenticated, never by browser/session state.
+  app.post('/webhooks/payment-provider', async (c) => {
+    const rawBody = await c.req.text()
+    const headers: Record<string, string | undefined> = {}
+    c.req.raw.headers.forEach((value, key) => {
+      headers[key] = value
+    })
+    const result = await payments.handleWebhook({ headers, rawBody }, now())
+    return c.json({ accepted: true, ...result })
   })
 
   // Provider webhooks: authenticated by signature, never by session.
