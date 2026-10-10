@@ -67,12 +67,13 @@ export function readString(payload: Record<string, unknown>, key: string): strin
 /** Numbers from webhook/no-code systems commonly arrive as JSON strings. */
 export function readNumber(payload: Record<string, unknown>, key: string): number | undefined {
   const value = payload[key]
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
+  if (typeof value === 'number')
+    return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER ? value : undefined
   if (typeof value !== 'string') return undefined
   const normalized = value.trim().replace(/\s/g, '').replace(',', '.')
   if (!/^-?\d{1,18}(?:\.\d{1,9})?$/.test(normalized)) return undefined
   const parsed = Number(normalized)
-  return Number.isFinite(parsed) ? parsed : undefined
+  return Number.isFinite(parsed) && Math.abs(parsed) <= Number.MAX_SAFE_INTEGER ? parsed : undefined
 }
 
 export function presentFieldsOf(payload: Record<string, unknown>): string[] {

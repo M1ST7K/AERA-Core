@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import {
   createGenericWebhookConnector,
+  GENERIC_ENTITY_TYPES,
   GENERIC_WEBHOOK_KEY,
   type GenericEntityType,
 } from '@aera/connector-generic-webhook'
@@ -12,6 +13,7 @@ import {
   PRESETS,
   presetById,
   publicPreset,
+  readPresetValues,
   type IntegratorPreset,
   type NativePreset,
   type Preset,
@@ -23,7 +25,12 @@ import type {
   ConnectorPresetDto,
   ConnectorPresetsDto,
 } from '@aera/contracts'
-import { EntitlementError, type ConnectionCategory, type OutcomeState } from '@aera/domain'
+import {
+  EntitlementError,
+  MAPPABLE_STATES,
+  type ConnectionCategory,
+  type OutcomeState,
+} from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { activateAmoSource, type AmoRouteDeps } from './amocrm'
@@ -63,13 +70,38 @@ function valuesOf(body: Record<string, unknown>): Record<string, unknown> {
   return values as Record<string, unknown>
 }
 
+type WebhookStatusMaps = Partial<Record<string, Record<string, OutcomeState>>>
+
+function canonicalStatusMaps(entityTypes: GenericEntityType[]): WebhookStatusMaps {
+  const result: WebhookStatusMaps = {}
+  for (const type of entityTypes) {
+    const states = MAPPABLE_STATES[type]
+    if (!states) continue
+    result[type] = Object.fromEntries(states.map((state) => [state, state])) as Record<
+      string,
+      OutcomeState
+    >
+  }
+  return result
+}
+
+function mergedStatusMaps(
+  entityTypes: GenericEntityType[],
+  configured: WebhookStatusMaps | undefined,
+): WebhookStatusMaps {
+  const result = canonicalStatusMaps(entityTypes)
+  for (const [type, statuses] of Object.entries(configured ?? {}))
+    result[type] = { ...(result[type] ?? {}), ...statuses }
+  return result
+}
+
 async function createWebhookSource(
   repo: WorkspaceRepository,
   deps: PresetRouteDeps,
   input: {
     preset: Preset
     entityTypes: GenericEntityType[]
-    statusMaps?: Partial<Record<string, Record<string, OutcomeState>>>
+    statusMaps?: WebhookStatusMaps
     displayName: string
     actorId: string
   },
@@ -80,13 +112,17 @@ async function createWebhookSource(
   try {
     connection = await deps.runtime.addConnection(repo, {
       connector: createGenericWebhookConnector({ entityTypes: input.entityTypes, verification: 'token' }),
+      kind: 'auxiliary',
       displayName: input.displayName,
       accountDescriptor: input.preset.name,
       category: CONNECTION_CATEGORY[input.preset.category] as ConnectionCategory,
       credentials: { webhookSecret: secret },
       actorId: input.actorId,
-      config: { verification: 'token', template: input.preset.id },
-      mapping: { statusMaps: input.statusMaps ?? {}, requiredFields: [] },
+      config: { verification: 'token', template: input.preset.id, entityTypes: input.entityTypes },
+      mapping: {
+        statusMaps: mergedStatusMaps(input.entityTypes, input.statusMaps),
+        requiredFields: [],
+      },
     })
   } catch (error) {
     if (error instanceof EntitlementError)
@@ -129,11 +165,29 @@ async function createNativeWebhookSource(
   preset: NativePreset,
   displayName: string,
   actorId: string,
+  rawValues: Record<string, unknown>,
 ): Promise<ActivatedPresetSourceDto> {
-  const entityTypes = preset.entityTypes ?? []
+  let values: Record<string, string>
+  try {
+    values = readPresetValues(preset, rawValues).values
+  } catch (error) {
+    return presetErrorFields(error)
+  }
+  const allowed = new Set(preset.entityTypes ?? GENERIC_ENTITY_TYPES)
+  const entityTypes = (values['entityTypes'] ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value): value is GenericEntityType => allowed.has(value as GenericEntityType))
   if (entityTypes.length === 0)
-    throw new HttpError(500, 'PRESET_INVALID', 'errors.presetInvalid')
-  return createWebhookSource(repo, deps, { preset, entityTypes, displayName, actorId })
+    throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', {
+      entityTypes: 'REQUIRED',
+    })
+  return createWebhookSource(repo, deps, {
+    preset,
+    entityTypes: [...new Set(entityTypes)],
+    displayName,
+    actorId,
+  })
 }
 
 /**
@@ -175,7 +229,14 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
     if (preset.method === 'native') {
       if (preset.connectorKey === GENERIC_WEBHOOK_KEY)
         return c.json<ActivatedPresetSourceDto>(
-          await createNativeWebhookSource(repo, deps, preset, displayName, actorId),
+          await createNativeWebhookSource(
+            repo,
+            deps,
+            preset,
+            displayName,
+            actorId,
+            valuesOf(body),
+          ),
           201,
         )
       if (preset.connectorKey !== 'amocrm')
