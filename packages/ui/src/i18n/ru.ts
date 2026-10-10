@@ -338,6 +338,12 @@ export const ru = {
   'errors.presetNotFound': 'Такой системы нет в каталоге.',
   'errors.notRestSource': 'Этот источник нельзя настроить как REST API.',
   'errors.entitlementExceeded': 'Достигнут лимит бизнес-источников для этого пространства.',
+  'errors.oauthNotConfigured': 'Подключение в один клик для этой системы пока недоступно.',
+  'errors.oauthStateInvalid': 'Ссылка подключения недействительна. Начните подключение заново.',
+  'errors.oauthStateExpired': 'Время на подключение истекло. Начните заново.',
+  'errors.oauthExchangeFailed': 'Система не подтвердила доступ. Попробуйте подключить ещё раз.',
+  'errors.oauthReauthRequired':
+    'Источник подключён через вход в систему: переподключите его заново.',
   'errors.mappingMissing': 'Сопоставление ещё не создано.',
   'errors.mappingVersionConflict': 'Сопоставление уже изменили. Обновите страницу.',
   'errors.mappingInvalid': 'Сопоставление нельзя сохранить: есть ошибки.',

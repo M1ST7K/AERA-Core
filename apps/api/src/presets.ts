@@ -31,7 +31,7 @@ import { RateLimiter } from './rate-limit'
 import { activateRestSource, assertDraftValid, type SourceRouteDeps } from './sources'
 
 export type PresetRouteDeps = SourceRouteDeps &
-  Pick<AmoRouteDeps, 'amoTransport'> & {
+  Pick<AmoRouteDeps, 'amoTransport' | 'amoOAuth'> & {
     requireUser: (c: Context<Env>) => Promise<string>
   }
 

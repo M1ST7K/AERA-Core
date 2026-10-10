@@ -1,0 +1,438 @@
+import { FakeAmo } from '@aera/connector-amocrm/testing'
+import type { JsonResponse, SafeRequest } from '@aera/connector-rest'
+import type {
+  ApiErrorDto,
+  AuthSessionDto,
+  OAuthCompletedDto,
+  OAuthProvidersDto,
+  OAuthStartDto,
+  WorkspaceSummaryDto,
+} from '@aera/contracts'
+import { describe, expect, it } from 'vitest'
+import { bootstrapDemoApi } from './bootstrap'
+import { loadApiConfig } from './config'
+import {
+  OAUTH_STATE_TTL_MS,
+  parseBitrixPortal,
+  signOAuthState,
+  UsedNonces,
+  verifyOAuthState,
+  type OAuthRuntimeConfig,
+} from './oauth'
+
+const START = 1_790_000_000
+let clock = START * 1000
+const now = () => new Date(clock)
+const SECRET = 's'.repeat(40)
+const OAUTH: OAuthRuntimeConfig = {
+  stateSecret: SECRET,
+  clients: {
+    amocrm: {
+      clientId: 'amo-client',
+      clientSecret: 'amo-secret',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/amocrm',
+    },
+    bitrix24: {
+      clientId: 'bx-client',
+      clientSecret: 'bx-secret',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/bitrix24',
+      tokenUrl: 'https://oauth.bitrix24.tech/oauth/token/',
+      tokenRequest: 'query',
+    },
+  },
+}
+
+const amo = new FakeAmo(START)
+amo.addLead({ price: 50_000 })
+
+/** Bitrix24 authorization server and portal REST (docs shapes); no network. */
+const bitrixRequests: URL[] = []
+async function bitrix(request: SafeRequest): Promise<JsonResponse> {
+  bitrixRequests.push(request.url)
+  const reply = (status: number, body: unknown): JsonResponse => ({
+    status,
+    headers: {},
+    body,
+    bytes: 0,
+    durationMs: 1,
+  })
+  const q = request.url.searchParams
+  if (request.url.host === 'oauth.bitrix24.tech') {
+    if (q.get('client_secret') !== 'bx-secret' || q.get('code') !== 'bx-code')
+      return reply(400, { error: 'invalid_grant' })
+    return reply(200, {
+      access_token: 'bx-access',
+      refresh_token: 'bx-refresh',
+      expires_in: 3600,
+      domain: 'acme.bitrix24.ru',
+      client_endpoint: 'https://acme.bitrix24.ru/rest/',
+    })
+  }
+  if (request.url.host !== 'acme.bitrix24.ru' || q.get('auth') !== 'bx-access')
+    return reply(401, { error: 'expired_token' })
+  const at = '2026-09-01T10:00:00+03:00'
+  const rows: Record<string, unknown[]> = {
+    '/rest/crm.deal.list.json': [
+      {
+        ID: '11',
+        STAGE_ID: 'WON',
+        OPPORTUNITY: '15000.00',
+        CURRENCY_ID: 'RUB',
+        CONTACT_ID: '7',
+        LEAD_ID: '3',
+        DATE_CREATE: at,
+        DATE_MODIFY: at,
+      },
+    ],
+    '/rest/crm.lead.list.json': [
+      { ID: '3', STATUS_ID: 'CONVERTED', CONTACT_ID: '7', DATE_CREATE: at, DATE_MODIFY: at },
+    ],
+    '/rest/crm.contact.list.json': [{ ID: '7', NAME: 'Иван', DATE_CREATE: at, DATE_MODIFY: at }],
+  }
+  return reply(200, { result: rows[request.url.pathname] ?? [], total: 1 })
+}
+
+async function setup(oauth?: OAuthRuntimeConfig) {
+  const verification = new Map<string, string>()
+  const api = await bootstrapDemoApi({
+    now,
+    amoTransport: amo.transport,
+    restTransport: bitrix,
+    ...(oauth ? { oauth } : {}),
+    verificationMailer: {
+      sendVerification: async (input) => {
+        verification.set(input.email, input.token)
+      },
+    },
+  })
+  const user = async (email: string) => {
+    const reg = await api.app.request('/v1/auth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: 'long enough password', displayName: 'Owner' }),
+    })
+    const token = ((await reg.json()) as AuthSessionDto).accessToken
+    await api.app.request('/v1/auth/email-verification/verify', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: verification.get(email) }),
+    })
+    return token
+  }
+  const call = async <T>(token: string, method: string, path: string, body?: unknown) => {
+    const res = await api.app.request(`/v1${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    })
+    const text = await res.text()
+    return { status: res.status, body: (text ? JSON.parse(text) : null) as T, text }
+  }
+  const owner = await user(`owner-${Math.random()}@oauth.example`)
+  const ws = await call<WorkspaceSummaryDto>(owner, 'POST', '/workspaces', {
+    name: 'OAuth Co',
+    baseCurrency: 'RUB',
+    timezone: 'Europe/Moscow',
+    expectedBusinessSources: 2,
+  })
+  return { api, user, call, owner, workspaceId: ws.body.id }
+}
+
+const stateOf = (authorizeUrl: string) => new URL(authorizeUrl).searchParams.get('state')!
+
+describe('oauth state', () => {
+  const base = { v: 1 as const, p: 'amocrm' as const, w: 'ws_1', u: 'u_1', n: 'nonce-1' }
+
+  it('round-trips a signed state until it expires', () => {
+    const at = new Date(START * 1000)
+    const token = signOAuthState({ ...base, exp: at.getTime() + OAUTH_STATE_TTL_MS }, SECRET)
+    expect(verifyOAuthState(token, SECRET, at)).toMatchObject(base)
+    expect(() =>
+      verifyOAuthState(token, SECRET, new Date(at.getTime() + OAUTH_STATE_TTL_MS)),
+    ).toThrow(expect.objectContaining({ code: 'OAUTH_STATE_EXPIRED' }))
+  })
+
+  it('rejects a tampered payload, a foreign key and garbage', () => {
+    const exp = START * 1000 + 60_000
+    const token = signOAuthState({ ...base, exp }, SECRET)
+    const [, sig] = token.split('.')
+    const forged = `${Buffer.from(JSON.stringify({ ...base, u: 'attacker', exp })).toString('base64url')}.${sig}`
+    const at = new Date(START * 1000)
+    for (const bad of [forged, signOAuthState({ ...base, exp }, 'x'.repeat(40)), 'abc', 'a.b.c'])
+      expect(() => verifyOAuthState(bad, SECRET, at)).toThrow(
+        expect.objectContaining({ code: 'OAUTH_STATE_INVALID' }),
+      )
+  })
+
+  it('accepts a nonce once until its state expires', () => {
+    const used = new UsedNonces()
+    const at = new Date(START * 1000)
+    expect(used.consume('n1', at.getTime() + 1_000, at)).toBe(true)
+    expect(used.consume('n1', at.getTime() + 1_000, at)).toBe(false)
+    expect(used.consume('n1', at.getTime() + 5_000, new Date(at.getTime() + 2_000))).toBe(true)
+  })
+
+  it('accepts only cloud Bitrix24 portal names', () => {
+    expect(parseBitrixPortal('https://ACME.bitrix24.ru/')).toBe('acme.bitrix24.ru')
+    expect(parseBitrixPortal('acme.bitrix24.com.br')).toBe('acme.bitrix24.com.br')
+    for (const bad of [
+      'acme.bitrix24.ru.evil.com',
+      'evil.com',
+      'acme.bitrix24.ru:444',
+      'acme.bitrix24.ru/rest',
+      'a.b.bitrix24.ru',
+      '10.0.0.1',
+      null,
+    ])
+      expect(parseBitrixPortal(bad)).toBeNull()
+  })
+})
+
+describe('api: oauth connect without configuration', () => {
+  it('reports both providers as not configured and refuses to start', async () => {
+    const { call, owner, workspaceId } = await setup()
+    const providers = await call<OAuthProvidersDto>(owner, 'GET', '/oauth/providers')
+    expect(providers.body).toEqual({
+      providers: [
+        { id: 'amocrm', configured: false, needsPortal: false },
+        { id: 'bitrix24', configured: false, needsPortal: true },
+      ],
+    })
+    const start = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/amocrm/start`,
+      {},
+    )
+    expect(start.status).toBe(409)
+    expect(start.body.error.code).toBe('OAUTH_NOT_CONFIGURED')
+  })
+})
+
+describe('api: oauth connect', () => {
+  it('lists configured providers and requires a session', async () => {
+    const { api, call, owner } = await setup(OAUTH)
+    const res = await call<OAuthProvidersDto>(owner, 'GET', '/oauth/providers')
+    expect(res.body.providers.map((p) => p.configured)).toEqual([true, true])
+    expect((await api.app.request('/v1/oauth/providers')).status).toBe(401)
+  })
+
+  it('connects amoCRM in two steps, stores tokens only in the vault and is single-use', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/amocrm/start`,
+      {},
+    )
+    expect(start.status).toBe(200)
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.origin + url.pathname).toBe('https://www.amocrm.ru/oauth')
+    expect(url.searchParams.get('client_id')).toBe('amo-client')
+    expect(start.text).not.toContain('amo-secret')
+    amo.codes.add('amo-code')
+    const body = {
+      code: 'amo-code',
+      state: stateOf(start.body.authorizeUrl),
+      nonce: start.body.nonce,
+      referer: 'demo.amocrm.ru',
+    }
+    const done = await call<OAuthCompletedDto>(
+      owner,
+      'POST',
+      '/sources/oauth/amocrm/complete',
+      body,
+    )
+    expect(done.status).toBe(201)
+    expect(done.body.workspaceId).toBe(workspaceId)
+    expect(done.body.source).toMatchObject({ providerKey: 'amocrm', displayName: 'Демо-аккаунт' })
+    expect(done.text).not.toMatch(/refresh-|access_token|amo-secret/)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const stored = await api.runtime.vault.get(repo, {
+      workspaceId,
+      connectionId: done.body.source.id,
+    })
+    expect(Object.keys(stored).sort()).toEqual(['accessToken', 'expiresAt', 'refreshToken'])
+    await api.syncIdle()
+    expect((await repo.listRecords()).some((r) => r.canonicalType === 'opportunity')).toBe(true)
+
+    const replay = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/amocrm/complete', body)
+    expect(replay.status).toBe(400)
+    expect(replay.body.error.code).toBe('OAUTH_STATE_INVALID')
+  })
+
+  it('rejects a foreign nonce, another user, a wrong provider and an SSRF referer', async () => {
+    const { call, user, owner, workspaceId } = await setup(OAUTH)
+    const start = async () =>
+      (
+        await call<OAuthStartDto>(
+          owner,
+          'POST',
+          `/workspaces/${workspaceId}/sources/oauth/amocrm/start`,
+          {},
+        )
+      ).body
+    const s1 = await start()
+    const base = { code: 'x', state: stateOf(s1.authorizeUrl), referer: 'demo.amocrm.ru' }
+    const wrongNonce = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/amocrm/complete', {
+      ...base,
+      nonce: 'other',
+    })
+    expect(wrongNonce.body.error.code).toBe('OAUTH_STATE_INVALID')
+    const stranger = await user(`stranger-${Math.random()}@oauth.example`)
+    const otherUser = await call<ApiErrorDto>(stranger, 'POST', '/sources/oauth/amocrm/complete', {
+      ...base,
+      nonce: s1.nonce,
+    })
+    expect(otherUser.body.error.code).toBe('OAUTH_STATE_INVALID')
+    const otherProvider = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      '/sources/oauth/bitrix24/complete',
+      { ...base, nonce: s1.nonce, domain: 'acme.bitrix24.ru' },
+    )
+    expect(otherProvider.body.error.code).toBe('OAUTH_STATE_INVALID')
+    const before = amo.requests.length
+    const ssrf = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/amocrm/complete', {
+      ...base,
+      nonce: s1.nonce,
+      referer: 'demo.amocrm.ru.evil.example',
+    })
+    expect(ssrf.status).toBe(422)
+    expect(amo.requests.length).toBe(before)
+  })
+
+  it('reports an expired state and a refused code', async () => {
+    const { call, owner, workspaceId } = await setup(OAUTH)
+    const s = (
+      await call<OAuthStartDto>(
+        owner,
+        'POST',
+        `/workspaces/${workspaceId}/sources/oauth/amocrm/start`,
+        {},
+      )
+    ).body
+    const body = { code: 'never-issued', state: stateOf(s.authorizeUrl), nonce: s.nonce }
+    const refused = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/amocrm/complete', {
+      ...body,
+      referer: 'demo.amocrm.ru',
+    })
+    expect(refused.status).toBe(502)
+    expect(refused.body.error.code).toBe('OAUTH_EXCHANGE_FAILED')
+    const s2 = (
+      await call<OAuthStartDto>(
+        owner,
+        'POST',
+        `/workspaces/${workspaceId}/sources/oauth/amocrm/start`,
+        {},
+      )
+    ).body
+    clock += OAUTH_STATE_TTL_MS + 1
+    try {
+      const expired = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/amocrm/complete', {
+        code: 'x',
+        state: stateOf(s2.authorizeUrl),
+        nonce: s2.nonce,
+        referer: 'demo.amocrm.ru',
+      })
+      expect(expired.body.error.code).toBe('OAUTH_STATE_EXPIRED')
+    } finally {
+      clock -= OAUTH_STATE_TTL_MS + 1
+    }
+  })
+
+  it('connects a Bitrix24 portal on the catalog template with the token in `auth`', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const bad = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/bitrix24/start`,
+      { portal: 'acme.bitrix24.ru.evil.com' },
+    )
+    expect(bad.status).toBe(422)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/bitrix24/start`,
+      { portal: 'acme.bitrix24.ru' },
+    )
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.origin + url.pathname).toBe('https://acme.bitrix24.ru/oauth/authorize/')
+    const body = {
+      code: 'bx-code',
+      state: stateOf(start.body.authorizeUrl),
+      nonce: start.body.nonce,
+    }
+    const mismatch = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/bitrix24/complete', {
+      ...body,
+      domain: 'other.bitrix24.ru',
+    })
+    expect(mismatch.body.error.code).toBe('OAUTH_STATE_INVALID')
+
+    const again = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/bitrix24/start`,
+      { portal: 'acme.bitrix24.ru' },
+    )
+    const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/bitrix24/complete', {
+      code: 'bx-code',
+      state: stateOf(again.body.authorizeUrl),
+      nonce: again.body.nonce,
+      domain: 'acme.bitrix24.ru',
+      serverDomain: 'evil.example',
+    })
+    expect(done.status).toBe(201)
+    expect(done.text).not.toMatch(/bx-access|bx-refresh|bx-secret/)
+    expect(bitrixRequests.some((u) => u.host === 'evil.example')).toBe(false)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = await repo.getConnection(done.body.source.id)
+    expect(connection?.config?.['auth']).toEqual({
+      kind: 'oauth2',
+      client: 'bitrix24',
+      paramName: 'auth',
+    })
+    expect(connection?.config?.['template']).toBe('bitrix24')
+    const deal = bitrixRequests.find((u) => u.pathname === '/rest/crm.deal.list.json')
+    expect(deal?.searchParams.get('auth')).toBe('bx-access')
+  })
+})
+
+describe('oauth configuration', () => {
+  const amoVars = {
+    AMOCRM_CLIENT_ID: 'id',
+    AMOCRM_CLIENT_SECRET: 'secret',
+    AMOCRM_REDIRECT_URI: 'https://aera-platform.ru/api/connect/callback/amocrm',
+  }
+
+  it('is optional and absent without provider variables', () => {
+    expect(loadApiConfig({}).oauth).toBeUndefined()
+  })
+
+  it('needs a long state secret, all three variables and an exact HTTPS redirect', () => {
+    expect(() => loadApiConfig(amoVars)).toThrow(/AERA_OAUTH_STATE_SECRET/)
+    const ok = loadApiConfig({ ...amoVars, AERA_OAUTH_STATE_SECRET: SECRET }).oauth
+    expect(ok?.clients.amocrm?.clientId).toBe('id')
+    expect(ok?.clients.bitrix24).toBeUndefined()
+    expect(() =>
+      loadApiConfig({ AMOCRM_CLIENT_ID: 'id', AERA_OAUTH_STATE_SECRET: SECRET }),
+    ).toThrow(/must be set together/)
+    expect(() =>
+      loadApiConfig({
+        ...amoVars,
+        AMOCRM_REDIRECT_URI: 'http://aera-platform.ru/cb',
+        AERA_OAUTH_STATE_SECRET: SECRET,
+      }),
+    ).toThrow(/HTTPS/)
+    const bitrix = loadApiConfig({
+      BITRIX24_CLIENT_ID: 'local.1',
+      BITRIX24_CLIENT_SECRET: 'x',
+      BITRIX24_REDIRECT_URI: 'https://aera-platform.ru/api/connect/callback/bitrix24',
+      AERA_OAUTH_STATE_SECRET: SECRET,
+    }).oauth?.clients.bitrix24
+    expect(bitrix?.tokenUrl).toBe('https://oauth.bitrix24.tech/oauth/token/')
+  })
+})

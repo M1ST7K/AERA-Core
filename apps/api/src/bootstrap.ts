@@ -33,6 +33,7 @@ import {
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
+import type { OAuthRuntimeConfig } from './oauth'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 
 export type BootstrapOptions = {
@@ -50,6 +51,7 @@ export type BootstrapOptions = {
   restTransport?: RestTransport
   verificationMailer?: VerificationMailer
   localVerificationUrl?: string
+  oauth?: OAuthRuntimeConfig
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
@@ -64,6 +66,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     restEgress,
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
+    ...(options.oauth ? { oauthClients: options.oauth.clients } : {}),
   })
   const runtime = new IntegrationRuntime({
     store: options.store ?? new MemoryTenantStore(),
@@ -126,6 +129,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     restEgress,
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
+    ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
   if (options.telegram) {
@@ -169,6 +173,7 @@ export async function bootstrapProductionApi(
     buildSha?: string
     scrypt?: ScryptParams
     telegram?: TelegramRuntimeConfig
+    oauth?: OAuthRuntimeConfig
     verificationMailer?: VerificationMailer
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
@@ -185,7 +190,10 @@ export async function bootstrapProductionApi(
   const pg = options.database ?? createPostgresDb(config.databaseUrl)
   const store = new DrizzleTenantStore(pg.db)
   const authStore = new DrizzleAuthStore(pg.db)
-  const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress })
+  const registry = createBuiltinConnectorRegistry({
+    restEgress: config.restEgress,
+    ...(options.oauth ? { oauthClients: options.oauth.clients } : {}),
+  })
   const runtime = new IntegrationRuntime({
     store,
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
@@ -230,6 +238,7 @@ export async function bootstrapProductionApi(
     trackingSites: new Map(),
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
+    ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
 

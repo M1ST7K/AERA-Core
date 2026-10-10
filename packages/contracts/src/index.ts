@@ -507,6 +507,10 @@ export type ConnectorPresetDto = {
   docsUrl: string
   reads: string
   notes: string | null
+  /** Page where the key is issued (may contain `{{field}}` placeholders); omitted when unknown. */
+  keyUrl?: string
+  /** Short path to the key on that page; omitted when unknown. */
+  keySteps?: string
   fields: ConnectorPresetFieldDto[]
   integrators: Array<{ id: string; name: string; url: string }>
   instructions: {
@@ -517,6 +521,27 @@ export type ConnectorPresetDto = {
 }
 
 export type ConnectorPresetsDto = { locale: 'ru' | 'en'; presets: ConnectorPresetDto[] }
+
+/** OAuth consent connect (ADR-017). Tokens never appear in any of these. */
+export type OAuthProviderIdDto = 'amocrm' | 'bitrix24'
+export type OAuthProvidersDto = {
+  providers: Array<{ id: OAuthProviderIdDto; configured: boolean; needsPortal: boolean }>
+}
+export type OAuthStartRequestDto = { portal?: string }
+export type OAuthStartDto = { authorizeUrl: string; nonce: string }
+export type OAuthCompleteRequestDto = {
+  code: string
+  state: string
+  nonce: string
+  referer?: string
+  domain?: string
+  serverDomain?: string
+}
+/** `source` is the new connection with its initial sync job. */
+export type OAuthCompletedDto = {
+  workspaceId: string
+  source: ConnectionDto & Pick<ActivatedSourceDto, 'jobId' | 'jobState'>
+}
 
 /** Sent to the API only; secret values are never stored on the desktop. */
 export type CreatePresetSourceDto = { displayName?: string; values: Record<string, string> }

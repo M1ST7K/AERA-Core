@@ -15,6 +15,7 @@ if (config.mode === 'production') {
   const ctx = await bootstrapProductionApi(config.production, {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
     ...(config.telegram ? { telegram: config.telegram } : {}),
+    ...(config.oauth ? { oauth: config.oauth } : {}),
   })
   app = ctx.app
   close = ctx.close
@@ -25,6 +26,7 @@ if (config.mode === 'production') {
     restEgress: config.restEgress,
     ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}),
     ...(config.telegram ? { telegram: config.telegram } : {}),
+    ...(config.oauth ? { oauth: config.oauth } : {}),
   })
   app = ctx.app
 }

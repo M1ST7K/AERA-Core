@@ -63,6 +63,7 @@ import {
 } from './present'
 import { RateLimiter } from './rate-limit'
 import { registerAmoRoutes } from './amocrm'
+import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerSourceRoutes } from './sources'
 
@@ -244,6 +245,8 @@ export type ApiOptions = {
   amoTransport?: AmoTransport
   /** Test seam for catalog preset probes; production uses the hardened HTTP client. */
   restTransport?: RestTransport
+  /** OAuth consent connect (ADR-017); absent when no OAuth application is configured. */
+  oauth?: OAuthRuntimeConfig
 }
 
 const CURRENCY = /^[A-Z]{3}$/
@@ -738,12 +741,19 @@ export function createApp(options: ApiOptions) {
     return c.json({ jobId: job.id, state: job.state }, 202)
   })
 
+  const oauthClients = options.oauth?.clients
+  const oauthDeps = {
+    ...(oauthClients ? { oauthClients } : {}),
+    ...(oauthClients?.amocrm ? { amoOAuth: oauthClients.amocrm } : {}),
+  }
+
   registerSourceRoutes(app, {
     runtime: options.runtime,
     restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
     now,
     access,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
+    ...oauthDeps,
   })
 
   registerAmoRoutes(app, {
@@ -752,6 +762,7 @@ export function createApp(options: ApiOptions) {
     access,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
+    ...oauthDeps,
   })
 
   registerPresetRoutes(app, {
@@ -763,6 +774,20 @@ export function createApp(options: ApiOptions) {
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
+    ...oauthDeps,
+  })
+
+  registerOAuthRoutes(app, {
+    runtime: options.runtime,
+    restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    now,
+    access,
+    requireUser,
+    ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
+    ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
+    ...(options.restTransport ? { restTransport: options.restTransport } : {}),
+    ...(options.oauth ? { oauth: options.oauth } : {}),
+    ...oauthDeps,
   })
 
   // Provider webhooks: authenticated by signature, never by session.

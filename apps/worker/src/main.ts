@@ -27,7 +27,10 @@ if (production) {
   store = new MemoryTenantStore()
 }
 
-const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress })
+const registry = createBuiltinConnectorRegistry({
+  restEgress: config.restEgress,
+  oauthClients: config.oauthClients,
+})
 const runtime = new IntegrationRuntime({
   store,
   vault: new CredentialVault(

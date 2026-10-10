@@ -45,6 +45,13 @@ services:
       TELEGRAM_WEBHOOK_SECRET:
       TELEGRAM_ADMIN_IDS:
       TELEGRAM_ADMIN_BOOTSTRAP_CODE:
+      AERA_OAUTH_STATE_SECRET:
+      AMOCRM_CLIENT_ID:
+      AMOCRM_CLIENT_SECRET:
+      AMOCRM_REDIRECT_URI:
+      BITRIX24_CLIENT_ID:
+      BITRIX24_CLIENT_SECRET:
+      BITRIX24_REDIRECT_URI:
     volumes:
       - aera_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -83,6 +90,13 @@ services:
       TELEGRAM_WEBHOOK_SECRET:
       TELEGRAM_ADMIN_IDS:
       TELEGRAM_ADMIN_BOOTSTRAP_CODE:
+      AERA_OAUTH_STATE_SECRET:
+      AMOCRM_CLIENT_ID:
+      AMOCRM_CLIENT_SECRET:
+      AMOCRM_REDIRECT_URI:
+      BITRIX24_CLIENT_ID:
+      BITRIX24_CLIENT_SECRET:
+      BITRIX24_REDIRECT_URI:
     command: ['pnpm', 'db:migrate']
     depends_on:
       db:
@@ -125,6 +139,7 @@ services:
     env_file: /etc/aera/aera.env
     environment:
       POSTGRES_PASSWORD:
+      AERA_OAUTH_STATE_SECRET:
       AERA_API_HOST:
       AERA_API_PORT:
       AERA_AUTH_PROVIDER:

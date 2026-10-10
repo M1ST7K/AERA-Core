@@ -23,7 +23,7 @@ import {
   type RestSecrets,
   type RestTransport,
 } from '@aera/connector-rest'
-import { isConnectorError } from '@aera/connector-sdk'
+import { isConnectorError, type OAuthClients } from '@aera/connector-sdk'
 import type {
   ActivatedSourceDto,
   ConnectionDetailDto,
@@ -62,6 +62,8 @@ export type SourceRouteDeps = {
   onSyncEnqueued?: (workspaceId: string) => void
   /** Test seam for provider calls made by catalog presets; production never sets it. */
   restTransport?: RestTransport
+  /** Server-configured OAuth applications that `oauth2` sources refresh through. */
+  oauthClients?: OAuthClients
 }
 
 function draftError(error: unknown): never {
@@ -219,7 +221,7 @@ export async function activateRestSource(
   repo: WorkspaceRepository,
   deps: Pick<
     SourceRouteDeps,
-    'runtime' | 'restEgress' | 'now' | 'onSyncEnqueued' | 'restTransport'
+    'runtime' | 'restEgress' | 'now' | 'onSyncEnqueued' | 'restTransport' | 'oauthClients'
   >,
   input: {
     draft: DraftValidation
@@ -228,6 +230,8 @@ export async function activateRestSource(
     links: LinkRuleDto[]
     actorId: string
     category?: ConnectionCategory
+    /** Vault payload written by a server flow (OAuth consent) instead of `secrets`. */
+    credentials?: Record<string, string>
   },
 ): Promise<ActivatedSourceDto> {
   const { draft, now } = { ...input, now: deps.now }
@@ -239,11 +243,12 @@ export async function activateRestSource(
         capabilities: draft.capabilities,
         policy: deps.restEgress,
         ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+        ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
       }),
       displayName: input.displayName,
       accountDescriptor: new URL(draft.config.baseUrl).host,
       category: input.category ?? 'custom_api',
-      credentials: secretsForVault(input.secrets),
+      credentials: input.credentials ?? secretsForVault(input.secrets),
       actorId: input.actorId,
       config: draft.config as unknown as Record<string, unknown>,
       mapping: {
@@ -400,6 +405,9 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const { repo, body } = await probe(c)
     const connection = await restConnection(repo, c.req.param('connectionId'))
     const config = storedConfig(connection)
+    // OAuth tokens are only ever written by the consent flow; reconnecting means re-consenting.
+    if (config.auth.kind === 'oauth2')
+      throw new HttpError(409, 'OAUTH_REAUTH_REQUIRED', 'errors.oauthReauthRequired')
     const parsed = parseRestSecrets(config.auth, body['secrets'])
     if (!parsed.ok)
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', parsed.errors)

@@ -8,9 +8,11 @@ import {
   fetchTransport,
   parseAmoAddress,
   type AmoConfig,
+  type AmoPipeline,
   type AmoTransport,
+  type AmoZone,
 } from '@aera/connector-amocrm'
-import { isConnectorError } from '@aera/connector-sdk'
+import { isConnectorError, type OAuthClientConfig } from '@aera/connector-sdk'
 import type { ActivatedSourceDto, AmoTestResultDto } from '@aera/contracts'
 import { EntitlementError, MAPPABLE_STATES, type OutcomeState } from '@aera/domain'
 import { enqueueSyncJob, type WorkspaceRepository } from '@aera/ingestion'
@@ -20,7 +22,11 @@ import { connectionDto } from './present'
 import { RateLimiter } from './rate-limit'
 import type { SourceRouteDeps } from './sources'
 
-export type AmoRouteDeps = Omit<SourceRouteDeps, 'restEgress'> & { amoTransport?: AmoTransport }
+export type AmoRouteDeps = Omit<SourceRouteDeps, 'restEgress'> & {
+  amoTransport?: AmoTransport
+  /** AERA's amoCRM OAuth integration, for refreshing OAuth-connected accounts. */
+  amoOAuth?: OAuthClientConfig
+}
 
 const MAX_TOKEN_LENGTH = 4_096
 
@@ -110,6 +116,35 @@ export async function activateAmoSource(
   const transport = deps.amoTransport ?? fetchTransport
   const probe = (b: Record<string, unknown>) => probeAmo(b, transport, now)
   const { draft, account, pipelines } = await probe(body).catch(sourceError)
+  return createAmoSource(repo, deps, {
+    account: { subdomain: draft.subdomain, zone: draft.zone },
+    details: account,
+    pipelines,
+    credentials: { accessToken: draft.token },
+    body,
+    actorId,
+  })
+}
+
+/**
+ * Creates the amoCRM connection from a probed account: starting stage mapping (with optional
+ * overrides), vault credentials, initial sync. Shared by the token form and OAuth consent.
+ */
+export async function createAmoSource(
+  repo: WorkspaceRepository,
+  deps: AmoRouteDeps,
+  input: {
+    account: { subdomain: string; zone: AmoZone }
+    details: { name: string | null; currency: string }
+    pipelines: AmoPipeline[]
+    credentials: Record<string, string>
+    body: Record<string, unknown>
+    actorId: string
+  },
+): Promise<ActivatedSourceDto> {
+  const { now } = deps
+  const transport = deps.amoTransport ?? fetchTransport
+  const { account: draft, details: account, pipelines, body, actorId } = input
   const statusMap = defaultAmoStatusMap(pipelines)
   const overrides = body['statusMap']
   if (overrides !== undefined) {
@@ -134,11 +169,15 @@ export async function activateAmoSource(
   let connection
   try {
     connection = await deps.runtime.addConnection(repo, {
-      connector: createAmoConnector({ config, transport }),
+      connector: createAmoConnector({
+        config,
+        transport,
+        ...(deps.amoOAuth ? { oauth: deps.amoOAuth } : {}),
+      }),
       displayName,
       accountDescriptor: `${draft.subdomain}.${draft.zone}`,
       category: 'crm',
-      credentials: { accessToken: draft.token },
+      credentials: input.credentials,
       actorId,
       config,
       mapping: {

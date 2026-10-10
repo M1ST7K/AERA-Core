@@ -1,5 +1,6 @@
 import { parseEgressAllowlist, type EgressPolicy } from '@aera/connector-rest'
-import { isValidCredentialsKey } from '@aera/integration-runtime'
+import type { OAuthClients } from '@aera/connector-sdk'
+import { isValidCredentialsKey, oauthClientsFromEnv } from '@aera/integration-runtime'
 
 export type Env = Readonly<Record<string, string | undefined>>
 
@@ -9,6 +10,8 @@ export type WorkerConfig = {
   databaseUrl?: string
   credentialsKeyBase64?: string
   restEgress: EgressPolicy
+  /** OAuth applications (same variables as the API) for refreshing OAuth-connected sources. */
+  oauthClients: OAuthClients
   syncIntervalMs: number
   port: number
 }
@@ -36,6 +39,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     env['AERA_REST_EGRESS_NAT64_PREFIXES'],
   )
   const commitSha = buildSha(env)
+  const oauthClients = oauthClientsFromEnv(env, { production: environment === 'production' })
   const syncIntervalMs = Number(env['AERA_SYNC_INTERVAL_MS'] ?? 5 * 60_000)
   if (!Number.isInteger(syncIntervalMs) || syncIntervalMs < 30_000)
     throw new Error('AERA_SYNC_INTERVAL_MS must be an integer of at least 30000')
@@ -46,6 +50,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
       mode: 'local',
       buildSha: commitSha,
       restEgress,
+      oauthClients,
       syncIntervalMs,
       port,
       ...(key ? { credentialsKeyBase64: key } : {}),
@@ -62,6 +67,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     databaseUrl,
     credentialsKeyBase64: key,
     restEgress,
+    oauthClients,
     syncIntervalMs,
     port,
   }

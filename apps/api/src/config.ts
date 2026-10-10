@@ -1,6 +1,7 @@
 import { parseEgressAllowlist, type EgressPolicy } from '@aera/connector-rest'
-import { isValidCredentialsKey } from '@aera/integration-runtime'
+import { isValidCredentialsKey, oauthClientsFromEnv } from '@aera/integration-runtime'
 import type { ProductionApiConfig } from './bootstrap'
+import type { OAuthRuntimeConfig } from './oauth'
 import type { TelegramRuntimeConfig } from './telegram'
 
 export const LOCAL_DESKTOP_ORIGINS = [
@@ -18,6 +19,7 @@ export type ApiConfig =
       mode: 'production'
       production: ProductionApiConfig
       telegram?: TelegramRuntimeConfig
+      oauth?: OAuthRuntimeConfig
       buildSha: string | null
       host: string
       port: number
@@ -28,6 +30,7 @@ export type ApiConfig =
       credentialsKeyBase64?: string
       restEgress: EgressPolicy
       telegram?: TelegramRuntimeConfig
+      oauth?: OAuthRuntimeConfig
       buildSha: string | null
       host: string
       port: number
@@ -126,6 +129,25 @@ function telegramConfig(env: Env, production: boolean): TelegramRuntimeConfig | 
   }
 }
 
+/**
+ * OAuth consent connect (ADR-017). Every variable is optional: without an application's three
+ * variables that provider reports `configured: false`. Any configured provider requires the
+ * state signing secret.
+ */
+function oauthConfig(env: Env, production: boolean): OAuthRuntimeConfig | undefined {
+  let clients: OAuthRuntimeConfig['clients']
+  try {
+    clients = oauthClientsFromEnv(env, { production })
+  } catch (error) {
+    throw new ConfigError((error as Error).message)
+  }
+  if (Object.keys(clients).length === 0) return undefined
+  const stateSecret = env['AERA_OAUTH_STATE_SECRET']?.trim() ?? ''
+  if (stateSecret.length < 32)
+    throw new ConfigError('AERA_OAUTH_STATE_SECRET must be at least 32 characters')
+  return { stateSecret, clients }
+}
+
 /** Production starts only with explicit core configuration and fails closed otherwise. */
 export function loadApiConfig(env: Env): ApiConfig {
   const environment = env['AERA_ENV'] ?? 'local'
@@ -146,6 +168,7 @@ export function loadApiConfig(env: Env): ApiConfig {
     throw new ConfigError((error as Error).message)
   }
   const telegram = telegramConfig(env, environment === 'production')
+  const oauth = oauthConfig(env, environment === 'production')
 
   if (environment !== 'production') {
     const key = env['AERA_CREDENTIALS_KEY']
@@ -155,6 +178,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       ...(key ? { credentialsKeyBase64: key } : {}),
       restEgress,
       ...(telegram ? { telegram } : {}),
+      ...(oauth ? { oauth } : {}),
       buildSha: commitSha,
       host,
       port,
@@ -256,6 +280,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       restEgress,
     },
     ...(telegram ? { telegram } : {}),
+    ...(oauth ? { oauth } : {}),
     buildSha: commitSha,
     host,
     port,
