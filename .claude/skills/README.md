@@ -35,3 +35,12 @@ Added on request for UI/UX work, from the same ECC commit and license: `ecc-fron
 `design-quality-check` PostToolUse hook (`.claude/hooks/ecc-design-quality-check.cjs`, wired by
 `.claude/hooks/design-check.cjs` in `.claude/settings.json`). The hook only reads the edited
 frontend file and returns a design checklist; it makes no network calls and changes nothing.
+
+## Launch videos (brag-slim)
+
+`brag-slim` from [latent-spaces/brag](https://github.com/latent-spaces/brag) @ `8531ccb`, MIT,
+`_licenses/latent-spaces-brag.LICENSE`, content unchanged. It is a single instruction file: no
+scripts, no network calls, no bundled assets. Deliberately **not** installed: the full `/brag`
+skill (it runs the third-party Hyperframes CLI through `npx` and bundles ~110 MB of music and
+sound effects whose license the repo itself asks to verify). Output goes to `brag-output/`,
+which stays out of git.

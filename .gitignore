@@ -25,3 +25,6 @@ apps/desktop/src-tauri/gen/schemas/
 *.key
 *.pem
 .pglite/
+
+# Launch videos made with the brag-slim skill
+brag-output*/
