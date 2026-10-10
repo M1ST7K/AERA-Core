@@ -4,7 +4,12 @@ import {
   trackingEventToRaw,
   type TrackingEvent,
 } from '@aera/connector-aera-tracking'
-import type { ConnectorDefinition, ConnectorLogger, WebhookRequest } from '@aera/connector-sdk'
+import type {
+  ConnectorDefinition,
+  ConnectorLogger,
+  CredentialStore,
+  WebhookRequest,
+} from '@aera/connector-sdk'
 import {
   assertCanAddBusinessConnection,
   type Connection,
@@ -217,6 +222,21 @@ export class IntegrationRuntime {
     })
   }
 
+  /** The connection's vault entry, so connectors can persist rotated OAuth tokens. */
+  credentialStore(repo: WorkspaceRepository, connection: Connection): CredentialStore {
+    const ref = { workspaceId: repo.workspaceId, connectionId: connection.id }
+    return {
+      load: () => this.vault.get(repo, ref),
+      save: (credentials) =>
+        this.vault.put(
+          repo,
+          { ...ref, providerKey: connection.providerKey },
+          credentials,
+          this.now().toISOString(),
+        ),
+    }
+  }
+
   private async depsFor(repo: WorkspaceRepository, connectionId: string) {
     const connection = await repo.getConnection(connectionId)
     if (!connection) throw new Error('Connection not found in workspace')
@@ -224,6 +244,7 @@ export class IntegrationRuntime {
       repo,
       connector: this.connectorFor(connection),
       credentials: await this.vault.get(repo, { workspaceId: repo.workspaceId, connectionId }),
+      credentialStore: this.credentialStore(repo, connection),
       now: this.now,
       newId: randomUUID,
       logger: this.logger,
@@ -239,6 +260,7 @@ export class IntegrationRuntime {
         workspaceId: repo.workspaceId,
         connectionId: connection.id,
       }),
+      credentialStore: this.credentialStore(repo, connection),
       config: connection.config ?? {},
       historyFrom: this.now().toISOString(),
       now: this.now,

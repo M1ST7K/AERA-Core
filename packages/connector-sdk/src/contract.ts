@@ -32,10 +32,21 @@ export type ConnectorLogger = {
   error(message: string, fields?: Record<string, unknown>): void
 }
 
+/**
+ * The vault entry of one connection, for connectors whose credentials rotate (OAuth refresh).
+ * `load` returns the latest stored credentials; `save` replaces them, encrypted.
+ */
+export type CredentialStore = {
+  load(): Promise<ConnectorCredentials>
+  save(credentials: ConnectorCredentials): Promise<void>
+}
+
 export type ConnectorContext = {
   workspaceId: string
   connectionId: string
   credentials: ConnectorCredentials
+  /** Present where rotated credentials can be persisted (sync runs); absent in probes. */
+  credentialStore?: CredentialStore
   config: Readonly<Record<string, unknown>>
   /** Current mapping version, for connectors whose field mapping is user-defined. */
   mapping?: MappingProfile

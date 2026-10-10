@@ -4,6 +4,7 @@ import {
   type BackoffOptions,
   type ConnectorContext,
   type ConnectorCredentials,
+  type CredentialStore,
   type ConnectorDefinition,
   type ConnectorLogger,
   type WebhookRequest,
@@ -88,6 +89,8 @@ export type SyncDeps = {
   connector: ConnectorDefinition
   /** Resolved server-side from the encrypted credential store just before use. */
   credentials: ConnectorCredentials
+  /** Persists rotated credentials (OAuth refresh) back to the encrypted store. */
+  credentialStore?: CredentialStore
   now: () => Date
   newId: () => string
   logger: ConnectorLogger
@@ -142,6 +145,7 @@ async function contextFor(deps: SyncDeps, connection: Connection): Promise<Conne
     workspaceId: deps.repo.workspaceId,
     connectionId: connection.id,
     credentials: deps.credentials,
+    ...(deps.credentialStore ? { credentialStore: deps.credentialStore } : {}),
     config: connection.config ?? {},
     ...(mapping ? { mapping } : {}),
     historyFrom: new Date(

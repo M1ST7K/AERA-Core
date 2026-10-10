@@ -1,0 +1,176 @@
+import type { ConnectorCredentials, CredentialStore } from './contract'
+import { ConnectorError } from './errors'
+
+/** Server-side credential handling: log redaction and OAuth token sets. */
+
+const SECRET_KEY_PATTERN =
+  /(authorization|token|secret|password|api[-_]?key|refresh|credential|cookie|signature)/i
+
+export const REDACTED = '[REDACTED]'
+
+/** Deep-redacts secret-looking keys before anything reaches logs (blueprint §58, §60). */
+export function redactSecrets<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((v) => redactSecrets(v)) as T
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [
+        k,
+        SECRET_KEY_PATTERN.test(k) ? REDACTED : redactSecrets(v),
+      ]),
+    ) as T
+  }
+  return value
+}
+
+// ---------------------------------------------------------------------------------------------
+/**
+ * Provider-neutral OAuth 2.0 token handling (ADR-017). Connectors keep their provider's token
+ * endpoint and request format; this module owns the vault field names, expiry checks and the
+ * per-connection serialisation of refreshes.
+ */
+
+/** Vault fields of an OAuth connection. Never sent to clients or logs. */
+export const OAUTH_FIELDS = {
+  accessToken: 'accessToken',
+  refreshToken: 'refreshToken',
+  expiresAt: 'expiresAt',
+} as const
+
+export type OAuthTokens = { accessToken: string; refreshToken: string; expiresAt: string }
+
+/**
+ * Server-side OAuth application credentials. They come from server configuration only, never
+ * from the vault payload or a client request.
+ */
+export type OAuthClientConfig = {
+  clientId: string
+  clientSecret: string
+  redirectUri: string
+  /** Fixed token endpoint for providers with one authorization server (absolute HTTPS URL). */
+  tokenUrl?: string
+  /** How a refresh request is sent: query string of a GET, or a JSON POST body. */
+  tokenRequest?: 'query' | 'json'
+}
+
+export type OAuthClients = Readonly<Record<string, OAuthClientConfig>>
+
+/** Refresh this long before the provider's expiry, so a request never starts with a dying token. */
+export const OAUTH_REFRESH_MARGIN_MS = 5 * 60_000
+
+const MAX_TOKEN = 4_096
+// eslint-disable-next-line no-control-regex
+const UNSAFE = /[\u0000- \u007f]/
+
+export function isSafeToken(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_TOKEN &&
+    !UNSAFE.test(value)
+  )
+}
+
+/** The token set stored for a connection, or null when the credentials are not OAuth ones. */
+export function readOAuthTokens(credentials: ConnectorCredentials): OAuthTokens | null {
+  const accessToken = credentials[OAUTH_FIELDS.accessToken]
+  const refreshToken = credentials[OAUTH_FIELDS.refreshToken]
+  const expiresAt = credentials[OAUTH_FIELDS.expiresAt]
+  if (!isSafeToken(accessToken) || !isSafeToken(refreshToken) || !expiresAt) return null
+  if (Number.isNaN(Date.parse(expiresAt))) return null
+  return { accessToken, refreshToken, expiresAt }
+}
+
+export function oauthCredentials(tokens: OAuthTokens): Record<string, string> {
+  return {
+    [OAUTH_FIELDS.accessToken]: tokens.accessToken,
+    [OAUTH_FIELDS.refreshToken]: tokens.refreshToken,
+    [OAUTH_FIELDS.expiresAt]: tokens.expiresAt,
+  }
+}
+
+export function needsRefresh(tokens: OAuthTokens, now: Date, marginMs = OAUTH_REFRESH_MARGIN_MS) {
+  return Date.parse(tokens.expiresAt) - marginMs <= now.getTime()
+}
+
+/**
+ * Reads a standard token response (`access_token`, `refresh_token`, `expires_in` seconds).
+ * Anything malformed is a provider schema problem, never a partially stored token.
+ */
+export function tokensFromResponse(
+  body: unknown,
+  now: Date,
+  previousRefreshToken?: string,
+): OAuthTokens {
+  const record = (body ?? {}) as Record<string, unknown>
+  const accessToken = record['access_token']
+  // Providers that do not rotate may omit the refresh token on refresh.
+  const refreshToken = record['refresh_token'] ?? previousRefreshToken
+  const expiresIn = Number(record['expires_in'])
+  if (!isSafeToken(accessToken) || !isSafeToken(refreshToken))
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token response has no usable tokens')
+  const seconds =
+    Number.isFinite(expiresIn) && expiresIn > 0 ? Math.min(expiresIn, 31_536_000) : 3_600
+  return {
+    accessToken,
+    refreshToken,
+    expiresAt: new Date(now.getTime() + seconds * 1_000).toISOString(),
+  }
+}
+
+const inflight = new Map<string, Promise<OAuthTokens>>()
+
+/**
+ * Returns a usable token set for one connection.
+ *
+ * - At most one refresh per connection runs at a time in this process; concurrent callers
+ *   wait for it and share its result.
+ * - Before refreshing, the latest stored tokens are re-read: another request (or process) may
+ *   have rotated them already, and refresh tokens that rotate can be used only once.
+ * - The rotated pair is persisted before it is returned, so a token is never used that the
+ *   vault does not hold.
+ * - Without a credential store nothing can be persisted, so an expired token is reported as
+ *   AUTH_EXPIRED instead of being refreshed (a rotation would lose the only valid refresh token).
+ *
+ * `rejected` is the access token a provider just answered 401 for: it forces one refresh
+ * unless the store already holds a different token.
+ */
+export async function usableOAuthTokens(input: {
+  key: string
+  current: OAuthTokens
+  store?: CredentialStore | undefined
+  now: () => Date
+  rejected?: string
+  refresh: (refreshToken: string) => Promise<OAuthTokens>
+}): Promise<OAuthTokens> {
+  const stale = (t: OAuthTokens) =>
+    needsRefresh(t, input.now()) ||
+    (input.rejected !== undefined && t.accessToken === input.rejected)
+  if (!stale(input.current)) return input.current
+  const running = inflight.get(input.key)
+  if (running) {
+    const shared = await running
+    if (!stale(shared)) return shared
+  }
+  const store = input.store
+  if (!store) throw new ConnectorError('AUTH_EXPIRED', 'The access token expired; reconnect')
+  const task = (async () => {
+    const stored = await store.load()
+    const latest = readOAuthTokens(stored) ?? input.current
+    if (!stale(latest)) return latest
+    let rotated: OAuthTokens
+    try {
+      rotated = await input.refresh(latest.refreshToken)
+    } catch (error) {
+      if (!(error instanceof ConnectorError) || error.code !== 'VALIDATION_FAILED') throw error
+      throw new ConnectorError('AUTH_REVOKED', 'The provider refused to refresh the access token')
+    }
+    await store.save({ ...stored, ...oauthCredentials(rotated) })
+    return rotated
+  })()
+  inflight.set(input.key, task)
+  try {
+    return await task
+  } finally {
+    if (inflight.get(input.key) === task) inflight.delete(input.key)
+  }
+}
