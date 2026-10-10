@@ -1,4 +1,4 @@
-import { ConnectorError } from '@aera/connector-sdk'
+import { ConnectorError, type OAuthClients } from '@aera/connector-sdk'
 import type { ConnectorCapabilities, EntityFieldMap, MappingProfile } from '@aera/domain'
 import {
   parseBaseUrl,
@@ -47,6 +47,8 @@ export type ProbeOptions = {
   credentials?: Readonly<Record<string, string>>
   /** Clock for OAuth token expiry. */
   now?: () => Date
+  /** Server-configured OAuth clients (their per-client headers apply to probe requests). */
+  oauthClients?: OAuthClients
 }
 
 const clientOptions = (config: RestConfig, options: ProbeOptions) => ({
@@ -55,6 +57,7 @@ const clientOptions = (config: RestConfig, options: ProbeOptions) => ({
   ...(options.resolve ? { resolve: options.resolve } : {}),
   ...(options.transport ? { transport: options.transport } : {}),
   ...(options.now ? { now: options.now } : {}),
+  ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
 })
 
 type Draft = { config: RestConfig; secrets: RestSecrets }

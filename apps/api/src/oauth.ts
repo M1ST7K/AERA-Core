@@ -13,8 +13,15 @@ import {
   CONNECTION_CATEGORY,
   PresetError,
   presetById,
+  type ApiPreset,
 } from '@aera/connector-presets'
-import { DraftError, RestHttpError, safeGetJson, validateRestDraft } from '@aera/connector-rest'
+import {
+  DraftError,
+  restCapabilities,
+  RestHttpError,
+  safeGetJson,
+  validateRestDraft,
+} from '@aera/connector-rest'
 import {
   isConnectorError,
   oauthCredentials,
@@ -30,11 +37,16 @@ import type {
 } from '@aera/contracts'
 import {
   assertCanAddBusinessConnection,
+  connectionKindFor,
   EntitlementError,
   roleAllows,
   type ConnectionCategory,
 } from '@aera/domain'
-import { OAUTH_PROVIDER_IDS, type OAuthProviderId } from '@aera/integration-runtime'
+import {
+  OAUTH_PROVIDER_IDS,
+  oauthProviderSpec,
+  type OAuthProviderId,
+} from '@aera/integration-runtime'
 import type { Context, Hono } from 'hono'
 import { createAmoSource, type AmoRouteDeps } from './amocrm'
 import { HttpError, jsonObject, type Env } from './http'
@@ -54,9 +66,22 @@ export type OAuthRuntimeConfig = {
 }
 
 export const OAUTH_STATE_TTL_MS = 10 * 60_000
-const NEEDS_PORTAL: Record<OAuthProviderId, boolean> = { amocrm: false, bitrix24: true }
 /** The catalog preset whose template an OAuth-connected Bitrix24 portal runs on. */
 const BITRIX24_PRESET = 'bitrix24'
+/** Providers with their own consent and exchange; every other one uses the generic flow. */
+const SPECIAL: ReadonlySet<OAuthProviderId> = new Set(['amocrm', 'bitrix24'])
+
+/** The catalog preset an OAuth provider connects (ids are equal by contract), on `oauth2`. */
+function oauthPreset(provider: OAuthProviderId): ApiPreset | undefined {
+  const preset = presetById(provider)
+  return preset?.method === 'api' && preset.oauth ? preset : undefined
+}
+
+/** Non-secret preset inputs the site sends as `values` to /start (generic providers only). */
+function oauthFields(provider: OAuthProviderId): string[] {
+  if (SPECIAL.has(provider)) return []
+  return (oauthPreset(provider)?.fields ?? []).filter((f) => !f.secret).map((f) => f.key)
+}
 
 export type OAuthState = {
   v: 1
@@ -64,6 +89,8 @@ export type OAuthState = {
   w: string
   u: string
   portal?: string
+  /** Non-secret preset values given at start (generic providers). */
+  vals?: Record<string, string>
   n: string
   /** Expiry, unix milliseconds. */
   exp: number
@@ -102,7 +129,11 @@ export function verifyOAuthState(token: string, secret: string, now: Date): OAut
     typeof state.w !== 'string' ||
     typeof state.u !== 'string' ||
     typeof state.n !== 'string' ||
-    typeof state.exp !== 'number'
+    typeof state.exp !== 'number' ||
+    (state.vals !== undefined &&
+      (typeof state.vals !== 'object' ||
+        state.vals === null ||
+        Object.values(state.vals).some((v) => typeof v !== 'string')))
   )
     throw invalidState()
   if (state.exp <= now.getTime())
@@ -182,7 +213,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       providers: OAUTH_PROVIDER_IDS.map((id) => ({
         id,
         configured: clientFor(id) !== undefined,
-        needsPortal: NEEDS_PORTAL[id],
+        needsPortal: oauthProviderSpec(id).needsPortal,
+        fields: oauthFields(id),
       })),
     })
   })
@@ -198,15 +230,35 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (!client || !deps.oauth)
       throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
     const body = await jsonObject(c)
+    const spec = oauthProviderSpec(provider)
     let portal: string | undefined
-    if (NEEDS_PORTAL[provider]) {
+    if (spec.needsPortal) {
       portal = parseBitrixPortal(body['portal']) ?? undefined
       if (!portal)
         throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { portal: 'INVALID' })
     }
-    // Fail before the consent page when no business slot is free.
+    let vals: Record<string, string> | undefined
+    let business = true
+    if (!SPECIAL.has(provider)) {
+      const preset = oauthPreset(provider)
+      if (!preset || !spec.authorizeUrl || !client.tokenUrl)
+        throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
+      vals = startValues(provider, body['values'])
+      // Validates the values now (before consent) and tells whether a business slot is needed.
+      const compiled = (() => {
+        try {
+          return compileOAuthPreset(preset, vals)
+        } catch (error) {
+          return sourceError(error)
+        }
+      })()
+      business =
+        connectionKindFor(restCapabilities(compiled.config, compiled.fieldMaps)) === 'business'
+    }
+    // Fail before the consent page when no business slot is free (ad platforms take none).
     try {
-      assertCanAddBusinessConnection(await repo.getWorkspace(), await repo.listConnections())
+      if (business)
+        assertCanAddBusinessConnection(await repo.getWorkspace(), await repo.listConnections())
     } catch (error) {
       if (error instanceof EntitlementError)
         throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
@@ -220,6 +272,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         w: repo.workspaceId,
         u: c.get('userId'),
         ...(portal ? { portal } : {}),
+        ...(vals && Object.keys(vals).length ? { vals } : {}),
         n: nonce,
         exp: deps.now().getTime() + OAUTH_STATE_TTL_MS,
       },
@@ -228,7 +281,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const authorizeUrl =
       provider === 'amocrm'
         ? amoAuthorizeUrl(client.clientId, state)
-        : bitrixAuthorizeUrl(portal!, client.clientId, state)
+        : provider === 'bitrix24'
+          ? bitrixAuthorizeUrl(portal!, client.clientId, state)
+          : genericAuthorizeUrl(provider, client, state)
     return c.json<OAuthStartDto>({ authorizeUrl, nonce })
   })
 
@@ -262,15 +317,17 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const activated =
       provider === 'amocrm'
         ? await completeAmo(repo, deps, client, code, bodyString(body, 'referer', 255), userId)
-        : await completeBitrix(
-            repo,
-            deps,
-            client,
-            code,
-            state,
-            bodyString(body, 'domain', 255),
-            userId,
-          )
+        : provider === 'bitrix24'
+          ? await completeBitrix(
+              repo,
+              deps,
+              client,
+              code,
+              state,
+              bodyString(body, 'domain', 255),
+              userId,
+            )
+          : await completeGeneric(repo, deps, provider, client, code, state, userId)
     return c.json<OAuthCompletedDto>(
       {
         workspaceId: state.w,
@@ -278,6 +335,126 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       },
       201,
     )
+  })
+}
+
+/** `values` of /start: plain strings of the preset's non-secret inputs, nothing else. */
+function startValues(provider: OAuthProviderId, raw: unknown): Record<string, string> {
+  if (raw === undefined || raw === null) return {}
+  const allowed = new Set(oauthFields(provider))
+  if (typeof raw !== 'object' || Array.isArray(raw))
+    throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { values: 'INVALID' })
+  const values: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (
+      !allowed.has(key) ||
+      typeof value !== 'string' ||
+      value.length > 256 ||
+      // eslint-disable-next-line no-control-regex
+      /[\u0000-\u001f\u007f]/.test(value)
+    )
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { [key]: 'INVALID' })
+    values[key] = value
+  }
+  return values
+}
+
+function genericAuthorizeUrl(
+  provider: OAuthProviderId,
+  client: OAuthClientConfig,
+  state: string,
+): string {
+  const spec = oauthProviderSpec(provider)
+  const url = new URL(spec.authorizeUrl!)
+  url.searchParams.set('response_type', 'code')
+  url.searchParams.set('client_id', client.clientId)
+  url.searchParams.set('redirect_uri', client.redirectUri)
+  url.searchParams.set('state', state)
+  if (spec.scope) url.searchParams.set('scope', spec.scope)
+  for (const [k, v] of Object.entries(spec.authorizeParams ?? {})) url.searchParams.set(k, v)
+  return url.toString()
+}
+
+/**
+ * Generic authorization-code exchange at the provider's fixed token endpoint (form POST), then
+ * the catalog preset on `oauth2`, probed and activated like any REST source. The source's kind
+ * follows its capabilities, so a spend-only ad platform is auxiliary.
+ */
+async function completeGeneric(
+  repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
+  deps: OAuthRouteDeps,
+  provider: OAuthProviderId,
+  client: OAuthClientConfig,
+  code: string,
+  state: OAuthState,
+  actorId: string,
+): Promise<ActivatedSourceDto> {
+  const preset = oauthPreset(provider)
+  if (!preset || !client.tokenUrl) throw exchangeFailed()
+  let tokens: OAuthTokens
+  try {
+    const response = await (deps.restTransport ?? safeGetJson)({
+      url: new URL(client.tokenUrl),
+      method: 'POST',
+      contentType: 'form',
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        client_id: client.clientId,
+        client_secret: client.clientSecret,
+        redirect_uri: client.redirectUri,
+      }).toString(),
+      headers: { accept: 'application/json' },
+      policy: deps.restEgress,
+      timeoutMs: 15_000,
+    })
+    if (response.status !== 200) throw exchangeFailed()
+    tokens = tokensFromResponse(response.body, deps.now())
+  } catch (error) {
+    if (error instanceof HttpError || error instanceof RestHttpError || isConnectorError(error))
+      throw exchangeFailed()
+    throw error
+  }
+  const credentials = oauthCredentials(tokens)
+  const compiled = (() => {
+    try {
+      return compileOAuthPreset(preset, state.vals ?? {})
+    } catch (error) {
+      return sourceError(error)
+    }
+  })()
+  const transport = deps.restTransport ? { transport: deps.restTransport } : {}
+  const draft = await validateRestDraft(
+    {
+      connection: {
+        baseUrl: compiled.config.baseUrl,
+        auth: compiled.config.auth,
+        staticHeaders: compiled.config.staticHeaders,
+        ...(compiled.config.timezone ? { timezone: compiled.config.timezone } : {}),
+        template: preset.id,
+      },
+      resources: compiled.config.resources,
+      secrets: {},
+      fieldMaps: compiled.fieldMaps,
+      statusMaps: compiled.statusMaps,
+    },
+    {
+      policy: deps.restEgress,
+      credentials,
+      now: deps.now,
+      ...transport,
+      ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
+    },
+  ).catch(sourceError)
+  assertDraftValid(draft)
+  return activateRestSource(repo, deps, {
+    draft,
+    secrets: {},
+    credentials,
+    displayName: preset.name,
+    links: [],
+    actorId,
+    category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
   })
 }
 

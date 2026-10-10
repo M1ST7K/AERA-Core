@@ -533,11 +533,22 @@ export type ConnectorPresetDto = {
 export type ConnectorPresetsDto = { locale: 'ru' | 'en'; presets: ConnectorPresetDto[] }
 
 /** OAuth consent connect (ADR-017). Tokens never appear in any of these. */
-export type OAuthProviderIdDto = 'amocrm' | 'bitrix24'
+/** Equal to the catalog preset id of the system (`^[a-z0-9][a-z0-9-]{0,47}$`). */
+export type OAuthProviderIdDto =
+  'amocrm' | 'bitrix24' | 'yandex-direct' | 'vk-ads' | 'google-ads' | 'google-analytics'
 export type OAuthProvidersDto = {
-  providers: Array<{ id: OAuthProviderIdDto; configured: boolean; needsPortal: boolean }>
+  providers: Array<{
+    id: OAuthProviderIdDto
+    configured: boolean
+    needsPortal: boolean
+    /**
+     * Keys of the preset's non-secret inputs (e.g. the account or property id) the site collects
+     * and sends as `values` to /start; labels and help come from the preset catalog.
+     */
+    fields: string[]
+  }>
 }
-export type OAuthStartRequestDto = { portal?: string }
+export type OAuthStartRequestDto = { portal?: string; values?: Record<string, string> }
 export type OAuthStartDto = { authorizeUrl: string; nonce: string }
 export type OAuthCompleteRequestDto = {
   code: string

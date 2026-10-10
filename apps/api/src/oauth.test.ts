@@ -39,7 +39,67 @@ const OAUTH: OAuthRuntimeConfig = {
       tokenUrl: 'https://oauth.bitrix24.tech/oauth/token/',
       tokenRequest: 'query',
     },
+    'yandex-direct': {
+      clientId: 'ya-client',
+      clientSecret: 'ya-secret',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/yandex-direct',
+      tokenUrl: 'https://oauth.yandex.ru/token',
+      tokenRequest: 'form',
+    },
+    'google-ads': {
+      clientId: 'g-client',
+      clientSecret: 'g-secret',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/google-ads',
+      tokenUrl: 'https://oauth2.googleapis.com/token',
+      tokenRequest: 'form',
+      headers: { 'developer-token': 'dev-token' },
+    },
   },
+}
+
+/** Yandex ID / Google token servers and the ad report APIs (docs shapes); no network. */
+const adsRequests: SafeRequest[] = []
+function ads(request: SafeRequest): JsonResponse | null {
+  const reply = (status: number, body: unknown): JsonResponse => ({
+    status,
+    headers: {},
+    body,
+    bytes: 0,
+    durationMs: 1,
+  })
+  const host = request.url.host
+  if (
+    ![
+      'oauth.yandex.ru',
+      'api.direct.yandex.com',
+      'oauth2.googleapis.com',
+      'googleads.googleapis.com',
+    ].includes(host)
+  )
+    return null
+  adsRequests.push(request)
+  if (host === 'oauth.yandex.ru' || host === 'oauth2.googleapis.com') {
+    const form = new URLSearchParams(request.body)
+    const [code, prefix] = host === 'oauth.yandex.ru' ? ['ya-code', 'ya'] : ['g-code', 'g']
+    if (request.method !== 'POST' || form.get('code') !== code)
+      return reply(400, { error: 'invalid_grant' })
+    return reply(200, {
+      access_token: `${prefix}-access`,
+      refresh_token: `${prefix}-refresh`,
+      expires_in: 3600,
+      token_type: 'bearer',
+    })
+  }
+  if (host === 'api.direct.yandex.com') {
+    if (request.headers['authorization'] !== 'Bearer ya-access') return reply(401, null)
+    const day = new Date(clock - 86_400_000).toISOString().slice(0, 10)
+    return reply(
+      200,
+      `Date\tCampaignId\tCampaignName\tImpressions\tClicks\tCost\n${day}\t10002\tПоиск\t120\t6\t90.20\n`,
+    )
+  }
+  if (request.headers['authorization'] !== 'Bearer g-access') return reply(401, null)
+  return reply(200, { results: [], fieldMask: 'segments.date' })
 }
 
 const amo = new FakeAmo(START)
@@ -48,6 +108,8 @@ amo.addLead({ price: 50_000 })
 /** Bitrix24 authorization server and portal REST (docs shapes); no network. */
 const bitrixRequests: URL[] = []
 async function bitrix(request: SafeRequest): Promise<JsonResponse> {
+  const other = ads(request)
+  if (other) return other
   bitrixRequests.push(request.url)
   const reply = (status: number, body: unknown): JsonResponse => ({
     status,
@@ -195,12 +257,14 @@ describe('api: oauth connect without configuration', () => {
   it('reports both providers as not configured and refuses to start', async () => {
     const { call, owner, workspaceId } = await setup()
     const providers = await call<OAuthProvidersDto>(owner, 'GET', '/oauth/providers')
-    expect(providers.body).toEqual({
-      providers: [
-        { id: 'amocrm', configured: false, needsPortal: false },
-        { id: 'bitrix24', configured: false, needsPortal: true },
-      ],
-    })
+    expect(providers.body.providers.map((p) => [p.id, p.configured, p.needsPortal])).toEqual([
+      ['amocrm', false, false],
+      ['bitrix24', false, true],
+      ['yandex-direct', false, false],
+      ['vk-ads', false, false],
+      ['google-ads', false, false],
+      ['google-analytics', false, false],
+    ])
     const start = await call<ApiErrorDto>(
       owner,
       'POST',
@@ -216,7 +280,14 @@ describe('api: oauth connect', () => {
   it('lists configured providers and requires a session', async () => {
     const { api, call, owner } = await setup(OAUTH)
     const res = await call<OAuthProvidersDto>(owner, 'GET', '/oauth/providers')
-    expect(res.body.providers.map((p) => p.configured)).toEqual([true, true])
+    expect(res.body.providers.map((p) => p.configured)).toEqual([
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+    ])
     expect((await api.app.request('/v1/oauth/providers')).status).toBe(401)
   })
 
@@ -434,5 +505,163 @@ describe('oauth configuration', () => {
       AERA_OAUTH_STATE_SECRET: SECRET,
     }).oauth?.clients.bitrix24
     expect(bitrix?.tokenUrl).toBe('https://oauth.bitrix24.tech/oauth/token/')
+    const google = {
+      GOOGLE_ADS_CLIENT_ID: 'g',
+      GOOGLE_ADS_CLIENT_SECRET: 'x',
+      GOOGLE_ADS_REDIRECT_URI: 'https://aera-platform.ru/api/connect/callback/google-ads',
+      AERA_OAUTH_STATE_SECRET: SECRET,
+    }
+    expect(() => loadApiConfig(google)).toThrow(/GOOGLE_ADS_DEVELOPER_TOKEN/)
+    expect(
+      loadApiConfig({ ...google, GOOGLE_ADS_DEVELOPER_TOKEN: 'dev' }).oauth?.clients['google-ads'],
+    ).toMatchObject({
+      tokenUrl: 'https://oauth2.googleapis.com/token',
+      tokenRequest: 'form',
+      headers: { 'developer-token': 'dev' },
+    })
+    expect(
+      loadApiConfig({
+        YANDEX_DIRECT_CLIENT_ID: 'y',
+        YANDEX_DIRECT_CLIENT_SECRET: 'x',
+        YANDEX_DIRECT_REDIRECT_URI: 'https://aera-platform.ru/api/connect/callback/yandex-direct',
+        AERA_OAUTH_STATE_SECRET: SECRET,
+      }).oauth?.clients['yandex-direct']?.tokenUrl,
+    ).toBe('https://oauth.yandex.ru/token')
+  })
+})
+
+describe('api: generic oauth providers (ADR-018)', () => {
+  it('lists every provider by its catalog preset id with the inputs the site must collect', async () => {
+    const { call, owner } = await setup(OAUTH)
+    const res = await call<OAuthProvidersDto>(owner, 'GET', '/oauth/providers')
+    expect(res.body.providers).toEqual([
+      { id: 'amocrm', configured: true, needsPortal: false, fields: [] },
+      { id: 'bitrix24', configured: true, needsPortal: true, fields: [] },
+      {
+        id: 'yandex-direct',
+        configured: true,
+        needsPortal: false,
+        fields: ['clientLogin', 'currency', 'utmCampaign'],
+      },
+      { id: 'vk-ads', configured: false, needsPortal: false, fields: ['currency', 'utmCampaign'] },
+      {
+        id: 'google-ads',
+        configured: true,
+        needsPortal: false,
+        fields: ['customerId', 'loginCustomerId', 'currency', 'utmCampaign'],
+      },
+      {
+        id: 'google-analytics',
+        configured: false,
+        needsPortal: false,
+        fields: ['propertyId', 'currency', 'timezone'],
+      },
+    ])
+    for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9-]{0,47}$/)
+  })
+
+  it('connects Yandex Direct by consent as an auxiliary source with tokens in the vault', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/yandex-direct/start`,
+      { values: { currency: 'RUB', utmCampaign: 'id' } },
+    )
+    expect(start.status).toBe(200)
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.origin + url.pathname).toBe('https://oauth.yandex.ru/authorize')
+    expect(url.searchParams.get('response_type')).toBe('code')
+    expect(url.searchParams.get('client_id')).toBe('ya-client')
+    expect(url.searchParams.get('redirect_uri')).toBe(
+      'https://aera-platform.ru/api/connect/callback/yandex-direct',
+    )
+    expect(start.text).not.toContain('ya-secret')
+    const done = await call<OAuthCompletedDto>(
+      owner,
+      'POST',
+      '/sources/oauth/yandex-direct/complete',
+      { code: 'ya-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
+    )
+    expect(done.status).toBe(201)
+    expect(done.text).not.toMatch(/ya-access|ya-refresh|ya-secret/)
+    const exchange = adsRequests.find((r) => r.url.host === 'oauth.yandex.ru')!
+    expect(exchange.method).toBe('POST')
+    expect(exchange.contentType).toBe('form')
+    expect(new URLSearchParams(exchange.body).get('grant_type')).toBe('authorization_code')
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = await repo.getConnection(done.body.source.id)
+    expect(connection).toMatchObject({ kind: 'auxiliary', category: 'advertising' })
+    expect(connection?.config?.['auth']).toEqual({ kind: 'oauth2', client: 'yandex-direct' })
+    expect(connection?.config?.['template']).toBe('yandex-direct')
+    const stored = await api.runtime.vault.get(repo, {
+      workspaceId,
+      connectionId: done.body.source.id,
+    })
+    expect(stored['accessToken']).toBe('ya-access')
+    await api.syncIdle()
+    const spend = (await repo.listRecords()).filter((r) => r.canonicalType === 'ad_spend')
+    expect(spend[0]?.attributes).toMatchObject({
+      amount: { amountMinor: 9_020, currency: 'RUB' },
+      utm: { campaign: '10002' },
+    })
+  })
+
+  it('validates start values per provider and sends the Google developer token server-side', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const bad = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/google-ads/start`,
+      { values: { customerId: 'not-an-id' } },
+    )
+    expect(bad.status).toBe(422)
+    const unknown = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/google-ads/start`,
+      { values: { customerId: '123-456-7890', baseUrl: 'https://evil.example' } },
+    )
+    expect(unknown.status).toBe(422)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/google-ads/start`,
+      { values: { customerId: '123-456-7890', currency: 'USD' } },
+    )
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.searchParams.get('scope')).toBe('https://www.googleapis.com/auth/adwords')
+    expect(url.searchParams.get('access_type')).toBe('offline')
+    expect(start.text).not.toContain('dev-token')
+    const done = await call<OAuthCompletedDto>(
+      owner,
+      'POST',
+      '/sources/oauth/google-ads/complete',
+      {
+        code: 'g-code',
+        state: stateOf(start.body.authorizeUrl),
+        nonce: start.body.nonce,
+      },
+    )
+    expect(done.status).toBe(201)
+    expect(done.text).not.toContain('dev-token')
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = await repo.getConnection(done.body.source.id)
+    expect(JSON.stringify(connection?.config)).not.toContain('dev-token')
+    const search = adsRequests.filter((r) => r.url.host === 'googleads.googleapis.com')
+    expect(search.length).toBeGreaterThan(0)
+    expect(search.every((r) => r.headers['developer-token'] === 'dev-token')).toBe(true)
+  })
+
+  it('refuses an unconfigured generic provider', async () => {
+    const { call, owner, workspaceId } = await setup(OAUTH)
+    const res = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/vk-ads/start`,
+      {},
+    )
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('OAUTH_NOT_CONFIGURED')
   })
 })

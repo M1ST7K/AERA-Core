@@ -114,27 +114,87 @@ export function createBuiltinConnectorRegistry(
 }
 
 /**
- * OAuth applications AERA is registered as. A provider is configured only when all three of
- * its variables are set; none set means "not configured" (the consent flow reports
- * `configured: false`); a partial set is a configuration error.
+ * One OAuth application AERA is registered as (ADR-017, ADR-018). The id equals the catalog
+ * preset id of the system (`^[a-z0-9][a-z0-9-]{0,47}$`); the website matches buttons by it.
+ * Token and consent endpoints are fixed here, never taken from a request or a stored config.
  */
-const OAUTH_PROVIDERS: Record<
-  'amocrm' | 'bitrix24',
-  { prefix: string; tokenUrl?: string; tokenRequest?: 'query' | 'json' }
-> = {
+export type OAuthProviderSpec = {
+  /** Environment prefix: `<PREFIX>_CLIENT_ID`, `_CLIENT_SECRET`, `_REDIRECT_URI`. */
+  prefix: string
+  /** Fixed token endpoint (code exchange and refresh). */
+  tokenUrl?: string
+  tokenRequest?: 'query' | 'json' | 'form'
+  /** Consent page for the generic flow; amoCRM and Bitrix24 build their own. */
+  authorizeUrl?: string
+  scope?: string
+  authorizeParams?: Readonly<Record<string, string>>
+  /** The customer names their account host (Bitrix24 portal) before consent. */
+  needsPortal: boolean
+  /**
+   * Further server variables sent as a header on every API request of the client:
+   * `<PREFIX>_<suffix>` → header name. Required when the client is configured.
+   */
+  headers?: Readonly<Record<string, string>>
+}
+
+const OAUTH_PROVIDERS = {
   // Token endpoint is per account host; the connector derives it from the account address.
-  amocrm: { prefix: 'AMOCRM' },
+  amocrm: { prefix: 'AMOCRM', needsPortal: false },
   // Bitrix24 issues and refreshes every portal's tokens on one authorization server
   // (apidocs.bitrix24.ru/settings/oauth: GET with the parameters in the query string).
   bitrix24: {
     prefix: 'BITRIX24',
     tokenUrl: 'https://oauth.bitrix24.tech/oauth/token/',
     tokenRequest: 'query',
+    needsPortal: true,
   },
-}
+  // Yandex ID (yandex.ru/dev/id/doc/ru/codes/code-url): form POST to /token; refresh_token grant.
+  'yandex-direct': {
+    prefix: 'YANDEX_DIRECT',
+    authorizeUrl: 'https://oauth.yandex.ru/authorize',
+    tokenUrl: 'https://oauth.yandex.ru/token',
+    tokenRequest: 'form',
+    needsPortal: false,
+  },
+  // VK Ads Authorization Code Grant (ads.vk.ru/en/doc/api/info/Authorization), scope read_ads.
+  'vk-ads': {
+    prefix: 'VK_ADS',
+    authorizeUrl: 'https://ads.vk.com/hq/settings/access?action=oauth2',
+    tokenUrl: 'https://ads.vk.com/api/v2/oauth2/token.json',
+    tokenRequest: 'form',
+    scope: 'read_ads',
+    needsPortal: false,
+  },
+  // Google OAuth 2.0 for web servers (developers.google.com/identity/protocols/oauth2/web-server);
+  // offline access returns a refresh token, which Google does not rotate on refresh.
+  'google-ads': {
+    prefix: 'GOOGLE_ADS',
+    authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+    tokenUrl: 'https://oauth2.googleapis.com/token',
+    tokenRequest: 'form',
+    scope: 'https://www.googleapis.com/auth/adwords',
+    authorizeParams: { access_type: 'offline', prompt: 'consent' },
+    needsPortal: false,
+    // Every Google Ads API call carries the developer token (developers.google.com/google-ads/api/rest/auth).
+    headers: { DEVELOPER_TOKEN: 'developer-token' },
+  },
+  'google-analytics': {
+    prefix: 'GOOGLE_ANALYTICS',
+    authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+    tokenUrl: 'https://oauth2.googleapis.com/token',
+    tokenRequest: 'form',
+    scope: 'https://www.googleapis.com/auth/analytics.readonly',
+    authorizeParams: { access_type: 'offline', prompt: 'consent' },
+    needsPortal: false,
+  },
+} as const satisfies Record<string, OAuthProviderSpec>
 
 export type OAuthProviderId = keyof typeof OAUTH_PROVIDERS
 export const OAUTH_PROVIDER_IDS = Object.keys(OAUTH_PROVIDERS) as OAuthProviderId[]
+
+export function oauthProviderSpec(id: OAuthProviderId): OAuthProviderSpec {
+  return OAUTH_PROVIDERS[id]
+}
 
 const CLIENT_VALUE = /^[\x21-\x7e]{1,512}$/
 
@@ -159,7 +219,7 @@ export function oauthClientsFromEnv(
 ): Partial<Record<OAuthProviderId, OAuthClientConfig>> {
   const clients: Partial<Record<OAuthProviderId, OAuthClientConfig>> = {}
   for (const id of OAUTH_PROVIDER_IDS) {
-    const provider = OAUTH_PROVIDERS[id]
+    const provider: OAuthProviderSpec = OAUTH_PROVIDERS[id]
     const names = ['CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI'].map(
       (n) => `${provider.prefix}_${n}`,
     )
@@ -171,12 +231,22 @@ export function oauthClientsFromEnv(
       throw new Error(`${names[0]} and ${names[1]} must be printable ASCII without spaces`)
     const uriError = redirectUriError(redirectUri!, options.production)
     if (uriError) throw new Error(`${names[2]} ${uriError}`)
+    const headers: Record<string, string> = {}
+    for (const [suffix, header] of Object.entries(provider.headers ?? {})) {
+      const name = `${provider.prefix}_${suffix}`
+      const value = env[name]?.trim()
+      if (!value) throw new Error(`${name} must be set with ${names[0]}`)
+      if (!CLIENT_VALUE.test(value))
+        throw new Error(`${name} must be printable ASCII without spaces`)
+      headers[header] = value
+    }
     clients[id] = {
       clientId: clientId!,
       clientSecret: clientSecret!,
       redirectUri: redirectUri!,
       ...(provider.tokenUrl ? { tokenUrl: provider.tokenUrl } : {}),
       ...(provider.tokenRequest ? { tokenRequest: provider.tokenRequest } : {}),
+      ...(Object.keys(headers).length ? { headers } : {}),
     }
   }
   return clients
