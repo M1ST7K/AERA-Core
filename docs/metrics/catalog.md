@@ -32,3 +32,26 @@ A metric becomes **DEGRADED** when a contributing connection is unhealthy or sta
 a high/critical Data Quality issue lists it, >5% of outcomes have an unmapped status, or
 payments in another currency exist in the period (money metrics other than expected revenue). It is **UNAVAILABLE** with a reason when no
 connected source can supply it.
+
+## Advertising (ADR-018)
+
+Ad spend comes from auxiliary ad-platform sources (capability `adSpend`, canonical type
+`ad_spend`: one row per day × campaign with the platform's cost, impressions and clicks). Spend
+is a cost: it has no `RevenueType` and is never added to or netted into a revenue metric.
+
+| Key             | Unit  | Trust when healthy | Definition                                                                                                                      | Unavailable when                                                 |
+| --------------- | ----- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `ad_spend`      | money | VERIFIED           | Sum of `ad_spend` cost in the period, base currency, as reported by the platform.                                               | No spend source (`SPEND_SOURCE_NOT_CONNECTED`); not synced yet.  |
+| `cost_per_lead` | money | DERIVED            | `ad_spend` divided by `new_intents`, rounded to a minor unit.                                                                   | No spend source; no intent source; no intents in the period.     |
+| `cac`           | money | DERIVED            | `ad_spend` divided by customers whose first verified payment (all synced history) is in the period, linked deterministically.   | No spend source; no paid-revenue source; no new paying customer. |
+| `romi`          | ratio | DERIVED            | (`verified_paid_revenue` − `ad_spend`) / `ad_spend`. Only verified paid revenue; expected or committed revenue never enters it. | No spend source; no paid-revenue source; spend is 0.             |
+
+Spend in another currency is excluded, never converted, and makes the spend metrics DEGRADED;
+payments in another currency also degrade `romi`.
+
+**Per-campaign return** (`Analysis.campaigns`): spend, impressions and clicks per platform
+campaign. `attributedRevenue` and `romi` are filled only when the campaign declares the UTM
+values of its links (e.g. `utm_campaign` = the platform's campaign-id macro) and exactly one
+campaign carries that value: then they are the verified paid revenue whose first deterministic
+touch (ADR-009) had that `utm_campaign` (and `utm_source`, when declared). Otherwise both are
+`null` (rendered «—»); the workspace total `romi` is still shown.

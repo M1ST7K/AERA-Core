@@ -54,6 +54,10 @@ export const METRIC_KEYS = [
   'cancellation_rate',
   'outcome_attribution_coverage',
   'revenue_attribution_coverage',
+  'ad_spend',
+  'cost_per_lead',
+  'cac',
+  'romi',
 ] as const
 export type MetricKey = (typeof METRIC_KEYS)[number]
 
@@ -106,12 +110,32 @@ export type RevenueBreakdown = {
   byProduct: Array<{ label: string; verifiedPaid: number }>
 }
 
+/**
+ * Spend and return of one ad campaign in the period (ADR-018). Revenue and ROMI are known only
+ * when the campaign declares the UTM values of its links and exactly one campaign carries them;
+ * otherwise they are null, never 0.
+ */
+export type CampaignRow = {
+  connectionId: string
+  campaignId: string
+  name: string | null
+  /** Base-currency minor units; spend in another currency is excluded and degrades `ad_spend`. */
+  spend: number
+  impressions: number | null
+  clicks: number | null
+  utmCampaign: string | null
+  /** Verified paid revenue whose first deterministic touch carried this campaign's UTM. */
+  attributedRevenue: number | null
+  romi: number | null
+}
+
 export type Analysis = {
   period: Period
   metrics: Record<MetricKey, MetricResult>
   funnel: FunnelStage[]
   sources: SourceRow[]
   revenue: RevenueBreakdown
+  campaigns: CampaignRow[]
   resolution: Resolution
   unmappedOutcomeShare: number
   unmatchedPaymentCount: number
@@ -167,6 +191,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       coverage?: number
       outcomeBased?: boolean
       secondary?: Contributors[]
+      spendBased?: boolean
     } = {},
   ): MetricResult => {
     const primary = sources.flatMap((s) => s.connections)
@@ -202,7 +227,11 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     const missingSource = sources.find((s) => s.connections.length === 0)
     if (missingSource) {
       const reason: MetricUnavailableReason =
-        business.length === 0 ? 'SOURCE_NOT_CONNECTED' : 'CAPABILITY_MISSING'
+        missingSource.capability === 'adSpend'
+          ? 'SPEND_SOURCE_NOT_CONNECTED'
+          : business.length === 0
+            ? 'SOURCE_NOT_CONNECTED'
+            : 'CAPABILITY_MISSING'
       return {
         ...base,
         value: null,
@@ -230,8 +259,10 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       primary.some((c) => isConnectionDegrading(c.health.status) || isStale(c)) ||
       input.degradedMetricKeys.has(key) ||
       (extra.outcomeBased === true && unmappedOutcomeShare > UNMAPPED_DEGRADE_SHARE) ||
+      (extra.spendBased === true && spend.mismatched) ||
       (unit === 'money' &&
         extra.revenueType !== 'EXPECTED_REVENUE' &&
+        !extra.spendBased &&
         resolution.currencyMismatches.some((r) => inPeriod(r.occurredAt)))
     if (value === null) {
       return {
@@ -276,6 +307,8 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     'lead_or_outcome',
   )
 
+  const spendSources = contributors((c) => c.capabilities.adSpend, 'adSpend', 'ad_spend')
+
   const sum = (values: Array<number | null>) => values.reduce<number>((s, v) => s + (v ?? 0), 0)
   const ratio = (a: number, b: number) => (b === 0 ? null : a / b)
 
@@ -315,6 +348,8 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     return [...active].filter((c) => (countByCustomer.get(c) ?? 0) >= 2).length / active.size
   }
 
+  const spend = adSpendIn(input, period)
+  const newPayingCustomers = countNewPayingCustomers(resolution, period)
   const verifiedTotal = verifiedPaid
   const metrics: Record<MetricKey, MetricResult> = {
     sessions: metric('sessions', 'count', [tracking], 'OBSERVED', () => sessions.length),
@@ -496,7 +531,40 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'DERIVED',
       () => ratio(attributedPaid, verifiedTotal),
     ),
+    ad_spend: metric('ad_spend', 'money', [spendSources], 'VERIFIED', () => spend.total, {
+      spendBased: true,
+    }),
+    cost_per_lead: metric(
+      'cost_per_lead',
+      'money',
+      [spendSources, intentSources],
+      'DERIVED',
+      () => (intents ? Math.round(spend.total / intents) : null),
+      { spendBased: true, outcomeBased: true },
+    ),
+    cac: metric(
+      'cac',
+      'money',
+      [spendSources, paidSources],
+      'DERIVED',
+      () => (newPayingCustomers ? Math.round(spend.total / newPayingCustomers) : null),
+      { spendBased: true },
+    ),
+    // ROMI uses verified paid revenue only — never expected or committed revenue (ADR-008).
+    romi: metric(
+      'romi',
+      'ratio',
+      [spendSources, paidSources],
+      'DERIVED',
+      () => (spend.total > 0 ? (verifiedPaid - spend.total) / spend.total : null),
+      { spendBased: true },
+    ),
   }
+  if (
+    resolution.currencyMismatches.some((r) => inPeriod(r.occurredAt)) &&
+    metrics.romi.availability === 'available'
+  )
+    metrics.romi = { ...metrics.romi, trust: 'DEGRADED', availability: 'degraded' }
 
   const funnel = buildFunnel(metrics, outcomes, connections)
   const sources = buildSources(
@@ -508,12 +576,14 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     tracking.connections.length > 0,
   )
   const revenue = buildRevenue(input, payments, refunds, resolution)
+  const campaigns = buildCampaigns(input, spend.records, payments)
   return {
     period,
     metrics,
     funnel,
     sources,
     revenue,
+    campaigns,
     resolution,
     unmappedOutcomeShare,
     unmatchedPaymentCount: payments.filter((p) => p.clusterId === null).length,
@@ -667,4 +737,108 @@ function buildRevenue(
       .map(([label, verifiedPaid]) => ({ label, verifiedPaid }))
       .sort((a, b) => b.verifiedPaid - a.verifiedPaid || a.label.localeCompare(b.label)),
   }
+}
+
+/** Ad spend in the period, in base-currency minor units; other currencies are never converted. */
+function adSpendIn(input: AnalysisInput, period: Period) {
+  const base = input.workspace.baseCurrency
+  const records: CanonicalRecord[] = []
+  let total = 0
+  let mismatched = false
+  for (const r of input.records) {
+    if (r.canonicalType !== 'ad_spend' || r.deleted || !isInPeriod(r.occurredAt, period)) continue
+    const cost = r.attributes.amount
+    if (!cost) continue
+    if (cost.currency !== base) {
+      mismatched = true
+      continue
+    }
+    total += cost.amountMinor
+    records.push(r)
+  }
+  return { total, records, mismatched }
+}
+
+/**
+ * Customers whose first counted verified payment (over all synced history) falls in the period.
+ * A payment counts for a customer only through a deterministic link: its outcome cluster's
+ * customers, or the payment's own customer reference. Payments without one are not guessed.
+ */
+function countNewPayingCustomers(resolution: Resolution, period: Period): number {
+  const customersOf = new Map(resolution.outcomes.map((o) => [o.cluster.id, o.cluster.customerIds]))
+  const first = new Map<string, string>()
+  for (const p of resolution.payments) {
+    const ref = p.record.relations.customer
+    const ids = p.clusterId
+      ? (customersOf.get(p.clusterId) ?? [])
+      : ref
+        ? [`${p.record.connectionId}::${ref.providerEntityType}::${ref.providerEntityId}`]
+        : []
+    for (const id of ids) {
+      const at = first.get(id)
+      if (!at || p.record.occurredAt < at) first.set(id, p.record.occurredAt)
+    }
+  }
+  return [...first.values()].filter((at) => isInPeriod(at, period)).length
+}
+
+const utmKey = (value: string | undefined) => value?.trim().toLowerCase() || null
+
+function buildCampaigns(
+  input: AnalysisInput,
+  spendRecords: CanonicalRecord[],
+  payments: Resolution['payments'],
+): CampaignRow[] {
+  const rows = new Map<string, CampaignRow & { utmSource: string | null }>()
+  for (const r of spendRecords) {
+    const campaignId = r.attributes.campaign?.id ?? r.source.providerEntityId
+    const key = `${r.connectionId}::${campaignId}`
+    let row = rows.get(key)
+    if (!row) {
+      row = {
+        connectionId: r.connectionId,
+        campaignId,
+        name: r.attributes.campaign?.name ?? null,
+        spend: 0,
+        impressions: null,
+        clicks: null,
+        utmCampaign: utmKey(r.attributes.utm?.campaign),
+        utmSource: utmKey(r.attributes.utm?.source),
+        attributedRevenue: null,
+        romi: null,
+      }
+      rows.set(key, row)
+    }
+    row.spend += r.attributes.amount?.amountMinor ?? 0
+    if (r.attributes.impressions !== undefined)
+      row.impressions = (row.impressions ?? 0) + r.attributes.impressions
+    if (r.attributes.clicks !== undefined) row.clicks = (row.clicks ?? 0) + r.attributes.clicks
+    if (r.attributes.campaign?.name) row.name = r.attributes.campaign.name
+  }
+  // A UTM campaign value claimed by two campaigns is ambiguous: neither gets revenue (ADR-009).
+  const claims = new Map<string, number>()
+  for (const row of rows.values())
+    if (row.utmCampaign) claims.set(row.utmCampaign, (claims.get(row.utmCampaign) ?? 0) + 1)
+  for (const row of rows.values()) {
+    if (!row.utmCampaign || claims.get(row.utmCampaign) !== 1) continue
+    let revenue = 0
+    for (const p of payments) {
+      if (!isAttributed(p.attribution) || !p.attribution?.sessionId) continue
+      const session = input.graph.records.get(p.attribution.sessionId)
+      const utm = session?.attributes.utm ?? {}
+      if (utmKey(utm.campaign) !== row.utmCampaign) continue
+      if (row.utmSource && utmKey(utm.source) !== row.utmSource) continue
+      revenue += p.amountBase ?? 0
+    }
+    row.attributedRevenue = revenue
+    row.romi = row.spend > 0 ? (revenue - row.spend) / row.spend : null
+  }
+  return [...rows.values()]
+    .map(({ utmSource: _utmSource, ...row }) => row)
+    .sort(
+      (a, b) =>
+        b.spend - a.spend ||
+        a.connectionId.localeCompare(b.connectionId) ||
+        a.campaignId.localeCompare(b.campaignId),
+    )
 }

@@ -5,7 +5,9 @@ import {
   createMockCommerceConnector,
   createMockCrmConnector,
 } from '@aera/connector-mock'
+import { createRestConnector, parseRestConfig, restCapabilities } from '@aera/connector-rest'
 import {
+  connectionKindFor,
   MVP_ENTITLEMENTS,
   policyFromSuggestions,
   suggestAuthority,
@@ -685,5 +687,217 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
       }),
     ).rejects.toThrow(/limit/)
     expect((await s.repo.listConnections()).filter((c) => c.kind === 'business')).toHaveLength(3)
+  })
+})
+
+describe('MVP acceptance — ad spend (ADR-018)', () => {
+  const spendConfig = parseRestConfig({
+    baseUrl: 'https://ads.example.com',
+    auth: { kind: 'bearer' },
+    resources: [
+      {
+        key: 'spend',
+        entityType: 'ad_spend',
+        path: '/report',
+        responseRoot: 'rows',
+        idPath: 'date',
+        idSuffixPaths: ['campaign'],
+        createdAtPath: 'date',
+      },
+    ],
+  })
+  const spendMaps = (utm: boolean) => ({
+    spend: {
+      amount: { path: 'cost', unit: 'major' as const },
+      currency: { path: 'currency' },
+      campaignId: { path: 'campaign' },
+      campaignName: { path: 'name' },
+      ...(utm ? { utm: { campaign: { path: 'campaign' }, source: { fixed: 'yandex' } } } : {}),
+    },
+  })
+  type Row = { date: string; campaign: string; name: string; cost: string; currency: string }
+
+  async function addAdSource(s: Setup, rows: Row[], options: { id?: string; utm?: boolean } = {}) {
+    if (!spendConfig.ok) throw new Error('invalid ad config')
+    const fieldMaps = spendMaps(options.utm ?? false)
+    const capabilities = restCapabilities(spendConfig.value, fieldMaps)
+    const id = options.id ?? 'ads'
+    const connection = await s.runtime.addConnection(s.repo, {
+      id,
+      connector: createRestConnector({
+        config: spendConfig.value,
+        capabilities,
+        transport: async () => ({
+          status: 200,
+          headers: {},
+          body: { rows },
+          bytes: 0,
+          durationMs: 1,
+        }),
+      }),
+      kind: connectionKindFor(capabilities),
+      displayName: 'Ads',
+      credentials: { token: 't' },
+      actorId: 'u',
+      config: spendConfig.value as unknown as Record<string, unknown>,
+      mapping: { statusMaps: {}, fieldMaps, requiredFields: [] },
+    })
+    await s.runtime.sync(s.repo, id)
+    return connection
+  }
+
+  const day = (d: string) => `2026-09-${d}`
+
+  it('without a spend source, spend metrics are unknown (—), never 0', async () => {
+    const s = await setup(['crm', 'commerce'])
+    await syncAll(s)
+    const { current } = await analysis(s.repo)
+    for (const key of ['ad_spend', 'cost_per_lead', 'cac', 'romi'] as const)
+      expect(current.metrics[key], key).toMatchObject({
+        value: null,
+        trust: 'UNAVAILABLE',
+        unavailableReason: 'SPEND_SOURCE_NOT_CONNECTED',
+      })
+    expect(current.campaigns).toEqual([])
+  })
+
+  it('an ad platform is auxiliary: it never takes one of the three business slots', async () => {
+    const s = await setup(['crm', 'crm2', 'commerce'])
+    const ads = await addAdSource(s, [])
+    expect(ads.kind).toBe('auxiliary')
+    expect(ads.capabilities.adSpend).toBe(true)
+  })
+
+  it('computes spend, cost per lead, CAC and ROMI from verified paid revenue only', async () => {
+    const s = await setup(['crm', 'commerce'])
+    s.providers.crm!.upsert('contact', 'C1', { label: 'A' }, { at: AT })
+    s.providers.crm!.upsert('lead', 'L1', { status: 'qualified', contact_id: 'C1' }, { at: AT })
+    s.providers.crm!.upsert('lead', 'L2', { status: 'qualified' }, { at: AT })
+    s.providers.crm!.upsert(
+      'deal',
+      'D1',
+      { status: 'won', price: rub(100_000), currency: 'RUB', lead_id: 'L1', contact_id: 'C1' },
+      { at: AT },
+    )
+    s.providers.commerce!.upsert(
+      'order',
+      'O1',
+      { state: 'PAID', sum: rub(100_000), currency: 'RUB', external_code: 'D1' },
+      { at: AT },
+    )
+    s.providers.commerce!.upsert(
+      'payment_in',
+      'P1',
+      { sum: rub(60_000), currency: 'RUB', order_id: 'O1', confirmed: true },
+      { at: AT },
+    )
+    await syncAll(s)
+    await addAdSource(s, [
+      { date: day('05'), campaign: '42', name: 'Поиск', cost: '8000.00', currency: 'RUB' },
+      { date: day('06'), campaign: '42', name: 'Поиск', cost: '4000.00', currency: 'RUB' },
+      // Outside the period: never counted.
+      { date: '2026-08-20', campaign: '42', name: 'Поиск', cost: '9999.00', currency: 'RUB' },
+    ])
+    const { current, comparison } = await analysis(s.repo)
+    const m = current.metrics
+    expect(m.ad_spend).toMatchObject({ value: rub(12_000), trust: 'VERIFIED', unit: 'money' })
+    expect(m.ad_spend.revenueType).toBeUndefined()
+    expect(m.cost_per_lead).toMatchObject({ value: rub(6_000), trust: 'DERIVED' })
+    expect(m.cac).toMatchObject({ value: rub(12_000), trust: 'DERIVED' })
+    // (60,000 paid − 12,000 spend) / 12,000; the 100,000 expected never enters ROMI.
+    expect(m.romi).toMatchObject({ value: 4, trust: 'DERIVED', unit: 'ratio' })
+    expect(comparison.metrics.ad_spend.value).toBe(rub(9_999))
+    // No UTM declared: per-campaign return is unknown, not 0.
+    expect(current.campaigns).toEqual([
+      expect.objectContaining({
+        campaignId: '42',
+        name: 'Поиск',
+        spend: rub(12_000),
+        attributedRevenue: null,
+        romi: null,
+      }),
+    ])
+  })
+
+  it('spend in another currency is never converted: the spend metrics degrade', async () => {
+    const s = await setup(['crm'])
+    await syncAll(s)
+    await addAdSource(s, [
+      { date: day('05'), campaign: '1', name: 'A', cost: '100.00', currency: 'RUB' },
+      { date: day('05'), campaign: '2', name: 'B', cost: '50.00', currency: 'USD' },
+    ])
+    const { current } = await analysis(s.repo)
+    expect(current.metrics.ad_spend).toMatchObject({ value: rub(100), trust: 'DEGRADED' })
+  })
+
+  it('per-campaign ROMI only through deterministic UTM attribution', async () => {
+    const s = await setup(['crm', 'commerce', 'tracking'])
+    await s.runtime.ingestTracking(s.repo, 'tracking', [
+      {
+        site_key: 'site',
+        aera_session_id: 'S1_session',
+        event_id: 'ev-s1',
+        type: 'form_submit',
+        occurred_at: '2026-09-09T10:00:00.000Z',
+        utm: { source: 'yandex', medium: 'cpc', campaign: '42' },
+        aera_lead_id: 'AL1',
+      },
+    ])
+    s.providers.crm!.upsert('lead', 'L1', { status: 'qualified', aera_lead_id: 'AL1' }, { at: AT })
+    s.providers.crm!.upsert(
+      'deal',
+      'D1',
+      { status: 'won', price: rub(50_000), currency: 'RUB', lead_id: 'L1' },
+      { at: AT },
+    )
+    s.providers.commerce!.upsert(
+      'order',
+      'O1',
+      { state: 'DONE', sum: rub(50_000), currency: 'RUB', external_code: 'D1' },
+      { at: AT },
+    )
+    s.providers.commerce!.upsert(
+      'payment_in',
+      'P1',
+      { sum: rub(50_000), currency: 'RUB', order_id: 'O1', confirmed: true },
+      { at: AT },
+    )
+    await syncAll(s)
+    await addAdSource(
+      s,
+      [
+        { date: day('05'), campaign: '42', name: 'Поиск', cost: '10000.00', currency: 'RUB' },
+        { date: day('05'), campaign: '77', name: 'РСЯ', cost: '5000.00', currency: 'RUB' },
+      ],
+      { utm: true },
+    )
+    const { current } = await analysis(s.repo)
+    const byId = Object.fromEntries(current.campaigns.map((c) => [c.campaignId, c]))
+    expect(byId['42']).toMatchObject({ attributedRevenue: rub(50_000), romi: 4 })
+    expect(byId['77']).toMatchObject({ attributedRevenue: 0, romi: -1 })
+    expect(current.metrics.romi.value).toBeCloseTo((rub(50_000) - rub(15_000)) / rub(15_000))
+  })
+
+  it('two campaigns claiming the same UTM value are ambiguous and get no revenue', async () => {
+    const s = await setup(['crm', 'tracking'])
+    await syncAll(s)
+    await addAdSource(
+      s,
+      [
+        { date: day('05'), campaign: '42', name: 'A', cost: '10.00', currency: 'RUB' },
+        { date: day('05'), campaign: '42', name: 'A', cost: '10.00', currency: 'RUB' },
+      ],
+      { utm: true },
+    )
+    await addAdSource(
+      s,
+      [{ date: day('05'), campaign: '42', name: 'B', cost: '10.00', currency: 'RUB' }],
+      { id: 'ads2', utm: true },
+    )
+    const { current } = await analysis(s.repo)
+    expect(current.campaigns).toHaveLength(2)
+    expect(current.campaigns.every((c) => c.attributedRevenue === null && c.romi === null)).toBe(
+      true,
+    )
   })
 })
