@@ -1,4 +1,5 @@
-import { boolean, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { boolean, check, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { users } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -39,5 +40,11 @@ export const registrationLegalConsents = pgTable(
     client: text('client').notNull(),
     acceptedAt: tstz('accepted_at').notNull(),
   },
-  (table) => [index('registration_legal_consents_user_time_idx').on(table.userId, table.acceptedAt)],
+  (table) => [
+    index('registration_legal_consents_user_time_idx').on(table.userId, table.acceptedAt),
+    check(
+      'registration_legal_consents_marketing_version_check',
+      sql`(${table.marketingAccepted} = true and ${table.marketingConsentVersion} is not null) or (${table.marketingAccepted} = false and ${table.marketingConsentVersion} is null)`,
+    ),
+  ],
 )
