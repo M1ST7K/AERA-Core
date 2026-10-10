@@ -1,5 +1,7 @@
 import type { BillingRepository } from '@aera/billing'
-import type {
+import {
+  assertSubscriptionItemPricing,
+  type CrmAddonPrice,
   IntegrationSlot,
   Plan,
   PlanPrice,
@@ -37,6 +39,20 @@ function planPrice(row: typeof s.planPrices.$inferSelect): PlanPrice {
   }
 }
 
+function crmAddonPrice(row: typeof s.crmAddonPrices.$inferSelect): CrmAddonPrice {
+  return {
+    id: row.id,
+    code: row.code as CrmAddonPrice['code'],
+    extraSlots: row.extraSlots,
+    currency: row.currency as 'RUB',
+    amountMinor: row.amountMinor,
+    billingPeriod: row.billingPeriod,
+    activeFrom: iso(row.activeFrom),
+    activeUntil: isoOrNull(row.activeUntil),
+    createdAt: iso(row.createdAt),
+  }
+}
+
 function subscription(row: typeof s.subscriptions.$inferSelect): Subscription {
   return {
     id: row.id,
@@ -51,6 +67,7 @@ function subscription(row: typeof s.subscriptions.$inferSelect): Subscription {
     canceledAt: isoOrNull(row.canceledAt),
     providerCustomerId: row.providerCustomerId,
     providerSubscriptionId: row.providerSubscriptionId,
+    providerStateUpdatedAt: isoOrNull(row.providerStateUpdatedAt),
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   }
@@ -63,6 +80,7 @@ function item(row: typeof s.subscriptionItems.$inferSelect): SubscriptionItem {
     subscriptionId: row.subscriptionId,
     type: row.type,
     planPriceId: row.planPriceId,
+    addonPriceId: row.addonPriceId,
     quantity: row.quantity,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
@@ -92,6 +110,15 @@ export class DrizzleBillingRepository implements BillingRepository {
     return (await this.db.select().from(s.planPrices).orderBy(asc(s.planPrices.activeFrom))).map(
       planPrice,
     )
+  }
+
+  async listCrmAddonPrices(): Promise<CrmAddonPrice[]> {
+    return (
+      await this.db
+        .select()
+        .from(s.crmAddonPrices)
+        .orderBy(asc(s.crmAddonPrices.activeFrom), asc(s.crmAddonPrices.extraSlots))
+    ).map(crmAddonPrice)
   }
 
   async getSubscription(workspaceId: string): Promise<Subscription | null> {
@@ -125,6 +152,7 @@ export class DrizzleBillingRepository implements BillingRepository {
           canceledAt: value.canceledAt,
           providerCustomerId: value.providerCustomerId,
           providerSubscriptionId: value.providerSubscriptionId,
+          providerStateUpdatedAt: value.providerStateUpdatedAt,
           updatedAt: value.updatedAt,
         })
         .where(
@@ -153,9 +181,10 @@ export class DrizzleBillingRepository implements BillingRepository {
   }
 
   async saveSubscriptionItem(value: SubscriptionItem): Promise<void> {
+    assertSubscriptionItemPricing(value)
     await this.db.transaction(async (tx) => {
       const [parent] = await tx
-        .select({ id: s.subscriptions.id })
+        .select({ id: s.subscriptions.id, planId: s.subscriptions.planId })
         .from(s.subscriptions)
         .where(
           and(
@@ -165,6 +194,24 @@ export class DrizzleBillingRepository implements BillingRepository {
         )
         .limit(1)
       if (!parent) throw new Error('Subscription item parent is outside workspace')
+
+      if (value.type === 'BASE_PLAN') {
+        const [price] = await tx
+          .select({ planId: s.planPrices.planId })
+          .from(s.planPrices)
+          .where(eq(s.planPrices.id, value.planPriceId!))
+          .limit(1)
+        if (!price || parent.planId === null || price.planId !== parent.planId)
+          throw new Error('BASE_PLAN price does not match subscription plan')
+      } else if (value.quantity > 1) {
+        const [addon] = await tx
+          .select({ extraSlots: s.crmAddonPrices.extraSlots })
+          .from(s.crmAddonPrices)
+          .where(eq(s.crmAddonPrices.id, value.addonPriceId!))
+          .limit(1)
+        if (!addon || addon.extraSlots !== value.quantity - 1)
+          throw new Error('CRM_SLOT add-on price does not match slot quantity')
+      }
 
       const [existing] = await tx
         .select({
@@ -190,6 +237,7 @@ export class DrizzleBillingRepository implements BillingRepository {
           target: s.subscriptionItems.id,
           set: {
             planPriceId: value.planPriceId,
+            addonPriceId: value.addonPriceId,
             quantity: value.quantity,
             updatedAt: value.updatedAt,
           },

@@ -150,6 +150,7 @@ export function requireWriteAccess(mode: AccessMode): void {
 export interface EntitlementRepository {
   listGrants(workspaceId: string): Promise<EntitlementGrant[]>
   saveGrant(grant: EntitlementGrant): Promise<void>
+  expireGrant(id: string, workspaceId: string, endsAt: string): Promise<void>
 }
 
 export type EntitlementSnapshot = {
@@ -207,5 +208,13 @@ export class MemoryEntitlementRepository implements EntitlementRepository {
     )
       throw new Error('Entitlement grant identity mutation rejected')
     this.grants.set(grant.id, structuredClone(grant))
+  }
+
+  async expireGrant(id: string, workspaceId: string, endsAt: string): Promise<void> {
+    const existing = this.grants.get(id)
+    if (!existing) return
+    if (existing.workspaceId !== workspaceId)
+      throw new Error('Entitlement grant expiry outside workspace rejected')
+    this.grants.set(id, { ...existing, endsAt })
   }
 }

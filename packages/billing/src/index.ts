@@ -1,10 +1,16 @@
 import {
+  activeCrmAddonPrice,
   activePriceForPlan,
+  CANONICAL_MONTHLY_CRM_ADDON_PRICES_RUB,
   CANONICAL_MONTHLY_PLAN_PRICES_RUB,
+  CRM_ADDON_CODES,
+  CRM_ADDON_EXTRA_SLOTS,
   PLAN_CODES,
   assertIntegrationSlotState,
-  assertSubscriptionItemQuantity,
+  assertSubscriptionItemPricing,
   type BillingPeriod,
+  type CrmAddonPrice,
+  type CheckoutSelection,
   type IntegrationSlot,
   type Plan,
   type PlanPrice,
@@ -15,12 +21,31 @@ import {
 export interface BillingRepository {
   listPlans(): Promise<Plan[]>
   listPlanPrices(): Promise<PlanPrice[]>
+  listCrmAddonPrices(): Promise<CrmAddonPrice[]>
   getSubscription(workspaceId: string): Promise<Subscription | null>
   saveSubscription(subscription: Subscription): Promise<void>
   listSubscriptionItems(workspaceId: string): Promise<SubscriptionItem[]>
   saveSubscriptionItem(item: SubscriptionItem): Promise<void>
   listIntegrationSlots(workspaceId: string): Promise<IntegrationSlot[]>
   saveIntegrationSlot(slot: IntegrationSlot): Promise<void>
+}
+
+export class BillingCatalogError extends Error {
+  constructor(readonly code: 'PLAN_UNAVAILABLE' | 'PRICE_UNAVAILABLE' | 'CRM_ADDON_UNAVAILABLE') {
+    super(code)
+    this.name = 'BillingCatalogError'
+  }
+}
+
+export type CheckoutQuote = {
+  plan: Plan
+  planPrice: PlanPrice
+  crmAddonPrice: CrmAddonPrice | null
+  extraCrmSlots: number
+  totalCrmSlots: number
+  amountMinor: number
+  currency: 'RUB'
+  billingPeriod: BillingPeriod
 }
 
 export type PricingCatalogEntry = {
@@ -44,6 +69,77 @@ export class BillingFoundationService {
         return price ? { plan, price } : null
       })
       .filter((entry): entry is PricingCatalogEntry => entry !== null)
+  }
+
+  async planById(planId: string): Promise<Plan | null> {
+    return (await this.repo.listPlans()).find((plan) => plan.id === planId) ?? null
+  }
+
+  async quoteCheckout(selection: CheckoutSelection, at: Date): Promise<CheckoutQuote> {
+    const catalog = await this.catalog(at, selection.billingPeriod)
+    const entry = catalog.find(({ plan }) => plan.code === selection.planCode)
+    if (!entry) throw new BillingCatalogError('PLAN_UNAVAILABLE')
+
+    const crmAddonPrice =
+      selection.extraCrmSlots === 0
+        ? null
+        : activeCrmAddonPrice(
+            await this.repo.listCrmAddonPrices(),
+            selection.extraCrmSlots,
+            selection.billingPeriod,
+            at,
+          )
+    if (selection.extraCrmSlots > 0 && !crmAddonPrice)
+      throw new BillingCatalogError('CRM_ADDON_UNAVAILABLE')
+
+    return {
+      plan: entry.plan,
+      planPrice: entry.price,
+      crmAddonPrice,
+      extraCrmSlots: selection.extraCrmSlots,
+      totalCrmSlots: 1 + selection.extraCrmSlots,
+      amountMinor: entry.price.amountMinor + (crmAddonPrice?.amountMinor ?? 0),
+      currency: 'RUB',
+      billingPeriod: selection.billingPeriod,
+    }
+  }
+
+  async crmAddonCatalog(
+    at: Date,
+    period: BillingPeriod = 'MONTH',
+  ): Promise<CrmAddonPrice[]> {
+    const prices = await this.repo.listCrmAddonPrices()
+    return CRM_ADDON_CODES.flatMap((code) => {
+      const price = activeCrmAddonPrice(prices, CRM_ADDON_EXTRA_SLOTS[code], period, at)
+      return price ? [price] : []
+    })
+  }
+
+  async ensureSubscription(workspaceId: string, at: Date): Promise<Subscription> {
+    const current = await this.repo.getSubscription(workspaceId)
+    if (current) return current
+
+    const created: Subscription = {
+      id: this.ids.subscription(),
+      workspaceId,
+      planId: null,
+      status: 'NONE',
+      currentPeriodStart: null,
+      currentPeriodEnd: null,
+      trialStart: null,
+      trialEnd: null,
+      cancelAtPeriodEnd: false,
+      canceledAt: null,
+      providerCustomerId: null,
+      providerSubscriptionId: null,
+      providerStateUpdatedAt: null,
+      createdAt: at.toISOString(),
+      updatedAt: at.toISOString(),
+    }
+    await this.repo.saveSubscription(created)
+    const persisted = await this.repo.getSubscription(workspaceId)
+    if (!persisted) throw new Error('Subscription was not persisted')
+    return persisted
   }
 
   async syncTrialSubscription(input: {
@@ -85,6 +181,7 @@ export class BillingFoundationService {
       canceledAt: null,
       providerCustomerId: null,
       providerSubscriptionId: null,
+      providerStateUpdatedAt: null,
       createdAt: input.at.toISOString(),
       updatedAt: input.at.toISOString(),
     }
@@ -94,6 +191,151 @@ export class BillingFoundationService {
     if (persisted.trialStart !== input.trialStart || persisted.trialEnd !== input.trialEnd)
       throw new Error('Subscription trial mirror conflicts with canonical TrialGrant')
     return persisted
+  }
+
+  async activatePaidSubscription(input: {
+    workspaceId: string
+    planId: string
+    planPriceId: string
+    crmAddonPriceId: string | null
+    extraCrmSlots: number
+    providerCustomerId: string | null
+    providerSubscriptionId: string | null
+    providerStateUpdatedAt: string
+    currentPeriodStart: string
+    currentPeriodEnd: string
+    at: Date
+  }) {
+    const subscription = await this.repo.getSubscription(input.workspaceId)
+    if (!subscription) throw new Error('Subscription does not exist for workspace')
+
+    const [plans, prices, addonPrices] = await Promise.all([
+      this.repo.listPlans(),
+      this.repo.listPlanPrices(),
+      this.repo.listCrmAddonPrices(),
+    ])
+    const plan = plans.find((candidate) => candidate.id === input.planId)
+    const planPrice = prices.find((candidate) => candidate.id === input.planPriceId)
+    if (!plan || !planPrice || planPrice.planId !== plan.id)
+      throw new BillingCatalogError('PRICE_UNAVAILABLE')
+
+    const totalCrmSlots = 1 + input.extraCrmSlots
+    const addonPrice =
+      input.crmAddonPriceId === null
+        ? null
+        : addonPrices.find((candidate) => candidate.id === input.crmAddonPriceId) ?? null
+    if (
+      (input.extraCrmSlots === 0 && addonPrice !== null) ||
+      (input.extraCrmSlots > 0 &&
+        (!addonPrice || addonPrice.extraSlots !== input.extraCrmSlots))
+    )
+      throw new BillingCatalogError('CRM_ADDON_UNAVAILABLE')
+
+    const updated: Subscription = {
+      ...subscription,
+      planId: plan.id,
+      status: 'ACTIVE',
+      currentPeriodStart: input.currentPeriodStart,
+      currentPeriodEnd: input.currentPeriodEnd,
+      cancelAtPeriodEnd: false,
+      canceledAt: null,
+      providerCustomerId: input.providerCustomerId ?? subscription.providerCustomerId,
+      providerSubscriptionId:
+        input.providerSubscriptionId ?? subscription.providerSubscriptionId,
+      providerStateUpdatedAt: input.providerStateUpdatedAt,
+      updatedAt: input.at.toISOString(),
+    }
+    await this.repo.saveSubscription(updated)
+
+    const baseItem: SubscriptionItem = {
+      id: `subitem_${subscription.id}_base`,
+      workspaceId: input.workspaceId,
+      subscriptionId: subscription.id,
+      type: 'BASE_PLAN',
+      planPriceId: planPrice.id,
+      addonPriceId: null,
+      quantity: 1,
+      createdAt: subscription.createdAt,
+      updatedAt: input.at.toISOString(),
+    }
+    const crmItem: SubscriptionItem = {
+      id: `subitem_${subscription.id}_crm`,
+      workspaceId: input.workspaceId,
+      subscriptionId: subscription.id,
+      type: 'CRM_SLOT',
+      planPriceId: null,
+      addonPriceId: addonPrice?.id ?? null,
+      quantity: totalCrmSlots,
+      createdAt: subscription.createdAt,
+      updatedAt: input.at.toISOString(),
+    }
+
+    await this.saveItem(baseItem)
+    const slots = await this.reconcileCrmSlots({ item: crmItem, at: input.at })
+    return { subscription: updated, plan, planPrice, addonPrice, baseItem, crmItem, slots }
+  }
+
+  async paidConfiguration(workspaceId: string) {
+    const state = await this.workspaceState(workspaceId)
+    if (!state.subscription?.planId) return null
+    const [plans, prices, addonPrices] = await Promise.all([
+      this.repo.listPlans(),
+      this.repo.listPlanPrices(),
+      this.repo.listCrmAddonPrices(),
+    ])
+    const plan = plans.find((candidate) => candidate.id === state.subscription!.planId)
+    const baseItem = state.items.find((item) => item.type === 'BASE_PLAN')
+    const crmItem = state.items.find((item) => item.type === 'CRM_SLOT')
+    const planPrice = baseItem?.planPriceId
+      ? prices.find((candidate) => candidate.id === baseItem.planPriceId)
+      : undefined
+    const addonPrice = crmItem?.addonPriceId
+      ? addonPrices.find((candidate) => candidate.id === crmItem.addonPriceId)
+      : undefined
+    if (!plan || !baseItem || !crmItem || !planPrice)
+      throw new Error('Paid subscription configuration is incomplete')
+    return {
+      subscription: state.subscription,
+      plan,
+      planPrice,
+      addonPrice,
+      baseItem,
+      crmItem,
+      amountMinor: planPrice.amountMinor + (addonPrice?.amountMinor ?? 0),
+      billingPeriod: planPrice.billingPeriod,
+    }
+  }
+
+  async updateSubscriptionLifecycle(input: {
+    workspaceId: string
+    status: 'ACTIVE' | 'PAST_DUE' | 'GRACE_PERIOD' | 'CANCELED' | 'EXPIRED'
+    currentPeriodStart?: string | null
+    currentPeriodEnd?: string | null
+    cancelAtPeriodEnd?: boolean
+    canceledAt?: string | null
+    providerStateUpdatedAt?: string | null
+    at: Date
+  }): Promise<Subscription> {
+    const current = await this.repo.getSubscription(input.workspaceId)
+    if (!current) throw new Error('Subscription does not exist for workspace')
+    const next: Subscription = {
+      ...current,
+      status: input.status,
+      ...(input.currentPeriodStart !== undefined
+        ? { currentPeriodStart: input.currentPeriodStart }
+        : {}),
+      ...(input.currentPeriodEnd !== undefined ? { currentPeriodEnd: input.currentPeriodEnd } : {}),
+      ...(input.cancelAtPeriodEnd !== undefined
+        ? { cancelAtPeriodEnd: input.cancelAtPeriodEnd }
+        : {}),
+      ...(input.canceledAt !== undefined ? { canceledAt: input.canceledAt } : {}),
+      ...(input.providerStateUpdatedAt !== undefined
+        ? { providerStateUpdatedAt: input.providerStateUpdatedAt }
+        : {}),
+      updatedAt: input.at.toISOString(),
+    }
+    await this.repo.saveSubscription(next)
+    return next
   }
 
   async workspaceState(workspaceId: string) {
@@ -106,7 +348,7 @@ export class BillingFoundationService {
   }
 
   async saveItem(item: SubscriptionItem): Promise<void> {
-    assertSubscriptionItemQuantity(item.type, item.quantity)
+    assertSubscriptionItemPricing(item)
     await this.repo.saveSubscriptionItem(item)
   }
 
@@ -120,7 +362,7 @@ export class BillingFoundationService {
     at: Date
   }): Promise<IntegrationSlot[]> {
     if (input.item.type !== 'CRM_SLOT') throw new Error('Only CRM_SLOT items materialize slots')
-    assertSubscriptionItemQuantity(input.item.type, input.item.quantity)
+    assertSubscriptionItemPricing(input.item)
     const all = await this.repo.listIntegrationSlots(input.item.workspaceId)
     const belonging = all.filter((slot) => slot.subscriptionItemId === input.item.id)
     const occupied = belonging.filter((slot) => slot.status === 'OCCUPIED')
@@ -208,6 +450,7 @@ export class MemoryBillingRepository implements BillingRepository {
   constructor(
     private readonly plans: Plan[],
     private readonly prices: PlanPrice[],
+    private readonly addonPrices: CrmAddonPrice[] = [],
   ) {}
 
   async listPlans(): Promise<Plan[]> {
@@ -216,6 +459,10 @@ export class MemoryBillingRepository implements BillingRepository {
 
   async listPlanPrices(): Promise<PlanPrice[]> {
     return structuredClone(this.prices)
+  }
+
+  async listCrmAddonPrices(): Promise<CrmAddonPrice[]> {
+    return structuredClone(this.addonPrices)
   }
 
   async getSubscription(workspaceId: string): Promise<Subscription | null> {
@@ -271,5 +518,19 @@ export function canonicalMemoryBillingRepository(): MemoryBillingRepository {
     activeUntil: null,
     createdAt: at,
   }))
-  return new MemoryBillingRepository(plans, prices)
+  const addonPrices: CrmAddonPrice[] = CRM_ADDON_CODES.map((code) => ({
+    id: `crm_addon_${code.toLowerCase()}_rub_month_20260929`,
+    code,
+    extraSlots: CRM_ADDON_EXTRA_SLOTS[code],
+    currency: 'RUB',
+    amountMinor: CANONICAL_MONTHLY_CRM_ADDON_PRICES_RUB[code],
+    billingPeriod: 'MONTH',
+    activeFrom: at,
+    activeUntil: null,
+    createdAt: at,
+  }))
+  return new MemoryBillingRepository(plans, prices, addonPrices)
 }
+
+export * from './provider'
+export * from './payments'

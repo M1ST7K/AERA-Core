@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { BillingFoundationService } from '@aera/billing'
-import { EntitlementService } from '@aera/entitlements'
+import {
+  BillingFoundationService,
+  PaymentService,
+  canonicalMemoryBillingRepository,
+  memoryPaymentRepository,
+  type PaymentProvider,
+  unconfiguredPaymentProvider,
+} from '@aera/billing'
+import { EntitlementService, MemoryEntitlementRepository } from '@aera/entitlements'
 import {
   AuthService,
   type AuthDelivery,
@@ -15,6 +22,7 @@ import {
   DrizzleAuthStore,
   DrizzleBillingRepository,
   DrizzleEntitlementRepository,
+  DrizzlePaymentRepository,
   DrizzleTenantStore,
   type AeraDatabase,
 } from '@aera/db'
@@ -42,6 +50,34 @@ export type BootstrapOptions = {
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
   authDelivery?: AuthDelivery
+  paymentProvider?: PaymentProvider
+  billingResultUrl?: string
+}
+
+function paymentLifecycleHooks(runtime: IntegrationRuntime) {
+  return {
+    currentCrmUsage: async (workspaceId: string): Promise<number> => {
+      const repo = await runtime.store.forWorkspace(workspaceId)
+      return (await repo.listConnections()).filter(
+        (connection) =>
+          connection.kind === 'business' && connection.health.status !== 'disconnected',
+      ).length
+    },
+    applyCrmSelection: async (
+      workspaceId: string,
+      keepIntegrationIds: readonly string[],
+    ): Promise<void> => {
+      const repo = await runtime.store.forWorkspace(workspaceId)
+      const keep = new Set(keepIntegrationIds)
+      const activeBusiness = (await repo.listConnections()).filter(
+        (connection) =>
+          connection.kind === 'business' && connection.health.status !== 'disconnected',
+      )
+      for (const connection of activeBusiness)
+        if (!keep.has(connection.id))
+          await runtime.removeConnection(repo, connection.id, 'system:billing')
+    },
+  }
 }
 
 /**
@@ -78,6 +114,27 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     updatedAt: demoAt,
     disabledAt: null,
   })
+  const billingRepo = canonicalMemoryBillingRepository()
+  const billing = new BillingFoundationService(billingRepo, {
+    subscription: () => `sub_${randomUUID()}`,
+    slot: () => `slot_${randomUUID()}`,
+  })
+  const entitlementRepo = new MemoryEntitlementRepository()
+  const entitlements = new EntitlementService(entitlementRepo)
+  const payments = new PaymentService(
+    billing,
+    memoryPaymentRepository(),
+    entitlementRepo,
+    options.paymentProvider ?? unconfiguredPaymentProvider,
+    {
+      checkout: () => `checkout_${randomUUID()}`,
+      payment: () => `payment_${randomUUID()}`,
+      paymentAttempt: () => `payment_attempt_${randomUUID()}`,
+      subscriptionChange: () => `subscription_change_${randomUUID()}`,
+      webhook: () => `payment_webhook_${randomUUID()}`,
+    },
+    paymentLifecycleHooks(runtime),
+  )
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
@@ -110,6 +167,10 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const app = createApp({
     runtime,
     auth,
+    billing,
+    entitlements,
+    payments,
+    ...(options.billingResultUrl ? { billingResultUrl: options.billingResultUrl } : {}),
     now,
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     trackingSites: new Map([
@@ -127,7 +188,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
   })
-  return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
+  return { app, runtime, auth, billing, entitlements, payments, registry, dataset, syncIdle: () => drain }
 }
 
 export type ProductionApiConfig = {
@@ -135,6 +196,7 @@ export type ProductionApiConfig = {
   credentialsKeyBase64: string
   securityHashKeyBase64: string
   webProxyKeyBase64: string
+  billingResultUrl: string
   corsOrigins: readonly string[]
   auth: {
     provider: 'password'
@@ -157,6 +219,7 @@ export async function bootstrapProductionApi(
     /** Tests inject a migrated PGlite database; otherwise DATABASE_URL is used. */
     database?: { db: AeraDatabase; close: () => Promise<void> }
     authDelivery?: AuthDelivery
+    paymentProvider?: PaymentProvider
   } = {},
 ) {
   const now = options.now ?? (() => new Date())
@@ -172,8 +235,24 @@ export async function bootstrapProductionApi(
   })
   const billing = new BillingFoundationService(new DrizzleBillingRepository(pg.db), {
     subscription: () => `sub_${randomUUID()}`,
+    slot: () => `slot_${randomUUID()}`,
   })
-  const entitlements = new EntitlementService(new DrizzleEntitlementRepository(pg.db))
+  const entitlementRepo = new DrizzleEntitlementRepository(pg.db)
+  const entitlements = new EntitlementService(entitlementRepo)
+  const payments = new PaymentService(
+    billing,
+    new DrizzlePaymentRepository(pg.db),
+    entitlementRepo,
+    options.paymentProvider ?? unconfiguredPaymentProvider,
+    {
+      checkout: () => `checkout_${randomUUID()}`,
+      payment: () => `payment_${randomUUID()}`,
+      paymentAttempt: () => `payment_attempt_${randomUUID()}`,
+      subscriptionChange: () => `subscription_change_${randomUUID()}`,
+      webhook: () => `payment_webhook_${randomUUID()}`,
+    },
+    paymentLifecycleHooks(runtime),
+  )
   const authDelivery = options.authDelivery ?? new ResendAuthDelivery(config.auth.email)
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
@@ -193,6 +272,8 @@ export async function bootstrapProductionApi(
     auth,
     billing,
     entitlements,
+    payments,
+    billingResultUrl: config.billingResultUrl,
     now,
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     // Tracking intake stays disabled in production until site keys and origin allowlists are
@@ -202,5 +283,5 @@ export async function bootstrapProductionApi(
     webProxyKey: Buffer.from(config.webProxyKeyBase64, 'base64'),
     restEgress: config.restEgress,
   })
-  return { app, runtime, auth, registry, close: pg.close }
+  return { app, runtime, auth, billing, entitlements, payments, registry, close: pg.close }
 }
