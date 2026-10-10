@@ -431,6 +431,13 @@ export class DrizzleTenantStore implements TenantStore {
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`team:${invite.workspaceId}`}))`)
 
+      const [workspace] = await tx
+        .select({ status: s.workspaces.status })
+        .from(s.workspaces)
+        .where(eq(s.workspaces.id, invite.workspaceId))
+        .limit(1)
+      if (!workspace || workspace.status !== 'active') return { outcome: 'LIMIT_EXCEEDED' }
+
       const [existing] = await tx
         .select()
         .from(s.workspaceInvites)
@@ -520,6 +527,13 @@ export class DrizzleTenantStore implements TenantStore {
       if (!found) return { outcome: 'NOT_FOUND' }
 
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`team:${found.workspaceId}`}))`)
+
+      const [workspace] = await tx
+        .select({ status: s.workspaces.status })
+        .from(s.workspaces)
+        .where(eq(s.workspaces.id, found.workspaceId))
+        .limit(1)
+      if (!workspace || workspace.status !== 'active') return { outcome: 'WORKSPACE_INACTIVE' }
 
       const [row] = await tx
         .select()
@@ -712,16 +726,19 @@ export class DrizzleTenantStore implements TenantStore {
     workspaceId: string,
     status: 'active' | 'suspended' | 'deleted',
   ): Promise<Workspace | undefined> {
-    const [row] = await this.db
-      .update(s.workspaces)
-      .set({ status })
-      .where(
-        status === 'deleted'
-          ? eq(s.workspaces.id, workspaceId)
-          : and(eq(s.workspaces.id, workspaceId), ne(s.workspaces.status, 'deleted')),
-      )
-      .returning()
-    return row ? toWorkspace(row) : undefined
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`team:${workspaceId}`}))`)
+      const [row] = await tx
+        .update(s.workspaces)
+        .set({ status })
+        .where(
+          status === 'deleted'
+            ? eq(s.workspaces.id, workspaceId)
+            : and(eq(s.workspaces.id, workspaceId), ne(s.workspaces.status, 'deleted')),
+        )
+        .returning()
+      return row ? toWorkspace(row) : undefined
+    })
   }
 
   async listWorkspaceIds(): Promise<string[]> {

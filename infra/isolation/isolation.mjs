@@ -144,10 +144,7 @@ export function validateCompose(c) {
         +service.pids_limit === 256,
       'application container hardening required',
     )
-    requireSafe(
-      !service.environment.POSTGRES_PASSWORD,
-      'application must not receive raw DB password',
-    )
+    requireSafe(!service.environment.POSTGRES_PASSWORD, 'application must not receive raw DB password')
     validateDbUrl(service, c.services.db.environment.POSTGRES_PASSWORD)
 
     if (name === 'migrate') {
@@ -166,7 +163,17 @@ export function validateCompose(c) {
         Buffer.from(service.environment.AERA_CREDENTIALS_KEY, 'base64').length === 32,
       'application credentials key required',
     )
+    if (name === 'api') {
+      requireSafe(
+        JSON.stringify(service.healthcheck?.test ?? []).includes('/v1/health/ready'),
+        'API readiness healthcheck required',
+      )
+    }
     if (name === 'worker') {
+      requireSafe(
+        JSON.stringify(service.healthcheck?.test ?? []).includes('/health/ready'),
+        'worker readiness healthcheck required',
+      )
       requireSafe(
         !service.environment.AERA_AUTH_PROVIDER &&
           !service.environment.AERA_AUTH_REGISTRATION &&
@@ -231,7 +238,7 @@ export async function preflight(root) {
   }
   requireSafe(
     !process.env.AERA_PUBLIC_HEALTH_URL ||
-      process.env.AERA_PUBLIC_HEALTH_URL === `${p.apiOrigin}/v1/health`,
+      process.env.AERA_PUBLIC_HEALTH_URL === `${p.apiOrigin}/v1/health/ready`,
     'health origin mismatch',
   )
   const docker = (args) =>
@@ -262,7 +269,7 @@ export async function preflight(root) {
     ]),
   )
   validateCompose(compose)
-  return `${p.apiOrigin}/v1/health`
+  return `${p.apiOrigin}/v1/health/ready`
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {

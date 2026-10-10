@@ -9,7 +9,9 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "generate": "drizzle-kit generate",
-    "migrate": "tsx src/migrate.ts"
+    "migrate": "tsx src/migrate.ts",
+    "test:desktop-auth-postgres-race": "tsx src/desktop-auth-postgres-race.ts",
+    "test:workspace-lifecycle-postgres-race": "tsx src/workspace-lifecycle-postgres-race.ts"
   },
   "dependencies": {
     "@aera/auth": "workspace:*",

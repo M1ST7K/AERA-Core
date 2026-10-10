@@ -7,27 +7,32 @@ import {
   type PaymentProvider,
   unconfiguredPaymentProvider,
 } from '@aera/billing'
+import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { EntitlementService, MemoryEntitlementRepository } from '@aera/entitlements'
 import {
   AuthService,
+  DesktopAuthorizationService,
   type AuthDelivery,
   MemoryAuthDelivery,
   MemoryAuthStore,
+  MemoryDesktopAuthorizationRepository,
   PasswordIdentityProvider,
   type AuthStore,
   type ScryptParams,
 } from '@aera/auth'
 import {
   createPostgresDb,
+  desktopAuthorizationCodes,
   DrizzleAuthStore,
   DrizzleBillingRepository,
+  DrizzleDesktopAuthorizationRepository,
   DrizzleEntitlementRepository,
   DrizzleNotificationRepository,
   DrizzlePaymentRepository,
-  DrizzleTenantStore,
+  DrizzleWorkspaceLifecycleStore,
+  LifecycleDrizzleTenantStore,
   type AeraDatabase,
 } from '@aera/db'
-import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import { MemoryNotificationRepository, NotificationService } from '@aera/notifications'
 import {
@@ -42,10 +47,13 @@ import {
   ResendWorkspaceInvitationDelivery,
   type ResendAuthDeliveryConfig,
 } from './auth-delivery'
+import { registerDesktopAuthRoutes } from './desktop-auth'
+import { registerHealthRoutes } from './health'
 import {
   MemoryWorkspaceInvitationDelivery,
   type WorkspaceInvitationDelivery,
 } from './team-delivery'
+import { registerWorkspaceLifecycleRoutes } from './workspace-lifecycle'
 
 export type BootstrapOptions = {
   now?: () => Date
@@ -208,6 +216,11 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
         : {}),
     },
   )
+  const desktopAuth = new DesktopAuthorizationService(
+    auth,
+    new MemoryDesktopAuthorizationRepository(),
+    { now },
+  )
   // The demo has no separate worker process: queued jobs run in-process, one drain at a time.
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
@@ -248,10 +261,14 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
   })
+  registerHealthRoutes(app, { now, ...(options.buildSha ? { buildSha: options.buildSha } : {}) })
+  registerDesktopAuthRoutes(app, { auth, desktopAuth, now })
+  registerWorkspaceLifecycleRoutes(app, { auth, store: runtime.store, billing, payments, now })
   return {
     app,
     runtime,
     auth,
+    desktopAuth,
     billing,
     entitlements,
     notifications,
@@ -296,7 +313,8 @@ export async function bootstrapProductionApi(
 ) {
   const now = options.now ?? (() => new Date())
   const pg = options.database ?? createPostgresDb(config.databaseUrl)
-  const store = new DrizzleTenantStore(pg.db)
+  const store = new LifecycleDrizzleTenantStore(pg.db)
+  const workspaceLifecycle = new DrizzleWorkspaceLifecycleStore(pg.db)
   const authStore = new DrizzleAuthStore(pg.db)
   const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress })
   const runtime = new IntegrationRuntime({
@@ -343,6 +361,11 @@ export async function bootstrapProductionApi(
       onSecurityEvent: securityNotificationHook(notifications),
     },
   )
+  const desktopAuth = new DesktopAuthorizationService(
+    auth,
+    new DrizzleDesktopAuthorizationRepository(pg.db),
+    { now },
+  )
   const app = createApp({
     runtime,
     auth,
@@ -361,10 +384,29 @@ export async function bootstrapProductionApi(
     webProxyKey: Buffer.from(config.webProxyKeyBase64, 'base64'),
     restEgress: config.restEgress,
   })
+  registerHealthRoutes(app, {
+    now,
+    ...(options.buildSha ? { buildSha: options.buildSha } : {}),
+    readiness: async () => {
+      // Read from the newest protocol table so readiness also fails if current migrations were
+      // not applied, instead of merely proving that a TCP connection to PostgreSQL exists.
+      await pg.db.select({ id: desktopAuthorizationCodes.id }).from(desktopAuthorizationCodes).limit(1)
+    },
+  })
+  registerDesktopAuthRoutes(app, { auth, desktopAuth, now })
+  registerWorkspaceLifecycleRoutes(app, {
+    auth,
+    store: runtime.store,
+    billing,
+    payments,
+    deleteWorkspace: (workspaceId) => workspaceLifecycle.deleteIfBillingSafe(workspaceId),
+    now,
+  })
   return {
     app,
     runtime,
     auth,
+    desktopAuth,
     billing,
     entitlements,
     notifications,

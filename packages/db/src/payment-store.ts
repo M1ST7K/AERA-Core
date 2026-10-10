@@ -1,4 +1,4 @@
-import type { PaymentRepository } from '@aera/billing'
+import { PaymentConflictError, type PaymentRepository } from '@aera/billing'
 import type {
   CheckoutAttempt,
   Payment,
@@ -200,38 +200,49 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     attempt: CheckoutAttempt
   }> {
     await this.assertCheckoutReferences(attempt)
-    const [created] = await this.db
-      .insert(s.checkoutAttempts)
-      .values(attempt)
-      .onConflictDoNothing()
-      .returning()
-    if (created) return { outcome: 'CREATED', attempt: checkout(created) }
+    return this.db.transaction(async (tx) => {
+      const [workspace] = await tx
+        .select({ status: s.workspaces.status })
+        .from(s.workspaces)
+        .where(eq(s.workspaces.id, attempt.workspaceId))
+        .for('update')
+        .limit(1)
+      if (!workspace || workspace.status !== 'active')
+        throw new PaymentConflictError('WORKSPACE_INACTIVE')
 
-    const [existing] = await this.db
-      .select()
-      .from(s.checkoutAttempts)
-      .where(
-        and(
-          eq(s.checkoutAttempts.workspaceId, attempt.workspaceId),
-          eq(s.checkoutAttempts.idempotencyKey, attempt.idempotencyKey),
-        ),
-      )
-      .limit(1)
-    if (existing) return { outcome: 'EXISTING', attempt: checkout(existing) }
+      const [created] = await tx
+        .insert(s.checkoutAttempts)
+        .values(attempt)
+        .onConflictDoNothing()
+        .returning()
+      if (created) return { outcome: 'CREATED', attempt: checkout(created) }
 
-    const [open] = await this.db
-      .select()
-      .from(s.checkoutAttempts)
-      .where(
-        and(
-          eq(s.checkoutAttempts.workspaceId, attempt.workspaceId),
-          inArray(s.checkoutAttempts.status, ['CREATED', 'PROVIDER_PENDING']),
-        ),
-      )
-      .limit(1)
-    if (open) return { outcome: 'OPEN_CONFLICT', attempt: checkout(open) }
+      const [existing] = await tx
+        .select()
+        .from(s.checkoutAttempts)
+        .where(
+          and(
+            eq(s.checkoutAttempts.workspaceId, attempt.workspaceId),
+            eq(s.checkoutAttempts.idempotencyKey, attempt.idempotencyKey),
+          ),
+        )
+        .limit(1)
+      if (existing) return { outcome: 'EXISTING', attempt: checkout(existing) }
 
-    throw new Error('Checkout uniqueness conflict could not be resolved')
+      const [open] = await tx
+        .select()
+        .from(s.checkoutAttempts)
+        .where(
+          and(
+            eq(s.checkoutAttempts.workspaceId, attempt.workspaceId),
+            inArray(s.checkoutAttempts.status, ['CREATED', 'PROVIDER_PENDING']),
+          ),
+        )
+        .limit(1)
+      if (open) return { outcome: 'OPEN_CONFLICT', attempt: checkout(open) }
+
+      throw new Error('Checkout uniqueness conflict could not be resolved')
+    })
   }
 
   async saveCheckoutAttempt(attempt: CheckoutAttempt): Promise<void> {
@@ -304,6 +315,21 @@ export class DrizzlePaymentRepository implements PaymentRepository {
           eq(s.checkoutAttempts.idempotencyKey, idempotencyKey),
         ),
       )
+      .limit(1)
+    return row ? checkout(row) : null
+  }
+
+  async getPendingCheckoutAttempt(workspaceId: string): Promise<CheckoutAttempt | null> {
+    const [row] = await this.db
+      .select()
+      .from(s.checkoutAttempts)
+      .where(
+        and(
+          eq(s.checkoutAttempts.workspaceId, workspaceId),
+          inArray(s.checkoutAttempts.status, ['CREATED', 'PROVIDER_PENDING']),
+        ),
+      )
+      .orderBy(desc(s.checkoutAttempts.createdAt))
       .limit(1)
     return row ? checkout(row) : null
   }
@@ -519,38 +545,49 @@ export class DrizzlePaymentRepository implements PaymentRepository {
   }> {
     await this.assertSubscriptionChangeReferences(request)
 
-    const [created] = await this.db
-      .insert(s.subscriptionChangeRequests)
-      .values(request)
-      .onConflictDoNothing()
-      .returning()
-    if (created) return { outcome: 'CREATED', request: subscriptionChange(created) }
+    return this.db.transaction(async (tx) => {
+      const [workspace] = await tx
+        .select({ status: s.workspaces.status })
+        .from(s.workspaces)
+        .where(eq(s.workspaces.id, request.workspaceId))
+        .for('update')
+        .limit(1)
+      if (!workspace || workspace.status !== 'active')
+        throw new PaymentConflictError('WORKSPACE_INACTIVE')
 
-    const [existing] = await this.db
-      .select()
-      .from(s.subscriptionChangeRequests)
-      .where(
-        and(
-          eq(s.subscriptionChangeRequests.workspaceId, request.workspaceId),
-          eq(s.subscriptionChangeRequests.idempotencyKey, request.idempotencyKey),
-        ),
-      )
-      .limit(1)
-    if (existing) return { outcome: 'EXISTING', request: subscriptionChange(existing) }
+      const [created] = await tx
+        .insert(s.subscriptionChangeRequests)
+        .values(request)
+        .onConflictDoNothing()
+        .returning()
+      if (created) return { outcome: 'CREATED', request: subscriptionChange(created) }
 
-    const [open] = await this.db
-      .select()
-      .from(s.subscriptionChangeRequests)
-      .where(
-        and(
-          eq(s.subscriptionChangeRequests.workspaceId, request.workspaceId),
-          inArray(s.subscriptionChangeRequests.status, ['REQUESTED', 'PROVIDER_ACCEPTED']),
-        ),
-      )
-      .limit(1)
-    if (open) return { outcome: 'OPEN_CONFLICT', request: subscriptionChange(open) }
+      const [existing] = await tx
+        .select()
+        .from(s.subscriptionChangeRequests)
+        .where(
+          and(
+            eq(s.subscriptionChangeRequests.workspaceId, request.workspaceId),
+            eq(s.subscriptionChangeRequests.idempotencyKey, request.idempotencyKey),
+          ),
+        )
+        .limit(1)
+      if (existing) return { outcome: 'EXISTING', request: subscriptionChange(existing) }
 
-    throw new Error('Subscription change uniqueness conflict could not be resolved')
+      const [open] = await tx
+        .select()
+        .from(s.subscriptionChangeRequests)
+        .where(
+          and(
+            eq(s.subscriptionChangeRequests.workspaceId, request.workspaceId),
+            inArray(s.subscriptionChangeRequests.status, ['REQUESTED', 'PROVIDER_ACCEPTED']),
+          ),
+        )
+        .limit(1)
+      if (open) return { outcome: 'OPEN_CONFLICT', request: subscriptionChange(open) }
+
+      throw new Error('Subscription change uniqueness conflict could not be resolved')
+    })
   }
 
   async saveSubscriptionChange(request: SubscriptionChangeRequest): Promise<void> {

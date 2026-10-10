@@ -4,6 +4,7 @@ import { hostname } from 'node:os'
 import { BillingFoundationService } from '@aera/billing'
 import {
   createPostgresDb,
+  desktopAuthorizationCodes,
   DrizzleAuthStore,
   DrizzleBillingRepository,
   DrizzleNotificationRepository,
@@ -22,6 +23,7 @@ import {
   IntegrationRuntime,
 } from '@aera/integration-runtime'
 import { loadWorkerConfig } from './config'
+import { createWorkerHealthHandler } from './health'
 import { ProductNotificationScanner } from './notifications'
 import { DurableSyncWorker, scheduleDurableSyncs } from './worker'
 
@@ -33,6 +35,7 @@ const production = config.mode === 'production'
 
 let store: TenantStore
 let closeDb: (() => Promise<void>) | undefined
+let readiness: (() => Promise<void>) | undefined
 let scanNotifications: (() => Promise<number>) | undefined
 let deliverNotifications: (() => Promise<number>) | undefined
 
@@ -40,6 +43,10 @@ if (production) {
   const pg = createPostgresDb(config.databaseUrl!)
   closeDb = pg.close
   store = new DrizzleTenantStore(pg.db)
+  readiness = async () => {
+    // Read the newest protocol table so readiness proves both connectivity and current migrations.
+    await pg.db.select({ id: desktopAuthorizationCodes.id }).from(desktopAuthorizationCodes).limit(1)
+  }
 
   const authStore = new DrizzleAuthStore(pg.db)
   const billing = new BillingFoundationService(new DrizzleBillingRepository(pg.db), {
@@ -124,25 +131,19 @@ setInterval(() => {
 }, 30_000)
 setInterval(() => worker.tick().catch(logFailure('tick')), TICK_MS)
 
-const server = createServer((req, res) => {
-  if (req.url !== '/health') {
-    res.writeHead(404).end()
-    return
-  }
-  res.writeHead(200, { 'content-type': 'application/json' })
-  res.end(
-    JSON.stringify({
-      status: 'ok',
-      environment: production ? 'production' : 'demo',
-      commitSha: config.buildSha,
-      queue: 'persistent-sync-jobs',
-      uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
-    }),
-  )
-})
+const server = createServer(
+  createWorkerHealthHandler({
+    production,
+    commitSha: config.buildSha ?? null,
+    startedAt,
+    ...(readiness ? { readiness } : {}),
+  }),
+)
 
 server.listen(port, '127.0.0.1', () =>
-  console.warn(`[worker] health on http://127.0.0.1:${port}/health`),
+  console.warn(
+    `[worker] health on http://127.0.0.1:${port}/health/live and http://127.0.0.1:${port}/health/ready`,
+  ),
 )
 
 async function shutdown() {

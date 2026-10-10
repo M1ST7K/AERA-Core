@@ -1,4 +1,9 @@
-import { ManualEntitlementReductionError, type EntitlementRepository } from '@aera/entitlements'
+import { randomUUID } from 'node:crypto'
+import {
+  entitlementChangeEvent,
+  ManualEntitlementReductionError,
+  type EntitlementRepository,
+} from '@aera/entitlements'
 import type { EntitlementGrant } from '@aera/domain'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
@@ -24,7 +29,10 @@ function toGrant(row: typeof s.entitlementGrants.$inferSelect): EntitlementGrant
 }
 
 export class DrizzleEntitlementRepository implements EntitlementRepository {
-  constructor(private readonly db: AeraDatabase) {}
+  constructor(
+    private readonly db: AeraDatabase,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
 
   async listGrants(workspaceId: string): Promise<EntitlementGrant[]> {
     return (
@@ -49,6 +57,10 @@ export class DrizzleEntitlementRepository implements EntitlementRepository {
           sourceType: s.entitlementGrants.sourceType,
           sourceId: s.entitlementGrants.sourceId,
           key: s.entitlementGrants.key,
+          booleanValue: s.entitlementGrants.booleanValue,
+          numberValue: s.entitlementGrants.numberValue,
+          startsAt: s.entitlementGrants.startsAt,
+          endsAt: s.entitlementGrants.endsAt,
         })
         .from(s.entitlementGrants)
         .where(eq(s.entitlementGrants.id, grant.id))
@@ -114,6 +126,12 @@ export class DrizzleEntitlementRepository implements EntitlementRepository {
         endsAt: grant.endsAt,
         createdAt: grant.createdAt,
       }
+      const existingValue = existing?.booleanValue ?? existing?.numberValue ?? null
+      const changed =
+        !existing ||
+        existingValue !== grant.value ||
+        iso(existing.startsAt) !== iso(grant.startsAt) ||
+        isoOrNull(existing.endsAt) !== isoOrNull(grant.endsAt)
 
       await tx
         .insert(s.entitlementGrants)
@@ -132,19 +150,52 @@ export class DrizzleEntitlementRepository implements EntitlementRepository {
             endsAt: values.endsAt,
           },
         })
+
+      if (changed) {
+        const event = entitlementChangeEvent(grant, 'UPSERT', this.now().toISOString())
+        await tx.insert(s.auditLog).values({
+          id: `aud_ent_${randomUUID()}`,
+          workspaceId: grant.workspaceId,
+          actorId: 'system:entitlements',
+          action: event.type,
+          targetType: 'entitlement_grant',
+          targetId: grant.id,
+          ipHash: null,
+          requestId: null,
+          at: event.at,
+          details: event,
+        })
+      }
     })
   }
 
   async expireGrant(id: string, workspaceId: string, endsAt: string): Promise<void> {
-    const [existing] = await this.db
-      .select({ workspaceId: s.entitlementGrants.workspaceId })
-      .from(s.entitlementGrants)
-      .where(eq(s.entitlementGrants.id, id))
-      .limit(1)
-    if (!existing) return
-    if (existing.workspaceId !== workspaceId)
-      throw new Error('Entitlement grant expiry outside workspace rejected')
+    await this.db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(s.entitlementGrants)
+        .where(eq(s.entitlementGrants.id, id))
+        .limit(1)
+      if (!existing) return
+      if (existing.workspaceId !== workspaceId)
+        throw new Error('Entitlement grant expiry outside workspace rejected')
+      if (isoOrNull(existing.endsAt) === iso(endsAt)) return
 
-    await this.db.update(s.entitlementGrants).set({ endsAt }).where(eq(s.entitlementGrants.id, id))
+      await tx.update(s.entitlementGrants).set({ endsAt }).where(eq(s.entitlementGrants.id, id))
+      const grant = toGrant(existing)
+      const event = entitlementChangeEvent(grant, 'EXPIRE', this.now().toISOString())
+      await tx.insert(s.auditLog).values({
+        id: `aud_ent_${randomUUID()}`,
+        workspaceId,
+        actorId: 'system:entitlements',
+        action: event.type,
+        targetType: 'entitlement_grant',
+        targetId: id,
+        ipHash: null,
+        requestId: null,
+        at: event.at,
+        details: event,
+      })
+    })
   }
 }

@@ -4,51 +4,49 @@ Status: **Canonical implementation ledger**
 Updated: 2026-10-05
 Blueprint: `docs/product/AERA_PRODUCT_LOGIC_BLUEPRINT_V1.md`
 
-This document answers one question: **what from AERA PRODUCT LOGIC BLUEPRINT v1 exists in code, what is only partial/divergent, and what has not been implemented yet?**
+This document answers one question: **what from AERA PRODUCT LOGIC BLUEPRINT v1 exists in code, what remains partial, and what still blocks a production-ready release?**
 
-It is intentionally stricter than PR titles. A phase is not marked complete merely because a branch exists.
+A branch, PR, migration or test file is not runtime evidence by itself. The exact release candidate must execute the required gate successfully.
 
 ## Status legend
 
-- **IMPLEMENTED / STATIC** — coherent code exists on the canonical stack and has passed static review, but the global runtime gate has not successfully executed on the exact merge candidate.
-- **RECONCILED / GATE BLOCKED** — divergent implementation has been unified structurally, but the mandatory runtime gate has not executed successfully yet.
-- **PARTIAL** — some required backend/UI/data-model pieces exist, but the Blueprint phase is incomplete.
-- **SALVAGE** — valuable implementation exists on a divergent branch and must be reconciled before that branch can be retired.
-- **NOT STARTED** — no coherent implementation of the Blueprint scope exists.
-- **LEGACY / SUPERSEDED** — branch/PR is historical and must not be used as current source of truth.
+- **IMPLEMENTED / STATIC** — coherent implementation exists and has passed static review, but the exact candidate has not successfully executed the complete runtime gate.
+- **RECONCILED / GATE BLOCKED** — divergent work is structurally unified, but release evidence is blocked or incomplete.
+- **PARTIAL** — required implementation or migration/release evidence is still incomplete.
+- **SALVAGE** — useful work exists only on a divergent source branch and must be reconciled.
+- **NOT STARTED** — no coherent implementation exists.
+- **LEGACY / SUPERSEDED** — historical branch/PR; do not build new product work on it.
 
 ## 0. Repository reality: implemented stack != main
 
-At the time of this audit:
+At the time of this ledger update:
 
-- `feat/product-logic-phase-11-notifications-reconciled` is the current canonical Blueprint v1 implementation head;
-- the Blueprint implementation exists primarily in stacked draft branches and Phase 11 is a strict descendant of Phase 10;
-- none of the Phase PRs should be described as already merged/production baseline merely because their code exists;
-- PR #23 is the canonical stacked Phase 11 review surface, based on Phase 10 / PR #20;
-- the correct wording is **implemented in stack** until the exact stack is runtime-validated and merged in order.
-
-This distinction is mandatory in future status reporting.
+- `feat/product-logic-phase-12-hardening` / PR #24 is the current canonical Blueprint v1 implementation head;
+- Phase 12 is a strict descendant of canonical Phase 11 / PR #23;
+- the canonical stack remains a set of stacked draft PRs and must be merged in order only after the exact final candidate passes the release gate;
+- GitHub Actions currently creates jobs but does not acquire a runner (`steps=[]`, `runner_id=0`), so red zero-step runs are infrastructure evidence, not executed test evidence;
+- the correct wording remains **implemented in stack / gate blocked**, not production baseline.
 
 ## 1. Canonical stacked implementation
 
-| Blueprint phase | Scope                                                              | Canonical branch / PR                                                  | Status                    | Important gaps                                                                                                                                                                                                 |
-| --------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Phase 1         | Identity                                                           | `feat/product-logic-phase-1-identity` / PR #4                          | IMPLEMENTED / STATIC      | Production Resend acceptance and Desktop browser PKCE remain; current Desktop password flow is compatibility mode                                                                                              |
-| Phase 2         | Workspace / Membership / AuthZ                                     | `feat/product-logic-phase-2-workspace-authz` / PR #5                   | IMPLEMENTED / STATIC      | Runtime validation still blocked                                                                                                                                                                               |
-| Phase 3         | Onboarding                                                         | `feat/product-logic-phase-3-onboarding` / PR #6                        | IMPLEMENTED / STATIC      | Runtime validation still blocked                                                                                                                                                                               |
-| Phase 4         | Trial                                                              | `feat/product-logic-phase-4-trial-v2` / PR #8                          | IMPLEMENTED / STATIC      | Trial lifecycle/anti-abuse are implemented and Phase 11 now supplies trial-ending notification delivery; exact-stack runtime validation still required                                                         |
-| Phase 5         | Billing foundation                                                 | `feat/product-logic-phase-5-billing-foundation` / PR #9                | IMPLEMENTED / STATIC      | No real provider by design                                                                                                                                                                                     |
-| Phase 6         | Entitlements                                                       | `feat/product-logic-phase-6-entitlements` / PR #10                     | IMPLEMENTED / STATIC      | Full approved START/BUSINESS/PRO entitlement matrix does not yet exist                                                                                                                                         |
-| Phase 7         | Payment Provider core                                              | `feat/product-logic-phase-7-payment-provider-final` / PR #11           | IMPLEMENTED / STATIC      | Real production PSP is intentionally unconfigured; annual runtime billing is not enabled                                                                                                                       |
-| Phase 8         | Billing UI + Profile / Security / Company + Team invite foundation | `feat/product-logic-phase-8-unified` / PR #18                          | RECONCILED / GATE BLOCKED | Billing/account tracks and Desktop settings routes are unified; migrations are linear through `0018_account_settings`; runner gate has not executed                                                            |
-| Phase 9         | Team                                                               | `feat/product-logic-phase-9-team-reconciled` / PR #19                  | IMPLEMENTED / STATIC      | Atomic invite capacity, role/status/removal management, OWNER/ADMIN authority boundaries, Desktop Team UX and race coverage are implemented; runtime gate has not executed                                     |
-| Phase 10        | Admin                                                              | `feat/product-logic-phase-10-admin` / PR #20                           | IMPLEMENTED / STATIC      | Separate platform ADMIN/SUPPORT authority, cross-tenant read models, audited support actions and Desktop operator control plane are implemented; runtime gate has not executed                                  |
-| Phase 11        | Notifications                                                      | `feat/product-logic-phase-11-notifications-reconciled` / PR #23        | IMPLEMENTED / STATIC      | Durable notifications/preferences/in-app/email producers and delivery are implemented through `0020_notifications`; exact-head CI/runtime gate has not executed                                               |
-| Phase 12        | Hardening                                                          | —                                                                      | PARTIAL                   | Strong targeted tests exist, but no complete security audit, backup/restore test, load test, or end-to-end runtime/release gate                                                                                |
+| Phase | Scope | Canonical branch / PR | Status | Current gap |
+| --- | --- | --- | --- | --- |
+| 1 | Identity | `feat/product-logic-phase-1-identity` / PR #4 | IMPLEMENTED / STATIC | Real transactional-email acceptance remains; Desktop PKCE gap is closed later on Phase 12 |
+| 2 | Workspace / Membership / AuthZ | `feat/product-logic-phase-2-workspace-authz` / PR #5 | IMPLEMENTED / STATIC | Exact-stack runtime validation blocked |
+| 3 | Onboarding | `feat/product-logic-phase-3-onboarding` / PR #6 | IMPLEMENTED / STATIC | Exact-stack runtime validation blocked |
+| 4 | Trial | `feat/product-logic-phase-4-trial-v2` / PR #8 | IMPLEMENTED / STATIC | Runtime/provider acceptance blocked |
+| 5 | Billing foundation | `feat/product-logic-phase-5-billing-foundation` / PR #9 | IMPLEMENTED / STATIC | Production PSP intentionally absent |
+| 6 | Entitlements | `feat/product-logic-phase-6-entitlements` / PR #10 | IMPLEMENTED / STATIC | Complete approved plan feature matrix still pending product decision |
+| 7 | Payment Provider core | `feat/product-logic-phase-7-payment-provider-final` / PR #11 | IMPLEMENTED / STATIC | Production PSP + annual runtime billing intentionally not enabled |
+| 8 | Billing UI + Profile / Security / Company | `feat/product-logic-phase-8-unified` / PR #18 | RECONCILED / GATE BLOCKED | Unified migrations/UI/backend exist; runtime gate blocked |
+| 9 | Team | `feat/product-logic-phase-9-team-reconciled` / PR #19 | IMPLEMENTED / STATIC | Runtime gate blocked |
+| 10 | Admin / Support | `feat/product-logic-phase-10-admin` / PR #20 | IMPLEMENTED / STATIC | Runtime gate blocked |
+| 11 | Notifications | `feat/product-logic-phase-11-notifications-reconciled` / PR #23 | IMPLEMENTED / STATIC | Runtime/provider acceptance blocked |
+| 12 | Hardening + Desktop PKCE closure | `feat/product-logic-phase-12-hardening` / PR #24 | PARTIAL / GATE BLOCKED | `0021_snapshot.json` missing; Actions runner does not start; external provider/production acceptance remains |
 
-## 2. Branch truth and cleanup rules
+## 2. Canonical branch lineage
 
-### Keep as canonical history
+Keep as canonical history:
 
 1. `feat/product-logic-phase-1-identity`
 2. `feat/product-logic-phase-2-workspace-authz`
@@ -57,397 +55,360 @@ This distinction is mandatory in future status reporting.
 5. `feat/product-logic-phase-5-billing-foundation`
 6. `feat/product-logic-phase-6-entitlements`
 7. `feat/product-logic-phase-7-payment-provider-final`
-8. `feat/product-logic-phase-8-unified` — clean canonical Phase 8 head; no merge until the full runtime gate passes
-9. `feat/product-logic-phase-9-team-reconciled` — canonical Phase 9 Team head; strict descendant of Phase 8
-10. `feat/product-logic-phase-10-admin` — canonical Phase 10 Admin head; strict descendant of Phase 9
-11. `feat/product-logic-phase-11-notifications-reconciled` — canonical Phase 11 Notifications head; strict descendant of Phase 10
+8. `feat/product-logic-phase-8-unified`
+9. `feat/product-logic-phase-9-team-reconciled`
+10. `feat/product-logic-phase-10-admin`
+11. `feat/product-logic-phase-11-notifications-reconciled`
+12. `feat/product-logic-phase-12-hardening`
 
-### Do not build new work on these branches
+Do not build new work on superseded branches:
 
-- `feat/product-logic-phase-4-trial` — superseded by `phase-4-trial-v2`
-- `feat/product-logic-phase-7-paid-crm` — non-canonical Phase 7 experiment
-- `feat/product-logic-phase-7-payments` — non-canonical Phase 7 experiment
-- `feat/product-logic-phase-7-payment-provider` — hardening/source branch already reconciled into the final Phase 7 head
-- `feat/product-logic-phase-8-billing-ui` — stale/diverged; old PR #15 points here
-- `feat/product-logic-phase-8-billing-ui-final` — superseded by reconciled Phase 8
-- `feat/product-logic-phase-8-billing-ui-reconciled` — preserved as Billing UI source baseline; do not add new product work
-- `feat/product-logic-phase-8-account-settings` — salvage source has been ported into unified Phase 8; preserve until runtime gate confirms the replacement
-- `feat/product-logic-phase-9-team` — stale/superseded Team source; do not continue directly
-
-### Preserve until replacement gate passes
-
+- `feat/product-logic-phase-4-trial`
+- `feat/product-logic-phase-7-paid-crm`
+- `feat/product-logic-phase-7-payments`
+- `feat/product-logic-phase-7-payment-provider`
+- `feat/product-logic-phase-8-billing-ui`
+- `feat/product-logic-phase-8-billing-ui-final`
 - `feat/product-logic-phase-8-billing-ui-reconciled`
 - `feat/product-logic-phase-8-account-settings`
+- `feat/product-logic-phase-9-team`
 
-Their unique work is now represented on `feat/product-logic-phase-8-unified`. Keep the source branches only as rollback/audit references until the unified head passes the mandatory runtime gate; do not build new product work on them.
+Preserve Phase 8 source branches only as audit/rollback references until the unified stack has passed the final gate.
 
-## 3. What exists today by Blueprint section
+## 3. Blueprint coverage by domain
 
-### Identity and account: §§1–10
+### Identity / account: §§1–10
 
-**Implemented / mostly implemented**
+Implemented:
 
-- User lifecycle (ACTIVE / BLOCKED / DELETED)
-- registration
-- email verification
-- login
-- rotating sessions / refresh reuse detection
-- password reset
-- device/session listing and targeted revoke
-- workspace creation
-- verified-email backend guards
+- ACTIVE / BLOCKED / DELETED user lifecycle;
+- registration, email verification, login and password reset;
+- rotating sessions with refresh replay detection;
+- device/session listing and targeted revoke;
+- verified-email backend guards;
+- profile, password and verified email-change flows;
+- mandatory security audit/notification hooks.
 
-**Implemented on unified Phase 8 backend**
+Runtime gap:
 
-- Profile (§41): name/locale/timezone update.
-- Security (§42): active sessions/revoke plus password change and verified email-change flow.
-- Desktop Auth PKCE (§45) is still explicitly pending from Phase 1.
+- real transactional email-provider acceptance remains required.
 
 ### Workspace / membership / authorization: §§2–3, 10, 57, 62–63, 70
 
-**Implemented**
+Implemented:
 
-- Workspace is the Organization aggregate
-- multiple memberships per user
-- owner/admin/member permission matrix
-- active/suspended/deleted workspace lifecycle
-- tenant-scoped repositories
-- deterministic bootstrap workspace selection
-- centralized backend permission checks
-- `GET /bootstrap`
-- strong workspace-scoped data ownership/isolation
+- Organization/Workspace aggregate;
+- multiple memberships per user;
+- owner/admin/member permission matrix;
+- active/suspended/deleted workspace lifecycle;
+- workspace-bound repositories;
+- deterministic bootstrap workspace selection;
+- centralized backend permission checks;
+- `GET /bootstrap`;
+- fail-closed foreign workspace semantics.
+
+Phase 12 adds a cross-tenant negative matrix using two ordinary users and two independent workspaces across analytics, integrations, billing, team, entitlements and mutation surfaces.
 
 ### Onboarding / integrations / sync: §§11–12, 19–22, 65, 75–76, 78
 
-**Implemented core**
+Implemented core:
 
-- backend-owned onboarding state
-- CRM selector/connection/mapping/status/initial sync flow
-- durable sync jobs
-- async worker model
-- connection credentials encrypted at rest
-- retries/leases/dead-letter behavior
-- concurrency protection for sync
-- onboarding recovery from durable evidence
+- backend-owned onboarding state;
+- CRM select/connect/map/status/initial-sync flow;
+- encrypted connection credentials;
+- durable sync jobs;
+- async worker model;
+- retry/dead-letter behavior;
+- lease fencing and concurrent-sync protection;
+- onboarding recovery from durable evidence.
 
-**Partial**
+Partial:
 
-- CRM state machine exists through current connection health/runtime model, but not every Blueprint edge-case has a dedicated acceptance test.
-- Background progress UX exists but still needs final full-device runtime acceptance.
+- not every connector/state-machine edge has dedicated acceptance coverage;
+- full-device/background UX still needs final runtime acceptance.
 
 ### Trial: §§13–14
 
-**Implemented**
+Implemented:
 
-- trial starts only after first successful real CRM initial sync
-- one-time TrialGrant
-- anti-abuse across workspaces
-- countdown/expiry
-- backend trial snapshot
-- Phase 11 lifecycle scanner emits deduplicated `TRIAL_ENDING` notifications to users with billing authority
-- trial alert respects notification preferences and is deliverable both in-app and by email
-
-**Gate-blocked**
-
-- exact-stack runtime acceptance, including real email-provider acceptance, still has to execute
+- trial starts only after first successful real CRM initial sync;
+- one-time TrialGrant and cross-workspace anti-abuse;
+- countdown/expiry snapshot;
+- Phase 11 emits deduplicated `TRIAL_ENDING` notifications with user preferences.
 
 ### Pricing / subscription / slots: §§15–18
 
-**Implemented**
+Implemented:
 
-- backend-owned monthly START/BUSINESS/PRO prices
-- versioned PlanPrice
-- Subscription lifecycle storage
-- SubscriptionItems
-- IntegrationSlots
-- CRM connection != CRM paid slot
-- concrete price references preserved historically
+- backend-owned monthly START/BUSINESS/PRO prices;
+- versioned PlanPrice;
+- Subscription lifecycle;
+- SubscriptionItems and IntegrationSlots;
+- CRM connection separated from paid CRM-slot entitlement;
+- historical concrete price references.
 
-**Not canonical yet**
+Deferred:
 
-- annual runtime billing remains intentionally disabled in the canonical Phase 7/8 line
+- annual runtime billing remains intentionally disabled.
 
 ### Payments: §§23–28, 32–40, 77, 80
 
-**Implemented core**
+Implemented core:
 
-- backend-owned quote
-- checkout attempts
-- Idempotency-Key
-- one open checkout per workspace
-- provider adapter boundary
-- signed webhook normalization
-- durable webhook events
-- webhook replay/idempotency
-- Payment and PaymentAttempt
-- provider lifecycle watermark
-- renewal success/failure
-- PAST_DUE / GRACE_PERIOD / EXPIRED
-- cancel at period end
-- resume
-- refund state
-- payment history
-- Billing Center
-- checkout-result polling
-- durable subscription change requests
-- provider-authoritative upgrade/downgrade
-- next-period downgrade safety
-- CRM keep-selection when reducing capacity
+- backend-owned quote/amount/currency;
+- checkout attempts and Idempotency-Key;
+- one open checkout per workspace;
+- payment provider boundary;
+- signed normalized webhooks;
+- durable webhook events and replay/idempotency;
+- Payment + PaymentAttempt;
+- provider lifecycle watermark;
+- renewal success/failure;
+- PAST_DUE / GRACE_PERIOD / EXPIRED;
+- cancel/resume/refund/payment history;
+- Billing Center and checkout-result polling;
+- durable upgrade/downgrade requests;
+- next-period downgrade safety;
+- CRM keep-selection when reducing capacity.
 
-**Missing / intentionally deferred**
+Hardening coverage includes duplicate/concurrent webhook processing, amount mismatch, late-failure ordering and checkout recovery.
 
-- actual production PSP credentials/adapter
-- annual billing runtime
-- chargeback-specific state/flow
+Deferred:
+
+- production PSP credentials/adapter;
+- annual runtime billing;
+- chargeback-specific flow.
 
 ### Entitlements: §§29–31, 81
 
-**Implemented core**
+Implemented core:
 
-- EntitlementGrant
-- PLAN / ADDON / TRIAL / PROMOTION / MANUAL / ENTERPRISE_AGREEMENT sources
-- centralized resolver
-- `can()` / `limit()`
-- backend guards
-- Desktop accessMode projection
-- FULL / READ_ONLY / BLOCKED
-- effective CRM limits
-- migration fallback for legacy workspace fields
+- EntitlementGrant;
+- PLAN / ADDON / TRIAL / PROMOTION / MANUAL / ENTERPRISE_AGREEMENT sources;
+- centralized resolver;
+- `can()` / `limit()` and backend guards;
+- FULL / READ_ONLY / BLOCKED projection;
+- effective CRM limits;
+- migration fallback for legacy workspace fields.
 
-**Partial**
+Partial:
 
-- no approved complete START/BUSINESS/PRO feature matrix for history/API/AI/advanced analytics/team limits
-- explicit `ENTITLEMENTS_CHANGED` event bus is not implemented
+- complete START/BUSINESS/PRO feature matrix is not yet product-approved;
+- generic `ENTITLEMENTS_CHANGED` event bus is not implemented.
 
 ### Account settings: §§41–43
 
-**Unified Phase 8 backend / contracts**
+Implemented:
 
-- profile name/locale/timezone update
-- verified email-change flow
-- password change with other-session revocation
-- workspace name/currency/timezone/locale update
-- typed API client methods
-- persistence tests and account-settings API flow test
-- session/device security, billing entry and account disable remain available
-
-**Implemented on unified Phase 8 Desktop**
-
-- `/settings/profile`
-- `/settings/security`
-- `/settings/company`
-- `/settings/team` invite/list/revoke foundation
-- server-confirmed profile/workspace mutations refresh the local Desktop projection
-
-**Still gate-blocked**
-
-- runtime execution of the unified migration/typecheck/unit-integration/API/Desktop gate
+- `/settings/profile`;
+- `/settings/security`;
+- `/settings/company`;
+- name/locale/timezone and workspace company settings;
+- password change, session revoke and verified email change;
+- typed API client methods;
+- server-confirmed mutations refresh Desktop state.
 
 ### Team: §44 / Phase 9
 
-**Implemented on `feat/product-logic-phase-9-team-reconciled`**
+Implemented:
 
-- workspace invite persistence with hashed single-use token, expiry and revocation
-- atomic team-capacity reservation; active/suspended members plus pending invites count against `team.maxMembers`
-- PostgreSQL advisory locking and memory-store parity for concurrent invite creation/acceptance
-- same-email pending invitation replacement without consuming an extra seat
-- centralized `members.read` / `members.manage` authorization
-- immutable OWNER through normal Team management
-- ADMIN may manage MEMBER but cannot mutate a peer ADMIN or promote MEMBER → ADMIN
-- role change, suspend/restore and member removal
-- Team audit events
-- Desktop `/settings/team` with permission-aware controls
-- API/persistence/race regression coverage
-- Phase 11 adds a deduplicated in-app invitation notification for an already-registered invited user after invite persistence succeeds
+- hashed single-use invitations with expiry/revocation;
+- atomic team-capacity reservation;
+- pending invites count against team capacity;
+- same-email pending replacement without double capacity consumption;
+- PostgreSQL advisory locking + memory parity;
+- `members.read` / `members.manage` authorization;
+- immutable OWNER;
+- ADMIN cannot mutate peer ADMIN or promote MEMBER → ADMIN;
+- role change, suspend/restore and removal;
+- Team audit events and Desktop Team UX;
+- invitation notification integration from Phase 11.
 
-**Gate-blocked**
+### Desktop Auth: §45
 
-- the exact Phase 9 merge candidate has not passed the mandatory runtime gate on a working runner
-- no new Phase 9 migration was required; member management reuses the canonical membership/invite schema through `0018_account_settings`
+Implemented on Phase 12:
+
+- native Desktop opens the system browser for sign-in;
+- official Desktop release no longer renders email/password fields in the WebView;
+- browser verifies email/password and receives no AERA session cookie;
+- S256 PKCE verifier remains in Desktop memory;
+- strict loopback redirect: `http://127.0.0.1:<ephemeral-port>/callback` only;
+- authorization code plaintext returns only over loopback and is stored server-side only as SHA-256 hash;
+- code TTL is two minutes and is bound to exact PKCE challenge + exact redirect URI;
+- PostgreSQL consume is atomic and one-time;
+- wrong verifier/redirect does not consume the legitimate code;
+- replay is rejected;
+- native callback validates loopback peer, state and code shape;
+- refresh token remains in Windows Credential Manager; access token remains memory-only;
+- API, auth-domain and DB concurrency acceptance tests are included in the explicit Blueprint API flow.
+
+Gate-blocked:
+
+- migration `0021_desktop_auth_pkce.sql` and journal entry exist, but canonical Drizzle `0021_snapshot.json` is still missing;
+- native/Windows and TypeScript runtime gates have not executed because Actions does not acquire a runner.
 
 ### Notifications: §§46–47 / Phase 11
 
-**Implemented on `feat/product-logic-phase-11-notifications-reconciled`**
+Implemented:
 
-- dedicated `@aera/notifications` domain module
-- migration `0020_notifications` with durable notification state, delivery state and preferences
-- DB-level unique deduplication by `(user_id, dedupe_key)`
-- per-user/per-type email and in-app preferences
-- mandatory `SECURITY_ALERT` delivery enforced both in domain logic and by a PostgreSQL CHECK constraint
-- in-app notification list, unread count, mark-read and mark-all-read flows
-- API routes/contracts/client plus bootstrap unread projection
-- Desktop notification center and preference controls
-- lifecycle scanner producers for:
-  - `TRIAL_ENDING`
-  - `PAYMENT_FAILED`
-  - `SUBSCRIPTION_EXPIRED`
-  - `CRM_DISCONNECTED`
-  - `CRM_AUTH_REQUIRED`
-  - `SYNC_FAILED`
-- `INVITATION` in-app producer after successful invite persistence
-- `SECURITY_ALERT` producer driven by durable auth audit events for refresh-token reuse, email change, password change/reset and account blocking
-- security notification enqueue is best-effort after durable audit/mutation, so notification-provider failure cannot falsify a successful security mutation
-- durable email delivery worker with bounded retry/backoff and expiring claims
-- unique per-claim lease ownership fences stale overlapping ticks, including reclaim inside the same worker process
-- Resend delivery uses a stable provider-side `Idempotency-Key` derived from the notification id to suppress duplicate external sends across retry/reclaim paths
-- internal-only action URLs prevent notification-driven open redirects
-- memory/PostgreSQL repository parity and notification/API/worker acceptance coverage
-
-**Gate-blocked**
-
-- PR #23 exists as the canonical stacked Phase 11 review surface, but no GitHub Actions workflow run is attached to its current exact head at the time of this ledger update
-- real provider acceptance, fresh migration execution and the full repository/Windows gate remain required before Phase 11 is production-ready
+- dedicated notifications domain;
+- migration `0020_notifications`;
+- DB dedupe `(user_id, dedupe_key)`;
+- per-user/per-type in-app/email preferences;
+- mandatory security alerts enforced in domain + DB;
+- inbox/unread/mark-read/preferences API + Desktop UI;
+- lifecycle producers for trial ending, payment failure, subscription expiry, CRM disconnected/auth-required and sync failure;
+- invitation and security-alert producers;
+- bounded retry/backoff email delivery;
+- unique per-claim lease ownership fences stale overlapping ticks;
+- stable provider idempotency key per notification;
+- internal-only action URLs prevent notification open redirects.
 
 ### Audit / Admin / Support: §§48–51 / Phase 10
 
-**Implemented on `feat/product-logic-phase-10-admin`**
+Implemented:
 
-- append-only workspace and identity audit foundations remain authoritative
-- separate Identity-level `platformRole = USER | ADMIN | SUPPORT`; workspace OWNER/ADMIN never implies platform authority
-- public registration always creates `platformRole = USER`; no customer API can self-elevate
-- migration `0019_platform_admin_role` + snapshot/journal
-- guarded `/admin/*` routes: ADMIN and SUPPORT can inspect; mutations require ADMIN
-- cross-tenant search by user/email, organization, subscription/provider subscription, payment/provider payment and integration
-- secret-safe user detail with memberships, sanitized sessions and identity audit
-- organization detail with team, trial, plan/subscription, effective entitlements, integrations, sync jobs/errors, payments, durable payment-webhook failures and workspace audit
-- audited ADMIN-only actions with mandatory reason:
-  - suspend/resume workspace
-  - extend an existing trial
-  - issue a temporary MANUAL entitlement
-  - recompute effective entitlements
-  - retry sync
-  - disable an integration through the runtime/vault boundary
-  - retry only a stored FAILED normalized payment webhook
-- webhook replay never fabricates provider input and cannot replay PROCESSED/foreign/malformed events
-- Desktop internal control plane is mounted outside tenant `WorkspaceProvider`, so SUPPORT can inspect customers without customer membership
-- SUPPORT is read-only in Desktop and API
-- ADR-021 documents platform authority and secret boundaries
-- Admin boundary/action tests are included in the explicit API flow; billing unit coverage includes durable failed-webhook replay
+- append-only workspace and identity audit;
+- independent platformRole USER / ADMIN / SUPPORT;
+- customer Workspace OWNER/ADMIN never implies platform authority;
+- public flows cannot self-elevate;
+- cross-tenant operator search/detail models;
+- secret-safe sessions/integration/admin projections;
+- ADMIN-only audited support actions with mandatory reason;
+- SUPPORT read-only enforcement;
+- stored failed-webhook replay without fabricated provider input;
+- operator Desktop control plane outside tenant WorkspaceProvider.
 
-**Intentionally deferred / gate-blocked**
+Intentionally absent:
 
-- Support impersonation is not faked with customer sessions. A future support-session design must have explicit reason, TTL, visible banner and audit before impersonation exists.
-- platform-role provisioning/revocation remains an operational control-plane responsibility; there is intentionally no public self-service elevation endpoint
-- the exact Phase 10 head has not passed the mandatory runtime/Windows gate because no runner is currently executing steps
+- support impersonation. It requires a separately designed reason + TTL + visible banner + audit model before it may exist.
 
 ### Cross-cutting platform: §§52–90
 
-**Implemented / strong foundation**
+Implemented / strong foundation:
 
-- structured API error envelope with requestId
-- domain error codes
-- request IDs
-- durable job/payment/webhook/notification identities
-- idempotency for sync/trial/payments/subscription changes/notifications
-- DB concurrency controls / unique constraints / advisory locks / delivery fencing
-- workspace-scoped data isolation
-- `/v1` API versioning
-- backend authorization
-- bootstrap aggregation
-- rate limiting for auth/payment/tracking
-- sync and notification retry models
-- `GET /health`
+- structured API error envelope + requestId;
+- domain error codes;
+- durable job/payment/webhook/notification identities;
+- idempotency for critical operations;
+- DB constraints, advisory locks and lease fencing;
+- workspace data ownership;
+- `/v1` API versioning;
+- backend authorization;
+- bootstrap aggregation;
+- auth/payment/tracking rate limiting;
+- sync and notification retry models;
+- `GET /health`;
+- Phase 12 backup/restore, load-smoke, tenant-isolation and security review gates.
 
-**Partial**
+Partial / architectural debt:
 
-- observability is correlation-friendly but not a complete tracing/metrics platform
-- global state machine is distributed across Auth/Bootstrap/Onboarding/Billing rather than represented by one explicit domain machine
-- API remains too concentrated in `apps/api/src/app.ts`; package boundaries are good, route composition is not
-- audit and Admin UI exist; API route composition is still concentrated in `apps/api/src/app.ts` and should be split by domain after the stacked runtime gate
-- soft-delete status exists for workspace, but Delete Workspace workflow is not implemented
-- health is a single endpoint, not Blueprint `/health/live` + `/health/ready` dependency diagnostics
-- user-facing empty/loading/background states exist in places, but have not received a Blueprint-wide acceptance pass
+- observability is correlation-friendly but not a complete tracing/metrics platform;
+- global product state remains distributed across domain modules rather than one explicit machine;
+- `apps/api/src/app.ts` remains too concentrated;
+- Delete Workspace + reauthentication workflow is not implemented;
+- health is not yet split into `/health/live` + `/health/ready` dependency diagnostics;
+- full product-wide loading/empty/background-state acceptance is still pending.
 
-**Not started**
+Not started / deferred beyond current Blueprint implementation stack:
 
-- dedicated internal domain event system / outbox
-- data-retention workflow
-- Delete Workspace + reauthentication workflow
-- Feature Flags
-- staged feature rollout
-- complete product analytics event taxonomy/funnel instrumentation
-- Desktop version check `/app-config`
-- maintenance mode
+- general domain event/outbox system;
+- data-retention workflow;
+- Feature Flags and staged rollout infrastructure;
+- complete product analytics event taxonomy/funnel instrumentation;
+- Desktop `/app-config` version check;
+- maintenance mode.
 
-## 4. Orphaned Blueprint scope that is not cleanly assigned by Implementation Phases 1–12
+## 4. Migration lineage
 
-The Blueprint implementation-phase list does not explicitly schedule all earlier sections.
+Canonical migration line:
 
-The following scope must not disappear between the stacked phases:
+- `0017_subscription_change_requests`
+- `0018_account_settings`
+- `0019_platform_admin_role`
+- `0020_notifications`
+- `0021_desktop_auth_pkce`
 
-- §41 Profile
-- §42 Security settings
-- §43 Company Settings
-- §45 Desktop Auth / PKCE
+Phase 8's historical duplicate `0017` branches were reconciled on `feat/product-logic-phase-8-unified`.
 
-Recommended ownership:
+Current blocker: `0021_desktop_auth_pkce.sql` and journal entry exist, but `packages/db/migrations/meta/0021_snapshot.json` is missing. `tooling/ci/repository.test.mjs` now enforces journal ↔ SQL ↔ snapshot parity and will fail closed until the canonical Drizzle snapshot is generated.
 
-- Desktop PKCE closes the remaining Phase 1 identity compatibility gap.
-- Profile + Security + Company settings remain owned by unified Phase 8 and must stay intact through later stacked phases.
+The snapshot must be produced by the repository's canonical Drizzle toolchain. Do not fabricate it manually.
 
-## 5. Architecture debt that must be cleaned before release
+## 5. Phase 12 hardening evidence
 
-### A. Phase 8 reconciliation
+Implemented executable gates / acceptance coverage:
 
-Billing UI and Account Settings evolved independently. Their unique work is reconciled on `feat/product-logic-phase-8-unified`.
+- security/resilience threat-control audit;
+- cross-tenant negative API matrix;
+- payment failure and webhook replay suites;
+- real-PostgreSQL race suite hooks;
+- sync/team/notification/Desktop-auth concurrency protections;
+- connector failure/auth-expiry coverage;
+- PostgreSQL `pg_dump` → fresh DB → `pg_restore` verification;
+- authenticated HTTP load smoke with concurrency + p95 threshold;
+- repository migration metadata parity check;
+- Desktop PKCE API + DB race acceptance;
+- Rust fmt/clippy/test gate;
+- Desktop/tracking build + secret-pattern scan.
 
-The replacement contains Phase 7 final, Billing Center/plan changes, Profile/Security/Company backend, Team invitation backend foundation, and one linear migration chain. It remains gate-blocked until a real runner executes the mandatory checks.
+Runtime evidence status:
 
-### B. Migration lineage
+- no complete exact-head gate has executed;
+- Actions run #1536 on commit `54770cc1d507115a878adb3369d410c0e398f7ee` created both expected jobs but both completed with `steps=[]`, `runner_id=0`, and no runner name;
+- therefore no migration, repository check, format, lint, typecheck, unit/integration, API-flow, load, build or Rust command actually ran in that workflow.
 
-Two divergent Phase 8 tracks both introduced an `0017` migration:
+See `docs/security/phase-12-hardening-audit.md` for the detailed threat/control ledger.
 
-- Billing UI: `0017_subscription_change_requests.sql`
-- Account Settings: `0017_account_settings.sql`
+## 6. Architecture debt before release
 
-Resolved on unified Phase 8 as `0017_subscription_change_requests` → `0018_account_settings`. Phase 10 owns `0019_platform_admin_role`; Phase 11 owns `0020_notifications`. Journal tags and snapshot ancestry are expected to remain linear through 0020. Runtime migration execution on fresh PGlite and real PostgreSQL is still mandatory.
+### A. API route composition
 
-### C. Duplicate ADR numbering
+Do not rewrite the backend during release hardening. After the stacked runtime gate, split `apps/api/src/app.ts` registration by domain while preserving package/service boundaries:
 
-Two ADR-020 files existed on Billing UI reconciled. The duplicate `ADR-020-billing-ui-authority.md` is removed on the architecture-reconciliation branch. The canonical decision is:
+- auth;
+- account;
+- workspace;
+- onboarding;
+- billing;
+- integrations;
+- analytics;
+- team;
+- notifications;
+- admin.
 
-- `ADR-020-billing-center-and-subscription-changes.md`
+Desktop PKCE routes are already isolated in `apps/api/src/desktop-auth.ts` and are a useful pattern for later extraction.
 
-### D. Canonical Phase 9–11 stack
+### B. Provider acceptance
 
-`feat/product-logic-phase-9-team` remains a stale historical source and must not receive new work.
+Static/provider-neutral code does not replace real provider acceptance. Before production launch:
 
-The canonical product stack is now `feat/product-logic-phase-8-unified` → `feat/product-logic-phase-9-team-reconciled` → `feat/product-logic-phase-10-admin` → `feat/product-logic-phase-11-notifications-reconciled`. Phase 11 is a strict descendant of Phase 10.
+- transactional email must be accepted against the real configured provider;
+- the payment provider must pass sandbox/production-contract acceptance once intentionally enabled;
+- webhook delivery/replay must be verified against actual provider semantics.
 
-### E. API route composition
+### C. Operational release controls
 
-Domain/package ownership is reasonably modular, but `apps/api/src/app.ts` has become a large route/composition file.
+Before production-ready status:
 
-Do not rewrite the backend during hardening. After the stacked runtime gate, extract route registration by domain while preserving existing service/package boundaries:
+- define production backup schedule, retention, off-host storage, encryption, RPO/RTO and restore-drill owner;
+- run capacity tests against representative staging data, not only deterministic CI smoke;
+- execute Windows NSIS release build and smoke the actual signed/release artifact.
 
-- auth
-- account
-- workspace
-- onboarding
-- billing
-- integrations
-- analytics
-- team
-- notifications
-- admin
+## 7. Immediate reconciliation order
 
-### F. Runtime validation debt
+1. Keep PR #24 / `feat/product-logic-phase-12-hardening` as the canonical Blueprint v1 head.
+2. Generate canonical `0021_snapshot.json` with the repository Drizzle toolchain so journal ↔ SQL ↔ snapshot parity is restored.
+3. Restore GitHub Actions runner execution; a zero-step job is a failed gate and must never be treated as test evidence.
+4. Execute the exact-head repository/deploy-contract, format, lint, typecheck and migration gates.
+5. Execute fresh migrations `0001 -> 0021` on PGlite and real PostgreSQL.
+6. Execute full unit/integration suites, real-PG races and explicit Blueprint API flow including Desktop PKCE + tenant isolation.
+7. Execute backup/restore, authenticated load smoke and connector contracts.
+8. Execute Desktop/tracking builds, Rust fmt/clippy/tests and Windows NSIS release gate.
+9. Fix every real runtime/type/test/build failure on the canonical head and rerun until green.
+10. Perform real provider and production/staging acceptance; only then consider the stacked v1 line production-ready and merge in order.
 
-The stacked Phase PRs remain draft because the mandatory exact-head runtime gate has not produced complete executable evidence. PR #23 currently has no associated GitHub Actions workflow run on its exact head.
-
-No phase should be called production-ready until a real runner executes the repository validation gate.
-
-## 6. Immediate reconciliation order
-
-1. Keep `feat/product-logic-phase-8-unified` as the clean canonical Phase 8 head.
-2. Keep `feat/product-logic-phase-9-team-reconciled`, `feat/product-logic-phase-10-admin` and `feat/product-logic-phase-11-notifications-reconciled` as the canonical stacked Team → Admin → Notifications line.
-3. Do not merge any stacked phase while the runner gate is absent, skipped, zero-step or red.
-4. Restore/trigger a working runner and execute the mandatory gate on the exact Phase 11 candidate: fresh migrations `0001 -> 0020` on PGlite and real PostgreSQL; format/lint/typecheck; unit/integration; explicit API flow; connector contracts; Desktop/tracking builds; Rust fmt/clippy/tests; Windows NSIS release.
-5. Fix every runtime/type/test failure on the canonical head and rerun until green; static review alone is not release evidence.
-6. Start Phase 12 Hardening only from the canonical Phase 11 head and treat existing tests as evidence to inventory, not as proof that the Phase 12 checklist is complete.
-7. Phase 12 must close security audit, tenant isolation, payment failure, webhook replay, concurrency, integration-failure, access-control, backup/restore, load and final release-gate evidence.
-
-## 7. Definition of DONE for future phases
+## 8. Definition of DONE
 
 A phase is DONE only when all are true:
 
@@ -459,9 +420,9 @@ A phase is DONE only when all are true:
 6. Desktop/Web UI does not duplicate backend business logic.
 7. Backend authorization/entitlement checks exist.
 8. Concurrency/idempotency edge cases are tested.
-9. ADR exists for any Blueprint deviation.
-10. This status ledger is updated.
+9. ADR exists for any material Blueprint deviation.
+10. This status ledger is current.
 11. Static audit is clean.
-12. Real runtime/CI gate has executed successfully.
+12. Real runtime/CI gate has executed successfully on the exact candidate.
 
-Until item 12 is true, status is **IMPLEMENTED / STATIC**, never production-ready.
+Until all twelve are true, the final Blueprint v1 stack is **not production-ready**.

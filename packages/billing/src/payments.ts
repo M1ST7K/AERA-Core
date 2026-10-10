@@ -33,6 +33,7 @@ export interface PaymentRepository {
     workspaceId: string,
     idempotencyKey: string,
   ): Promise<CheckoutAttempt | null>
+  getPendingCheckoutAttempt(workspaceId: string): Promise<CheckoutAttempt | null>
   listPayments(workspaceId: string): Promise<Payment[]>
   getPaymentByProviderId(provider: string, providerPaymentId: string): Promise<Payment | null>
   savePayment(payment: Payment): Promise<void>
@@ -79,7 +80,8 @@ export class PaymentConflictError extends Error {
       | 'SUBSCRIPTION_CHANGE_MISMATCH'
       | 'SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT'
       | 'SUBSCRIPTION_CHANGE_NOT_ALLOWED'
-      | 'SUBSCRIPTION_CHANGE_NOOP',
+      | 'SUBSCRIPTION_CHANGE_NOOP'
+      | 'WORKSPACE_INACTIVE',
   ) {
     super(code)
     this.name = 'PaymentConflictError'
@@ -355,6 +357,11 @@ export class PaymentService {
     return checkoutResult(attempt)
   }
 
+  async pendingCheckout(workspaceId: string): Promise<CheckoutResult | null> {
+    const attempt = await this.repo.getPendingCheckoutAttempt(workspaceId)
+    return attempt ? checkoutResult(attempt) : null
+  }
+
   async paymentHistory(workspaceId: string): Promise<Payment[]> {
     return this.repo.listPayments(workspaceId)
   }
@@ -544,13 +551,30 @@ export class PaymentService {
     if (!current?.providerSubscriptionId || current.status !== 'ACTIVE')
       throw new PaymentConflictError('PROVIDER_SUBSCRIPTION_MISMATCH')
     if (!current.cancelAtPeriodEnd) return current
-    await this.provider.resumeSubscription(current.providerSubscriptionId)
-    return this.billing.updateSubscriptionLifecycle({
+
+    // Persist the enabling transition first. PostgreSQL serializes this write against the
+    // workspace lifecycle row, so once deletion has fenced the workspace the provider is never
+    // resumed. If this write wins first, deletion sees cancelAtPeriodEnd=false and refuses.
+    const resumed = await this.billing.updateSubscriptionLifecycle({
       workspaceId,
       status: 'ACTIVE',
       cancelAtPeriodEnd: false,
       at,
     })
+    try {
+      await this.provider.resumeSubscription(current.providerSubscriptionId)
+      return resumed
+    } catch (error) {
+      // Provider failed after the local reservation. Restore the last provider-confirmed safe
+      // state; tightening cancellation remains allowed while a deletion fence is active.
+      await this.billing.updateSubscriptionLifecycle({
+        workspaceId,
+        status: 'ACTIVE',
+        cancelAtPeriodEnd: true,
+        at,
+      })
+      throw error
+    }
   }
 
   async handleWebhook(
@@ -1110,6 +1134,16 @@ export function memoryPaymentRepository(): PaymentRepository {
       const id = checkoutKeys.get(`${workspaceId}:${idempotencyKey}`)
       const attempt = id ? checkouts.get(id) : undefined
       return attempt ? structuredClone(attempt) : null
+    },
+    async getPendingCheckoutAttempt(workspaceId) {
+      const pending = [...checkouts.values()]
+        .filter(
+          (attempt) =>
+            attempt.workspaceId === workspaceId &&
+            (attempt.status === 'CREATED' || attempt.status === 'PROVIDER_PENDING'),
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+      return pending ? structuredClone(pending) : null
     },
     async listPayments(workspaceId) {
       return [...payments.values()]
