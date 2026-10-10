@@ -56,6 +56,10 @@ export const METRIC_LABELS: Partial<Record<MetricKey, string>> = {
   cancellation_rate: 'Доля отмен',
   outcome_attribution_coverage: 'Доля сделок с известным источником',
   revenue_attribution_coverage: 'Доля выручки с известным источником',
+  ad_spend: 'Расход на рекламу',
+  cost_per_lead: 'Стоимость обращения',
+  cac: 'Стоимость привлечения клиента',
+  romi: 'ROMI',
 }
 
 const METRIC_LABELS_EN: Partial<Record<MetricKey, string>> = {
@@ -82,6 +86,10 @@ const METRIC_LABELS_EN: Partial<Record<MetricKey, string>> = {
   cancellation_rate: 'Cancellation rate',
   outcome_attribution_coverage: 'Deals with a known source',
   revenue_attribution_coverage: 'Revenue with a known source (share)',
+  ad_spend: 'Ad spend',
+  cost_per_lead: 'Cost per request',
+  cac: 'Customer acquisition cost',
+  romi: 'ROMI',
 }
 
 /** The metric's name for users; never the raw key. */
@@ -99,6 +107,10 @@ const HOW: Partial<Record<MetricKey, string>> = {
   cancellation_rate: 'отменённые сделки ÷ все сделки периода',
   avg_verified_revenue_per_completed: 'оплаченная выручка ÷ завершённые сделки',
   customers: 'число клиентов в источниках на конец периода',
+  ad_spend: 'расходы из подключённых рекламных кабинетов',
+  cost_per_lead: 'расход на рекламу ÷ новые обращения',
+  cac: 'расход на рекламу ÷ новые оплатившие клиенты',
+  romi: '(оплаченная выручка − расход на рекламу) ÷ расход; ожидаемая выручка не учитывается',
 }
 
 const HOW_EN: Partial<Record<MetricKey, string>> = {
@@ -112,6 +124,10 @@ const HOW_EN: Partial<Record<MetricKey, string>> = {
   cancellation_rate: 'cancelled deals ÷ all deals in the period',
   avg_verified_revenue_per_completed: 'paid revenue ÷ completed deals',
   customers: 'number of customers in the sources at the end of the period',
+  ad_spend: 'spend from the connected ad cabinets',
+  cost_per_lead: 'ad spend ÷ new requests',
+  cac: 'ad spend ÷ new paying customers',
+  romi: '(paid revenue − ad spend) ÷ spend; expected revenue is not counted',
 }
 
 const UNAVAILABLE: Record<NonNullable<MetricResult['unavailableReason']>, string> = {
@@ -473,6 +489,8 @@ const LOWER_IS_BETTER: ReadonlySet<MetricKey> = new Set([
   'cancelled_outcomes',
   'lost_outcomes',
   'refunded_revenue',
+  'cost_per_lead',
+  'cac',
 ])
 
 export type PresentedMetric = {
@@ -556,6 +574,32 @@ export function presentInsight(
   }
 }
 
+/**
+ * One line about advertising when a spend source delivers spend: spend and cost per request,
+ * each with its change. Nothing at all when spend is unknown (no ad cabinet connected).
+ */
+export function adSpendLine(
+  analysis: Pick<WorkspaceAnalysis, 'current' | 'comparison'>,
+  lang: Lang = 'ru',
+): string | null {
+  const spend = analysis.current.metrics.ad_spend
+  if (spend.value === null) return null
+  const part = (key: 'ad_spend' | 'cost_per_lead', label: string) => {
+    const metric = analysis.current.metrics[key]
+    const change = formatChange(metric, analysis.comparison.metrics[key], lang)
+    return `${label} <b>${escapeHtml(formatValue(metric, lang))}</b>${change ? ` (${escapeHtml(change)})` : ''}`
+  }
+  return [
+    `${pick(lang, 'Реклама', 'Ads')}: ${part('ad_spend', pick(lang, 'расход', 'spend'))}`,
+    part('cost_per_lead', pick(lang, 'обращение', 'per request')),
+  ].join(' · ')
+}
+
+/** Ad metrics added to the Mini App numbers when spend is known; none otherwise. */
+export function adKpis(analysis: Pick<WorkspaceAnalysis, 'current'>): MetricKey[] {
+  return analysis.current.metrics.ad_spend.value === null ? [] : ['ad_spend', 'cost_per_lead']
+}
+
 export type DigestOptions = { kpis: readonly MetricKey[]; periodLabel: string }
 
 /**
@@ -579,6 +623,7 @@ export function composeDigest(
     '',
     pick(lang, '<b>Показатели</b>', '<b>Numbers</b>'),
     ...options.kpis.map((key) => metricLine(key, analysis, lang)),
+    ...[adSpendLine(analysis, lang)].filter((line): line is string => line !== null),
     '',
     dataStateLine(analysis.connections, analysis.insights, lang),
     '',

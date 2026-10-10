@@ -25,6 +25,7 @@ import {
   periodLabel,
   presentInsight,
   presentMetric,
+  adKpis,
   questionHelp,
   topInsights,
   windowFor,
@@ -288,7 +289,9 @@ async function dashboardPayload(
     },
     period: { days: analysed, requested, label: periodLabel(analysed, lang) },
     windows: offered,
-    kpis: selectHomeKpis(analysis.connections).map((key) => presentMetric(key, analysis, lang)),
+    kpis: [...selectHomeKpis(analysis.connections), ...adKpis(analysis)].map((key) =>
+      presentMetric(key, analysis, lang),
+    ),
     insights,
     dataState: dataState(analysis.connections, analysis.insights, openIssues, lang),
     connections: analysis.connections

@@ -3,6 +3,8 @@ import { analyzeWorkspace, defaultPeriods, selectHomeKpis } from '@aera/semantic
 import { beforeAll, describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 import {
+  adKpis,
+  adSpendLine,
   answerChanges,
   answerMetric,
   composeDigest,
@@ -525,5 +527,62 @@ describe('telegram: English answers, digests and alerts', () => {
       detail: 'Now 1,200 ₽, was 1,500 ₽',
       severityLabel: expect.not.stringMatching(CYRILLIC),
     })
+  })
+})
+
+describe('telegram: ad spend line (ADR-018)', () => {
+  const options = { kpis: selectHomeKpis([]), periodLabel: '30 дней' }
+  const withSpend = (spend: number | null, previous: number | null, cpl: number | null) => {
+    const metric = (key: 'ad_spend' | 'cost_per_lead', value: number | null) => ({
+      ...analysis.current.metrics[key],
+      value,
+      unit: 'money' as const,
+      currency: 'RUB',
+      trust: value === null ? ('UNAVAILABLE' as const) : ('VERIFIED' as const),
+    })
+    return {
+      ...analysis,
+      current: {
+        ...analysis.current,
+        metrics: {
+          ...analysis.current.metrics,
+          ad_spend: metric('ad_spend', spend),
+          cost_per_lead: metric('cost_per_lead', cpl),
+        },
+      },
+      comparison: {
+        ...analysis.comparison,
+        metrics: {
+          ...analysis.comparison.metrics,
+          ad_spend: metric('ad_spend', previous),
+          cost_per_lead: metric('cost_per_lead', cpl === null ? null : cpl * 2),
+        },
+      },
+    }
+  }
+
+  it('says nothing about ads when no spend source is connected', () => {
+    expect(analysis.current.metrics.ad_spend.value).toBeNull()
+    expect(adSpendLine(analysis)).toBeNull()
+    expect(composeDigest(analysis, options)).not.toMatch(/Реклама/)
+    expect(adKpis(analysis)).toEqual([])
+  })
+
+  it('shows spend and cost per request with their change, money divided by 100', () => {
+    const a = withSpend(1_200_000, 1_000_000, 600_000)
+    expect(adSpendLine(a)?.replace(/[\u00a0\u202f]/g, ' ')).toBe(
+      'Реклама: расход <b>12 000 ₽</b> (+20%) · обращение <b>6 000 ₽</b> (−50%)',
+    )
+    expect(adSpendLine(a, 'en')).toBe(
+      'Ads: spend <b>12,000 ₽</b> (+20%) · per request <b>6,000 ₽</b> (−50%)',
+    )
+    expect(composeDigest(a, options)).toContain('Реклама: расход')
+    expect(adKpis(a)).toEqual(['ad_spend', 'cost_per_lead'])
+  })
+
+  it('keeps an unknown cost per request as —, never 0', () => {
+    expect(adSpendLine(withSpend(50_000, null, null))?.replace(/[\u00a0\u202f]/g, ' ')).toBe(
+      'Реклама: расход <b>500 ₽</b> · обращение <b>—</b>',
+    )
   })
 })
