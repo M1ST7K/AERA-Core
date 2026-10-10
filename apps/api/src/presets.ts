@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import {
   createGenericWebhookConnector,
+  GENERIC_ENTITY_TYPES,
+  GENERIC_WEBHOOK_KEY,
   type GenericEntityType,
 } from '@aera/connector-generic-webhook'
 import {
@@ -12,9 +14,10 @@ import {
   presetById,
   isOAuthOnly,
   publicPreset,
+  readPresetValues,
   type IntegratorPreset,
+  type NativePreset,
   type Preset,
-  type WebhookPreset,
 } from '@aera/connector-presets'
 import { DraftError, validateRestDraft } from '@aera/connector-rest'
 import { isConnectorError } from '@aera/connector-sdk'
@@ -23,7 +26,12 @@ import type {
   ConnectorPresetDto,
   ConnectorPresetsDto,
 } from '@aera/contracts'
-import { EntitlementError, type ConnectionCategory } from '@aera/domain'
+import {
+  EntitlementError,
+  MAPPABLE_STATES,
+  type ConnectionCategory,
+  type OutcomeState,
+} from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { activateAmoSource, type AmoRouteDeps } from './amocrm'
@@ -63,27 +71,65 @@ function valuesOf(body: Record<string, unknown>): Record<string, unknown> {
   return values as Record<string, unknown>
 }
 
-async function createIntegratorSource(
+type WebhookStatusMaps = Partial<Record<string, Record<string, OutcomeState>>>
+
+function canonicalStatusMaps(entityTypes: GenericEntityType[]): WebhookStatusMaps {
+  const result: WebhookStatusMaps = {}
+  for (const type of entityTypes) {
+    const states = MAPPABLE_STATES[type]
+    if (!states) continue
+    result[type] = Object.fromEntries(states.map((state) => [state, state])) as Record<
+      string,
+      OutcomeState
+    >
+  }
+  return result
+}
+
+function mergedStatusMaps(
+  entityTypes: GenericEntityType[],
+  configured: WebhookStatusMaps | undefined,
+): WebhookStatusMaps {
+  const result = canonicalStatusMaps(entityTypes)
+  for (const [type, statuses] of Object.entries(configured ?? {}))
+    result[type] = { ...(result[type] ?? {}), ...statuses }
+  return result
+}
+
+async function createWebhookSource(
   repo: WorkspaceRepository,
   deps: PresetRouteDeps,
-  preset: IntegratorPreset | WebhookPreset,
-  displayName: string,
-  actorId: string,
+  input: {
+    preset: Preset
+    entityTypes: GenericEntityType[]
+    statusMaps?: WebhookStatusMaps | undefined
+    /** Some event maps advertising spend (an ad cabinet through an integration platform). */
+    adSpend?: boolean
+    displayName: string
+    actorId: string
+  },
 ): Promise<ActivatedPresetSourceDto> {
-  const entityTypes = [...new Set(preset.events.map((e) => e.entityType))] as GenericEntityType[]
   // Shown once in the response; afterwards it exists only encrypted in the vault.
   const secret = randomBytes(32).toString('base64url')
   let connection
   try {
     connection = await deps.runtime.addConnection(repo, {
-      connector: createGenericWebhookConnector({ entityTypes, verification: 'token' }),
-      displayName,
-      accountDescriptor: preset.name,
-      category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
+      connector: createGenericWebhookConnector({
+        entityTypes: input.entityTypes,
+        verification: 'token',
+        adSpend: input.adSpend === true,
+      }),
+      kind: 'auxiliary',
+      displayName: input.displayName,
+      accountDescriptor: input.preset.name,
+      category: CONNECTION_CATEGORY[input.preset.category] as ConnectionCategory,
       credentials: { webhookSecret: secret },
-      actorId,
-      config: { verification: 'token', template: preset.id },
-      mapping: { statusMaps: preset.statusMaps ?? {}, requiredFields: [] },
+      actorId: input.actorId,
+      config: { verification: 'token', template: input.preset.id, entityTypes: input.entityTypes },
+      mapping: {
+        statusMaps: mergedStatusMaps(input.entityTypes, input.statusMaps),
+        requiredFields: [],
+      },
     })
   } catch (error) {
     if (error instanceof EntitlementError)
@@ -101,6 +147,63 @@ async function createIntegratorSource(
       secret,
     },
   }
+}
+
+async function createIntegratorSource(
+  repo: WorkspaceRepository,
+  deps: PresetRouteDeps,
+  preset: IntegratorPreset,
+  displayName: string,
+  actorId: string,
+): Promise<ActivatedPresetSourceDto> {
+  const entityTypes = [...new Set(preset.events.map((e) => e.entityType))] as GenericEntityType[]
+  return createWebhookSource(repo, deps, {
+    preset,
+    entityTypes,
+    statusMaps: preset.statusMaps,
+    // Spend is claimed only for ad cabinets whose route exports spend (ADR-018); analytics or
+    // listing statistics never make spend look like a known 0.
+    adSpend:
+      preset.category === 'advertising' &&
+      preset.events.some(
+        (e) =>
+          e.entityType === 'marketing_performance' &&
+          (e.fields.spend !== undefined || e.fields.spend_minor !== undefined),
+      ),
+    displayName,
+    actorId,
+  })
+}
+
+async function createNativeWebhookSource(
+  repo: WorkspaceRepository,
+  deps: PresetRouteDeps,
+  preset: NativePreset,
+  displayName: string,
+  actorId: string,
+  rawValues: Record<string, unknown>,
+): Promise<ActivatedPresetSourceDto> {
+  let values: Record<string, string>
+  try {
+    values = readPresetValues(preset, rawValues).values
+  } catch (error) {
+    return presetErrorFields(error)
+  }
+  const allowed = new Set(preset.entityTypes ?? GENERIC_ENTITY_TYPES)
+  const entityTypes = (values['entityTypes'] ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value): value is GenericEntityType => allowed.has(value as GenericEntityType))
+  if (entityTypes.length === 0)
+    throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', {
+      entityTypes: 'REQUIRED',
+    })
+  return createWebhookSource(repo, deps, {
+    preset,
+    entityTypes: [...new Set(entityTypes)],
+    displayName,
+    actorId,
+  })
 }
 
 /**
@@ -133,14 +236,21 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
     const displayName = displayNameOf(body, preset)
     const actorId = c.get('userId')
 
-    if (preset.method === 'integrator' || preset.method === 'webhook')
+    if (preset.method === 'integrator')
       return c.json<ActivatedPresetSourceDto>(
         await createIntegratorSource(repo, deps, preset, displayName, actorId),
         201,
       )
 
-    const values = valuesOf(body)
     if (preset.method === 'native') {
+      if (preset.connectorKey === GENERIC_WEBHOOK_KEY)
+        return c.json<ActivatedPresetSourceDto>(
+          await createNativeWebhookSource(repo, deps, preset, displayName, actorId, valuesOf(body)),
+          201,
+        )
+      if (preset.connectorKey !== 'amocrm')
+        throw new HttpError(500, 'PRESET_INVALID', 'errors.presetInvalid')
+      const values = valuesOf(body)
       const activated = await activateAmoSource(
         repo,
         deps,
@@ -153,6 +263,7 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
     // OAuth-only systems have no key to paste: they connect through /sources/oauth/:provider.
     if (isOAuthOnly(preset))
       throw new HttpError(409, 'OAUTH_REQUIRED', 'errors.oauthRequired', { provider: preset.id })
+    const values = valuesOf(body)
     const transport = deps.restTransport ? { transport: deps.restTransport } : {}
     const input = await discoverPresetValues(preset, values, {
       policy: deps.restEgress,

@@ -23,7 +23,7 @@ export const PRESET_CATEGORIES = [
 ] as const
 export type PresetCategory = (typeof PRESET_CATEGORIES)[number]
 export type PresetRegion = 'ru' | 'global'
-export type PresetMethod = 'native' | 'api' | 'integrator' | 'webhook'
+export type PresetMethod = 'native' | 'api' | 'integrator'
 export type Integrator = 'albato' | 'make' | 'zapier' | 'apix-drive'
 
 export type Localized = { ru: string; en: string }
@@ -78,7 +78,12 @@ type PresetBase = {
   keySteps?: Localized
 }
 
-export type NativePreset = PresetBase & { method: 'native'; connectorKey: string }
+export type NativePreset = PresetBase & {
+  method: 'native'
+  connectorKey: string
+  /** Required by provider-neutral native connectors such as the AERA Generic Webhook. */
+  entityTypes?: GenericEntityType[]
+}
 
 export type ApiPreset = PresetBase & {
   method: 'api'
@@ -106,7 +111,12 @@ export type ApiPreset = PresetBase & {
 /** Where a canonical event field comes from in the record the integration platform delivers. */
 export type WebhookEventMapping = {
   entityType: GenericEntityType
-  /** The platform trigger to choose, e.g. "Updated opportunity". */
+  /**
+   * `trigger` starts the automation from a provider event; `action` is a provider read/report
+   * executed after a schedule trigger. Omitted keeps the legacy trigger behaviour.
+   */
+  sourceKind?: 'trigger' | 'action'
+  /** The platform trigger/action to choose, e.g. "Updated opportunity" or "Get ad report". */
   trigger: Localized
   externalId: string
   /** Paths joined with ':' — a change of any of them is a new event. */
@@ -124,11 +134,25 @@ export type WebhookEventMapping = {
       | 'outcome_id'
       | 'confirmed'
       | 'direction'
-      | 'aera_lead_id',
+      | 'aera_lead_id'
+      | 'event_type'
+      | 'period_start'
+      | 'period_end'
+      | 'campaign_id'
+      | 'campaign_name'
+      | 'ad_group_id'
+      | 'ad_id'
+      | 'impressions'
+      | 'clicks'
+      | 'spend'
+      | 'spend_minor'
+      | 'conversions'
+      | 'conversion_value'
+      | 'conversion_value_minor',
       string
     >
   >
-  /** Constant fields, e.g. `{ outcome_type: 'opportunity' }` or a fixed currency. */
+  /** Constant fields, e.g. `{ outcome_type: 'opportunity' }` or `{ event_type: 'email_open' }`. */
   constants?: Record<string, string | boolean>
 }
 
@@ -141,19 +165,7 @@ export type IntegratorPreset = PresetBase & {
   statusMaps?: StatusMaps
 }
 
-/**
- * A system that can POST its own JSON to a URL: the customer points it at the AERA webhook
- * directly, with the body in AERA Generic Event form (token-verified, ADR-016).
- */
-export type WebhookPreset = PresetBase & {
-  method: 'webhook'
-  /** What the customer configures in the sending system. */
-  reason: Localized
-  events: WebhookEventMapping[]
-  statusMaps?: StatusMaps
-}
-
-export type Preset = NativePreset | ApiPreset | IntegratorPreset | WebhookPreset
+export type Preset = NativePreset | ApiPreset | IntegratorPreset
 
 export const CONNECTION_CATEGORY = {
   crm: 'crm',

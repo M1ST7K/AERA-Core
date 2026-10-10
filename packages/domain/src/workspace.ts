@@ -71,8 +71,8 @@ export function roleAllows(actual: WorkspaceRole, required: WorkspaceRole): bool
 export type ConnectionKind = 'business' | 'auxiliary'
 
 /**
- * Capabilities that make a source a business system. A source declaring none of them (for
- * example an ad platform that only reports spend) is auxiliary and never takes a slot.
+ * Capabilities that make a source a business system. A source declaring none of them (an ad
+ * cabinet or another marketing-facts source, web analytics) is auxiliary and never takes a slot.
  */
 const BUSINESS_CAPABILITIES = [
   'customers',
@@ -90,7 +90,9 @@ const BUSINESS_CAPABILITIES = [
 
 export function connectionKindFor(capabilities: ConnectorCapabilities): ConnectionKind {
   const business = BUSINESS_CAPABILITIES.some((key) => capabilities[key])
-  return !business && (capabilities.adSpend || capabilities.webSessions) ? 'auxiliary' : 'business'
+  const auxiliary =
+    capabilities.adSpend || capabilities.marketingPerformance || capabilities.webSessions
+  return !business && auxiliary ? 'auxiliary' : 'business'
 }
 
 export const CONNECTION_STATUSES = [

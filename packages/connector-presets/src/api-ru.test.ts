@@ -1042,7 +1042,7 @@ const RU_FIXTURES: Record<string, Fixture> = {
       {
         resource: 'campaign_days',
         id: `${d('01')}:10002`,
-        type: 'ad_spend',
+        type: 'marketing_performance',
         amountMinor: 9_020,
         currency: 'RUB',
         campaign: '10002',
@@ -1051,7 +1051,7 @@ const RU_FIXTURES: Record<string, Fixture> = {
       {
         resource: 'campaign_days',
         id: `${d('01')}:10007`,
-        type: 'ad_spend',
+        type: 'marketing_performance',
         amountMinor: 149_650,
         campaign: '10007',
       },
@@ -1107,14 +1107,24 @@ const RU_FIXTURES: Record<string, Fixture> = {
       {
         resource: 'campaign_days',
         id: `857683:${d('10')}`,
-        type: 'ad_spend',
+        type: 'marketing_performance',
         amountMinor: 2_332_892,
         currency: 'RUB',
         campaign: '857683',
         occurredAt: '2026-09-10T00:00:00.000Z',
       },
-      { resource: 'campaign_days', id: `857690:${d('10')}`, type: 'ad_spend', amountMinor: 0 },
-      { resource: 'campaign_days', id: `857683:${d('11')}`, type: 'ad_spend', amountMinor: 15_050 },
+      {
+        resource: 'campaign_days',
+        id: `857690:${d('10')}`,
+        type: 'marketing_performance',
+        amountMinor: 0,
+      },
+      {
+        resource: 'campaign_days',
+        id: `857683:${d('11')}`,
+        type: 'marketing_performance',
+        amountMinor: 15_050,
+      },
     ],
     auth: (r) => {
       expect(r.url.origin + r.url.pathname).toBe(

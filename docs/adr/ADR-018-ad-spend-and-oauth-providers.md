@@ -12,13 +12,17 @@ simply, through OAuth applications.
 
 ## Decision
 
-- **Canonical `ad_spend`.** One record per day × campaign: the platform's campaign id and
-  name, cost (integer minor units + currency, stored in the existing amount columns),
-  impressions, clicks and, when the customer declares them, the UTM values the campaign's links
-  carry. Capability `adSpend`, connection category `advertising`. No schema change.
-- **Auxiliary.** `connectionKindFor(capabilities)`: a source with `adSpend` and no business
-  entity capability is auxiliary and never takes one of the 1–3 business slots (ADR-004). REST
-  activation and the OAuth start use it.
+- **Spend on `marketing_performance`.** Ad cost uses the existing `marketing_performance`
+  canonical fact (one row per day × campaign from direct ad APIs: `periodStart`/`periodEnd`,
+  `campaignId`/`campaignName`, `spend` in integer minor units + currency, impressions, clicks)
+  instead of a second spend type. It gains an optional `utm` the customer declares for the
+  campaign's links. A new capability `adSpend` says a source's marketing facts carry spend: REST
+  sources declare it when the mapping maps a cost, integration-platform sources only for ad
+  cabinets whose route exports spend. Email or analytics events never make spend look like a
+  known 0. Connection category `advertising`. No schema change.
+- **Auxiliary.** `connectionKindFor(capabilities)`: a source with `adSpend` or
+  `marketingPerformance` and no business entity capability is auxiliary and never takes one of
+  the 1–3 business slots (ADR-004). REST activation and the OAuth start use it.
 - **Metrics.** `ad_spend` (VERIFIED), `cost_per_lead` = spend / new intents, `cac` = spend /
   customers whose first verified payment is in the period, `romi` = (verified paid − spend) /
   spend (all DERIVED). Spend has no `RevenueType`; ROMI never uses expected or committed
@@ -28,7 +32,7 @@ simply, through OAuth applications.
   campaign when its first deterministic touch carried that campaign's declared `utm_campaign`
   (and `utm_source` when declared) and exactly one campaign claims that value. Otherwise the
   campaign's revenue and ROMI are `null`; the workspace total remains.
-- **REST connector** (still provider-neutral): `ad_spend` mappings, composite external ids
+- **REST connector** (still provider-neutral): `marketing_performance` mappings (campaign, cost, counters, declared UTM), composite external ids
   (`idSuffixPaths`), bounded TSV reports (`responseFormat: 'tsv'`, header row, ≤ 10 000 rows,
   ≤ 64 columns, ragged rows rejected), "report not ready" statuses reported as a rate limit with
   the provider's delay (`retryOn`), a `daily` window for APIs that return totals per requested
@@ -44,10 +48,12 @@ simply, through OAuth applications.
   the preset on `oauth2` like any REST source. `GET /v1/oauth/providers` lists every provider with
   `configured`, `needsPortal` and the input keys (`fields`) the site collects. Refresh may be a
   form POST; a provider that does not rotate refresh tokens (Google) keeps the stored one.
-- **Presets.** A preset with `oauth` and no secret field is OAuth-only: creating it with a key
-  answers `409 OAUTH_REQUIRED`. Where a self-serve token exists (Yandex Direct) the key preset
-  stays as the fallback. A `webhook` method covers systems that post their own JSON to the AERA
-  webhook (`any-webhook`).
+- **Presets.** Direct presets `yandex-direct`, `vk-ads`, `google-ads`, `meta-ads` and
+  `google-analytics` sit next to the integration-platform routes (`yandex_direct`, `vk_ads`, …)
+  of the required-systems audit, which keep working while the AERA applications are not
+  registered. A preset with `oauth` and no secret field is OAuth-only: creating it with a key
+  answers `409 OAUTH_REQUIRED`. Where a self-serve token exists (Yandex Direct, Meta system user)
+  the key preset is the fallback. "Any system with a webhook" stays the `generic_webhook` entry.
 
 ## Consequences
 

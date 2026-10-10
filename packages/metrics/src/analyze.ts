@@ -307,7 +307,11 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     'lead_or_outcome',
   )
 
-  const spendSources = contributors((c) => c.capabilities.adSpend, 'adSpend', 'ad_spend')
+  const spendSources = contributors(
+    (c) => c.capabilities.adSpend,
+    'adSpend',
+    'marketing_performance',
+  )
 
   const sum = (values: Array<number | null>) => values.reduce<number>((s, v) => s + (v ?? 0), 0)
   const ratio = (a: number, b: number) => (b === 0 ? null : a / b)
@@ -746,8 +750,14 @@ function adSpendIn(input: AnalysisInput, period: Period) {
   let total = 0
   let mismatched = false
   for (const r of input.records) {
-    if (r.canonicalType !== 'ad_spend' || r.deleted || !isInPeriod(r.occurredAt, period)) continue
-    const cost = r.attributes.amount
+    if (
+      r.canonicalType !== 'marketing_performance' ||
+      r.deleted ||
+      !isInPeriod(r.occurredAt, period)
+    )
+      continue
+    // Marketing events without spend (e.g. email opens) are not cost rows.
+    const cost = r.attributes.spend
     if (!cost) continue
     if (cost.currency !== base) {
       mismatched = true
@@ -791,14 +801,14 @@ function buildCampaigns(
 ): CampaignRow[] {
   const rows = new Map<string, CampaignRow & { utmSource: string | null }>()
   for (const r of spendRecords) {
-    const campaignId = r.attributes.campaign?.id ?? r.source.providerEntityId
+    const campaignId = r.attributes.campaignId ?? r.source.providerEntityId
     const key = `${r.connectionId}::${campaignId}`
     let row = rows.get(key)
     if (!row) {
       row = {
         connectionId: r.connectionId,
         campaignId,
-        name: r.attributes.campaign?.name ?? null,
+        name: r.attributes.campaignName ?? null,
         spend: 0,
         impressions: null,
         clicks: null,
@@ -809,11 +819,11 @@ function buildCampaigns(
       }
       rows.set(key, row)
     }
-    row.spend += r.attributes.amount?.amountMinor ?? 0
+    row.spend += r.attributes.spend?.amountMinor ?? 0
     if (r.attributes.impressions !== undefined)
       row.impressions = (row.impressions ?? 0) + r.attributes.impressions
     if (r.attributes.clicks !== undefined) row.clicks = (row.clicks ?? 0) + r.attributes.clicks
-    if (r.attributes.campaign?.name) row.name = r.attributes.campaign.name
+    if (r.attributes.campaignName) row.name = r.attributes.campaignName
   }
   // A UTM campaign value claimed by two campaigns is ambiguous: neither gets revenue (ADR-009).
   const claims = new Map<string, number>()

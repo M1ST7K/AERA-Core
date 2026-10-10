@@ -125,7 +125,7 @@ describe('api: connector presets', () => {
     expect((await call('GET', '/connector-presets', undefined, false)).status).toBe(401)
     const ru = await call<ConnectorPresetsDto>('GET', '/connector-presets')
     expect(ru.status).toBe(200)
-    expect(ru.body.presets).toHaveLength(56)
+    expect(ru.body.presets).toHaveLength(77)
     expect(ru.body.presets.find((p) => p.id === 'vk-ads')).toMatchObject({
       category: 'advertising',
       oauth: true,
@@ -143,6 +143,9 @@ describe('api: connector presets', () => {
       secret: true,
       label: 'Код входящего вебхука',
     })
+    expect(ru.body.presets.find((p) => p.id === 'generic_webhook')?.fields).toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'entityTypes', secret: false })]),
+    )
     expect(ru.text).not.toMatch(/"(resources|fieldMaps|statusMaps|baseUrl)":/)
     const en = await call<ConnectorPresetsDto>('GET', '/connector-presets?locale=en')
     expect(en.body.presets.find((p) => p.id === 'tilda')!.instructions!.steps[0]).toMatch(/^Open/)
@@ -252,7 +255,28 @@ describe('api: connector presets', () => {
       attributes: { expectedValue: { amountMinor: 500_000, currency: 'EUR' } },
     })
     const connection = (await repo.listConnections()).find((c) => c.id === res.body.connection.id)!
-    expect(connection.config).toEqual({ verification: 'token', template: 'salesforce' })
+    expect(connection.kind).toBe('auxiliary')
+    expect(connection.config).toEqual({
+      verification: 'token',
+      template: 'salesforce',
+      entityTypes: ['opportunity'],
+    })
+  })
+
+  it('declares only selected capabilities for the native generic webhook', async () => {
+    const res = await call<ActivatedPresetSourceDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/generic_webhook`,
+      { values: { entityTypes: 'marketing_performance' } },
+    )
+    expect(res.status).toBe(201)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = (await repo.listConnections()).find((c) => c.id === res.body.connection.id)!
+    expect(connection.kind).toBe('auxiliary')
+    expect(connection.capabilities.marketingPerformance).toBe(true)
+    expect(connection.capabilities.leads).toBe(false)
+    expect(connection.capabilities.payments).toBe(false)
+    expect(connection.config).toMatchObject({ entityTypes: ['marketing_performance'] })
   })
 
   it('creates the native amoCRM connection through its own onboarding path', async () => {
@@ -284,9 +308,26 @@ describe('api: connector presets', () => {
     const spend = (await repo.listRecords()).filter((r) => r.connectionId === connection.id)
     expect(spend).toHaveLength(1)
     expect(spend[0]).toMatchObject({
-      canonicalType: 'ad_spend',
-      attributes: { amount: { amountMinor: 150_000, currency: 'RUB' }, campaign: { id: '42' } },
+      canonicalType: 'marketing_performance',
+      attributes: { spend: { amountMinor: 150_000, currency: 'RUB' }, campaignId: '42' },
     })
+  })
+
+  it('declares spend only for ad cabinets connected through an integration platform', async () => {
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const capabilitiesOf = async (presetId: string) => {
+      const res = await call<ActivatedPresetSourceDto>(
+        'POST',
+        `/workspaces/${workspaceId}/sources/presets/${presetId}`,
+        {},
+      )
+      expect(res.status, presetId).toBe(201)
+      return (await repo.getConnection(res.body.connection.id))!
+    }
+    const ads = await capabilitiesOf('google_ads')
+    expect(ads).toMatchObject({ kind: 'auxiliary', category: 'advertising' })
+    expect(ads.capabilities.adSpend).toBe(true)
+    expect((await capabilitiesOf('google_analytics_4')).capabilities.adSpend).toBe(false)
   })
 
   it('refuses a key for an OAuth-only system and points to the consent flow', async () => {

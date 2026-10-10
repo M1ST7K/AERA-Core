@@ -44,6 +44,21 @@ async function call<T>(
   return { status: response.status, body: (text ? JSON.parse(text) : null) as T }
 }
 
+async function registerAndVerify(email: string, displayName: string): Promise<AuthSessionDto> {
+  const registered = await call<AuthSessionDto>('POST', '/auth/register', {
+    body: { email, password: 'long enough password', displayName },
+  })
+  expect(registered.status).toBe(201)
+  const code = verificationCodeFromToken(delivered.get(email)!.token)!
+  const verified = await call<{ verified: boolean; email: string }>(
+    'POST',
+    '/auth/email-verification/verify',
+    { body: { email, code } },
+  )
+  expect(verified.status).toBe(200)
+  return registered.body
+}
+
 beforeAll(async () => {
   pg = await createPgliteDb()
   api = await bootstrapProductionApi(CONFIG, {
@@ -177,5 +192,68 @@ describe('email verification HTTP flow', () => {
       { body: { token } },
     )
     expect(verified.status).toBe(200)
+  })
+})
+
+describe('account session security HTTP flow', () => {
+  it('lists only active owner sessions and revokes one immediately', async () => {
+    const first = await registerAndVerify('sessions@example.com', 'Sessions')
+    const secondLogin = await call<AuthSessionDto>('POST', '/auth/login', {
+      body: { email: 'sessions@example.com', password: 'long enough password' },
+    })
+    expect(secondLogin.status).toBe(200)
+
+    const listed = await call<{
+      sessions: Array<{
+        id: string
+        client: string
+        createdAt: string
+        lastUsedAt: string
+        expiresAt: string
+        current: boolean
+      }>
+    }>('GET', '/auth/sessions', { token: secondLogin.body.accessToken })
+    expect(listed.status).toBe(200)
+    expect(listed.body.sessions).toHaveLength(2)
+    expect(listed.body.sessions.filter((session) => session.current)).toHaveLength(1)
+    expect(listed.body.sessions.every((session) => session.client === 'verification-test')).toBe(
+      true,
+    )
+
+    const oldSession = listed.body.sessions.find((session) => !session.current)!
+    expect(
+      (
+        await call('DELETE', `/auth/sessions/${oldSession.id}`, {
+          token: secondLogin.body.accessToken,
+        })
+      ).status,
+    ).toBe(204)
+
+    const revoked = await call<ApiErrorDto>('GET', '/me', { token: first.accessToken })
+    expect(revoked.status).toBe(401)
+    expect(revoked.body.error.code).toBe('SESSION_REVOKED')
+
+    const after = await call<{ sessions: Array<{ id: string }> }>('GET', '/auth/sessions', {
+      token: secondLogin.body.accessToken,
+    })
+    expect(after.body.sessions).toHaveLength(1)
+  })
+
+  it('does not reveal or revoke another users session', async () => {
+    const owner = await registerAndVerify('owner-sessions@example.com', 'Owner')
+    const other = await registerAndVerify('other-sessions@example.com', 'Other')
+    const ownerSessions = await call<{ sessions: Array<{ id: string; current: boolean }> }>(
+      'GET',
+      '/auth/sessions',
+      { token: owner.accessToken },
+    )
+    const ownerSessionId = ownerSessions.body.sessions.find((session) => session.current)!.id
+
+    const crossAccount = await call<ApiErrorDto>('DELETE', `/auth/sessions/${ownerSessionId}`, {
+      token: other.accessToken,
+    })
+    expect(crossAccount.status).toBe(404)
+    expect(crossAccount.body.error.code).toBe('SESSION_NOT_FOUND')
+    expect((await call('GET', '/me', { token: owner.accessToken })).status).toBe(200)
   })
 })

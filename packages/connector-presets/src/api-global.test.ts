@@ -1055,13 +1055,18 @@ const GLOBAL_FIXTURES: Record<string, Fixture> = {
       {
         resource: 'campaign_days',
         id: '2026-09-10:111',
-        type: 'ad_spend',
+        type: 'marketing_performance',
         amountMinor: 1_234_567,
         currency: 'USD',
         campaign: '111',
         occurredAt: '2026-09-10T00:00:00.000Z',
       },
-      { resource: 'campaign_days', id: '2026-09-10:222', type: 'ad_spend', amountMinor: 0 },
+      {
+        resource: 'campaign_days',
+        id: '2026-09-10:222',
+        type: 'marketing_performance',
+        amountMinor: 0,
+      },
     ],
     auth: (r) => {
       expect(r.method).toBe('POST')
@@ -1107,12 +1112,17 @@ const GLOBAL_FIXTURES: Record<string, Fixture> = {
       {
         resource: 'campaign_days',
         id: '2026-09-12:2384',
-        type: 'ad_spend',
+        type: 'marketing_performance',
         amountMinor: 4_567,
         currency: 'EUR',
         campaign: '2384',
       },
-      { resource: 'campaign_days', id: '2026-09-12:2390', type: 'ad_spend', amountMinor: 50 },
+      {
+        resource: 'campaign_days',
+        id: '2026-09-12:2390',
+        type: 'marketing_performance',
+        amountMinor: 50,
+      },
     ],
     auth: (r) => {
       expect(r.url.pathname).toBe('/v25.0/act_1234567890/insights')

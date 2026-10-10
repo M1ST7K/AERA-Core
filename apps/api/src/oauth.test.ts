@@ -600,9 +600,11 @@ describe('api: generic oauth providers (ADR-018)', () => {
     })
     expect(stored['accessToken']).toBe('ya-access')
     await api.syncIdle()
-    const spend = (await repo.listRecords()).filter((r) => r.canonicalType === 'ad_spend')
+    const spend = (await repo.listRecords()).filter(
+      (r) => r.canonicalType === 'marketing_performance',
+    )
     expect(spend[0]?.attributes).toMatchObject({
-      amount: { amountMinor: 9_020, currency: 'RUB' },
+      spend: { amountMinor: 9_020, currency: 'RUB' },
       utm: { campaign: '10002' },
     })
   })

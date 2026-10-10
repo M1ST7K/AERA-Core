@@ -1640,7 +1640,7 @@ const googleAds: ApiPreset = {
     resources: [
       {
         key: 'campaign_days',
-        entityType: 'ad_spend',
+        entityType: 'marketing_performance',
         path: `/customers/${digitsOf(v['customerId'])}/googleAds:search`,
         method: 'POST',
         body: {
@@ -1715,7 +1715,7 @@ const metaAds: ApiPreset = {
     resources: [
       {
         key: 'campaign_days',
-        entityType: 'ad_spend',
+        entityType: 'marketing_performance',
         path: `/act_${digitsOf(v['adAccountId'])}/insights`,
         query: {
           level: 'campaign',

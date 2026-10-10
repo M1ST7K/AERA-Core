@@ -20,7 +20,6 @@ import type {
   Preset,
   PresetField,
   WebhookEventMapping,
-  WebhookPreset,
 } from './types'
 
 export class PresetError extends Error {
@@ -181,8 +180,25 @@ function secretErrors(preset: Preset, errors: Record<string, string>) {
 }
 
 /**
+ * Performance reports may contain several campaign/ad rows in the same period. Their event and
+ * canonical identities therefore include all available report dimensions and the period bounds.
+ * Discrete marketing events (email opens/clicks) keep their provider event id.
+ */
+function eventIdentityPaths(mapping: WebhookEventMapping): string[] {
+  if (mapping.entityType !== 'marketing_performance' || mapping.constants?.['event_type'])
+    return mapping.eventId
+  return [
+    mapping.externalId,
+    mapping.fields['ad_group_id'],
+    mapping.fields['ad_id'],
+    mapping.fields['period_start'],
+    mapping.fields['period_end'],
+  ].filter((path): path is string => typeof path === 'string' && path.length > 0)
+}
+
+/**
  * What the integration platform sends for one source record: the mapping applied to the record
- * the platform's trigger delivers. Used for the instructions' example and the mapping tests.
+ * the platform's trigger or action delivers. Used for instructions and mapping tests.
  */
 export function buildGenericEvent(
   mapping: WebhookEventMapping,
@@ -194,16 +210,19 @@ export function buildGenericEvent(
   for (const [field, path] of Object.entries(mapping.fields)) {
     const value = readPath(record, path)
     if (value === undefined || value === null || value === '') continue
-    // Identifiers and statuses travel as strings; amounts and flags keep their type.
     fields[field] =
       field === 'amount' || field === 'confirmed' ? value : (scalarString(value) ?? value)
   }
+  const identity = eventIdentityPaths(mapping)
+    .map((p) => read(p) ?? '')
+    .join(':')
   return {
-    event_id: mapping.eventId.map((p) => read(p) ?? '').join(':'),
+    event_id: identity,
     occurred_at: read(mapping.occurredAt) ?? '',
     entity_type: mapping.entityType,
     operation,
-    external_id: read(mapping.externalId) ?? '',
+    external_id:
+      mapping.entityType === 'marketing_performance' ? identity : (read(mapping.externalId) ?? ''),
     fields,
   }
 }
@@ -211,12 +230,14 @@ export function buildGenericEvent(
 /** The JSON body to paste into the platform, with source fields shown as `{{field}}`. */
 export function webhookBodyTemplate(mapping: WebhookEventMapping): Record<string, unknown> {
   const ref = (path: string) => `{{${path}}}`
+  const identity = eventIdentityPaths(mapping).map(ref).join(':')
   return {
-    event_id: mapping.eventId.map(ref).join(':'),
+    event_id: identity,
     occurred_at: ref(mapping.occurredAt),
     entity_type: mapping.entityType,
     operation: 'updated',
-    external_id: ref(mapping.externalId),
+    external_id:
+      mapping.entityType === 'marketing_performance' ? identity : ref(mapping.externalId),
     fields: {
       ...(mapping.constants ?? {}),
       ...Object.fromEntries(Object.entries(mapping.fields).map(([k, p]) => [k, ref(p)])),
@@ -241,40 +262,39 @@ const HTTP_ACTION: Record<Integrator, Localized> = {
 /** Step-by-step instructions; the URL and token are shown separately, once, after creation. */
 export function integratorSteps(preset: IntegratorPreset, locale: 'ru' | 'en'): string[] {
   const names = preset.integrators.map((i) => INTEGRATOR_NAMES[i.id]).join(' / ')
-  const triggers = preset.events.map((e) => e.trigger[locale]).join('; ')
+  const triggers = preset.events
+    .filter((event) => (event.sourceKind ?? 'trigger') === 'trigger')
+    .map((event) => event.trigger[locale])
+  const actions = preset.events
+    .filter((event) => event.sourceKind === 'action')
+    .map((event) => event.trigger[locale])
   const action = preset.integrators.map((i) => HTTP_ACTION[i.id][locale]).join(' / ')
+  const sourceStep =
+    locale === 'ru'
+      ? actions.length > 0 && triggers.length === 0
+        ? `Создайте сценарий по расписанию и добавьте действие ${preset.name}: ${actions.join('; ')}.`
+        : actions.length > 0
+          ? `Создайте сценарий с триггером ${preset.name}: ${triggers.join('; ')}. Для отчётных данных добавьте действие ${preset.name}: ${actions.join('; ')} по расписанию.`
+          : `Создайте сценарий с триггером ${preset.name}: ${triggers.join('; ')}.`
+      : actions.length > 0 && triggers.length === 0
+        ? `Create a scheduled automation and add the ${preset.name} action: ${actions.join('; ')}.`
+        : actions.length > 0
+          ? `Create a scenario with the ${preset.name} trigger: ${triggers.join('; ')}. For report data, also run the ${preset.name} action on a schedule: ${actions.join('; ')}.`
+          : `Create a scenario with the ${preset.name} trigger: ${triggers.join('; ')}.`
   return locale === 'ru'
     ? [
         `Откройте ${names} и подключите аккаунт ${preset.name} (вход выполняется на стороне платформы, AERA не получает ваш пароль).`,
-        `Создайте сценарий с триггером ${preset.name}: ${triggers}.`,
+        sourceStep,
         `Добавьте действие ${action}: метод POST, адрес — URL вебхука AERA, заголовки Content-Type: application/json и X-AERA-Token: секрет AERA.`,
-        'Вставьте в тело запроса JSON из шаблона ниже и сопоставьте поля в {{…}} с полями триггера. Суммы можно передавать как есть (в рублях, долларах) — AERA переведёт их в копейки/центы по валюте.',
+        'Вставьте в тело запроса JSON из шаблона ниже и сопоставьте поля в {{…}} с полями исходного шага. Суммы можно передавать как есть — AERA переведёт их в минорные единицы по валюте.',
         'Включите сценарий. Повторная отправка того же события безопасна: AERA учитывает его один раз.',
       ]
     : [
         `Open ${names} and connect your ${preset.name} account (sign-in happens on the platform; AERA never sees your password).`,
-        `Create a scenario with the ${preset.name} trigger: ${triggers}.`,
+        sourceStep,
         `Add the action ${action}: method POST, URL — the AERA webhook URL, headers Content-Type: application/json and X-AERA-Token: the AERA secret.`,
-        'Paste the JSON template below as the body and map the {{…}} placeholders to the trigger fields. Amounts may be sent as-is (dollars, roubles); AERA converts them to minor units by currency.',
+        'Paste the JSON template below as the body and map the {{…}} placeholders to the source-step fields. Amounts may be sent as-is; AERA converts them to currency minor units.',
         'Turn the scenario on. Re-sending the same event is safe: AERA counts it once.',
-      ]
-}
-
-/** Instructions for a system that posts to the AERA webhook itself (`webhook` presets). */
-export function webhookSteps(preset: WebhookPreset, locale: 'ru' | 'en'): string[] {
-  const events = preset.events.map((e) => e.trigger[locale]).join('; ')
-  return locale === 'ru'
-    ? [
-        `Откройте в ${preset.name} настройку исходящего вебхука (HTTP-запроса) на событие: ${events}.`,
-        'Метод POST, адрес — URL вебхука AERA, заголовки Content-Type: application/json и X-AERA-Token: секрет AERA (или Authorization: Bearer секрет).',
-        'Тело запроса — JSON по шаблону ниже: замените {{…}} на поля события. event_id должен меняться при каждом изменении записи; суммы можно передавать как есть — AERA переведёт их в копейки/центы по валюте.',
-        'Отправьте тестовое событие и убедитесь, что AERA ответила 2xx. Повторная отправка того же event_id безопасна.',
-      ]
-    : [
-        `In ${preset.name}, open the outgoing webhook (HTTP request) setting for: ${events}.`,
-        'Method POST, URL — the AERA webhook URL, headers Content-Type: application/json and X-AERA-Token: the AERA secret (or Authorization: Bearer secret).',
-        'The body is JSON following the template below: replace {{…}} with the event fields. event_id must change whenever the record changes; amounts may be sent as-is — AERA converts them to minor units by currency.',
-        'Send a test event and check that AERA answered 2xx. Re-sending the same event_id is safe.',
       ]
 }
 
@@ -325,13 +345,10 @@ export function publicPreset(preset: Preset, locale: 'ru' | 'en') {
     ...(preset.method === 'api' && preset.oauth ? { oauth: true as const } : {}),
     ...(preset.method === 'api' && isOAuthOnly(preset) ? { oauthOnly: true as const } : {}),
     instructions:
-      preset.method === 'integrator' || preset.method === 'webhook'
+      preset.method === 'integrator'
         ? {
             reason: preset.reason[locale],
-            steps:
-              preset.method === 'integrator'
-                ? integratorSteps(preset, locale)
-                : webhookSteps(preset, locale),
+            steps: integratorSteps(preset, locale),
             events: preset.events.map((e) => ({
               entityType: e.entityType,
               trigger: e.trigger[locale],
@@ -344,7 +361,7 @@ export function publicPreset(preset: Preset, locale: 'ru' | 'en') {
 
 export type PublicPreset = ReturnType<typeof publicPreset>
 
-/** The website catalog (docs/integrations/catalog.json). */
+/** A compact catalog summary for docs/static exports. Runtime `PRESETS` remains the source of truth. */
 export function catalogSummary(presets: readonly Preset[]) {
   return presets.map((p) => ({
     id: p.id,

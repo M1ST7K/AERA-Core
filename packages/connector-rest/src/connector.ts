@@ -92,6 +92,7 @@ export function restCapabilities(
   let expectedValue = false
   let verifiedRevenue = false
   let customStatuses = false
+  let adSpend = false
   for (const resource of config.resources) {
     flags[CAPABILITY_FOR_TYPE[resource.entityType]] = true
     const map = fieldMaps[resource.key] ?? {}
@@ -99,12 +100,15 @@ export function restCapabilities(
     if (isOutcomeBearing(resource.entityType) && map.amount && map.currency) expectedValue = true
     if (resource.entityType === 'payment' && map.amount && map.currency && map.confirmed)
       verifiedRevenue = true
+    if (resource.entityType === 'marketing_performance' && map.amount && map.currency)
+      adSpend = true
   }
   return defineCapabilities({
     ...flags,
     outcomes: config.resources.some((r) => isOutcomeBearing(r.entityType)),
     expectedValue,
     verifiedRevenue,
+    adSpend,
     polling: true,
     historicalSync: true,
     incrementalSync: true,
@@ -634,7 +638,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
       if (limitReached) warnings.add('RECORD_LIMIT_REACHED')
       if (next && !limitReached) state.page = next
       else {
-        if (!pending.at && resource.entityType === 'ad_spend') {
+        if (!pending.at && resource.entityType === 'marketing_performance') {
           // Report rows carry no change time: the next scan re-reads the recent days, which
           // ad platforms still restate, instead of the whole history.
           const restate = ctx.now().getTime() - AD_SPEND_RESTATEMENT_DAYS * DAY_MS
@@ -797,10 +801,13 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
             }),
           ]
         }
-        case 'ad_spend': {
+        case 'marketing_performance': {
           const campaign = typeof payload['campaign_id'] === 'string' ? payload['campaign_id'] : ''
-          if (!money || !campaign || money.amountMinor < 0)
-            throw new ConnectorError('MAPPING_INVALID', 'Ad spend row has no cost or campaign')
+          if (!campaign || (money && money.amountMinor < 0))
+            throw new ConnectorError(
+              'MAPPING_INVALID',
+              'Marketing row has no campaign or a negative cost',
+            )
           const name = typeof payload['campaign_name'] === 'string' ? payload['campaign_name'] : ''
           const utm = Object.fromEntries(
             (['source', 'medium', 'campaign'] as const)
@@ -811,10 +818,14 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
             typeof payload[key] === 'number' ? { [key]: payload[key] as number } : {}
           return [
             buildEnvelope(envelope, {
-              canonicalType: 'ad_spend',
+              canonicalType: 'marketing_performance',
               attributes: {
-                amount: money,
-                campaign: { id: campaign, ...(name ? { name } : {}) },
+                // An ad report row covers one calendar day: the row's business date.
+                periodStart: envelope.occurredAt.slice(0, 10),
+                periodEnd: envelope.occurredAt.slice(0, 10),
+                campaignId: campaign,
+                ...(name ? { campaignName: name } : {}),
+                ...(money ? { spend: money } : {}),
                 ...counter('impressions'),
                 ...counter('clicks'),
                 ...(Object.keys(utm).length ? { utm } : {}),

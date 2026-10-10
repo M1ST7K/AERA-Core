@@ -108,6 +108,7 @@ export function createBuiltinConnectorRegistry(
         (type) => connection.capabilities[CAPABILITY_FOR_TYPE[type]],
       ),
       verification: connection.config?.['verification'] === 'token' ? 'token' : 'hmac',
+      adSpend: connection.capabilities.adSpend === true,
     }),
   )
   return registry

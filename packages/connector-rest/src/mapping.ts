@@ -48,7 +48,7 @@ const MONEY_TYPES: readonly CanonicalType[] = [
   'booking',
   'order',
   'payment',
-  'ad_spend',
+  'marketing_performance',
 ]
 const AD_FIELDS = ['campaignId', 'campaignName', 'impressions', 'clicks', 'utm'] as const
 const STATUS_TYPES: readonly CanonicalType[] = ['lead', 'opportunity', 'booking', 'order']
@@ -117,9 +117,9 @@ export function validateMapping(
     if ((map.confirmed || map.refund) && type !== 'payment')
       add(k, map.confirmed ? 'confirmed' : 'refund', 'FIELD_NOT_ALLOWED_FOR_TYPE')
     for (const field of AD_FIELDS)
-      if (map[field] && type !== 'ad_spend') add(k, field, 'FIELD_NOT_ALLOWED_FOR_TYPE')
-    if (type === 'ad_spend') {
-      if (!map.amount) add(k, 'amount', 'AMOUNT_REQUIRED')
+      if (map[field] && type !== 'marketing_performance')
+        add(k, field, 'FIELD_NOT_ALLOWED_FOR_TYPE')
+    if (type === 'marketing_performance') {
       if (!map.campaignId) add(k, 'campaignId', 'CAMPAIGN_REQUIRED')
       if (!resource.createdAtPath) add(k, 'createdAtPath', 'DATE_REQUIRED')
     }
@@ -167,7 +167,7 @@ export function validateMapping(
       if (invalid.includes('impressions') || invalid.includes('clicks'))
         problems.push('INVALID_COUNTER')
       if (
-        (type === 'payment' || type === 'ad_spend') &&
+        type === 'payment' &&
         item.payload['amount_minor'] === undefined &&
         !invalid.includes('amount')
       )

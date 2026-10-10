@@ -697,7 +697,7 @@ describe('MVP acceptance — ad spend (ADR-018)', () => {
     resources: [
       {
         key: 'spend',
-        entityType: 'ad_spend',
+        entityType: 'marketing_performance',
         path: '/report',
         responseRoot: 'rows',
         idPath: 'date',

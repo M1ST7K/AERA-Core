@@ -282,7 +282,8 @@ export async function runPreset(preset: ApiPreset, fixture: Fixture) {
 }
 
 function money(e: NormalizedEnvelope) {
-  if (e.canonicalType === 'payment' || e.canonicalType === 'ad_spend') return e.attributes.amount
+  if (e.canonicalType === 'payment') return e.attributes.amount
+  if (e.canonicalType === 'marketing_performance') return e.attributes.spend ?? null
   if (
     e.canonicalType === 'opportunity' ||
     e.canonicalType === 'booking' ||
@@ -310,8 +311,8 @@ export function assertExpected(normalized: NormalizedEnvelope[], expected: Expec
     if (want.status !== undefined) expect(got.nativeStatus).toBe(want.status)
     if (want.occurredAt) expect(got.occurredAt).toBe(want.occurredAt)
     if (want.customer) expect(got.relations.customer?.providerEntityId).toBe(want.customer)
-    if (want.campaign && got.canonicalType === 'ad_spend')
-      expect(got.attributes.campaign.id).toBe(want.campaign)
+    if (want.campaign && got.canonicalType === 'marketing_performance')
+      expect(got.attributes.campaignId).toBe(want.campaign)
     if (got.canonicalType === 'payment') {
       if (want.confirmed !== undefined) expect(got.attributes.confirmed).toBe(want.confirmed)
       if (want.direction) expect(got.attributes.direction).toBe(want.direction)

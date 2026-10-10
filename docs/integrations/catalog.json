@@ -317,6 +317,292 @@
       }
     },
     {
+      "id": "umnico",
+      "name": "Umnico",
+      "category": "support",
+      "region": "ru",
+      "method": "api",
+      "integrators": [],
+      "docsUrl": "https://api.umnico.com/docs/ru/",
+      "description": {
+        "ru": "Все обращения Umnico: идентификатор, статус, клиент и время последнего сообщения.",
+        "en": "All Umnico enquiries: id, status, customer and last-message timestamp."
+      }
+    },
+    {
+      "id": "generic_webhook",
+      "name": "Любая система с вебхуком",
+      "category": "other",
+      "region": "global",
+      "method": "native",
+      "integrators": [],
+      "docsUrl": "https://github.com/M1ST7K/AERA/blob/main/docs/connectors/generic-webhook.md",
+      "description": {
+        "ru": "Лиды, сделки, записи, заказы, оплаты и маркетинговые факты из любого исходящего webhook.",
+        "en": "Leads, opportunities, bookings, orders, payments and marketing facts from any outbound webhook."
+      }
+    },
+    {
+      "id": "yandex_direct",
+      "name": "Яндекс Директ",
+      "category": "advertising",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://yandex.ru/dev/direct/doc/ru/",
+      "description": {
+        "ru": "Статистика рекламных кампаний: расходы, показы, клики и конверсии.",
+        "en": "Advertising campaign performance: spend, impressions, clicks and conversions."
+      }
+    },
+    {
+      "id": "vk_ads",
+      "name": "VK Реклама",
+      "category": "advertising",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://ads.vk.com/help/articles/api",
+      "description": {
+        "ru": "Расходы и статистика рекламных кампаний, а также лиды из лид-форм.",
+        "en": "Campaign spend and performance plus lead-form leads."
+      }
+    },
+    {
+      "id": "google_ads",
+      "name": "Google Ads",
+      "category": "advertising",
+      "region": "global",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://developers.google.com/google-ads/api/docs/start",
+      "description": {
+        "ru": "Расходы, показы, клики и конверсии рекламных кампаний.",
+        "en": "Campaign spend, impressions, clicks and conversions."
+      }
+    },
+    {
+      "id": "meta_ads",
+      "name": "Meta Ads (Facebook / Instagram)",
+      "category": "advertising",
+      "region": "global",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://developers.facebook.com/docs/marketing-apis/",
+      "description": {
+        "ru": "Расходы и статистика рекламы Facebook/Instagram и данные лид-форм.",
+        "en": "Facebook/Instagram ad spend and performance plus lead-form data."
+      }
+    },
+    {
+      "id": "tiktok_ads",
+      "name": "TikTok Ads",
+      "category": "advertising",
+      "region": "global",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://business-api.tiktok.com/portal/docs",
+      "description": {
+        "ru": "Расходы на рекламу TikTok Business и новые лиды из Lead Generation.",
+        "en": "TikTok Business advertising spend and new Lead Generation leads."
+      }
+    },
+    {
+      "id": "avito_ads",
+      "name": "Авито",
+      "category": "marketing",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://developers.avito.ru/api-catalog",
+      "description": {
+        "ru": "Статистика объявлений Авито.",
+        "en": "Avito listing statistics."
+      }
+    },
+    {
+      "id": "google_analytics_4",
+      "name": "Google Analytics 4",
+      "category": "analytics",
+      "region": "global",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://developers.google.com/analytics/devguides/reporting/data/v1",
+      "description": {
+        "ru": "Отчёты GA4 по кампаниям, трафику и конверсиям.",
+        "en": "GA4 reports for campaigns, traffic and conversions."
+      }
+    },
+    {
+      "id": "mango_office",
+      "name": "Mango Office",
+      "category": "support",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://www.mango-office.ru/support/integratsiya/api/",
+      "description": {
+        "ru": "События входящих и исходящих звонков.",
+        "en": "Inbound and outbound call events."
+      }
+    },
+    {
+      "id": "sipuni",
+      "name": "Sipuni",
+      "category": "support",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://sipuni.com/api",
+      "description": {
+        "ru": "Начало, ответ и завершение звонков.",
+        "en": "Call start, answer and completion events."
+      }
+    },
+    {
+      "id": "zadarma",
+      "name": "Zadarma / Новофон",
+      "category": "support",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://zadarma.com/ru/support/api/",
+      "description": {
+        "ru": "События звонков и данные виртуальной АТС.",
+        "en": "Call events and virtual PBX data."
+      }
+    },
+    {
+      "id": "telphin",
+      "name": "Телфин",
+      "category": "support",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://apiproxy.telphin.ru/api/ver1.0/doc/",
+      "description": {
+        "ru": "Входящие, исходящие и пропущенные вызовы, завершение соединения.",
+        "en": "Inbound, outbound and missed calls plus call completion."
+      }
+    },
+    {
+      "id": "jivo",
+      "name": "Jivo",
+      "category": "support",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://www.jivo.ru/help/api/",
+      "description": {
+        "ru": "Новые диалоги и обращения из чата.",
+        "en": "New chat conversations and enquiries."
+      }
+    },
+    {
+      "id": "wazzup",
+      "name": "Wazzup",
+      "category": "support",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://wazzup24.com/help/api-en/",
+      "description": {
+        "ru": "Новые диалоги и сообщения WhatsApp/Telegram через Wazzup.",
+        "en": "New WhatsApp/Telegram conversations and messages through Wazzup."
+      }
+    },
+    {
+      "id": "chat2desk",
+      "name": "Chat2Desk",
+      "category": "support",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://api.chat2desk.com/docs",
+      "description": {
+        "ru": "Новые клиенты, диалоги и сообщения.",
+        "en": "New customers, conversations and messages."
+      }
+    },
+    {
+      "id": "talk_me",
+      "name": "Talk-Me",
+      "category": "support",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://talk-me.ru/",
+      "description": {
+        "ru": "Новые диалоги и сообщения онлайн-чата.",
+        "en": "New live-chat conversations and messages."
+      }
+    },
+    {
+      "id": "unisender",
+      "name": "UniSender",
+      "category": "marketing",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://www.unisender.com/ru/support/api/",
+      "description": {
+        "ru": "Подписки, отписки и прочтения email-рассылок.",
+        "en": "Email subscriptions, unsubscribes and reads."
+      }
+    },
+    {
+      "id": "sendpulse",
+      "name": "SendPulse",
+      "category": "marketing",
+      "region": "global",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://sendpulse.com/integrations/api",
+      "description": {
+        "ru": "События email-кампаний: открытия, переходы и отписки.",
+        "en": "Email campaign events: opens, clicks and unsubscribes."
+      }
+    },
+    {
+      "id": "dashamail",
+      "name": "DashaMail",
+      "category": "marketing",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://dashamail.ru/api/",
+      "description": {
+        "ru": "События рассылок: открытия, клики и отписки.",
+        "en": "Campaign events: opens, clicks and unsubscribes."
+      }
+    },
+    {
+      "id": "altegio",
+      "name": "Altegio",
+      "category": "booking",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://developers.alteg.io/",
+      "description": {
+        "ru": "Новые записи клиентов и стоимость услуг.",
+        "en": "New customer appointments and service value."
+      }
+    },
+    {
+      "id": "marquiz",
+      "name": "Marquiz",
+      "category": "marketing",
+      "region": "ru",
+      "method": "integrator",
+      "integrators": ["albato"],
+      "docsUrl": "https://help.marquiz.ru/",
+      "description": {
+        "ru": "Новые заявки из квизов как лиды AERA.",
+        "en": "New quiz submissions as AERA leads."
+      }
+    },
+    {
       "id": "megaplan",
       "name": "Мегаплан",
       "category": "crm",
@@ -340,19 +626,6 @@
       "description": {
         "ru": "Заявки с форм как обращения и заказы из корзины (сумма заказа).",
         "en": "Form submissions as leads and cart orders (order total)."
-      }
-    },
-    {
-      "id": "any-webhook",
-      "name": "Любая система с вебхуком",
-      "category": "other",
-      "region": "ru",
-      "method": "webhook",
-      "integrators": [],
-      "docsUrl": "https://github.com/M1ST7K/aera/blob/main/docs/connectors/generic-webhook.md",
-      "description": {
-        "ru": "Заявки, сделки или заказы и оплаты — в формате AERA Generic Event.",
-        "en": "Leads, deals or orders and payments — in AERA Generic Event form."
       }
     },
     {

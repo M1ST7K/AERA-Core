@@ -3,7 +3,12 @@ import type { AddressInfo } from 'node:net'
 import { gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { parseRestConfig, parseRestSecrets, secretFieldsFor, type RestConfig } from './config'
-import { createRestClient, createRestConnector, type RestTransport } from './connector'
+import {
+  createRestClient,
+  createRestConnector,
+  restCapabilities,
+  type RestTransport,
+} from './connector'
 import { parseTimestamp } from './extract'
 import { safeGetJson, type SafeRequest } from './http'
 import { formatInstant, renderTemplate } from './template'
@@ -599,7 +604,7 @@ describe('ad spend reports (ADR-018)', () => {
       resources: [
         resource({
           key: 'rows',
-          entityType: 'ad_spend',
+          entityType: 'marketing_performance',
           path: '/reports',
           responseFormat: 'tsv',
           idPath: 'Date',
@@ -621,20 +626,26 @@ describe('ad spend reports (ADR-018)', () => {
       '2026-09-29:10007',
     ])
     const [first] = await connector.normalize({
-      envelope: { providerEntityType: 'rows', providerEntityId: '2026-09-29:10007' } as never,
+      envelope: {
+        providerEntityType: 'rows',
+        providerEntityId: '2026-09-29:10007',
+        occurredAt: batch.events[1]!.occurredAt,
+      } as never,
       payload: batch.events[1]!.payload,
     })
     expect(first).toMatchObject({
-      canonicalType: 'ad_spend',
+      canonicalType: 'marketing_performance',
       attributes: {
-        amount: { amountMinor: 149_650, currency: 'RUB' },
-        campaign: { id: '10007', name: 'РСЯ' },
+        spend: { amountMinor: 149_650, currency: 'RUB' },
+        periodStart: '2026-09-29',
+        campaignId: '10007',
+        campaignName: 'РСЯ',
         impressions: 30000,
         clicks: 397,
         utm: { campaign: '10007', source: 'yandex' },
       },
     })
-    expect(connector.capabilities.adSpend).toBe(true)
+    expect(restCapabilities(cfg, spendMap).adSpend).toBe(true)
   })
 
   it('reports a report that is still being built as a rate limit with the hinted delay', async () => {
@@ -643,7 +654,7 @@ describe('ad spend reports (ADR-018)', () => {
       resources: [
         resource({
           key: 'rows',
-          entityType: 'ad_spend',
+          entityType: 'marketing_performance',
           responseFormat: 'tsv',
           createdAtPath: 'Date',
           retryOn: { statuses: [201, 202], header: 'retryIn' },
@@ -668,7 +679,11 @@ describe('ad spend reports (ADR-018)', () => {
     const cfg = config({
       auth: { kind: 'bearer' },
       resources: [
-        resource({ entityType: 'ad_spend', responseFormat: 'tsv', createdAtPath: 'Date' }),
+        resource({
+          entityType: 'marketing_performance',
+          responseFormat: 'tsv',
+          createdAtPath: 'Date',
+        }),
       ],
     })
     const { transport } = rawTransport(() => ({ body: 'Date\tCost\n2026-09-29\n' }))
@@ -687,7 +702,7 @@ describe('ad spend reports (ADR-018)', () => {
       resources: [
         resource({
           key: 'rows',
-          entityType: 'ad_spend',
+          entityType: 'marketing_performance',
           path: '/stats',
           query: { date_to: '{{now}}' },
           updatedSinceParam: 'date_from',
@@ -739,12 +754,12 @@ describe('ad spend reports (ADR-018)', () => {
     expect(state.hw['rows']!.at).toBe('2026-09-24T12:00:00.000Z')
   })
 
-  it('validates ad spend mappings: cost, campaign and date are required; ad fields stay on ad rows', async () => {
+  it('validates marketing mappings: campaign and date are required; ad fields stay on marketing rows', async () => {
     const { validateMapping } = await import('./mapping')
     const cfg = config({
       auth: { kind: 'bearer' },
       resources: [
-        resource({ key: 'rows', entityType: 'ad_spend' }),
+        resource({ key: 'rows', entityType: 'marketing_performance' }),
         resource({ key: 'orders', path: '/o' }),
       ],
     })
@@ -755,12 +770,7 @@ describe('ad spend reports (ADR-018)', () => {
       {},
     )
     expect(result.issues.filter((i) => i.severity === 'error').map((i) => i.code)).toEqual(
-      expect.arrayContaining([
-        'AMOUNT_REQUIRED',
-        'CAMPAIGN_REQUIRED',
-        'DATE_REQUIRED',
-        'FIELD_NOT_ALLOWED_FOR_TYPE',
-      ]),
+      expect.arrayContaining(['CAMPAIGN_REQUIRED', 'DATE_REQUIRED', 'FIELD_NOT_ALLOWED_FOR_TYPE']),
     )
   })
 

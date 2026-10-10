@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import type {
-  AdSpendEntity,
   CanonicalType,
   IdentityMethod,
+  MarketingPerformanceEntity,
   Money,
   PaymentDirection,
   WebSessionEntity,
@@ -74,9 +74,24 @@ type AttributesFor<T extends CanonicalType> = T extends 'customer'
         : T extends 'web_session'
           ? Pick<WebSessionEntity, 'utm' | 'clickIds'> &
               Partial<Pick<WebSessionEntity, 'landingPage' | 'referrer' | 'analyticsClientId'>>
-          : T extends 'ad_spend'
-            ? { amount: Money; campaign: AdSpendEntity['campaign'] } & Partial<
-                Pick<AdSpendEntity, 'impressions' | 'clicks' | 'utm'>
+          : T extends 'marketing_performance'
+            ? Partial<
+                Pick<
+                  MarketingPerformanceEntity,
+                  | 'eventType'
+                  | 'periodStart'
+                  | 'periodEnd'
+                  | 'campaignId'
+                  | 'campaignName'
+                  | 'adGroupId'
+                  | 'adId'
+                  | 'impressions'
+                  | 'clicks'
+                  | 'spend'
+                  | 'conversions'
+                  | 'conversionValue'
+                  | 'utm'
+                >
               >
             : { displayLabel: string }
 

@@ -489,7 +489,7 @@ export type HealthDto = {
 }
 
 /** Integration catalog (GET /v1/connector-presets). Labels are already localized. */
-export type ConnectorPresetMethodDto = 'native' | 'api' | 'integrator' | 'webhook'
+export type ConnectorPresetMethodDto = 'native' | 'api' | 'integrator'
 
 export type ConnectorPresetFieldDto = {
   key: string

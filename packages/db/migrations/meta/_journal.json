@@ -12,6 +12,9 @@
     { "idx": 7, "version": "7", "when": 1790335703221, "tag": "0007_dark_ares", "breakpoints": true },
     { "idx": 8, "version": "7", "when": 1791460800000, "tag": "0008_telegram_client_admin", "breakpoints": true },
     { "idx": 9, "version": "7", "when": 1791480000000, "tag": "0009_email_verification", "breakpoints": true },
-    { "idx": 10, "version": "7", "when": 1791500000000, "tag": "0010_telegram_language", "breakpoints": true }
+    { "idx": 10, "version": "7", "when": 1791500000000, "tag": "0010_telegram_language", "breakpoints": true },
+    { "idx": 11, "version": "7", "when": 1791648000000, "tag": "0011_registration_legal_consents", "breakpoints": true },
+    { "idx": 12, "version": "7", "when": 1791670500000, "tag": "0012_password_reset_state", "breakpoints": true },
+    { "idx": 13, "version": "7", "when": 1791676800000, "tag": "0013_auth_session_metadata", "breakpoints": true }
   ]
 }

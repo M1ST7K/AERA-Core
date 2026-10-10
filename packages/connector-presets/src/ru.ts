@@ -1731,7 +1731,7 @@ const yandexDirect: ApiPreset = {
     resources: [
       {
         key: 'campaign_days',
-        entityType: 'ad_spend',
+        entityType: 'marketing_performance',
         path: '/reports',
         method: 'POST',
         body: {
@@ -1791,7 +1791,7 @@ const vkAds: ApiPreset = {
     resources: [
       {
         key: 'campaign_days',
-        entityType: 'ad_spend',
+        entityType: 'marketing_performance',
         path: '/statistics/campaigns/day.json',
         query: { date_to: '{{now}}', fields: 'base' },
         updatedSinceParam: 'date_from',

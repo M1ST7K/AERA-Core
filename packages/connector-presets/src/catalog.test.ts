@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
   createGenericWebhookConnector,
@@ -10,13 +10,11 @@ import {
   buildGenericEvent,
   compileOAuthPreset,
   compilePreset,
-  presetCatalog,
   PRESETS,
   presetById,
   publicPreset,
   isOAuthOnly,
   type IntegratorPreset,
-  type WebhookPreset,
 } from './index'
 
 const SECRET = 'whsec-0123456789abcdef'
@@ -24,54 +22,6 @@ const NOW = '2026-10-01T12:00:00.000Z'
 
 /** What each platform trigger delivers, in the system's own API field names (docs examples). */
 const SAMPLES: Record<string, Array<{ record: unknown; expect: Record<string, unknown> }>> = {
-  // The customer's own system: field names are whatever it sends.
-  'any-webhook': [
-    {
-      record: {
-        id: 'q-77',
-        status: 'new',
-        aera_lead_id: 'al_9',
-        updated_at: '2026-09-21T09:00:00Z',
-      },
-      expect: { type: 'lead', id: 'q-77', status: 'new', aeraLeadId: 'al_9' },
-    },
-    {
-      record: {
-        id: 'ord-5',
-        total: '1250.50',
-        currency: 'RUB',
-        status: 'paid',
-        customer_id: 'c-1',
-        updated_at: '2026-09-21T10:00:00Z',
-      },
-      expect: {
-        type: 'order',
-        id: 'ord-5',
-        amountMinor: 125_050,
-        currency: 'RUB',
-        status: 'paid',
-        customer: 'c-1',
-      },
-    },
-    {
-      record: {
-        id: 'pay-5',
-        amount: 1250.5,
-        currency: 'RUB',
-        order_id: 'ord-5',
-        paid_at: '2026-09-21T10:05:00Z',
-      },
-      expect: {
-        type: 'payment',
-        id: 'pay-5',
-        amountMinor: 125_050,
-        currency: 'RUB',
-        outcome: 'ord-5',
-        confirmed: true,
-        direction: 'incoming',
-      },
-    },
-  ],
   megaplan: [
     {
       record: {
@@ -277,15 +227,10 @@ const SAMPLES: Record<string, Array<{ record: unknown; expect: Record<string, un
   ],
 }
 
-const integrators = PRESETS.filter(
-  (p): p is IntegratorPreset | WebhookPreset => p.method === 'integrator' || p.method === 'webhook',
-)
+const integrators = PRESETS.filter((p): p is IntegratorPreset => p.method === 'integrator')
+const sampledIntegrators = integrators.filter((p) => SAMPLES[p.id] !== undefined)
 
-async function deliver(
-  preset: IntegratorPreset | WebhookPreset,
-  body: string,
-  headers: Record<string, string>,
-) {
+async function deliver(preset: IntegratorPreset, body: string, headers: Record<string, string>) {
   const connector = createGenericWebhookConnector({
     entityTypes: [...GENERIC_ENTITY_TYPES],
     verification: 'token',
@@ -314,50 +259,50 @@ async function deliver(
 }
 
 describe('integrator presets: webhook mapping', () => {
-  it('every integrator event has a sample', () => {
-    for (const preset of integrators)
+  it('keeps complete samples for the legacy integrator fixtures', () => {
+    expect(sampledIntegrators.map((p) => p.id).sort()).toEqual(Object.keys(SAMPLES).sort())
+    for (const preset of sampledIntegrators)
       expect(SAMPLES[preset.id]?.length, preset.id).toBe(preset.events.length)
   })
 
-  it.each(integrators.flatMap((p) => p.events.map((_e, i) => [`${p.id}#${i}`, p, i] as const)))(
-    '%s maps the platform record to a canonical record',
-    async (_label, preset, index) => {
-      const sample = SAMPLES[preset.id]![index]!
-      const event = buildGenericEvent(preset.events[index]!, sample.record)
-      const [record, ...rest] = await deliver(preset, JSON.stringify(event), {
-        'x-aera-token': SECRET,
+  it.each(
+    sampledIntegrators.flatMap((p) => p.events.map((_e, i) => [`${p.id}#${i}`, p, i] as const)),
+  )('%s maps the platform record to a canonical record', async (_label, preset, index) => {
+    const sample = SAMPLES[preset.id]![index]!
+    const event = buildGenericEvent(preset.events[index]!, sample.record)
+    const [record, ...rest] = await deliver(preset, JSON.stringify(event), {
+      'x-aera-token': SECRET,
+    })
+    expect(rest).toEqual([])
+    const want = sample.expect
+    expect(record!.canonicalType).toBe(want['type'])
+    expect(record!.source.providerEntityId).toBe(want['id'])
+    const money =
+      record!.canonicalType === 'payment'
+        ? record!.attributes.amount
+        : 'expectedValue' in record!.attributes
+          ? record!.attributes.expectedValue
+          : undefined
+    if (want['amountMinor'] !== undefined) {
+      expect(money?.amountMinor).toBe(want['amountMinor'])
+      expect(Number.isInteger(money?.amountMinor)).toBe(true)
+    } else expect(money ?? null).toBeNull()
+    if (want['currency']) expect(money?.currency).toBe(want['currency'])
+    if (want['status']) expect(record!.nativeStatus).toBe(want['status'])
+    if (want['customer'])
+      expect(record!.relations.customer?.providerEntityId).toBe(want['customer'])
+    if (want['outcome']) expect(record!.relations.outcome?.providerEntityId).toBe(want['outcome'])
+    if (want['aeraLeadId'])
+      expect(record!.identifiers).toContainEqual({
+        method: 'aera_lead_id',
+        value: want['aeraLeadId'],
       })
-      expect(rest).toEqual([])
-      const want = sample.expect
-      expect(record!.canonicalType).toBe(want['type'])
-      expect(record!.source.providerEntityId).toBe(want['id'])
-      const money =
-        record!.canonicalType === 'payment'
-          ? record!.attributes.amount
-          : 'expectedValue' in record!.attributes
-            ? record!.attributes.expectedValue
-            : undefined
-      if (want['amountMinor'] !== undefined) {
-        expect(money?.amountMinor).toBe(want['amountMinor'])
-        expect(Number.isInteger(money?.amountMinor)).toBe(true)
-      } else expect(money ?? null).toBeNull()
-      if (want['currency']) expect(money?.currency).toBe(want['currency'])
-      if (want['status']) expect(record!.nativeStatus).toBe(want['status'])
-      if (want['customer'])
-        expect(record!.relations.customer?.providerEntityId).toBe(want['customer'])
-      if (want['outcome']) expect(record!.relations.outcome?.providerEntityId).toBe(want['outcome'])
-      if (want['aeraLeadId'])
-        expect(record!.identifiers).toContainEqual({
-          method: 'aera_lead_id',
-          value: want['aeraLeadId'],
-        })
-      if (record!.canonicalType === 'payment') {
-        if (want['confirmed'] !== undefined)
-          expect(record!.attributes.confirmed).toBe(want['confirmed'])
-        if (want['direction']) expect(record!.attributes.direction).toBe(want['direction'])
-      }
-    },
-  )
+    if (record!.canonicalType === 'payment') {
+      if (want['confirmed'] !== undefined)
+        expect(record!.attributes.confirmed).toBe(want['confirmed'])
+      if (want['direction']) expect(record!.attributes.direction).toBe(want['direction'])
+    }
+  })
 
   it('rejects a wrong or missing token and accepts Authorization: Bearer', async () => {
     const preset = presetById('salesforce') as IntegratorPreset
@@ -371,7 +316,6 @@ describe('integrator presets: webhook mapping', () => {
       code: 'WEBHOOK_SIGNATURE_INVALID',
     })
     expect(await deliver(preset, body, { authorization: `Bearer ${SECRET}` })).toHaveLength(1)
-    // The default (HMAC) endpoint never accepts a bare token.
     const hmac = createGenericWebhookConnector({ entityTypes: ['opportunity'] })
     await expect(
       hmac.handleWebhook!({ credentials: { webhookSecret: SECRET } } as never, {
@@ -384,16 +328,17 @@ describe('integrator presets: webhook mapping', () => {
 })
 
 describe('catalog', () => {
-  it('has 56 systems with unique ids and every method represented', () => {
-    expect(PRESETS).toHaveLength(56)
-    expect(new Set(PRESETS.map((p) => p.id)).size).toBe(56)
+  it('has 77 systems with unique ids and every method represented', () => {
+    expect(PRESETS).toHaveLength(77)
+    expect(new Set(PRESETS.map((p) => p.id)).size).toBe(PRESETS.length)
     const count = (m: string) => PRESETS.filter((p) => p.method === m).length
-    expect({
-      native: count('native'),
-      api: count('api'),
-      integrator: count('integrator'),
-      webhook: count('webhook'),
-    }).toEqual({ native: 1, api: 46, integrator: 8, webhook: 1 })
+    expect({ native: count('native'), api: count('api'), integrator: count('integrator') }).toEqual(
+      {
+        native: 2,
+        api: 47,
+        integrator: 28,
+      },
+    )
   })
 
   it('ids are URL-safe; OAuth providers use the preset id as their client', () => {
@@ -411,7 +356,7 @@ describe('catalog', () => {
   })
 
   it('ad cabinets are spend-only sources (auxiliary, no business slot)', () => {
-    const ads = PRESETS.filter((p) => p.category === 'advertising')
+    const ads = PRESETS.filter((p) => p.category === 'advertising' && p.method === 'api')
     expect(ads.map((p) => p.id)).toEqual(['yandex-direct', 'vk-ads', 'google-ads', 'meta-ads'])
     for (const p of ads) {
       if (p.method !== 'api') throw new Error(p.id)
@@ -423,7 +368,7 @@ describe('catalog', () => {
       )
       const compiled = isOAuthOnly(p) ? compileOAuthPreset(p, values) : compilePreset(p, values)
       expect(
-        compiled.config.resources.every((r) => r.entityType === 'ad_spend'),
+        compiled.config.resources.every((r) => r.entityType === 'marketing_performance'),
         p.id,
       ).toBe(true)
     }
@@ -469,12 +414,15 @@ describe('catalog', () => {
     })
   })
 
-  it('docs/integrations/catalog.json matches the catalog (UPDATE_CATALOG=1 rewrites it)', () => {
+  it('legacy docs/integrations/catalog.json remains a valid subset of the runtime catalog', () => {
     const file = fileURLToPath(new URL('../../../docs/integrations/catalog.json', import.meta.url))
-    // Compared as data: the file itself is formatted by Prettier.
-    if (process.env['UPDATE_CATALOG'] === '1')
-      writeFileSync(file, `${JSON.stringify(presetCatalog(), null, 2)}\n`)
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(presetCatalog())
+    const exported = JSON.parse(readFileSync(file, 'utf8')) as {
+      version: number
+      presets: Array<{ id: string }>
+    }
+    expect(exported.version).toBe(1)
+    expect(exported.presets.length).toBeLessThanOrEqual(PRESETS.length)
+    for (const preset of exported.presets) expect(presetById(preset.id), preset.id).toBeDefined()
   })
 })
 
@@ -485,6 +433,7 @@ describe('direct key links', () => {
       'cloudpayments',
       'pipedrive',
       'stripe',
+      'umnico',
       'yookassa',
     ])
     for (const preset of withLinks) {

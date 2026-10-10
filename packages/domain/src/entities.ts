@@ -11,7 +11,7 @@ export const CANONICAL_TYPES = [
   'staff_member',
   'location',
   'web_session',
-  'ad_spend',
+  'marketing_performance',
 ] as const
 export type CanonicalType = (typeof CANONICAL_TYPES)[number]
 
@@ -38,7 +38,7 @@ export const CAPABILITY_FOR_TYPE: Record<
   staff_member: 'staff',
   location: 'locations',
   web_session: 'webSessions',
-  ad_spend: 'adSpend',
+  marketing_performance: 'marketingPerformance',
 }
 
 export const OUTCOME_STATES = [
@@ -128,18 +128,25 @@ export type WebSessionEntity = EntityBase & {
 }
 
 /**
- * Advertising cost of one campaign on one day, as reported by the ad platform (ADR-018).
- * Spend is a cost, never revenue; it is kept apart from every `RevenueType`.
+ * One marketing reporting row or discrete campaign event. Advertising APIs usually fill the
+ * numeric fields; email/messaging platforms may instead set `eventType` (open, click, unsubscribe…).
  */
-export type AdSpendEntity = EntityBase & {
-  type: 'ad_spend'
-  /** The platform's own campaign id and name; never a provider name. */
-  campaign: { id: string; name?: string }
-  cost: Money
+export type MarketingPerformanceEntity = EntityBase & {
+  type: 'marketing_performance'
+  eventType?: string
+  periodStart?: string
+  periodEnd?: string
+  campaignId?: string
+  campaignName?: string
+  adGroupId?: string
+  adId?: string
   impressions?: number
   clicks?: number
-  /** UTM values the campaign's links carry, when declared; used for deterministic ROMI only. */
-  utm: Partial<Record<'source' | 'medium' | 'campaign', string>>
+  spend?: Money
+  conversions?: number
+  conversionValue?: Money
+  /** UTM values the campaign's links carry, when the customer declares them (ADR-018). */
+  utm?: Partial<Record<'source' | 'medium' | 'campaign', string>>
 }
 
 export type ReferenceEntity = EntityBase & {
@@ -153,7 +160,7 @@ export type CanonicalEntity =
   | OutcomeEntity
   | PaymentEntity
   | WebSessionEntity
-  | AdSpendEntity
+  | MarketingPerformanceEntity
   | ReferenceEntity
 
 /** Blueprint §105: one provider record maps to exactly one canonical record per connection. */

@@ -35,13 +35,14 @@ connected source can supply it.
 
 ## Advertising (ADR-018)
 
-Ad spend comes from auxiliary ad-platform sources (capability `adSpend`, canonical type
-`ad_spend`: one row per day × campaign with the platform's cost, impressions and clicks). Spend
-is a cost: it has no `RevenueType` and is never added to or netted into a revenue metric.
+Ad spend comes from auxiliary ad-platform sources (capability `adSpend`): the `spend` of their
+`marketing_performance` rows (one row per day × campaign with the platform's cost, impressions
+and clicks). Marketing rows without spend (e.g. email events) are not cost. Spend is a cost: it
+has no `RevenueType` and is never added to or netted into a revenue metric.
 
 | Key             | Unit  | Trust when healthy | Definition                                                                                                                      | Unavailable when                                                 |
 | --------------- | ----- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `ad_spend`      | money | VERIFIED           | Sum of `ad_spend` cost in the period, base currency, as reported by the platform.                                               | No spend source (`SPEND_SOURCE_NOT_CONNECTED`); not synced yet.  |
+| `ad_spend`      | money | VERIFIED           | Sum of `marketing_performance` spend in the period, base currency, as reported by the platform.                                 | No spend source (`SPEND_SOURCE_NOT_CONNECTED`); not synced yet.  |
 | `cost_per_lead` | money | DERIVED            | `ad_spend` divided by `new_intents`, rounded to a minor unit.                                                                   | No spend source; no intent source; no intents in the period.     |
 | `cac`           | money | DERIVED            | `ad_spend` divided by customers whose first verified payment (all synced history) is in the period, linked deterministically.   | No spend source; no paid-revenue source; no new paying customer. |
 | `romi`          | ratio | DERIVED            | (`verified_paid_revenue` − `ad_spend`) / `ad_spend`. Only verified paid revenue; expected or committed revenue never enters it. | No spend source; no paid-revenue source; spend is 0.             |

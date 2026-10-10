@@ -442,7 +442,7 @@ describe('Postgres tenant store (PGlite)', () => {
         resources: [
           {
             key: 'spend',
-            entityType: 'ad_spend' as const,
+            entityType: 'marketing_performance' as const,
             path: '/report',
             query: {},
             responseRoot: '',
@@ -467,12 +467,15 @@ describe('Postgres tenant store (PGlite)', () => {
         id: 'rec_ad_1',
         workspaceId: repo.workspaceId,
         connectionId: connection.id,
-        canonicalType: 'ad_spend',
+        canonicalType: 'marketing_performance',
         source: { providerEntityType: 'spend', providerEntityId: '2026-09-05:42' },
         mappingVersion: 1,
         attributes: {
-          amount: { amountMinor: 1_200_000, currency: 'RUB' },
-          campaign: { id: '42', name: 'Поиск' },
+          spend: { amountMinor: 1_200_000, currency: 'RUB' },
+          periodStart: '2026-09-05',
+          periodEnd: '2026-09-05',
+          campaignId: '42',
+          campaignName: 'Поиск',
           impressions: 1_000,
           clicks: 12,
           utm: { campaign: '42', source: 'yandex' },
@@ -486,7 +489,7 @@ describe('Postgres tenant store (PGlite)', () => {
         deleted: false,
         provenance: { provider: 'rest-api', connectorVersion: '1.0.0' },
       })
-      return (await repo.listRecords()).filter((r) => r.canonicalType === 'ad_spend')
+      return (await repo.listRecords()).filter((r) => r.canonicalType === 'marketing_performance')
     }
     const memoryStore = new MemoryTenantStore()
     const pgRepo = await newWorkspace('ws_ad_spend', 'Ad spend')
@@ -494,7 +497,7 @@ describe('Postgres tenant store (PGlite)', () => {
     const fromMemory = await roundTrip(memoryStore, await memoryStore.forWorkspace('ws_ad_spend'))
     const fromPg = await roundTrip(pgStore, pgRepo)
     expect(fromPg).toEqual(fromMemory)
-    expect(fromPg[0]!.attributes.amount).toEqual({ amountMinor: 1_200_000, currency: 'RUB' })
+    expect(fromPg[0]!.attributes.spend).toEqual({ amountMinor: 1_200_000, currency: 'RUB' })
   })
 
   it('saveConnection is update-only and cannot bypass the business-source entitlement', async () => {
