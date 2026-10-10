@@ -30,7 +30,7 @@ EOF
 
 cat >"$BIN/curl" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "${MOCK_HEALTH_BODY:-{\"status\":\"ok\",\"commitSha\":\"0123456789abcdef0123456789abcdef01234567\"}}"
+printf '%s\n' "${MOCK_HEALTH_BODY:-{\"status\":\"ok\",\"check\":\"ready\",\"commitSha\":\"0123456789abcdef0123456789abcdef01234567\"}}"
 EOF
 cat >"$BIN/docker" <<'EOF'
 #!/usr/bin/env bash
@@ -76,12 +76,15 @@ grep -q 'AERA isolation preflight failed' "$TEMP/blocked.log" || fail "real pref
 # Mock ONLY for the subsequent health/SHA contract scenarios.
 cat >"$BIN/node" <<'EOF'
 #!/usr/bin/env bash
-printf '%s' 'https://aera.test/v1/health'
+printf '%s' 'https://aera.test/v1/health/ready'
 EOF
 chmod +x "$BIN/node"
 
 run_deploy() {
-  PATH="$BIN:$PATH"   MOCK_DOCKER_LOG="$LOG"   AERA_DEPLOY_WAIT_SECONDS=1   "$DEPLOY"
+  PATH="$BIN:$PATH" \
+    MOCK_DOCKER_LOG="$LOG" \
+    AERA_DEPLOY_WAIT_SECONDS=1 \
+    "$DEPLOY"
 }
 : >"$LOG"
 happy="$(run_deploy 2>&1)" || {
@@ -96,7 +99,8 @@ grep -q "up -d --remove-orphans" "$LOG" || fail "happy path never started the st
 : >"$LOG"
 set +e
 mismatch="$(
-  PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" AERA_BUILD_SHA=ffffffffffffffffffffffffffffffffffffffff     AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
+  PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" AERA_BUILD_SHA=ffffffffffffffffffffffffffffffffffffffff \
+    AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
 )"
 mismatch_code=$?
 set -e
@@ -108,7 +112,8 @@ set -e
 : >"$LOG"
 set +e
 unhealthy="$(
-  PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" MOCK_WORKER_HEALTH=starting     AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
+  PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" MOCK_WORKER_HEALTH=starting \
+    AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
 )"
 unhealthy_code=$?
 set -e

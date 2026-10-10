@@ -119,6 +119,18 @@ export class PasswordIdentityProvider implements IdentityProvider {
   }
 }
 
+export type AuthSecurityEvent = {
+  auditId: string
+  userId: string
+  type:
+    | 'REFRESH_TOKEN_REUSE'
+    | 'EMAIL_CHANGED'
+    | 'PASSWORD_CHANGED'
+    | 'PASSWORD_RESET_COMPLETED'
+    | 'USER_BLOCKED'
+  at: string
+}
+
 export type AuthServiceOptions = {
   now?: () => Date
   accessTtlMs?: number
@@ -131,6 +143,8 @@ export type AuthServiceOptions = {
   securityHashKey?: Uint8Array
   registrationOpen: boolean
   delivery?: AuthDelivery
+  /** Best-effort post-commit hook; the audit event remains the durable security evidence. */
+  onSecurityEvent?: (event: AuthSecurityEvent) => Promise<void>
 }
 
 export type IssuedSession = {
@@ -336,7 +350,7 @@ export class AuthService {
       const replayed = await this.store.findSessionByPreviousRefreshHash(presented)
       if (replayed && !replayed.revokedAt) {
         await this.store.revokeSession(replayed.id, at.toISOString(), 'refresh_token_reused')
-        await this.audit(
+        const auditId = await this.audit(
           replayed.userId,
           'REFRESH_TOKEN_REUSE',
           'session',
@@ -349,6 +363,12 @@ export class AuthService {
           },
           {},
         )
+        await this.notifySecurity({
+          auditId,
+          userId: replayed.userId,
+          type: 'REFRESH_TOKEN_REUSE',
+          at: at.toISOString(),
+        })
         throw new AuthError('REFRESH_TOKEN_REUSED')
       }
       throw new AuthError(replayed ? 'SESSION_REVOKED' : 'UNAUTHENTICATED')
@@ -481,8 +501,14 @@ export class AuthService {
       throw error
     }
     if (!user) throw new AuthError('EMAIL_CHANGE_INVALID')
-    await this.audit(user.id, 'EMAIL_CHANGED', 'user', user.id, ctx, {
+    const auditId = await this.audit(user.id, 'EMAIL_CHANGED', 'user', user.id, ctx, {
       sessionsRevoked: true,
+    })
+    await this.notifySecurity({
+      auditId,
+      userId: user.id,
+      type: 'EMAIL_CHANGED',
+      at: this.now().toISOString(),
     })
     return user
   }
@@ -511,8 +537,19 @@ export class AuthService {
       currentSessionId,
     )
     if (!updated) throw new AuthError('ACCOUNT_DISABLED')
-    await this.audit(userId, 'PASSWORD_CHANGED', 'user', userId, requestContext(context), {
-      otherSessionsRevoked: true,
+    const auditId = await this.audit(
+      userId,
+      'PASSWORD_CHANGED',
+      'user',
+      userId,
+      requestContext(context),
+      { otherSessionsRevoked: true },
+    )
+    await this.notifySecurity({
+      auditId,
+      userId,
+      type: 'PASSWORD_CHANGED',
+      at: this.now().toISOString(),
     })
   }
 
@@ -577,8 +614,19 @@ export class AuthService {
       this.now().toISOString(),
     )
     if (!user) throw new AuthError('PASSWORD_RESET_INVALID')
-    await this.audit(user.id, 'PASSWORD_RESET_COMPLETED', 'user', user.id, ctx, {
-      sessionsRevoked: true,
+    const auditId = await this.audit(
+      user.id,
+      'PASSWORD_RESET_COMPLETED',
+      'user',
+      user.id,
+      ctx,
+      { sessionsRevoked: true },
+    )
+    await this.notifySecurity({
+      auditId,
+      userId: user.id,
+      type: 'PASSWORD_RESET_COMPLETED',
+      at: this.now().toISOString(),
     })
   }
 
@@ -632,7 +680,20 @@ export class AuthService {
   ): Promise<void> {
     if (!(await this.store.disableUser(userId, this.now().toISOString())))
       throw new AuthError('UNAUTHENTICATED')
-    await this.audit(userId, 'USER_BLOCKED', 'user', userId, requestContext(context), {})
+    const auditId = await this.audit(
+      userId,
+      'USER_BLOCKED',
+      'user',
+      userId,
+      requestContext(context),
+      {},
+    )
+    await this.notifySecurity({
+      auditId,
+      userId,
+      type: 'USER_BLOCKED',
+      at: this.now().toISOString(),
+    })
   }
 
   /** Revokes the session identified by either token. Unknown tokens are ignored. */
@@ -716,16 +777,25 @@ export class AuthService {
     }
   }
 
-  private audit(
+  private async notifySecurity(event: AuthSecurityEvent): Promise<void> {
+    try {
+      await this.options.onSecurityEvent?.(event)
+    } catch {
+      // The mutation and audit already committed; enqueue failure must not lie to the caller.
+    }
+  }
+
+  private async audit(
     actorId: string,
     action: string,
     targetType: string,
     targetId: string,
     ctx: ReturnType<typeof requestContext>,
     details: Record<string, unknown>,
-  ): Promise<void> {
-    return this.store.appendAuthAudit({
-      id: `aud_${randomUUID()}`,
+  ): Promise<string> {
+    const id = `aud_${randomUUID()}`
+    await this.store.appendAuthAudit({
+      id,
       actorId,
       action,
       targetType,
@@ -735,5 +805,6 @@ export class AuthService {
       requestId: ctx.requestId || null,
       details,
     })
+    return id
   }
 }

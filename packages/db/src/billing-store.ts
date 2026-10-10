@@ -1,4 +1,4 @@
-import type { BillingRepository } from '@aera/billing'
+import { PaymentConflictError, type BillingRepository } from '@aera/billing'
 import {
   assertSubscriptionItemPricing,
   type CrmAddonPrice,
@@ -131,40 +131,70 @@ export class DrizzleBillingRepository implements BillingRepository {
   }
 
   async saveSubscription(value: Subscription): Promise<void> {
-    const [existing] = await this.db
-      .select({ id: s.subscriptions.id, workspaceId: s.subscriptions.workspaceId })
-      .from(s.subscriptions)
-      .where(eq(s.subscriptions.workspaceId, value.workspaceId))
-      .limit(1)
+    await this.db.transaction(async (tx) => {
+      // Workspace lifecycle and billing lifecycle share this row lock. A delete first moves the
+      // workspace to suspended, then validates billing, so a concurrent resume either commits
+      // before that fence (and deletion sees it) or is rejected before touching the provider.
+      const [workspace] = await tx
+        .select({ status: s.workspaces.status })
+        .from(s.workspaces)
+        .where(eq(s.workspaces.id, value.workspaceId))
+        .for('update')
+        .limit(1)
+      if (!workspace) throw new PaymentConflictError('WORKSPACE_INACTIVE')
 
-    if (existing) {
-      if (existing.id !== value.id) return
-      await this.db
-        .update(s.subscriptions)
-        .set({
-          planId: value.planId,
-          status: value.status,
-          currentPeriodStart: value.currentPeriodStart,
-          currentPeriodEnd: value.currentPeriodEnd,
-          trialStart: value.trialStart,
-          trialEnd: value.trialEnd,
-          cancelAtPeriodEnd: value.cancelAtPeriodEnd,
-          canceledAt: value.canceledAt,
-          providerCustomerId: value.providerCustomerId,
-          providerSubscriptionId: value.providerSubscriptionId,
-          providerStateUpdatedAt: value.providerStateUpdatedAt,
-          updatedAt: value.updatedAt,
-        })
-        .where(
-          and(eq(s.subscriptions.id, value.id), eq(s.subscriptions.workspaceId, value.workspaceId)),
-        )
-      return
-    }
+      const [existing] = await tx
+        .select()
+        .from(s.subscriptions)
+        .where(eq(s.subscriptions.workspaceId, value.workspaceId))
+        .limit(1)
 
-    await this.db
-      .insert(s.subscriptions)
-      .values(value)
-      .onConflictDoNothing({ target: s.subscriptions.workspaceId })
+      const terminal = value.status === 'CANCELED' || value.status === 'EXPIRED'
+      const resumesRecurringBilling =
+        existing !== undefined && existing.cancelAtPeriodEnd && !value.cancelAtPeriodEnd && !terminal
+      const commerciallyEnablingDeletedWorkspace =
+        workspace.status === 'deleted' &&
+        !terminal &&
+        (value.status === 'ACTIVE' ||
+          value.status === 'PAST_DUE' ||
+          value.status === 'GRACE_PERIOD' ||
+          !value.cancelAtPeriodEnd)
+      if (
+        commerciallyEnablingDeletedWorkspace ||
+        (workspace.status !== 'active' && resumesRecurringBilling)
+      )
+        throw new PaymentConflictError('WORKSPACE_INACTIVE')
+
+      if (existing) {
+        if (existing.id !== value.id) return
+        await tx
+          .update(s.subscriptions)
+          .set({
+            planId: value.planId,
+            status: value.status,
+            currentPeriodStart: value.currentPeriodStart,
+            currentPeriodEnd: value.currentPeriodEnd,
+            trialStart: value.trialStart,
+            trialEnd: value.trialEnd,
+            cancelAtPeriodEnd: value.cancelAtPeriodEnd,
+            canceledAt: value.canceledAt,
+            providerCustomerId: value.providerCustomerId,
+            providerSubscriptionId: value.providerSubscriptionId,
+            providerStateUpdatedAt: value.providerStateUpdatedAt,
+            updatedAt: value.updatedAt,
+          })
+          .where(
+            and(eq(s.subscriptions.id, value.id), eq(s.subscriptions.workspaceId, value.workspaceId)),
+          )
+        return
+      }
+
+      if (workspace.status === 'deleted') throw new PaymentConflictError('WORKSPACE_INACTIVE')
+      await tx
+        .insert(s.subscriptions)
+        .values(value)
+        .onConflictDoNothing({ target: s.subscriptions.workspaceId })
+    })
   }
 
   async listSubscriptionItems(workspaceId: string): Promise<SubscriptionItem[]> {

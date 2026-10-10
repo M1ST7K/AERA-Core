@@ -5886,3 +5886,242 @@ button.source-type:not(:disabled):hover {
     transition: none;
   }
 }
+
+
+/* Phase 11 — durable notification center */
+.topbar-notifications {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  border: 1px solid rgba(211, 220, 235, 0.9);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #607089;
+  text-decoration: none;
+  box-shadow: 0 6px 18px rgba(45, 64, 102, 0.035);
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.topbar-notifications:hover {
+  transform: translateY(-1px);
+  border-color: #bdd0f3;
+  background: rgba(255, 255, 255, 0.94);
+  color: #2d63ce;
+}
+
+.topbar-notifications svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.topbar-notifications__badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0 4px;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  background: #2f67da;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 760;
+  line-height: 1;
+}
+
+.notifications-page {
+  width: min(940px, 100%);
+  align-self: flex-start;
+}
+
+.notifications-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 18px;
+  border: 1px solid rgba(210, 221, 238, 0.9);
+  border-radius: 15px;
+  background:
+    radial-gradient(90% 150% at 100% 0%, rgba(226, 235, 255, 0.58), transparent 68%),
+    rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 30px rgba(42, 61, 101, 0.04);
+}
+
+.notifications-summary > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.notifications-summary strong {
+  color: #1f4fae;
+  font-size: 25px;
+  letter-spacing: -0.04em;
+}
+
+.notifications-summary span {
+  color: #77859a;
+  font-size: 11px;
+}
+
+.notifications-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.notification-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  gap: 12px;
+  padding: 15px 0;
+  border-bottom: 1px solid #edf1f6;
+  opacity: 0.78;
+}
+
+.notification-row:last-child {
+  border-bottom: 0;
+}
+
+.notification-row.is-unread {
+  opacity: 1;
+}
+
+.notification-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 7px;
+  border-radius: 999px;
+  background: #a7b2c3;
+  box-shadow: 0 0 0 4px rgba(167, 178, 195, 0.12);
+}
+
+.notification-dot--info {
+  background: #4f7fe2;
+  box-shadow: 0 0 0 4px rgba(79, 127, 226, 0.11);
+}
+
+.notification-dot--warning {
+  background: #d39430;
+  box-shadow: 0 0 0 4px rgba(211, 148, 48, 0.11);
+}
+
+.notification-dot--critical {
+  background: #cf4b58;
+  box-shadow: 0 0 0 4px rgba(207, 75, 88, 0.11);
+}
+
+.notification-copy {
+  min-width: 0;
+}
+
+.notification-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+  color: #8a96a8;
+  font-size: 10px;
+}
+
+.notification-copy > strong {
+  display: block;
+  color: #28354a;
+  font-size: 13px;
+}
+
+.notification-copy > p {
+  margin: 5px 0 0;
+  color: #69778c;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.notification-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.notification-preferences {
+  display: flex;
+  flex-direction: column;
+}
+
+.notification-preference-row {
+  min-height: 52px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px 95px;
+  gap: 12px;
+  align-items: center;
+  border-bottom: 1px solid #edf1f6;
+}
+
+.notification-preference-row:last-child {
+  border-bottom: 0;
+}
+
+.notification-preference-row > div {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.notification-preference-row strong {
+  font-size: 12px;
+}
+
+.notification-preference-row > div > span {
+  padding: 2px 6px;
+  border: 1px solid #d4def0;
+  border-radius: 999px;
+  background: #f2f6ff;
+  color: #4d68a2;
+  font-size: 8.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.notification-preference-row label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #657389;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.notification-preference-row input {
+  accent-color: #3f70d8;
+}
+
+@media (max-width: 760px) {
+  .notification-preference-row {
+    grid-template-columns: 1fr 120px 90px;
+  }
+
+  .notification-meta {
+    flex-direction: column;
+    gap: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar-notifications {
+    transition: none;
+  }
+}

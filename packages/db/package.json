@@ -9,7 +9,9 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "generate": "drizzle-kit generate",
-    "migrate": "tsx src/migrate.ts"
+    "migrate": "tsx src/migrate.ts",
+    "test:desktop-auth-postgres-race": "tsx src/desktop-auth-postgres-race.ts",
+    "test:workspace-lifecycle-postgres-race": "tsx src/workspace-lifecycle-postgres-race.ts"
   },
   "dependencies": {
     "@aera/auth": "workspace:*",
@@ -21,7 +23,8 @@
     "@electric-sql/pglite": "^0.5.8",
     "drizzle-orm": "^0.45.3",
     "postgres": "^3.4.9",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.15",
+    "@aera/notifications": "workspace:*"
   },
   "devDependencies": {
     "drizzle-kit": "^0.31.11"

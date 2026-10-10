@@ -38,6 +38,9 @@ const desktopPackage = JSON.parse(
   readFileSync(new URL('../../apps/desktop/package.json', import.meta.url), 'utf8'),
 )
 const version = process.env.VITE_AERA_VERSION?.trim() || desktopPackage.version
+if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
+  throw new Error('Official Desktop VITE_AERA_VERSION must be strict MAJOR.MINOR.PATCH')
+}
 const origin = api.origin
 const csp = [
   "default-src 'self'",

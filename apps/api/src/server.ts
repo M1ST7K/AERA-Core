@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server'
+import { registerAppConfigRoute } from './app-config'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import { loadApiConfig } from './config'
 
@@ -22,6 +23,8 @@ if (config.mode === 'production') {
   })
   app = ctx.app
 }
+
+registerAppConfigRoute(app, config.appConfig)
 
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.warn(

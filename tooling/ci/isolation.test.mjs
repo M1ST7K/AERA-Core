@@ -58,6 +58,14 @@ const compose = () => {
           AERA_AUTH_REGISTRATION: 'open',
           AERA_API_CORS_ORIGINS: 'tauri://localhost',
         },
+        healthcheck: {
+          test: [
+            'CMD',
+            'node',
+            '-e',
+            "fetch('http://127.0.0.1:8787/v1/health/ready').then(r=>process.exit(r.ok?0:1))",
+          ],
+        },
       },
       worker: {
         ...hardened,
@@ -65,6 +73,14 @@ const compose = () => {
           AERA_ENV: 'production',
           DATABASE_URL: databaseUrl,
           AERA_CREDENTIALS_KEY: Buffer.alloc(32, 7).toString('base64'),
+        },
+        healthcheck: {
+          test: [
+            'CMD',
+            'node',
+            '-e',
+            "fetch('http://127.0.0.1:8788/health/ready').then(r=>process.exit(r.ok?0:1))",
+          ],
         },
       },
     },
@@ -216,6 +232,28 @@ for (const [name, mutate] of [
     'password mismatch',
     (c) => {
       c.services.db.environment.POSTGRES_PASSWORD = 'other'
+    },
+  ],
+  [
+    'API liveness used as readiness',
+    (c) => {
+      c.services.api.healthcheck.test = [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:8787/v1/health/live')",
+      ]
+    },
+  ],
+  [
+    'worker liveness used as readiness',
+    (c) => {
+      c.services.worker.healthcheck.test = [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:8788/health/live')",
+      ]
     },
   ],
 ]) {

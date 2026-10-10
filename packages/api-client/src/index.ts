@@ -56,6 +56,9 @@ import type {
   MappingImpactDto,
   MappingUpdatedDto,
   MeDto,
+  NotificationListDto,
+  NotificationPreferencesDto,
+  UpdateNotificationPreferenceDto,
   OnboardingProgressDto,
   PasswordResetConfirmDto,
   PasswordResetRequestDto,
@@ -208,6 +211,24 @@ export function createApiClient(options: ApiClientOptions) {
         `/bootstrap${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
       ),
     me: () => request<MeDto>('/me'),
+    notifications: (options: { unreadOnly?: boolean; limit?: number } = {}) => {
+      const search = new URLSearchParams()
+      if (options.unreadOnly !== undefined)
+        search.set('unreadOnly', String(options.unreadOnly))
+      if (options.limit !== undefined) search.set('limit', String(options.limit))
+      const suffix = search.toString()
+      return request<NotificationListDto>(`/notifications${suffix ? `?${suffix}` : ''}`)
+    },
+    notificationPreferences: () =>
+      request<NotificationPreferencesDto>('/notifications/preferences'),
+    updateNotificationPreference: (type: string, body: UpdateNotificationPreferenceDto) =>
+      request<NotificationPreferencesDto['items'][number]>(
+        `/notifications/preferences/${encodeURIComponent(type)}`,
+        { method: 'PATCH', body: JSON.stringify(body) },
+      ),
+    markNotificationRead: (notificationId: string) =>
+      request<void>(`/notifications/${encodeURIComponent(notificationId)}/read`, post({})),
+    markAllNotificationsRead: () => request<void>('/notifications/read-all', post({})),
     updateProfile: (body: UpdateProfileDto) =>
       request<UserDto>('/me/profile', {
         method: 'PATCH',

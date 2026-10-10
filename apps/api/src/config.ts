@@ -1,5 +1,7 @@
 import { parseEgressAllowlist, type EgressPolicy } from '@aera/connector-rest'
+import type { AppConfigDto } from '@aera/contracts/app-config'
 import { isValidCredentialsKey } from '@aera/integration-runtime'
+import { appConfigFromEnv } from './app-config-settings'
 import type { ProductionApiConfig } from './bootstrap'
 
 export const LOCAL_DESKTOP_ORIGINS = [
@@ -16,6 +18,7 @@ export type ApiConfig =
   | {
       mode: 'production'
       production: ProductionApiConfig
+      appConfig: AppConfigDto
       buildSha: string | null
       host: string
       port: number
@@ -25,6 +28,7 @@ export type ApiConfig =
       corsOrigins: string[]
       credentialsKeyBase64?: string
       restEgress: EgressPolicy
+      appConfig: AppConfigDto
       buildSha: string | null
       host: string
       port: number
@@ -86,6 +90,12 @@ export function loadApiConfig(env: Env): ApiConfig {
   } catch (error) {
     throw new ConfigError((error as Error).message)
   }
+  let appConfig: AppConfigDto
+  try {
+    appConfig = appConfigFromEnv(env)
+  } catch (error) {
+    throw new ConfigError(error instanceof Error ? error.message : 'Invalid Desktop app config')
+  }
 
   if (environment !== 'production') {
     const key = env['AERA_CREDENTIALS_KEY']
@@ -94,6 +104,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       corsOrigins: origins(env['AERA_API_CORS_ORIGINS'] ?? LOCAL_DESKTOP_ORIGINS.join(',')),
       ...(key ? { credentialsKeyBase64: key } : {}),
       restEgress,
+      appConfig,
       buildSha: commitSha,
       host,
       port,
@@ -171,6 +182,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       },
       restEgress,
     },
+    appConfig,
     buildSha: commitSha,
     host,
     port,
