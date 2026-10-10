@@ -4,6 +4,7 @@ import {
   type AuthUser,
   type EmailVerificationChallenge,
   type SessionRotation,
+  type StoredLegalConsent,
   type StoredSession,
 } from './types'
 
@@ -13,11 +14,17 @@ export class MemoryAuthStore implements AuthStore {
   private readonly passwords = new Map<string, string>()
   private readonly sessions = new Map<string, StoredSession>()
   private readonly verificationChallenges = new Map<string, EmailVerificationChallenge>()
+  private readonly legalConsents: StoredLegalConsent[] = []
 
-  async createPasswordUser(user: AuthUser, passwordHash: string): Promise<void> {
+  async createPasswordUser(
+    user: AuthUser,
+    passwordHash: string,
+    legalConsent?: StoredLegalConsent,
+  ): Promise<void> {
     if ([...this.users.values()].some((u) => u.email === user.email)) throw new EmailTakenError()
     this.users.set(user.id, { ...user })
     this.passwords.set(user.id, passwordHash)
+    if (legalConsent) this.legalConsents.push({ ...legalConsent })
   }
 
   async ensureUser(user: AuthUser): Promise<void> {
@@ -36,6 +43,10 @@ export class MemoryAuthStore implements AuthStore {
 
   async getPasswordHash(userId: string): Promise<string | undefined> {
     return this.passwords.get(userId)
+  }
+
+  async listLegalConsents(userId: string): Promise<StoredLegalConsent[]> {
+    return this.legalConsents.filter((item) => item.userId === userId).map((item) => ({ ...item }))
   }
 
   async putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void> {
