@@ -1,15 +1,18 @@
 import { catalogSummary } from './compile'
 import { GLOBAL_PRESETS } from './global'
 import { GLOBAL_INTEGRATOR_PRESETS, RU_INTEGRATOR_PRESETS } from './integrators'
+import { REQUIRED_PRESETS } from './required-integrations'
 import { RU_PRESETS } from './ru'
 import type { Preset } from './types'
 
 export * from './types'
 export * from './compile'
+export * from './required-integrations'
 
 /** The full catalog, in display order. */
 export const PRESETS: readonly Preset[] = [
   ...RU_PRESETS,
+  ...REQUIRED_PRESETS,
   ...RU_INTEGRATOR_PRESETS,
   ...GLOBAL_PRESETS,
   ...GLOBAL_INTEGRATOR_PRESETS,
