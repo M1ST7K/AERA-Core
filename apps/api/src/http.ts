@@ -86,8 +86,12 @@ export function stringField(
 export function clientLabel(c: Context): AuthSessionContext {
   const rawClient = c.req.header('x-aera-client') ?? 'unknown'
   const client = rawClient.replace(/[^\w./ -]/g, '').slice(0, 64) || 'unknown'
-  const userAgent = (c.req.header('user-agent') ?? '')
-    .replace(/[\u0000-\u001f\u007f]/g, '')
+  const userAgent = [...(c.req.header('user-agent') ?? '')]
+    .filter((character) => {
+      const code = character.charCodeAt(0)
+      return code >= 32 && code !== 127
+    })
+    .join('')
     .trim()
     .slice(0, 512)
   return { client, ...(userAgent ? { userAgent } : {}) }
