@@ -261,7 +261,7 @@ describe('integrator presets: webhook mapping', () => {
       expect(SAMPLES[preset.id]?.length, preset.id).toBe(preset.events.length)
   })
 
-  it.each(integrators.flatMap((p) => p.events.map((e, i) => [`${p.id}#${i}`, p, i] as const)))(
+  it.each(integrators.flatMap((p) => p.events.map((_e, i) => [`${p.id}#${i}`, p, i] as const)))(
     '%s maps the platform record to a canonical record',
     async (_label, preset, index) => {
       const sample = SAMPLES[preset.id]![index]!
