@@ -54,14 +54,18 @@ A single event or an array of events:
 
 ### Fields by entity type
 
-| Entity                        | Fields                                                                                                                                                                                                                                                |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| customer                      | `label`                                                                                                                                                                                                                                               |
-| lead                          | `status`, `customer_id`, `aera_lead_id`                                                                                                                                                                                                               |
-| opportunity / booking / order | `status`, `amount_minor` + `currency` (expected value), `customer_id`, `lead_id`, `aera_lead_id`                                                                                                                                                      |
-| payment                       | `amount_minor`, `currency`, `confirmed` (only `true` counts as verified), `direction` (`incoming` or `refund`), `outcome_type`, `outcome_id`, `customer_id`                                                                                           |
-| marketing_performance         | `period_start`, `period_end`, `campaign_id`, `campaign_name`, `ad_group_id`, `ad_id`, `impressions`, `clicks`, `spend_minor` + `currency` (or `spend` in major units), `conversions`, `conversion_value_minor` (or `conversion_value` in major units) |
+| Entity                        | Fields                                                                                                                                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| customer                      | `label`                                                                                                                                                                                                                                                             |
+| lead                          | `status`, `customer_id`, `aera_lead_id`                                                                                                                                                                                                                             |
+| opportunity / booking / order | `status`, `amount_minor` + `currency` (expected value), `customer_id`, `lead_id`, `aera_lead_id`                                                                                                                                                                    |
+| payment                       | `amount_minor`, `currency`, `confirmed` (only `true` counts as verified), `direction` (`incoming` or `refund`), `outcome_type`, `outcome_id`, `customer_id`                                                                                                         |
+| marketing_performance         | optional `event_type`; `period_start`, `period_end`, `campaign_id`, `campaign_name`, `ad_group_id`, `ad_id`, `impressions`, `clicks`, `spend_minor` + `currency` (or `spend`), `conversions`, `conversion_value_minor` (or `conversion_value`) |
 
+- `marketing_performance` is intentionally broad enough for both aggregate ad reports and discrete
+  marketing events. For email/messaging events set `event_type` to a stable value such as
+  `email_open`, `email_click`, `subscribed` or `unsubscribed`; do not invent spend fields when the
+  source does not provide them.
 - Money is an **integer in minor units** (kopecks, cents) in `amount_minor`, `spend_minor` or
   `conversion_value_minor` with an ISO-4217 currency. Senders that cannot convert may send
   `amount`, `spend` or `conversion_value` in major units (`"1234.50"`); AERA converts it by the
@@ -93,6 +97,23 @@ A single event or an array of events:
     "currency": "RUB",
     "conversions": 17,
     "conversion_value": "8000.00"
+  }
+}
+```
+
+### Email event example
+
+```json
+{
+  "event_id": "open-123",
+  "occurred_at": "2026-10-10T14:20:00Z",
+  "entity_type": "marketing_performance",
+  "operation": "created",
+  "external_id": "open-123",
+  "fields": {
+    "event_type": "email_open",
+    "campaign_id": "newsletter-42",
+    "campaign_name": "October newsletter"
   }
 }
 ```
