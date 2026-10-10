@@ -260,9 +260,7 @@ export function VerificationRequiredScreen({ email }: { email: string | null }) 
       if (!(await checkEmailVerification())) setNotice(t('auth.verify.stillPending'))
     } catch (cause) {
       setError(
-        cause instanceof ApiError
-          ? cause
-          : new ApiError(0, 'NETWORK', 'auth.networkError', null),
+        cause instanceof ApiError ? cause : new ApiError(0, 'NETWORK', 'auth.networkError', null),
       )
     } finally {
       setBusy(null)
@@ -278,9 +276,7 @@ export function VerificationRequiredScreen({ email }: { email: string | null }) 
       setNotice(t('auth.verify.resendAccepted'))
     } catch (cause) {
       setError(
-        cause instanceof ApiError
-          ? cause
-          : new ApiError(0, 'NETWORK', 'auth.networkError', null),
+        cause instanceof ApiError ? cause : new ApiError(0, 'NETWORK', 'auth.networkError', null),
       )
     } finally {
       setBusy(null)

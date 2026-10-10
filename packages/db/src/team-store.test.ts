@@ -6,18 +6,20 @@ import { DrizzleTenantStore } from './store'
 let pg: { db: PgliteDb; close: () => Promise<void> }
 let store: DrizzleTenantStore
 
-const invite = (patch: Partial<{
-  id: string
-  workspaceId: string
-  email: string
-  role: 'admin' | 'member'
-  tokenHash: string
-  expiresAt: string
-  acceptedAt: string | null
-  revokedAt: string | null
-  createdBy: string
-  createdAt: string
-}> = {}) => ({
+const invite = (
+  patch: Partial<{
+    id: string
+    workspaceId: string
+    email: string
+    role: 'admin' | 'member'
+    tokenHash: string
+    expiresAt: string
+    acceptedAt: string | null
+    revokedAt: string | null
+    createdBy: string
+    createdAt: string
+  }> = {},
+) => ({
   id: 'invite_1',
   workspaceId: 'team_ws',
   email: 'member@example.com',
@@ -126,10 +128,7 @@ describe('PostgreSQL workspace invite lifecycle', () => {
         2,
       ),
     ])
-    expect(results.map((result) => result.outcome).sort()).toEqual([
-      'CREATED',
-      'LIMIT_EXCEEDED',
-    ])
+    expect(results.map((result) => result.outcome).sort()).toEqual(['CREATED', 'LIMIT_EXCEEDED'])
   })
 
   it('validates token email and expiry before atomically activating membership', async () => {

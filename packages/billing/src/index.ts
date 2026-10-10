@@ -104,10 +104,7 @@ export class BillingFoundationService {
     }
   }
 
-  async crmAddonCatalog(
-    at: Date,
-    period: BillingPeriod = 'MONTH',
-  ): Promise<CrmAddonPrice[]> {
+  async crmAddonCatalog(at: Date, period: BillingPeriod = 'MONTH'): Promise<CrmAddonPrice[]> {
     const prices = await this.repo.listCrmAddonPrices()
     return CRM_ADDON_CODES.flatMap((code) => {
       const price = activeCrmAddonPrice(prices, CRM_ADDON_EXTRA_SLOTS[code], period, at)
@@ -151,12 +148,14 @@ export class BillingFoundationService {
   }): Promise<Subscription> {
     const current = await this.repo.getSubscription(input.workspaceId)
     if (current) {
-      if (
-        current.trialStart !== null &&
-        (current.trialStart !== input.trialStart || current.trialEnd !== input.trialEnd)
-      )
+      const trialOnlyLifecycle =
+        current.planId === null &&
+        (current.status === 'NONE' || current.status === 'TRIALING' || current.status === 'EXPIRED')
+      if (!trialOnlyLifecycle) return current
+      if (current.trialStart !== null && current.trialStart !== input.trialStart)
         throw new Error('Subscription trial mirror conflicts with canonical TrialGrant')
-      if (current.status !== 'NONE' && current.status !== 'TRIALING') return current
+      if (current.trialEnd !== null && input.trialEnd < current.trialEnd)
+        throw new Error('Subscription trial mirror cannot shorten canonical TrialGrant')
       const mirrored: Subscription = {
         ...current,
         status: input.status,
@@ -223,11 +222,10 @@ export class BillingFoundationService {
     const addonPrice =
       input.crmAddonPriceId === null
         ? null
-        : addonPrices.find((candidate) => candidate.id === input.crmAddonPriceId) ?? null
+        : (addonPrices.find((candidate) => candidate.id === input.crmAddonPriceId) ?? null)
     if (
       (input.extraCrmSlots === 0 && addonPrice !== null) ||
-      (input.extraCrmSlots > 0 &&
-        (!addonPrice || addonPrice.extraSlots !== input.extraCrmSlots))
+      (input.extraCrmSlots > 0 && (!addonPrice || addonPrice.extraSlots !== input.extraCrmSlots))
     )
       throw new BillingCatalogError('CRM_ADDON_UNAVAILABLE')
 
@@ -240,8 +238,7 @@ export class BillingFoundationService {
       cancelAtPeriodEnd: false,
       canceledAt: null,
       providerCustomerId: input.providerCustomerId ?? subscription.providerCustomerId,
-      providerSubscriptionId:
-        input.providerSubscriptionId ?? subscription.providerSubscriptionId,
+      providerSubscriptionId: input.providerSubscriptionId ?? subscription.providerSubscriptionId,
       providerStateUpdatedAt: input.providerStateUpdatedAt,
       updatedAt: input.at.toISOString(),
     }
@@ -357,10 +354,7 @@ export class BillingFoundationService {
     await this.repo.saveIntegrationSlot(slot)
   }
 
-  async reconcileCrmSlots(input: {
-    item: SubscriptionItem
-    at: Date
-  }): Promise<IntegrationSlot[]> {
+  async reconcileCrmSlots(input: { item: SubscriptionItem; at: Date }): Promise<IntegrationSlot[]> {
     if (input.item.type !== 'CRM_SLOT') throw new Error('Only CRM_SLOT items materialize slots')
     assertSubscriptionItemPricing(input.item)
     const all = await this.repo.listIntegrationSlots(input.item.workspaceId)

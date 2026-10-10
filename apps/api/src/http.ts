@@ -103,7 +103,9 @@ function verifiedWebContext(
   const expected = createHmac('sha256', key)
     .update(`${timestamp}\n${address}\n${userAgent}\n${deviceId}`)
     .digest()
-  const supplied = /^[0-9a-f]{64}$/i.test(signature) ? Buffer.from(signature, 'hex') : Buffer.alloc(0)
+  const supplied = /^[0-9a-f]{64}$/i.test(signature)
+    ? Buffer.from(signature, 'hex')
+    : Buffer.alloc(0)
   if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
     throw proxyContextError()
 

@@ -34,12 +34,28 @@ import {
   claimedSyncJob,
   ConnectionUpdateError,
   PENDING_SYNC_STATES,
+  WorkspaceNotFoundError,
   type DataQualityInput,
   type StoredConnectorCredential,
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, gt, inArray, isNull, lte, max, ne, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  max,
+  ne,
+  or,
+  sql,
+} from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
 
@@ -277,17 +293,15 @@ export class DrizzleTenantStore implements TenantStore {
       await tx
         .insert(s.onboardingProgress)
         .values(initialOnboardingProgress(workspace.id, new Date().toISOString()))
-      await tx
-        .insert(s.workspaceMemberships)
-        .values({
-          id: `mem_${randomUUID()}`,
-          workspaceId: workspace.id,
-          userId: ownerUserId,
-          role: 'owner',
-          status: 'active',
-          invitedAt: null,
-          joinedAt: new Date().toISOString(),
-        })
+      await tx.insert(s.workspaceMemberships).values({
+        id: `mem_${randomUUID()}`,
+        workspaceId: workspace.id,
+        userId: ownerUserId,
+        role: 'owner',
+        status: 'active',
+        invitedAt: null,
+        joinedAt: new Date().toISOString(),
+      })
     })
   }
 
@@ -305,18 +319,16 @@ export class DrizzleTenantStore implements TenantStore {
       createdAt,
     }
     const lifecycleSpecified = membership.status !== undefined
-    const joinedAt =
-      !lifecycleSpecified
-        ? s.workspaceMemberships.joinedAt
-        : status === 'active'
-          ? sql`coalesce(${s.workspaceMemberships.joinedAt}, excluded.joined_at)`
-          : s.workspaceMemberships.joinedAt
-    const invitedAt =
-      !lifecycleSpecified
-        ? s.workspaceMemberships.invitedAt
-        : status === 'invited'
-          ? sql`coalesce(${s.workspaceMemberships.invitedAt}, excluded.invited_at)`
-          : s.workspaceMemberships.invitedAt
+    const joinedAt = !lifecycleSpecified
+      ? s.workspaceMemberships.joinedAt
+      : status === 'active'
+        ? sql`coalesce(${s.workspaceMemberships.joinedAt}, excluded.joined_at)`
+        : s.workspaceMemberships.joinedAt
+    const invitedAt = !lifecycleSpecified
+      ? s.workspaceMemberships.invitedAt
+      : status === 'invited'
+        ? sql`coalesce(${s.workspaceMemberships.invitedAt}, excluded.invited_at)`
+        : s.workspaceMemberships.invitedAt
     await this.db
       .insert(s.workspaceMemberships)
       .values(values)
@@ -415,14 +427,9 @@ export class DrizzleTenantStore implements TenantStore {
     return rows.length === 1
   }
 
-  async claimWorkspaceInvite(
-    invite,
-    maxMembers: number,
-  ): Promise<WorkspaceInviteClaimResult> {
+  async claimWorkspaceInvite(invite, maxMembers: number): Promise<WorkspaceInviteClaimResult> {
     return this.db.transaction(async (tx) => {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${`team:${invite.workspaceId}`}))`,
-      )
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`team:${invite.workspaceId}`}))`)
 
       const [existing] = await tx
         .select()
@@ -494,9 +501,7 @@ export class DrizzleTenantStore implements TenantStore {
     ).map(workspaceInvite)
   }
 
-  async getWorkspaceInviteByTokenHash(
-    tokenHash: string,
-  ): Promise<WorkspaceInvite | undefined> {
+  async getWorkspaceInviteByTokenHash(tokenHash: string): Promise<WorkspaceInvite | undefined> {
     const [row] = await this.db
       .select()
       .from(s.workspaceInvites)
@@ -514,9 +519,7 @@ export class DrizzleTenantStore implements TenantStore {
         .limit(1)
       if (!found) return { outcome: 'NOT_FOUND' }
 
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${`team:${found.workspaceId}`}))`,
-      )
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`team:${found.workspaceId}`}))`)
 
       const [row] = await tx
         .select()
@@ -614,11 +617,7 @@ export class DrizzleTenantStore implements TenantStore {
     })
   }
 
-  async revokeWorkspaceInvite(
-    workspaceId: string,
-    inviteId: string,
-    at: string,
-  ): Promise<boolean> {
+  async revokeWorkspaceInvite(workspaceId: string, inviteId: string, at: string): Promise<boolean> {
     const rows = await this.db
       .update(s.workspaceInvites)
       .set({ revokedAt: at })
@@ -648,8 +647,7 @@ export class DrizzleTenantStore implements TenantStore {
         .from(s.trialGrants)
         .where(eq(s.trialGrants.workspaceId, input.workspaceId))
         .limit(1)
-      if (byWorkspace)
-        return { outcome: 'EXISTING_WORKSPACE', grant: trialGrant(byWorkspace) }
+      if (byWorkspace) return { outcome: 'EXISTING_WORKSPACE', grant: trialGrant(byWorkspace) }
 
       const [byUser] = await tx
         .select()
@@ -688,6 +686,44 @@ export class DrizzleTenantStore implements TenantStore {
     return rows.length > 0
   }
 
+  async extendTrial(workspaceId: string, endsAt: string): Promise<TrialGrant | undefined> {
+    const [row] = await this.db
+      .update(s.trialGrants)
+      .set({ endsAt, endedAt: null })
+      .where(
+        and(
+          eq(s.trialGrants.workspaceId, workspaceId),
+          lt(s.trialGrants.startedAt, endsAt),
+          lt(s.trialGrants.endsAt, endsAt),
+        ),
+      )
+      .returning()
+    if (row) return trialGrant(row)
+
+    const [existing] = await this.db
+      .select()
+      .from(s.trialGrants)
+      .where(and(eq(s.trialGrants.workspaceId, workspaceId), eq(s.trialGrants.endsAt, endsAt)))
+      .limit(1)
+    return existing && existing.startedAt < endsAt ? trialGrant(existing) : undefined
+  }
+
+  async setWorkspaceStatus(
+    workspaceId: string,
+    status: 'active' | 'suspended' | 'deleted',
+  ): Promise<Workspace | undefined> {
+    const [row] = await this.db
+      .update(s.workspaces)
+      .set({ status })
+      .where(
+        status === 'deleted'
+          ? eq(s.workspaces.id, workspaceId)
+          : and(eq(s.workspaces.id, workspaceId), ne(s.workspaces.status, 'deleted')),
+      )
+      .returning()
+    return row ? toWorkspace(row) : undefined
+  }
+
   async listWorkspaceIds(): Promise<string[]> {
     const rows = await this.db.select({ id: s.workspaces.id }).from(s.workspaces)
     return rows.map((r) => r.id).sort()
@@ -699,7 +735,7 @@ export class DrizzleTenantStore implements TenantStore {
       .select({ id: s.workspaces.id })
       .from(s.workspaces)
       .where(eq(s.workspaces.id, workspaceId))
-    if (!ws) throw new Error('Workspace not found')
+    if (!ws) throw new WorkspaceNotFoundError(workspaceId)
     const W = <T extends { workspaceId: unknown }>(table: T) =>
       eq(table.workspaceId as never, workspaceId)
 
@@ -741,7 +777,7 @@ export class DrizzleTenantStore implements TenantStore {
 
       async getWorkspace() {
         const [row] = await db.select().from(s.workspaces).where(eq(s.workspaces.id, workspaceId))
-        if (!row) throw new Error('Workspace not found')
+        if (!row) throw new WorkspaceNotFoundError(workspaceId)
         return toWorkspace(row)
       },
       async getOnboarding(): Promise<OnboardingProgress> {
@@ -822,7 +858,7 @@ export class DrizzleTenantStore implements TenantStore {
           .set(set)
           .where(eq(s.workspaces.id, workspaceId))
           .returning()
-        if (!row) throw new Error('Workspace not found')
+        if (!row) throw new WorkspaceNotFoundError(workspaceId)
         return toWorkspace(row)
       },
       async getDashboardLayout(userId, dashboardId) {
@@ -952,9 +988,8 @@ export class DrizzleTenantStore implements TenantStore {
                 .select({ maxBusinessConnections: s.workspaces.maxBusinessConnections })
                 .from(s.workspaces)
                 .where(eq(s.workspaces.id, workspaceId))
-              if (!workspace) throw new Error('Workspace not found')
-              const resolvedMax =
-                maxBusinessConnections ?? workspace.maxBusinessConnections
+              if (!workspace) throw new WorkspaceNotFoundError(workspaceId)
+              const resolvedMax = maxBusinessConnections ?? workspace.maxBusinessConnections
               const [slot] = await tx
                 .select({
                   used: count(),

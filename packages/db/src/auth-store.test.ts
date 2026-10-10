@@ -28,12 +28,14 @@ describe('PostgreSQL auth store', () => {
       { email: 'pg-owner@example.com', password: 'long enough password', displayName: 'PG' },
       'desktop',
     )
+    expect(user.platformRole).toBe('USER')
     const restarted = serviceOver(new DrizzleAuthStore(pg.db))
     const login = await restarted.login(
       { email: 'pg-owner@example.com', password: 'long enough password' },
       'desktop',
     )
     expect(login.user.id).toBe(user.id)
+    expect(login.user.platformRole).toBe('USER')
     const restored = await restarted.refresh(session.refreshToken)
     expect((await restarted.resolveAccess(restored.accessToken)).userId).toBe(user.id)
   })
@@ -76,5 +78,14 @@ describe('PostgreSQL auth store', () => {
     await auth.logout({ refreshToken: next.refreshToken })
     const error = await auth.resolveAccess(next.accessToken).catch((e: unknown) => e)
     expect((error as AuthError).code).toBe('SESSION_REVOKED')
+  })
+
+  it('treats LIKE wildcard characters literally in support user search', async () => {
+    const store = new DrizzleAuthStore(pg.db)
+    expect(await store.listUsers('%example', 25)).toEqual([])
+    expect(await store.listUsers('_example', 25)).toEqual([])
+    expect(await store.listUsers('unique@example', 25)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ email: 'unique@example.com' })]),
+    )
   })
 })

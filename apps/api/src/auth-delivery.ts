@@ -99,7 +99,6 @@ export class ResendAuthDelivery implements AuthDelivery {
   }
 }
 
-
 export class ResendWorkspaceInvitationDelivery implements WorkspaceInvitationDelivery {
   constructor(
     private readonly config: ResendAuthDeliveryConfig,

@@ -7,6 +7,21 @@ import type {
   BillingChangePlanDto,
   BillingCheckoutCreateDto,
   ActivatedSourceDto,
+  AdminEntitlementRefreshDto,
+  AdminIntegrationDisableDto,
+  AdminSearchDto,
+  AdminSyncRetryDto,
+  AdminSyncRetryResultDto,
+  AdminTemporaryEntitlementDto,
+  AdminTemporaryEntitlementResultDto,
+  AdminTrialExtensionDto,
+  AdminTrialExtensionResultDto,
+  AdminUserDetailDto,
+  AdminWebhookRetryDto,
+  AdminWebhookRetryResultDto,
+  AdminWorkspaceDetailDto,
+  AdminWorkspaceStatusChangeDto,
+  AdminWorkspaceStatusResultDto,
   ActivateRestSourceDto,
   ApiErrorDto,
   AuthAcceptedDto,
@@ -174,8 +189,7 @@ export function createApiClient(options: ApiClientOptions) {
     login: (body: LoginDto) => publicRequest<AuthSessionDto>('/auth/login', post(body)),
     verifyEmail: (body: VerifyEmailDto) =>
       publicRequest<VerifyEmailResultDto>('/auth/verify-email', post(body)),
-    resendEmailVerification: () =>
-      request<AuthAcceptedDto>('/auth/verify-email/resend', post({})),
+    resendEmailVerification: () => request<AuthAcceptedDto>('/auth/verify-email/resend', post({})),
     requestPasswordReset: (body: PasswordResetRequestDto) =>
       publicRequest<AuthAcceptedDto>('/auth/password-reset/request', post(body)),
     confirmPasswordReset: (body: PasswordResetConfirmDto) =>
@@ -188,8 +202,7 @@ export function createApiClient(options: ApiClientOptions) {
     sessions: () => request<AuthSessionsDto>('/auth/sessions'),
     revokeSession: (sessionId: string) =>
       request<void>(`/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
-    revokeOtherSessions: () =>
-      request<void>('/auth/sessions/revoke-others', post({})),
+    revokeOtherSessions: () => request<void>('/auth/sessions/revoke-others', post({})),
     bootstrap: (workspaceId?: string) =>
       request<BootstrapDto>(
         `/bootstrap${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
@@ -204,11 +217,55 @@ export function createApiClient(options: ApiClientOptions) {
       request<AuthAcceptedDto>('/me/email-change', post(body)),
     confirmEmailChange: (body: EmailChangeConfirmDto) =>
       publicRequest<UserDto>('/auth/email-change/confirm', post(body)),
-    changePassword: (body: PasswordChangeDto) =>
-      request<void>('/me/password/change', post(body)),
+    changePassword: (body: PasswordChangeDto) => request<void>('/me/password/change', post(body)),
     entitlements: (workspaceId?: string) =>
       request<EntitlementsDto>(
         `/me/entitlements${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
+      ),
+    adminSearch: (query: string) =>
+      request<AdminSearchDto>(`/admin/search?q=${encodeURIComponent(query)}`),
+    adminUser: (userId: string) =>
+      request<AdminUserDetailDto>(`/admin/users/${encodeURIComponent(userId)}`),
+    adminWorkspace: (workspaceId: string) =>
+      request<AdminWorkspaceDetailDto>(`/admin/workspaces/${encodeURIComponent(workspaceId)}`),
+    adminSetWorkspaceStatus: (workspaceId: string, body: AdminWorkspaceStatusChangeDto) =>
+      request<AdminWorkspaceStatusResultDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/status`,
+        post(body),
+      ),
+    adminExtendTrial: (workspaceId: string, body: AdminTrialExtensionDto) =>
+      request<AdminTrialExtensionResultDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/trial/extend`,
+        post(body),
+      ),
+    adminGrantTemporaryEntitlement: (workspaceId: string, body: AdminTemporaryEntitlementDto) =>
+      request<AdminTemporaryEntitlementResultDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/entitlements/temporary`,
+        post(body),
+      ),
+    adminRefreshEntitlements: (workspaceId: string, body: AdminEntitlementRefreshDto) =>
+      request<EntitlementsDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/entitlements/refresh`,
+        post(body),
+      ),
+    adminRetrySync: (workspaceId: string, connectionId: string, body: AdminSyncRetryDto) =>
+      request<AdminSyncRetryResultDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/integrations/${encodeURIComponent(connectionId)}/retry-sync`,
+        post(body),
+      ),
+    adminDisableIntegration: (
+      workspaceId: string,
+      connectionId: string,
+      body: AdminIntegrationDisableDto,
+    ) =>
+      request<void>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/integrations/${encodeURIComponent(connectionId)}/disable`,
+        post(body),
+      ),
+    adminRetryWebhook: (workspaceId: string, eventId: string, body: AdminWebhookRetryDto) =>
+      request<AdminWebhookRetryResultDto>(
+        `/admin/workspaces/${encodeURIComponent(workspaceId)}/webhooks/${encodeURIComponent(eventId)}/retry`,
+        post(body),
       ),
     createBillingCheckout: (
       workspaceId: string,
@@ -233,14 +290,11 @@ export function createApiClient(options: ApiClientOptions) {
       body: BillingChangePlanDto,
       idempotencyKey: string,
     ) =>
-      request<BillingSubscriptionChangeDto>(
-        `${ws(workspaceId)}/billing/subscription/change-plan`,
-        {
-          method: 'POST',
-          headers: { 'idempotency-key': idempotencyKey },
-          body: JSON.stringify(body),
-        },
-      ),
+      request<BillingSubscriptionChangeDto>(`${ws(workspaceId)}/billing/subscription/change-plan`, {
+        method: 'POST',
+        headers: { 'idempotency-key': idempotencyKey },
+        body: JSON.stringify(body),
+      }),
     cancelSubscription: (workspaceId: string) =>
       request<SubscriptionSnapshotDto>(`${ws(workspaceId)}/billing/subscription/cancel`, post({})),
     resumeSubscription: (workspaceId: string) =>
@@ -251,38 +305,31 @@ export function createApiClient(options: ApiClientOptions) {
       request<WorkspaceSummaryDto>('/workspaces', post(body)),
     onboarding: (workspaceId: string) =>
       request<OnboardingProgressDto>(`${ws(workspaceId)}/onboarding`),
-    trial: (workspaceId: string) =>
-      request<TrialSnapshotDto>(`${ws(workspaceId)}/trial`),
+    trial: (workspaceId: string) => request<TrialSnapshotDto>(`${ws(workspaceId)}/trial`),
     selectOnboardingProvider: (workspaceId: string, provider: string) =>
-      request<OnboardingProgressDto>(
-        `${ws(workspaceId)}/onboarding/provider`,
-        post({ provider }),
-      ),
+      request<OnboardingProgressDto>(`${ws(workspaceId)}/onboarding/provider`, post({ provider })),
     updateWorkspace: (workspaceId: string, body: UpdateWorkspaceDto) =>
       request<WorkspaceSummaryDto>(ws(workspaceId), {
         method: 'PATCH',
         body: JSON.stringify(body),
       }),
 
-    team: (workspaceId: string) =>
-      request<TeamDto>(`${ws(workspaceId)}/team`),
+    team: (workspaceId: string) => request<TeamDto>(`${ws(workspaceId)}/team`),
     inviteTeamMember: (workspaceId: string, body: CreateWorkspaceInviteDto) =>
       request<WorkspaceInviteCreatedDto>(`${ws(workspaceId)}/team/invites`, post(body)),
     revokeTeamInvite: (workspaceId: string, inviteId: string) =>
-      request<void>(
-        `${ws(workspaceId)}/team/invites/${encodeURIComponent(inviteId)}`,
-        { method: 'DELETE' },
-      ),
+      request<void>(`${ws(workspaceId)}/team/invites/${encodeURIComponent(inviteId)}`, {
+        method: 'DELETE',
+      }),
     updateTeamMember: (workspaceId: string, userId: string, body: UpdateTeamMemberDto) =>
-      request<TeamMemberDto>(
-        `${ws(workspaceId)}/team/members/${encodeURIComponent(userId)}`,
-        { method: 'PATCH', body: JSON.stringify(body) },
-      ),
+      request<TeamMemberDto>(`${ws(workspaceId)}/team/members/${encodeURIComponent(userId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
     removeTeamMember: (workspaceId: string, userId: string) =>
-      request<void>(
-        `${ws(workspaceId)}/team/members/${encodeURIComponent(userId)}`,
-        { method: 'DELETE' },
-      ),
+      request<void>(`${ws(workspaceId)}/team/members/${encodeURIComponent(userId)}`, {
+        method: 'DELETE',
+      }),
     acceptWorkspaceInvite: (body: AcceptWorkspaceInviteDto) =>
       request<WorkspaceInviteAcceptedDto>('/me/invites/accept', post(body)),
 

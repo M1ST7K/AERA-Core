@@ -1,6 +1,6 @@
 import { MVP_ENTITLEMENTS, NO_CAPABILITIES } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
-import { MemoryTenantStore } from './repository'
+import { MemoryTenantStore, WorkspaceNotFoundError } from './repository'
 
 describe('resolved CRM entitlement limit', () => {
   it('can exceed the legacy workspace fallback while preserving atomic slot enforcement', async () => {
@@ -64,5 +64,37 @@ describe('resolved CRM entitlement limit', () => {
       (await repo.listConnections()).filter((connection) => connection.kind === 'business'),
     ).toHaveLength(5)
     await expect(add(6)).rejects.toThrow(/Business source limit reached/)
+  })
+})
+
+describe('workspace lifecycle invariants', () => {
+  it('keeps deleted workspace status terminal', async () => {
+    const store = new MemoryTenantStore()
+    await store.createWorkspace({
+      id: 'terminal_status_ws',
+      name: 'Terminal Status',
+      status: 'active',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: MVP_ENTITLEMENTS,
+      expectedBusinessSources: 1,
+    })
+
+    expect(await store.setWorkspaceStatus('terminal_status_ws', 'deleted')).toMatchObject({
+      status: 'deleted',
+    })
+    expect(await store.setWorkspaceStatus('terminal_status_ws', 'active')).toBeUndefined()
+    expect(await (await store.forWorkspace('terminal_status_ws')).getWorkspace()).toMatchObject({
+      status: 'deleted',
+    })
+  })
+
+  it('returns a typed workspace absence', async () => {
+    const store = new MemoryTenantStore()
+    await expect(store.forWorkspace('missing_workspace')).rejects.toBeInstanceOf(
+      WorkspaceNotFoundError,
+    )
   })
 })

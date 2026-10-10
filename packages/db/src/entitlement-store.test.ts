@@ -1,4 +1,4 @@
-import { EntitlementService } from '@aera/entitlements'
+import { EntitlementService, ManualEntitlementReductionError } from '@aera/entitlements'
 import { MVP_ENTITLEMENTS, type EntitlementGrant } from '@aera/domain'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DrizzleEntitlementRepository } from './entitlement-store'
@@ -132,6 +132,68 @@ describe('PostgreSQL entitlement grants', () => {
         }),
       ),
     ).rejects.toThrow(/identity mutation/)
+  })
+
+  it('rejects a lower overlapping manual grant after a higher one', async () => {
+    await repo.saveGrant(
+      grant({
+        id: 'ent_manual_high',
+        key: 'history.days',
+        value: 365,
+        sourceId: 'support_high',
+        startsAt: '2026-09-29T12:00:00.001Z',
+      }),
+    )
+
+    await expect(
+      repo.saveGrant(
+        grant({
+          id: 'ent_manual_lower',
+          key: 'history.days',
+          value: 180,
+          sourceId: 'support_lower',
+          startsAt: '2026-09-29T12:00:00.002Z',
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ManualEntitlementReductionError)
+  })
+
+  it('serializes concurrent manual authority and rejects the stale writer', async () => {
+    const concurrentRepo = new DrizzleEntitlementRepository(pg.db)
+    const results = await Promise.allSettled([
+      repo.saveGrant(
+        grant({
+          id: 'ent_manual_race_high',
+          key: 'team.maxMembers',
+          value: 100,
+          sourceId: 'support_race_high',
+          startsAt: '2026-09-29T13:00:00.001Z',
+        }),
+      ),
+      concurrentRepo.saveGrant(
+        grant({
+          id: 'ent_manual_race_low',
+          key: 'team.maxMembers',
+          value: 50,
+          sourceId: 'support_race_low',
+          startsAt: '2026-09-29T13:00:00.002Z',
+        }),
+      ),
+    ])
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    const rejected = results.find(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    )
+    expect(rejected?.reason).toBeInstanceOf(ManualEntitlementReductionError)
+
+    const persisted = (await repo.listGrants('ent_ws_1')).filter(
+      (candidate) =>
+        candidate.key === 'team.maxMembers' &&
+        candidate.sourceType === 'MANUAL' &&
+        candidate.sourceId.startsWith('support_race_'),
+    )
+    expect(persisted).toHaveLength(1)
   })
 
   it('ignores an expired grant and falls back safely', async () => {

@@ -40,9 +40,7 @@ export function WorkspaceProvider({
   const workspace =
     workspaceList.find((item) => item.id === selectedId) ?? defaultWorkspace(workspaceList)
   const updateWorkspaceSummary = (next: WorkspaceSummaryDto) =>
-    setWorkspaceList((current) =>
-      current.map((item) => (item.id === next.id ? next : item)),
-    )
+    setWorkspaceList((current) => current.map((item) => (item.id === next.id ? next : item)))
   const value = useMemo(
     () => ({
       workspace,

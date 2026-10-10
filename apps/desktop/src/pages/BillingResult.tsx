@@ -11,7 +11,9 @@ export function BillingResultPage() {
   const { workspace } = useWorkspace()
   const canManageBilling = workspace.permissions.includes('billing.manage')
   const client = useQueryClient()
-  const search = useRouterState({ select: (state) => state.location.search as Record<string, unknown> })
+  const search = useRouterState({
+    select: (state) => state.location.search as Record<string, unknown>,
+  })
   const checkoutId = typeof search['checkoutId'] === 'string' ? search['checkoutId'] : null
   const checkout = useBillingCheckoutStatus(checkoutId, canManageBilling)
   let storedRedirectUrl: string | null = null
@@ -105,9 +107,7 @@ export function BillingResultPage() {
           {succeeded ? '✓' : '!'}
         </div>
         <h2>{succeeded ? t('billing.result.success') : t('billing.result.notCompleted')}</h2>
-        <p>
-          {succeeded ? t('billing.result.successBody') : t('billing.result.notCompletedBody')}
-        </p>
+        <p>{succeeded ? t('billing.result.successBody') : t('billing.result.notCompletedBody')}</p>
         <div className="billing-result-actions">
           {!succeeded && redirectUrl && (
             <a href={redirectUrl} target="_blank" rel="noreferrer" className="aera-button">

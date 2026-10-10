@@ -130,12 +130,8 @@ describe('auth service', () => {
       timezone: 'Europe/Helsinki',
     })
     expect(
-      (
-        await auth.login(
-          { email: 'owner@example.com', password: OWNER.password },
-          'desktop-2',
-        )
-      ).user.id,
+      (await auth.login({ email: 'owner@example.com', password: OWNER.password }, 'desktop-2')).user
+        .id,
     ).toBe(user.id)
   })
 
@@ -162,12 +158,8 @@ describe('auth service', () => {
       'INVALID_CREDENTIALS',
     )
     expect(
-      (
-        await auth.login(
-          { email: 'new@example.com', password: OWNER.password },
-          'desktop-new',
-        )
-      ).user.id,
+      (await auth.login({ email: 'new@example.com', password: OWNER.password }, 'desktop-new')).user
+        .id,
     ).toBe(user.id)
   })
 
@@ -216,10 +208,7 @@ describe('auth service', () => {
   it('password reset is one-time and revokes all existing sessions', async () => {
     const { auth, delivery } = setup()
     const { user, session: first } = await auth.register(OWNER, 'desktop-a')
-    const second = await auth.login(
-      { email: OWNER.email, password: OWNER.password },
-      'desktop-b',
-    )
+    const second = await auth.login({ email: OWNER.email, password: OWNER.password }, 'desktop-b')
     expect(await auth.requestPasswordReset(user.email, 'web')).toBe('sent')
     const token = delivery.passwordReset[0]!.token
 
@@ -236,12 +225,8 @@ describe('auth service', () => {
       'INVALID_CREDENTIALS',
     )
     expect(
-      (
-        await auth.login(
-          { email: user.email, password: 'a brand new long password' },
-          'desktop',
-        )
-      ).user.id,
+      (await auth.login({ email: user.email, password: 'a brand new long password' }, 'desktop'))
+        .user.id,
     ).toBe(user.id)
   })
 

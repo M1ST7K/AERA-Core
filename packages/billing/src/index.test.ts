@@ -1,10 +1,4 @@
-import type {
-  IntegrationSlot,
-  Plan,
-  PlanPrice,
-  Subscription,
-  SubscriptionItem,
-} from '@aera/domain'
+import type { IntegrationSlot, Plan, PlanPrice, Subscription, SubscriptionItem } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
 import { BillingFoundationService, FakeBillingProvider, type BillingRepository } from './index'
 
@@ -43,12 +37,16 @@ function memoryRepo(): BillingRepository {
       subscriptions.set(subscription.workspaceId, structuredClone(subscription))
     },
     listSubscriptionItems: async (workspaceId) =>
-      [...items.values()].filter((item) => item.workspaceId === workspaceId).map((value) => structuredClone(value)),
+      [...items.values()]
+        .filter((item) => item.workspaceId === workspaceId)
+        .map((value) => structuredClone(value)),
     saveSubscriptionItem: async (item) => {
       items.set(item.id, structuredClone(item))
     },
     listIntegrationSlots: async (workspaceId) =>
-      [...slots.values()].filter((slot) => slot.workspaceId === workspaceId).map((value) => structuredClone(value)),
+      [...slots.values()]
+        .filter((slot) => slot.workspaceId === workspaceId)
+        .map((value) => structuredClone(value)),
     saveIntegrationSlot: async (slot) => {
       slots.set(slot.id, structuredClone(slot))
     },

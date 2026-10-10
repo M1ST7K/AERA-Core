@@ -25,6 +25,7 @@ import {
   type TrialClaimResult,
   type TrialGrant,
   type Workspace,
+  type WorkspaceStatus,
   type WorkspaceInvite,
   type WorkspaceInviteAcceptResult,
   type WorkspaceInviteClaimResult,
@@ -265,6 +266,13 @@ export interface WorkspaceRepository {
   setCursor(connectionId: string, kind: SyncJobKind, cursor: string | null): Promise<void>
 }
 
+export class WorkspaceNotFoundError extends Error {
+  constructor(readonly workspaceId: string) {
+    super('Workspace not found')
+    this.name = 'WorkspaceNotFoundError'
+  }
+}
+
 export interface TenantStore {
   createWorkspace(workspace: Workspace): Promise<void>
   /** Creates a workspace and its owner membership as one write. */
@@ -296,6 +304,8 @@ export interface TenantStore {
   getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined>
   getTrialGrantForUser(userId: string): Promise<TrialGrant | undefined>
   markTrialEnded(workspaceId: string, endedAt: string): Promise<boolean>
+  extendTrial(workspaceId: string, endsAt: string): Promise<TrialGrant | undefined>
+  setWorkspaceStatus(workspaceId: string, status: WorkspaceStatus): Promise<Workspace | undefined>
   listWorkspaceIds(): Promise<string[]>
   /** Membership is resolved server-side; callers never pass a trusted workspace id alone. */
   forWorkspace(workspaceId: string): Promise<WorkspaceRepository>
@@ -390,8 +400,7 @@ export class MemoryTenantStore implements TenantStore {
 
   async addMembership(membership: WorkspaceMembershipInput): Promise<void> {
     const index = this.memberships.findIndex(
-      (item) =>
-        item.workspaceId === membership.workspaceId && item.userId === membership.userId,
+      (item) => item.workspaceId === membership.workspaceId && item.userId === membership.userId,
     )
     const existing = index === -1 ? undefined : this.memberships[index]
     const now = new Date().toISOString()
@@ -403,14 +412,8 @@ export class MemoryTenantStore implements TenantStore {
       userId: membership.userId,
       role: membership.role,
       status,
-      invitedAt:
-        existing?.invitedAt ??
-        membership.invitedAt ??
-        (status === 'invited' ? now : null),
-      joinedAt:
-        existing?.joinedAt ??
-        membership.joinedAt ??
-        (status === 'active' ? now : null),
+      invitedAt: existing?.invitedAt ?? membership.invitedAt ?? (status === 'invited' ? now : null),
+      joinedAt: existing?.joinedAt ?? membership.joinedAt ?? (status === 'active' ? now : null),
       createdAt,
     }
     if (index === -1) this.memberships.push(normalized)
@@ -509,12 +512,8 @@ export class MemoryTenantStore implements TenantStore {
       .map(clone)
   }
 
-  async getWorkspaceInviteByTokenHash(
-    tokenHash: string,
-  ): Promise<WorkspaceInvite | undefined> {
-    const invite = [...this.invites.values()].find(
-      (candidate) => candidate.tokenHash === tokenHash,
-    )
+  async getWorkspaceInviteByTokenHash(tokenHash: string): Promise<WorkspaceInvite | undefined> {
+    const invite = [...this.invites.values()].find((candidate) => candidate.tokenHash === tokenHash)
     return invite ? clone(invite) : undefined
   }
 
@@ -573,11 +572,7 @@ export class MemoryTenantStore implements TenantStore {
     })
   }
 
-  async revokeWorkspaceInvite(
-    workspaceId: string,
-    inviteId: string,
-    at: string,
-  ): Promise<boolean> {
+  async revokeWorkspaceInvite(workspaceId: string, inviteId: string, at: string): Promise<boolean> {
     const invite = this.invites.get(inviteId)
     if (
       !invite ||
@@ -619,13 +614,35 @@ export class MemoryTenantStore implements TenantStore {
     return true
   }
 
+  async extendTrial(workspaceId: string, endsAt: string): Promise<TrialGrant | undefined> {
+    return this.trialQueue.enqueue(async () => {
+      const grant = this.trials.find((trial) => trial.workspaceId === workspaceId)
+      if (!grant || endsAt <= grant.startedAt || endsAt < grant.endsAt) return undefined
+      if (endsAt === grant.endsAt) return clone(grant)
+      grant.endsAt = endsAt
+      grant.endedAt = null
+      return clone(grant)
+    })
+  }
+
+  async setWorkspaceStatus(
+    workspaceId: string,
+    status: WorkspaceStatus,
+  ): Promise<Workspace | undefined> {
+    const data = this.data.get(workspaceId)
+    if (!data) return undefined
+    if ((data.workspace.status ?? 'active') === 'deleted' && status !== 'deleted') return undefined
+    data.workspace = { ...data.workspace, status }
+    return clone(data.workspace)
+  }
+
   async listWorkspaceIds(): Promise<string[]> {
     return [...this.data.keys()].sort()
   }
 
   async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
     const d = this.data.get(workspaceId)
-    if (!d) throw new Error('Workspace not found')
+    if (!d) throw new WorkspaceNotFoundError(workspaceId)
     const slotQueue = this.slotQueues.get(workspaceId) ?? new SerialQueue()
     this.slotQueues.set(workspaceId, slotQueue)
     const nextIssueId = () => `dq_${(this.issueSeq += 1)}`

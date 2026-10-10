@@ -177,5 +177,4 @@ describe('PostgreSQL billing foundation', () => {
       }),
     ).rejects.toThrow(/does not match slot quantity/)
   })
-
 })

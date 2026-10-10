@@ -79,10 +79,9 @@ describe('account settings HTTP', () => {
       locale: 'fi-FI',
     })
 
-    const billingResponse = await boot.app.request(
-      `/v1/workspaces/${DEMO_WORKSPACE_ID}/billing`,
-      { headers: ownerHeaders },
-    )
+    const billingResponse = await boot.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/billing`, {
+      headers: ownerHeaders,
+    })
     expect(billingResponse.status).toBe(200)
     const billing = (await billingResponse.json()) as BillingSummaryDto
     expect(billing).toMatchObject({
@@ -103,14 +102,11 @@ describe('account settings HTTP', () => {
     ]
     let firstInvite: WorkspaceInviteCreatedDto | null = null
     for (const email of recipients) {
-      const response = await boot.app.request(
-        `/v1/workspaces/${DEMO_WORKSPACE_ID}/team/invites`,
-        {
-          method: 'POST',
-          headers: ownerHeaders,
-          body: JSON.stringify({ email, role: 'member' }),
-        },
-      )
+      const response = await boot.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/team/invites`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ email, role: 'member' }),
+      })
       expect(response.status).toBe(201)
       const invite = (await response.json()) as WorkspaceInviteCreatedDto
       expect(invite.delivery).toBe('sent')
@@ -119,14 +115,11 @@ describe('account settings HTTP', () => {
     expect(teamDelivery.invitations).toHaveLength(4)
     expect(firstInvite?.invite.email).toBe('team-member@example.com')
 
-    const overLimit = await boot.app.request(
-      `/v1/workspaces/${DEMO_WORKSPACE_ID}/team/invites`,
-      {
-        method: 'POST',
-        headers: ownerHeaders,
-        body: JSON.stringify({ email: 'too-many@example.com', role: 'member' }),
-      },
-    )
+    const overLimit = await boot.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/team/invites`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ email: 'too-many@example.com', role: 'member' }),
+    })
     expect(overLimit.status).toBe(409)
     expect(await overLimit.json()).toMatchObject({
       error: { code: 'LIMIT_EXCEEDED' },
@@ -146,10 +139,9 @@ describe('account settings HTTP', () => {
       role: 'member',
     })
 
-    const teamResponse = await boot.app.request(
-      `/v1/workspaces/${DEMO_WORKSPACE_ID}/team`,
-      { headers: ownerHeaders },
-    )
+    const teamResponse = await boot.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/team`, {
+      headers: ownerHeaders,
+    })
     expect(teamResponse.status).toBe(200)
     const team = (await teamResponse.json()) as TeamDto
     expect(team.members).toEqual(
@@ -164,14 +156,11 @@ describe('account settings HTTP', () => {
     )
     expect(team.invites).toHaveLength(3)
 
-    const stillFull = await boot.app.request(
-      `/v1/workspaces/${DEMO_WORKSPACE_ID}/team/invites`,
-      {
-        method: 'POST',
-        headers: ownerHeaders,
-        body: JSON.stringify({ email: 'still-full@example.com', role: 'admin' }),
-      },
-    )
+    const stillFull = await boot.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/team/invites`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ email: 'still-full@example.com', role: 'admin' }),
+    })
     expect(stillFull.status).toBe(409)
     expect(await stillFull.json()).toMatchObject({
       error: { code: 'LIMIT_EXCEEDED' },
@@ -248,8 +237,8 @@ describe('account settings HTTP', () => {
         headers: ownerHeaders,
       })
     ).json()) as TeamDto
-    expect(afterRemoval.members.some((member) => member.userId === memberRegistration.user.id)).toBe(
-      false,
-    )
+    expect(
+      afterRemoval.members.some((member) => member.userId === memberRegistration.user.id),
+    ).toBe(false)
   })
 })

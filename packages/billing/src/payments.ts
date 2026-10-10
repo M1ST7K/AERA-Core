@@ -13,6 +13,7 @@ import {
 } from '@aera/domain'
 import type { BillingFoundationService, CheckoutQuote } from './index'
 import {
+  isPaymentProviderEvent,
   PaymentProviderUnconfiguredError,
   type PaymentProvider,
   type PaymentProviderEvent,
@@ -24,7 +25,10 @@ export interface PaymentRepository {
     attempt: CheckoutAttempt,
   ): Promise<{ outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'; attempt: CheckoutAttempt }>
   saveCheckoutAttempt(attempt: CheckoutAttempt): Promise<void>
-  getCheckoutAttempt(workspaceId: string, checkoutAttemptId: string): Promise<CheckoutAttempt | null>
+  getCheckoutAttempt(
+    workspaceId: string,
+    checkoutAttemptId: string,
+  ): Promise<CheckoutAttempt | null>
   getCheckoutAttemptByIdempotencyKey(
     workspaceId: string,
     idempotencyKey: string,
@@ -33,9 +37,7 @@ export interface PaymentRepository {
   getPaymentByProviderId(provider: string, providerPaymentId: string): Promise<Payment | null>
   savePayment(payment: Payment): Promise<void>
   savePaymentAttempt(attempt: PaymentAttempt): Promise<void>
-  claimSubscriptionChange(
-    request: SubscriptionChangeRequest,
-  ): Promise<{
+  claimSubscriptionChange(request: SubscriptionChangeRequest): Promise<{
     outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'
     request: SubscriptionChangeRequest
   }>
@@ -53,6 +55,9 @@ export interface PaymentRepository {
     event: PaymentWebhookEvent,
   ): Promise<{ outcome: 'CREATED' | 'EXISTING'; event: PaymentWebhookEvent }>
   saveWebhookEvent(event: PaymentWebhookEvent): Promise<void>
+  getWebhookEventById(eventId: string): Promise<PaymentWebhookEvent | null>
+  claimFailedWebhookForRetry(eventId: string, provider: string): Promise<PaymentWebhookEvent | null>
+  listWebhookEventsForWorkspace(workspaceId: string, limit?: number): Promise<PaymentWebhookEvent[]>
 }
 
 export class PaymentConflictError extends Error {
@@ -67,6 +72,9 @@ export class PaymentConflictError extends Error {
       | 'PAYMENT_NOT_FOUND'
       | 'REFUND_AMOUNT_INVALID'
       | 'WEBHOOK_REPLAY_CONFLICT'
+      | 'WEBHOOK_NOT_FOUND'
+      | 'WEBHOOK_RETRY_NOT_ALLOWED'
+      | 'WEBHOOK_WORKSPACE_MISMATCH'
       | 'SUBSCRIPTION_CHANGE_NOT_FOUND'
       | 'SUBSCRIPTION_CHANGE_MISMATCH'
       | 'SUBSCRIPTION_CHANGE_IDEMPOTENCY_CONFLICT'
@@ -206,7 +214,10 @@ export class PaymentService {
       webhook: () => string
     },
     private readonly hooks: {
-      applyCrmSelection?: (workspaceId: string, keepIntegrationIds: readonly string[]) => Promise<void>
+      applyCrmSelection?: (
+        workspaceId: string,
+        keepIntegrationIds: readonly string[],
+      ) => Promise<void>
       currentCrmUsage?: (workspaceId: string) => Promise<number>
     } = {},
   ) {}
@@ -280,8 +291,7 @@ export class PaymentService {
     }
 
     const claim = await this.repo.claimCheckoutAttempt(attempt)
-    if (claim.outcome === 'OPEN_CONFLICT')
-      throw new PaymentConflictError('CHECKOUT_IN_PROGRESS')
+    if (claim.outcome === 'OPEN_CONFLICT') throw new PaymentConflictError('CHECKOUT_IN_PROGRESS')
     if (claim.attempt.requestFingerprint !== requestFingerprint)
       throw new PaymentConflictError('CHECKOUT_IDEMPOTENCY_CONFLICT')
     if (claim.outcome === 'EXISTING' && claim.attempt.status !== 'CREATED')
@@ -349,9 +359,7 @@ export class PaymentService {
     return this.repo.listPayments(workspaceId)
   }
 
-  async pendingSubscriptionChange(
-    workspaceId: string,
-  ): Promise<SubscriptionChangeResult | null> {
+  async pendingSubscriptionChange(workspaceId: string): Promise<SubscriptionChangeResult | null> {
     const request = await this.repo.getPendingSubscriptionChange(workspaceId)
     return request ? changeResult(request) : null
   }
@@ -576,15 +584,29 @@ export class PaymentService {
     )
       return { duplicate: true, processed: claim.event.status === 'PROCESSED' }
 
-    const processing: PaymentWebhookEvent = {
-      ...claim.event,
-      attempts: claim.event.attempts + 1,
-      error: null,
+    let processing: PaymentWebhookEvent
+    if (claim.outcome === 'EXISTING') {
+      if (claim.event.status === 'RECEIVED') return { duplicate: true, processed: false }
+      const retryClaim = await this.repo.claimFailedWebhookForRetry(
+        claim.event.id,
+        this.provider.key,
+      )
+      if (!retryClaim) {
+        const latest = await this.repo.getWebhookEventById(claim.event.id)
+        return { duplicate: true, processed: latest?.status === 'PROCESSED' }
+      }
+      processing = retryClaim
+    } else {
+      processing = {
+        ...claim.event,
+        attempts: claim.event.attempts + 1,
+        error: null,
+      }
+      await this.repo.saveWebhookEvent(processing)
     }
-    await this.repo.saveWebhookEvent(processing)
 
     try {
-      await this.applyProviderEvent(normalized, receivedAt)
+      await this.applyProviderEvent(processing.payload as PaymentProviderEvent, receivedAt)
       await this.repo.saveWebhookEvent({
         ...processing,
         status: 'PROCESSED',
@@ -597,6 +619,71 @@ export class PaymentService {
         ...processing,
         status: 'FAILED',
         processedAt: receivedAt.toISOString(),
+        error: error instanceof Error ? error.message.slice(0, 1000) : 'UNKNOWN',
+      })
+      throw error
+    }
+  }
+
+  async webhookHistory(
+    workspaceId: string,
+    limit = 50,
+  ): Promise<
+    Array<{
+      id: string
+      provider: string
+      providerEventId: string
+      type: string
+      status: PaymentWebhookEvent['status']
+      receivedAt: string
+      processedAt: string | null
+      error: string | null
+      attempts: number
+    }>
+  > {
+    const events = await this.repo.listWebhookEventsForWorkspace(workspaceId, limit)
+    return events
+      .filter(
+        (event) =>
+          isPaymentProviderEvent(event.payload) && event.payload.workspaceId === workspaceId,
+      )
+      .slice(0, Math.max(1, Math.min(limit, 100)))
+      .map(({ payload: _payload, ...event }) => event)
+  }
+
+  async retryWebhook(
+    workspaceId: string,
+    eventId: string,
+    at: Date,
+  ): Promise<{ eventId: string; processed: true; attempts: number }> {
+    const stored = await this.repo.getWebhookEventById(eventId)
+    if (!stored) throw new PaymentConflictError('WEBHOOK_NOT_FOUND')
+    if (stored.status !== 'FAILED') throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
+    if (stored.provider !== this.provider.key)
+      throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
+    if (!isPaymentProviderEvent(stored.payload))
+      throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
+    if (stored.payload.workspaceId !== workspaceId)
+      throw new PaymentConflictError('WEBHOOK_WORKSPACE_MISMATCH')
+
+    const processing = await this.repo.claimFailedWebhookForRetry(eventId, this.provider.key)
+    if (!processing) throw new PaymentConflictError('WEBHOOK_RETRY_NOT_ALLOWED')
+
+    try {
+      await this.applyProviderEvent(processing.payload as PaymentProviderEvent, at)
+      const processed: PaymentWebhookEvent = {
+        ...processing,
+        status: 'PROCESSED',
+        processedAt: at.toISOString(),
+        error: null,
+      }
+      await this.repo.saveWebhookEvent(processed)
+      return { eventId: processed.id, processed: true, attempts: processed.attempts }
+    } catch (error) {
+      await this.repo.saveWebhookEvent({
+        ...processing,
+        status: 'FAILED',
+        processedAt: at.toISOString(),
         error: error instanceof Error ? error.message.slice(0, 1000) : 'UNKNOWN',
       })
       throw error
@@ -712,13 +799,12 @@ export class PaymentService {
       ? await this.repo.getCheckoutAttempt(event.workspaceId, event.checkoutAttemptId)
       : null
 
-    if (event.checkoutAttemptId && !checkout)
-      throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
+    if (event.checkoutAttemptId && !checkout) throw new PaymentConflictError('CHECKOUT_NOT_FOUND')
 
     let amountMinor: number
-    let activated:
-      | Awaited<ReturnType<BillingFoundationService['activatePaidSubscription']>>
-      | null = null
+    let activated: Awaited<
+      ReturnType<BillingFoundationService['activatePaidSubscription']>
+    > | null = null
 
     if (checkout) {
       if (
@@ -1044,14 +1130,20 @@ export function memoryPaymentRepository(): PaymentRepository {
           candidate.provider === payment.provider &&
           candidate.providerPaymentId === payment.providerPaymentId,
       )
-      payments.set(existing?.id ?? payment.id, structuredClone({ ...payment, id: existing?.id ?? payment.id }))
+      payments.set(
+        existing?.id ?? payment.id,
+        structuredClone({ ...payment, id: existing?.id ?? payment.id }),
+      )
     },
     async savePaymentAttempt(attempt) {
       const key = `${attempt.provider}:${attempt.providerAttemptId}`
       const existing = [...paymentAttempts.values()].find(
         (candidate) => `${candidate.provider}:${candidate.providerAttemptId}` === key,
       )
-      paymentAttempts.set(existing?.id ?? attempt.id, structuredClone({ ...attempt, id: existing?.id ?? attempt.id }))
+      paymentAttempts.set(
+        existing?.id ?? attempt.id,
+        structuredClone({ ...attempt, id: existing?.id ?? attempt.id }),
+      )
     },
     async claimSubscriptionChange(request) {
       const key = `${request.workspaceId}:${request.idempotencyKey}`
@@ -1108,6 +1200,40 @@ export function memoryPaymentRepository(): PaymentRepository {
     },
     async saveWebhookEvent(event) {
       webhooks.set(`${event.provider}:${event.providerEventId}`, structuredClone(event))
+    },
+    async getWebhookEventById(eventId) {
+      const event = [...webhooks.values()].find((candidate) => candidate.id === eventId)
+      return event ? structuredClone(event) : null
+    },
+    async claimFailedWebhookForRetry(eventId, provider) {
+      const entry = [...webhooks.entries()].find(
+        ([, candidate]) =>
+          candidate.id === eventId &&
+          candidate.provider === provider &&
+          candidate.status === 'FAILED',
+      )
+      if (!entry) return null
+      const [key, current] = entry
+      const claimed: PaymentWebhookEvent = {
+        ...current,
+        attempts: current.attempts + 1,
+        processedAt: null,
+        status: 'RECEIVED',
+        error: null,
+      }
+      webhooks.set(key, structuredClone(claimed))
+      return structuredClone(claimed)
+    },
+    async listWebhookEventsForWorkspace(workspaceId, limit = 50) {
+      return [...webhooks.values()]
+        .filter(
+          (event) =>
+            typeof event.payload['workspaceId'] === 'string' &&
+            event.payload['workspaceId'] === workspaceId,
+        )
+        .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+        .slice(0, Math.max(1, Math.min(limit, 100)))
+        .map((event) => structuredClone(event))
     },
   }
 }

@@ -193,7 +193,7 @@ function timestampOrNull(value: unknown): value is string | null {
   return value === null || validTimestamp(value)
 }
 
-function validEvent(value: unknown): value is PaymentProviderEvent {
+export function isPaymentProviderEvent(value: unknown): value is PaymentProviderEvent {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const event = value as Record<string, unknown>
   if (
@@ -247,9 +247,7 @@ function validEvent(value: unknown): value is PaymentProviderEvent {
     return (
       typeof event['providerSubscriptionId'] === 'string' &&
       typeof event['status'] === 'string' &&
-      ['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD', 'CANCELED', 'EXPIRED'].includes(
-        event['status'],
-      ) &&
+      ['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD', 'CANCELED', 'EXPIRED'].includes(event['status']) &&
       timestampOrNull(event['currentPeriodStart']) &&
       timestampOrNull(event['currentPeriodEnd'])
     )
@@ -316,7 +314,7 @@ export class TestPaymentProvider implements PaymentProvider {
     } catch {
       throw new PaymentWebhookInvalidError()
     }
-    if (!validEvent(parsed)) throw new PaymentWebhookInvalidError()
+    if (!isPaymentProviderEvent(parsed)) throw new PaymentWebhookInvalidError()
     return parsed
   }
 

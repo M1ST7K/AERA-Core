@@ -74,6 +74,21 @@ describe('PostgreSQL trial grants', () => {
     expect((await store.getTrialGrantForWorkspace('trial_ws_1'))?.userId).toBe('trial_user_1')
   })
 
+  it('keeps the longest concurrent admin extension', async () => {
+    const results = await Promise.all([
+      store.extendTrial('trial_ws_1', '2026-10-15T10:00:00.000Z'),
+      store.extendTrial('trial_ws_1', '2026-10-20T10:00:00.000Z'),
+    ])
+
+    expect(results.filter(Boolean).length).toBeGreaterThanOrEqual(1)
+    expect((await store.getTrialGrantForWorkspace('trial_ws_1'))?.endsAt).toBe(
+      '2026-10-20T10:00:00.000Z',
+    )
+    expect(await store.extendTrial('trial_ws_1', '2026-10-18T10:00:00.000Z')).toBeUndefined()
+    const sameEndsAtRetry = await store.extendTrial('trial_ws_1', '2026-10-20T10:00:00.000Z')
+    expect(sameEndsAtRetry?.endsAt).toBe('2026-10-20T10:00:00.000Z')
+  })
+
   it('enforces anti-abuse across another workspace owned by the same user', async () => {
     const result = await store.claimTrialGrant(
       claim('trial_grant_second_workspace', 'trial_user_1', 'trial_ws_2'),

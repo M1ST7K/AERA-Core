@@ -1,4 +1,5 @@
 export type AuthUserStatus = 'ACTIVE' | 'BLOCKED' | 'DELETED'
+export type PlatformRole = 'USER' | 'ADMIN' | 'SUPPORT'
 
 export type AuthUser = {
   id: string
@@ -13,6 +14,8 @@ export type AuthUser = {
   timezone?: string
   emailVerifiedAt: string | null
   status: AuthUserStatus
+  /** Internal AERA authority. Missing legacy values must be treated as USER. */
+  platformRole?: PlatformRole
   createdAt: string
   updatedAt: string
   /** Deprecated compatibility marker; status is authoritative. */
@@ -107,6 +110,7 @@ export interface AuthStore {
   ensureUser(user: AuthUser): Promise<void>
   findUserByEmail(email: string): Promise<AuthUser | undefined>
   getUser(userId: string): Promise<AuthUser | undefined>
+  listUsers(query?: string, limit?: number): Promise<AuthUser[]>
   getPasswordHash(userId: string): Promise<string | undefined>
   updateUserProfile(
     userId: string,
@@ -119,10 +123,7 @@ export interface AuthStore {
     at: string,
   ): Promise<AuthUser | undefined>
   replaceEmailChange(record: AuthEmailChangeRecord, invalidatedAt: string): Promise<void>
-  confirmEmailChange(
-    tokenHash: string,
-    at: string,
-  ): Promise<AuthUser | undefined>
+  confirmEmailChange(tokenHash: string, at: string): Promise<AuthUser | undefined>
   changePassword(
     userId: string,
     passwordHash: string,
@@ -166,6 +167,8 @@ export interface AuthStore {
 
   /** Uses the existing append-only audit log with workspace_id = null before a workspace exists. */
   appendAuthAudit(event: AuthAuditEvent): Promise<void>
+  /** Internal support projection only; returns identity audit without session/token hashes. */
+  listAuthAudit(userId?: string, limit?: number): Promise<AuthAuditEvent[]>
 }
 
 export const AUTH_ERROR_CODES = [
