@@ -72,7 +72,11 @@ export type SessionRotation = Pick<
  */
 export interface AuthStore {
   /** Inserts the user, password hash and optional registration-consent evidence atomically. */
-  createPasswordUser(user: AuthUser, passwordHash: string, legalConsent?: StoredLegalConsent): Promise<void>
+  createPasswordUser(
+    user: AuthUser,
+    passwordHash: string,
+    legalConsent?: StoredLegalConsent,
+  ): Promise<void>
   /** Local/demo seeding only: inserts the user when missing. */
   ensureUser(user: AuthUser): Promise<void>
   findUserByEmail(email: string): Promise<AuthUser | undefined>
@@ -87,6 +91,10 @@ export interface AuthStore {
   consumeEmailVerificationChallenge(tokenHash: string, at: string): Promise<AuthUser | undefined>
 
   insertSession(session: StoredSession): Promise<void>
+  /** Reads one session by opaque server id. Token hashes never leave the auth package. */
+  getSession(sessionId: string): Promise<StoredSession | undefined>
+  /** Lists every session owned by a user so account security can project safe metadata. */
+  listSessions(userId: string): Promise<StoredSession[]>
   findSessionByAccessHash(accessHash: string): Promise<StoredSession | undefined>
   findSessionByRefreshHash(refreshHash: string): Promise<StoredSession | undefined>
   findSessionByPreviousRefreshHash(refreshHash: string): Promise<StoredSession | undefined>
@@ -117,6 +125,7 @@ export const AUTH_ERROR_CODES = [
   'ACCESS_TOKEN_EXPIRED',
   'SESSION_EXPIRED',
   'SESSION_REVOKED',
+  'SESSION_NOT_FOUND',
   'REFRESH_TOKEN_REUSED',
   'REFRESH_CONFLICT',
   'REGISTRATION_CLOSED',
