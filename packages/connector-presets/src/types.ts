@@ -103,7 +103,7 @@ export type ApiPreset = PresetBase & {
 /** Where a canonical event field comes from in the record the integration platform delivers. */
 export type WebhookEventMapping = {
   entityType: GenericEntityType
-  /** The platform trigger to choose, e.g. "Updated opportunity". */
+  /** The platform trigger/action to choose, e.g. "Updated opportunity" or "Get ad report". */
   trigger: Localized
   externalId: string
   /** Paths joined with ':' — a change of any of them is a new event. */
@@ -121,7 +121,20 @@ export type WebhookEventMapping = {
       | 'outcome_id'
       | 'confirmed'
       | 'direction'
-      | 'aera_lead_id',
+      | 'aera_lead_id'
+      | 'period_start'
+      | 'period_end'
+      | 'campaign_id'
+      | 'campaign_name'
+      | 'ad_group_id'
+      | 'ad_id'
+      | 'impressions'
+      | 'clicks'
+      | 'spend'
+      | 'spend_minor'
+      | 'conversions'
+      | 'conversion_value'
+      | 'conversion_value_minor',
       string
     >
   >
