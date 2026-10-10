@@ -116,7 +116,7 @@ describe('required integration catalog', () => {
     expect(integratorSteps(sipuni, 'ru')[1]).toContain('с триггером Sipuni')
   })
 
-  it('keeps both TikTok spend and lead-generation sources', () => {
+  it('keeps both TikTok spend and lead-generation sources with canonical created status', () => {
     const tiktok = presetById('tiktok_ads') as IntegratorPreset
     expect(tiktok.reads.ru).toContain('Расходы')
     expect(tiktok.events).toEqual(
@@ -130,9 +130,11 @@ describe('required integration catalog', () => {
           entityType: 'lead',
           sourceKind: 'trigger',
           trigger: expect.objectContaining({ ru: 'Лид создан' }),
+          constants: expect.objectContaining({ status: 'created' }),
         }),
       ]),
     )
+    expect(tiktok.statusMaps?.lead).toMatchObject({ created: 'created' })
   })
 })
 
@@ -154,12 +156,15 @@ describe('direct required connections', () => {
     })
   })
 
-  it('publishes any-system webhook as a real native connector', () => {
+  it('publishes any-system webhook as a real native connector with declared entity types', () => {
     const preset = presetById('generic_webhook')!
     expect(preset.method).toBe('native')
     if (preset.method !== 'native') throw new Error('generic_webhook must be native')
     expect(preset.connectorKey).toBe(GENERIC_WEBHOOK_KEY)
     expect(preset.entityTypes).toContain('marketing_performance')
+    expect(preset.fields).toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'entityTypes', optional: undefined })]),
+    )
   })
 })
 
@@ -181,7 +186,10 @@ describe('marketing performance webhook', () => {
     const [record] = await deliver(preset, JSON.stringify(event), { 'x-aera-token': SECRET })
     expect(record).toMatchObject({
       canonicalType: 'marketing_performance',
-      source: { providerEntityId: 'cmp-42' },
+      source: {
+        providerEntityId:
+          'cmp-42:::2026-10-09T00:00:00Z:2026-10-10T00:00:00Z',
+      },
       attributes: {
         campaignId: 'cmp-42',
         campaignName: 'Search',
@@ -192,6 +200,20 @@ describe('marketing performance webhook', () => {
         conversionValue: { amountMinor: 800000, currency: 'RUB' },
       },
     })
+  })
+
+  it('keeps sibling ad rows distinct inside one campaign period', () => {
+    const preset = presetById('yandex_direct') as IntegratorPreset
+    const mapping = preset.events[0]!
+    const base = {
+      campaign_id: 'cmp-42',
+      period_start: '2026-10-09T00:00:00Z',
+      period_end: '2026-10-10T00:00:00Z',
+    }
+    const first = buildGenericEvent(mapping, { ...base, ad_group_id: 'g1', ad_id: 'ad-1' })
+    const second = buildGenericEvent(mapping, { ...base, ad_group_id: 'g1', ad_id: 'ad-2' })
+    expect(first.event_id).not.toBe(second.event_id)
+    expect(first.external_id).not.toBe(second.external_id)
   })
 
   it('normalizes email events without inventing spend facts', async () => {
@@ -214,6 +236,18 @@ describe('marketing performance webhook', () => {
       },
     })
     expect(record?.attributes).not.toHaveProperty('spend')
+  })
+
+  it('drops unsafe numeric counters instead of persisting rounded values', async () => {
+    const preset = presetById('yandex_direct') as IntegratorPreset
+    const event = buildGenericEvent(preset.events[0]!, {
+      campaign_id: 'cmp-safe',
+      period_start: '2026-10-09T00:00:00Z',
+      period_end: '2026-10-10T00:00:00Z',
+      impressions: '9007199254740993',
+    })
+    const [record] = await deliver(preset, JSON.stringify(event), { 'x-aera-token': SECRET })
+    expect(record?.attributes).not.toHaveProperty('impressions')
   })
 
   it('rejects an invalid webhook token', async () => {
