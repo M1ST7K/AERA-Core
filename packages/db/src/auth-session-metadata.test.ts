@@ -30,51 +30,43 @@ function session(id: string): StoredSession {
 }
 
 describe('auth session metadata persistence', () => {
-  it(
-    'stores and hydrates display-only device metadata',
-    async () => {
-      const pg = await createPgliteDb()
-      try {
-        const store = new DrizzleAuthStore(pg.db)
-        await store.ensureUser(user)
-        await store.insertSession({
-          ...session('ses_with_metadata'),
-          deviceId: 'dev_test_123',
-          userAgent: 'AERA Desktop Test/1.0',
-        })
+  it('stores and hydrates display-only device metadata', async () => {
+    const pg = await createPgliteDb()
+    try {
+      const store = new DrizzleAuthStore(pg.db)
+      await store.ensureUser(user)
+      await store.insertSession({
+        ...session('ses_with_metadata'),
+        deviceId: 'dev_test_123',
+        userAgent: 'AERA Desktop Test/1.0',
+      })
 
-        const stored = await store.getSession('ses_with_metadata')
-        expect(stored?.deviceId).toBe('dev_test_123')
-        expect(stored?.userAgent).toBe('AERA Desktop Test/1.0')
+      const stored = await store.getSession('ses_with_metadata')
+      expect(stored?.deviceId).toBe('dev_test_123')
+      expect(stored?.userAgent).toBe('AERA Desktop Test/1.0')
 
-        const listed = await store.listSessions(user.id)
-        expect(listed).toHaveLength(1)
-        expect(listed[0]?.deviceId).toBe('dev_test_123')
-        expect(listed[0]?.userAgent).toBe('AERA Desktop Test/1.0')
-      } finally {
-        await pg.close()
-      }
-    },
-    15_000,
-  )
+      const listed = await store.listSessions(user.id)
+      expect(listed).toHaveLength(1)
+      expect(listed[0]?.deviceId).toBe('dev_test_123')
+      expect(listed[0]?.userAgent).toBe('AERA Desktop Test/1.0')
+    } finally {
+      await pg.close()
+    }
+  }, 15_000)
 
-  it(
-    'keeps pre-0013 sessions valid when no metadata row exists',
-    async () => {
-      const pg = await createPgliteDb()
-      try {
-        const store = new DrizzleAuthStore(pg.db)
-        await store.ensureUser(user)
-        await pg.db.insert(authSessions).values(session('ses_legacy'))
+  it('keeps pre-0013 sessions valid when no metadata row exists', async () => {
+    const pg = await createPgliteDb()
+    try {
+      const store = new DrizzleAuthStore(pg.db)
+      await store.ensureUser(user)
+      await pg.db.insert(authSessions).values(session('ses_legacy'))
 
-        const stored = await store.getSession('ses_legacy')
-        expect(stored?.id).toBe('ses_legacy')
-        expect(stored?.deviceId).toBeUndefined()
-        expect(stored?.userAgent).toBeUndefined()
-      } finally {
-        await pg.close()
-      }
-    },
-    15_000,
-  )
+      const stored = await store.getSession('ses_legacy')
+      expect(stored?.id).toBe('ses_legacy')
+      expect(stored?.deviceId).toBeUndefined()
+      expect(stored?.userAgent).toBeUndefined()
+    } finally {
+      await pg.close()
+    }
+  }, 15_000)
 })
