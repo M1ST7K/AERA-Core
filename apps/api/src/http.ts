@@ -26,6 +26,7 @@ const AUTH_STATUS: Record<AuthErrorCode, HttpStatus> = {
   INVALID_DISPLAY_NAME: 400,
   EMAIL_NOT_VERIFIED: 403,
   INVALID_VERIFICATION_TOKEN: 400,
+  PASSWORD_RESET_INVALID: 400,
   EMAIL_DELIVERY_FAILED: 502,
   UNAUTHENTICATED: 401,
   ACCESS_TOKEN_EXPIRED: 401,
@@ -46,6 +47,9 @@ export function httpErrorFromAuth(error: AuthError): HttpError {
   // never learn whether the requested id exists through wording or localization differences.
   if (error.code === 'SESSION_NOT_FOUND')
     return new HttpError(404, 'SESSION_NOT_FOUND', 'errors.notFound')
+  // A reset token is secret input; the response deliberately gives no extra token-state detail.
+  if (error.code === 'PASSWORD_RESET_INVALID')
+    return new HttpError(400, 'PASSWORD_RESET_INVALID', 'errors.invalidBody')
   return new HttpError(AUTH_STATUS[error.code], error.code, `errors.auth.${error.code}`)
 }
 
