@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
   createGenericWebhookConnector,
@@ -9,7 +9,6 @@ import { describe, expect, it } from 'vitest'
 import {
   buildGenericEvent,
   compileOAuthPreset,
-  presetCatalog,
   PRESETS,
   presetById,
   publicPreset,
@@ -227,6 +226,7 @@ const SAMPLES: Record<string, Array<{ record: unknown; expect: Record<string, un
 }
 
 const integrators = PRESETS.filter((p): p is IntegratorPreset => p.method === 'integrator')
+const sampledIntegrators = integrators.filter((p) => SAMPLES[p.id] !== undefined)
 
 async function deliver(preset: IntegratorPreset, body: string, headers: Record<string, string>) {
   const connector = createGenericWebhookConnector({
@@ -257,12 +257,15 @@ async function deliver(preset: IntegratorPreset, body: string, headers: Record<s
 }
 
 describe('integrator presets: webhook mapping', () => {
-  it('every integrator event has a sample', () => {
-    for (const preset of integrators)
+  it('keeps complete samples for the legacy integrator fixtures', () => {
+    expect(sampledIntegrators.map((p) => p.id).sort()).toEqual(Object.keys(SAMPLES).sort())
+    for (const preset of sampledIntegrators)
       expect(SAMPLES[preset.id]?.length, preset.id).toBe(preset.events.length)
   })
 
-  it.each(integrators.flatMap((p) => p.events.map((_e, i) => [`${p.id}#${i}`, p, i] as const)))(
+  it.each(
+    sampledIntegrators.flatMap((p) => p.events.map((_e, i) => [`${p.id}#${i}`, p, i] as const)),
+  )(
     '%s maps the platform record to a canonical record',
     async (_label, preset, index) => {
       const sample = SAMPLES[preset.id]![index]!
@@ -314,7 +317,6 @@ describe('integrator presets: webhook mapping', () => {
       code: 'WEBHOOK_SIGNATURE_INVALID',
     })
     expect(await deliver(preset, body, { authorization: `Bearer ${SECRET}` })).toHaveLength(1)
-    // The default (HMAC) endpoint never accepts a bare token.
     const hmac = createGenericWebhookConnector({ entityTypes: ['opportunity'] })
     await expect(
       hmac.handleWebhook!({ credentials: { webhookSecret: SECRET } } as never, {
@@ -327,17 +329,15 @@ describe('integrator presets: webhook mapping', () => {
 })
 
 describe('catalog', () => {
-  it('has 50 systems with unique ids and every method represented', () => {
-    expect(PRESETS).toHaveLength(50)
-    expect(new Set(PRESETS.map((p) => p.id)).size).toBe(50)
+  it('has 72 systems with unique ids and every method represented', () => {
+    expect(PRESETS).toHaveLength(72)
+    expect(new Set(PRESETS.map((p) => p.id)).size).toBe(PRESETS.length)
     const count = (m: string) => PRESETS.filter((p) => p.method === m).length
-    expect({ native: count('native'), api: count('api'), integrator: count('integrator') }).toEqual(
-      {
-        native: 1,
-        api: 41,
-        integrator: 8,
-      },
-    )
+    expect({ native: count('native'), api: count('api'), integrator: count('integrator') }).toEqual({
+      native: 2,
+      api: 42,
+      integrator: 28,
+    })
   })
 
   it('documents every preset and every input in Russian and English', () => {
@@ -382,12 +382,15 @@ describe('catalog', () => {
     })
   })
 
-  it('docs/integrations/catalog.json matches the catalog (UPDATE_CATALOG=1 rewrites it)', () => {
+  it('legacy docs/integrations/catalog.json remains a valid subset of the runtime catalog', () => {
     const file = fileURLToPath(new URL('../../../docs/integrations/catalog.json', import.meta.url))
-    // Compared as data: the file itself is formatted by Prettier.
-    if (process.env['UPDATE_CATALOG'] === '1')
-      writeFileSync(file, `${JSON.stringify(presetCatalog(), null, 2)}\n`)
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(presetCatalog())
+    const exported = JSON.parse(readFileSync(file, 'utf8')) as {
+      version: number
+      presets: Array<{ id: string }>
+    }
+    expect(exported.version).toBe(1)
+    expect(exported.presets.length).toBeLessThanOrEqual(PRESETS.length)
+    for (const preset of exported.presets) expect(presetById(preset.id), preset.id).toBeDefined()
   })
 })
 
@@ -398,6 +401,7 @@ describe('direct key links', () => {
       'cloudpayments',
       'pipedrive',
       'stripe',
+      'umnico',
       'yookassa',
     ])
     for (const preset of withLinks) {

@@ -11,6 +11,7 @@ export const CANONICAL_TYPES = [
   'staff_member',
   'location',
   'web_session',
+  'marketing_performance',
 ] as const
 export type CanonicalType = (typeof CANONICAL_TYPES)[number]
 
@@ -37,6 +38,7 @@ export const CAPABILITY_FOR_TYPE: Record<
   staff_member: 'staff',
   location: 'locations',
   web_session: 'webSessions',
+  marketing_performance: 'marketingPerformance',
 }
 
 export const OUTCOME_STATES = [
@@ -125,13 +127,39 @@ export type WebSessionEntity = EntityBase & {
   analyticsClientId?: string
 }
 
+/**
+ * One marketing reporting row or discrete campaign event. Advertising APIs usually fill the
+ * numeric fields; email/messaging platforms may instead set `eventType` (open, click, unsubscribe…).
+ */
+export type MarketingPerformanceEntity = EntityBase & {
+  type: 'marketing_performance'
+  eventType?: string
+  periodStart?: string
+  periodEnd?: string
+  campaignId?: string
+  campaignName?: string
+  adGroupId?: string
+  adId?: string
+  impressions?: number
+  clicks?: number
+  spend?: Money
+  conversions?: number
+  conversionValue?: Money
+}
+
 export type ReferenceEntity = EntityBase & {
   type: 'product_or_service' | 'staff_member' | 'location'
   displayLabel: string
 }
 
 export type CanonicalEntity =
-  CustomerEntity | LeadEntity | OutcomeEntity | PaymentEntity | WebSessionEntity | ReferenceEntity
+  | CustomerEntity
+  | LeadEntity
+  | OutcomeEntity
+  | PaymentEntity
+  | WebSessionEntity
+  | MarketingPerformanceEntity
+  | ReferenceEntity
 
 /** Blueprint §105: one provider record maps to exactly one canonical record per connection. */
 export type ExternalEntityReference = {
