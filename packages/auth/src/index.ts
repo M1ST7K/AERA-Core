@@ -1,5 +1,6 @@
 export * from './types'
 export * from './password'
+export * from './recovery'
 export {
   AuthService as BaseAuthService,
   DEFAULT_ABSOLUTE_TTL_MS,
