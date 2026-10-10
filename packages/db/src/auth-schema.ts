@@ -19,6 +19,20 @@ export const emailVerificationState = pgTable(
   (table) => [uniqueIndex('email_verification_state_token_uq').on(table.tokenHash)],
 )
 
+/** One active password-recovery challenge per account; plaintext tokens are never persisted. */
+export const passwordResetState = pgTable(
+  'password_reset_state',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull(),
+    challengeCreatedAt: tstz('challenge_created_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+  },
+  (table) => [uniqueIndex('password_reset_state_token_uq').on(table.tokenHash)],
+)
+
 /**
  * Append-only evidence of the legal texts accepted at registration. user_id is deliberately not
  * a foreign key: the minimum proof record can outlive deletion of the operational account where
