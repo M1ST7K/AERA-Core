@@ -12,6 +12,7 @@ import type {
   DashboardWidgetLayout,
   DataQualitySeverity,
   EffectiveEntitlements,
+  EntitlementKey,
   MetricAvailability,
   MetricProvenance,
   MetricUnavailableReason,
@@ -76,6 +77,7 @@ export type UserDto = {
   timezone: string
   emailVerifiedAt: string | null
   status: 'ACTIVE' | 'BLOCKED' | 'DELETED'
+  platformRole: 'USER' | 'ADMIN' | 'SUPPORT'
 }
 
 export type UpdateProfileDto = {
@@ -97,10 +99,228 @@ export type MeDto = {
   workspaces: WorkspaceSummaryDto[]
 }
 
-export type BootstrapState =
-  | 'REGISTERED_UNVERIFIED'
-  | 'WORKSPACE_REQUIRED'
-  | 'WORKSPACE_READY'
+export type AdminUserSearchDto = {
+  id: string
+  email: string
+  displayName: string
+  status: 'ACTIVE' | 'BLOCKED' | 'DELETED'
+  platformRole: 'USER' | 'ADMIN' | 'SUPPORT'
+  createdAt: string
+}
+
+export type AdminUserDetailDto = {
+  user: {
+    id: string
+    email: string
+    displayName: string
+    firstName: string
+    lastName: string | null
+    locale: string
+    timezone: string
+    emailVerifiedAt: string | null
+    status: 'ACTIVE' | 'BLOCKED' | 'DELETED'
+    platformRole: 'USER' | 'ADMIN' | 'SUPPORT'
+    createdAt: string
+    updatedAt: string
+  }
+  memberships: Array<{
+    workspaceId: string
+    workspaceName: string
+    workspaceStatus: WorkspaceStatus
+    role: WorkspaceRole
+    membershipStatus: WorkspaceMembershipStatus
+    joinedAt: string | null
+  }>
+  sessions: Array<{
+    id: string
+    client: string
+    deviceId: string
+    userAgent: string
+    createdAt: string
+    lastUsedAt: string
+    expiresAt: string
+    revokedAt: string | null
+    revokedReason: string | null
+  }>
+  audit: Array<{
+    id: string
+    action: string
+    targetType: string
+    targetId: string
+    at: string
+    requestId: string | null
+    details: Record<string, string | number | boolean | null | string[]>
+  }>
+}
+
+export type AdminWorkspaceSearchDto = {
+  id: string
+  name: string
+  status: WorkspaceStatus
+  isDemo: boolean
+}
+
+export type AdminSubscriptionSearchDto = {
+  workspaceId: string
+  id: string
+  status: SubscriptionStatus
+  planId: string | null
+  providerSubscriptionId: string | null
+}
+
+export type AdminPaymentSearchDto = {
+  workspaceId: string
+  id: string
+  providerPaymentId: string
+  status: PaymentStatus
+  amountMinor: number
+  currency: 'RUB'
+  createdAt: string
+}
+
+export type AdminIntegrationSearchDto = {
+  workspaceId: string
+  id: string
+  providerKey: string
+  displayName: string
+  status: string
+}
+
+export type AdminSearchDto = {
+  query: string
+  users: AdminUserSearchDto[]
+  workspaces: AdminWorkspaceSearchDto[]
+  subscriptions: AdminSubscriptionSearchDto[]
+  payments: AdminPaymentSearchDto[]
+  integrations: AdminIntegrationSearchDto[]
+}
+
+export type AdminAuditEntryDto = {
+  id: string
+  actorId: string
+  action: string
+  targetType: string
+  targetId: string
+  at: string
+  details: Record<string, string | number | boolean | null>
+}
+
+export type AdminActionReasonDto = {
+  reason: string
+}
+
+export type AdminWorkspaceStatusChangeDto = AdminActionReasonDto & {
+  status: 'active' | 'suspended'
+}
+
+export type AdminTrialExtensionDto = AdminActionReasonDto & {
+  endsAt: string
+}
+
+export type AdminTemporaryEntitlementDto = AdminActionReasonDto & {
+  key: EntitlementKey
+  value: boolean | number
+  endsAt: string
+}
+
+export type AdminSyncRetryDto = AdminActionReasonDto
+export type AdminIntegrationDisableDto = AdminActionReasonDto
+export type AdminEntitlementRefreshDto = AdminActionReasonDto
+export type AdminWebhookRetryDto = AdminActionReasonDto
+
+export type AdminWorkspaceStatusResultDto = {
+  workspaceId: string
+  status: 'active' | 'suspended'
+}
+
+export type AdminTrialExtensionResultDto = {
+  workspaceId: string
+  trial: TrialSnapshotDto
+}
+
+export type AdminTemporaryEntitlementResultDto = {
+  grant: {
+    id: string
+    workspaceId: string
+    key: EntitlementKey
+    value: boolean | number
+    sourceType: 'MANUAL'
+    sourceId: string
+    startsAt: string
+    endsAt: string | null
+    createdAt: string
+  }
+  values: EffectiveEntitlements
+}
+
+export type AdminSyncRetryResultDto = {
+  jobId: string
+  state: string
+  coalesced: boolean
+}
+
+export type AdminWebhookRetryResultDto = {
+  eventId: string
+  processed: true
+  attempts: number
+}
+
+export type AdminWorkspaceDetailDto = {
+  workspace: {
+    id: string
+    name: string
+    status: WorkspaceStatus
+    isDemo: boolean
+    baseCurrency: string
+    timezone: string
+    locale: string
+  }
+  members: TeamMemberDto[]
+  trial: {
+    status: 'NOT_STARTED' | 'TRIALING' | 'EXPIRED' | 'INELIGIBLE'
+    startedAt: string | null
+    endsAt: string | null
+  }
+  subscription: SubscriptionSnapshotDto | null
+  currentPlan: {
+    id: string
+    code: PlanCode
+    name: string
+  } | null
+  entitlements: EntitlementsDto
+  integrations: Array<{
+    id: string
+    providerKey: string
+    displayName: string
+    status: string
+    lastSyncAt: string | null
+    lastErrorCode: string | null
+  }>
+  recentSync: Array<{
+    id: string
+    connectionId: string
+    kind: string
+    state: string
+    startedAt: string
+    finishedAt: string | null
+    errorCode: string | null
+  }>
+  payments: Array<Omit<BillingPaymentDto, 'documentUrl'>>
+  webhooks: Array<{
+    id: string
+    provider: string
+    providerEventId: string
+    type: string
+    status: 'RECEIVED' | 'PROCESSED' | 'FAILED' | 'IGNORED'
+    receivedAt: string
+    processedAt: string | null
+    errorCode: string | null
+    attempts: number
+  }>
+  audit: AdminAuditEntryDto[]
+}
+
+export type BootstrapState = 'REGISTERED_UNVERIFIED' | 'WORKSPACE_REQUIRED' | 'WORKSPACE_READY'
 
 export type BootstrapMembershipDto = {
   id: string
@@ -361,6 +581,16 @@ export type TeamInviteDto = {
 export type TeamDto = {
   members: TeamMemberDto[]
   invites: TeamInviteDto[]
+  capacity: {
+    used: number
+    pending: number
+    max: number
+  }
+}
+
+export type UpdateTeamMemberDto = {
+  role?: 'admin' | 'member'
+  status?: 'active' | 'suspended'
 }
 
 export type CreateWorkspaceInviteDto = {

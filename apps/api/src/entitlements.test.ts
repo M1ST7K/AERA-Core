@@ -90,17 +90,15 @@ describe('entitlements HTTP', () => {
     const session = await boot.auth.issueSession(userId, 'entitlements-test')
     const headers = { authorization: `Bearer ${session.accessToken}` }
 
-    const snapshot = await boot.app.request(
-      `/v1/me/entitlements?workspaceId=${workspaceId}`,
-      { headers },
-    )
+    const snapshot = await boot.app.request(`/v1/me/entitlements?workspaceId=${workspaceId}`, {
+      headers,
+    })
     expect(snapshot.status).toBe(200)
     expect(await snapshot.json()).toMatchObject({ accessMode: 'READ_ONLY' })
 
-    const connections = await boot.app.request(
-      `/v1/workspaces/${workspaceId}/connections`,
-      { headers },
-    )
+    const connections = await boot.app.request(`/v1/workspaces/${workspaceId}/connections`, {
+      headers,
+    })
     expect(connections.status).toBe(200)
 
     const manualSync = await boot.app.request(
@@ -112,18 +110,14 @@ describe('entitlements HTTP', () => {
       error: { code: 'WRITE_ACCESS_REQUIRED' },
     })
 
-    const restProbe = await boot.app.request(
-      `/v1/workspaces/${workspaceId}/sources/rest/test`,
-      {
-        method: 'POST',
-        headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify({}),
-      },
-    )
+    const restProbe = await boot.app.request(`/v1/workspaces/${workspaceId}/sources/rest/test`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    })
     expect(restProbe.status).toBe(403)
     expect(await restProbe.json()).toMatchObject({
       error: { code: 'WRITE_ACCESS_REQUIRED' },
     })
   })
-
 })

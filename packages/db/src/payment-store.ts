@@ -6,7 +6,7 @@ import type {
   PaymentWebhookEvent,
   SubscriptionChangeRequest,
 } from '@aera/domain'
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -79,7 +79,8 @@ function subscriptionChange(
     targetPlanId: row.targetPlanId,
     targetPlanPriceId: row.targetPlanPriceId,
     targetAddonPriceId: row.targetAddonPriceId,
-    targetExtraCrmSlots: row.targetExtraCrmSlots as SubscriptionChangeRequest['targetExtraCrmSlots'],
+    targetExtraCrmSlots:
+      row.targetExtraCrmSlots as SubscriptionChangeRequest['targetExtraCrmSlots'],
     targetTotalCrmSlots: row.targetTotalCrmSlots,
     keepIntegrationIds: [...keep],
     provider: row.provider,
@@ -194,9 +195,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       throw new Error('Payment checkout is outside subscription workspace or amount snapshot')
   }
 
-  async claimCheckoutAttempt(
-    attempt: CheckoutAttempt,
-  ): Promise<{
+  async claimCheckoutAttempt(attempt: CheckoutAttempt): Promise<{
     outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'
     attempt: CheckoutAttempt
   }> {
@@ -327,10 +326,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .select()
       .from(s.payments)
       .where(
-        and(
-          eq(s.payments.provider, provider),
-          eq(s.payments.providerPaymentId, providerPaymentId),
-        ),
+        and(eq(s.payments.provider, provider), eq(s.payments.providerPaymentId, providerPaymentId)),
       )
       .limit(1)
     return row ? payment(row) : null
@@ -517,9 +513,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       throw new Error('Subscription change keep-selection shape is invalid')
   }
 
-  async claimSubscriptionChange(
-    request: SubscriptionChangeRequest,
-  ): Promise<{
+  async claimSubscriptionChange(request: SubscriptionChangeRequest): Promise<{
     outcome: 'CREATED' | 'EXISTING' | 'OPEN_CONFLICT'
     request: SubscriptionChangeRequest
   }> {
@@ -637,8 +631,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .where(eq(s.subscriptionChangeRequests.workspaceId, workspaceId))
       .orderBy(desc(s.subscriptionChangeRequests.createdAt))
     const row = rows.find(
-      (candidate) =>
-        candidate.status === 'REQUESTED' || candidate.status === 'PROVIDER_ACCEPTED',
+      (candidate) => candidate.status === 'REQUESTED' || candidate.status === 'PROVIDER_ACCEPTED',
     )
     return row ? subscriptionChange(row) : null
   }
@@ -650,10 +643,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .insert(s.paymentWebhookEvents)
       .values(event)
       .onConflictDoNothing({
-        target: [
-          s.paymentWebhookEvents.provider,
-          s.paymentWebhookEvents.providerEventId,
-        ],
+        target: [s.paymentWebhookEvents.provider, s.paymentWebhookEvents.providerEventId],
       })
       .returning()
     if (created) return { outcome: 'CREATED', event: webhookEvent(created) }
@@ -689,5 +679,50 @@ export class DrizzlePaymentRepository implements PaymentRepository {
           eq(s.paymentWebhookEvents.providerEventId, event.providerEventId),
         ),
       )
+  }
+
+  async getWebhookEventById(eventId: string): Promise<PaymentWebhookEvent | null> {
+    const [row] = await this.db
+      .select()
+      .from(s.paymentWebhookEvents)
+      .where(eq(s.paymentWebhookEvents.id, eventId))
+      .limit(1)
+    return row ? webhookEvent(row) : null
+  }
+
+  async claimFailedWebhookForRetry(
+    eventId: string,
+    provider: string,
+  ): Promise<PaymentWebhookEvent | null> {
+    const [row] = await this.db
+      .update(s.paymentWebhookEvents)
+      .set({
+        status: 'RECEIVED',
+        processedAt: null,
+        error: null,
+        attempts: sql`${s.paymentWebhookEvents.attempts} + 1`,
+      })
+      .where(
+        and(
+          eq(s.paymentWebhookEvents.id, eventId),
+          eq(s.paymentWebhookEvents.provider, provider),
+          eq(s.paymentWebhookEvents.status, 'FAILED'),
+        ),
+      )
+      .returning()
+    return row ? webhookEvent(row) : null
+  }
+
+  async listWebhookEventsForWorkspace(
+    workspaceId: string,
+    limit = 50,
+  ): Promise<PaymentWebhookEvent[]> {
+    const rows = await this.db
+      .select()
+      .from(s.paymentWebhookEvents)
+      .where(sql`${s.paymentWebhookEvents.payload} ->> 'workspaceId' = ${workspaceId}`)
+      .orderBy(desc(s.paymentWebhookEvents.receivedAt))
+      .limit(Math.max(1, Math.min(limit, 100)))
+    return rows.map(webhookEvent)
   }
 }

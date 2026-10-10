@@ -40,24 +40,24 @@ Connector packages sit behind integration-runtime/SDK boundaries.
 
 ## 2. Authority table
 
-| Concern | Authority | Never use as authority |
-|---|---|---|
-| User identity | `@aera/auth` + User persistence | Workspace, Desktop local state |
-| Authentication session | rotating server session | infinite JWT, tenant claim in token |
-| Tenant access | active WorkspaceMembership + centralized permission matrix | direct role comparisons in endpoints |
-| Workspace lifecycle | Workspace | User record |
-| Onboarding | OnboardingProgress backend reducer | current Desktop screen |
-| Trial | TrialGrant | registration date, workspace creation date |
-| Product commercial state | Billing: PlanPrice / Subscription / SubscriptionItem / IntegrationSlot | plan name checks in feature code |
-| Paid truth | verified provider webhook + Payment persistence | success redirect, frontend amount |
-| Product access | Effective Entitlements | Plan, Payment, frontend date arithmetic |
-| CRM capacity | effective `crm.integrations.max` + IntegrationSlots | number of Connection rows alone |
-| CRM connection lifecycle | integration/runtime repository | billing item |
-| Analytics facts | ingestion/analytics canonical records | Desktop calculations |
-| Secrets | encrypted credential store / server config | API responses, Desktop storage |
-| Audit | append-only audit log | application console logs |
-| UI route availability | server snapshot mirrored by route guards | route guard as security |
-| Billing change application | provider-confirmed subscription change webhook | HTTP change-plan response |
+| Concern                    | Authority                                                              | Never use as authority                     |
+| -------------------------- | ---------------------------------------------------------------------- | ------------------------------------------ |
+| User identity              | `@aera/auth` + User persistence                                        | Workspace, Desktop local state             |
+| Authentication session     | rotating server session                                                | infinite JWT, tenant claim in token        |
+| Tenant access              | active WorkspaceMembership + centralized permission matrix             | direct role comparisons in endpoints       |
+| Workspace lifecycle        | Workspace                                                              | User record                                |
+| Onboarding                 | OnboardingProgress backend reducer                                     | current Desktop screen                     |
+| Trial                      | TrialGrant                                                             | registration date, workspace creation date |
+| Product commercial state   | Billing: PlanPrice / Subscription / SubscriptionItem / IntegrationSlot | plan name checks in feature code           |
+| Paid truth                 | verified provider webhook + Payment persistence                        | success redirect, frontend amount          |
+| Product access             | Effective Entitlements                                                 | Plan, Payment, frontend date arithmetic    |
+| CRM capacity               | effective `crm.integrations.max` + IntegrationSlots                    | number of Connection rows alone            |
+| CRM connection lifecycle   | integration/runtime repository                                         | billing item                               |
+| Analytics facts            | ingestion/analytics canonical records                                  | Desktop calculations                       |
+| Secrets                    | encrypted credential store / server config                             | API responses, Desktop storage             |
+| Audit                      | append-only audit log                                                  | application console logs                   |
+| UI route availability      | server snapshot mirrored by route guards                               | route guard as security                    |
+| Billing change application | provider-confirmed subscription change webhook                         | HTTP change-plan response                  |
 
 ## 3. Canonical domain aggregates
 
@@ -177,7 +177,7 @@ The package boundaries are healthier than the API entrypoint.
 
 `apps/api/src/app.ts` currently owns too many unrelated routes and composition responsibilities.
 
-After Phase 8/9 branch reconciliation, split registration without rewriting services:
+After the Phase 8–10 stacked gate, split route registration without rewriting services:
 
 ```text
 apps/api/src/routes/
@@ -197,27 +197,69 @@ The route modules should receive already-composed services/repositories. Do not 
 
 ## 7. Current reconciliation result
 
-`feat/product-logic-phase-8-unified` now contains:
+The canonical stack is now:
 
 ```text
 Phase 7 payment-provider-final
         │
-        ├── Phase 8 Billing UI reconciled
-        │     ├── Billing Center
-        │     ├── checkout result
-        │     ├── payment history
-        │     ├── plan change
-        │     └── cancel/resume
+        ▼
+Phase 8 unified
+        ├── Billing Center
+        ├── checkout result
+        ├── payment history
+        ├── plan change
+        ├── cancel/resume
+        ├── Profile / Security / Company settings
+        └── Team invitation foundation + 0018 account schema
         │
-        └── Account Settings salvage
-              ├── profile backend
-              ├── email change
-              ├── password change
-              ├── company settings
-              └── workspace invite/team backend
+        ▼
+Phase 9 Team reconciled
+        ├── atomic invite capacity
+        ├── invitation acceptance safeguards
+        ├── role + status management
+        ├── member removal
+        ├── OWNER / ADMIN authority boundaries
+        ├── Team audit events
+        └── Desktop /settings/team
+        │
+        ▼
+Phase 10 Admin
+        ├── Identity platformRole: USER / ADMIN / SUPPORT
+        ├── platform authority != workspace authority
+        ├── 0019_platform_admin_role
+        ├── cross-tenant secret-safe search
+        ├── user + organization support read models
+        ├── audited ADMIN-only support actions
+        ├── durable FAILED payment-webhook replay
+        ├── SUPPORT read-only boundary
+        └── Desktop operator control plane outside WorkspaceProvider
 ```
 
-Phase 9 Team must now be rebuilt/reconciled on that unified baseline. The old Phase 9 branch is salvage-only and must not contribute its conflicting `0018_workspace_invites` migration.
+Canonical heads:
+
+- Phase 8: `feat/product-logic-phase-8-unified`
+- Phase 9: `feat/product-logic-phase-9-team-reconciled`
+- Phase 10: `feat/product-logic-phase-10-admin`
+
+The old `feat/product-logic-phase-9-team` branch is superseded. Phase 9 reuses the canonical membership/invite schema through `0018_account_settings`. Phase 10 owns `0019_platform_admin_role`.
+
+### Phase 10 authority boundary
+
+```text
+Identity
+  platformRole = USER | ADMIN | SUPPORT
+          │
+          ├── USER ─────────────── no /admin access
+          ├── SUPPORT ──────────── read-only /admin inspection
+          └── ADMIN ────────────── read + explicit audited support actions
+
+Workspace Membership
+  role = owner | admin | member
+          │
+          └── tenant-scoped only; never grants platform authority
+```
+
+Admin read models compose existing Auth, Workspace, Billing, Entitlements and Integration projections. They do not read connector credentials or expose token/password/session hashes. Support impersonation remains deliberately absent until a separately designed short-lived support-session model exists.
 
 ## 8. Migration ownership rule
 
@@ -236,10 +278,12 @@ Reconciliation procedure:
 7. run PGlite and real PostgreSQL migration smoke;
 8. only then open the replacement PR.
 
-Current known collision:
+Historical resolved collision:
 
 - Billing UI branch: `0017_subscription_change_requests.sql`
 - Account Settings branch: `0017_account_settings.sql`
+
+Canonical sequence is now `0017_subscription_change_requests` → `0018_account_settings` → `0019_platform_admin_role`.
 
 ## 9. Branching rule for remaining Blueprint work
 

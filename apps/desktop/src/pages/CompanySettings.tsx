@@ -61,7 +61,11 @@ export function CompanySettingsPage() {
         {!canEdit && <p className="settings-permission-note">{t('settings.company.readOnly')}</p>}
         <form className="form settings-form" onSubmit={(event) => void save(event)}>
           <Field label={t('settings.company.name')} error={errors['name']}>
-            <input disabled={!canEdit} value={name} onChange={(event) => setName(event.target.value)} />
+            <input
+              disabled={!canEdit}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
           </Field>
           <div className="form-row">
             <Field label={t('settings.currency')} error={errors['baseCurrency']}>
@@ -72,11 +76,19 @@ export function CompanySettingsPage() {
               />
             </Field>
             <Field label={t('settings.timezone')} error={errors['timezone']}>
-              <input disabled={!canEdit} value={timezone} onChange={(event) => setTimezone(event.target.value)} />
+              <input
+                disabled={!canEdit}
+                value={timezone}
+                onChange={(event) => setTimezone(event.target.value)}
+              />
             </Field>
           </div>
           <Field label={t('settings.profile.locale')} error={errors['locale']}>
-            <input disabled={!canEdit} value={locale} onChange={(event) => setLocale(event.target.value)} />
+            <input
+              disabled={!canEdit}
+              value={locale}
+              onChange={(event) => setLocale(event.target.value)}
+            />
           </Field>
           <FieldError code={errors['form']} />
           {canEdit && (

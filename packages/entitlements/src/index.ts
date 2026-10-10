@@ -33,8 +33,7 @@ export type EffectiveEntitlementResolution = {
 export function grantIsActive(grant: EntitlementGrant, at: Date): boolean {
   const time = at.getTime()
   return (
-    time >= Date.parse(grant.startsAt) &&
-    (grant.endsAt === null || time < Date.parse(grant.endsAt))
+    time >= Date.parse(grant.startsAt) && (grant.endsAt === null || time < Date.parse(grant.endsAt))
   )
 }
 
@@ -74,22 +73,19 @@ function assertGrantValue(grant: EntitlementGrant): void {
     throw new Error(`Boolean entitlement ${grant.key} requires a boolean value`)
   if (
     (NUMBER_ENTITLEMENT_KEYS as readonly string[]).includes(grant.key) &&
-    (typeof grant.value !== 'number' || !Number.isFinite(grant.value) || grant.value < 0)
+    (typeof grant.value !== 'number' ||
+      !Number.isFinite(grant.value) ||
+      !Number.isInteger(grant.value) ||
+      grant.value < 0)
   )
     throw new Error(`Numeric entitlement ${grant.key} requires a non-negative number`)
 }
 
-export function can(
-  entitlements: EffectiveEntitlements,
-  key: BooleanEntitlementKey,
-): boolean {
+export function can(entitlements: EffectiveEntitlements, key: BooleanEntitlementKey): boolean {
   return entitlements[key]
 }
 
-export function limit(
-  entitlements: EffectiveEntitlements,
-  key: NumberEntitlementKey,
-): number {
+export function limit(entitlements: EffectiveEntitlements, key: NumberEntitlementKey): number {
   return entitlements[key]
 }
 
@@ -143,8 +139,14 @@ export function requireWithinLimit(
 }
 
 export function requireWriteAccess(mode: AccessMode): void {
-  if (mode !== 'FULL')
-    throw new EntitlementDeniedError('accessMode', 'WRITE_ACCESS_REQUIRED')
+  if (mode !== 'FULL') throw new EntitlementDeniedError('accessMode', 'WRITE_ACCESS_REQUIRED')
+}
+
+export class ManualEntitlementReductionError extends Error {
+  constructor() {
+    super('Manual entitlement grants cannot reduce active manual authority')
+    this.name = 'ManualEntitlementReductionError'
+  }
 }
 
 export interface EntitlementRepository {
@@ -161,13 +163,37 @@ export type EntitlementSnapshot = {
 export class EntitlementService {
   constructor(private readonly repo: EntitlementRepository) {}
 
+  async grantManual(input: {
+    id: string
+    workspaceId: string
+    key: EntitlementKey
+    value: boolean | number
+    sourceId: string
+    startsAt: string
+    endsAt: string
+    createdAt: string
+  }): Promise<EntitlementGrant> {
+    const starts = Date.parse(input.startsAt)
+    const ends = Date.parse(input.endsAt)
+    if (!Number.isFinite(starts) || !Number.isFinite(ends) || ends <= starts)
+      throw new Error('Manual entitlement interval is invalid')
+    const grant: EntitlementGrant = {
+      ...input,
+      sourceType: 'MANUAL',
+    }
+    assertGrantValue(grant)
+    await this.repo.saveGrant(grant)
+    return grant
+  }
+
+  async expireGrant(id: string, workspaceId: string, endsAt: string): Promise<void> {
+    await this.repo.expireGrant(id, workspaceId, endsAt)
+  }
+
   async resolveValues(workspace: Workspace, at: Date): Promise<EffectiveEntitlements> {
     const grants = await this.repo.listGrants(workspace.id)
-    return resolveEntitlements(
-      grants,
-      at,
-      legacyWorkspaceEntitlements(workspace.entitlements),
-    ).values
+    return resolveEntitlements(grants, at, legacyWorkspaceEntitlements(workspace.entitlements))
+      .values
   }
 
   async resolve(input: {
@@ -207,6 +233,33 @@ export class MemoryEntitlementRepository implements EntitlementRepository {
         existing.sourceId !== grant.sourceId)
     )
       throw new Error('Entitlement grant identity mutation rejected')
+
+    if (grant.sourceType === 'MANUAL') {
+      const at = new Date(grant.startsAt)
+      const manual = [...this.grants.values()].filter(
+        (candidate) =>
+          candidate.workspaceId === grant.workspaceId &&
+          candidate.key === grant.key &&
+          candidate.sourceType === 'MANUAL',
+      )
+      const active = manual.filter((candidate) => grantIsActive(candidate, at))
+      if (
+        manual.some(
+          (candidate) =>
+            candidate.sourceId !== grant.sourceId &&
+            Date.parse(candidate.startsAt) >= Date.parse(grant.startsAt),
+        ) ||
+        (typeof grant.value === 'boolean' &&
+          grant.value === false &&
+          active.some((candidate) => candidate.value === true)) ||
+        (typeof grant.value === 'number' &&
+          active.some(
+            (candidate) => typeof candidate.value === 'number' && candidate.value > grant.value,
+          ))
+      )
+        throw new ManualEntitlementReductionError()
+    }
+
     this.grants.set(grant.id, structuredClone(grant))
   }
 

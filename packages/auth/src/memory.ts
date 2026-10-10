@@ -41,6 +41,19 @@ export class MemoryAuthStore implements AuthStore {
     return user ? { ...user } : undefined
   }
 
+  async listUsers(query = '', limit = 50): Promise<AuthUser[]> {
+    const normalized = query.trim().toLowerCase()
+    return [...this.users.values()]
+      .filter((user) =>
+        normalized.length === 0
+          ? true
+          : [user.id, user.email, user.displayName].join(' ').toLowerCase().includes(normalized),
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, Math.max(1, Math.min(limit, 100)))
+      .map((user) => ({ ...user, platformRole: user.platformRole ?? 'USER' }))
+  }
+
   async getPasswordHash(userId: string): Promise<string | undefined> {
     return this.passwords.get(userId)
   }
@@ -63,10 +76,7 @@ export class MemoryAuthStore implements AuthStore {
     return { ...user }
   }
 
-  async replaceEmailChange(
-    record: AuthEmailChangeRecord,
-    invalidatedAt: string,
-  ): Promise<void> {
+  async replaceEmailChange(record: AuthEmailChangeRecord, invalidatedAt: string): Promise<void> {
     for (const item of this.emailChanges.values())
       if (item.userId === record.userId && !item.usedAt) item.usedAt = invalidatedAt
     this.emailChanges.set(record.tokenHash, { ...record })
@@ -77,7 +87,11 @@ export class MemoryAuthStore implements AuthStore {
     if (!record || record.usedAt || record.expiresAt <= at) return undefined
     const user = this.users.get(record.userId)
     if (!user || user.status !== 'ACTIVE') return undefined
-    if ([...this.users.values()].some((candidate) => candidate.id !== user.id && candidate.email === record.email))
+    if (
+      [...this.users.values()].some(
+        (candidate) => candidate.id !== user.id && candidate.email === record.email,
+      )
+    )
       throw new EmailTakenError()
     record.usedAt = at
     user.email = record.email
@@ -216,8 +230,17 @@ export class MemoryAuthStore implements AuthStore {
     this.audit.push(structuredClone(event))
   }
 
-  listAuthAudit(): AuthAuditEvent[] {
-    return structuredClone(this.audit)
+  async listAuthAudit(userId?: string, limit = 100): Promise<AuthAuditEvent[]> {
+    return this.audit
+      .filter(
+        (event) =>
+          userId === undefined ||
+          event.actorId === userId ||
+          (event.targetType === 'user' && event.targetId === userId),
+      )
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, Math.max(1, Math.min(limit, 200)))
+      .map((event) => structuredClone(event))
   }
 }
 

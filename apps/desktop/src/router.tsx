@@ -108,6 +108,15 @@ const BillingResultRoute = () => (
   </BillingOwnerGate>
 )
 
+/**
+ * Root owns the actual platform Admin surface outside WorkspaceProvider.
+ * Registering the path here prevents TanStack hash history from treating #/admin as an
+ * unmatched route during the same hashchange tick before Root unmounts RouterProvider.
+ */
+function AdminBridgeRoute() {
+  return null
+}
+
 const NAV = [
   { to: '/', key: 'nav.overview', icon: 'overview' },
   { to: '/insights', key: 'nav.insights', icon: 'insights' },
@@ -182,8 +191,7 @@ function Layout() {
     pathname === '/integrations/new' ||
     billingAccessibleRoute ||
     /^\/integrations\/[^/]+$/.test(pathname)
-  const onboardingBlocked =
-    !onboardingReady && (onboarding.isPending || !onboardingSafeRoute)
+  const onboardingBlocked = !onboardingReady && (onboarding.isPending || !onboardingSafeRoute)
 
   useEffect(() => {
     if (
@@ -228,6 +236,9 @@ function Layout() {
     session.status === 'signed_in'
       ? (session.user.displayName ?? session.user.email?.split('@')[0] ?? 'AERA')
       : 'AERA'
+  const platformOperator =
+    session.status === 'signed_in' &&
+    (session.user.platformRole === 'ADMIN' || session.user.platformRole === 'SUPPORT')
 
   return (
     <div className="shell" data-theme="pearl">
@@ -297,6 +308,16 @@ function Layout() {
           ))}
         </nav>
         <div className="sidebar__foot">
+          {platformOperator && (
+            <a href="#/admin" className="sidebar-settings-link sidebar-admin-link">
+              <svg className="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m12 3 7 3v5c0 4.8-2.8 8-7 10-4.2-2-7-5.2-7-10V6l7-3Z" />
+                <path d="M9 12h6" />
+                <path d="M12 9v6" />
+              </svg>
+              <span>AERA Admin</span>
+            </a>
+          )}
           <Link to="/settings" className="sidebar-settings-link">
             <NavIcon name="settings" />
             <span>{t('nav.settings')}</span>
@@ -475,6 +496,7 @@ export const connectionRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute, path: '/', component: OverviewPage }),
+  createRoute({ getParentRoute, path: '/admin', component: AdminBridgeRoute }),
   createRoute({ getParentRoute, path: '/funnel', component: FunnelPage }),
   createRoute({ getParentRoute, path: '/sources', component: SourcesPage }),
   createRoute({ getParentRoute, path: '/revenue', component: RevenuePage }),

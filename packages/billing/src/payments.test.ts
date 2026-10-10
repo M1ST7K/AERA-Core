@@ -9,11 +9,16 @@ import {
   memoryPaymentRepository,
 } from './index'
 
-function setup(options: {
-  applyCrmSelection?: (workspaceId: string, keepIntegrationIds: readonly string[]) => Promise<void>
-  currentCrmUsage?: (workspaceId: string) => Promise<number>
-  failAcceptedChangeSaveOnce?: boolean
-} = {}) {
+function setup(
+  options: {
+    applyCrmSelection?: (
+      workspaceId: string,
+      keepIntegrationIds: readonly string[],
+    ) => Promise<void>
+    currentCrmUsage?: (workspaceId: string) => Promise<number>
+    failAcceptedChangeSaveOnce?: boolean
+  } = {},
+) {
   const billingRepo = canonicalMemoryBillingRepository()
   let slotSeq = 0
   const billing = new BillingFoundationService(billingRepo, {
@@ -31,7 +36,9 @@ function setup(options: {
   let failAcceptedChangeSave = options.failAcceptedChangeSaveOnce ?? false
   const paymentRepo = {
     ...basePaymentRepo,
-    async saveSubscriptionChange(request: Parameters<typeof basePaymentRepo.saveSubscriptionChange>[0]) {
+    async saveSubscriptionChange(
+      request: Parameters<typeof basePaymentRepo.saveSubscriptionChange>[0],
+    ) {
       if (failAcceptedChangeSave && request.status === 'PROVIDER_ACCEPTED') {
         failAcceptedChangeSave = false
         throw new Error('simulated subscription-change persistence failure')
@@ -69,10 +76,7 @@ async function startTrial(billing: BillingFoundationService) {
   })
 }
 
-async function activateStartPlan(
-  fixture: ReturnType<typeof setup>,
-  extraCrmSlots: 0 | 1 = 0,
-) {
+async function activateStartPlan(fixture: ReturnType<typeof setup>, extraCrmSlots: 0 | 1 = 0) {
   await startTrial(fixture.billing)
   const amountMinor = extraCrmSlots === 1 ? 448_000 : 299_000
   const checkout = await fixture.payments.createCheckout({
@@ -444,6 +448,45 @@ describe('payment lifecycle', () => {
     expect(await payments.paymentHistory('ws_1')).toHaveLength(1)
   })
 
+  it('serializes concurrent delivery of the same provider webhook', async () => {
+    const fixture = setup()
+    await startTrial(fixture.billing)
+    const checkout = await fixture.payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'concurrent-webhook',
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-09-29T12:00:00.000Z'),
+    })
+    const webhook = fixture.provider.signedWebhook({
+      type: 'payment.failed',
+      providerEventId: 'evt_concurrent_delivery',
+      workspaceId: 'ws_1',
+      checkoutAttemptId: checkout.id,
+      providerPaymentId: 'pay_concurrent_delivery',
+      providerAttemptId: 'attempt_concurrent_delivery',
+      amountMinor: 299_000,
+      currency: 'RUB',
+      failureCode: 'declined',
+      occurredAt: '2026-09-29T12:05:00.000Z',
+    })
+
+    const results = await Promise.all([
+      fixture.payments.handleWebhook(webhook, new Date('2026-09-29T12:05:01.000Z')),
+      fixture.payments.handleWebhook(webhook, new Date('2026-09-29T12:05:01.000Z')),
+    ])
+    expect(results.filter((result) => result.duplicate === false)).toEqual([
+      { duplicate: false, processed: true },
+    ])
+    expect(results.filter((result) => result.duplicate === true)).toHaveLength(1)
+    expect(await fixture.payments.paymentHistory('ws_1')).toHaveLength(1)
+    expect(await fixture.paymentRepo.getWebhookEventById('webhook_1')).toMatchObject({
+      status: 'PROCESSED',
+      attempts: 1,
+    })
+  })
+
   it('accepts an idempotent webhook replay with different JSON key order', async () => {
     const fixture = setup()
     await startTrial(fixture.billing)
@@ -492,7 +535,9 @@ describe('payment lifecycle', () => {
     })
 
     expect(reordered.rawBody).not.toBe(first.rawBody)
-    expect(await fixture.payments.handleWebhook(first, new Date('2026-09-29T12:05:01.000Z'))).toEqual({
+    expect(
+      await fixture.payments.handleWebhook(first, new Date('2026-09-29T12:05:01.000Z')),
+    ).toEqual({
       duplicate: false,
       processed: true,
     })
@@ -605,10 +650,7 @@ describe('payment lifecycle', () => {
       cancelAtPeriodEnd: true,
     })
     expect(
-      await fixture.payments.scheduleCancellation(
-        'ws_1',
-        new Date('2026-09-30T12:00:30.000Z'),
-      ),
+      await fixture.payments.scheduleCancellation('ws_1', new Date('2026-09-30T12:00:30.000Z')),
     ).toEqual(canceling)
 
     const resumed = await fixture.payments.resumeSubscription(
@@ -620,10 +662,7 @@ describe('payment lifecycle', () => {
       cancelAtPeriodEnd: false,
     })
     expect(
-      await fixture.payments.resumeSubscription(
-        'ws_1',
-        new Date('2026-09-30T12:01:30.000Z'),
-      ),
+      await fixture.payments.resumeSubscription('ws_1', new Date('2026-09-30T12:01:30.000Z')),
     ).toEqual(resumed)
   })
 
@@ -686,9 +725,7 @@ describe('payment lifecycle', () => {
       }),
       new Date('2026-10-30T12:00:01.000Z'),
     )
-    expect((await fixture.billing.workspaceState('ws_1')).subscription?.status).toBe(
-      'GRACE_PERIOD',
-    )
+    expect((await fixture.billing.workspaceState('ws_1')).subscription?.status).toBe('GRACE_PERIOD')
 
     await fixture.payments.handleWebhook(
       fixture.provider.signedWebhook({
@@ -1057,9 +1094,9 @@ describe('payment lifecycle', () => {
       status: 'EXPIRED',
       providerStateUpdatedAt: '2026-11-05T12:00:00.000Z',
     })
-    expect((await fixture.payments.paymentHistory('ws_1')).map((payment) => payment.providerPaymentId)).toContain(
-      'pay_stale_renewal',
-    )
+    expect(
+      (await fixture.payments.paymentHistory('ws_1')).map((payment) => payment.providerPaymentId),
+    ).toContain('pay_stale_renewal')
   })
 
   it('keeps refund state monotonic under out-of-order refund events', async () => {
@@ -1336,7 +1373,11 @@ describe('payment lifecycle', () => {
 
     const input = {
       workspaceId: 'ws_1',
-      selection: { planCode: 'BUSINESS' as const, billingPeriod: 'MONTH' as const, extraCrmSlots: 0 as const },
+      selection: {
+        planCode: 'BUSINESS' as const,
+        billingPeriod: 'MONTH' as const,
+        extraCrmSlots: 0 as const,
+      },
       idempotencyKey: 'recover-change',
       activeBusinessIntegrationIds: ['crm_1'],
       keepIntegrationIds: [] as string[],
@@ -1362,4 +1403,97 @@ describe('payment lifecycle', () => {
     })
   })
 
+  it('replays only a durable FAILED webhook and enforces workspace ownership', async () => {
+    const fixture = setup()
+    await startTrial(fixture.billing)
+    const checkout = await fixture.payments.createCheckout({
+      workspaceId: 'ws_1',
+      selection: { planCode: 'START', billingPeriod: 'MONTH', extraCrmSlots: 0 },
+      idempotencyKey: 'admin-webhook-retry',
+      successUrl: 'https://app.aera.test/billing/result',
+      cancelUrl: 'https://app.aera.test/billing/result?canceled=1',
+      at: new Date('2026-09-29T12:00:00.000Z'),
+    })
+    const payload = {
+      type: 'payment.failed' as const,
+      providerEventId: 'evt_admin_retry',
+      workspaceId: 'ws_1',
+      checkoutAttemptId: checkout.id,
+      providerPaymentId: 'pay_admin_retry',
+      providerAttemptId: 'attempt_admin_retry',
+      amountMinor: 299_000,
+      currency: 'RUB' as const,
+      failureCode: 'temporary_provider_error',
+      occurredAt: '2026-09-29T12:01:00.000Z',
+    }
+    await fixture.paymentRepo.claimWebhookEvent({
+      id: 'webhook_admin_retry',
+      provider: 'test',
+      providerEventId: payload.providerEventId,
+      type: payload.type,
+      payload,
+      receivedAt: '2026-09-29T12:01:01.000Z',
+      processedAt: '2026-09-29T12:01:02.000Z',
+      status: 'FAILED',
+      error: 'simulated previous processing failure',
+      attempts: 1,
+    })
+
+    await expect(
+      fixture.payments.retryWebhook(
+        'ws_other',
+        'webhook_admin_retry',
+        new Date('2026-09-29T12:02:00.000Z'),
+      ),
+    ).rejects.toMatchObject({ code: 'WEBHOOK_WORKSPACE_MISMATCH' })
+
+    const concurrentRetries = await Promise.allSettled([
+      fixture.payments.retryWebhook(
+        'ws_1',
+        'webhook_admin_retry',
+        new Date('2026-09-29T12:02:01.000Z'),
+      ),
+      fixture.payments.retryWebhook(
+        'ws_1',
+        'webhook_admin_retry',
+        new Date('2026-09-29T12:02:01.000Z'),
+      ),
+    ])
+    const retryWinners = concurrentRetries.filter(
+      (
+        result,
+      ): result is PromiseFulfilledResult<
+        Awaited<ReturnType<typeof fixture.payments.retryWebhook>>
+      > => result.status === 'fulfilled',
+    )
+    const retryLosers = concurrentRetries.filter(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    )
+    expect(retryWinners).toHaveLength(1)
+    expect(retryWinners[0]!.value).toEqual({
+      eventId: 'webhook_admin_retry',
+      processed: true,
+      attempts: 2,
+    })
+    expect(retryLosers).toHaveLength(1)
+    expect(retryLosers[0]!.reason).toBeInstanceOf(PaymentConflictError)
+    expect((retryLosers[0]!.reason as PaymentConflictError).code).toBe('WEBHOOK_RETRY_NOT_ALLOWED')
+    expect(await fixture.paymentRepo.getWebhookEventById('webhook_admin_retry')).toMatchObject({
+      status: 'PROCESSED',
+      attempts: 2,
+      error: null,
+    })
+    expect((await fixture.payments.paymentHistory('ws_1'))[0]).toMatchObject({
+      providerPaymentId: 'pay_admin_retry',
+      status: 'FAILED',
+    })
+
+    await expect(
+      fixture.payments.retryWebhook(
+        'ws_1',
+        'webhook_admin_retry',
+        new Date('2026-09-29T12:03:00.000Z'),
+      ),
+    ).rejects.toMatchObject({ code: 'WEBHOOK_RETRY_NOT_ALLOWED' })
+  })
 })

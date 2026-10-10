@@ -19,11 +19,22 @@ import {
   type AuthService,
   type AuthUser,
   type IssuedSession,
+  type PlatformRole,
 } from '@aera/auth'
 import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tracking'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
+  AdminEntitlementRefreshDto,
+  AdminIntegrationDisableDto,
+  AdminSearchDto,
+  AdminSyncRetryDto,
+  AdminTemporaryEntitlementDto,
+  AdminTrialExtensionDto,
+  AdminUserDetailDto,
+  AdminWebhookRetryDto,
+  AdminWorkspaceDetailDto,
+  AdminWorkspaceStatusChangeDto,
   ApiErrorDto,
   AuthAcceptedDto,
   AuthConfigDto,
@@ -44,6 +55,8 @@ import type {
   AcceptWorkspaceInviteDto,
   CreateWorkspaceInviteDto,
   TeamDto,
+  TeamMemberDto,
+  UpdateTeamMemberDto,
   WorkspaceInviteAcceptedDto,
   WorkspaceInviteCreatedDto,
   EmailChangeConfirmDto,
@@ -68,7 +81,9 @@ import type {
 } from '@aera/contracts'
 import {
   BILLING_PERIODS,
+  BOOLEAN_ENTITLEMENT_KEYS,
   CRM_EXTRA_SLOT_OPTIONS,
+  NUMBER_ENTITLEMENT_KEYS,
   PLAN_CODES,
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
@@ -78,6 +93,7 @@ import {
   trialSnapshot,
   workspacePermissionsForRole,
   workspaceRoleHasPermission,
+  type EntitlementKey,
   type Workspace,
   type WorkspacePermission,
   type WorkspaceRole,
@@ -85,19 +101,26 @@ import {
 import {
   EntitlementDeniedError,
   EntitlementService,
+  ManualEntitlementReductionError,
   MemoryEntitlementRepository,
   limit,
   requireEnabled,
   requireWithinLimit,
   requireWriteAccess,
 } from '@aera/entitlements'
-import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
+import {
+  WorkspaceNotFoundError,
+  enqueueSyncJob,
+  type TenantStore,
+  type WorkspaceRepository,
+} from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
 import { secureHeaders } from 'hono/secure-headers'
+import { AdminReadService } from './admin'
 import {
   authRequestContext,
   bearer,
@@ -342,6 +365,7 @@ function userDto(user: AuthUser) {
     timezone: user.timezone ?? 'Europe/Moscow',
     emailVerifiedAt: user.emailVerifiedAt,
     status: user.status,
+    platformRole: user.platformRole ?? 'USER',
   } as const
 }
 
@@ -399,8 +423,7 @@ export function createApp(options: ApiOptions) {
       slot: () => `slot_${randomUUID()}`,
     })
   const fallbackEntitlementRepo = new MemoryEntitlementRepository()
-  const entitlements =
-    options.entitlements ?? new EntitlementService(fallbackEntitlementRepo)
+  const entitlements = options.entitlements ?? new EntitlementService(fallbackEntitlementRepo)
   const payments =
     options.payments ??
     new PaymentService(
@@ -412,12 +435,14 @@ export function createApp(options: ApiOptions) {
         checkout: () => `checkout_${randomUUID()}`,
         payment: () => `payment_${randomUUID()}`,
         paymentAttempt: () => `payment_attempt_${randomUUID()}`,
+        subscriptionChange: () => `subscription_change_${randomUUID()}`,
         webhook: () => `payment_webhook_${randomUUID()}`,
       },
     )
   const authContext = (c: Context<Env>) =>
     authRequestContext(c, auth.hashIdentifier.bind(auth), options.webProxyKey, now)
   const store: TenantStore = options.runtime.store
+  const admin = new AdminReadService(auth.store, store, billing, payments, entitlements, now)
   const loginLimiter = new RateLimiter(now, 10, 15 * 60_000)
   const verificationLimiter = new RateLimiter(now, 5, 15 * 60_000)
   const passwordResetLimiter = new RateLimiter(now, 5, 15 * 60_000)
@@ -429,6 +454,11 @@ export function createApp(options: ApiOptions) {
   const trackingLimiter = new RateLimiter(now, 600, 60_000)
   const trackingSiteLimiter = new RateLimiter(now, 6_000, 60_000)
   const paymentCreationLimiter = new RateLimiter(now, 10, 60_000)
+  // Platform operator sessions are privileged. Bound both cross-tenant reads and mutations
+  // by authenticated operator id so a stolen session cannot become an unbounded scanner/action loop.
+  const adminReadLimiter = new RateLimiter(now, 120, 60_000)
+  const adminSearchLimiter = new RateLimiter(now, 30, 60_000)
+  const adminMutationLimiter = new RateLimiter(now, 30, 60_000)
   const startedAt = now().getTime()
   const app = new Hono<Env>().basePath('/v1')
 
@@ -464,7 +494,13 @@ export function createApp(options: ApiOptions) {
     return cors({
       origin: (origin) => (options.corsOrigins.includes(origin) ? origin : null),
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      allowHeaders: ['authorization', 'content-type', 'idempotency-key', 'x-aera-client', 'x-aera-device-id'],
+      allowHeaders: [
+        'authorization',
+        'content-type',
+        'idempotency-key',
+        'x-aera-client',
+        'x-aera-device-id',
+      ],
       exposeHeaders: ['x-request-id'],
       maxAge: 600,
     })(c, next)
@@ -483,21 +519,29 @@ export function createApp(options: ApiOptions) {
               ? new HttpError(409, err.code, 'errors.billingUnavailable')
               : err instanceof PaymentConflictError
                 ? new HttpError(
-                    err.code === 'CHECKOUT_NOT_FOUND' || err.code === 'PAYMENT_NOT_FOUND' ? 404 : 409,
+                    err.code === 'CHECKOUT_NOT_FOUND' ||
+                      err.code === 'PAYMENT_NOT_FOUND' ||
+                      err.code === 'WEBHOOK_NOT_FOUND'
+                      ? 404
+                      : 409,
                     err.code,
                     'errors.billingConflict',
                   )
                 : err
+    const entitlementHttp =
+      paymentHttp instanceof ManualEntitlementReductionError
+        ? new HttpError(409, 'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED', 'errors.billingConflict')
+        : paymentHttp
     const translated =
-      paymentHttp instanceof EntitlementDeniedError
+      entitlementHttp instanceof EntitlementDeniedError
         ? new HttpError(
-            paymentHttp.code === 'LIMIT_EXCEEDED' ? 409 : 403,
-            paymentHttp.code,
-            paymentHttp.code === 'LIMIT_EXCEEDED'
+            entitlementHttp.code === 'LIMIT_EXCEEDED' ? 409 : 403,
+            entitlementHttp.code,
+            entitlementHttp.code === 'LIMIT_EXCEEDED'
               ? 'errors.entitlementExceeded'
               : 'errors.forbidden',
           )
-        : paymentHttp
+        : entitlementHttp
     const http = translated instanceof AuthError ? httpErrorFromAuth(translated) : translated
     if (http instanceof HttpError) {
       return c.json<ApiErrorDto>(
@@ -541,6 +585,84 @@ export function createApp(options: ApiOptions) {
     return resolved.userId
   }
 
+  const requirePlatformRole = async (
+    c: Context<Env>,
+    allowed: readonly PlatformRole[],
+  ): Promise<AuthUser> => {
+    const userId = await requireVerifiedUser(c)
+    const user = await auth.store.getUser(userId)
+    if (!user) throw new AuthError('UNAUTHENTICATED')
+    const role = user.platformRole ?? 'USER'
+    if (!allowed.includes(role))
+      throw new HttpError(403, 'PLATFORM_PERMISSION_DENIED', 'errors.forbidden')
+    return { ...user, platformRole: role }
+  }
+
+  const requireAdminRead = async (c: Context<Env>): Promise<AuthUser> => {
+    const operator = await requirePlatformRole(c, ['ADMIN', 'SUPPORT'])
+    if (!adminReadLimiter.allow(operator.id))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    return operator
+  }
+
+  const requireAdminMutation = async (c: Context<Env>): Promise<AuthUser> => {
+    const operator = await requirePlatformRole(c, ['ADMIN'])
+    if (!adminMutationLimiter.allow(operator.id))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    return operator
+  }
+
+  const adminReason = (body: Record<string, unknown>): string => {
+    const reason = stringField(body, 'reason', { max: 500 })?.trim() ?? ''
+    if (reason.length < 5)
+      throw new HttpError(400, 'ADMIN_REASON_REQUIRED', 'errors.validation', {
+        reason: 'TOO_SHORT',
+      })
+    return reason
+  }
+
+  const adminWorkspaceRepo = async (workspaceId: string): Promise<WorkspaceRepository> => {
+    try {
+      return await store.forWorkspace(workspaceId)
+    } catch (error) {
+      if (error instanceof WorkspaceNotFoundError)
+        throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+      throw error
+    }
+  }
+
+  const adminMutableWorkspace = async (
+    workspaceId: string,
+  ): Promise<{
+    repo: WorkspaceRepository
+    workspace: Awaited<ReturnType<WorkspaceRepository['getWorkspace']>>
+  }> => {
+    const repo = await adminWorkspaceRepo(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') === 'deleted')
+      throw new HttpError(409, 'DELETED_WORKSPACE_IMMUTABLE', 'errors.billingConflict')
+    return { repo, workspace }
+  }
+
+  const auditAdminActionRequested = (
+    repo: WorkspaceRepository,
+    operatorId: string,
+    operation: string,
+    targetType: string,
+    targetId: string,
+    reason: string,
+    details: Record<string, string | number | boolean | null> = {},
+  ): Promise<void> =>
+    repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operatorId,
+      action: 'ADMIN_ACTION_REQUESTED',
+      targetType,
+      targetId,
+      at: now().toISOString(),
+      details: { operation, reason, ...details },
+    })
+
   /** Membership + permission are resolved server-side; frontend guards are never security. */
   const access = async (
     c: Context<Env>,
@@ -562,9 +684,7 @@ export function createApp(options: ApiOptions) {
     return { repo, role: membership.role }
   }
 
-  const resolvedOnboarding = async (
-    repo: WorkspaceRepository,
-  ): Promise<OnboardingProgressDto> => {
+  const resolvedOnboarding = async (repo: WorkspaceRepository): Promise<OnboardingProgressDto> => {
     let progress = await repo.getOnboarding()
     if (!progress.initialSyncCompleted) {
       const businessConnections = new Map(
@@ -596,9 +716,7 @@ export function createApp(options: ApiOptions) {
     return progress
   }
 
-  const resolvedTrial = async (
-    repo: WorkspaceRepository,
-  ): Promise<TrialSnapshotDto> => {
+  const resolvedTrial = async (repo: WorkspaceRepository): Promise<TrialSnapshotDto> => {
     const at = now()
     const existing = await store.getTrialGrantForWorkspace(repo.workspaceId)
     if (existing) {
@@ -759,6 +877,334 @@ export function createApp(options: ApiOptions) {
     }),
   )
 
+  app.get('/admin/search', async (c) => {
+    const operator = await requireAdminRead(c)
+    if (!adminSearchLimiter.allow(operator.id))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const query = (c.req.query('q') ?? '').trim()
+    if (query.length < 2 || query.length > 120 || !/[\p{L}\p{N}@]/u.test(query))
+      throw new HttpError(400, 'INVALID_ADMIN_QUERY', 'errors.validation', {
+        q: query.length < 2 ? 'TOO_SHORT' : query.length > 120 ? 'TOO_LONG' : 'MEANINGLESS',
+      })
+    return c.json<AdminSearchDto>(await admin.search(query))
+  })
+
+  app.get('/admin/users/:userId', async (c) => {
+    await requireAdminRead(c)
+    const detail = await admin.user(c.req.param('userId'))
+    if (!detail) throw new HttpError(404, 'USER_NOT_FOUND', 'errors.notFound')
+    return c.json<AdminUserDetailDto>(detail)
+  })
+
+  app.get('/admin/workspaces/:workspaceId', async (c) => {
+    await requireAdminRead(c)
+    const detail = await admin.workspace(c.req.param('workspaceId'))
+    if (!detail) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    return c.json<AdminWorkspaceDetailDto>(detail)
+  })
+
+  app.post('/admin/workspaces/:workspaceId/status', async (c) => {
+    const operator = await requireAdminMutation(c)
+    const body = (await jsonObject(c)) as AdminWorkspaceStatusChangeDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const status = body['status']
+    if (status !== 'active' && status !== 'suspended')
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        status: 'INVALID',
+      })
+    const { repo, workspace: before } = await adminMutableWorkspace(c.req.param('workspaceId'))
+    if (before.isDemo)
+      throw new HttpError(409, 'DEMO_WORKSPACE_IMMUTABLE', 'errors.billingConflict')
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'workspace_status_change',
+      'workspace',
+      repo.workspaceId,
+      reason,
+      { requestedStatus: status, previousStatus: before.status ?? 'active' },
+    )
+    const updated = await store.setWorkspaceStatus(repo.workspaceId, status)
+    if (!updated) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_WORKSPACE_STATUS_CHANGED',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at: now().toISOString(),
+      details: { previousStatus: before.status ?? 'active', status, reason },
+    })
+    return c.json({ workspaceId: repo.workspaceId, status })
+  })
+
+  app.post('/admin/workspaces/:workspaceId/trial/extend', async (c) => {
+    const operator = await requireAdminMutation(c)
+    const body = (await jsonObject(c)) as AdminTrialExtensionDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const endsAt = stringField(body, 'endsAt', { max: 64 })!
+    const parsed = Date.parse(endsAt)
+    if (!Number.isFinite(parsed) || parsed <= now().getTime())
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        endsAt: 'INVALID',
+      })
+    const { repo } = await adminMutableWorkspace(c.req.param('workspaceId'))
+    const subscriptionState = await billing.workspaceState(repo.workspaceId)
+    if (subscriptionState.subscription !== null && subscriptionState.subscription.planId !== null)
+      throw new HttpError(409, 'TRIAL_EXTENSION_NOT_ALLOWED', 'errors.billingConflict')
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'trial_extend',
+      'trial',
+      repo.workspaceId,
+      reason,
+      { requestedEndsAt: new Date(parsed).toISOString() },
+    )
+    const extended = await store.extendTrial(repo.workspaceId, new Date(parsed).toISOString())
+    if (!extended) throw new HttpError(409, 'TRIAL_EXTENSION_NOT_ALLOWED', 'errors.billingConflict')
+    await billing.syncTrialSubscription({
+      workspaceId: repo.workspaceId,
+      trialStart: extended.startedAt,
+      trialEnd: extended.endsAt,
+      status: 'TRIALING',
+      at: now(),
+    })
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_TRIAL_EXTENDED',
+      targetType: 'trial',
+      targetId: extended.id,
+      at: now().toISOString(),
+      details: { endsAt: extended.endsAt, reason },
+    })
+    return c.json({ workspaceId: repo.workspaceId, trial: trialSnapshot(extended, now()) })
+  })
+
+  app.post('/admin/workspaces/:workspaceId/entitlements/temporary', async (c) => {
+    const operator = await requireAdminMutation(c)
+    const body = (await jsonObject(c)) as AdminTemporaryEntitlementDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const key = body['key']
+    const value = body['value']
+    const endsAtRaw = body['endsAt']
+    const validKey =
+      typeof key === 'string' &&
+      ([...BOOLEAN_ENTITLEMENT_KEYS, ...NUMBER_ENTITLEMENT_KEYS] as readonly string[]).includes(key)
+    const booleanKey =
+      typeof key === 'string' && (BOOLEAN_ENTITLEMENT_KEYS as readonly string[]).includes(key)
+    const numberKey =
+      typeof key === 'string' && (NUMBER_ENTITLEMENT_KEYS as readonly string[]).includes(key)
+    const endsAt = typeof endsAtRaw === 'string' ? new Date(endsAtRaw) : null
+    if (
+      !validKey ||
+      (booleanKey && typeof value !== 'boolean') ||
+      (numberKey &&
+        (typeof value !== 'number' ||
+          !Number.isFinite(value) ||
+          !Number.isInteger(value) ||
+          value < 0)) ||
+      !endsAt ||
+      !Number.isFinite(endsAt.getTime()) ||
+      endsAt.getTime() <= now().getTime()
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+
+    const { repo, workspace } = await adminMutableWorkspace(c.req.param('workspaceId'))
+    const at = now()
+    const currentValues = await entitlements.resolveValues(workspace, at)
+    const currentValue = (currentValues as Record<string, boolean | number>)[key as string]
+    if (
+      (booleanKey && value !== true) ||
+      (numberKey &&
+        typeof value === 'number' &&
+        typeof currentValue === 'number' &&
+        value < currentValue)
+    )
+      throw new HttpError(409, 'ADMIN_ENTITLEMENT_REDUCTION_NOT_ALLOWED', 'errors.billingConflict')
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'temporary_entitlement_grant',
+      'workspace',
+      repo.workspaceId,
+      reason,
+      {
+        key: key as string,
+        value: value as boolean | number,
+        requestedEndsAt: endsAt.toISOString(),
+      },
+    )
+    const grant = await entitlements.grantManual({
+      id: `grant_admin_${randomUUID()}`,
+      workspaceId: repo.workspaceId,
+      key: key as EntitlementKey,
+      value: value as boolean | number,
+      sourceId: `admin:${operator.id}:${randomUUID()}`,
+      startsAt: at.toISOString(),
+      endsAt: endsAt.toISOString(),
+      createdAt: at.toISOString(),
+    })
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_ENTITLEMENT_GRANTED',
+      targetType: 'entitlement_grant',
+      targetId: grant.id,
+      at: at.toISOString(),
+      details: {
+        key: grant.key,
+        value: typeof grant.value === 'boolean' ? grant.value : grant.value,
+        endsAt: grant.endsAt,
+        reason,
+      },
+    })
+    return c.json(
+      { grant, values: await entitlements.resolveValues(await repo.getWorkspace(), at) },
+      201,
+    )
+  })
+
+  app.post('/admin/workspaces/:workspaceId/entitlements/refresh', async (c) => {
+    const operator = await requireAdminMutation(c)
+    const body = (await jsonObject(c)) as AdminEntitlementRefreshDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const { repo } = await adminMutableWorkspace(c.req.param('workspaceId'))
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'entitlements_refresh',
+      'workspace',
+      repo.workspaceId,
+      reason,
+    )
+    const effective = await resolvedEntitlements(repo)
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_ENTITLEMENTS_REFRESHED',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at: now().toISOString(),
+      details: { reason },
+    })
+    return c.json<EntitlementsDto>(effective)
+  })
+
+  app.post('/admin/workspaces/:workspaceId/integrations/:connectionId/retry-sync', async (c) => {
+    const operator = await requireAdminMutation(c)
+    const body = (await jsonObject(c)) as AdminSyncRetryDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const { repo, workspace } = await adminMutableWorkspace(c.req.param('workspaceId'))
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(409, 'WORKSPACE_NOT_ACTIVE', 'errors.billingConflict')
+    const connection = await repo.getConnection(c.req.param('connectionId'))
+    if (!connection || connection.health.status === 'disconnected')
+      throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    if (!connection.capabilities.polling && !connection.capabilities.incrementalSync)
+      throw new HttpError(400, 'SYNC_NOT_SUPPORTED', 'errors.syncNotSupported')
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'sync_retry',
+      'connection',
+      connection.id,
+      reason,
+    )
+    const at = now().toISOString()
+    const { job, created } = await enqueueSyncJob(repo, {
+      id: `admin_sync_${randomUUID()}`,
+      connectionId: connection.id,
+      kind: 'incremental',
+      at,
+    })
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_SYNC_RETRIED',
+      targetType: 'connection',
+      targetId: connection.id,
+      at,
+      details: { jobId: job.id, coalesced: !created, reason },
+    })
+    if (created) options.onSyncEnqueued?.(repo.workspaceId)
+    return c.json({ jobId: job.id, state: job.state, coalesced: !created }, 202)
+  })
+
+  app.post('/admin/workspaces/:workspaceId/webhooks/:eventId/retry', async (c) => {
+    const operator = await requireAdminMutation(c)
+    const body = (await jsonObject(c)) as AdminWebhookRetryDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const { repo } = await adminMutableWorkspace(c.req.param('workspaceId'))
+    const at = now()
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'payment_webhook_retry',
+      'payment_webhook_event',
+      c.req.param('eventId'),
+      reason,
+    )
+    try {
+      const result = await payments.retryWebhook(repo.workspaceId, c.req.param('eventId'), at)
+      await repo.appendAudit({
+        id: `aud_${randomUUID()}`,
+        actorId: operator.id,
+        action: 'ADMIN_WEBHOOK_RETRIED',
+        targetType: 'payment_webhook_event',
+        targetId: c.req.param('eventId'),
+        at: at.toISOString(),
+        details: { reason, outcome: 'processed', attempts: result.attempts },
+      })
+      return c.json(result)
+    } catch (error) {
+      await repo.appendAudit({
+        id: `aud_${randomUUID()}`,
+        actorId: operator.id,
+        action: 'ADMIN_WEBHOOK_RETRIED',
+        targetType: 'payment_webhook_event',
+        targetId: c.req.param('eventId'),
+        at: at.toISOString(),
+        details: {
+          reason,
+          outcome: 'failed',
+          errorCode: error instanceof PaymentConflictError ? error.code : 'RETRY_FAILED',
+        },
+      })
+      throw error
+    }
+  })
+
+  app.post('/admin/workspaces/:workspaceId/integrations/:connectionId/disable', async (c) => {
+    const operator = await requireAdminMutation(c)
+    const body = (await jsonObject(c)) as AdminIntegrationDisableDto & Record<string, unknown>
+    const reason = adminReason(body)
+    const { repo } = await adminMutableWorkspace(c.req.param('workspaceId'))
+    const connection = await repo.getConnection(c.req.param('connectionId'))
+    if (!connection || connection.health.status === 'disconnected')
+      throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    await auditAdminActionRequested(
+      repo,
+      operator.id,
+      'integration_disable',
+      'connection',
+      connection.id,
+      reason,
+    )
+    await options.runtime.removeConnection(repo, connection.id, operator.id)
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: operator.id,
+      action: 'ADMIN_INTEGRATION_DISABLED',
+      targetType: 'connection',
+      targetId: connection.id,
+      at: now().toISOString(),
+      details: { reason },
+    })
+    return c.body(null, 204)
+  })
+
   // Public synthetic fixture for the Universal REST wizard. It exposes no tenant data, secrets,
   // credentials or identifiers from production storage and is safe to use as an end-to-end smoke source.
   app.get('/self-test/orders', (c) =>
@@ -813,7 +1259,11 @@ export function createApp(options: ApiOptions) {
     if (!paymentCreationLimiter.allow(paymentRateKey))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     if (!options.billingResultUrl)
-      throw new HttpError(503, 'PAYMENT_RETURN_URL_UNCONFIGURED', 'errors.paymentProviderUnavailable')
+      throw new HttpError(
+        503,
+        'PAYMENT_RETURN_URL_UNCONFIGURED',
+        'errors.paymentProviderUnavailable',
+      )
 
     const idempotencyKey = c.req.header('idempotency-key')?.trim()
     if (!idempotencyKey || idempotencyKey.length > 200)
@@ -873,8 +1323,7 @@ export function createApp(options: ApiOptions) {
     ])
     const pendingPlan = pendingChange ? await billing.planById(pendingChange.targetPlanId) : null
     const businessUsed = connections.filter(
-      (connection) =>
-        connection.kind === 'business' && connection.health.status !== 'disconnected',
+      (connection) => connection.kind === 'business' && connection.health.status !== 'disconnected',
     ).length
 
     return c.json<BillingSummaryDto>({
@@ -964,9 +1413,7 @@ export function createApp(options: ApiOptions) {
     const crmSlots = addons?.['crmSlots']
     const rawKeep = body['keepIntegrationIds']
     const keepIntegrationIds =
-      Array.isArray(rawKeep) && rawKeep.every((value) => typeof value === 'string')
-        ? rawKeep
-        : null
+      Array.isArray(rawKeep) && rawKeep.every((value) => typeof value === 'string') ? rawKeep : null
 
     if (
       typeof planCode !== 'string' ||
@@ -1052,19 +1499,13 @@ export function createApp(options: ApiOptions) {
     const password = stringField(body, 'password', { max: 256 })!
     if (!loginLimiter.allow(`email:${email.trim().toLowerCase()}`))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    const { user, session } = await auth.login(
-      { email, password },
-      authContext(c),
-    )
+    const { user, session } = await auth.login({ email, password }, authContext(c))
     return c.json<AuthSessionDto>(sessionDto(user, session))
   })
 
   app.post('/auth/verify-email', async (c) => {
     const body = await jsonObject(c)
-    const user = await auth.verifyEmail(
-      stringField(body, 'token', { max: 512 })!,
-      authContext(c),
-    )
+    const user = await auth.verifyEmail(stringField(body, 'token', { max: 512 })!, authContext(c))
     return c.json<VerifyEmailResultDto>({ verified: true, user: userDto(user) })
   })
 
@@ -1109,10 +1550,7 @@ export function createApp(options: ApiOptions) {
     const user = await auth.store.getUser(options.demoUserId)
     if (!user) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     return c.json<AuthSessionDto>(
-      sessionDto(
-        user,
-        await auth.issueSession(user.id, authContext(c)),
-      ),
+      sessionDto(user, await auth.issueSession(user.id, authContext(c))),
     )
   })
 
@@ -1142,21 +1580,13 @@ export function createApp(options: ApiOptions) {
 
   app.delete('/auth/sessions/:sessionId', async (c) => {
     const resolved = await requireAccess(c)
-    await auth.revokeSession(
-      resolved.userId,
-      c.req.param('sessionId'),
-      authContext(c),
-    )
+    await auth.revokeSession(resolved.userId, c.req.param('sessionId'), authContext(c))
     return c.body(null, 204)
   })
 
   app.post('/auth/sessions/revoke-others', async (c) => {
     const resolved = await requireAccess(c)
-    await auth.revokeOtherSessions(
-      resolved.userId,
-      resolved.sessionId,
-      authContext(c),
-    )
+    await auth.revokeOtherSessions(resolved.userId, resolved.sessionId, authContext(c))
     return c.body(null, 204)
   })
 
@@ -1266,7 +1696,9 @@ export function createApp(options: ApiOptions) {
   app.get('/workspaces/:workspaceId/trial', async (c) => {
     const { repo } = await access(c, 'workspace.read')
     const workspace = await repo.getWorkspace()
-    return c.json<TrialSnapshotDto>(workspace.isDemo ? TRIAL_NOT_STARTED : await resolvedTrial(repo))
+    return c.json<TrialSnapshotDto>(
+      workspace.isDemo ? TRIAL_NOT_STARTED : await resolvedTrial(repo),
+    )
   })
 
   app.get('/workspaces/:workspaceId/onboarding', async (c) => {
@@ -1283,10 +1715,7 @@ export function createApp(options: ApiOptions) {
         provider: 'REQUIRED',
       })
     return c.json<OnboardingProgressDto>(
-      await repo.advanceOnboarding(
-        { type: 'PROVIDER_SELECTED', provider },
-        now().toISOString(),
-      ),
+      await repo.advanceOnboarding({ type: 'PROVIDER_SELECTED', provider }, now().toISOString()),
     )
   })
 
@@ -1333,8 +1762,11 @@ export function createApp(options: ApiOptions) {
             displayName: resolved.userId,
             firstName: resolved.userId,
             lastName: null,
+            locale: 'ru-RU',
+            timezone: 'Europe/Moscow',
             emailVerifiedAt: null,
             status: 'ACTIVE',
+            platformRole: 'USER',
           },
       workspaces,
     })
@@ -1353,8 +1785,7 @@ export function createApp(options: ApiOptions) {
     const membership = requested
       ? memberships.find((candidate) => candidate.workspaceId === requested)
       : memberships[0]
-    if (!membership)
-      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!membership) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     const repo = await store.forWorkspace(membership.workspaceId)
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
@@ -1401,11 +1832,7 @@ export function createApp(options: ApiOptions) {
     if (!verificationLimiter.allow(`email-change:${userId}`))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const body = (await jsonObject(c)) as EmailChangeRequestDto & Record<string, unknown>
-    await auth.requestEmailChange(
-      userId,
-      stringField(body, 'email', { max: 254 })!,
-      authContext(c),
-    )
+    await auth.requestEmailChange(userId, stringField(body, 'email', { max: 254 })!, authContext(c))
     return c.json<AuthAcceptedDto>({ accepted: true }, 202)
   })
 
@@ -1469,11 +1896,7 @@ export function createApp(options: ApiOptions) {
     })
     const workspaceValues = await entitlements.resolveValues(workspace, now())
     return c.json<WorkspaceSummaryDto>(
-      workspaceSummary(
-        workspace,
-        'owner',
-        limit(workspaceValues, 'crm.integrations.max'),
-      ),
+      workspaceSummary(workspace, 'owner', limit(workspaceValues, 'crm.integrations.max')),
       201,
     )
   })
@@ -1539,12 +1962,13 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/workspaces/:workspaceId/team', async (c) => {
-    await access(c, 'members.read')
-    const workspaceId = c.req.param('workspaceId')
+    const { repo } = await access(c, 'members.read')
+    const workspaceId = repo.workspaceId
     const at = now().toISOString()
-    const [memberships, invites] = await Promise.all([
+    const [memberships, invites, effective] = await Promise.all([
       store.listWorkspaceMemberships(workspaceId),
       store.listWorkspaceInvites(workspaceId),
+      resolvedEntitlements(repo),
     ])
     const members = await Promise.all(
       memberships.map(async (membership) => {
@@ -1559,37 +1983,131 @@ export function createApp(options: ApiOptions) {
         }
       }),
     )
+    const openInvites = invites.filter(
+      (invite) => invite.acceptedAt === null && invite.revokedAt === null && invite.expiresAt > at,
+    )
     return c.json<TeamDto>({
       members,
-      invites: invites
-        .filter(
-          (invite) =>
-            invite.acceptedAt === null && invite.revokedAt === null && invite.expiresAt > at,
-        )
-        .map((invite) => ({
-          id: invite.id,
-          email: invite.email,
-          role: invite.role,
-          expiresAt: invite.expiresAt,
-          createdAt: invite.createdAt,
-        })),
+      invites: openInvites.map((invite) => ({
+        id: invite.id,
+        email: invite.email,
+        role: invite.role,
+        expiresAt: invite.expiresAt,
+        createdAt: invite.createdAt,
+      })),
+      capacity: {
+        used: memberships.filter(
+          (membership) => membership.status === 'active' || membership.status === 'suspended',
+        ).length,
+        pending: openInvites.length,
+        max: limit(effective.values, 'team.maxMembers'),
+      },
     })
   })
 
+  app.patch('/workspaces/:workspaceId/team/members/:userId', async (c) => {
+    const { repo, role: actorRole } = await access(c, 'members.manage')
+    const actorUserId = c.get('userId')
+    const targetUserId = c.req.param('userId')
+    if (actorUserId === targetUserId)
+      throw new HttpError(409, 'SELF_MEMBERSHIP_CHANGE_FORBIDDEN', 'errors.teamConflict')
+
+    const memberships = await store.listWorkspaceMemberships(repo.workspaceId)
+    const target = memberships.find((membership) => membership.userId === targetUserId)
+    if (!target) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+    if (target.role === 'owner')
+      throw new HttpError(409, 'OWNER_MEMBERSHIP_IMMUTABLE', 'errors.teamConflict')
+    if (actorRole === 'admin' && target.role === 'admin')
+      throw new HttpError(403, 'TEAM_ADMIN_PEER_FORBIDDEN', 'errors.forbidden')
+
+    const body = (await jsonObject(c)) as UpdateTeamMemberDto & Record<string, unknown>
+    const role = body['role']
+    const status = body['status']
+    if (
+      (role !== undefined && role !== 'admin' && role !== 'member') ||
+      (status !== undefined && status !== 'active' && status !== 'suspended') ||
+      (role === undefined && status === undefined)
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+    if (actorRole !== 'owner' && role === 'admin')
+      throw new HttpError(403, 'TEAM_ADMIN_PROMOTION_FORBIDDEN', 'errors.forbidden')
+
+    const updated = await store.updateWorkspaceMembership(repo.workspaceId, targetUserId, {
+      ...(role !== undefined ? { role } : {}),
+      ...(status !== undefined ? { status } : {}),
+    })
+    if (!updated) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+    const user = await auth.store.getUser(updated.userId)
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: actorUserId,
+      action: 'TEAM_MEMBER_UPDATED',
+      targetType: 'workspace_membership',
+      targetId: updated.id,
+      at: now().toISOString(),
+      details: {
+        targetUserId,
+        previousRole: target.role,
+        role: updated.role,
+        previousStatus: target.status,
+        status: updated.status,
+      },
+    })
+    return c.json<TeamMemberDto>({
+      userId: updated.userId,
+      email: user?.email ?? null,
+      displayName: user?.displayName ?? updated.userId,
+      role: updated.role,
+      status: updated.status,
+      joinedAt: updated.joinedAt,
+    })
+  })
+
+  app.delete('/workspaces/:workspaceId/team/members/:userId', async (c) => {
+    const { repo, role: actorRole } = await access(c, 'members.manage')
+    const actorUserId = c.get('userId')
+    const targetUserId = c.req.param('userId')
+    if (actorUserId === targetUserId)
+      throw new HttpError(409, 'SELF_MEMBERSHIP_CHANGE_FORBIDDEN', 'errors.teamConflict')
+
+    const target = (await store.listWorkspaceMemberships(repo.workspaceId)).find(
+      (membership) => membership.userId === targetUserId,
+    )
+    if (!target) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+    if (target.role === 'owner')
+      throw new HttpError(409, 'OWNER_MEMBERSHIP_IMMUTABLE', 'errors.teamConflict')
+    if (actorRole === 'admin' && target.role === 'admin')
+      throw new HttpError(403, 'TEAM_ADMIN_PEER_FORBIDDEN', 'errors.forbidden')
+
+    const removed = await store.removeWorkspaceMembership(repo.workspaceId, targetUserId)
+    if (!removed) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+    await repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId: actorUserId,
+      action: 'TEAM_MEMBER_REMOVED',
+      targetType: 'workspace_membership',
+      targetId: target.id,
+      at: now().toISOString(),
+      details: { targetUserId, role: target.role, status: target.status },
+    })
+    return c.body(null, 204)
+  })
+
   app.post('/workspaces/:workspaceId/team/invites', async (c) => {
-    const { repo } = await access(c, 'members.manage')
+    const { repo, role: actorRole } = await access(c, 'members.manage')
     const workspaceId = repo.workspaceId
     const body = (await jsonObject(c)) as CreateWorkspaceInviteDto & Record<string, unknown>
     const email = normalizeEmail(stringField(body, 'email', { max: 254 })!)
     const role = body['role']
     if (!isValidEmail(email) || (role !== 'admin' && role !== 'member'))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+    if (actorRole !== 'owner' && role === 'admin')
+      throw new HttpError(403, 'TEAM_ADMIN_PROMOTION_FORBIDDEN', 'errors.forbidden')
 
     const at = now()
     const atIso = at.toISOString()
-    const [memberships, invites, effective] = await Promise.all([
+    const [memberships, effective] = await Promise.all([
       store.listWorkspaceMemberships(workspaceId),
-      store.listWorkspaceInvites(workspaceId),
       resolvedEntitlements(repo),
     ])
     const existingUser = await auth.store.findUserByEmail(email)
@@ -1601,42 +2119,27 @@ export function createApp(options: ApiOptions) {
           (membership.status === 'active' || membership.status === 'suspended'),
       )
     )
-      throw new HttpError(409, 'MEMBER_ALREADY_EXISTS', 'errors.billingConflict')
-
-    const openInvites = invites.filter(
-      (invite) =>
-        invite.acceptedAt === null && invite.revokedAt === null && invite.expiresAt > atIso,
-    )
-    if (openInvites.some((invite) => invite.email === email))
-      throw new HttpError(409, 'INVITE_ALREADY_PENDING', 'errors.billingConflict')
-
-    const occupiedMembers = memberships.filter(
-      (membership) =>
-        membership.status === 'active' || membership.status === 'suspended',
-    ).length
-    requireWithinLimit(
-      effective.values,
-      'team.maxMembers',
-      occupiedMembers + openInvites.length,
-      1,
-    )
+      throw new HttpError(409, 'MEMBER_ALREADY_EXISTS', 'errors.teamConflict')
 
     const token = `ait_${randomBytes(32).toString('base64url')}`
     const expiresAt = new Date(at.getTime() + WORKSPACE_INVITE_TTL_MS).toISOString()
-    const claim = await store.createWorkspaceInvite({
-      id: `winv_${randomUUID()}`,
-      workspaceId,
-      email,
-      role,
-      tokenHash: hashToken(token),
-      expiresAt,
-      acceptedAt: null,
-      revokedAt: null,
-      createdBy: c.get('userId'),
-      createdAt: atIso,
-    })
-    if (claim.outcome === 'EXISTING')
-      throw new HttpError(409, 'INVITE_ALREADY_PENDING', 'errors.billingConflict')
+    const claim = await store.claimWorkspaceInvite(
+      {
+        id: `winv_${randomUUID()}`,
+        workspaceId,
+        email,
+        role,
+        tokenHash: hashToken(token),
+        expiresAt,
+        acceptedAt: null,
+        revokedAt: null,
+        createdBy: c.get('userId'),
+        createdAt: atIso,
+      },
+      limit(effective.values, 'team.maxMembers'),
+    )
+    if (claim.outcome === 'LIMIT_EXCEEDED')
+      throw new HttpError(409, 'LIMIT_EXCEEDED', 'errors.entitlementExceeded')
 
     let delivery: 'sent' | 'pending' = 'pending'
     const inviter = await auth.store.getUser(c.get('userId'))
@@ -1667,6 +2170,7 @@ export function createApp(options: ApiOptions) {
         emailHash: auth.hashIdentifier(email),
         role,
         delivery,
+        replaced: claim.outcome === 'REPLACED',
       },
     })
     return c.json<WorkspaceInviteCreatedDto>(
@@ -1687,11 +2191,7 @@ export function createApp(options: ApiOptions) {
   app.delete('/workspaces/:workspaceId/team/invites/:inviteId', async (c) => {
     const { repo } = await access(c, 'members.manage')
     const at = now().toISOString()
-    const revoked = await store.revokeWorkspaceInvite(
-      repo.workspaceId,
-      c.req.param('inviteId'),
-      at,
-    )
+    const revoked = await store.revokeWorkspaceInvite(repo.workspaceId, c.req.param('inviteId'), at)
     if (!revoked) throw new HttpError(404, 'INVITE_NOT_FOUND', 'errors.notFound')
     await repo.appendAudit({
       id: `aud_${randomUUID()}`,
@@ -1712,56 +2212,38 @@ export function createApp(options: ApiOptions) {
     const body = (await jsonObject(c)) as AcceptWorkspaceInviteDto & Record<string, unknown>
     const tokenHash = hashToken(stringField(body, 'token', { max: 512 })!)
     const invite = await store.getWorkspaceInviteByTokenHash(tokenHash)
-    const at = now().toISOString()
-    if (
-      !invite ||
-      invite.email !== user.email ||
-      invite.acceptedAt !== null ||
-      invite.revokedAt !== null ||
-      invite.expiresAt <= at
-    )
-      throw new HttpError(400, 'INVITE_INVALID', 'errors.validation')
+    if (!invite) throw new HttpError(400, 'INVITE_INVALID', 'errors.validation')
 
     const repo = await store.forWorkspace(invite.workspaceId)
-    const [memberships, effective] = await Promise.all([
-      store.listWorkspaceMemberships(invite.workspaceId),
-      resolvedEntitlements(repo),
-    ])
-    const alreadyMember = memberships.find(
-      (membership) =>
-        membership.userId === userId &&
-        (membership.status === 'active' || membership.status === 'suspended'),
-    )
-    if (!alreadyMember)
-      requireWithinLimit(
-        effective.values,
-        'team.maxMembers',
-        memberships.filter(
-          (membership) =>
-            membership.status === 'active' || membership.status === 'suspended',
-        ).length,
-        1,
-      )
-
+    const effective = await resolvedEntitlements(repo)
+    const at = now().toISOString()
     const accepted = await store.acceptWorkspaceInvite({
       tokenHash,
       userId,
       email: user.email,
       at,
+      maxMembers: limit(effective.values, 'team.maxMembers'),
     })
-    if (!accepted) throw new HttpError(400, 'INVITE_INVALID', 'errors.validation')
+    if (accepted.outcome !== 'ACCEPTED') {
+      if (accepted.outcome === 'LIMIT_EXCEEDED')
+        throw new HttpError(409, 'LIMIT_EXCEEDED', 'errors.entitlementExceeded')
+      if (accepted.outcome === 'ALREADY_MEMBER')
+        throw new HttpError(409, 'MEMBER_ALREADY_EXISTS', 'errors.teamConflict')
+      throw new HttpError(400, 'INVITE_INVALID', 'errors.validation')
+    }
+
     await repo.appendAudit({
       id: `aud_${randomUUID()}`,
       actorId: userId,
       action: 'TEAM_INVITE_ACCEPTED',
       targetType: 'workspace_invite',
-      targetId: accepted.id,
+      targetId: accepted.invite.id,
       at,
-      details: { role: accepted.role },
+      details: { role: accepted.membership.role },
     })
     return c.json<WorkspaceInviteAcceptedDto>({
-      workspaceId: accepted.workspaceId,
-      role: accepted.role,
+      workspaceId: accepted.membership.workspaceId,
+      role: accepted.membership.role as 'admin' | 'member',
     })
   })
 
@@ -1893,7 +2375,10 @@ export function createApp(options: ApiOptions) {
     )
     const effective = await resolvedEntitlements(repo)
     return c.json<ConnectionsDto>({
-      businessSlots: { used: business.length, max: limit(effective.values, 'crm.integrations.max') },
+      businessSlots: {
+        used: business.length,
+        max: limit(effective.values, 'crm.integrations.max'),
+      },
       connections: connections
         .filter((conn) => conn.health.status !== 'disconnected')
         .map((conn) => connectionDto(conn, records, at, latest.get(conn.id))),

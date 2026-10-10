@@ -35,8 +35,15 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
-import { ResendAuthDelivery, ResendWorkspaceInvitationDelivery, type ResendAuthDeliveryConfig } from './auth-delivery'
-import { MemoryWorkspaceInvitationDelivery, type WorkspaceInvitationDelivery } from './team-delivery'
+import {
+  ResendAuthDelivery,
+  ResendWorkspaceInvitationDelivery,
+  type ResendAuthDeliveryConfig,
+} from './auth-delivery'
+import {
+  MemoryWorkspaceInvitationDelivery,
+  type WorkspaceInvitationDelivery,
+} from './team-delivery'
 
 export type BootstrapOptions = {
   now?: () => Date
@@ -112,6 +119,9 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     lastName: null,
     emailVerifiedAt: demoAt,
     status: 'ACTIVE',
+    // Local/demo composition only: gives automated Admin acceptance a platform operator.
+    // Production never auto-promotes a registered customer.
+    platformRole: 'ADMIN',
     createdAt: demoAt,
     updatedAt: demoAt,
     disabledAt: null,
@@ -191,7 +201,17 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
   })
-  return { app, runtime, auth, billing, entitlements, payments, registry, dataset, syncIdle: () => drain }
+  return {
+    app,
+    runtime,
+    auth,
+    billing,
+    entitlements,
+    payments,
+    registry,
+    dataset,
+    syncIdle: () => drain,
+  }
 }
 
 export type ProductionApiConfig = {

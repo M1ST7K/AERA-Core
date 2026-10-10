@@ -143,8 +143,7 @@ export function activePriceForPlan(
       price.currency === 'RUB' &&
       priceIsActive(price, at),
   )
-  if (active.length > 1)
-    throw new Error(`Multiple active prices for plan ${planId} / ${period}`)
+  if (active.length > 1) throw new Error(`Multiple active prices for plan ${planId} / ${period}`)
   return active[0] ?? null
 }
 
@@ -169,12 +168,8 @@ export function activeCrmAddonPrice(
 export function assertSubscriptionItemQuantity(type: SubscriptionItemType, quantity: number): void {
   if (!Number.isInteger(quantity) || quantity < 1)
     throw new Error('Subscription item quantity must be a positive integer')
-  if (type === 'BASE_PLAN' && quantity !== 1)
-    throw new Error('BASE_PLAN quantity must equal 1')
-  if (
-    type === 'CRM_SLOT' &&
-    !(CRM_TOTAL_SLOT_OPTIONS as readonly number[]).includes(quantity)
-  )
+  if (type === 'BASE_PLAN' && quantity !== 1) throw new Error('BASE_PLAN quantity must equal 1')
+  if (type === 'CRM_SLOT' && !(CRM_TOTAL_SLOT_OPTIONS as readonly number[]).includes(quantity))
     throw new Error('CRM_SLOT quantity must match an available total-capacity package')
 }
 
@@ -187,8 +182,7 @@ export function assertSubscriptionItemPricing(
       throw new Error('BASE_PLAN requires plan price and forbids CRM add-on price')
     return
   }
-  if (item.planPriceId !== null)
-    throw new Error('CRM_SLOT cannot reference a base plan price')
+  if (item.planPriceId !== null) throw new Error('CRM_SLOT cannot reference a base plan price')
   if (item.quantity === 1 && item.addonPriceId !== null)
     throw new Error('Included CRM slot cannot reference an add-on price')
   if (item.quantity > 1 && item.addonPriceId === null)

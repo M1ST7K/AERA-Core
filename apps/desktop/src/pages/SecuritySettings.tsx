@@ -95,7 +95,9 @@ export function SecuritySettingsPage() {
             <button type="submit" className="aera-button" disabled={changingPassword}>
               {changingPassword ? t('app.loading') : t('settings.securityPage.changePassword')}
             </button>
-            {passwordSaved && <span className="settings-saved">{t('settings.securityPage.passwordSaved')}</span>}
+            {passwordSaved && (
+              <span className="settings-saved">{t('settings.securityPage.passwordSaved')}</span>
+            )}
           </div>
         </form>
       </Card>
@@ -126,7 +128,9 @@ export function SecuritySettingsPage() {
                   <div className="settings-session-title">
                     <strong>{session.client}</strong>
                     {session.current && (
-                      <span className="settings-session-current">{t('settings.sessionsCurrent')}</span>
+                      <span className="settings-session-current">
+                        {t('settings.sessionsCurrent')}
+                      </span>
                     )}
                   </div>
                   <span>{session.userAgent || t('settings.sessionsUnknownClient')}</span>

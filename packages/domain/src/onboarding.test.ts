@@ -8,11 +8,7 @@ describe('onboarding state machine', () => {
     let state = initialOnboardingProgress('ws_1', at)
     state = reduceOnboarding(state, { type: 'PROVIDER_SELECTED', provider: 'rest' }, at)
     expect(state.currentStep).toBe('CRM_SELECTED')
-    state = reduceOnboarding(
-      state,
-      { type: 'CONNECTION_TEST_SUCCEEDED', provider: 'rest' },
-      at,
-    )
+    state = reduceOnboarding(state, { type: 'CONNECTION_TEST_SUCCEEDED', provider: 'rest' }, at)
     state = reduceOnboarding(state, { type: 'MAPPING_STARTED' }, at)
     expect(state.currentStep).toBe('MAPPING_REQUIRED')
     state = reduceOnboarding(state, { type: 'MAPPING_VALIDATED' }, at)
@@ -51,11 +47,7 @@ describe('onboarding state machine', () => {
   it('keeps the connected provider stable against stale provider-selection events', () => {
     let state = initialOnboardingProgress('ws_1', at)
     state = reduceOnboarding(state, { type: 'PROVIDER_SELECTED', provider: 'rest-a' }, at)
-    state = reduceOnboarding(
-      state,
-      { type: 'CONNECTION_TEST_SUCCEEDED', provider: 'rest-a' },
-      at,
-    )
+    state = reduceOnboarding(state, { type: 'CONNECTION_TEST_SUCCEEDED', provider: 'rest-a' }, at)
     const stale = reduceOnboarding(
       state,
       { type: 'PROVIDER_SELECTED', provider: 'rest-b' },
@@ -68,11 +60,7 @@ describe('onboarding state machine', () => {
   it('treats the provider of the successful connection test as authoritative', () => {
     let state = initialOnboardingProgress('ws_1', at)
     state = reduceOnboarding(state, { type: 'PROVIDER_SELECTED', provider: 'old' }, at)
-    state = reduceOnboarding(
-      state,
-      { type: 'CONNECTION_TEST_SUCCEEDED', provider: 'rest' },
-      at,
-    )
+    state = reduceOnboarding(state, { type: 'CONNECTION_TEST_SUCCEEDED', provider: 'rest' }, at)
     expect(state.selectedProvider).toBe('rest')
   })
 })

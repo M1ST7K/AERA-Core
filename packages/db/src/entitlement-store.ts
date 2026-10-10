@@ -1,6 +1,6 @@
-import type { EntitlementRepository } from '@aera/entitlements'
+import { ManualEntitlementReductionError, type EntitlementRepository } from '@aera/entitlements'
 import type { EntitlementGrant } from '@aera/domain'
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -37,57 +37,104 @@ export class DrizzleEntitlementRepository implements EntitlementRepository {
   }
 
   async saveGrant(grant: EntitlementGrant): Promise<void> {
-    const [existing] = await this.db
-      .select({
-        workspaceId: s.entitlementGrants.workspaceId,
-        sourceType: s.entitlementGrants.sourceType,
-        sourceId: s.entitlementGrants.sourceId,
-        key: s.entitlementGrants.key,
-      })
-      .from(s.entitlementGrants)
-      .where(eq(s.entitlementGrants.id, grant.id))
-      .limit(1)
+    await this.db.transaction(async (tx) => {
+      if (grant.sourceType === 'MANUAL') {
+        const lockKey = `aera:manual-entitlement:${grant.workspaceId}:${grant.key}`
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+      }
 
-    if (
-      existing &&
-      (existing.workspaceId !== grant.workspaceId ||
-        existing.sourceType !== grant.sourceType ||
-        existing.sourceId !== grant.sourceId ||
-        existing.key !== grant.key)
-    )
-      throw new Error('Entitlement grant identity mutation rejected')
+      const [existing] = await tx
+        .select({
+          workspaceId: s.entitlementGrants.workspaceId,
+          sourceType: s.entitlementGrants.sourceType,
+          sourceId: s.entitlementGrants.sourceId,
+          key: s.entitlementGrants.key,
+        })
+        .from(s.entitlementGrants)
+        .where(eq(s.entitlementGrants.id, grant.id))
+        .limit(1)
 
-    const values = {
-      id: grant.id,
-      workspaceId: grant.workspaceId,
-      key: grant.key,
-      booleanValue: typeof grant.value === 'boolean' ? grant.value : null,
-      numberValue: typeof grant.value === 'number' ? grant.value : null,
-      sourceType: grant.sourceType,
-      sourceId: grant.sourceId,
-      startsAt: grant.startsAt,
-      endsAt: grant.endsAt,
-      createdAt: grant.createdAt,
-    }
+      if (
+        existing &&
+        (existing.workspaceId !== grant.workspaceId ||
+          existing.sourceType !== grant.sourceType ||
+          existing.sourceId !== grant.sourceId ||
+          existing.key !== grant.key)
+      )
+        throw new Error('Entitlement grant identity mutation rejected')
 
-    await this.db
-      .insert(s.entitlementGrants)
-      .values(values)
-      .onConflictDoUpdate({
-        target: [
-          s.entitlementGrants.workspaceId,
-          s.entitlementGrants.key,
-          s.entitlementGrants.sourceType,
-          s.entitlementGrants.sourceId,
-        ],
-        set: {
-          booleanValue: values.booleanValue,
-          numberValue: values.numberValue,
-          startsAt: values.startsAt,
-          endsAt: values.endsAt,
-        },
-      })
+      if (grant.sourceType === 'MANUAL') {
+        const manual = await tx
+          .select({
+            sourceId: s.entitlementGrants.sourceId,
+            startsAt: s.entitlementGrants.startsAt,
+            endsAt: s.entitlementGrants.endsAt,
+            booleanValue: s.entitlementGrants.booleanValue,
+            numberValue: s.entitlementGrants.numberValue,
+          })
+          .from(s.entitlementGrants)
+          .where(
+            and(
+              eq(s.entitlementGrants.workspaceId, grant.workspaceId),
+              eq(s.entitlementGrants.key, grant.key),
+              eq(s.entitlementGrants.sourceType, 'MANUAL'),
+            ),
+          )
+
+        const grantStart = Date.parse(grant.startsAt)
+        for (const current of manual) {
+          if (current.sourceId !== grant.sourceId && Date.parse(current.startsAt) >= grantStart)
+            throw new ManualEntitlementReductionError()
+
+          const activeAtGrantStart =
+            Date.parse(current.startsAt) <= grantStart &&
+            (current.endsAt === null || Date.parse(current.endsAt) > grantStart)
+          if (
+            activeAtGrantStart &&
+            ((typeof grant.value === 'boolean' &&
+              grant.value === false &&
+              current.booleanValue === true) ||
+              (typeof grant.value === 'number' &&
+                current.numberValue !== null &&
+                current.numberValue > grant.value))
+          )
+            throw new ManualEntitlementReductionError()
+        }
+      }
+
+      const values = {
+        id: grant.id,
+        workspaceId: grant.workspaceId,
+        key: grant.key,
+        booleanValue: typeof grant.value === 'boolean' ? grant.value : null,
+        numberValue: typeof grant.value === 'number' ? grant.value : null,
+        sourceType: grant.sourceType,
+        sourceId: grant.sourceId,
+        startsAt: grant.startsAt,
+        endsAt: grant.endsAt,
+        createdAt: grant.createdAt,
+      }
+
+      await tx
+        .insert(s.entitlementGrants)
+        .values(values)
+        .onConflictDoUpdate({
+          target: [
+            s.entitlementGrants.workspaceId,
+            s.entitlementGrants.key,
+            s.entitlementGrants.sourceType,
+            s.entitlementGrants.sourceId,
+          ],
+          set: {
+            booleanValue: values.booleanValue,
+            numberValue: values.numberValue,
+            startsAt: values.startsAt,
+            endsAt: values.endsAt,
+          },
+        })
+    })
   }
+
   async expireGrant(id: string, workspaceId: string, endsAt: string): Promise<void> {
     const [existing] = await this.db
       .select({ workspaceId: s.entitlementGrants.workspaceId })
@@ -98,10 +145,6 @@ export class DrizzleEntitlementRepository implements EntitlementRepository {
     if (existing.workspaceId !== workspaceId)
       throw new Error('Entitlement grant expiry outside workspace rejected')
 
-    await this.db
-      .update(s.entitlementGrants)
-      .set({ endsAt })
-      .where(eq(s.entitlementGrants.id, id))
+    await this.db.update(s.entitlementGrants).set({ endsAt }).where(eq(s.entitlementGrants.id, id))
   }
-
 }
