@@ -17,5 +17,6 @@
 - [ADR-015: First named connector — amoCRM](ADR-015-amocrm-connector.md)
 - [ADR-016: Integration presets on the universal connectors](ADR-016-integration-presets.md)
 - [ADR-017: OAuth consent connect for amoCRM and Bitrix24](ADR-017-oauth-connect.md)
+- [ADR-018: Ad spend as auxiliary data and a general OAuth provider registry](ADR-018-ad-spend-and-oauth-providers.md)
 
 Every major deviation from the blueprint requires a new ADR.

@@ -11,6 +11,8 @@ The MVP entitlement allows up to three business systems per workspace. Slots mus
 
 - A `Connection` has `kind: business | auxiliary` and a user-orderable `position`. `assertCanAddBusinessConnection` enforces `maxBusinessConnections` (3).
 - Auxiliary sources (AERA tracking, web analytics, ad spend) never consume a slot.
+- A source whose only data capability is `adSpend` (an ad cabinet) is auxiliary by
+  `connectionKindFor`; it never needs a free slot to connect (ADR-018).
 - The same provider can be connected twice. Connections are keyed by id, never by provider.
 - Behaviour comes from declared **capabilities**, never from category or provider name (ADR-006).
 
