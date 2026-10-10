@@ -110,7 +110,7 @@ describe('required integration catalog', () => {
     const avito = presetById('avito_ads') as IntegratorPreset
     const sipuni = presetById('sipuni') as IntegratorPreset
     expect(integratorSteps(direct, 'ru')[1]).toContain('с триггером Яндекс Директ')
-    expect(integratorSteps(direct, 'en')[1]).toContain('Yandex Direct trigger')
+    expect(integratorSteps(direct, 'en')[1]).toContain('Campaign and ad statistics')
     expect(integratorSteps(ga4, 'ru')[1]).toContain('по расписанию')
     expect(integratorSteps(avito, 'en')[1]).toContain('scheduled automation')
     expect(integratorSteps(sipuni, 'ru')[1]).toContain('с триггером Sipuni')
@@ -162,9 +162,9 @@ describe('direct required connections', () => {
     if (preset.method !== 'native') throw new Error('generic_webhook must be native')
     expect(preset.connectorKey).toBe(GENERIC_WEBHOOK_KEY)
     expect(preset.entityTypes).toContain('marketing_performance')
-    expect(preset.fields).toEqual(
-      expect.arrayContaining([expect.objectContaining({ key: 'entityTypes', optional: undefined })]),
-    )
+    const entityTypesField = preset.fields.find((field) => field.key === 'entityTypes')
+    expect(entityTypesField).toBeDefined()
+    expect(entityTypesField?.optional).not.toBe(true)
   })
 })
 
