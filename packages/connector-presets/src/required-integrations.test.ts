@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildGenericEvent,
   compilePreset,
+  integratorSteps,
   PRESETS,
   presetById,
   REQUIRED_INTEGRATOR_PRESETS,
@@ -101,6 +102,15 @@ describe('required integration catalog', () => {
         expect(event.trigger.ru && event.trigger.en, `${preset.id}.trigger`).toBeTruthy()
       }
     }
+  })
+
+  it('uses a schedule for report actions and an event trigger for telephony', () => {
+    const direct = presetById('yandex_direct') as IntegratorPreset
+    const sipuni = presetById('sipuni') as IntegratorPreset
+    expect(integratorSteps(direct, 'ru')[1]).toContain('по расписанию')
+    expect(integratorSteps(direct, 'en')[1]).toContain('scheduled automation')
+    expect(integratorSteps(sipuni, 'ru')[1]).toContain('с триггером Sipuni')
+    expect(integratorSteps(sipuni, 'en')[1]).toContain('Sipuni trigger')
   })
 })
 
