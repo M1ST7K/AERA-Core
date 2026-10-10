@@ -228,6 +228,7 @@ export function createGenericWebhookConnector(options: {
             return value !== undefined && Number.isFinite(value) ? value : undefined
           }
           const attributes: NormalizedEnvelopeOf<'marketing_performance'>['attributes'] = {}
+          const eventType = readString(payload, 'event_type')
           const periodStart = readString(payload, 'period_start')
           const periodEnd = readString(payload, 'period_end')
           const campaignId = readString(payload, 'campaign_id')
@@ -237,6 +238,7 @@ export function createGenericWebhookConnector(options: {
           const impressions = number('impressions')
           const clicks = number('clicks')
           const conversions = number('conversions')
+          if (eventType !== undefined) attributes.eventType = eventType
           if (periodStart !== undefined) attributes.periodStart = periodStart
           if (periodEnd !== undefined) attributes.periodEnd = periodEnd
           if (campaignId !== undefined) attributes.campaignId = campaignId
