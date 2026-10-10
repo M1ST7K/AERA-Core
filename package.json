@@ -20,6 +20,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:contracts": "vitest run --project connectors",
+    "test:api-flow": "vitest run apps/api/src/auth.test.ts apps/api/src/acceptance.test.ts apps/api/src/entitlements.test.ts apps/api/src/payments.test.ts",
     "test:deploy-contract": "pnpm test:isolation && node tooling/ci/run-production-deploy-test.mjs",
     "db:generate": "pnpm --filter @aera/db generate",
     "db:migrate": "pnpm --filter @aera/db migrate",
