@@ -3,6 +3,8 @@ import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
   dataQualityIssueKey,
   assertBusinessSourceSlotAvailable,
+  initialOnboardingProgress,
+  reduceOnboarding,
   nextBusinessConnectionPosition,
   type AuditEntry,
   type CanonicalRecord,
@@ -11,8 +13,12 @@ import {
   type DashboardLayout,
   type DataQualityIssue,
   type MappingProfile,
+  type OnboardingProgress,
   type SourceAuthorityPolicy,
   type SyncJob,
+  type TrialClaimInput,
+  type TrialClaimResult,
+  type TrialGrant,
   type Workspace,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
@@ -29,7 +35,7 @@ import {
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, lte, max, ne, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
 
@@ -238,12 +244,20 @@ export class DrizzleTenantStore implements TenantStore {
   constructor(private readonly db: AeraDatabase) {}
 
   async createWorkspace(workspace: Workspace): Promise<void> {
-    await this.db.insert(s.workspaces).values(workspaceRow(workspace))
+    await this.db.transaction(async (tx) => {
+      await tx.insert(s.workspaces).values(workspaceRow(workspace))
+      await tx
+        .insert(s.onboardingProgress)
+        .values(initialOnboardingProgress(workspace.id, new Date().toISOString()))
+    })
   }
 
   async createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       await tx.insert(s.workspaces).values(workspaceRow(workspace))
+      await tx
+        .insert(s.onboardingProgress)
+        .values(initialOnboardingProgress(workspace.id, new Date().toISOString()))
       await tx
         .insert(s.workspaceMemberships)
         .values({
@@ -315,6 +329,77 @@ export class DrizzleTenantStore implements TenantStore {
     }))
   }
 
+  async listWorkspaceMemberships(workspaceId: string): Promise<WorkspaceMembership[]> {
+    const rows = await this.db
+      .select()
+      .from(s.workspaceMemberships)
+      .where(eq(s.workspaceMemberships.workspaceId, workspaceId))
+    return rows.map((r) => ({
+      id: r.id,
+      workspaceId: r.workspaceId,
+      userId: r.userId,
+      role: r.role,
+      status: r.status,
+      invitedAt: r.invitedAt,
+      joinedAt: r.joinedAt,
+      createdAt: r.createdAt,
+    }))
+  }
+
+  async claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult> {
+    return this.db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(s.trialGrants)
+        .values({ ...input, endedAt: null })
+        .onConflictDoNothing()
+        .returning()
+      if (created) return { outcome: 'CREATED', grant: trialGrant(created) }
+
+      const [byWorkspace] = await tx
+        .select()
+        .from(s.trialGrants)
+        .where(eq(s.trialGrants.workspaceId, input.workspaceId))
+        .limit(1)
+      if (byWorkspace)
+        return { outcome: 'EXISTING_WORKSPACE', grant: trialGrant(byWorkspace) }
+
+      const [byUser] = await tx
+        .select()
+        .from(s.trialGrants)
+        .where(eq(s.trialGrants.userId, input.userId))
+        .limit(1)
+      if (byUser) return { outcome: 'USER_ALREADY_USED', grant: trialGrant(byUser) }
+      throw new Error('Trial grant conflict could not be resolved')
+    })
+  }
+
+  async getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(s.trialGrants)
+      .where(eq(s.trialGrants.workspaceId, workspaceId))
+      .limit(1)
+    return row ? trialGrant(row) : undefined
+  }
+
+  async getTrialGrantForUser(userId: string): Promise<TrialGrant | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(s.trialGrants)
+      .where(eq(s.trialGrants.userId, userId))
+      .limit(1)
+    return row ? trialGrant(row) : undefined
+  }
+
+  async markTrialEnded(workspaceId: string, endedAt: string): Promise<boolean> {
+    const rows = await this.db
+      .update(s.trialGrants)
+      .set({ endedAt })
+      .where(and(eq(s.trialGrants.workspaceId, workspaceId), isNull(s.trialGrants.endedAt)))
+      .returning({ id: s.trialGrants.id })
+    return rows.length > 0
+  }
+
   async listWorkspaceIds(): Promise<string[]> {
     const rows = await this.db.select({ id: s.workspaces.id }).from(s.workspaces)
     return rows.map((r) => r.id).sort()
@@ -370,6 +455,70 @@ export class DrizzleTenantStore implements TenantStore {
         const [row] = await db.select().from(s.workspaces).where(eq(s.workspaces.id, workspaceId))
         if (!row) throw new Error('Workspace not found')
         return toWorkspace(row)
+      },
+      async getOnboarding(): Promise<OnboardingProgress> {
+        const [row] = await db
+          .select()
+          .from(s.onboardingProgress)
+          .where(eq(s.onboardingProgress.workspaceId, workspaceId))
+          .limit(1)
+        if (!row) {
+          const initial = initialOnboardingProgress(workspaceId, new Date().toISOString())
+          await db.insert(s.onboardingProgress).values(initial).onConflictDoNothing()
+          return initial
+        }
+        return {
+          workspaceId: row.workspaceId,
+          currentStep: row.currentStep,
+          selectedProvider: row.selectedProvider,
+          connectionCompleted: row.connectionCompleted,
+          mappingCompleted: row.mappingCompleted,
+          statusesCompleted: row.statusesCompleted,
+          initialSyncCompleted: row.initialSyncCompleted,
+          completedAt: isoOrNull(row.completedAt),
+          updatedAt: iso(row.updatedAt),
+        }
+      },
+      async advanceOnboarding(event, at) {
+        return db.transaction(async (tx) => {
+          const [row] = await tx
+            .select()
+            .from(s.onboardingProgress)
+            .where(eq(s.onboardingProgress.workspaceId, workspaceId))
+            .for('update')
+            .limit(1)
+          const current: OnboardingProgress = row
+            ? {
+                workspaceId: row.workspaceId,
+                currentStep: row.currentStep,
+                selectedProvider: row.selectedProvider,
+                connectionCompleted: row.connectionCompleted,
+                mappingCompleted: row.mappingCompleted,
+                statusesCompleted: row.statusesCompleted,
+                initialSyncCompleted: row.initialSyncCompleted,
+                completedAt: isoOrNull(row.completedAt),
+                updatedAt: iso(row.updatedAt),
+              }
+            : initialOnboardingProgress(workspaceId, at)
+          const next = reduceOnboarding(current, event, at)
+          await tx
+            .insert(s.onboardingProgress)
+            .values(next)
+            .onConflictDoUpdate({
+              target: s.onboardingProgress.workspaceId,
+              set: {
+                currentStep: next.currentStep,
+                selectedProvider: next.selectedProvider,
+                connectionCompleted: next.connectionCompleted,
+                mappingCompleted: next.mappingCompleted,
+                statusesCompleted: next.statusesCompleted,
+                initialSyncCompleted: next.initialSyncCompleted,
+                completedAt: next.completedAt,
+                updatedAt: next.updatedAt,
+              },
+            })
+          return next
+        })
       },
       async updateWorkspace(patch) {
         const set: Partial<typeof s.workspaces.$inferInsert> = {}
@@ -489,7 +638,14 @@ export class DrizzleTenantStore implements TenantStore {
             throw new ConnectionUpdateError('CONNECTION_NOT_FOUND', 'Connection disappeared')
         })
       },
-      async createConnectionBundle({ connection, credential, audit, mapping, linkRules = [] }) {
+      async createConnectionBundle({
+        connection,
+        credential,
+        audit,
+        mapping,
+        linkRules = [],
+        maxBusinessConnections,
+      }) {
         rejectCrossWorkspace(workspaceId, connection.workspaceId)
         rejectCrossWorkspace(workspaceId, credential.workspaceId)
         if (connection.providerKey !== credential.providerKey)
@@ -506,15 +662,23 @@ export class DrizzleTenantStore implements TenantStore {
                 .from(s.workspaces)
                 .where(eq(s.workspaces.id, workspaceId))
               if (!workspace) throw new Error('Workspace not found')
+              const resolvedMax =
+                maxBusinessConnections ?? workspace.maxBusinessConnections
               const [slot] = await tx
                 .select({
                   used: count(),
                   maxPosition: max(s.connections.position),
                 })
                 .from(s.connections)
-                .where(and(W(s.connections), eq(s.connections.kind, 'business')))
+                .where(
+                  and(
+                    W(s.connections),
+                    eq(s.connections.kind, 'business'),
+                    ne(s.connections.status, 'disconnected'),
+                  ),
+                )
               const used = Number(slot?.used ?? 0)
-              assertBusinessSourceSlotAvailable(used, workspace.maxBusinessConnections)
+              assertBusinessSourceSlotAvailable(used, resolvedMax)
               committed = {
                 ...connection,
                 position: nextBusinessConnectionPosition(
@@ -1056,6 +1220,21 @@ function mappingRow(
     fieldMaps: profile.fieldMaps ?? {},
     createdBy: profile.createdBy,
     createdAt: profile.createdAt,
+  }
+}
+
+type TrialGrantRow = typeof s.trialGrants.$inferSelect
+
+function trialGrant(row: TrialGrantRow): TrialGrant {
+  return {
+    id: row.id,
+    userId: row.userId,
+    workspaceId: row.workspaceId,
+    startedAt: iso(row.startedAt),
+    endsAt: iso(row.endsAt),
+    endedAt: isoOrNull(row.endedAt),
+    source: row.source,
+    createdAt: iso(row.createdAt),
   }
 }
 

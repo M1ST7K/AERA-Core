@@ -508,6 +508,25 @@ describe('workspaces and authorization', () => {
       role: 'owner',
     })
     expect(bootstrap.body.membership?.permissions).toContain('billing.manage')
+    expect(bootstrap.body.onboarding).toMatchObject({
+      workspaceId: second.id,
+      currentStep: 'WORKSPACE_CREATED',
+      initialSyncCompleted: false,
+    })
+
+    const selectedProvider = await call(api.app, 'POST', `/workspaces/${second.id}/onboarding/provider`, {
+      token: owner.accessToken,
+      body: { provider: 'rest' },
+    })
+    expect(selectedProvider.status).toBe(200)
+    const afterSelection = await call<BootstrapDto>(
+      api.app,
+      'GET',
+      `/bootstrap?workspaceId=${encodeURIComponent(second.id)}`,
+      { token: owner.accessToken },
+    )
+    expect(afterSelection.body.onboarding?.currentStep).toBe('CRM_SELECTED')
+    expect(afterSelection.body.onboarding?.selectedProvider).toBe('rest')
 
     const forbiddenSelection = await call<ApiErrorDto>(
       api.app,

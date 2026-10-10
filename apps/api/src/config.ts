@@ -158,6 +158,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       credentialsKeyBase64,
       securityHashKeyBase64,
       webProxyKeyBase64,
+      billingResultUrl: `${publicAppUrl}/billing/result`,
       corsOrigins,
       auth: {
         provider,

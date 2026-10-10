@@ -56,6 +56,9 @@ export type SourceRouteDeps = {
     c: Context<Env>,
     permission: WorkspacePermission,
   ) => Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }>
+  /** Server-resolved entitlement limit; never taken from request payload. */
+  businessConnectionLimit: (repo: WorkspaceRepository) => Promise<number>
+  integrationWriteAccess: (repo: WorkspaceRepository) => Promise<void>
   onSyncEnqueued?: (workspaceId: string) => void
 }
 
@@ -201,17 +204,25 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   const probeLimiter = new RateLimiter(now, 30, 60_000)
   const probe = async (c: Context<Env>) => {
     const ctx = await access(c, 'integrations.manage')
+    await deps.integrationWriteAccess(ctx.repo)
     if (!probeLimiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     return { ...ctx, body: await jsonObject(c) }
   }
 
   app.post('/workspaces/:workspaceId/sources/rest/test', async (c) => {
-    const { body } = await probe(c)
+    const { repo, body } = await probe(c)
     const result = await testRestConnection(
       { connection: body['connection'], secrets: body['secrets'], path: body['path'] },
       { policy },
     ).catch(draftError)
+    if (result.reachable && result.authAccepted !== false) {
+      await repo.advanceOnboarding(
+        { type: 'CONNECTION_TEST_SUCCEEDED', provider: 'rest' },
+        now().toISOString(),
+      )
+      await repo.advanceOnboarding({ type: 'MAPPING_STARTED' }, now().toISOString())
+    }
     return c.json<RestTestResultDto>(result)
   })
 
@@ -225,7 +236,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   })
 
   app.post('/workspaces/:workspaceId/sources/rest/validate', async (c) => {
-    const { body } = await probe(c)
+    const { repo, body } = await probe(c)
     const result = await validateRestDraft(
       {
         connection: body['connection'],
@@ -236,6 +247,8 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       },
       { policy },
     ).catch(draftError)
+    if (result.valid)
+      await repo.advanceOnboarding({ type: 'MAPPING_VALIDATED' }, now().toISOString())
     return c.json<RestValidationDto>(validationDto(result))
   })
 
@@ -274,6 +287,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const secrets = parseRestSecrets(draft.config.auth, body['secrets'])
     if (!secrets.ok)
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', secrets.errors)
+    const maxBusinessConnections = await deps.businessConnectionLimit(repo)
     let connection: Connection
     try {
       connection = await runtime.addConnection(repo, {
@@ -287,6 +301,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         category: 'custom_api',
         credentials: secretsForVault(secrets.value),
         actorId: c.get('userId'),
+        maxBusinessConnections,
         config: draft.config as unknown as Record<string, unknown>,
         mapping: {
           statusMaps: draft.statusMaps,
@@ -307,6 +322,10 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       kind: 'initial',
       at,
     })
+    await repo.advanceOnboarding(
+      { type: 'INITIAL_SYNC_STARTED', provider: 'rest' },
+      now().toISOString(),
+    )
     deps.onSyncEnqueued?.(repo.workspaceId)
     return c.json<ActivatedSourceDto>(
       { connection: connectionDto(connection, [], now(), job), jobId: job.id, jobState: job.state },
@@ -532,6 +551,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
 
   app.delete('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.manage')
+    await deps.integrationWriteAccess(repo)
     const connection = await restConnection(repo, c.req.param('connectionId'))
     storedConfig(connection)
     await runtime.removeConnection(repo, connection.id, c.get('userId'))
