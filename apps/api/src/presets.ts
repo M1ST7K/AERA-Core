@@ -101,7 +101,7 @@ async function createWebhookSource(
   input: {
     preset: Preset
     entityTypes: GenericEntityType[]
-    statusMaps?: WebhookStatusMaps
+    statusMaps?: WebhookStatusMaps | undefined
     displayName: string
     actorId: string
   },
