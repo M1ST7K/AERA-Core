@@ -13,7 +13,7 @@ type IdentityRegistrationInput = {
   email: string
   password: string
   displayName: string
-  legalConsent?: RegistrationLegalConsentInput & { client: string }
+  legalConsent?: (RegistrationLegalConsentInput & { client: string }) | undefined
 }
 
 /**
@@ -213,7 +213,7 @@ export class AuthService {
       email: string
       password: string
       displayName: string
-      legalConsent?: RegistrationLegalConsentInput
+      legalConsent?: RegistrationLegalConsentInput | undefined
     },
     client: string,
   ): Promise<{ user: AuthUser; session: IssuedSession }> {
