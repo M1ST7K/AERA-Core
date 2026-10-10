@@ -12,6 +12,13 @@ export const ru = {
     'Не удалось подключиться к {url}. Проверьте подключение к сети или запустите локальный API.',
   'app.updatedAgo': 'Обновлено {ago}',
 
+  'access.readOnly':
+    'Доступ только для чтения. Данные и аналитика доступны, но изменения и новые подключения временно недоступны.',
+  'access.blocked.title': 'Доступ к рабочему пространству ограничен',
+  'access.blocked.body':
+    'AERA сохранила ваши данные. Проверьте состояние подписки или настройки доступа, чтобы продолжить работу.',
+  'access.openSettings': 'Открыть настройки',
+
   'nav.overview': 'Обзор',
   'nav.funnel': 'Воронка',
   'nav.sources': 'Каналы',
@@ -310,6 +317,114 @@ export const ru = {
   'role.owner': 'Владелец',
   'role.admin': 'Администратор',
   'role.viewer': 'Наблюдатель',
+
+  'billing.center.title': 'Оплата и подписка',
+  'billing.openCenter': 'Открыть Billing Center',
+  'billing.settingsEntry.title': 'Тариф, оплата и история',
+  'billing.settingsEntry.body':
+    'Управляйте подпиской, CRM-ёмкостью, отменой и документами по оплатам в одном разделе.',
+  'billing.currentPlan': 'Текущий тариф',
+  'billing.noPaidPlan': 'Платный тариф ещё не активирован',
+  'billing.price': 'Стоимость',
+  'billing.period': 'Период',
+  'billing.monthly': 'Ежемесячно',
+  'billing.perMonth': '/ месяц',
+  'billing.nextCharge': 'Следующее списание',
+  'billing.paymentMethod': 'Способ оплаты',
+  'billing.paymentMethodProvider': 'Управляется платёжным провайдером',
+  'billing.changePlan': 'Изменить тариф',
+  'billing.choosePlan': 'Выбрать тариф',
+  'billing.ownerOnly': 'Оплатой и подпиской может управлять только владелец пространства.',
+  'billing.providerUnavailable':
+    'Платёжный провайдер ещё не подключён. Цены доступны для просмотра, но новая оплата временно недоступна.',
+  'billing.pastDue':
+    'Не удалось выполнить очередное списание. Данные остаются доступны — проверьте оплату до окончания льготного периода.',
+  'billing.gracePeriod':
+    'Идёт льготный период. Аналитика доступна, но новые платные действия могут быть ограничены.',
+  'billing.expired':
+    'Подписка истекла. Данные сохранены и доступны для чтения.',
+  'billing.reactivate': 'Возобновить подписку',
+  'billing.cancelScheduled': 'Подписка будет отменена в конце оплаченного периода: {at}.',
+  'billing.subscriptionActions': 'Управление подпиской',
+  'billing.cancel': 'Отменить в конце периода',
+  'billing.resume': 'Продолжить подписку',
+  'billing.backToCenter': 'Назад к подписке',
+
+  'billing.paymentRecoveryPending':
+    'Изменение тарифа временно недоступно, пока платёжный провайдер восстанавливает подписку.',
+  'billing.pendingChange.title': 'Следующее изменение подписки',
+  'billing.pendingChange.plan': 'Следующий тариф',
+  'billing.pendingChange.crm': 'CRM после изменения',
+  'billing.pendingChange.mode': 'Когда изменится',
+  'billing.pendingChange.nextPeriod': 'В следующем платёжном периоде',
+  'billing.pendingChange.immediate': 'После подтверждения провайдера',
+  'billing.pendingChange.effectiveAt': 'Плановая дата',
+
+
+  'billing.crm.title': 'CRM-ёмкость',
+  'billing.crm.used': 'занято подключений',
+  'billing.crm.capacity': 'В тариф входит {included} CRM, дополнительно оплачено: {extra}.',
+  'billing.crm.noPaidCapacity': 'Оплаченная CRM-ёмкость появится после активации тарифа.',
+  'billing.crm.change': 'Изменить CRM-ёмкость',
+
+  'billing.pricing.title': 'Тарифы AERA',
+  'billing.pricing.eyebrow': 'Единый backend-каталог',
+  'billing.pricing.heading': 'Выберите тариф и нужную CRM-ёмкость',
+  'billing.pricing.body':
+    'Каждый платный тариф включает одну CRM. Дополнительная ёмкость оплачивается отдельным пакетом.',
+  'billing.pricing.extraCrm': 'Дополнительные CRM',
+  'billing.pricing.noAddon': 'Без дополнительного пакета',
+  'billing.pricing.addonOption': '+{count} CRM — {price}',
+  'billing.pricing.totalCapacity': 'Итого после оплаты: {count} CRM',
+  'billing.pricing.includedOne': 'Итого после оплаты: 1 CRM',
+  'billing.pricing.oneCrmIncluded': 'Одна CRM уже включена в базовую стоимость.',
+  'billing.pricing.checkout': 'Перейти к оплате',
+  'billing.checkout.capacityTooLow':
+    'Сейчас подключено CRM: {used}. Выберите пакет минимум на {target} CRM или отключите лишние подключения перед оплатой.',
+  'billing.change.unavailableState':
+    'Сейчас изменить тариф нельзя. Сначала завершите восстановление оплаты или отмените запланированную отмену подписки.',
+  'billing.pricing.serverTotal':
+    'Итоговую сумму подтверждает сервер AERA по актуальным versioned prices. Приложение не передаёт доверенную сумму.',
+
+  'billing.result.title': 'Проверка оплаты',
+  'billing.result.missing': 'Не найден идентификатор checkout.',
+  'billing.result.checking': 'Проверяем оплату…',
+  'billing.result.waitWebhook':
+    'AERA ждёт подтверждённый webhook платёжного провайдера. Возврат на этот экран сам по себе не активирует подписку.',
+  'billing.result.openPayment': 'Открыть оплату',
+  'billing.result.failedToCheck': 'Не удалось проверить статус оплаты.',
+  'billing.result.success': 'Оплата подтверждена',
+  'billing.result.successBody': 'Подписка активирована сервером после подтверждения провайдера.',
+  'billing.result.notCompleted': 'Оплата не завершена',
+  'billing.result.notCompletedBody':
+    'Подписка не активирована. Можно повторно открыть оплату или вернуться в Billing Center.',
+
+  'billing.history.title': 'История платежей',
+  'billing.history.empty': 'Платежей пока нет',
+  'billing.history.emptyBody': 'После первой подтверждённой оплаты здесь появятся операции и документы.',
+  'billing.history.date': 'Дата',
+  'billing.history.description': 'Описание',
+  'billing.history.amount': 'Сумма',
+  'billing.history.status': 'Статус',
+  'billing.history.document': 'Документ',
+  'billing.history.payment': 'Оплата AERA',
+  'billing.history.openDocument': 'Открыть',
+
+  'billing.status.NONE': 'Без подписки',
+  'billing.status.TRIALING': 'Пробный период',
+  'billing.status.ACTIVE': 'Активна',
+  'billing.status.PAST_DUE': 'Платёж просрочен',
+  'billing.status.GRACE_PERIOD': 'Льготный период',
+  'billing.status.CANCELED': 'Отменена',
+  'billing.status.EXPIRED': 'Истекла',
+
+  'billing.paymentStatus.PENDING': 'Ожидает',
+  'billing.paymentStatus.PROCESSING': 'Обрабатывается',
+  'billing.paymentStatus.SUCCEEDED': 'Оплачено',
+  'billing.paymentStatus.FAILED': 'Ошибка',
+  'billing.paymentStatus.CANCELED': 'Отменено',
+  'billing.paymentStatus.REFUNDED': 'Возврат',
+  'billing.paymentStatus.PARTIALLY_REFUNDED': 'Частичный возврат',
 
   'time.justNow': 'только что',
   'time.minutes': '{n} мин. назад',

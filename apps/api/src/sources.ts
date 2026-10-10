@@ -56,6 +56,9 @@ export type SourceRouteDeps = {
     c: Context<Env>,
     permission: WorkspacePermission,
   ) => Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }>
+  /** Server-resolved entitlement limit; never taken from request payload. */
+  businessConnectionLimit: (repo: WorkspaceRepository) => Promise<number>
+  integrationWriteAccess: (repo: WorkspaceRepository) => Promise<void>
   onSyncEnqueued?: (workspaceId: string) => void
 }
 
@@ -201,6 +204,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   const probeLimiter = new RateLimiter(now, 30, 60_000)
   const probe = async (c: Context<Env>) => {
     const ctx = await access(c, 'integrations.manage')
+    await deps.integrationWriteAccess(ctx.repo)
     if (!probeLimiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     return { ...ctx, body: await jsonObject(c) }
@@ -283,6 +287,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const secrets = parseRestSecrets(draft.config.auth, body['secrets'])
     if (!secrets.ok)
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', secrets.errors)
+    const maxBusinessConnections = await deps.businessConnectionLimit(repo)
     let connection: Connection
     try {
       connection = await runtime.addConnection(repo, {
@@ -296,6 +301,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         category: 'custom_api',
         credentials: secretsForVault(secrets.value),
         actorId: c.get('userId'),
+        maxBusinessConnections,
         config: draft.config as unknown as Record<string, unknown>,
         mapping: {
           statusMaps: draft.statusMaps,
@@ -545,6 +551,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
 
   app.delete('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.manage')
+    await deps.integrationWriteAccess(repo)
     const connection = await restConnection(repo, c.req.param('connectionId'))
     storedConfig(connection)
     await runtime.removeConnection(repo, connection.id, c.get('userId'))

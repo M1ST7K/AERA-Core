@@ -92,6 +92,41 @@
       "when": 1790701200000,
       "tag": "0012_onboarding_progress",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1790704800000,
+      "tag": "0013_trial_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1790708400000,
+      "tag": "0014_billing_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1790712000000,
+      "tag": "0015_entitlement_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1790715600000,
+      "tag": "0016_payment_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1790722800000,
+      "tag": "0017_subscription_change_requests",
+      "breakpoints": true
     }
   ]
 }

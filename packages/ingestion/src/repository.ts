@@ -21,6 +21,9 @@ import {
   type SyncJob,
   type SyncJobKind,
   type SyncJobState,
+  type TrialClaimInput,
+  type TrialClaimResult,
+  type TrialGrant,
   type Workspace,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
@@ -135,6 +138,8 @@ export type DataQualityInput = Omit<
 export type ConnectionCreationBundle = {
   connection: Connection
   credential: StoredConnectorCredential
+  /** Resolved server-side entitlement limit. Legacy callers omit it and use workspace fallback. */
+  maxBusinessConnections?: number
   audit: Omit<AuditEntry, 'workspaceId'>
   /** First mapping version, committed with the connection so it never runs unmapped. */
   mapping?: MappingProfile
@@ -258,6 +263,11 @@ export interface TenantStore {
   createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void>
   addMembership(membership: WorkspaceMembershipInput): Promise<void>
   listMemberships(userId: string): Promise<WorkspaceMembership[]>
+  listWorkspaceMemberships(workspaceId: string): Promise<WorkspaceMembership[]>
+  claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult>
+  getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined>
+  getTrialGrantForUser(userId: string): Promise<TrialGrant | undefined>
+  markTrialEnded(workspaceId: string, endedAt: string): Promise<boolean>
   listWorkspaceIds(): Promise<string[]>
   /** Membership is resolved server-side; callers never pass a trusted workspace id alone. */
   forWorkspace(workspaceId: string): Promise<WorkspaceRepository>
@@ -299,6 +309,8 @@ export class MemoryTenantStore implements TenantStore {
   private readonly data = new Map<string, WorkspaceData>()
   private readonly memberships: WorkspaceMembership[] = []
   private readonly slotQueues = new Map<string, SerialQueue>()
+  private readonly trialQueue = new SerialQueue()
+  private readonly trials: TrialGrant[] = []
   private issueSeq = 0
 
   async createWorkspace(workspace: Workspace): Promise<void> {
@@ -368,6 +380,41 @@ export class MemoryTenantStore implements TenantStore {
 
   async listMemberships(userId: string): Promise<WorkspaceMembership[]> {
     return this.memberships.filter((m) => m.userId === userId).map((m) => ({ ...m }))
+  }
+
+  async listWorkspaceMemberships(workspaceId: string): Promise<WorkspaceMembership[]> {
+    return this.memberships
+      .filter((membership) => membership.workspaceId === workspaceId)
+      .map((membership) => ({ ...membership }))
+  }
+
+  async claimTrialGrant(input: TrialClaimInput): Promise<TrialClaimResult> {
+    return this.trialQueue.enqueue(async () => {
+      const byWorkspace = this.trials.find((trial) => trial.workspaceId === input.workspaceId)
+      if (byWorkspace) return { outcome: 'EXISTING_WORKSPACE', grant: clone(byWorkspace) }
+      const byUser = this.trials.find((trial) => trial.userId === input.userId)
+      if (byUser) return { outcome: 'USER_ALREADY_USED', grant: clone(byUser) }
+      const grant: TrialGrant = { ...input, endedAt: null }
+      this.trials.push(clone(grant))
+      return { outcome: 'CREATED', grant: clone(grant) }
+    })
+  }
+
+  async getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined> {
+    const grant = this.trials.find((trial) => trial.workspaceId === workspaceId)
+    return grant ? clone(grant) : undefined
+  }
+
+  async getTrialGrantForUser(userId: string): Promise<TrialGrant | undefined> {
+    const grant = this.trials.find((trial) => trial.userId === userId)
+    return grant ? clone(grant) : undefined
+  }
+
+  async markTrialEnded(workspaceId: string, endedAt: string): Promise<boolean> {
+    const grant = this.trials.find((trial) => trial.workspaceId === workspaceId)
+    if (!grant || grant.endedAt) return false
+    grant.endedAt = endedAt
+    return true
   }
 
   async listWorkspaceIds(): Promise<string[]> {
@@ -440,7 +487,14 @@ export class MemoryTenantStore implements TenantStore {
           }),
         )
       },
-      createConnectionBundle: ({ connection, credential, audit, mapping, linkRules = [] }) => {
+      createConnectionBundle: ({
+        connection,
+        credential,
+        audit,
+        mapping,
+        linkRules = [],
+        maxBusinessConnections,
+      }) => {
         const write = async () => {
           if (connection.workspaceId !== workspaceId)
             throw new Error('Cross-workspace write rejected')
@@ -457,10 +511,12 @@ export class MemoryTenantStore implements TenantStore {
               throw new Error('Link rule target connection does not exist')
           let committed = connection
           if (connection.kind === 'business') {
-            const business = [...d.connections.values()].filter((c) => c.kind === 'business')
+            const business = [...d.connections.values()].filter(
+              (c) => c.kind === 'business' && c.health.status !== 'disconnected',
+            )
             assertBusinessSourceSlotAvailable(
               business.length,
-              d.workspace.entitlements.maxBusinessConnections,
+              maxBusinessConnections ?? d.workspace.entitlements.maxBusinessConnections,
             )
             committed = {
               ...connection,

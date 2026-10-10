@@ -1,0 +1,220 @@
+import {
+  BOOLEAN_ENTITLEMENT_KEYS,
+  NUMBER_ENTITLEMENT_KEYS,
+  SAFE_ENTITLEMENT_DEFAULTS,
+  legacyWorkspaceEntitlements,
+  type AccessMode,
+  type AccessModeInput,
+  type BooleanEntitlementKey,
+  type EffectiveEntitlements,
+  type EntitlementGrant,
+  type EntitlementKey,
+  type EntitlementSourceType,
+  type NumberEntitlementKey,
+  type SubscriptionStatus,
+  type TrialStatus,
+  type Workspace,
+} from '@aera/domain'
+
+const SOURCE_PRIORITY: Record<EntitlementSourceType, number> = {
+  TRIAL: 10,
+  PLAN: 20,
+  ADDON: 30,
+  PROMOTION: 40,
+  ENTERPRISE_AGREEMENT: 50,
+  MANUAL: 60,
+}
+
+export type EffectiveEntitlementResolution = {
+  values: EffectiveEntitlements
+  winners: Partial<Record<EntitlementKey, EntitlementGrant>>
+}
+
+export function grantIsActive(grant: EntitlementGrant, at: Date): boolean {
+  const time = at.getTime()
+  return (
+    time >= Date.parse(grant.startsAt) &&
+    (grant.endsAt === null || time < Date.parse(grant.endsAt))
+  )
+}
+
+export function resolveEntitlements(
+  grants: readonly EntitlementGrant[],
+  at: Date,
+  fallback: EffectiveEntitlements = SAFE_ENTITLEMENT_DEFAULTS,
+): EffectiveEntitlementResolution {
+  const values: EffectiveEntitlements = { ...fallback }
+  const winners: Partial<Record<EntitlementKey, EntitlementGrant>> = {}
+
+  for (const grant of grants.filter((candidate) => grantIsActive(candidate, at))) {
+    const current = winners[grant.key]
+    if (!current || compareGrantAuthority(grant, current) > 0) {
+      assertGrantValue(grant)
+      winners[grant.key] = grant
+      ;(values as Record<EntitlementKey, boolean | number>)[grant.key] = grant.value
+    }
+  }
+
+  return { values, winners }
+}
+
+function compareGrantAuthority(a: EntitlementGrant, b: EntitlementGrant): number {
+  const source = SOURCE_PRIORITY[a.sourceType] - SOURCE_PRIORITY[b.sourceType]
+  if (source !== 0) return source
+  const starts = Date.parse(a.startsAt) - Date.parse(b.startsAt)
+  if (starts !== 0) return starts
+  return a.id.localeCompare(b.id)
+}
+
+function assertGrantValue(grant: EntitlementGrant): void {
+  if (
+    (BOOLEAN_ENTITLEMENT_KEYS as readonly string[]).includes(grant.key) &&
+    typeof grant.value !== 'boolean'
+  )
+    throw new Error(`Boolean entitlement ${grant.key} requires a boolean value`)
+  if (
+    (NUMBER_ENTITLEMENT_KEYS as readonly string[]).includes(grant.key) &&
+    (typeof grant.value !== 'number' || !Number.isFinite(grant.value) || grant.value < 0)
+  )
+    throw new Error(`Numeric entitlement ${grant.key} requires a non-negative number`)
+}
+
+export function can(
+  entitlements: EffectiveEntitlements,
+  key: BooleanEntitlementKey,
+): boolean {
+  return entitlements[key]
+}
+
+export function limit(
+  entitlements: EffectiveEntitlements,
+  key: NumberEntitlementKey,
+): number {
+  return entitlements[key]
+}
+
+export function resolveAccessMode(input: AccessModeInput): AccessMode {
+  if (input.workspaceStatus !== 'active') return 'BLOCKED'
+  if (input.commerciallyExempt) return 'FULL'
+
+  if (
+    input.subscriptionStatus === 'ACTIVE' ||
+    input.subscriptionStatus === 'PAST_DUE' ||
+    input.subscriptionStatus === 'GRACE_PERIOD' ||
+    input.trialStatus === 'TRIALING'
+  )
+    return 'FULL'
+
+  if (
+    input.subscriptionStatus === 'CANCELED' ||
+    input.subscriptionStatus === 'EXPIRED' ||
+    input.trialStatus === 'EXPIRED'
+  )
+    return 'READ_ONLY'
+
+  return 'BLOCKED'
+}
+
+export class EntitlementDeniedError extends Error {
+  constructor(
+    readonly key: EntitlementKey | 'accessMode',
+    readonly code: 'ENTITLEMENT_REQUIRED' | 'LIMIT_EXCEEDED' | 'WRITE_ACCESS_REQUIRED',
+  ) {
+    super(`${code}: ${key}`)
+    this.name = 'EntitlementDeniedError'
+  }
+}
+
+export function requireEnabled(
+  entitlements: EffectiveEntitlements,
+  key: BooleanEntitlementKey,
+): void {
+  if (!can(entitlements, key)) throw new EntitlementDeniedError(key, 'ENTITLEMENT_REQUIRED')
+}
+
+export function requireWithinLimit(
+  entitlements: EffectiveEntitlements,
+  key: NumberEntitlementKey,
+  current: number,
+  increment = 1,
+): void {
+  if (current + increment > limit(entitlements, key))
+    throw new EntitlementDeniedError(key, 'LIMIT_EXCEEDED')
+}
+
+export function requireWriteAccess(mode: AccessMode): void {
+  if (mode !== 'FULL')
+    throw new EntitlementDeniedError('accessMode', 'WRITE_ACCESS_REQUIRED')
+}
+
+export interface EntitlementRepository {
+  listGrants(workspaceId: string): Promise<EntitlementGrant[]>
+  saveGrant(grant: EntitlementGrant): Promise<void>
+  expireGrant(id: string, workspaceId: string, endsAt: string): Promise<void>
+}
+
+export type EntitlementSnapshot = {
+  accessMode: AccessMode
+  values: EffectiveEntitlements
+}
+
+export class EntitlementService {
+  constructor(private readonly repo: EntitlementRepository) {}
+
+  async resolveValues(workspace: Workspace, at: Date): Promise<EffectiveEntitlements> {
+    const grants = await this.repo.listGrants(workspace.id)
+    return resolveEntitlements(
+      grants,
+      at,
+      legacyWorkspaceEntitlements(workspace.entitlements),
+    ).values
+  }
+
+  async resolve(input: {
+    workspace: Workspace
+    trialStatus: TrialStatus
+    subscriptionStatus: SubscriptionStatus | null
+    at: Date
+  }): Promise<EntitlementSnapshot> {
+    return {
+      accessMode: resolveAccessMode({
+        workspaceStatus: input.workspace.status ?? 'active',
+        trialStatus: input.trialStatus,
+        subscriptionStatus: input.subscriptionStatus,
+        commerciallyExempt: input.workspace.isDemo,
+      }),
+      values: await this.resolveValues(input.workspace, input.at),
+    }
+  }
+}
+
+export class MemoryEntitlementRepository implements EntitlementRepository {
+  private readonly grants = new Map<string, EntitlementGrant>()
+
+  async listGrants(workspaceId: string): Promise<EntitlementGrant[]> {
+    return [...this.grants.values()]
+      .filter((grant) => grant.workspaceId === workspaceId)
+      .map((grant) => structuredClone(grant))
+  }
+
+  async saveGrant(grant: EntitlementGrant): Promise<void> {
+    const existing = this.grants.get(grant.id)
+    if (
+      existing &&
+      (existing.workspaceId !== grant.workspaceId ||
+        existing.key !== grant.key ||
+        existing.sourceType !== grant.sourceType ||
+        existing.sourceId !== grant.sourceId)
+    )
+      throw new Error('Entitlement grant identity mutation rejected')
+    this.grants.set(grant.id, structuredClone(grant))
+  }
+
+  async expireGrant(id: string, workspaceId: string, endsAt: string): Promise<void> {
+    const existing = this.grants.get(id)
+    if (!existing) return
+    if (existing.workspaceId !== workspaceId)
+      throw new Error('Entitlement grant expiry outside workspace rejected')
+    this.grants.set(id, { ...existing, endsAt })
+  }
+}
