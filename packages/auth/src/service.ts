@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { DEFAULT_SCRYPT, hashPassword, verifyPassword, type ScryptParams } from './password'
 import {
   AuthError,
+  type AuthSessionContext,
   type AuthStore,
   type AuthUser,
   type RegistrationLegalConsentInput,
@@ -176,6 +177,31 @@ function newVerificationToken(email: string, createdAt: string): string {
   return verificationToken(email, createdAt, code)
 }
 
+type NormalizedSessionContext = Required<AuthSessionContext>
+
+function cleanMetadata(value: string | undefined, max: number): string {
+  return [...(value ?? '')]
+    .filter((character) => {
+      const code = character.charCodeAt(0)
+      return code >= 32 && code !== 127
+    })
+    .join('')
+    .trim()
+    .slice(0, max)
+}
+
+function sessionContext(input: string | AuthSessionContext): NormalizedSessionContext {
+  const client = cleanMetadata(typeof input === 'string' ? input : input.client, 64) || 'unknown'
+  if (typeof input === 'string') {
+    return { client, deviceId: `dev_${randomUUID()}`, userAgent: client }
+  }
+  return {
+    client,
+    deviceId: cleanMetadata(input.deviceId, 160) || `dev_${randomUUID()}`,
+    userAgent: cleanMetadata(input.userAgent, 512) || client,
+  }
+}
+
 /**
  * Vendor-neutral session lifecycle: short-lived opaque access tokens, rotating refresh tokens
  * with replay detection, immediate server-side revocation. Tokens carry no claims and never
@@ -215,21 +241,20 @@ export class AuthService {
       displayName: string
       legalConsent?: RegistrationLegalConsentInput | undefined
     },
-    client: string,
+    context: string | AuthSessionContext,
   ): Promise<{ user: AuthUser; session: IssuedSession }> {
     if (!this.options.registrationOpen) throw new AuthError('REGISTRATION_CLOSED')
+    const ctx = sessionContext(context)
     const user = await this.identity.register({
       email: input.email,
       password: input.password,
       displayName: input.displayName,
-      legalConsent: input.legalConsent
-        ? { ...input.legalConsent, client: client.slice(0, 64) }
-        : undefined,
+      legalConsent: input.legalConsent ? { ...input.legalConsent, client: ctx.client } : undefined,
     })
     await this.sendVerification(user, false)
     // Compatibility bridge for existing clients: with a real mailer this is a pending session,
     // and every access/refresh path rejects it until emailVerifiedAt is set.
-    return { user, session: await this.createSession(user.id, client) }
+    return { user, session: await this.createSession(user.id, ctx) }
   }
 
   async resendVerification(email: string): Promise<void> {
@@ -239,7 +264,7 @@ export class AuthService {
     await this.sendVerification(user, true)
   }
 
-  /** Legacy opaque-token verification kept so links issued before the code rollout still work. */
+  /** Legacy opaque-token verification kept so links issued before the six-digit code rollout still work. */
   async verifyEmail(token: string): Promise<AuthUser> {
     if (!token || token.length > 512) throw new AuthError('INVALID_VERIFICATION_TOKEN')
     const user = await this.store.consumeEmailVerificationChallenge(
@@ -265,24 +290,27 @@ export class AuthService {
 
   async login(
     input: { email: string; password: string },
-    client: string,
+    context: string | AuthSessionContext,
   ): Promise<{ user: AuthUser; session: IssuedSession }> {
     const user = await this.identity.authenticate(input)
     if (!user) throw new AuthError('INVALID_CREDENTIALS')
     if (!user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
-    return { user, session: await this.issueSession(user.id, client) }
+    return { user, session: await this.issueSession(user.id, context) }
   }
 
-  async issueSession(userId: string, client: string): Promise<IssuedSession> {
+  async issueSession(userId: string, context: string | AuthSessionContext): Promise<IssuedSession> {
     const user = await this.store.getUser(userId)
     // Missing users are allowed only for internal synthetic/demo principals, matching the legacy
     // contract. Real password users always have a row, and an existing unverified row is blocked.
     if (user?.disabledAt) throw new AuthError('ACCOUNT_DISABLED')
     if (user && !user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
-    return this.createSession(userId, client)
+    return this.createSession(userId, sessionContext(context))
   }
 
-  private async createSession(userId: string, client: string): Promise<IssuedSession> {
+  private async createSession(
+    userId: string,
+    context: NormalizedSessionContext,
+  ): Promise<IssuedSession> {
     const at = this.now()
     const accessToken = newToken('aat')
     const refreshToken = newToken('art')
@@ -296,7 +324,9 @@ export class AuthService {
       refreshExpiresAt: new Date(
         at.getTime() + Math.min(this.refreshTtlMs, this.absoluteTtlMs),
       ).toISOString(),
-      client: client.slice(0, 64),
+      client: context.client,
+      deviceId: context.deviceId,
+      userAgent: context.userAgent,
       createdAt: at.toISOString(),
       lastUsedAt: at.toISOString(),
       revokedAt: null,

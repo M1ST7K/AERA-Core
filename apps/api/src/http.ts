@@ -1,4 +1,4 @@
-import type { AuthError } from '@aera/auth'
+import type { AuthError, AuthSessionContext } from '@aera/auth'
 import { type AuthErrorCode } from '@aera/auth'
 import type { Context } from 'hono'
 
@@ -78,8 +78,21 @@ export function stringField(
   return value
 }
 
-/** Client label stored on the session, e.g. `desktop/0.1.0`. Never trusted for authorization. */
-export function clientLabel(c: Context): string {
-  const raw = c.req.header('x-aera-client') ?? 'unknown'
-  return raw.replace(/[^\w./ -]/g, '').slice(0, 64) || 'unknown'
+/**
+ * Safe display metadata captured when a session is created. It is never used for authorization;
+ * the opaque session/token remains the sole security credential. Device ids are server-generated
+ * unless a future trusted first-party client explicitly supplies one through a separate contract.
+ */
+export function clientLabel(c: Context): AuthSessionContext {
+  const rawClient = c.req.header('x-aera-client') ?? 'unknown'
+  const client = rawClient.replace(/[^\w./ -]/g, '').slice(0, 64) || 'unknown'
+  const userAgent = [...(c.req.header('user-agent') ?? '')]
+    .filter((character) => {
+      const code = character.charCodeAt(0)
+      return code >= 32 && code !== 127
+    })
+    .join('')
+    .trim()
+    .slice(0, 512)
+  return { client, ...(userAgent ? { userAgent } : {}) }
 }

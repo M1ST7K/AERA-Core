@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { boolean, check, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
-import { users } from './schema'
+import { authSessions, users } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
 
@@ -32,6 +32,19 @@ export const passwordResetState = pgTable(
   },
   (table) => [uniqueIndex('password_reset_state_token_uq').on(table.tokenHash)],
 )
+
+/**
+ * Display-only device metadata for account security screens. Kept outside auth_sessions so the
+ * token table remains minimal and sessions created before migration 0013 continue to work without
+ * a synthetic backfill. Cascades with the owning session and never participates in authorization.
+ */
+export const authSessionMetadata = pgTable('auth_session_metadata', {
+  sessionId: text('session_id')
+    .primaryKey()
+    .references(() => authSessions.id, { onDelete: 'cascade' }),
+  deviceId: text('device_id').notNull(),
+  userAgent: text('user_agent').notNull(),
+})
 
 /**
  * Append-only evidence of the legal texts accepted at registration. user_id is deliberately not

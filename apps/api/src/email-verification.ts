@@ -67,6 +67,8 @@ export function registerEmailVerificationRoutes(
       .map((session) => ({
         id: session.id,
         client: session.client,
+        deviceId: session.deviceId ?? null,
+        userAgent: session.userAgent ?? null,
         createdAt: session.createdAt,
         lastUsedAt: session.lastUsedAt,
         expiresAt: session.refreshExpiresAt,

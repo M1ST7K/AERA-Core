@@ -24,15 +24,30 @@ export {
 export * from './memory'
 
 import { AuthService as ServiceAuthService } from './service'
-import type { RegistrationLegalConsentInput } from './types'
+import type { AuthSessionContext, RegistrationLegalConsentInput } from './types'
 
-const WEBSITE_LEGAL_CLIENT = /^website\/legal\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)\/(\d{4}-\d{2}-\d{2})$/
+const WEBSITE_LEGAL_CLIENT =
+  /^website\/legal\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)\/(\d{4}-\d{2}-\d{2})$/
 
 function consentFromClient(client: string): RegistrationLegalConsentInput | undefined {
   const match = WEBSITE_LEGAL_CLIENT.exec(client)
   if (!match) return undefined
-  const [, termsVersion, privacyVersion, personalDataConsentVersion, marketingMarker, effectiveDate] = match
-  if (!termsVersion || !privacyVersion || !personalDataConsentVersion || !marketingMarker || !effectiveDate) return undefined
+  const [
+    ,
+    termsVersion,
+    privacyVersion,
+    personalDataConsentVersion,
+    marketingMarker,
+    effectiveDate,
+  ] = match
+  if (
+    !termsVersion ||
+    !privacyVersion ||
+    !personalDataConsentVersion ||
+    !marketingMarker ||
+    !effectiveDate
+  )
+    return undefined
 
   return {
     termsVersion,
@@ -54,14 +69,15 @@ function consentFromClient(client: string): RegistrationLegalConsentInput | unde
 export class AuthService extends ServiceAuthService {
   override register(
     input: Parameters<ServiceAuthService['register']>[0],
-    client: string,
+    context: string | AuthSessionContext,
   ): ReturnType<ServiceAuthService['register']> {
+    const client = typeof context === 'string' ? context : context.client
     return super.register(
       {
         ...input,
         legalConsent: input.legalConsent ?? consentFromClient(client),
       },
-      client,
+      context,
     )
   }
 }

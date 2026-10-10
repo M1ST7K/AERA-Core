@@ -9,7 +9,12 @@ import {
   type StoredSession,
 } from '@aera/auth'
 import { and, desc, eq, gt, isNull, type SQL } from 'drizzle-orm'
-import { emailVerificationState, passwordResetState, registrationLegalConsents } from './auth-schema'
+import {
+  authSessionMetadata,
+  emailVerificationState,
+  passwordResetState,
+  registrationLegalConsents,
+} from './auth-schema'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -220,7 +225,9 @@ export class DrizzleAuthStore implements AuthStore {
       const [challenge] = await tx
         .select({ userId: passwordResetState.userId })
         .from(passwordResetState)
-        .where(and(eq(passwordResetState.tokenHash, tokenHash), gt(passwordResetState.expiresAt, at)))
+        .where(
+          and(eq(passwordResetState.tokenHash, tokenHash), gt(passwordResetState.expiresAt, at)),
+        )
         .limit(1)
       if (!challenge) return undefined
 
@@ -242,7 +249,16 @@ export class DrizzleAuthStore implements AuthStore {
   }
 
   async insertSession(session: StoredSession): Promise<void> {
-    await this.db.insert(s.authSessions).values(session)
+    const { deviceId, userAgent, ...baseSession } = session
+    await this.db.transaction(async (tx) => {
+      await tx.insert(s.authSessions).values(baseSession)
+      if (deviceId && userAgent)
+        await tx.insert(authSessionMetadata).values({
+          sessionId: session.id,
+          deviceId,
+          userAgent,
+        })
+    })
   }
 
   private async findBy(condition: SQL) {
@@ -250,8 +266,20 @@ export class DrizzleAuthStore implements AuthStore {
     return row ? toSession(row) : undefined
   }
 
-  getSession(sessionId: string) {
-    return this.findBy(eq(s.authSessions.id, sessionId))
+  private async withMetadata(session: StoredSession): Promise<StoredSession> {
+    const [metadata] = await this.db
+      .select()
+      .from(authSessionMetadata)
+      .where(eq(authSessionMetadata.sessionId, session.id))
+      .limit(1)
+    return metadata
+      ? { ...session, deviceId: metadata.deviceId, userAgent: metadata.userAgent }
+      : session
+  }
+
+  async getSession(sessionId: string): Promise<StoredSession | undefined> {
+    const session = await this.findBy(eq(s.authSessions.id, sessionId))
+    return session ? this.withMetadata(session) : undefined
   }
 
   async listSessions(userId: string): Promise<StoredSession[]> {
@@ -260,7 +288,7 @@ export class DrizzleAuthStore implements AuthStore {
       .from(s.authSessions)
       .where(eq(s.authSessions.userId, userId))
       .orderBy(desc(s.authSessions.lastUsedAt))
-    return rows.map(toSession)
+    return Promise.all(rows.map((row) => this.withMetadata(toSession(row))))
   }
 
   findSessionByAccessHash(accessHash: string) {
