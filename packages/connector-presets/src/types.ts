@@ -77,7 +77,12 @@ type PresetBase = {
   keySteps?: Localized
 }
 
-export type NativePreset = PresetBase & { method: 'native'; connectorKey: string }
+export type NativePreset = PresetBase & {
+  method: 'native'
+  connectorKey: string
+  /** Required by provider-neutral native connectors such as the AERA Generic Webhook. */
+  entityTypes?: GenericEntityType[]
+}
 
 export type ApiPreset = PresetBase & {
   method: 'api'
