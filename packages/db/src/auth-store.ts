@@ -4,10 +4,11 @@ import {
   type AuthUser,
   type EmailVerificationChallenge,
   type SessionRotation,
+  type StoredLegalConsent,
   type StoredSession,
 } from '@aera/auth'
 import { and, eq, gt, isNull, type SQL } from 'drizzle-orm'
-import { emailVerificationState } from './auth-schema'
+import { emailVerificationState, registrationLegalConsents } from './auth-schema'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -36,6 +37,10 @@ function toSession(row: typeof s.authSessions.$inferSelect): StoredSession {
   }
 }
 
+function toLegalConsent(row: typeof registrationLegalConsents.$inferSelect): StoredLegalConsent {
+  return { ...row, acceptedAt: iso(row.acceptedAt) }
+}
+
 function isUniqueViolation(error: unknown): boolean {
   for (
     let current: unknown = error;
@@ -51,7 +56,11 @@ function isUniqueViolation(error: unknown): boolean {
 export class DrizzleAuthStore implements AuthStore {
   constructor(private readonly db: AeraDatabase) {}
 
-  async createPasswordUser(user: AuthUser, passwordHash: string): Promise<void> {
+  async createPasswordUser(
+    user: AuthUser,
+    passwordHash: string,
+    legalConsent?: StoredLegalConsent,
+  ): Promise<void> {
     try {
       await this.db.transaction(async (tx) => {
         await tx.insert(s.users).values({
@@ -66,6 +75,7 @@ export class DrizzleAuthStore implements AuthStore {
           userId: user.id,
           verifiedAt: user.emailVerifiedAt ?? null,
         })
+        if (legalConsent) await tx.insert(registrationLegalConsents).values(legalConsent)
       })
     } catch (error) {
       if (isUniqueViolation(error)) throw new EmailTakenError()
@@ -116,6 +126,15 @@ export class DrizzleAuthStore implements AuthStore {
       .where(eq(s.passwordCredentials.userId, userId))
       .limit(1)
     return row?.hash
+  }
+
+  async listLegalConsents(userId: string): Promise<StoredLegalConsent[]> {
+    const rows = await this.db
+      .select()
+      .from(registrationLegalConsents)
+      .where(eq(registrationLegalConsents.userId, userId))
+      .orderBy(registrationLegalConsents.acceptedAt)
+    return rows.map(toLegalConsent)
   }
 
   async putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void> {
