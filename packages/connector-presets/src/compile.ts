@@ -176,7 +176,7 @@ function secretErrors(preset: Preset, errors: Record<string, string>) {
 
 /**
  * What the integration platform sends for one source record: the mapping applied to the record
- * delivered by the selected provider trigger or report action. Used for examples and tests.
+ * the platform's trigger or action delivers. Used for instructions and mapping tests.
  */
 export function buildGenericEvent(
   mapping: WebhookEventMapping,
@@ -188,7 +188,6 @@ export function buildGenericEvent(
   for (const [field, path] of Object.entries(mapping.fields)) {
     const value = readPath(record, path)
     if (value === undefined || value === null || value === '') continue
-    // Identifiers and statuses travel as strings; amounts and flags keep their type.
     fields[field] =
       field === 'amount' || field === 'confirmed' ? value : (scalarString(value) ?? value)
   }
@@ -235,43 +234,39 @@ const HTTP_ACTION: Record<Integrator, Localized> = {
 /** Step-by-step instructions; the URL and token are shown separately, once, after creation. */
 export function integratorSteps(preset: IntegratorPreset, locale: 'ru' | 'en'): string[] {
   const names = preset.integrators.map((i) => INTEGRATOR_NAMES[i.id]).join(' / ')
-  const webhookAction = preset.integrators.map((i) => HTTP_ACTION[i.id][locale]).join(' / ')
-  const triggerSources = preset.events.filter(
-    (event) => (event.sourceKind ?? (event.entityType === 'marketing_performance' ? 'action' : 'trigger')) === 'trigger',
-  )
-  const actionSources = preset.events.filter(
-    (event) => (event.sourceKind ?? (event.entityType === 'marketing_performance' ? 'action' : 'trigger')) === 'action',
-  )
-  const triggers = triggerSources.map((event) => event.trigger[locale]).join('; ')
-  const actions = actionSources.map((event) => event.trigger[locale]).join('; ')
-
-  const sourceStepRu =
-    actionSources.length > 0 && triggerSources.length === 0
-      ? `Создайте сценарий по расписанию (например, раз в час), затем добавьте действие ${preset.name}: ${actions}.`
-      : actionSources.length > 0
-        ? `Для событий используйте триггер ${preset.name}: ${triggers}. Для отчётов создайте сценарий по расписанию и добавьте действие ${preset.name}: ${actions}.`
-        : `Создайте сценарий с триггером ${preset.name}: ${triggers}.`
-  const sourceStepEn =
-    actionSources.length > 0 && triggerSources.length === 0
-      ? `Create a scheduled automation (for example hourly), then add the ${preset.name} action: ${actions}.`
-      : actionSources.length > 0
-        ? `For events use the ${preset.name} trigger: ${triggers}. For reports create a scheduled automation and add the ${preset.name} action: ${actions}.`
-        : `Create an automation with the ${preset.name} trigger: ${triggers}.`
-
+  const triggers = preset.events
+    .filter((event) => (event.sourceKind ?? 'trigger') === 'trigger')
+    .map((event) => event.trigger[locale])
+  const actions = preset.events
+    .filter((event) => event.sourceKind === 'action')
+    .map((event) => event.trigger[locale])
+  const action = preset.integrators.map((i) => HTTP_ACTION[i.id][locale]).join(' / ')
+  const sourceStep =
+    locale === 'ru'
+      ? actions.length > 0 && triggers.length === 0
+        ? `Создайте сценарий по расписанию и добавьте действие ${preset.name}: ${actions.join('; ')}.`
+        : actions.length > 0
+          ? `Создайте сценарий с триггером ${preset.name}: ${triggers.join('; ')}. Для отчётных данных добавьте действие ${preset.name}: ${actions.join('; ')} по расписанию.`
+          : `Создайте сценарий с триггером ${preset.name}: ${triggers.join('; ')}.`
+      : actions.length > 0 && triggers.length === 0
+        ? `Create a scheduled automation and add the ${preset.name} action: ${actions.join('; ')}.`
+        : actions.length > 0
+          ? `Create a scenario with the ${preset.name} trigger: ${triggers.join('; ')}. For report data, also run the ${preset.name} action on a schedule: ${actions.join('; ')}.`
+          : `Create a scenario with the ${preset.name} trigger: ${triggers.join('; ')}.`
   return locale === 'ru'
     ? [
         `Откройте ${names} и подключите аккаунт ${preset.name} (вход выполняется на стороне платформы, AERA не получает ваш пароль).`,
-        sourceStepRu,
-        `Добавьте действие ${webhookAction}: метод POST, адрес — URL вебхука AERA, заголовки Content-Type: application/json и X-AERA-Token: секрет AERA.`,
-        'Вставьте в тело запроса JSON из шаблона ниже и сопоставьте поля в {{…}} с полями шага-источника. Суммы можно передавать как есть (в рублях, долларах) — AERA переведёт их в копейки/центы по валюте.',
+        sourceStep,
+        `Добавьте действие ${action}: метод POST, адрес — URL вебхука AERA, заголовки Content-Type: application/json и X-AERA-Token: секрет AERA.`,
+        'Вставьте в тело запроса JSON из шаблона ниже и сопоставьте поля в {{…}} с полями исходного шага. Суммы можно передавать как есть — AERA переведёт их в минорные единицы по валюте.',
         'Включите сценарий. Повторная отправка того же события безопасна: AERA учитывает его один раз.',
       ]
     : [
         `Open ${names} and connect your ${preset.name} account (sign-in happens on the platform; AERA never sees your password).`,
-        sourceStepEn,
-        `Add the ${webhookAction} action: method POST, URL — the AERA webhook URL, headers Content-Type: application/json and X-AERA-Token: the AERA secret.`,
-        'Paste the JSON template below as the body and map the {{…}} placeholders to fields from the source step. Amounts may be sent as-is (dollars, roubles); AERA converts them to minor units by currency.',
-        'Turn the automation on. Re-sending the same event is safe: AERA counts it once.',
+        sourceStep,
+        `Add the action ${action}: method POST, URL — the AERA webhook URL, headers Content-Type: application/json and X-AERA-Token: the AERA secret.`,
+        'Paste the JSON template below as the body and map the {{…}} placeholders to the source-step fields. Amounts may be sent as-is; AERA converts them to currency minor units.',
+        'Turn the scenario on. Re-sending the same event is safe: AERA counts it once.',
       ]
 }
 
@@ -336,7 +331,7 @@ export function publicPreset(preset: Preset, locale: 'ru' | 'en') {
 
 export type PublicPreset = ReturnType<typeof publicPreset>
 
-/** The website catalog (docs/integrations/catalog.json). */
+/** A compact catalog summary for docs/static exports. Runtime `PRESETS` remains the source of truth. */
 export function catalogSummary(presets: readonly Preset[]) {
   return presets.map((p) => ({
     id: p.id,
