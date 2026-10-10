@@ -43,10 +43,11 @@ function viaAlbato(input: {
   }
 }
 
-function performanceEvent(triggerRu: string, triggerEn: string): WebhookEventMapping {
+function performanceEvent(actionRu: string, actionEn: string): WebhookEventMapping {
   return {
     entityType: 'marketing_performance',
-    trigger: L(triggerRu, triggerEn),
+    sourceKind: 'action',
+    trigger: L(actionRu, actionEn),
     externalId: 'campaign_id',
     eventId: ['campaign_id', 'period_start', 'period_end'],
     occurredAt: 'period_end',
@@ -75,6 +76,7 @@ function leadEvent(
 ): WebhookEventMapping {
   return {
     entityType: 'lead',
+    sourceKind: 'trigger',
     trigger: L(triggerRu, triggerEn),
     externalId,
     eventId: [externalId, occurredAt],
