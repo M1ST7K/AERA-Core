@@ -30,6 +30,7 @@ export type CanonicalRecord = {
     landingPage?: string
     referrer?: string
     analyticsClientId?: string
+    eventType?: string
     periodStart?: string
     periodEnd?: string
     campaignId?: string
