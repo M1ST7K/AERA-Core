@@ -15,6 +15,7 @@ import {
   createRestClient,
   httpStatusError,
   restCapabilities,
+  type RestTransport,
 } from './connector'
 import type { EgressPolicy } from './egress'
 import { RestHttpError, safeGetJson, type SafeRequest } from './http'
@@ -34,7 +35,19 @@ export class DraftError extends Error {
   }
 }
 
-export type ProbeOptions = { policy: EgressPolicy; resolve?: SafeRequest['resolve'] }
+export type ProbeOptions = {
+  policy: EgressPolicy
+  resolve?: SafeRequest['resolve']
+  /** Test seam; production uses the hardened HTTP client. */
+  transport?: RestTransport
+}
+
+const clientOptions = (config: RestConfig, options: ProbeOptions) => ({
+  config,
+  policy: options.policy,
+  ...(options.resolve ? { resolve: options.resolve } : {}),
+  ...(options.transport ? { transport: options.transport } : {}),
+})
 
 type Draft = { config: RestConfig; secrets: RestSecrets }
 
@@ -79,16 +92,12 @@ export async function testRestConnection(
   if (!parsed.ok) throw new DraftError(parsed.errors)
   const secrets = parseRestSecrets(parsed.value.auth, raw.secrets)
   if (!secrets.ok) throw new DraftError(secrets.errors)
-  const client = createRestClient({
-    config: parsed.value,
-    policy: options.policy,
-    ...(options.resolve ? { resolve: options.resolve } : {}),
-  })
+  const client = createRestClient(clientOptions(parsed.value, options))
   const resource = parsed.value.resources[0]!
   const url = new URL(parsed.value.baseUrl)
   url.pathname = `${url.pathname.replace(/\/$/, '')}${resource.path}`
   try {
-    const response = await safeGetJson({
+    const response = await (options.transport ?? safeGetJson)({
       url,
       headers: client.headersFor(secretsRecord(secrets.value)),
       policy: options.policy,
@@ -187,11 +196,7 @@ export async function fetchRestSample(
     secrets: raw.secrets,
   })
   const resource: RestResource = config.resources[0]!
-  const client = createRestClient({
-    config,
-    policy: options.policy,
-    ...(options.resolve ? { resolve: options.resolve } : {}),
-  })
+  const client = createRestClient(clientOptions(config, options))
   const response = await client.request(resource, secretsRecord(secrets), null)
   const root = readPath(response.body, resource.responseRoot)
   if (!Array.isArray(root))
@@ -238,11 +243,7 @@ export async function validateRestDraft(
       ...(fieldMaps.ok ? {} : fieldMaps.errors),
       ...(statusMaps.ok ? {} : statusMaps.errors),
     })
-  const client = createRestClient({
-    config,
-    policy: options.policy,
-    ...(options.resolve ? { resolve: options.resolve } : {}),
-  })
+  const client = createRestClient(clientOptions(config, options))
   const samples: Record<string, unknown[]> = {}
   for (const resource of config.resources) {
     try {

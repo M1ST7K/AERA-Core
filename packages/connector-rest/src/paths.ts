@@ -4,7 +4,8 @@
  */
 export type PathSegment = string | number
 
-const SEGMENT = /^[A-Za-z_$][\w$-]{0,63}$/
+/** ASCII or Unicode letters (field names of e.g. Cyrillic 1C configurations), digits, `_$-`. */
+const SEGMENT = /^[\p{L}_$][\p{L}\p{N}_$-]{0,63}$/u
 const FORBIDDEN = new Set(['__proto__', 'prototype', 'constructor'])
 export const MAX_PATH_DEPTH = 8
 

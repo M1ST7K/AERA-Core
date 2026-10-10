@@ -2,6 +2,7 @@ import { lookup as dnsLookup, type LookupAddress } from 'node:dns'
 import { request as httpRequest, type IncomingHttpHeaders, type RequestOptions } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { LookupFunction } from 'node:net'
+import { createGunzip, createInflate, type Gunzip, type Inflate } from 'node:zlib'
 import {
   assertAddressAllowed,
   assertUrlAllowed,
@@ -37,6 +38,9 @@ export type JsonResponse = {
 
 export type SafeRequest = {
   url: URL
+  /** GET by default; POST carries a JSON body built from a validated template. */
+  method?: 'GET' | 'POST'
+  body?: string
   /** Constructed server-side; callers never forward incoming request headers. */
   headers: Readonly<Record<string, string>>
   policy: EgressPolicy
@@ -95,9 +99,19 @@ function once(
   const maxBytes = Math.min(input.maxBytes ?? MAX_RESPONSE_BYTES, MAX_RESPONSE_BYTES)
   const remaining = deadline - Date.now()
   if (remaining <= 0) return Promise.reject(new RestHttpError('TIMEOUT'))
+  const method = input.method ?? 'GET'
+  const payload = method === 'POST' ? Buffer.from(input.body ?? '{}', 'utf8') : undefined
   const options: RequestOptions = {
-    method: 'GET',
-    headers: { ...input.headers, 'accept-encoding': 'identity', connection: 'close' },
+    method,
+    headers: {
+      ...input.headers,
+      // Some providers refuse uncompressed responses; decompressed size is bounded below.
+      'accept-encoding': 'gzip, deflate',
+      connection: 'close',
+      ...(payload
+        ? { 'content-type': 'application/json', 'content-length': String(payload.length) }
+        : {}),
+    },
     lookup: guardedLookup(allowlisted, input.policy, input.resolve ?? systemResolve),
     agent: false,
   }
@@ -112,19 +126,34 @@ function once(
       }
       const chunks: Buffer[] = []
       let size = 0
-      res.on('data', (chunk: Buffer) => {
+      const encoding = String(res.headers['content-encoding'] ?? '')
+        .toLowerCase()
+        .trim()
+      let decoder: Gunzip | Inflate | null = null
+      if (encoding === 'gzip' || encoding === 'x-gzip') decoder = createGunzip()
+      else if (encoding === 'deflate') decoder = createInflate()
+      else if (encoding && encoding !== 'identity') {
+        req.destroy()
+        reject(new RestHttpError('NETWORK', 'UNSUPPORTED_ENCODING'))
+        return
+      }
+      const stream = decoder ? res.pipe(decoder) : res
+      // The limit applies to decoded bytes, so a compression bomb stops at maxBytes.
+      stream.on('data', (chunk: Buffer) => {
         size += chunk.length
         if (size > maxBytes) {
           req.destroy()
+          decoder?.destroy()
           reject(new RestHttpError('TOO_LARGE'))
           return
         }
         chunks.push(chunk)
       })
-      res.on('end', () =>
+      stream.on('end', () =>
         resolve({ status: res.statusCode ?? 0, headers: res.headers, raw: Buffer.concat(chunks) }),
       )
-      res.on('error', () => reject(new RestHttpError('NETWORK')))
+      stream.on('error', () => reject(new RestHttpError('NETWORK')))
+      if (decoder) res.on('error', () => reject(new RestHttpError('NETWORK')))
     })
     const timer = setTimeout(() => {
       req.destroy()
@@ -137,13 +166,14 @@ function once(
       else if (error instanceof RestHttpError) reject(error)
       else reject(new RestHttpError('NETWORK', (error as NodeJS.ErrnoException).code))
     })
-    req.end()
+    req.end(payload)
   })
 }
 
 /**
- * GET a JSON document from a user-configured endpoint. Redirects are followed only within the
- * same origin (so credentials never travel to another host), at most three times.
+ * GET (or POST to a list endpoint) a JSON document from a user-configured endpoint. Redirects are
+ * followed only within the same origin (so credentials never travel to another host), at most
+ * three times, and never for POST.
  */
 export async function safeGetJson(input: SafeRequest): Promise<JsonResponse> {
   const started = Date.now()
@@ -160,7 +190,7 @@ export async function safeGetJson(input: SafeRequest): Promise<JsonResponse> {
     const location = response.headers.location
     if (response.status >= 300 && response.status < 400 && location) {
       const next = new URL(location, url)
-      if (next.origin !== url.origin || hop >= MAX_REDIRECTS)
+      if (next.origin !== url.origin || hop >= MAX_REDIRECTS || input.method === 'POST')
         throw new RestHttpError('REDIRECT_BLOCKED')
       url = next
       continue

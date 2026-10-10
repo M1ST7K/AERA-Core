@@ -1,5 +1,16 @@
 import type { CanonicalType } from '@aera/domain'
 import { isValidPath } from './paths'
+import {
+  DATE_FORMATS,
+  isValidOffset,
+  SECRET_FIELDS,
+  templateError,
+  templatePlaceholders,
+  placeholdersIn,
+  type DateFormat,
+  type JsonTemplate,
+  type SecretField,
+} from './template'
 
 export const REST_CONNECTOR_KEY = 'rest-api'
 
@@ -17,17 +28,73 @@ export const REST_ENTITY_TYPES = [
 ] as const satisfies readonly CanonicalType[]
 export type RestEntityType = (typeof REST_ENTITY_TYPES)[number]
 
-/** Secrets are never part of the config; they live in the vault under these field names. */
+/**
+ * Secrets are never part of the config; they live in the vault under the field names of
+ * `SECRET_FIELDS` and are placed into the request (header, query parameter, path segment or
+ * JSON body) only at request time.
+ */
 export type RestAuth =
-  { kind: 'bearer' } | { kind: 'api_key_header'; headerName: string } | { kind: 'basic' }
+  | { kind: 'bearer' }
+  | { kind: 'api_key_header'; headerName: string }
+  | { kind: 'basic'; passwordOptional?: true }
+  /** One header built from a non-secret template, e.g. `OAuth {{secret:token}}`. */
+  | { kind: 'header_template'; headerName: string; template: string }
+  /** `apiKey` sent as a query parameter (some APIs accept nothing else). */
+  | { kind: 'query_param'; paramName: string }
+  /** `token` is one to four path segments between the base URL and the resource path. */
+  | { kind: 'path_secret' }
+  /** Secrets referenced as `{{secret:…}}` in resource JSON bodies only (JSON-RPC style). */
+  | { kind: 'body_template'; fields: SecretField[] }
+  /**
+   * Short-lived token obtained from a same-origin login endpoint with the stored secrets, kept in
+   * memory only and sent through `template` (`{{access_token}}`).
+   */
+  | {
+      kind: 'token_exchange'
+      path: string
+      body: JsonTemplate
+      fields: SecretField[]
+      tokenPath: string
+      headerName: string
+      template: string
+      ttlSeconds: number
+    }
 
-export type RestSecrets = { token?: string; apiKey?: string; username?: string; password?: string }
+export type RestSecrets = Partial<Record<SecretField, string>>
 
+/**
+ * Paging values go to the query string by default. With `in: 'body'` they are only available
+ * to the resource body template as `{{page}}`, `{{offset}}`, `{{limit}}` and `{{cursor}}`.
+ */
 export type RestPagination =
   | { kind: 'none' }
-  | { kind: 'page'; pageParam: string; sizeParam?: string; firstPage: 0 | 1 }
-  | { kind: 'offset'; offsetParam: string; limitParam: string }
-  | { kind: 'cursor'; cursorParam: string; nextCursorPath: string; sizeParam?: string }
+  | {
+      kind: 'page'
+      pageParam: string
+      sizeParam?: string
+      firstPage: 0 | 1
+      in?: 'body'
+    }
+  | {
+      kind: 'offset'
+      offsetParam: string
+      limitParam?: string
+      /** Some APIs count records from 1. */
+      firstOffset?: 0 | 1
+      in?: 'body'
+    }
+  | {
+      kind: 'cursor'
+      cursorParam: string
+      /** Where the next cursor is: in the response body, or a field of the last record. */
+      nextCursorPath?: string
+      nextCursorFromRecord?: string
+      /** A boolean in the response that is false on the last page. */
+      hasMorePath?: string
+      firstCursor?: string
+      sizeParam?: string
+      in?: 'body'
+    }
 
 export type RestResource = {
   /** Stable provider entity type of the records, e.g. `orders`. Immutable after activation. */
@@ -44,8 +111,19 @@ export type RestResource = {
   idPath: string
   createdAtPath?: string
   updatedAtPath?: string
-  /** Optional query parameter that filters by last change (ISO-8601 value). */
+  /** Optional query parameter that filters by last change, rendered in `dateFormat`. */
   updatedSinceParam?: string
+  /** GET by default. POST is for list/search endpoints that take a JSON body; never for writes. */
+  method?: 'GET' | 'POST'
+  body?: JsonTemplate
+  /** How `{{since}}`, `{{now}}` and `updatedSinceParam` are rendered (default ISO-8601 UTC). */
+  dateFormat?: DateFormat
+  /** Providers that cap the request window: the sync window never starts earlier than this. */
+  maxLookbackDays?: number
+  /** Only records whose value at `path` equals one of `values` are read. */
+  recordFilter?: { path: string; values: string[] }
+  /** How record timestamps are written: ISO-8601/Unix/RFC 2822 (default) or day-first. */
+  timestampFormat?: 'iso' | 'dmy'
 }
 
 export type RestConfig = {
@@ -53,6 +131,10 @@ export type RestConfig = {
   auth: RestAuth
   staticHeaders: Record<string, string>
   resources: RestResource[]
+  /** Offset for timestamps written without one (provider-local wall-clock time); default UTC. */
+  timezone?: string
+  /** Identifier of the catalog template the configuration was built from (metadata only). */
+  template?: string
 }
 
 export const PAGE_SIZE = { min: 1, max: 200, default: 50 }
@@ -63,7 +145,8 @@ const MAX_QUERY_PARAMS = 10
 
 const KEY = /^[a-z][a-z0-9_]{0,39}$/
 const HEADER_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/
-const PARAM = /^[A-Za-z0-9_.[\]-]{1,64}$/
+const PARAM = /^[A-Za-z0-9_.[\]$<>:-]{1,64}$/
+const PATH_SECRET = /^[A-Za-z0-9_-]{1,128}(?:\/[A-Za-z0-9_-]{1,128}){0,3}$/
 const SAFE_VALUE = /^[\x20-\x7e]{0,512}$/
 
 /**
@@ -135,20 +218,128 @@ export function parseBaseUrl(raw: unknown): { url?: URL; error?: string } {
   return { url }
 }
 
+const secretPlaceholder = (name: string) =>
+  name.startsWith('secret:') && (SECRET_FIELDS as readonly string[]).includes(name.slice(7))
+
+function secretFieldList(raw: unknown): SecretField[] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > SECRET_FIELDS.length) return null
+  if (!raw.every((f) => (SECRET_FIELDS as readonly unknown[]).includes(f))) return null
+  return [...new Set(raw as SecretField[])]
+}
+
+/** Header templates carry exactly the placeholders of the declared strategy, nothing else. */
+function headerTemplateError(template: string | undefined, allowed: (p: string) => boolean) {
+  if (!template) return 'REQUIRED'
+  if (!SAFE_VALUE.test(template) || template.length > 256) return 'INVALID_VALUE'
+  const used = placeholdersIn(template)
+  if (used.length === 0) return 'PLACEHOLDER_REQUIRED'
+  if (used.some((p) => !allowed(p))) return 'UNKNOWN_PLACEHOLDER'
+  if (/\{\{|\}\}/.test(template.replace(/\{\{[a-z_]+(?::[A-Za-z]+)?\}\}/g, '')))
+    return 'UNKNOWN_PLACEHOLDER'
+  return null
+}
+
+function authHeaderName(raw: unknown, errors: ConfigErrors, allowAuthorization: boolean) {
+  const headerName = str(raw, 64)
+  const lower = headerName?.toLowerCase()
+  if (
+    !headerName ||
+    !HEADER_NAME.test(headerName) ||
+    (isReservedHeader(headerName) && !(allowAuthorization && lower === 'authorization'))
+  ) {
+    errors['auth.headerName'] = headerName ? 'HEADER_NOT_ALLOWED' : 'REQUIRED'
+    return undefined
+  }
+  return headerName
+}
+
 function parseAuth(raw: unknown, errors: ConfigErrors): RestAuth | undefined {
   if (!isRecord(raw)) {
     errors['auth.kind'] = 'REQUIRED'
     return undefined
   }
-  if (raw['kind'] === 'bearer') return { kind: 'bearer' }
-  if (raw['kind'] === 'basic') return { kind: 'basic' }
-  if (raw['kind'] === 'api_key_header') {
-    const headerName = str(raw['headerName'], 64)
-    if (!headerName || !HEADER_NAME.test(headerName) || isReservedHeader(headerName)) {
-      errors['auth.headerName'] = headerName ? 'HEADER_NOT_ALLOWED' : 'REQUIRED'
-      return undefined
+  switch (raw['kind']) {
+    case 'bearer':
+      return { kind: 'bearer' }
+    case 'basic':
+      return raw['passwordOptional'] === true
+        ? { kind: 'basic', passwordOptional: true }
+        : { kind: 'basic' }
+    case 'api_key_header': {
+      const headerName = authHeaderName(raw['headerName'], errors, false)
+      return headerName ? { kind: 'api_key_header', headerName } : undefined
     }
-    return { kind: 'api_key_header', headerName }
+    case 'header_template': {
+      const headerName = authHeaderName(raw['headerName'], errors, true)
+      const template = str(raw['template'], 256)
+      const error = headerTemplateError(template, secretPlaceholder)
+      if (error) errors['auth.template'] = error
+      return headerName && !error
+        ? { kind: 'header_template', headerName, template: template! }
+        : undefined
+    }
+    case 'query_param': {
+      const paramName = str(raw['paramName'], 64)
+      if (!paramName || !PARAM.test(paramName)) {
+        errors['auth.paramName'] = paramName ? 'INVALID' : 'REQUIRED'
+        return undefined
+      }
+      return { kind: 'query_param', paramName }
+    }
+    case 'path_secret':
+      return { kind: 'path_secret' }
+    case 'body_template': {
+      const fields = secretFieldList(raw['fields'])
+      if (!fields) {
+        errors['auth.fields'] = 'INVALID'
+        return undefined
+      }
+      return { kind: 'body_template', fields }
+    }
+    case 'token_exchange': {
+      const before = Object.keys(errors).length
+      const fields = secretFieldList(raw['fields'])
+      if (!fields) errors['auth.fields'] = 'INVALID'
+      const path = str(raw['path'], 256)
+      if (
+        !path ||
+        !path.startsWith('/') ||
+        path.startsWith('//') ||
+        path.includes('..') ||
+        /[?#\\\s]/.test(path) ||
+        !SAFE_VALUE.test(path)
+      )
+        errors['auth.path'] = path ? 'INVALID_PATH' : 'REQUIRED'
+      const allowedInBody = (p: string) =>
+        secretPlaceholder(p) && !!fields?.includes(p.slice(7) as SecretField)
+      const bodyError = templateError(raw['body'], allowedInBody)
+      if (bodyError) errors['auth.body'] = bodyError
+      else if (
+        fields &&
+        fields.some((f) => !templatePlaceholders(raw['body'] as JsonTemplate).has(`secret:${f}`))
+      )
+        errors['auth.body'] = 'SECRET_NOT_USED'
+      const tokenPath = str(raw['tokenPath'], 256)
+      if (!tokenPath || !isValidPath(tokenPath))
+        errors['auth.tokenPath'] = tokenPath ? 'INVALID_PATH' : 'REQUIRED'
+      const headerName = authHeaderName(raw['headerName'], errors, true)
+      const template = str(raw['template'], 256)
+      const templateErr = headerTemplateError(template, (p) => p === 'access_token')
+      if (templateErr) errors['auth.template'] = templateErr
+      const ttl = intIn(raw['ttlSeconds'], { min: 60, max: 86_400, default: 3_000 })
+      if (ttl === null) errors['auth.ttlSeconds'] = 'OUT_OF_RANGE'
+      if (Object.keys(errors).length > before) return undefined
+      return {
+        kind: 'token_exchange',
+        path: path!,
+        body: raw['body'] as JsonTemplate,
+        fields: fields!,
+        tokenPath: tokenPath!,
+        headerName: headerName!,
+        template: template!,
+        ttlSeconds: ttl!,
+      }
+    }
   }
   errors['auth.kind'] = 'UNSUPPORTED'
   return undefined
@@ -165,10 +356,7 @@ function parseHeaders(raw: unknown, auth: RestAuth | undefined, errors: ConfigEr
     const field = `staticHeaders.${name}`
     if (!HEADER_NAME.test(name) || isReservedHeader(name) || SENSITIVE_STATIC_HEADER.test(name))
       errors[field] = 'HEADER_NOT_ALLOWED'
-    else if (
-      auth?.kind === 'api_key_header' &&
-      name.toLowerCase() === auth.headerName.toLowerCase()
-    )
+    else if (auth && 'headerName' in auth && name.toLowerCase() === auth.headerName.toLowerCase())
       errors[field] = 'HEADER_NOT_ALLOWED'
     else if (typeof value !== 'string' || !SAFE_VALUE.test(value)) errors[field] = 'INVALID_VALUE'
     else headers[name] = value
@@ -183,45 +371,86 @@ function parsePagination(raw: unknown, prefix: string, errors: ConfigErrors): Re
   }
   if (raw === undefined || raw === null) return { kind: 'none' }
   if (!isRecord(raw)) return fail('kind')
+  const inBody = raw['in'] === 'body'
+  if (raw['in'] !== undefined && raw['in'] !== 'body' && raw['in'] !== 'query') return fail('in')
   const param = (name: string, optional = false) => {
     const value = str(raw[name], 64)
-    if (value === undefined || value === '') return optional ? undefined : null
+    if (value === undefined || value === '') return optional || inBody ? undefined : null
     return PARAM.test(value) ? value : null
   }
+  const location = inBody ? { in: 'body' as const } : {}
   switch (raw['kind']) {
     case 'none':
       return { kind: 'none' }
     case 'page': {
       const pageParam = param('pageParam')
       const sizeParam = param('sizeParam', true)
-      if (!pageParam) return fail('pageParam', 'REQUIRED')
+      if (pageParam === null) return fail('pageParam', 'REQUIRED')
       if (sizeParam === null) return fail('sizeParam')
       const firstPage = raw['firstPage'] === 0 ? 0 : 1
-      return { kind: 'page', pageParam, firstPage, ...(sizeParam ? { sizeParam } : {}) }
+      return {
+        kind: 'page',
+        pageParam: pageParam ?? 'page',
+        firstPage,
+        ...(sizeParam ? { sizeParam } : {}),
+        ...location,
+      }
     }
     case 'offset': {
       const offsetParam = param('offsetParam')
-      const limitParam = param('limitParam')
-      if (!offsetParam) return fail('offsetParam', 'REQUIRED')
-      if (!limitParam) return fail('limitParam', 'REQUIRED')
-      return { kind: 'offset', offsetParam, limitParam }
+      const limitParam = param('limitParam', true)
+      if (offsetParam === null) return fail('offsetParam', 'REQUIRED')
+      if (limitParam === null) return fail('limitParam')
+      return {
+        kind: 'offset',
+        offsetParam: offsetParam ?? 'offset',
+        ...(limitParam ? { limitParam } : {}),
+        ...(raw['firstOffset'] === 1 ? { firstOffset: 1 as const } : {}),
+        ...location,
+      }
     }
     case 'cursor': {
       const cursorParam = param('cursorParam')
       const sizeParam = param('sizeParam', true)
-      const nextCursorPath = str(raw['nextCursorPath'], 256)
-      if (!cursorParam) return fail('cursorParam', 'REQUIRED')
-      if (!nextCursorPath || !isValidPath(nextCursorPath))
-        return fail('nextCursorPath', nextCursorPath ? 'INVALID_PATH' : 'REQUIRED')
+      const optionalPath = (name: string) => {
+        const value = str(raw[name], 256)
+        if (!value) return undefined
+        return isValidPath(value) ? value : null
+      }
+      const nextCursorPath = optionalPath('nextCursorPath')
+      const nextCursorFromRecord = optionalPath('nextCursorFromRecord')
+      const hasMorePath = optionalPath('hasMorePath')
+      if (cursorParam === null) return fail('cursorParam', 'REQUIRED')
+      if (nextCursorPath === null) return fail('nextCursorPath', 'INVALID_PATH')
+      if (nextCursorFromRecord === null) return fail('nextCursorFromRecord', 'INVALID_PATH')
+      if (hasMorePath === null) return fail('hasMorePath', 'INVALID_PATH')
+      if (!nextCursorPath === !nextCursorFromRecord) return fail('nextCursorPath', 'REQUIRED')
       if (sizeParam === null) return fail('sizeParam')
-      return { kind: 'cursor', cursorParam, nextCursorPath, ...(sizeParam ? { sizeParam } : {}) }
+      const firstCursor = str(raw['firstCursor'], 128)
+      if (firstCursor !== undefined && !SAFE_VALUE.test(firstCursor)) return fail('firstCursor')
+      return {
+        kind: 'cursor',
+        cursorParam: cursorParam ?? 'cursor',
+        ...(nextCursorPath ? { nextCursorPath } : {}),
+        ...(nextCursorFromRecord ? { nextCursorFromRecord } : {}),
+        ...(hasMorePath ? { hasMorePath } : {}),
+        ...(firstCursor ? { firstCursor } : {}),
+        ...(sizeParam ? { sizeParam } : {}),
+        ...location,
+      }
     }
     default:
       return fail('kind', 'UNSUPPORTED')
   }
 }
 
-export function parseResource(raw: unknown, prefix: string, errors: ConfigErrors) {
+export function parseResource(
+  raw: unknown,
+  prefix: string,
+  errors: ConfigErrors,
+  /** Secret fields a body template may reference (auth `body_template` only). */
+  secretsInBody?: readonly SecretField[],
+) {
   if (!isRecord(raw)) {
     errors[prefix] = 'INVALID'
     return undefined
@@ -249,7 +478,12 @@ export function parseResource(raw: unknown, prefix: string, errors: ConfigErrors
       errors[`${prefix}.query`] = 'INVALID'
     else
       for (const [name, value] of Object.entries(rawQuery)) {
-        if (!PARAM.test(name) || typeof value !== 'string' || !SAFE_VALUE.test(value))
+        if (
+          !PARAM.test(name) ||
+          typeof value !== 'string' ||
+          !SAFE_VALUE.test(value) ||
+          templateError(value, (p) => p === 'since' || p === 'now') !== null
+        )
           errors[`${prefix}.query.${name}`] = 'INVALID'
         else query[name] = value
       }
@@ -274,6 +508,53 @@ export function parseResource(raw: unknown, prefix: string, errors: ConfigErrors
   const updatedAtPath = optionalPath('updatedAtPath')
   const since = str(raw['updatedSinceParam'], 64)
   if (since && !PARAM.test(since)) errors[`${prefix}.updatedSinceParam`] = 'INVALID'
+  const method = raw['method'] === undefined ? 'GET' : raw['method']
+  if (method !== 'GET' && method !== 'POST') errors[`${prefix}.method`] = 'UNSUPPORTED'
+  const body = raw['body']
+  if (body !== undefined && body !== null) {
+    if (method !== 'POST' || !isRecord(body)) errors[`${prefix}.body`] = 'INVALID'
+    else {
+      const allowed = (p: string) =>
+        !p.startsWith('secret:') || (secretsInBody?.includes(p.slice(7) as SecretField) ?? false)
+      const error = templateError(body, (p) => p !== 'access_token' && allowed(p))
+      if (error) errors[`${prefix}.body`] = error
+    }
+  }
+  if (pagination.kind !== 'none' && 'in' in pagination && method !== 'POST')
+    errors[`${prefix}.pagination.in`] = 'INVALID'
+  const dateFormat = raw['dateFormat']
+  if (dateFormat !== undefined && !DATE_FORMATS.includes(dateFormat as DateFormat))
+    errors[`${prefix}.dateFormat`] = 'UNSUPPORTED'
+  const lookback = raw['maxLookbackDays']
+  if (
+    lookback !== undefined &&
+    !(
+      typeof lookback === 'number' &&
+      Number.isInteger(lookback) &&
+      lookback >= 1 &&
+      lookback <= 3_660
+    )
+  )
+    errors[`${prefix}.maxLookbackDays`] = 'OUT_OF_RANGE'
+  let recordFilter: RestResource['recordFilter']
+  if (raw['recordFilter'] !== undefined) {
+    const f = raw['recordFilter']
+    const path = isRecord(f) ? str(f['path'], 256) : undefined
+    const values = isRecord(f) ? f['values'] : undefined
+    if (
+      !path ||
+      !isValidPath(path) ||
+      !Array.isArray(values) ||
+      values.length === 0 ||
+      values.length > 20 ||
+      !values.every((v) => typeof v === 'string' && v.length > 0 && v.length <= 64)
+    )
+      errors[`${prefix}.recordFilter`] = 'INVALID'
+    else recordFilter = { path, values: values as string[] }
+  }
+  const timestampFormat = raw['timestampFormat']
+  if (timestampFormat !== undefined && timestampFormat !== 'iso' && timestampFormat !== 'dmy')
+    errors[`${prefix}.timestampFormat`] = 'UNSUPPORTED'
   if (Object.keys(errors).length > before) return undefined
   const resource: RestResource = {
     key: key!,
@@ -288,6 +569,12 @@ export function parseResource(raw: unknown, prefix: string, errors: ConfigErrors
     ...(createdAtPath ? { createdAtPath } : {}),
     ...(updatedAtPath ? { updatedAtPath } : {}),
     ...(since ? { updatedSinceParam: since } : {}),
+    ...(method === 'POST' ? { method: 'POST' as const } : {}),
+    ...(isRecord(body) ? { body: body as JsonTemplate } : {}),
+    ...(dateFormat ? { dateFormat: dateFormat as DateFormat } : {}),
+    ...(typeof lookback === 'number' ? { maxLookbackDays: lookback } : {}),
+    ...(recordFilter ? { recordFilter } : {}),
+    ...(timestampFormat === 'dmy' ? { timestampFormat: 'dmy' as const } : {}),
   }
   return resource
 }
@@ -306,12 +593,30 @@ export function parseRestConfig(raw: unknown): ParseResult<RestConfig> {
   else if (rawResources.length > MAX_RESOURCES) errors['resources'] = 'TOO_MANY'
   else
     rawResources.forEach((r, i) => {
-      const resource = parseResource(r, `resources.${i}`, errors)
+      const resource = parseResource(
+        r,
+        `resources.${i}`,
+        errors,
+        auth?.kind === 'body_template' ? auth.fields : undefined,
+      )
       if (!resource) return
       if (resources.some((existing) => existing.key === resource.key))
         errors[`resources.${i}.key`] = 'DUPLICATE_KEY'
       else resources.push(resource)
     })
+  if (auth?.kind === 'body_template' && resources.length > 0) {
+    const used = new Set(
+      resources.flatMap((r) => (r.body ? [...templatePlaceholders(r.body)] : [])),
+    )
+    for (const field of auth.fields)
+      if (!used.has(`secret:${field}`)) errors['auth.fields'] = 'SECRET_NOT_USED'
+  }
+  const timezone = raw['timezone']
+  if (timezone !== undefined && !(typeof timezone === 'string' && isValidOffset(timezone)))
+    errors['timezone'] = 'INVALID'
+  const template = raw['template']
+  if (template !== undefined && !(typeof template === 'string' && KEY.test(template)))
+    errors['template'] = 'INVALID'
   if (Object.keys(errors).length > 0) return { ok: false, errors }
   return {
     ok: true,
@@ -320,7 +625,28 @@ export function parseRestConfig(raw: unknown): ParseResult<RestConfig> {
       auth: auth!,
       staticHeaders,
       resources,
+      ...(typeof timezone === 'string' && timezone !== '+00:00' ? { timezone } : {}),
+      ...(typeof template === 'string' ? { template } : {}),
     },
+  }
+}
+
+/** Vault field names a configuration needs, in display order. */
+export function secretFieldsFor(auth: RestAuth): SecretField[] {
+  switch (auth.kind) {
+    case 'bearer':
+    case 'path_secret':
+      return ['token']
+    case 'api_key_header':
+    case 'query_param':
+      return ['apiKey']
+    case 'basic':
+      return auth.passwordOptional ? ['username'] : ['username', 'password']
+    case 'header_template':
+      return SECRET_FIELDS.filter((f) => auth.template.includes(`{{secret:${f}}}`))
+    case 'body_template':
+    case 'token_exchange':
+      return [...auth.fields]
   }
 }
 
@@ -331,33 +657,44 @@ export function parseRestSecrets(auth: RestAuth, raw: unknown): ParseResult<Rest
     return typeof v === 'string' &&
       v.length > 0 &&
       v.length <= 4_096 &&
-      SAFE_VALUE.test(v.slice(0, 512))
+      SAFE_VALUE.test(v.slice(0, 512)) &&
+      // eslint-disable-next-line no-control-regex
+      !/[\u0000-\u001f\u007f]/.test(v)
       ? v
       : undefined
   }
   const errors: ConfigErrors = {}
   const secrets: RestSecrets = {}
-  if (auth.kind === 'bearer') {
-    const token = secret('token')
-    if (token) secrets.token = token
-    else errors['secrets.token'] = 'REQUIRED'
-  } else if (auth.kind === 'api_key_header') {
-    const apiKey = secret('apiKey')
-    if (apiKey) secrets.apiKey = apiKey
-    else errors['secrets.apiKey'] = 'REQUIRED'
-  } else {
-    const username = secret('username')
+  for (const field of secretFieldsFor(auth)) {
+    const v = secret(field)
+    if (!v) errors[`secrets.${field}`] = 'REQUIRED'
+    else if (field === 'username' && auth.kind === 'basic' && v.includes(':'))
+      errors['secrets.username'] = 'INVALID_VALUE'
+    else if (auth.kind === 'path_secret' && !PATH_SECRET.test(v))
+      errors[`secrets.${field}`] = 'INVALID_VALUE'
+    else secrets[field] = v
+  }
+  if (auth.kind === 'basic' && auth.passwordOptional) {
     const password = secret('password')
-    if (username && !username.includes(':')) secrets.username = username
-    else errors['secrets.username'] = username ? 'INVALID_VALUE' : 'REQUIRED'
     if (password) secrets.password = password
-    else errors['secrets.password'] = 'REQUIRED'
   }
   return Object.keys(errors).length ? { ok: false, errors } : { ok: true, value: secrets }
 }
 
-/** Authentication headers, built server-side just before the request. */
-export function authHeaders(auth: RestAuth, secrets: Readonly<Record<string, string>>) {
+/** Static authentication headers, built server-side just before the request. */
+export function authHeaders(
+  auth: RestAuth,
+  secrets: Readonly<Record<string, string>>,
+  accessToken?: string,
+): Record<string, string> {
+  const values = Object.fromEntries(
+    SECRET_FIELDS.map((f) => [`secret:${f}`, secrets[f] ?? '']),
+  ) as Record<string, string>
+  const fill = (template: string, extra: Record<string, string> = {}) =>
+    template.replace(
+      /\{\{([a-z_]+(?::[A-Za-z]+)?)\}\}/g,
+      (_m, name: string) => ({ ...values, ...extra })[name] ?? '',
+    )
   switch (auth.kind) {
     case 'bearer':
       return { authorization: `Bearer ${secrets['token'] ?? ''}` }
@@ -367,6 +704,16 @@ export function authHeaders(auth: RestAuth, secrets: Readonly<Record<string, str
       return {
         authorization: `Basic ${Buffer.from(`${secrets['username'] ?? ''}:${secrets['password'] ?? ''}`).toString('base64')}`,
       }
+    case 'header_template':
+      return { [auth.headerName]: fill(auth.template) }
+    case 'token_exchange':
+      return accessToken
+        ? { [auth.headerName]: fill(auth.template, { access_token: accessToken }) }
+        : {}
+    case 'query_param':
+    case 'path_secret':
+    case 'body_template':
+      return {}
   }
 }
 
@@ -374,11 +721,19 @@ export function authHeaders(auth: RestAuth, secrets: Readonly<Record<string, str
 export function resourceUrl(
   config: Pick<RestConfig, 'baseUrl'>,
   resource: Pick<RestResource, 'path' | 'query'>,
+  options: { pathSecret?: string; window?: Record<string, string> } = {},
 ): URL {
   const base = new URL(config.baseUrl)
   const url = new URL(base.toString())
-  url.pathname = `${base.pathname.replace(/\/$/, '')}${resource.path}`
-  for (const [name, value] of Object.entries(resource.query)) url.searchParams.set(name, value)
+  if (options.pathSecret !== undefined && !PATH_SECRET.test(options.pathSecret))
+    throw new Error('Path secret is not a plain path segment')
+  const secretSegments = options.pathSecret ? `/${options.pathSecret}` : ''
+  url.pathname = `${base.pathname.replace(/\/$/, '')}${secretSegments}${resource.path}`
+  for (const [name, value] of Object.entries(resource.query))
+    url.searchParams.set(
+      name,
+      value.replace(/\{\{(since|now)\}\}/g, (_m, p: string) => options.window?.[p] ?? ''),
+    )
   if (url.origin !== base.origin) throw new Error('Resource URL left the configured origin')
   return url
 }

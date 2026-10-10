@@ -139,7 +139,7 @@ export function validateMapping(
     const ids = new Set<string>()
     const problemCounts = new Map<string, number>()
     for (const record of records) {
-      const item = extractRecord(record, resource, map)
+      const item = extractRecord(record, resource, map, config.timezone)
       const problems: string[] = []
       if (!item.id) problems.push('MISSING_EXTERNAL_ID')
       else if (ids.has(item.id)) problems.push('DUPLICATE_EXTERNAL_ID')

@@ -11,7 +11,19 @@ export type Extracted = {
   payload: Record<string, unknown>
 }
 
-export function parseTimestamp(value: unknown): string | undefined | null {
+const NAIVE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?)$/
+const DAY_FIRST = /^(\d{2})[./-](\d{2})[./-](\d{4})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?$/
+const RFC_2822 =
+  /^[A-Z][a-z]{2}, \d{1,2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}(?::\d{2})? (?:[+-]\d{4}|GMT|UTC)$/
+
+/**
+ * Parses a provider timestamp to ISO-8601 UTC. Wall-clock values without an offset are read at
+ * the configured offset (default UTC) — never at the server's local time zone.
+ */
+export function parseTimestamp(
+  value: unknown,
+  options: { timezone?: string; format?: 'iso' | 'dmy' } = {},
+): string | undefined | null {
   if (value === undefined || value === null || value === '') return undefined
   if (typeof value === 'number' && Number.isFinite(value)) {
     // Unix seconds or milliseconds.
@@ -21,9 +33,24 @@ export function parseTimestamp(value: unknown): string | undefined | null {
   }
   if (typeof value !== 'string' || value.length > 64) return null
   const trimmed = value.trim()
+  const offset = options.timezone ?? 'Z'
+  const at = (text: string) => {
+    const date = new Date(text)
+    return Number.isNaN(date.getTime()) ? null : date.toISOString()
+  }
+  if (options.format === 'dmy') {
+    const m = DAY_FIRST.exec(trimmed)
+    if (!m) return null
+    const time = m[4] ? (m[4].length === 5 ? `${m[4]}:00` : m[4]) : '00:00:00'
+    return at(`${m[3]}-${m[2]}-${m[1]}T${time}${offset}`)
+  }
+  if (RFC_2822.test(trimmed)) return at(trimmed)
   if (!/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return null
-  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? `${trimmed}T00:00:00Z` : trimmed)
-  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return at(`${trimmed}T00:00:00Z`)
+  const naive = NAIVE.exec(trimmed)
+  if (naive) return at(`${naive[1]}T${naive[2]}${offset}`)
+  // "+0300" style offsets are normalized to "+03:00" before parsing.
+  return at(trimmed.replace(/ ?([+-]\d{2})(\d{2})$/, '$1:$2').replace(' ', 'T'))
 }
 
 function matches(value: unknown, values: readonly string[]): boolean {
@@ -39,16 +66,21 @@ export function extractRecord(
   record: unknown,
   resource: RestResource,
   fieldMap: EntityFieldMap | undefined,
+  timezone?: string,
 ): Extracted {
   const payload: Record<string, unknown> = {}
   const invalid: string[] = []
   const id = scalarString(readPath(record, resource.idPath))
 
+  const tsOptions = {
+    ...(timezone ? { timezone } : {}),
+    ...(resource.timestampFormat ? { format: resource.timestampFormat } : {}),
+  }
   const created = resource.createdAtPath
-    ? parseTimestamp(readPath(record, resource.createdAtPath))
+    ? parseTimestamp(readPath(record, resource.createdAtPath), tsOptions)
     : undefined
   const updated = resource.updatedAtPath
-    ? parseTimestamp(readPath(record, resource.updatedAtPath))
+    ? parseTimestamp(readPath(record, resource.updatedAtPath), tsOptions)
     : undefined
   if (created === null) invalid.push('created_at')
   if (updated === null) invalid.push('updated_at')

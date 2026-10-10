@@ -24,6 +24,7 @@ import {
   authHeaders,
   REST_CONNECTOR_KEY,
   resourceUrl,
+  secretFieldsFor,
   type RestConfig,
   type RestEntityType,
   type RestResource,
@@ -32,6 +33,7 @@ import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from './egress'
 import { extractRecord, fieldMapFor } from './extract'
 import { RestHttpError, safeGetJson, type JsonResponse, type SafeRequest } from './http'
 import { readPath, scalarString } from './paths'
+import { formatInstant, renderTemplate, SECRET_FIELDS } from './template'
 
 export const REST_CONNECTOR_VERSION = '1.0.0'
 
@@ -145,6 +147,9 @@ export function connectorErrorFromHttp(error: unknown): ConnectorError {
   return new ConnectorError('PROVIDER_UNAVAILABLE', 'Unexpected transport failure')
 }
 
+/** Test seam: serves requests without a network (contract tests use recorded shapes). */
+export type RestTransport = (request: SafeRequest) => Promise<JsonResponse>
+
 export type RestConnectorOptions = {
   config: RestConfig
   /** Persisted on the connection; derived with `restCapabilities` when the mapping is saved. */
@@ -152,51 +157,161 @@ export type RestConnectorOptions = {
   policy?: EgressPolicy
   /** Test seam for DNS resolution. */
   resolve?: SafeRequest['resolve']
+  /** Test seam replacing the hardened HTTP client; production never sets it. */
+  transport?: RestTransport
 }
 
 export type PageResult = { records: unknown[]; response: JsonResponse; next: PageState | null }
 
+const DAY_MS = 86_400_000
+
+/** The request window: since is clamped to the provider's maximum look-back. */
+export function syncWindow(resource: RestResource, since: string | undefined, now: Date) {
+  let from = since
+  if (resource.maxLookbackDays) {
+    const floor = new Date(now.getTime() - resource.maxLookbackDays * DAY_MS).toISOString()
+    if (!from || from < floor) from = floor
+  }
+  return { since: from, now: now.toISOString() }
+}
+
 export function createRestClient(options: RestConnectorOptions) {
   const policy = options.policy ?? DEFAULT_EGRESS_POLICY
-  const headersFor = (credentials: Readonly<Record<string, string>>) => ({
-    accept: 'application/json',
-    'user-agent': `AERA-REST-Connector/${REST_CONNECTOR_VERSION}`,
-    ...options.config.staticHeaders,
-    ...authHeaders(options.config.auth, credentials),
-  })
+  const { config } = options
+  const send: RestTransport = options.transport ?? safeGetJson
+  // Exchanged access tokens live in this closure only: never persisted, never logged.
+  let exchanged: { token: string; expiresAt: number; key: string } | null = null
+
+  const headersFor = (credentials: Readonly<Record<string, string>>, accessToken?: string) => {
+    const statics = config.staticHeaders
+    const hasAccept = Object.keys(statics).some((h) => h.toLowerCase() === 'accept')
+    return {
+      ...(hasAccept ? {} : { accept: 'application/json' }),
+      'user-agent': `AERA-REST-Connector/${REST_CONNECTOR_VERSION}`,
+      ...statics,
+      ...authHeaders(config.auth, credentials, accessToken),
+    }
+  }
+
+  const secretValues = (credentials: Readonly<Record<string, string>>) =>
+    Object.fromEntries(SECRET_FIELDS.map((f) => [`secret:${f}`, credentials[f]]))
+
+  async function call(input: Omit<SafeRequest, 'policy'>): Promise<JsonResponse> {
+    try {
+      return await send({
+        ...input,
+        policy,
+        ...(options.resolve ? { resolve: options.resolve } : {}),
+      })
+    } catch (error) {
+      throw connectorErrorFromHttp(error)
+    }
+  }
+
+  async function accessToken(
+    credentials: Readonly<Record<string, string>>,
+    timeoutMs: number,
+    refresh = false,
+  ): Promise<string | undefined> {
+    const auth = config.auth
+    if (auth.kind !== 'token_exchange') return undefined
+    const key = sha256(stableStringify(auth.fields.map((f) => credentials[f] ?? ''))).slice(0, 16)
+    if (!refresh && exchanged && exchanged.key === key && exchanged.expiresAt > Date.now())
+      return exchanged.token
+    const url = new URL(config.baseUrl)
+    url.pathname = `${url.pathname.replace(/\/$/, '')}${auth.path}`
+    const response = await call({
+      url,
+      method: 'POST',
+      body: JSON.stringify(renderTemplate(auth.body, secretValues(credentials))),
+      headers: headersFor({}),
+      timeoutMs,
+    })
+    if (response.status < 200 || response.status >= 300) {
+      const error = httpStatusError(response)
+      // A login endpoint answering 400/404 means the secrets were not accepted.
+      throw error.code === 'VALIDATION_FAILED'
+        ? new ConnectorError(
+            'AUTH_INVALID',
+            `Token endpoint rejected the credentials (HTTP ${response.status})`,
+          )
+        : error
+    }
+    const token = scalarString(readPath(response.body, auth.tokenPath))
+    // eslint-disable-next-line no-control-regex
+    if (!token || /[\u0000-\u001f\u007f]/.test(token))
+      throw new ConnectorError('AUTH_INVALID', 'Token endpoint returned no access token')
+    exchanged = { token, key, expiresAt: Date.now() + auth.ttlSeconds * 1000 }
+    return token
+  }
 
   async function request(
     resource: RestResource,
     credentials: Readonly<Record<string, string>>,
     page: PageState | null,
     since?: string,
+    now: Date = new Date(),
   ): Promise<JsonResponse> {
-    const url = resourceUrl(options.config, resource)
+    const auth = config.auth
+    const window = syncWindow(resource, since, now)
+    const format = resource.dateFormat ?? 'iso'
+    const rendered = {
+      since: window.since ? formatInstant(window.since, format, config.timezone) : '',
+      now: formatInstant(window.now, format, config.timezone),
+    }
+    const url = resourceUrl(config, resource, {
+      ...(auth.kind === 'path_secret' ? { pathSecret: credentials['token'] ?? '' } : {}),
+      window: rendered,
+    })
     const p = resource.pagination
-    const size = String(resource.pageSize)
-    if (p.kind === 'page') {
-      url.searchParams.set(p.pageParam, String(page?.page ?? p.firstPage))
-      if (p.sizeParam) url.searchParams.set(p.sizeParam, size)
-    } else if (p.kind === 'offset') {
-      url.searchParams.set(p.offsetParam, String(page?.offset ?? 0))
-      url.searchParams.set(p.limitParam, size)
-    } else if (p.kind === 'cursor') {
-      if (page?.cursor) url.searchParams.set(p.cursorParam, page.cursor)
-      if (p.sizeParam) url.searchParams.set(p.sizeParam, size)
+    const size = resource.pageSize
+    const paging: Record<string, string | number | undefined> = { limit: size }
+    if (p.kind === 'page') paging['page'] = page?.page ?? p.firstPage
+    else if (p.kind === 'offset') paging['offset'] = page?.offset ?? p.firstOffset ?? 0
+    else if (p.kind === 'cursor') paging['cursor'] = page?.cursor ?? p.firstCursor
+    const inQuery = p.kind !== 'none' && !('in' in p && p.in === 'body')
+    // The sync window is set first so a cursor sharing its parameter name takes precedence.
+    if (window.since && resource.updatedSinceParam)
+      url.searchParams.set(resource.updatedSinceParam, rendered.since)
+    if (inQuery) {
+      if (p.kind === 'page') {
+        url.searchParams.set(p.pageParam, String(paging['page']))
+        if (p.sizeParam) url.searchParams.set(p.sizeParam, String(size))
+      } else if (p.kind === 'offset') {
+        url.searchParams.set(p.offsetParam, String(paging['offset']))
+        if (p.limitParam) url.searchParams.set(p.limitParam, String(size))
+      } else if (p.kind === 'cursor') {
+        if (paging['cursor'] !== undefined)
+          url.searchParams.set(p.cursorParam, String(paging['cursor']))
+        if (p.sizeParam) url.searchParams.set(p.sizeParam, String(size))
+      }
     }
-    if (since && resource.updatedSinceParam) url.searchParams.set(resource.updatedSinceParam, since)
-    let response: JsonResponse
-    try {
-      response = await safeGetJson({
+    if (auth.kind === 'query_param')
+      url.searchParams.set(auth.paramName, credentials['apiKey'] ?? '')
+    const body =
+      resource.method === 'POST'
+        ? JSON.stringify(
+            renderTemplate(resource.body ?? {}, {
+              ...paging,
+              ...(window.since ? { since: rendered.since } : {}),
+              now: rendered.now,
+              ...(auth.kind === 'body_template' ? secretValues(credentials) : {}),
+            }),
+          )
+        : undefined
+    const attempt = async (refresh: boolean) =>
+      call({
         url,
-        headers: headersFor(credentials),
-        policy,
+        ...(resource.method === 'POST' ? { method: 'POST' as const, body: body ?? '{}' } : {}),
+        headers: headersFor(
+          credentials,
+          await accessToken(credentials, resource.timeoutMs, refresh),
+        ),
         timeoutMs: resource.timeoutMs,
-        ...(options.resolve ? { resolve: options.resolve } : {}),
       })
-    } catch (error) {
-      throw connectorErrorFromHttp(error)
-    }
+    let response = await attempt(false)
+    // An exchanged token may expire early; one fresh exchange is tried before giving up.
+    if (response.status === 401 && auth.kind === 'token_exchange') response = await attempt(true)
     if (response.status < 200 || response.status >= 300) throw httpStatusError(response)
     return response
   }
@@ -206,22 +321,43 @@ export function createRestClient(options: RestConnectorOptions) {
     response: JsonResponse,
     page: PageState | null,
   ): PageResult {
-    const root = readPath(response.body, resource.responseRoot)
+    // 204 No Content (or an empty body) is an empty page, not a schema change.
+    const root =
+      response.status === 204 || response.body === null
+        ? []
+        : readPath(response.body, resource.responseRoot)
     if (!Array.isArray(root))
       throw new ConnectorError(
         'PROVIDER_SCHEMA_CHANGED',
         `No record array at "${resource.responseRoot || '(body)'}"`,
       )
     const p = resource.pagination
-    const records = root.slice(0, resource.pageSize * 2)
+    const fetched = root.slice(0, resource.pageSize * 2)
+    const filter = resource.recordFilter
+    const records = filter
+      ? fetched.filter((r) => {
+          const value = scalarString(readPath(r, filter.path))
+          return value !== undefined && filter.values.includes(value)
+        })
+      : fetched
     let next: PageState | null = null
-    if (p.kind === 'page' && records.length >= resource.pageSize)
-      next = { page: (page?.page ?? p.firstPage) + 1 }
-    else if (p.kind === 'offset' && records.length >= resource.pageSize)
-      next = { offset: (page?.offset ?? 0) + records.length }
+    const full = fetched.length >= resource.pageSize
+    if (p.kind === 'page' && full) next = { page: (page?.page ?? p.firstPage) + 1 }
+    else if (p.kind === 'offset' && full)
+      next = { offset: (page?.offset ?? p.firstOffset ?? 0) + fetched.length }
     else if (p.kind === 'cursor') {
-      const cursor = scalarString(readPath(response.body, p.nextCursorPath))
-      if (cursor && cursor !== page?.cursor && records.length > 0) next = { cursor }
+      const more = p.hasMorePath ? readPath(response.body, p.hasMorePath) : undefined
+      const cursor = p.nextCursorPath
+        ? scalarString(readPath(response.body, p.nextCursorPath))
+        : scalarString(readPath(fetched[fetched.length - 1], p.nextCursorFromRecord ?? ''))
+      if (
+        more !== false &&
+        more !== 'false' &&
+        cursor &&
+        cursor !== (page?.cursor ?? p.firstCursor) &&
+        fetched.length > 0
+      )
+        next = { cursor }
     }
     return { records, response, next }
   }
@@ -231,8 +367,9 @@ export function createRestClient(options: RestConnectorOptions) {
     credentials: Readonly<Record<string, string>>,
     page: PageState | null,
     since?: string,
+    now?: Date,
   ): Promise<PageResult> {
-    return pageFrom(resource, await request(resource, credentials, page, since), page)
+    return pageFrom(resource, await request(resource, credentials, page, since, now), page)
   }
 
   return { request, pageFrom, fetchPage, headersFor }
@@ -269,11 +406,17 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
       }
       const watermark = useWatermarks ? state.hw[resource.key] : undefined
       const since = watermark?.at ?? ctx.historyFrom
-      const { records, next } = await client.fetchPage(resource, ctx.credentials, state.page, since)
+      const { records, next } = await client.fetchPage(
+        resource,
+        ctx.credentials,
+        state.page,
+        since,
+        ctx.now(),
+      )
       const fieldMap = fieldMapFor(ctx.mapping, resource.key)
       const pending = state.pending[resource.key] ?? { at: '', ids: [] }
       for (const record of records) {
-        const item = extractRecord(record, resource, fieldMap)
+        const item = extractRecord(record, resource, fieldMap, config.timezone)
         if (!item.id) {
           warnings.add('RECORD_WITHOUT_EXTERNAL_ID')
           continue
@@ -344,21 +487,13 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
     version: REST_CONNECTOR_VERSION,
     categories: ['custom_api'],
     emits: [...new Set(config.resources.map((r) => r.entityType))] as CanonicalType[],
-    authStrategy: {
-      kind: 'static_token',
-      fields:
-        config.auth.kind === 'bearer'
-          ? ['token']
-          : config.auth.kind === 'api_key_header'
-            ? ['apiKey']
-            : ['username', 'password'],
-    },
+    authStrategy: { kind: 'static_token', fields: secretFieldsFor(config.auth) },
     capabilities,
 
     async testConnection(ctx) {
       const resource = config.resources[0]!
       try {
-        await client.fetchPage(resource, ctx.credentials, null, ctx.historyFrom)
+        await client.fetchPage(resource, ctx.credentials, null, ctx.historyFrom, ctx.now())
         return { ok: true, accountDescriptor: new URL(config.baseUrl).host, capabilities }
       } catch (error) {
         const e = connectorErrorFromHttp(error)
