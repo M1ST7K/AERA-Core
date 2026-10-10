@@ -31,6 +31,7 @@ const AUTH_STATUS: Record<AuthErrorCode, HttpStatus> = {
   ACCESS_TOKEN_EXPIRED: 401,
   SESSION_EXPIRED: 401,
   SESSION_REVOKED: 401,
+  SESSION_NOT_FOUND: 404,
   REFRESH_TOKEN_REUSED: 401,
   REFRESH_CONFLICT: 401,
   REGISTRATION_CLOSED: 403,
@@ -41,6 +42,10 @@ export function httpErrorFromAuth(error: AuthError): HttpError {
   // A public registration response must not reveal whether an address already exists.
   if (error.code === 'EMAIL_TAKEN')
     return new HttpError(400, 'REGISTRATION_FAILED', 'errors.auth.REGISTRATION_FAILED')
+  // Session ids are private opaque identifiers; use the generic message so another account can
+  // never learn whether the requested id exists through wording or localization differences.
+  if (error.code === 'SESSION_NOT_FOUND')
+    return new HttpError(404, 'SESSION_NOT_FOUND', 'errors.notFound')
   return new HttpError(AUTH_STATUS[error.code], error.code, `errors.auth.${error.code}`)
 }
 

@@ -7,7 +7,7 @@ import {
   type StoredLegalConsent,
   type StoredSession,
 } from '@aera/auth'
-import { and, eq, gt, isNull, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gt, isNull, type SQL } from 'drizzle-orm'
 import { emailVerificationState, registrationLegalConsents } from './auth-schema'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
@@ -198,6 +198,19 @@ export class DrizzleAuthStore implements AuthStore {
   private async findBy(condition: SQL) {
     const [row] = await this.db.select().from(s.authSessions).where(condition).limit(1)
     return row ? toSession(row) : undefined
+  }
+
+  getSession(sessionId: string) {
+    return this.findBy(eq(s.authSessions.id, sessionId))
+  }
+
+  async listSessions(userId: string): Promise<StoredSession[]> {
+    const rows = await this.db
+      .select()
+      .from(s.authSessions)
+      .where(eq(s.authSessions.userId, userId))
+      .orderBy(desc(s.authSessions.lastUsedAt))
+    return rows.map(toSession)
   }
 
   findSessionByAccessHash(accessHash: string) {
