@@ -3,6 +3,7 @@ import {
   type AuthStore,
   type AuthUser,
   type EmailVerificationChallenge,
+  type PasswordResetChallenge,
   type SessionRotation,
   type StoredLegalConsent,
   type StoredSession,
@@ -14,6 +15,7 @@ export class MemoryAuthStore implements AuthStore {
   private readonly passwords = new Map<string, string>()
   private readonly sessions = new Map<string, StoredSession>()
   private readonly verificationChallenges = new Map<string, EmailVerificationChallenge>()
+  private readonly resetChallenges = new Map<string, PasswordResetChallenge>()
   private readonly legalConsents: StoredLegalConsent[] = []
 
   async createPasswordUser(
@@ -75,6 +77,27 @@ export class MemoryAuthStore implements AuthStore {
     return { ...user }
   }
 
+  async putPasswordResetChallenge(challenge: PasswordResetChallenge): Promise<void> {
+    this.resetChallenges.set(challenge.userId, { ...challenge })
+  }
+
+  async resetPasswordWithChallenge(
+    tokenHash: string,
+    passwordHash: string,
+    at: string,
+  ): Promise<AuthUser | undefined> {
+    const challenge = [...this.resetChallenges.values()].find((item) => item.tokenHash === tokenHash)
+    if (!challenge || challenge.expiresAt <= at) return undefined
+    const user = this.users.get(challenge.userId)
+    if (!user || user.disabledAt) return undefined
+    this.passwords.set(user.id, passwordHash)
+    this.resetChallenges.delete(user.id)
+    for (const session of this.sessions.values())
+      if (session.userId === user.id && !session.revokedAt)
+        Object.assign(session, { revokedAt: at, revokedReason: 'password_reset' })
+    return { ...user }
+  }
+
   async insertSession(session: StoredSession): Promise<void> {
     this.sessions.set(session.id, { ...session })
   }
@@ -130,6 +153,7 @@ export class MemoryAuthStore implements AuthStore {
     if (!user) return false
     user.disabledAt = at
     this.verificationChallenges.delete(userId)
+    this.resetChallenges.delete(userId)
     for (const session of this.sessions.values())
       if (session.userId === userId && !session.revokedAt)
         Object.assign(session, { revokedAt: at, revokedReason: 'account_disabled' })
