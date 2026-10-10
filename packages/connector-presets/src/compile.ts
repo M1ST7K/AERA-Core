@@ -164,7 +164,10 @@ export function buildGenericEvent(
   const fields: Record<string, unknown> = { ...(mapping.constants ?? {}) }
   for (const [field, path] of Object.entries(mapping.fields)) {
     const value = readPath(record, path)
-    if (value !== undefined && value !== null && value !== '') fields[field] = value
+    if (value === undefined || value === null || value === '') continue
+    // Identifiers and statuses travel as strings; amounts and flags keep their type.
+    fields[field] =
+      field === 'amount' || field === 'confirmed' ? value : (scalarString(value) ?? value)
   }
   return {
     event_id: mapping.eventId.map((p) => read(p) ?? '').join(':'),

@@ -107,7 +107,8 @@ export type WebhookEventMapping = {
       | 'lead_id'
       | 'outcome_id'
       | 'confirmed'
-      | 'direction',
+      | 'direction'
+      | 'aera_lead_id',
       string
     >
   >
