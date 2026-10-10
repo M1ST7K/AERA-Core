@@ -72,6 +72,26 @@ function performanceEvent(
   }
 }
 
+function marketingEvent(
+  triggerRu: string,
+  triggerEn: string,
+  eventType: string,
+): WebhookEventMapping {
+  return {
+    entityType: 'marketing_performance',
+    sourceKind: 'trigger',
+    trigger: L(triggerRu, triggerEn),
+    externalId: 'event_id',
+    eventId: ['event_id'],
+    occurredAt: 'occurred_at',
+    fields: {
+      campaign_id: 'campaign_id',
+      campaign_name: 'campaign_name',
+    },
+    constants: { event_type: eventType },
+  }
+}
+
 function leadEvent(
   triggerRu: string,
   triggerEn: string,
@@ -101,7 +121,9 @@ const yandexDirect = viaAlbato({
     'Прямой API требует OAuth-приложение и одобренный доступ к API Директа. До одобрения приложения AERA подключение идёт через Albato.',
   reasonEn:
     'The direct API requires an OAuth application and approved Direct API access. Until the AERA app is approved, connect through Albato.',
-  events: [performanceEvent('Выгрузка статистики по кампаниям и объявлениям', 'Campaign and ad statistics')],
+  events: [
+    performanceEvent('Выгрузка статистики по кампаниям и объявлениям', 'Campaign and ad statistics'),
+  ],
 })
 
 const vkAds = viaAlbato({
@@ -116,7 +138,7 @@ const vkAds = viaAlbato({
     'Для прямого подключения нужен собственный авторизованный клиент VK Рекламы. Albato уже поддерживает выдачу доступа и статистику аккаунта.',
   reasonEn:
     'A direct connection needs an authorized VK Ads client. Albato already supports account consent and account statistics.',
-  events: [performanceEvent('Расходы на рекламу', 'Advertising spend')],
+  events: [performanceEvent('Расходы на рекламу по кампаниям', 'Advertising spend by campaign')],
 })
 
 const googleAds = viaAlbato({
@@ -129,9 +151,9 @@ const googleAds = viaAlbato({
   readsRu: 'Расходы, показы, клики и конверсии рекламных кампаний.',
   readsEn: 'Campaign spend, impressions, clicks and conversions.',
   reasonRu:
-    'Google Ads API требует OAuth и developer token проекта. Пока собственный token AERA не одобрен, используется Albato.',
+    'Прямой Google Ads API требует OAuth-приложение и собственную настройку доступа проекта AERA. До готовности прямого клиента используется пользовательская авторизация Albato.',
   reasonEn:
-    'Google Ads API requires OAuth and a project developer token. Albato is used until AERA has its own approved token.',
+    'Direct Google Ads API access requires an OAuth application and AERA project access setup. Albato user authorization is used until the direct client is ready.',
   events: [performanceEvent('Рекламные расходы', 'Advertising spend')],
 })
 
@@ -158,13 +180,16 @@ const tiktokAds = viaAlbato({
   region: 'global',
   docsUrl: 'https://business-api.tiktok.com/portal/docs',
   albatoUrl: 'https://albato.ru/app-tiktok',
-  readsRu: 'Новые лиды из рекламных кампаний TikTok Lead Generation.',
-  readsEn: 'New leads from TikTok Lead Generation campaigns.',
+  readsRu: 'Расходы на рекламу TikTok Business и новые лиды из Lead Generation.',
+  readsEn: 'TikTok Business advertising spend and new Lead Generation leads.',
   reasonRu:
-    'Актуальная публичная интеграция Albato для TikTok стабильно документирует Lead Generation. Расходы/статистику AERA не обещает, пока такой источник снова не подтверждён в текущем каталоге Albato.',
+    'Прямой Marketing API требует зарегистрированное приложение и OAuth. Albato сейчас предоставляет триггеры расходов и новых лидов.',
   reasonEn:
-    'Albato currently documents TikTok Lead Generation as the stable source. AERA does not promise spend/performance import until that source is confirmed again in the current Albato catalog.',
-  events: [leadEvent('Новый лид из формы', 'New Lead Generation lead', 'lead_id', 'created_at')],
+    'The direct Marketing API requires a registered app and OAuth. Albato currently exposes advertising-spend and new-lead triggers.',
+  events: [
+    performanceEvent('Расходы на рекламу (Бета)', 'Advertising spend (Beta)'),
+    leadEvent('Лид создан', 'Lead created', 'lead_id', 'created_at'),
+  ],
 })
 
 const avitoAds = viaAlbato({
@@ -195,7 +220,7 @@ const ga4 = viaAlbato({
     'Data API требует Google OAuth и отдельный клиент AERA. Albato уже предоставляет пользовательский OAuth и действие Run report.',
   reasonEn:
     'The Data API requires Google OAuth and an AERA client. Albato already provides user OAuth and a Run report action.',
-  events: [performanceEvent('Run report', 'Run report', 'action')],
+  events: [performanceEvent('Запустить отчёт', 'Run report', 'action')],
 })
 
 const mangoOffice = viaAlbato({
@@ -240,7 +265,7 @@ const zadarma = viaAlbato({
     'API требует пару key + secret и подпись запросов, поэтому это не «один ключ». Через Albato подключение уже поддерживается.',
   reasonEn:
     'The API requires a key + secret pair and signed requests, so it is not a one-key flow. Albato already supports the connection.',
-  events: [leadEvent('Завершение звонка', 'Call finished', 'call_id', 'ended_at')],
+  events: [leadEvent('Завершение входящего звонка', 'Incoming call ended', 'call_id', 'ended_at')],
 })
 
 const telphin = viaAlbato({
@@ -377,13 +402,29 @@ const unisender = viaAlbato({
   category: 'marketing',
   docsUrl: 'https://www.unisender.com/ru/support/api/',
   albatoUrl: 'https://albato.ru/app-unisender',
-  readsRu: 'События email-кампаний и изменения подписки.',
-  readsEn: 'Email campaign events and subscription changes.',
+  readsRu: 'Подписки, отписки и прочтения email-рассылок.',
+  readsEn: 'Email subscriptions, unsubscribes and reads.',
   reasonRu:
     'API-ключ доступен, но событийный поток рассылок удобнее получать готовыми триггерами Albato без хранения ключа AERA.',
   reasonEn:
     'An API key is available, but the campaign event stream is more practical through Albato triggers without AERA storing that key.',
-  events: [performanceEvent('Изменение статуса массовой рассылки', 'Mass campaign status changed')],
+  events: [
+    marketingEvent(
+      'Изменение статуса подписки получателя (подписался на список впервые)',
+      'Recipient subscribed for the first time',
+      'subscribed',
+    ),
+    marketingEvent(
+      'Изменение статуса подписки получателя (отписался от списка)',
+      'Recipient unsubscribed',
+      'unsubscribed',
+    ),
+    marketingEvent(
+      'Сообщение доставлено и зарегистрировано его прочтение.',
+      'Message delivered and read',
+      'email_open',
+    ),
+  ],
 })
 
 const sendpulse = viaAlbato({
@@ -393,13 +434,17 @@ const sendpulse = viaAlbato({
   region: 'global',
   docsUrl: 'https://sendpulse.com/integrations/api',
   albatoUrl: 'https://albato.ru/app-sendpulse',
-  readsRu: 'События email-кампаний: открытия, переходы и изменения подписки.',
-  readsEn: 'Email campaign events: opens, clicks and subscription changes.',
+  readsRu: 'События email-кампаний: открытия, переходы и отписки.',
+  readsEn: 'Email campaign events: opens, clicks and unsubscribes.',
   reasonRu:
-    'Для событий рассылок нужен набор API/webhook-механизмов. Albato уже поддерживает открытия, переходы и подписки.',
+    'Для событий рассылок нужен набор API/webhook-механизмов. Albato уже поддерживает открытия, переходы и отписки.',
   reasonEn:
-    'Campaign events require API/webhook mechanisms. Albato already supports opens, clicks and subscriptions.',
-  events: [performanceEvent('Переход по ссылке', 'Link clicked')],
+    'Campaign events require API/webhook mechanisms. Albato already supports opens, clicks and unsubscribes.',
+  events: [
+    marketingEvent('Открытие рассылки', 'Campaign opened', 'email_open'),
+    marketingEvent('Переход по ссылке', 'Link clicked', 'email_click'),
+    marketingEvent('Пользователь отписался', 'User unsubscribed', 'unsubscribed'),
+  ],
 })
 
 const dashamail = viaAlbato({
@@ -408,13 +453,17 @@ const dashamail = viaAlbato({
   category: 'marketing',
   docsUrl: 'https://dashamail.ru/api/',
   albatoUrl: 'https://albato.ru/app-dashamail',
-  readsRu: 'События рассылок: открытия, клики, отписки и жалобы.',
-  readsEn: 'Campaign events: opens, clicks, unsubscribes and complaints.',
+  readsRu: 'События рассылок: открытия, клики и отписки.',
+  readsEn: 'Campaign events: opens, clicks and unsubscribes.',
   reasonRu:
     'API-ключ доступен, но событийная статистика надёжно приходит через готовые триггеры Albato.',
   reasonEn:
     'An API key is available, but event statistics are reliably delivered through Albato triggers.',
-  events: [performanceEvent('Клик в письме', 'Email link clicked')],
+  events: [
+    marketingEvent('Открытие письма', 'Email opened', 'email_open'),
+    marketingEvent('Клик в письме', 'Email link clicked', 'email_click'),
+    marketingEvent('Отписка', 'Unsubscribed', 'unsubscribed'),
+  ],
 })
 
 const altegio = viaAlbato({
@@ -477,8 +526,8 @@ const genericWebhook: NativePreset = {
   entityTypes: genericWebhookEntityTypes,
   docsUrl: 'https://github.com/M1ST7K/AERA/blob/main/docs/connectors/generic-webhook.md',
   reads: L(
-    'Лиды, сделки, записи, заказы, оплаты и рекламную статистику из любого исходящего webhook.',
-    'Leads, opportunities, bookings, orders, payments and ad performance from any outbound webhook.',
+    'Лиды, сделки, записи, заказы, оплаты и маркетинговые факты из любого исходящего webhook.',
+    'Leads, opportunities, bookings, orders, payments and marketing facts from any outbound webhook.',
   ),
   notes: L(
     'AERA выдаёт URL и одноразово показывает X-AERA-Token. Отправитель должен преобразовать событие в AERA Generic Event.',
