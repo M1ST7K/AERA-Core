@@ -108,6 +108,11 @@ export type ApiPreset = PresetBase & {
 /** Where a canonical event field comes from in the record the integration platform delivers. */
 export type WebhookEventMapping = {
   entityType: GenericEntityType
+  /**
+   * `trigger` starts the automation from a provider event; `action` is a provider read/report
+   * executed after a schedule trigger. Omitted keeps the legacy trigger behaviour.
+   */
+  sourceKind?: 'trigger' | 'action'
   /** The platform trigger/action to choose, e.g. "Updated opportunity" or "Get ad report". */
   trigger: Localized
   externalId: string
