@@ -43,7 +43,14 @@ export type MappingValidation = {
 type StatusMaps = MappingProfile['statusMaps']
 
 const XREF_FIELD = /^[a-z][a-z0-9_]{0,39}$/
-const MONEY_TYPES: readonly CanonicalType[] = ['opportunity', 'booking', 'order', 'payment']
+const MONEY_TYPES: readonly CanonicalType[] = [
+  'opportunity',
+  'booking',
+  'order',
+  'payment',
+  'ad_spend',
+]
+const AD_FIELDS = ['campaignId', 'campaignName', 'impressions', 'clicks', 'utm'] as const
 const STATUS_TYPES: readonly CanonicalType[] = ['lead', 'opportunity', 'booking', 'order']
 const RELATION_TARGET: Record<'customer' | 'lead' | 'outcome', (t: CanonicalType) => boolean> = {
   customer: (t) => t === 'customer',
@@ -109,6 +116,13 @@ export function validateMapping(
     if (map.status && !STATUS_TYPES.includes(type)) add(k, 'status', 'FIELD_NOT_ALLOWED_FOR_TYPE')
     if ((map.confirmed || map.refund) && type !== 'payment')
       add(k, map.confirmed ? 'confirmed' : 'refund', 'FIELD_NOT_ALLOWED_FOR_TYPE')
+    for (const field of AD_FIELDS)
+      if (map[field] && type !== 'ad_spend') add(k, field, 'FIELD_NOT_ALLOWED_FOR_TYPE')
+    if (type === 'ad_spend') {
+      if (!map.amount) add(k, 'amount', 'AMOUNT_REQUIRED')
+      if (!map.campaignId) add(k, 'campaignId', 'CAMPAIGN_REQUIRED')
+      if (!resource.createdAtPath) add(k, 'createdAtPath', 'DATE_REQUIRED')
+    }
     if (type === 'payment') {
       if (!map.amount) add(k, 'amount', 'AMOUNT_REQUIRED')
       if (!map.confirmed) add(k, 'confirmed', 'CONFIRMATION_RULE_REQUIRED')
@@ -150,8 +164,10 @@ export function validateMapping(
       if (invalid.includes('currency')) problems.push('INVALID_CURRENCY')
       if (invalid.includes('created_at') || invalid.includes('updated_at'))
         problems.push('UNPARSEABLE_TIMESTAMP')
+      if (invalid.includes('impressions') || invalid.includes('clicks'))
+        problems.push('INVALID_COUNTER')
       if (
-        type === 'payment' &&
+        (type === 'payment' || type === 'ad_spend') &&
         item.payload['amount_minor'] === undefined &&
         !invalid.includes('amount')
       )
@@ -182,6 +198,7 @@ export function validateMapping(
       DUPLICATE_EXTERNAL_ID: 'idPath',
       INVALID_AMOUNT_TYPE: 'amount',
       AMOUNT_MISSING: 'amount',
+      INVALID_COUNTER: 'impressions',
       CURRENCY_MISSING: 'currency',
       INVALID_CURRENCY: 'currency',
       UNPARSEABLE_TIMESTAMP: resource.createdAtPath ? 'createdAtPath' : 'updatedAtPath',

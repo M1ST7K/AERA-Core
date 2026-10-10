@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MVP_ENTITLEMENTS,
   assertCanAddBusinessConnection,
+  connectionKindFor,
   coverageLevel,
   defineCapabilities,
   pickAuthoritative,
@@ -120,5 +121,16 @@ describe('attribution classes and coverage', () => {
     expect(coverageLevel(0.79)).toBe('warning')
     expect(coverageLevel(0.49)).toBe('insufficient')
     expect(coverageLevel(null)).toBe('insufficient')
+  })
+})
+
+describe('connection kind (ADR-004, ADR-018)', () => {
+  it('a spend-only source is auxiliary; anything with business entities takes a slot', () => {
+    expect(connectionKindFor(defineCapabilities({ adSpend: true, polling: true }))).toBe(
+      'auxiliary',
+    )
+    expect(connectionKindFor(defineCapabilities({ adSpend: true, leads: true }))).toBe('business')
+    expect(connectionKindFor(defineCapabilities({ orders: true }))).toBe('business')
+    expect(connectionKindFor(defineCapabilities({}))).toBe('business')
   })
 })

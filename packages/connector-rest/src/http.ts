@@ -41,6 +41,10 @@ export type SafeRequest = {
   /** GET by default; POST carries a JSON body built from a validated template. */
   method?: 'GET' | 'POST'
   body?: string
+  /** Body encoding of a POST: JSON (default) or a form (OAuth token endpoints). */
+  contentType?: 'json' | 'form'
+  /** `text`: a 2xx body is returned as a string (bounded TSV reports), not parsed as JSON. */
+  responseType?: 'json' | 'text'
   /** Constructed server-side; callers never forward incoming request headers. */
   headers: Readonly<Record<string, string>>
   policy: EgressPolicy
@@ -109,7 +113,13 @@ function once(
       'accept-encoding': 'gzip, deflate',
       connection: 'close',
       ...(payload
-        ? { 'content-type': 'application/json', 'content-length': String(payload.length) }
+        ? {
+            'content-type':
+              input.contentType === 'form'
+                ? 'application/x-www-form-urlencoded'
+                : 'application/json',
+            'content-length': String(payload.length),
+          }
         : {}),
     },
     lookup: guardedLookup(allowlisted, input.policy, input.resolve ?? systemResolve),
@@ -197,7 +207,9 @@ export async function safeGetJson(input: SafeRequest): Promise<JsonResponse> {
     }
     const text = response.raw.toString('utf8')
     let body: unknown = null
-    if (response.status >= 200 && response.status < 300) {
+    if (response.status >= 200 && response.status < 300 && input.responseType === 'text') {
+      body = text.length === 0 ? null : text
+    } else if (response.status >= 200 && response.status < 300) {
       try {
         body = text.length === 0 ? null : JSON.parse(text)
       } catch {

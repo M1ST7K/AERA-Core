@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type {
+  AdSpendEntity,
   CanonicalType,
   IdentityMethod,
   Money,
@@ -73,7 +74,11 @@ type AttributesFor<T extends CanonicalType> = T extends 'customer'
         : T extends 'web_session'
           ? Pick<WebSessionEntity, 'utm' | 'clickIds'> &
               Partial<Pick<WebSessionEntity, 'landingPage' | 'referrer' | 'analyticsClientId'>>
-          : { displayLabel: string }
+          : T extends 'ad_spend'
+            ? { amount: Money; campaign: AdSpendEntity['campaign'] } & Partial<
+                Pick<AdSpendEntity, 'impressions' | 'clicks' | 'utm'>
+              >
+            : { displayLabel: string }
 
 type EnvelopeBase = {
   workspaceId: string

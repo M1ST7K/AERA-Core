@@ -36,6 +36,7 @@ import type {
   RestValidationDto,
 } from '@aera/contracts'
 import {
+  connectionKindFor,
   EntitlementError,
   isOutcomeBearing,
   type CanonicalRecord,
@@ -245,6 +246,8 @@ export async function activateRestSource(
         ...(deps.restTransport ? { transport: deps.restTransport } : {}),
         ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
       }),
+      // A spend-only ad platform is auxiliary and never takes a business slot (ADR-018).
+      kind: connectionKindFor(draft.capabilities),
       displayName: input.displayName,
       accountDescriptor: new URL(draft.config.baseUrl).host,
       category: input.category ?? 'custom_api',

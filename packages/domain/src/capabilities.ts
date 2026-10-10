@@ -16,6 +16,11 @@ export type ConnectorCapabilities = {
   locations: boolean
   /** Website sessions/touchpoints (tracking or analytics sources). */
   webSessions: boolean
+  /**
+   * Advertising cost per day and campaign from an ad platform. An auxiliary capability: a source
+   * that declares only this never takes a business slot (ADR-004, ADR-018).
+   */
+  adSpend: boolean
 
   expectedValue: boolean
   verifiedRevenue: boolean
@@ -48,6 +53,7 @@ export const NO_CAPABILITIES: ConnectorCapabilities = {
   staff: false,
   locations: false,
   webSessions: false,
+  adSpend: false,
   expectedValue: false,
   verifiedRevenue: false,
   webhooks: false,
@@ -80,6 +86,7 @@ export const CONNECTION_CATEGORIES = [
   'bookings',
   'inventory',
   'payments',
+  'advertising',
   'other',
   'custom_api',
   'file_import',

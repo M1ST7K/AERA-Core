@@ -28,7 +28,20 @@ const FIELD_KEYS = new Set([
   'confirmed',
   'refund',
   'crossReferences',
+  'campaignId',
+  'campaignName',
+  'impressions',
+  'clicks',
+  'utm',
 ])
+
+const pathOrFixed = (v: unknown): { path: string } | { fixed: string } | undefined => {
+  if (!isRecord(v)) return undefined
+  const fixed = text(v['fixed'], 128)
+  if (fixed && v['path'] === undefined) return { fixed }
+  const path = text(v['path'])
+  return path && v['fixed'] === undefined ? { path } : undefined
+}
 
 function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): EntityFieldMap {
   const map: EntityFieldMap = {}
@@ -47,7 +60,8 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
     const a = raw['amount']
     const path = pathOf(a, 'amount')
     const unit = isRecord(a) ? a['unit'] : undefined
-    if (unit !== 'major' && unit !== 'minor') errors[`${prefix}.amount.unit`] = 'INVALID'
+    if (unit !== 'major' && unit !== 'minor' && unit !== 'micro')
+      errors[`${prefix}.amount.unit`] = 'INVALID'
     else if (path) map.amount = { path, unit }
   }
   if (raw['currency'] !== undefined) {
@@ -59,7 +73,7 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
       if (path) map.currency = { path }
     }
   }
-  for (const field of ['status', 'label'] as const)
+  for (const field of ['status', 'label', 'campaignName', 'impressions', 'clicks'] as const)
     if (raw[field] !== undefined) {
       const path = pathOf(raw[field], field)
       if (path) map[field] = { path }
@@ -97,6 +111,26 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
     const list = isRecord(r) ? values(r['values']) : undefined
     if (!list) errors[`${prefix}.refund.values`] = 'REQUIRED'
     else if (path) map.refund = { path, values: list }
+  }
+  if (raw['campaignId'] !== undefined) {
+    const value = pathOrFixed(raw['campaignId'])
+    if (!value) errors[`${prefix}.campaignId`] = 'INVALID'
+    else map.campaignId = value
+  }
+  if (raw['utm'] !== undefined) {
+    const utm = raw['utm']
+    if (!isRecord(utm)) errors[`${prefix}.utm`] = 'INVALID'
+    else {
+      const parsed: NonNullable<EntityFieldMap['utm']> = {}
+      for (const [key, rule] of Object.entries(utm)) {
+        const value = pathOrFixed(rule)
+        if (key !== 'source' && key !== 'medium' && key !== 'campaign')
+          errors[`${prefix}.utm.${key}`] = 'UNKNOWN_FIELD'
+        else if (!value) errors[`${prefix}.utm.${key}`] = 'INVALID'
+        else parsed[key] = value
+      }
+      map.utm = parsed
+    }
   }
   if (raw['crossReferences'] !== undefined) {
     const list = raw['crossReferences']

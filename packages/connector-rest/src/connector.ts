@@ -36,7 +36,7 @@ import {
   type RestResource,
 } from './config'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from './egress'
-import { extractRecord, fieldMapFor } from './extract'
+import { extractRecord, fieldMapFor, parseTsv } from './extract'
 import { RestHttpError, safeGetJson, type JsonResponse, type SafeRequest } from './http'
 import { readPath, scalarString } from './paths'
 import { formatInstant, renderTemplate, SECRET_FIELDS } from './template'
@@ -49,7 +49,7 @@ export const MAX_RECORDS_PER_RESOURCE_SCAN = 10_000
 const MAX_WATERMARK_IDS = 200
 
 type Watermark = { at: string; ids: string[] }
-type PageState = { page?: number; offset?: number; cursor?: string }
+type PageState = { page?: number; offset?: number; cursor?: string; day?: string }
 
 type ScanState = {
   v: 1
@@ -182,6 +182,26 @@ export const oauthContextOf = (ctx: ConnectorContext): RestOAuthContext => ({
 export type PageResult = { records: unknown[]; response: JsonResponse; next: PageState | null }
 
 const DAY_MS = 86_400_000
+/** Ad platforms restate recent days; a completed ad report scan re-reads this many days next time. */
+export const AD_SPEND_RESTATEMENT_DAYS = 7
+/** Rows of one TSV report response (the whole report arrives in one response). */
+export const MAX_TSV_ROWS = MAX_RECORDS_PER_RESOURCE_SCAN
+
+const nextDay = (day: string) =>
+  new Date(Date.parse(`${day}T00:00:00.000Z`) + DAY_MS).toISOString().slice(0, 10)
+
+/** First and last calendar day of a `daily` window, in the configured offset. */
+export function dailyBounds(
+  resource: RestResource,
+  since: string | undefined,
+  now: Date,
+  timezone?: string,
+) {
+  const window = syncWindow(resource, since, now)
+  const last = formatInstant(window.now, 'date', timezone)
+  const first = window.since ? formatInstant(window.since, 'date', timezone) : last
+  return { first: first > last ? last : first, last }
+}
 
 /** The request window: since is clamped to the provider's maximum look-back. */
 export function syncWindow(resource: RestResource, since: string | undefined, now: Date) {
@@ -282,10 +302,18 @@ export function createRestClient(options: RestConnectorOptions) {
     }
     const url = new URL(client.tokenUrl)
     const json = client.tokenRequest === 'json'
-    if (!json) for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
+    const form = client.tokenRequest === 'form'
+    if (!json && !form) for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
     const response = await call({
       url,
       ...(json ? { method: 'POST' as const, body: JSON.stringify(params) } : {}),
+      ...(form
+        ? {
+            method: 'POST' as const,
+            contentType: 'form' as const,
+            body: new URLSearchParams(params).toString(),
+          }
+        : {}),
       headers: {
         accept: 'application/json',
         'user-agent': `AERA-REST-Connector/${REST_CONNECTOR_VERSION}`,
@@ -295,7 +323,7 @@ export function createRestClient(options: RestConnectorOptions) {
     if (response.status >= 500 || response.status === 429) throw httpStatusError(response)
     if (response.status !== 200)
       throw new ConnectorError('VALIDATION_FAILED', `Token endpoint HTTP ${response.status}`)
-    return tokensFromResponse(response.body, clock())
+    return tokensFromResponse(response.body, clock(), refreshToken)
   }
 
   /** A usable OAuth access token; refreshed (once, serialised, persisted first) when stale. */
@@ -337,6 +365,13 @@ export function createRestClient(options: RestConnectorOptions) {
       since: window.since ? formatInstant(window.since, format, config.timezone) : '',
       now: formatInstant(window.now, format, config.timezone),
     }
+    if (resource.window === 'daily') {
+      // One day per request: both ends of the window are that day.
+      const day = page?.day ?? dailyBounds(resource, since, now, config.timezone).first
+      const at = `${day}T00:00:00.000Z`
+      rendered.since = formatInstant(at, format)
+      rendered.now = formatInstant(at, format)
+    }
     const url = resourceUrl(config, resource, {
       ...(auth.kind === 'path_secret' ? { pathSecret: credentials['token'] ?? '' } : {}),
       window: rendered,
@@ -349,7 +384,7 @@ export function createRestClient(options: RestConnectorOptions) {
     else if (p.kind === 'cursor') paging['cursor'] = page?.cursor ?? p.firstCursor
     const inQuery = p.kind !== 'none' && !('in' in p && p.in === 'body')
     // The sync window is set first so a cursor sharing its parameter name takes precedence.
-    if (window.since && resource.updatedSinceParam)
+    if ((window.since || resource.window === 'daily') && resource.updatedSinceParam)
       url.searchParams.set(resource.updatedSinceParam, rendered.since)
     if (inQuery) {
       if (p.kind === 'page') {
@@ -395,10 +430,13 @@ export function createRestClient(options: RestConnectorOptions) {
           target.searchParams.set(auth.paramName, oauthToken)
         }
       } else token = await accessToken(credentials, resource.timeoutMs, refresh)
+      const clientHeaders =
+        auth.kind === 'oauth2' ? (options.oauthClients?.[auth.client]?.headers ?? {}) : {}
       return call({
         url: target,
         ...(resource.method === 'POST' ? { method: 'POST' as const, body: body ?? '{}' } : {}),
-        headers: headersFor(credentials, token),
+        ...(resource.responseFormat === 'tsv' ? { responseType: 'text' as const } : {}),
+        headers: { ...headersFor(credentials, token), ...clientHeaders },
         timeoutMs: resource.timeoutMs,
       })
     }
@@ -410,6 +448,14 @@ export function createRestClient(options: RestConnectorOptions) {
     )
       response = await attempt(true)
     if (response.status < 200 || response.status >= 300) throw httpStatusError(response)
+    if (resource.retryOn?.statuses.includes(response.status)) {
+      // The provider is still building the report: not data, ask again after the hinted delay.
+      const hint = Number(response.headers[resource.retryOn.header ?? 'retry-after'])
+      throw new ConnectorError('RATE_LIMITED', 'The provider is still preparing the report', {
+        retryAfterSeconds:
+          Number.isFinite(hint) && hint > 0 ? Math.min(3_600, Math.ceil(hint)) : 60,
+      })
+    }
     return response
   }
 
@@ -417,19 +463,28 @@ export function createRestClient(options: RestConnectorOptions) {
     resource: RestResource,
     response: JsonResponse,
     page: PageState | null,
+    lastDay?: string,
   ): PageResult {
+    const tsv = resource.responseFormat === 'tsv'
+    if (tsv && response.body !== null && typeof response.body !== 'string')
+      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'The report is not tab-separated text')
     // 204 No Content (or an empty body) is an empty page, not a schema change.
     const root =
       response.status === 204 || response.body === null
         ? []
-        : readPath(response.body, resource.responseRoot)
+        : tsv
+          ? parseTsv(response.body as string, MAX_TSV_ROWS)
+          : readPath(response.body, resource.responseRoot)
     if (!Array.isArray(root))
       throw new ConnectorError(
         'PROVIDER_SCHEMA_CHANGED',
         `No record array at "${resource.responseRoot || '(body)'}"`,
       )
     const p = resource.pagination
-    const fetched = root.slice(0, resource.pageSize * 2)
+    const day = resource.window === 'daily' ? page?.day : undefined
+    const fetched = (tsv ? root : root.slice(0, resource.pageSize * 2)).map((r: unknown) =>
+      day && r && typeof r === 'object' && !Array.isArray(r) ? { ...r, _day: day } : r,
+    )
     const filter = resource.recordFilter
     const records = filter
       ? fetched.filter((r) => {
@@ -456,6 +511,10 @@ export function createRestClient(options: RestConnectorOptions) {
       )
         next = { cursor }
     }
+    if (day) {
+      if (next) next = { ...next, day }
+      else if (lastDay && day < lastDay) next = { day: nextDay(day) }
+    }
     return { records, response, next }
   }
 
@@ -467,7 +526,21 @@ export function createRestClient(options: RestConnectorOptions) {
     now?: Date,
     oauth?: RestOAuthContext,
   ): Promise<PageResult> {
-    return pageFrom(resource, await request(resource, credentials, page, since, now, oauth), page)
+    if (resource.window !== 'daily')
+      return pageFrom(resource, await request(resource, credentials, page, since, now, oauth), page)
+    const bounds = dailyBounds(
+      resource,
+      since,
+      now ?? options.now?.() ?? new Date(),
+      config.timezone,
+    )
+    const current = { ...(page ?? {}), day: page?.day ?? bounds.first }
+    return pageFrom(
+      resource,
+      await request(resource, credentials, current, since, now, oauth),
+      current,
+      bounds.last,
+    )
   }
 
   return { request, pageFrom, fetchPage, headersFor }
@@ -558,6 +631,12 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
       if (limitReached) warnings.add('RECORD_LIMIT_REACHED')
       if (next && !limitReached) state.page = next
       else {
+        if (!pending.at && resource.entityType === 'ad_spend') {
+          // Report rows carry no change time: the next scan re-reads the recent days, which
+          // ad platforms still restate, instead of the whole history.
+          const restate = ctx.now().getTime() - AD_SPEND_RESTATEMENT_DAYS * DAY_MS
+          pending.at = new Date(restate).toISOString()
+        }
         if (pending.at) state.hw[resource.key] = pending
         delete state.pending[resource.key]
         state.r += 1
@@ -711,6 +790,32 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
                     : 'payment_recorded',
               relations: { ...(customer ? { customer } : {}), ...(outcome ? { outcome } : {}) },
               crossReferences,
+              presentFields,
+            }),
+          ]
+        }
+        case 'ad_spend': {
+          const campaign = typeof payload['campaign_id'] === 'string' ? payload['campaign_id'] : ''
+          if (!money || !campaign || money.amountMinor < 0)
+            throw new ConnectorError('MAPPING_INVALID', 'Ad spend row has no cost or campaign')
+          const name = typeof payload['campaign_name'] === 'string' ? payload['campaign_name'] : ''
+          const utm = Object.fromEntries(
+            (['source', 'medium', 'campaign'] as const)
+              .filter((k) => typeof payload[`utm_${k}`] === 'string')
+              .map((k) => [k, payload[`utm_${k}`] as string]),
+          )
+          const counter = (key: string) =>
+            typeof payload[key] === 'number' ? { [key]: payload[key] as number } : {}
+          return [
+            buildEnvelope(envelope, {
+              canonicalType: 'ad_spend',
+              attributes: {
+                amount: money,
+                campaign: { id: campaign, ...(name ? { name } : {}) },
+                ...counter('impressions'),
+                ...counter('clicks'),
+                ...(Object.keys(utm).length ? { utm } : {}),
+              },
               presentFields,
             }),
           ]

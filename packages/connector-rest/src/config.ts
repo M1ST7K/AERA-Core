@@ -25,6 +25,7 @@ export const REST_ENTITY_TYPES = [
   'product_or_service',
   'staff_member',
   'location',
+  'ad_spend',
 ] as const satisfies readonly CanonicalType[]
 export type RestEntityType = (typeof REST_ENTITY_TYPES)[number]
 
@@ -131,6 +132,26 @@ export type RestResource = {
   recordFilter?: { path: string; values: string[] }
   /** How record timestamps are written: ISO-8601/Unix/RFC 2822 (default) or day-first. */
   timestampFormat?: 'iso' | 'dmy'
+  /**
+   * Further paths joined to `idPath` with ':' to form the external id, for report rows that are
+   * unique only per combination (e.g. day and campaign).
+   */
+  idSuffixPaths?: string[]
+  /**
+   * `tsv`: the response is tab-separated text whose first line names the columns; each row becomes
+   * a record keyed by column name. Bounded like JSON responses.
+   */
+  responseFormat?: 'json' | 'tsv'
+  /**
+   * Statuses (2xx) meaning "the report is still being prepared, ask again later": reported as a
+   * rate limit with the delay from `header` (seconds), never as data.
+   */
+  retryOn?: { statuses: number[]; header?: string }
+  /**
+   * `daily`: the sync window is read one day at a time (`{{since}}` and `{{now}}` are both that
+   * day) for APIs that return totals per requested period; each record gets `_day` (YYYY-MM-DD).
+   */
+  window?: 'daily'
 }
 
 export type RestConfig = {
@@ -151,6 +172,8 @@ const MAX_STATIC_HEADERS = 10
 const MAX_QUERY_PARAMS = 10
 
 const KEY = /^[a-z][a-z0-9_]{0,39}$/
+/** Catalog template ids (`config.template`): also hyphenated, e.g. `yandex-direct`. */
+const TEMPLATE_ID = /^[a-z0-9][a-z0-9_-]{0,47}$/
 const HEADER_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/
 const PARAM = /^[A-Za-z0-9_.[\]$<>:-]{1,64}$/
 const PATH_SECRET = /^[A-Za-z0-9_-]{1,128}(?:\/[A-Za-z0-9_-]{1,128}){0,3}$/
@@ -576,6 +599,43 @@ export function parseResource(
   const timestampFormat = raw['timestampFormat']
   if (timestampFormat !== undefined && timestampFormat !== 'iso' && timestampFormat !== 'dmy')
     errors[`${prefix}.timestampFormat`] = 'UNSUPPORTED'
+  const suffixes = raw['idSuffixPaths']
+  if (
+    suffixes !== undefined &&
+    !(
+      Array.isArray(suffixes) &&
+      suffixes.length > 0 &&
+      suffixes.length <= 3 &&
+      suffixes.every((p) => typeof p === 'string' && isValidPath(p))
+    )
+  )
+    errors[`${prefix}.idSuffixPaths`] = 'INVALID_PATH'
+  const responseFormat = raw['responseFormat']
+  if (responseFormat !== undefined && responseFormat !== 'json' && responseFormat !== 'tsv')
+    errors[`${prefix}.responseFormat`] = 'UNSUPPORTED'
+  let retryOn: RestResource['retryOn']
+  if (raw['retryOn'] !== undefined) {
+    const r = raw['retryOn']
+    const statuses = isRecord(r) ? r['statuses'] : undefined
+    const header = isRecord(r) ? r['header'] : undefined
+    if (
+      !Array.isArray(statuses) ||
+      statuses.length === 0 ||
+      statuses.length > 3 ||
+      !statuses.every((v) => Number.isInteger(v) && v >= 201 && v <= 299) ||
+      (header !== undefined && !(typeof header === 'string' && HEADER_NAME.test(header)))
+    )
+      errors[`${prefix}.retryOn`] = 'INVALID'
+    else
+      retryOn = {
+        statuses: statuses as number[],
+        ...(typeof header === 'string' ? { header: header.toLowerCase() } : {}),
+      }
+  }
+  const window = raw['window']
+  if (window !== undefined && window !== 'daily') errors[`${prefix}.window`] = 'UNSUPPORTED'
+  if (window === 'daily' && !(typeof lookback === 'number' && lookback <= 400))
+    errors[`${prefix}.maxLookbackDays`] = 'REQUIRED'
   if (Object.keys(errors).length > before) return undefined
   const resource: RestResource = {
     key: key!,
@@ -596,6 +656,10 @@ export function parseResource(
     ...(typeof lookback === 'number' ? { maxLookbackDays: lookback } : {}),
     ...(recordFilter ? { recordFilter } : {}),
     ...(timestampFormat === 'dmy' ? { timestampFormat: 'dmy' as const } : {}),
+    ...(Array.isArray(suffixes) ? { idSuffixPaths: suffixes as string[] } : {}),
+    ...(responseFormat === 'tsv' ? { responseFormat: 'tsv' as const } : {}),
+    ...(retryOn ? { retryOn } : {}),
+    ...(window === 'daily' ? { window: 'daily' as const } : {}),
   }
   return resource
 }
@@ -636,7 +700,7 @@ export function parseRestConfig(raw: unknown): ParseResult<RestConfig> {
   if (timezone !== undefined && !(typeof timezone === 'string' && isValidOffset(timezone)))
     errors['timezone'] = 'INVALID'
   const template = raw['template']
-  if (template !== undefined && !(typeof template === 'string' && KEY.test(template)))
+  if (template !== undefined && !(typeof template === 'string' && TEMPLATE_ID.test(template)))
     errors['template'] = 'INVALID'
   if (Object.keys(errors).length > 0) return { ok: false, errors }
   return {

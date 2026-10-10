@@ -212,7 +212,7 @@ export type RestConnectionDto = {
 
 export type FieldRuleDto = { path: string }
 export type EntityFieldMapDto = {
-  amount?: { path: string; unit: 'major' | 'minor' }
+  amount?: { path: string; unit: 'major' | 'minor' | 'micro' }
   currency?: { path: string } | { fixed: string }
   status?: FieldRuleDto
   label?: FieldRuleDto
@@ -220,6 +220,12 @@ export type EntityFieldMapDto = {
   confirmed?: { always: true } | { path: string; values: string[] }
   refund?: { path: string; values: string[] }
   crossReferences?: Array<{ field: string; path: string }>
+  /** Ad spend resources only (ADR-018). */
+  campaignId?: { path: string } | { fixed: string }
+  campaignName?: FieldRuleDto
+  impressions?: FieldRuleDto
+  clicks?: FieldRuleDto
+  utm?: Partial<Record<'source' | 'medium' | 'campaign', { path: string } | { fixed: string }>>
 }
 export type StatusMapsDto = Partial<Record<string, Record<string, OutcomeState>>>
 

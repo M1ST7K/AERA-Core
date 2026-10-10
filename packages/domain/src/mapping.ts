@@ -34,7 +34,8 @@ export type RequiredFieldRule = {
 /** A dot path into a provider record, e.g. `totals.amount` or `lines[0].sku`. */
 export type FieldPath = string
 
-export type MoneyUnit = 'major' | 'minor'
+/** `micro` is millionths of the major unit (some ad platforms report cost so). */
+export type MoneyUnit = 'major' | 'minor' | 'micro'
 
 /**
  * Deterministic field rules: every value is read from an explicit path. There are no
@@ -53,6 +54,16 @@ export type EntityFieldMap = {
   refund?: { path: FieldPath; values: string[] }
   /** Values pointing into another connection, resolved by workspace link rules. */
   crossReferences?: Array<{ field: string; path: FieldPath }>
+  /** Ad spend only: the platform campaign (`amount` is the cost). */
+  campaignId?: { path: FieldPath } | { fixed: string }
+  campaignName?: { path: FieldPath }
+  impressions?: { path: FieldPath }
+  clicks?: { path: FieldPath }
+  /**
+   * Ad spend only: the UTM values the campaign's links carry, declared by the customer (a path,
+   * e.g. the campaign id when links use the platform's campaign-id macro, or a fixed value).
+   */
+  utm?: Partial<Record<'source' | 'medium' | 'campaign', { path: FieldPath } | { fixed: string }>>
 }
 
 /** Canonical states a native status of each type may be mapped to. */

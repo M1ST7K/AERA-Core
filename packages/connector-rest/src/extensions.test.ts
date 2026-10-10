@@ -551,3 +551,269 @@ describe('oauth2 authentication', () => {
     expect(v.get()['refreshToken']).toBe('r2')
   })
 })
+
+describe('ad spend reports (ADR-018)', () => {
+  type Raw = { url: URL; method: string; body: string | undefined; headers: Record<string, string> }
+  function rawTransport(
+    handler: (req: Raw) => { status?: number; body: unknown; headers?: Record<string, string> },
+  ) {
+    const seen: Raw[] = []
+    const transport: RestTransport = async (request) => {
+      const req: Raw = {
+        url: request.url,
+        method: request.method ?? 'GET',
+        body: request.body,
+        headers: { ...request.headers },
+      }
+      seen.push(req)
+      const { status = 200, body, headers = {} } = handler(req)
+      // Mirrors safeGetJson: text responses stay strings.
+      return { status, headers, body, bytes: 0, durationMs: 1 }
+    }
+    return { seen, transport }
+  }
+  const spendMap = {
+    rows: {
+      amount: { path: 'Cost', unit: 'major' as const },
+      currency: { fixed: 'RUB' },
+      campaignId: { path: 'CampaignId' },
+      campaignName: { path: 'CampaignName' },
+      impressions: { path: 'Impressions' },
+      clicks: { path: 'Clicks' },
+      utm: { campaign: { path: 'CampaignId' }, source: { fixed: 'yandex' } },
+    },
+  }
+  const ctx = (mapping: Record<string, unknown>) =>
+    ({
+      workspaceId: 'ws',
+      connectionId: 'c',
+      credentials: { token: 't' },
+      mapping: { version: 1, fieldMaps: mapping, statusMaps: {} },
+      historyFrom: '2026-09-28T00:00:00.000Z',
+      now: () => NOW,
+    }) as never
+
+  it('parses a TSV report into day × campaign rows with composite ids', async () => {
+    const cfg = config({
+      auth: { kind: 'bearer' },
+      resources: [
+        resource({
+          key: 'rows',
+          entityType: 'ad_spend',
+          path: '/reports',
+          responseFormat: 'tsv',
+          idPath: 'Date',
+          idSuffixPaths: ['CampaignId'],
+          createdAtPath: 'Date',
+          retryOn: { statuses: [201, 202], header: 'retryIn' },
+        }),
+      ],
+    })
+    const tsv =
+      'Date\tCampaignId\tCampaignName\tImpressions\tClicks\tCost\n' +
+      '2026-09-29\t10002\tПоиск\t1200\t6\t90.20\n' +
+      '2026-09-29\t10007\tРСЯ\t30000\t397\t1496.50\n'
+    const { transport } = rawTransport(() => ({ body: tsv }))
+    const connector = createRestConnector({ config: cfg, transport })
+    const batch = await connector.runIncrementalSync(ctx(spendMap), null)
+    expect(batch.events.map((e) => e.providerEntityId)).toEqual([
+      '2026-09-29:10002',
+      '2026-09-29:10007',
+    ])
+    const [first] = await connector.normalize({
+      envelope: { providerEntityType: 'rows', providerEntityId: '2026-09-29:10007' } as never,
+      payload: batch.events[1]!.payload,
+    })
+    expect(first).toMatchObject({
+      canonicalType: 'ad_spend',
+      attributes: {
+        amount: { amountMinor: 149_650, currency: 'RUB' },
+        campaign: { id: '10007', name: 'РСЯ' },
+        impressions: 30000,
+        clicks: 397,
+        utm: { campaign: '10007', source: 'yandex' },
+      },
+    })
+    expect(connector.capabilities.adSpend).toBe(true)
+  })
+
+  it('reports a report that is still being built as a rate limit with the hinted delay', async () => {
+    const cfg = config({
+      auth: { kind: 'bearer' },
+      resources: [
+        resource({
+          key: 'rows',
+          entityType: 'ad_spend',
+          responseFormat: 'tsv',
+          createdAtPath: 'Date',
+          retryOn: { statuses: [201, 202], header: 'retryIn' },
+        }),
+      ],
+    })
+    const { transport } = rawTransport(() => ({
+      status: 201,
+      body: null,
+      headers: { retryin: '30' },
+    }))
+    await expect(
+      createRestClient({ config: cfg, transport }).fetchPage(
+        cfg.resources[0]!,
+        { token: 't' },
+        null,
+      ),
+    ).rejects.toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: 30 })
+  })
+
+  it('rejects malformed TSV instead of guessing', async () => {
+    const cfg = config({
+      auth: { kind: 'bearer' },
+      resources: [
+        resource({ entityType: 'ad_spend', responseFormat: 'tsv', createdAtPath: 'Date' }),
+      ],
+    })
+    const { transport } = rawTransport(() => ({ body: 'Date\tCost\n2026-09-29\n' }))
+    await expect(
+      createRestClient({ config: cfg, transport }).fetchPage(
+        cfg.resources[0]!,
+        { token: 't' },
+        null,
+      ),
+    ).rejects.toMatchObject({ code: 'PROVIDER_SCHEMA_CHANGED' })
+  })
+
+  it('reads a daily window one day per request and stamps each record with its day', async () => {
+    const cfg = config({
+      auth: { kind: 'bearer' },
+      resources: [
+        resource({
+          key: 'rows',
+          entityType: 'ad_spend',
+          path: '/stats',
+          query: { date_to: '{{now}}' },
+          updatedSinceParam: 'date_from',
+          dateFormat: 'date',
+          window: 'daily',
+          maxLookbackDays: 365,
+          responseRoot: 'items',
+          idPath: 'id',
+          idSuffixPaths: ['_day'],
+          createdAtPath: '_day',
+        }),
+      ],
+    })
+    const { seen, transport } = rawTransport(() => ({
+      body: { items: [{ id: 7, total: { base: { spent: '10.50' } } }] },
+    }))
+    const connector = createRestConnector({ config: cfg, transport })
+    const map = {
+      rows: {
+        amount: { path: 'total.base.spent', unit: 'major' as const },
+        currency: { fixed: 'RUB' },
+        campaignId: { path: 'id' },
+      },
+    }
+    const events = []
+    let cursor: string | null = null
+    for (let i = 0; i < 10; i += 1) {
+      const next = await connector.runIncrementalSync(ctx(map), cursor)
+      events.push(...next.events)
+      cursor = next.nextCursor
+      if (!next.hasMore) break
+    }
+    expect(
+      seen.map((r) => [r.url.searchParams.get('date_from'), r.url.searchParams.get('date_to')]),
+    ).toEqual([
+      ['2026-09-28', '2026-09-28'],
+      ['2026-09-29', '2026-09-29'],
+      ['2026-09-30', '2026-09-30'],
+      ['2026-10-01', '2026-10-01'],
+    ])
+    expect(events.map((e) => [e.providerEntityId, e.occurredAt])).toEqual([
+      ['7:2026-09-28', '2026-09-28T00:00:00.000Z'],
+      ['7:2026-09-29', '2026-09-29T00:00:00.000Z'],
+      ['7:2026-09-30', '2026-09-30T00:00:00.000Z'],
+      ['7:2026-10-01', '2026-10-01T00:00:00.000Z'],
+    ])
+    // The next scan restates only the recent days.
+    const state = JSON.parse(cursor!) as { hw: Record<string, { at: string }> }
+    expect(state.hw['rows']!.at).toBe('2026-09-24T12:00:00.000Z')
+  })
+
+  it('validates ad spend mappings: cost, campaign and date are required; ad fields stay on ad rows', async () => {
+    const { validateMapping } = await import('./mapping')
+    const cfg = config({
+      auth: { kind: 'bearer' },
+      resources: [
+        resource({ key: 'rows', entityType: 'ad_spend' }),
+        resource({ key: 'orders', path: '/o' }),
+      ],
+    })
+    const result = validateMapping(
+      cfg,
+      { rows: { currency: { fixed: 'RUB' } }, orders: { clicks: { path: 'clicks' } } },
+      {},
+      {},
+    )
+    expect(result.issues.filter((i) => i.severity === 'error').map((i) => i.code)).toEqual(
+      expect.arrayContaining([
+        'AMOUNT_REQUIRED',
+        'CAMPAIGN_REQUIRED',
+        'DATE_REQUIRED',
+        'FIELD_NOT_ALLOWED_FOR_TYPE',
+      ]),
+    )
+  })
+
+  it('converts micros to minor units exactly', async () => {
+    const { toMinorUnits } = await import('@aera/connector-sdk')
+    expect(toMinorUnits('1234560000', 'micro', 'USD')).toBe(123_456)
+    expect(toMinorUnits(5_000, 'micro', 'RUB')).toBe(1)
+    expect(toMinorUnits('0', 'micro', 'RUB')).toBe(0)
+    expect(toMinorUnits('1.5', 'micro', 'RUB')).toBeUndefined()
+  })
+
+  it('refreshes over a form POST, keeps a non-rotated refresh token and adds client headers', async () => {
+    const cfg = config({ auth: { kind: 'oauth2', client: 'ads' }, resources: [resource()] })
+    const { seen, transport } = rawTransport((req) =>
+      req.url.host === 'oauth.example'
+        ? { body: { access_token: 'a2', expires_in: 3600 } }
+        : { body: [{ id: 1 }] },
+    )
+    let stored: Record<string, string> = {
+      accessToken: 'a1',
+      refreshToken: 'keep-me',
+      expiresAt: new Date(Date.now() - 1_000).toISOString(),
+    }
+    const client = createRestClient({
+      config: cfg,
+      transport,
+      oauthClients: {
+        ads: {
+          clientId: 'cid',
+          clientSecret: 'cs',
+          redirectUri: 'https://aera.example/cb',
+          tokenUrl: 'https://oauth.example/token',
+          tokenRequest: 'form',
+          headers: { 'developer-token': 'dev' },
+        },
+      },
+    })
+    await client.fetchPage(cfg.resources[0]!, stored, null, undefined, undefined, {
+      key: 'ws:ads',
+      store: {
+        load: async () => stored,
+        save: async (c) => {
+          stored = { ...c }
+        },
+      },
+    })
+    const refresh = seen.find((r) => r.url.host === 'oauth.example')!
+    expect(refresh.method).toBe('POST')
+    expect(new URLSearchParams(refresh.body).get('grant_type')).toBe('refresh_token')
+    expect(refresh.url.search).toBe('')
+    expect(stored).toMatchObject({ accessToken: 'a2', refreshToken: 'keep-me' })
+    const page = seen.find((r) => r.url.host === 'api.example.com')!
+    expect(page.headers['authorization']).toBe('Bearer a2')
+    expect(page.headers['developer-token']).toBe('dev')
+  })
+})

@@ -23,6 +23,7 @@ export type CanonicalRecord = {
     displayLabel?: string
     expectedValue?: Money
     direction?: PaymentDirection
+    /** Payment amount, or the cost of an `ad_spend` record (never revenue there). */
     amount?: Money
     confirmed?: boolean
     utm?: Partial<Record<'source' | 'medium' | 'campaign' | 'content' | 'term', string>>
@@ -30,6 +31,10 @@ export type CanonicalRecord = {
     landingPage?: string
     referrer?: string
     analyticsClientId?: string
+    /** `ad_spend` only: the platform campaign and delivery counters. */
+    campaign?: { id: string; name?: string }
+    impressions?: number
+    clicks?: number
   }
   relations: Partial<Record<RecordRelationRole, ProviderRef>>
   identifiers: Array<{ method: IdentityMethod; value: string }>

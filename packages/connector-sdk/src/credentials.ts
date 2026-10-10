@@ -48,8 +48,13 @@ export type OAuthClientConfig = {
   redirectUri: string
   /** Fixed token endpoint for providers with one authorization server (absolute HTTPS URL). */
   tokenUrl?: string
-  /** How a refresh request is sent: query string of a GET, or a JSON POST body. */
-  tokenRequest?: 'query' | 'json'
+  /** How a refresh request is sent: query string of a GET, a JSON POST body or a form POST. */
+  tokenRequest?: 'query' | 'json' | 'form'
+  /**
+   * Server-configured headers every API request of this client carries (e.g. a developer
+   * token). Never part of a stored or user-supplied configuration.
+   */
+  headers?: Readonly<Record<string, string>>
 }
 
 export type OAuthClients = Readonly<Record<string, OAuthClientConfig>>

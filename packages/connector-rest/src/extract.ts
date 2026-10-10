@@ -1,3 +1,4 @@
+import { ConnectorError } from '@aera/connector-sdk'
 import type { EntityFieldMap, MappingProfile } from '@aera/domain'
 import type { RestResource } from './config'
 import { normalizeCurrency, toMinorUnits } from './money'
@@ -70,7 +71,13 @@ export function extractRecord(
 ): Extracted {
   const payload: Record<string, unknown> = {}
   const invalid: string[] = []
-  const id = scalarString(readPath(record, resource.idPath))
+  const head = scalarString(readPath(record, resource.idPath))
+  const parts = [
+    head,
+    ...(resource.idSuffixPaths ?? []).map((p) => scalarString(readPath(record, p))),
+  ]
+  // A composite id needs every part; a missing one leaves the record without an id.
+  const id = parts.every((p) => p !== undefined) ? parts.join(':') : undefined
 
   const tsOptions = {
     ...(timezone ? { timezone } : {}),
@@ -133,6 +140,31 @@ export function extractRecord(
       ? 'refund'
       : 'incoming'
   }
+  const read = (rule: { path: string } | { fixed: string }) =>
+    'fixed' in rule ? rule.fixed : scalarString(readPath(record, rule.path))
+  if (map.campaignId) {
+    const campaign = read(map.campaignId)
+    if (campaign !== undefined) payload['campaign_id'] = campaign.slice(0, 128)
+  }
+  if (map.campaignName) {
+    const name = scalarString(readPath(record, map.campaignName.path))
+    if (name !== undefined) payload['campaign_name'] = name.slice(0, 120)
+  }
+  for (const counter of ['impressions', 'clicks'] as const) {
+    const rule = map[counter]
+    if (!rule) continue
+    const raw = readPath(record, rule.path)
+    if (raw === undefined || raw === null || raw === '') continue
+    const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim()) : NaN
+    if (Number.isSafeInteger(n) && n >= 0) payload[counter] = n
+    else invalid.push(counter)
+  }
+  for (const [key, rule] of Object.entries(map.utm ?? {}) as Array<
+    [string, { path: string } | { fixed: string }]
+  >) {
+    const value = read(rule)
+    if (value !== undefined) payload[`utm_${key}`] = value.slice(0, 128)
+  }
   for (const xref of map.crossReferences ?? []) {
     const value = scalarString(readPath(record, xref.path))
     if (value !== undefined) payload[`xref.${xref.field}`] = value
@@ -151,4 +183,29 @@ export function fieldMapFor(
   resourceKey: string,
 ): EntityFieldMap | undefined {
   return mapping?.fieldMaps?.[resourceKey]
+}
+
+const MAX_TSV_COLUMNS = 64
+
+/**
+ * Tab-separated report text -> records keyed by the header row's column names. Bounded in rows
+ * and columns; a row whose cell count differs from the header is a schema change, not data.
+ */
+export function parseTsv(text: string, maxRows: number): Array<Record<string, string>> {
+  const lines = text.split(/\r?\n/).filter((line) => line.length > 0)
+  const header = lines.shift()?.split('\t') ?? []
+  if (
+    header.length === 0 ||
+    header.length > MAX_TSV_COLUMNS ||
+    new Set(header).size !== header.length
+  )
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'The report has no usable header row')
+  if (lines.length > maxRows)
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'The report has more rows than allowed')
+  return lines.map((line) => {
+    const cells = line.split('\t')
+    if (cells.length !== header.length)
+      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'A report row does not match the header')
+    return Object.fromEntries(header.map((name, i) => [name, cells[i]!]))
+  })
 }

@@ -217,6 +217,15 @@ export function toMinorUnits(
     text = value.trim().replace(/\s/g, '')
   } else return undefined
   if (!DECIMAL.test(text)) return undefined
+  if (unit === 'micro') {
+    // Millionths of the major unit: shift the decimal point six places, then read as major.
+    const negative = text.startsWith('-')
+    const [whole, fraction = ''] = text.replace('-', '').split(/[.,]/)
+    if (fraction.replace(/0+$/, '').length > 0) return undefined
+    const digits = whole!.replace(/^0+(?=\d)/, '').padStart(7, '0')
+    text = `${negative ? '-' : ''}${digits.slice(0, -6)}.${digits.slice(-6)}`
+    unit = 'major'
+  }
   const exponent = currencyExponent(currency)
   if (exponent === undefined) return undefined
   const negative = text.startsWith('-')

@@ -11,6 +11,7 @@ export const CANONICAL_TYPES = [
   'staff_member',
   'location',
   'web_session',
+  'ad_spend',
 ] as const
 export type CanonicalType = (typeof CANONICAL_TYPES)[number]
 
@@ -37,6 +38,7 @@ export const CAPABILITY_FOR_TYPE: Record<
   staff_member: 'staff',
   location: 'locations',
   web_session: 'webSessions',
+  ad_spend: 'adSpend',
 }
 
 export const OUTCOME_STATES = [
@@ -125,13 +127,34 @@ export type WebSessionEntity = EntityBase & {
   analyticsClientId?: string
 }
 
+/**
+ * Advertising cost of one campaign on one day, as reported by the ad platform (ADR-018).
+ * Spend is a cost, never revenue; it is kept apart from every `RevenueType`.
+ */
+export type AdSpendEntity = EntityBase & {
+  type: 'ad_spend'
+  /** The platform's own campaign id and name; never a provider name. */
+  campaign: { id: string; name?: string }
+  cost: Money
+  impressions?: number
+  clicks?: number
+  /** UTM values the campaign's links carry, when declared; used for deterministic ROMI only. */
+  utm: Partial<Record<'source' | 'medium' | 'campaign', string>>
+}
+
 export type ReferenceEntity = EntityBase & {
   type: 'product_or_service' | 'staff_member' | 'location'
   displayLabel: string
 }
 
 export type CanonicalEntity =
-  CustomerEntity | LeadEntity | OutcomeEntity | PaymentEntity | WebSessionEntity | ReferenceEntity
+  | CustomerEntity
+  | LeadEntity
+  | OutcomeEntity
+  | PaymentEntity
+  | WebSessionEntity
+  | AdSpendEntity
+  | ReferenceEntity
 
 /** Blueprint §105: one provider record maps to exactly one canonical record per connection. */
 export type ExternalEntityReference = {

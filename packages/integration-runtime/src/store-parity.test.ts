@@ -5,6 +5,7 @@ import {
   createMockCrmConnector,
 } from '@aera/connector-mock'
 import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
+import { createRestConnector } from '@aera/connector-rest'
 import { createPgliteDb, DrizzleTenantStore, type PgliteDb } from '@aera/db'
 import { EntitlementError, MVP_ENTITLEMENTS, type SyncJob } from '@aera/domain'
 import {
@@ -425,6 +426,75 @@ describe('Postgres tenant store (PGlite)', () => {
       now: () => NOW,
     })
     await expectBusinessSourceSlots(runtime, repo, () => workspaceCreationCounts(repo.workspaceId))
+  })
+
+  it('stores ad spend rows identically in memory and PostgreSQL (no schema change)', async () => {
+    const roundTrip = async (store: TenantStore, repo: WorkspaceRepository) => {
+      const runtime = new IntegrationRuntime({
+        store,
+        vault: new CredentialVault({ keyBase64: KEY }),
+        now: () => NOW,
+      })
+      const config = {
+        baseUrl: 'https://ads.example.com',
+        auth: { kind: 'bearer' as const },
+        staticHeaders: {},
+        resources: [
+          {
+            key: 'spend',
+            entityType: 'ad_spend' as const,
+            path: '/report',
+            query: {},
+            responseRoot: '',
+            pagination: { kind: 'none' as const },
+            pageSize: 50,
+            timeoutMs: 15_000,
+            idPath: 'id',
+            createdAtPath: 'date',
+          },
+        ],
+      }
+      const connection = await runtime.addConnection(repo, {
+        id: 'ads_parity',
+        connector: createRestConnector({ config }),
+        kind: 'auxiliary',
+        displayName: 'Ads',
+        credentials: { token: 't' },
+        actorId: 'u',
+        config: config as unknown as Record<string, unknown>,
+      })
+      await repo.saveRecord({
+        id: 'rec_ad_1',
+        workspaceId: repo.workspaceId,
+        connectionId: connection.id,
+        canonicalType: 'ad_spend',
+        source: { providerEntityType: 'spend', providerEntityId: '2026-09-05:42' },
+        mappingVersion: 1,
+        attributes: {
+          amount: { amountMinor: 1_200_000, currency: 'RUB' },
+          campaign: { id: '42', name: 'Поиск' },
+          impressions: 1_000,
+          clicks: 12,
+          utm: { campaign: '42', source: 'yandex' },
+        },
+        relations: {},
+        identifiers: [],
+        crossReferences: [],
+        presentFields: ['amount_minor', 'campaign_id'],
+        occurredAt: '2026-09-05T00:00:00.000Z',
+        updatedAt: '2026-09-05T00:00:00.000Z',
+        deleted: false,
+        provenance: { provider: 'rest-api', connectorVersion: '1.0.0' },
+      })
+      return (await repo.listRecords()).filter((r) => r.canonicalType === 'ad_spend')
+    }
+    const memoryStore = new MemoryTenantStore()
+    const pgRepo = await newWorkspace('ws_ad_spend', 'Ad spend')
+    await memoryStore.createWorkspace(await pgRepo.getWorkspace())
+    const fromMemory = await roundTrip(memoryStore, await memoryStore.forWorkspace('ws_ad_spend'))
+    const fromPg = await roundTrip(pgStore, pgRepo)
+    expect(fromPg).toEqual(fromMemory)
+    expect(fromPg[0]!.attributes.amount).toEqual({ amountMinor: 1_200_000, currency: 'RUB' })
   })
 
   it('saveConnection is update-only and cannot bypass the business-source entitlement', async () => {
