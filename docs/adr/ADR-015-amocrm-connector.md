@@ -19,8 +19,8 @@ work that must not be faked; this ADR makes the first one real.
 - **Auth v1: long-lived token of a private amoCRM integration** (`static_token`, field
   `accessToken`). It needs no OAuth redirect or refresh storage. The token is a JWT; AERA reads
   its `exp` claim to report `AUTH_EXPIRED` without a provider call and treats a 401 for an
-  unexpired token as `AUTH_REVOKED`. Public-marketplace OAuth2 is a later step.
-- **Egress:** the host is `https://{subdomain}.{amocrm.ru|kommo.com}`. The subdomain is validated
+  unexpired token as `AUTH_REVOKED`. OAuth consent with refresh was added by ADR-017.
+- **Egress:** the host is `https://{subdomain}.{amocrm.ru|amocrm.com|kommo.com}` (`amocrm.com` added by ADR-017). The subdomain is validated
   and the zone is a fixed list, so the user never supplies a URL. Redirects are refused, responses
   are size- and time-bounded.
 - **Data:** users → `staff_member`, contacts → `customer` (pseudonymous label, no names, phones

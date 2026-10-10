@@ -16,5 +16,6 @@
 - [ADR-014: Rotating desktop sessions behind a vendor-neutral auth boundary](ADR-014-rotating-desktop-sessions.md)
 - [ADR-015: First named connector — amoCRM](ADR-015-amocrm-connector.md)
 - [ADR-016: Integration presets on the universal connectors](ADR-016-integration-presets.md)
+- [ADR-017: OAuth consent connect for amoCRM and Bitrix24](ADR-017-oauth-connect.md)
 
 Every major deviation from the blueprint requires a new ADR.
