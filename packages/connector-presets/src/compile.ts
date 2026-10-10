@@ -175,6 +175,23 @@ function secretErrors(preset: Preset, errors: Record<string, string>) {
 }
 
 /**
+ * Performance reports may contain several campaign/ad rows in the same period. Their event and
+ * canonical identities therefore include all available report dimensions and the period bounds.
+ * Discrete marketing events (email opens/clicks) keep their provider event id.
+ */
+function eventIdentityPaths(mapping: WebhookEventMapping): string[] {
+  if (mapping.entityType !== 'marketing_performance' || mapping.constants?.['event_type'])
+    return mapping.eventId
+  return [
+    mapping.externalId,
+    mapping.fields['ad_group_id'],
+    mapping.fields['ad_id'],
+    mapping.fields['period_start'],
+    mapping.fields['period_end'],
+  ].filter((path): path is string => typeof path === 'string' && path.length > 0)
+}
+
+/**
  * What the integration platform sends for one source record: the mapping applied to the record
  * the platform's trigger or action delivers. Used for instructions and mapping tests.
  */
@@ -191,12 +208,13 @@ export function buildGenericEvent(
     fields[field] =
       field === 'amount' || field === 'confirmed' ? value : (scalarString(value) ?? value)
   }
+  const identity = eventIdentityPaths(mapping).map((p) => read(p) ?? '').join(':')
   return {
-    event_id: mapping.eventId.map((p) => read(p) ?? '').join(':'),
+    event_id: identity,
     occurred_at: read(mapping.occurredAt) ?? '',
     entity_type: mapping.entityType,
     operation,
-    external_id: read(mapping.externalId) ?? '',
+    external_id: mapping.entityType === 'marketing_performance' ? identity : (read(mapping.externalId) ?? ''),
     fields,
   }
 }
@@ -204,12 +222,13 @@ export function buildGenericEvent(
 /** The JSON body to paste into the platform, with source fields shown as `{{field}}`. */
 export function webhookBodyTemplate(mapping: WebhookEventMapping): Record<string, unknown> {
   const ref = (path: string) => `{{${path}}}`
+  const identity = eventIdentityPaths(mapping).map(ref).join(':')
   return {
-    event_id: mapping.eventId.map(ref).join(':'),
+    event_id: identity,
     occurred_at: ref(mapping.occurredAt),
     entity_type: mapping.entityType,
     operation: 'updated',
-    external_id: ref(mapping.externalId),
+    external_id: mapping.entityType === 'marketing_performance' ? identity : ref(mapping.externalId),
     fields: {
       ...(mapping.constants ?? {}),
       ...Object.fromEntries(Object.entries(mapping.fields).map(([k, p]) => [k, ref(p)])),
