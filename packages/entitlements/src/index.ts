@@ -30,6 +30,34 @@ export type EffectiveEntitlementResolution = {
   winners: Partial<Record<EntitlementKey, EntitlementGrant>>
 }
 
+export type EntitlementsChangedEvent = {
+  type: 'ENTITLEMENTS_CHANGED'
+  workspaceId: string
+  grantId: string
+  key: EntitlementKey
+  sourceType: EntitlementSourceType
+  sourceId: string
+  mutation: 'UPSERT' | 'EXPIRE'
+  at: string
+}
+
+export function entitlementChangeEvent(
+  grant: Pick<EntitlementGrant, 'id' | 'workspaceId' | 'key' | 'sourceType' | 'sourceId'>,
+  mutation: EntitlementsChangedEvent['mutation'],
+  at: string,
+): EntitlementsChangedEvent {
+  return {
+    type: 'ENTITLEMENTS_CHANGED',
+    workspaceId: grant.workspaceId,
+    grantId: grant.id,
+    key: grant.key,
+    sourceType: grant.sourceType,
+    sourceId: grant.sourceId,
+    mutation,
+    at,
+  }
+}
+
 export function grantIsActive(grant: EntitlementGrant, at: Date): boolean {
   const time = at.getTime()
   return (
@@ -214,8 +242,29 @@ export class EntitlementService {
   }
 }
 
+function grantStateChanged(existing: EntitlementGrant | undefined, next: EntitlementGrant): boolean {
+  return (
+    existing === undefined ||
+    existing.value !== next.value ||
+    existing.startsAt !== next.startsAt ||
+    existing.endsAt !== next.endsAt
+  )
+}
+
+function sameGrantSource(a: EntitlementGrant, b: EntitlementGrant): boolean {
+  return (
+    a.workspaceId === b.workspaceId &&
+    a.key === b.key &&
+    a.sourceType === b.sourceType &&
+    a.sourceId === b.sourceId
+  )
+}
+
 export class MemoryEntitlementRepository implements EntitlementRepository {
   private readonly grants = new Map<string, EntitlementGrant>()
+  readonly events: EntitlementsChangedEvent[] = []
+
+  constructor(private readonly now: () => Date = () => new Date()) {}
 
   async listGrants(workspaceId: string): Promise<EntitlementGrant[]> {
     return [...this.grants.values()]
@@ -224,15 +273,17 @@ export class MemoryEntitlementRepository implements EntitlementRepository {
   }
 
   async saveGrant(grant: EntitlementGrant): Promise<void> {
-    const existing = this.grants.get(grant.id)
-    if (
-      existing &&
-      (existing.workspaceId !== grant.workspaceId ||
-        existing.key !== grant.key ||
-        existing.sourceType !== grant.sourceType ||
-        existing.sourceId !== grant.sourceId)
-    )
+    const existingById = this.grants.get(grant.id)
+    if (existingById && !sameGrantSource(existingById, grant))
       throw new Error('Entitlement grant identity mutation rejected')
+
+    const existingBySource = [...this.grants.values()].find((candidate) =>
+      sameGrantSource(candidate, grant),
+    )
+    const existing = existingById ?? existingBySource
+    const persisted: EntitlementGrant = existing
+      ? { ...grant, id: existing.id, createdAt: existing.createdAt }
+      : grant
 
     if (grant.sourceType === 'MANUAL') {
       const at = new Date(grant.startsAt)
@@ -260,7 +311,11 @@ export class MemoryEntitlementRepository implements EntitlementRepository {
         throw new ManualEntitlementReductionError()
     }
 
-    this.grants.set(grant.id, structuredClone(grant))
+    const changed = grantStateChanged(existing, persisted)
+    if (existing && existing.id !== persisted.id) this.grants.delete(existing.id)
+    this.grants.set(persisted.id, structuredClone(persisted))
+    if (changed)
+      this.events.push(entitlementChangeEvent(persisted, 'UPSERT', this.now().toISOString()))
   }
 
   async expireGrant(id: string, workspaceId: string, endsAt: string): Promise<void> {
@@ -268,6 +323,8 @@ export class MemoryEntitlementRepository implements EntitlementRepository {
     if (!existing) return
     if (existing.workspaceId !== workspaceId)
       throw new Error('Entitlement grant expiry outside workspace rejected')
+    if (existing.endsAt === endsAt) return
     this.grants.set(id, { ...existing, endsAt })
+    this.events.push(entitlementChangeEvent(existing, 'EXPIRE', this.now().toISOString()))
   }
 }

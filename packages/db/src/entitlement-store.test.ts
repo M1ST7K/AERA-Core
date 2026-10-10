@@ -1,9 +1,10 @@
 import { EntitlementService, ManualEntitlementReductionError } from '@aera/entitlements'
 import { MVP_ENTITLEMENTS, type EntitlementGrant } from '@aera/domain'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DrizzleEntitlementRepository } from './entitlement-store'
 import { createPgliteDb, type PgliteDb } from './index'
-import { users } from './schema'
+import { auditLog, users } from './schema'
 import { DrizzleTenantStore } from './store'
 
 let pg: { db: PgliteDb; close: () => Promise<void> }
@@ -215,5 +216,74 @@ describe('PostgreSQL entitlement grants', () => {
       at: new Date('2026-09-29T12:00:00.000Z'),
     })
     expect(resolved.values['history.days']).toBe(90)
+  })
+
+  it('persists ENTITLEMENTS_CHANGED atomically and skips idempotent replays', async () => {
+    const eventRepo = new DrizzleEntitlementRepository(
+      pg.db,
+      () => new Date('2026-10-05T16:15:00.000Z'),
+    )
+    const eventService = new EntitlementService(eventRepo)
+    const eventGrant = grant({
+      id: 'ent_event_grant',
+      value: 2,
+      sourceType: 'PLAN',
+      sourceId: 'subscription_event',
+      startsAt: '2026-10-05T00:00:00.000Z',
+    })
+
+    await eventRepo.saveGrant(eventGrant)
+    await eventRepo.saveGrant(eventGrant)
+    let events = await pg.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.targetId, eventGrant.id))
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      workspaceId: 'ent_ws_1',
+      actorId: 'system:entitlements',
+      action: 'ENTITLEMENTS_CHANGED',
+      targetType: 'entitlement_grant',
+      targetId: 'ent_event_grant',
+    })
+    expect(events[0]?.details).toMatchObject({
+      type: 'ENTITLEMENTS_CHANGED',
+      mutation: 'UPSERT',
+      key: 'crm.integrations.max',
+      sourceType: 'PLAN',
+      sourceId: 'subscription_event',
+    })
+
+    await eventRepo.saveGrant({ ...eventGrant, value: 4 })
+    await eventRepo.expireGrant(
+      eventGrant.id,
+      eventGrant.workspaceId,
+      '2026-10-06T00:00:00.000Z',
+    )
+    await eventRepo.expireGrant(
+      eventGrant.id,
+      eventGrant.workspaceId,
+      '2026-10-06T00:00:00.000Z',
+    )
+    events = await pg.db.select().from(auditLog).where(eq(auditLog.targetId, eventGrant.id))
+    expect(events).toHaveLength(3)
+    expect(
+      events.map((event) => (event.details as { mutation?: string }).mutation).sort(),
+    ).toEqual(['EXPIRE', 'UPSERT', 'UPSERT'])
+
+    const beforeExpiry = await eventService.resolve({
+      workspace: workspace('ent_ws_1'),
+      trialStatus: 'TRIALING',
+      subscriptionStatus: 'TRIALING',
+      at: new Date('2026-10-05T23:59:59.999Z'),
+    })
+    const afterExpiry = await eventService.resolve({
+      workspace: workspace('ent_ws_1'),
+      trialStatus: 'TRIALING',
+      subscriptionStatus: 'TRIALING',
+      at: new Date('2026-10-06T00:00:00.000Z'),
+    })
+    expect(beforeExpiry.values['crm.integrations.max']).toBe(4)
+    expect(afterExpiry.values['crm.integrations.max']).toBe(3)
   })
 })

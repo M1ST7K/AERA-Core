@@ -7,27 +7,34 @@ import {
   type PaymentProvider,
   unconfiguredPaymentProvider,
 } from '@aera/billing'
+import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { EntitlementService, MemoryEntitlementRepository } from '@aera/entitlements'
 import {
   AuthService,
+  DesktopAuthorizationService,
   type AuthDelivery,
   MemoryAuthDelivery,
   MemoryAuthStore,
+  MemoryDesktopAuthorizationRepository,
   PasswordIdentityProvider,
   type AuthStore,
   type ScryptParams,
 } from '@aera/auth'
 import {
   createPostgresDb,
+  desktopAuthorizationCodes,
   DrizzleAuthStore,
   DrizzleBillingRepository,
+  DrizzleDesktopAuthorizationRepository,
   DrizzleEntitlementRepository,
+  DrizzleNotificationRepository,
   DrizzlePaymentRepository,
-  DrizzleTenantStore,
+  DrizzleWorkspaceLifecycleStore,
+  LifecycleDrizzleTenantStore,
   type AeraDatabase,
 } from '@aera/db'
-import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from '@aera/connector-rest'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
+import { MemoryNotificationRepository, NotificationService } from '@aera/notifications'
 import {
   createBuiltinConnectorRegistry,
   CredentialVault,
@@ -40,10 +47,13 @@ import {
   ResendWorkspaceInvitationDelivery,
   type ResendAuthDeliveryConfig,
 } from './auth-delivery'
+import { registerDesktopAuthRoutes } from './desktop-auth'
+import { registerHealthRoutes } from './health'
 import {
   MemoryWorkspaceInvitationDelivery,
   type WorkspaceInvitationDelivery,
 } from './team-delivery'
+import { registerWorkspaceLifecycleRoutes } from './workspace-lifecycle'
 
 export type BootstrapOptions = {
   now?: () => Date
@@ -61,6 +71,48 @@ export type BootstrapOptions = {
   teamDelivery?: WorkspaceInvitationDelivery
   paymentProvider?: PaymentProvider
   billingResultUrl?: string
+}
+
+function securityNotificationHook(notifications: NotificationService) {
+  return async (event: import('@aera/auth').AuthSecurityEvent): Promise<void> => {
+    const copy: Record<
+      import('@aera/auth').AuthSecurityEvent['type'],
+      { title: string; body: string }
+    > = {
+      REFRESH_TOKEN_REUSE: {
+        title: 'Зафиксирована повторная попытка использовать сессию',
+        body: 'AERA обнаружила повторное использование refresh-токена и отозвала затронутую сессию. Проверьте активные устройства.',
+      },
+      EMAIL_CHANGED: {
+        title: 'Email аккаунта изменён',
+        body: 'Адрес электронной почты аккаунта AERA был изменён. Если это были не вы, проверьте активные сессии.',
+      },
+      PASSWORD_CHANGED: {
+        title: 'Пароль изменён',
+        body: 'Пароль аккаунта AERA был изменён, остальные активные сессии отозваны.',
+      },
+      PASSWORD_RESET_COMPLETED: {
+        title: 'Пароль восстановлен',
+        body: 'Пароль аккаунта AERA был сброшен через восстановление доступа, активные сессии отозваны.',
+      },
+      USER_BLOCKED: {
+        title: 'Доступ к аккаунту заблокирован',
+        body: 'Доступ к аккаунту AERA был заблокирован. Если это неожиданно, обратитесь в поддержку.',
+      },
+    }
+    const message = copy[event.type]
+    await notifications.emit({
+      id: `ntf_${randomUUID()}`,
+      userId: event.userId,
+      type: 'SECURITY_ALERT',
+      severity: 'CRITICAL',
+      title: message.title,
+      body: message.body,
+      actionUrl: '/settings/security',
+      dedupeKey: `security:${event.auditId}`,
+      createdAt: event.at,
+    })
+  }
 }
 
 function paymentLifecycleHooks(runtime: IntegrationRuntime) {
@@ -133,6 +185,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   const entitlementRepo = new MemoryEntitlementRepository()
   const entitlements = new EntitlementService(entitlementRepo)
+  const notifications = new NotificationService(new MemoryNotificationRepository())
   const payments = new PaymentService(
     billing,
     memoryPaymentRepository(),
@@ -157,10 +210,16 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       now,
       registrationOpen: true,
       delivery: options.authDelivery ?? new MemoryAuthDelivery(),
+      onSecurityEvent: securityNotificationHook(notifications),
       ...(options.securityHashKeyBase64
         ? { securityHashKey: Buffer.from(options.securityHashKeyBase64, 'base64') }
         : {}),
     },
+  )
+  const desktopAuth = new DesktopAuthorizationService(
+    auth,
+    new MemoryDesktopAuthorizationRepository(),
+    { now },
   )
   // The demo has no separate worker process: queued jobs run in-process, one drain at a time.
   let drain: Promise<unknown> = Promise.resolve()
@@ -182,6 +241,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     teamDelivery: options.teamDelivery ?? new MemoryWorkspaceInvitationDelivery(),
     billing,
     entitlements,
+    notifications,
     payments,
     ...(options.billingResultUrl ? { billingResultUrl: options.billingResultUrl } : {}),
     now,
@@ -201,12 +261,17 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
   })
+  registerHealthRoutes(app, { now, ...(options.buildSha ? { buildSha: options.buildSha } : {}) })
+  registerDesktopAuthRoutes(app, { auth, desktopAuth, now })
+  registerWorkspaceLifecycleRoutes(app, { auth, store: runtime.store, billing, payments, now })
   return {
     app,
     runtime,
     auth,
+    desktopAuth,
     billing,
     entitlements,
+    notifications,
     payments,
     registry,
     dataset,
@@ -248,7 +313,8 @@ export async function bootstrapProductionApi(
 ) {
   const now = options.now ?? (() => new Date())
   const pg = options.database ?? createPostgresDb(config.databaseUrl)
-  const store = new DrizzleTenantStore(pg.db)
+  const store = new LifecycleDrizzleTenantStore(pg.db)
+  const workspaceLifecycle = new DrizzleWorkspaceLifecycleStore(pg.db)
   const authStore = new DrizzleAuthStore(pg.db)
   const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress })
   const runtime = new IntegrationRuntime({
@@ -263,6 +329,7 @@ export async function bootstrapProductionApi(
   })
   const entitlementRepo = new DrizzleEntitlementRepository(pg.db)
   const entitlements = new EntitlementService(entitlementRepo)
+  const notifications = new NotificationService(new DrizzleNotificationRepository(pg.db))
   const payments = new PaymentService(
     billing,
     new DrizzlePaymentRepository(pg.db),
@@ -291,7 +358,13 @@ export async function bootstrapProductionApi(
       registrationOpen: config.auth.registrationOpen,
       securityHashKey: Buffer.from(config.securityHashKeyBase64, 'base64'),
       delivery: authDelivery,
+      onSecurityEvent: securityNotificationHook(notifications),
     },
+  )
+  const desktopAuth = new DesktopAuthorizationService(
+    auth,
+    new DrizzleDesktopAuthorizationRepository(pg.db),
+    { now },
   )
   const app = createApp({
     runtime,
@@ -299,6 +372,7 @@ export async function bootstrapProductionApi(
     teamDelivery,
     billing,
     entitlements,
+    notifications,
     payments,
     billingResultUrl: config.billingResultUrl,
     now,
@@ -310,5 +384,34 @@ export async function bootstrapProductionApi(
     webProxyKey: Buffer.from(config.webProxyKeyBase64, 'base64'),
     restEgress: config.restEgress,
   })
-  return { app, runtime, auth, billing, entitlements, payments, registry, close: pg.close }
+  registerHealthRoutes(app, {
+    now,
+    ...(options.buildSha ? { buildSha: options.buildSha } : {}),
+    readiness: async () => {
+      // Read from the newest protocol table so readiness also fails if current migrations were
+      // not applied, instead of merely proving that a TCP connection to PostgreSQL exists.
+      await pg.db.select({ id: desktopAuthorizationCodes.id }).from(desktopAuthorizationCodes).limit(1)
+    },
+  })
+  registerDesktopAuthRoutes(app, { auth, desktopAuth, now })
+  registerWorkspaceLifecycleRoutes(app, {
+    auth,
+    store: runtime.store,
+    billing,
+    payments,
+    deleteWorkspace: (workspaceId) => workspaceLifecycle.deleteIfBillingSafe(workspaceId),
+    now,
+  })
+  return {
+    app,
+    runtime,
+    auth,
+    desktopAuth,
+    billing,
+    entitlements,
+    notifications,
+    payments,
+    registry,
+    close: pg.close,
+  }
 }

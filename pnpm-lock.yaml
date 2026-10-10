@@ -59,12 +59,12 @@ importers:
       '@aera/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@aera/entitlements':
-        specifier: workspace:*
-        version: link:../../packages/entitlements
       '@aera/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@aera/entitlements':
+        specifier: workspace:*
+        version: link:../../packages/entitlements
       '@aera/ingestion':
         specifier: workspace:*
         version: link:../../packages/ingestion
@@ -209,6 +209,15 @@ importers:
 
   packages/auth: {}
 
+  packages/billing:
+    dependencies:
+      '@aera/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@aera/entitlements':
+        specifier: workspace:*
+        version: link:../entitlements
+
   packages/connector-aera-tracking:
     dependencies:
       '@aera/connector-sdk':
@@ -278,15 +287,6 @@ importers:
         specifier: '*'
         version: 5.0.1(@types/node@26.6.2)(jsdom@30.1.1)(vite@8.3.0(@types/node@26.6.2)(esbuild@0.28.2)(tsx@4.23.15))
 
-  packages/billing:
-    dependencies:
-      '@aera/entitlements':
-        specifier: workspace:*
-        version: link:../entitlements
-      '@aera/domain':
-        specifier: workspace:*
-        version: link:../domain
-
   packages/contracts:
     dependencies:
       '@aera/domain':
@@ -313,12 +313,12 @@ importers:
       '@aera/connector-sdk':
         specifier: workspace:*
         version: link:../connector-sdk
-      '@aera/entitlements':
-        specifier: workspace:*
-        version: link:../entitlements
       '@aera/domain':
         specifier: workspace:*
         version: link:../domain
+      '@aera/entitlements':
+        specifier: workspace:*
+        version: link:../entitlements
       '@aera/ingestion':
         specifier: workspace:*
         version: link:../ingestion
@@ -419,6 +419,8 @@ importers:
       '@aera/identity':
         specifier: workspace:*
         version: link:../identity
+
+  packages/notifications: {}
 
   packages/semantic-layer:
     dependencies:

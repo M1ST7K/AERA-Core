@@ -91,6 +91,34 @@ test('tracked source remains within size and artifact budgets', () => {
   )
 })
 
+test('Drizzle migration journal and snapshots stay in lockstep', () => {
+  const meta = join(root, 'packages', 'db', 'migrations', 'meta')
+  const journal = JSON.parse(readFileSync(join(meta, '_journal.json'), 'utf8'))
+  assert.ok(Array.isArray(journal.entries), 'migration journal entries must be an array')
+
+  const expectedSnapshots = []
+  for (const [position, entry] of journal.entries.entries()) {
+    assert.equal(entry.idx, position, `migration journal idx ${entry.idx} is not contiguous`)
+    const match = /^(\d{4})_/.exec(entry.tag)
+    assert.ok(match, `migration journal tag ${entry.tag} has no four-digit prefix`)
+    const prefix = match[1]
+    expectedSnapshots.push(`${prefix}_snapshot.json`)
+    assert.ok(
+      existsSync(join(meta, `${prefix}_snapshot.json`)),
+      `${entry.tag} is journaled but ${prefix}_snapshot.json is missing`,
+    )
+    assert.ok(
+      existsSync(join(root, 'packages', 'db', 'migrations', `${entry.tag}.sql`)),
+      `${entry.tag} is journaled but its SQL migration is missing`,
+    )
+  }
+
+  const actualSnapshots = readdirSync(meta)
+    .filter((file) => /^\d{4}_snapshot\.json$/.test(file))
+    .sort()
+  assert.deepEqual(actualSnapshots, expectedSnapshots, 'migration snapshot set diverges from journal')
+})
+
 test('source imports and paths do not bypass package boundaries', () => {
   for (const file of tracked.filter((path) => /\.(?:ts|tsx|mjs|js)$/.test(path))) {
     const source = readFileSync(join(root, file), 'utf8')

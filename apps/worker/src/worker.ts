@@ -26,6 +26,8 @@ export function syncHandlers(runtime: IntegrationRuntime): Record<string, JobHan
     async (job) => {
       const { connectionId } = job.payload as SyncPayload
       const repo = await runtime.store.forWorkspace(job.workspaceId)
+      const workspace = await repo.getWorkspace()
+      if ((workspace.status ?? 'active') !== 'active') return
       const { job: syncJob } = await runtime.sync(repo, connectionId, kind)
       if (syncJob.state === 'failed') throw new SyncFailedError(syncJob.errorCode ?? 'SYNC_FAILED')
     }
@@ -52,6 +54,8 @@ export async function scheduleSyncs(
   let enqueued = 0
   for (const workspaceId of workspaceIds) {
     const repo = await store.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active') continue
     for (const connection of (await repo.listConnections()).filter(syncable)) {
       const before = queue.list().length
       queue.enqueue<SyncPayload>({
@@ -96,7 +100,7 @@ export class Worker {
  * Persistent sync scheduler. The deterministic id makes scheduling idempotent for one interval
  * bucket even across process restarts, and a connection that still has a queued, running or
  * rate-limited incremental job gets no new one, so slow or throttled sources do not accumulate
- * a job per interval.
+ * a job per interval. Non-active workspaces never receive new jobs.
  */
 export async function scheduleDurableSyncs(
   store: TenantStore,
@@ -109,6 +113,8 @@ export async function scheduleDurableSyncs(
   const at = new Date(now).toISOString()
   for (const workspaceId of workspaceIds) {
     const repo = await store.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active') continue
     for (const connection of (await repo.listConnections()).filter(syncable)) {
       const { created } = await enqueueSyncJob(repo, {
         id: `scheduled:${connection.id}:${bucket}`,
@@ -151,6 +157,8 @@ export class DurableSyncWorker {
       for (const workspaceId of await this.runtime.store.listWorkspaceIds()) {
         if (remaining <= 0) break
         const repo = await this.runtime.store.forWorkspace(workspaceId)
+        const workspace = await repo.getWorkspace()
+        if ((workspace.status ?? 'active') !== 'active') continue
         const claimed = await runDueSyncJobs(this.runtime, repo, {
           limit: remaining,
           now: this.now,
