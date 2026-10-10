@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 import type { TelegramRuntimeConfig } from './telegram'
 import {
+  billingText,
   BOT_PROFILE,
   configureTelegramExperience,
   DESCRIPTION,
@@ -424,7 +425,11 @@ describe('language', () => {
     expect(welcome.replace('Анна', '')).not.toMatch(CYRILLIC)
     sent = []
     await message('/payment')
-    expect(texts().join('\n')).toContain('2,990 ₽/month')
+    const plans = texts().join('\n')
+    expect(plans).toContain('START — <b>$29/month</b>')
+    expect(plans).toContain('BUSINESS — <b>$69/month</b>')
+    expect(plans).toContain('PRO — <b>$149/month</b>')
+    expect(plans).not.toContain('₽')
 
     await choose('ru')
     expect((await appState()).language).toBe('ru')
@@ -516,5 +521,20 @@ describe('language', () => {
     expect(DESCRIPTION_EN.length).toBeLessThanOrEqual(512)
     expect(SHORT_DESCRIPTION_EN.length).toBeLessThanOrEqual(120)
     expect(`${DESCRIPTION_EN}${SHORT_DESCRIPTION_EN}`).not.toMatch(CYRILLIC)
+  })
+})
+
+describe('billing text', () => {
+  it('shows USD prices in English and rouble prices in Russian', () => {
+    const en = billingText('en')
+    expect(en).toContain('START — <b>$29/month</b>')
+    expect(en).toContain('BUSINESS — <b>$69/month</b>')
+    expect(en).toContain('PRO — <b>$149/month</b>')
+    expect(en).not.toContain('₽')
+    const ru = billingText('ru')
+    expect(ru).toContain('START — <b>2 990 ₽/мес</b>')
+    expect(ru).toContain('BUSINESS — <b>6 990 ₽/мес</b>')
+    expect(ru).toContain('PRO — <b>14 990 ₽/мес</b>')
+    expect(ru).not.toContain('$')
   })
 })

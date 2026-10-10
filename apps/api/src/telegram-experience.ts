@@ -221,9 +221,9 @@ export const telegramBillingText =
 
 const telegramBillingTextEn =
   '<b>AERA plans</b>\n\n' +
-  'START — <b>2,990 ₽/month</b>\n' +
-  'BUSINESS — <b>6,990 ₽/month</b>\n' +
-  'PRO — <b>14,990 ₽/month</b>\n\n' +
+  'START — <b>$29/month</b>\n' +
+  'BUSINESS — <b>$69/month</b>\n' +
+  'PRO — <b>$149/month</b>\n\n' +
   '7 days free. The trial starts when AERA gets the first data from your CRM.\n\n' +
   'For now, to pay or change your plan, message our support.'
 
