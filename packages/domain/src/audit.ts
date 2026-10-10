@@ -11,6 +11,8 @@ export const AUDIT_ACTIONS = [
   'file_imported',
   'role_changed',
   'workspace_changed',
+  'trial_started',
+  'trial_expired',
   'reprocess_requested',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]

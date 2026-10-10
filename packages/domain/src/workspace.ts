@@ -149,10 +149,11 @@ export function nextBusinessConnectionPosition(
 export function assertCanAddBusinessConnection(
   workspace: Workspace,
   existing: readonly Connection[],
+  maxBusinessConnections = workspace.entitlements.maxBusinessConnections,
 ): void {
   const used = existing.filter(
     (c) =>
       c.workspaceId === workspace.id && c.kind === 'business' && c.health.status !== 'disconnected',
   ).length
-  assertBusinessSourceSlotAvailable(used, workspace.entitlements.maxBusinessConnections)
+  assertBusinessSourceSlotAvailable(used, maxBusinessConnections)
 }

@@ -1,4 +1,11 @@
 import type {
+  SubscriptionSnapshotDto,
+  BillingPaymentsDto,
+  BillingSummaryDto,
+  BillingCheckoutDto,
+  BillingSubscriptionChangeDto,
+  BillingChangePlanDto,
+  BillingCheckoutCreateDto,
   ActivatedSourceDto,
   ActivateRestSourceDto,
   ApiErrorDto,
@@ -14,6 +21,7 @@ import type {
   DashboardLayoutResponseDto,
   DashboardDto,
   DataQualityDto,
+  EntitlementsDto,
   FunnelDto,
   HealthDto,
   InsightsDto,
@@ -21,8 +29,10 @@ import type {
   MappingImpactDto,
   MappingUpdatedDto,
   MeDto,
+  OnboardingProgressDto,
   PasswordResetConfirmDto,
   PasswordResetRequestDto,
+  PricingCatalogDto,
   RegisterDto,
   RegistrationResultDto,
   RestDraftDto,
@@ -34,6 +44,7 @@ import type {
   RevenueDto,
   RotateRestCredentialsDto,
   SourcesDto,
+  TrialSnapshotDto,
   UpdateDashboardLayoutDto,
   UpdateMappingDto,
   UpdateRestSourceDto,
@@ -145,6 +156,7 @@ export function createApiClient(options: ApiClientOptions) {
   return {
     health: () => publicRequest<HealthDto>('/health'),
     authConfig: () => publicRequest<AuthConfigDto>('/auth/config'),
+    pricing: () => publicRequest<PricingCatalogDto>('/pricing'),
     register: (body: RegisterDto) =>
       publicRequest<RegistrationResultDto>('/auth/register', post(body)),
     login: (body: LoginDto) => publicRequest<AuthSessionDto>('/auth/login', post(body)),
@@ -171,10 +183,58 @@ export function createApiClient(options: ApiClientOptions) {
         `/bootstrap${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
       ),
     me: () => request<MeDto>('/me'),
+    entitlements: (workspaceId?: string) =>
+      request<EntitlementsDto>(
+        `/me/entitlements${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
+      ),
+    createBillingCheckout: (
+      workspaceId: string,
+      body: BillingCheckoutCreateDto,
+      idempotencyKey: string,
+    ) =>
+      request<BillingCheckoutDto>(`${ws(workspaceId)}/billing/checkout`, {
+        method: 'POST',
+        headers: { 'idempotency-key': idempotencyKey },
+        body: JSON.stringify(body),
+      }),
+    billingCheckoutStatus: (workspaceId: string, checkoutId: string) =>
+      request<BillingCheckoutDto>(
+        `${ws(workspaceId)}/billing/checkout/${encodeURIComponent(checkoutId)}/status`,
+      ),
+    billingSummary: (workspaceId: string) =>
+      request<BillingSummaryDto>(`${ws(workspaceId)}/billing`),
+    billingPayments: (workspaceId: string) =>
+      request<BillingPaymentsDto>(`${ws(workspaceId)}/billing/payments`),
+    changeSubscriptionPlan: (
+      workspaceId: string,
+      body: BillingChangePlanDto,
+      idempotencyKey: string,
+    ) =>
+      request<BillingSubscriptionChangeDto>(
+        `${ws(workspaceId)}/billing/subscription/change-plan`,
+        {
+          method: 'POST',
+          headers: { 'idempotency-key': idempotencyKey },
+          body: JSON.stringify(body),
+        },
+      ),
+    cancelSubscription: (workspaceId: string) =>
+      request<SubscriptionSnapshotDto>(`${ws(workspaceId)}/billing/subscription/cancel`, post({})),
+    resumeSubscription: (workspaceId: string) =>
+      request<SubscriptionSnapshotDto>(`${ws(workspaceId)}/billing/subscription/resume`, post({})),
     disableAccount: () => request<void>('/me', { method: 'DELETE' }),
 
     createWorkspace: (body: CreateWorkspaceDto) =>
       request<WorkspaceSummaryDto>('/workspaces', post(body)),
+    onboarding: (workspaceId: string) =>
+      request<OnboardingProgressDto>(`${ws(workspaceId)}/onboarding`),
+    trial: (workspaceId: string) =>
+      request<TrialSnapshotDto>(`${ws(workspaceId)}/trial`),
+    selectOnboardingProvider: (workspaceId: string, provider: string) =>
+      request<OnboardingProgressDto>(
+        `${ws(workspaceId)}/onboarding/provider`,
+        post({ provider }),
+      ),
     updateWorkspace: (workspaceId: string, body: UpdateWorkspaceDto) =>
       request<WorkspaceSummaryDto>(ws(workspaceId), {
         method: 'PATCH',

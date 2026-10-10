@@ -1,6 +1,6 @@
 import { ConnectionCard, EmptyState, useI18n } from '@aera/ui'
 import { Link } from '@tanstack/react-router'
-import { useConnections, useSyncConnection } from '../../queries'
+import { useConnections, useEntitlements, useSyncConnection } from '../../queries'
 import { useWorkspace } from '../../state'
 import { PageHeader, QueryView, SyncStateBadge } from '../../pages/common'
 
@@ -8,8 +8,10 @@ export function IntegrationsPage() {
   const { t } = useI18n()
   const { workspace } = useWorkspace()
   const query = useConnections()
+  const entitlements = useEntitlements()
   const sync = useSyncConnection()
   const canManage = workspace.permissions.includes('integrations.manage')
+  const canWrite = canManage && entitlements.data?.accessMode === 'FULL'
   return (
     <QueryView query={query}>
       {(d) => {
@@ -27,13 +29,13 @@ export function IntegrationsPage() {
                 {workspace.expectedBusinessSources !== null &&
                   ` · ${t('integrations.planned', { count: workspace.expectedBusinessSources })}`}
               </span>
-              {canManage && !workspace.isDemo && !full && (
+              {canWrite && !workspace.isDemo && !full && (
                 <Link to="/integrations/new" className="aera-button" data-testid="add-source">
                   {t('integrations.addSource')}
                 </Link>
               )}
             </PageHeader>
-            {full && canManage && !workspace.isDemo && (
+            {full && canWrite && !workspace.isDemo && (
               <p className="aera-muted note">{t('integrations.slotsFull')}</p>
             )}
             <section className="integration-section">
@@ -59,7 +61,7 @@ export function IntegrationsPage() {
                           connection={c}
                           now={now}
                           syncing={sync.isPending && sync.variables === c.id}
-                          {...(canManage && c.capabilities.polling
+                          {...(canWrite && c.capabilities.polling
                             ? { onSync: () => sync.mutate(c.id) }
                             : {})}
                         />
