@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
   assertBusinessSourceSlotAvailable,
@@ -18,6 +19,7 @@ import {
   type SyncJobState,
   type Workspace,
   type WorkspaceMembership,
+  type WorkspaceMembershipInput,
 } from '@aera/domain'
 
 /** Job states that still represent outstanding work for a connection. */
@@ -248,7 +250,7 @@ export interface TenantStore {
   createWorkspace(workspace: Workspace): Promise<void>
   /** Creates a workspace and its owner membership as one write. */
   createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void>
-  addMembership(membership: WorkspaceMembership): Promise<void>
+  addMembership(membership: WorkspaceMembershipInput): Promise<void>
   listMemberships(userId: string): Promise<WorkspaceMembership[]>
   listWorkspaceIds(): Promise<string[]>
   /** Membership is resolved server-side; callers never pass a trusted workspace id alone. */
@@ -295,7 +297,7 @@ export class MemoryTenantStore implements TenantStore {
   async createWorkspace(workspace: Workspace): Promise<void> {
     if (this.data.has(workspace.id)) throw new Error(`Workspace ${workspace.id} exists`)
     this.data.set(workspace.id, {
-      workspace: clone(workspace),
+      workspace: clone({ ...workspace, status: workspace.status ?? 'active' }),
       connections: new Map(),
       credentials: new Map(),
       mappings: new Map(),
@@ -313,11 +315,46 @@ export class MemoryTenantStore implements TenantStore {
 
   async createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void> {
     await this.createWorkspace(workspace)
-    this.memberships.push({ workspaceId: workspace.id, userId: ownerUserId, role: 'owner' })
+    const createdAt = new Date().toISOString()
+    this.memberships.push({
+      id: `mem_${randomUUID()}`,
+      workspaceId: workspace.id,
+      userId: ownerUserId,
+      role: 'owner',
+      status: 'active',
+      invitedAt: null,
+      joinedAt: createdAt,
+      createdAt,
+    })
   }
 
-  async addMembership(membership: WorkspaceMembership): Promise<void> {
-    this.memberships.push({ ...membership })
+  async addMembership(membership: WorkspaceMembershipInput): Promise<void> {
+    const index = this.memberships.findIndex(
+      (item) =>
+        item.workspaceId === membership.workspaceId && item.userId === membership.userId,
+    )
+    const existing = index === -1 ? undefined : this.memberships[index]
+    const now = new Date().toISOString()
+    const createdAt = existing?.createdAt ?? membership.createdAt ?? now
+    const status = membership.status ?? existing?.status ?? 'active'
+    const normalized: WorkspaceMembership = {
+      id: existing?.id ?? membership.id ?? `mem_${randomUUID()}`,
+      workspaceId: membership.workspaceId,
+      userId: membership.userId,
+      role: membership.role,
+      status,
+      invitedAt:
+        existing?.invitedAt ??
+        membership.invitedAt ??
+        (status === 'invited' ? now : null),
+      joinedAt:
+        existing?.joinedAt ??
+        membership.joinedAt ??
+        (status === 'active' ? now : null),
+      createdAt,
+    }
+    if (index === -1) this.memberships.push(normalized)
+    else this.memberships[index] = normalized
   }
 
   async listMemberships(userId: string): Promise<WorkspaceMembership[]> {

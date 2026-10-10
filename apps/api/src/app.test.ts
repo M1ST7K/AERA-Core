@@ -8,6 +8,7 @@ import {
 } from '@aera/domain'
 import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import type {
+  BootstrapDto,
   ConnectionsDto,
   DashboardDto,
   DashboardLayoutResponseDto,
@@ -63,8 +64,9 @@ beforeAll(async () => {
   ctx = await bootstrapDemoApi({ corsOrigins: [ORIGIN], buildSha: 'abcdef1' })
   const at = new Date().toISOString()
   for (const [id, name] of [
-    ['user_viewer', 'Viewer'],
-    ['user_layout_viewer', 'Layout Viewer'],
+    ['user_viewer', 'Member'],
+    ['user_layout_viewer', 'Layout Member'],
+    ['user_admin', 'Admin'],
   ] as const) {
     await ctx.auth.store.ensureUser({
       id,
@@ -141,6 +143,27 @@ describe('api: auth and tenancy', () => {
     expect(me.workspaces[0]?.isDemo).toBe(true)
   })
 
+  it('bootstraps the active organization and effective owner permissions in one request', async () => {
+    const response = await get('/bootstrap')
+    expect(response.status).toBe(200)
+    const bootstrap = (await response.json()) as BootstrapDto
+    expect(bootstrap.state).toBe('WORKSPACE_READY')
+    expect(bootstrap.organization?.id).toBe(DEMO_WORKSPACE_ID)
+    expect(bootstrap.organizations.map((item) => item.id)).toEqual([DEMO_WORKSPACE_ID])
+    expect(bootstrap.membership).toMatchObject({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'user_demo_owner',
+      role: 'owner',
+      status: 'active',
+      invitedAt: null,
+    })
+    expect(bootstrap.membership?.id).toMatch(/^mem_/)
+    expect(bootstrap.membership?.joinedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+    expect(bootstrap.membership?.permissions).toContain('billing.manage')
+    expect(bootstrap.membership?.permissions).toContain('integrations.manage')
+    expect(bootstrap.entitlements?.maxBusinessConnections).toBeGreaterThan(0)
+  })
+
   it('a workspace id without membership grants nothing', async () => {
     await ctx.runtime.store.createWorkspace({
       id: 'ws_other',
@@ -155,21 +178,86 @@ describe('api: auth and tenancy', () => {
     expect((await get('/workspaces/ws_other/connections')).status).toBe(404)
   })
 
-  it('viewers cannot trigger sync', async () => {
-    const viewer = await ctx.auth.issueSession('user_viewer', 'test')
+  it('members can read analytics but cannot manage integrations, and suspension fails closed', async () => {
+    const member = await ctx.auth.issueSession('user_viewer', 'test')
     await ctx.runtime.store.addMembership({
       workspaceId: DEMO_WORKSPACE_ID,
       userId: 'user_viewer',
-      role: 'viewer',
+      role: 'member',
     })
-    const res = await ctx.app.request(
-      `/v1/workspaces/${DEMO_WORKSPACE_ID}/connections/${DEMO_CONNECTIONS.crm}/sync`,
-      {
-        method: 'POST',
-        headers: { authorization: `Bearer ${viewer.accessToken}` },
-      },
+    const headers = { authorization: `Bearer ${member.accessToken}` }
+
+    expect(
+      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/dashboard`, { headers }))
+        .status,
+    ).toBe(200)
+    expect(
+      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/connections`, { headers }))
+        .status,
+    ).toBe(403)
+    expect(
+      (
+        await ctx.app.request(
+          `/v1/workspaces/${DEMO_WORKSPACE_ID}/connections/${DEMO_CONNECTIONS.crm}/sync`,
+          { method: 'POST', headers },
+        )
+      ).status,
+    ).toBe(403)
+
+    const bootstrap = (await (
+      await ctx.app.request('/v1/bootstrap', { headers })
+    ).json()) as BootstrapDto
+    expect(bootstrap.membership?.role).toBe('member')
+    expect(bootstrap.membership?.permissions).toContain('analytics.read')
+    expect(bootstrap.membership?.permissions).not.toContain('integrations.manage')
+
+    const [beforeSuspend] = (await ctx.runtime.store.listMemberships('user_viewer')).filter(
+      (membership) => membership.workspaceId === DEMO_WORKSPACE_ID,
     )
-    expect(res.status).toBe(403)
+    expect(beforeSuspend?.status).toBe('active')
+
+    await ctx.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'user_viewer',
+      role: 'member',
+      status: 'suspended',
+    })
+    const [afterSuspend] = (await ctx.runtime.store.listMemberships('user_viewer')).filter(
+      (membership) => membership.workspaceId === DEMO_WORKSPACE_ID,
+    )
+    expect(afterSuspend).toMatchObject({
+      id: beforeSuspend?.id,
+      createdAt: beforeSuspend?.createdAt,
+      joinedAt: beforeSuspend?.joinedAt,
+      status: 'suspended',
+    })
+    expect(
+      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/dashboard`, { headers }))
+        .status,
+    ).toBe(404)
+  })
+
+  it('admins manage integrations without inheriting owner billing authority', async () => {
+    const admin = await ctx.auth.issueSession('user_admin', 'test')
+    await ctx.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'user_admin',
+      role: 'admin',
+    })
+    const headers = { authorization: `Bearer ${admin.accessToken}` }
+    const bootstrap = (await (
+      await ctx.app.request('/v1/bootstrap', { headers })
+    ).json()) as BootstrapDto
+
+    expect(bootstrap.membership?.permissions).toContain('integrations.manage')
+    expect(bootstrap.membership?.permissions).toContain('members.manage')
+    expect(bootstrap.membership?.permissions).not.toContain('billing.manage')
+    expect(bootstrap.membership?.permissions).not.toContain('workspace.delete')
+
+    expect(
+      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/connections`, { headers }))
+        .status,
+    ).toBe(200)
   })
 
   it('owners enqueue sync instead of blocking on the provider', async () => {
@@ -249,7 +337,7 @@ describe('api: personal dashboard layouts', () => {
     await ctx.runtime.store.addMembership({
       workspaceId: DEMO_WORKSPACE_ID,
       userId: 'user_layout_viewer',
-      role: 'viewer',
+      role: 'member',
     })
     const path = `/v1/workspaces/${DEMO_WORKSPACE_ID}/dashboard-layouts/overview`
     const headers = { authorization: `Bearer ${viewer.accessToken}` }

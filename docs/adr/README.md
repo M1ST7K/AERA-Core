@@ -15,5 +15,6 @@
 - [ADR-013: Universal REST Connector v1](ADR-013-universal-rest-connector.md)
 - [ADR-014: Rotating desktop sessions behind a vendor-neutral auth boundary](ADR-014-rotating-desktop-sessions.md)
 - [ADR-015: Product lifecycle blueprint and modular-monolith ownership](ADR-015-product-logic-blueprint.md)
+- [ADR-016: Workspace is the Organization aggregate; Membership owns tenant authority](ADR-016-workspace-membership-authority.md)
 
 Every major deviation from the blueprint requires a new ADR.

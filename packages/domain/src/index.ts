@@ -1,3 +1,4 @@
+export * from './authorization'
 export * from './capabilities'
 export * from './entities'
 export * from './workspace'

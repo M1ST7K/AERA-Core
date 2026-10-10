@@ -6,6 +6,7 @@ import type {
   AuthConfigDto,
   AuthSessionDto,
   AuthSessionsDto,
+  BootstrapDto,
   MeDto,
   RegistrationResultDto,
   WorkspaceSummaryDto,
@@ -484,7 +485,41 @@ describe('workspaces and authorization', () => {
     })
   })
 
-  it('denies cross-workspace access and keeps viewers read-only', async () => {
+  it('bootstraps one selected workspace while preserving multi-workspace ownership', async () => {
+    const { body: owner } = await register(api.app, 'multi-workspace@example.com')
+    const { body: first } = await createWorkspace(api.app, owner.accessToken, 'First')
+    const { body: second } = await createWorkspace(api.app, owner.accessToken, 'Second')
+
+    const bootstrap = await call<BootstrapDto>(
+      api.app,
+      'GET',
+      `/bootstrap?workspaceId=${encodeURIComponent(second.id)}`,
+      { token: owner.accessToken },
+    )
+    expect(bootstrap.status).toBe(200)
+    expect(bootstrap.body.state).toBe('WORKSPACE_READY')
+    expect(bootstrap.body.organizations.map((item) => item.id).sort()).toEqual(
+      [first.id, second.id].sort(),
+    )
+    expect(bootstrap.body.organization?.id).toBe(second.id)
+    expect(bootstrap.body.membership).toMatchObject({
+      workspaceId: second.id,
+      userId: owner.user.id,
+      role: 'owner',
+    })
+    expect(bootstrap.body.membership?.permissions).toContain('billing.manage')
+
+    const forbiddenSelection = await call<ApiErrorDto>(
+      api.app,
+      'GET',
+      '/bootstrap?workspaceId=ws_not_mine',
+      { token: owner.accessToken },
+    )
+    expect(forbiddenSelection.status).toBe(404)
+    expect(forbiddenSelection.body.error.code).toBe('WORKSPACE_NOT_FOUND')
+  })
+
+  it('denies cross-workspace access and keeps members read-only', async () => {
     const { body: a } = await register(api.app, 'tenant-a@example.com')
     const { body: b } = await register(api.app, 'tenant-b@example.com')
     const { body: wsA } = await createWorkspace(api.app, a.accessToken, 'A')
@@ -506,7 +541,7 @@ describe('workspaces and authorization', () => {
     await api.runtime.store.addMembership({
       workspaceId: wsA.id,
       userId: b.user.id,
-      role: 'viewer',
+      role: 'member',
     })
     expect(
       (await call(api.app, 'GET', `/workspaces/${wsA.id}/dashboard`, { token: b.accessToken }))
@@ -518,11 +553,82 @@ describe('workspaces and authorization', () => {
     })
     expect(patch.status).toBe(403)
 
+    await api.runtime.store.addMembership({
+      workspaceId: wsA.id,
+      userId: b.user.id,
+      role: 'member',
+      status: 'suspended',
+    })
+    expect(
+      (await call(api.app, 'GET', `/workspaces/${wsA.id}/dashboard`, { token: b.accessToken }))
+        .status,
+    ).toBe(404)
+
+    // Role-only updates must never reactivate a suspended membership in PostgreSQL.
+    await api.runtime.store.addMembership({
+      workspaceId: wsA.id,
+      userId: b.user.id,
+      role: 'admin',
+    })
+    const suspendedAfterRoleUpdate = (await api.runtime.store.listMemberships(b.user.id)).find(
+      (membership) => membership.workspaceId === wsA.id,
+    )
+    expect(suspendedAfterRoleUpdate).toMatchObject({ role: 'admin', status: 'suspended' })
+    expect(
+      (await call(api.app, 'GET', `/workspaces/${wsA.id}/dashboard`, { token: b.accessToken }))
+        .status,
+    ).toBe(404)
+
     const owner = await call<WorkspaceSummaryDto>(api.app, 'PATCH', `/workspaces/${wsA.id}`, {
       token: a.accessToken,
       body: { expectedBusinessSources: 3 },
     })
     expect(owner.body.expectedBusinessSources).toBe(3)
+  })
+
+  it('fails closed for suspended organizations even with an active owner membership', async () => {
+    const { body: owner } = await register(api.app, 'suspended-workspace@example.com')
+    const workspaceId = 'ws_suspended_test'
+    await api.runtime.store.createWorkspace({
+      id: workspaceId,
+      name: 'Suspended',
+      status: 'suspended',
+      baseCurrency: 'RUB',
+      timezone: 'UTC',
+      locale: 'ru-RU',
+      isDemo: false,
+      entitlements: {
+        maxBusinessConnections: 3,
+        maxUsers: 5,
+        maxLocations: 3,
+        historyDays: 90,
+        aiEnabled: false,
+        advancedInsights: false,
+        exportEnabled: false,
+      },
+    })
+    await api.runtime.store.addMembership({
+      workspaceId,
+      userId: owner.user.id,
+      role: 'owner',
+    })
+
+    expect(
+      (
+        await call(api.app, 'GET', `/workspaces/${workspaceId}/dashboard`, {
+          token: owner.accessToken,
+        })
+      ).status,
+    ).toBe(404)
+
+    const selected = await call<ApiErrorDto>(
+      api.app,
+      'GET',
+      `/bootstrap?workspaceId=${workspaceId}`,
+      { token: owner.accessToken },
+    )
+    expect(selected.status).toBe(404)
+    expect(selected.body.error.code).toBe('WORKSPACE_NOT_FOUND')
   })
 
   it('an empty real workspace renders unknown metrics, never zeros', async () => {

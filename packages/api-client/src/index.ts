@@ -6,6 +6,7 @@ import type {
   AuthConfigDto,
   AuthSessionDto,
   AuthSessionsDto,
+  BootstrapDto,
   ConnectionDetailDto,
   ConnectionMutationDto,
   ConnectionsDto,
@@ -165,6 +166,10 @@ export function createApiClient(options: ApiClientOptions) {
       request<void>(`/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
     revokeOtherSessions: () =>
       request<void>('/auth/sessions/revoke-others', post({})),
+    bootstrap: (workspaceId?: string) =>
+      request<BootstrapDto>(
+        `/bootstrap${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
+      ),
     me: () => request<MeDto>('/me'),
     disableAccount: () => request<void>('/me', { method: 'DELETE' }),
 

@@ -15,6 +15,7 @@ import type {
   AuthConfigDto,
   AuthSessionDto,
   AuthSessionsDto,
+  BootstrapDto,
   ConnectionsDto,
   DashboardLayoutResponseDto,
   DashboardDto,
@@ -33,8 +34,10 @@ import type {
 import {
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
-  roleAllows,
+  workspacePermissionsForRole,
+  workspaceRoleHasPermission,
   type Workspace,
+  type WorkspacePermission,
   type WorkspaceRole,
 } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
@@ -398,21 +401,25 @@ export function createApp(options: ApiOptions) {
     return resolved.userId
   }
 
-  /** Membership is resolved server-side from the session; a workspace id alone grants nothing. */
+  /** Membership + permission are resolved server-side; frontend guards are never security. */
   const access = async (
     c: Context<Env>,
-    minRole: WorkspaceRole = 'viewer',
+    permission: WorkspacePermission,
   ): Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }> => {
     const userId = await requireVerifiedUser(c)
     const workspaceId = c.req.param('workspaceId')
     const membership = (await store.listMemberships(userId)).find(
       (m) => m.workspaceId === workspaceId,
     )
-    if (!membership || !workspaceId)
+    if (!membership || !workspaceId || membership.status !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    if (!roleAllows(membership.role, minRole))
-      throw new HttpError(403, 'FORBIDDEN', 'errors.forbidden')
-    return { repo: await store.forWorkspace(workspaceId), role: membership.role }
+    if (!workspaceRoleHasPermission(membership.role, permission))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const repo = await store.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    return { repo, role: membership.role }
   }
 
   const analysisFor = async (
@@ -595,14 +602,105 @@ export function createApp(options: ApiOptions) {
     return c.body(null, 204)
   })
 
+  app.get('/bootstrap', async (c) => {
+    const resolved = await requireAccess(c)
+    const user = await auth.store.getUser(resolved.userId)
+    if (!user) throw new AuthError('UNAUTHENTICATED')
+
+    if (!resolved.emailVerified) {
+      return c.json<BootstrapDto>({
+        user: userDto(user),
+        state: 'REGISTERED_UNVERIFIED',
+        organizations: [],
+        organization: null,
+        membership: null,
+        entitlements: null,
+        subscription: null,
+        onboarding: null,
+        notifications: null,
+      })
+    }
+
+    const memberships = (await store.listMemberships(resolved.userId))
+      .filter((membership) => membership.status === 'active')
+      .sort(
+        (a, b) =>
+          (a.joinedAt ?? a.createdAt).localeCompare(b.joinedAt ?? b.createdAt) ||
+          a.workspaceId.localeCompare(b.workspaceId),
+      )
+    const candidates = (
+      await Promise.all(
+        memberships.map(async (membership) => {
+          const workspace = await (await store.forWorkspace(membership.workspaceId)).getWorkspace()
+          return { membership, workspace }
+        }),
+      )
+    ).filter(({ workspace }) => (workspace.status ?? 'active') === 'active')
+    const organizations = candidates.map(({ membership, workspace }) =>
+      workspaceSummary(workspace, membership.role),
+    )
+
+    const requested = c.req.query('workspaceId')
+    const selected = requested
+      ? candidates.find(({ membership }) => membership.workspaceId === requested)
+      : candidates[0]
+    if (requested && !selected)
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+
+    if (!selected) {
+      return c.json<BootstrapDto>({
+        user: userDto(user),
+        state: 'WORKSPACE_REQUIRED',
+        organizations,
+        organization: null,
+        membership: null,
+        entitlements: null,
+        subscription: null,
+        onboarding: null,
+        notifications: null,
+      })
+    }
+
+    const { membership: selectedMembership, workspace } = selected
+    return c.json<BootstrapDto>({
+      user: userDto(user),
+      state: 'WORKSPACE_READY',
+      organizations,
+      organization: workspaceSummary(workspace, selectedMembership.role),
+      membership: {
+        id: selectedMembership.id,
+        workspaceId: selectedMembership.workspaceId,
+        userId: selectedMembership.userId,
+        role: selectedMembership.role,
+        status: selectedMembership.status,
+        invitedAt: selectedMembership.invitedAt,
+        joinedAt: selectedMembership.joinedAt,
+        permissions: [...workspacePermissionsForRole(selectedMembership.role)],
+      },
+      entitlements: { ...workspace.entitlements },
+      subscription: null,
+      onboarding: null,
+      notifications: null,
+    })
+  })
+
   app.get('/me', async (c) => {
     const resolved = await requireAccess(c)
-    const memberships = resolved.emailVerified ? await store.listMemberships(resolved.userId) : []
-    const workspaces = await Promise.all(
-      memberships.map(async (m) =>
-        workspaceSummary(await (await store.forWorkspace(m.workspaceId)).getWorkspace(), m.role),
-      ),
+    const memberships = resolved.emailVerified
+      ? (await store.listMemberships(resolved.userId)).filter(
+          (membership) => membership.status === 'active',
+        )
+      : []
+    const workspaces = (
+      await Promise.all(
+        memberships.map(async (membership) => {
+          const workspace = await (await store.forWorkspace(membership.workspaceId)).getWorkspace()
+          return { membership, workspace }
+        }),
+      )
     )
+      .filter(({ workspace }) => (workspace.status ?? 'active') === 'active')
+      .map(({ membership, workspace }) => workspaceSummary(workspace, membership.role))
     const user = await auth.store.getUser(resolved.userId)
     return c.json<MeDto>({
       user: user
@@ -669,7 +767,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.patch('/workspaces/:workspaceId', async (c) => {
-    const { repo, role } = await access(c, 'owner')
+    const { repo, role } = await access(c, 'workspace.update')
     const body = await jsonObject(c)
     const current = await repo.getWorkspace()
     const name = stringField(body, 'name', { max: 120, optional: true })?.trim()
@@ -700,14 +798,14 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/workspaces/:workspaceId/dashboard-layouts/overview', async (c) => {
-    const { repo } = await access(c)
+    const { repo } = await access(c, 'dashboard.layout.manage')
     const userId = c.get('userId')
     const layout = await repo.getDashboardLayout(userId, 'overview')
     return c.json<DashboardLayoutResponseDto>({ layout: layout ?? null })
   })
 
   app.put('/workspaces/:workspaceId/dashboard-layouts/overview', async (c) => {
-    const { repo } = await access(c)
+    const { repo } = await access(c, 'dashboard.layout.manage')
     const body: unknown = await c.req.json().catch(() => undefined)
     const parsed = parseOverviewDashboardLayout(body)
     const layout = await repo.saveDashboardLayout(c.get('userId'), {
@@ -718,7 +816,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/workspaces/:workspaceId/dashboard', async (c) => {
-    const { repo, role } = await access(c)
+    const { repo, role } = await access(c, 'analytics.read')
     const analysis = await analysisFor(c, repo)
     const [records, jobs] = await Promise.all([repo.listRecords(), repo.listSyncJobs()])
     const latest = latestJobs(jobs)
@@ -753,7 +851,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/workspaces/:workspaceId/funnel', async (c) => {
-    const { repo } = await access(c)
+    const { repo } = await access(c, 'analytics.read')
     const analysis = await analysisFor(c, repo)
     return c.json<FunnelDto>({
       period: analysis.current.period,
@@ -764,7 +862,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/workspaces/:workspaceId/sources', async (c) => {
-    const { repo } = await access(c)
+    const { repo } = await access(c, 'analytics.read')
     const analysis = await analysisFor(c, repo)
     const [coverage] = metricsDto(analysis, ['revenue_attribution_coverage'])
     return c.json<SourcesDto>({
@@ -776,7 +874,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/workspaces/:workspaceId/revenue', async (c) => {
-    const { repo } = await access(c)
+    const { repo } = await access(c, 'analytics.read')
     const analysis = await analysisFor(c, repo)
     const conflictCounts = new Map<string, number>()
     for (const conflict of analysis.current.resolution.conflicts) {
@@ -793,7 +891,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/workspaces/:workspaceId/insights', async (c) => {
-    const { repo } = await access(c)
+    const { repo } = await access(c, 'analytics.read')
     const analysis = await analysisFor(c, repo)
     return c.json<InsightsDto>({
       period: analysis.current.period,
@@ -803,12 +901,12 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/workspaces/:workspaceId/data-quality', async (c) => {
-    const { repo } = await access(c)
+    const { repo } = await access(c, 'analytics.read')
     return c.json<DataQualityDto>(dataQualityDto(await analysisFor(c, repo)))
   })
 
   app.get('/workspaces/:workspaceId/connections', async (c) => {
-    const { repo } = await access(c)
+    const { repo } = await access(c, 'integrations.read')
     const [workspace, connections, records, jobs] = await Promise.all([
       repo.getWorkspace(),
       repo.listConnections(),
@@ -829,7 +927,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/workspaces/:workspaceId/connections/:connectionId/sync', async (c) => {
-    const { repo } = await access(c, 'admin')
+    const { repo } = await access(c, 'integrations.manage')
     const connection = await repo.getConnection(c.req.param('connectionId'))
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')

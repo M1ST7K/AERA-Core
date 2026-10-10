@@ -1,6 +1,7 @@
+import type { WorkspaceRole } from './authorization'
 import type { ConnectionCategory, ConnectorCapabilities } from './capabilities'
 
-export type WorkspaceRole = 'owner' | 'admin' | 'viewer'
+export type WorkspaceStatus = 'active' | 'suspended' | 'deleted'
 
 export type WorkspaceEntitlements = {
   maxBusinessConnections: number
@@ -25,6 +26,8 @@ export const MVP_ENTITLEMENTS: WorkspaceEntitlements = {
 export type Workspace = {
   id: string
   name: string
+  /** Optional on legacy/test input; stores normalize missing status to active. */
+  status?: WorkspaceStatus
   baseCurrency: string
   timezone: string
   locale: string
@@ -52,17 +55,25 @@ export function isValidExpectedBusinessSources(
   )
 }
 
+export type WorkspaceMembershipStatus = 'invited' | 'active' | 'suspended'
+
 export type WorkspaceMembership = {
+  id: string
   workspaceId: string
   userId: string
   role: WorkspaceRole
+  status: WorkspaceMembershipStatus
+  invitedAt: string | null
+  joinedAt: string | null
+  createdAt: string
 }
 
-const ROLE_RANK: Record<WorkspaceRole, number> = { viewer: 0, admin: 1, owner: 2 }
+export type WorkspaceMembershipInput = Pick<
+  WorkspaceMembership,
+  'workspaceId' | 'userId' | 'role'
+> &
+  Partial<Pick<WorkspaceMembership, 'id' | 'status' | 'invitedAt' | 'joinedAt' | 'createdAt'>>
 
-export function roleAllows(actual: WorkspaceRole, required: WorkspaceRole): boolean {
-  return ROLE_RANK[actual] >= ROLE_RANK[required]
-}
 
 /**
  * Business sources consume one of the (entitlement-limited) slots.
