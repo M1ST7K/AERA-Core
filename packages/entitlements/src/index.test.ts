@@ -134,6 +134,49 @@ describe('entitlements resolver', () => {
     ).rejects.toBeInstanceOf(ManualEntitlementReductionError)
   })
 
+  it('publishes ENTITLEMENTS_CHANGED only for effective grant mutations', async () => {
+    const repo = new MemoryEntitlementRepository(() => new Date('2026-10-05T16:00:00.000Z'))
+    const initial = grant({
+      id: 'event_grant',
+      sourceType: 'PLAN',
+      sourceId: 'subscription_event',
+      value: 2,
+    })
+
+    await repo.saveGrant(initial)
+    await repo.saveGrant(initial)
+    expect(repo.events).toEqual([
+      {
+        type: 'ENTITLEMENTS_CHANGED',
+        workspaceId: 'ws_1',
+        grantId: 'event_grant',
+        key: 'crm.integrations.max',
+        sourceType: 'PLAN',
+        sourceId: 'subscription_event',
+        mutation: 'UPSERT',
+        at: '2026-10-05T16:00:00.000Z',
+      },
+    ])
+
+    await repo.saveGrant({ ...initial, value: 4 })
+    await repo.expireGrant('event_grant', 'ws_1', '2026-10-06T00:00:00.000Z')
+    await repo.expireGrant('event_grant', 'ws_1', '2026-10-06T00:00:00.000Z')
+
+    expect(repo.events.map((event) => event.mutation)).toEqual(['UPSERT', 'UPSERT', 'EXPIRE'])
+    expect(
+      resolveEntitlements(
+        await repo.listGrants('ws_1'),
+        new Date('2026-10-05T23:00:00.000Z'),
+      ).values['crm.integrations.max'],
+    ).toBe(4)
+    expect(
+      resolveEntitlements(
+        await repo.listGrants('ws_1'),
+        new Date('2026-10-06T00:00:00.000Z'),
+      ).values['crm.integrations.max'],
+    ).toBe(0)
+  })
+
   it('keeps pre-trial access blocked unless the workspace is commercially exempt', () => {
     expect(
       resolveAccessMode({

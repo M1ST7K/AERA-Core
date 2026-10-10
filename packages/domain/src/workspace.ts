@@ -84,7 +84,8 @@ export type WorkspaceInvite = {
 export type WorkspaceInviteInput = WorkspaceInvite
 
 export type WorkspaceInviteClaimResult =
-  { outcome: 'CREATED' | 'REPLACED'; invite: WorkspaceInvite } | { outcome: 'LIMIT_EXCEEDED' }
+  | { outcome: 'CREATED' | 'REPLACED'; invite: WorkspaceInvite }
+  | { outcome: 'LIMIT_EXCEEDED' }
 
 export type WorkspaceInviteAcceptResult =
   | { outcome: 'ACCEPTED'; invite: WorkspaceInvite; membership: WorkspaceMembership }
@@ -97,6 +98,7 @@ export type WorkspaceInviteAcceptResult =
         | 'EMAIL_MISMATCH'
         | 'ALREADY_MEMBER'
         | 'LIMIT_EXCEEDED'
+        | 'WORKSPACE_INACTIVE'
     }
 
 export type WorkspaceMembershipInput = Pick<
