@@ -176,7 +176,7 @@ function secretErrors(preset: Preset, errors: Record<string, string>) {
 
 /**
  * What the integration platform sends for one source record: the mapping applied to the record
- * the platform's trigger delivers. Used for the instructions' example and the mapping tests.
+ * delivered by the selected provider trigger or report action. Used for examples and tests.
  */
 export function buildGenericEvent(
   mapping: WebhookEventMapping,
@@ -235,22 +235,43 @@ const HTTP_ACTION: Record<Integrator, Localized> = {
 /** Step-by-step instructions; the URL and token are shown separately, once, after creation. */
 export function integratorSteps(preset: IntegratorPreset, locale: 'ru' | 'en'): string[] {
   const names = preset.integrators.map((i) => INTEGRATOR_NAMES[i.id]).join(' / ')
-  const triggers = preset.events.map((e) => e.trigger[locale]).join('; ')
-  const action = preset.integrators.map((i) => HTTP_ACTION[i.id][locale]).join(' / ')
+  const webhookAction = preset.integrators.map((i) => HTTP_ACTION[i.id][locale]).join(' / ')
+  const triggerSources = preset.events.filter(
+    (event) => (event.sourceKind ?? (event.entityType === 'marketing_performance' ? 'action' : 'trigger')) === 'trigger',
+  )
+  const actionSources = preset.events.filter(
+    (event) => (event.sourceKind ?? (event.entityType === 'marketing_performance' ? 'action' : 'trigger')) === 'action',
+  )
+  const triggers = triggerSources.map((event) => event.trigger[locale]).join('; ')
+  const actions = actionSources.map((event) => event.trigger[locale]).join('; ')
+
+  const sourceStepRu =
+    actionSources.length > 0 && triggerSources.length === 0
+      ? `Создайте сценарий по расписанию (например, раз в час), затем добавьте действие ${preset.name}: ${actions}.`
+      : actionSources.length > 0
+        ? `Для событий используйте триггер ${preset.name}: ${triggers}. Для отчётов создайте сценарий по расписанию и добавьте действие ${preset.name}: ${actions}.`
+        : `Создайте сценарий с триггером ${preset.name}: ${triggers}.`
+  const sourceStepEn =
+    actionSources.length > 0 && triggerSources.length === 0
+      ? `Create a scheduled automation (for example hourly), then add the ${preset.name} action: ${actions}.`
+      : actionSources.length > 0
+        ? `For events use the ${preset.name} trigger: ${triggers}. For reports create a scheduled automation and add the ${preset.name} action: ${actions}.`
+        : `Create an automation with the ${preset.name} trigger: ${triggers}.`
+
   return locale === 'ru'
     ? [
         `Откройте ${names} и подключите аккаунт ${preset.name} (вход выполняется на стороне платформы, AERA не получает ваш пароль).`,
-        `Создайте сценарий с триггером ${preset.name}: ${triggers}.`,
-        `Добавьте действие ${action}: метод POST, адрес — URL вебхука AERA, заголовки Content-Type: application/json и X-AERA-Token: секрет AERA.`,
-        'Вставьте в тело запроса JSON из шаблона ниже и сопоставьте поля в {{…}} с полями триггера. Суммы можно передавать как есть (в рублях, долларах) — AERA переведёт их в копейки/центы по валюте.',
+        sourceStepRu,
+        `Добавьте действие ${webhookAction}: метод POST, адрес — URL вебхука AERA, заголовки Content-Type: application/json и X-AERA-Token: секрет AERA.`,
+        'Вставьте в тело запроса JSON из шаблона ниже и сопоставьте поля в {{…}} с полями шага-источника. Суммы можно передавать как есть (в рублях, долларах) — AERA переведёт их в копейки/центы по валюте.',
         'Включите сценарий. Повторная отправка того же события безопасна: AERA учитывает его один раз.',
       ]
     : [
         `Open ${names} and connect your ${preset.name} account (sign-in happens on the platform; AERA never sees your password).`,
-        `Create a scenario with the ${preset.name} trigger: ${triggers}.`,
-        `Add the action ${action}: method POST, URL — the AERA webhook URL, headers Content-Type: application/json and X-AERA-Token: the AERA secret.`,
-        'Paste the JSON template below as the body and map the {{…}} placeholders to the trigger fields. Amounts may be sent as-is (dollars, roubles); AERA converts them to minor units by currency.',
-        'Turn the scenario on. Re-sending the same event is safe: AERA counts it once.',
+        sourceStepEn,
+        `Add the ${webhookAction} action: method POST, URL — the AERA webhook URL, headers Content-Type: application/json and X-AERA-Token: the AERA secret.`,
+        'Paste the JSON template below as the body and map the {{…}} placeholders to fields from the source step. Amounts may be sent as-is (dollars, roubles); AERA converts them to minor units by currency.',
+        'Turn the automation on. Re-sending the same event is safe: AERA counts it once.',
       ]
 }
 
