@@ -1,4 +1,4 @@
-import type { ConnectionsDto, SyncUiState, UpdateDashboardLayoutDto } from '@aera/contracts'
+import type { BillingChangePlanDto, BillingCheckoutCreateDto, ConnectionsDto, SyncUiState, UpdateDashboardLayoutDto } from '@aera/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { useWorkspace } from './state'
@@ -8,6 +8,120 @@ export const IN_FLIGHT: ReadonlySet<SyncUiState> = new Set(['queued', 'syncing']
 const POLL_MS = 2_000
 
 /** All server data goes through TanStack Query; the client computes no business metrics. */
+export function useEntitlements() {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['entitlements', workspace.id],
+    queryFn: () => api.entitlements(workspace.id),
+    staleTime: 15_000,
+  })
+}
+
+export function usePricing() {
+  return useQuery({
+    queryKey: ['pricing'],
+    queryFn: () => api.pricing(),
+    staleTime: 60_000,
+  })
+}
+
+export function useCreateBillingCheckout() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      selection,
+      idempotencyKey,
+    }: {
+      selection: BillingCheckoutCreateDto
+      idempotencyKey: string
+    }) => api.createBillingCheckout(workspace.id, selection, idempotencyKey),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['billing-summary', workspace.id] })
+    },
+  })
+}
+
+export function useBillingCheckoutStatus(checkoutId: string | null, enabled = true) {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['billing-checkout', workspace.id, checkoutId],
+    queryFn: () => api.billingCheckoutStatus(workspace.id, checkoutId!),
+    enabled: enabled && checkoutId !== null,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status
+      return status === 'PROVIDER_PENDING' || status === 'CREATED' ? 2_000 : false
+    },
+  })
+}
+
+export function useBillingSummary(enabled = true) {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['billing-summary', workspace.id],
+    queryFn: () => api.billingSummary(workspace.id),
+    enabled,
+    staleTime: 10_000,
+  })
+}
+
+export function useBillingPayments(enabled = true) {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['billing-payments', workspace.id],
+    queryFn: () => api.billingPayments(workspace.id),
+    enabled,
+    staleTime: 10_000,
+  })
+}
+
+export function useChangeSubscriptionPlan() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      change,
+      idempotencyKey,
+    }: {
+      change: BillingChangePlanDto
+      idempotencyKey: string
+    }) => api.changeSubscriptionPlan(workspace.id, change, idempotencyKey),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['billing-summary', workspace.id] })
+    },
+  })
+}
+
+export function useCancelSubscription() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.cancelSubscription(workspace.id),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['billing-summary', workspace.id] }),
+        client.invalidateQueries({ queryKey: ['bootstrap'] }),
+        client.invalidateQueries({ queryKey: ['entitlements', workspace.id] }),
+      ])
+    },
+  })
+}
+
+export function useResumeSubscription() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.resumeSubscription(workspace.id),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['billing-summary', workspace.id] }),
+        client.invalidateQueries({ queryKey: ['bootstrap'] }),
+        client.invalidateQueries({ queryKey: ['entitlements', workspace.id] }),
+      ])
+    },
+  })
+}
+
 export function useOnboarding() {
   const { workspace } = useWorkspace()
   return useQuery({
@@ -91,11 +205,12 @@ export function useDataQuality() {
 const anyInFlight = (data: ConnectionsDto | undefined) =>
   data?.connections.some((c) => IN_FLIGHT.has(c.syncState)) ?? false
 
-export function useConnections() {
+export function useConnections(enabled = true) {
   const { workspace } = useWorkspace()
   return useQuery({
     queryKey: ['connections', workspace.id],
     queryFn: () => api.connections(workspace.id),
+    enabled,
     refetchInterval: (q) => (anyInFlight(q.state.data) ? POLL_MS : false),
   })
 }

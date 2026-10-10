@@ -30,7 +30,11 @@ import type { WorkspaceAnalysis } from '@aera/semantic-layer'
  * boundary: no credentials, raw payloads, identifiers or customer attributes.
  */
 
-export function workspaceSummary(workspace: Workspace, role: WorkspaceRole): WorkspaceSummaryDto {
+export function workspaceSummary(
+  workspace: Workspace,
+  role: WorkspaceRole,
+  maxBusinessSources: number,
+): WorkspaceSummaryDto {
   return {
     id: workspace.id,
     name: workspace.name,
@@ -42,7 +46,7 @@ export function workspaceSummary(workspace: Workspace, role: WorkspaceRole): Wor
     timezone: workspace.timezone,
     locale: workspace.locale,
     expectedBusinessSources: workspace.expectedBusinessSources ?? null,
-    maxBusinessSources: workspace.entitlements.maxBusinessConnections,
+    maxBusinessSources,
   }
 }
 
