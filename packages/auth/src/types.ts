@@ -10,6 +10,27 @@ export type AuthUser = {
   disabledAt?: string | null
 }
 
+/** Legal choices supplied by a first-party registration surface. Server time is added by AuthService. */
+export type RegistrationLegalConsentInput = {
+  termsVersion: string
+  privacyVersion: string
+  personalDataConsentVersion: string
+  marketingAccepted: boolean
+  marketingConsentVersion: string | null
+  effectiveDate: string
+  source: string
+}
+
+/** Append-only evidence of legal choices captured when the password account is created. */
+export type StoredLegalConsent = RegistrationLegalConsentInput & {
+  id: string
+  userId: string
+  /** SHA-256 of the normalized registration email, retained as evidence without duplicating plaintext. */
+  emailHash: string
+  client: string
+  acceptedAt: string
+}
+
 export type EmailVerificationChallenge = {
   userId: string
   /** SHA-256 only. The plaintext token exists only long enough to send the email. */
@@ -46,17 +67,18 @@ export type SessionRotation = Pick<
 >
 
 /**
- * Persistence port for identities, verification challenges and sessions. PostgreSQL in
- * production; the memory implementation exists for tests and the local demo only.
+ * Persistence port for identities, verification challenges, legal evidence and sessions.
+ * PostgreSQL in production; the memory implementation exists for tests and the local demo only.
  */
 export interface AuthStore {
-  /** Inserts the user and their password hash together; throws EmailTakenError on conflict. */
-  createPasswordUser(user: AuthUser, passwordHash: string): Promise<void>
+  /** Inserts the user, password hash and optional registration-consent evidence atomically. */
+  createPasswordUser(user: AuthUser, passwordHash: string, legalConsent?: StoredLegalConsent): Promise<void>
   /** Local/demo seeding only: inserts the user when missing. */
   ensureUser(user: AuthUser): Promise<void>
   findUserByEmail(email: string): Promise<AuthUser | undefined>
   getUser(userId: string): Promise<AuthUser | undefined>
   getPasswordHash(userId: string): Promise<string | undefined>
+  listLegalConsents(userId: string): Promise<StoredLegalConsent[]>
 
   /** Replaces any older challenge for the same user. */
   putEmailVerificationChallenge(challenge: EmailVerificationChallenge): Promise<void>
