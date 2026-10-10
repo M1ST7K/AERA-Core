@@ -116,11 +116,23 @@ describe('required integration catalog', () => {
     expect(integratorSteps(sipuni, 'ru')[1]).toContain('с триггером Sipuni')
   })
 
-  it('does not advertise unsupported TikTok spend import', () => {
+  it('keeps both TikTok spend and lead-generation sources', () => {
     const tiktok = presetById('tiktok_ads') as IntegratorPreset
-    expect(tiktok.reads.ru).toContain('Lead Generation')
-    expect(tiktok.events[0]?.entityType).toBe('lead')
-    expect(tiktok.events[0]?.sourceKind).toBe('trigger')
+    expect(tiktok.reads.ru).toContain('Расходы')
+    expect(tiktok.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          entityType: 'marketing_performance',
+          sourceKind: 'trigger',
+          trigger: expect.objectContaining({ ru: 'Расходы на рекламу (Бета)' }),
+        }),
+        expect.objectContaining({
+          entityType: 'lead',
+          sourceKind: 'trigger',
+          trigger: expect.objectContaining({ ru: 'Лид создан' }),
+        }),
+      ]),
+    )
   })
 })
 
@@ -180,6 +192,28 @@ describe('marketing performance webhook', () => {
         conversionValue: { amountMinor: 800000, currency: 'RUB' },
       },
     })
+  })
+
+  it('normalizes email events without inventing spend facts', async () => {
+    const preset = presetById('sendpulse') as IntegratorPreset
+    const open = preset.events.find((event) => event.trigger.ru === 'Открытие рассылки')!
+    const event = buildGenericEvent(open, {
+      event_id: 'open-1',
+      occurred_at: NOW,
+      campaign_id: 'mail-42',
+      campaign_name: 'October newsletter',
+    })
+    const [record] = await deliver(preset, JSON.stringify(event), { 'x-aera-token': SECRET })
+    expect(record).toMatchObject({
+      canonicalType: 'marketing_performance',
+      source: { providerEntityId: 'open-1' },
+      attributes: {
+        eventType: 'email_open',
+        campaignId: 'mail-42',
+        campaignName: 'October newsletter',
+      },
+    })
+    expect(record?.attributes).not.toHaveProperty('spend')
   })
 
   it('rejects an invalid webhook token', async () => {
