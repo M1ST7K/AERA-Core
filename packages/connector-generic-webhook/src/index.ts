@@ -11,6 +11,7 @@ import {
   type ConnectorDefinition,
   type EntityRef,
   type NormalizedEnvelope,
+  type NormalizedEnvelopeOf,
   type RawConnectorEvent,
 } from '@aera/connector-sdk'
 import { CAPABILITY_FOR_TYPE, defineCapabilities, type CanonicalType, type Money } from '@aera/domain'
@@ -226,25 +227,31 @@ export function createGenericWebhookConnector(options: {
             const value = readNumber(payload, key)
             return value !== undefined && Number.isFinite(value) ? value : undefined
           }
-          const attributes = {
-            periodStart: readString(payload, 'period_start'),
-            periodEnd: readString(payload, 'period_end'),
-            campaignId: readString(payload, 'campaign_id'),
-            campaignName: readString(payload, 'campaign_name'),
-            adGroupId: readString(payload, 'ad_group_id'),
-            adId: readString(payload, 'ad_id'),
-            impressions: number('impressions'),
-            clicks: number('clicks'),
-            spend,
-            conversions: number('conversions'),
-            conversionValue,
-          }
+          const attributes: NormalizedEnvelopeOf<'marketing_performance'>['attributes'] = {}
+          const periodStart = readString(payload, 'period_start')
+          const periodEnd = readString(payload, 'period_end')
+          const campaignId = readString(payload, 'campaign_id')
+          const campaignName = readString(payload, 'campaign_name')
+          const adGroupId = readString(payload, 'ad_group_id')
+          const adId = readString(payload, 'ad_id')
+          const impressions = number('impressions')
+          const clicks = number('clicks')
+          const conversions = number('conversions')
+          if (periodStart !== undefined) attributes.periodStart = periodStart
+          if (periodEnd !== undefined) attributes.periodEnd = periodEnd
+          if (campaignId !== undefined) attributes.campaignId = campaignId
+          if (campaignName !== undefined) attributes.campaignName = campaignName
+          if (adGroupId !== undefined) attributes.adGroupId = adGroupId
+          if (adId !== undefined) attributes.adId = adId
+          if (impressions !== undefined) attributes.impressions = impressions
+          if (clicks !== undefined) attributes.clicks = clicks
+          if (spend !== undefined) attributes.spend = spend
+          if (conversions !== undefined) attributes.conversions = conversions
+          if (conversionValue !== undefined) attributes.conversionValue = conversionValue
           return [
             buildEnvelope(envelope, {
               canonicalType: 'marketing_performance',
-              attributes: Object.fromEntries(
-                Object.entries(attributes).filter(([, value]) => value !== undefined),
-              ),
+              attributes,
               presentFields,
             }),
           ]
