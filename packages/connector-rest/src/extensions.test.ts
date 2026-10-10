@@ -443,3 +443,111 @@ describe('compressed responses', () => {
     await expect(get('/bomb')).rejects.toMatchObject({ failure: 'TOO_LARGE' })
   })
 })
+
+describe('oauth2 authentication', () => {
+  const CLIENTS = {
+    portal: {
+      clientId: 'cid',
+      clientSecret: 'csecret',
+      redirectUri: 'https://aera.example/cb',
+      tokenUrl: 'https://oauth.example/token/',
+      tokenRequest: 'query' as const,
+    },
+  }
+  const oauthConfig = () =>
+    config({
+      auth: { kind: 'oauth2', client: 'portal', paramName: 'auth' },
+      resources: [resource()],
+    })
+  const vault = (accessToken: string, expiresAt: string) => {
+    let stored: Record<string, string> = { accessToken, refreshToken: 'r1', expiresAt }
+    return {
+      store: {
+        load: async () => stored,
+        save: async (c: Readonly<Record<string, string>>) => {
+          stored = { ...c }
+        },
+      },
+      get: () => stored,
+    }
+  }
+  const tokenServer = () =>
+    fakeTransport((req) => {
+      if (req.url.host === 'oauth.example') {
+        const valid = req.url.searchParams.get('refresh_token') === 'r1'
+        return valid
+          ? { body: { access_token: 'a2', refresh_token: 'r2', expires_in: 3600 } }
+          : { status: 400, body: { error: 'invalid_grant' } }
+      }
+      return req.url.searchParams.get('auth') === 'a2'
+        ? { body: [{ id: 1 }] }
+        : { status: 401, body: null }
+    })
+
+  it('needs no typed secret and sends the token in the configured query parameter', async () => {
+    const cfg = oauthConfig()
+    expect(secretFieldsFor(cfg.auth)).toEqual([])
+    const { seen, transport } = tokenServer()
+    const future = new Date(Date.now() + 3_600_000).toISOString()
+    await createRestClient({ config: cfg, transport }).fetchPage(
+      cfg.resources[0]!,
+      { accessToken: 'a2', refreshToken: 'r', expiresAt: future },
+      null,
+    )
+    expect(seen[0]!.url.searchParams.get('auth')).toBe('a2')
+    expect(seen[0]!.headers['authorization']).toBeUndefined()
+  })
+
+  it('refreshes an expired token once, persists the rotated pair, then uses it', async () => {
+    const cfg = oauthConfig()
+    const { seen, transport } = tokenServer()
+    const v = vault('a1', new Date(Date.now() - 1_000).toISOString())
+    const client = createRestClient({ config: cfg, transport, oauthClients: CLIENTS })
+    const ctx = { key: 'ws:c1', store: v.store }
+    // Two concurrent pages: one refresh request, and both use the new token.
+    await Promise.all([
+      client.fetchPage(cfg.resources[0]!, v.get(), null, undefined, undefined, ctx),
+      client.fetchPage(cfg.resources[0]!, v.get(), null, undefined, undefined, ctx),
+    ])
+    const refreshes = seen.filter((r) => r.url.host === 'oauth.example')
+    expect(refreshes).toHaveLength(1)
+    expect(refreshes[0]!.url.searchParams.get('client_secret')).toBe('csecret')
+    expect(v.get()).toMatchObject({ accessToken: 'a2', refreshToken: 'r2' })
+    const pages = seen.filter((r) => r.url.host !== 'oauth.example')
+    expect(pages.map((r) => r.url.searchParams.get('auth'))).toEqual(['a2', 'a2'])
+  })
+
+  it('reports a refused refresh as revoked and never refreshes without a store', async () => {
+    const cfg = oauthConfig()
+    const { transport } = fakeTransport(() => ({ status: 400, body: { error: 'invalid_grant' } }))
+    const v = vault('a1', new Date(Date.now() - 1_000).toISOString())
+    const client = createRestClient({ config: cfg, transport, oauthClients: CLIENTS })
+    await expect(
+      client.fetchPage(cfg.resources[0]!, v.get(), null, undefined, undefined, {
+        key: 'ws:c2',
+        store: v.store,
+      }),
+    ).rejects.toMatchObject({ code: 'AUTH_REVOKED' })
+    await expect(
+      client.fetchPage(cfg.resources[0]!, v.get(), null, undefined, undefined, { key: 'ws:c3' }),
+    ).rejects.toMatchObject({ code: 'AUTH_EXPIRED' })
+  })
+
+  it('refreshes once after a 401 for a token that looked valid', async () => {
+    const cfg = oauthConfig()
+    const { seen, transport } = tokenServer()
+    const v = vault('a1', new Date(Date.now() + 3_600_000).toISOString())
+    const client = createRestClient({ config: cfg, transport, oauthClients: CLIENTS })
+    const page = await client.fetchPage(cfg.resources[0]!, v.get(), null, undefined, undefined, {
+      key: 'ws:c4',
+      store: v.store,
+    })
+    expect(page.records).toHaveLength(1)
+    expect(seen.map((r) => r.url.host)).toEqual([
+      'api.example.com',
+      'oauth.example',
+      'api.example.com',
+    ])
+    expect(v.get()['refreshToken']).toBe('r2')
+  })
+})

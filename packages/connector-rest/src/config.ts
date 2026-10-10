@@ -59,6 +59,13 @@ export type RestAuth =
       template: string
       ttlSeconds: number
     }
+  /**
+   * OAuth 2.0 access token kept in the vault as `accessToken` / `refreshToken` / `expiresAt`
+   * and refreshed through the server-configured client named `client` (its id, secret and
+   * token endpoint never come from this configuration). The token goes into `Authorization:
+   * Bearer`, or into the query parameter `paramName` when set.
+   */
+  | { kind: 'oauth2'; client: string; paramName?: string }
 
 export type RestSecrets = Partial<Record<SecretField, string>>
 
@@ -288,6 +295,20 @@ function parseAuth(raw: unknown, errors: ConfigErrors): RestAuth | undefined {
     }
     case 'path_secret':
       return { kind: 'path_secret' }
+    case 'oauth2': {
+      const client = str(raw['client'], 40)
+      if (!client || !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(client)) {
+        errors['auth.client'] = client ? 'INVALID' : 'REQUIRED'
+        return undefined
+      }
+      if (raw['paramName'] === undefined) return { kind: 'oauth2', client }
+      const paramName = str(raw['paramName'], 64)
+      if (!paramName || !PARAM.test(paramName)) {
+        errors['auth.paramName'] = 'INVALID'
+        return undefined
+      }
+      return { kind: 'oauth2', client, paramName }
+    }
     case 'body_template': {
       const fields = secretFieldList(raw['fields'])
       if (!fields) {
@@ -647,6 +668,9 @@ export function secretFieldsFor(auth: RestAuth): SecretField[] {
     case 'body_template':
     case 'token_exchange':
       return [...auth.fields]
+    case 'oauth2':
+      // Tokens are written by the OAuth consent flow, never entered by a person.
+      return []
   }
 }
 
@@ -710,6 +734,8 @@ export function authHeaders(
       return accessToken
         ? { [auth.headerName]: fill(auth.template, { access_token: accessToken }) }
         : {}
+    case 'oauth2':
+      return accessToken && !auth.paramName ? { authorization: `Bearer ${accessToken}` } : {}
     case 'query_param':
     case 'path_secret':
     case 'body_template':

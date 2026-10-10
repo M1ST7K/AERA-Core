@@ -2,9 +2,15 @@ import {
   buildEnvelope,
   ConnectorError,
   defineConnector,
+  readOAuthTokens,
   sha256,
   stableStringify,
+  tokensFromResponse,
+  usableOAuthTokens,
   type ConnectorContext,
+  type CredentialStore,
+  type OAuthClients,
+  type OAuthTokens,
   type ConnectorDefinition,
   type EntityRef,
   type NormalizedEnvelope,
@@ -159,7 +165,19 @@ export type RestConnectorOptions = {
   resolve?: SafeRequest['resolve']
   /** Test seam replacing the hardened HTTP client; production never sets it. */
   transport?: RestTransport
+  /** Server-configured OAuth clients that `oauth2` sources refresh through. */
+  oauthClients?: OAuthClients
+  /** Clock for OAuth token expiry when a request has none (probes); defaults to system time. */
+  now?: () => Date
 }
+
+/** Where an `oauth2` source persists rotated tokens; absent in pre-activation probes. */
+export type RestOAuthContext = { key: string; store?: CredentialStore | undefined }
+
+export const oauthContextOf = (ctx: ConnectorContext): RestOAuthContext => ({
+  key: `${ctx.workspaceId}:${ctx.connectionId}`,
+  store: ctx.credentialStore,
+})
 
 export type PageResult = { records: unknown[]; response: JsonResponse; next: PageState | null }
 
@@ -181,6 +199,8 @@ export function createRestClient(options: RestConnectorOptions) {
   const send: RestTransport = options.transport ?? safeGetJson
   // Exchanged access tokens live in this closure only: never persisted, never logged.
   let exchanged: { token: string; expiresAt: number; key: string } | null = null
+  // Latest OAuth tokens per connection; the vault stays the source of truth.
+  const oauthTokens = new Map<string, OAuthTokens>()
 
   const headersFor = (credentials: Readonly<Record<string, string>>, accessToken?: string) => {
     const statics = config.staticHeaders
@@ -245,14 +265,72 @@ export function createRestClient(options: RestConnectorOptions) {
     return token
   }
 
+  async function refreshOAuth(
+    refreshToken: string,
+    timeoutMs: number,
+    clock: () => Date,
+  ): Promise<OAuthTokens> {
+    const auth = config.auth
+    const client = auth.kind === 'oauth2' ? options.oauthClients?.[auth.client] : undefined
+    if (!client?.tokenUrl)
+      throw new ConnectorError('AUTH_EXPIRED', 'No OAuth client is configured for this source')
+    const params = {
+      grant_type: 'refresh_token',
+      client_id: client.clientId,
+      client_secret: client.clientSecret,
+      refresh_token: refreshToken,
+    }
+    const url = new URL(client.tokenUrl)
+    const json = client.tokenRequest === 'json'
+    if (!json) for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
+    const response = await call({
+      url,
+      ...(json ? { method: 'POST' as const, body: JSON.stringify(params) } : {}),
+      headers: {
+        accept: 'application/json',
+        'user-agent': `AERA-REST-Connector/${REST_CONNECTOR_VERSION}`,
+      },
+      timeoutMs,
+    })
+    if (response.status >= 500 || response.status === 429) throw httpStatusError(response)
+    if (response.status !== 200)
+      throw new ConnectorError('VALIDATION_FAILED', `Token endpoint HTTP ${response.status}`)
+    return tokensFromResponse(response.body, clock())
+  }
+
+  /** A usable OAuth access token; refreshed (once, serialised, persisted first) when stale. */
+  async function oauthAccessToken(
+    credentials: Readonly<Record<string, string>>,
+    oauth: RestOAuthContext | undefined,
+    timeoutMs: number,
+    clock: () => Date,
+    rejected?: string,
+  ): Promise<string> {
+    const key = oauth?.key ?? 'probe'
+    const current = oauthTokens.get(key) ?? readOAuthTokens(credentials)
+    if (!current) throw new ConnectorError('AUTH_INVALID', 'OAuth tokens are missing')
+    const tokens = await usableOAuthTokens({
+      key,
+      current,
+      store: oauth?.store,
+      now: clock,
+      ...(rejected ? { rejected } : {}),
+      refresh: (refreshToken) => refreshOAuth(refreshToken, timeoutMs, clock),
+    })
+    if (oauth) oauthTokens.set(key, tokens)
+    return tokens.accessToken
+  }
+
   async function request(
     resource: RestResource,
     credentials: Readonly<Record<string, string>>,
     page: PageState | null,
     since?: string,
-    now: Date = new Date(),
+    at?: Date,
+    oauth?: RestOAuthContext,
   ): Promise<JsonResponse> {
     const auth = config.auth
+    const now = at ?? options.now?.() ?? new Date()
     const window = syncWindow(resource, since, now)
     const format = resource.dateFormat ?? 'iso'
     const rendered = {
@@ -299,19 +377,38 @@ export function createRestClient(options: RestConnectorOptions) {
             }),
           )
         : undefined
-    const attempt = async (refresh: boolean) =>
-      call({
-        url,
-        ...(resource.method === 'POST' ? { method: 'POST' as const, body: body ?? '{}' } : {}),
-        headers: headersFor(
+    let oauthToken: string | undefined
+    const attempt = async (refresh: boolean) => {
+      let target = url
+      let token: string | undefined
+      if (auth.kind === 'oauth2') {
+        oauthToken = await oauthAccessToken(
           credentials,
-          await accessToken(credentials, resource.timeoutMs, refresh),
-        ),
+          oauth,
+          resource.timeoutMs,
+          () => at ?? options.now?.() ?? new Date(),
+          refresh ? oauthToken : undefined,
+        )
+        token = oauthToken
+        if (auth.paramName) {
+          target = new URL(url)
+          target.searchParams.set(auth.paramName, oauthToken)
+        }
+      } else token = await accessToken(credentials, resource.timeoutMs, refresh)
+      return call({
+        url: target,
+        ...(resource.method === 'POST' ? { method: 'POST' as const, body: body ?? '{}' } : {}),
+        headers: headersFor(credentials, token),
         timeoutMs: resource.timeoutMs,
       })
+    }
     let response = await attempt(false)
-    // An exchanged token may expire early; one fresh exchange is tried before giving up.
-    if (response.status === 401 && auth.kind === 'token_exchange') response = await attempt(true)
+    // An exchanged or OAuth token may expire early; one fresh token is tried before giving up.
+    if (
+      response.status === 401 &&
+      (auth.kind === 'token_exchange' || (auth.kind === 'oauth2' && oauth?.store))
+    )
+      response = await attempt(true)
     if (response.status < 200 || response.status >= 300) throw httpStatusError(response)
     return response
   }
@@ -368,8 +465,9 @@ export function createRestClient(options: RestConnectorOptions) {
     page: PageState | null,
     since?: string,
     now?: Date,
+    oauth?: RestOAuthContext,
   ): Promise<PageResult> {
-    return pageFrom(resource, await request(resource, credentials, page, since, now), page)
+    return pageFrom(resource, await request(resource, credentials, page, since, now, oauth), page)
   }
 
   return { request, pageFrom, fetchPage, headersFor }
@@ -412,6 +510,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
         state.page,
         since,
         ctx.now(),
+        oauthContextOf(ctx),
       )
       const fieldMap = fieldMapFor(ctx.mapping, resource.key)
       const pending = state.pending[resource.key] ?? { at: '', ids: [] }
@@ -493,7 +592,14 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
     async testConnection(ctx) {
       const resource = config.resources[0]!
       try {
-        await client.fetchPage(resource, ctx.credentials, null, ctx.historyFrom, ctx.now())
+        await client.fetchPage(
+          resource,
+          ctx.credentials,
+          null,
+          ctx.historyFrom,
+          ctx.now(),
+          oauthContextOf(ctx),
+        )
         return { ok: true, accountDescriptor: new URL(config.baseUrl).host, capabilities }
       } catch (error) {
         const e = connectorErrorFromHttp(error)

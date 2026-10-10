@@ -40,6 +40,13 @@ export type ProbeOptions = {
   resolve?: SafeRequest['resolve']
   /** Test seam; production uses the hardened HTTP client. */
   transport?: RestTransport
+  /**
+   * Vault-shaped credentials written by a server flow (OAuth consent) rather than typed by a
+   * person; used instead of the parsed `secrets` for the probe requests.
+   */
+  credentials?: Readonly<Record<string, string>>
+  /** Clock for OAuth token expiry. */
+  now?: () => Date
 }
 
 const clientOptions = (config: RestConfig, options: ProbeOptions) => ({
@@ -47,6 +54,7 @@ const clientOptions = (config: RestConfig, options: ProbeOptions) => ({
   policy: options.policy,
   ...(options.resolve ? { resolve: options.resolve } : {}),
   ...(options.transport ? { transport: options.transport } : {}),
+  ...(options.now ? { now: options.now } : {}),
 })
 
 type Draft = { config: RestConfig; secrets: RestSecrets }
@@ -248,7 +256,7 @@ export async function validateRestDraft(
   for (const resource of config.resources) {
     try {
       samples[resource.key] = (
-        await client.fetchPage(resource, secretsRecord(secrets), null)
+        await client.fetchPage(resource, options.credentials ?? secretsRecord(secrets), null)
       ).records
     } catch (error) {
       const e = connectorErrorFromHttp(error)

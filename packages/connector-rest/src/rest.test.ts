@@ -38,7 +38,9 @@ describe('configuration validation', () => {
     [{ baseUrl: 'https://u:p@x.example.com' }, 'baseUrl', 'CREDENTIALS_IN_URL'],
     [{ baseUrl: 'https://x.example.com/?token=1' }, 'baseUrl', 'QUERY_NOT_ALLOWED'],
     [{ baseUrl: 'not a url' }, 'baseUrl', 'INVALID_URL'],
-    [{ auth: { kind: 'oauth2' } }, 'auth.kind', 'UNSUPPORTED'],
+    [{ auth: { kind: 'oauth1' } }, 'auth.kind', 'UNSUPPORTED'],
+    [{ auth: { kind: 'oauth2' } }, 'auth.client', 'REQUIRED'],
+    [{ auth: { kind: 'oauth2', client: 'x', paramName: 'a b' } }, 'auth.paramName', 'INVALID'],
     [
       { auth: { kind: 'api_key_header', headerName: 'Authorization' } },
       'auth.headerName',
