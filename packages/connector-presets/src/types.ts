@@ -132,6 +132,7 @@ export type WebhookEventMapping = {
       | 'confirmed'
       | 'direction'
       | 'aera_lead_id'
+      | 'event_type'
       | 'period_start'
       | 'period_end'
       | 'campaign_id'
@@ -148,7 +149,7 @@ export type WebhookEventMapping = {
       string
     >
   >
-  /** Constant fields, e.g. `{ outcome_type: 'opportunity' }` or a fixed currency. */
+  /** Constant fields, e.g. `{ outcome_type: 'opportunity' }` or `{ event_type: 'email_open' }`. */
   constants?: Record<string, string | boolean>
 }
 
