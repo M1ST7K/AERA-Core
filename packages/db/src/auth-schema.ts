@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { boolean, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { users } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -16,4 +16,28 @@ export const emailVerificationState = pgTable(
     expiresAt: tstz('expires_at'),
   },
   (table) => [uniqueIndex('email_verification_state_token_uq').on(table.tokenHash)],
+)
+
+/**
+ * Append-only evidence of the legal texts accepted at registration. user_id is deliberately not
+ * a foreign key: the minimum proof record can outlive deletion of the operational account where
+ * retention is required to establish or defend legal claims. The email itself is not duplicated.
+ */
+export const registrationLegalConsents = pgTable(
+  'registration_legal_consents',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    emailHash: text('email_hash').notNull(),
+    termsVersion: text('terms_version').notNull(),
+    privacyVersion: text('privacy_version').notNull(),
+    personalDataConsentVersion: text('personal_data_consent_version').notNull(),
+    marketingAccepted: boolean('marketing_accepted').notNull(),
+    marketingConsentVersion: text('marketing_consent_version'),
+    effectiveDate: text('effective_date').notNull(),
+    source: text('source').notNull(),
+    client: text('client').notNull(),
+    acceptedAt: tstz('accepted_at').notNull(),
+  },
+  (table) => [index('registration_legal_consents_user_time_idx').on(table.userId, table.acceptedAt)],
 )
