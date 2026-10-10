@@ -79,6 +79,18 @@ export class MemoryAuthStore implements AuthStore {
     this.sessions.set(session.id, { ...session })
   }
 
+  async getSession(sessionId: string): Promise<StoredSession | undefined> {
+    const session = this.sessions.get(sessionId)
+    return session ? { ...session } : undefined
+  }
+
+  async listSessions(userId: string): Promise<StoredSession[]> {
+    return [...this.sessions.values()]
+      .filter((session) => session.userId === userId)
+      .sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt))
+      .map((session) => ({ ...session }))
+  }
+
   private find(predicate: (s: StoredSession) => boolean): StoredSession | undefined {
     const session = [...this.sessions.values()].find(predicate)
     return session ? { ...session } : undefined
