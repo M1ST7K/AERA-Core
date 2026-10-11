@@ -311,9 +311,23 @@ export class DrizzleBillingStore {
       .limit(1)
     if (existing) return this.assertAttachedPayment(existing, checkout)
 
+    if (checkout.status === 'PROVIDER_PENDING') {
+      if (checkout.providerCheckoutId !== input.providerPaymentId)
+        throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+      const [attached] = await this.db
+        .select()
+        .from(payments)
+        .where(eq(payments.checkoutAttemptId, checkout.id))
+        .limit(1)
+      if (!attached) throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+      return this.assertAttachedPayment(attached, checkout)
+    }
+    if (checkout.status !== 'CREATED' || checkout.providerCheckoutId !== null)
+      throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+
     try {
       return await this.db.transaction(async (tx) => {
-        await tx
+        const claimed = await tx
           .update(checkoutAttempts)
           .set({
             status: 'PROVIDER_PENDING',
@@ -321,13 +335,22 @@ export class DrizzleBillingStore {
             providerConfirmationUrl: input.confirmationUrl,
             updatedAt: at,
           })
-          .where(eq(checkoutAttempts.id, checkout.id))
+          .where(
+            and(
+              eq(checkoutAttempts.id, checkout.id),
+              eq(checkoutAttempts.status, 'CREATED'),
+              isNull(checkoutAttempts.providerCheckoutId),
+            ),
+          )
+          .returning({ id: checkoutAttempts.id })
+        if (!claimed[0]) throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+
         const [created] = await tx
           .insert(payments)
           .values({
             id: `pay_${randomUUID()}`,
             workspaceId: checkout.workspaceId,
-            subscriptionId: checkout.subscriptionId!,
+            subscriptionId: checkout.subscriptionId,
             checkoutAttemptId: checkout.id,
             provider: 'YOOKASSA',
             providerPaymentId: input.providerPaymentId,
@@ -352,7 +375,15 @@ export class DrizzleBillingStore {
           ),
         )
         .limit(1)
-      if (raced) return this.assertAttachedPayment(raced, checkout)
+      if (raced) {
+        const [latestCheckout] = await this.db
+          .select()
+          .from(checkoutAttempts)
+          .where(eq(checkoutAttempts.id, checkout.id))
+          .limit(1)
+        if (!latestCheckout) throw new BillingStoreError('CHECKOUT_NOT_FOUND')
+        return this.assertAttachedPayment(raced, latestCheckout)
+      }
       throw error
     }
   }
@@ -411,7 +442,15 @@ export class DrizzleBillingStore {
         failureCode: null,
         updatedAt: at.toISOString(),
       })
-      .where(eq(paymentWebhookEvents.id, eventId))
+      .where(
+        and(
+          eq(paymentWebhookEvents.id, eventId),
+          or(
+            eq(paymentWebhookEvents.status, 'RECEIVED'),
+            eq(paymentWebhookEvents.status, 'FAILED'),
+          ),
+        ),
+      )
   }
 
   async markWebhookFailed(eventId: string, failureCode: string, at: Date): Promise<void> {
@@ -422,7 +461,15 @@ export class DrizzleBillingStore {
         failureCode: failureCode.slice(0, 120),
         updatedAt: at.toISOString(),
       })
-      .where(eq(paymentWebhookEvents.id, eventId))
+      .where(
+        and(
+          eq(paymentWebhookEvents.id, eventId),
+          or(
+            eq(paymentWebhookEvents.status, 'RECEIVED'),
+            eq(paymentWebhookEvents.status, 'FAILED'),
+          ),
+        ),
+      )
   }
 
   async applyVerifiedProviderPayment(snapshot: ProviderPaymentSnapshot, at: Date): Promise<Payment> {
@@ -445,6 +492,39 @@ export class DrizzleBillingStore {
         snapshot.metadata['checkout_attempt_id'] !== payment.checkoutAttemptId ||
         snapshot.metadata['workspace_id'] !== payment.workspaceId
       )
+        throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+
+      const [checkout] = await tx
+        .select()
+        .from(checkoutAttempts)
+        .where(eq(checkoutAttempts.id, payment.checkoutAttemptId))
+        .limit(1)
+      if (
+        !checkout ||
+        checkout.workspaceId !== payment.workspaceId ||
+        checkout.subscriptionId !== payment.subscriptionId ||
+        checkout.providerCheckoutId !== snapshot.providerPaymentId
+      )
+        throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+
+      if (payment.status === 'SUCCEEDED') {
+        if (
+          snapshot.providerState !== 'succeeded' ||
+          !snapshot.paid ||
+          !snapshot.paidAt ||
+          checkout.status !== 'SUCCEEDED'
+        )
+          throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+        return paymentDto(payment)
+      }
+      if (payment.status === 'FAILED') {
+        if (snapshot.providerState !== 'canceled' || checkout.status !== 'CANCELED')
+          throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+        return paymentDto(payment)
+      }
+      if (payment.status === 'PARTIALLY_REFUNDED' || payment.status === 'REFUNDED')
+        throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+      if (checkout.status !== 'PROVIDER_PENDING')
         throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
 
       const attemptStatus =
@@ -471,18 +551,27 @@ export class DrizzleBillingStore {
           throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
         const paidAt = new Date(snapshot.paidAt)
         if (Number.isNaN(paidAt.getTime())) throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
-        const [checkout] = await tx
-          .select()
-          .from(checkoutAttempts)
-          .where(eq(checkoutAttempts.id, payment.checkoutAttemptId))
-          .limit(1)
-        if (!checkout) throw new BillingStoreError('CHECKOUT_NOT_FOUND')
+        if (
+          (checkout.integrationSlotQuantity === 0 && checkout.integrationSlotPriceId !== null) ||
+          (checkout.integrationSlotQuantity > 0 && checkout.integrationSlotPriceId === null)
+        )
+          throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+
         const [planPrice] = await tx
           .select()
           .from(planPrices)
           .where(eq(planPrices.id, checkout.planPriceId))
           .limit(1)
         if (!planPrice) throw new BillingStoreError('PLAN_PRICE_UNAVAILABLE')
+        const [subscription] = await tx
+          .select()
+          .from(subscriptions)
+          .where(eq(subscriptions.id, payment.subscriptionId))
+          .limit(1)
+        if (!subscription || subscription.workspaceId !== payment.workspaceId)
+          throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+        if (['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD'].includes(subscription.status))
+          throw new BillingStoreError('SUBSCRIPTION_ALREADY_PAID')
 
         await tx
           .update(payments)
@@ -551,6 +640,15 @@ export class DrizzleBillingStore {
                 updatedAt: at.toISOString(),
               },
             })
+        } else {
+          await tx
+            .delete(subscriptionItems)
+            .where(
+              and(
+                eq(subscriptionItems.subscriptionId, payment.subscriptionId),
+                eq(subscriptionItems.type, 'CRM_SLOT'),
+              ),
+            )
         }
       } else if (snapshot.providerState === 'canceled') {
         await tx
@@ -602,8 +700,11 @@ export class DrizzleBillingStore {
   ): Payment {
     if (
       existing.workspaceId !== checkout.workspaceId ||
+      existing.subscriptionId !== checkout.subscriptionId ||
       existing.checkoutAttemptId !== checkout.id ||
-      existing.amountMinor !== checkout.amountMinor
+      existing.amountMinor !== checkout.amountMinor ||
+      (checkout.providerCheckoutId !== null &&
+        existing.providerPaymentId !== checkout.providerCheckoutId)
     )
       throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
     return paymentDto(existing)
