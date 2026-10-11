@@ -1,11 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { DrizzleBillingStore } from '@aera/db'
 import type { PlanCode } from '@aera/domain'
-import {
-  parseYooKassaNotification,
-  type YooKassaClient,
-  type YooKassaPayment,
-} from './yookassa'
+import { parseYooKassaNotification, type YooKassaClient, type YooKassaPayment } from './yookassa'
 
 export type BillingCheckoutResult = {
   checkoutId: string
@@ -83,7 +79,9 @@ export class BillingPaymentService {
     }
 
     if (checkout.status !== 'CREATED')
-      throw new Error(`Checkout ${checkout.id} cannot create a provider payment from ${checkout.status}`)
+      throw new Error(
+        `Checkout ${checkout.id} cannot create a provider payment from ${checkout.status}`,
+      )
 
     const metadata = {
       checkout_attempt_id: checkout.id,
