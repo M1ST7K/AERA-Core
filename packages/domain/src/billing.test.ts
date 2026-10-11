@@ -3,6 +3,7 @@ import {
   CANONICAL_MONTHLY_PLAN_PRICES_RUB,
   activeIntegrationSlotPrice,
   activePriceForPlan,
+  assertCheckoutSlotSelection,
   assertRefundBounds,
   assertSubscriptionItemPricing,
   assertSubscriptionTransition,
@@ -30,7 +31,7 @@ const slotPrice = (overrides: Partial<IntegrationSlotPrice> = {}): IntegrationSl
   currency: 'RUB',
   amountMinor: 1,
   billingPeriod: 'MONTH',
-  slots: 1,
+  unitSlots: 1,
   activeFrom: '2026-10-01T00:00:00.000Z',
   activeUntil: null,
   createdAt: '2026-10-01T00:00:00.000Z',
@@ -67,8 +68,8 @@ describe('billing domain', () => {
     ).toThrow(/Multiple active prices/)
   })
 
-  it('models paid integration-slot pricing without inventing a canonical amount', () => {
-    expect(activeIntegrationSlotPrice([slotPrice()], 1, 'MONTH', now)?.id).toBe(
+  it('models one paid integration unit without inventing a canonical amount', () => {
+    expect(activeIntegrationSlotPrice([slotPrice()], 'MONTH', now)?.id).toBe(
       'price_slot_1_2026_10',
     )
   })
@@ -100,6 +101,29 @@ describe('billing domain', () => {
         quantity: 11,
       }),
     ).toThrow(/cannot exceed 10/)
+  })
+
+  it('allows base-only checkout and requires price authority when paid slots are selected', () => {
+    expect(() =>
+      assertCheckoutSlotSelection({
+        integrationSlotPriceId: null,
+        integrationSlotQuantity: 0,
+      }),
+    ).not.toThrow()
+
+    expect(() =>
+      assertCheckoutSlotSelection({
+        integrationSlotPriceId: 'slot_price',
+        integrationSlotQuantity: 3,
+      }),
+    ).not.toThrow()
+
+    expect(() =>
+      assertCheckoutSlotSelection({
+        integrationSlotPriceId: null,
+        integrationSlotQuantity: 1,
+      }),
+    ).toThrow(/requires an integration-slot price/)
   })
 
   it('allows lifecycle recovery but rejects backwards trial transitions', () => {
