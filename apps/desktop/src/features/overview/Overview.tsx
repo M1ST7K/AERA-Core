@@ -140,7 +140,7 @@ export function OverviewPage() {
               count: workspace.expectedBusinessSources ?? 1,
             })}
             action={
-              workspace.role !== 'viewer' ? (
+              workspace.permissions.includes('integrations.manage') ? (
                 <div className="overview-empty-actions">
                   <Link
                     to="/integrations/new"
