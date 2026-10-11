@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import type { PlanCode } from '@aera/domain'
 import type { DrizzleBillingStore } from '@aera/db'
+import type { PlanCode } from '@aera/domain'
 import {
   parseYooKassaNotification,
   type YooKassaClient,
@@ -31,6 +31,18 @@ function notificationState(event: ReturnType<typeof parseYooKassaNotification>['
   if (event === 'payment.succeeded') return 'succeeded' as const
   if (event === 'payment.canceled') return 'canceled' as const
   return 'waiting_for_capture' as const
+}
+
+function assertProviderMetadata(
+  payment: YooKassaPayment,
+  expected: { checkoutId: string; workspaceId: string; planCode?: PlanCode },
+): void {
+  if (
+    payment.metadata['checkout_attempt_id'] !== expected.checkoutId ||
+    payment.metadata['workspace_id'] !== expected.workspaceId ||
+    (expected.planCode !== undefined && payment.metadata['plan_code'] !== expected.planCode)
+  )
+    throw new Error('YooKassa payment metadata does not match the server checkout')
 }
 
 export class BillingPaymentService {
@@ -66,19 +78,25 @@ export class BillingPaymentService {
     if (checkout.status !== 'CREATED')
       throw new Error(`Checkout ${checkout.id} cannot create a provider payment from ${checkout.status}`)
 
+    const metadata = {
+      checkout_attempt_id: checkout.id,
+      workspace_id: checkout.workspaceId,
+      plan_code: context.planCode,
+    }
     const providerPayment = await this.provider.createPayment({
       amountMinor: checkout.amountMinor,
       // Provider idempotency is server-owned and stable across retries of this checkout attempt.
       idempotencyKey: checkout.id,
       description: `AERA ${context.planCode}`,
-      metadata: {
-        checkout_attempt_id: checkout.id,
-        workspace_id: checkout.workspaceId,
-        plan_code: context.planCode,
-      },
+      metadata,
     })
     if (providerPayment.amountMinor !== checkout.amountMinor || providerPayment.currency !== 'RUB')
       throw new Error('YooKassa create-payment amount does not match canonical checkout amount')
+    assertProviderMetadata(providerPayment, {
+      checkoutId: checkout.id,
+      workspaceId: checkout.workspaceId,
+      planCode: context.planCode,
+    })
     if (!providerPayment.confirmationUrl)
       throw new Error('YooKassa redirect payment did not return a confirmation URL')
 
@@ -128,9 +146,11 @@ export class BillingPaymentService {
     }
 
     try {
-      // YooKassa explicitly recommends checking the current object status. The notification body
-      // is therefore only a trigger/identity source; this GET is the commercial source of truth.
+      // The notification body is only a trigger/identity source. The authenticated provider GET
+      // below is the commercial source of truth and must return the exact object we requested.
       const verified = await this.provider.getPayment(notification.paymentId)
+      if (verified.id !== notification.paymentId)
+        throw new Error('YooKassa payment lookup returned a different payment id')
       await this.store.applyVerifiedProviderPayment(
         {
           providerPaymentId: verified.id,
@@ -139,6 +159,7 @@ export class BillingPaymentService {
           currency: verified.currency,
           paid: verified.paid,
           paidAt: verified.capturedAt,
+          metadata: verified.metadata,
         },
         this.now(),
       )
