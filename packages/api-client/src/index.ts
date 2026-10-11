@@ -149,9 +149,7 @@ export function createApiClient(options: ApiClientOptions) {
     demoSession: () => publicRequest<AuthSessionDto>('/auth/demo-session', post({})),
     bootstrap: (workspaceId?: string) =>
       request<BootstrapDto>(
-        workspaceId
-          ? `/bootstrap?workspaceId=${encodeURIComponent(workspaceId)}`
-          : '/bootstrap',
+        workspaceId ? `/bootstrap?workspaceId=${encodeURIComponent(workspaceId)}` : '/bootstrap',
       ),
     me: () => request<MeDto>('/me'),
     disableAccount: () => request<void>('/me', { method: 'DELETE' }),
