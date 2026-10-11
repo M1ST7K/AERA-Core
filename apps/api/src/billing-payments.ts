@@ -27,6 +27,13 @@ export type BillingPaymentStore = Pick<
 
 export type BillingPaymentProvider = Pick<YooKassaClient, 'createPayment' | 'getPayment'>
 
+export class BillingWebhookInputError extends Error {
+  constructor() {
+    super('Invalid YooKassa webhook payload')
+    this.name = 'BillingWebhookInputError'
+  }
+}
+
 function notificationState(event: ReturnType<typeof parseYooKassaNotification>['event']) {
   if (event === 'payment.succeeded') return 'succeeded' as const
   if (event === 'payment.canceled') return 'canceled' as const
@@ -123,13 +130,20 @@ export class BillingPaymentService {
     providerPaymentId: string
     providerState: YooKassaPayment['status']
   }> {
-    const parsedBody: unknown = JSON.parse(rawBody)
-    const notification = parseYooKassaNotification(parsedBody)
+    let parsedBody: unknown
+    let notification: ReturnType<typeof parseYooKassaNotification>
+    try {
+      parsedBody = JSON.parse(rawBody)
+      notification = parseYooKassaNotification(parsedBody)
+    } catch {
+      throw new BillingWebhookInputError()
+    }
     const occurredAt = this.now()
     const payloadHash = `sha256:${createHash('sha256').update(rawBody).digest('hex')}`
     const payload = parsedBody as Readonly<Record<string, unknown>>
 
-    // Journal first. No provider lookup and no commercial mutation happens before this row exists.
+    // Journal first. The first raw payload is immutable audit evidence. Replays with the same
+    // semantic provider event never replace it; commercial truth is always re-fetched below.
     const journal = await this.store.journalWebhook({
       providerEventId: notification.providerEventId,
       payloadHash,
