@@ -66,24 +66,29 @@ const providerPayment = (overrides: Partial<YooKassaPayment> = {}): YooKassaPaym
   ...overrides,
 })
 
+const localPayment = () => ({
+  id: 'pay_1',
+  workspaceId: 'ws_1',
+  subscriptionId: 'sub_1',
+  checkoutAttemptId: 'chk_123',
+  provider: 'YOOKASSA' as const,
+  providerPaymentId: 'provider_pay_1',
+  status: 'PENDING' as const,
+  amountMinor: 299_000,
+  currency: 'RUB' as const,
+  refundedAmountMinor: 0,
+  paidAt: null,
+  createdAt: NOW.toISOString(),
+  updatedAt: NOW.toISOString(),
+})
+
 function store(overrides: Partial<BillingPaymentStore> = {}): BillingPaymentStore {
   return {
     createOrReuseCheckout: vi.fn(async () => checkoutContext),
-    attachProviderPayment: vi.fn(async () => ({
-      id: 'pay_1',
-      workspaceId: 'ws_1',
-      subscriptionId: 'sub_1',
-      checkoutAttemptId: 'chk_123',
-      provider: 'YOOKASSA' as const,
-      providerPaymentId: 'provider_pay_1',
-      status: 'PENDING' as const,
-      amountMinor: 299_000,
-      currency: 'RUB' as const,
-      refundedAmountMinor: 0,
-      paidAt: null,
-      createdAt: NOW.toISOString(),
-      updatedAt: NOW.toISOString(),
-    })),
+    attachProviderPayment: vi.fn(async () => localPayment()),
+    findPaymentByProviderId: vi.fn(async (providerPaymentId) =>
+      providerPaymentId === 'provider_pay_1' ? localPayment() : undefined,
+    ),
     journalWebhook: vi.fn(async () => ({
       created: true,
       event: {
@@ -104,19 +109,9 @@ function store(overrides: Partial<BillingPaymentStore> = {}): BillingPaymentStor
     markWebhookProcessed: vi.fn(async () => undefined),
     markWebhookFailed: vi.fn(async () => undefined),
     applyVerifiedProviderPayment: vi.fn(async () => ({
-      id: 'pay_1',
-      workspaceId: 'ws_1',
-      subscriptionId: 'sub_1',
-      checkoutAttemptId: 'chk_123',
-      provider: 'YOOKASSA' as const,
-      providerPaymentId: 'provider_pay_1',
+      ...localPayment(),
       status: 'SUCCEEDED' as const,
-      amountMinor: 299_000,
-      currency: 'RUB' as const,
-      refundedAmountMinor: 0,
       paidAt: NOW.toISOString(),
-      createdAt: NOW.toISOString(),
-      updatedAt: NOW.toISOString(),
     })),
     ...overrides,
   }
@@ -209,6 +204,22 @@ describe('BillingPaymentService', () => {
       }),
     ).rejects.toThrow(/confirmation URL/)
     expect(db.attachProviderPayment).not.toHaveBeenCalled()
+  })
+
+  it('rejects unknown provider payment ids before durable journal or provider GET', async () => {
+    const db = store({ findPaymentByProviderId: vi.fn(async () => undefined) })
+    const getPayment = vi.fn(async () => providerPayment())
+    const service = new BillingPaymentService(
+      db,
+      { createPayment: vi.fn(async () => providerPayment()), getPayment },
+      () => NOW,
+    )
+
+    await expect(service.handleWebhook(webhook)).rejects.toThrow(/unknown provider payment/)
+    expect(db.journalWebhook).not.toHaveBeenCalled()
+    expect(getPayment).not.toHaveBeenCalled()
+    expect(db.applyVerifiedProviderPayment).not.toHaveBeenCalled()
+    expect(db.markWebhookFailed).not.toHaveBeenCalled()
   })
 
   it('journals before provider GET and applies only the re-fetched provider state', async () => {
