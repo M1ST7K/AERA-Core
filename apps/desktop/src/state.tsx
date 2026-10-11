@@ -21,12 +21,18 @@ export function defaultWorkspace(list: WorkspaceSummaryDto[]): WorkspaceSummaryD
 
 export function WorkspaceProvider({
   workspaces,
+  initialWorkspaceId,
   children,
 }: {
   workspaces: WorkspaceSummaryDto[]
+  initialWorkspaceId?: string
   children: ReactNode
 }) {
-  const [selectedId, setSelectedId] = useState<string>(() => defaultWorkspace(workspaces).id)
+  const [selectedId, setSelectedId] = useState<string>(
+    () =>
+      workspaces.find((workspace) => workspace.id === initialWorkspaceId)?.id ??
+      defaultWorkspace(workspaces).id,
+  )
   const [days, setDays] = useState<PeriodDays>(30)
   const workspace = workspaces.find((w) => w.id === selectedId) ?? defaultWorkspace(workspaces)
   const value = useMemo(
