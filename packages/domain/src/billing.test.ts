@@ -48,10 +48,7 @@ describe('billing domain', () => {
 
   it('resolves one active versioned base-plan price', () => {
     const selected = activePriceForPlan(
-      [
-        planPrice({ activeUntil: '2026-10-01T00:00:00.000Z' }),
-        planPrice({ id: 'price_current' }),
-      ],
+      [planPrice({ activeUntil: '2026-10-01T00:00:00.000Z' }), planPrice({ id: 'price_current' })],
       'plan_start',
       'MONTH',
       now,
