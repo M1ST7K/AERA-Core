@@ -13,6 +13,7 @@ import type {
 } from '@aera/contracts'
 import {
   coverageLevel,
+  workspacePermissionsForRole,
   type CanonicalRecord,
   type Connection,
   type DataQualityIssue,
@@ -33,7 +34,9 @@ export function workspaceSummary(workspace: Workspace, role: WorkspaceRole): Wor
   return {
     id: workspace.id,
     name: workspace.name,
+    status: workspace.status ?? 'active',
     role,
+    permissions: [...workspacePermissionsForRole(role)],
     isDemo: workspace.isDemo,
     baseCurrency: workspace.baseCurrency,
     timezone: workspace.timezone,
