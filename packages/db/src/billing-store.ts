@@ -218,7 +218,10 @@ export class DrizzleBillingStore {
             eq(integrationSlotPrices.unitSlots, 1),
             eq(integrationSlotPrices.billingPeriod, 'MONTH'),
             lte(integrationSlotPrices.activeFrom, at),
-            or(isNull(integrationSlotPrices.activeUntil), gt(integrationSlotPrices.activeUntil, at)),
+            or(
+              isNull(integrationSlotPrices.activeUntil),
+              gt(integrationSlotPrices.activeUntil, at),
+            ),
           ),
         )
         .limit(2)
@@ -483,7 +486,10 @@ export class DrizzleBillingStore {
       )
   }
 
-  async applyVerifiedProviderPayment(snapshot: ProviderPaymentSnapshot, at: Date): Promise<Payment> {
+  async applyVerifiedProviderPayment(
+    snapshot: ProviderPaymentSnapshot,
+    at: Date,
+  ): Promise<Payment> {
     return this.db.transaction(async (tx) => {
       const [payment] = await tx
         .select()
@@ -751,7 +757,11 @@ export class DrizzleBillingStore {
   }
 
   private async subscriptionById(id: string): Promise<Subscription> {
-    const [row] = await this.db.select().from(subscriptions).where(eq(subscriptions.id, id)).limit(1)
+    const [row] = await this.db
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.id, id))
+      .limit(1)
     if (!row) throw new BillingStoreError('CHECKOUT_NOT_FOUND')
     return subscriptionDto(row)
   }
