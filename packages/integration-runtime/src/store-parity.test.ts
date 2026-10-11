@@ -243,10 +243,19 @@ describe('Postgres tenant store (PGlite)', () => {
     expect(postgres.current.metrics.verified_paid_revenue.value).toBeGreaterThan(0)
   })
 
-  it('membership is resolved from the database', async () => {
-    expect(await pgStore.listMemberships('user_demo_owner')).toEqual([
-      { workspaceId: DEMO_WORKSPACE_ID, userId: 'user_demo_owner', role: 'owner' },
-    ])
+  it('membership is resolved from the database with lifecycle metadata', async () => {
+    const memberships = await pgStore.listMemberships('user_demo_owner')
+    expect(memberships).toHaveLength(1)
+    expect(memberships[0]).toMatchObject({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'user_demo_owner',
+      role: 'owner',
+      status: 'active',
+      invitedAt: null,
+    })
+    expect(memberships[0]?.id).toMatch(/^mem_/)
+    expect(memberships[0]?.joinedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+    expect(memberships[0]?.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
     expect(await pgStore.listMemberships('someone_else')).toEqual([])
   })
 
