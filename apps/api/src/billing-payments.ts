@@ -15,6 +15,7 @@ export type BillingPaymentStore = Pick<
   DrizzleBillingStore,
   | 'createOrReuseCheckout'
   | 'attachProviderPayment'
+  | 'findPaymentByProviderId'
   | 'journalWebhook'
   | 'markWebhookProcessed'
   | 'markWebhookFailed'
@@ -185,6 +186,16 @@ export class BillingPaymentService {
     } catch {
       throw new BillingWebhookInputError()
     }
+
+    // Only provider payment ids already attached to a server-created AERA checkout may enter the
+    // durable journal or trigger an outbound provider GET. A legitimate notification that races
+    // the local attach receives non-success and is retried by YooKassa instead of creating junk.
+    const knownPayment = await this.store.findPaymentByProviderId(notification.paymentId)
+    if (!knownPayment)
+      throw new BillingWebhookVerificationError(
+        'YooKassa webhook references an unknown provider payment',
+      )
+
     const occurredAt = this.now()
     const payloadHash = `sha256:${createHash('sha256').update(rawBody).digest('hex')}`
     const payload = parsedBody as Readonly<Record<string, unknown>>
