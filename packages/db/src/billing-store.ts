@@ -1,0 +1,580 @@
+import { createHash, randomUUID } from 'node:crypto'
+import type {
+  CheckoutAttempt,
+  Payment,
+  PaymentWebhookEvent,
+  PlanCode,
+  Subscription,
+} from '@aera/domain'
+import { and, eq, gt, isNull, lte, or } from 'drizzle-orm'
+import {
+  checkoutAttempts,
+  integrationSlotPrices,
+  paymentAttempts,
+  paymentWebhookEvents,
+  payments,
+  planPrices,
+  plans,
+  subscriptionItems,
+  subscriptions,
+} from './billing-schema'
+import type { AeraDatabase } from './store'
+
+export type BillingStoreErrorCode =
+  | 'PLAN_PRICE_UNAVAILABLE'
+  | 'SLOT_PRICE_UNAVAILABLE'
+  | 'CHECKOUT_IDEMPOTENCY_CONFLICT'
+  | 'CHECKOUT_ALREADY_OPEN'
+  | 'CHECKOUT_NOT_FOUND'
+  | 'SUBSCRIPTION_ALREADY_PAID'
+  | 'PROVIDER_PAYMENT_CONFLICT'
+  | 'WEBHOOK_EVENT_CONFLICT'
+  | 'PAYMENT_NOT_FOUND'
+  | 'PROVIDER_AMOUNT_MISMATCH'
+
+export class BillingStoreError extends Error {
+  constructor(readonly code: BillingStoreErrorCode) {
+    super(code)
+    this.name = 'BillingStoreError'
+  }
+}
+
+export type BillingCheckoutSelection = {
+  workspaceId: string
+  planCode: PlanCode
+  integrationSlotQuantity: number
+  idempotencyKey: string
+  at: Date
+}
+
+export type BillingCheckoutContext = {
+  checkout: CheckoutAttempt
+  subscription: Subscription
+  planCode: PlanCode
+}
+
+export type ProviderPaymentSnapshot = {
+  providerPaymentId: string
+  providerState: 'pending' | 'waiting_for_capture' | 'succeeded' | 'canceled'
+  amountMinor: number
+  currency: 'RUB'
+  paid: boolean
+  paidAt: string | null
+}
+
+const iso = (value: string): string => new Date(value).toISOString()
+const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
+
+function checkoutDto(row: typeof checkoutAttempts.$inferSelect): CheckoutAttempt {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    subscriptionId: row.subscriptionId,
+    provider: row.provider,
+    idempotencyKey: row.idempotencyKey,
+    requestFingerprint: row.requestFingerprint,
+    status: row.status,
+    planPriceId: row.planPriceId,
+    integrationSlotPriceId: row.integrationSlotPriceId,
+    integrationSlotQuantity: row.integrationSlotQuantity,
+    amountMinor: row.amountMinor,
+    currency: 'RUB',
+    providerCheckoutId: row.providerCheckoutId,
+    providerConfirmationUrl: row.providerConfirmationUrl,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }
+}
+
+function subscriptionDto(row: typeof subscriptions.$inferSelect): Subscription {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    planId: row.planId,
+    status: row.status,
+    currentPeriodStart: isoOrNull(row.currentPeriodStart),
+    currentPeriodEnd: isoOrNull(row.currentPeriodEnd),
+    trialStart: isoOrNull(row.trialStart),
+    trialEnd: isoOrNull(row.trialEnd),
+    cancelAtPeriodEnd: row.cancelAtPeriodEnd,
+    canceledAt: isoOrNull(row.canceledAt),
+    provider: row.provider,
+    providerCustomerId: row.providerCustomerId,
+    providerSubscriptionId: row.providerSubscriptionId,
+    providerStateUpdatedAt: isoOrNull(row.providerStateUpdatedAt),
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }
+}
+
+function paymentDto(row: typeof payments.$inferSelect): Payment {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    subscriptionId: row.subscriptionId,
+    checkoutAttemptId: row.checkoutAttemptId,
+    provider: row.provider,
+    providerPaymentId: row.providerPaymentId,
+    status: row.status,
+    amountMinor: row.amountMinor,
+    currency: 'RUB',
+    refundedAmountMinor: row.refundedAmountMinor,
+    paidAt: isoOrNull(row.paidAt),
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }
+}
+
+function webhookDto(row: typeof paymentWebhookEvents.$inferSelect): PaymentWebhookEvent {
+  return {
+    id: row.id,
+    provider: row.provider,
+    providerEventId: row.providerEventId,
+    payloadHash: row.payloadHash,
+    payload: row.payload,
+    status: row.status,
+    eventType: row.eventType,
+    occurredAt: iso(row.occurredAt),
+    processedAt: isoOrNull(row.processedAt),
+    failureCode: row.failureCode,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }
+}
+
+function checkoutFingerprint(planCode: PlanCode, integrationSlotQuantity: number): string {
+  return createHash('sha256').update(`${planCode}:${integrationSlotQuantity}`).digest('hex')
+}
+
+function nextMonth(value: Date): string {
+  const result = new Date(value)
+  const day = result.getUTCDate()
+  result.setUTCDate(1)
+  result.setUTCMonth(result.getUTCMonth() + 1)
+  const lastDay = new Date(
+    Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0),
+  ).getUTCDate()
+  result.setUTCDate(Math.min(day, lastDay))
+  return result.toISOString()
+}
+
+export class DrizzleBillingStore {
+  constructor(private readonly db: AeraDatabase) {}
+
+  async createOrReuseCheckout(input: BillingCheckoutSelection): Promise<BillingCheckoutContext> {
+    if (!Number.isInteger(input.integrationSlotQuantity) || input.integrationSlotQuantity < 0 || input.integrationSlotQuantity > 10)
+      throw new Error('integrationSlotQuantity must be an integer between 0 and 10')
+    if (!input.idempotencyKey || input.idempotencyKey.length > 128)
+      throw new Error('idempotencyKey must be 1-128 characters')
+
+    const fingerprint = checkoutFingerprint(input.planCode, input.integrationSlotQuantity)
+    const [existing] = await this.db
+      .select()
+      .from(checkoutAttempts)
+      .where(
+        and(
+          eq(checkoutAttempts.workspaceId, input.workspaceId),
+          eq(checkoutAttempts.idempotencyKey, input.idempotencyKey),
+        ),
+      )
+      .limit(1)
+    if (existing) {
+      if (existing.requestFingerprint !== fingerprint)
+        throw new BillingStoreError('CHECKOUT_IDEMPOTENCY_CONFLICT')
+      const subscription = existing.subscriptionId
+        ? await this.subscriptionById(existing.subscriptionId)
+        : await this.ensureSubscription(input.workspaceId, input.at)
+      const [price] = await this.db
+        .select({ code: plans.code })
+        .from(planPrices)
+        .innerJoin(plans, eq(plans.id, planPrices.planId))
+        .where(eq(planPrices.id, existing.planPriceId))
+        .limit(1)
+      return {
+        checkout: checkoutDto(existing),
+        subscription,
+        planCode: (price?.code ?? input.planCode) as PlanCode,
+      }
+    }
+
+    const at = input.at.toISOString()
+    const [plan] = await this.db
+      .select()
+      .from(plans)
+      .where(and(eq(plans.code, input.planCode), eq(plans.active, true)))
+      .limit(1)
+    if (!plan) throw new BillingStoreError('PLAN_PRICE_UNAVAILABLE')
+    const [planPrice] = await this.db
+      .select()
+      .from(planPrices)
+      .where(
+        and(
+          eq(planPrices.planId, plan.id),
+          eq(planPrices.billingPeriod, 'MONTH'),
+          lte(planPrices.activeFrom, at),
+          or(isNull(planPrices.activeUntil), gt(planPrices.activeUntil, at)),
+        ),
+      )
+      .limit(2)
+    if (!planPrice) throw new BillingStoreError('PLAN_PRICE_UNAVAILABLE')
+
+    let slotPrice: typeof integrationSlotPrices.$inferSelect | undefined
+    if (input.integrationSlotQuantity > 0) {
+      ;[slotPrice] = await this.db
+        .select()
+        .from(integrationSlotPrices)
+        .where(
+          and(
+            eq(integrationSlotPrices.unitSlots, 1),
+            eq(integrationSlotPrices.billingPeriod, 'MONTH'),
+            lte(integrationSlotPrices.activeFrom, at),
+            or(isNull(integrationSlotPrices.activeUntil), gt(integrationSlotPrices.activeUntil, at)),
+          ),
+        )
+        .limit(2)
+      if (!slotPrice) throw new BillingStoreError('SLOT_PRICE_UNAVAILABLE')
+    }
+
+    const subscription = await this.ensureSubscription(input.workspaceId, input.at)
+    if (['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD'].includes(subscription.status))
+      throw new BillingStoreError('SUBSCRIPTION_ALREADY_PAID')
+
+    const amountMinor =
+      planPrice.amountMinor + (slotPrice?.amountMinor ?? 0) * input.integrationSlotQuantity
+    const id = `chk_${randomUUID()}`
+    try {
+      const [created] = await this.db
+        .insert(checkoutAttempts)
+        .values({
+          id,
+          workspaceId: input.workspaceId,
+          subscriptionId: subscription.id,
+          provider: 'YOOKASSA',
+          idempotencyKey: input.idempotencyKey,
+          requestFingerprint: fingerprint,
+          status: 'CREATED',
+          planPriceId: planPrice.id,
+          integrationSlotPriceId: slotPrice?.id ?? null,
+          integrationSlotQuantity: input.integrationSlotQuantity,
+          amountMinor,
+          currency: 'RUB',
+          createdAt: at,
+          updatedAt: at,
+        })
+        .returning()
+      return { checkout: checkoutDto(created!), subscription, planCode: input.planCode }
+    } catch (error) {
+      const [open] = await this.db
+        .select({ id: checkoutAttempts.id })
+        .from(checkoutAttempts)
+        .where(
+          and(
+            eq(checkoutAttempts.workspaceId, input.workspaceId),
+            or(
+              eq(checkoutAttempts.status, 'CREATED'),
+              eq(checkoutAttempts.status, 'PROVIDER_PENDING'),
+            ),
+          ),
+        )
+        .limit(1)
+      if (open) throw new BillingStoreError('CHECKOUT_ALREADY_OPEN')
+      throw error
+    }
+  }
+
+  async attachProviderPayment(input: {
+    checkoutId: string
+    providerPaymentId: string
+    confirmationUrl: string | null
+    at: Date
+  }): Promise<Payment> {
+    const [checkout] = await this.db
+      .select()
+      .from(checkoutAttempts)
+      .where(eq(checkoutAttempts.id, input.checkoutId))
+      .limit(1)
+    if (!checkout || !checkout.subscriptionId) throw new BillingStoreError('CHECKOUT_NOT_FOUND')
+
+    const at = input.at.toISOString()
+    const [existing] = await this.db
+      .select()
+      .from(payments)
+      .where(
+        and(
+          eq(payments.provider, 'YOOKASSA'),
+          eq(payments.providerPaymentId, input.providerPaymentId),
+        ),
+      )
+      .limit(1)
+    if (existing) {
+      if (
+        existing.workspaceId !== checkout.workspaceId ||
+        existing.checkoutAttemptId !== checkout.id ||
+        existing.amountMinor !== checkout.amountMinor
+      )
+        throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+      return paymentDto(existing)
+    }
+
+    return this.db.transaction(async (tx) => {
+      await tx
+        .update(checkoutAttempts)
+        .set({
+          status: 'PROVIDER_PENDING',
+          providerCheckoutId: input.providerPaymentId,
+          providerConfirmationUrl: input.confirmationUrl,
+          updatedAt: at,
+        })
+        .where(eq(checkoutAttempts.id, checkout.id))
+      const [created] = await tx
+        .insert(payments)
+        .values({
+          id: `pay_${randomUUID()}`,
+          workspaceId: checkout.workspaceId,
+          subscriptionId: checkout.subscriptionId!,
+          checkoutAttemptId: checkout.id,
+          provider: 'YOOKASSA',
+          providerPaymentId: input.providerPaymentId,
+          status: 'PENDING',
+          amountMinor: checkout.amountMinor,
+          currency: 'RUB',
+          refundedAmountMinor: 0,
+          createdAt: at,
+          updatedAt: at,
+        })
+        .returning()
+      return paymentDto(created!)
+    })
+  }
+
+  async journalWebhook(input: {
+    providerEventId: string
+    payloadHash: string
+    payload: Readonly<Record<string, unknown>>
+    eventType: string
+    occurredAt: Date
+  }): Promise<{ event: PaymentWebhookEvent; created: boolean }> {
+    const id = `wev_${randomUUID()}`
+    const at = input.occurredAt.toISOString()
+    const rows = await this.db
+      .insert(paymentWebhookEvents)
+      .values({
+        id,
+        provider: 'YOOKASSA',
+        providerEventId: input.providerEventId,
+        payloadHash: input.payloadHash,
+        payload: { ...input.payload },
+        status: 'RECEIVED',
+        eventType: input.eventType,
+        occurredAt: at,
+        createdAt: at,
+        updatedAt: at,
+      })
+      .onConflictDoNothing({
+        target: [paymentWebhookEvents.provider, paymentWebhookEvents.providerEventId],
+      })
+      .returning()
+    if (rows[0]) return { event: webhookDto(rows[0]), created: true }
+
+    const [existing] = await this.db
+      .select()
+      .from(paymentWebhookEvents)
+      .where(
+        and(
+          eq(paymentWebhookEvents.provider, 'YOOKASSA'),
+          eq(paymentWebhookEvents.providerEventId, input.providerEventId),
+        ),
+      )
+      .limit(1)
+    if (!existing || existing.payloadHash !== input.payloadHash)
+      throw new BillingStoreError('WEBHOOK_EVENT_CONFLICT')
+    return { event: webhookDto(existing), created: false }
+  }
+
+  async markWebhookProcessed(eventId: string, at: Date): Promise<void> {
+    await this.db
+      .update(paymentWebhookEvents)
+      .set({ status: 'PROCESSED', processedAt: at.toISOString(), failureCode: null, updatedAt: at.toISOString() })
+      .where(eq(paymentWebhookEvents.id, eventId))
+  }
+
+  async markWebhookFailed(eventId: string, failureCode: string, at: Date): Promise<void> {
+    await this.db
+      .update(paymentWebhookEvents)
+      .set({ status: 'FAILED', failureCode: failureCode.slice(0, 120), updatedAt: at.toISOString() })
+      .where(eq(paymentWebhookEvents.id, eventId))
+  }
+
+  async applyVerifiedProviderPayment(snapshot: ProviderPaymentSnapshot, at: Date): Promise<Payment> {
+    return this.db.transaction(async (tx) => {
+      const [payment] = await tx
+        .select()
+        .from(payments)
+        .where(
+          and(
+            eq(payments.provider, 'YOOKASSA'),
+            eq(payments.providerPaymentId, snapshot.providerPaymentId),
+          ),
+        )
+        .limit(1)
+      if (!payment) throw new BillingStoreError('PAYMENT_NOT_FOUND')
+      if (payment.amountMinor !== snapshot.amountMinor || snapshot.currency !== 'RUB')
+        throw new BillingStoreError('PROVIDER_AMOUNT_MISMATCH')
+
+      const attemptStatus =
+        snapshot.providerState === 'succeeded'
+          ? 'SUCCEEDED'
+          : snapshot.providerState === 'canceled'
+            ? 'FAILED'
+            : 'PENDING'
+      await tx
+        .insert(paymentAttempts)
+        .values({
+          id: `pat_${randomUUID()}`,
+          paymentId: payment.id,
+          providerAttemptId: `${snapshot.providerPaymentId}:${snapshot.providerState}`,
+          status: attemptStatus,
+          providerState: snapshot.providerState,
+          occurredAt: at.toISOString(),
+          createdAt: at.toISOString(),
+        })
+        .onConflictDoNothing({ target: paymentAttempts.providerAttemptId })
+
+      if (snapshot.providerState === 'succeeded') {
+        if (!snapshot.paid) throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
+        const paidAt = new Date(snapshot.paidAt ?? at.toISOString())
+        const [checkout] = payment.checkoutAttemptId
+          ? await tx
+              .select()
+              .from(checkoutAttempts)
+              .where(eq(checkoutAttempts.id, payment.checkoutAttemptId))
+              .limit(1)
+          : []
+        if (!checkout) throw new BillingStoreError('CHECKOUT_NOT_FOUND')
+        const [planPrice] = await tx
+          .select()
+          .from(planPrices)
+          .where(eq(planPrices.id, checkout.planPriceId))
+          .limit(1)
+        if (!planPrice) throw new BillingStoreError('PLAN_PRICE_UNAVAILABLE')
+
+        await tx
+          .update(payments)
+          .set({ status: 'SUCCEEDED', paidAt: paidAt.toISOString(), updatedAt: at.toISOString() })
+          .where(eq(payments.id, payment.id))
+        await tx
+          .update(checkoutAttempts)
+          .set({ status: 'SUCCEEDED', updatedAt: at.toISOString() })
+          .where(eq(checkoutAttempts.id, checkout.id))
+        await tx
+          .update(subscriptions)
+          .set({
+            planId: planPrice.planId,
+            status: 'ACTIVE',
+            currentPeriodStart: paidAt.toISOString(),
+            currentPeriodEnd: nextMonth(paidAt),
+            cancelAtPeriodEnd: false,
+            canceledAt: null,
+            provider: 'YOOKASSA',
+            providerStateUpdatedAt: at.toISOString(),
+            updatedAt: at.toISOString(),
+          })
+          .where(eq(subscriptions.id, payment.subscriptionId))
+        await tx
+          .insert(subscriptionItems)
+          .values({
+            id: `sit_${randomUUID()}`,
+            workspaceId: payment.workspaceId,
+            subscriptionId: payment.subscriptionId,
+            type: 'BASE_PLAN',
+            planPriceId: checkout.planPriceId,
+            integrationSlotPriceId: null,
+            quantity: 1,
+            createdAt: at.toISOString(),
+            updatedAt: at.toISOString(),
+          })
+          .onConflictDoUpdate({
+            target: [subscriptionItems.subscriptionId, subscriptionItems.type],
+            set: { planPriceId: checkout.planPriceId, integrationSlotPriceId: null, quantity: 1, updatedAt: at.toISOString() },
+          })
+        if (checkout.integrationSlotQuantity > 0 && checkout.integrationSlotPriceId) {
+          await tx
+            .insert(subscriptionItems)
+            .values({
+              id: `sit_${randomUUID()}`,
+              workspaceId: payment.workspaceId,
+              subscriptionId: payment.subscriptionId,
+              type: 'CRM_SLOT',
+              planPriceId: null,
+              integrationSlotPriceId: checkout.integrationSlotPriceId,
+              quantity: checkout.integrationSlotQuantity,
+              createdAt: at.toISOString(),
+              updatedAt: at.toISOString(),
+            })
+            .onConflictDoUpdate({
+              target: [subscriptionItems.subscriptionId, subscriptionItems.type],
+              set: {
+                planPriceId: null,
+                integrationSlotPriceId: checkout.integrationSlotPriceId,
+                quantity: checkout.integrationSlotQuantity,
+                updatedAt: at.toISOString(),
+              },
+            })
+        }
+      } else if (snapshot.providerState === 'canceled') {
+        await tx
+          .update(payments)
+          .set({ status: 'FAILED', updatedAt: at.toISOString() })
+          .where(eq(payments.id, payment.id))
+        if (payment.checkoutAttemptId)
+          await tx
+            .update(checkoutAttempts)
+            .set({ status: 'CANCELED', updatedAt: at.toISOString() })
+            .where(eq(checkoutAttempts.id, payment.checkoutAttemptId))
+      } else {
+        await tx
+          .update(payments)
+          .set({ status: 'PENDING', updatedAt: at.toISOString() })
+          .where(eq(payments.id, payment.id))
+      }
+
+      const [updated] = await tx.select().from(payments).where(eq(payments.id, payment.id)).limit(1)
+      return paymentDto(updated!)
+    })
+  }
+
+  private async ensureSubscription(workspaceId: string, at: Date): Promise<Subscription> {
+    const [existing] = await this.db
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.workspaceId, workspaceId))
+      .limit(1)
+    if (existing) return subscriptionDto(existing)
+    const timestamp = at.toISOString()
+    const rows = await this.db
+      .insert(subscriptions)
+      .values({
+        id: `sub_${randomUUID()}`,
+        workspaceId,
+        planId: null,
+        status: 'NONE',
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .onConflictDoNothing({ target: subscriptions.workspaceId })
+      .returning()
+    if (rows[0]) return subscriptionDto(rows[0])
+    const [concurrent] = await this.db
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.workspaceId, workspaceId))
+      .limit(1)
+    return subscriptionDto(concurrent!)
+  }
+
+  private async subscriptionById(id: string): Promise<Subscription> {
+    const [row] = await this.db.select().from(subscriptions).where(eq(subscriptions.id, id)).limit(1)
+    if (!row) throw new BillingStoreError('CHECKOUT_NOT_FOUND')
+    return subscriptionDto(row)
+  }
+}
