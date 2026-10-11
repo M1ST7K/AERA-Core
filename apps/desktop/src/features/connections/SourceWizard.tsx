@@ -361,7 +361,7 @@ export function SourceWizardPage() {
     </PageHeader>
   )
 
-  if (workspace.role === 'viewer')
+  if (!workspace.permissions.includes('integrations.manage'))
     return (
       <div className="page">
         {header}
