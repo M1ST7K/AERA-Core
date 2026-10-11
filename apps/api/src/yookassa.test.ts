@@ -111,7 +111,8 @@ describe('YooKassa provider boundary', () => {
         secretKey: 'secret_1',
         returnUrl: 'https://aera-platform.ru/billing/return',
       },
-      async () => new Response(JSON.stringify(payment({ amount: { value: '29.9', currency: 'RUB' } }))),
+      async () =>
+        new Response(JSON.stringify(payment({ amount: { value: '29.9', currency: 'RUB' } }))),
     )
     await expect(client.getPayment('pay_123')).rejects.toThrow(/two decimal places/)
     await expect(
@@ -132,9 +133,12 @@ describe('YooKassa provider boundary', () => {
         returnUrl: 'https://aera-platform.ru/billing/return',
       },
       async () =>
-        new Response(JSON.stringify({ code: 'invalid_request', description: 'Amount is invalid' }), {
-          status: 400,
-        }),
+        new Response(
+          JSON.stringify({ code: 'invalid_request', description: 'Amount is invalid' }),
+          {
+            status: 400,
+          },
+        ),
     )
 
     const error = await client.getPayment('pay_123').catch((value: unknown) => value)
@@ -155,7 +159,11 @@ describe('YooKassa provider boundary', () => {
     })
 
     expect(() =>
-      parseYooKassaNotification({ type: 'notification', event: 'refund.succeeded', object: payment() }),
+      parseYooKassaNotification({
+        type: 'notification',
+        event: 'refund.succeeded',
+        object: payment(),
+      }),
     ).toThrow(/Unsupported YooKassa webhook event/)
   })
 })
