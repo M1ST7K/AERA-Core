@@ -7,6 +7,7 @@ import {
   paymentAttempts,
   paymentWebhookEvents,
   payments,
+  planPrices,
   subscriptionItems,
   subscriptions,
   workspaceMemberships,
@@ -19,6 +20,10 @@ let db: PgliteDb
 let close: () => Promise<void>
 let store: DrizzleBillingStore
 const now = new Date('2026-10-11T20:30:00.000Z')
+const providerMetadata = {
+  checkout_attempt_id: '',
+  workspace_id: 'ws_billing_store',
+}
 
 beforeEach(async () => {
   ;({ db, close } = await createPgliteDb())
@@ -57,8 +62,10 @@ describe('DrizzleBillingStore', () => {
   it('creates a canonical base-plan checkout and reuses the same idempotent request', async () => {
     const first = await checkout()
     const second = await checkout()
+    const concurrent = await Promise.all([checkout(), checkout(), checkout()])
 
     expect(first.checkout.id).toBe(second.checkout.id)
+    expect(new Set(concurrent.map((item) => item.checkout.id))).toEqual(new Set([first.checkout.id]))
     expect(first.checkout.amountMinor).toBe(299_000)
     expect(first.checkout.integrationSlotQuantity).toBe(0)
     expect(first.subscription.status).toBe('NONE')
@@ -72,6 +79,21 @@ describe('DrizzleBillingStore', () => {
         at: now,
       }),
     ).rejects.toMatchObject({ code: 'CHECKOUT_IDEMPOTENCY_CONFLICT' })
+  })
+
+  it('fails closed when canonical plan-price windows overlap', async () => {
+    await db.insert(planPrices).values({
+      id: 'price_start_overlap',
+      planId: 'plan_start',
+      currency: 'RUB',
+      amountMinor: 301_000,
+      billingPeriod: 'MONTH',
+      activeFrom: '2026-10-01T00:00:01.000Z',
+      activeUntil: null,
+      createdAt: now.toISOString(),
+    })
+
+    await expect(checkout()).rejects.toMatchObject({ code: 'PLAN_PRICE_UNAVAILABLE' })
   })
 
   it('fails closed for paid slots while the canonical slot-price table is intentionally empty', async () => {
@@ -134,6 +156,7 @@ describe('DrizzleBillingStore', () => {
         currency: 'RUB',
         paid: true,
         paidAt: '2026-10-11T20:31:00.000Z',
+        metadata: { ...providerMetadata, checkout_attempt_id: ctx.checkout.id },
       },
       new Date('2026-10-11T20:31:05.000Z'),
     )
@@ -166,6 +189,46 @@ describe('DrizzleBillingStore', () => {
     expect(attempts[0]).toMatchObject({ providerState: 'succeeded', status: 'SUCCEEDED' })
   })
 
+  it('rejects mismatched provider metadata and succeeded state without provider capture time', async () => {
+    const ctx = await checkout()
+    await store.attachProviderPayment({
+      checkoutId: ctx.checkout.id,
+      providerPaymentId: 'provider_pay_binding',
+      confirmationUrl: 'https://yookassa.test/confirm',
+      at: now,
+    })
+
+    await expect(
+      store.applyVerifiedProviderPayment(
+        {
+          providerPaymentId: 'provider_pay_binding',
+          providerState: 'succeeded',
+          amountMinor: 299_000,
+          currency: 'RUB',
+          paid: true,
+          paidAt: now.toISOString(),
+          metadata: { checkout_attempt_id: ctx.checkout.id, workspace_id: 'ws_other' },
+        },
+        now,
+      ),
+    ).rejects.toMatchObject({ code: 'PROVIDER_PAYMENT_CONFLICT' })
+
+    await expect(
+      store.applyVerifiedProviderPayment(
+        {
+          providerPaymentId: 'provider_pay_binding',
+          providerState: 'succeeded',
+          amountMinor: 299_000,
+          currency: 'RUB',
+          paid: true,
+          paidAt: null,
+          metadata: { ...providerMetadata, checkout_attempt_id: ctx.checkout.id },
+        },
+        now,
+      ),
+    ).rejects.toMatchObject({ code: 'PROVIDER_PAYMENT_CONFLICT' })
+  })
+
   it('does not activate a subscription for pending, waiting-for-capture, canceled or amount mismatch', async () => {
     const ctx = await checkout()
     await store.attachProviderPayment({
@@ -174,6 +237,7 @@ describe('DrizzleBillingStore', () => {
       confirmationUrl: 'https://yookassa.test/confirm',
       at: now,
     })
+    const metadata = { ...providerMetadata, checkout_attempt_id: ctx.checkout.id }
 
     await store.applyVerifiedProviderPayment(
       {
@@ -183,6 +247,7 @@ describe('DrizzleBillingStore', () => {
         currency: 'RUB',
         paid: true,
         paidAt: null,
+        metadata,
       },
       now,
     )
@@ -201,6 +266,7 @@ describe('DrizzleBillingStore', () => {
           currency: 'RUB',
           paid: true,
           paidAt: now.toISOString(),
+          metadata,
         },
         now,
       ),
@@ -214,6 +280,7 @@ describe('DrizzleBillingStore', () => {
         currency: 'RUB',
         paid: false,
         paidAt: null,
+        metadata,
       },
       now,
     )
