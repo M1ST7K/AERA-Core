@@ -88,7 +88,9 @@ const billingStore: BillingPaymentStore = {
     planCode: input.planCode,
   })),
   attachProviderPayment: vi.fn(async () => localPayment()),
-  findPaymentByProviderId: vi.fn(async (id) => (id === providerPaymentId ? localPayment() : undefined)),
+  findPaymentByProviderId: vi.fn(async (id) =>
+    id === providerPaymentId ? localPayment() : undefined,
+  ),
   journalWebhook: vi.fn(async (input) => ({
     created: true,
     event: {
