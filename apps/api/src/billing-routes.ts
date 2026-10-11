@@ -1,32 +1,23 @@
+import type { AuthService } from '@aera/auth'
 import { BillingStoreError } from '@aera/db'
-import {
-  PLAN_CODES,
-  type PlanCode,
-  type WorkspacePermission,
-  type WorkspaceRole,
-} from '@aera/domain'
-import type { WorkspaceRepository } from '@aera/ingestion'
-import type { Context, Hono } from 'hono'
+import { PLAN_CODES, workspaceRoleHasPermission, type PlanCode } from '@aera/domain'
+import type { TenantStore } from '@aera/ingestion'
+import type { Hono } from 'hono'
 import type { BillingPaymentService } from './billing-payments'
-import { HttpError, jsonObject, type Env } from './http'
+import { bearer, HttpError, jsonObject, type Env } from './http'
 import { YooKassaApiError } from './yookassa'
 
 export type BillingRouteDeps = {
+  auth: AuthService
+  store: TenantStore
   billing?: BillingPaymentService
-  access: (
-    c: Context<Env>,
-    permission?: WorkspacePermission,
-  ) => Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }>
 }
 
 function billingError(error: unknown): never {
   if (error instanceof BillingStoreError) {
     if (
       error.code === 'PLAN_PRICE_UNAVAILABLE' ||
-      error.code === 'SLOT_PRICE_UNAVAILABLE'
-    )
-      throw new HttpError(409, error.code, `errors.billing.${error.code}`)
-    if (
+      error.code === 'SLOT_PRICE_UNAVAILABLE' ||
       error.code === 'CHECKOUT_IDEMPOTENCY_CONFLICT' ||
       error.code === 'CHECKOUT_ALREADY_OPEN' ||
       error.code === 'SUBSCRIPTION_ALREADY_PAID'
@@ -39,8 +30,24 @@ function billingError(error: unknown): never {
 }
 
 export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): void {
+  const requireBillingManager = async (c: Parameters<Parameters<typeof app.post>[1]>[0]) => {
+    const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
+    c.set('userId', userId)
+    const workspaceId = c.req.param('workspaceId')
+    const membership = (await deps.store.listMemberships(userId)).find(
+      (candidate) => candidate.workspaceId === workspaceId,
+    )
+    if (!workspaceId || !membership || membership.status !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!workspaceRoleHasPermission(membership.role, 'billing.manage'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const workspace = await (await deps.store.forWorkspace(workspaceId)).getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+  }
+
   app.post('/workspaces/:workspaceId/billing/checkout', async (c) => {
-    await deps.access(c, 'billing.manage')
+    await requireBillingManager(c)
     if (!deps.billing)
       throw new HttpError(503, 'BILLING_PROVIDER_UNAVAILABLE', 'errors.billing.unavailable')
 
