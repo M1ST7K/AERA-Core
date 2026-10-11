@@ -200,8 +200,7 @@ export function activePriceForPlan(
       price.currency === 'RUB' &&
       priceIsActive(price, at),
   )
-  if (active.length > 1)
-    throw new Error(`Multiple active prices for plan ${planId} / ${period}`)
+  if (active.length > 1) throw new Error(`Multiple active prices for plan ${planId} / ${period}`)
   return active[0] ?? null
 }
 
@@ -230,20 +229,20 @@ export function assertSubscriptionItemPricing(
     throw new Error('Subscription item quantity must be a positive integer')
 
   if (item.type === 'BASE_PLAN') {
-    if (item.quantity !== 1)
-      throw new Error('BASE_PLAN quantity must equal 1')
+    if (item.quantity !== 1) throw new Error('BASE_PLAN quantity must equal 1')
     if (item.planPriceId === null || item.integrationSlotPriceId !== null)
       throw new Error('BASE_PLAN requires plan price and forbids integration-slot price')
     return
   }
 
-  if (item.quantity > 10)
-    throw new Error('CRM_SLOT quantity cannot exceed 10 integrations')
+  if (item.quantity > 10) throw new Error('CRM_SLOT quantity cannot exceed 10 integrations')
   if (item.planPriceId !== null || item.integrationSlotPriceId === null)
     throw new Error('CRM_SLOT requires integration-slot price and forbids base plan price')
 }
 
-const SUBSCRIPTION_TRANSITIONS: Readonly<Record<SubscriptionStatus, readonly SubscriptionStatus[]>> = {
+const SUBSCRIPTION_TRANSITIONS: Readonly<
+  Record<SubscriptionStatus, readonly SubscriptionStatus[]>
+> = {
   NONE: ['TRIALING', 'ACTIVE'],
   TRIALING: ['ACTIVE', 'EXPIRED'],
   ACTIVE: ['PAST_DUE', 'GRACE_PERIOD', 'CANCELED', 'EXPIRED'],
@@ -268,10 +267,7 @@ export function assertSubscriptionTransition(
     throw new Error(`Invalid subscription transition ${from} -> ${to}`)
 }
 
-export function assertRefundBounds(
-  amountMinor: number,
-  refundedAmountMinor: number,
-): void {
+export function assertRefundBounds(amountMinor: number, refundedAmountMinor: number): void {
   if (!Number.isInteger(amountMinor) || amountMinor <= 0)
     throw new Error('Payment amount must be a positive integer')
   if (
