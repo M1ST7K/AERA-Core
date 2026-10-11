@@ -11,6 +11,7 @@ import { registerPasswordResetRoutes } from './password-reset'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
 import { startTelegramPolling } from './telegram-polling'
+import { loadYooKassaConfig } from './yookassa-config'
 
 const config = loadApiConfig(process.env)
 
@@ -21,10 +22,12 @@ let auth: AuthService
 let passwordResetMailer: PasswordResetMailer | undefined
 
 if (config.mode === 'production') {
+  const yookassa = loadYooKassaConfig(process.env)
   const ctx = await bootstrapProductionApi(config.production, {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
     ...(config.telegram ? { telegram: config.telegram } : {}),
     ...(config.oauth ? { oauth: config.oauth } : {}),
+    ...(yookassa ? { yookassa } : {}),
   })
   app = ctx.app
   auth = ctx.auth

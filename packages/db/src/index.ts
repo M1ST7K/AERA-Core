@@ -21,6 +21,7 @@ export * from './auth-store'
 export * from './telegram-store'
 export * from './telegram-delivery-store'
 export * from './onboarding-store'
+export * from './billing-store'
 export const schema = {
   ...coreSchema,
   ...authSchema,
