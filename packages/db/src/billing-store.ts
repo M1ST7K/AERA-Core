@@ -350,7 +350,7 @@ export class DrizzleBillingStore {
           .values({
             id: `pay_${randomUUID()}`,
             workspaceId: checkout.workspaceId,
-            subscriptionId: checkout.subscriptionId,
+            subscriptionId: checkout.subscriptionId!,
             checkoutAttemptId: checkout.id,
             provider: 'YOOKASSA',
             providerPaymentId: input.providerPaymentId,
