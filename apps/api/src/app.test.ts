@@ -186,7 +186,7 @@ describe('api: auth and tenancy', () => {
     const concurrent = await Promise.all([click(), click(), click()])
     const jobIds = new Set([...sequential, ...concurrent].map((r) => r.jobId))
     expect(jobIds.size).toBe(1)
-    const repo = await ctx.runtime.store.forWorkspace(DEMO_CONNECTIONS.crm)
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
     const pending = (await repo.listSyncJobs(DEMO_CONNECTIONS.crm)).filter(
       (j) => j.state === 'queued',
     )
