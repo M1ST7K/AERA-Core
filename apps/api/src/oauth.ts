@@ -39,7 +39,7 @@ import {
   assertCanAddBusinessConnection,
   connectionKindFor,
   EntitlementError,
-  roleAllows,
+  workspaceRoleHasPermission,
   type ConnectionCategory,
 } from '@aera/domain'
 import {
@@ -220,7 +220,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   })
 
   app.post('/workspaces/:workspaceId/sources/oauth/:provider/start', async (c) => {
-    const { repo } = await deps.access(c, 'admin')
+    const { repo } = await deps.access(c, 'integrations.manage')
     if (!limiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const provider = c.req.param('provider')
@@ -304,15 +304,18 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const state = verifyOAuthState(stateToken, deps.oauth.stateSecret, deps.now())
     if (state.p !== provider || !safeEqual(state.u, userId) || !safeEqual(state.n, nonce))
       throw invalidState()
-    // The user must still administer the workspace the flow was started for.
+    // The callback is authorized again: state possession never substitutes for live tenant access.
     const membership = (await deps.runtime.store.listMemberships(userId)).find(
       (m) => m.workspaceId === state.w,
     )
-    if (!membership) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    if (!roleAllows(membership.role, 'admin'))
-      throw new HttpError(403, 'FORBIDDEN', 'errors.forbidden')
-    if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
+    if (!membership || membership.status !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!workspaceRoleHasPermission(membership.role, 'integrations.manage'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
     const repo = await deps.runtime.store.forWorkspace(state.w)
+    if ((await repo.getWorkspace()).status !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
 
     const activated =
       provider === 'amocrm'
