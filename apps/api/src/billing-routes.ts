@@ -2,7 +2,7 @@ import type { AuthService } from '@aera/auth'
 import { BillingStoreError } from '@aera/db'
 import { PLAN_CODES, workspaceRoleHasPermission, type PlanCode } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import type { BillingPaymentService } from './billing-payments'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import { YooKassaApiError } from './yookassa'
@@ -30,7 +30,7 @@ function billingError(error: unknown): never {
 }
 
 export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): void {
-  const requireBillingManager = async (c: Parameters<Parameters<typeof app.post>[1]>[0]) => {
+  const requireBillingManager = async (c: Context<Env>) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
     c.set('userId', userId)
     const workspaceId = c.req.param('workspaceId')
