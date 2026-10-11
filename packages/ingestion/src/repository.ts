@@ -330,8 +330,7 @@ export class MemoryTenantStore implements TenantStore {
 
   async addMembership(membership: WorkspaceMembershipInput): Promise<void> {
     const index = this.memberships.findIndex(
-      (item) =>
-        item.workspaceId === membership.workspaceId && item.userId === membership.userId,
+      (item) => item.workspaceId === membership.workspaceId && item.userId === membership.userId,
     )
     const existing = index === -1 ? undefined : this.memberships[index]
     const now = new Date().toISOString()
@@ -343,10 +342,8 @@ export class MemoryTenantStore implements TenantStore {
       userId: membership.userId,
       role: membership.role,
       status,
-      invitedAt:
-        existing?.invitedAt ?? membership.invitedAt ?? (status === 'invited' ? now : null),
-      joinedAt:
-        existing?.joinedAt ?? membership.joinedAt ?? (status === 'active' ? now : null),
+      invitedAt: existing?.invitedAt ?? membership.invitedAt ?? (status === 'invited' ? now : null),
+      joinedAt: existing?.joinedAt ?? membership.joinedAt ?? (status === 'active' ? now : null),
       createdAt,
     }
     if (index === -1) this.memberships.push(normalized)
