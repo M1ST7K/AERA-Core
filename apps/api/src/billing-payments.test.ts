@@ -57,7 +57,11 @@ const providerPayment = (overrides: Partial<YooKassaPayment> = {}): YooKassaPaym
   createdAt: NOW.toISOString(),
   capturedAt: null,
   confirmationUrl: 'https://yookassa.test/confirm',
-  metadata: {},
+  metadata: {
+    checkout_attempt_id: 'chk_123',
+    workspace_id: 'ws_1',
+    plan_code: 'START',
+  },
   cancellationReason: null,
   ...overrides,
 })
@@ -144,11 +148,43 @@ describe('BillingPaymentService', () => {
     })
 
     expect(createPayment).toHaveBeenCalledWith(
-      expect.objectContaining({ amountMinor: 299_000, idempotencyKey: 'chk_123' }),
+      expect.objectContaining({
+        amountMinor: 299_000,
+        idempotencyKey: 'chk_123',
+        metadata: {
+          checkout_attempt_id: 'chk_123',
+          workspace_id: 'ws_1',
+          plan_code: 'START',
+        },
+      }),
     )
     expect(db.attachProviderPayment).toHaveBeenCalled()
     expect(db.applyVerifiedProviderPayment).not.toHaveBeenCalled()
     expect(result.confirmationUrl).toBe('https://yookassa.test/confirm')
+  })
+
+  it('rejects a create response that is not bound to the server checkout', async () => {
+    const db = store()
+    const service = new BillingPaymentService(
+      db,
+      {
+        createPayment: vi.fn(async () =>
+          providerPayment({ metadata: { checkout_attempt_id: 'chk_other', workspace_id: 'ws_1' } }),
+        ),
+        getPayment: vi.fn(async () => providerPayment()),
+      },
+      () => NOW,
+    )
+
+    await expect(
+      service.createCheckout({
+        workspaceId: 'ws_1',
+        planCode: 'START',
+        integrationSlotQuantity: 0,
+        idempotencyKey: 'client-key',
+      }),
+    ).rejects.toThrow(/metadata/)
+    expect(db.attachProviderPayment).not.toHaveBeenCalled()
   })
 
   it('journals before provider GET and applies only the re-fetched provider state', async () => {
@@ -184,9 +220,29 @@ describe('BillingPaymentService', () => {
       providerState: 'succeeded',
     })
     expect(db.applyVerifiedProviderPayment).toHaveBeenCalledWith(
-      expect.objectContaining({ providerState: 'succeeded', amountMinor: 299_000 }),
+      expect.objectContaining({
+        providerState: 'succeeded',
+        amountMinor: 299_000,
+        metadata: expect.objectContaining({ checkout_attempt_id: 'chk_123', workspace_id: 'ws_1' }),
+      }),
       NOW,
     )
+  })
+
+  it('rejects a provider GET that returns a different payment id', async () => {
+    const db = store()
+    const service = new BillingPaymentService(
+      db,
+      {
+        createPayment: vi.fn(async () => providerPayment()),
+        getPayment: vi.fn(async () => providerPayment({ id: 'provider_pay_other' })),
+      },
+      () => NOW,
+    )
+
+    await expect(service.handleWebhook(webhook)).rejects.toThrow(/different payment id/)
+    expect(db.applyVerifiedProviderPayment).not.toHaveBeenCalled()
+    expect(db.markWebhookFailed).toHaveBeenCalledWith('wev_1', 'Error', NOW)
   })
 
   it('acknowledges an already processed replay without another provider call or mutation', async () => {
