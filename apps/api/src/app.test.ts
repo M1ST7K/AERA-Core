@@ -137,12 +137,12 @@ describe('api: auth and tenancy', () => {
     expect((await get('/workspaces/ws_other/connections')).status).toBe(404)
   })
 
-  it('viewers cannot trigger sync', async () => {
+  it('members cannot trigger sync', async () => {
     const viewer = await ctx.auth.issueSession('user_viewer', 'test')
     await ctx.runtime.store.addMembership({
       workspaceId: DEMO_WORKSPACE_ID,
       userId: 'user_viewer',
-      role: 'viewer',
+      role: 'member',
     })
     const res = await ctx.app.request(
       `/v1/workspaces/${DEMO_WORKSPACE_ID}/connections/${DEMO_CONNECTIONS.crm}/sync`,
@@ -186,7 +186,7 @@ describe('api: auth and tenancy', () => {
     const concurrent = await Promise.all([click(), click(), click()])
     const jobIds = new Set([...sequential, ...concurrent].map((r) => r.jobId))
     expect(jobIds.size).toBe(1)
-    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_CONNECTIONS.crm)
     const pending = (await repo.listSyncJobs(DEMO_CONNECTIONS.crm)).filter(
       (j) => j.state === 'queued',
     )
@@ -231,7 +231,7 @@ describe('api: personal dashboard layouts', () => {
     await ctx.runtime.store.addMembership({
       workspaceId: DEMO_WORKSPACE_ID,
       userId: 'user_layout_viewer',
-      role: 'viewer',
+      role: 'member',
     })
     const path = `/v1/workspaces/${DEMO_WORKSPACE_ID}/dashboard-layouts/overview`
     const headers = { authorization: `Bearer ${viewer.accessToken}` }
