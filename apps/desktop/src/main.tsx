@@ -26,9 +26,13 @@ subscribeSession(() => {
 
 function WorkspaceGate({ userId }: { userId: string }) {
   const { t } = useI18n()
-  const me = useQuery({ queryKey: ['me', userId], queryFn: () => api.me(), retry: 0 })
-  if (me.isPending) return <Spinner label={t('app.loading')} />
-  if (me.isError) {
+  const bootstrap = useQuery({
+    queryKey: ['bootstrap', userId],
+    queryFn: () => api.bootstrap(),
+    retry: 0,
+  })
+  if (bootstrap.isPending) return <Spinner label={t('app.loading')} />
+  if (bootstrap.isError) {
     return (
       <div className="boot-error">
         <Card>
@@ -36,7 +40,7 @@ function WorkspaceGate({ userId }: { userId: string }) {
             title={t('app.apiUnavailable.title')}
             body={t('app.apiUnavailable.body', { url: API_URL })}
             action={
-              <button type="button" className="aera-button" onClick={() => void me.refetch()}>
+              <button type="button" className="aera-button" onClick={() => void bootstrap.refetch()}>
                 {t('app.retry')}
               </button>
             }
@@ -45,10 +49,13 @@ function WorkspaceGate({ userId }: { userId: string }) {
       </div>
     )
   }
-  if (me.data.workspaces.length === 0)
-    return <CreateWorkspaceScreen onCreated={() => void me.refetch()} />
+  if (bootstrap.data.state === 'WORKSPACE_REQUIRED')
+    return <CreateWorkspaceScreen onCreated={() => void bootstrap.refetch()} />
   return (
-    <WorkspaceProvider workspaces={me.data.workspaces}>
+    <WorkspaceProvider
+      workspaces={bootstrap.data.organizations}
+      initialWorkspaceId={bootstrap.data.organization?.id}
+    >
       <RouterProvider router={router} />
     </WorkspaceProvider>
   )
