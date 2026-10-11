@@ -58,7 +58,9 @@ function WorkspaceGate({ userId }: { userId: string }) {
   return (
     <WorkspaceProvider
       workspaces={bootstrap.data.organizations}
-      initialWorkspaceId={bootstrap.data.organization?.id}
+      {...(bootstrap.data.organization
+        ? { initialWorkspaceId: bootstrap.data.organization.id }
+        : {})}
     >
       <RouterProvider router={router} />
     </WorkspaceProvider>
