@@ -69,9 +69,7 @@ describe('billing domain', () => {
   })
 
   it('models one paid integration unit without inventing a canonical amount', () => {
-    expect(activeIntegrationSlotPrice([slotPrice()], 'MONTH', now)?.id).toBe(
-      'price_slot_1_2026_10',
-    )
+    expect(activeIntegrationSlotPrice([slotPrice()], 'MONTH', now)?.id).toBe('price_slot_1_2026_10')
   })
 
   it('enforces BASE_PLAN and CRM_SLOT price-reference shape', () => {
