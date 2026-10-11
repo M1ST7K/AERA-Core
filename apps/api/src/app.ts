@@ -14,7 +14,6 @@ import type {
   ApiErrorDto,
   AuthConfigDto,
   AuthSessionDto,
-  BootstrapDto,
   ConnectionsDto,
   DashboardLayoutResponseDto,
   DashboardDto,
@@ -28,11 +27,13 @@ import type {
   TrackingAcceptedDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
+import type { BootstrapWithOnboardingDto } from '@aera/contracts/bootstrap'
 import {
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
   workspacePermissionsForRole,
   workspaceRoleHasPermission,
+  type OnboardingReader,
   type Workspace,
   type WorkspacePermission,
   type WorkspaceRole,
@@ -242,6 +243,8 @@ export type ApiOptions = {
    */
   onSyncEnqueued?: (workspaceId: string) => void
   now?: () => Date
+  /** Read-only onboarding/trial authority. UI callers never receive a write path. */
+  onboarding?: OnboardingReader
   /** Outbound policy for user-configured REST sources; defaults to public HTTPS only. */
   restEgress?: EgressPolicy
   /** Test seam for amoCRM onboarding probes; production uses HTTPS to the account host. */
@@ -398,6 +401,34 @@ export function createApp(options: ApiOptions) {
     return { repo, role: membership.role }
   }
 
+  const onboardingProjection = async (
+    workspaceId: string,
+  ): Promise<BootstrapWithOnboardingDto['onboarding']> => {
+    if (!options.onboarding) return null
+    const workspace = await options.onboarding.getWorkspaceOnboarding(workspaceId)
+    if (!workspace) return null
+
+    const workspaceGrant = await options.onboarding.getTrialGrantForWorkspace(workspaceId)
+    if (workspaceGrant) {
+      return {
+        workspace,
+        trial: {
+          status: new Date(workspaceGrant.expiresAt).getTime() > now().getTime() ? 'active' : 'expired',
+          grant: workspaceGrant,
+        },
+      }
+    }
+
+    const granteeGrant = await options.onboarding.getTrialGrantForGrantee(workspace.granteeUserId)
+    return {
+      workspace,
+      trial: {
+        status: granteeGrant ? 'consumed_elsewhere' : 'eligible',
+        grant: null,
+      },
+    }
+  }
+
   const analysisFor = async (
     c: Context<Env>,
     repo: WorkspaceRepository,
@@ -528,7 +559,7 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
 
     if (!selected) {
-      return c.json<BootstrapDto>({
+      return c.json<BootstrapWithOnboardingDto>({
         user: { id: user.id, email: user.email, displayName: user.displayName },
         state: 'WORKSPACE_REQUIRED',
         organizations,
@@ -542,7 +573,8 @@ export function createApp(options: ApiOptions) {
     }
 
     const { membership, workspace } = selected
-    return c.json<BootstrapDto>({
+    const onboarding = await onboardingProjection(workspace.id)
+    return c.json<BootstrapWithOnboardingDto>({
       user: { id: user.id, email: user.email, displayName: user.displayName },
       state: 'WORKSPACE_READY',
       organizations,
@@ -559,7 +591,7 @@ export function createApp(options: ApiOptions) {
       },
       entitlements: { ...workspace.entitlements },
       subscription: null,
-      onboarding: null,
+      onboarding,
       notifications: null,
     })
   })
