@@ -108,7 +108,7 @@ describe('DrizzleBillingStore', () => {
     ).rejects.toMatchObject({ code: 'SLOT_PRICE_UNAVAILABLE' })
   })
 
-  it('journals webhook identity before mutation and rejects identity/payload collisions', async () => {
+  it('keeps first webhook payload immutable while accepting semantic replay payload drift', async () => {
     const first = await store.journalWebhook({
       providerEventId: 'payment.succeeded:provider_pay_1',
       payloadHash: 'sha256:aaa',
@@ -118,8 +118,8 @@ describe('DrizzleBillingStore', () => {
     })
     const replay = await store.journalWebhook({
       providerEventId: 'payment.succeeded:provider_pay_1',
-      payloadHash: 'sha256:aaa',
-      payload: { type: 'notification', event: 'payment.succeeded' },
+      payloadHash: 'sha256:changed',
+      payload: { type: 'notification', event: 'payment.succeeded', changed: true },
       eventType: 'payment.succeeded',
       occurredAt: now,
     })
@@ -127,15 +127,8 @@ describe('DrizzleBillingStore', () => {
     expect(first.created).toBe(true)
     expect(replay.created).toBe(false)
     expect(replay.event.id).toBe(first.event.id)
-    await expect(
-      store.journalWebhook({
-        providerEventId: 'payment.succeeded:provider_pay_1',
-        payloadHash: 'sha256:changed',
-        payload: { type: 'notification', event: 'payment.succeeded', changed: true },
-        eventType: 'payment.succeeded',
-        occurredAt: now,
-      }),
-    ).rejects.toMatchObject({ code: 'WEBHOOK_EVENT_CONFLICT' })
+    expect(replay.event.payloadHash).toBe('sha256:aaa')
+    expect(replay.event.payload).toEqual({ type: 'notification', event: 'payment.succeeded' })
   })
 
   it('activates the subscription only from a verified succeeded provider snapshot', async () => {
