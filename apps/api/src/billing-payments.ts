@@ -30,10 +30,46 @@ export class BillingWebhookInputError extends Error {
   }
 }
 
+export class BillingWebhookVerificationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'BillingWebhookVerificationError'
+  }
+}
+
 function notificationState(event: ReturnType<typeof parseYooKassaNotification>['event']) {
   if (event === 'payment.succeeded') return 'succeeded' as const
   if (event === 'payment.canceled') return 'canceled' as const
   return 'waiting_for_capture' as const
+}
+
+function assertNotificationMatchesProviderState(
+  notification: ReturnType<typeof parseYooKassaNotification>,
+  payment: YooKassaPayment,
+): void {
+  const expected = notificationState(notification.event)
+
+  // A waiting_for_capture notification may arrive late, after the provider has already moved to
+  // a terminal state. That is safe because the authenticated GET is newer commercial truth.
+  if (notification.event === 'payment.waiting_for_capture') {
+    if (payment.status === 'pending')
+      throw new BillingWebhookVerificationError(
+        'YooKassa notification is ahead of the revalidated provider payment state',
+      )
+    return
+  }
+
+  // succeeded/canceled are final YooKassa states. Never mark those semantic events processed
+  // unless the authenticated GET confirms the same terminal transition; otherwise a forged early
+  // webhook could poison the durable replay key and suppress the real provider notification.
+  if (payment.status !== expected)
+    throw new BillingWebhookVerificationError(
+      'YooKassa terminal notification does not match the revalidated provider payment state',
+    )
+  if (expected === 'succeeded' && (!payment.paid || !payment.capturedAt))
+    throw new BillingWebhookVerificationError(
+      'YooKassa succeeded payment is missing paid/captured confirmation',
+    )
 }
 
 function assertProviderMetadata(
@@ -46,6 +82,17 @@ function assertProviderMetadata(
     (expected.planCode !== undefined && payment.metadata['plan_code'] !== expected.planCode)
   )
     throw new Error('YooKassa payment metadata does not match the server checkout')
+}
+
+function assertConfirmationUrl(value: string): void {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw new Error('YooKassa confirmation URL must be absolute HTTPS')
+  }
+  if (url.protocol !== 'https:' || url.username || url.password)
+    throw new Error('YooKassa confirmation URL must be absolute HTTPS without credentials')
 }
 
 export class BillingPaymentService {
@@ -69,6 +116,7 @@ export class BillingPaymentService {
       checkout.providerCheckoutId &&
       checkout.providerConfirmationUrl
     ) {
+      assertConfirmationUrl(checkout.providerConfirmationUrl)
       return {
         checkoutId: checkout.id,
         providerPaymentId: checkout.providerCheckoutId,
@@ -104,6 +152,7 @@ export class BillingPaymentService {
     })
     if (!providerPayment.confirmationUrl)
       throw new Error('YooKassa redirect payment did not return a confirmation URL')
+    assertConfirmationUrl(providerPayment.confirmationUrl)
 
     await this.store.attachProviderPayment({
       checkoutId: checkout.id,
@@ -162,7 +211,10 @@ export class BillingPaymentService {
       // below is the commercial source of truth and must return the exact object we requested.
       const verified = await this.provider.getPayment(notification.paymentId)
       if (verified.id !== notification.paymentId)
-        throw new Error('YooKassa payment lookup returned a different payment id')
+        throw new BillingWebhookVerificationError(
+          'YooKassa payment lookup returned a different payment id',
+        )
+      assertNotificationMatchesProviderState(notification, verified)
       await this.store.applyVerifiedProviderPayment(
         {
           providerPaymentId: verified.id,
