@@ -3,7 +3,7 @@ import { BillingStoreError } from '@aera/db'
 import { PLAN_CODES, workspaceRoleHasPermission, type PlanCode } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
-import type { BillingPaymentService } from './billing-payments'
+import { BillingWebhookInputError, type BillingPaymentService } from './billing-payments'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import { YooKassaApiError } from './yookassa'
 
@@ -14,6 +14,8 @@ export type BillingRouteDeps = {
 }
 
 function billingError(error: unknown): never {
+  if (error instanceof BillingWebhookInputError)
+    throw new HttpError(400, 'INVALID_PAYMENT_WEBHOOK', 'errors.billing.webhook')
   if (error instanceof BillingStoreError) {
     if (
       error.code === 'PLAN_PRICE_UNAVAILABLE' ||
