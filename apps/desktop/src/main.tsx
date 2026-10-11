@@ -40,7 +40,11 @@ function WorkspaceGate({ userId }: { userId: string }) {
             title={t('app.apiUnavailable.title')}
             body={t('app.apiUnavailable.body', { url: API_URL })}
             action={
-              <button type="button" className="aera-button" onClick={() => void bootstrap.refetch()}>
+              <button
+                type="button"
+                className="aera-button"
+                onClick={() => void bootstrap.refetch()}
+              >
                 {t('app.retry')}
               </button>
             }
