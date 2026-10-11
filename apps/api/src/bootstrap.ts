@@ -9,6 +9,7 @@ import {
 import {
   createPostgresDb,
   DrizzleAuthStore,
+  DrizzleBillingStore,
   DrizzleOnboardingReader,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
@@ -27,6 +28,8 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
+import { BillingPaymentService } from './billing-payments'
+import { registerBillingRoutes } from './billing-routes'
 import {
   ConsoleVerificationMailer,
   ResendVerificationMailer,
@@ -37,6 +40,7 @@ import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
 import type { OAuthRuntimeConfig } from './oauth'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
+import { YooKassaClient, type YooKassaConfig } from './yookassa'
 
 export type BootstrapOptions = {
   now?: () => Date
@@ -53,6 +57,8 @@ export type BootstrapOptions = {
   restTransport?: RestTransport
   /** Read-only server onboarding authority; production uses PostgreSQL. */
   onboardingReader?: OnboardingReader
+  /** Test/local seam. Production constructs billing from PostgreSQL + YooKassa config. */
+  billing?: BillingPaymentService
   verificationMailer?: VerificationMailer
   localVerificationUrl?: string
   oauth?: OAuthRuntimeConfig
@@ -137,6 +143,11 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
+  registerBillingRoutes(app, {
+    auth,
+    store: runtime.store,
+    ...(options.billing ? { billing: options.billing } : {}),
+  })
   if (options.telegram) {
     const telegramStore = new MemoryTelegramStore()
     registerTelegramExperience(app, options.telegram, telegramStore)
@@ -179,6 +190,7 @@ export async function bootstrapProductionApi(
     scrypt?: ScryptParams
     telegram?: TelegramRuntimeConfig
     oauth?: OAuthRuntimeConfig
+    yookassa?: YooKassaConfig
     verificationMailer?: VerificationMailer
     onboardingReader?: OnboardingReader
     database?: { db: AeraDatabase; close: () => Promise<void> }
@@ -248,6 +260,18 @@ export async function bootstrapProductionApi(
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
+  const billing = options.yookassa
+    ? new BillingPaymentService(
+        new DrizzleBillingStore(pg.db),
+        new YooKassaClient(options.yookassa),
+        now,
+      )
+    : undefined
+  registerBillingRoutes(app, {
+    auth,
+    store: runtime.store,
+    ...(billing ? { billing } : {}),
+  })
 
   let stopTelegramNotifications: (() => void) | undefined
   if (options.telegram) {
