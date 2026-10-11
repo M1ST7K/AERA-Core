@@ -42,6 +42,13 @@ export type TrialGrant = {
   expiresAt: string
 }
 
+/** Read-only authority boundary consumed by API projections. */
+export interface OnboardingReader {
+  getWorkspaceOnboarding(workspaceId: string): Promise<WorkspaceOnboarding | undefined>
+  getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined>
+  getTrialGrantForGrantee(granteeUserId: string): Promise<TrialGrant | undefined>
+}
+
 export type FirstIntegrationActivationResult = {
   onboarding: WorkspaceOnboarding
   /** Null when this grantee has already consumed a trial in another workspace. */
