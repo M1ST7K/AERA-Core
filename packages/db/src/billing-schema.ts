@@ -62,7 +62,10 @@ export const plans = pgTable(
     createdAt: tstz('created_at').notNull().defaultNow(),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
   },
-  (table) => [uniqueIndex('plans_code_uq').on(table.code), index('plans_active_idx').on(table.active)],
+  (table) => [
+    uniqueIndex('plans_code_uq').on(table.code),
+    index('plans_active_idx').on(table.active),
+  ],
 )
 
 export const planPrices = pgTable(
@@ -239,10 +242,7 @@ export const checkoutAttempts = pgTable(
       .on(table.workspaceId)
       .where(sql`${table.status} in ('CREATED', 'PROVIDER_PENDING')`),
     index('checkout_attempts_status_idx').on(table.status),
-    check(
-      'checkout_attempts_slots_check',
-      sql`${table.integrationSlotQuantity} between 1 and 10`,
-    ),
+    check('checkout_attempts_slots_check', sql`${table.integrationSlotQuantity} between 1 and 10`),
     check('checkout_attempts_amount_check', sql`${table.amountMinor} > 0`),
     check('checkout_attempts_currency_check', sql`${table.currency} = 'RUB'`),
   ],
