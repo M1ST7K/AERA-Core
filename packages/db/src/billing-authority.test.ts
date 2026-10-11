@@ -116,9 +116,24 @@ describe('billing authority persistence', () => {
     )
   })
 
-  it('enforces workspace idempotency and one open checkout', async () => {
+  it('allows base-only checkout, rejects unpriced slots, and enforces one open checkout', async () => {
     await createOwnedWorkspace('ws_checkout', 'user_checkout')
     const [price] = await db.select().from(planPrices).where(eq(planPrices.planId, 'plan_start'))
+
+    await expect(
+      db.insert(checkoutAttempts).values({
+        id: 'checkout_unpriced_slot',
+        workspaceId: 'ws_checkout',
+        provider: 'YOOKASSA',
+        idempotencyKey: 'idem-unpriced',
+        requestFingerprint: 'fingerprint-unpriced',
+        status: 'FAILED',
+        planPriceId: price!.id,
+        integrationSlotQuantity: 1,
+        amountMinor: price!.amountMinor,
+        currency: 'RUB',
+      }),
+    ).rejects.toThrow()
 
     await db.insert(checkoutAttempts).values({
       id: 'checkout_1',
@@ -128,7 +143,7 @@ describe('billing authority persistence', () => {
       requestFingerprint: 'fingerprint-1',
       status: 'CREATED',
       planPriceId: price!.id,
-      integrationSlotQuantity: 1,
+      integrationSlotQuantity: 0,
       amountMinor: price!.amountMinor,
       currency: 'RUB',
     })
@@ -142,7 +157,7 @@ describe('billing authority persistence', () => {
         requestFingerprint: 'fingerprint-2',
         status: 'PROVIDER_PENDING',
         planPriceId: price!.id,
-        integrationSlotQuantity: 1,
+        integrationSlotQuantity: 0,
         amountMinor: price!.amountMinor,
         currency: 'RUB',
       }),
@@ -157,7 +172,7 @@ describe('billing authority persistence', () => {
         requestFingerprint: 'fingerprint-3',
         status: 'FAILED',
         planPriceId: price!.id,
-        integrationSlotQuantity: 1,
+        integrationSlotQuantity: 0,
         amountMinor: price!.amountMinor,
         currency: 'RUB',
       }),
