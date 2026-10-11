@@ -1,4 +1,4 @@
-import type { TrialGrant, WorkspaceOnboarding } from '@aera/domain'
+import type { OnboardingReader, TrialGrant, WorkspaceOnboarding } from '@aera/domain'
 import { eq } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import { trialGrants, workspaceOnboarding } from './onboarding-schema'
@@ -31,12 +31,6 @@ function toTrialGrant(row: typeof trialGrants.$inferSelect): TrialGrant {
     grantedAt: iso(row.grantedAt),
     expiresAt: iso(row.expiresAt),
   }
-}
-
-export interface OnboardingReader {
-  getWorkspaceOnboarding(workspaceId: string): Promise<WorkspaceOnboarding | undefined>
-  getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined>
-  getTrialGrantForGrantee(granteeUserId: string): Promise<TrialGrant | undefined>
 }
 
 /** Read side for the DB-owned onboarding/trial state machine implemented by migration 0015. */
