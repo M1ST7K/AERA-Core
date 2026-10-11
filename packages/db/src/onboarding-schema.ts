@@ -22,9 +22,12 @@ export const workspaceOnboarding = pgTable(
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     granteeUserId: text('grantee_user_id').notNull(),
     stage: workspaceOnboardingStage('stage').notNull().default('workspace_created'),
-    firstBusinessConnectionId: text('first_business_connection_id').references(() => connections.id, {
-      onDelete: 'set null',
-    }),
+    firstBusinessConnectionId: text('first_business_connection_id').references(
+      () => connections.id,
+      {
+        onDelete: 'set null',
+      },
+    ),
     activatedConnectionId: text('activated_connection_id').references(() => connections.id, {
       onDelete: 'set null',
     }),
