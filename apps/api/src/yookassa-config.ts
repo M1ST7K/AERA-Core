@@ -10,7 +10,8 @@ export function loadYooKassaConfig(env: YooKassaEnv): YooKassaConfig | undefined
   if (!configured) return undefined
 
   if (!shopId) throw new Error('AERA_YOOKASSA_SHOP_ID is required when YooKassa is configured')
-  if (!secretKey) throw new Error('AERA_YOOKASSA_SECRET_KEY is required when YooKassa is configured')
+  if (!secretKey)
+    throw new Error('AERA_YOOKASSA_SECRET_KEY is required when YooKassa is configured')
   if (!returnUrl)
     throw new Error('AERA_YOOKASSA_RETURN_URL is required when YooKassa is configured')
   if (shopId.length > 64 || /[\r\n\0:]/.test(shopId))
@@ -31,7 +32,9 @@ export function loadYooKassaConfig(env: YooKassaEnv): YooKassaConfig | undefined
     parsed.hash ||
     parsed.origin === 'null'
   )
-    throw new Error('AERA_YOOKASSA_RETURN_URL must be an absolute HTTPS URL without credentials/hash')
+    throw new Error(
+      'AERA_YOOKASSA_RETURN_URL must be an absolute HTTPS URL without credentials/hash',
+    )
 
   return { shopId, secretKey, returnUrl: parsed.href }
 }
