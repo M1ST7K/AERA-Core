@@ -52,22 +52,22 @@ CREATE INDEX "plan_prices_lookup_idx" ON "plan_prices" USING btree ("plan_id", "
 
 CREATE TABLE "integration_slot_prices" (
   "id" text PRIMARY KEY NOT NULL,
-  "slots" integer NOT NULL,
+  "unit_slots" integer DEFAULT 1 NOT NULL,
   "currency" text DEFAULT 'RUB' NOT NULL,
   "amount_minor" integer NOT NULL,
   "billing_period" "billing_period" DEFAULT 'MONTH' NOT NULL,
   "active_from" timestamp with time zone NOT NULL,
   "active_until" timestamp with time zone,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
-  CONSTRAINT "integration_slot_prices_slots_check" CHECK ("integration_slot_prices"."slots" between 1 and 10),
+  CONSTRAINT "integration_slot_prices_unit_check" CHECK ("integration_slot_prices"."unit_slots" = 1),
   CONSTRAINT "integration_slot_prices_currency_check" CHECK ("integration_slot_prices"."currency" = 'RUB'),
   CONSTRAINT "integration_slot_prices_amount_check" CHECK ("integration_slot_prices"."amount_minor" > 0),
   CONSTRAINT "integration_slot_prices_interval_check" CHECK ("integration_slot_prices"."active_until" is null or "integration_slot_prices"."active_until" > "integration_slot_prices"."active_from")
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX "integration_slot_prices_version_uq" ON "integration_slot_prices" USING btree ("slots", "billing_period", "active_from");
+CREATE UNIQUE INDEX "integration_slot_prices_version_uq" ON "integration_slot_prices" USING btree ("unit_slots", "billing_period", "active_from");
 --> statement-breakpoint
-CREATE INDEX "integration_slot_prices_lookup_idx" ON "integration_slot_prices" USING btree ("slots", "billing_period", "active_from");
+CREATE INDEX "integration_slot_prices_lookup_idx" ON "integration_slot_prices" USING btree ("unit_slots", "billing_period", "active_from");
 --> statement-breakpoint
 
 CREATE TABLE "subscriptions" (
@@ -139,14 +139,15 @@ CREATE TABLE "checkout_attempts" (
   "status" "checkout_attempt_status" DEFAULT 'CREATED' NOT NULL,
   "plan_price_id" text NOT NULL,
   "integration_slot_price_id" text,
-  "integration_slot_quantity" integer NOT NULL,
+  "integration_slot_quantity" integer DEFAULT 0 NOT NULL,
   "amount_minor" integer NOT NULL,
   "currency" text DEFAULT 'RUB' NOT NULL,
   "provider_checkout_id" text,
   "provider_confirmation_url" text,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-  CONSTRAINT "checkout_attempts_slots_check" CHECK ("checkout_attempts"."integration_slot_quantity" between 1 and 10),
+  CONSTRAINT "checkout_attempts_slots_check" CHECK ("checkout_attempts"."integration_slot_quantity" between 0 and 10),
+  CONSTRAINT "checkout_attempts_slot_price_shape_check" CHECK (("checkout_attempts"."integration_slot_quantity" = 0 and "checkout_attempts"."integration_slot_price_id" is null) or ("checkout_attempts"."integration_slot_quantity" between 1 and 10 and "checkout_attempts"."integration_slot_price_id" is not null)),
   CONSTRAINT "checkout_attempts_amount_check" CHECK ("checkout_attempts"."amount_minor" > 0),
   CONSTRAINT "checkout_attempts_currency_check" CHECK ("checkout_attempts"."currency" = 'RUB')
 );
