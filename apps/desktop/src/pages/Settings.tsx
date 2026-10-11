@@ -19,6 +19,7 @@ export function SettingsPage() {
   const { t } = useI18n()
   const { workspace } = useWorkspace()
   const client = useQueryClient()
+  const canUpdateWorkspace = workspace.permissions.includes('workspace.update')
   const apiHealth = useQuery({
     queryKey: ['api-health'],
     queryFn: () => api.health(),
@@ -44,7 +45,7 @@ export function SettingsPage() {
     setError(undefined)
     try {
       await api.updateWorkspace(workspace.id, { expectedBusinessSources: n })
-      await client.invalidateQueries({ queryKey: ['me'] })
+      await client.invalidateQueries({ queryKey: ['bootstrap'] })
       setSaved(true)
     } catch (e) {
       setError(
@@ -92,7 +93,7 @@ export function SettingsPage() {
 
       {!workspace.isDemo && (
         <Card className="settings-card" title={t('settings.planTitle')}>
-          {workspace.role === 'owner' ? (
+          {canUpdateWorkspace ? (
             <>
               <ExpectedSourcesPicker
                 value={expected}
