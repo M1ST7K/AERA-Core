@@ -18,6 +18,7 @@ export * from './store'
 export * from './auth-store'
 export * from './telegram-store'
 export * from './telegram-delivery-store'
+export * from './onboarding-store'
 export const schema = { ...coreSchema, ...authSchema, ...telegramSchema, ...onboardingSchema }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))
