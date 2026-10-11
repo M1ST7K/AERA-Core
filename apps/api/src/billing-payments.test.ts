@@ -258,13 +258,15 @@ describe('BillingPaymentService', () => {
         })),
         created: false,
         event: {
-          ...(await base.journalWebhook({
-            providerEventId: 'payment.succeeded:provider_pay_1',
-            payloadHash: 'x',
-            payload: {},
-            eventType: 'payment.succeeded',
-            occurredAt: NOW,
-          })).event,
+          ...(
+            await base.journalWebhook({
+              providerEventId: 'payment.succeeded:provider_pay_1',
+              payloadHash: 'x',
+              payload: {},
+              eventType: 'payment.succeeded',
+              occurredAt: NOW,
+            })
+          ).event,
           status: 'PROCESSED' as const,
         },
       })),
