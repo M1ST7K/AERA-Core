@@ -65,7 +65,9 @@ describe('DrizzleBillingStore', () => {
     const concurrent = await Promise.all([checkout(), checkout(), checkout()])
 
     expect(first.checkout.id).toBe(second.checkout.id)
-    expect(new Set(concurrent.map((item) => item.checkout.id))).toEqual(new Set([first.checkout.id]))
+    expect(new Set(concurrent.map((item) => item.checkout.id))).toEqual(
+      new Set([first.checkout.id]),
+    )
     expect(first.checkout.amountMinor).toBe(299_000)
     expect(first.checkout.integrationSlotQuantity).toBe(0)
     expect(first.subscription.status).toBe('NONE')
@@ -169,13 +171,15 @@ describe('DrizzleBillingStore', () => {
       .where(eq(paymentAttempts.paymentId, payment.id))
 
     expect(storedPayment).toMatchObject({ status: 'SUCCEEDED', amountMinor: 299_000 })
-    expect(subscription).toMatchObject({ status: 'ACTIVE', planId: 'plan_start', provider: 'YOOKASSA' })
+    expect(subscription).toMatchObject({
+      status: 'ACTIVE',
+      planId: 'plan_start',
+      provider: 'YOOKASSA',
+    })
     expect(new Date(subscription!.currentPeriodStart!).toISOString()).toBe(
       '2026-10-11T20:31:00.000Z',
     )
-    expect(new Date(subscription!.currentPeriodEnd!).toISOString()).toBe(
-      '2026-11-11T20:31:00.000Z',
-    )
+    expect(new Date(subscription!.currentPeriodEnd!).toISOString()).toBe('2026-11-11T20:31:00.000Z')
     expect(items).toHaveLength(1)
     expect(items[0]).toMatchObject({ type: 'BASE_PLAN', quantity: 1 })
     expect(attempts).toHaveLength(1)
