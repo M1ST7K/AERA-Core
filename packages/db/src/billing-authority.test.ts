@@ -88,11 +88,7 @@ describe('billing authority persistence', () => {
     expect(catalog.map((plan) => plan.code).sort()).toEqual(['BUSINESS', 'PRO', 'START'])
 
     const prices = await db.select().from(planPrices)
-    expect(
-      Object.fromEntries(
-        prices.map((price) => [price.planId, price.amountMinor]),
-      ),
-    ).toEqual({
+    expect(Object.fromEntries(prices.map((price) => [price.planId, price.amountMinor]))).toEqual({
       plan_start: 299_000,
       plan_business: 699_000,
       plan_pro: 1_499_000,
