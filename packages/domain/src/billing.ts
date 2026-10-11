@@ -66,15 +66,16 @@ export type PlanPrice = {
 }
 
 /**
- * Paid integration capacity is modeled separately from the base plan.
- * No public slot amount is hardcoded until the commercial value is approved.
+ * Versioned price for one paid integration-capacity unit. The canonical unit is exactly one
+ * integration; quantity lives on SubscriptionItem/CheckoutAttempt. No public amount is seeded
+ * until the commercial slot price is explicitly approved.
  */
 export type IntegrationSlotPrice = {
   id: string
   currency: 'RUB'
   amountMinor: number
   billingPeriod: BillingPeriod
-  slots: number
+  unitSlots: 1
   activeFrom: string
   activeUntil: string | null
   createdAt: string
@@ -121,6 +122,7 @@ export type CheckoutAttempt = {
   status: CheckoutAttemptStatus
   planPriceId: string
   integrationSlotPriceId: string | null
+  /** Number of paid integration units selected for this checkout; zero means base-plan only. */
   integrationSlotQuantity: number
   amountMinor: number
   currency: 'RUB'
@@ -161,6 +163,8 @@ export type PaymentWebhookEvent = {
   provider: PaymentProviderCode
   providerEventId: string
   payloadHash: string
+  /** Normalized provider event payload persisted for deterministic replay/audit. */
+  payload: Readonly<Record<string, unknown>>
   status: PaymentWebhookEventStatus
   eventType: string
   occurredAt: string
@@ -206,19 +210,18 @@ export function activePriceForPlan(
 
 export function activeIntegrationSlotPrice(
   prices: readonly IntegrationSlotPrice[],
-  slots: number,
   period: BillingPeriod,
   at: Date,
 ): IntegrationSlotPrice | null {
   const active = prices.filter(
     (price) =>
-      price.slots === slots &&
+      price.unitSlots === 1 &&
       price.billingPeriod === period &&
       price.currency === 'RUB' &&
       priceIsActive(price, at),
   )
   if (active.length > 1)
-    throw new Error(`Multiple active integration-slot prices for ${slots} slots / ${period}`)
+    throw new Error(`Multiple active integration-slot unit prices for ${period}`)
   return active[0] ?? null
 }
 
@@ -238,6 +241,18 @@ export function assertSubscriptionItemPricing(
   if (item.quantity > 10) throw new Error('CRM_SLOT quantity cannot exceed 10 integrations')
   if (item.planPriceId !== null || item.integrationSlotPriceId === null)
     throw new Error('CRM_SLOT requires integration-slot price and forbids base plan price')
+}
+
+export function assertCheckoutSlotSelection(
+  checkout: Pick<CheckoutAttempt, 'integrationSlotPriceId' | 'integrationSlotQuantity'>,
+): void {
+  const quantity = checkout.integrationSlotQuantity
+  if (!Number.isInteger(quantity) || quantity < 0 || quantity > 10)
+    throw new Error('Checkout integration-slot quantity must be an integer between 0 and 10')
+  if (quantity === 0 && checkout.integrationSlotPriceId !== null)
+    throw new Error('Base-plan-only checkout must not reference an integration-slot price')
+  if (quantity > 0 && checkout.integrationSlotPriceId === null)
+    throw new Error('Checkout with paid integration slots requires an integration-slot price')
 }
 
 const SUBSCRIPTION_TRANSITIONS: Readonly<
