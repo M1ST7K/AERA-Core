@@ -153,16 +153,15 @@ describe('BillingPaymentService', () => {
 
   it('journals before provider GET and applies only the re-fetched provider state', async () => {
     const sequence: string[] = []
+    const base = store()
     const db = store({
-      journalWebhook: vi.fn(async (...args) => {
+      journalWebhook: vi.fn(async (input) => {
         sequence.push('journal')
-        return (await store().journalWebhook(...args)) as Awaited<
-          ReturnType<BillingPaymentStore['journalWebhook']>
-        >
+        return base.journalWebhook(input)
       }),
-      applyVerifiedProviderPayment: vi.fn(async (...args) => {
+      applyVerifiedProviderPayment: vi.fn(async (snapshot, at) => {
         sequence.push('apply')
-        return store().applyVerifiedProviderPayment(...args)
+        return base.applyVerifiedProviderPayment(snapshot, at)
       }),
       markWebhookProcessed: vi.fn(async () => {
         sequence.push('processed')
