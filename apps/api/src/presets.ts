@@ -111,7 +111,10 @@ async function createWebhookSource(
   let connection
   try {
     connection = await deps.runtime.addConnection(repo, {
-      connector: createGenericWebhookConnector({ entityTypes: input.entityTypes, verification: 'token' }),
+      connector: createGenericWebhookConnector({
+        entityTypes: input.entityTypes,
+        verification: 'token',
+      }),
       kind: 'auxiliary',
       displayName: input.displayName,
       accountDescriptor: input.preset.name,
@@ -229,14 +232,7 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
     if (preset.method === 'native') {
       if (preset.connectorKey === GENERIC_WEBHOOK_KEY)
         return c.json<ActivatedPresetSourceDto>(
-          await createNativeWebhookSource(
-            repo,
-            deps,
-            preset,
-            displayName,
-            actorId,
-            valuesOf(body),
-          ),
+          await createNativeWebhookSource(repo, deps, preset, displayName, actorId, valuesOf(body)),
           201,
         )
       if (preset.connectorKey !== 'amocrm')
