@@ -388,6 +388,17 @@ export class DrizzleBillingStore {
     }
   }
 
+  async findPaymentByProviderId(providerPaymentId: string): Promise<Payment | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(payments)
+      .where(
+        and(eq(payments.provider, 'YOOKASSA'), eq(payments.providerPaymentId, providerPaymentId)),
+      )
+      .limit(1)
+    return row ? paymentDto(row) : undefined
+  }
+
   async journalWebhook(input: {
     providerEventId: string
     payloadHash: string
