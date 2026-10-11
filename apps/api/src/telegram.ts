@@ -284,6 +284,7 @@ async function dashboardPayload(
       id: analysis.workspace.id,
       name: analysis.workspace.name,
       role,
+      canManageIntegrations: workspaceRoleHasPermission(role, 'integrations.manage'),
       currency: analysis.workspace.baseCurrency,
     },
     period: { days: analysed, requested, label: periodLabel(analysed, lang) },
