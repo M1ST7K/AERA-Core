@@ -7,6 +7,7 @@ export default defineConfig({
     './src/auth-schema.ts',
     './src/telegram-schema.ts',
     './src/onboarding-schema.ts',
+    './src/billing-schema.ts',
   ],
   out: './migrations',
   strict: true,
