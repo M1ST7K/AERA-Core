@@ -9,6 +9,7 @@ import {
 import {
   createPostgresDb,
   DrizzleAuthStore,
+  DrizzleOnboardingReader,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
   DrizzleTenantStore,
@@ -17,6 +18,7 @@ import {
 } from '@aera/db'
 import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
+import type { OnboardingReader } from '@aera/domain'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
@@ -49,6 +51,8 @@ export type BootstrapOptions = {
   amoTransport?: AmoTransport
   /** Test seam for REST providers (catalog probes and in-process demo syncs). */
   restTransport?: RestTransport
+  /** Read-only server onboarding authority; production uses PostgreSQL. */
+  onboardingReader?: OnboardingReader
   verificationMailer?: VerificationMailer
   localVerificationUrl?: string
   oauth?: OAuthRuntimeConfig
@@ -127,6 +131,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     demoUserId: DEMO_USER_ID,
     onSyncEnqueued,
     restEgress,
+    ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
@@ -175,6 +180,7 @@ export async function bootstrapProductionApi(
     telegram?: TelegramRuntimeConfig
     oauth?: OAuthRuntimeConfig
     verificationMailer?: VerificationMailer
+    onboardingReader?: OnboardingReader
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
 ) {
@@ -238,6 +244,7 @@ export async function bootstrapProductionApi(
     trackingSites: new Map(),
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
+    onboarding: options.onboardingReader ?? new DrizzleOnboardingReader(pg.db),
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
