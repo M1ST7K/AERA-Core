@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto'
 import type { PlanCode } from '@aera/domain'
 import type { DrizzleBillingStore } from '@aera/db'
-import { parseYooKassaNotification, type YooKassaClient, type YooKassaPayment } from './yookassa'
+import {
+  parseYooKassaNotification,
+  type YooKassaClient,
+  type YooKassaPayment,
+} from './yookassa'
 
 export type BillingCheckoutResult = {
   checkoutId: string
@@ -21,10 +25,18 @@ export type BillingPaymentStore = Pick<
   | 'applyVerifiedProviderPayment'
 >
 
+export type BillingPaymentProvider = Pick<YooKassaClient, 'createPayment' | 'getPayment'>
+
+function notificationState(event: ReturnType<typeof parseYooKassaNotification>['event']) {
+  if (event === 'payment.succeeded') return 'succeeded' as const
+  if (event === 'payment.canceled') return 'canceled' as const
+  return 'waiting_for_capture' as const
+}
+
 export class BillingPaymentService {
   constructor(
     private readonly store: BillingPaymentStore,
-    private readonly provider: YooKassaClient,
+    private readonly provider: BillingPaymentProvider,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -108,11 +120,10 @@ export class BillingPaymentService {
       occurredAt,
     })
     if (!journal.created && journal.event.status === 'PROCESSED') {
-      const verified = await this.provider.getPayment(notification.paymentId)
       return {
         duplicate: true,
-        providerPaymentId: verified.id,
-        providerState: verified.status,
+        providerPaymentId: notification.paymentId,
+        providerState: notificationState(notification.event),
       }
     }
 
