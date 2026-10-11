@@ -2,9 +2,9 @@
 
 Status: **runtime/current-main map**, not the target Blueprint.
 
-Current functional Core release candidate after Stage 1B merge: `d3401b8b92801db920d52d7b150a07ab0babc450`.
+Current functional Core production runtime after Stage 1B: `d3401b8b92801db920d52d7b150a07ab0babc450`.
 
-This document separates what is canonical on current `main` from the next server-authority layers. Update it whenever a boundary below changes.
+Current `main` may be ahead by documentation-only commits. Production state is established by deployed runtime SHA + database/smoke evidence, not by branch position.
 
 ```mermaid
 flowchart TB
@@ -97,7 +97,7 @@ Frontend role names are presentation only. They are not a security boundary.
 
 ### Onboarding and TrialGrant authority
 
-Stage 1B is canonical on `main` after PR #54:
+Stage 1B is canonical and production-confirmed:
 
 - `workspace_onboarding` persists server-owned onboarding progress;
 - the anti-abuse subject (`grantee_user_id`) is fixed from the active owner that creates onboarding state;
@@ -125,6 +125,8 @@ Tenant-scoped canonical records feed identity/attribution, metrics, data quality
 PostgreSQL is the durable operational store. The current global migration line is authoritative; legacy Blueprint migration numbers are not. The chain now includes `0015_onboarding_trial_grant.sql` after `0014_workspace_authority_lifecycle.sql`.
 
 Fresh PostgreSQL 16 verification from an empty database applied all **16 migrations through `0015`**. Focused PGlite authority tests also verify no-data/auxiliary rejection, first grant, exact 7-day duration, retry idempotency, append-only evidence, and second-workspace anti-abuse.
+
+Production PostgreSQL is also confirmed at **16 migrations**. Stage 1B backfilled onboarding state for 5 existing workspaces and created **0 retroactive TrialGrant rows**, preserving the rule that trial starts only from a future qualifying activation event.
 
 ## Current limitation / next authority boundary
 
@@ -155,6 +157,20 @@ Stage 1B PR #54 was merged as squash commit `d3401b8b92801db920d52d7b150a07ab0ba
 - bootstrap onboarding projection: 3/3 tests;
 - API regression: 4 files / 33 tests;
 - fresh PostgreSQL 16 migrations `0000 → 0015`: pass, 16 migrations.
+
+Production release evidence after PR #54:
+
+- deployed API/worker runtime SHA: `d3401b8b92801db920d52d7b150a07ab0babc450`;
+- API and worker healthy on the same candidate image;
+- public and loopback health both report the exact deployed SHA;
+- production migration count: 16;
+- `workspace_onboarding` rows after non-granting backfill: 5;
+- `trial_grants` rows immediately after migration: 0;
+- append-only TrialGrant trigger and sync activation trigger present;
+- unauthenticated `/v1/bootstrap` still fails closed with HTTP 401;
+- recent API/worker fatal/uncaught log scan: 0;
+- rollback image + compressed database backup were created before `0015` and retained;
+- temporary gate directories were removed after deploy and the deploy checkout remained clean.
 
 GitHub Actions currently has an infrastructure defect where `ubuntu-latest` jobs terminate before steps are allocated (`steps=[]/null`, empty runner). Those runs are neither green evidence nor code failures.
 
