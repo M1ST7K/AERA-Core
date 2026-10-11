@@ -261,6 +261,7 @@ async function dashboardPayload(
 ) {
   const workspace = await repo.getWorkspace()
   const history = workspace.entitlements.historyDays
+  // Offer only windows the history entitlement covers, so a tapped window is the one analysed.
   const windows = APP_WINDOWS.filter((w) => w <= history)
   const offered = windows.length > 0 ? windows : [Math.max(1, history)]
   const requested = offered.includes(requestedDays) ? requestedDays : offered[0]!
@@ -269,6 +270,7 @@ async function dashboardPayload(
   const latest = latestJobs(jobs)
   const currency = analysis.workspace.baseCurrency
   const present = (i: (typeof analysis.insights)[number]) => presentInsight(i, currency, lang)
+  // Ranked per kind, so data problems never push business changes out of the list.
   const insights = [
     ...topInsights(analysis.insights.filter(isBusinessSignal), 8).map(present),
     ...topInsights(
@@ -372,6 +374,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     return { init, ...resolved, admin: isAdmin(String(init.user.id), resolved.account) }
   }
 
+  /** Each admin gets the alert in their own language; admins without an account get Russian. */
   const sendAdminAlert = async (text: (lang: Lang) => string) => {
     const accounts = await options.telegramStore.listAccounts()
     const recipients = new Map<string, Lang>([...configuredAdmins].map((id) => [id, 'ru']))
@@ -471,6 +474,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           : memberships[0]
         if (!membership) return c.json({ error: 'WORKSPACE_NOT_FOUND' }, 404)
         const at = now().toISOString()
+        // A re-link keeps the language the user chose; a first link follows Telegram's language.
         const previous = await options.telegramStore.getAccount(String(init.user.id))
         await options.telegramStore.upsertAccount({
           telegramUserId: String(init.user.id),
@@ -488,7 +492,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         })
         return c.json({ ok: true })
       } finally {
-        await options.auth.logout({ accessToken: session.accessToken, refreshToken: session.refreshToken })
+        await options.auth.logout({
+          accessToken: session.accessToken,
+          refreshToken: session.refreshToken,
+        })
       }
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'LINK_FAILED' }, 401)
@@ -530,6 +537,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       }
       const tgId = String(ctx.init.user.id)
       await options.telegramStore.setPreferences(tgId, patch, now().toISOString())
+      // The reply keyboard under the chat is re-sent in the new language.
       if (patch.language && patch.language !== ctx.account.language)
         await bot
           .sendMessage(
@@ -571,7 +579,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     try {
       const ctx = await requireTelegramAccount(c.req.header('x-telegram-init-data'))
       const body = (await c.req.json()) as { subject?: string; message?: string }
-      const subject = body.subject?.trim().slice(0, 120) || BOT_TEXT[ctx.account.language].defaultSubject
+      const subject =
+        body.subject?.trim().slice(0, 120) || BOT_TEXT[ctx.account.language].defaultSubject
       const message = body.message?.trim().slice(0, 4000)
       if (!message) return c.json({ error: 'MESSAGE_REQUIRED' }, 400)
       const ticket = await options.telegramStore.createTicket({
@@ -649,7 +658,9 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const body = (await c.req.json()) as { message?: string }
       const message = body.message?.trim().slice(0, 3500)
       if (!message) return c.json({ error: 'MESSAGE_REQUIRED' }, 400)
-      const accounts = (await options.telegramStore.listAccounts()).filter((x) => x.notificationsEnabled)
+      const accounts = (await options.telegramStore.listAccounts()).filter(
+        (x) => x.notificationsEnabled,
+      )
       const results = await Promise.allSettled(
         accounts.map((item) =>
           bot.sendMessage(
@@ -659,7 +670,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           ),
         ),
       )
-      return c.json({ ok: true, sent: results.filter((x) => x.status === 'fulfilled').length, total: accounts.length })
+      return c.json({
+        ok: true,
+        sent: results.filter((x) => x.status === 'fulfilled').length,
+        total: accounts.length,
+      })
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'TELEGRAM_ERROR' }, 401)
     }
@@ -693,7 +708,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
   app.post('/telegram/webhook', async (c) => {
     const secret = c.req.header('x-telegram-bot-api-secret-token') ?? ''
     const expected = options.config.webhookSecret
-    if (secret.length !== expected.length || !timingSafeEqual(Buffer.from(secret), Buffer.from(expected)))
+    if (
+      secret.length !== expected.length ||
+      !timingSafeEqual(Buffer.from(secret), Buffer.from(expected))
+    )
       return c.json({ ok: false }, 401)
     const update = (await c.req.json()) as TgUpdate
     try {
@@ -708,15 +726,31 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         if (chosen !== null) {
           if (!isLang(chosen)) return c.json({ ok: true })
           if (!resolved) {
-            await bot.sendMessage(query.message.chat.id, BOT_TEXT[chosen].languageNeedsLink, mainKeyboard(options.config, chosen))
+            await bot.sendMessage(
+              query.message.chat.id,
+              BOT_TEXT[chosen].languageNeedsLink,
+              mainKeyboard(options.config, chosen),
+            )
             return c.json({ ok: true })
           }
-          await options.telegramStore.setPreferences(tgId, { language: chosen }, now().toISOString())
-          await bot.sendMessage(query.message.chat.id, BOT_TEXT[chosen].languageSet, persistentMenu(options.config, chosen))
+          await options.telegramStore.setPreferences(
+            tgId,
+            { language: chosen },
+            now().toISOString(),
+          )
+          await bot.sendMessage(
+            query.message.chat.id,
+            BOT_TEXT[chosen].languageSet,
+            persistentMenu(options.config, chosen),
+          )
           return c.json({ ok: true })
         }
         if (!resolved) {
-          await bot.sendMessage(query.message.chat.id, BOT_TEXT[lang].signInFirst, mainKeyboard(options.config, lang))
+          await bot.sendMessage(
+            query.message.chat.id,
+            BOT_TEXT[lang].signInFirst,
+            mainKeyboard(options.config, lang),
+          )
           return c.json({ ok: true })
         }
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
@@ -726,8 +760,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           reply = composeSummary(analysis, days, lang)
         } else if (query.data === 'insights')
           reply = composeInsightList((await windowAnalysis(repo, now(), 7)).analysis, lang)
-        else if (query.data === 'sources') reply = composeSources(await repo.listConnections(), lang)
-        if (reply) await bot.sendMessage(query.message.chat.id, reply, mainKeyboard(options.config, lang))
+        else if (query.data === 'sources')
+          reply = composeSources(await repo.listConnections(), lang)
+        if (reply)
+          await bot.sendMessage(query.message.chat.id, reply, mainKeyboard(options.config, lang))
         return c.json({ ok: true })
       }
 
@@ -737,17 +773,25 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const text = message.text?.trim() ?? ''
       const resolved = await resolveAccount(tgId)
       const command = text.split(/\s+/, 1)[0]?.split('@')[0]?.toLowerCase()
+      // Until the account is linked, every message follows its own Telegram language.
       const lang = resolved?.account.language ?? languageFromCode(message.from.language_code)
       const t = BOT_TEXT[lang]
 
       if (command === '/claim') {
         const code = text.slice(text.indexOf(' ') + 1).trim()
-        if (!resolved) await bot.sendMessage(message.chat.id, t.signInFirst, mainKeyboard(options.config, lang))
-        else if (!options.config.adminBootstrapCode || code !== options.config.adminBootstrapCode)
+        if (!resolved) {
+          await bot.sendMessage(message.chat.id, t.signInFirst, mainKeyboard(options.config, lang))
+        } else if (
+          !options.config.adminBootstrapCode ||
+          code !== options.config.adminBootstrapCode
+        ) {
           await bot.sendMessage(message.chat.id, t.wrongAdminCode)
-        else if ((await options.telegramStore.countPlatformAdmins()) > 0 && !resolved.account.isPlatformAdmin)
+        } else if (
+          (await options.telegramStore.countPlatformAdmins()) > 0 &&
+          !resolved.account.isPlatformAdmin
+        ) {
           await bot.sendMessage(message.chat.id, t.adminTaken)
-        else {
+        } else {
           await options.telegramStore.setPlatformAdmin(tgId, true, now().toISOString())
           await bot.sendMessage(message.chat.id, t.adminOn, mainKeyboard(options.config, lang))
         }
@@ -755,14 +799,21 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       }
 
       if (command === '/admin') {
-        if (!isAdmin(tgId, resolved?.account)) await bot.sendMessage(message.chat.id, t.adminOnly)
-        else {
+        if (!isAdmin(tgId, resolved?.account)) {
+          await bot.sendMessage(message.chat.id, t.adminOnly)
+        } else {
           const ids = await tenantStore.listWorkspaceIds()
           const accounts = await options.telegramStore.listAccounts()
           const tickets = await options.telegramStore.listOpenTickets()
-          await bot.sendMessage(message.chat.id, t.adminStats(ids.length, accounts.length, tickets.length), {
-            inline_keyboard: [[{ text: t.openAdmin, web_app: { url: appUrl(options.config, 'admin') } }]],
-          })
+          await bot.sendMessage(
+            message.chat.id,
+            t.adminStats(ids.length, accounts.length, tickets.length),
+            {
+              inline_keyboard: [
+                [{ text: t.openAdmin, web_app: { url: appUrl(options.config, 'admin') } }],
+              ],
+            },
+          )
         }
         return c.json({ ok: true })
       }
@@ -771,7 +822,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         const match = text.match(/^\/reply(?:@\w+)?\s+(tgs_[\w-]+)\s+([\s\S]+)$/i)
         if (!match) await bot.sendMessage(message.chat.id, t.replyFormat)
         else {
-          const ticket = await options.telegramStore.resolveTicket(match[1]!, match[2]!, now().toISOString())
+          const ticket = await options.telegramStore.resolveTicket(
+            match[1]!,
+            match[2]!,
+            now().toISOString(),
+          )
           if (!ticket) await bot.sendMessage(message.chat.id, t.ticketMissing)
           else {
             const customerLang = await languageOf(ticket.telegramUserId)
@@ -790,7 +845,9 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         const body = text.replace(/^\/broadcast(?:@\w+)?\s*/i, '').trim()
         if (!body) await bot.sendMessage(message.chat.id, t.broadcastFormat)
         else {
-          const accounts = (await options.telegramStore.listAccounts()).filter((x) => x.notificationsEnabled)
+          const accounts = (await options.telegramStore.listAccounts()).filter(
+            (x) => x.notificationsEnabled,
+          )
           const results = await Promise.allSettled(
             accounts.map((x) =>
               bot.sendMessage(
@@ -802,14 +859,22 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           )
           await bot.sendMessage(
             message.chat.id,
-            t.broadcastDone(results.filter((x) => x.status === 'fulfilled').length, accounts.length),
+            t.broadcastDone(
+              results.filter((x) => x.status === 'fulfilled').length,
+              accounts.length,
+            ),
           )
         }
         return c.json({ ok: true })
       }
 
       if (command === '/language') {
-        if (!resolved) await bot.sendMessage(message.chat.id, t.languageNeedsLink, mainKeyboard(options.config, lang))
+        if (!resolved)
+          await bot.sendMessage(
+            message.chat.id,
+            t.languageNeedsLink,
+            mainKeyboard(options.config, lang),
+          )
         else await bot.sendMessage(message.chat.id, t.languagePrompt, languageKeyboard(lang))
       } else if (command === '/start' || command === '/app') {
         const name = escapeHtml(message.from.first_name)
@@ -818,32 +883,50 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       } else if ((command === '/summary' || isSummaryButton(text)) && resolved) {
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         const { analysis, days } = await windowAnalysis(repo, now(), 7)
-        await bot.sendMessage(message.chat.id, composeSummary(analysis, days, lang), mainKeyboard(options.config, lang))
+        await bot.sendMessage(
+          message.chat.id,
+          composeSummary(analysis, days, lang),
+          mainKeyboard(options.config, lang),
+        )
       } else if (isChangesButton(text) && resolved) {
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         const { analysis, days } = await windowAnalysis(repo, now(), 7)
-        await bot.sendMessage(message.chat.id, answerChanges(analysis, days, lang), mainKeyboard(options.config, lang))
+        await bot.sendMessage(
+          message.chat.id,
+          answerChanges(analysis, days, lang),
+          mainKeyboard(options.config, lang),
+        )
       } else if (command === '/support') {
         await bot.sendMessage(message.chat.id, t.support, {
-          inline_keyboard: [[{ text: t.writeSupport, web_app: { url: appUrl(options.config, 'support') } }]],
+          inline_keyboard: [
+            [{ text: t.writeSupport, web_app: { url: appUrl(options.config, 'support') } }],
+          ],
         })
       } else if (!resolved) {
         await bot.sendMessage(message.chat.id, t.signInToSee, mainKeyboard(options.config, lang))
       } else if (text.length === 0 || text.startsWith('/')) {
+        // Stickers, photos, voice notes and unknown commands get the menu, not a data query.
         await bot.sendMessage(message.chat.id, t.openOrAsk, mainKeyboard(options.config, lang))
       } else {
+        // Plain text is a question about the business. Numbers come from the semantic layer.
         const intent = interpretQuestion(text.slice(0, 500))
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         let reply = questionHelp(lang)
         if (intent?.kind === 'sources') reply = composeSources(await repo.listConnections(), lang)
         else if (intent) {
           const { analysis, days } = await windowAnalysis(repo, now(), intent.days)
-          reply = intent.kind === 'changes' ? answerChanges(analysis, days, lang) : answerMetric(analysis, intent, days, lang)
+          reply =
+            intent.kind === 'changes'
+              ? answerChanges(analysis, days, lang)
+              : answerMetric(analysis, intent, days, lang)
         }
         await bot.sendMessage(message.chat.id, reply, mainKeyboard(options.config, lang))
       }
     } catch (error) {
-      console.error('[telegram] webhook update failed', error instanceof Error ? error.message : error)
+      console.error(
+        '[telegram] webhook update failed',
+        error instanceof Error ? error.message : error,
+      )
     }
     return c.json({ ok: true })
   })
@@ -853,6 +936,8 @@ export async function configureTelegramBot(config: TelegramRuntimeConfig) {
   const bot = new TelegramBotApi(config.botToken)
   const webhookUrl = `${config.publicBaseUrl}/v1/telegram/webhook`
   const me = await bot.call<{ id: number; username?: string }>('getMe')
+  // Name, descriptions, commands and the menu button are set in telegram-experience.ts.
+  // In polling mode the poller removes the webhook itself (telegram-polling.ts).
   if (config.updateMode !== 'polling')
     await bot.call('setWebhook', {
       url: webhookUrl,
@@ -861,6 +946,8 @@ export async function configureTelegramBot(config: TelegramRuntimeConfig) {
       drop_pending_updates: false,
     })
   console.warn(
-    `[telegram] configured @${me.username ?? me.id} -> ${config.updateMode === 'polling' ? 'long polling' : webhookUrl}`,
+    `[telegram] configured @${me.username ?? me.id} -> ${
+      config.updateMode === 'polling' ? 'long polling' : webhookUrl
+    }`,
   )
 }

@@ -96,7 +96,9 @@ async function roundTrip(store: TenantStore, repo: WorkspaceRepository) {
     deleted: false,
     provenance: { provider: 'rest-api', connectorVersion: '1.0.0' },
   })
-  return (await repo.listRecords()).filter((record) => record.canonicalType === 'marketing_performance')
+  return (await repo.listRecords()).filter(
+    (record) => record.canonicalType === 'marketing_performance',
+  )
 }
 
 describe('marketing performance tenant-store parity', () => {
@@ -109,6 +111,9 @@ describe('marketing performance tenant-store parity', () => {
     const fromPg = await roundTrip(pgStore, pgRepo)
 
     expect(fromPg).toEqual(fromMemory)
-    expect(fromPg[0]!.attributes.spend).toEqual({ amountMinor: 1_200_000, currency: 'RUB' })
+    expect(fromPg[0]!.attributes.spend).toEqual({
+      amountMinor: 1_200_000,
+      currency: 'RUB',
+    })
   })
 })
