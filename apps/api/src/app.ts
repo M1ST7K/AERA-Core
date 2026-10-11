@@ -413,7 +413,8 @@ export function createApp(options: ApiOptions) {
       return {
         workspace,
         trial: {
-          status: new Date(workspaceGrant.expiresAt).getTime() > now().getTime() ? 'active' : 'expired',
+          status:
+            new Date(workspaceGrant.expiresAt).getTime() > now().getTime() ? 'active' : 'expired',
           grant: workspaceGrant,
         },
       }
