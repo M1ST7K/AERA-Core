@@ -255,8 +255,6 @@ export class DrizzleBillingStore {
         .returning()
       return { checkout: checkoutDto(created!), subscription, planCode: input.planCode }
     } catch (error) {
-      // A concurrent request with the same idempotency key must observe the same checkout instead
-      // of being misclassified as a distinct open-checkout conflict.
       const [raced] = await this.db
         .select()
         .from(checkoutAttempts)
@@ -344,8 +342,6 @@ export class DrizzleBillingStore {
         return paymentDto(created!)
       })
     } catch (error) {
-      // YooKassa createPayment is itself idempotent, so two server retries can legitimately race
-      // while attaching the same provider object. Re-read and validate the winner before failing.
       const [raced] = await this.db
         .select()
         .from(payments)
@@ -400,8 +396,9 @@ export class DrizzleBillingStore {
         ),
       )
       .limit(1)
-    if (!existing || existing.payloadHash !== input.payloadHash)
-      throw new BillingStoreError('WEBHOOK_EVENT_CONFLICT')
+    if (!existing) throw new BillingStoreError('WEBHOOK_EVENT_CONFLICT')
+    // Keep the first raw payload/hash immutable for audit. A later delivery of the same semantic
+    // event may differ byte-for-byte, but it cannot mutate commercial state without provider GET.
     return { event: webhookDto(existing), created: false }
   }
 
