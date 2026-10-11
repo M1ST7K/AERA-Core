@@ -95,14 +95,14 @@ export const planPrices = pgTable(
 )
 
 /**
- * Versioned paid integration capacity. Rows are intentionally not seeded until the slot price is
- * commercially approved; billing must fail closed rather than invent an amount.
+ * Versioned paid integration-capacity unit. A price row always represents exactly one integration;
+ * the selected number of paid integrations lives on SubscriptionItem / CheckoutAttempt.
  */
 export const integrationSlotPrices = pgTable(
   'integration_slot_prices',
   {
     id: text('id').primaryKey(),
-    slots: integer('slots').notNull(),
+    unitSlots: integer('unit_slots').notNull().default(1),
     currency: text('currency').notNull().default('RUB'),
     amountMinor: integer('amount_minor').notNull(),
     billingPeriod: billingPeriod('billing_period').notNull().default('MONTH'),
@@ -112,16 +112,16 @@ export const integrationSlotPrices = pgTable(
   },
   (table) => [
     uniqueIndex('integration_slot_prices_version_uq').on(
-      table.slots,
+      table.unitSlots,
       table.billingPeriod,
       table.activeFrom,
     ),
     index('integration_slot_prices_lookup_idx').on(
-      table.slots,
+      table.unitSlots,
       table.billingPeriod,
       table.activeFrom,
     ),
-    check('integration_slot_prices_slots_check', sql`${table.slots} between 1 and 10`),
+    check('integration_slot_prices_unit_check', sql`${table.unitSlots} = 1`),
     check('integration_slot_prices_currency_check', sql`${table.currency} = 'RUB'`),
     check('integration_slot_prices_amount_check', sql`${table.amountMinor} > 0`),
     check(
@@ -225,7 +225,7 @@ export const checkoutAttempts = pgTable(
       () => integrationSlotPrices.id,
       { onDelete: 'restrict' },
     ),
-    integrationSlotQuantity: integer('integration_slot_quantity').notNull(),
+    integrationSlotQuantity: integer('integration_slot_quantity').notNull().default(0),
     amountMinor: integer('amount_minor').notNull(),
     currency: text('currency').notNull().default('RUB'),
     providerCheckoutId: text('provider_checkout_id'),
@@ -242,7 +242,11 @@ export const checkoutAttempts = pgTable(
       .on(table.workspaceId)
       .where(sql`${table.status} in ('CREATED', 'PROVIDER_PENDING')`),
     index('checkout_attempts_status_idx').on(table.status),
-    check('checkout_attempts_slots_check', sql`${table.integrationSlotQuantity} between 1 and 10`),
+    check('checkout_attempts_slots_check', sql`${table.integrationSlotQuantity} between 0 and 10`),
+    check(
+      'checkout_attempts_slot_price_shape_check',
+      sql`(${table.integrationSlotQuantity} = 0 and ${table.integrationSlotPriceId} is null) or (${table.integrationSlotQuantity} between 1 and 10 and ${table.integrationSlotPriceId} is not null)`,
+    ),
     check('checkout_attempts_amount_check', sql`${table.amountMinor} > 0`),
     check('checkout_attempts_currency_check', sql`${table.currency} = 'RUB'`),
   ],
