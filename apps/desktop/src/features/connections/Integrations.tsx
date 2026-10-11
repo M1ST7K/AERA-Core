@@ -9,7 +9,7 @@ export function IntegrationsPage() {
   const { workspace } = useWorkspace()
   const query = useConnections()
   const sync = useSyncConnection()
-  const canManage = workspace.role !== 'viewer'
+  const canManage = workspace.permissions.includes('integrations.manage')
   return (
     <QueryView query={query}>
       {(d) => {
