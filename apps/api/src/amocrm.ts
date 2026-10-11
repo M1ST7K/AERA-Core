@@ -59,7 +59,7 @@ export function registerAmoRoutes(app: Hono<Env>, deps: AmoRouteDeps) {
   const probe = (body: Record<string, unknown>) => probeAmo(body, transport, now)
 
   async function guarded(c: Context<Env>) {
-    const ctx = await access(c, 'admin')
+    const ctx = await access(c, 'integrations.manage')
     if (!limiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     return { ...ctx, body: await jsonObject(c) }

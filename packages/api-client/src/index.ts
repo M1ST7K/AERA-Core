@@ -7,6 +7,7 @@ import type {
   ApiErrorDto,
   AuthConfigDto,
   AuthSessionDto,
+  BootstrapDto,
   ConnectionDetailDto,
   ConnectionMutationDto,
   ConnectionsDto,
@@ -146,6 +147,10 @@ export function createApiClient(options: ApiClientOptions) {
     logout: (refreshToken: string | null) =>
       send<void>('/auth/logout', post(refreshToken ? { refreshToken } : {}), true),
     demoSession: () => publicRequest<AuthSessionDto>('/auth/demo-session', post({})),
+    bootstrap: (workspaceId?: string) =>
+      request<BootstrapDto>(
+        workspaceId ? `/bootstrap?workspaceId=${encodeURIComponent(workspaceId)}` : '/bootstrap',
+      ),
     me: () => request<MeDto>('/me'),
     disableAccount: () => request<void>('/me', { method: 'DELETE' }),
 

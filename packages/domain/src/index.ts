@@ -1,6 +1,7 @@
 export * from './capabilities'
 export * from './entities'
 export * from './workspace'
+export * from './authorization'
 export * from './mapping'
 export * from './authority'
 export * from './conflict'
