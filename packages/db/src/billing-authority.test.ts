@@ -109,8 +109,8 @@ describe('billing authority persistence', () => {
     expect(rows[0]).toMatchObject({
       status: 'TRIALING',
       planId: null,
-      trialStart: at,
     })
+    expect(new Date(rows[0]!.trialStart!).toISOString()).toBe(at)
     expect(new Date(rows[0]!.trialEnd!).getTime() - new Date(rows[0]!.trialStart!).getTime()).toBe(
       7 * 24 * 60 * 60 * 1000,
     )
