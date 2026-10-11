@@ -187,6 +187,30 @@ describe('BillingPaymentService', () => {
     expect(db.attachProviderPayment).not.toHaveBeenCalled()
   })
 
+  it('rejects a non-HTTPS provider confirmation URL before attaching payment', async () => {
+    const db = store()
+    const service = new BillingPaymentService(
+      db,
+      {
+        createPayment: vi.fn(async () =>
+          providerPayment({ confirmationUrl: 'http://attacker.example/confirm' }),
+        ),
+        getPayment: vi.fn(async () => providerPayment()),
+      },
+      () => NOW,
+    )
+
+    await expect(
+      service.createCheckout({
+        workspaceId: 'ws_1',
+        planCode: 'START',
+        integrationSlotQuantity: 0,
+        idempotencyKey: 'client-key',
+      }),
+    ).rejects.toThrow(/confirmation URL/)
+    expect(db.attachProviderPayment).not.toHaveBeenCalled()
+  })
+
   it('journals before provider GET and applies only the re-fetched provider state', async () => {
     const sequence: string[] = []
     const base = store()
@@ -229,6 +253,27 @@ describe('BillingPaymentService', () => {
     )
   })
 
+  it('does not let an early forged succeeded notification consume the durable replay key', async () => {
+    const db = store()
+    const service = new BillingPaymentService(
+      db,
+      {
+        createPayment: vi.fn(async () => providerPayment()),
+        getPayment: vi.fn(async () => providerPayment({ status: 'pending', paid: false })),
+      },
+      () => NOW,
+    )
+
+    await expect(service.handleWebhook(webhook)).rejects.toThrow(/terminal notification/)
+    expect(db.applyVerifiedProviderPayment).not.toHaveBeenCalled()
+    expect(db.markWebhookProcessed).not.toHaveBeenCalled()
+    expect(db.markWebhookFailed).toHaveBeenCalledWith(
+      'wev_1',
+      'BillingWebhookVerificationError',
+      NOW,
+    )
+  })
+
   it('rejects a provider GET that returns a different payment id', async () => {
     const db = store()
     const service = new BillingPaymentService(
@@ -242,7 +287,11 @@ describe('BillingPaymentService', () => {
 
     await expect(service.handleWebhook(webhook)).rejects.toThrow(/different payment id/)
     expect(db.applyVerifiedProviderPayment).not.toHaveBeenCalled()
-    expect(db.markWebhookFailed).toHaveBeenCalledWith('wev_1', 'Error', NOW)
+    expect(db.markWebhookFailed).toHaveBeenCalledWith(
+      'wev_1',
+      'BillingWebhookVerificationError',
+      NOW,
+    )
   })
 
   it('acknowledges an already processed replay without another provider call or mutation', async () => {
