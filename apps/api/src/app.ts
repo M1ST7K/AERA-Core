@@ -33,6 +33,7 @@ import {
   MVP_ENTITLEMENTS,
   workspacePermissionsForRole,
   workspaceRoleHasPermission,
+  type BillingReader,
   type OnboardingReader,
   type Workspace,
   type WorkspacePermission,
@@ -65,6 +66,7 @@ import {
   sourceRowDto,
   workspaceSummary,
 } from './present'
+import { requireProductAccess } from './product-access'
 import { RateLimiter } from './rate-limit'
 import { registerAmoRoutes } from './amocrm'
 import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
@@ -243,6 +245,8 @@ export type ApiOptions = {
    */
   onSyncEnqueued?: (workspaceId: string) => void
   now?: () => Date
+  /** Read-only billing authority used only to resolve commercial product access. */
+  billing?: BillingReader
   /** Read-only onboarding/trial authority. UI callers never receive a write path. */
   onboarding?: OnboardingReader
   /** Outbound policy for user-configured REST sources; defaults to public HTTPS only. */
@@ -399,6 +403,15 @@ export function createApp(options: ApiOptions) {
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     return { repo, role: membership.role }
+  }
+
+  /** Commercial access is resolved only after existing tenant/RBAC/workspace authority succeeds. */
+  const requireProductRead = async (c: Context<Env>): Promise<void> => {
+    await requireProductAccess(c.req.param('workspaceId'), 'read', {
+      ...(options.billing ? { billing: options.billing } : {}),
+      ...(options.onboarding ? { onboarding: options.onboarding } : {}),
+      now,
+    })
   }
 
   const onboardingProjection = async (
@@ -719,6 +732,7 @@ export function createApp(options: ApiOptions) {
 
   app.get('/workspaces/:workspaceId/dashboard', async (c) => {
     const { repo, role } = await access(c, 'analytics.read')
+    await requireProductRead(c)
     const analysis = await analysisFor(c, repo)
     const [records, jobs] = await Promise.all([repo.listRecords(), repo.listSyncJobs()])
     const latest = latestJobs(jobs)
@@ -754,6 +768,7 @@ export function createApp(options: ApiOptions) {
 
   app.get('/workspaces/:workspaceId/funnel', async (c) => {
     const { repo } = await access(c, 'analytics.read')
+    await requireProductRead(c)
     const analysis = await analysisFor(c, repo)
     return c.json<FunnelDto>({
       period: analysis.current.period,
@@ -765,6 +780,7 @@ export function createApp(options: ApiOptions) {
 
   app.get('/workspaces/:workspaceId/sources', async (c) => {
     const { repo } = await access(c, 'analytics.read')
+    await requireProductRead(c)
     const analysis = await analysisFor(c, repo)
     const [coverage] = metricsDto(analysis, ['revenue_attribution_coverage'])
     return c.json<SourcesDto>({
@@ -777,6 +793,7 @@ export function createApp(options: ApiOptions) {
 
   app.get('/workspaces/:workspaceId/revenue', async (c) => {
     const { repo } = await access(c, 'analytics.read')
+    await requireProductRead(c)
     const analysis = await analysisFor(c, repo)
     const conflictCounts = new Map<string, number>()
     for (const conflict of analysis.current.resolution.conflicts) {
@@ -794,6 +811,7 @@ export function createApp(options: ApiOptions) {
 
   app.get('/workspaces/:workspaceId/insights', async (c) => {
     const { repo } = await access(c, 'analytics.read')
+    await requireProductRead(c)
     const analysis = await analysisFor(c, repo)
     return c.json<InsightsDto>({
       period: analysis.current.period,
@@ -804,6 +822,7 @@ export function createApp(options: ApiOptions) {
 
   app.get('/workspaces/:workspaceId/data-quality', async (c) => {
     const { repo } = await access(c, 'analytics.read')
+    await requireProductRead(c)
     return c.json<DataQualityDto>(dataQualityDto(await analysisFor(c, repo)))
   })
 
