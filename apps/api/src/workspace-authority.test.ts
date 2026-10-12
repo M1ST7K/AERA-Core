@@ -117,20 +117,20 @@ describe('workspace authority boundary', () => {
     const betaMe = await request(betaApp, '/me')
     expect(alphaMe.status).toBe(200)
     expect(betaMe.status).toBe(200)
-    expect(((await alphaMe.json()) as { workspaces: { id: string }[] }).workspaces.map(({ id }) => id)).toEqual([
-      'ws_alpha',
-    ])
-    expect(((await betaMe.json()) as { workspaces: { id: string }[] }).workspaces.map(({ id }) => id)).toEqual([
-      'ws_beta',
-    ])
+    expect(
+      ((await alphaMe.json()) as { workspaces: { id: string }[] }).workspaces.map(({ id }) => id),
+    ).toEqual(['ws_alpha'])
+    expect(
+      ((await betaMe.json()) as { workspaces: { id: string }[] }).workspaces.map(({ id }) => id),
+    ).toEqual(['ws_beta'])
 
     const alphaBootstrap = await request(alphaApp, '/bootstrap')
     const betaBootstrap = await request(betaApp, '/bootstrap')
     expect(alphaBootstrap.status).toBe(200)
     expect(betaBootstrap.status).toBe(200)
-    expect(((await alphaBootstrap.json()) as { organization: { id: string } }).organization.id).toBe(
-      'ws_alpha',
-    )
+    expect(
+      ((await alphaBootstrap.json()) as { organization: { id: string } }).organization.id,
+    ).toBe('ws_alpha')
     expect(((await betaBootstrap.json()) as { organization: { id: string } }).organization.id).toBe(
       'ws_beta',
     )
