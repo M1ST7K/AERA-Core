@@ -10,10 +10,7 @@ const subscription = (
   currentPeriodEnd: string | null,
 ): SubscriptionAccessState => ({ workspaceId, status, currentPeriodEnd })
 
-const trial = (
-  expiresAt: string,
-  grantedAt = '2026-10-10T12:00:00.000Z',
-): TrialGrant => ({
+const trial = (expiresAt: string, grantedAt = '2026-10-10T12:00:00.000Z'): TrialGrant => ({
   id: 'trial_access',
   workspaceId,
   granteeUserId: 'usr_access',
@@ -190,6 +187,52 @@ describe('resolveEffectiveAccess', () => {
       resolveEffectiveAccess({
         trialGrant: trial('2026-10-12T12:00:00.000Z', '2026-10-13T12:00:00.000Z'),
         now,
+      }),
+    ).toMatchObject({ mode: 'BLOCKED', reason: 'TRIAL_GRANT_INVALID' })
+  })
+  it('grants trial access at the start boundary but never before it', () => {
+    const grant = { ...trial('2026-10-19T12:00:00.000Z'), grantedAt: now.toISOString() }
+    expect(
+      resolveEffectiveAccess({ trialGrant: grant, now: new Date(now.getTime() - 1) }),
+    ).toMatchObject({ mode: 'BLOCKED', reason: 'TRIAL_NOT_STARTED' })
+    expect(resolveEffectiveAccess({ trialGrant: grant, now })).toMatchObject({
+      mode: 'FULL',
+      reason: 'TRIAL_ACTIVE',
+    })
+  })
+
+  it('rejects malformed, empty and reversed trial intervals', () => {
+    for (const grantedAt of ['invalid', '2026-10-19T12:00:00.000Z', '2026-10-20T12:00:00.000Z']) {
+      expect(
+        resolveEffectiveAccess({
+          trialGrant: { ...trial('2026-10-19T12:00:00.000Z'), grantedAt },
+          now,
+        }),
+      ).toMatchObject({ mode: 'BLOCKED', reason: 'TRIAL_GRANT_INVALID' })
+    }
+  })
+
+  it('never uses a future trial as fallback for missing, invalid or expired paid authority', () => {
+    const grant = {
+      ...trial('2026-10-19T12:00:00.000Z'),
+      grantedAt: '2026-10-13T12:00:00.000Z',
+    }
+    for (const periodEnd of [null, 'invalid', now.toISOString()]) {
+      expect(
+        resolveEffectiveAccess({
+          subscription: subscription('ACTIVE', periodEnd),
+          trialGrant: grant,
+          now,
+        }),
+      ).toMatchObject({ mode: 'BLOCKED', source: 'PAID_SUBSCRIPTION' })
+    }
+  })
+
+  it('never grants trial access when the server clock is invalid', () => {
+    expect(
+      resolveEffectiveAccess({
+        trialGrant: trial('2026-10-19T12:00:00.000Z'),
+        now: new Date('invalid'),
       }),
     ).toMatchObject({ mode: 'BLOCKED', reason: 'TRIAL_GRANT_INVALID' })
   })

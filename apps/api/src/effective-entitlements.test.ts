@@ -103,18 +103,14 @@ function routeApp(
   registerEffectiveEntitlementRoutes(app, {
     auth,
     store,
-    billing,
-    onboarding,
+    ...(billing ? { billing } : {}),
+    ...(onboarding ? { onboarding } : {}),
     now: () => new Date(NOW),
   })
   return app
 }
 
-const request = (
-  app: ReturnType<typeof createApp>,
-  workspaceId: string,
-  authorized = true,
-) =>
+const request = (app: ReturnType<typeof createApp>, workspaceId: string, authorized = true) =>
   app.request(`http://aera.test/v1/workspaces/${workspaceId}/entitlements`, {
     headers: authorized ? { authorization: `Bearer ${ACCESS_TOKEN}` } : {},
   })

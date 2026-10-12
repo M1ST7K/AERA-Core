@@ -69,14 +69,17 @@ function evaluateTrial(grant: TrialGrant | undefined, nowMs: number): TrialEvalu
   if (!grant) return { state: 'missing' }
   const grantedAt = parsedInstant(grant.grantedAt)
   const expiresAt = parsedInstant(grant.expiresAt)
-  if (grantedAt === null || expiresAt === null || expiresAt <= grantedAt)
+  if (!Number.isFinite(nowMs) || grantedAt === null || expiresAt === null || expiresAt <= grantedAt)
     return { state: 'invalid' }
   if (nowMs < grantedAt) return { state: 'not_started' }
   if (nowMs >= expiresAt) return { state: 'expired' }
   return { state: 'active', effectiveUntil: new Date(expiresAt).toISOString() }
 }
 
-function activeTrial(grant: TrialGrant | undefined, nowMs: number): { effectiveUntil: string } | null {
+function activeTrial(
+  grant: TrialGrant | undefined,
+  nowMs: number,
+): { effectiveUntil: string } | null {
   const evaluation = evaluateTrial(grant, nowMs)
   return evaluation.state === 'active' ? { effectiveUntil: evaluation.effectiveUntil } : null
 }
