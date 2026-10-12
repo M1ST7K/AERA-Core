@@ -38,6 +38,7 @@ import type {
   UpdateWorkspaceDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
+import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 
 export class ApiError extends Error {
   constructor(
@@ -161,6 +162,8 @@ export function createApiClient(options: ApiClientOptions) {
         method: 'PATCH',
         body: JSON.stringify(body),
       }),
+    workspaceEntitlements: (workspaceId: string) =>
+      request<WorkspaceEntitlementsDto>(`${ws(workspaceId)}/entitlements`),
 
     dashboardLayout: (workspaceId: string) =>
       request<DashboardLayoutResponseDto>(`${ws(workspaceId)}/dashboard-layouts/overview`),
