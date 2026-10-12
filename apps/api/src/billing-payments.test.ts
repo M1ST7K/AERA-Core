@@ -1,6 +1,8 @@
+import { BillingStoreError } from '@aera/db'
 import { describe, expect, it, vi } from 'vitest'
 import {
   BillingPaymentService,
+  type BillingCheckoutLifecycle,
   type BillingPaymentProvider,
   type BillingPaymentStore,
 } from './billing-payments'
@@ -156,6 +158,86 @@ describe('BillingPaymentService', () => {
     expect(db.attachProviderPayment).toHaveBeenCalled()
     expect(db.applyVerifiedProviderPayment).not.toHaveBeenCalled()
     expect(result.confirmationUrl).toBe('https://yookassa.test/confirm')
+  })
+
+  it('reconciles one ended paid period and retries the same canonical checkout once', async () => {
+    const createOrReuseCheckout = vi
+      .fn()
+      .mockRejectedValueOnce(new BillingStoreError('SUBSCRIPTION_ALREADY_PAID'))
+      .mockResolvedValueOnce(checkoutContext)
+    const db = store({ createOrReuseCheckout })
+    const reconcilePeriodEnd = vi.fn(async () => ({
+      ...checkoutContext.subscription,
+      status: 'EXPIRED' as const,
+      planId: 'plan_start',
+      currentPeriodStart: '2026-09-11T21:00:00.000Z',
+      currentPeriodEnd: '2026-10-11T21:00:00.000Z',
+    }))
+    const lifecycle: BillingCheckoutLifecycle = { reconcilePeriodEnd }
+    const createPayment = vi.fn(async () => providerPayment())
+    const service = new BillingPaymentService(
+      db,
+      { createPayment, getPayment: vi.fn(async () => providerPayment()) },
+      () => NOW,
+      lifecycle,
+    )
+
+    await expect(
+      service.createCheckout({
+        workspaceId: 'ws_1',
+        planCode: 'START',
+        integrationSlotQuantity: 0,
+        idempotencyKey: 'client-key',
+      }),
+    ).resolves.toMatchObject({ checkoutId: 'chk_123', providerPaymentId: 'provider_pay_1' })
+
+    expect(createOrReuseCheckout).toHaveBeenCalledTimes(2)
+    expect(createOrReuseCheckout).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ workspaceId: 'ws_1', idempotencyKey: 'client-key', at: NOW }),
+    )
+    expect(createOrReuseCheckout).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ workspaceId: 'ws_1', idempotencyKey: 'client-key', at: NOW }),
+    )
+    expect(reconcilePeriodEnd).toHaveBeenCalledOnce()
+    expect(reconcilePeriodEnd).toHaveBeenCalledWith('ws_1', NOW)
+    expect(createPayment).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a live paid period blocked after the single reconciliation retry', async () => {
+    const createOrReuseCheckout = vi.fn(async () => {
+      throw new BillingStoreError('SUBSCRIPTION_ALREADY_PAID')
+    })
+    const db = store({ createOrReuseCheckout })
+    const reconcilePeriodEnd = vi.fn(async () => ({
+      ...checkoutContext.subscription,
+      status: 'ACTIVE' as const,
+      planId: 'plan_start',
+      currentPeriodStart: '2026-10-01T00:00:00.000Z',
+      currentPeriodEnd: '2026-11-01T00:00:00.000Z',
+    }))
+    const lifecycle: BillingCheckoutLifecycle = { reconcilePeriodEnd }
+    const createPayment = vi.fn(async () => providerPayment())
+    const service = new BillingPaymentService(
+      db,
+      { createPayment, getPayment: vi.fn(async () => providerPayment()) },
+      () => NOW,
+      lifecycle,
+    )
+
+    await expect(
+      service.createCheckout({
+        workspaceId: 'ws_1',
+        planCode: 'START',
+        integrationSlotQuantity: 0,
+        idempotencyKey: 'client-key',
+      }),
+    ).rejects.toMatchObject({ code: 'SUBSCRIPTION_ALREADY_PAID' })
+
+    expect(createOrReuseCheckout).toHaveBeenCalledTimes(2)
+    expect(reconcilePeriodEnd).toHaveBeenCalledOnce()
+    expect(createPayment).not.toHaveBeenCalled()
   })
 
   it('rejects a create response that is not bound to the server checkout', async () => {

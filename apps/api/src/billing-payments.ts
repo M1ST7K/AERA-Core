@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto'
-import type { DrizzleBillingStore } from '@aera/db'
+import {
+  BillingStoreError,
+  type DrizzleBillingLifecycleStore,
+  type DrizzleBillingStore,
+} from '@aera/db'
 import type { PlanCode } from '@aera/domain'
 import { parseYooKassaNotification, type YooKassaClient, type YooKassaPayment } from './yookassa'
 
@@ -22,7 +26,11 @@ export type BillingPaymentStore = Pick<
   | 'applyVerifiedProviderPayment'
 >
 
+export type BillingCheckoutLifecycle = Pick<DrizzleBillingLifecycleStore, 'reconcilePeriodEnd'>
+
 export type BillingPaymentProvider = Pick<YooKassaClient, 'createPayment' | 'getPayment'>
+
+type CanonicalCheckoutContext = Awaited<ReturnType<BillingPaymentStore['createOrReuseCheckout']>>
 
 export class BillingWebhookInputError extends Error {
   constructor() {
@@ -101,6 +109,7 @@ export class BillingPaymentService {
     private readonly store: BillingPaymentStore,
     private readonly provider: BillingPaymentProvider,
     private readonly now: () => Date = () => new Date(),
+    private readonly lifecycle?: BillingCheckoutLifecycle,
   ) {}
 
   async createCheckout(input: {
@@ -109,7 +118,25 @@ export class BillingPaymentService {
     integrationSlotQuantity: number
     idempotencyKey: string
   }): Promise<BillingCheckoutResult> {
-    const context = await this.store.createOrReuseCheckout({ ...input, at: this.now() })
+    const at = this.now()
+    const selection = { ...input, at }
+    let context: CanonicalCheckoutContext
+    try {
+      context = await this.store.createOrReuseCheckout(selection)
+    } catch (error) {
+      if (
+        !(error instanceof BillingStoreError) ||
+        error.code !== 'SUBSCRIPTION_ALREADY_PAID' ||
+        !this.lifecycle
+      )
+        throw error
+
+      // The current YooKassa integration is one-time per paid period. A stale ACTIVE-like row
+      // after currentPeriodEnd must be terminalized before a manual renewal checkout can exist.
+      // A live paid period remains ACTIVE-like and the identical retry below still fails closed.
+      await this.lifecycle.reconcilePeriodEnd(input.workspaceId, at)
+      context = await this.store.createOrReuseCheckout(selection)
+    }
     const checkout = context.checkout
 
     if (

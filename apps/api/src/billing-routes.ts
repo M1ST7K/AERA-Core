@@ -1,5 +1,9 @@
 import type { AuthService } from '@aera/auth'
-import { BillingStoreError } from '@aera/db'
+import {
+  BillingLifecycleStoreError,
+  BillingStoreError,
+  type DrizzleBillingLifecycleStore,
+} from '@aera/db'
 import { PLAN_CODES, workspaceRoleHasPermission, type PlanCode } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
@@ -7,15 +11,28 @@ import { BillingWebhookInputError, type BillingPaymentService } from './billing-
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import { YooKassaApiError } from './yookassa'
 
+export type BillingLifecycleStore = Pick<
+  DrizzleBillingLifecycleStore,
+  'scheduleCancellation' | 'resumeCancellation'
+>
+
 export type BillingRouteDeps = {
   auth: AuthService
   store: TenantStore
   billing?: BillingPaymentService
+  lifecycle?: BillingLifecycleStore
+  now?: () => Date
 }
 
 function billingError(error: unknown): never {
   if (error instanceof BillingWebhookInputError)
     throw new HttpError(400, 'INVALID_PAYMENT_WEBHOOK', 'errors.billing.webhook')
+  if (error instanceof BillingLifecycleStoreError) {
+    if (error.code === 'SUBSCRIPTION_NOT_FOUND')
+      throw new HttpError(404, error.code, `errors.billing.${error.code}`)
+    if (error.code === 'SUBSCRIPTION_LIFECYCLE_CONFLICT')
+      throw new HttpError(409, error.code, `errors.billing.${error.code}`)
+  }
   if (error instanceof BillingStoreError) {
     if (
       error.code === 'PLAN_PRICE_UNAVAILABLE' ||
@@ -32,6 +49,7 @@ function billingError(error: unknown): never {
 }
 
 export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): void {
+  const now = deps.now ?? (() => new Date())
   const requireBillingManager = async (c: Context<Env>) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
     c.set('userId', userId)
@@ -83,6 +101,31 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
         idempotencyKey,
       })
       return c.json(result, 201)
+    } catch (error) {
+      billingError(error)
+    }
+  })
+
+  app.post('/workspaces/:workspaceId/billing/subscription/cancel', async (c) => {
+    await requireBillingManager(c)
+    if (!deps.lifecycle)
+      throw new HttpError(503, 'BILLING_LIFECYCLE_UNAVAILABLE', 'errors.billing.unavailable')
+    try {
+      return c.json(
+        await deps.lifecycle.scheduleCancellation(c.req.param('workspaceId'), now()),
+        200,
+      )
+    } catch (error) {
+      billingError(error)
+    }
+  })
+
+  app.post('/workspaces/:workspaceId/billing/subscription/resume', async (c) => {
+    await requireBillingManager(c)
+    if (!deps.lifecycle)
+      throw new HttpError(503, 'BILLING_LIFECYCLE_UNAVAILABLE', 'errors.billing.unavailable')
+    try {
+      return c.json(await deps.lifecycle.resumeCancellation(c.req.param('workspaceId'), now()), 200)
     } catch (error) {
       billingError(error)
     }

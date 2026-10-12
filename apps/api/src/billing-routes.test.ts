@@ -1,4 +1,5 @@
 import type { AuthSessionDto } from '@aera/contracts'
+import { BillingLifecycleStoreError } from '@aera/db'
 import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import {
@@ -6,6 +7,7 @@ import {
   type BillingPaymentProvider,
   type BillingPaymentStore,
 } from './billing-payments'
+import type { BillingLifecycleStore } from './billing-routes'
 import { bootstrapDemoApi } from './bootstrap'
 import type { YooKassaPayment } from './yookassa'
 
@@ -44,6 +46,25 @@ const localPayment = () => ({
   refundedAmountMinor: 0,
   paidAt: null,
   createdAt: NOW.toISOString(),
+  updatedAt: NOW.toISOString(),
+})
+
+const lifecycleSubscription = (cancelAtPeriodEnd: boolean) => ({
+  id: 'sub_route',
+  workspaceId: DEMO_WORKSPACE_ID,
+  planId: 'plan_start',
+  status: 'ACTIVE' as const,
+  currentPeriodStart: '2026-10-01T00:00:00.000Z',
+  currentPeriodEnd: '2026-11-01T00:00:00.000Z',
+  trialStart: null,
+  trialEnd: null,
+  cancelAtPeriodEnd,
+  canceledAt: null,
+  provider: 'YOOKASSA' as const,
+  providerCustomerId: null,
+  providerSubscriptionId: null,
+  providerStateUpdatedAt: NOW.toISOString(),
+  createdAt: '2026-10-01T00:00:00.000Z',
   updatedAt: NOW.toISOString(),
 })
 
@@ -117,6 +138,11 @@ const billingStore: BillingPaymentStore = {
   })),
 }
 
+const lifecycle: BillingLifecycleStore = {
+  scheduleCancellation: vi.fn(async () => lifecycleSubscription(true)),
+  resumeCancellation: vi.fn(async () => lifecycleSubscription(false)),
+}
+
 const getPayment = vi.fn(async (id: string) =>
   payment({ id, status: 'succeeded', paid: true, capturedAt: NOW.toISOString() }),
 )
@@ -141,8 +167,15 @@ async function checkoutRequest(authorization: string, idempotencyKey: string) {
   })
 }
 
+async function lifecycleRequest(authorization: string, action: 'cancel' | 'resume', app = ctx.app) {
+  return app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/billing/subscription/${action}`, {
+    method: 'POST',
+    headers: { authorization },
+  })
+}
+
 beforeAll(async () => {
-  ctx = await bootstrapDemoApi({ now: () => NOW, billing })
+  ctx = await bootstrapDemoApi({ now: () => NOW, billing, billingLifecycle: lifecycle })
   const response = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
   const session = (await response.json()) as AuthSessionDto
   ownerAuthorization = `Bearer ${session.accessToken}`
@@ -170,6 +203,77 @@ describe('billing HTTP authority boundary', () => {
       const response = await checkoutRequest(`Bearer ${session.accessToken}`, `route-${role}`)
       expect(response.status).toBe(403)
     }
+  })
+
+  it('allows owner to schedule and resume cancellation without provider calls', async () => {
+    vi.mocked(lifecycle.scheduleCancellation).mockClear()
+    vi.mocked(lifecycle.resumeCancellation).mockClear()
+    const providerCreatesBefore = vi.mocked(provider.createPayment).mock.calls.length
+    const providerGetsBefore = getPayment.mock.calls.length
+
+    const cancel = await lifecycleRequest(ownerAuthorization, 'cancel')
+    expect(cancel.status).toBe(200)
+    expect(await cancel.json()).toMatchObject({
+      status: 'ACTIVE',
+      cancelAtPeriodEnd: true,
+      canceledAt: null,
+      currentPeriodEnd: '2026-11-01T00:00:00.000Z',
+    })
+    expect(lifecycle.scheduleCancellation).toHaveBeenCalledWith(DEMO_WORKSPACE_ID, NOW)
+
+    const resume = await lifecycleRequest(ownerAuthorization, 'resume')
+    expect(resume.status).toBe(200)
+    expect(await resume.json()).toMatchObject({
+      status: 'ACTIVE',
+      cancelAtPeriodEnd: false,
+      canceledAt: null,
+    })
+    expect(lifecycle.resumeCancellation).toHaveBeenCalledWith(DEMO_WORKSPACE_ID, NOW)
+    expect(vi.mocked(provider.createPayment).mock.calls.length).toBe(providerCreatesBefore)
+    expect(getPayment.mock.calls.length).toBe(providerGetsBefore)
+  })
+
+  it('denies cancel and resume to admin/member roles', async () => {
+    for (const role of ['admin', 'member'] as const) {
+      const userId = `user_lifecycle_${role}`
+      const session = await ctx.auth.issueSession(userId, 'test')
+      await ctx.runtime.store.addMembership({
+        workspaceId: DEMO_WORKSPACE_ID,
+        userId,
+        role,
+      })
+      for (const action of ['cancel', 'resume'] as const) {
+        const response = await lifecycleRequest(`Bearer ${session.accessToken}`, action)
+        expect(response.status).toBe(403)
+      }
+    }
+  })
+
+  it('maps missing subscription and lifecycle conflicts without leaking provider authority', async () => {
+    vi.mocked(lifecycle.scheduleCancellation)
+      .mockRejectedValueOnce(new BillingLifecycleStoreError('SUBSCRIPTION_NOT_FOUND'))
+      .mockRejectedValueOnce(new BillingLifecycleStoreError('SUBSCRIPTION_LIFECYCLE_CONFLICT'))
+
+    const missing = await lifecycleRequest(ownerAuthorization, 'cancel')
+    expect(missing.status).toBe(404)
+    expect((await missing.json()).error.code).toBe('SUBSCRIPTION_NOT_FOUND')
+
+    const conflict = await lifecycleRequest(ownerAuthorization, 'cancel')
+    expect(conflict.status).toBe(409)
+    expect((await conflict.json()).error.code).toBe('SUBSCRIPTION_LIFECYCLE_CONFLICT')
+  })
+
+  it('fails lifecycle locally with 503 when that authority is not composed', async () => {
+    const withoutLifecycle = await bootstrapDemoApi({ now: () => NOW, billing })
+    const response = await withoutLifecycle.app.request('/v1/auth/demo-session', { method: 'POST' })
+    const session = (await response.json()) as AuthSessionDto
+    const result = await lifecycleRequest(
+      `Bearer ${session.accessToken}`,
+      'cancel',
+      withoutLifecycle.app,
+    )
+    expect(result.status).toBe(503)
+    expect((await result.json()).error.code).toBe('BILLING_LIFECYCLE_UNAVAILABLE')
   })
 
   it('accepts a payment-bound YooKassa webhook without a user session', async () => {
