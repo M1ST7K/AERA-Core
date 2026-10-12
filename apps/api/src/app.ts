@@ -66,7 +66,7 @@ import {
   sourceRowDto,
   workspaceSummary,
 } from './present'
-import { requireProductAccess } from './product-access'
+import { requireIntegrationProductAccess, requireProductAccess } from './product-access'
 import { RateLimiter } from './rate-limit'
 import { registerAmoRoutes } from './amocrm'
 import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
@@ -412,6 +412,29 @@ export function createApp(options: ApiOptions) {
       ...(options.onboarding ? { onboarding: options.onboarding } : {}),
       now,
     })
+  }
+
+  /**
+   * Integration routes retain the existing tenant/RBAC/workspace ordering. Commercial access is
+   * consulted only after that authority succeeds and only after onboarding reaches `activated`.
+   */
+  const integrationAccess = async (
+    c: Context<Env>,
+    permission: WorkspacePermission = 'workspace.read',
+  ): Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }> => {
+    const authorized = await access(c, permission)
+    if (permission === 'integrations.read' || permission === 'integrations.manage') {
+      await requireIntegrationProductAccess(
+        authorized.repo.workspaceId,
+        permission === 'integrations.read' ? 'read' : 'write',
+        {
+          ...(options.billing ? { billing: options.billing } : {}),
+          ...(options.onboarding ? { onboarding: options.onboarding } : {}),
+          now,
+        },
+      )
+    }
+    return authorized
   }
 
   const onboardingProjection = async (
@@ -827,7 +850,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.get('/workspaces/:workspaceId/connections', async (c) => {
-    const { repo } = await access(c, 'integrations.read')
+    const { repo } = await integrationAccess(c, 'integrations.read')
     const [workspace, connections, records, jobs] = await Promise.all([
       repo.getWorkspace(),
       repo.listConnections(),
@@ -848,7 +871,7 @@ export function createApp(options: ApiOptions) {
   })
 
   app.post('/workspaces/:workspaceId/connections/:connectionId/sync', async (c) => {
-    const { repo } = await access(c, 'integrations.manage')
+    const { repo } = await integrationAccess(c, 'integrations.manage')
     const connection = await repo.getConnection(c.req.param('connectionId'))
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
@@ -886,7 +909,7 @@ export function createApp(options: ApiOptions) {
     runtime: options.runtime,
     restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
     now,
-    access,
+    access: integrationAccess,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
     ...oauthDeps,
   })
@@ -894,7 +917,7 @@ export function createApp(options: ApiOptions) {
   registerAmoRoutes(app, {
     runtime: options.runtime,
     now,
-    access,
+    access: integrationAccess,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
     ...oauthDeps,
@@ -904,7 +927,7 @@ export function createApp(options: ApiOptions) {
     runtime: options.runtime,
     restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
     now,
-    access,
+    access: integrationAccess,
     requireUser,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
@@ -916,7 +939,7 @@ export function createApp(options: ApiOptions) {
     runtime: options.runtime,
     restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
     now,
-    access,
+    access: integrationAccess,
     requireUser,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
