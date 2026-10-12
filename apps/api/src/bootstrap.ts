@@ -115,6 +115,31 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     authStore,
     { now, registrationOpen: true, verificationMailer },
   )
+
+  // Local/demo composition needs explicit synthetic read authorities so the product-data demo stays
+  // usable after commercial guards are enabled. These objects are never used by production and never
+  // represent payment truth; tests can override either reader to exercise blocked/unavailable states.
+  const demoAccessEndsAt = new Date(new Date(seededAt).getTime() + 365 * 24 * 60 * 60 * 1000).toISOString()
+  const billingReader: BillingReader =
+    options.billingReader ??
+    ({
+      getSubscriptionAccess: async (workspaceId: string) =>
+        workspaceId === DEMO_WORKSPACE_ID
+          ? {
+              workspaceId,
+              status: 'ACTIVE',
+              currentPeriodEnd: demoAccessEndsAt,
+            }
+          : undefined,
+    } satisfies BillingReader)
+  const onboardingReader: OnboardingReader =
+    options.onboardingReader ??
+    ({
+      getWorkspaceOnboarding: async () => undefined,
+      getTrialGrantForWorkspace: async () => undefined,
+      getTrialGrantForGrantee: async () => undefined,
+    } satisfies OnboardingReader)
+
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
     drain = drain
@@ -144,7 +169,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     demoUserId: DEMO_USER_ID,
     onSyncEnqueued,
     restEgress,
-    ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
+    billing: billingReader,
+    onboarding: onboardingReader,
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
@@ -154,8 +180,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     auth,
     store: runtime.store,
     now,
-    ...(options.billingReader ? { billing: options.billingReader } : {}),
-    ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
+    billing: billingReader,
+    onboarding: onboardingReader,
   })
   registerBillingRoutes(app, {
     auth,
@@ -275,6 +301,7 @@ export async function bootstrapProductionApi(
     trackingSites: new Map(),
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
+    billing: billingReader,
     onboarding: onboardingReader,
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
