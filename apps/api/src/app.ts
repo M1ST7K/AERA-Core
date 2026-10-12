@@ -941,6 +941,13 @@ export function createApp(options: ApiOptions) {
     now,
     access: integrationAccess,
     requireUser,
+    requireIntegrationWrite: async (workspaceId) => {
+      await requireIntegrationProductAccess(workspaceId, 'write', {
+        ...(options.billing ? { billing: options.billing } : {}),
+        ...(options.onboarding ? { onboarding: options.onboarding } : {}),
+        now,
+      })
+    },
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
