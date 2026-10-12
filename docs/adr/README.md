@@ -18,5 +18,6 @@
 - [ADR-016: Integration presets on the universal connectors](ADR-016-integration-presets.md)
 - [ADR-017: OAuth consent connect for amoCRM and Bitrix24](ADR-017-oauth-connect.md)
 - [ADR-018: Ad spend as auxiliary data and a general OAuth provider registry](ADR-018-ad-spend-and-oauth-providers.md)
+- [ADR-019: External ingestion is durably quarantined while product writes are blocked](ADR-019-external-ingestion-suspension.md)
 
 Every major deviation from the blueprint requires a new ADR.
