@@ -184,7 +184,7 @@ describe('Stage 3B1 analytics product-access wiring', () => {
     expect(onboarding.workspaceGrantCalls).toEqual([])
   })
 
-  it('fails closed when readers are missing but leaves recovery and metadata routes unguarded', async () => {
+  it('fails closed when readers are missing but leaves bootstrap and layout metadata unguarded', async () => {
     const blockedBilling = new BillingReaderSpy()
     const blockedOnboarding = new OnboardingReaderSpy()
     const { ctx, token } = await demoContext(blockedBilling, blockedOnboarding)
@@ -210,13 +210,9 @@ describe('Stage 3B1 analytics product-access wiring', () => {
       `/v1/workspaces/${DEMO_WORKSPACE_ID}/dashboard-layouts/overview`,
       { headers: { authorization: `Bearer ${token}` } },
     )
-    const connections = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/connections`, {
-      headers: { authorization: `Bearer ${token}` },
-    })
 
     expect(bootstrap.status).toBe(200)
     expect(dashboardLayout.status).toBe(200)
-    expect(connections.status).toBe(200)
     expect(blockedBilling.calls).toEqual([])
   })
 })
