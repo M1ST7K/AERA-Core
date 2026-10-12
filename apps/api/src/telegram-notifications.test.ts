@@ -1,5 +1,7 @@
 import type { TelegramAccount, TelegramStore } from '@aera/db'
-import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import { MVP_ENTITLEMENTS } from '@aera/domain'
+import type { TenantStore } from '@aera/ingestion'
+import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
@@ -15,7 +17,7 @@ function account(patch: Partial<TelegramAccount> = {}): TelegramAccount {
   return {
     telegramUserId: '42',
     workspaceId: DEMO_WORKSPACE_ID,
-    userId: 'u1',
+    userId: DEMO_USER_ID,
     username: null,
     firstName: 'Owner',
     lastName: null,
@@ -50,8 +52,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function run(accounts: TelegramAccount[], fetchImpl: typeof fetch) {
+async function run(
+  accounts: TelegramAccount[],
+  fetchImpl: typeof fetch,
+  prepareTenant?: (tenantStore: TenantStore) => Promise<void>,
+) {
   const api = await bootstrapDemoApi()
+  if (prepareTenant) await prepareTenant(api.runtime.store)
   const repo = await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
   const at = nineAm((await repo.getWorkspace()).timezone)
   vi.useFakeTimers({ now: at, toFake: ['setTimeout', 'setInterval', 'Date'] })
@@ -100,6 +107,56 @@ describe('telegram notification scheduler', () => {
       [account({ criticalAlertsEnabled: false, digestEnabled: false })],
       okFetch(sent),
     )
+    await s.first()
+    s.stop()
+    expect(sent).toEqual([])
+  })
+
+  it('does not deliver workspace data to a stale account without active membership', async () => {
+    const sent: string[] = []
+    const s = await run([account({ userId: 'user_removed_from_workspace' })], okFetch(sent))
+    await s.first()
+    s.stop()
+    expect(sent).toEqual([])
+  })
+
+  it('does not deliver workspace data after membership is suspended', async () => {
+    const sent: string[] = []
+    const s = await run([account()], okFetch(sent), async (tenantStore) => {
+      await tenantStore.addMembership({
+        workspaceId: DEMO_WORKSPACE_ID,
+        userId: DEMO_USER_ID,
+        role: 'owner',
+        status: 'suspended',
+      })
+    })
+    await s.first()
+    s.stop()
+    expect(sent).toEqual([])
+  })
+
+  it('does not deliver workspace data after the linked workspace is suspended', async () => {
+    const sent: string[] = []
+    const workspaceId = 'ws_telegram_suspended'
+    const s = await run([account({ workspaceId })], okFetch(sent), async (tenantStore) => {
+      await tenantStore.createWorkspace({
+        id: workspaceId,
+        name: 'Suspended Telegram workspace',
+        status: 'suspended',
+        baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: MVP_ENTITLEMENTS,
+        expectedBusinessSources: 1,
+      })
+      await tenantStore.addMembership({
+        workspaceId,
+        userId: DEMO_USER_ID,
+        role: 'owner',
+        status: 'active',
+      })
+    })
     await s.first()
     s.stop()
     expect(sent).toEqual([])
