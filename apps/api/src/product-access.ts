@@ -70,3 +70,28 @@ export async function requireProductAccess(
   assertProductAccess(snapshot, requirement)
   return snapshot
 }
+
+/**
+ * Integration setup and repair must remain reachable until the first business integration is
+ * actually activated; otherwise the product can deadlock before the TrialGrant exists. Once the
+ * server-owned onboarding state reaches `activated`, integration reads/writes obey the same
+ * commercial authority as every other product surface.
+ *
+ * Callers must resolve session, active membership, RBAC and active workspace before invoking this
+ * helper. Missing onboarding authority/state is treated as unavailable rather than as free access.
+ */
+export async function requireIntegrationProductAccess(
+  workspaceId: string,
+  requirement: ProductAccessRequirement,
+  authority: ProductAccessAuthority,
+): Promise<EffectiveAccessSnapshot | null> {
+  if (!authority.onboarding)
+    throw new HttpError(503, 'ENTITLEMENTS_UNAVAILABLE', 'errors.entitlementsUnavailable')
+
+  const onboarding = await authority.onboarding.getWorkspaceOnboarding(workspaceId)
+  if (!onboarding)
+    throw new HttpError(503, 'ENTITLEMENTS_UNAVAILABLE', 'errors.entitlementsUnavailable')
+
+  if (onboarding.stage !== 'activated') return null
+  return requireProductAccess(workspaceId, requirement, authority)
+}

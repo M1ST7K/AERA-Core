@@ -3,12 +3,14 @@ import type {
   OnboardingReader,
   SubscriptionAccessState,
   TrialGrant,
+  WorkspaceOnboarding,
 } from '@aera/domain'
 import type { BillingReader } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
 import { HttpError } from './http'
 import {
   assertProductAccess,
+  requireIntegrationProductAccess,
   requireProductAccess,
   resolveWorkspaceProductAccess,
 } from './product-access'
@@ -33,9 +35,24 @@ function billing(state?: SubscriptionAccessState): BillingReader {
   }
 }
 
-function onboarding(grant?: TrialGrant): OnboardingReader {
+function workspaceOnboarding(stage: WorkspaceOnboarding['stage']): WorkspaceOnboarding {
   return {
-    getWorkspaceOnboarding: async () => undefined,
+    workspaceId: WORKSPACE_ID,
+    granteeUserId: 'user_product_access',
+    stage,
+    firstBusinessConnectionId: stage === 'workspace_created' ? null : 'connection_product_access',
+    activatedConnectionId: stage === 'activated' ? 'connection_product_access' : null,
+    activatedSyncJobId: stage === 'activated' ? 'job_product_access' : null,
+    firstIntegrationActivatedAt: stage === 'activated' ? NOW.toISOString() : null,
+    createdAt: '2026-10-12T10:00:00.000Z',
+    updatedAt: NOW.toISOString(),
+  }
+}
+
+function onboarding(grant?: TrialGrant, state?: WorkspaceOnboarding): OnboardingReader {
+  return {
+    getWorkspaceOnboarding: async (workspaceId) =>
+      workspaceId === WORKSPACE_ID ? state : undefined,
     getTrialGrantForWorkspace: async (workspaceId) =>
       workspaceId === WORKSPACE_ID ? grant : undefined,
     getTrialGrantForGrantee: async () => undefined,
@@ -154,6 +171,94 @@ describe('product access guard', () => {
   it('fails closed when the commercial readers are not composed', async () => {
     await expect(
       resolveWorkspaceProductAccess(WORKSPACE_ID, { now: () => NOW }),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'ENTITLEMENTS_UNAVAILABLE',
+    })
+  })
+
+  it('keeps pre-activation integration setup reachable without reading commercial state', async () => {
+    for (const stage of ['workspace_created', 'business_connection_connected'] as const) {
+      const billingCalls: string[] = []
+      const grantCalls: string[] = []
+      const stateCalls: string[] = []
+      const result = await requireIntegrationProductAccess(WORKSPACE_ID, 'write', {
+        billing: {
+          getSubscriptionAccess: async (workspaceId) => {
+            billingCalls.push(workspaceId)
+            return undefined
+          },
+        },
+        onboarding: {
+          getWorkspaceOnboarding: async (workspaceId) => {
+            stateCalls.push(workspaceId)
+            return workspaceOnboarding(stage)
+          },
+          getTrialGrantForWorkspace: async (workspaceId) => {
+            grantCalls.push(workspaceId)
+            return undefined
+          },
+          getTrialGrantForGrantee: async () => undefined,
+        },
+        now: () => NOW,
+      })
+
+      expect(result, stage).toBeNull()
+      expect(stateCalls, stage).toEqual([WORKSPACE_ID])
+      expect(billingCalls, stage).toEqual([])
+      expect(grantCalls, stage).toEqual([])
+    }
+  })
+
+  it('enforces commercial authority for activated integration reads', async () => {
+    await expect(
+      requireIntegrationProductAccess(WORKSPACE_ID, 'read', {
+        billing: billing(),
+        onboarding: onboarding(undefined, workspaceOnboarding('activated')),
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: 'PRODUCT_ACCESS_BLOCKED',
+      fields: { reason: 'NO_ACCESS_AUTHORITY' },
+    })
+  })
+
+  it('allows activated integration writes under an active paid period', async () => {
+    const paid: SubscriptionAccessState = {
+      workspaceId: WORKSPACE_ID,
+      status: 'ACTIVE',
+      currentPeriodEnd: '2026-11-01T00:00:00.000Z',
+    }
+
+    await expect(
+      requireIntegrationProductAccess(WORKSPACE_ID, 'write', {
+        billing: billing(paid),
+        onboarding: onboarding(undefined, workspaceOnboarding('activated')),
+        now: () => NOW,
+      }),
+    ).resolves.toMatchObject({ mode: 'FULL', source: 'PAID_SUBSCRIPTION' })
+  })
+
+  it('fails closed when integration onboarding state is unavailable', async () => {
+    await expect(
+      requireIntegrationProductAccess(WORKSPACE_ID, 'read', {
+        billing: billing(),
+        onboarding: onboarding(),
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'ENTITLEMENTS_UNAVAILABLE',
+    })
+  })
+
+  it('fails closed after activation when billing authority is unavailable', async () => {
+    await expect(
+      requireIntegrationProductAccess(WORKSPACE_ID, 'write', {
+        onboarding: onboarding(undefined, workspaceOnboarding('activated')),
+        now: () => NOW,
+      }),
     ).rejects.toMatchObject({
       status: 503,
       code: 'ENTITLEMENTS_UNAVAILABLE',
