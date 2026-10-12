@@ -1,4 +1,5 @@
 import type { TelegramStore } from '@aera/db'
+import { workspaceRoleHasPermission } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
@@ -120,8 +121,16 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
       for (const account of accounts) {
         if (!account.notificationsEnabled) continue
         try {
+          const membership = (await options.tenantStore.listMemberships(account.userId)).find(
+            (candidate) =>
+              candidate.workspaceId === account.workspaceId && candidate.status === 'active',
+          )
+          if (!membership || !workspaceRoleHasPermission(membership.role, 'analytics.read')) continue
+
           const repo = await options.tenantStore.forWorkspace(account.workspaceId)
           const workspace = await repo.getWorkspace()
+          if ((workspace.status ?? 'active') !== 'active') continue
+
           const state = await getState(account.telegramUserId)
           const lang = account.language
 
