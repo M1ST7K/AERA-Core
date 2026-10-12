@@ -23,6 +23,7 @@ export * from './telegram-delivery-store'
 export * from './onboarding-store'
 export * from './billing-store'
 export * from './billing-lifecycle-store'
+export * from './billing-reader'
 export const schema = {
   ...coreSchema,
   ...authSchema,
