@@ -174,6 +174,11 @@ export function parseBitrixPortal(input: unknown): string | null {
 export type OAuthRouteDeps = SourceRouteDeps &
   Pick<AmoRouteDeps, 'amoTransport' | 'amoOAuth'> & {
     requireUser: (c: Context<Env>) => Promise<string>
+    /**
+     * Commercial write authority for the workspace recovered from signed OAuth state. Optional
+     * only for composition compatibility; completion fails closed when it is not supplied.
+     */
+    requireIntegrationWrite?: (workspaceId: string) => Promise<void>
     oauth?: OAuthRuntimeConfig | undefined
   }
 
@@ -315,6 +320,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const repo = await deps.runtime.store.forWorkspace(state.w)
     if ((await repo.getWorkspace()).status !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!deps.requireIntegrationWrite)
+      throw new HttpError(503, 'ENTITLEMENTS_UNAVAILABLE', 'errors.entitlementsUnavailable')
+    await deps.requireIntegrationWrite(state.w)
     if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
 
     const activated =
