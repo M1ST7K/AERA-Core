@@ -117,7 +117,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   )
 
   // Local/demo composition needs explicit synthetic read authorities so strict commercial guards
-  // do not turn the seeded demo into an unavailable workspace. These objects are never used by
+  // do not turn local onboarding into an unavailable workspace. These objects are never used by
   // production and never represent payment or TrialGrant truth; tests can override either reader.
   const demoAccessEndsAt = new Date(
     new Date(seededAt).getTime() + 365 * 24 * 60 * 60 * 1000,
@@ -150,7 +150,17 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
               createdAt: seededAt,
               updatedAt: seededAt,
             }
-          : undefined,
+          : {
+              workspaceId,
+              granteeUserId: `local_${workspaceId}`,
+              stage: 'workspace_created',
+              firstBusinessConnectionId: null,
+              activatedConnectionId: null,
+              activatedSyncJobId: null,
+              firstIntegrationActivatedAt: null,
+              createdAt: seededAt,
+              updatedAt: seededAt,
+            },
       getTrialGrantForWorkspace: async () => undefined,
       getTrialGrantForGrantee: async () => undefined,
     } satisfies OnboardingReader)
