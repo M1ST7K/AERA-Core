@@ -7,6 +7,7 @@ FAKE_SHA="0123456789abcdef0123456789abcdef01234567"
 TEMP="$(mktemp -d)"
 BIN="$TEMP/bin"
 LOG="$TEMP/docker.log"
+LOCK="$TEMP/deploy.lock"
 mkdir -p "$BIN"
 
 cleanup() {
@@ -60,13 +61,17 @@ if [[ "$1" == "compose" ]]; then
 fi
 exit 2
 EOF
+cat >"$BIN/flock" <<'EOF'
+#!/usr/bin/env bash
+[[ "${MOCK_FLOCK_BLOCKED:-0}" != "1" ]]
+EOF
 
-chmod +x "$BIN/git" "$BIN/curl" "$BIN/docker"
+chmod +x "$BIN/git" "$BIN/curl" "$BIN/docker" "$BIN/flock"
 
 # Real guard on this unprovisioned test host must reject BEFORE any Docker call.
 : >"$LOG"
 set +e
-PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" bash "$DEPLOY" >"$TEMP/blocked.log" 2>&1
+PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" AERA_DEPLOY_LOCK_FILE="$LOCK" bash "$DEPLOY" >"$TEMP/blocked.log" 2>&1
 blocked_code=$?
 set -e
 [[ "$blocked_code" -ne 0 ]] || fail "unprovisioned host accepted"
@@ -80,8 +85,26 @@ printf '%s' 'https://aera.test/v1/health'
 EOF
 chmod +x "$BIN/node"
 
+# A concurrent deploy must fail before any Docker mutation.
+: >"$LOG"
+set +e
+locked="$(
+  PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" MOCK_FLOCK_BLOCKED=1 \
+    AERA_DEPLOY_LOCK_FILE="$LOCK" AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
+)"
+locked_code=$?
+set -e
+[[ "$locked_code" -ne 0 ]] || fail "concurrent deploy was accepted"
+[[ "$locked" == *"another production deployment is already running"* ]] ||
+  fail "concurrent deploy did not report the lock conflict"
+[[ ! -s "$LOG" ]] || fail "Docker was called after deployment lock rejection"
+
 run_deploy() {
-  PATH="$BIN:$PATH"   MOCK_DOCKER_LOG="$LOG"   AERA_DEPLOY_WAIT_SECONDS=1   "$DEPLOY"
+  PATH="$BIN:$PATH" \
+    MOCK_DOCKER_LOG="$LOG" \
+    AERA_DEPLOY_LOCK_FILE="$LOCK" \
+    AERA_DEPLOY_WAIT_SECONDS=1 \
+    "$DEPLOY"
 }
 : >"$LOG"
 happy="$(run_deploy 2>&1)" || {
@@ -96,7 +119,9 @@ grep -q "up -d --remove-orphans" "$LOG" || fail "happy path never started the st
 : >"$LOG"
 set +e
 mismatch="$(
-  PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" AERA_BUILD_SHA=ffffffffffffffffffffffffffffffffffffffff     AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
+  PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" AERA_DEPLOY_LOCK_FILE="$LOCK" \
+    AERA_BUILD_SHA=ffffffffffffffffffffffffffffffffffffffff \
+    AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
 )"
 mismatch_code=$?
 set -e
@@ -108,7 +133,8 @@ set -e
 : >"$LOG"
 set +e
 unhealthy="$(
-  PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" MOCK_WORKER_HEALTH=starting     AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
+  PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" MOCK_WORKER_HEALTH=starting \
+    AERA_DEPLOY_LOCK_FILE="$LOCK" AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
 )"
 unhealthy_code=$?
 set -e
