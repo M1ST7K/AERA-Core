@@ -91,6 +91,56 @@ describe('workspace authority boundary', () => {
     expect(body.membership.permissions).not.toContain('integrations.manage')
   })
 
+  it('keeps workspace projections isolated between authenticated accounts', async () => {
+    const store = new MemoryTenantStore()
+    await store.createWorkspace(workspace('ws_alpha'))
+    await store.createWorkspace(workspace('ws_beta'))
+    await store.addMembership({
+      workspaceId: 'ws_alpha',
+      userId: 'user_alpha',
+      role: 'owner',
+      status: 'active',
+      joinedAt: '2026-10-10T08:00:00.000Z',
+    })
+    await store.addMembership({
+      workspaceId: 'ws_beta',
+      userId: 'user_beta',
+      role: 'owner',
+      status: 'active',
+      joinedAt: '2026-10-10T08:00:00.000Z',
+    })
+
+    const alphaApp = authorityApp(store, 'user_alpha')
+    const betaApp = authorityApp(store, 'user_beta')
+
+    const alphaMe = await request(alphaApp, '/me')
+    const betaMe = await request(betaApp, '/me')
+    expect(alphaMe.status).toBe(200)
+    expect(betaMe.status).toBe(200)
+    expect(((await alphaMe.json()) as { workspaces: { id: string }[] }).workspaces.map(({ id }) => id)).toEqual([
+      'ws_alpha',
+    ])
+    expect(((await betaMe.json()) as { workspaces: { id: string }[] }).workspaces.map(({ id }) => id)).toEqual([
+      'ws_beta',
+    ])
+
+    const alphaBootstrap = await request(alphaApp, '/bootstrap')
+    const betaBootstrap = await request(betaApp, '/bootstrap')
+    expect(alphaBootstrap.status).toBe(200)
+    expect(betaBootstrap.status).toBe(200)
+    expect(((await alphaBootstrap.json()) as { organization: { id: string } }).organization.id).toBe(
+      'ws_alpha',
+    )
+    expect(((await betaBootstrap.json()) as { organization: { id: string } }).organization.id).toBe(
+      'ws_beta',
+    )
+
+    const alphaForeign = await request(alphaApp, '/bootstrap?workspaceId=ws_beta')
+    const betaForeign = await request(betaApp, '/bootstrap?workspaceId=ws_alpha')
+    expect(alphaForeign.status).toBe(404)
+    expect(betaForeign.status).toBe(404)
+  })
+
   it('rejects an explicitly requested workspace that is not live authority for the user', async () => {
     const store = new MemoryTenantStore()
     await store.createWorkspace(workspace('ws_active'))
