@@ -9,6 +9,7 @@ import {
 import {
   createPostgresDb,
   DrizzleAuthStore,
+  DrizzleBillingLifecycleStore,
   DrizzleBillingStore,
   DrizzleOnboardingReader,
   DrizzleTelegramDeliveryStore,
@@ -29,7 +30,7 @@ import {
 } from '@aera/integration-runtime'
 import { createApp } from './app'
 import { BillingPaymentService } from './billing-payments'
-import { registerBillingRoutes } from './billing-routes'
+import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
 import {
   ConsoleVerificationMailer,
   ResendVerificationMailer,
@@ -57,8 +58,10 @@ export type BootstrapOptions = {
   restTransport?: RestTransport
   /** Read-only server onboarding authority; production uses PostgreSQL. */
   onboardingReader?: OnboardingReader
-  /** Test/local seam. Production constructs billing from PostgreSQL + YooKassa config. */
+  /** Test/local seam. Production constructs payment billing from PostgreSQL + YooKassa config. */
   billing?: BillingPaymentService
+  /** Test/local seam. Production always constructs lifecycle authority from PostgreSQL. */
+  billingLifecycle?: BillingLifecycleStore
   verificationMailer?: VerificationMailer
   localVerificationUrl?: string
   oauth?: OAuthRuntimeConfig
@@ -146,7 +149,9 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerBillingRoutes(app, {
     auth,
     store: runtime.store,
+    now,
     ...(options.billing ? { billing: options.billing } : {}),
+    ...(options.billingLifecycle ? { lifecycle: options.billingLifecycle } : {}),
   })
   if (options.telegram) {
     const telegramStore = new MemoryTelegramStore()
@@ -260,16 +265,16 @@ export async function bootstrapProductionApi(
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
+  const billingStore = new DrizzleBillingStore(pg.db)
+  const lifecycle = new DrizzleBillingLifecycleStore(pg.db)
   const billing = options.yookassa
-    ? new BillingPaymentService(
-        new DrizzleBillingStore(pg.db),
-        new YooKassaClient(options.yookassa),
-        now,
-      )
+    ? new BillingPaymentService(billingStore, new YooKassaClient(options.yookassa), now, lifecycle)
     : undefined
   registerBillingRoutes(app, {
     auth,
     store: runtime.store,
+    lifecycle,
+    now,
     ...(billing ? { billing } : {}),
   })
 

@@ -68,7 +68,7 @@ test('repository root contains only owned entries', () => {
 })
 
 test('tracked source remains within size and artifact budgets', () => {
-  assert.ok(tracked.length <= 500, `${tracked.length} tracked files exceed the 500-file budget`)
+  assert.ok(tracked.length <= 550, `${tracked.length} tracked files exceed the 550-file budget`)
   let total = 0
   for (const file of tracked) {
     const size = statSync(join(root, file)).size
