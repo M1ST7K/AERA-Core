@@ -116,10 +116,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     { now, registrationOpen: true, verificationMailer },
   )
 
-  // Local/demo composition needs explicit synthetic read authorities so the product-data demo stays
-  // usable after commercial guards are enabled. These objects are never used by production and never
-  // represent payment truth; tests can override either reader to exercise blocked/unavailable states.
-  const demoAccessEndsAt = new Date(new Date(seededAt).getTime() + 365 * 24 * 60 * 60 * 1000).toISOString()
+  // Local/demo composition needs explicit synthetic read authorities so strict commercial guards
+  // do not turn the seeded demo into an unavailable workspace. These objects are never used by
+  // production and never represent payment or TrialGrant truth; tests can override either reader.
+  const demoAccessEndsAt = new Date(
+    new Date(seededAt).getTime() + 365 * 24 * 60 * 60 * 1000,
+  ).toISOString()
   const billingReader: BillingReader =
     options.billingReader ??
     ({
@@ -135,7 +137,20 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const onboardingReader: OnboardingReader =
     options.onboardingReader ??
     ({
-      getWorkspaceOnboarding: async () => undefined,
+      getWorkspaceOnboarding: async (workspaceId: string) =>
+        workspaceId === DEMO_WORKSPACE_ID
+          ? {
+              workspaceId,
+              granteeUserId: DEMO_USER_ID,
+              stage: 'activated',
+              firstBusinessConnectionId: DEMO_CONNECTIONS.crm,
+              activatedConnectionId: DEMO_CONNECTIONS.crm,
+              activatedSyncJobId: 'demo_seed_sync',
+              firstIntegrationActivatedAt: seededAt,
+              createdAt: seededAt,
+              updatedAt: seededAt,
+            }
+          : undefined,
       getTrialGrantForWorkspace: async () => undefined,
       getTrialGrantForGrantee: async () => undefined,
     } satisfies OnboardingReader)
