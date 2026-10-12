@@ -10,6 +10,7 @@ export const EFFECTIVE_ACCESS_REASONS = [
   'PAID_PERIOD_MISSING',
   'PAID_PERIOD_EXPIRED',
   'PAID_PERIOD_INVALID',
+  'TRIAL_NOT_STARTED',
   'TRIAL_EXPIRED',
   'TRIAL_GRANT_INVALID',
   'TRIAL_AUTHORITY_MISSING',
@@ -56,14 +57,28 @@ function parsedInstant(value: string): number | null {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-function activeTrial(
-  grant: TrialGrant | undefined,
-  nowMs: number,
-): { effectiveUntil: string } | null {
-  if (!grant) return null
+type TrialEvaluation =
+  | { state: 'missing' }
+  | { state: 'invalid' }
+  | { state: 'not_started' }
+  | { state: 'expired' }
+  | { state: 'active'; effectiveUntil: string }
+
+/** TrialGrant is valid on the half-open interval [grantedAt, expiresAt). */
+function evaluateTrial(grant: TrialGrant | undefined, nowMs: number): TrialEvaluation {
+  if (!grant) return { state: 'missing' }
+  const grantedAt = parsedInstant(grant.grantedAt)
   const expiresAt = parsedInstant(grant.expiresAt)
-  if (expiresAt === null || expiresAt <= nowMs) return null
-  return { effectiveUntil: new Date(expiresAt).toISOString() }
+  if (grantedAt === null || expiresAt === null || expiresAt <= grantedAt)
+    return { state: 'invalid' }
+  if (nowMs < grantedAt) return { state: 'not_started' }
+  if (nowMs >= expiresAt) return { state: 'expired' }
+  return { state: 'active', effectiveUntil: new Date(expiresAt).toISOString() }
+}
+
+function activeTrial(grant: TrialGrant | undefined, nowMs: number): { effectiveUntil: string } | null {
+  const evaluation = evaluateTrial(grant, nowMs)
+  return evaluation.state === 'active' ? { effectiveUntil: evaluation.effectiveUntil } : null
 }
 
 function trialOnlyAccess(
@@ -71,20 +86,26 @@ function trialOnlyAccess(
   nowMs: number,
   subscriptionStatus: SubscriptionStatus | null,
 ): EffectiveAccessSnapshot {
-  const active = activeTrial(grant, nowMs)
-  if (active) {
+  const trial = evaluateTrial(grant, nowMs)
+  if (trial.state === 'active') {
     return {
       mode: 'FULL',
       reason: 'TRIAL_ACTIVE',
       source: 'TRIAL_GRANT',
-      effectiveUntil: active.effectiveUntil,
+      effectiveUntil: trial.effectiveUntil,
       subscriptionStatus,
     }
   }
-  if (grant) {
+  if (trial.state !== 'missing') {
+    const reason: EffectiveAccessReason =
+      trial.state === 'invalid'
+        ? 'TRIAL_GRANT_INVALID'
+        : trial.state === 'not_started'
+          ? 'TRIAL_NOT_STARTED'
+          : 'TRIAL_EXPIRED'
     return {
       mode: 'BLOCKED',
-      reason: parsedInstant(grant.expiresAt) === null ? 'TRIAL_GRANT_INVALID' : 'TRIAL_EXPIRED',
+      reason,
       source: 'TRIAL_GRANT',
       effectiveUntil: null,
       subscriptionStatus,
