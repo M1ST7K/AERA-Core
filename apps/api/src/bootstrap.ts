@@ -10,6 +10,7 @@ import {
   createPostgresDb,
   DrizzleAuthStore,
   DrizzleBillingLifecycleStore,
+  DrizzleBillingReader,
   DrizzleBillingStore,
   DrizzleOnboardingReader,
   DrizzleTelegramDeliveryStore,
@@ -20,7 +21,7 @@ import {
 } from '@aera/db'
 import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
-import type { OnboardingReader } from '@aera/domain'
+import type { BillingReader, OnboardingReader } from '@aera/domain'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
@@ -36,6 +37,7 @@ import {
   ResendVerificationMailer,
   SmtpVerificationMailer,
 } from './email'
+import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
@@ -58,6 +60,8 @@ export type BootstrapOptions = {
   restTransport?: RestTransport
   /** Read-only server onboarding authority; production uses PostgreSQL. */
   onboardingReader?: OnboardingReader
+  /** Read-only commercial access authority; production uses PostgreSQL. */
+  billingReader?: BillingReader
   /** Test/local seam. Production constructs payment billing from PostgreSQL + YooKassa config. */
   billing?: BillingPaymentService
   /** Test/local seam. Production always constructs lifecycle authority from PostgreSQL. */
@@ -146,6 +150,13 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
+  registerEffectiveEntitlementRoutes(app, {
+    auth,
+    store: runtime.store,
+    now,
+    ...(options.billingReader ? { billing: options.billingReader } : {}),
+    ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
+  })
   registerBillingRoutes(app, {
     auth,
     store: runtime.store,
@@ -198,6 +209,7 @@ export async function bootstrapProductionApi(
     yookassa?: YooKassaConfig
     verificationMailer?: VerificationMailer
     onboardingReader?: OnboardingReader
+    billingReader?: BillingReader
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
 ) {
@@ -253,6 +265,8 @@ export async function bootstrapProductionApi(
       ...(verificationMailer ? { verificationMailer } : {}),
     },
   )
+  const onboardingReader = options.onboardingReader ?? new DrizzleOnboardingReader(pg.db)
+  const billingReader = options.billingReader ?? new DrizzleBillingReader(pg.db)
   const app = createApp({
     runtime,
     auth,
@@ -261,10 +275,17 @@ export async function bootstrapProductionApi(
     trackingSites: new Map(),
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
-    onboarding: options.onboardingReader ?? new DrizzleOnboardingReader(pg.db),
+    onboarding: onboardingReader,
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
+  registerEffectiveEntitlementRoutes(app, {
+    auth,
+    store: runtime.store,
+    billing: billingReader,
+    onboarding: onboardingReader,
+    now,
+  })
   const billingStore = new DrizzleBillingStore(pg.db)
   const lifecycle = new DrizzleBillingLifecycleStore(pg.db)
   const billing = options.yookassa
