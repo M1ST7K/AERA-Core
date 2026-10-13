@@ -3,6 +3,13 @@ import { Card, useI18n } from '@aera/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api, disableAccount } from '../api'
+import {
+  accessModeMessageKey,
+  accessSourceMessageKey,
+  formatCommercialDate,
+  subscriptionStatusMessageKey,
+} from '../commercial-projection'
+import { useBillingCenter, useWorkspaceEntitlements } from '../queries'
 import { hasSecureStore } from '../secure-store'
 import { useWorkspace } from '../state'
 import { PageHeader } from './common'
@@ -16,10 +23,13 @@ async function appVersion(): Promise<string | null> {
 }
 
 export function SettingsPage() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const { workspace } = useWorkspace()
   const client = useQueryClient()
   const canUpdateWorkspace = workspace.permissions.includes('workspace.update')
+  const canManageBilling = workspace.permissions.includes('billing.manage')
+  const entitlements = useWorkspaceEntitlements()
+  const billing = useBillingCenter()
   const apiHealth = useQuery({
     queryKey: ['api-health'],
     queryFn: () => api.health(),
@@ -59,6 +69,9 @@ export function SettingsPage() {
     : t('auth.persistence.browser')
   const role = t(`role.${workspace.role}`)
   const workspaceMark = workspace.name.trim().charAt(0).toUpperCase() || 'A'
+  const effectiveAccess = entitlements.data?.effectiveAccess
+  const accessUntil = formatCommercialDate(effectiveAccess?.effectiveUntil ?? null, locale)
+  const paidUntil = formatCommercialDate(billing.data?.subscription?.currentPeriodEnd ?? null, locale)
 
   return (
     <div className="page settings-page">
@@ -91,8 +104,60 @@ export function SettingsPage() {
         </dl>
       </Card>
 
+      <Card className="settings-card" title={t('settings.commercialTitle')}>
+        {entitlements.isPending ? (
+          <p className="aera-muted note">{t('app.loading')}</p>
+        ) : entitlements.isError || !effectiveAccess ? (
+          <p className="form-error" role="alert">
+            {t('settings.commercialUnavailable')}
+          </p>
+        ) : (
+          <dl className="settings-facts">
+            <div>
+              <dt>{t('settings.accessLabel')}</dt>
+              <dd>{t(accessModeMessageKey(effectiveAccess.mode))}</dd>
+            </div>
+            <div>
+              <dt>{t('settings.accessSourceLabel')}</dt>
+              <dd>{t(accessSourceMessageKey(effectiveAccess.source))}</dd>
+            </div>
+            <div>
+              <dt>{t('settings.billingStatus')}</dt>
+              <dd>{t(subscriptionStatusMessageKey(effectiveAccess.subscriptionStatus))}</dd>
+            </div>
+            <div>
+              <dt>{t('settings.accessUntil')}</dt>
+              <dd>{accessUntil ?? t('value.unknown')}</dd>
+            </div>
+          </dl>
+        )}
+
+        {canManageBilling && !workspace.isDemo && (
+          <div className="settings-commercial-owner">
+            {billing.isPending ? (
+              <p className="aera-muted note">{t('app.loading')}</p>
+            ) : billing.isError || !billing.data ? (
+              <p className="form-error" role="alert">
+                {t('settings.billingUnavailable')}
+              </p>
+            ) : (
+              <dl className="settings-facts">
+                <div>
+                  <dt>{t('settings.billingPlan')}</dt>
+                  <dd>{billing.data.subscription?.plan?.name ?? t('settings.billingNoPlan')}</dd>
+                </div>
+                <div>
+                  <dt>{t('settings.billingPeriodEnd')}</dt>
+                  <dd>{paidUntil ?? t('value.unknown')}</dd>
+                </div>
+              </dl>
+            )}
+          </div>
+        )}
+      </Card>
+
       {!workspace.isDemo && (
-        <Card className="settings-card" title={t('settings.planTitle')}>
+        <Card className="settings-card" title={t('settings.sourcePlanningTitle')}>
           {canUpdateWorkspace ? (
             <>
               <ExpectedSourcesPicker
@@ -108,7 +173,7 @@ export function SettingsPage() {
               {workspace.expectedBusinessSources ?? '—'}
             </div>
           )}
-          <p className="aera-muted note">{t('onboarding.expectedHint')}</p>
+          <p className="aera-muted note">{t('settings.sourcePlanningHint')}</p>
         </Card>
       )}
 
