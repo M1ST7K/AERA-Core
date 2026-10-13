@@ -26,6 +26,12 @@ type CallbackRecord =
       expiresAt: number
     }
   | {
+      kind: 'processing'
+      workspaceId: string
+      userId: string
+      expiresAt: number
+    }
+  | {
       kind: 'ready'
       workspaceId: string
       userId: string
@@ -42,14 +48,14 @@ type CallbackRecord =
 
 export type GoogleAnalyticsOAuthTrace = {
   phase: 'callback' | 'poll' | 'discovery'
-  outcome: 'accepted' | 'denied' | 'rate_limited' | 'ready' | 'error'
+  outcome: 'accepted' | 'denied' | 'rate_limited' | 'ready' | 'retryable' | 'error'
   workspaceId?: string
 }
 
 /**
  * Server-only bridge between the public HTTPS OAuth callback and an authenticated Desktop poll.
- * The authorization code never leaves the API process. Once exchanged, it is immediately
- * replaced by an idempotent safe terminal result so a lost polling response can be retried.
+ * The authorization code never leaves the API process. Once discovery starts, raw callback data
+ * is removed from the shared pending map and kept only in the async task closure until exchange.
  */
 export class PendingGoogleAnalyticsBrowserCallbacks {
   private readonly records = new Map<string, CallbackRecord>()
@@ -143,11 +149,7 @@ export function registerGoogleAnalyticsBrowserRoutes(
     const errorCode = providerError ? 'OAUTH_PROVIDER_DENIED' : null
     if (!code && !errorCode) return c.html(errorHtml, 400)
 
-    const base = {
-      workspaceId: state.w,
-      userId: state.u,
-      expiresAt: state.exp,
-    }
+    const base = { workspaceId: state.w, userId: state.u, expiresAt: state.exp }
     const stored = callbacks.put(
       state.n,
       errorCode
@@ -184,48 +186,69 @@ export function registerGoogleAnalyticsBrowserRoutes(
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'ready', discovery: record.discovery })
     if (record.kind === 'error')
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'error', code: record.errorCode })
+    if (record.kind === 'processing')
+      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
 
     const authorization = c.req.header('authorization') ?? ''
     const client = c.req.header('x-aera-client')
-    const response = await app.request('/v1/sources/oauth/google-analytics/discover', {
-      method: 'POST',
-      headers: {
-        authorization,
-        'content-type': 'application/json',
-        ...(client ? { 'x-aera-client': client } : {}),
-      },
-      body: JSON.stringify({ code: record.code, state: record.state, nonce }),
-    })
-    if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as ApiErrorDto | null
-      const errorCode = body?.error.code ?? 'GOOGLE_ANALYTICS_DISCOVERY_FAILED'
-      callbacks.replace(
-        nonce,
-        {
-          kind: 'error',
-          workspaceId,
-          userId,
-          errorCode,
-          expiresAt: record.expiresAt,
-        },
-        now(),
-      )
-      deps.trace?.({ phase: 'discovery', outcome: 'error', workspaceId })
-      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'error', code: errorCode })
-    }
-    const discovery = (await response.json()) as GoogleAnalyticsDiscoveryDto
+    const callback = record
     callbacks.replace(
       nonce,
       {
-        kind: 'ready',
+        kind: 'processing',
         workspaceId,
         userId,
-        discovery,
-        expiresAt: record.expiresAt,
+        expiresAt: callback.expiresAt,
       },
       now(),
     )
-    deps.trace?.({ phase: 'discovery', outcome: 'ready', workspaceId })
-    return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'ready', discovery })
+
+    // Do not hold the Desktop request open while Google token/Admin API calls execute. The first
+    // authenticated poll starts discovery and returns pending; later polls observe the terminal
+    // result. This also keeps the browser bridge independent from the API client's 30s timeout.
+    void app
+      .request('/v1/sources/oauth/google-analytics/discover', {
+        method: 'POST',
+        headers: {
+          authorization,
+          'content-type': 'application/json',
+          ...(client ? { 'x-aera-client': client } : {}),
+        },
+        body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
+      })
+      .then(async (response) => {
+        // These failures happen before the one-time Google code is exchanged, so restore the raw
+        // callback record and let a later authenticated poll retry safely.
+        if (response.status === 401 || response.status === 429) {
+          callbacks.replace(nonce, callback, now())
+          deps.trace?.({ phase: 'discovery', outcome: 'retryable', workspaceId })
+          return
+        }
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as ApiErrorDto | null
+          const errorCode = body?.error.code ?? 'GOOGLE_ANALYTICS_DISCOVERY_FAILED'
+          callbacks.replace(
+            nonce,
+            { kind: 'error', workspaceId, userId, errorCode, expiresAt: callback.expiresAt },
+            now(),
+          )
+          deps.trace?.({ phase: 'discovery', outcome: 'error', workspaceId })
+          return
+        }
+        const discovery = (await response.json()) as GoogleAnalyticsDiscoveryDto
+        callbacks.replace(
+          nonce,
+          { kind: 'ready', workspaceId, userId, discovery, expiresAt: callback.expiresAt },
+          now(),
+        )
+        deps.trace?.({ phase: 'discovery', outcome: 'ready', workspaceId })
+      })
+      .catch(() => {
+        // No provider result exists when the internal request itself could not be dispatched.
+        callbacks.replace(nonce, callback, now())
+        deps.trace?.({ phase: 'discovery', outcome: 'retryable', workspaceId })
+      })
+
+    return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
   })
 }
