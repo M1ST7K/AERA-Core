@@ -19,5 +19,6 @@
 - [ADR-017: OAuth consent connect for amoCRM and Bitrix24](ADR-017-oauth-connect.md)
 - [ADR-018: Ad spend as auxiliary data and a general OAuth provider registry](ADR-018-ad-spend-and-oauth-providers.md)
 - [ADR-019: External ingestion is durably quarantined while product writes are blocked](ADR-019-external-ingestion-suspension.md)
+- [ADR-020: Durable Investigations use explicit collaboration RBAC and immutable evidence snapshots](ADR-020-durable-investigations.md)
 
 Every major deviation from the blueprint requires a new ADR.
