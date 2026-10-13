@@ -40,6 +40,12 @@ type CallbackRecord =
       expiresAt: number
     }
 
+export type GoogleAnalyticsOAuthTrace = {
+  phase: 'callback' | 'poll' | 'discovery'
+  outcome: 'accepted' | 'denied' | 'rate_limited' | 'ready' | 'error'
+  workspaceId?: string
+}
+
 /**
  * Server-only bridge between the public HTTPS OAuth callback and an authenticated Desktop poll.
  * The authorization code never leaves the API process. Once exchanged, it is immediately
@@ -79,6 +85,8 @@ export type GoogleAnalyticsBrowserDeps = {
   runtime: IntegrationRuntime
   oauth?: OAuthRuntimeConfig | undefined
   now?: () => Date
+  /** Receives only coarse phases/outcomes; never code, state, nonce, tokens or user id. */
+  trace?: (event: GoogleAnalyticsOAuthTrace) => void
 }
 
 async function assertWorkspaceAccess(
@@ -148,6 +156,11 @@ export function registerGoogleAnalyticsBrowserRoutes(
       now(),
     )
     if (!stored) return c.html(errorHtml, 409)
+    deps.trace?.({
+      phase: 'callback',
+      outcome: errorCode ? 'denied' : 'accepted',
+      workspaceId: state.w,
+    })
     return c.html(errorCode ? errorHtml : successHtml, errorCode ? 400 : 200)
   })
 
@@ -158,8 +171,10 @@ export function registerGoogleAnalyticsBrowserRoutes(
     if (!NONCE.test(nonce))
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { nonce: 'INVALID' })
     await assertWorkspaceAccess(deps, userId, workspaceId)
-    if (!pollLimiter.allow(`${userId}:${workspaceId}:${nonce}`))
+    if (!pollLimiter.allow(`${userId}:${workspaceId}:${nonce}`)) {
+      deps.trace?.({ phase: 'poll', outcome: 'rate_limited', workspaceId })
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    }
 
     const record = callbacks.get(nonce, now())
     if (!record) return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
@@ -195,6 +210,7 @@ export function registerGoogleAnalyticsBrowserRoutes(
         },
         now(),
       )
+      deps.trace?.({ phase: 'discovery', outcome: 'error', workspaceId })
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'error', code: errorCode })
     }
     const discovery = (await response.json()) as GoogleAnalyticsDiscoveryDto
@@ -209,6 +225,7 @@ export function registerGoogleAnalyticsBrowserRoutes(
       },
       now(),
     )
+    deps.trace?.({ phase: 'discovery', outcome: 'ready', workspaceId })
     return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'ready', discovery })
   })
 }
