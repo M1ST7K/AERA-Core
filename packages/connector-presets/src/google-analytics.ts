@@ -4,11 +4,16 @@ import {
   type JsonResponse,
   type SafeRequest,
 } from '@aera/connector-rest'
+import type { Localized } from './types'
 
 export const GOOGLE_ANALYTICS_PROVIDER_ID = 'google-analytics' as const
 export const GOOGLE_ANALYTICS_PRESET_ID = 'google-analytics' as const
 export const GOOGLE_ANALYTICS_OAUTH_SCOPE =
   'https://www.googleapis.com/auth/analytics.readonly' as const
+export const GOOGLE_ANALYTICS_SETUP_NOTES: Localized = {
+  ru: 'Только через OAuth. В Google Cloud должны быть включены Google Analytics Data API и Google Analytics Admin API. Нужна настроенная электронная коммерция; данные GA4 не подтверждают оплату.',
+  en: 'OAuth only. The Google Cloud project must enable both the Google Analytics Data API and Google Analytics Admin API. E-commerce must be set up; GA4 data never confirms a payment.',
+}
 
 const ACCOUNT_SUMMARIES_URL = 'https://analyticsadmin.googleapis.com/v1beta/accountSummaries'
 const MAX_PAGES = 10
@@ -102,7 +107,9 @@ export async function listGoogleAnalyticsProperties(options: {
       maxBytes: 2 * 1024 * 1024,
     })
     if (response.status !== 200) throw new Error('GOOGLE_ANALYTICS_DISCOVERY_FAILED')
-    for (const property of parseProperties(response.body)) found.set(property.propertyId, property)
+    for (const property of parseProperties(response.body)) {
+      if (!found.has(property.propertyId)) found.set(property.propertyId, property)
+    }
 
     const body = response.body as AccountSummariesResponse | null
     const next = body && typeof body.nextPageToken === 'string' ? body.nextPageToken : ''
