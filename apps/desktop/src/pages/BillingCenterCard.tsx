@@ -6,11 +6,11 @@ import {
 } from '../queries'
 import './BillingCenterCard.css'
 
-function formatDate(value: string | null): string | null {
+function formatDate(value: string | null, locale: string): string | null {
   if (!value) return null
   const parsed = new Date(value)
   if (!Number.isFinite(parsed.getTime())) return null
-  return new Intl.DateTimeFormat('ru-RU', {
+  return new Intl.DateTimeFormat(locale, {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
@@ -18,7 +18,7 @@ function formatDate(value: string | null): string | null {
 }
 
 export function BillingCenterCard() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const billing = useBillingCenter()
   const cancel = useCancelBillingSubscription()
   const resume = useResumeBillingSubscription()
@@ -53,7 +53,7 @@ export function BillingCenterCard() {
   const center = billing.data
   const subscription = center.subscription
   const basePrice = subscription?.basePlanPrice
-  const periodEnd = formatDate(subscription?.currentPeriodEnd ?? null)
+  const periodEnd = formatDate(subscription?.currentPeriodEnd ?? null, locale)
   const latestPayment = center.latestPayment
 
   return (
@@ -71,7 +71,7 @@ export function BillingCenterCard() {
           <span>{t('billing.settings.price')}</span>
           <strong>
             {basePrice
-              ? formatMoneyMinor(basePrice.amountMinor, basePrice.currency)
+              ? formatMoneyMinor(basePrice.amountMinor, basePrice.currency, locale)
               : t('value.unknown')}
           </strong>
         </div>
@@ -97,6 +97,7 @@ export function BillingCenterCard() {
             ? `${t(`billing.payment.${latestPayment.status}`)} · ${formatMoneyMinor(
                 latestPayment.amountMinor,
                 latestPayment.currency,
+                locale,
               )}`
             : t('billing.settings.noPayment')}
         </strong>
