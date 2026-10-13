@@ -1,0 +1,121 @@
+name: One-shot GA4 workspace lint fix
+
+on:
+  push:
+    branches:
+      - fix/ga4-post-merge-hardening-2026-10-13
+    paths:
+      - .github/workflows/one-shot-ga4-lint-fix.yml
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: fix/ga4-post-merge-hardening-2026-10-13
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Apply workspace-switch refactor
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path('apps/desktop/src/features/connections/PresetPicker.tsx')
+          text = path.read_text()
+
+          old_effect = """  useEffect(() => {
+              workspaceIdRef.current = workspace.id
+              setDiscovery(null)
+              setPropertyError(null)
+              setErrors({})
+              setBusy(false)
+            }, [workspace.id])
+          """
+          new_effect = """  useEffect(() => {
+              const activeWorkspaceId = workspace.id
+              workspaceIdRef.current = activeWorkspaceId
+              return () => {
+                if (workspaceIdRef.current === activeWorkspaceId) workspaceIdRef.current = ''
+              }
+            }, [workspace.id])
+          """
+          if old_effect not in text:
+              raise SystemExit('expected workspace effect not found')
+          text = text.replace(old_effect, new_effect, 1)
+
+          old_picker = """export function PresetPicker({
+            onActivated,
+            onClose,
+          }: {
+            onActivated: (result: ActivatedSourceDto) => void
+            onClose: () => void
+          }) {
+            const [preset, setPreset] = useState<ConnectorPresetDto | null>(null)
+            const [webhook, setWebhook] = useState<ActivatedPresetSourceDto | null>(null)
+            if (preset && webhook) return <WebhookResult preset={preset} result={webhook} onDone={onClose} />
+            if (preset)
+              return (
+                <PresetForm
+                  preset={preset}
+                  onBack={() => setPreset(null)}
+                  onActivated={onActivated}
+                  onWebhook={setWebhook}
+                />
+              )
+            return <PresetList onPick={setPreset} />
+          }
+          """
+          new_picker = """function WorkspacePresetPicker({
+            onActivated,
+            onClose,
+          }: {
+            onActivated: (result: ActivatedSourceDto) => void
+            onClose: () => void
+          }) {
+            const [preset, setPreset] = useState<ConnectorPresetDto | null>(null)
+            const [webhook, setWebhook] = useState<ActivatedPresetSourceDto | null>(null)
+            if (preset && webhook) return <WebhookResult preset={preset} result={webhook} onDone={onClose} />
+            if (preset)
+              return (
+                <PresetForm
+                  preset={preset}
+                  onBack={() => setPreset(null)}
+                  onActivated={onActivated}
+                  onWebhook={setWebhook}
+                />
+              )
+            return <PresetList onPick={setPreset} />
+          }
+
+          export function PresetPicker(props: {
+            onActivated: (result: ActivatedSourceDto) => void
+            onClose: () => void
+          }) {
+            const { workspace } = useWorkspace()
+            return <WorkspacePresetPicker key={workspace.id} {...props} />
+          }
+          """
+          if old_picker not in text:
+              raise SystemExit('expected PresetPicker block not found')
+          path.write_text(text.replace(old_picker, new_picker, 1))
+          PY
+          pnpm exec prettier --write apps/desktop/src/features/connections/PresetPicker.tsx
+          pnpm exec eslint apps/desktop/src/features/connections/PresetPicker.tsx --max-warnings=0
+          git rm .github/workflows/one-shot-ga4-lint-fix.yml
+      - name: Commit lint fix
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --check
+          git commit -m "fix(desktop): reset connector flow on workspace switch"
+          git push origin HEAD:fix/ga4-post-merge-hardening-2026-10-13
