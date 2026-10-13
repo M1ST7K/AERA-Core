@@ -178,6 +178,7 @@ type PendingGoogleAnalyticsSelection = {
   credentials: Record<string, string>
   properties: GoogleAnalyticsPropertyDto[]
   expiresAt: number
+  reservedBy?: string
 }
 
 /**
@@ -193,7 +194,7 @@ export class PendingGoogleAnalyticsSelections {
   }
 
   create(
-    grant: Omit<PendingGoogleAnalyticsSelection, 'expiresAt'>,
+    grant: Omit<PendingGoogleAnalyticsSelection, 'expiresAt' | 'reservedBy'>,
     now: Date,
   ): { selectionId: string; expiresAt: string } {
     this.prune(now)
@@ -211,16 +212,46 @@ export class PendingGoogleAnalyticsSelections {
     return grant && safeEqual(grant.userId, userId) ? grant : null
   }
 
-  consume(
+  reserve(
     selectionId: string,
     userId: string,
     propertyId: string,
     now: Date,
   ): PendingGoogleAnalyticsSelection | null {
     const grant = this.peek(selectionId, userId, now)
-    if (!grant || !grant.properties.some((property) => property.propertyId === propertyId))
+    if (
+      !grant ||
+      grant.reservedBy !== undefined ||
+      !grant.properties.some((property) => property.propertyId === propertyId)
+    )
       return null
+    grant.reservedBy = userId
+    return grant
+  }
+
+  commit(selectionId: string, userId: string): boolean {
+    const grant = this.grants.get(selectionId)
+    if (!grant?.reservedBy || !safeEqual(grant.reservedBy, userId)) return false
     this.grants.delete(selectionId)
+    return true
+  }
+
+  release(selectionId: string, userId: string): boolean {
+    const grant = this.grants.get(selectionId)
+    if (!grant?.reservedBy || !safeEqual(grant.reservedBy, userId)) return false
+    delete grant.reservedBy
+    return true
+  }
+
+  consume(
+    selectionId: string,
+    userId: string,
+    propertyId: string,
+    now: Date,
+  ): PendingGoogleAnalyticsSelection | null {
+    const grant = this.reserve(selectionId, userId, propertyId, now)
+    if (!grant) return null
+    this.commit(selectionId, userId)
     return grant
   }
 }
@@ -438,24 +469,30 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const pending = googleSelections.peek(selectionId, userId, deps.now())
     if (!pending) throw invalidSelection()
     const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
-    const grant = googleSelections.consume(selectionId, userId, propertyId, deps.now())
+    const grant = googleSelections.reserve(selectionId, userId, propertyId, deps.now())
     if (!grant) throw invalidSelection()
 
-    const activated = await activateGenericPreset(
-      repo,
-      deps,
-      GOOGLE_ANALYTICS_PROVIDER,
-      grant.credentials,
-      { ...grant.values, propertyId },
-      userId,
-    )
-    return c.json<GoogleAnalyticsSelectedDto>(
-      {
-        workspaceId: grant.workspaceId,
-        source: { ...activated.connection, jobId: activated.jobId, jobState: activated.jobState },
-      },
-      201,
-    )
+    try {
+      const activated = await activateGenericPreset(
+        repo,
+        deps,
+        GOOGLE_ANALYTICS_PROVIDER,
+        grant.credentials,
+        { ...grant.values, propertyId },
+        userId,
+      )
+      if (!googleSelections.commit(selectionId, userId)) throw invalidSelection()
+      return c.json<GoogleAnalyticsSelectedDto>(
+        {
+          workspaceId: grant.workspaceId,
+          source: { ...activated.connection, jobId: activated.jobId, jobState: activated.jobState },
+        },
+        201,
+      )
+    } catch (error) {
+      googleSelections.release(selectionId, userId)
+      throw error
+    }
   })
 
   app.post('/sources/oauth/:provider/complete', async (c) => {

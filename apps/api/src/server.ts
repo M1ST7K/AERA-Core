@@ -77,6 +77,7 @@ registerGoogleAnalyticsBrowserRoutes(app, {
   auth,
   runtime,
   ...(config.oauth ? { oauth: config.oauth } : {}),
+  trace: (event) => console.warn('[ga4-oauth]', JSON.stringify(event)),
 })
 
 async function retryTelegramSetup(

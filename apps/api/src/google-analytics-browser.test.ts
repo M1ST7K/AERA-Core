@@ -128,7 +128,13 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
       `/v1/oauth/callback/google-analytics?code=ga-browser-code&state=${encodeURIComponent(state)}`,
     )
     expect(callback.status).toBe(200)
+    expect(callback.headers.get('cache-control')).toBe('no-store')
+    expect(callback.headers.get('pragma')).toBe('no-cache')
+    expect(callback.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(callback.headers.get('x-robots-tag')).toBe('noindex, nofollow')
     const html = await callback.text()
+    expect(html).toContain('Доступ Google подтверждён')
+    expect(html).not.toContain('Google Analytics подключён')
     expect(html).not.toMatch(/ga-browser-code|ga-access|ga-refresh|ga-secret/)
 
     const statusResponse = await api.app.request(
@@ -150,7 +156,6 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     ])
     expect(JSON.stringify(status)).not.toMatch(/ga-browser-code|ga-access|ga-refresh|ga-secret/)
 
-    // A lost HTTP response must be retryable without exchanging the one-time Google code again.
     const secondPoll = await api.app.request(
       `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${start.nonce}`,
       { headers },
@@ -169,12 +174,26 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     expect(selected.source.displayName).toBe('Google Analytics 4')
   })
 
-  it('rejects malformed polling nonces before looking up callback state', async () => {
+  it('rate-limits abusive polling without weakening nonce validation', async () => {
     const { api, headers, workspaceId } = await setup()
-    const response = await api.app.request(
+    const nonce = 'a'.repeat(24)
+    for (let index = 0; index < 90; index += 1) {
+      const response = await api.app.request(
+        `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${nonce}`,
+        { headers },
+      )
+      expect(response.status).toBe(200)
+    }
+    const limited = await api.app.request(
+      `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${nonce}`,
+      { headers },
+    )
+    expect(limited.status).toBe(429)
+
+    const malformed = await api.app.request(
       `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/not_a_valid_nonce!`,
       { headers },
     )
-    expect(response.status).toBe(422)
+    expect(malformed.status).toBe(422)
   })
 })
