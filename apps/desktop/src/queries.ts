@@ -28,6 +28,26 @@ export function useSaveDashboardLayout() {
   })
 }
 
+export function useWorkspaceEntitlements() {
+  const { workspace } = useWorkspace()
+  return useQuery({
+    queryKey: ['workspace-entitlements', workspace.id],
+    queryFn: () => api.workspaceEntitlements(workspace.id),
+    staleTime: 30_000,
+  })
+}
+
+export function useBillingCenter() {
+  const { workspace } = useWorkspace()
+  const canManageBilling = workspace.permissions.includes('billing.manage')
+  return useQuery({
+    queryKey: ['billing-center', workspace.id],
+    queryFn: () => api.billingCenter(workspace.id),
+    enabled: canManageBilling && !workspace.isDemo,
+    staleTime: 30_000,
+  })
+}
+
 export function useDashboard() {
   const { workspace, days } = useWorkspace()
   return useQuery({
