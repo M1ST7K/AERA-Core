@@ -31,24 +31,33 @@ jobs:
 
           browser = Path('apps/api/src/google-analytics-browser.ts')
           text = browser.read_text()
-          old_start = """    void app
-            .request('/v1/sources/oauth/google-analytics/discover', {
+          old = """    void app
+              .request('/v1/sources/oauth/google-analytics/discover', {
+                method: 'POST',
+                headers: {
+                  authorization,
+                  'content-type': 'application/json',
+                  ...(client ? { 'x-aera-client': client } : {}),
+                },
+                body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
+              })
+              .then(async (response) => {
           """
-          new_start = """    void Promise.resolve(
-            app.request('/v1/sources/oauth/google-analytics/discover', {
+          new = """    void Promise.resolve(
+              app.request('/v1/sources/oauth/google-analytics/discover', {
+                method: 'POST',
+                headers: {
+                  authorization,
+                  'content-type': 'application/json',
+                  ...(client ? { 'x-aera-client': client } : {}),
+                },
+                body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
+              }),
+            ).then(async (response) => {
           """
-          old_end = """        body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
-            })
-            .then(async (response) => {
-          """
-          new_end = """        body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
-            }),
-          )
-            .then(async (response) => {
-          """
-          if old_start not in text or old_end not in text:
-              raise SystemExit('expected GA4 internal request pattern not found')
-          browser.write_text(text.replace(old_start, new_start, 1).replace(old_end, new_end, 1))
+          if old not in text:
+              raise SystemExit('expected GA4 internal request block not found')
+          browser.write_text(text.replace(old, new, 1))
 
           contract = Path('apps/api/src/google-analytics-contract.test.ts')
           text = contract.read_text()
