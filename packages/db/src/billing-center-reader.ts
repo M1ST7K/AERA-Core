@@ -224,7 +224,8 @@ export class DrizzleBillingCenterReader {
     }
 
     const slotItem = items.find((item) => item.type === 'CRM_SLOT')
-    let integrationSlots: BillingCenterReadModel['subscription']['integrationSlots'] = null
+    let integrationSlots: NonNullable<BillingCenterReadModel['subscription']>['integrationSlots'] =
+      null
     if (slotItem?.integrationSlotPriceId) {
       const [storedPrice] = await this.db
         .select()
