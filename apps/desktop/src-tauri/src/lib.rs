@@ -132,7 +132,10 @@ mod store {
 
 fn oauth_url_allowed(url: &str) -> bool {
     const BASE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-    url == BASE || url.strip_prefix(BASE).is_some_and(|rest| rest.starts_with('?'))
+    url == BASE
+        || url
+            .strip_prefix(BASE)
+            .is_some_and(|rest| rest.starts_with('?'))
 }
 
 #[tauri::command]
