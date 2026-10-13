@@ -14,6 +14,7 @@ import {
   DrizzleBillingReader,
   DrizzleBillingStore,
   DrizzleOnboardingReader,
+  DrizzleTeamMembershipReader,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
   DrizzleTenantStore,
@@ -46,6 +47,7 @@ import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
 import type { OAuthRuntimeConfig } from './oauth'
 import { requireIntegrationProductAccess, requireProductAccess } from './product-access'
+import { registerTeamRoutes, type TeamMembershipReader } from './team-routes'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
@@ -71,6 +73,8 @@ export type BootstrapOptions = {
   billingReader?: BillingReader
   /** Test/local Billing Center read model. Production uses PostgreSQL. */
   billingCenterReader?: BillingCenterReader
+  /** Test/local Team roster read model. Production uses PostgreSQL. */
+  teamReader?: TeamMembershipReader
   /** Test/local seam. Production constructs payment billing from PostgreSQL + YooKassa config. */
   billing?: BillingPaymentService
   /** Test/local seam. Production always constructs lifecycle authority from PostgreSQL. */
@@ -231,6 +235,11 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.billing ? { billing: options.billing } : {}),
     ...(options.billingLifecycle ? { lifecycle: options.billingLifecycle } : {}),
   })
+  registerTeamRoutes(app, {
+    auth,
+    store: runtime.store,
+    ...(options.teamReader ? { team: options.teamReader } : {}),
+  })
   if (options.telegram) {
     const telegramStore = new MemoryTelegramStore()
     registerTelegramExperience(app, options.telegram, telegramStore)
@@ -291,6 +300,7 @@ export async function bootstrapProductionApi(
     onboardingReader?: OnboardingReader
     billingReader?: BillingReader
     billingCenterReader?: BillingCenterReader
+    teamReader?: TeamMembershipReader
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
 ) {
@@ -349,6 +359,7 @@ export async function bootstrapProductionApi(
   const onboardingReader = options.onboardingReader ?? new DrizzleOnboardingReader(pg.db)
   const billingReader = options.billingReader ?? new DrizzleBillingReader(pg.db)
   const billingCenterReader = options.billingCenterReader ?? new DrizzleBillingCenterReader(pg.db)
+  const teamReader = options.teamReader ?? new DrizzleTeamMembershipReader(pg.db)
   const productAuthority = {
     billing: billingReader,
     onboarding: onboardingReader,
@@ -387,6 +398,11 @@ export async function bootstrapProductionApi(
     onboarding: onboardingReader,
     now,
     ...(billing ? { billing } : {}),
+  })
+  registerTeamRoutes(app, {
+    auth,
+    store: runtime.store,
+    team: teamReader,
   })
 
   let stopTelegramNotifications: (() => void) | undefined
