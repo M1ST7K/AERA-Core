@@ -45,6 +45,7 @@ import type {
   BillingSubscriptionLifecycleDto,
 } from '@aera/contracts/billing'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
+import type { TeamDto } from '@aera/contracts/team'
 
 export class ApiError extends Error {
   constructor(
@@ -170,6 +171,7 @@ export function createApiClient(options: ApiClientOptions) {
       }),
     workspaceEntitlements: (workspaceId: string) =>
       request<WorkspaceEntitlementsDto>(`${ws(workspaceId)}/entitlements`),
+    workspaceTeam: (workspaceId: string) => request<TeamDto>(`${ws(workspaceId)}/team`),
     billingCenter: (workspaceId: string) =>
       request<BillingCenterDto>(`${ws(workspaceId)}/billing`),
     createBillingCheckout: (
