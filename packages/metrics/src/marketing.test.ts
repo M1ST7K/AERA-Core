@@ -51,7 +51,12 @@ function spend(
       impressions: 100,
       clicks: 10,
       ...(options.campaign || options.source
-        ? { utm: { ...(options.campaign ? { campaign: options.campaign } : {}), ...(options.source ? { source: options.source } : {}) } }
+        ? {
+            utm: {
+              ...(options.campaign ? { campaign: options.campaign } : {}),
+              ...(options.source ? { source: options.source } : {}),
+            },
+          }
         : {}),
     },
     options.occurredAt,
@@ -97,6 +102,7 @@ describe('buildMarketingCampaignEvidence', () => {
         spend: 1_000,
         attributedRevenue: 4_000,
         romi: 3,
+        calculationVersion: 1,
       }),
     ])
   })
@@ -153,7 +159,12 @@ describe('buildMarketingCampaignEvidence', () => {
       occurredAt: '2026-10-02T12:00:00.000Z',
     })
     const build = (records: CanonicalRecord[]) =>
-      buildMarketingCampaignEvidence({ records, payments: [], period: PERIOD, baseCurrency: 'RUB' })
+      buildMarketingCampaignEvidence({
+        records,
+        payments: [],
+        period: PERIOD,
+        baseCurrency: 'RUB',
+      })
 
     expect(build([a, b])).toEqual(build([b, a]))
     expect(build([a, b])[0]).toMatchObject({

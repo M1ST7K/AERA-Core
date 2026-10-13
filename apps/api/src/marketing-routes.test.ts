@@ -136,35 +136,39 @@ describe('Marketing evidence projection', () => {
     expect(onboarding.workspaceGrantCalls).toEqual([DEMO_WORKSPACE_ID])
   })
 
-  it('returns the typed provider-neutral marketing projection for an authorized workspace', async () => {
-    const billing = activeBilling()
-    const onboarding = new OnboardingReaderSpy()
-    const { ctx, token } = await demoContext(billing, onboarding)
+  it(
+    'returns the typed provider-neutral marketing projection for an authorized workspace',
+    async () => {
+      const billing = activeBilling()
+      const onboarding = new OnboardingReaderSpy()
+      const { ctx, token } = await demoContext(billing, onboarding)
 
-    const response = await marketingRequest(ctx.app, token)
-    const body = (await response.json()) as MarketingDto
+      const response = await marketingRequest(ctx.app, token)
+      const body = (await response.json()) as MarketingDto
 
-    expect(response.status).toBe(200)
-    expect(body.currency).toBe('RUB')
-    expect(body.period).toEqual(
-      expect.objectContaining({ from: expect.any(String), to: expect.any(String) }),
-    )
-    expect(body.comparison).toEqual(
-      expect.objectContaining({ from: expect.any(String), to: expect.any(String) }),
-    )
-    expect(body.metrics.map((metric) => metric.key)).toEqual([
-      'ad_spend',
-      'cost_per_lead',
-      'cac',
-      'romi',
-    ])
-    expect(
-      body.metrics.every(
-        (metric) => 'provenance' in metric && 'calculationVersion' in metric,
-      ),
-    ).toBe(true)
-    expect(Array.isArray(body.campaigns)).toBe(true)
-    expect(JSON.stringify(body)).not.toContain('credentials')
-    expect(JSON.stringify(body)).not.toContain('rawPayload')
-  })
+      expect(response.status).toBe(200)
+      expect(body.currency).toBe('RUB')
+      expect(body.generatedAt).toBe(NOW)
+      expect(body.period).toEqual(
+        expect.objectContaining({ from: expect.any(String), to: expect.any(String) }),
+      )
+      expect(body.comparison).toEqual(
+        expect.objectContaining({ from: expect.any(String), to: expect.any(String) }),
+      )
+      expect(body.metrics.map((metric) => metric.key)).toEqual([
+        'ad_spend',
+        'cost_per_lead',
+        'cac',
+        'romi',
+      ])
+      expect(
+        body.metrics.every(
+          (metric) => 'provenance' in metric && 'calculationVersion' in metric,
+        ),
+      ).toBe(true)
+      expect(Array.isArray(body.campaigns)).toBe(true)
+      expect(JSON.stringify(body)).not.toContain('credentials')
+      expect(JSON.stringify(body)).not.toContain('rawPayload')
+    },
+  )
 })
