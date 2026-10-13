@@ -226,7 +226,7 @@ async function setup(oauth?: OAuthRuntimeConfig) {
       },
     },
   })
-  const user = await (email: string) => {
+  const user = async (email: string) => {
     const reg = await api.app.request('/v1/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
