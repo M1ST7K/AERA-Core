@@ -16,6 +16,12 @@ export type GoogleAnalyticsDiscoveryDto = {
   properties: GoogleAnalyticsPropertyDto[]
 }
 
+/** Desktop browser handoff status. Authorization codes and OAuth credentials never leave the API. */
+export type GoogleAnalyticsOAuthStatusDto =
+  | { status: 'pending' }
+  | { status: 'ready'; discovery: GoogleAnalyticsDiscoveryDto }
+  | { status: 'error'; code: string }
+
 export type GoogleAnalyticsSelectRequestDto = {
   selectionId: string
   propertyId: string
