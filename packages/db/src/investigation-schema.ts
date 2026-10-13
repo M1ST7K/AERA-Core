@@ -169,12 +169,19 @@ export const investigationEvidenceSnapshots = pgTable(
     investigationId: text('investigation_id').notNull(),
     attachmentId: text('attachment_id').notNull(),
     evidenceId: text('evidence_id').notNull(),
+    position: integer('position').notNull(),
     evidenceSnapshot: jsonb('evidence_snapshot').notNull(),
   },
   (table) => [
     primaryKey({
       columns: [table.workspaceId, table.investigationId, table.attachmentId, table.evidenceId],
     }),
+    uniqueIndex('investigation_evidence_snapshots_attachment_position_uq').on(
+      table.workspaceId,
+      table.investigationId,
+      table.attachmentId,
+      table.position,
+    ),
     foreignKey({
       columns: [table.workspaceId, table.investigationId, table.attachmentId],
       foreignColumns: [
@@ -184,6 +191,7 @@ export const investigationEvidenceSnapshots = pgTable(
       ],
       name: 'investigation_evidence_snapshots_attachment_fk',
     }).onDelete('cascade'),
+    check('investigation_evidence_snapshots_position_nonnegative', sql`${table.position} >= 0`),
   ],
 )
 

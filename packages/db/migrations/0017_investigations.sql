@@ -108,9 +108,13 @@ CREATE TABLE "investigation_evidence_snapshots" (
   "investigation_id" text NOT NULL,
   "attachment_id" text NOT NULL,
   "evidence_id" text NOT NULL,
+  "position" integer NOT NULL,
   "evidence_snapshot" jsonb NOT NULL,
   CONSTRAINT "investigation_evidence_snapshots_pk"
     PRIMARY KEY ("workspace_id", "investigation_id", "attachment_id", "evidence_id"),
+  CONSTRAINT "investigation_evidence_snapshots_attachment_position_uq"
+    UNIQUE("workspace_id", "investigation_id", "attachment_id", "position"),
+  CONSTRAINT "investigation_evidence_snapshots_position_nonnegative" CHECK ("position" >= 0),
   CONSTRAINT "investigation_evidence_snapshots_attachment_fk"
     FOREIGN KEY ("workspace_id", "investigation_id", "attachment_id")
     REFERENCES "public"."investigation_signal_attachments"("workspace_id", "investigation_id", "id") ON DELETE cascade
