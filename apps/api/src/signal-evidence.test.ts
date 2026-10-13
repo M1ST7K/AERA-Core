@@ -27,10 +27,7 @@ function metric(key: string, value: number, trust = 'VERIFIED') {
   }
 }
 
-function insight(
-  type: Insight['type'],
-  options: Partial<Insight> = {},
-): Insight {
+function insight(type: Insight['type'], options: Partial<Insight> = {}): Insight {
   return {
     id: `${type}:${PERIOD.from}`,
     type,
@@ -169,14 +166,8 @@ function fixture(revenue = 10_000): WorkspaceAnalysis {
       unmatchedPaymentCount: 8,
       resolution: {
         conflicts: [
-          {
-            concept: 'outcome_state',
-            canonicalEntityId: 'oc-1',
-          },
-          {
-            concept: 'outcome_state',
-            canonicalEntityId: 'oc-2',
-          },
+          { concept: 'outcome_state', canonicalEntityId: 'oc-1' },
+          { concept: 'outcome_state', canonicalEntityId: 'oc-2' },
         ],
         outcomes: [
           { cluster: { id: 'oc-1', occurredAt: '2026-10-10T00:00:00.000Z' } },
@@ -220,12 +211,18 @@ function fixture(revenue = 10_000): WorkspaceAnalysis {
 }
 
 describe('content-addressed Signal evidence', () => {
-  it('canonicalizes object and set-like array order before hashing', () => {
+  it('canonicalizes object-key order while preserving array order', () => {
     const a = { b: [{ z: 2 }, { a: 1 }], a: { y: 2, x: 1 } }
-    const b = { a: { x: 1, y: 2 }, b: [{ a: 1 }, { z: 2 }] }
+    const same = { a: { x: 1, y: 2 }, b: [{ z: 2 }, { a: 1 }] }
+    const reordered = { a: { x: 1, y: 2 }, b: [{ a: 1 }, { z: 2 }] }
 
-    expect(canonicalEvidenceJson(a)).toBe(canonicalEvidenceJson(b))
-    expect(contentAddressedEvidenceId('ws-1', a)).toBe(contentAddressedEvidenceId('ws-1', b))
+    expect(canonicalEvidenceJson(a)).toBe(canonicalEvidenceJson(same))
+    expect(contentAddressedEvidenceId('ws-1', a)).toBe(
+      contentAddressedEvidenceId('ws-1', same),
+    )
+    expect(contentAddressedEvidenceId('ws-1', a)).not.toBe(
+      contentAddressedEvidenceId('ws-1', reordered),
+    )
     expect(contentAddressedEvidenceId('ws-1', a)).not.toBe(
       contentAddressedEvidenceId('ws-1', { ...a, a: { x: 1, y: 3 } }),
     )
@@ -256,6 +253,28 @@ describe('content-addressed Signal evidence', () => {
     expect(metricId(before)).toBeTruthy()
     expect(metricId(after)).toBeTruthy()
     expect(metricId(before)).not.toBe(metricId(after))
+  })
+
+  it('fails closed for an unknown future Signal type', () => {
+    const analysis = fixture()
+    analysis.insights = [
+      {
+        ...insight('REVENUE_DROP'),
+        id: `FUTURE_RULE:${PERIOD.from}`,
+        type: 'FUTURE_RULE',
+        evidence: [{ metricKey: 'verified_paid_revenue', current: 1, comparison: 2, unit: 'money' }],
+      } as unknown as Insight,
+    ]
+
+    const bundle = buildSignalEvidenceBundle('ws-1', analysis, GENERATED_AT)
+
+    expect(bundle.signals).toHaveLength(1)
+    expect(bundle.signals[0]).toMatchObject({
+      type: 'FUTURE_RULE',
+      evidenceState: 'unavailable',
+      evidenceRefs: [],
+    })
+    expect(bundle.evidence).toEqual([])
   })
 
   it('never leaks workspace scope through the opaque evidence id payload', () => {

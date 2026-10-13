@@ -25,10 +25,7 @@ type CanonicalJson = JsonPrimitive | CanonicalJson[] | { [key: string]: Canonica
 function canonicalize(value: unknown): CanonicalJson {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number') return Number.isFinite(value) ? value : String(value)
-  if (Array.isArray(value)) {
-    const items = value.map(canonicalize)
-    return items.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
-  }
+  if (Array.isArray(value)) return value.map(canonicalize)
   if (typeof value === 'object') {
     const result: Record<string, CanonicalJson> = {}
     for (const key of Object.keys(value as Record<string, unknown>).sort()) {
@@ -40,7 +37,7 @@ function canonicalize(value: unknown): CanonicalJson {
   return String(value)
 }
 
-/** Canonical JSON for evidence ids. Evidence arrays are sets in the V2.1 contracts. */
+/** Canonical JSON for evidence ids. Object keys are normalized; array order is preserved. */
 export function canonicalEvidenceJson(value: unknown): string {
   return JSON.stringify(canonicalize(value))
 }
