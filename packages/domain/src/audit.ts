@@ -1,3 +1,5 @@
+import type { ErrorCode } from './errors'
+
 export const AUDIT_ACTIONS = [
   'login',
   'logout',
@@ -12,6 +14,9 @@ export const AUDIT_ACTIONS = [
   'role_changed',
   'workspace_changed',
   'reprocess_requested',
+  'investigation_created',
+  'investigation_changed',
+  'investigation_timeline_appended',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 
