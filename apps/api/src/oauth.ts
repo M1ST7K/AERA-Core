@@ -11,6 +11,7 @@ import {
 import {
   compileOAuthPreset,
   CONNECTION_CATEGORY,
+  listGoogleAnalyticsProperties,
   PresetError,
   presetById,
   type ApiPreset,
@@ -54,7 +55,6 @@ import {
 } from '@aera/integration-runtime'
 import type { Context, Hono } from 'hono'
 import { createAmoSource, type AmoRouteDeps } from './amocrm'
-import { listGoogleAnalyticsProperties } from './google-analytics'
 import { HttpError, jsonObject, type Env } from './http'
 import { RateLimiter } from './rate-limit'
 import { activateRestSource, assertDraftValid, type SourceRouteDeps } from './sources'
@@ -75,6 +75,7 @@ export const OAUTH_STATE_TTL_MS = 10 * 60_000
 export const GOOGLE_ANALYTICS_SELECTION_TTL_MS = 10 * 60_000
 const GOOGLE_ANALYTICS_PROVIDER = 'google-analytics' as const
 const MAX_PENDING_GOOGLE_ANALYTICS_SELECTIONS = 1_000
+const MAX_PENDING_GOOGLE_ANALYTICS_DISCOVERIES = 1_000
 /** The catalog preset whose template an OAuth-connected Bitrix24 portal runs on. */
 const BITRIX24_PRESET = 'bitrix24'
 /** Providers with their own consent and exchange; every other one uses the generic flow. */
@@ -180,12 +181,14 @@ type PendingGoogleAnalyticsSelection = {
   expiresAt: number
 }
 
+type StoredGoogleAnalyticsSelection = PendingGoogleAnalyticsSelection & { claimed: boolean }
+
 /**
  * Short-lived server-only bridge between Google OAuth and property selection. The browser gets
  * only the opaque random id and safe property descriptors, never OAuth credentials.
  */
 export class PendingGoogleAnalyticsSelections {
-  private readonly grants = new Map<string, PendingGoogleAnalyticsSelection>()
+  private readonly grants = new Map<string, StoredGoogleAnalyticsSelection>()
 
   private prune(now: Date) {
     const at = now.getTime()
@@ -201,7 +204,7 @@ export class PendingGoogleAnalyticsSelections {
       throw new HttpError(503, 'OAUTH_SELECTION_CAPACITY', 'errors.generic')
     const selectionId = randomBytes(24).toString('base64url')
     const expiresAt = now.getTime() + GOOGLE_ANALYTICS_SELECTION_TTL_MS
-    this.grants.set(selectionId, { ...grant, expiresAt })
+    this.grants.set(selectionId, { ...grant, expiresAt, claimed: false })
     return { selectionId, expiresAt: new Date(expiresAt).toISOString() }
   }
 
@@ -211,17 +214,105 @@ export class PendingGoogleAnalyticsSelections {
     return grant && safeEqual(grant.userId, userId) ? grant : null
   }
 
-  consume(
+  claim(
     selectionId: string,
     userId: string,
     propertyId: string,
     now: Date,
   ): PendingGoogleAnalyticsSelection | null {
-    const grant = this.peek(selectionId, userId, now)
-    if (!grant || !grant.properties.some((property) => property.propertyId === propertyId))
+    this.prune(now)
+    const grant = this.grants.get(selectionId)
+    if (
+      !grant ||
+      grant.claimed ||
+      !safeEqual(grant.userId, userId) ||
+      !grant.properties.some((property) => property.propertyId === propertyId)
+    )
       return null
-    this.grants.delete(selectionId)
+    grant.claimed = true
     return grant
+  }
+
+  release(selectionId: string, userId: string, now: Date): boolean {
+    this.prune(now)
+    const grant = this.grants.get(selectionId)
+    if (!grant || !safeEqual(grant.userId, userId) || !grant.claimed) return false
+    grant.claimed = false
+    return true
+  }
+
+  finalize(selectionId: string, userId: string, now: Date): boolean {
+    this.prune(now)
+    const grant = this.grants.get(selectionId)
+    if (!grant || !safeEqual(grant.userId, userId) || !grant.claimed) return false
+    this.grants.delete(selectionId)
+    return true
+  }
+}
+
+type PendingGoogleAnalyticsDiscovery = {
+  workspaceId: string
+  userId: string
+  expiresAt: number
+  tokens?: OAuthTokens
+  ready?: GoogleAnalyticsDiscoveryDto
+  flight?: Promise<GoogleAnalyticsDiscoveryDto>
+}
+
+/**
+ * Retry-safe server-only staging for the one-time authorization-code exchange. Once exchange
+ * succeeds, tokens are retained until property discovery succeeds, so a transient Admin API
+ * failure never requires the authorization code to be exchanged again.
+ */
+class PendingGoogleAnalyticsDiscoveries {
+  private readonly stages = new Map<string, PendingGoogleAnalyticsDiscovery>()
+
+  private prune(now: Date) {
+    const at = now.getTime()
+    for (const [nonce, stage] of this.stages) if (stage.expiresAt <= at) this.stages.delete(nonce)
+  }
+
+  async run(
+    nonce: string,
+    binding: { workspaceId: string; userId: string; expiresAt: number },
+    now: Date,
+    worker: (
+      tokens: OAuthTokens | undefined,
+      stageTokens: (tokens: OAuthTokens) => void,
+    ) => Promise<GoogleAnalyticsDiscoveryDto>,
+  ): Promise<GoogleAnalyticsDiscoveryDto> {
+    this.prune(now)
+    let stage = this.stages.get(nonce)
+    if (!stage) {
+      if (this.stages.size >= MAX_PENDING_GOOGLE_ANALYTICS_DISCOVERIES)
+        throw new HttpError(503, 'OAUTH_DISCOVERY_CAPACITY', 'errors.generic')
+      stage = { ...binding }
+      this.stages.set(nonce, stage)
+    } else if (
+      !safeEqual(stage.workspaceId, binding.workspaceId) ||
+      !safeEqual(stage.userId, binding.userId) ||
+      stage.expiresAt !== binding.expiresAt
+    ) {
+      throw invalidState()
+    }
+
+    if (stage.ready) return stage.ready
+    if (stage.flight) return stage.flight
+
+    const current = stage
+    const flight = worker(current.tokens, (tokens) => {
+      current.tokens = tokens
+    })
+      .then((discovery) => {
+        current.ready = discovery
+        current.expiresAt = Math.max(current.expiresAt, Date.parse(discovery.expiresAt))
+        return discovery
+      })
+      .finally(() => {
+        current.flight = undefined
+      })
+    current.flight = flight
+    return flight
   }
 }
 
@@ -283,10 +374,17 @@ async function authorizedWorkspace(deps: OAuthRouteDeps, userId: string, workspa
   return repo
 }
 
+function googleAnalyticsDisplayName(property: GoogleAnalyticsPropertyDto): string {
+  const suffix = ` · ${property.propertyId}`
+  const prefix = `GA4 · ${property.propertyName}`
+  return `${prefix.slice(0, Math.max(1, 80 - suffix.length))}${suffix}`
+}
+
 export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const limiter = new RateLimiter(deps.now, 30, 60_000)
   const used = new UsedNonces()
   const googleSelections = new PendingGoogleAnalyticsSelections()
+  const googleDiscoveries = new PendingGoogleAnalyticsDiscoveries()
   const clientFor = (provider: OAuthProviderId) =>
     deps.oauth?.stateSecret ? deps.oauth.clients[provider] : undefined
 
@@ -392,40 +490,57 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     )
       throw invalidState()
     await authorizedWorkspace(deps, userId, state.w)
-    if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
 
-    const tokens = await exchangeGenericTokens(deps, client, code)
-    let properties: GoogleAnalyticsPropertyDto[]
-    try {
-      properties = await listGoogleAnalyticsProperties({
-        accessToken: tokens.accessToken,
-        policy: deps.restEgress,
-        ...(deps.restTransport ? { transport: deps.restTransport } : {}),
-      })
-    } catch {
-      throw new HttpError(502, 'GOOGLE_ANALYTICS_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
-    }
-    if (properties.length === 0)
-      throw new HttpError(422, 'GOOGLE_ANALYTICS_NO_PROPERTIES', 'errors.validation', {
-        propertyId: 'NOT_FOUND',
-      })
-
-    const selection = googleSelections.create(
-      {
-        workspaceId: state.w,
-        userId,
-        values: state.vals ?? {},
-        credentials: oauthCredentials(tokens),
-        properties,
-      },
+    const discovery = await googleDiscoveries.run(
+      state.n,
+      { workspaceId: state.w, userId, expiresAt: state.exp },
       deps.now(),
+      async (stagedTokens, stageTokens) => {
+        let tokens = stagedTokens
+        if (!tokens) {
+          tokens = await exchangeGenericTokens(deps, client, code)
+          if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
+          stageTokens(tokens)
+        }
+
+        let properties: GoogleAnalyticsPropertyDto[]
+        try {
+          properties = await listGoogleAnalyticsProperties({
+            accessToken: tokens.accessToken,
+            policy: deps.restEgress,
+            ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+          })
+        } catch {
+          throw new HttpError(
+            502,
+            'GOOGLE_ANALYTICS_DISCOVERY_FAILED',
+            'errors.oauthExchangeFailed',
+          )
+        }
+        if (properties.length === 0)
+          throw new HttpError(422, 'GOOGLE_ANALYTICS_NO_PROPERTIES', 'errors.validation', {
+            propertyId: 'NOT_FOUND',
+          })
+
+        const selection = googleSelections.create(
+          {
+            workspaceId: state.w,
+            userId,
+            values: state.vals ?? {},
+            credentials: oauthCredentials(tokens),
+            properties,
+          },
+          deps.now(),
+        )
+        return {
+          workspaceId: state.w,
+          selectionId: selection.selectionId,
+          expiresAt: selection.expiresAt,
+          properties,
+        }
+      },
     )
-    return c.json<GoogleAnalyticsDiscoveryDto>({
-      workspaceId: state.w,
-      selectionId: selection.selectionId,
-      expiresAt: selection.expiresAt,
-      properties,
-    })
+    return c.json<GoogleAnalyticsDiscoveryDto>(discovery)
   })
 
   app.post('/sources/oauth/google-analytics/select', async (c) => {
@@ -438,17 +553,36 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const pending = googleSelections.peek(selectionId, userId, deps.now())
     if (!pending) throw invalidSelection()
     const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
-    const grant = googleSelections.consume(selectionId, userId, propertyId, deps.now())
+    const grant = googleSelections.claim(selectionId, userId, propertyId, deps.now())
     if (!grant) throw invalidSelection()
+    const property = grant.properties.find((candidate) => candidate.propertyId === propertyId)
+    if (!property) {
+      googleSelections.release(selectionId, userId, deps.now())
+      throw invalidSelection()
+    }
 
-    const activated = await activateGenericPreset(
+    let prepared: Awaited<ReturnType<typeof prepareGenericPreset>>
+    try {
+      prepared = await prepareGenericPreset(
+        deps,
+        GOOGLE_ANALYTICS_PROVIDER,
+        grant.credentials,
+        { ...grant.values, propertyId },
+      )
+    } catch (error) {
+      googleSelections.release(selectionId, userId, deps.now())
+      throw error
+    }
+
+    const activated = await activatePreparedGenericPreset(
       repo,
       deps,
-      GOOGLE_ANALYTICS_PROVIDER,
       grant.credentials,
-      { ...grant.values, propertyId },
       userId,
+      prepared,
+      googleAnalyticsDisplayName(property),
     )
+    googleSelections.finalize(selectionId, userId, deps.now())
     return c.json<GoogleAnalyticsSelectedDto>(
       {
         workspaceId: grant.workspaceId,
@@ -572,14 +706,12 @@ async function exchangeGenericTokens(
   }
 }
 
-async function activateGenericPreset(
-  repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
+async function prepareGenericPreset(
   deps: OAuthRouteDeps,
   provider: OAuthProviderId,
   credentials: Record<string, string>,
   values: Record<string, string>,
-  actorId: string,
-): Promise<ActivatedSourceDto> {
+) {
   const preset = oauthPreset(provider)
   if (!preset) throw exchangeFailed()
   const compiled = (() => {
@@ -613,15 +745,38 @@ async function activateGenericPreset(
     },
   ).catch(sourceError)
   assertDraftValid(draft)
+  return { preset, draft }
+}
+
+async function activatePreparedGenericPreset(
+  repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
+  deps: OAuthRouteDeps,
+  credentials: Record<string, string>,
+  actorId: string,
+  prepared: Awaited<ReturnType<typeof prepareGenericPreset>>,
+  displayName = prepared.preset.name,
+): Promise<ActivatedSourceDto> {
   return activateRestSource(repo, deps, {
-    draft,
+    draft: prepared.draft,
     secrets: {},
     credentials,
-    displayName: preset.name,
+    displayName,
     links: [],
     actorId,
-    category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
+    category: CONNECTION_CATEGORY[prepared.preset.category] as ConnectionCategory,
   })
+}
+
+async function activateGenericPreset(
+  repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
+  deps: OAuthRouteDeps,
+  provider: OAuthProviderId,
+  credentials: Record<string, string>,
+  values: Record<string, string>,
+  actorId: string,
+): Promise<ActivatedSourceDto> {
+  const prepared = await prepareGenericPreset(deps, provider, credentials, values)
+  return activatePreparedGenericPreset(repo, deps, credentials, actorId, prepared)
 }
 
 /**
