@@ -2,6 +2,8 @@
 
 Status: **runtime/current-main map**, not the target Blueprint.
 
+Target product architecture after the commercial-authority reconciliation is specified separately in [`docs/product/AERA_BLUEPRINT_V2.md`](../product/AERA_BLUEPRINT_V2.md). This dated file remains a historical/current-main snapshot and is intentionally not rewritten to make unmerged or undeployed stages look production-confirmed.
+
 Current functional Core production runtime after Stage 2A: `123ea488e25c02b8a20752d31f75ac5ea27188c1`.
 
 Current `main` may be ahead by documentation-only or unreleased commits. Production state is established by deployed runtime SHA + database/smoke evidence, not by branch position.
