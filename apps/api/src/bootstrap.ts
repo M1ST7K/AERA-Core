@@ -40,10 +40,11 @@ import {
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
 import type { OAuthRuntimeConfig } from './oauth'
-import { requireProductAccess } from './product-access'
+import { requireIntegrationProductAccess, requireProductAccess } from './product-access'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
+import { registerTelegramProductAccessGuards } from './telegram-product-access'
 import { YooKassaClient, type YooKassaConfig } from './yookassa'
 
 export type BootstrapOptions = {
@@ -166,6 +167,11 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       getTrialGrantForGrantee: async () => undefined,
     } satisfies OnboardingReader)
 
+  const productAuthority = {
+    billing: billingReader,
+    onboarding: onboardingReader,
+    now,
+  }
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
     drain = drain
@@ -219,6 +225,19 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   if (options.telegram) {
     const telegramStore = new MemoryTelegramStore()
     registerTelegramExperience(app, options.telegram, telegramStore)
+    registerTelegramProductAccessGuards(app, {
+      auth,
+      tenantStore: runtime.store,
+      telegramStore,
+      config: options.telegram,
+      now,
+      requireProductRead: async (workspaceId) => {
+        await requireProductAccess(workspaceId, 'read', productAuthority)
+      },
+      requireIntegrationWrite: async (workspaceId) => {
+        await requireIntegrationProductAccess(workspaceId, 'write', productAuthority)
+      },
+    })
     registerTelegramRoutes(app, {
       runtime,
       auth,
@@ -319,6 +338,11 @@ export async function bootstrapProductionApi(
   )
   const onboardingReader = options.onboardingReader ?? new DrizzleOnboardingReader(pg.db)
   const billingReader = options.billingReader ?? new DrizzleBillingReader(pg.db)
+  const productAuthority = {
+    billing: billingReader,
+    onboarding: onboardingReader,
+    now,
+  }
   const app = createApp({
     runtime,
     auth,
@@ -356,6 +380,19 @@ export async function bootstrapProductionApi(
   if (options.telegram) {
     const telegramStore = new DrizzleTelegramStore(pg.db)
     registerTelegramExperience(app, options.telegram, telegramStore)
+    registerTelegramProductAccessGuards(app, {
+      auth,
+      tenantStore: runtime.store,
+      telegramStore,
+      config: options.telegram,
+      now,
+      requireProductRead: async (workspaceId) => {
+        await requireProductAccess(workspaceId, 'read', productAuthority)
+      },
+      requireIntegrationWrite: async (workspaceId) => {
+        await requireIntegrationProductAccess(workspaceId, 'write', productAuthority)
+      },
+    })
     registerTelegramRoutes(app, { runtime, auth, telegramStore, config: options.telegram, now })
     stopTelegramNotifications = startTelegramNotificationScheduler({
       tenantStore: runtime.store,
@@ -363,11 +400,7 @@ export async function bootstrapProductionApi(
       deliveryStore: new DrizzleTelegramDeliveryStore(pg.db),
       config: options.telegram,
       requireProductRead: async (workspaceId) => {
-        await requireProductAccess(workspaceId, 'read', {
-          billing: billingReader,
-          onboarding: onboardingReader,
-          now,
-        })
+        await requireProductAccess(workspaceId, 'read', productAuthority)
       },
       now,
     })
