@@ -20,5 +20,6 @@
 - [ADR-018: Ad spend as auxiliary data and a general OAuth provider registry](ADR-018-ad-spend-and-oauth-providers.md)
 - [ADR-019: External ingestion is durably quarantined while product writes are blocked](ADR-019-external-ingestion-suspension.md)
 - [ADR-020: Durable Investigations use explicit collaboration RBAC and immutable evidence snapshots](ADR-020-durable-investigations.md)
+- [ADR-021: Ask AERA uses separate AI authority, bounded safe evidence and validated citations](ADR-021-ask-aera-authority-privacy-metering.md)
 
 Every major deviation from the blueprint requires a new ADR.
