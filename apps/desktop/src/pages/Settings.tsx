@@ -107,57 +107,59 @@ export function SettingsPage() {
         </dl>
       </Card>
 
-      <Card className="settings-card" title={t('settings.commercialTitle')}>
-        {entitlements.isPending ? (
-          <p className="aera-muted note">{t('app.loading')}</p>
-        ) : entitlements.isError || !effectiveAccess ? (
-          <p className="form-error" role="alert">
-            {t('settings.commercialUnavailable')}
-          </p>
-        ) : (
-          <dl className="settings-facts">
-            <div>
-              <dt>{t('settings.accessLabel')}</dt>
-              <dd>{t(accessModeMessageKey(effectiveAccess.mode))}</dd>
-            </div>
-            <div>
-              <dt>{t('settings.accessSourceLabel')}</dt>
-              <dd>{t(accessSourceMessageKey(effectiveAccess.source))}</dd>
-            </div>
-            <div>
-              <dt>{t('settings.billingStatus')}</dt>
-              <dd>{t(subscriptionStatusMessageKey(effectiveAccess.subscriptionStatus))}</dd>
-            </div>
-            <div>
-              <dt>{t('settings.accessUntil')}</dt>
-              <dd>{accessUntil ?? t('value.unknown')}</dd>
-            </div>
-          </dl>
-        )}
+      {!workspace.isDemo && (
+        <Card className="settings-card" title={t('settings.commercialTitle')}>
+          {entitlements.isPending ? (
+            <p className="aera-muted note">{t('app.loading')}</p>
+          ) : entitlements.isError || !effectiveAccess ? (
+            <p className="form-error" role="alert">
+              {t('settings.commercialUnavailable')}
+            </p>
+          ) : (
+            <dl className="settings-facts">
+              <div>
+                <dt>{t('settings.accessLabel')}</dt>
+                <dd>{t(accessModeMessageKey(effectiveAccess.mode))}</dd>
+              </div>
+              <div>
+                <dt>{t('settings.accessSourceLabel')}</dt>
+                <dd>{t(accessSourceMessageKey(effectiveAccess.source))}</dd>
+              </div>
+              <div>
+                <dt>{t('settings.billingStatus')}</dt>
+                <dd>{t(subscriptionStatusMessageKey(effectiveAccess.subscriptionStatus))}</dd>
+              </div>
+              <div>
+                <dt>{t('settings.accessUntil')}</dt>
+                <dd>{accessUntil ?? t('value.unknown')}</dd>
+              </div>
+            </dl>
+          )}
 
-        {canManageBilling && !workspace.isDemo && (
-          <div className="settings-commercial-owner">
-            {billing.isPending ? (
-              <p className="aera-muted note">{t('app.loading')}</p>
-            ) : billing.isError || !billing.data ? (
-              <p className="form-error" role="alert">
-                {t('settings.billingUnavailable')}
-              </p>
-            ) : (
-              <dl className="settings-facts">
-                <div>
-                  <dt>{t('settings.billingPlan')}</dt>
-                  <dd>{billing.data.subscription?.plan?.name ?? t('settings.billingNoPlan')}</dd>
-                </div>
-                <div>
-                  <dt>{t('settings.billingPeriodEnd')}</dt>
-                  <dd>{paidUntil ?? t('value.unknown')}</dd>
-                </div>
-              </dl>
-            )}
-          </div>
-        )}
-      </Card>
+          {canManageBilling && (
+            <div className="settings-commercial-owner">
+              {billing.isPending ? (
+                <p className="aera-muted note">{t('app.loading')}</p>
+              ) : billing.isError || !billing.data ? (
+                <p className="form-error" role="alert">
+                  {t('settings.billingUnavailable')}
+                </p>
+              ) : (
+                <dl className="settings-facts">
+                  <div>
+                    <dt>{t('settings.billingPlan')}</dt>
+                    <dd>{billing.data.subscription?.plan?.name ?? t('settings.billingNoPlan')}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('settings.billingPeriodEnd')}</dt>
+                    <dd>{paidUntil ?? t('value.unknown')}</dd>
+                  </div>
+                </dl>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
 
       {!workspace.isDemo && (
         <Card className="settings-card" title={t('settings.sourcePlanningTitle')}>

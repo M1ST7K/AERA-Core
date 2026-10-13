@@ -33,6 +33,7 @@ export function useWorkspaceEntitlements() {
   return useQuery({
     queryKey: ['workspace-entitlements', workspace.id],
     queryFn: () => api.workspaceEntitlements(workspace.id),
+    enabled: !workspace.isDemo,
     staleTime: 30_000,
   })
 }
