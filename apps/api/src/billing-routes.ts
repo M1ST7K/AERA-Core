@@ -1,10 +1,20 @@
 import type { AuthService } from '@aera/auth'
+import type { BillingCenterDto } from '@aera/contracts/billing'
 import {
+  BillingCenterReaderError,
   BillingLifecycleStoreError,
   BillingStoreError,
+  type DrizzleBillingCenterReader,
   type DrizzleBillingLifecycleStore,
 } from '@aera/db'
-import { PLAN_CODES, workspaceRoleHasPermission, type PlanCode } from '@aera/domain'
+import {
+  PLAN_CODES,
+  resolveEffectiveAccess,
+  workspaceRoleHasPermission,
+  type OnboardingReader,
+  type PlanCode,
+  type SubscriptionStatus,
+} from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { BillingWebhookInputError, type BillingPaymentService } from './billing-payments'
@@ -16,17 +26,57 @@ export type BillingLifecycleStore = Pick<
   'scheduleCancellation' | 'resumeCancellation'
 >
 
+export type BillingCenterReader = Pick<DrizzleBillingCenterReader, 'getWorkspaceBillingCenter'>
+
 export type BillingRouteDeps = {
   auth: AuthService
   store: TenantStore
   billing?: BillingPaymentService
   lifecycle?: BillingLifecycleStore
+  center?: BillingCenterReader
+  onboarding?: Pick<OnboardingReader, 'getTrialGrantForWorkspace'>
   now?: () => Date
+}
+
+const MUTABLE_PAID_STATUSES = new Set<SubscriptionStatus>(['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD'])
+
+function parsedFuture(value: string | null, at: Date): boolean {
+  if (!value) return false
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) && parsed > at.getTime()
+}
+
+function paidPeriodEnded(status: SubscriptionStatus, value: string | null, at: Date): boolean {
+  if (!MUTABLE_PAID_STATUSES.has(status) || !value) return false
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) && parsed <= at.getTime()
+}
+
+function billingActions(
+  center: Awaited<ReturnType<BillingCenterReader['getWorkspaceBillingCenter']>>,
+  at: Date,
+): BillingCenterDto['actions'] {
+  const subscription = center.subscription
+  const mutablePaid = subscription ? MUTABLE_PAID_STATUSES.has(subscription.status) : false
+  const livePaidPeriod =
+    subscription !== null && mutablePaid && parsedFuture(subscription.currentPeriodEnd, at)
+  const canRecoverExpiredPaid =
+    subscription !== null && paidPeriodEnded(subscription.status, subscription.currentPeriodEnd, at)
+  const checkoutStateAllows =
+    subscription === null || !mutablePaid || canRecoverExpiredPaid
+
+  return {
+    canCheckout: center.catalog.plans.length > 0 && !center.openCheckout && checkoutStateAllows,
+    canCancel: Boolean(livePaidPeriod && subscription && !subscription.cancelAtPeriodEnd),
+    canResume: Boolean(livePaidPeriod && subscription?.cancelAtPeriodEnd),
+  }
 }
 
 function billingError(error: unknown): never {
   if (error instanceof BillingWebhookInputError)
     throw new HttpError(400, 'INVALID_PAYMENT_WEBHOOK', 'errors.billing.webhook')
+  if (error instanceof BillingCenterReaderError)
+    throw new HttpError(503, 'BILLING_CENTER_UNAVAILABLE', 'errors.billing.unavailable')
   if (error instanceof BillingLifecycleStoreError) {
     if (error.code === 'SUBSCRIPTION_NOT_FOUND')
       throw new HttpError(404, error.code, `errors.billing.${error.code}`)
@@ -65,6 +115,44 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
   }
+
+  app.get('/workspaces/:workspaceId/billing', async (c) => {
+    await requireBillingManager(c)
+    if (!deps.center || !deps.onboarding)
+      throw new HttpError(503, 'BILLING_CENTER_UNAVAILABLE', 'errors.billing.unavailable')
+
+    const workspaceId = c.req.param('workspaceId')
+    const at = now()
+    try {
+      const center = await deps.center.getWorkspaceBillingCenter(workspaceId, at)
+      const trialGrant = await deps.onboarding.getTrialGrantForWorkspace(workspaceId)
+      const effectiveAccess = resolveEffectiveAccess({
+        ...(center.subscription
+          ? {
+              subscription: {
+                workspaceId,
+                status: center.subscription.status,
+                currentPeriodEnd: center.subscription.currentPeriodEnd,
+              },
+            }
+          : {}),
+        ...(trialGrant ? { trialGrant } : {}),
+        now: at,
+      })
+
+      return c.json<BillingCenterDto>({
+        workspaceId,
+        effectiveAccess,
+        subscription: center.subscription,
+        catalog: center.catalog,
+        openCheckout: center.openCheckout,
+        latestPayment: center.latestPayment,
+        actions: billingActions(center, at),
+      })
+    } catch (error) {
+      billingError(error)
+    }
+  })
 
   app.post('/workspaces/:workspaceId/billing/checkout', async (c) => {
     await requireBillingManager(c)
