@@ -1,5 +1,6 @@
 import { catalogSummary } from './compile'
 import { GLOBAL_PRESETS } from './global'
+import { GOOGLE_ANALYTICS_SETUP_NOTES } from './google-analytics'
 import { GLOBAL_INTEGRATOR_PRESETS, RU_INTEGRATOR_PRESETS } from './integrators'
 import { DEPLOYABLE_REQUIRED_PRESETS } from './required-runtime'
 import { RU_PRESETS } from './ru'
@@ -11,12 +12,16 @@ export * from './google-analytics'
 export * from './required-integrations'
 export * from './required-runtime'
 
+const globalPresets: readonly Preset[] = GLOBAL_PRESETS.map((preset) =>
+  preset.id === 'google-analytics' ? { ...preset, notes: GOOGLE_ANALYTICS_SETUP_NOTES } : preset,
+)
+
 /** The full catalog, in display order. */
 export const PRESETS: readonly Preset[] = [
   ...RU_PRESETS,
   ...DEPLOYABLE_REQUIRED_PRESETS,
   ...RU_INTEGRATOR_PRESETS,
-  ...GLOBAL_PRESETS,
+  ...globalPresets,
   ...GLOBAL_INTEGRATOR_PRESETS,
 ]
 
