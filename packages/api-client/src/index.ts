@@ -22,6 +22,11 @@ import type {
   MappingImpactDto,
   MappingUpdatedDto,
   MeDto,
+  OAuthCompleteRequestDto,
+  OAuthProviderIdDto,
+  OAuthProvidersDto,
+  OAuthStartDto,
+  OAuthStartRequestDto,
   RegisterDto,
   RestDraftDto,
   RestSampleRequestDto,
@@ -39,6 +44,11 @@ import type {
   WorkspaceSummaryDto,
 } from '@aera/contracts'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
+import type {
+  GoogleAnalyticsDiscoveryDto,
+  GoogleAnalyticsSelectRequestDto,
+  GoogleAnalyticsSelectedDto,
+} from '@aera/contracts/google-analytics'
 
 export class ApiError extends Error {
   constructor(
@@ -213,6 +223,23 @@ export function createApiClient(options: ApiClientOptions) {
 
     connectorPresets: (locale: 'ru' | 'en' = 'ru') =>
       request<ConnectorPresetsDto>(`/connector-presets?locale=${locale}`),
+    oauthProviders: () => request<OAuthProvidersDto>('/oauth/providers'),
+    startOAuthSource: (
+      workspaceId: string,
+      provider: OAuthProviderIdDto,
+      body: OAuthStartRequestDto = {},
+    ) =>
+      request<OAuthStartDto>(
+        `${ws(workspaceId)}/sources/oauth/${encodeURIComponent(provider)}/start`,
+        post(body),
+      ),
+    discoverGoogleAnalytics: (body: OAuthCompleteRequestDto) =>
+      request<GoogleAnalyticsDiscoveryDto>(
+        '/sources/oauth/google-analytics/discover',
+        post(body),
+      ),
+    selectGoogleAnalytics: (body: GoogleAnalyticsSelectRequestDto) =>
+      request<GoogleAnalyticsSelectedDto>('/sources/oauth/google-analytics/select', post(body)),
     createPresetSource: (workspaceId: string, presetId: string, body: CreatePresetSourceDto) =>
       request<ActivatedPresetSourceDto>(
         `${ws(workspaceId)}/sources/presets/${encodeURIComponent(presetId)}`,
