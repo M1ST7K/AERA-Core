@@ -1,6 +1,5 @@
-import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import type { JsonResponse, SafeRequest } from '@aera/connector-rest'
+import { expect, it } from 'vitest'
 import { listGoogleAnalyticsProperties } from './google-analytics'
 
 const response = (body: unknown, status = 200): JsonResponse => ({
@@ -11,7 +10,7 @@ const response = (body: unknown, status = 200): JsonResponse => ({
   durationMs: 1,
 })
 
-test('lists, normalizes, de-duplicates and sorts GA4 properties without exposing credentials', async () => {
+it('lists, normalizes, de-duplicates and sorts GA4 properties without exposing credentials', async () => {
   const requests: SafeRequest[] = []
   const pages = [
     response({
@@ -51,7 +50,7 @@ test('lists, normalizes, de-duplicates and sorts GA4 properties without exposing
     transport,
   })
 
-  assert.deepEqual(properties, [
+  expect(properties).toEqual([
     {
       accountId: '10',
       accountName: 'Alpha account',
@@ -67,23 +66,21 @@ test('lists, normalizes, de-duplicates and sorts GA4 properties without exposing
       propertyType: 'PROPERTY_TYPE_ORDINARY',
     },
   ])
-  assert.equal(requests.length, 2)
-  assert.equal(requests[0]!.url.origin, 'https://analyticsadmin.googleapis.com')
-  assert.equal(requests[0]!.url.pathname, '/v1beta/accountSummaries')
-  assert.equal(requests[0]!.url.searchParams.get('pageSize'), '200')
-  assert.equal(requests[1]!.url.searchParams.get('pageToken'), 'next')
-  assert.equal(requests[0]!.headers.authorization, 'Bearer server-secret-access-token')
-  assert.equal(JSON.stringify(properties).includes('server-secret-access-token'), false)
+  expect(requests).toHaveLength(2)
+  expect(requests[0]!.url.origin).toBe('https://analyticsadmin.googleapis.com')
+  expect(requests[0]!.url.pathname).toBe('/v1beta/accountSummaries')
+  expect(requests[0]!.url.searchParams.get('pageSize')).toBe('200')
+  expect(requests[1]!.url.searchParams.get('pageToken')).toBe('next')
+  expect(requests[0]!.headers.authorization).toBe('Bearer server-secret-access-token')
+  expect(JSON.stringify(properties)).not.toContain('server-secret-access-token')
 })
 
-test('fails closed when Google does not return a successful discovery response', async () => {
-  await assert.rejects(
-    () =>
-      listGoogleAnalyticsProperties({
-        accessToken: 'token',
-        policy: { allowlist: [] },
-        transport: async () => response({ error: 'nope' }, 403),
-      }),
-    /GOOGLE_ANALYTICS_DISCOVERY_FAILED/,
-  )
+it('fails closed when Google does not return a successful discovery response', async () => {
+  await expect(
+    listGoogleAnalyticsProperties({
+      accessToken: 'token',
+      policy: { allowlist: [] },
+      transport: async () => response({ error: 'nope' }, 403),
+    }),
+  ).rejects.toThrow(/GOOGLE_ANALYTICS_DISCOVERY_FAILED/)
 })
