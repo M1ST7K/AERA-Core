@@ -46,6 +46,7 @@ import type {
 } from '@aera/contracts/billing'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 import type { MarketingDto } from '@aera/contracts/marketing'
+import type { SignalsDto } from '@aera/contracts/signals'
 import type { TeamDto } from '@aera/contracts/team'
 
 export class ApiError extends Error {
@@ -213,6 +214,8 @@ export function createApiClient(options: ApiClientOptions) {
       request<MarketingDto>(`${ws(workspaceId)}/marketing${query(p)}`),
     insights: (workspaceId: string, p: PeriodQuery = {}) =>
       request<InsightsDto>(`${ws(workspaceId)}/insights${query(p)}`),
+    signals: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<SignalsDto>(`${ws(workspaceId)}/signals${query(p)}`),
     dataQuality: (workspaceId: string) =>
       request<DataQualityDto>(`${ws(workspaceId)}/data-quality`),
     connections: (workspaceId: string) => request<ConnectionsDto>(`${ws(workspaceId)}/connections`),
