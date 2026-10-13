@@ -19,7 +19,11 @@ it('lists, normalizes, de-duplicates and sorts GA4 properties without exposing c
           account: 'accounts/20',
           displayName: 'Zulu account',
           propertySummaries: [
-            { property: 'properties/300', displayName: 'Store', propertyType: 'PROPERTY_TYPE_ORDINARY' },
+            {
+              property: 'properties/300',
+              displayName: 'Store',
+              propertyType: 'PROPERTY_TYPE_ORDINARY',
+            },
           ],
         },
       ],

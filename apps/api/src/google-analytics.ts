@@ -1,4 +1,9 @@
-import { safeGetJson, type EgressPolicy, type JsonResponse, type SafeRequest } from '@aera/connector-rest'
+import {
+  safeGetJson,
+  type EgressPolicy,
+  type JsonResponse,
+  type SafeRequest,
+} from '@aera/connector-rest'
 
 const ACCOUNT_SUMMARIES_URL = 'https://analyticsadmin.googleapis.com/v1beta/accountSummaries'
 const MAX_PAGES = 10
@@ -46,7 +51,11 @@ function parseProperties(body: unknown): GoogleAnalyticsProperty[] {
     if (!rawAccount || typeof rawAccount !== 'object') continue
     const account = rawAccount as AccountSummary
     const accountId = numericResourceId(account.account, 'accounts')
-    if (!accountId || typeof account.displayName !== 'string' || !Array.isArray(account.propertySummaries))
+    if (
+      !accountId ||
+      typeof account.displayName !== 'string' ||
+      !Array.isArray(account.propertySummaries)
+    )
       continue
     for (const rawProperty of account.propertySummaries) {
       if (!rawProperty || typeof rawProperty !== 'object') continue
@@ -58,7 +67,8 @@ function parseProperties(body: unknown): GoogleAnalyticsProperty[] {
         accountName: account.displayName.slice(0, 200),
         propertyId,
         propertyName: property.displayName.slice(0, 200),
-        propertyType: typeof property.propertyType === 'string' ? property.propertyType.slice(0, 64) : null,
+        propertyType:
+          typeof property.propertyType === 'string' ? property.propertyType.slice(0, 64) : null,
       })
     }
   }
@@ -99,7 +109,8 @@ export async function listGoogleAnalyticsProperties(options: {
     if (page === MAX_PAGES - 1) throw new Error('GOOGLE_ANALYTICS_DISCOVERY_TOO_LARGE')
   }
 
-  return [...found.values()].sort((a, b) =>
-    a.accountName.localeCompare(b.accountName) || a.propertyName.localeCompare(b.propertyName),
+  return [...found.values()].sort(
+    (a, b) =>
+      a.accountName.localeCompare(b.accountName) || a.propertyName.localeCompare(b.propertyName),
   )
 }
