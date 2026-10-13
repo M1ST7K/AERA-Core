@@ -60,7 +60,11 @@ simply, through OAuth applications.
 - Ad cabinets connect without using a business slot; owners see spend, cost per lead, CAC and
   ROMI, with per-campaign return only where links carry the campaign id.
 - Each OAuth application must be registered by AERA (Yandex ID with Direct API access, VK Ads
-  API access, Google Cloud with the Google Ads developer token, Google Analytics Data API).
-  Until then the providers report `configured: false`.
+  API access, Google Cloud with the Google Ads developer token). Native Google Analytics 4 also
+  requires **both** Google Analytics Data API and Google Analytics Admin API enabled in the same
+  Google Cloud project: Data API powers sync, while Admin API powers post-consent property
+  discovery. Missing either API means the GA4 provider is not production-ready even when OAuth
+  client credentials are present. Until provider prerequisites are satisfied, the provider must
+  remain operationally treated as `configured: false`.
 - Systems whose official API could not be verified, or that offer no API, are not in the
   catalog; the generic webhook entry and integration platforms remain the path for them.
