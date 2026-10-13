@@ -1,0 +1,76 @@
+name: One-shot GA4 typecheck fix
+
+on:
+  push:
+    branches:
+      - fix/ga4-post-merge-hardening-2026-10-13
+    paths:
+      - .github/workflows/one-shot-ga4-typecheck-fix.yml
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: fix/ga4-post-merge-hardening-2026-10-13
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Apply narrow TypeScript fixes
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          browser = Path('apps/api/src/google-analytics-browser.ts')
+          text = browser.read_text()
+          old_start = """    void app
+            .request('/v1/sources/oauth/google-analytics/discover', {
+          """
+          new_start = """    void Promise.resolve(
+            app.request('/v1/sources/oauth/google-analytics/discover', {
+          """
+          old_end = """        body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
+            })
+            .then(async (response) => {
+          """
+          new_end = """        body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
+            }),
+          )
+            .then(async (response) => {
+          """
+          if old_start not in text or old_end not in text:
+              raise SystemExit('expected GA4 internal request pattern not found')
+          browser.write_text(text.replace(old_start, new_start, 1).replace(old_end, new_end, 1))
+
+          contract = Path('apps/api/src/google-analytics-contract.test.ts')
+          text = contract.read_text()
+          old = "    expect(preset?.oauth).toBe(true)\n"
+          new = """    expect(preset?.method === 'api' ? preset.oauth?.client : undefined).toBe(
+              GOOGLE_ANALYTICS_PROVIDER_ID,
+            )
+          """
+          if old not in text:
+              raise SystemExit('expected GA4 preset oauth assertion not found')
+          contract.write_text(text.replace(old, new, 1))
+          PY
+          pnpm exec prettier --write \
+            apps/api/src/google-analytics-browser.ts \
+            apps/api/src/google-analytics-contract.test.ts
+          pnpm --filter @aera/api typecheck
+          git rm .github/workflows/one-shot-ga4-typecheck-fix.yml
+      - name: Commit typecheck fixes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --check
+          git commit -m "fix(ga4): satisfy typed async request and preset contract"
+          git push origin HEAD:fix/ga4-post-merge-hardening-2026-10-13
