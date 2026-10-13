@@ -255,18 +255,7 @@ export class PendingGoogleAnalyticsSelections {
     this.commit(selectionId, userId)
     return grant
   }
-  /** Immediate consume retained for store-level callers. */
-  consume(
-    selectionId: string,
-    userId: string,
-    propertyId: string,
-    now: Date,
-  ): PendingGoogleAnalyticsSelection | null {
-    const grant = this.reserve(selectionId, userId, propertyId, now)
-    if (!grant) return null
-    this.commit(selectionId, userId)
-    return grant
-  }
+
 }
 
 type PendingGoogleAnalyticsDiscovery = {
