@@ -255,7 +255,6 @@ export class PendingGoogleAnalyticsSelections {
     this.commit(selectionId, userId)
     return grant
   }
-
 }
 
 type PendingGoogleAnalyticsDiscovery = {
