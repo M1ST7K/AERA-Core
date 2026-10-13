@@ -129,6 +129,8 @@ export type OAuthProviderSpec = {
   authorizeUrl?: string
   scope?: string
   authorizeParams?: Readonly<Record<string, string>>
+  /** Server-owned callback path when this provider has a first-party API callback route. */
+  redirectPath?: string
   /** The customer names their account host (Bitrix24 portal) before consent. */
   needsPortal: boolean
   /**
@@ -186,6 +188,7 @@ const OAUTH_PROVIDERS = {
     tokenRequest: 'form',
     scope: 'https://www.googleapis.com/auth/analytics.readonly',
     authorizeParams: { access_type: 'offline', prompt: 'consent' },
+    redirectPath: '/v1/oauth/callback/google-analytics',
     needsPortal: false,
   },
 } as const satisfies Record<string, OAuthProviderSpec>
@@ -232,6 +235,12 @@ export function oauthClientsFromEnv(
       throw new Error(`${names[0]} and ${names[1]} must be printable ASCII without spaces`)
     const uriError = redirectUriError(redirectUri!, options.production)
     if (uriError) throw new Error(`${names[2]} ${uriError}`)
+    const redirectUrl = new URL(redirectUri!)
+    if (
+      provider.redirectPath &&
+      (redirectUrl.pathname !== provider.redirectPath || redirectUrl.search)
+    )
+      throw new Error(`${names[2]} must use ${provider.redirectPath} without query`)
     const headers: Record<string, string> = {}
     for (const [suffix, header] of Object.entries(provider.headers ?? {})) {
       const name = `${provider.prefix}_${suffix}`
