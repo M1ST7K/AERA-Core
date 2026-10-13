@@ -31,6 +31,8 @@ type SchedulerOptions = {
   telegramStore: TelegramStore
   deliveryStore?: TelegramDeliveryStore
   config: TelegramRuntimeConfig
+  /** Server-owned effective product-read authority, called only after live tenant/RBAC/workspace checks. */
+  requireProductRead: (workspaceId: string) => Promise<void>
   now?: () => Date
   intervalMs?: number
 }
@@ -130,6 +132,10 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
           const repo = await options.tenantStore.forWorkspace(account.workspaceId)
           const workspace = await repo.getWorkspace()
           if ((workspace.status ?? 'active') !== 'active') continue
+
+          // Product access is resolved only after live tenant/RBAC/workspace authority. A blocked or
+          // unavailable workspace sends no protected digest/alert data and does not touch delivery state.
+          await options.requireProductRead(account.workspaceId)
 
           const state = await getState(account.telegramUserId)
           const lang = account.language
