@@ -185,9 +185,15 @@ mod oauth_url_tests {
         assert!(oauth_url_allowed(
             "https://accounts.google.com/o/oauth2/v2/auth?client_id=a&state=b"
         ));
-        assert!(!oauth_url_allowed("https://accounts.google.com.evil.test/o/oauth2/v2/auth"));
-        assert!(!oauth_url_allowed("https://accounts.google.com/ServiceLogin"));
-        assert!(!oauth_url_allowed("http://accounts.google.com/o/oauth2/v2/auth"));
+        assert!(!oauth_url_allowed(
+            "https://accounts.google.com.evil.test/o/oauth2/v2/auth"
+        ));
+        assert!(!oauth_url_allowed(
+            "https://accounts.google.com/ServiceLogin"
+        ));
+        assert!(!oauth_url_allowed(
+            "http://accounts.google.com/o/oauth2/v2/auth"
+        ));
         assert!(!oauth_url_allowed("file:///etc/passwd"));
         assert!(!oauth_url_allowed("javascript:alert(1)"));
     }
