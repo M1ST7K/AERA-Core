@@ -1,6 +1,6 @@
 # Effective access route map
 
-Status: Stage 3B4 + Team-read working contract (2026-10-13).
+Status: Stage 3B4 + Team-read + Blueprint V2 protected surfaces working contract (2026-10-13).
 
 This document maps the existing API surface to the server-owned effective-access authority introduced in Stage 3A. It is deliberately separate from RBAC, tenant membership and capability quotas: all of those checks remain independently required.
 
@@ -17,7 +17,7 @@ This document maps the existing API surface to the server-owned effective-access
 
 ## Route map
 
-| Surface | Existing route(s) | Class | Stage 3B handling |
+| Surface | Existing route(s) | Class | Handling |
 | --- | --- | --- | --- |
 | Health / synthetic fixture | `GET /health`, `GET /self-test/orders` | Always/recovery | Never commercial-gated |
 | Authentication | `/auth/*` | Always/recovery | Never commercial-gated |
@@ -29,6 +29,10 @@ This document maps the existing API surface to the server-owned effective-access
 | Integration catalog | `GET /connector-presets`, `GET /oauth/providers` | Always/recovery | Non-tenant catalog/config discovery; authenticated where already required |
 | Dashboard layout | overview layout GET/PUT | Always/recovery | Personalization metadata, not business product data; existing RBAC remains |
 | Analytics | dashboard, funnel, sources analytics, revenue, insights, data-quality | Product read | Stage 3B1: enforce `FULL` or future `READ_ONLY` after tenant/RBAC checks |
+| Marketing KPI projection | `GET /workspaces/:workspaceId/marketing` | Product read | Marketing evidence slice: existing deterministic metrics/campaign evidence only after tenant/RBAC and product-read authority |
+| Signal / Evidence projection | `GET /workspaces/:workspaceId/signals` | Product read | Blueprint V2.1: self-contained provider-neutral Signal/Evidence snapshot after tenant/RBAC and product-read authority |
+| Investigation reads | `GET /workspaces/:workspaceId/investigations`, `GET /workspaces/:workspaceId/investigations/:investigationId` | Product read | Blueprint V2.2 / ADR-020: require active membership → `investigations.read` → active workspace → product-read before durable Investigation data |
+| Investigation create/manage/timeline | `POST /workspaces/:workspaceId/investigations`, `PATCH /workspaces/:workspaceId/investigations/:investigationId`, `POST /workspaces/:workspaceId/investigations/:investigationId/timeline` | Product write | Blueprint V2.2 / ADR-020: require `investigations.contribute` or `investigations.manage` as appropriate, then product-write before idempotency/version/mutation. Signal snapshots are rebuilt server-side; client Evidence is never authority. |
 | Connection list/detail | connections GET + connection detail GET | Integration onboarding/read | Stage 3B2: needed during first setup; after activation obey product-read mode |
 | Manual sync | connection sync POST | Integration onboarding/write | Stage 3B2: may finish first activation; after activation require `FULL` |
 | REST probe/activation | REST test/sample/validate/create | Integration onboarding/write | Stage 3B2: remain usable before TrialGrant exists; after activation require `FULL` |
@@ -60,6 +64,8 @@ For external ingestion, existing sender/site authentication, validation and abus
 
 For Telegram, Telegram transport identity is resolved first (`initData` or webhook secret), then current AERA membership/workspace and route RBAC, and only then commercial authority. A stale Telegram link is never authorization. Recovery command families do not read commercial state. Protected callbacks are acknowledged by exactly one owner: legacy handlers when allowed, the commercial guard only when it intentionally blocks legacy handling.
 
+For Investigations, product-read/product-write authority is resolved after current tenant/RBAC/workspace authority and before any durable read or mutation. Exact idempotent Signal-attachment replay may skip current analytical retention revalidation, but it never skips current membership, RBAC, workspace or product-write authority.
+
 ## Stage slices
 
 - **Stage 3B1:** six analytics/product-data reads.
@@ -68,12 +74,15 @@ For Telegram, Telegram transport identity is resolved first (`initData` or webho
 - **Stage 3B3b:** vendor-neutral raw-payload storage boundary + contract tests; production quarantine still requires a durable encrypted provider, retention/capacity policy and replay semantics before enforcement.
 - **Stage 3B4:** Telegram tenant fence, scheduled product-read boundary, mixed interactive product-read guard and onboarding-aware manual sync.
 - **Team read projection:** workspace roster metadata only; Always/recovery behind existing `members.read` RBAC. Team mutations remain a later explicit policy slice.
+- **Marketing KPI/evidence:** deterministic marketing projection is Product read; no client-side metric authority.
+- **Blueprint V2.1 Signals/Evidence:** provider-neutral Signal/Evidence projection is Product read.
+- **Blueprint V2.2 Durable Investigations:** durable Investigation reads are Product read; create/manage/timeline are Product write and retain independent `investigations.*` RBAC.
 
 ## Acceptance invariants
 
-- `FULL` can read protected analytics and use activated integration writes.
-- Future `READ_ONLY` can read protected analytics but does not imply integration/external writes.
-- `BLOCKED` cannot read protected analytics or mutate activated integration state.
+- `FULL` can read protected analytics, Marketing, Signals and Investigations, and can use protected product writes allowed by RBAC.
+- Future `READ_ONLY` can read protected analytics/Marketing/Signals/Investigations but cannot create, manage or append Investigation state.
+- `BLOCKED` cannot read protected product data or mutate protected product state.
 - `BLOCKED / POLICY_UNRESOLVED` stays blocked; no implicit grace policy is introduced.
 - Pre-activation integration work can still reach the first qualifying activation/TrialGrant transition.
 - Bootstrap, entitlements, billing recovery and authorized Team roster metadata remain reachable while product access is blocked.
@@ -87,3 +96,6 @@ For Telegram, Telegram transport identity is resolved first (`initData` or webho
 - Telegram scheduled notifications never deliver protected workspace data after membership/workspace authority is lost or product read is blocked.
 - Telegram protected interactive reads do not expose billing state and do not execute protected analytics while blocked.
 - Telegram manual sync cannot bypass `integrations.manage` or onboarding-aware product-write authority.
+- Investigation ownership never bypasses current workspace membership, explicit `investigations.*` RBAC or commercial authority.
+- Investigation Signal attachment never trusts client-authored Signal/Evidence payloads; only the current server-generated authorized bundle may be durably snapshotted.
+- Exact Investigation replay may return the originally committed response after analytical retention changes, but only after current tenant/RBAC/workspace/product-write checks pass.
