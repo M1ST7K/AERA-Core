@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./bootstrap": "./src/bootstrap.ts",
+    "./billing": "./src/billing.ts",
     "./entitlements": "./src/entitlements.ts"
   },
   "scripts": {
