@@ -9,10 +9,12 @@ import type { IntegrationRuntime } from '@aera/integration-runtime'
 import type { Hono } from 'hono'
 import { bearer, HttpError, type Env } from './http'
 import { verifyOAuthState, type OAuthRuntimeConfig } from './oauth'
+import { RateLimiter } from './rate-limit'
 
 const PROVIDER = 'google-analytics' as const
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/
 const MAX_CALLBACKS = 1_000
+const POLL_LIMIT_PER_MINUTE = 90
 
 type CallbackRecord =
   | {
@@ -96,8 +98,8 @@ async function assertWorkspaceAccess(
     throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
 }
 
-const successHtml = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERA — Google Analytics</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#0b0d10;color:#f5f7fa;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:32px;text-align:center"><h1>Google Analytics подключён</h1><p>Вернитесь в AERA. Это окно можно закрыть.</p></main></body></html>`
-const errorHtml = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERA — Google Analytics</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#0b0d10;color:#f5f7fa;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:32px;text-align:center"><h1>Подключение не завершено</h1><p>Вернитесь в AERA и повторите подключение.</p></main></body></html>`
+const successHtml = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>AERA — Google Analytics</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#0b0d10;color:#f5f7fa;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:32px;text-align:center"><h1>Доступ Google подтверждён</h1><p>Вернитесь в AERA и выберите ресурс Google Analytics. Это окно можно закрыть.</p></main></body></html>`
+const errorHtml = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>AERA — Google Analytics</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#0b0d10;color:#f5f7fa;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:32px;text-align:center"><h1>Подключение не завершено</h1><p>Вернитесь в AERA и повторите подключение.</p></main></body></html>`
 
 /** Registers ADR-019 public callback + authenticated polling bridge. */
 export function registerGoogleAnalyticsBrowserRoutes(
@@ -106,8 +108,14 @@ export function registerGoogleAnalyticsBrowserRoutes(
 ) {
   const now = deps.now ?? (() => new Date())
   const callbacks = new PendingGoogleAnalyticsBrowserCallbacks()
+  const pollLimiter = new RateLimiter(now, POLL_LIMIT_PER_MINUTE, 60_000)
 
   app.get('/oauth/callback/google-analytics', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    c.header('Pragma', 'no-cache')
+    c.header('Referrer-Policy', 'no-referrer')
+    c.header('X-Robots-Tag', 'noindex, nofollow')
+
     if (!deps.oauth?.stateSecret || !deps.oauth.clients[PROVIDER]) return c.html(errorHtml, 503)
     const stateToken = c.req.query('state') ?? ''
     if (!stateToken || stateToken.length > 2_048) return c.html(errorHtml, 400)
@@ -150,6 +158,8 @@ export function registerGoogleAnalyticsBrowserRoutes(
     if (!NONCE.test(nonce))
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { nonce: 'INVALID' })
     await assertWorkspaceAccess(deps, userId, workspaceId)
+    if (!pollLimiter.allow(`${userId}:${workspaceId}:${nonce}`))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
 
     const record = callbacks.get(nonce, now())
     if (!record) return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
