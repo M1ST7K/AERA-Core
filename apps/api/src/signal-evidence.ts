@@ -283,7 +283,6 @@ export function buildSignalEvidenceBundle(
         const ids = insight.affected
           .filter((item) => item.kind === 'connection')
           .map((item) => item.id)
-          .sort()
         if (ids.length === 0) expected = 1
         for (const id of ids) {
           const connection = analysis.connections.find((item) => item.id === id)
@@ -294,7 +293,6 @@ export function buildSignalEvidenceBundle(
       case 'SCHEMA_MAPPING_BROKEN': {
         const issues = analysis.dataQuality.issues
           .filter((issue) => issue.section === 'schema_drift' || issue.section === 'mapping')
-          .sort((a, b) => a.id.localeCompare(b.id))
           .slice(0, 5)
         const targetCount = Math.max(1, insight.evidence.length)
         expected += Math.max(0, targetCount - issues.length)
