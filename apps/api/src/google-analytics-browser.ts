@@ -9,14 +9,24 @@ import type { IntegrationRuntime } from '@aera/integration-runtime'
 import type { Hono } from 'hono'
 import { bearer, HttpError, type Env } from './http'
 import { verifyOAuthState, type OAuthRuntimeConfig } from './oauth'
+import { RateLimiter } from './rate-limit'
 
 const PROVIDER = 'google-analytics' as const
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/
 const MAX_CALLBACKS = 1_000
+const STATUS_POLLS_PER_MINUTE = 60
 
 type CallbackRecord =
   | {
       kind: 'callback'
+      workspaceId: string
+      userId: string
+      state: string
+      code: string
+      expiresAt: number
+    }
+  | {
+      kind: 'processing'
       workspaceId: string
       userId: string
       state: string
@@ -106,6 +116,7 @@ export function registerGoogleAnalyticsBrowserRoutes(
 ) {
   const now = deps.now ?? (() => new Date())
   const callbacks = new PendingGoogleAnalyticsBrowserCallbacks()
+  const statusLimiter = new RateLimiter(now, STATUS_POLLS_PER_MINUTE, 60_000)
 
   app.get('/oauth/callback/google-analytics', async (c) => {
     if (!deps.oauth?.stateSecret || !deps.oauth.clients[PROVIDER]) return c.html(errorHtml, 503)
@@ -145,6 +156,9 @@ export function registerGoogleAnalyticsBrowserRoutes(
 
   app.get('/workspaces/:workspaceId/sources/oauth/google-analytics/status/:nonce', async (c) => {
     const userId = (await deps.auth.resolveAccess(bearer(c.req.header('authorization')))).userId
+    if (!statusLimiter.allow(userId))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+
     const workspaceId = c.req.param('workspaceId')
     const nonce = c.req.param('nonce')
     if (!NONCE.test(nonce))
@@ -159,46 +173,68 @@ export function registerGoogleAnalyticsBrowserRoutes(
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'ready', discovery: record.discovery })
     if (record.kind === 'error')
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'error', code: record.errorCode })
+    if (record.kind === 'processing')
+      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
+
+    const processing: CallbackRecord = { ...record, kind: 'processing' }
+    if (!callbacks.replace(nonce, processing, now()))
+      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
 
     const authorization = c.req.header('authorization') ?? ''
     const client = c.req.header('x-aera-client')
-    const response = await app.request('/v1/sources/oauth/google-analytics/discover', {
-      method: 'POST',
-      headers: {
-        authorization,
-        'content-type': 'application/json',
-        ...(client ? { 'x-aera-client': client } : {}),
-      },
-      body: JSON.stringify({ code: record.code, state: record.state, nonce }),
-    })
-    if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as ApiErrorDto | null
-      const errorCode = body?.error.code ?? 'GOOGLE_ANALYTICS_DISCOVERY_FAILED'
-      callbacks.replace(
-        nonce,
-        {
-          kind: 'error',
-          workspaceId,
-          userId,
-          errorCode,
-          expiresAt: record.expiresAt,
-        },
-        now(),
-      )
-      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'error', code: errorCode })
-    }
-    const discovery = (await response.json()) as GoogleAnalyticsDiscoveryDto
-    callbacks.replace(
-      nonce,
-      {
-        kind: 'ready',
-        workspaceId,
-        userId,
-        discovery,
-        expiresAt: record.expiresAt,
-      },
-      now(),
-    )
-    return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'ready', discovery })
+    void (async () => {
+      try {
+        const response = await app.request('/v1/sources/oauth/google-analytics/discover', {
+          method: 'POST',
+          headers: {
+            authorization,
+            'content-type': 'application/json',
+            ...(client ? { 'x-aera-client': client } : {}),
+          },
+          body: JSON.stringify({ code: record.code, state: record.state, nonce }),
+        })
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as ApiErrorDto | null
+          const errorCode = body?.error.code ?? 'GOOGLE_ANALYTICS_DISCOVERY_FAILED'
+          const retryable =
+            response.status === 401 ||
+            response.status === 408 ||
+            response.status === 429 ||
+            response.status >= 500
+          callbacks.replace(
+            nonce,
+            retryable
+              ? { ...record, kind: 'callback' }
+              : {
+                  kind: 'error',
+                  workspaceId,
+                  userId,
+                  errorCode,
+                  expiresAt: record.expiresAt,
+                },
+            now(),
+          )
+          return
+        }
+        const discovery = (await response.json()) as GoogleAnalyticsDiscoveryDto
+        callbacks.replace(
+          nonce,
+          {
+            kind: 'ready',
+            workspaceId,
+            userId,
+            discovery,
+            expiresAt: Math.max(record.expiresAt, Date.parse(discovery.expiresAt) || 0),
+          },
+          now(),
+        )
+      } catch {
+        // The raw code has not left server memory unless /discover staged tokens successfully.
+        // In either case /discover is retry-safe, so a later poll can safely start another attempt.
+        callbacks.replace(nonce, { ...record, kind: 'callback' }, now())
+      }
+    })()
+
+    return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
   })
 }
