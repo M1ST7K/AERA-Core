@@ -13,7 +13,9 @@ import type { YooKassaPayment } from './yookassa'
 
 const NOW = new Date('2026-10-11T22:00:00.000Z')
 const checkoutId = 'chk_route'
-const providerPaymentId = 'provider_route'
+const providerPaymentId = 'provider_route_private'
+const providerCustomerId = 'provider_customer_private'
+const providerSubscriptionId = 'provider_subscription_private'
 
 const payment = (overrides: Partial<YooKassaPayment> = {}): YooKassaPayment => ({
   id: providerPaymentId,
@@ -61,8 +63,8 @@ const lifecycleSubscription = (cancelAtPeriodEnd: boolean) => ({
   cancelAtPeriodEnd,
   canceledAt: null,
   provider: 'YOOKASSA' as const,
-  providerCustomerId: null,
-  providerSubscriptionId: null,
+  providerCustomerId,
+  providerSubscriptionId,
   providerStateUpdatedAt: NOW.toISOString(),
   createdAt: '2026-10-01T00:00:00.000Z',
   updatedAt: NOW.toISOString(),
@@ -182,15 +184,18 @@ beforeAll(async () => {
 })
 
 describe('billing HTTP authority boundary', () => {
-  it('allows only the owner billing.manage permission to create checkout', async () => {
+  it('allows only the owner billing.manage permission to create checkout without leaking provider payment identity', async () => {
     const owner = await checkoutRequest(ownerAuthorization, 'route-owner')
     expect(owner.status).toBe(201)
-    expect(await owner.json()).toMatchObject({
+    const ownerBody = await owner.json()
+    expect(ownerBody).toEqual({
       checkoutId,
-      providerPaymentId,
+      confirmationUrl: 'https://yookassa.test/confirm',
       amountMinor: 299_000,
       currency: 'RUB',
     })
+    expect(JSON.stringify(ownerBody)).not.toContain(providerPaymentId)
+    expect(JSON.stringify(ownerBody)).not.toContain('providerPaymentId')
 
     for (const role of ['admin', 'member'] as const) {
       const userId = `user_billing_${role}`
@@ -205,7 +210,7 @@ describe('billing HTTP authority boundary', () => {
     }
   })
 
-  it('allows owner to schedule and resume cancellation without provider calls', async () => {
+  it('allows owner to schedule and resume cancellation without provider calls or provider identity leakage', async () => {
     vi.mocked(lifecycle.scheduleCancellation).mockClear()
     vi.mocked(lifecycle.resumeCancellation).mockClear()
     const providerCreatesBefore = vi.mocked(provider.createPayment).mock.calls.length
@@ -213,21 +218,36 @@ describe('billing HTTP authority boundary', () => {
 
     const cancel = await lifecycleRequest(ownerAuthorization, 'cancel')
     expect(cancel.status).toBe(200)
-    expect(await cancel.json()).toMatchObject({
+    const cancelBody = await cancel.json()
+    expect(cancelBody).toEqual({
+      workspaceId: DEMO_WORKSPACE_ID,
       status: 'ACTIVE',
+      currentPeriodStart: '2026-10-01T00:00:00.000Z',
+      currentPeriodEnd: '2026-11-01T00:00:00.000Z',
       cancelAtPeriodEnd: true,
       canceledAt: null,
-      currentPeriodEnd: '2026-11-01T00:00:00.000Z',
     })
+    expect(JSON.stringify(cancelBody)).not.toContain(providerCustomerId)
+    expect(JSON.stringify(cancelBody)).not.toContain(providerSubscriptionId)
+    expect(JSON.stringify(cancelBody)).not.toContain('providerCustomerId')
+    expect(JSON.stringify(cancelBody)).not.toContain('providerSubscriptionId')
     expect(lifecycle.scheduleCancellation).toHaveBeenCalledWith(DEMO_WORKSPACE_ID, NOW)
 
     const resume = await lifecycleRequest(ownerAuthorization, 'resume')
     expect(resume.status).toBe(200)
-    expect(await resume.json()).toMatchObject({
+    const resumeBody = await resume.json()
+    expect(resumeBody).toEqual({
+      workspaceId: DEMO_WORKSPACE_ID,
       status: 'ACTIVE',
+      currentPeriodStart: '2026-10-01T00:00:00.000Z',
+      currentPeriodEnd: '2026-11-01T00:00:00.000Z',
       cancelAtPeriodEnd: false,
       canceledAt: null,
     })
+    expect(JSON.stringify(resumeBody)).not.toContain(providerCustomerId)
+    expect(JSON.stringify(resumeBody)).not.toContain(providerSubscriptionId)
+    expect(JSON.stringify(resumeBody)).not.toContain('providerCustomerId')
+    expect(JSON.stringify(resumeBody)).not.toContain('providerSubscriptionId')
     expect(lifecycle.resumeCancellation).toHaveBeenCalledWith(DEMO_WORKSPACE_ID, NOW)
     expect(vi.mocked(provider.createPayment).mock.calls.length).toBe(providerCreatesBefore)
     expect(getPayment.mock.calls.length).toBe(providerGetsBefore)
