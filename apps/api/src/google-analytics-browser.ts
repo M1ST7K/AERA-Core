@@ -14,19 +14,34 @@ const PROVIDER = 'google-analytics' as const
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/
 const MAX_CALLBACKS = 1_000
 
-type CallbackRecord = {
-  workspaceId: string
-  userId: string
-  state: string
-  code: string | null
-  errorCode: string | null
-  expiresAt: number
-}
+type CallbackRecord =
+  | {
+      kind: 'callback'
+      workspaceId: string
+      userId: string
+      state: string
+      code: string
+      expiresAt: number
+    }
+  | {
+      kind: 'ready'
+      workspaceId: string
+      userId: string
+      discovery: GoogleAnalyticsDiscoveryDto
+      expiresAt: number
+    }
+  | {
+      kind: 'error'
+      workspaceId: string
+      userId: string
+      errorCode: string
+      expiresAt: number
+    }
 
 /**
  * Server-only bridge between the public HTTPS OAuth callback and an authenticated Desktop poll.
- * The authorization code never leaves the API process. Records are bounded, short-lived and
- * consumed exactly once when Desktop receives a terminal result.
+ * The authorization code never leaves the API process. Once exchanged, it is immediately
+ * replaced by an idempotent safe terminal result so a lost polling response can be retried.
  */
 export class PendingGoogleAnalyticsBrowserCallbacks {
   private readonly records = new Map<string, CallbackRecord>()
@@ -48,8 +63,11 @@ export class PendingGoogleAnalyticsBrowserCallbacks {
     return this.records.get(nonce) ?? null
   }
 
-  consume(nonce: string): void {
-    this.records.delete(nonce)
+  replace(nonce: string, record: CallbackRecord, now: Date): boolean {
+    this.prune(now)
+    if (!this.records.has(nonce)) return false
+    this.records.set(nonce, record)
+    return true
   }
 }
 
@@ -108,16 +126,16 @@ export function registerGoogleAnalyticsBrowserRoutes(
     const errorCode = providerError ? 'OAUTH_PROVIDER_DENIED' : null
     if (!code && !errorCode) return c.html(errorHtml, 400)
 
+    const base = {
+      workspaceId: state.w,
+      userId: state.u,
+      expiresAt: state.exp,
+    }
     const stored = callbacks.put(
       state.n,
-      {
-        workspaceId: state.w,
-        userId: state.u,
-        state: stateToken,
-        code,
-        errorCode,
-        expiresAt: state.exp,
-      },
+      errorCode
+        ? { kind: 'error', ...base, errorCode }
+        : { kind: 'callback', ...base, state: stateToken, code: code! },
       now(),
     )
     if (!stored) return c.html(errorHtml, 409)
@@ -136,14 +154,10 @@ export function registerGoogleAnalyticsBrowserRoutes(
     if (!record) return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
     if (record.userId !== userId || record.workspaceId !== workspaceId)
       throw new HttpError(404, 'OAUTH_CALLBACK_NOT_FOUND', 'errors.notFound')
-    if (record.errorCode) {
-      callbacks.consume(nonce)
+    if (record.kind === 'ready')
+      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'ready', discovery: record.discovery })
+    if (record.kind === 'error')
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'error', code: record.errorCode })
-    }
-    if (!record.code) {
-      callbacks.consume(nonce)
-      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'error', code: 'OAUTH_CALLBACK_INVALID' })
-    }
 
     const authorization = c.req.header('authorization') ?? ''
     const client = c.req.header('x-aera-client')
@@ -156,15 +170,34 @@ export function registerGoogleAnalyticsBrowserRoutes(
       },
       body: JSON.stringify({ code: record.code, state: record.state, nonce }),
     })
-    callbacks.consume(nonce)
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as ApiErrorDto | null
-      return c.json<GoogleAnalyticsOAuthStatusDto>({
-        status: 'error',
-        code: body?.error.code ?? 'GOOGLE_ANALYTICS_DISCOVERY_FAILED',
-      })
+      const errorCode = body?.error.code ?? 'GOOGLE_ANALYTICS_DISCOVERY_FAILED'
+      callbacks.replace(
+        nonce,
+        {
+          kind: 'error',
+          workspaceId,
+          userId,
+          errorCode,
+          expiresAt: record.expiresAt,
+        },
+        now(),
+      )
+      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'error', code: errorCode })
     }
     const discovery = (await response.json()) as GoogleAnalyticsDiscoveryDto
+    callbacks.replace(
+      nonce,
+      {
+        kind: 'ready',
+        workspaceId,
+        userId,
+        discovery,
+        expiresAt: record.expiresAt,
+      },
+      now(),
+    )
     return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'ready', discovery })
   })
 }
