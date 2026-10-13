@@ -45,6 +45,14 @@ import type {
   BillingSubscriptionLifecycleDto,
 } from '@aera/contracts/billing'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
+import type {
+  CreateInvestigationDto,
+  InvestigationDto,
+  InvestigationMutationDto,
+  InvestigationMutationResponseDto,
+  InvestigationsDto,
+  InvestigationTimelineAppendDto,
+} from '@aera/contracts/investigations'
 import type { MarketingDto } from '@aera/contracts/marketing'
 import type { SignalsDto } from '@aera/contracts/signals'
 import type { TeamDto } from '@aera/contracts/team'
@@ -144,6 +152,13 @@ export function createApiClient(options: ApiClientOptions) {
   const ws = (id: string) => `/workspaces/${encodeURIComponent(id)}`
   const conn = (workspaceId: string, connectionId: string) =>
     `${ws(workspaceId)}/connections/${encodeURIComponent(connectionId)}`
+  const investigation = (workspaceId: string, investigationId: string) =>
+    `${ws(workspaceId)}/investigations/${encodeURIComponent(investigationId)}`
+  const mutation = (method: 'POST' | 'PATCH', body: unknown, idempotencyKey: string): RequestInit => ({
+    method,
+    headers: { 'x-aera-idempotency-key': idempotencyKey },
+    body: JSON.stringify(body),
+  })
 
   return {
     health: () => publicRequest<HealthDto>('/health'),
@@ -216,6 +231,39 @@ export function createApiClient(options: ApiClientOptions) {
       request<InsightsDto>(`${ws(workspaceId)}/insights${query(p)}`),
     signals: (workspaceId: string, p: PeriodQuery = {}) =>
       request<SignalsDto>(`${ws(workspaceId)}/signals${query(p)}`),
+    investigations: (workspaceId: string) =>
+      request<InvestigationsDto>(`${ws(workspaceId)}/investigations`),
+    investigation: (workspaceId: string, investigationId: string) =>
+      request<InvestigationDto>(investigation(workspaceId, investigationId)),
+    createInvestigation: (
+      workspaceId: string,
+      body: CreateInvestigationDto,
+      idempotencyKey: string,
+    ) =>
+      request<InvestigationMutationResponseDto>(
+        `${ws(workspaceId)}/investigations`,
+        mutation('POST', body, idempotencyKey),
+      ),
+    mutateInvestigation: (
+      workspaceId: string,
+      investigationId: string,
+      body: InvestigationMutationDto,
+      idempotencyKey: string,
+    ) =>
+      request<InvestigationMutationResponseDto>(
+        investigation(workspaceId, investigationId),
+        mutation('PATCH', body, idempotencyKey),
+      ),
+    appendInvestigationTimeline: (
+      workspaceId: string,
+      investigationId: string,
+      body: InvestigationTimelineAppendDto,
+      idempotencyKey: string,
+    ) =>
+      request<InvestigationMutationResponseDto>(
+        `${investigation(workspaceId, investigationId)}/timeline`,
+        mutation('POST', body, idempotencyKey),
+      ),
     dataQuality: (workspaceId: string) =>
       request<DataQualityDto>(`${ws(workspaceId)}/data-quality`),
     connections: (workspaceId: string) => request<ConnectionsDto>(`${ws(workspaceId)}/connections`),
