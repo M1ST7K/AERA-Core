@@ -293,7 +293,7 @@ export async function activateRestSource(
     }
   }
   const { job } = await enqueueSyncJob(repo, {
-    id: `initial_${randomUUID()}`,
+    id: input.connectionId ? `initial_${connection.id}` : `initial_${randomUUID()}`,
     connectionId: connection.id,
     kind: 'initial',
     at: now().toISOString(),
