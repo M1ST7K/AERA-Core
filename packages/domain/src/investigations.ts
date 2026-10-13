@@ -37,6 +37,14 @@ export type InvestigationParticipant = {
   addedAt: string
 }
 
+/** Shallow JSON-safe timeline metadata. Rich payloads live in dedicated immutable snapshot rows. */
+export type InvestigationTimelineDetailValue =
+  | string
+  | number
+  | boolean
+  | null
+  | string[]
+
 export type InvestigationTimelineEvent = {
   id: string
   workspaceId: string
@@ -45,7 +53,7 @@ export type InvestigationTimelineEvent = {
   kind: InvestigationTimelineKind
   actorUserId: string | null
   at: string
-  details: Record<string, string | number | boolean | null>
+  details: Record<string, InvestigationTimelineDetailValue>
 }
 
 export class InvestigationTransitionError extends Error {
