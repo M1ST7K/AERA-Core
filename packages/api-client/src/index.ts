@@ -38,6 +38,12 @@ import type {
   UpdateWorkspaceDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
+import type {
+  BillingCenterDto,
+  BillingCheckoutRequestDto,
+  BillingCheckoutResponseDto,
+  BillingSubscriptionLifecycleDto,
+} from '@aera/contracts/billing'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 
 export class ApiError extends Error {
@@ -164,6 +170,26 @@ export function createApiClient(options: ApiClientOptions) {
       }),
     workspaceEntitlements: (workspaceId: string) =>
       request<WorkspaceEntitlementsDto>(`${ws(workspaceId)}/entitlements`),
+    billingCenter: (workspaceId: string) =>
+      request<BillingCenterDto>(`${ws(workspaceId)}/billing`),
+    createBillingCheckout: (
+      workspaceId: string,
+      body: BillingCheckoutRequestDto,
+      idempotencyKey: string,
+    ) =>
+      request<BillingCheckoutResponseDto>(`${ws(workspaceId)}/billing/checkout`, {
+        method: 'POST',
+        headers: { 'x-aera-idempotency-key': idempotencyKey },
+        body: JSON.stringify(body),
+      }),
+    cancelBillingSubscription: (workspaceId: string) =>
+      request<BillingSubscriptionLifecycleDto>(`${ws(workspaceId)}/billing/subscription/cancel`, {
+        method: 'POST',
+      }),
+    resumeBillingSubscription: (workspaceId: string) =>
+      request<BillingSubscriptionLifecycleDto>(`${ws(workspaceId)}/billing/subscription/resume`, {
+        method: 'POST',
+      }),
 
     dashboardLayout: (workspaceId: string) =>
       request<DashboardLayoutResponseDto>(`${ws(workspaceId)}/dashboard-layouts/overview`),
