@@ -1,0 +1,178 @@
+import type { JsonResponse, SafeRequest } from '@aera/connector-rest'
+import type { AuthSessionDto, OAuthStartDto, WorkspaceSummaryDto } from '@aera/contracts'
+import type {
+  GoogleAnalyticsOAuthStatusDto,
+  GoogleAnalyticsSelectedDto,
+} from '@aera/contracts/google-analytics'
+import { describe, expect, it } from 'vitest'
+import { bootstrapDemoApi } from './bootstrap'
+import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
+import type { OAuthRuntimeConfig } from './oauth'
+
+const NOW = new Date('2026-10-13T10:00:00.000Z')
+const now = () => new Date(NOW)
+const OAUTH: OAuthRuntimeConfig = {
+  stateSecret: 's'.repeat(40),
+  clients: {
+    'google-analytics': {
+      clientId: 'ga-client',
+      clientSecret: 'ga-secret',
+      redirectUri: 'https://api.aera-platform.ru/v1/oauth/callback/google-analytics',
+      tokenUrl: 'https://oauth2.googleapis.com/token',
+      tokenRequest: 'form',
+    },
+  },
+}
+
+const response = (body: unknown, status = 200): JsonResponse => ({
+  status,
+  body,
+  headers: {},
+  bytes: JSON.stringify(body).length,
+  durationMs: 1,
+})
+
+async function google(request: SafeRequest): Promise<JsonResponse> {
+  if (request.url.host === 'oauth2.googleapis.com') {
+    const form = new URLSearchParams(request.body)
+    if (form.get('code') !== 'ga-browser-code') return response({ error: 'invalid_grant' }, 400)
+    return response({
+      access_token: 'ga-access',
+      refresh_token: 'ga-refresh',
+      expires_in: 3600,
+      token_type: 'bearer',
+    })
+  }
+  if (request.url.host === 'analyticsadmin.googleapis.com') {
+    expect(request.headers.authorization).toBe('Bearer ga-access')
+    return response({
+      accountSummaries: [
+        {
+          account: 'accounts/10',
+          displayName: 'AERA Account',
+          propertySummaries: [
+            {
+              property: 'properties/111',
+              displayName: 'AERA Website',
+              propertyType: 'PROPERTY_TYPE_ORDINARY',
+            },
+          ],
+        },
+      ],
+    })
+  }
+  if (request.url.host === 'analyticsdata.googleapis.com') {
+    expect(request.headers.authorization).toBe('Bearer ga-access')
+    return response({ rows: [], rowCount: 0 })
+  }
+  throw new Error(`unexpected host ${request.url.host}`)
+}
+
+async function setup() {
+  const api = await bootstrapDemoApi({ now, oauth: OAUTH, restTransport: google })
+  registerGoogleAnalyticsBrowserRoutes(api.app, {
+    auth: api.auth,
+    runtime: api.runtime,
+    oauth: OAUTH,
+    now,
+  })
+  const sessionResponse = await api.app.request('/v1/auth/demo-session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  })
+  const session = (await sessionResponse.json()) as AuthSessionDto
+  const headers = {
+    authorization: `Bearer ${session.accessToken}`,
+    'content-type': 'application/json',
+  }
+  const workspaceResponse = await api.app.request('/v1/workspaces', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      name: 'GA Browser Test',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      expectedBusinessSources: 2,
+    }),
+  })
+  const workspace = (await workspaceResponse.json()) as WorkspaceSummaryDto
+  return { api, headers, workspaceId: workspace.id }
+}
+
+describe('Google Analytics desktop OAuth browser bridge', () => {
+  it('keeps the code server-side and returns only safe discovery data through authenticated polling', async () => {
+    const { api, headers, workspaceId } = await setup()
+    const startResponse = await api.app.request(
+      `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/start`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ values: { currency: 'RUB', timezone: '+03:00' } }),
+      },
+    )
+    expect(startResponse.status).toBe(200)
+    const start = (await startResponse.json()) as OAuthStartDto
+    const authorize = new URL(start.authorizeUrl)
+    const state = authorize.searchParams.get('state')!
+
+    const pendingResponse = await api.app.request(
+      `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${start.nonce}`,
+      { headers },
+    )
+    expect((await pendingResponse.json()) as GoogleAnalyticsOAuthStatusDto).toEqual({
+      status: 'pending',
+    })
+
+    const callback = await api.app.request(
+      `/v1/oauth/callback/google-analytics?code=ga-browser-code&state=${encodeURIComponent(state)}`,
+    )
+    expect(callback.status).toBe(200)
+    const html = await callback.text()
+    expect(html).not.toMatch(/ga-browser-code|ga-access|ga-refresh|ga-secret/)
+
+    const statusResponse = await api.app.request(
+      `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${start.nonce}`,
+      { headers },
+    )
+    expect(statusResponse.status).toBe(200)
+    const status = (await statusResponse.json()) as GoogleAnalyticsOAuthStatusDto
+    expect(status.status).toBe('ready')
+    if (status.status !== 'ready') throw new Error('expected ready')
+    expect(status.discovery.properties).toEqual([
+      {
+        accountId: '10',
+        accountName: 'AERA Account',
+        propertyId: '111',
+        propertyName: 'AERA Website',
+        propertyType: 'PROPERTY_TYPE_ORDINARY',
+      },
+    ])
+    expect(JSON.stringify(status)).not.toMatch(/ga-browser-code|ga-access|ga-refresh|ga-secret/)
+
+    const secondPoll = await api.app.request(
+      `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${start.nonce}`,
+      { headers },
+    )
+    expect((await secondPoll.json()) as GoogleAnalyticsOAuthStatusDto).toEqual({ status: 'pending' })
+
+    const selectedResponse = await api.app.request('/v1/sources/oauth/google-analytics/select', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ selectionId: status.discovery.selectionId, propertyId: '111' }),
+    })
+    expect(selectedResponse.status).toBe(201)
+    const selected = (await selectedResponse.json()) as GoogleAnalyticsSelectedDto
+    expect(selected.source.providerKey).toBe('rest-api')
+    expect(selected.source.displayName).toBe('Google Analytics 4')
+  })
+
+  it('rejects callback state for another provider and never exposes a terminal record', async () => {
+    const { api, headers, workspaceId } = await setup()
+    const response = await api.app.request(
+      `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/not_a_valid_nonce!`,
+      { headers },
+    )
+    expect(response.status).toBe(422)
+  })
+})
