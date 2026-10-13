@@ -15,6 +15,7 @@ import {
   DrizzleBillingLifecycleStore,
   DrizzleBillingReader,
   DrizzleBillingStore,
+  DrizzleInvestigationStore,
   DrizzleOnboardingReader,
   DrizzleTeamMembershipReader,
   DrizzleTelegramDeliveryStore,
@@ -45,6 +46,10 @@ import {
 } from './email'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
+import {
+  registerInvestigationRoutes,
+  type InvestigationRouteStore,
+} from './investigation-routes'
 import { registerMarketingRoutes } from './marketing-routes'
 import type { OAuthRuntimeConfig } from './oauth'
 import { requireIntegrationProductAccess, requireProductAccess } from './product-access'
@@ -77,6 +82,8 @@ export type BootstrapOptions = {
   billingCenterReader?: BillingCenterReader
   /** Test/local Team roster read model. Production uses PostgreSQL. */
   teamReader?: TeamMembershipReader
+  /** Optional durable Investigation seam for demo/tests. Production always uses PostgreSQL. */
+  investigationStore?: InvestigationRouteStore
   /** Test/local seam. Production constructs payment billing from PostgreSQL + YooKassa config. */
   billing?: BillingPaymentService
   /** Test/local seam. Production always constructs lifecycle authority from PostgreSQL. */
@@ -242,6 +249,14 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onboarding: onboardingReader,
     now,
   })
+  registerInvestigationRoutes(app, {
+    auth,
+    store: runtime.store,
+    billing: billingReader,
+    onboarding: onboardingReader,
+    now,
+    ...(options.investigationStore ? { investigations: options.investigationStore } : {}),
+  })
   registerBillingRoutes(app, {
     auth,
     store: runtime.store,
@@ -376,6 +391,7 @@ export async function bootstrapProductionApi(
   const billingReader = options.billingReader ?? new DrizzleBillingReader(pg.db)
   const billingCenterReader = options.billingCenterReader ?? new DrizzleBillingCenterReader(pg.db)
   const teamReader = options.teamReader ?? new DrizzleTeamMembershipReader(pg.db)
+  const investigationStore = new DrizzleInvestigationStore(pg.db)
   const productAuthority = {
     billing: billingReader,
     onboarding: onboardingReader,
@@ -411,6 +427,14 @@ export async function bootstrapProductionApi(
   registerSignalRoutes(app, {
     auth,
     store: runtime.store,
+    billing: billingReader,
+    onboarding: onboardingReader,
+    now,
+  })
+  registerInvestigationRoutes(app, {
+    auth,
+    store: runtime.store,
+    investigations: investigationStore,
     billing: billingReader,
     onboarding: onboardingReader,
     now,
