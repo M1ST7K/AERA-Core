@@ -28,6 +28,46 @@ export function useSaveDashboardLayout() {
   })
 }
 
+export function useBillingCenter() {
+  const { workspace } = useWorkspace()
+  const canManageBilling = !workspace.isDemo && workspace.permissions.includes('billing.manage')
+  return useQuery({
+    queryKey: ['billing-center', workspace.id],
+    queryFn: () => api.billingCenter(workspace.id),
+    enabled: canManageBilling,
+    staleTime: 30_000,
+  })
+}
+
+function useRefreshCommercialProjection() {
+  const { workspace } = useWorkspace()
+  const client = useQueryClient()
+  return async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ['billing-center', workspace.id] }),
+      client.invalidateQueries({ queryKey: ['workspace-entitlements', workspace.id] }),
+    ])
+  }
+}
+
+export function useCancelBillingSubscription() {
+  const { workspace } = useWorkspace()
+  const refresh = useRefreshCommercialProjection()
+  return useMutation({
+    mutationFn: () => api.cancelBillingSubscription(workspace.id),
+    onSuccess: refresh,
+  })
+}
+
+export function useResumeBillingSubscription() {
+  const { workspace } = useWorkspace()
+  const refresh = useRefreshCommercialProjection()
+  return useMutation({
+    mutationFn: () => api.resumeBillingSubscription(workspace.id),
+    onSuccess: refresh,
+  })
+}
+
 export function useDashboard() {
   const { workspace, days } = useWorkspace()
   return useQuery({
