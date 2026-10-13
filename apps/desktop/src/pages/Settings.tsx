@@ -71,7 +71,10 @@ export function SettingsPage() {
   const workspaceMark = workspace.name.trim().charAt(0).toUpperCase() || 'A'
   const effectiveAccess = entitlements.data?.effectiveAccess
   const accessUntil = formatCommercialDate(effectiveAccess?.effectiveUntil ?? null, locale)
-  const paidUntil = formatCommercialDate(billing.data?.subscription?.currentPeriodEnd ?? null, locale)
+  const paidUntil = formatCommercialDate(
+    billing.data?.subscription?.currentPeriodEnd ?? null,
+    locale,
+  )
 
   return (
     <div className="page settings-page">
