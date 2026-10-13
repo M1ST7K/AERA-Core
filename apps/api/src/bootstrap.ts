@@ -39,10 +39,11 @@ import {
 } from './email'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
+import type { OAuthRuntimeConfig } from './oauth'
+import { requireProductAccess } from './product-access'
+import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
-import type { OAuthRuntimeConfig } from './oauth'
-import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 import { YooKassaClient, type YooKassaConfig } from './yookassa'
 
 export type BootstrapOptions = {
@@ -361,6 +362,13 @@ export async function bootstrapProductionApi(
       telegramStore,
       deliveryStore: new DrizzleTelegramDeliveryStore(pg.db),
       config: options.telegram,
+      requireProductRead: async (workspaceId) => {
+        await requireProductAccess(workspaceId, 'read', {
+          billing: billingReader,
+          onboarding: onboardingReader,
+          now,
+        })
+      },
       now,
     })
   }
