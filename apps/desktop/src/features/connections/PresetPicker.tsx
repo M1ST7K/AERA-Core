@@ -7,7 +7,7 @@ import type {
 import type { GoogleAnalyticsDiscoveryDto } from '@aera/contracts/google-analytics'
 import { Card, useI18n } from '@aera/ui'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, API_URL } from '../../api'
 import { openOAuthUrl } from '../../oauth-browser'
 import { useWorkspace } from '../../state'
@@ -210,15 +210,15 @@ function GoogleAnalyticsPropertyPicker({
   const { t } = useI18n()
   const [propertyId, setPropertyId] = useState(discovery.properties[0]?.propertyId ?? '')
   return (
-    <Card title="Google Analytics 4">
-      <p>Выберите ресурс GA4, данные которого AERA будет читать в режиме только для просмотра.</p>
+    <Card title={t('presets.googleAnalytics.title')}>
+      <p>{t('presets.googleAnalytics.description')}</p>
       {error && (
         <div className="form-error" role="alert">
           {t(error)}
         </div>
       )}
       <div className="form-grid">
-        <Field label="Ресурс Google Analytics">
+        <Field label={t('presets.googleAnalytics.property')}>
           <select
             value={propertyId}
             onChange={(event) => setPropertyId(event.target.value)}
@@ -232,10 +232,7 @@ function GoogleAnalyticsPropertyPicker({
           </select>
         </Field>
       </div>
-      <p className="aera-muted note">
-        Токены Google остаются на сервере AERA. Desktop получает только названия и ID доступных
-        ресурсов.
-      </p>
+      <p className="aera-muted note">{t('presets.googleAnalytics.securityNote')}</p>
       <div className="wizard-nav">
         <button
           type="button"
@@ -273,6 +270,7 @@ function PresetForm({
 }) {
   const { t } = useI18n()
   const { workspace } = useWorkspace()
+  const workspaceIdRef = useRef(workspace.id)
   const googleAnalytics = preset.id === 'google-analytics' && preset.oauth === true
   const visibleFields = preset.fields.filter(
     (field) => !(googleAnalytics && field.key === 'propertyId'),
@@ -286,18 +284,32 @@ function PresetForm({
   const [discovery, setDiscovery] = useState<GoogleAnalyticsDiscoveryDto | null>(null)
   const [propertyError, setPropertyError] = useState<string | null>(null)
 
+  useEffect(() => {
+    workspaceIdRef.current = workspace.id
+    setDiscovery(null)
+    setPropertyError(null)
+    setBusy(false)
+  }, [workspace.id])
+
   const oauthValues = () =>
     Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim() !== ''))
 
   const startGoogleAnalytics = async () => {
-    const started = await api.startOAuthSource(workspace.id, 'google-analytics', {
+    const oauthWorkspaceId = workspace.id
+    const started = await api.startOAuthSource(oauthWorkspaceId, 'google-analytics', {
       values: oauthValues(),
     })
     await openOAuthUrl(started.authorizeUrl)
     const deadline = Date.now() + 10 * 60_000
     while (Date.now() < deadline) {
-      const status = await api.googleAnalyticsOAuthStatus(workspace.id, started.nonce)
+      if (workspaceIdRef.current !== oauthWorkspaceId) throw new Error('OAUTH_WORKSPACE_CHANGED')
+      const status = await api.googleAnalyticsOAuthStatus(oauthWorkspaceId, started.nonce)
       if (status.status === 'ready') {
+        if (
+          status.discovery.workspaceId !== oauthWorkspaceId ||
+          workspaceIdRef.current !== oauthWorkspaceId
+        )
+          throw new Error('OAUTH_WORKSPACE_CHANGED')
         setDiscovery(status.discovery)
         return
       }
@@ -328,7 +340,11 @@ function PresetForm({
           jobState: result.jobState,
         })
     } catch (error) {
-      setErrors(errorFields(error))
+      setErrors(
+        error instanceof Error && error.message === 'OAUTH_WORKSPACE_CHANGED'
+          ? { _: 'presets.googleAnalytics.workspaceChanged' }
+          : errorFields(error),
+      )
     } finally {
       setBusy(false)
     }
@@ -336,6 +352,11 @@ function PresetForm({
 
   const selectGoogleAnalytics = async (propertyId: string) => {
     if (!discovery) return
+    if (discovery.workspaceId !== workspace.id || workspaceIdRef.current !== workspace.id) {
+      setDiscovery(null)
+      setPropertyError('presets.googleAnalytics.workspaceChanged')
+      return
+    }
     setBusy(true)
     setPropertyError(null)
     try {
@@ -343,6 +364,11 @@ function PresetForm({
         selectionId: discovery.selectionId,
         propertyId,
       })
+      if (result.workspaceId !== workspaceIdRef.current) {
+        setDiscovery(null)
+        setPropertyError('presets.googleAnalytics.workspaceChanged')
+        return
+      }
       const { jobId, jobState, ...connection } = result.source
       onActivated({ connection, jobId, jobState })
     } catch (error) {
@@ -391,10 +417,7 @@ function PresetForm({
         </p>
       )}
       {googleAnalytics && (
-        <p className="aera-muted note">
-          После нажатия «Подключить» откроется системный браузер Google. После согласия AERA сама
-          получит список доступных GA4 resources — вручную копировать Property ID не нужно.
-        </p>
+        <p className="aera-muted note">{t('presets.googleAnalytics.consentNote')}</p>
       )}
       {errors['_'] && (
         <div className="form-error" role="alert">
@@ -465,7 +488,7 @@ function PresetForm({
         >
           {busy
             ? googleAnalytics
-              ? 'Ожидаем Google…'
+              ? t('presets.googleAnalytics.waiting')
               : t('presets.connecting')
             : preset.method === 'integrator'
               ? t('presets.integrator.create')
