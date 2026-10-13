@@ -9,6 +9,7 @@ import {
 import {
   createPostgresDb,
   DrizzleAuthStore,
+  DrizzleBillingCenterReader,
   DrizzleBillingLifecycleStore,
   DrizzleBillingReader,
   DrizzleBillingStore,
@@ -31,7 +32,11 @@ import {
 } from '@aera/integration-runtime'
 import { createApp } from './app'
 import { BillingPaymentService } from './billing-payments'
-import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
+import {
+  registerBillingRoutes,
+  type BillingCenterReader,
+  type BillingLifecycleStore,
+} from './billing-routes'
 import {
   ConsoleVerificationMailer,
   ResendVerificationMailer,
@@ -64,6 +69,8 @@ export type BootstrapOptions = {
   onboardingReader?: OnboardingReader
   /** Read-only commercial access authority; production uses PostgreSQL. */
   billingReader?: BillingReader
+  /** Test/local Billing Center read model. Production uses PostgreSQL. */
+  billingCenterReader?: BillingCenterReader
   /** Test/local seam. Production constructs payment billing from PostgreSQL + YooKassa config. */
   billing?: BillingPaymentService
   /** Test/local seam. Production always constructs lifecycle authority from PostgreSQL. */
@@ -219,6 +226,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     auth,
     store: runtime.store,
     now,
+    onboarding: onboardingReader,
+    ...(options.billingCenterReader ? { center: options.billingCenterReader } : {}),
     ...(options.billing ? { billing: options.billing } : {}),
     ...(options.billingLifecycle ? { lifecycle: options.billingLifecycle } : {}),
   })
@@ -281,6 +290,7 @@ export async function bootstrapProductionApi(
     verificationMailer?: VerificationMailer
     onboardingReader?: OnboardingReader
     billingReader?: BillingReader
+    billingCenterReader?: BillingCenterReader
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
 ) {
@@ -338,6 +348,7 @@ export async function bootstrapProductionApi(
   )
   const onboardingReader = options.onboardingReader ?? new DrizzleOnboardingReader(pg.db)
   const billingReader = options.billingReader ?? new DrizzleBillingReader(pg.db)
+  const billingCenterReader = options.billingCenterReader ?? new DrizzleBillingCenterReader(pg.db)
   const productAuthority = {
     billing: billingReader,
     onboarding: onboardingReader,
@@ -372,6 +383,8 @@ export async function bootstrapProductionApi(
     auth,
     store: runtime.store,
     lifecycle,
+    center: billingCenterReader,
+    onboarding: onboardingReader,
     now,
     ...(billing ? { billing } : {}),
   })
