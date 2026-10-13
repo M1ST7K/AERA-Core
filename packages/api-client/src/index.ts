@@ -22,6 +22,7 @@ import type {
   MappingImpactDto,
   MappingUpdatedDto,
   MeDto,
+  OAuthCompletedDto,
   OAuthCompleteRequestDto,
   OAuthProviderIdDto,
   OAuthProvidersDto,
@@ -232,6 +233,11 @@ export function createApiClient(options: ApiClientOptions) {
     ) =>
       request<OAuthStartDto>(
         `${ws(workspaceId)}/sources/oauth/${encodeURIComponent(provider)}/start`,
+        post(body),
+      ),
+    completeOAuthSource: (provider: OAuthProviderIdDto, body: OAuthCompleteRequestDto) =>
+      request<OAuthCompletedDto>(
+        `/sources/oauth/${encodeURIComponent(provider)}/complete`,
         post(body),
       ),
     googleAnalyticsOAuthStatus: (workspaceId: string, nonce: string) =>
