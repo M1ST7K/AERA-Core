@@ -6,6 +6,8 @@ import {
   type ScryptParams,
   type VerificationMailer,
 } from '@aera/auth'
+import type { AmoTransport } from '@aera/connector-amocrm'
+import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
 import {
   createPostgresDb,
   DrizzleAuthStore,
@@ -21,8 +23,6 @@ import {
   MemoryTelegramStore,
   type AeraDatabase,
 } from '@aera/db'
-import type { AmoTransport } from '@aera/connector-amocrm'
-import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
 import type { BillingReader, OnboardingReader } from '@aera/domain'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
@@ -48,6 +48,7 @@ import { registerEmailVerificationRoutes } from './email-verification'
 import { registerMarketingRoutes } from './marketing-routes'
 import type { OAuthRuntimeConfig } from './oauth'
 import { requireIntegrationProductAccess, requireProductAccess } from './product-access'
+import { registerSignalRoutes } from './signal-routes'
 import { registerTeamRoutes, type TeamMembershipReader } from './team-routes'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 import { registerTelegramExperience } from './telegram-experience'
@@ -234,6 +235,13 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onboarding: onboardingReader,
     now,
   })
+  registerSignalRoutes(app, {
+    auth,
+    store: runtime.store,
+    billing: billingReader,
+    onboarding: onboardingReader,
+    now,
+  })
   registerBillingRoutes(app, {
     auth,
     store: runtime.store,
@@ -394,6 +402,13 @@ export async function bootstrapProductionApi(
     now,
   })
   registerMarketingRoutes(app, {
+    auth,
+    store: runtime.store,
+    billing: billingReader,
+    onboarding: onboardingReader,
+    now,
+  })
+  registerSignalRoutes(app, {
     auth,
     store: runtime.store,
     billing: billingReader,
