@@ -61,7 +61,7 @@ beforeEach(() => {
   reader = { listWorkspaceMemberships }
 })
 
-async function setup(teamReader: TeamMembershipReader | undefined = reader) {
+async function setup(teamReader: TeamMembershipReader | null = reader) {
   const ctx = await bootstrapDemoApi({
     now: () => NOW,
     ...(teamReader ? { teamReader } : {}),
@@ -187,7 +187,7 @@ describe('Team roster HTTP authority boundary', () => {
   })
 
   it('fails closed when the Team read model is not composed', async () => {
-    const ctx = await setup(undefined)
+    const ctx = await setup(null)
 
     const response = await teamRequest(ctx.app, ctx.ownerAuthorization)
     expect(response.status).toBe(503)
