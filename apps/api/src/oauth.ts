@@ -75,6 +75,7 @@ export const OAUTH_STATE_TTL_MS = 10 * 60_000
 export const GOOGLE_ANALYTICS_SELECTION_TTL_MS = 10 * 60_000
 const GOOGLE_ANALYTICS_PROVIDER = 'google-analytics' as const
 const MAX_PENDING_GOOGLE_ANALYTICS_SELECTIONS = 1_000
+const MAX_PENDING_GOOGLE_ANALYTICS_DISCOVERIES = 1_000
 /** The catalog preset whose template an OAuth-connected Bitrix24 portal runs on. */
 const BITRIX24_PRESET = 'bitrix24'
 /** Providers with their own consent and exchange; every other one uses the generic flow. */
@@ -256,6 +257,72 @@ export class PendingGoogleAnalyticsSelections {
   }
 }
 
+type PendingGoogleAnalyticsDiscovery = {
+  workspaceId: string
+  userId: string
+  expiresAt: number
+  tokens?: OAuthTokens
+  ready?: GoogleAnalyticsDiscoveryDto
+  flight?: Promise<GoogleAnalyticsDiscoveryDto>
+}
+
+/**
+ * Server-only single-flight staging for a one-time Google authorization code. A successful code
+ * exchange is never repeated merely because Admin API discovery or the caller's HTTP response
+ * failed afterwards.
+ */
+class PendingGoogleAnalyticsDiscoveries {
+  private readonly stages = new Map<string, PendingGoogleAnalyticsDiscovery>()
+
+  private prune(now: Date) {
+    const at = now.getTime()
+    for (const [nonce, stage] of this.stages) if (stage.expiresAt <= at) this.stages.delete(nonce)
+  }
+
+  async run(
+    nonce: string,
+    binding: { workspaceId: string; userId: string; expiresAt: number },
+    now: Date,
+    worker: (
+      tokens: OAuthTokens | undefined,
+      stageTokens: (tokens: OAuthTokens) => void,
+    ) => Promise<GoogleAnalyticsDiscoveryDto>,
+  ): Promise<GoogleAnalyticsDiscoveryDto> {
+    this.prune(now)
+    let stage = this.stages.get(nonce)
+    if (!stage) {
+      if (this.stages.size >= MAX_PENDING_GOOGLE_ANALYTICS_DISCOVERIES)
+        throw new HttpError(503, 'OAUTH_DISCOVERY_CAPACITY', 'errors.generic')
+      stage = { ...binding }
+      this.stages.set(nonce, stage)
+    } else if (
+      !safeEqual(stage.workspaceId, binding.workspaceId) ||
+      !safeEqual(stage.userId, binding.userId) ||
+      stage.expiresAt !== binding.expiresAt
+    ) {
+      throw invalidState()
+    }
+
+    if (stage.ready) return stage.ready
+    if (stage.flight) return stage.flight
+
+    const current = stage
+    const flight = worker(current.tokens, (tokens) => {
+      current.tokens = tokens
+    })
+      .then((discovery) => {
+        current.ready = discovery
+        current.expiresAt = Math.max(current.expiresAt, Date.parse(discovery.expiresAt) || 0)
+        return discovery
+      })
+      .finally(() => {
+        current.flight = undefined
+      })
+    current.flight = flight
+    return flight
+  }
+}
+
 /** Cloud Bitrix24 portals: `{name}.bitrix24.{zone}`. Never a URL, port, path or IP. */
 const BITRIX_PORTAL =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.bitrix24\.(?:ru|by|kz|ua|com|de|es|eu|fr|it|pl|uk|in|jp|cn|vn|id|mx|co|com\.br|com\.tr)$/
@@ -314,10 +381,17 @@ async function authorizedWorkspace(deps: OAuthRouteDeps, userId: string, workspa
   return repo
 }
 
+function googleAnalyticsDisplayName(property: GoogleAnalyticsPropertyDto): string {
+  const suffix = ` · ${property.propertyId}`
+  const prefix = `GA4 · ${property.propertyName}`
+  return `${prefix.slice(0, Math.max(1, 80 - suffix.length))}${suffix}`
+}
+
 export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const limiter = new RateLimiter(deps.now, 30, 60_000)
   const used = new UsedNonces()
   const googleSelections = new PendingGoogleAnalyticsSelections()
+  const googleDiscoveries = new PendingGoogleAnalyticsDiscoveries()
   const clientFor = (provider: OAuthProviderId) =>
     deps.oauth?.stateSecret ? deps.oauth.clients[provider] : undefined
 
@@ -358,8 +432,6 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       if (!preset || !spec.authorizeUrl || !client.tokenUrl)
         throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
       vals = startValues(provider, body['values'])
-      // GA4 property is discovered after Google consent; a placeholder validates the remaining
-      // preset values and preserves the current business-slot calculation before consent.
       const compileValues =
         provider === GOOGLE_ANALYTICS_PROVIDER ? { ...vals, propertyId: '1' } : vals
       const compiled = (() => {
@@ -372,7 +444,6 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       business =
         connectionKindFor(restCapabilities(compiled.config, compiled.fieldMaps)) === 'business'
     }
-    // Fail before the consent page when no business slot is free (ad platforms take none).
     try {
       if (business)
         assertCanAddBusinessConnection(await repo.getWorkspace(), await repo.listConnections())
@@ -423,40 +494,57 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     )
       throw invalidState()
     await authorizedWorkspace(deps, userId, state.w)
-    if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
 
-    const tokens = await exchangeGenericTokens(deps, client, code)
-    let properties: GoogleAnalyticsPropertyDto[]
-    try {
-      properties = await listGoogleAnalyticsProperties({
-        accessToken: tokens.accessToken,
-        policy: deps.restEgress,
-        ...(deps.restTransport ? { transport: deps.restTransport } : {}),
-      })
-    } catch {
-      throw new HttpError(502, 'GOOGLE_ANALYTICS_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
-    }
-    if (properties.length === 0)
-      throw new HttpError(422, 'GOOGLE_ANALYTICS_NO_PROPERTIES', 'errors.validation', {
-        propertyId: 'NOT_FOUND',
-      })
-
-    const selection = googleSelections.create(
-      {
-        workspaceId: state.w,
-        userId,
-        values: state.vals ?? {},
-        credentials: oauthCredentials(tokens),
-        properties,
-      },
+    const discovery = await googleDiscoveries.run(
+      state.n,
+      { workspaceId: state.w, userId, expiresAt: state.exp },
       deps.now(),
+      async (stagedTokens, stageTokens) => {
+        let tokens = stagedTokens
+        if (!tokens) {
+          tokens = await exchangeGenericTokens(deps, client, code)
+          if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
+          stageTokens(tokens)
+        }
+
+        let properties: GoogleAnalyticsPropertyDto[]
+        try {
+          properties = await listGoogleAnalyticsProperties({
+            accessToken: tokens.accessToken,
+            policy: deps.restEgress,
+            ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+          })
+        } catch {
+          throw new HttpError(
+            502,
+            'GOOGLE_ANALYTICS_DISCOVERY_FAILED',
+            'errors.oauthExchangeFailed',
+          )
+        }
+        if (properties.length === 0)
+          throw new HttpError(422, 'GOOGLE_ANALYTICS_NO_PROPERTIES', 'errors.validation', {
+            propertyId: 'NOT_FOUND',
+          })
+
+        const selection = googleSelections.create(
+          {
+            workspaceId: state.w,
+            userId,
+            values: state.vals ?? {},
+            credentials: oauthCredentials(tokens),
+            properties,
+          },
+          deps.now(),
+        )
+        return {
+          workspaceId: state.w,
+          selectionId: selection.selectionId,
+          expiresAt: selection.expiresAt,
+          properties,
+        }
+      },
     )
-    return c.json<GoogleAnalyticsDiscoveryDto>({
-      workspaceId: state.w,
-      selectionId: selection.selectionId,
-      expiresAt: selection.expiresAt,
-      properties,
-    })
+    return c.json<GoogleAnalyticsDiscoveryDto>(discovery)
   })
 
   app.post('/sources/oauth/google-analytics/select', async (c) => {
@@ -471,6 +559,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
     const grant = googleSelections.reserve(selectionId, userId, propertyId, deps.now())
     if (!grant) throw invalidSelection()
+    const property = grant.properties.find((candidate) => candidate.propertyId === propertyId)
+    if (!property) {
+      googleSelections.release(selectionId, userId)
+      throw invalidSelection()
+    }
 
     try {
       const activated = await activateGenericPreset(
@@ -480,6 +573,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         grant.credentials,
         { ...grant.values, propertyId },
         userId,
+        googleAnalyticsDisplayName(property),
       )
       if (!googleSelections.commit(selectionId, userId)) throw invalidSelection()
       return c.json<GoogleAnalyticsSelectedDto>(
@@ -616,6 +710,7 @@ async function activateGenericPreset(
   credentials: Record<string, string>,
   values: Record<string, string>,
   actorId: string,
+  displayName?: string,
 ): Promise<ActivatedSourceDto> {
   const preset = oauthPreset(provider)
   if (!preset) throw exchangeFailed()
@@ -654,7 +749,7 @@ async function activateGenericPreset(
     draft,
     secrets: {},
     credentials,
-    displayName: preset.name,
+    displayName: displayName ?? preset.name,
     links: [],
     actorId,
     category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
@@ -701,7 +796,6 @@ async function completeAmo(
   referer: string | undefined,
   actorId: string,
 ): Promise<ActivatedSourceDto> {
-  // SSRF guard: the code is exchanged only at `{subdomain}.{fixed amoCRM zone}`.
   const account = parseAmoReferer(referer)
   if (!account.ok)
     throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { referer: 'INVALID' })
@@ -738,8 +832,6 @@ async function completeBitrix(
   if (!portal || parseBitrixPortal(domain) !== portal) throw invalidState()
   const preset = presetById(BITRIX24_PRESET)
   if (!preset || !client.tokenUrl) throw exchangeFailed()
-  // The token server comes from server configuration; `server_domain` from the callback is
-  // never contacted.
   const url = new URL(client.tokenUrl)
   url.searchParams.set('grant_type', 'authorization_code')
   url.searchParams.set('client_id', client.clientId)
