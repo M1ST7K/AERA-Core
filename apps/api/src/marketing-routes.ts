@@ -67,15 +67,15 @@ export function registerMarketingRoutes(app: Hono<Env>, deps: MarketingRouteDeps
     }
 
     const analysis = await analyzeWorkspace(repo, { ...periods, now: at })
-    const records = await repo.listRecords()
 
     return c.json<MarketingDto>({
       period: analysis.current.period,
       comparison: analysis.comparison.period,
       currency: workspace.baseCurrency,
+      generatedAt: at.toISOString(),
       metrics: metricsDto(analysis, MARKETING_METRICS),
       campaigns: buildMarketingCampaignEvidence({
-        records,
+        records: analysis.records,
         payments: analysis.current.resolution.payments,
         period: analysis.current.period,
         baseCurrency: workspace.baseCurrency,

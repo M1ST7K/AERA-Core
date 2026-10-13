@@ -2,6 +2,8 @@ import { isAttributed } from '@aera/attribution'
 import { isInPeriod, type CanonicalRecord, type Period } from '@aera/domain'
 import type { ResolvedPayment } from './resolve'
 
+export const MARKETING_EVIDENCE_CALCULATION_VERSION = 1
+
 export const CAMPAIGN_ATTRIBUTION_STATUSES = [
   'DETERMINISTIC',
   'UTM_MISSING',
@@ -27,6 +29,7 @@ export type MarketingCampaignRow = {
   attributionStatus: CampaignAttributionStatus
   attributedRevenue: number | null
   romi: number | null
+  calculationVersion: number
 }
 
 type CampaignAccumulator = {
@@ -126,7 +129,9 @@ export function buildMarketingCampaignEvidence(input: {
       claims.set(item.utmCampaign, (claims.get(item.utmCampaign) ?? 0) + 1)
 
   const recordsById = new Map(input.records.map((record) => [record.id, record]))
-  const payments = input.payments.filter((payment) => isInPeriod(payment.record.occurredAt, input.period))
+  const payments = input.payments.filter((payment) =>
+    isInPeriod(payment.record.occurredAt, input.period),
+  )
 
   return prepared
     .map(({ row, utmCampaign, utmSource, attributionStatus }) => {
@@ -167,6 +172,7 @@ export function buildMarketingCampaignEvidence(input: {
         attributionStatus: status,
         attributedRevenue,
         romi,
+        calculationVersion: MARKETING_EVIDENCE_CALCULATION_VERSION,
       }
     })
     .sort(

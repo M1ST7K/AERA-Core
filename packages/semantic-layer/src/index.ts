@@ -7,6 +7,7 @@ import {
 import {
   policyFromSuggestions,
   suggestAuthority,
+  type CanonicalRecord,
   type Connection,
   type Period,
   type SourceAuthorityPolicy,
@@ -20,6 +21,8 @@ import { analyze, type Analysis, type MetricKey } from '@aera/metrics'
 export type WorkspaceAnalysis = {
   workspace: Workspace
   connections: Connection[]
+  /** Exact canonical record snapshot used to build current/comparison analysis. */
+  records: CanonicalRecord[]
   policy: SourceAuthorityPolicy
   current: Analysis
   comparison: Analysis
@@ -125,5 +128,5 @@ export async function analyzeWorkspace(
     issues: persistedIssues,
     now: options.now,
   })
-  return { workspace, connections, policy, current, comparison, dataQuality, insights }
+  return { workspace, connections, records, policy, current, comparison, dataQuality, insights }
 }

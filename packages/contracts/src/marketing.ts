@@ -26,6 +26,7 @@ export type MarketingCampaignDto = {
   /** null = campaign revenue attribution cannot be proved; 0 = proved no verified revenue. */
   attributedRevenue: number | null
   romi: number | null
+  calculationVersion: number
 }
 
 /** Provider-neutral marketing projection; no raw provider payloads or customer identifiers. */
@@ -33,6 +34,7 @@ export type MarketingDto = {
   period: Period
   comparison: Period
   currency: string
+  generatedAt: string
   metrics: MetricDto[]
   campaigns: MarketingCampaignDto[]
 }
