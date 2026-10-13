@@ -580,14 +580,20 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       throw error
     }
 
-    const activated = await activatePreparedGenericPreset(
-      repo,
-      deps,
-      grant.credentials,
-      userId,
-      prepared,
-      googleAnalyticsDisplayName(property),
-    )
+    let activated: ActivatedSourceDto
+    try {
+      activated = await activatePreparedGenericPreset(
+        repo,
+        deps,
+        grant.credentials,
+        userId,
+        prepared,
+        googleAnalyticsDisplayName(property),
+      )
+    } catch (error) {
+      googleSelections.release(selectionId, userId)
+      throw error
+    }
     googleSelections.commit(selectionId, userId)
     return c.json<GoogleAnalyticsSelectedDto>(
       {
