@@ -68,8 +68,8 @@ async function google(request: SafeRequest): Promise<JsonResponse> {
   throw new Error(`unexpected host ${request.url.host}`)
 }
 
-async function setup() {
-  const api = await bootstrapDemoApi({ now, oauth: OAUTH, restTransport: google })
+async function setup(restTransport: (request: SafeRequest) => Promise<JsonResponse> = google) {
+  const api = await bootstrapDemoApi({ now, oauth: OAUTH, restTransport })
   registerGoogleAnalyticsBrowserRoutes(api.app, {
     auth: api.auth,
     runtime: api.runtime,
@@ -100,51 +100,79 @@ async function setup() {
   return { api, headers, workspaceId: workspace.id }
 }
 
+async function startAndCallback(
+  api: Awaited<ReturnType<typeof setup>>['api'],
+  headers: Record<string, string>,
+  workspaceId: string,
+) {
+  const startResponse = await api.app.request(
+    `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/start`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ values: { currency: 'RUB', timezone: '+03:00' } }),
+    },
+  )
+  expect(startResponse.status).toBe(200)
+  const start = (await startResponse.json()) as OAuthStartDto
+  const state = new URL(start.authorizeUrl).searchParams.get('state')!
+
+  const callback = await api.app.request(
+    `/v1/oauth/callback/google-analytics?code=ga-browser-code&state=${encodeURIComponent(state)}`,
+  )
+  expect(callback.status).toBe(200)
+  expect(callback.headers.get('cache-control')).toBe('no-store')
+  expect(callback.headers.get('pragma')).toBe('no-cache')
+  expect(callback.headers.get('referrer-policy')).toBe('no-referrer')
+  expect(callback.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+  const html = await callback.text()
+  expect(html).toContain('Доступ Google подтверждён')
+  expect(html).not.toContain('Google Analytics подключён')
+  expect(html).not.toMatch(/ga-browser-code|ga-access|ga-refresh|ga-secret/)
+  return start
+}
+
+async function pollStatus(
+  api: Awaited<ReturnType<typeof setup>>['api'],
+  headers: Record<string, string>,
+  workspaceId: string,
+  nonce: string,
+) {
+  const result = await api.app.request(
+    `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${nonce}`,
+    { headers },
+  )
+  return {
+    response: result,
+    body: (await result.json()) as GoogleAnalyticsOAuthStatusDto,
+  }
+}
+
+async function waitForReady(
+  api: Awaited<ReturnType<typeof setup>>['api'],
+  headers: Record<string, string>,
+  workspaceId: string,
+  nonce: string,
+): Promise<Extract<GoogleAnalyticsOAuthStatusDto, { status: 'ready' }>> {
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const { body } = await pollStatus(api, headers, workspaceId, nonce)
+    if (body.status === 'ready') return body
+    if (body.status === 'error') throw new Error(body.code)
+  }
+  throw new Error('Google Analytics status did not become ready')
+}
+
 describe('Google Analytics desktop OAuth browser bridge', () => {
-  it('keeps the code server-side and returns an idempotent safe discovery result', async () => {
+  it('keeps the code server-side and returns an idempotent async discovery result', async () => {
     const { api, headers, workspaceId } = await setup()
-    const startResponse = await api.app.request(
-      `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/start`,
-      {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ values: { currency: 'RUB', timezone: '+03:00' } }),
-      },
-    )
-    expect(startResponse.status).toBe(200)
-    const start = (await startResponse.json()) as OAuthStartDto
-    const authorize = new URL(start.authorizeUrl)
-    const state = authorize.searchParams.get('state')!
+    const start = await startAndCallback(api, headers, workspaceId)
 
-    const pendingResponse = await api.app.request(
-      `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${start.nonce}`,
-      { headers },
-    )
-    expect((await pendingResponse.json()) as GoogleAnalyticsOAuthStatusDto).toEqual({
-      status: 'pending',
-    })
+    const firstPoll = await pollStatus(api, headers, workspaceId, start.nonce)
+    expect(firstPoll.response.status).toBe(200)
+    expect(firstPoll.body).toEqual({ status: 'pending' })
 
-    const callback = await api.app.request(
-      `/v1/oauth/callback/google-analytics?code=ga-browser-code&state=${encodeURIComponent(state)}`,
-    )
-    expect(callback.status).toBe(200)
-    expect(callback.headers.get('cache-control')).toBe('no-store')
-    expect(callback.headers.get('pragma')).toBe('no-cache')
-    expect(callback.headers.get('referrer-policy')).toBe('no-referrer')
-    expect(callback.headers.get('x-robots-tag')).toBe('noindex, nofollow')
-    const html = await callback.text()
-    expect(html).toContain('Доступ Google подтверждён')
-    expect(html).not.toContain('Google Analytics подключён')
-    expect(html).not.toMatch(/ga-browser-code|ga-access|ga-refresh|ga-secret/)
-
-    const statusResponse = await api.app.request(
-      `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${start.nonce}`,
-      { headers },
-    )
-    expect(statusResponse.status).toBe(200)
-    const status = (await statusResponse.json()) as GoogleAnalyticsOAuthStatusDto
-    expect(status.status).toBe('ready')
-    if (status.status !== 'ready') throw new Error('expected ready')
+    const status = await waitForReady(api, headers, workspaceId, start.nonce)
     expect(status.discovery.properties).toEqual([
       {
         accountId: '10',
@@ -156,12 +184,8 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     ])
     expect(JSON.stringify(status)).not.toMatch(/ga-browser-code|ga-access|ga-refresh|ga-secret/)
 
-    const secondPoll = await api.app.request(
-      `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${start.nonce}`,
-      { headers },
-    )
-    const repeated = (await secondPoll.json()) as GoogleAnalyticsOAuthStatusDto
-    expect(repeated).toEqual(status)
+    const repeated = await pollStatus(api, headers, workspaceId, start.nonce)
+    expect(repeated.body).toEqual(status)
 
     const selectedResponse = await api.app.request('/v1/sources/oauth/google-analytics/select', {
       method: 'POST',
@@ -171,7 +195,30 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     expect(selectedResponse.status).toBe(201)
     const selected = (await selectedResponse.json()) as GoogleAnalyticsSelectedDto
     expect(selected.source.providerKey).toBe('rest-api')
-    expect(selected.source.displayName).toBe('Google Analytics 4')
+    expect(selected.source.displayName).toBe('GA4 · AERA Website · 111')
+  })
+
+  it('retries Admin discovery without exchanging the one-time Google code twice', async () => {
+    let tokenRequests = 0
+    let adminRequests = 0
+    const flakyGoogle = async (request: SafeRequest): Promise<JsonResponse> => {
+      if (request.url.host === 'oauth2.googleapis.com') tokenRequests += 1
+      if (request.url.host === 'analyticsadmin.googleapis.com') {
+        adminRequests += 1
+        if (adminRequests === 1) return response({ error: 'temporarily_unavailable' }, 503)
+      }
+      return google(request)
+    }
+    const { api, headers, workspaceId } = await setup(flakyGoogle)
+    const start = await startAndCallback(api, headers, workspaceId)
+
+    expect((await pollStatus(api, headers, workspaceId, start.nonce)).body).toEqual({
+      status: 'pending',
+    })
+    const status = await waitForReady(api, headers, workspaceId, start.nonce)
+    expect(status.discovery.properties[0]?.propertyId).toBe('111')
+    expect(tokenRequests).toBe(1)
+    expect(adminRequests).toBe(2)
   })
 
   it('rate-limits abusive polling without weakening nonce validation', async () => {
