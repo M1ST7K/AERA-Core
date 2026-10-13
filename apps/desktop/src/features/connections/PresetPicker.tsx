@@ -305,11 +305,11 @@ function PresetForm({
   const workspaceIdRef = useRef(workspace.id)
 
   useEffect(() => {
-    workspaceIdRef.current = workspace.id
-    setDiscovery(null)
-    setPropertyError(null)
-    setErrors({})
-    setBusy(false)
+    const activeWorkspaceId = workspace.id
+    workspaceIdRef.current = activeWorkspaceId
+    return () => {
+      if (workspaceIdRef.current === activeWorkspaceId) workspaceIdRef.current = ''
+    }
   }, [workspace.id])
 
   const oauthValues = () =>
@@ -524,7 +524,7 @@ function PresetForm({
   )
 }
 
-export function PresetPicker({
+function WorkspacePresetPicker({
   onActivated,
   onClose,
 }: {
@@ -544,4 +544,12 @@ export function PresetPicker({
       />
     )
   return <PresetList onPick={setPreset} />
+}
+
+export function PresetPicker(props: {
+  onActivated: (result: ActivatedSourceDto) => void
+  onClose: () => void
+}) {
+  const { workspace } = useWorkspace()
+  return <WorkspacePresetPicker key={workspace.id} {...props} />
 }
