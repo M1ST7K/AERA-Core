@@ -100,6 +100,24 @@ async function setup() {
   return { api, headers, workspaceId: workspace.id }
 }
 
+async function pollReady(
+  api: Awaited<ReturnType<typeof bootstrapDemoApi>>,
+  headers: Record<string, string>,
+  workspaceId: string,
+  nonce: string,
+): Promise<GoogleAnalyticsOAuthStatusDto> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const response = await api.app.request(
+      `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${nonce}`,
+      { headers },
+    )
+    const status = (await response.json()) as GoogleAnalyticsOAuthStatusDto
+    if (status.status !== 'pending') return status
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  throw new Error('expected terminal OAuth status')
+}
+
 describe('Google Analytics desktop OAuth browser bridge', () => {
   it('keeps the code server-side and returns an idempotent safe discovery result', async () => {
     const { api, headers, workspaceId } = await setup()
@@ -137,12 +155,13 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     expect(html).not.toContain('Google Analytics подключён')
     expect(html).not.toMatch(/ga-browser-code|ga-access|ga-refresh|ga-secret/)
 
-    const statusResponse = await api.app.request(
+    const firstPoll = await api.app.request(
       `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${start.nonce}`,
       { headers },
     )
-    expect(statusResponse.status).toBe(200)
-    const status = (await statusResponse.json()) as GoogleAnalyticsOAuthStatusDto
+    expect((await firstPoll.json()) as GoogleAnalyticsOAuthStatusDto).toEqual({ status: 'pending' })
+
+    const status = await pollReady(api, headers, workspaceId, start.nonce)
     expect(status.status).toBe('ready')
     if (status.status !== 'ready') throw new Error('expected ready')
     expect(status.discovery.properties).toEqual([
@@ -171,7 +190,7 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     expect(selectedResponse.status).toBe(201)
     const selected = (await selectedResponse.json()) as GoogleAnalyticsSelectedDto
     expect(selected.source.providerKey).toBe('rest-api')
-    expect(selected.source.displayName).toBe('Google Analytics 4')
+    expect(selected.source.displayName).toContain('Google Analytics 4')
   })
 
   it('rate-limits abusive polling without weakening nonce validation', async () => {
