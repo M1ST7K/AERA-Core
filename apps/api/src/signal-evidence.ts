@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type {
   AggregateEvidenceItemDto,
+  ConflictEvidenceItemDto,
   ConnectionHealthEvidenceItemDto,
   DataQualityEvidenceItemDto,
   EvidenceItemDto,
@@ -9,9 +10,8 @@ import type {
   MetricEvidenceItemDto,
   SignalDto,
   SignalsDto,
-  ConflictEvidenceItemDto,
 } from '@aera/contracts/signals'
-import type { Connection, Period, TrustClass } from '@aera/domain'
+import type { Connection, MetricResult, Period, TrustClass } from '@aera/domain'
 import type { Insight } from '@aera/insights'
 import type { Analysis } from '@aera/metrics'
 import type { WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -110,11 +110,12 @@ export function buildSignalEvidenceBundle(
   generatedAt: string,
 ): SignalsDto {
   const registry: Registry = new Map()
+  const currentMetrics = analysis.current.metrics as Record<string, MetricResult>
+  const comparisonMetrics = analysis.comparison.metrics as Record<string, MetricResult>
 
   const metricRef = (key: string): EvidenceRefDto | null => {
-    const current = (analysis.current.metrics as Record<string, (typeof analysis.current.metrics)[keyof typeof analysis.current.metrics]>)[key]
+    const current = currentMetrics[key]
     if (!current) return null
-    const comparison = (analysis.comparison.metrics as Record<string, typeof current>)[key]
     return registerEvidence<MetricEvidenceItemDto>(
       workspaceId,
       registry,
@@ -128,7 +129,7 @@ export function buildSignalEvidenceBundle(
       {
         kind: 'metric',
         metricKey: key,
-        metric: metricDto(current, comparison),
+        metric: metricDto(current, comparisonMetrics[key]),
       },
     )
   }
