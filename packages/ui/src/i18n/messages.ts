@@ -1,12 +1,12 @@
 import { authVerificationMessages } from './auth-verification'
-import { googleAnalyticsMessages } from './google-analytics'
+import { googleAnalyticsMessagesRu } from './google-analytics'
 import { ru as baseRu } from './ru'
 import { workspaceAuthorityMessages } from './workspace-authority'
 
 export const ru = {
   ...baseRu,
   ...authVerificationMessages,
-  ...googleAnalyticsMessages,
+  ...googleAnalyticsMessagesRu,
   ...workspaceAuthorityMessages,
 } as const
 export type MessageKey = keyof typeof ru
