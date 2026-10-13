@@ -1,6 +1,11 @@
 import type { AuthSessionDto } from '@aera/contracts'
 import type { BillingCenterReadModel } from '@aera/db'
-import type { OnboardingReader, TrialGrant, WorkspaceOnboarding } from '@aera/domain'
+import {
+  MVP_ENTITLEMENTS,
+  type OnboardingReader,
+  type TrialGrant,
+  type WorkspaceOnboarding,
+} from '@aera/domain'
 import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { describe, expect, it, vi } from 'vitest'
 import type { BillingCenterReader } from './billing-routes'
@@ -126,7 +131,6 @@ describe('Billing Center projection route', () => {
       trigger: 'FIRST_INTEGRATION_ACTIVATED',
       sourceConnectionId: 'conn_demo_crm',
       sourceSyncJobId: 'job_demo',
-      createdAt: '2026-10-10T08:00:00.000Z',
     }
     const h = await harness(
       centerModel({
@@ -247,12 +251,7 @@ describe('Billing Center projection route', () => {
       timezone: 'UTC',
       locale: 'ru-RU',
       isDemo: false,
-      entitlements: {
-        maxBusinessConnections: 1,
-        historyDays: 365,
-        syncIntervalMinutes: 5,
-        features: [],
-      },
+      entitlements: MVP_ENTITLEMENTS,
       expectedBusinessSources: 1,
     })
 
