@@ -269,9 +269,8 @@ export function registerTelegramProductAccessGuards(
     if (!resolved) return next()
 
     const lang = resolved.account.language
-    if (callbackId) await answerCallback(options.config, callbackId)
-
     if (!workspaceRoleHasPermission(resolved.membership.role, 'analytics.read')) {
+      if (callbackId) await answerCallback(options.config, callbackId)
       await sendUnavailable(options.config, chatId, lang)
       return c.json({ ok: true })
     }
@@ -280,6 +279,7 @@ export function registerTelegramProductAccessGuards(
       await options.requireProductRead(resolved.membership.workspaceId)
       return next()
     } catch {
+      if (callbackId) await answerCallback(options.config, callbackId)
       await sendUnavailable(options.config, chatId, lang)
       return c.json({ ok: true })
     }
