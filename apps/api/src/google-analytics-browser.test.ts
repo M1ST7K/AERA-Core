@@ -101,7 +101,7 @@ async function setup() {
 }
 
 describe('Google Analytics desktop OAuth browser bridge', () => {
-  it('keeps the code server-side and returns only safe discovery data through authenticated polling', async () => {
+  it('keeps the code server-side and returns an idempotent safe discovery result', async () => {
     const { api, headers, workspaceId } = await setup()
     const startResponse = await api.app.request(
       `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/start`,
@@ -150,11 +150,13 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     ])
     expect(JSON.stringify(status)).not.toMatch(/ga-browser-code|ga-access|ga-refresh|ga-secret/)
 
+    // A lost HTTP response must be retryable without exchanging the one-time Google code again.
     const secondPoll = await api.app.request(
       `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${start.nonce}`,
       { headers },
     )
-    expect((await secondPoll.json()) as GoogleAnalyticsOAuthStatusDto).toEqual({ status: 'pending' })
+    const repeated = (await secondPoll.json()) as GoogleAnalyticsOAuthStatusDto
+    expect(repeated).toEqual(status)
 
     const selectedResponse = await api.app.request('/v1/sources/oauth/google-analytics/select', {
       method: 'POST',
@@ -167,7 +169,7 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     expect(selected.source.displayName).toBe('Google Analytics 4')
   })
 
-  it('rejects callback state for another provider and never exposes a terminal record', async () => {
+  it('rejects malformed polling nonces before looking up callback state', async () => {
     const { api, headers, workspaceId } = await setup()
     const response = await api.app.request(
       `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/not_a_valid_nonce!`,
