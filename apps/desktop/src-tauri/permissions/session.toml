@@ -12,3 +12,8 @@ commands.allow = ["session_save"]
 identifier = "allow-session-clear"
 description = "Delete the AERA refresh token from the operating system credential store."
 commands.allow = ["session_clear"]
+
+[[permission]]
+identifier = "allow-open-oauth-url"
+description = "Open only the server-returned Google OAuth consent URL after Rust-side allowlist validation."
+commands.allow = ["open_oauth_url"]
