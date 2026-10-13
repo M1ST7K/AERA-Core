@@ -40,13 +40,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add apps/api/src/google-analytics-contract.test.ts \
-                  apps/api/src/google-analytics-selection.test.ts \
-                  apps/api/src/oauth.ts \
-                  apps/desktop/src/features/connections/PresetPicker.tsx \
-                  apps/desktop/src/oauth-browser.ts \
-                  packages/ui/src/i18n/google-analytics.ts \
-                  .github/workflows/one-shot-ga4-format.yml
+          git add -A
           git diff --cached --check
           git commit -m "style(ga4): apply pinned Prettier after main reconciliation"
           git push origin HEAD:fix/ga4-post-merge-hardening-2026-10-13
