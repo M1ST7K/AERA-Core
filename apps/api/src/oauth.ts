@@ -248,6 +248,19 @@ export class PendingGoogleAnalyticsSelections {
     this.grants.delete(selectionId)
     return true
   }
+
+  /** Immediate atomic consume kept for store-level callers; activation routes use claim/finalize. */
+  consume(
+    selectionId: string,
+    userId: string,
+    propertyId: string,
+    now: Date,
+  ): PendingGoogleAnalyticsSelection | null {
+    const grant = this.claim(selectionId, userId, propertyId, now)
+    if (!grant) return null
+    this.finalize(selectionId, userId, now)
+    return grant
+  }
 }
 
 type PendingGoogleAnalyticsDiscovery = {
