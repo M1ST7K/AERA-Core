@@ -1,6 +1,6 @@
 # Effective access route map
 
-Status: Stage 3B3a working contract (2026-10-13).
+Status: Stage 3B4 working contract (2026-10-13).
 
 This document maps the existing API surface to the server-owned effective-access authority introduced in Stage 3A. It is deliberately separate from RBAC, tenant membership and capability quotas: all of those checks remain independently required.
 
@@ -37,7 +37,11 @@ This document maps the existing API surface to the server-owned effective-access
 | Existing connection management | credentials/config/recover/delete/mapping preview/update | Integration onboarding/write | Stage 3B2: repair/mapping stays reachable pre-activation; after activation require product writes |
 | Provider webhooks | `/webhooks/:workspaceId/:connectionId` | External ingestion suspension | Stage 3B3a / ADR-019: keep current runtime behavior until durable raw-payload capture + retention/capacity policy exist; then PROCESS pre-activation/FULL and QUARANTINE activated write-blocked delivery after signature validation |
 | Public tracking intake | `/tracking/collect` | External ingestion suspension | Stage 3B3a / ADR-019: keep site-key/origin/rate limits first; enable quarantine only after durable capture prerequisites exist; never report accepted for memory-only/lost payloads |
-| Telegram operational surfaces | Telegram routes | Deferred audit | Must be classified separately before enforcement because bot flows can combine read, sync and recovery actions |
+| Telegram account/recovery shell | Mini App shell/link/workspace/language/preferences/support/admin/recovery command families | Always/recovery | Stage 3B4: remain usable while product access is blocked; Telegram identity and current tenant/RBAC authority still apply where relevant |
+| Telegram Mini App protected state | `GET /telegram/api/state` dashboard portion | Product read | Stage 3B4: mixed endpoint keeps account/workspace/preferences/tickets shell, but redacts protected dashboard data when product read is blocked/unavailable |
+| Telegram protected bot reads | summary/changes/business questions + summary/insights/sources callbacks | Product read | Stage 3B4: Telegram webhook secret + live tenant/RBAC resolve first; blocked reads receive only a generic localized unavailable response |
+| Telegram manual sync | `POST /telegram/api/sync/:connectionId` | Integration onboarding/write | Stage 3B4: existing `integrations.manage` RBAC first, then Stage 3B2 onboarding-aware product-write authority before enqueue |
+| Telegram scheduled digest/alerts | notification scheduler | Product read | Stage 3B4: re-check active membership + `analytics.read` + active workspace + product read before any analysis or send |
 
 ## Ordering invariant
 
@@ -53,13 +57,15 @@ Commercial state must never be read before tenant authorization, so a foreign wo
 
 For external ingestion, existing sender/site authentication, validation and abuse controls execute before commercial disposition. External senders must not become a subscription-state oracle. A success acknowledgement after commercial suspension is allowed only after the minimized raw payload is durably captured according to ADR-019.
 
+For Telegram, Telegram transport identity is resolved first (`initData` or webhook secret), then current AERA membership/workspace and route RBAC, and only then commercial authority. A stale Telegram link is never authorization. Recovery command families do not read commercial state. Protected callbacks are acknowledged by exactly one owner: legacy handlers when allowed, the commercial guard only when it intentionally blocks legacy handling.
+
 ## Stage slices
 
 - **Stage 3B1:** six analytics/product-data reads.
 - **Stage 3B2:** onboarding-aware integration reads/writes plus OAuth completion ordering.
 - **Stage 3B3a:** external-ingestion policy contract only; no webhook/tracking runtime enforcement.
-- **Stage 3B3b prerequisite:** durable raw payload capture, retention/capacity policy and replay worker semantics before `QUARANTINE` can be enabled.
-- **Telegram:** separate audit/slice.
+- **Stage 3B3b:** vendor-neutral raw-payload storage boundary + contract tests; production quarantine still requires a durable encrypted provider, retention/capacity policy and replay semantics before enforcement.
+- **Stage 3B4:** Telegram tenant fence, scheduled product-read boundary, mixed interactive product-read guard and onboarding-aware manual sync.
 
 ## Acceptance invariants
 
@@ -73,3 +79,7 @@ For external ingestion, existing sender/site authentication, validation and abus
 - Missing commercial readers in production fail closed rather than silently granting access.
 - External ingestion does not gain a commercial guard until valid delivery can be durably captured without canonical mutation.
 - AERA never acknowledges a quarantined event as accepted before durable capture succeeds.
+- Telegram recovery/account/support surfaces remain usable while product reads are blocked.
+- Telegram scheduled notifications never deliver protected workspace data after membership/workspace authority is lost or product read is blocked.
+- Telegram protected interactive reads do not expose billing state and do not execute protected analytics while blocked.
+- Telegram manual sync cannot bypass `integrations.manage` or onboarding-aware product-write authority.
