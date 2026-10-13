@@ -26,6 +26,14 @@ type CallbackRecord =
       expiresAt: number
     }
   | {
+      kind: 'processing'
+      workspaceId: string
+      userId: string
+      state: string
+      code: string
+      expiresAt: number
+    }
+  | {
       kind: 'ready'
       workspaceId: string
       userId: string
@@ -170,11 +178,11 @@ export function registerGoogleAnalyticsBrowserRoutes(
     const nonce = c.req.param('nonce')
     if (!NONCE.test(nonce))
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { nonce: 'INVALID' })
-    await assertWorkspaceAccess(deps, userId, workspaceId)
     if (!pollLimiter.allow(`${userId}:${workspaceId}:${nonce}`)) {
       deps.trace?.({ phase: 'poll', outcome: 'rate_limited', workspaceId })
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     }
+    await assertWorkspaceAccess(deps, userId, workspaceId)
 
     const record = callbacks.get(nonce, now())
     if (!record) return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
@@ -184,48 +192,69 @@ export function registerGoogleAnalyticsBrowserRoutes(
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'ready', discovery: record.discovery })
     if (record.kind === 'error')
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'error', code: record.errorCode })
+    if (record.kind === 'processing')
+      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
+
+    const processing: CallbackRecord = { ...record, kind: 'processing' }
+    if (!callbacks.replace(nonce, processing, now()))
+      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
 
     const authorization = c.req.header('authorization') ?? ''
     const client = c.req.header('x-aera-client')
-    const response = await app.request('/v1/sources/oauth/google-analytics/discover', {
-      method: 'POST',
-      headers: {
-        authorization,
-        'content-type': 'application/json',
-        ...(client ? { 'x-aera-client': client } : {}),
-      },
-      body: JSON.stringify({ code: record.code, state: record.state, nonce }),
-    })
-    if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as ApiErrorDto | null
-      const errorCode = body?.error.code ?? 'GOOGLE_ANALYTICS_DISCOVERY_FAILED'
-      callbacks.replace(
-        nonce,
-        {
-          kind: 'error',
-          workspaceId,
-          userId,
-          errorCode,
-          expiresAt: record.expiresAt,
-        },
-        now(),
-      )
-      deps.trace?.({ phase: 'discovery', outcome: 'error', workspaceId })
-      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'error', code: errorCode })
-    }
-    const discovery = (await response.json()) as GoogleAnalyticsDiscoveryDto
-    callbacks.replace(
-      nonce,
-      {
-        kind: 'ready',
-        workspaceId,
-        userId,
-        discovery,
-        expiresAt: record.expiresAt,
-      },
-      now(),
-    )
-    deps.trace?.({ phase: 'discovery', outcome: 'ready', workspaceId })
-    return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'ready', discovery })
+    void (async () => {
+      try {
+        const response = await app.request('/v1/sources/oauth/google-analytics/discover', {
+          method: 'POST',
+          headers: {
+            authorization,
+            'content-type': 'application/json',
+            ...(client ? { 'x-aera-client': client } : {}),
+          },
+          body: JSON.stringify({ code: record.code, state: record.state, nonce }),
+        })
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as ApiErrorDto | null
+          const errorCode = body?.error.code ?? 'GOOGLE_ANALYTICS_DISCOVERY_FAILED'
+          const retryable =
+            response.status === 401 ||
+            response.status === 408 ||
+            response.status === 429 ||
+            response.status >= 500
+          callbacks.replace(
+            nonce,
+            retryable
+              ? { ...record, kind: 'callback' }
+              : {
+                  kind: 'error',
+                  workspaceId,
+                  userId,
+                  errorCode,
+                  expiresAt: record.expiresAt,
+                },
+            now(),
+          )
+          deps.trace?.({ phase: 'discovery', outcome: 'error', workspaceId })
+          return
+        }
+        const discovery = (await response.json()) as GoogleAnalyticsDiscoveryDto
+        callbacks.replace(
+          nonce,
+          {
+            kind: 'ready',
+            workspaceId,
+            userId,
+            discovery,
+            expiresAt: Math.max(record.expiresAt, Date.parse(discovery.expiresAt) || 0),
+          },
+          now(),
+        )
+        deps.trace?.({ phase: 'discovery', outcome: 'ready', workspaceId })
+      } catch {
+        callbacks.replace(nonce, { ...record, kind: 'callback' }, now())
+        deps.trace?.({ phase: 'discovery', outcome: 'error', workspaceId })
+      }
+    })()
+
+    return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
   })
 }
