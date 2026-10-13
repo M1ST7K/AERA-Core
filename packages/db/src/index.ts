@@ -25,6 +25,7 @@ export * from './billing-store'
 export * from './billing-lifecycle-store'
 export * from './billing-reader'
 export * from './billing-center-reader'
+export * from './team-membership-reader'
 export const schema = {
   ...coreSchema,
   ...authSchema,
