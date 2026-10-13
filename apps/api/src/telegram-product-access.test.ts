@@ -134,6 +134,25 @@ function webhookUpdate(text: string) {
   }
 }
 
+function callbackUpdate(data = 'summary') {
+  return {
+    update_id: 2,
+    callback_query: {
+      id: 'stage3b4-callback',
+      data,
+      from: {
+        id: Number(TELEGRAM_USER_ID),
+        first_name: 'Stage',
+        language_code: 'ru',
+      },
+      message: {
+        message_id: 2,
+        chat: { id: Number(TELEGRAM_USER_ID), type: 'private' },
+      },
+    },
+  }
+}
+
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Telegram interactive product-access guard', () => {
@@ -254,6 +273,60 @@ describe('Telegram interactive product-access guard', () => {
     expect(h.productRead).toHaveBeenCalledWith(DEMO_WORKSPACE_ID)
     expect(h.calls.webhook()).toBe(0)
     expect(sent.some((payload) => payload['chat_id'] === Number(TELEGRAM_USER_ID))).toBe(true)
+  })
+
+  it('leaves callback acknowledgement to the legacy handler when product read is allowed', async () => {
+    const telegramCalls = vi.fn(async () =>
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', telegramCalls)
+    const h = await harness()
+
+    const response = await h.api.app.request('/v1/telegram/webhook', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-telegram-bot-api-secret-token': CONFIG.webhookSecret,
+      },
+      body: JSON.stringify(callbackUpdate()),
+    })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ legacy: true })
+    expect(h.productRead).toHaveBeenCalledWith(DEMO_WORKSPACE_ID)
+    expect(h.calls.webhook()).toBe(1)
+    expect(telegramCalls).not.toHaveBeenCalled()
+  })
+
+  it('acknowledges a protected callback only when the guard blocks legacy handling', async () => {
+    const payloads: Array<Record<string, unknown>> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: unknown, init?: RequestInit) => {
+        payloads.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }),
+    )
+    const h = await harness({
+      requireProductRead: async () => {
+        throw new HttpError(403, 'PRODUCT_ACCESS_BLOCKED', 'errors.productAccessBlocked')
+      },
+    })
+
+    const response = await h.api.app.request('/v1/telegram/webhook', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-telegram-bot-api-secret-token': CONFIG.webhookSecret,
+      },
+      body: JSON.stringify(callbackUpdate()),
+    })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true })
+    expect(h.calls.webhook()).toBe(0)
+    expect(payloads.filter((payload) => payload['callback_query_id'] === 'stage3b4-callback')).toHaveLength(1)
+    expect(payloads.filter((payload) => payload['chat_id'] === Number(TELEGRAM_USER_ID))).toHaveLength(1)
   })
 
   it('leaves recovery bot commands outside commercial product access', async () => {
