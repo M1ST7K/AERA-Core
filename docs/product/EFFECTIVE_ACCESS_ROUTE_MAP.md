@@ -1,6 +1,6 @@
 # Effective access route map
 
-Status: Stage 3B4 working contract (2026-10-13).
+Status: Stage 3B4 + Team-read working contract (2026-10-13).
 
 This document maps the existing API surface to the server-owned effective-access authority introduced in Stage 3A. It is deliberately separate from RBAC, tenant membership and capability quotas: all of those checks remain independently required.
 
@@ -23,6 +23,7 @@ This document maps the existing API surface to the server-owned effective-access
 | Authentication | `/auth/*` | Always/recovery | Never commercial-gated |
 | Session/account shell | `GET /bootstrap`, `GET /me`, `DELETE /me` | Always/recovery | Must remain reachable while product access is blocked |
 | Workspace creation/profile | `POST /workspaces`, `PATCH /workspaces/:workspaceId` | Always/recovery | Required for setup/account recovery; existing RBAC remains authoritative |
+| Team roster read | `GET /workspaces/:workspaceId/team` | Always/recovery | Team-read slice: account/workspace access metadata only; require active membership → `members.read` → active workspace and do not read commercial authority. Team writes remain deferred/unclassified. |
 | Effective-access projection | `GET /workspaces/:workspaceId/entitlements` | Always/recovery | This is the authority clients use to render access state; never guard it with itself |
 | Billing/payment recovery | checkout, cancel, resume, YooKassa webhook | Always/recovery | A blocked workspace must still be able to pay/recover/manage cancellation |
 | Integration catalog | `GET /connector-presets`, `GET /oauth/providers` | Always/recovery | Non-tenant catalog/config discovery; authenticated where already required |
@@ -66,6 +67,7 @@ For Telegram, Telegram transport identity is resolved first (`initData` or webho
 - **Stage 3B3a:** external-ingestion policy contract only; no webhook/tracking runtime enforcement.
 - **Stage 3B3b:** vendor-neutral raw-payload storage boundary + contract tests; production quarantine still requires a durable encrypted provider, retention/capacity policy and replay semantics before enforcement.
 - **Stage 3B4:** Telegram tenant fence, scheduled product-read boundary, mixed interactive product-read guard and onboarding-aware manual sync.
+- **Team read projection:** workspace roster metadata only; Always/recovery behind existing `members.read` RBAC. Team mutations remain a later explicit policy slice.
 
 ## Acceptance invariants
 
@@ -74,7 +76,9 @@ For Telegram, Telegram transport identity is resolved first (`initData` or webho
 - `BLOCKED` cannot read protected analytics or mutate activated integration state.
 - `BLOCKED / POLICY_UNRESOLVED` stays blocked; no implicit grace policy is introduced.
 - Pre-activation integration work can still reach the first qualifying activation/TrialGrant transition.
-- Bootstrap, entitlements and billing recovery remain reachable while product access is blocked.
+- Bootstrap, entitlements, billing recovery and authorized Team roster metadata remain reachable while product access is blocked.
+- Team roster read never reads commercial authority and never bypasses active membership, `members.read` or active-workspace authority.
+- Team write/invite commercial behavior remains undefined until its explicit policy slice; the Team-read classification must not be generalized to writes.
 - RBAC/tenant failures happen before commercial authority reads on user-session routes.
 - Missing commercial readers in production fail closed rather than silently granting access.
 - External ingestion does not gain a commercial guard until valid delivery can be durably captured without canonical mutation.
