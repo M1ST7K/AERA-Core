@@ -22,8 +22,9 @@ export async function openOAuthUrl(url: string): Promise<void> {
   if (!isAllowedOAuthUrl(url)) throw new Error('OAUTH_URL_NOT_ALLOWED')
   const tauri = window as Window & { __TAURI_INTERNALS__?: unknown }
   if (!tauri.__TAURI_INTERNALS__) {
-    const opened = window.open(url, '_blank', 'noopener,noreferrer')
-    if (!opened) throw new Error('OAUTH_BROWSER_BLOCKED')
+    // With `noopener`, browsers are allowed to return `null` even when the new tab opened.
+    // Do not infer popup blocking from the return value; the OAuth status poll is authoritative.
+    window.open(url, '_blank', 'noopener,noreferrer')
     return
   }
   await invoke('open_oauth_url', { url })
