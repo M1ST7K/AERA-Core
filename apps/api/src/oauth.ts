@@ -589,6 +589,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         userId,
         prepared,
         googleAnalyticsDisplayName(property),
+        `conn_ga4_${selectionId}`,
       )
     } catch (error) {
       googleSelections.release(selectionId, userId)
@@ -767,6 +768,7 @@ async function activatePreparedGenericPreset(
   actorId: string,
   prepared: Awaited<ReturnType<typeof prepareGenericPreset>>,
   displayName = prepared.preset.name,
+  connectionId?: string,
 ): Promise<ActivatedSourceDto> {
   return activateRestSource(repo, deps, {
     draft: prepared.draft,
@@ -776,6 +778,7 @@ async function activatePreparedGenericPreset(
     links: [],
     actorId,
     category: CONNECTION_CATEGORY[prepared.preset.category] as ConnectionCategory,
+    ...(connectionId ? { connectionId } : {}),
   })
 }
 
