@@ -37,8 +37,14 @@ export async function openOAuthUrl(url: string): Promise<void> {
     open?: Window['open']
   }
   if (!runtime.__TAURI_INTERNALS__) {
-    const opened = runtime.open?.(url, '_blank', 'noopener,noreferrer') ?? null
-    if (!opened) throw new OAuthBrowserError('OAUTH_BROWSER_BLOCKED')
+    // Browsers are allowed to return null for `noopener` even when the tab was opened. Treat the
+    // call itself as best-effort success; only a missing/throwing opener is an actual failure.
+    if (!runtime.open) throw new OAuthBrowserError('OAUTH_BROWSER_BLOCKED')
+    try {
+      runtime.open(url, '_blank', 'noopener,noreferrer')
+    } catch (error) {
+      throw new OAuthBrowserError('OAUTH_BROWSER_OPEN_FAILED', { cause: error })
+    }
     return
   }
   try {

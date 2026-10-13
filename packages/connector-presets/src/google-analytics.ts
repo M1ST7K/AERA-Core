@@ -102,7 +102,11 @@ export async function listGoogleAnalyticsProperties(options: {
       maxBytes: 2 * 1024 * 1024,
     })
     if (response.status !== 200) throw new Error('GOOGLE_ANALYTICS_DISCOVERY_FAILED')
-    for (const property of parseProperties(response.body)) found.set(property.propertyId, property)
+    for (const property of parseProperties(response.body)) {
+      // Keep the first descriptor Google returned. A later page must not silently rename or
+      // re-parent an already presented property if upstream pagination is eventually inconsistent.
+      if (!found.has(property.propertyId)) found.set(property.propertyId, property)
+    }
 
     const body = response.body as AccountSummariesResponse | null
     const next = body && typeof body.nextPageToken === 'string' ? body.nextPageToken : ''
