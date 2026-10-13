@@ -56,6 +56,7 @@ async function run(
   accounts: TelegramAccount[],
   fetchImpl: typeof fetch,
   prepareTenant?: (tenantStore: TenantStore) => Promise<void>,
+  requireProductRead: (workspaceId: string) => Promise<void> = async () => undefined,
 ) {
   const api = await bootstrapDemoApi()
   if (prepareTenant) await prepareTenant(api.runtime.store)
@@ -67,6 +68,7 @@ async function run(
     tenantStore: api.runtime.store,
     telegramStore: { listAccounts: async () => accounts } as unknown as TelegramStore,
     config,
+    requireProductRead,
     now: () => at,
     intervalMs: 60_000,
   })
@@ -114,10 +116,17 @@ describe('telegram notification scheduler', () => {
 
   it('does not deliver workspace data to a stale account without active membership', async () => {
     const sent: string[] = []
-    const s = await run([account({ userId: 'user_removed_from_workspace' })], okFetch(sent))
+    const productRead = vi.fn(async () => undefined)
+    const s = await run(
+      [account({ userId: 'user_removed_from_workspace' })],
+      okFetch(sent),
+      undefined,
+      productRead,
+    )
     await s.first()
     s.stop()
     expect(sent).toEqual([])
+    expect(productRead).not.toHaveBeenCalled()
   })
 
   it('does not deliver workspace data after membership is suspended', async () => {
@@ -160,6 +169,47 @@ describe('telegram notification scheduler', () => {
     await s.first()
     s.stop()
     expect(sent).toEqual([])
+  })
+
+  it('stops protected delivery when product-read authority is blocked', async () => {
+    const sent: string[] = []
+    const productRead = vi.fn(async () => {
+      throw new Error('PRODUCT_ACCESS_BLOCKED')
+    })
+    const s = await run(
+      [account({ criticalAlertsEnabled: false })],
+      okFetch(sent),
+      undefined,
+      productRead,
+    )
+    await s.first()
+    s.stop()
+    expect(productRead).toHaveBeenCalledWith(DEMO_WORKSPACE_ID)
+    expect(sent).toEqual([])
+  })
+
+  it('checks product-read authority before sending protected delivery', async () => {
+    const sent: string[] = []
+    const sequence: string[] = []
+    const productRead = vi.fn(async () => {
+      sequence.push('product-read')
+    })
+    const fetchImpl = vi.fn(async (_url: unknown, init?: { body?: unknown }) => {
+      sequence.push('send')
+      sent.push(JSON.parse(String(init?.body)).text as string)
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }) as unknown as typeof fetch
+    const s = await run(
+      [account({ criticalAlertsEnabled: false })],
+      fetchImpl,
+      undefined,
+      productRead,
+    )
+    await s.first()
+    s.stop()
+    expect(productRead).toHaveBeenCalledWith(DEMO_WORKSPACE_ID)
+    expect(sent.length).toBeGreaterThan(0)
+    expect(sequence.indexOf('product-read')).toBeLessThan(sequence.indexOf('send'))
   })
 
   it('repeats no alert when a later message fails to send', async () => {
