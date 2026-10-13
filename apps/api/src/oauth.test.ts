@@ -8,11 +8,17 @@ import type {
   OAuthStartDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
+import type {
+  GoogleAnalyticsDiscoveryDto,
+  GoogleAnalyticsSelectedDto,
+} from '@aera/contracts/google-analytics'
 import { describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 import { loadApiConfig } from './config'
 import {
+  GOOGLE_ANALYTICS_SELECTION_TTL_MS,
   OAUTH_STATE_TTL_MS,
+  PendingGoogleAnalyticsSelections,
   parseBitrixPortal,
   signOAuthState,
   UsedNonces,
@@ -54,10 +60,17 @@ const OAUTH: OAuthRuntimeConfig = {
       tokenRequest: 'form',
       headers: { 'developer-token': 'dev-token' },
     },
+    'google-analytics': {
+      clientId: 'ga-client',
+      clientSecret: 'ga-secret',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/google-analytics',
+      tokenUrl: 'https://oauth2.googleapis.com/token',
+      tokenRequest: 'form',
+    },
   },
 }
 
-/** Yandex ID / Google token servers and the ad report APIs (docs shapes); no network. */
+/** Yandex ID / Google token servers and report APIs (docs shapes); no network. */
 const adsRequests: SafeRequest[] = []
 function ads(request: SafeRequest): JsonResponse | null {
   const reply = (status: number, body: unknown): JsonResponse => ({
@@ -74,15 +87,29 @@ function ads(request: SafeRequest): JsonResponse | null {
       'api.direct.yandex.com',
       'oauth2.googleapis.com',
       'googleads.googleapis.com',
+      'analyticsadmin.googleapis.com',
+      'analyticsdata.googleapis.com',
     ].includes(host)
   )
     return null
   adsRequests.push(request)
-  if (host === 'oauth.yandex.ru' || host === 'oauth2.googleapis.com') {
+  if (host === 'oauth.yandex.ru') {
     const form = new URLSearchParams(request.body)
-    const [code, prefix] = host === 'oauth.yandex.ru' ? ['ya-code', 'ya'] : ['g-code', 'g']
-    if (request.method !== 'POST' || form.get('code') !== code)
+    if (request.method !== 'POST' || form.get('code') !== 'ya-code')
       return reply(400, { error: 'invalid_grant' })
+    return reply(200, {
+      access_token: 'ya-access',
+      refresh_token: 'ya-refresh',
+      expires_in: 3600,
+      token_type: 'bearer',
+    })
+  }
+  if (host === 'oauth2.googleapis.com') {
+    const form = new URLSearchParams(request.body)
+    if (request.method !== 'POST') return reply(400, { error: 'invalid_grant' })
+    const code = form.get('code')
+    const prefix = code === 'g-code' ? 'g' : code === 'ga-code' ? 'ga' : null
+    if (!prefix) return reply(400, { error: 'invalid_grant' })
     return reply(200, {
       access_token: `${prefix}-access`,
       refresh_token: `${prefix}-refresh`,
@@ -97,6 +124,38 @@ function ads(request: SafeRequest): JsonResponse | null {
       200,
       `Date\tCampaignId\tCampaignName\tImpressions\tClicks\tCost\n${day}\t10002\tПоиск\t120\t6\t90.20\n`,
     )
+  }
+  if (host === 'analyticsadmin.googleapis.com') {
+    if (request.headers['authorization'] !== 'Bearer ga-access') return reply(401, null)
+    return reply(200, {
+      accountSummaries: [
+        {
+          account: 'accounts/10',
+          displayName: 'AERA Test Account',
+          propertySummaries: [
+            {
+              property: 'properties/111',
+              displayName: 'AERA Website',
+              propertyType: 'PROPERTY_TYPE_ORDINARY',
+            },
+            { property: 'properties/222', displayName: 'AERA App' },
+          ],
+        },
+      ],
+    })
+  }
+  if (host === 'analyticsdata.googleapis.com') {
+    if (request.headers['authorization'] !== 'Bearer ga-access') return reply(401, null)
+    if (request.url.pathname !== '/v1beta/properties/111:runReport') return reply(404, null)
+    return reply(200, {
+      rows: [
+        {
+          dimensionValues: [{ value: 'txn-1' }, { value: '20261012' }],
+          metricValues: [{ value: '2500.50' }],
+        },
+      ],
+      rowCount: 1,
+    })
   }
   if (request.headers['authorization'] !== 'Bearer g-access') return reply(401, null)
   return reply(200, { results: [], fieldMask: 'segments.date' })
@@ -237,6 +296,61 @@ describe('oauth state', () => {
     expect(used.consume('n1', at.getTime() + 5_000, new Date(at.getTime() + 2_000))).toBe(true)
   })
 
+  it('keeps GA4 pending selections short-lived, user-bound, property-bound and single-use', () => {
+    const pending = new PendingGoogleAnalyticsSelections()
+    const at = new Date(START * 1000)
+    const created = pending.create(
+      {
+        workspaceId: 'ws_1',
+        userId: 'owner',
+        values: { currency: 'RUB' },
+        credentials: { accessToken: 'secret-access', refreshToken: 'secret-refresh', expiresAt: 'x' },
+        properties: [
+          {
+            accountId: '10',
+            accountName: 'Account',
+            propertyId: '111',
+            propertyName: 'Website',
+            propertyType: null,
+          },
+        ],
+      },
+      at,
+    )
+    expect(created.selectionId).not.toMatch(/secret/)
+    expect(Date.parse(created.expiresAt) - at.getTime()).toBe(GOOGLE_ANALYTICS_SELECTION_TTL_MS)
+    expect(pending.peek(created.selectionId, 'stranger', at)).toBeNull()
+    expect(pending.consume(created.selectionId, 'owner', '222', at)).toBeNull()
+    expect(pending.consume(created.selectionId, 'owner', '111', at)?.workspaceId).toBe('ws_1')
+    expect(pending.consume(created.selectionId, 'owner', '111', at)).toBeNull()
+
+    const expiring = pending.create(
+      {
+        workspaceId: 'ws_1',
+        userId: 'owner',
+        values: {},
+        credentials: { accessToken: 'a', refreshToken: 'r', expiresAt: 'x' },
+        properties: [
+          {
+            accountId: '10',
+            accountName: 'Account',
+            propertyId: '111',
+            propertyName: 'Website',
+            propertyType: null,
+          },
+        ],
+      },
+      at,
+    )
+    expect(
+      pending.peek(
+        expiring.selectionId,
+        'owner',
+        new Date(at.getTime() + GOOGLE_ANALYTICS_SELECTION_TTL_MS),
+      ),
+    ).toBeNull()
+  })
+
   it('accepts only cloud Bitrix24 portal names', () => {
     expect(parseBitrixPortal('https://ACME.bitrix24.ru/')).toBe('acme.bitrix24.ru')
     expect(parseBitrixPortal('acme.bitrix24.com.br')).toBe('acme.bitrix24.com.br')
@@ -286,7 +400,7 @@ describe('api: oauth connect', () => {
       true,
       false,
       true,
-      false,
+      true,
     ])
     expect((await api.app.request('/v1/oauth/providers')).status).toBe(401)
   })
@@ -521,6 +635,15 @@ describe('oauth configuration', () => {
     })
     expect(
       loadApiConfig({
+        GOOGLE_ANALYTICS_CLIENT_ID: 'ga',
+        GOOGLE_ANALYTICS_CLIENT_SECRET: 'x',
+        GOOGLE_ANALYTICS_REDIRECT_URI:
+          'https://aera-platform.ru/api/connect/callback/google-analytics',
+        AERA_OAUTH_STATE_SECRET: SECRET,
+      }).oauth?.clients['google-analytics'],
+    ).toMatchObject({ tokenUrl: 'https://oauth2.googleapis.com/token', tokenRequest: 'form' })
+    expect(
+      loadApiConfig({
         YANDEX_DIRECT_CLIENT_ID: 'y',
         YANDEX_DIRECT_CLIENT_SECRET: 'x',
         YANDEX_DIRECT_REDIRECT_URI: 'https://aera-platform.ru/api/connect/callback/yandex-direct',
@@ -552,9 +675,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
       },
       {
         id: 'google-analytics',
-        configured: false,
+        configured: true,
         needsPortal: false,
-        fields: ['propertyId', 'currency', 'timezone'],
+        fields: ['currency', 'timezone'],
       },
     ])
     for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9-]{0,47}$/)
@@ -653,6 +776,99 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const search = adsRequests.filter((r) => r.url.host === 'googleads.googleapis.com')
     expect(search.length).toBeGreaterThan(0)
     expect(search.every((r) => r.headers['developer-token'] === 'dev-token')).toBe(true)
+  })
+
+  it('connects Google Analytics by OAuth, discovers properties and activates only a selected one', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/google-analytics/start`,
+      { values: { currency: 'RUB', timezone: '+03:00' } },
+    )
+    expect(start.status).toBe(200)
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.searchParams.get('scope')).toBe(
+      'https://www.googleapis.com/auth/analytics.readonly',
+    )
+    expect(url.searchParams.get('access_type')).toBe('offline')
+    expect(url.searchParams.get('prompt')).toBe('consent')
+    expect(start.text).not.toContain('ga-secret')
+
+    const bypass = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      '/sources/oauth/google-analytics/complete',
+      { code: 'ga-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
+    )
+    expect(bypass.status).toBe(409)
+    expect(bypass.body.error.code).toBe('OAUTH_SELECTION_REQUIRED')
+
+    const discovered = await call<GoogleAnalyticsDiscoveryDto>(
+      owner,
+      'POST',
+      '/sources/oauth/google-analytics/discover',
+      { code: 'ga-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
+    )
+    expect(discovered.status).toBe(200)
+    expect(discovered.body.workspaceId).toBe(workspaceId)
+    expect(discovered.body.properties).toEqual([
+      {
+        accountId: '10',
+        accountName: 'AERA Test Account',
+        propertyId: '222',
+        propertyName: 'AERA App',
+        propertyType: null,
+      },
+      {
+        accountId: '10',
+        accountName: 'AERA Test Account',
+        propertyId: '111',
+        propertyName: 'AERA Website',
+        propertyType: 'PROPERTY_TYPE_ORDINARY',
+      },
+    ])
+    expect(discovered.text).not.toMatch(/ga-access|ga-refresh|ga-secret/)
+
+    const wrong = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      '/sources/oauth/google-analytics/select',
+      { selectionId: discovered.body.selectionId, propertyId: '999' },
+    )
+    expect(wrong.status).toBe(400)
+    expect(wrong.body.error.code).toBe('OAUTH_SELECTION_INVALID')
+
+    const selected = await call<GoogleAnalyticsSelectedDto>(
+      owner,
+      'POST',
+      '/sources/oauth/google-analytics/select',
+      { selectionId: discovered.body.selectionId, propertyId: '111' },
+    )
+    expect(selected.status).toBe(201)
+    expect(selected.text).not.toMatch(/ga-access|ga-refresh|ga-secret/)
+    const replay = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      '/sources/oauth/google-analytics/select',
+      { selectionId: discovered.body.selectionId, propertyId: '111' },
+    )
+    expect(replay.body.error.code).toBe('OAUTH_SELECTION_INVALID')
+
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = await repo.getConnection(selected.body.source.id)
+    expect(connection?.config?.['template']).toBe('google-analytics')
+    expect(connection?.config?.['resources']).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: '/properties/111:runReport' })]),
+    )
+    const stored = await api.runtime.vault.get(repo, {
+      workspaceId,
+      connectionId: selected.body.source.id,
+    })
+    expect(stored['accessToken']).toBe('ga-access')
+    expect(stored['refreshToken']).toBe('ga-refresh')
+    await api.syncIdle()
+    expect((await repo.listRecords()).some((record) => record.canonicalType === 'order')).toBe(true)
   })
 
   it('refuses an unconfigured generic provider', async () => {
