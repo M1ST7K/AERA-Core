@@ -28,46 +28,39 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
           browser = Path('apps/api/src/google-analytics-browser.ts')
           text = browser.read_text()
-          old = """    void app
-              .request('/v1/sources/oauth/google-analytics/discover', {
-                method: 'POST',
-                headers: {
-                  authorization,
-                  'content-type': 'application/json',
-                  ...(client ? { 'x-aera-client': client } : {}),
-                },
-                body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
-              })
-              .then(async (response) => {
-          """
-          new = """    void Promise.resolve(
-              app.request('/v1/sources/oauth/google-analytics/discover', {
-                method: 'POST',
-                headers: {
-                  authorization,
-                  'content-type': 'application/json',
-                  ...(client ? { 'x-aera-client': client } : {}),
-                },
-                body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
-              }),
-            ).then(async (response) => {
-          """
-          if old not in text:
-              raise SystemExit('expected GA4 internal request block not found')
-          browser.write_text(text.replace(old, new, 1))
+          pattern = re.compile(
+              r"(?P<indent>^[ \t]*)void app\s*\n(?P<callindent>[ \t]*)\.request\('/v1/sources/oauth/google-analytics/discover', \{(?P<body>.*?)\n(?P=callindent)\}\)\s*\n(?P=callindent)\.then\(async \(response\) => \{",
+              re.MULTILINE | re.DOTALL,
+          )
+
+          def replace_request(match):
+              indent = match.group('indent')
+              callindent = match.group('callindent')
+              body = match.group('body')
+              return (
+                  f"{indent}void Promise.resolve(\n"
+                  f"{callindent}app.request('/v1/sources/oauth/google-analytics/discover', {{{body}\n"
+                  f"{callindent}}}),\n"
+                  f"{indent}).then(async (response) => {{"
+              )
+
+          text, replacements = pattern.subn(replace_request, text, count=1)
+          if replacements != 1:
+              raise SystemExit(f'expected exactly one GA4 internal request block, found {replacements}')
+          browser.write_text(text)
 
           contract = Path('apps/api/src/google-analytics-contract.test.ts')
           text = contract.read_text()
-          old = "    expect(preset?.oauth).toBe(true)\n"
-          new = """    expect(preset?.method === 'api' ? preset.oauth?.client : undefined).toBe(
+          old = "expect(preset?.oauth).toBe(true)"
+          new = """expect(preset?.method === 'api' ? preset.oauth?.client : undefined).toBe(
               GOOGLE_ANALYTICS_PROVIDER_ID,
-            )
-          """
-          if old not in text:
-              raise SystemExit('expected GA4 preset oauth assertion not found')
+            )"""
+          if text.count(old) != 1:
+              raise SystemExit(f'expected exactly one GA4 preset oauth assertion, found {text.count(old)}')
           contract.write_text(text.replace(old, new, 1))
           PY
           pnpm exec prettier --write \
