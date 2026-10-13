@@ -45,6 +45,7 @@ import {
 } from './email'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
+import { registerMarketingRoutes } from './marketing-routes'
 import type { OAuthRuntimeConfig } from './oauth'
 import { requireIntegrationProductAccess, requireProductAccess } from './product-access'
 import { registerTeamRoutes, type TeamMembershipReader } from './team-routes'
@@ -226,6 +227,13 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     billing: billingReader,
     onboarding: onboardingReader,
   })
+  registerMarketingRoutes(app, {
+    auth,
+    store: runtime.store,
+    billing: billingReader,
+    onboarding: onboardingReader,
+    now,
+  })
   registerBillingRoutes(app, {
     auth,
     store: runtime.store,
@@ -379,6 +387,13 @@ export async function bootstrapProductionApi(
   })
   registerEmailVerificationRoutes(app, { auth, now })
   registerEffectiveEntitlementRoutes(app, {
+    auth,
+    store: runtime.store,
+    billing: billingReader,
+    onboarding: onboardingReader,
+    now,
+  })
+  registerMarketingRoutes(app, {
     auth,
     store: runtime.store,
     billing: billingReader,
