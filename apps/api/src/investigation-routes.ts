@@ -227,9 +227,18 @@ function timelineBody(body: Record<string, unknown>): InvestigationTimelineAppen
   throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody', { type: 'INVALID' })
 }
 
-function normalizePeriod(period: Period, at: Date, historyDays: number): Period {
+/** Canonical request identity for replay. Current retention entitlement is checked only for new work. */
+function normalizePeriodIdentity(period: Period): Period {
+  const from = Date.parse(period.from)
+  const to = Date.parse(period.to)
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from)
+    throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
+  return { from: new Date(from).toISOString(), to: new Date(to).toISOString() }
+}
+
+function validateNewSignalPeriod(period: Period, at: Date, historyDays: number) {
   try {
-    return parsePeriods({ from: period.from, to: period.to }, at, historyDays).period
+    return parsePeriods({ from: period.from, to: period.to }, at, historyDays)
   } catch (error) {
     if (error instanceof PeriodError)
       throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
@@ -411,7 +420,7 @@ export function registerInvestigationRoutes(app: Hono<Env>, deps: InvestigationR
       }
 
       const at = now()
-      const period = normalizePeriod(mutation.period, at, authority.historyDays)
+      const period = normalizePeriodIdentity(mutation.period)
       const replayRequest: AppendInvestigationRequest = {
         type: 'signal',
         baseVersion: mutation.baseVersion,
@@ -431,11 +440,7 @@ export function registerInvestigationRoutes(app: Hono<Env>, deps: InvestigationR
           201,
         )
 
-      const periods = parsePeriods(
-        { from: period.from, to: period.to },
-        at,
-        authority.historyDays,
-      )
+      const periods = validateNewSignalPeriod(period, at, authority.historyDays)
       const analysis = await analyzeWorkspace(authority.repo, { ...periods, now: at })
       const bundle = buildSignalEvidenceBundle(
         authority.workspaceId,
