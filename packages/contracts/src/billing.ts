@@ -74,3 +74,24 @@ export type BillingCenterDto = {
     canResume: boolean
   }
 }
+
+export type BillingCheckoutRequestDto = {
+  planCode: PlanCode
+  integrationSlotQuantity: number
+}
+
+export type BillingCheckoutResponseDto = {
+  checkoutId: string
+  confirmationUrl: string
+  amountMinor: number
+  currency: 'RUB'
+}
+
+export type BillingSubscriptionLifecycleDto = {
+  workspaceId: string
+  status: SubscriptionStatus
+  currentPeriodStart: string | null
+  currentPeriodEnd: string | null
+  cancelAtPeriodEnd: boolean
+  canceledAt: string | null
+}
