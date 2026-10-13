@@ -14,7 +14,7 @@ import { RateLimiter } from './rate-limit'
 const PROVIDER = 'google-analytics' as const
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/
 const MAX_CALLBACKS = 1_000
-const STATUS_POLLS_PER_MINUTE = 60
+const POLL_LIMIT_PER_MINUTE = 60
 
 type CallbackRecord =
   | {
@@ -29,8 +29,6 @@ type CallbackRecord =
       kind: 'processing'
       workspaceId: string
       userId: string
-      state: string
-      code: string
       expiresAt: number
     }
   | {
@@ -48,10 +46,16 @@ type CallbackRecord =
       expiresAt: number
     }
 
+export type GoogleAnalyticsOAuthTrace = {
+  phase: 'callback' | 'poll' | 'discovery'
+  outcome: 'accepted' | 'denied' | 'rate_limited' | 'ready' | 'retryable' | 'error'
+  workspaceId?: string
+}
+
 /**
  * Server-only bridge between the public HTTPS OAuth callback and an authenticated Desktop poll.
- * The authorization code never leaves the API process. Once exchanged, it is immediately
- * replaced by an idempotent safe terminal result so a lost polling response can be retried.
+ * The authorization code never leaves the API process. Once discovery starts, raw callback data
+ * is removed from the shared pending map and kept only in the async task closure until exchange.
  */
 export class PendingGoogleAnalyticsBrowserCallbacks {
   private readonly records = new Map<string, CallbackRecord>()
@@ -87,6 +91,8 @@ export type GoogleAnalyticsBrowserDeps = {
   runtime: IntegrationRuntime
   oauth?: OAuthRuntimeConfig | undefined
   now?: () => Date
+  /** Receives only coarse phases/outcomes; never code, state, nonce, tokens or user id. */
+  trace?: (event: GoogleAnalyticsOAuthTrace) => void
 }
 
 async function assertWorkspaceAccess(
@@ -106,8 +112,8 @@ async function assertWorkspaceAccess(
     throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
 }
 
-const successHtml = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERA — Google Analytics</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#0b0d10;color:#f5f7fa;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:32px;text-align:center"><h1>Google Analytics подключён</h1><p>Вернитесь в AERA. Это окно можно закрыть.</p></main></body></html>`
-const errorHtml = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERA — Google Analytics</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#0b0d10;color:#f5f7fa;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:32px;text-align:center"><h1>Подключение не завершено</h1><p>Вернитесь в AERA и повторите подключение.</p></main></body></html>`
+const successHtml = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>AERA — Google Analytics</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#0b0d10;color:#f5f7fa;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:32px;text-align:center"><h1>Доступ Google подтверждён</h1><p>Вернитесь в AERA и выберите ресурс Google Analytics. Это окно можно закрыть.</p></main></body></html>`
+const errorHtml = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>AERA — Google Analytics</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#0b0d10;color:#f5f7fa;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:32px;text-align:center"><h1>Подключение не завершено</h1><p>Вернитесь в AERA и повторите подключение.</p></main></body></html>`
 
 /** Registers ADR-019 public callback + authenticated polling bridge. */
 export function registerGoogleAnalyticsBrowserRoutes(
@@ -116,9 +122,14 @@ export function registerGoogleAnalyticsBrowserRoutes(
 ) {
   const now = deps.now ?? (() => new Date())
   const callbacks = new PendingGoogleAnalyticsBrowserCallbacks()
-  const statusLimiter = new RateLimiter(now, STATUS_POLLS_PER_MINUTE, 60_000)
+  const pollLimiter = new RateLimiter(now, POLL_LIMIT_PER_MINUTE, 60_000)
 
   app.get('/oauth/callback/google-analytics', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    c.header('Pragma', 'no-cache')
+    c.header('Referrer-Policy', 'no-referrer')
+    c.header('X-Robots-Tag', 'noindex, nofollow')
+
     if (!deps.oauth?.stateSecret || !deps.oauth.clients[PROVIDER]) return c.html(errorHtml, 503)
     const stateToken = c.req.query('state') ?? ''
     if (!stateToken || stateToken.length > 2_048) return c.html(errorHtml, 400)
@@ -138,11 +149,7 @@ export function registerGoogleAnalyticsBrowserRoutes(
     const errorCode = providerError ? 'OAUTH_PROVIDER_DENIED' : null
     if (!code && !errorCode) return c.html(errorHtml, 400)
 
-    const base = {
-      workspaceId: state.w,
-      userId: state.u,
-      expiresAt: state.exp,
-    }
+    const base = { workspaceId: state.w, userId: state.u, expiresAt: state.exp }
     const stored = callbacks.put(
       state.n,
       errorCode
@@ -151,18 +158,25 @@ export function registerGoogleAnalyticsBrowserRoutes(
       now(),
     )
     if (!stored) return c.html(errorHtml, 409)
+    deps.trace?.({
+      phase: 'callback',
+      outcome: errorCode ? 'denied' : 'accepted',
+      workspaceId: state.w,
+    })
     return c.html(errorCode ? errorHtml : successHtml, errorCode ? 400 : 200)
   })
 
   app.get('/workspaces/:workspaceId/sources/oauth/google-analytics/status/:nonce', async (c) => {
     const userId = (await deps.auth.resolveAccess(bearer(c.req.header('authorization')))).userId
-    if (!statusLimiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-
     const workspaceId = c.req.param('workspaceId')
     const nonce = c.req.param('nonce')
     if (!NONCE.test(nonce))
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { nonce: 'INVALID' })
     await assertWorkspaceAccess(deps, userId, workspaceId)
+    if (!pollLimiter.allow(userId)) {
+      deps.trace?.({ phase: 'poll', outcome: 'rate_limited', workspaceId })
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    }
 
     const record = callbacks.get(nonce, now())
     if (!record) return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
@@ -175,44 +189,55 @@ export function registerGoogleAnalyticsBrowserRoutes(
     if (record.kind === 'processing')
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
 
-    const processing: CallbackRecord = { ...record, kind: 'processing' }
-    if (!callbacks.replace(nonce, processing, now()))
-      return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
-
     const authorization = c.req.header('authorization') ?? ''
     const client = c.req.header('x-aera-client')
-    void (async () => {
-      try {
-        const response = await app.request('/v1/sources/oauth/google-analytics/discover', {
-          method: 'POST',
-          headers: {
-            authorization,
-            'content-type': 'application/json',
-            ...(client ? { 'x-aera-client': client } : {}),
-          },
-          body: JSON.stringify({ code: record.code, state: record.state, nonce }),
-        })
+    const callback = record
+    callbacks.replace(
+      nonce,
+      {
+        kind: 'processing',
+        workspaceId,
+        userId,
+        expiresAt: callback.expiresAt,
+      },
+      now(),
+    )
+
+    // Do not hold the Desktop request open while Google token/Admin API calls execute. The first
+    // authenticated poll starts discovery and returns pending; later polls observe the terminal
+    // result. This also keeps the browser bridge independent from the API client's 30s timeout.
+    void app
+      .request('/v1/sources/oauth/google-analytics/discover', {
+        method: 'POST',
+        headers: {
+          authorization,
+          'content-type': 'application/json',
+          ...(client ? { 'x-aera-client': client } : {}),
+        },
+        body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
+      })
+      .then(async (response) => {
+        // These failures happen before the one-time Google code is exchanged, so restore the raw
+        // callback record and let a later authenticated poll retry safely.
+        if (
+          response.status === 401 ||
+          response.status === 408 ||
+          response.status === 429 ||
+          response.status >= 500
+        ) {
+          callbacks.replace(nonce, callback, now())
+          deps.trace?.({ phase: 'discovery', outcome: 'retryable', workspaceId })
+          return
+        }
         if (!response.ok) {
           const body = (await response.json().catch(() => null)) as ApiErrorDto | null
           const errorCode = body?.error.code ?? 'GOOGLE_ANALYTICS_DISCOVERY_FAILED'
-          const retryable =
-            response.status === 401 ||
-            response.status === 408 ||
-            response.status === 429 ||
-            response.status >= 500
           callbacks.replace(
             nonce,
-            retryable
-              ? { ...record, kind: 'callback' }
-              : {
-                  kind: 'error',
-                  workspaceId,
-                  userId,
-                  errorCode,
-                  expiresAt: record.expiresAt,
-                },
+            { kind: 'error', workspaceId, userId, errorCode, expiresAt: callback.expiresAt },
             now(),
           )
+          deps.trace?.({ phase: 'discovery', outcome: 'error', workspaceId })
           return
         }
         const discovery = (await response.json()) as GoogleAnalyticsDiscoveryDto
@@ -223,16 +248,17 @@ export function registerGoogleAnalyticsBrowserRoutes(
             workspaceId,
             userId,
             discovery,
-            expiresAt: Math.max(record.expiresAt, Date.parse(discovery.expiresAt) || 0),
+            expiresAt: Math.max(callback.expiresAt, Date.parse(discovery.expiresAt) || 0),
           },
           now(),
         )
-      } catch {
-        // The raw code has not left server memory unless /discover staged tokens successfully.
-        // In either case /discover is retry-safe, so a later poll can safely start another attempt.
-        callbacks.replace(nonce, { ...record, kind: 'callback' }, now())
-      }
-    })()
+        deps.trace?.({ phase: 'discovery', outcome: 'ready', workspaceId })
+      })
+      .catch(() => {
+        // No provider result exists when the internal request itself could not be dispatched.
+        callbacks.replace(nonce, callback, now())
+        deps.trace?.({ phase: 'discovery', outcome: 'retryable', workspaceId })
+      })
 
     return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
   })
