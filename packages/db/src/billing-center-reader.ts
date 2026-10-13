@@ -212,6 +212,11 @@ export class DrizzleBillingCenterReader {
       .where(eq(subscriptionItems.subscriptionId, row.id))
 
     const baseItem = items.find((item) => item.type === 'BASE_PLAN')
+    if (row.planId === null && baseItem)
+      throw new BillingCenterReaderError('Subscription base-plan item exists without a plan')
+    if (row.planId !== null && !baseItem?.planPriceId)
+      throw new BillingCenterReaderError('Subscription base-plan price is missing')
+
     let basePlanPrice: BillingCenterPriceRead | null = null
     if (baseItem?.planPriceId) {
       const [storedPrice] = await this.db
@@ -220,10 +225,14 @@ export class DrizzleBillingCenterReader {
         .where(eq(planPrices.id, baseItem.planPriceId))
         .limit(1)
       if (!storedPrice) throw new BillingCenterReaderError('Subscription base-plan price is missing')
+      if (row.planId === null || storedPrice.planId !== row.planId)
+        throw new BillingCenterReaderError('Subscription base-plan price does not match its plan')
       basePlanPrice = price(storedPrice)
     }
 
     const slotItem = items.find((item) => item.type === 'CRM_SLOT')
+    if (slotItem && !slotItem.integrationSlotPriceId)
+      throw new BillingCenterReaderError('Subscription integration-slot price is missing')
     let integrationSlots: NonNullable<BillingCenterReadModel['subscription']>['integrationSlots'] =
       null
     if (slotItem?.integrationSlotPriceId) {
