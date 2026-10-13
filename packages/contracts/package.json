@@ -9,6 +9,7 @@
     "./billing": "./src/billing.ts",
     "./entitlements": "./src/entitlements.ts",
     "./marketing": "./src/marketing.ts",
+    "./signals": "./src/signals.ts",
     "./team": "./src/team.ts"
   },
   "scripts": {
