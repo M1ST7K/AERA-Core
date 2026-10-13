@@ -48,6 +48,11 @@ simply, through OAuth applications.
   the preset on `oauth2` like any REST source. `GET /v1/oauth/providers` lists every provider with
   `configured`, `needsPortal` and the input keys (`fields`) the site collects. Refresh may be a
   form POST; a provider that does not rotate refresh tokens (Google) keeps the stored one.
+- **Google Analytics setup contract.** Native GA4 uses Google Analytics Data API for report reads
+  and the separate Google Analytics Admin API for bounded account/property discovery after
+  consent. A Google Cloud project is release-ready only when **both APIs are enabled** and its
+  registered redirect URI is the AERA API browser bridge at
+  `/v1/oauth/callback/google-analytics` on the production API origin.
 - **Presets.** Direct presets `yandex-direct`, `vk-ads`, `google-ads`, `meta-ads` and
   `google-analytics` sit next to the integration-platform routes (`yandex_direct`, `vk_ads`, …)
   of the required-systems audit, which keep working while the AERA applications are not
