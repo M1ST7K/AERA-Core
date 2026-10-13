@@ -304,7 +304,11 @@ describe('oauth state', () => {
         workspaceId: 'ws_1',
         userId: 'owner',
         values: { currency: 'RUB' },
-        credentials: { accessToken: 'secret-access', refreshToken: 'secret-refresh', expiresAt: 'x' },
+        credentials: {
+          accessToken: 'secret-access',
+          refreshToken: 'secret-refresh',
+          expiresAt: 'x',
+        },
         properties: [
           {
             accountId: '10',
@@ -788,9 +792,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
     )
     expect(start.status).toBe(200)
     const url = new URL(start.body.authorizeUrl)
-    expect(url.searchParams.get('scope')).toBe(
-      'https://www.googleapis.com/auth/analytics.readonly',
-    )
+    expect(url.searchParams.get('scope')).toBe('https://www.googleapis.com/auth/analytics.readonly')
     expect(url.searchParams.get('access_type')).toBe('offline')
     expect(url.searchParams.get('prompt')).toBe('consent')
     expect(start.text).not.toContain('ga-secret')
@@ -830,12 +832,10 @@ describe('api: generic oauth providers (ADR-018)', () => {
     ])
     expect(discovered.text).not.toMatch(/ga-access|ga-refresh|ga-secret/)
 
-    const wrong = await call<ApiErrorDto>(
-      owner,
-      'POST',
-      '/sources/oauth/google-analytics/select',
-      { selectionId: discovered.body.selectionId, propertyId: '999' },
-    )
+    const wrong = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/google-analytics/select', {
+      selectionId: discovered.body.selectionId,
+      propertyId: '999',
+    })
     expect(wrong.status).toBe(400)
     expect(wrong.body.error.code).toBe('OAUTH_SELECTION_INVALID')
 

@@ -218,7 +218,8 @@ export class PendingGoogleAnalyticsSelections {
     now: Date,
   ): PendingGoogleAnalyticsSelection | null {
     const grant = this.peek(selectionId, userId, now)
-    if (!grant || !grant.properties.some((property) => property.propertyId === propertyId)) return null
+    if (!grant || !grant.properties.some((property) => property.propertyId === propertyId))
+      return null
     this.grants.delete(selectionId)
     return grant
   }
@@ -268,11 +269,7 @@ function sourceError(error: unknown): never {
   throw error
 }
 
-async function authorizedWorkspace(
-  deps: OAuthRouteDeps,
-  userId: string,
-  workspaceId: string,
-) {
+async function authorizedWorkspace(deps: OAuthRouteDeps, userId: string, workspaceId: string) {
   const membership = (await deps.runtime.store.listMemberships(userId)).find(
     (candidate) => candidate.workspaceId === workspaceId,
   )
@@ -406,11 +403,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         ...(deps.restTransport ? { transport: deps.restTransport } : {}),
       })
     } catch {
-      throw new HttpError(
-        502,
-        'GOOGLE_ANALYTICS_DISCOVERY_FAILED',
-        'errors.oauthExchangeFailed',
-      )
+      throw new HttpError(502, 'GOOGLE_ANALYTICS_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
     }
     if (properties.length === 0)
       throw new HttpError(422, 'GOOGLE_ANALYTICS_NO_PROPERTIES', 'errors.validation', {

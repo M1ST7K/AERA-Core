@@ -237,7 +237,12 @@ function GoogleAnalyticsPropertyPicker({
         ресурсов.
       </p>
       <div className="wizard-nav">
-        <button type="button" className="aera-button aera-button--secondary" onClick={onBack} disabled={busy}>
+        <button
+          type="button"
+          className="aera-button aera-button--secondary"
+          onClick={onBack}
+          disabled={busy}
+        >
           ← {t('presets.back')}
         </button>
         <button
@@ -443,7 +448,12 @@ function PresetForm({
       )}
       {preset.method === 'integrator' && <IntegratorSteps preset={preset} />}
       <div className="wizard-nav">
-        <button type="button" className="aera-button aera-button--secondary" onClick={onBack} disabled={busy}>
+        <button
+          type="button"
+          className="aera-button aera-button--secondary"
+          onClick={onBack}
+          disabled={busy}
+        >
           ← {t('presets.back')}
         </button>
         <button

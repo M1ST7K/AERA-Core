@@ -48,7 +48,8 @@ export class PendingGoogleAnalyticsBrowserCallbacks {
 
   private prune(now: Date) {
     const at = now.getTime()
-    for (const [nonce, record] of this.records) if (record.expiresAt <= at) this.records.delete(nonce)
+    for (const [nonce, record] of this.records)
+      if (record.expiresAt <= at) this.records.delete(nonce)
   }
 
   put(nonce: string, record: CallbackRecord, now: Date): boolean {

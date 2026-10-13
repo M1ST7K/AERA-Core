@@ -239,10 +239,7 @@ export function createApiClient(options: ApiClientOptions) {
         `${ws(workspaceId)}/sources/oauth/google-analytics/status/${encodeURIComponent(nonce)}`,
       ),
     discoverGoogleAnalytics: (body: OAuthCompleteRequestDto) =>
-      request<GoogleAnalyticsDiscoveryDto>(
-        '/sources/oauth/google-analytics/discover',
-        post(body),
-      ),
+      request<GoogleAnalyticsDiscoveryDto>('/sources/oauth/google-analytics/discover', post(body)),
     selectGoogleAnalytics: (body: GoogleAnalyticsSelectRequestDto) =>
       request<GoogleAnalyticsSelectedDto>('/sources/oauth/google-analytics/select', post(body)),
     createPresetSource: (workspaceId: string, presetId: string, body: CreatePresetSourceDto) =>
