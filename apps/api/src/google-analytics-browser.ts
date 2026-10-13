@@ -206,8 +206,8 @@ export function registerGoogleAnalyticsBrowserRoutes(
     // Do not hold the Desktop request open while Google token/Admin API calls execute. The first
     // authenticated poll starts discovery and returns pending; later polls observe the terminal
     // result. This also keeps the browser bridge independent from the API client's 30s timeout.
-    void app
-      .request('/v1/sources/oauth/google-analytics/discover', {
+    void Promise.resolve(
+      app.request('/v1/sources/oauth/google-analytics/discover', {
         method: 'POST',
         headers: {
           authorization,
@@ -215,7 +215,8 @@ export function registerGoogleAnalyticsBrowserRoutes(
           ...(client ? { 'x-aera-client': client } : {}),
         },
         body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
-      })
+      }),
+    )
       .then(async (response) => {
         // These failures happen before the one-time Google code is exchanged, so restore the raw
         // callback record and let a later authenticated poll retry safely.

@@ -14,7 +14,9 @@ describe('Google Analytics connector contract', () => {
     const preset = presetById(GOOGLE_ANALYTICS_PRESET_ID)
     expect(preset?.id).toBe(GOOGLE_ANALYTICS_PRESET_ID)
     expect(preset?.method).toBe('api')
-    expect(preset?.oauth).toBe(true)
+    expect(preset?.method === 'api' ? preset.oauth?.client : undefined).toBe(
+      GOOGLE_ANALYTICS_PROVIDER_ID,
+    )
     expect(preset?.fields.some((field) => field.key === 'propertyId')).toBe(true)
   })
 })
