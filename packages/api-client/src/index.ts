@@ -46,6 +46,7 @@ import type {
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 import type {
   GoogleAnalyticsDiscoveryDto,
+  GoogleAnalyticsOAuthStatusDto,
   GoogleAnalyticsSelectRequestDto,
   GoogleAnalyticsSelectedDto,
 } from '@aera/contracts/google-analytics'
@@ -232,6 +233,10 @@ export function createApiClient(options: ApiClientOptions) {
       request<OAuthStartDto>(
         `${ws(workspaceId)}/sources/oauth/${encodeURIComponent(provider)}/start`,
         post(body),
+      ),
+    googleAnalyticsOAuthStatus: (workspaceId: string, nonce: string) =>
+      request<GoogleAnalyticsOAuthStatusDto>(
+        `${ws(workspaceId)}/sources/oauth/google-analytics/status/${encodeURIComponent(nonce)}`,
       ),
     discoverGoogleAnalytics: (body: OAuthCompleteRequestDto) =>
       request<GoogleAnalyticsDiscoveryDto>(
