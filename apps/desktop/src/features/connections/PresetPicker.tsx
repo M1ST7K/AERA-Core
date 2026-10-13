@@ -286,9 +286,6 @@ function PresetForm({
 
   useEffect(() => {
     workspaceIdRef.current = workspace.id
-    setDiscovery(null)
-    setPropertyError(null)
-    setBusy(false)
   }, [workspace.id])
 
   const oauthValues = () =>
