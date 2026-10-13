@@ -4,10 +4,12 @@ import type {
   ActivatedSourceDto,
   ConnectorPresetDto,
 } from '@aera/contracts'
+import type { GoogleAnalyticsDiscoveryDto } from '@aera/contracts/google-analytics'
 import { Card, useI18n } from '@aera/ui'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { api, API_URL } from '../../api'
+import { openOAuthUrl } from '../../oauth-browser'
 import { useWorkspace } from '../../state'
 import { Field } from '../../pages/form'
 
@@ -25,13 +27,13 @@ const CATEGORY_ORDER = [
   'other',
 ]
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
 function errorFields(error: unknown): Record<string, string> {
   if (error instanceof ApiError)
     return Object.keys(error.fields).length ? error.fields : { _: error.messageKey }
   return { _: 'errors.generic' }
 }
-
-/** External URLs are shown as text: the desktop shell has no permission to open a browser. */
 
 /** Searchable catalog grouped by category; the server owns every endpoint and mapping. */
 function PresetList({ onPick }: { onPick: (preset: ConnectorPresetDto) => void }) {
@@ -192,6 +194,66 @@ function IntegratorSteps({ preset }: { preset: ConnectorPresetDto }) {
   )
 }
 
+function GoogleAnalyticsPropertyPicker({
+  discovery,
+  busy,
+  error,
+  onBack,
+  onSelect,
+}: {
+  discovery: GoogleAnalyticsDiscoveryDto
+  busy: boolean
+  error: string | null
+  onBack: () => void
+  onSelect: (propertyId: string) => void
+}) {
+  const { t } = useI18n()
+  const [propertyId, setPropertyId] = useState(discovery.properties[0]?.propertyId ?? '')
+  return (
+    <Card title="Google Analytics 4">
+      <p>Выберите ресурс GA4, данные которого AERA будет читать в режиме только для просмотра.</p>
+      {error && (
+        <div className="form-error" role="alert">
+          {t(error)}
+        </div>
+      )}
+      <div className="form-grid">
+        <Field label="Ресурс Google Analytics">
+          <select
+            value={propertyId}
+            onChange={(event) => setPropertyId(event.target.value)}
+            data-testid="google-analytics-property"
+          >
+            {discovery.properties.map((property) => (
+              <option key={property.propertyId} value={property.propertyId}>
+                {property.accountName} — {property.propertyName} ({property.propertyId})
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <p className="aera-muted note">
+        Токены Google остаются на сервере AERA. Desktop получает только названия и ID доступных
+        ресурсов.
+      </p>
+      <div className="wizard-nav">
+        <button type="button" className="aera-button aera-button--secondary" onClick={onBack} disabled={busy}>
+          ← {t('presets.back')}
+        </button>
+        <button
+          type="button"
+          className="aera-button"
+          disabled={busy || !propertyId}
+          onClick={() => onSelect(propertyId)}
+          data-testid="google-analytics-property-connect"
+        >
+          {busy ? t('presets.connecting') : t('presets.connect')}
+        </button>
+      </div>
+    </Card>
+  )
+}
+
 /** Inputs of one preset. Secret values live only in this component's state until submitted. */
 function PresetForm({
   preset,
@@ -206,20 +268,51 @@ function PresetForm({
 }) {
   const { t } = useI18n()
   const { workspace } = useWorkspace()
+  const googleAnalytics = preset.id === 'google-analytics' && preset.oauth === true
+  const visibleFields = preset.fields.filter(
+    (field) => !(googleAnalytics && field.key === 'propertyId'),
+  )
   const [displayName, setDisplayName] = useState(preset.name)
   const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(preset.fields.map((f) => [f.key, f.default ?? ''])),
+    Object.fromEntries(visibleFields.map((f) => [f.key, f.default ?? ''])),
   )
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
+  const [discovery, setDiscovery] = useState<GoogleAnalyticsDiscoveryDto | null>(null)
+  const [propertyError, setPropertyError] = useState<string | null>(null)
+
+  const oauthValues = () =>
+    Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim() !== ''))
+
+  const startGoogleAnalytics = async () => {
+    const started = await api.startOAuthSource(workspace.id, 'google-analytics', {
+      values: oauthValues(),
+    })
+    await openOAuthUrl(started.authorizeUrl)
+    const deadline = Date.now() + 10 * 60_000
+    while (Date.now() < deadline) {
+      const status = await api.googleAnalyticsOAuthStatus(workspace.id, started.nonce)
+      if (status.status === 'ready') {
+        setDiscovery(status.discovery)
+        return
+      }
+      if (status.status === 'error') throw new Error(status.code)
+      await sleep(1_250)
+    }
+    throw new Error('OAUTH_CALLBACK_TIMEOUT')
+  }
 
   const submit = async () => {
     setBusy(true)
     setErrors({})
     try {
+      if (googleAnalytics) {
+        await startGoogleAnalytics()
+        return
+      }
       const result = await api.createPresetSource(workspace.id, preset.id, {
         displayName: displayName.trim(),
-        values: Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim() !== '')),
+        values: oauthValues(),
       })
       setValues({})
       if (result.webhook) onWebhook(result)
@@ -235,6 +328,38 @@ function PresetForm({
       setBusy(false)
     }
   }
+
+  const selectGoogleAnalytics = async (propertyId: string) => {
+    if (!discovery) return
+    setBusy(true)
+    setPropertyError(null)
+    try {
+      const result = await api.selectGoogleAnalytics({
+        selectionId: discovery.selectionId,
+        propertyId,
+      })
+      const { jobId, jobState, ...connection } = result.source
+      onActivated({ connection, jobId, jobState })
+    } catch (error) {
+      setPropertyError(error instanceof ApiError ? error.messageKey : 'errors.generic')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (googleAnalytics && discovery)
+    return (
+      <GoogleAnalyticsPropertyPicker
+        discovery={discovery}
+        busy={busy}
+        error={propertyError}
+        onBack={() => {
+          setDiscovery(null)
+          setPropertyError(null)
+        }}
+        onSelect={(propertyId) => void selectGoogleAnalytics(propertyId)}
+      />
+    )
 
   return (
     <Card title={preset.name}>
@@ -260,20 +385,28 @@ function PresetForm({
           <strong>{t('presets.integrator.reason')}:</strong> {preset.instructions.reason}
         </p>
       )}
+      {googleAnalytics && (
+        <p className="aera-muted note">
+          После нажатия «Подключить» откроется системный браузер Google. После согласия AERA сама
+          получит список доступных GA4 resources — вручную копировать Property ID не нужно.
+        </p>
+      )}
       {errors['_'] && (
         <div className="form-error" role="alert">
           {t(errors['_'])}
         </div>
       )}
       <div className="form-grid">
-        <Field label={t('wizard.displayName')} error={errors['displayName']}>
-          <input
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            maxLength={80}
-          />
-        </Field>
-        {preset.fields.map((f) => (
+        {!googleAnalytics && (
+          <Field label={t('wizard.displayName')} error={errors['displayName']}>
+            <input
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              maxLength={80}
+            />
+          </Field>
+        )}
+        {visibleFields.map((f) => (
           <Field
             key={f.key}
             label={f.optional ? `${f.label} (${t('presets.optional')})` : f.label}
@@ -305,12 +438,12 @@ function PresetForm({
           </Field>
         ))}
       </div>
-      {preset.fields.some((f) => f.secret) && (
+      {visibleFields.some((f) => f.secret) && (
         <p className="aera-muted note">{t('presets.secretNote')}</p>
       )}
       {preset.method === 'integrator' && <IntegratorSteps preset={preset} />}
       <div className="wizard-nav">
-        <button type="button" className="aera-button aera-button--secondary" onClick={onBack}>
+        <button type="button" className="aera-button aera-button--secondary" onClick={onBack} disabled={busy}>
           ← {t('presets.back')}
         </button>
         <button
@@ -321,7 +454,9 @@ function PresetForm({
           data-testid="preset-connect"
         >
           {busy
-            ? t('presets.connecting')
+            ? googleAnalytics
+              ? 'Ожидаем Google…'
+              : t('presets.connecting')
             : preset.method === 'integrator'
               ? t('presets.integrator.create')
               : t('presets.connect')}
