@@ -1,5 +1,9 @@
 import type { AuthService } from '@aera/auth'
-import type { BillingCenterDto } from '@aera/contracts/billing'
+import type {
+  BillingCenterDto,
+  BillingCheckoutResponseDto,
+  BillingSubscriptionLifecycleDto,
+} from '@aera/contracts/billing'
 import {
   BillingCenterReaderError,
   BillingLifecycleStoreError,
@@ -62,13 +66,25 @@ function billingActions(
     subscription !== null && mutablePaid && parsedFuture(subscription.currentPeriodEnd, at)
   const canRecoverExpiredPaid =
     subscription !== null && paidPeriodEnded(subscription.status, subscription.currentPeriodEnd, at)
-  const checkoutStateAllows =
-    subscription === null || !mutablePaid || canRecoverExpiredPaid
+  const checkoutStateAllows = subscription === null || !mutablePaid || canRecoverExpiredPaid
 
   return {
     canCheckout: center.catalog.plans.length > 0 && !center.openCheckout && checkoutStateAllows,
     canCancel: Boolean(livePaidPeriod && subscription && !subscription.cancelAtPeriodEnd),
     canResume: Boolean(livePaidPeriod && subscription?.cancelAtPeriodEnd),
+  }
+}
+
+function lifecycleDto(
+  subscription: Awaited<ReturnType<BillingLifecycleStore['scheduleCancellation']>>,
+): BillingSubscriptionLifecycleDto {
+  return {
+    workspaceId: subscription.workspaceId,
+    status: subscription.status,
+    currentPeriodStart: subscription.currentPeriodStart,
+    currentPeriodEnd: subscription.currentPeriodEnd,
+    cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
+    canceledAt: subscription.canceledAt,
   }
 }
 
@@ -188,7 +204,15 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
         integrationSlotQuantity,
         idempotencyKey,
       })
-      return c.json(result, 201)
+      return c.json<BillingCheckoutResponseDto>(
+        {
+          checkoutId: result.checkoutId,
+          confirmationUrl: result.confirmationUrl,
+          amountMinor: result.amountMinor,
+          currency: result.currency,
+        },
+        201,
+      )
     } catch (error) {
       billingError(error)
     }
@@ -199,10 +223,8 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
     if (!deps.lifecycle)
       throw new HttpError(503, 'BILLING_LIFECYCLE_UNAVAILABLE', 'errors.billing.unavailable')
     try {
-      return c.json(
-        await deps.lifecycle.scheduleCancellation(c.req.param('workspaceId'), now()),
-        200,
-      )
+      const subscription = await deps.lifecycle.scheduleCancellation(c.req.param('workspaceId'), now())
+      return c.json<BillingSubscriptionLifecycleDto>(lifecycleDto(subscription), 200)
     } catch (error) {
       billingError(error)
     }
@@ -213,7 +235,8 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
     if (!deps.lifecycle)
       throw new HttpError(503, 'BILLING_LIFECYCLE_UNAVAILABLE', 'errors.billing.unavailable')
     try {
-      return c.json(await deps.lifecycle.resumeCancellation(c.req.param('workspaceId'), now()), 200)
+      const subscription = await deps.lifecycle.resumeCancellation(c.req.param('workspaceId'), now())
+      return c.json<BillingSubscriptionLifecycleDto>(lifecycleDto(subscription), 200)
     } catch (error) {
       billingError(error)
     }
