@@ -373,6 +373,7 @@ export function catalogSummary(presets: readonly Preset[]) {
     ...(p.method === 'api' && p.oauth ? { oauth: true as const } : {}),
     docsUrl: p.docsUrl,
     description: { ru: p.reads.ru, en: p.reads.en },
+    notes: p.notes ? { ru: p.notes.ru, en: p.notes.en } : null,
   }))
 }
 
