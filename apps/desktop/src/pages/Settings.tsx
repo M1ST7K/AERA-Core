@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { api, disableAccount } from '../api'
 import { hasSecureStore } from '../secure-store'
 import { useWorkspace } from '../state'
+import { BillingCenterCard } from './BillingCenterCard'
 import { PageHeader } from './common'
 import { ExpectedSourcesPicker } from './CreateWorkspace'
 import { FieldError } from './form'
@@ -20,6 +21,7 @@ export function SettingsPage() {
   const { workspace } = useWorkspace()
   const client = useQueryClient()
   const canUpdateWorkspace = workspace.permissions.includes('workspace.update')
+  const canManageBilling = !workspace.isDemo && workspace.permissions.includes('billing.manage')
   const apiHealth = useQuery({
     queryKey: ['api-health'],
     queryFn: () => api.health(),
@@ -111,6 +113,8 @@ export function SettingsPage() {
           <p className="aera-muted note">{t('onboarding.expectedHint')}</p>
         </Card>
       )}
+
+      {canManageBilling && <BillingCenterCard />}
 
       <div className="settings-grid">
         <Card className="settings-card settings-card--security" title={t('settings.securityTitle')}>
