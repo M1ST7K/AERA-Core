@@ -119,6 +119,16 @@ describe('DrizzleBillingCenterReader', () => {
       createdAt: '2026-09-01T00:00:00.000Z',
       updatedAt: '2026-10-01T00:00:00.000Z',
     })
+    await db.insert(subscriptionItems).values({
+      id: 'item_billing_center_recovery',
+      workspaceId,
+      subscriptionId: 'sub_billing_center_recovery',
+      type: 'BASE_PLAN',
+      planPriceId: businessPrice!.id,
+      quantity: 1,
+      createdAt: '2026-09-01T00:00:00.000Z',
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    })
     await db.insert(checkoutAttempts).values({
       id: 'checkout_billing_center_open',
       workspaceId,
@@ -178,6 +188,40 @@ describe('DrizzleBillingCenterReader', () => {
     expect(json).not.toContain('private_provider_payment')
     expect(json).not.toContain('private_customer_recovery')
     expect(json).not.toContain('private_subscription_recovery')
+  })
+
+  it('fails closed when the purchased base-plan price belongs to a different plan', async () => {
+    const [businessPrice] = await db
+      .select()
+      .from(planPrices)
+      .where(eq(planPrices.planId, 'plan_business'))
+    expect(businessPrice).toBeDefined()
+
+    await db.insert(subscriptions).values({
+      id: 'sub_billing_center_mismatch',
+      workspaceId,
+      planId: 'plan_start',
+      status: 'ACTIVE',
+      currentPeriodStart: '2026-10-01T00:00:00.000Z',
+      currentPeriodEnd: '2026-11-01T00:00:00.000Z',
+      cancelAtPeriodEnd: false,
+      createdAt: '2026-10-01T00:00:00.000Z',
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    })
+    await db.insert(subscriptionItems).values({
+      id: 'item_billing_center_mismatch',
+      workspaceId,
+      subscriptionId: 'sub_billing_center_mismatch',
+      type: 'BASE_PLAN',
+      planPriceId: businessPrice!.id,
+      quantity: 1,
+      createdAt: '2026-10-01T00:00:00.000Z',
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    })
+
+    await expect(reader.getWorkspaceBillingCenter(workspaceId, NOW)).rejects.toBeInstanceOf(
+      BillingCenterReaderError,
+    )
   })
 
   it('fails closed when more than one plan price is active for the same plan', async () => {
