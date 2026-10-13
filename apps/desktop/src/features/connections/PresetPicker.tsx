@@ -7,11 +7,11 @@ import type {
 import type { GoogleAnalyticsDiscoveryDto } from '@aera/contracts/google-analytics'
 import { Card, useI18n } from '@aera/ui'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, API_URL } from '../../api'
-import { openOAuthUrl } from '../../oauth-browser'
-import { useWorkspace } from '../../state'
+import { OAuthBrowserError, openOAuthUrl } from '../../oauth-browser'
 import { Field } from '../../pages/form'
+import { useWorkspace } from '../../state'
 
 const CATEGORY_ORDER = [
   'crm',
@@ -27,7 +27,27 @@ const CATEGORY_ORDER = [
   'other',
 ]
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const sleep = (ms: number) => new Promise((resolve) => globalThis.setTimeout(resolve, ms))
+
+class GoogleAnalyticsFlowError extends Error {
+  constructor(readonly messageKey: string) {
+    super(messageKey)
+    this.name = 'GoogleAnalyticsFlowError'
+  }
+}
+
+function googleAnalyticsErrorKey(error: unknown): string {
+  if (error instanceof GoogleAnalyticsFlowError) return error.messageKey
+  if (error instanceof OAuthBrowserError)
+    return error.code === 'OAUTH_BROWSER_BLOCKED'
+      ? 'presets.googleAnalytics.browserBlocked'
+      : 'presets.googleAnalytics.error'
+  if (error instanceof ApiError) {
+    if (error.code === 'OAUTH_SELECTION_INVALID') return 'presets.googleAnalytics.selectionExpired'
+    if (error.code === 'OAUTH_PROVIDER_DENIED') return 'presets.googleAnalytics.providerDenied'
+  }
+  return 'presets.googleAnalytics.error'
+}
 
 function errorFields(error: unknown): Record<string, string> {
   if (error instanceof ApiError)
@@ -210,15 +230,15 @@ function GoogleAnalyticsPropertyPicker({
   const { t } = useI18n()
   const [propertyId, setPropertyId] = useState(discovery.properties[0]?.propertyId ?? '')
   return (
-    <Card title="Google Analytics 4">
-      <p>Выберите ресурс GA4, данные которого AERA будет читать в режиме только для просмотра.</p>
+    <Card title={t('presets.googleAnalytics.pickTitle')}>
+      <p>{t('presets.googleAnalytics.pickBody')}</p>
       {error && (
         <div className="form-error" role="alert">
           {t(error)}
         </div>
       )}
       <div className="form-grid">
-        <Field label="Ресурс Google Analytics">
+        <Field label={t('presets.googleAnalytics.property')}>
           <select
             value={propertyId}
             onChange={(event) => setPropertyId(event.target.value)}
@@ -232,10 +252,7 @@ function GoogleAnalyticsPropertyPicker({
           </select>
         </Field>
       </div>
-      <p className="aera-muted note">
-        Токены Google остаются на сервере AERA. Desktop получает только названия и ID доступных
-        ресурсов.
-      </p>
+      <p className="aera-muted note">{t('presets.googleAnalytics.tokenNote')}</p>
       <div className="wizard-nav">
         <button
           type="button"
@@ -285,26 +302,48 @@ function PresetForm({
   const [busy, setBusy] = useState(false)
   const [discovery, setDiscovery] = useState<GoogleAnalyticsDiscoveryDto | null>(null)
   const [propertyError, setPropertyError] = useState<string | null>(null)
+  const workspaceIdRef = useRef(workspace.id)
+
+  useEffect(() => {
+    workspaceIdRef.current = workspace.id
+    setDiscovery(null)
+    setPropertyError(null)
+    setErrors({})
+    setBusy(false)
+  }, [workspace.id])
 
   const oauthValues = () =>
     Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim() !== ''))
 
   const startGoogleAnalytics = async () => {
-    const started = await api.startOAuthSource(workspace.id, 'google-analytics', {
+    const startedWorkspaceId = workspace.id
+    const started = await api.startOAuthSource(startedWorkspaceId, 'google-analytics', {
       values: oauthValues(),
     })
     await openOAuthUrl(started.authorizeUrl)
     const deadline = Date.now() + 10 * 60_000
     while (Date.now() < deadline) {
-      const status = await api.googleAnalyticsOAuthStatus(workspace.id, started.nonce)
+      if (workspaceIdRef.current !== startedWorkspaceId)
+        throw new GoogleAnalyticsFlowError('presets.googleAnalytics.workspaceChanged')
+      const status = await api.googleAnalyticsOAuthStatus(startedWorkspaceId, started.nonce)
       if (status.status === 'ready') {
+        if (
+          workspaceIdRef.current !== startedWorkspaceId ||
+          status.discovery.workspaceId !== startedWorkspaceId
+        )
+          throw new GoogleAnalyticsFlowError('presets.googleAnalytics.workspaceChanged')
         setDiscovery(status.discovery)
         return
       }
-      if (status.status === 'error') throw new Error(status.code)
+      if (status.status === 'error')
+        throw new GoogleAnalyticsFlowError(
+          status.code === 'OAUTH_PROVIDER_DENIED'
+            ? 'presets.googleAnalytics.providerDenied'
+            : 'presets.googleAnalytics.error',
+        )
       await sleep(1_250)
     }
-    throw new Error('OAUTH_CALLBACK_TIMEOUT')
+    throw new GoogleAnalyticsFlowError('presets.googleAnalytics.timeout')
   }
 
   const submit = async () => {
@@ -328,7 +367,7 @@ function PresetForm({
           jobState: result.jobState,
         })
     } catch (error) {
-      setErrors(errorFields(error))
+      setErrors(googleAnalytics ? { _: googleAnalyticsErrorKey(error) } : errorFields(error))
     } finally {
       setBusy(false)
     }
@@ -336,6 +375,12 @@ function PresetForm({
 
   const selectGoogleAnalytics = async (propertyId: string) => {
     if (!discovery) return
+    if (discovery.workspaceId !== workspace.id || workspaceIdRef.current !== discovery.workspaceId) {
+      setDiscovery(null)
+      setPropertyError(null)
+      setErrors({ _: 'presets.googleAnalytics.workspaceChanged' })
+      return
+    }
     setBusy(true)
     setPropertyError(null)
     try {
@@ -343,10 +388,11 @@ function PresetForm({
         selectionId: discovery.selectionId,
         propertyId,
       })
+      if (workspaceIdRef.current !== discovery.workspaceId) return
       const { jobId, jobState, ...connection } = result.source
       onActivated({ connection, jobId, jobState })
     } catch (error) {
-      setPropertyError(error instanceof ApiError ? error.messageKey : 'errors.generic')
+      setPropertyError(googleAnalyticsErrorKey(error))
     } finally {
       setBusy(false)
     }
@@ -390,12 +436,7 @@ function PresetForm({
           <strong>{t('presets.integrator.reason')}:</strong> {preset.instructions.reason}
         </p>
       )}
-      {googleAnalytics && (
-        <p className="aera-muted note">
-          После нажатия «Подключить» откроется системный браузер Google. После согласия AERA сама
-          получит список доступных GA4 resources — вручную копировать Property ID не нужно.
-        </p>
-      )}
+      {googleAnalytics && <p className="aera-muted note">{t('presets.googleAnalytics.description')}</p>}
       {errors['_'] && (
         <div className="form-error" role="alert">
           {t(errors['_'])}
@@ -465,11 +506,13 @@ function PresetForm({
         >
           {busy
             ? googleAnalytics
-              ? 'Ожидаем Google…'
+              ? t('presets.googleAnalytics.waiting')
               : t('presets.connecting')
-            : preset.method === 'integrator'
-              ? t('presets.integrator.create')
-              : t('presets.connect')}
+            : googleAnalytics && errors['_']
+              ? t('presets.googleAnalytics.retry')
+              : preset.method === 'integrator'
+                ? t('presets.integrator.create')
+                : t('presets.connect')}
         </button>
       </div>
     </Card>
