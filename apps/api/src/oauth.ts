@@ -322,7 +322,7 @@ class PendingGoogleAnalyticsDiscoveries {
         return discovery
       })
       .finally(() => {
-        current.flight = undefined
+        delete current.flight
       })
     current.flight = flight
     return flight
