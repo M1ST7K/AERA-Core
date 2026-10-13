@@ -156,8 +156,7 @@ export function registerGoogleAnalyticsBrowserRoutes(
 
   app.get('/workspaces/:workspaceId/sources/oauth/google-analytics/status/:nonce', async (c) => {
     const userId = (await deps.auth.resolveAccess(bearer(c.req.header('authorization')))).userId
-    if (!statusLimiter.allow(userId))
-      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    if (!statusLimiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
 
     const workspaceId = c.req.param('workspaceId')
     const nonce = c.req.param('nonce')

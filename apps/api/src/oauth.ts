@@ -576,12 +576,10 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
 
     let prepared: Awaited<ReturnType<typeof prepareGenericPreset>>
     try {
-      prepared = await prepareGenericPreset(
-        deps,
-        GOOGLE_ANALYTICS_PROVIDER,
-        grant.credentials,
-        { ...grant.values, propertyId },
-      )
+      prepared = await prepareGenericPreset(deps, GOOGLE_ANALYTICS_PROVIDER, grant.credentials, {
+        ...grant.values,
+        propertyId,
+      })
     } catch (error) {
       googleSelections.release(selectionId, userId, deps.now())
       throw error
