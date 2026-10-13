@@ -1,5 +1,3 @@
-import type { ErrorCode } from './errors'
-
 export const AUDIT_ACTIONS = [
   'login',
   'logout',
