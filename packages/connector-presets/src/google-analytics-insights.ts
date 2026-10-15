@@ -17,6 +17,7 @@ function trafficResource(values: FieldValues): Record<string, unknown> {
         { name: 'date' },
         { name: 'sessionSource' },
         { name: 'sessionMedium' },
+        { name: 'sessionSourceMedium' },
         { name: 'sessionCampaignId' },
         { name: 'sessionCampaignName' },
         { name: 'landingPagePlusQueryString' },
@@ -42,11 +43,9 @@ function trafficResource(values: FieldValues): Record<string, unknown> {
     pageSize: 200,
     idPath: 'dimensionValues[0].value',
     idSuffixPaths: [
-      'dimensionValues[1].value',
-      'dimensionValues[2].value',
       'dimensionValues[3].value',
-      'dimensionValues[4].value',
       'dimensionValues[5].value',
+      'dimensionValues[6].value',
     ],
     createdAtPath: 'dimensionValues[0].value',
     timestampFormat: 'compact',
@@ -55,9 +54,9 @@ function trafficResource(values: FieldValues): Record<string, unknown> {
 
 function trafficMap(values: FieldValues) {
   return {
-    campaignId: { path: 'dimensionValues[3].value' },
-    campaignName: { path: 'dimensionValues[4].value' },
-    landingPage: { path: 'dimensionValues[5].value' },
+    campaignId: { path: 'dimensionValues[4].value' },
+    campaignName: { path: 'dimensionValues[5].value' },
+    landingPage: { path: 'dimensionValues[6].value' },
     sessions: { path: 'metricValues[0].value' },
     activeUsers: { path: 'metricValues[1].value' },
     engagedSessions: { path: 'metricValues[2].value' },
@@ -70,7 +69,7 @@ function trafficMap(values: FieldValues) {
     utm: {
       source: { path: 'dimensionValues[1].value' },
       medium: { path: 'dimensionValues[2].value' },
-      campaign: { path: 'dimensionValues[4].value' },
+      campaign: { path: 'dimensionValues[5].value' },
     },
   }
 }
