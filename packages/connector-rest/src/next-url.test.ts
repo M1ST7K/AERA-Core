@@ -17,6 +17,15 @@ function configOf(raw: unknown) {
   return parsed.value
 }
 
+const nextUrlResource = {
+  key: 'items',
+  entityType: 'opportunity',
+  path: '/items',
+  responseRoot: 'value',
+  pagination: { kind: 'next_url', nextUrlPath: '@odata.nextLink' },
+  idPath: 'id',
+}
+
 describe('provider next-link pagination', () => {
   it('follows Dataverse @odata.nextLink without rebuilding the initial query', async () => {
     const requests: SafeRequest[] = []
@@ -118,22 +127,30 @@ describe('provider next-link pagination', () => {
     const config = configOf({
       baseUrl: 'https://tenant.crm.dynamics.com',
       auth: { kind: 'bearer' },
-      resources: [
-        {
-          key: 'items',
-          entityType: 'opportunity',
-          path: '/api/data/v9.2/opportunities',
-          responseRoot: 'value',
-          pagination: { kind: 'next_url', nextUrlPath: '@odata.nextLink' },
-          idPath: 'id',
-        },
-      ],
+      resources: [nextUrlResource],
     })
     const client = createRestClient({ config, transport })
-    await expect(client.fetchPage(config.resources[0]!, { token: 'secret' }, null)).rejects.toMatchObject({
-      code: 'PROVIDER_SCHEMA_CHANGED',
-    })
+    await expect(
+      client.fetchPage(config.resources[0]!, { token: 'secret' }, null),
+    ).rejects.toMatchObject({ code: 'PROVIDER_SCHEMA_CHANGED' })
     expect(requests).toHaveLength(1)
     expect(requests[0]!.url.origin).toBe('https://tenant.crm.dynamics.com')
+  })
+
+  it('rejects auth modes that would mutate an exact provider next URL', () => {
+    const authModes = [
+      { kind: 'query_param', paramName: 'api_key' },
+      { kind: 'path_secret' },
+      { kind: 'oauth2', client: 'test', paramName: 'access_token' },
+    ]
+    for (const auth of authModes) {
+      const parsed = parseRestConfig({
+        baseUrl: 'https://provider.example',
+        auth,
+        resources: [nextUrlResource],
+      })
+      expect(parsed.ok).toBe(false)
+      if (!parsed.ok) expect(parsed.errors['auth.kind']).toBe('NEXT_URL_REQUIRES_HEADER_AUTH')
+    }
   })
 })
