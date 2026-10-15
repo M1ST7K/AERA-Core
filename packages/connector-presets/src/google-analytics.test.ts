@@ -79,6 +79,93 @@ it('lists, normalizes, keeps the first duplicate and sorts GA4 properties withou
   expect(JSON.stringify(properties)).not.toContain('server-secret-access-token')
 })
 
+it('falls back per account when one account summary omits child properties', async () => {
+  const requests: SafeRequest[] = []
+  const transport = async (request: SafeRequest) => {
+    requests.push(request)
+    if (request.url.pathname === '/v1beta/accountSummaries') {
+      return response({
+        accountSummaries: [
+          { account: 'accounts/10', displayName: 'Company', propertySummaries: [] },
+          {
+            account: 'accounts/20',
+            displayName: 'Healthy account',
+            propertySummaries: [{ property: 'properties/222', displayName: 'Healthy GA4' }],
+          },
+        ],
+      })
+    }
+    if (request.url.pathname === '/v1beta/properties') {
+      return response({
+        properties: [
+          {
+            name: 'properties/123',
+            displayName: 'Store GA4',
+            propertyType: 'PROPERTY_TYPE_ORDINARY',
+          },
+        ],
+      })
+    }
+    throw new Error(`unexpected request ${request.url}`)
+  }
+
+  await expect(
+    listGoogleAnalyticsProperties({ accessToken: 'token', policy: { allowlist: [] }, transport }),
+  ).resolves.toEqual([
+    {
+      accountId: '10',
+      accountName: 'Company',
+      propertyId: '123',
+      propertyName: 'Store GA4',
+      propertyType: 'PROPERTY_TYPE_ORDINARY',
+    },
+    {
+      accountId: '20',
+      accountName: 'Healthy account',
+      propertyId: '222',
+      propertyName: 'Healthy GA4',
+      propertyType: null,
+    },
+  ])
+  expect(requests.map((request) => request.url.pathname)).toEqual([
+    '/v1beta/accountSummaries',
+    '/v1beta/properties',
+  ])
+  expect(requests[1]!.url.searchParams.get('filter')).toBe('parent:accounts/10')
+})
+
+it('falls back to accounts.list before properties.list when account summaries are empty', async () => {
+  const requests: SafeRequest[] = []
+  const transport = async (request: SafeRequest) => {
+    requests.push(request)
+    if (request.url.pathname === '/v1beta/accountSummaries') return response({ accountSummaries: [] })
+    if (request.url.pathname === '/v1beta/accounts') {
+      return response({ accounts: [{ name: 'accounts/42', displayName: 'Fallback account' }] })
+    }
+    if (request.url.pathname === '/v1beta/properties') {
+      return response({ properties: [{ name: 'properties/777', displayName: 'Fallback property' }] })
+    }
+    throw new Error(`unexpected request ${request.url}`)
+  }
+
+  await expect(
+    listGoogleAnalyticsProperties({ accessToken: 'token', policy: { allowlist: [] }, transport }),
+  ).resolves.toEqual([
+    {
+      accountId: '42',
+      accountName: 'Fallback account',
+      propertyId: '777',
+      propertyName: 'Fallback property',
+      propertyType: null,
+    },
+  ])
+  expect(requests.map((request) => request.url.pathname)).toEqual([
+    '/v1beta/accountSummaries',
+    '/v1beta/accounts',
+    '/v1beta/properties',
+  ])
+})
+
 it('fails closed when Google does not return a successful discovery response', async () => {
   await expect(
     listGoogleAnalyticsProperties({
