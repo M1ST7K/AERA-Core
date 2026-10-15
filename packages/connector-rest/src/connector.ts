@@ -1,7 +1,9 @@
 import {
+  allowedOAuthTokenUrl,
   buildEnvelope,
   ConnectorError,
   defineConnector,
+  OAUTH_FIELDS,
   readOAuthTokens,
   sha256,
   stableStringify,
@@ -321,16 +323,18 @@ export function createRestClient(options: RestConnectorOptions) {
     refreshToken: string,
     timeoutMs: number,
     clock: () => Date,
+    tokenUrl?: string,
   ): Promise<OAuthTokens> {
     const auth = config.auth
     const client = auth.kind === 'oauth2' ? options.oauthClients?.[auth.client] : undefined
-    if (!client?.tokenUrl)
+    const endpoint = client ? allowedOAuthTokenUrl(client, tokenUrl) : null
+    if (!client || !endpoint)
       throw new ConnectorError('AUTH_EXPIRED', 'No OAuth client is configured for this source')
     const { params, headers: clientHeaders } = tokenRequestAuth(client, {
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
     })
-    const url = new URL(client.tokenUrl)
+    const url = new URL(endpoint)
     const json = client.tokenRequest === 'json'
     const form = client.tokenRequest === 'form'
     if (!json && !form) for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
@@ -374,7 +378,8 @@ export function createRestClient(options: RestConnectorOptions) {
       store: oauth?.store,
       now: clock,
       ...(rejected ? { rejected } : {}),
-      refresh: (refreshToken) => refreshOAuth(refreshToken, timeoutMs, clock),
+      refresh: (refreshToken) =>
+        refreshOAuth(refreshToken, timeoutMs, clock, credentials[OAUTH_FIELDS.tokenUrl]),
     })
     if (oauth) oauthTokens.set(key, tokens)
     return tokens.accessToken
