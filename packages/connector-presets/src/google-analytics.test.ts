@@ -79,7 +79,7 @@ it('lists, normalizes, keeps the first duplicate and sorts GA4 properties withou
   expect(JSON.stringify(properties)).not.toContain('server-secret-access-token')
 })
 
-it('falls back to properties.list when account summaries omit child properties', async () => {
+it('falls back per account when one account summary omits child properties', async () => {
   const requests: SafeRequest[] = []
   const transport = async (request: SafeRequest) => {
     requests.push(request)
@@ -87,6 +87,11 @@ it('falls back to properties.list when account summaries omit child properties',
       return response({
         accountSummaries: [
           { account: 'accounts/10', displayName: 'Company', propertySummaries: [] },
+          {
+            account: 'accounts/20',
+            displayName: 'Healthy account',
+            propertySummaries: [{ property: 'properties/222', displayName: 'Healthy GA4' }],
+          },
         ],
       })
     }
@@ -113,6 +118,13 @@ it('falls back to properties.list when account summaries omit child properties',
       propertyId: '123',
       propertyName: 'Store GA4',
       propertyType: 'PROPERTY_TYPE_ORDINARY',
+    },
+    {
+      accountId: '20',
+      accountName: 'Healthy account',
+      propertyId: '222',
+      propertyName: 'Healthy GA4',
+      propertyType: null,
     },
   ])
   expect(requests.map((request) => request.url.pathname)).toEqual([
