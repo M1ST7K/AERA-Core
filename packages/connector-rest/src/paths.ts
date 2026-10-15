@@ -4,8 +4,8 @@
  */
 export type PathSegment = string | number
 
-/** ASCII or Unicode letters (field names of e.g. Cyrillic 1C configurations), digits, `_$-`. */
-const SEGMENT = /^[\p{L}_$][\p{L}\p{N}_$-]{0,63}$/u
+/** ASCII or Unicode letters (field names of e.g. Cyrillic 1C configurations), digits, `_$-@`. */
+const SEGMENT = /^[\p{L}_$@][\p{L}\p{N}_$@-]{0,63}$/u
 const FORBIDDEN = new Set(['__proto__', 'prototype', 'constructor'])
 export const MAX_PATH_DEPTH = 8
 
@@ -13,7 +13,7 @@ export function parsePath(path: string): PathSegment[] | null {
   if (path.length === 0 || path.length > 256) return null
   const segments: PathSegment[] = []
   for (const part of path.split('.')) {
-    const match = /^([^[\]]+)((?:\[\d{1,4}\])*)$/.exec(part)
+    const match = /^([^\[\]]+)((?:\[\d{1,4}\])*)$/.exec(part)
     if (!match || !SEGMENT.test(match[1]!) || FORBIDDEN.has(match[1]!)) return null
     segments.push(match[1]!)
     for (const index of match[2]!.matchAll(/\[(\d{1,4})\]/g)) segments.push(Number(index[1]))
@@ -27,6 +27,17 @@ export function isValidPath(path: string): boolean {
 
 export function readPath(value: unknown, path: string): unknown {
   if (path === '') return value
+  // OData annotations such as `@odata.nextLink` are literal top-level JSON keys whose dots are
+  // part of the property name, not nesting. Restrict the exact-key shortcut to annotations so
+  // ordinary dotted paths keep their existing nested-property semantics.
+  if (
+    path.startsWith('@') &&
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.hasOwn(value, path)
+  )
+    return (value as Record<string, unknown>)[path]
   const segments = parsePath(path)
   if (!segments) return undefined
   let current: unknown = value
