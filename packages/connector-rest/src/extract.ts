@@ -126,6 +126,10 @@ export function extractRecord(
     const label = scalarString(readPath(record, map.label.path))
     if (label !== undefined) payload['label'] = label.slice(0, 120)
   }
+  if (map.eventType) {
+    const eventType = scalarString(readPath(record, map.eventType.path))
+    if (eventType !== undefined) payload['event_type'] = eventType.slice(0, 120)
+  }
   for (const role of ['customer', 'lead', 'outcome'] as const) {
     const rule = map.relations?.[role]
     if (!rule) continue
@@ -158,9 +162,15 @@ export function extractRecord(
   }
   if (map.landingPage) {
     const landing = scalarString(readPath(record, map.landingPage.path))
-    if (landing !== undefined) payload['landing_page'] = landing.slice(0, 512)
+    if (landing !== undefined) payload['landing_page'] = landing.slice(0, 2_048)
+  }
+  if (map.audienceType) {
+    const audience = scalarString(readPath(record, map.audienceType.path))
+    if (audience === 'new' || audience === 'returning') payload['audience_type'] = audience
+    else if (audience !== undefined) invalid.push('audience_type')
   }
   for (const counter of [
+    'eventCount',
     'impressions',
     'clicks',
     'sessions',
@@ -169,6 +179,7 @@ export function extractRecord(
     'views',
     'addToCarts',
     'checkouts',
+    'transactions',
     'conversions',
   ] as const) {
     const rule = map[counter]
@@ -176,14 +187,7 @@ export function extractRecord(
     const raw = readPath(record, rule.path)
     if (raw === undefined || raw === null || raw === '') continue
     const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim()) : NaN
-    const key =
-      counter === 'activeUsers'
-        ? 'active_users'
-        : counter === 'engagedSessions'
-          ? 'engaged_sessions'
-          : counter === 'addToCarts'
-            ? 'add_to_carts'
-            : counter
+    const key = counter.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
     if (Number.isSafeInteger(n) && n >= 0) payload[key] = n
     else invalid.push(key)
   }
