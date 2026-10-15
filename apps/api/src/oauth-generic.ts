@@ -1,6 +1,7 @@
 import type { OAuthPresetConfig } from '@aera/connector-presets'
 import { readPath, scalarString } from '@aera/connector-rest'
 import {
+  allowedOAuthTokenUrl,
   ConnectorError,
   tokenRequestAuth,
   tokensFromResponse,
@@ -9,14 +10,50 @@ import {
 } from '@aera/connector-sdk'
 
 const MAX_CONTEXT_VALUE = 2_048
+const MAX_SCOPE = 2_048
 // eslint-disable-next-line no-control-regex
 const UNSAFE_CONTEXT = /[\u0000-\u001f\u007f]/
+const SCOPE_PLACEHOLDER = /\{\{([a-z][A-Za-z0-9_]{0,63})\}\}/g
 
 function checkedContext(value: unknown, label: string): string {
   const string = scalarString(value)
   if (!string || string.length > MAX_CONTEXT_VALUE || UNSAFE_CONTEXT.test(string))
     throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', `OAuth response has no usable ${label}`)
   return string
+}
+
+/**
+ * Provider consent scope. A dynamic template can interpolate only values that the caller already
+ * validated as non-secret preset fields before consent; missing/unsafe placeholders fail closed.
+ */
+export function oauthAuthorizeScope(
+  defaultScope: string | undefined,
+  oauth: OAuthPresetConfig | undefined,
+  values: Readonly<Record<string, string>>,
+): string | undefined {
+  const template = oauth?.authorize?.scopeTemplate
+  if (!template) return defaultScope
+  if (template.length > MAX_SCOPE || UNSAFE_CONTEXT.test(template))
+    throw new ConnectorError('VALIDATION_FAILED', 'OAuth scope template is invalid')
+  let missing = false
+  const rendered = template.replace(SCOPE_PLACEHOLDER, (_match, key: string) => {
+    const value = values[key]?.trim()
+    if (!value || UNSAFE_CONTEXT.test(value)) {
+      missing = true
+      return ''
+    }
+    return value
+  })
+  if (
+    missing ||
+    !rendered.trim() ||
+    rendered.length > MAX_SCOPE ||
+    UNSAFE_CONTEXT.test(rendered) ||
+    rendered.includes('{{') ||
+    rendered.includes('}}')
+  )
+    throw new ConnectorError('VALIDATION_FAILED', 'OAuth scope template could not be resolved')
+  return rendered
 }
 
 /** Callback field carrying the authorization code (`code` for ordinary OAuth providers). */
@@ -33,6 +70,50 @@ export function oauthCallbackValues(
   for (const [target, source] of Object.entries(oauth?.callback?.values ?? {}))
     values[target] = checkedContext(body[source], `callback value ${source}`)
   return values
+}
+
+/**
+ * Resolves the token endpoint for one authorization exchange. Multi-DC callbacks may name only an
+ * HTTPS origin; the preset contributes the fixed path and the complete URL must be server-allowlisted.
+ */
+export function oauthTokenEndpoint(
+  client: OAuthClientConfig,
+  oauth: OAuthPresetConfig | undefined,
+  context: Readonly<Record<string, string>> = {},
+): string {
+  const spec = oauth?.tokenEndpoint
+  if (!spec) {
+    const fixed = allowedOAuthTokenUrl(client)
+    if (!fixed) throw new ConnectorError('VALIDATION_FAILED', 'OAuth token endpoint is not configured')
+    return fixed
+  }
+  const rawOrigin = context[spec.context]
+  if (!rawOrigin)
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth callback has no token server')
+  let origin: URL
+  try {
+    origin = new URL(rawOrigin)
+  } catch {
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth callback token server is invalid')
+  }
+  if (
+    origin.protocol !== 'https:' ||
+    origin.username ||
+    origin.password ||
+    origin.pathname !== '/' ||
+    origin.search ||
+    origin.hash ||
+    !spec.path.startsWith('/') ||
+    spec.path.startsWith('//') ||
+    spec.path.includes('..') ||
+    /[?#\\\s]/.test(spec.path)
+  )
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth callback token server is invalid')
+  const candidate = new URL(spec.path, `${origin.origin}/`).toString()
+  const allowed = allowedOAuthTokenUrl(client, candidate)
+  if (!allowed)
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth callback token server is not allowed')
+  return allowed
 }
 
 /**

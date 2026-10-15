@@ -26,6 +26,7 @@ import {
 } from '@aera/connector-rest'
 import {
   isConnectorError,
+  OAUTH_FIELDS,
   oauthCredentials,
   tokensFromResponse,
   type OAuthClientConfig,
@@ -60,8 +61,10 @@ import { listGoogleAnalyticsProperties } from './google-analytics'
 import { HttpError, jsonObject, type Env } from './http'
 import {
   buildAuthorizationCodeRequest,
+  oauthAuthorizeScope,
   oauthCallbackCodeParam,
   oauthCallbackValues,
+  oauthTokenEndpoint,
   oauthTokenResponseValues,
   oauthTokensFromPresetResponse,
 } from './oauth-generic'
@@ -361,10 +364,14 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { portal: 'INVALID' })
     }
     let vals: Record<string, string> | undefined
+    let authorizeScope: string | undefined
     let business = true
     if (!SPECIAL.has(provider)) {
       const preset = oauthPreset(provider)
-      if (!preset || !spec.authorizeUrl || !client.tokenUrl)
+      const hasTokenEndpoint = preset?.oauth?.tokenEndpoint
+        ? Boolean(client.tokenUrl || client.tokenUrls?.length)
+        : Boolean(client.tokenUrl)
+      if (!preset || !spec.authorizeUrl || !hasTokenEndpoint)
         throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
       vals = startValues(provider, body['values'])
       // GA4 property is discovered after Google consent; a placeholder validates the remaining
@@ -374,6 +381,13 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       const compiled = (() => {
         try {
           return compileOAuthPreset(preset, compileValues)
+        } catch (error) {
+          return sourceError(error)
+        }
+      })()
+      authorizeScope = (() => {
+        try {
+          return oauthAuthorizeScope(spec.scope, preset.oauth, compileValues)
         } catch (error) {
           return sourceError(error)
         }
@@ -409,7 +423,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         ? amoAuthorizeUrl(client.clientId, state)
         : provider === 'bitrix24'
           ? bitrixAuthorizeUrl(portal!, client.clientId, state)
-          : genericAuthorizeUrl(provider, client, state)
+          : genericAuthorizeUrl(provider, client, state, authorizeScope)
     return c.json<OAuthStartDto>({ authorizeUrl, nonce })
   })
 
@@ -577,6 +591,7 @@ function genericAuthorizeUrl(
   provider: OAuthProviderId,
   client: OAuthClientConfig,
   state: string,
+  scope?: string,
 ): string {
   const spec = oauthProviderSpec(provider)
   const url = new URL(spec.authorizeUrl!)
@@ -584,7 +599,7 @@ function genericAuthorizeUrl(
   url.searchParams.set('client_id', client.clientId)
   url.searchParams.set('redirect_uri', client.redirectUri)
   url.searchParams.set('state', state)
-  if (spec.scope) url.searchParams.set('scope', spec.scope)
+  if (scope) url.searchParams.set('scope', scope)
   for (const [k, v] of Object.entries(spec.authorizeParams ?? {})) url.searchParams.set(k, v)
   return url.toString()
 }
@@ -594,10 +609,16 @@ async function exchangeGenericTokens(
   client: OAuthClientConfig,
   code: string,
   oauth?: OAuthPresetConfig,
-): Promise<{ tokens: OAuthTokens; values: Record<string, string> }> {
-  if (!client.tokenUrl) throw exchangeFailed()
+  context: Readonly<Record<string, string>> = {},
+): Promise<{ tokens: OAuthTokens; values: Record<string, string>; tokenUrl: string }> {
+  let tokenUrl: string
+  try {
+    tokenUrl = oauthTokenEndpoint(client, oauth, context)
+  } catch {
+    throw exchangeFailed()
+  }
   const exchange = buildAuthorizationCodeRequest(client, oauth, code)
-  const url = new URL(client.tokenUrl)
+  const url = new URL(tokenUrl)
   const json = client.tokenRequest === 'json'
   const form = client.tokenRequest === 'form'
   if (!json && !form)
@@ -622,6 +643,7 @@ async function exchangeGenericTokens(
     return {
       tokens: oauthTokensFromPresetResponse(oauth, response.body, deps.now()),
       values: oauthTokenResponseValues(oauth, response.body),
+      tokenUrl,
     }
   } catch (error) {
     if (error instanceof HttpError || error instanceof RestHttpError || isConnectorError(error))
@@ -684,9 +706,9 @@ async function activateGenericPreset(
 }
 
 /**
- * Generic authorization-code exchange at the provider's fixed token endpoint, then the catalog
- * preset on `oauth2`, probed and activated like any REST source. Provider-specific callback and
- * token-response values are server context and never become customer-controlled preset inputs.
+ * Generic authorization-code exchange at a fixed or server-allowlisted multi-DC token endpoint,
+ * then the catalog preset on `oauth2`, probed and activated like any REST source. Provider callback
+ * and token-response values are server context and never become customer-controlled preset inputs.
  */
 async function completeGeneric(
   repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
@@ -706,12 +728,16 @@ async function completeGeneric(
   } catch {
     throw invalidState()
   }
-  const exchange = await exchangeGenericTokens(deps, client, code, preset.oauth)
+  const exchange = await exchangeGenericTokens(deps, client, code, preset.oauth, callbackValues)
+  const credentials = {
+    ...oauthCredentials(exchange.tokens),
+    ...(preset.oauth?.tokenEndpoint ? { [OAUTH_FIELDS.tokenUrl]: exchange.tokenUrl } : {}),
+  }
   return activateGenericPreset(
     repo,
     deps,
     provider,
-    oauthCredentials(exchange.tokens),
+    credentials,
     state.vals ?? {},
     actorId,
     { ...callbackValues, ...exchange.values },

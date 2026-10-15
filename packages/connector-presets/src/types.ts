@@ -90,6 +90,14 @@ export type OAuthPresetConfig = {
   client: string
   paramName?: string
   scheme?: 'OAuth'
+  /** Consent-request differences whose values may depend on validated non-secret preset fields. */
+  authorize?: {
+    /**
+     * OAuth scope with `{{field}}` placeholders, e.g. `{{environmentUrl}}/user_impersonation`.
+     * Placeholders are resolved only from the preset values already validated before consent.
+     */
+    scopeTemplate?: string
+  }
   /** Values returned by the browser callback. They are server context, never customer input. */
   callback?: {
     /** Query/body field carrying the authorization code; `code` by default. */
@@ -106,6 +114,16 @@ export type OAuthPresetConfig = {
     grantTypeParam?: string | false
     /** `false` omits the field; otherwise defaults to `redirect_uri`. */
     redirectUriParam?: string | false
+  }
+  /**
+   * Provider token endpoint selected from trusted callback context (for multi-DC OAuth). The
+   * resolved full endpoint must also be present in the server-configured OAuth client allowlist.
+   */
+  tokenEndpoint?: {
+    /** Server-context key populated by `callback.values`, e.g. `accountsServer`. */
+    context: string
+    /** Fixed path appended to the validated callback origin, e.g. `/oauth/v2/token`. */
+    path: string
   }
   /** Paths inside the token response and values that must feed the REST preset. */
   tokenResponse?: {
