@@ -27,7 +27,6 @@ export function parseTimestamp(
 ): string | undefined | null {
   if (value === undefined || value === null || value === '') return undefined
   if (typeof value === 'number' && Number.isFinite(value)) {
-    // Unix seconds or milliseconds.
     const ms = value < 1e11 ? value * 1000 : value
     const date = new Date(ms)
     return Number.isNaN(date.getTime()) ? null : date.toISOString()
@@ -46,7 +45,6 @@ export function parseTimestamp(
     return at(`${m[3]}-${m[2]}-${m[1]}T${time}${offset}`)
   }
   if (options.format === 'compact') {
-    // YYYYMMDD calendar days (e.g. analytics report dimensions), read at the configured offset.
     const m = /^(\d{4})(\d{2})(\d{2})$/.exec(trimmed)
     return m ? at(`${m[1]}-${m[2]}-${m[3]}T00:00:00${offset}`) : null
   }
@@ -55,7 +53,6 @@ export function parseTimestamp(
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return at(`${trimmed}T00:00:00Z`)
   const naive = NAIVE.exec(trimmed)
   if (naive) return at(`${naive[1]}T${naive[2]}${offset}`)
-  // "+0300" style offsets are normalized to "+03:00" before parsing.
   return at(trimmed.replace(/ ?([+-]\d{2})(\d{2})$/, '$1:$2').replace(' ', 'T'))
 }
 
@@ -81,7 +78,6 @@ export function extractRecord(
     head,
     ...(resource.idSuffixPaths ?? []).map((p) => scalarString(readPath(record, p))),
   ]
-  // A composite id needs every part; a missing one leaves the record without an id.
   const id = parts.every((p) => p !== undefined) ? parts.join(':') : undefined
 
   const tsOptions = {
@@ -107,16 +103,21 @@ export function extractRecord(
     if (currency) payload['currency'] = currency
     else if (raw !== undefined && raw !== null) invalid.push('currency')
   }
-  if (map.amount) {
-    const raw = readPath(record, map.amount.path)
-    // An empty value is unknown, never zero.
-    if (raw !== undefined && raw !== null && !(typeof raw === 'string' && raw.trim() === '')) {
-      const minor = currency ? toMinorUnits(raw, map.amount.unit, currency) : undefined
-      if (!currency) invalid.push('currency_missing')
-      else if (minor === undefined) invalid.push('amount')
-      else payload['amount_minor'] = minor
-    }
+  const readMoney = (
+    rule: { path: string; unit: 'major' | 'minor' | 'micro' } | undefined,
+    target: string,
+  ) => {
+    if (!rule) return
+    const raw = readPath(record, rule.path)
+    if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) return
+    const minor = currency ? toMinorUnits(raw, rule.unit, currency) : undefined
+    if (!currency) invalid.push('currency_missing')
+    else if (minor === undefined) invalid.push(target)
+    else payload[target] = minor
   }
+  readMoney(map.amount, 'amount_minor')
+  readMoney(map.conversionValue, 'conversion_value_minor')
+
   if (map.status) {
     const status = scalarString(readPath(record, map.status.path))
     if (status !== undefined) payload['status'] = status
@@ -155,14 +156,36 @@ export function extractRecord(
     const name = scalarString(readPath(record, map.campaignName.path))
     if (name !== undefined) payload['campaign_name'] = name.slice(0, 120)
   }
-  for (const counter of ['impressions', 'clicks'] as const) {
+  if (map.landingPage) {
+    const landing = scalarString(readPath(record, map.landingPage.path))
+    if (landing !== undefined) payload['landing_page'] = landing.slice(0, 512)
+  }
+  for (const counter of [
+    'impressions',
+    'clicks',
+    'sessions',
+    'activeUsers',
+    'engagedSessions',
+    'views',
+    'addToCarts',
+    'checkouts',
+    'conversions',
+  ] as const) {
     const rule = map[counter]
     if (!rule) continue
     const raw = readPath(record, rule.path)
     if (raw === undefined || raw === null || raw === '') continue
     const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim()) : NaN
-    if (Number.isSafeInteger(n) && n >= 0) payload[counter] = n
-    else invalid.push(counter)
+    const key =
+      counter === 'activeUsers'
+        ? 'active_users'
+        : counter === 'engagedSessions'
+          ? 'engaged_sessions'
+          : counter === 'addToCarts'
+            ? 'add_to_carts'
+            : counter
+    if (Number.isSafeInteger(n) && n >= 0) payload[key] = n
+    else invalid.push(key)
   }
   for (const [key, rule] of Object.entries(map.utm ?? {}) as Array<
     [string, { path: string } | { fixed: string }]
