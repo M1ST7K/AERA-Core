@@ -179,6 +179,10 @@ export function validateCompose(c) {
 export function validateInventory(containers, networks, volumes) {
   rejectForeign(JSON.stringify({ containers, networks, volumes }))
   const allowedProjects = new Set(['aera-production', 'aera-website-production'])
+  const allowedVolumes = new Set([
+    'aera-production_aera_pgdata',
+    'aera-website-production_aera-website-rum',
+  ])
   requireSafe(
     containers.every((c) => allowedProjects.has(c.Config?.Labels?.['com.docker.compose.project'])),
     'non-AERA containers on dedicated daemon',
@@ -195,10 +199,7 @@ export function validateInventory(containers, networks, volumes) {
     ),
     'non-AERA Docker network',
   )
-  requireSafe(
-    volumes.every((v) => v === 'aera-production_aera_pgdata'),
-    'non-AERA Docker volume',
-  )
+  requireSafe(volumes.every((v) => allowedVolumes.has(v)), 'non-AERA Docker volume')
 }
 export async function preflight(root) {
   // This file is provisioned only AFTER provider-console verification of a separate VM.

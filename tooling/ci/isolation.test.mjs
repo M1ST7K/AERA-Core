@@ -234,7 +234,7 @@ test('dedicated daemon inventory', () => {
       { Config: { Labels: { 'com.docker.compose.project': 'aera-website-production' } } },
     ],
     ['aera-production_aera', 'aera-website-production_default'],
-    ['aera-production_aera_pgdata'],
+    ['aera-production_aera_pgdata', 'aera-website-production_aera-website-rum'],
   )
   assert.throws(() =>
     validateInventory(
