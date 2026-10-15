@@ -54,15 +54,21 @@ export type EntityFieldMap = {
   refund?: { path: FieldPath; values: string[] }
   /** Values pointing into another connection, resolved by workspace link rules. */
   crossReferences?: Array<{ field: string; path: FieldPath }>
-  /** Ad spend only: the platform campaign (`amount` is the cost). */
+  /** Marketing reporting fields. */
   campaignId?: { path: FieldPath } | { fixed: string }
   campaignName?: { path: FieldPath }
+  landingPage?: { path: FieldPath }
   impressions?: { path: FieldPath }
   clicks?: { path: FieldPath }
-  /**
-   * Ad spend only: the UTM values the campaign's links carry, declared by the customer (a path,
-   * e.g. the campaign id when links use the platform's campaign-id macro, or a fixed value).
-   */
+  sessions?: { path: FieldPath }
+  activeUsers?: { path: FieldPath }
+  engagedSessions?: { path: FieldPath }
+  views?: { path: FieldPath }
+  addToCarts?: { path: FieldPath }
+  checkouts?: { path: FieldPath }
+  conversions?: { path: FieldPath }
+  conversionValue?: { path: FieldPath; unit: MoneyUnit }
+  /** UTM/acquisition values associated with the reporting row. */
   utm?: Partial<Record<'source' | 'medium' | 'campaign', { path: FieldPath } | { fixed: string }>>
 }
 
