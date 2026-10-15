@@ -6,7 +6,10 @@ import type {
 } from '@aera/contracts/google-analytics'
 import { describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
-import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
+import {
+  registerGoogleAnalyticsBrowserRoutes,
+  type GoogleAnalyticsOAuthTrace,
+} from './google-analytics-browser'
 import type { OAuthRuntimeConfig } from './oauth'
 
 const NOW = new Date('2026-10-13T10:00:00.000Z')
@@ -70,11 +73,13 @@ async function google(request: SafeRequest): Promise<JsonResponse> {
 
 async function setup() {
   const api = await bootstrapDemoApi({ now, oauth: OAUTH, restTransport: google })
+  const trace: GoogleAnalyticsOAuthTrace[] = []
   registerGoogleAnalyticsBrowserRoutes(api.app, {
     auth: api.auth,
     runtime: api.runtime,
     oauth: OAUTH,
     now,
+    trace: (event) => trace.push(event),
   })
   const sessionResponse = await api.app.request('/v1/auth/demo-session', {
     method: 'POST',
@@ -97,7 +102,7 @@ async function setup() {
     }),
   })
   const workspace = (await workspaceResponse.json()) as WorkspaceSummaryDto
-  return { api, headers, workspaceId: workspace.id }
+  return { api, headers, workspaceId: workspace.id, trace }
 }
 
 async function pollReady(
@@ -120,7 +125,7 @@ async function pollReady(
 
 describe('Google Analytics desktop OAuth browser bridge', () => {
   it('keeps the code server-side and returns an idempotent safe discovery result', async () => {
-    const { api, headers, workspaceId } = await setup()
+    const { api, headers, workspaceId, trace } = await setup()
     const startResponse = await api.app.request(
       `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/start`,
       {
@@ -152,6 +157,8 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     expect(callback.headers.get('x-robots-tag')).toBe('noindex, nofollow')
     const html = await callback.text()
     expect(html).toContain('Доступ Google подтверждён')
+    expect(html).toContain('window.opener.focus()')
+    expect(html).toContain('window.close()')
     expect(html).not.toContain('Google Analytics подключён')
     expect(html).not.toMatch(/ga-browser-code|ga-access|ga-refresh|ga-secret/)
 
@@ -174,6 +181,7 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
       },
     ])
     expect(JSON.stringify(status)).not.toMatch(/ga-browser-code|ga-access|ga-refresh|ga-secret/)
+    expect(trace.some((event) => event.phase === 'poll' && event.outcome === 'ready')).toBe(true)
 
     const secondPoll = await api.app.request(
       `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${start.nonce}`,
