@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import { telegramMiniAppHtml } from './telegram-miniapp'
 import { validateTelegramInitData } from './telegram'
 
 const token = '123456:TEST_TOKEN_FOR_SIGNATURE_ONLY'
@@ -39,5 +40,13 @@ describe('validateTelegramInitData', () => {
     expect(() => validateTelegramInitData(signedInit({ auth_date: old }), token, now)).toThrow(
       'TELEGRAM_INIT_EXPIRED',
     )
+  })
+})
+
+describe('telegramMiniAppHtml', () => {
+  it('uses the server-owned integration capability for manual sync controls', () => {
+    const html = telegramMiniAppHtml()
+    expect(html).toContain('d.workspace.canManageIntegrations===true')
+    expect(html).not.toContain("d.workspace.role!=='viewer'")
   })
 })

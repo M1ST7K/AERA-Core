@@ -15,6 +15,7 @@ import {
   type SyncJob,
   type Workspace,
   type WorkspaceMembership,
+  type WorkspaceMembershipInput,
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
@@ -243,19 +244,53 @@ export class DrizzleTenantStore implements TenantStore {
   async createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       await tx.insert(s.workspaces).values(workspaceRow(workspace))
-      await tx
-        .insert(s.workspaceMemberships)
-        .values({ workspaceId: workspace.id, userId: ownerUserId, role: 'owner' })
+      await tx.insert(s.workspaceMemberships).values({
+        id: `mem_${randomUUID()}`,
+        workspaceId: workspace.id,
+        userId: ownerUserId,
+        role: 'owner',
+        status: 'active',
+        invitedAt: null,
+        joinedAt: new Date().toISOString(),
+      })
     })
   }
 
-  async addMembership(membership: WorkspaceMembership): Promise<void> {
+  async addMembership(membership: WorkspaceMembershipInput): Promise<void> {
+    const createdAt = membership.createdAt ?? new Date().toISOString()
+    const status = membership.status ?? 'active'
+    const values: typeof s.workspaceMemberships.$inferInsert = {
+      id: membership.id ?? `mem_${randomUUID()}`,
+      workspaceId: membership.workspaceId,
+      userId: membership.userId,
+      role: membership.role,
+      status,
+      invitedAt: membership.invitedAt ?? (status === 'invited' ? createdAt : null),
+      joinedAt: membership.joinedAt ?? (status === 'active' ? createdAt : null),
+      createdAt,
+    }
+    const lifecycleSpecified = membership.status !== undefined
+    const joinedAt = !lifecycleSpecified
+      ? s.workspaceMemberships.joinedAt
+      : status === 'active'
+        ? sql`coalesce(${s.workspaceMemberships.joinedAt}, excluded.joined_at)`
+        : s.workspaceMemberships.joinedAt
+    const invitedAt = !lifecycleSpecified
+      ? s.workspaceMemberships.invitedAt
+      : status === 'invited'
+        ? sql`coalesce(${s.workspaceMemberships.invitedAt}, excluded.invited_at)`
+        : s.workspaceMemberships.invitedAt
     await this.db
       .insert(s.workspaceMemberships)
-      .values(membership)
+      .values(values)
       .onConflictDoUpdate({
         target: [s.workspaceMemberships.workspaceId, s.workspaceMemberships.userId],
-        set: { role: membership.role },
+        set: {
+          role: values.role,
+          status: lifecycleSpecified ? values.status : s.workspaceMemberships.status,
+          invitedAt,
+          joinedAt,
+        },
       })
   }
 
@@ -264,7 +299,16 @@ export class DrizzleTenantStore implements TenantStore {
       .select()
       .from(s.workspaceMemberships)
       .where(eq(s.workspaceMemberships.userId, userId))
-    return rows.map((r) => ({ workspaceId: r.workspaceId, userId: r.userId, role: r.role }))
+    return rows.map((r) => ({
+      id: r.id,
+      workspaceId: r.workspaceId,
+      userId: r.userId,
+      role: r.role,
+      status: r.status,
+      invitedAt: isoOrNull(r.invitedAt),
+      joinedAt: isoOrNull(r.joinedAt),
+      createdAt: iso(r.createdAt),
+    }))
   }
 
   async listWorkspaceIds(): Promise<string[]> {
@@ -1015,6 +1059,7 @@ function workspaceRow(workspace: Workspace): typeof s.workspaces.$inferInsert {
   return {
     id: workspace.id,
     name: workspace.name,
+    status: workspace.status ?? 'active',
     baseCurrency: workspace.baseCurrency,
     timezone: workspace.timezone,
     locale: workspace.locale,
@@ -1028,6 +1073,7 @@ function toWorkspace(row: typeof s.workspaces.$inferSelect): Workspace {
   return {
     id: row.id,
     name: row.name,
+    status: row.status,
     baseCurrency: row.baseCurrency,
     timezone: row.timezone,
     locale: row.locale,

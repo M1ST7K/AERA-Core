@@ -36,11 +36,16 @@ import type {
   OAuthProvidersDto,
   OAuthStartDto,
 } from '@aera/contracts'
+import type {
+  GoogleAnalyticsDiscoveryDto,
+  GoogleAnalyticsPropertyDto,
+  GoogleAnalyticsSelectedDto,
+} from '@aera/contracts/google-analytics'
 import {
   assertCanAddBusinessConnection,
   connectionKindFor,
   EntitlementError,
-  roleAllows,
+  workspaceRoleHasPermission,
   type ConnectionCategory,
 } from '@aera/domain'
 import {
@@ -50,6 +55,7 @@ import {
 } from '@aera/integration-runtime'
 import type { Context, Hono } from 'hono'
 import { createAmoSource, type AmoRouteDeps } from './amocrm'
+import { listGoogleAnalyticsProperties } from './google-analytics'
 import { HttpError, jsonObject, type Env } from './http'
 import { RateLimiter } from './rate-limit'
 import { activateRestSource, assertDraftValid, type SourceRouteDeps } from './sources'
@@ -67,6 +73,9 @@ export type OAuthRuntimeConfig = {
 }
 
 export const OAUTH_STATE_TTL_MS = 10 * 60_000
+export const GOOGLE_ANALYTICS_SELECTION_TTL_MS = 10 * 60_000
+const GOOGLE_ANALYTICS_PROVIDER = 'google-analytics' as const
+const MAX_PENDING_GOOGLE_ANALYTICS_SELECTIONS = 1_000
 /** The catalog preset whose template an OAuth-connected Bitrix24 portal runs on. */
 const BITRIX24_PRESET = 'bitrix24'
 /** Providers with their own consent and exchange; every other one uses the generic flow. */
@@ -81,7 +90,10 @@ function oauthPreset(provider: OAuthProviderId): ApiPreset | undefined {
 /** Non-secret preset inputs the site sends as `values` to /start (generic providers only). */
 function oauthFields(provider: OAuthProviderId): string[] {
   if (SPECIAL.has(provider)) return []
-  return (oauthPreset(provider)?.fields ?? []).filter((f) => !f.secret).map((f) => f.key)
+  return (oauthPreset(provider)?.fields ?? [])
+    .filter((field) => !field.secret)
+    .filter((field) => provider !== GOOGLE_ANALYTICS_PROVIDER || field.key !== 'propertyId')
+    .map((field) => field.key)
 }
 
 export type OAuthState = {
@@ -106,6 +118,8 @@ export function signOAuthState(state: OAuthState, secret: string): string {
 }
 
 const invalidState = () => new HttpError(400, 'OAUTH_STATE_INVALID', 'errors.oauthStateInvalid')
+const invalidSelection = () =>
+  new HttpError(400, 'OAUTH_SELECTION_INVALID', 'errors.oauthStateInvalid')
 
 function safeEqual(a: string, b: string): boolean {
   const left = Buffer.from(a)
@@ -158,6 +172,91 @@ export class UsedNonces {
   }
 }
 
+type PendingGoogleAnalyticsSelection = {
+  workspaceId: string
+  userId: string
+  values: Record<string, string>
+  credentials: Record<string, string>
+  properties: GoogleAnalyticsPropertyDto[]
+  expiresAt: number
+  reservedBy?: string
+}
+
+/**
+ * Short-lived server-only bridge between Google OAuth and property selection. The browser gets
+ * only the opaque random id and safe property descriptors, never OAuth credentials.
+ */
+export class PendingGoogleAnalyticsSelections {
+  private readonly grants = new Map<string, PendingGoogleAnalyticsSelection>()
+
+  private prune(now: Date) {
+    const at = now.getTime()
+    for (const [id, grant] of this.grants) if (grant.expiresAt <= at) this.grants.delete(id)
+  }
+
+  create(
+    grant: Omit<PendingGoogleAnalyticsSelection, 'expiresAt' | 'reservedBy'>,
+    now: Date,
+  ): { selectionId: string; expiresAt: string } {
+    this.prune(now)
+    if (this.grants.size >= MAX_PENDING_GOOGLE_ANALYTICS_SELECTIONS)
+      throw new HttpError(503, 'OAUTH_SELECTION_CAPACITY', 'errors.generic')
+    const selectionId = randomBytes(24).toString('base64url')
+    const expiresAt = now.getTime() + GOOGLE_ANALYTICS_SELECTION_TTL_MS
+    this.grants.set(selectionId, { ...grant, expiresAt })
+    return { selectionId, expiresAt: new Date(expiresAt).toISOString() }
+  }
+
+  peek(selectionId: string, userId: string, now: Date): PendingGoogleAnalyticsSelection | null {
+    this.prune(now)
+    const grant = this.grants.get(selectionId)
+    return grant && safeEqual(grant.userId, userId) ? grant : null
+  }
+
+  reserve(
+    selectionId: string,
+    userId: string,
+    propertyId: string,
+    now: Date,
+  ): PendingGoogleAnalyticsSelection | null {
+    const grant = this.peek(selectionId, userId, now)
+    if (
+      !grant ||
+      grant.reservedBy !== undefined ||
+      !grant.properties.some((property) => property.propertyId === propertyId)
+    )
+      return null
+    grant.reservedBy = userId
+    return grant
+  }
+
+  commit(selectionId: string, userId: string): boolean {
+    const grant = this.grants.get(selectionId)
+    if (!grant?.reservedBy || !safeEqual(grant.reservedBy, userId)) return false
+    this.grants.delete(selectionId)
+    return true
+  }
+
+  release(selectionId: string, userId: string): boolean {
+    const grant = this.grants.get(selectionId)
+    if (!grant?.reservedBy || !safeEqual(grant.reservedBy, userId)) return false
+    delete grant.reservedBy
+    return true
+  }
+
+  consume(
+    selectionId: string,
+    userId: string,
+    propertyId: string,
+    now: Date,
+  ): PendingGoogleAnalyticsSelection | null {
+    const grant = this.reserve(selectionId, userId, propertyId, now)
+    if (!grant) return null
+    this.commit(selectionId, userId)
+    return grant
+  }
+}
+
 /** Cloud Bitrix24 portals: `{name}.bitrix24.{zone}`. Never a URL, port, path or IP. */
 const BITRIX_PORTAL =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.bitrix24\.(?:ru|by|kz|ua|com|de|es|eu|fr|it|pl|uk|in|jp|cn|vn|id|mx|co|com\.br|com\.tr)$/
@@ -202,9 +301,24 @@ function sourceError(error: unknown): never {
   throw error
 }
 
+async function authorizedWorkspace(deps: OAuthRouteDeps, userId: string, workspaceId: string) {
+  const membership = (await deps.runtime.store.listMemberships(userId)).find(
+    (candidate) => candidate.workspaceId === workspaceId,
+  )
+  if (!membership || membership.status !== 'active')
+    throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+  if (!workspaceRoleHasPermission(membership.role, 'integrations.manage'))
+    throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+  const repo = await deps.runtime.store.forWorkspace(workspaceId)
+  if ((await repo.getWorkspace()).status !== 'active')
+    throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+  return repo
+}
+
 export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const limiter = new RateLimiter(deps.now, 30, 60_000)
   const used = new UsedNonces()
+  const googleSelections = new PendingGoogleAnalyticsSelections()
   const clientFor = (provider: OAuthProviderId) =>
     deps.oauth?.stateSecret ? deps.oauth.clients[provider] : undefined
 
@@ -221,7 +335,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   })
 
   app.post('/workspaces/:workspaceId/sources/oauth/:provider/start', async (c) => {
-    const { repo } = await deps.access(c, 'admin')
+    const { repo } = await deps.access(c, 'integrations.manage')
     if (!limiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const provider = c.req.param('provider')
@@ -245,10 +359,13 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       if (!preset || !spec.authorizeUrl || !client.tokenUrl)
         throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
       vals = startValues(provider, body['values'])
-      // Validates the values now (before consent) and tells whether a business slot is needed.
+      // GA4 property is discovered after Google consent; a placeholder validates the remaining
+      // preset values and preserves the current business-slot calculation before consent.
+      const compileValues =
+        provider === GOOGLE_ANALYTICS_PROVIDER ? { ...vals, propertyId: '1' } : vals
       const compiled = (() => {
         try {
-          return compileOAuthPreset(preset, vals)
+          return compileOAuthPreset(preset, compileValues)
         } catch (error) {
           return sourceError(error)
         }
@@ -288,12 +405,105 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     return c.json<OAuthStartDto>({ authorizeUrl, nonce })
   })
 
+  app.post('/sources/oauth/google-analytics/discover', async (c) => {
+    const userId = await deps.requireUser(c)
+    if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const client = clientFor(GOOGLE_ANALYTICS_PROVIDER)
+    if (!client || !deps.oauth)
+      throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
+    const body = await jsonObject(c)
+    const code = bodyString(body, 'code', 1_024)
+    const stateToken = bodyString(body, 'state')
+    const nonce = bodyString(body, 'nonce', 64)
+    if (!code || !stateToken || !nonce) throw invalidState()
+    const state = verifyOAuthState(stateToken, deps.oauth.stateSecret, deps.now())
+    if (
+      state.p !== GOOGLE_ANALYTICS_PROVIDER ||
+      !safeEqual(state.u, userId) ||
+      !safeEqual(state.n, nonce)
+    )
+      throw invalidState()
+    await authorizedWorkspace(deps, userId, state.w)
+    if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
+
+    const tokens = await exchangeGenericTokens(deps, client, code)
+    let properties: GoogleAnalyticsPropertyDto[]
+    try {
+      properties = await listGoogleAnalyticsProperties({
+        accessToken: tokens.accessToken,
+        policy: deps.restEgress,
+        ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+      })
+    } catch {
+      throw new HttpError(502, 'GOOGLE_ANALYTICS_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
+    }
+    if (properties.length === 0)
+      throw new HttpError(422, 'GOOGLE_ANALYTICS_NO_PROPERTIES', 'errors.validation', {
+        propertyId: 'NOT_FOUND',
+      })
+
+    const selection = googleSelections.create(
+      {
+        workspaceId: state.w,
+        userId,
+        values: state.vals ?? {},
+        credentials: oauthCredentials(tokens),
+        properties,
+      },
+      deps.now(),
+    )
+    return c.json<GoogleAnalyticsDiscoveryDto>({
+      workspaceId: state.w,
+      selectionId: selection.selectionId,
+      expiresAt: selection.expiresAt,
+      properties,
+    })
+  })
+
+  app.post('/sources/oauth/google-analytics/select', async (c) => {
+    const userId = await deps.requireUser(c)
+    if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = await jsonObject(c)
+    const selectionId = bodyString(body, 'selectionId', 128)
+    const propertyId = bodyString(body, 'propertyId', 32)
+    if (!selectionId || !propertyId || !/^[1-9]\d*$/.test(propertyId)) throw invalidSelection()
+    const pending = googleSelections.peek(selectionId, userId, deps.now())
+    if (!pending) throw invalidSelection()
+    const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
+    const grant = googleSelections.reserve(selectionId, userId, propertyId, deps.now())
+    if (!grant) throw invalidSelection()
+
+    try {
+      const activated = await activateGenericPreset(
+        repo,
+        deps,
+        GOOGLE_ANALYTICS_PROVIDER,
+        grant.credentials,
+        { ...grant.values, propertyId },
+        userId,
+      )
+      if (!googleSelections.commit(selectionId, userId)) throw invalidSelection()
+      return c.json<GoogleAnalyticsSelectedDto>(
+        {
+          workspaceId: grant.workspaceId,
+          source: { ...activated.connection, jobId: activated.jobId, jobState: activated.jobState },
+        },
+        201,
+      )
+    } catch (error) {
+      googleSelections.release(selectionId, userId)
+      throw error
+    }
+  })
+
   app.post('/sources/oauth/:provider/complete', async (c) => {
     const userId = await deps.requireUser(c)
     if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const provider = c.req.param('provider')
     if (!isProvider(provider))
       throw new HttpError(404, 'OAUTH_PROVIDER_NOT_FOUND', 'errors.notFound')
+    if (provider === GOOGLE_ANALYTICS_PROVIDER)
+      throw new HttpError(409, 'OAUTH_SELECTION_REQUIRED', 'errors.validation')
     const client = clientFor(provider)
     if (!client || !deps.oauth)
       throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
@@ -305,15 +515,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const state = verifyOAuthState(stateToken, deps.oauth.stateSecret, deps.now())
     if (state.p !== provider || !safeEqual(state.u, userId) || !safeEqual(state.n, nonce))
       throw invalidState()
-    // The user must still administer the workspace the flow was started for.
-    const membership = (await deps.runtime.store.listMemberships(userId)).find(
-      (m) => m.workspaceId === state.w,
-    )
-    if (!membership) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    if (!roleAllows(membership.role, 'admin'))
-      throw new HttpError(403, 'FORBIDDEN', 'errors.forbidden')
+    const repo = await authorizedWorkspace(deps, userId, state.w)
     if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
-    const repo = await deps.runtime.store.forWorkspace(state.w)
 
     const activated =
       provider === 'amocrm'
@@ -376,23 +579,12 @@ function genericAuthorizeUrl(
   return url.toString()
 }
 
-/**
- * Generic authorization-code exchange at the provider's fixed token endpoint (form POST), then
- * the catalog preset on `oauth2`, probed and activated like any REST source. The source's kind
- * follows its capabilities, so a spend-only ad platform is auxiliary.
- */
-async function completeGeneric(
-  repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
+async function exchangeGenericTokens(
   deps: OAuthRouteDeps,
-  provider: OAuthProviderId,
   client: OAuthClientConfig,
   code: string,
-  state: OAuthState,
-  actorId: string,
-): Promise<ActivatedSourceDto> {
-  const preset = oauthPreset(provider)
-  if (!preset || !client.tokenUrl) throw exchangeFailed()
-  let tokens: OAuthTokens
+): Promise<OAuthTokens> {
+  if (!client.tokenUrl) throw exchangeFailed()
   const exchange = tokenRequestAuth(client, {
     grant_type: 'authorization_code',
     code,
@@ -409,16 +601,27 @@ async function completeGeneric(
       timeoutMs: 15_000,
     })
     if (response.status !== 200) throw exchangeFailed()
-    tokens = tokensFromResponse(response.body, deps.now())
+    return tokensFromResponse(response.body, deps.now())
   } catch (error) {
     if (error instanceof HttpError || error instanceof RestHttpError || isConnectorError(error))
       throw exchangeFailed()
     throw error
   }
-  const credentials = oauthCredentials(tokens)
+}
+
+async function activateGenericPreset(
+  repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
+  deps: OAuthRouteDeps,
+  provider: OAuthProviderId,
+  credentials: Record<string, string>,
+  values: Record<string, string>,
+  actorId: string,
+): Promise<ActivatedSourceDto> {
+  const preset = oauthPreset(provider)
+  if (!preset) throw exchangeFailed()
   const compiled = (() => {
     try {
-      return compileOAuthPreset(preset, state.vals ?? {})
+      return compileOAuthPreset(preset, values)
     } catch (error) {
       return sourceError(error)
     }
@@ -456,6 +659,31 @@ async function completeGeneric(
     actorId,
     category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
   })
+}
+
+/**
+ * Generic authorization-code exchange at the provider's fixed token endpoint (form POST), then
+ * the catalog preset on `oauth2`, probed and activated like any REST source. The source's kind
+ * follows its capabilities, so a spend-only ad platform is auxiliary.
+ */
+async function completeGeneric(
+  repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
+  deps: OAuthRouteDeps,
+  provider: OAuthProviderId,
+  client: OAuthClientConfig,
+  code: string,
+  state: OAuthState,
+  actorId: string,
+): Promise<ActivatedSourceDto> {
+  const tokens = await exchangeGenericTokens(deps, client, code)
+  return activateGenericPreset(
+    repo,
+    deps,
+    provider,
+    oauthCredentials(tokens),
+    state.vals ?? {},
+    actorId,
+  )
 }
 
 function bitrixAuthorizeUrl(portal: string, clientId: string, state: string): string {

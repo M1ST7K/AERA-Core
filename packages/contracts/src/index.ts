@@ -17,6 +17,8 @@ import type {
   RevenueType,
   SyncJobState,
   TrustClass,
+  WorkspaceMembershipStatus,
+  WorkspacePermission,
   WorkspaceRole,
 } from '@aera/domain'
 
@@ -41,6 +43,8 @@ export type WorkspaceSummaryDto = {
   id: string
   name: string
   role: WorkspaceRole
+  status: 'active' | 'suspended' | 'deleted'
+  permissions: WorkspacePermission[]
   isDemo: boolean
   baseCurrency: string
   timezone: string
@@ -55,6 +59,39 @@ export type UserDto = { id: string; email: string | null; displayName: string }
 export type MeDto = {
   user: UserDto
   workspaces: WorkspaceSummaryDto[]
+}
+
+export type BootstrapState = 'WORKSPACE_REQUIRED' | 'WORKSPACE_READY'
+
+export type BootstrapMembershipDto = {
+  id: string
+  workspaceId: string
+  userId: string
+  role: WorkspaceRole
+  status: WorkspaceMembershipStatus
+  invitedAt: string | null
+  joinedAt: string | null
+  permissions: WorkspacePermission[]
+}
+
+export type BootstrapDto = {
+  user: UserDto
+  state: BootstrapState
+  organizations: WorkspaceSummaryDto[]
+  organization: WorkspaceSummaryDto | null
+  membership: BootstrapMembershipDto | null
+  entitlements: {
+    maxBusinessConnections: number
+    maxUsers: number
+    maxLocations: number
+    historyDays: number
+    aiEnabled: boolean
+    advancedInsights: boolean
+    exportEnabled: boolean
+  } | null
+  subscription: null
+  onboarding: null
+  notifications: null
 }
 
 export type AuthConfigDto = {

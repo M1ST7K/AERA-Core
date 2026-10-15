@@ -1,7 +1,9 @@
 import { serve } from '@hono/node-server'
 import type { AuthService, PasswordResetMailer } from '@aera/auth'
+import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import { loadApiConfig } from './config'
+import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
 import {
   ConsolePasswordResetMailer,
   ResendPasswordResetMailer,
@@ -11,6 +13,7 @@ import { registerPasswordResetRoutes } from './password-reset'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
 import { startTelegramPolling } from './telegram-polling'
+import { loadYooKassaConfig } from './yookassa-config'
 
 const config = loadApiConfig(process.env)
 
@@ -18,16 +21,20 @@ let close: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
 let app
 let auth: AuthService
+let runtime: IntegrationRuntime
 let passwordResetMailer: PasswordResetMailer | undefined
 
 if (config.mode === 'production') {
+  const yookassa = loadYooKassaConfig(process.env)
   const ctx = await bootstrapProductionApi(config.production, {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
     ...(config.telegram ? { telegram: config.telegram } : {}),
     ...(config.oauth ? { oauth: config.oauth } : {}),
+    ...(yookassa ? { yookassa } : {}),
   })
   app = ctx.app
   auth = ctx.auth
+  runtime = ctx.runtime
   close = ctx.close
   const email = config.production.email
   passwordResetMailer =
@@ -58,12 +65,19 @@ if (config.mode === 'production') {
   })
   app = ctx.app
   auth = ctx.auth
+  runtime = ctx.runtime
   passwordResetMailer = new ConsolePasswordResetMailer('http://localhost:3000')
 }
 
 registerPasswordResetRoutes(app, {
   auth,
   ...(passwordResetMailer ? { mailer: passwordResetMailer } : {}),
+})
+registerGoogleAnalyticsBrowserRoutes(app, {
+  auth,
+  runtime,
+  ...(config.oauth ? { oauth: config.oauth } : {}),
+  trace: (event) => console.warn('[ga4-oauth]', JSON.stringify(event)),
 })
 
 async function retryTelegramSetup(

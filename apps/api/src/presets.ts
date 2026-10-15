@@ -227,7 +227,7 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
   })
 
   app.post('/workspaces/:workspaceId/sources/presets/:presetId', async (c) => {
-    const { repo } = await deps.access(c, 'admin')
+    const { repo } = await deps.access(c, 'integrations.manage')
     if (!limiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const preset = presetById(c.req.param('presetId'))

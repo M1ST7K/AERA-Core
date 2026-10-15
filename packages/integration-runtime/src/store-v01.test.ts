@@ -43,9 +43,18 @@ describe.each([
   it('creates a workspace together with its owner membership', async () => {
     const store = makeStore()
     await store.createOwnedWorkspace(workspace(`${prefix}_owned`), `${prefix}_user`)
-    expect(await store.listMemberships(`${prefix}_user`)).toEqual([
-      { workspaceId: `${prefix}_owned`, userId: `${prefix}_user`, role: 'owner' },
-    ])
+    const memberships = await store.listMemberships(`${prefix}_user`)
+    expect(memberships).toHaveLength(1)
+    expect(memberships[0]).toMatchObject({
+      workspaceId: `${prefix}_owned`,
+      userId: `${prefix}_user`,
+      role: 'owner',
+      status: 'active',
+      invitedAt: null,
+    })
+    expect(memberships[0]?.id).toMatch(/^mem_/)
+    expect(memberships[0]?.joinedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+    expect(memberships[0]?.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
     const repo = await store.forWorkspace(`${prefix}_owned`)
     expect((await repo.getWorkspace()).isDemo).toBe(false)
   })

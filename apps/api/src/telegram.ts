@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import type { TelegramAccount, TelegramLanguage, TelegramStore } from '@aera/db'
-import { roleAllows, type WorkspaceRole } from '@aera/domain'
+import { workspaceRoleHasPermission, type WorkspaceRole } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
@@ -285,6 +285,7 @@ async function dashboardPayload(
       id: analysis.workspace.id,
       name: analysis.workspace.name,
       role,
+      canManageIntegrations: workspaceRoleHasPermission(role, 'integrations.manage'),
       currency: analysis.workspace.baseCurrency,
     },
     period: { days: analysed, requested, label: periodLabel(analysed, lang) },
@@ -324,10 +325,25 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     return validateTelegramInitData(header, options.config.botToken, now())
   }
 
+  const activeMembershipsForUser = async (userId: string) => {
+    const memberships = (await tenantStore.listMemberships(userId)).filter(
+      (membership) => membership.status === 'active',
+    )
+    const checked = await Promise.all(
+      memberships.map(async (membership) => ({
+        membership,
+        workspace: await (await tenantStore.forWorkspace(membership.workspaceId)).getWorkspace(),
+      })),
+    )
+    return checked
+      .filter(({ workspace }) => (workspace.status ?? 'active') === 'active')
+      .map(({ membership }) => membership)
+  }
+
   const resolveAccount = async (telegramUserId: string) => {
     const account = await options.telegramStore.getAccount(telegramUserId)
     if (!account) return undefined
-    const memberships = await tenantStore.listMemberships(account.userId)
+    const memberships = await activeMembershipsForUser(account.userId)
     let membership = memberships.find((item) => item.workspaceId === account.workspaceId)
     if (!membership && memberships[0]) {
       membership = memberships[0]
@@ -452,7 +468,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         `telegram-link:${init.user.id}`,
       )
       try {
-        const memberships = await tenantStore.listMemberships(user.id)
+        const memberships = await activeMembershipsForUser(user.id)
         const membership = body.workspaceId
           ? memberships.find((item) => item.workspaceId === body.workspaceId)
           : memberships[0]
@@ -539,7 +555,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
   app.post('/telegram/api/sync/:connectionId', async (c) => {
     try {
       const ctx = await requireTelegramAccount(c.req.header('x-telegram-init-data'))
-      if (!roleAllows(ctx.membership.role, 'admin')) return c.json({ error: 'FORBIDDEN' }, 403)
+      if (!workspaceRoleHasPermission(ctx.membership.role, 'integrations.manage'))
+        return c.json({ error: 'FORBIDDEN' }, 403)
       const repo = await tenantStore.forWorkspace(ctx.membership.workspaceId)
       const connection = await repo.getConnection(c.req.param('connectionId'))
       if (!connection || connection.health.status === 'disconnected')

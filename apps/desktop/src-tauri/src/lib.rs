@@ -1,5 +1,6 @@
-//! Thin Windows shell. The only custom commands persist the AERA refresh token in
-//! Windows Credential Manager. Provider secrets never enter this process.
+//! Thin Windows shell. Custom commands persist the AERA refresh token in Windows Credential
+//! Manager and open only the explicitly allowlisted Google OAuth consent URL. Provider secrets
+//! never enter this process.
 
 #[cfg(windows)]
 mod store {
@@ -129,6 +130,11 @@ mod store {
     }
 }
 
+fn oauth_url_allowed(url: &str) -> bool {
+    const BASE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+    url == BASE || url.strip_prefix(BASE).is_some_and(|rest| rest.starts_with('?'))
+}
+
 #[tauri::command]
 fn session_load() -> Result<Option<String>, String> {
     store::load()
@@ -147,12 +153,53 @@ fn session_clear() -> Result<(), String> {
     store::clear()
 }
 
+#[tauri::command]
+fn open_oauth_url(url: String) -> Result<(), String> {
+    if !oauth_url_allowed(&url) {
+        return Err("OAuth URL is not allowlisted".into());
+    }
+
+    #[cfg(windows)]
+    let result = std::process::Command::new("rundll32.exe")
+        .arg("url.dll,FileProtocolHandler")
+        .arg(&url)
+        .spawn();
+
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(&url).spawn();
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(&url).spawn();
+
+    result
+        .map(|_| ())
+        .map_err(|error| format!("failed to open OAuth browser: {error}"))
+}
+
+#[cfg(test)]
+mod oauth_url_tests {
+    use super::oauth_url_allowed;
+
+    #[test]
+    fn only_google_oauth_consent_url_is_allowed() {
+        assert!(oauth_url_allowed(
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=a&state=b"
+        ));
+        assert!(!oauth_url_allowed("https://accounts.google.com.evil.test/o/oauth2/v2/auth"));
+        assert!(!oauth_url_allowed("https://accounts.google.com/ServiceLogin"));
+        assert!(!oauth_url_allowed("http://accounts.google.com/o/oauth2/v2/auth"));
+        assert!(!oauth_url_allowed("file:///etc/passwd"));
+        assert!(!oauth_url_allowed("javascript:alert(1)"));
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             session_load,
             session_save,
-            session_clear
+            session_clear,
+            open_oauth_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running AERA");

@@ -5,15 +5,19 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 COMPOSE_FILE="$ROOT/infra/docker/compose.yml"
 PUBLIC_HEALTH_URL=""
 WAIT_SECONDS="${AERA_DEPLOY_WAIT_SECONDS:-120}"
+LOCK_FILE="${AERA_DEPLOY_LOCK_FILE:-/tmp/aera-production-deploy.lock}"
 
 fail() {
   printf 'deploy: ERROR: %s\n' "$*" >&2
   exit 1
 }
 
-for command_name in git docker curl node; do
+for command_name in git docker curl node flock; do
   command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"
 done
+
+exec 9>"$LOCK_FILE" || fail "cannot open deployment lock: $LOCK_FILE"
+flock -n 9 || fail "another production deployment is already running"
 
 cd "$ROOT"
 dirty="$(git status --porcelain)"

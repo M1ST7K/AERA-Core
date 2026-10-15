@@ -270,7 +270,7 @@ describe('workspaces and authorization', () => {
     })
   })
 
-  it('denies cross-workspace access and keeps viewers read-only', async () => {
+  it('denies cross-workspace access and keeps members read-only', async () => {
     const { body: a } = await register(api.app, 'tenant-a@example.com')
     const { body: b } = await register(api.app, 'tenant-b@example.com')
     const { body: wsA } = await createWorkspace(api.app, a.accessToken, 'A')
@@ -292,7 +292,7 @@ describe('workspaces and authorization', () => {
     await api.runtime.store.addMembership({
       workspaceId: wsA.id,
       userId: b.user.id,
-      role: 'viewer',
+      role: 'member',
     })
     expect(
       (await call(api.app, 'GET', `/workspaces/${wsA.id}/dashboard`, { token: b.accessToken }))

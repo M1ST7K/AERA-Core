@@ -9,6 +9,10 @@ import {
 import {
   createPostgresDb,
   DrizzleAuthStore,
+  DrizzleBillingLifecycleStore,
+  DrizzleBillingReader,
+  DrizzleBillingStore,
+  DrizzleOnboardingReader,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
   DrizzleTenantStore,
@@ -17,6 +21,7 @@ import {
 } from '@aera/db'
 import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
+import type { BillingReader, OnboardingReader } from '@aera/domain'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
@@ -25,16 +30,20 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
+import { BillingPaymentService } from './billing-payments'
+import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
 import {
   ConsoleVerificationMailer,
   ResendVerificationMailer,
   SmtpVerificationMailer,
 } from './email'
+import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
 import type { OAuthRuntimeConfig } from './oauth'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
+import { YooKassaClient, type YooKassaConfig } from './yookassa'
 
 export type BootstrapOptions = {
   now?: () => Date
@@ -49,6 +58,14 @@ export type BootstrapOptions = {
   amoTransport?: AmoTransport
   /** Test seam for REST providers (catalog probes and in-process demo syncs). */
   restTransport?: RestTransport
+  /** Read-only server onboarding authority; production uses PostgreSQL. */
+  onboardingReader?: OnboardingReader
+  /** Read-only commercial access authority; production uses PostgreSQL. */
+  billingReader?: BillingReader
+  /** Test/local seam. Production constructs payment billing from PostgreSQL + YooKassa config. */
+  billing?: BillingPaymentService
+  /** Test/local seam. Production always constructs lifecycle authority from PostgreSQL. */
+  billingLifecycle?: BillingLifecycleStore
   verificationMailer?: VerificationMailer
   localVerificationUrl?: string
   oauth?: OAuthRuntimeConfig
@@ -127,11 +144,26 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     demoUserId: DEMO_USER_ID,
     onSyncEnqueued,
     restEgress,
+    ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
+  registerEffectiveEntitlementRoutes(app, {
+    auth,
+    store: runtime.store,
+    now,
+    ...(options.billingReader ? { billing: options.billingReader } : {}),
+    ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
+  })
+  registerBillingRoutes(app, {
+    auth,
+    store: runtime.store,
+    now,
+    ...(options.billing ? { billing: options.billing } : {}),
+    ...(options.billingLifecycle ? { lifecycle: options.billingLifecycle } : {}),
+  })
   if (options.telegram) {
     const telegramStore = new MemoryTelegramStore()
     registerTelegramExperience(app, options.telegram, telegramStore)
@@ -174,7 +206,10 @@ export async function bootstrapProductionApi(
     scrypt?: ScryptParams
     telegram?: TelegramRuntimeConfig
     oauth?: OAuthRuntimeConfig
+    yookassa?: YooKassaConfig
     verificationMailer?: VerificationMailer
+    onboardingReader?: OnboardingReader
+    billingReader?: BillingReader
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
 ) {
@@ -230,6 +265,8 @@ export async function bootstrapProductionApi(
       ...(verificationMailer ? { verificationMailer } : {}),
     },
   )
+  const onboardingReader = options.onboardingReader ?? new DrizzleOnboardingReader(pg.db)
+  const billingReader = options.billingReader ?? new DrizzleBillingReader(pg.db)
   const app = createApp({
     runtime,
     auth,
@@ -238,9 +275,29 @@ export async function bootstrapProductionApi(
     trackingSites: new Map(),
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
+    onboarding: onboardingReader,
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
+  registerEffectiveEntitlementRoutes(app, {
+    auth,
+    store: runtime.store,
+    billing: billingReader,
+    onboarding: onboardingReader,
+    now,
+  })
+  const billingStore = new DrizzleBillingStore(pg.db)
+  const lifecycle = new DrizzleBillingLifecycleStore(pg.db)
+  const billing = options.yookassa
+    ? new BillingPaymentService(billingStore, new YooKassaClient(options.yookassa), now, lifecycle)
+    : undefined
+  registerBillingRoutes(app, {
+    auth,
+    store: runtime.store,
+    lifecycle,
+    now,
+    ...(billing ? { billing } : {}),
+  })
 
   let stopTelegramNotifications: (() => void) | undefined
   if (options.telegram) {

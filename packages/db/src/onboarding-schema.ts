@@ -1,0 +1,73 @@
+import { check, index, pgEnum, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { connections, syncJobs, workspaces } from './schema'
+
+const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
+
+export const workspaceOnboardingStage = pgEnum('workspace_onboarding_stage', [
+  'workspace_created',
+  'business_connection_connected',
+  'activated',
+])
+
+/**
+ * Server-owned onboarding progress. The grantee is fixed when the first active owner membership
+ * creates this row and is never rewritten by ownership changes.
+ */
+export const workspaceOnboarding = pgTable(
+  'workspace_onboarding',
+  {
+    workspaceId: text('workspace_id')
+      .primaryKey()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    granteeUserId: text('grantee_user_id').notNull(),
+    stage: workspaceOnboardingStage('stage').notNull().default('workspace_created'),
+    firstBusinessConnectionId: text('first_business_connection_id').references(
+      () => connections.id,
+      {
+        onDelete: 'set null',
+      },
+    ),
+    activatedConnectionId: text('activated_connection_id').references(() => connections.id, {
+      onDelete: 'set null',
+    }),
+    activatedSyncJobId: text('activated_sync_job_id').references(() => syncJobs.id, {
+      onDelete: 'set null',
+    }),
+    firstIntegrationActivatedAt: tstz('first_integration_activated_at'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (table) => [
+    index('workspace_onboarding_grantee_idx').on(table.granteeUserId),
+    index('workspace_onboarding_stage_idx').on(table.stage),
+  ],
+)
+
+/**
+ * Immutable anti-abuse evidence. Provenance ids intentionally do not cascade with operational
+ * tenant data: deleting a workspace must not make the same grantee eligible for a fresh trial.
+ */
+export const trialGrants = pgTable(
+  'trial_grants',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    granteeUserId: text('grantee_user_id').notNull(),
+    trigger: text('trigger').notNull(),
+    sourceConnectionId: text('source_connection_id').notNull(),
+    sourceSyncJobId: text('source_sync_job_id').notNull(),
+    grantedAt: tstz('granted_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('trial_grants_grantee_uq').on(table.granteeUserId),
+    uniqueIndex('trial_grants_workspace_uq').on(table.workspaceId),
+    uniqueIndex('trial_grants_source_sync_job_uq').on(table.sourceSyncJobId),
+    index('trial_grants_expires_idx').on(table.expiresAt),
+    check('trial_grants_trigger_check', sql`${table.trigger} = 'FIRST_INTEGRATION_ACTIVATED'`),
+    check('trial_grants_expiry_check', sql`${table.expiresAt} > ${table.grantedAt}`),
+  ],
+)
+
+export const ONBOARDING_TENANT_TABLES = [workspaceOnboarding, trialGrants] as const
