@@ -4,13 +4,12 @@ const GOOGLE_OAUTH_ORIGIN = 'https://accounts.google.com'
 const GOOGLE_OAUTH_PATH = '/o/oauth2/v2/auth'
 
 export type OAuthBrowserErrorCode =
-  'OAUTH_URL_NOT_ALLOWED' | 'OAUTH_BROWSER_BLOCKED' | 'OAUTH_BROWSER_OPEN_FAILED'
+  | 'OAUTH_URL_NOT_ALLOWED'
+  | 'OAUTH_BROWSER_BLOCKED'
+  | 'OAUTH_BROWSER_OPEN_FAILED'
 
 export class OAuthBrowserError extends Error {
-  constructor(
-    readonly code: OAuthBrowserErrorCode,
-    options?: ErrorOptions,
-  ) {
+  constructor(readonly code: OAuthBrowserErrorCode, options?: ErrorOptions) {
     super(code, options)
     this.name = 'OAuthBrowserError'
   }
