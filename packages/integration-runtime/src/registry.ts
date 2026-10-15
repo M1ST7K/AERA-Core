@@ -122,8 +122,10 @@ export function createBuiltinConnectorRegistry(
 export type OAuthProviderSpec = {
   /** Environment prefix: `<PREFIX>_CLIENT_ID`, `_CLIENT_SECRET`, `_REDIRECT_URI`. */
   prefix: string
-  /** Fixed token endpoint (code exchange and refresh). */
+  /** Default fixed token endpoint (code exchange and refresh). */
   tokenUrl?: string
+  /** Additional exact server-approved token endpoints for multi-DC providers. */
+  tokenUrls?: readonly string[]
   tokenRequest?: 'query' | 'json' | 'form'
   /**
    * How the client authenticates at the token endpoint: `client_id`/`client_secret` in the body
@@ -300,6 +302,7 @@ export function oauthClientsFromEnv(
       clientSecret: clientSecret!,
       redirectUri: redirectUri!,
       ...(provider.tokenUrl ? { tokenUrl: provider.tokenUrl } : {}),
+      ...(provider.tokenUrls?.length ? { tokenUrls: provider.tokenUrls } : {}),
       ...(provider.tokenRequest ? { tokenRequest: provider.tokenRequest } : {}),
       ...('clientAuth' in provider && provider.clientAuth
         ? { clientAuth: provider.clientAuth }
