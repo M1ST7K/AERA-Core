@@ -17,6 +17,8 @@ const text = (value: unknown): string | undefined =>
  */
 export function createRestConnector(options: RestConnectorOptions) {
   const base = createBaseRestConnector(options)
+  if (options.config.template !== 'google-analytics') return base
+
   return {
     ...base,
     async normalize(input: Parameters<typeof base.normalize>[0]): Promise<NormalizedEnvelope[]> {
@@ -26,9 +28,21 @@ export function createRestConnector(options: RestConnectorOptions) {
         const payload = input.payload
         const currency = text(payload['currency'])
         const conversionMinor = nonNegativeInt(payload['conversion_value_minor'])
+        const audience = text(payload['audience_type'])
+        const audienceType = audience === 'new' || audience === 'returning' ? audience : undefined
+        const utm = Object.fromEntries(
+          (['source', 'medium', 'campaign', 'content', 'term'] as const)
+            .filter((key) => typeof payload[`utm_${key}`] === 'string')
+            .map((key) => [key, payload[`utm_${key}`] as string]),
+        )
         const attributes = {
           ...envelope.attributes,
+          ...(text(payload['event_type']) ? { eventType: text(payload['event_type']) } : {}),
+          ...(nonNegativeInt(payload['event_count']) !== undefined
+            ? { eventCount: nonNegativeInt(payload['event_count']) }
+            : {}),
           ...(text(payload['landing_page']) ? { landingPage: text(payload['landing_page']) } : {}),
+          ...(audienceType ? { audienceType } : {}),
           ...(nonNegativeInt(payload['sessions']) !== undefined
             ? { sessions: nonNegativeInt(payload['sessions']) }
             : {}),
@@ -47,12 +61,16 @@ export function createRestConnector(options: RestConnectorOptions) {
           ...(nonNegativeInt(payload['checkouts']) !== undefined
             ? { checkouts: nonNegativeInt(payload['checkouts']) }
             : {}),
+          ...(nonNegativeInt(payload['transactions']) !== undefined
+            ? { transactions: nonNegativeInt(payload['transactions']) }
+            : {}),
           ...(nonNegativeInt(payload['conversions']) !== undefined
             ? { conversions: nonNegativeInt(payload['conversions']) }
             : {}),
           ...(conversionMinor !== undefined && currency
             ? { conversionValue: { amountMinor: conversionMinor, currency } }
             : {}),
+          ...(Object.keys(utm).length ? { utm } : {}),
         }
         return { ...envelope, attributes } as NormalizedEnvelope
       })
