@@ -129,11 +129,12 @@ export type WebSessionEntity = EntityBase & {
 
 /**
  * One marketing reporting row or discrete campaign event. Advertising APIs usually fill the
- * numeric fields; analytics APIs may add acquisition, engagement and funnel aggregates.
+ * numeric fields; analytics APIs may add acquisition, engagement, audience and funnel aggregates.
  */
 export type MarketingPerformanceEntity = EntityBase & {
   type: 'marketing_performance'
   eventType?: string
+  eventCount?: number
   periodStart?: string
   periodEnd?: string
   campaignId?: string
@@ -141,6 +142,7 @@ export type MarketingPerformanceEntity = EntityBase & {
   adGroupId?: string
   adId?: string
   landingPage?: string
+  audienceType?: 'new' | 'returning'
   impressions?: number
   clicks?: number
   sessions?: number
@@ -149,11 +151,12 @@ export type MarketingPerformanceEntity = EntityBase & {
   views?: number
   addToCarts?: number
   checkouts?: number
+  transactions?: number
   spend?: Money
   conversions?: number
   conversionValue?: Money
   /** UTM/acquisition values associated with this reporting row. */
-  utm?: Partial<Record<'source' | 'medium' | 'campaign', string>>
+  utm?: Partial<Record<'source' | 'medium' | 'campaign' | 'content' | 'term', string>>
 }
 
 export type ReferenceEntity = EntityBase & {
