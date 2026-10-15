@@ -211,13 +211,16 @@ export function tokensFromResponse(
 ): OAuthTokens {
   const accessToken = responsePath(body, mapping.accessTokenPath ?? 'access_token')
   const refreshPath = mapping.refreshTokenPath === undefined ? 'refresh_token' : mapping.refreshTokenPath
-  const refreshToken =
-    refreshPath === false ? undefined : responsePath(body, refreshPath) ?? previousRefreshToken
+  let refreshToken: string | undefined
 
   if (!isSafeToken(accessToken))
     throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token response has no usable access token')
-  if (refreshPath !== false && !isSafeToken(refreshToken))
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token response has no usable refresh token')
+  if (refreshPath !== false) {
+    const candidate = responsePath(body, refreshPath) ?? previousRefreshToken
+    if (!isSafeToken(candidate))
+      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token response has no usable refresh token')
+    refreshToken = candidate
+  }
 
   const expiryPath = mapping.expiresInPath === undefined ? 'expires_in' : mapping.expiresInPath
   if (expiryPath === false)
