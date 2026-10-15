@@ -54,10 +54,13 @@ export type EntityFieldMap = {
   refund?: { path: FieldPath; values: string[] }
   /** Values pointing into another connection, resolved by workspace link rules. */
   crossReferences?: Array<{ field: string; path: FieldPath }>
-  /** Marketing reporting fields. */
+  /** Marketing/analytics reporting fields. */
+  eventType?: { path: FieldPath }
+  eventCount?: { path: FieldPath }
   campaignId?: { path: FieldPath } | { fixed: string }
   campaignName?: { path: FieldPath }
   landingPage?: { path: FieldPath }
+  audienceType?: { path: FieldPath }
   impressions?: { path: FieldPath }
   clicks?: { path: FieldPath }
   sessions?: { path: FieldPath }
@@ -66,10 +69,13 @@ export type EntityFieldMap = {
   views?: { path: FieldPath }
   addToCarts?: { path: FieldPath }
   checkouts?: { path: FieldPath }
+  transactions?: { path: FieldPath }
   conversions?: { path: FieldPath }
   conversionValue?: { path: FieldPath; unit: MoneyUnit }
   /** UTM/acquisition values associated with the reporting row. */
-  utm?: Partial<Record<'source' | 'medium' | 'campaign', { path: FieldPath } | { fixed: string }>>
+  utm?: Partial<
+    Record<'source' | 'medium' | 'campaign' | 'content' | 'term', { path: FieldPath } | { fixed: string }>
+  >
 }
 
 /** Canonical states a native status of each type may be mapped to. */
