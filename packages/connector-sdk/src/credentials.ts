@@ -34,6 +34,7 @@ export const OAUTH_FIELDS = {
   accessToken: 'accessToken',
   refreshToken: 'refreshToken',
   expiresAt: 'expiresAt',
+  lifecycle: 'oauthLifecycle',
 } as const
 
 /**
@@ -100,6 +101,7 @@ const MAX_TOKEN = 4_096
 // eslint-disable-next-line no-control-regex
 const UNSAFE = /[\u0000- \u007f]/
 const PATH_SEGMENT = /^[A-Za-z0-9_-]{1,128}$/
+const ACCESS_ONLY = 'access_only'
 
 export function isSafeToken(value: unknown): value is string {
   return (
@@ -110,12 +112,20 @@ export function isSafeToken(value: unknown): value is string {
   )
 }
 
-/** The token set stored for a connection, or null when the credentials are not OAuth ones. */
+/**
+ * The token set stored for a connection, or null when the credentials are not OAuth ones.
+ * Legacy/ordinary OAuth sets remain recognizable by refreshToken+expiresAt. Access-token-only
+ * OAuth is explicit via a server-written lifecycle marker so private integrations that happen to
+ * use an `accessToken` credential are never reclassified as OAuth.
+ */
 export function readOAuthTokens(credentials: ConnectorCredentials): OAuthTokens | null {
   const accessToken = credentials[OAUTH_FIELDS.accessToken]
   const refreshToken = credentials[OAUTH_FIELDS.refreshToken]
   const expiresAt = credentials[OAUTH_FIELDS.expiresAt]
+  const accessOnly = credentials[OAUTH_FIELDS.lifecycle] === ACCESS_ONLY
   if (!isSafeToken(accessToken)) return null
+  if (!accessOnly && (!isSafeToken(refreshToken) || !expiresAt || Number.isNaN(Date.parse(expiresAt))))
+    return null
   if (refreshToken !== undefined && !isSafeToken(refreshToken)) return null
   if (
     expiresAt !== undefined &&
@@ -130,10 +140,12 @@ export function readOAuthTokens(credentials: ConnectorCredentials): OAuthTokens 
 }
 
 export function oauthCredentials(tokens: OAuthTokens): Record<string, string> {
+  const accessOnly = !tokens.refreshToken || !tokens.expiresAt
   return {
     [OAUTH_FIELDS.accessToken]: tokens.accessToken,
     ...(tokens.refreshToken ? { [OAUTH_FIELDS.refreshToken]: tokens.refreshToken } : {}),
     ...(tokens.expiresAt ? { [OAUTH_FIELDS.expiresAt]: tokens.expiresAt } : {}),
+    ...(accessOnly ? { [OAUTH_FIELDS.lifecycle]: ACCESS_ONLY } : {}),
   }
 }
 
