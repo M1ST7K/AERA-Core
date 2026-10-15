@@ -5,6 +5,14 @@ import {
   type SafeRequest,
 } from '@aera/connector-rest'
 
+import type { Localized } from './types'
+
+/** Customer-facing production prerequisite shared by the exported GA4 preset/catalog. */
+export const GOOGLE_ANALYTICS_SETUP_NOTES: Localized = {
+  ru: 'Только через OAuth. В Google Cloud должны быть включены Google Analytics Data API и Google Analytics Admin API. Нужна настроенная электронная коммерция; данные GA4 не подтверждают оплату.',
+  en: 'OAuth only. The Google Cloud project must enable both the Google Analytics Data API and Google Analytics Admin API. E-commerce must be set up; GA4 data never confirms a payment.',
+}
+
 export const GOOGLE_ANALYTICS_PROVIDER_ID = 'google-analytics' as const
 export const GOOGLE_ANALYTICS_PRESET_ID = 'google-analytics' as const
 export const GOOGLE_ANALYTICS_OAUTH_SCOPE =

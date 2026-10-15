@@ -62,6 +62,11 @@ simply, through OAuth applications.
   registered. A preset with `oauth` and no secret field is OAuth-only: creating it with a key
   answers `409 OAUTH_REQUIRED`. Where a self-serve token exists (Yandex Direct, Meta system user)
   the key preset is the fallback. "Any system with a webhook" stays the `generic_webhook` entry.
+- **GA4 provider prerequisites.** The native `google-analytics` flow requires both Google
+  Analytics Data API and Google Analytics Admin API enabled in the same Google Cloud project.
+  Data API powers sync; Admin API powers post-consent property discovery. The server-owned
+  callback path is `/v1/oauth/callback/google-analytics` and production configuration fails closed
+  if the configured redirect URI uses another path or adds query parameters.
 
 ## Consequences
 
@@ -69,8 +74,8 @@ simply, through OAuth applications.
   ROMI, with per-campaign return only where links carry the campaign id.
 - Each OAuth application must be registered by AERA (Yandex ID with Direct API access and the
   Metrica `metrika:read` permission, VK Ads API access, Google Cloud with the Google Ads developer
-  token, Google Analytics Data API, HubSpot public app, Pipedrive Marketplace app, Zendesk Sell
-  OAuth client, Keap developer app).
+  token, Google Analytics Data API + Google Analytics Admin API, HubSpot public app, Pipedrive
+  Marketplace app, Zendesk Sell OAuth client, Keap developer app).
   Until then the providers report `configured: false`.
 - Systems whose official API could not be verified, or that offer no API, are not in the
   catalog; the generic webhook entry and integration platforms remain the path for them.

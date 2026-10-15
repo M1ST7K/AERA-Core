@@ -14,7 +14,7 @@ import { RateLimiter } from './rate-limit'
 const PROVIDER = 'google-analytics' as const
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/
 const MAX_CALLBACKS = 1_000
-const POLL_LIMIT_PER_MINUTE = 90
+const POLL_LIMIT_PER_MINUTE = 60
 
 type CallbackRecord =
   | {
@@ -173,7 +173,7 @@ export function registerGoogleAnalyticsBrowserRoutes(
     if (!NONCE.test(nonce))
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { nonce: 'INVALID' })
     await assertWorkspaceAccess(deps, userId, workspaceId)
-    if (!pollLimiter.allow(`${userId}:${workspaceId}:${nonce}`)) {
+    if (!pollLimiter.allow(userId)) {
       deps.trace?.({ phase: 'poll', outcome: 'rate_limited', workspaceId })
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     }
@@ -206,8 +206,8 @@ export function registerGoogleAnalyticsBrowserRoutes(
     // Do not hold the Desktop request open while Google token/Admin API calls execute. The first
     // authenticated poll starts discovery and returns pending; later polls observe the terminal
     // result. This also keeps the browser bridge independent from the API client's 30s timeout.
-    void app
-      .request('/v1/sources/oauth/google-analytics/discover', {
+    void Promise.resolve(
+      app.request('/v1/sources/oauth/google-analytics/discover', {
         method: 'POST',
         headers: {
           authorization,
@@ -215,11 +215,17 @@ export function registerGoogleAnalyticsBrowserRoutes(
           ...(client ? { 'x-aera-client': client } : {}),
         },
         body: JSON.stringify({ code: callback.code, state: callback.state, nonce }),
-      })
+      }),
+    )
       .then(async (response) => {
         // These failures happen before the one-time Google code is exchanged, so restore the raw
         // callback record and let a later authenticated poll retry safely.
-        if (response.status === 401 || response.status === 429) {
+        if (
+          response.status === 401 ||
+          response.status === 408 ||
+          response.status === 429 ||
+          response.status >= 500
+        ) {
           callbacks.replace(nonce, callback, now())
           deps.trace?.({ phase: 'discovery', outcome: 'retryable', workspaceId })
           return
@@ -238,7 +244,13 @@ export function registerGoogleAnalyticsBrowserRoutes(
         const discovery = (await response.json()) as GoogleAnalyticsDiscoveryDto
         callbacks.replace(
           nonce,
-          { kind: 'ready', workspaceId, userId, discovery, expiresAt: callback.expiresAt },
+          {
+            kind: 'ready',
+            workspaceId,
+            userId,
+            discovery,
+            expiresAt: Math.max(callback.expiresAt, Date.parse(discovery.expiresAt) || 0),
+          },
           now(),
         )
         deps.trace?.({ phase: 'discovery', outcome: 'ready', workspaceId })

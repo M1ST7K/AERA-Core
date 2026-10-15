@@ -132,7 +132,10 @@ mod store {
 
 fn oauth_url_allowed(url: &str) -> bool {
     const BASE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-    url == BASE || url.strip_prefix(BASE).is_some_and(|rest| rest.starts_with('?'))
+    url == BASE
+        || url
+            .strip_prefix(BASE)
+            .is_some_and(|rest| rest.starts_with('?'))
 }
 
 #[tauri::command]
@@ -185,9 +188,15 @@ mod oauth_url_tests {
         assert!(oauth_url_allowed(
             "https://accounts.google.com/o/oauth2/v2/auth?client_id=a&state=b"
         ));
-        assert!(!oauth_url_allowed("https://accounts.google.com.evil.test/o/oauth2/v2/auth"));
-        assert!(!oauth_url_allowed("https://accounts.google.com/ServiceLogin"));
-        assert!(!oauth_url_allowed("http://accounts.google.com/o/oauth2/v2/auth"));
+        assert!(!oauth_url_allowed(
+            "https://accounts.google.com.evil.test/o/oauth2/v2/auth"
+        ));
+        assert!(!oauth_url_allowed(
+            "https://accounts.google.com/ServiceLogin"
+        ));
+        assert!(!oauth_url_allowed(
+            "http://accounts.google.com/o/oauth2/v2/auth"
+        ));
         assert!(!oauth_url_allowed("file:///etc/passwd"));
         assert!(!oauth_url_allowed("javascript:alert(1)"));
     }
