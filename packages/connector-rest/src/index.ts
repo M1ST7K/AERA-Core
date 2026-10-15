@@ -4,7 +4,28 @@ export * from './http'
 export * from './paths'
 export * from './money'
 export * from './extract'
-export * from './connector'
+export {
+  REST_CONNECTOR_VERSION,
+  MAX_PAGES_PER_BATCH,
+  MAX_RECORDS_PER_RESOURCE_SCAN,
+  AD_SPEND_RESTATEMENT_DAYS,
+  MAX_TSV_ROWS,
+  restCapabilities,
+  httpStatusError,
+  connectorErrorFromHttp,
+  oauthContextOf,
+  dailyBounds,
+  syncWindow,
+  providerNextUrl,
+  createRestClient,
+} from './connector'
+export type {
+  RestTransport,
+  RestConnectorOptions,
+  RestOAuthContext,
+  PageResult,
+} from './connector'
+export { createRestConnector } from './analytics-connector'
 export * from './mapping'
 export * from './mapping-input'
 export * from './probe'
