@@ -4,6 +4,7 @@ import {
   type CanonicalType,
   type EntityFieldMap,
   type MappingProfile,
+  type MoneyUnit,
   type OutcomeState,
 } from '@aera/domain'
 import type { ConfigErrors, ParseResult } from './config'
@@ -69,7 +70,10 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
     if (!path) errors[`${prefix}.${field}`] = 'INVALID'
     return path
   }
-  const moneyRule = (rawRule: unknown, field: 'amount' | 'conversionValue') => {
+  const moneyRule = (
+    rawRule: unknown,
+    field: 'amount' | 'conversionValue',
+  ): { path: string; unit: MoneyUnit } | undefined => {
     const path = pathOf(rawRule, field)
     const unit = isRecord(rawRule) ? rawRule['unit'] : undefined
     if (unit !== 'major' && unit !== 'minor' && unit !== 'micro')
