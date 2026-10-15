@@ -232,6 +232,7 @@ export async function listGoogleAnalyticsProperties(options: {
   const transport = options.transport ?? safeGetJson
   const found = new Map<string, GoogleAnalyticsProperty>()
   const accounts = new Map<string, AccountDescriptor>()
+  const summaryPropertyAccounts = new Set<string>()
   let pageToken: string | null = null
 
   for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -244,6 +245,7 @@ export async function listGoogleAnalyticsProperties(options: {
       if (!accounts.has(account.accountId)) accounts.set(account.accountId, account)
     }
     for (const property of parsed.properties) {
+      summaryPropertyAccounts.add(property.accountId)
       // Keep the first descriptor Google returned. A later page must not silently rename or
       // re-parent an already presented property if upstream pagination is eventually inconsistent.
       if (!found.has(property.propertyId)) found.set(property.propertyId, property)
@@ -257,29 +259,30 @@ export async function listGoogleAnalyticsProperties(options: {
   }
 
   // accountSummaries is normally sufficient, but Google also exposes the canonical accounts.list
-  // + properties.list path. Fall back to it when summaries contain no properties so property-level
-  // access and upstream summary quirks do not make a valid GA4 connection look empty.
-  if (found.size === 0) {
-    if (accounts.size === 0) {
-      for (const account of await listAccessibleAccounts({
-        transport,
-        accessToken: options.accessToken,
-        policy: options.policy,
-      })) {
-        if (!accounts.has(account.accountId)) accounts.set(account.accountId, account)
-      }
+  // + properties.list path. Fall back only for accounts whose summary exposed no valid properties,
+  // so one healthy account cannot hide another account affected by an upstream summary quirk.
+  if (accounts.size === 0) {
+    for (const account of await listAccessibleAccounts({
+      transport,
+      accessToken: options.accessToken,
+      policy: options.policy,
+    })) {
+      if (!accounts.has(account.accountId)) accounts.set(account.accountId, account)
     }
-    if (accounts.size > MAX_FALLBACK_ACCOUNTS)
-      throw new Error('GOOGLE_ANALYTICS_DISCOVERY_TOO_LARGE')
-    for (const account of accounts.values()) {
-      for (const property of await listPropertiesForAccount({
-        transport,
-        accessToken: options.accessToken,
-        policy: options.policy,
-        account,
-      })) {
-        if (!found.has(property.propertyId)) found.set(property.propertyId, property)
-      }
+  }
+  const fallbackAccounts = [...accounts.values()].filter(
+    (account) => !summaryPropertyAccounts.has(account.accountId),
+  )
+  if (fallbackAccounts.length > MAX_FALLBACK_ACCOUNTS)
+    throw new Error('GOOGLE_ANALYTICS_DISCOVERY_TOO_LARGE')
+  for (const account of fallbackAccounts) {
+    for (const property of await listPropertiesForAccount({
+      transport,
+      accessToken: options.accessToken,
+      policy: options.policy,
+      account,
+    })) {
+      if (!found.has(property.propertyId)) found.set(property.propertyId, property)
     }
   }
 
