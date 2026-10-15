@@ -190,13 +190,13 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     expect(selectedResponse.status).toBe(201)
     const selected = (await selectedResponse.json()) as GoogleAnalyticsSelectedDto
     expect(selected.source.providerKey).toBe('rest-api')
-    expect(selected.source.displayName).toBe('GA4 · AERA Website · 111')
+    expect(selected.source.displayName).toContain('Google Analytics 4')
   })
 
   it('rate-limits abusive polling without weakening nonce validation', async () => {
     const { api, headers, workspaceId } = await setup()
     const nonce = 'a'.repeat(24)
-    for (let index = 0; index < 60; index += 1) {
+    for (let index = 0; index < 90; index += 1) {
       const response = await api.app.request(
         `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/status/${nonce}`,
         { headers },

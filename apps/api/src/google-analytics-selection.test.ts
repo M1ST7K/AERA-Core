@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { GOOGLE_ANALYTICS_SELECTION_TTL_MS, PendingGoogleAnalyticsSelections } from './oauth'
+import {
+  GOOGLE_ANALYTICS_SELECTION_TTL_MS,
+  PendingGoogleAnalyticsSelections,
+} from './oauth'
 
 const at = new Date('2026-10-13T10:00:00.000Z')
 

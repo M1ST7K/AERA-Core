@@ -38,7 +38,8 @@ export const googleAnalyticsMessagesEn: Record<keyof typeof googleAnalyticsMessa
     'Could not finish connecting Google Analytics. Please try again.',
   'presets.googleAnalytics.providerDenied':
     'Google did not grant access. Retry the connection and approve read-only access.',
-  'presets.googleAnalytics.timeout': 'Google authorization timed out. Start the connection again.',
+  'presets.googleAnalytics.timeout':
+    'Google authorization timed out. Start the connection again.',
   'presets.googleAnalytics.browserBlocked':
     'The system browser could not be opened. Allow the link to open and try again.',
   'presets.googleAnalytics.workspaceChanged':
