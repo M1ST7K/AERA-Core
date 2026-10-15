@@ -125,6 +125,11 @@ export type OAuthProviderSpec = {
   /** Fixed token endpoint (code exchange and refresh). */
   tokenUrl?: string
   tokenRequest?: 'query' | 'json' | 'form'
+  /**
+   * How the client authenticates at the token endpoint: `client_id`/`client_secret` in the body
+   * (default) or an HTTP Basic header (RFC 6749 §2.3.1), which some providers require.
+   */
+  clientAuth?: 'body' | 'basic'
   /** Consent page for the generic flow; amoCRM and Bitrix24 build their own. */
   authorizeUrl?: string
   scope?: string
@@ -188,6 +193,55 @@ const OAUTH_PROVIDERS = {
     authorizeParams: { access_type: 'offline', prompt: 'consent' },
     needsPortal: false,
   },
+  // Yandex ID, same as Direct; Metrica reads statistics with metrika:read and expects
+  // `Authorization: OAuth <token>` (yandex.ru/dev/metrika/ru/intro/authorization).
+  yandex_metrica: {
+    prefix: 'YANDEX_METRICA',
+    authorizeUrl: 'https://oauth.yandex.ru/authorize',
+    tokenUrl: 'https://oauth.yandex.ru/token',
+    tokenRequest: 'form',
+    scope: 'metrika:read',
+    needsPortal: false,
+  },
+  // HubSpot public app (developers.hubspot.com/docs/guides/apps/authentication/working-with-oauth).
+  hubspot: {
+    prefix: 'HUBSPOT',
+    authorizeUrl: 'https://app.hubspot.com/oauth/authorize',
+    tokenUrl: 'https://api.hubapi.com/oauth/v1/token',
+    tokenRequest: 'form',
+    scope: 'crm.objects.deals.read crm.objects.contacts.read',
+    needsPortal: false,
+  },
+  // Pipedrive Marketplace app (pipedrive.readme.io/docs/marketplace-oauth-authorization): scopes
+  // are set on the app; the token endpoint prefers HTTP Basic client authentication.
+  pipedrive: {
+    prefix: 'PIPEDRIVE',
+    authorizeUrl: 'https://oauth.pipedrive.com/oauth/authorize',
+    tokenUrl: 'https://oauth.pipedrive.com/oauth/token',
+    tokenRequest: 'form',
+    clientAuth: 'basic',
+    needsPortal: false,
+  },
+  // Zendesk Sell (developer.zendesk.com/api-reference/sales-crm/authentication): read scope,
+  // HTTP Basic client authentication at the token endpoint.
+  zendesk_sell: {
+    prefix: 'ZENDESK_SELL',
+    authorizeUrl: 'https://api.getbase.com/oauth2/authorize',
+    tokenUrl: 'https://api.getbase.com/oauth2/token',
+    tokenRequest: 'form',
+    clientAuth: 'basic',
+    scope: 'read',
+    needsPortal: false,
+  },
+  // Keap (developer.infusionsoft.com/getting-started-oauth-keys): scope `full`, rotating refresh.
+  keap: {
+    prefix: 'KEAP',
+    authorizeUrl: 'https://accounts.infusionsoft.com/app/oauth/authorize',
+    tokenUrl: 'https://api.infusionsoft.com/token',
+    tokenRequest: 'form',
+    scope: 'full',
+    needsPortal: false,
+  },
 } as const satisfies Record<string, OAuthProviderSpec>
 
 export type OAuthProviderId = keyof typeof OAUTH_PROVIDERS
@@ -247,6 +301,9 @@ export function oauthClientsFromEnv(
       redirectUri: redirectUri!,
       ...(provider.tokenUrl ? { tokenUrl: provider.tokenUrl } : {}),
       ...(provider.tokenRequest ? { tokenRequest: provider.tokenRequest } : {}),
+      ...('clientAuth' in provider && provider.clientAuth
+        ? { clientAuth: provider.clientAuth }
+        : {}),
       ...(Object.keys(headers).length ? { headers } : {}),
     }
   }

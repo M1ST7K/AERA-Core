@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { compilePreset } from './compile'
+import { compileOAuthPreset, compilePreset } from './compile'
 import { RU_PRESETS } from './ru'
 import { describePresetFixtures, HISTORY_FROM, NOW, type Fixture } from './testing'
 import { presetById } from './index'
@@ -1155,4 +1155,15 @@ it('rejects missing and malformed values without echoing secrets', () => {
   expect(() =>
     compilePreset(presetById('onec_odata')!, { baseUrl: 'ftp://x', username: 'a', password: 'b' }),
   ).toThrow()
+})
+
+it('Yandex Metrica by consent: oauth2 with the `OAuth` scheme Metrica expects, no token field', () => {
+  const preset = presetById('yandex_metrica')!
+  const compiled = compileOAuthPreset(preset, { counterId: '12345', currency: 'RUB' })
+  expect(compiled.config.auth).toEqual({
+    kind: 'oauth2',
+    client: 'yandex_metrica',
+    scheme: 'OAuth',
+  })
+  expect(compiled.secrets).toEqual({})
 })

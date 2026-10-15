@@ -346,7 +346,7 @@ describe('catalog', () => {
     for (const p of PRESETS)
       if (p.method === 'api' && p.oauth && p.id !== 'bitrix24') {
         expect(p.oauth.client, p.id).toBe(p.id)
-        expect(p.id, p.id).toMatch(/^[a-z0-9][a-z0-9-]{0,47}$/)
+        expect(p.id, p.id).toMatch(/^[a-z0-9][a-z0-9_-]{0,47}$/)
       }
     expect(PRESETS.filter(isOAuthOnly).map((p) => p.id)).toEqual([
       'vk-ads',

@@ -5,6 +5,7 @@ import {
   readOAuthTokens,
   sha256,
   stableStringify,
+  tokenRequestAuth,
   tokensFromResponse,
   usableOAuthTokens,
   type ConnectorContext,
@@ -298,12 +299,10 @@ export function createRestClient(options: RestConnectorOptions) {
     const client = auth.kind === 'oauth2' ? options.oauthClients?.[auth.client] : undefined
     if (!client?.tokenUrl)
       throw new ConnectorError('AUTH_EXPIRED', 'No OAuth client is configured for this source')
-    const params = {
+    const { params, headers: clientHeaders } = tokenRequestAuth(client, {
       grant_type: 'refresh_token',
-      client_id: client.clientId,
-      client_secret: client.clientSecret,
       refresh_token: refreshToken,
-    }
+    })
     const url = new URL(client.tokenUrl)
     const json = client.tokenRequest === 'json'
     const form = client.tokenRequest === 'form'
@@ -321,6 +320,7 @@ export function createRestClient(options: RestConnectorOptions) {
       headers: {
         accept: 'application/json',
         'user-agent': `AERA-REST-Connector/${REST_CONNECTOR_VERSION}`,
+        ...clientHeaders,
       },
       timeoutMs,
     })

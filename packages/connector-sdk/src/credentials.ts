@@ -50,6 +50,8 @@ export type OAuthClientConfig = {
   tokenUrl?: string
   /** How a refresh request is sent: query string of a GET, a JSON POST body or a form POST. */
   tokenRequest?: 'query' | 'json' | 'form'
+  /** Token endpoint client authentication: body parameters (default) or an HTTP Basic header. */
+  clientAuth?: 'body' | 'basic'
   /**
    * Server-configured headers every API request of this client carries (e.g. a developer
    * token). Never part of a stored or user-supplied configuration.
@@ -58,6 +60,27 @@ export type OAuthClientConfig = {
 }
 
 export type OAuthClients = Readonly<Record<string, OAuthClientConfig>>
+
+/**
+ * Token request parameters and headers for one client: with `basic` client authentication the
+ * credentials go to an `Authorization: Basic` header (RFC 6749 §2.3.1) and leave the body.
+ */
+export function tokenRequestAuth(
+  client: OAuthClientConfig,
+  params: Readonly<Record<string, string>>,
+): { params: Record<string, string>; headers: Record<string, string> } {
+  if (client.clientAuth !== 'basic') {
+    return {
+      params: { ...params, client_id: client.clientId, client_secret: client.clientSecret },
+      headers: {},
+    }
+  }
+  const pair = `${encodeURIComponent(client.clientId)}:${encodeURIComponent(client.clientSecret)}`
+  return {
+    params: { ...params },
+    headers: { authorization: `Basic ${Buffer.from(pair).toString('base64')}` },
+  }
+}
 
 /** Refresh this long before the provider's expiry, so a request never starts with a dying token. */
 export const OAUTH_REFRESH_MARGIN_MS = 5 * 60_000

@@ -1489,12 +1489,13 @@ const yandexMetrica: ApiPreset = {
       'token',
       L('OAuth-токен', 'OAuth token'),
       L(
-        'Создайте приложение на oauth.yandex.ru с правом «Получение статистики» и получите отладочный токен.',
-        'Create an app at oauth.yandex.ru with the "Read statistics" permission and get a debug token.',
+        'Создайте приложение на oauth.yandex.ru с правом «Получение статистики» и получите отладочный токен. Проще — кнопка «Подключить через Яндекс», когда она доступна.',
+        'Create an app at oauth.yandex.ru with the "Read statistics" permission and get a debug token. Simpler: the “Connect with Yandex” button when available.',
       ),
     ),
     currencyField(),
   ],
+  oauth: { client: 'yandex_metrica', scheme: 'OAuth' },
   build: (v) => ({
     baseUrl: 'https://api-metrika.yandex.net/stat/v1',
     auth: {

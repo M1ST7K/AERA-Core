@@ -826,4 +826,52 @@ describe('ad spend reports (ADR-018)', () => {
     expect(page.headers['authorization']).toBe('Bearer a2')
     expect(page.headers['developer-token']).toBe('dev')
   })
+
+  it('refreshes with HTTP Basic client authentication and sends `Authorization: OAuth` when asked', async () => {
+    const cfg = config({
+      auth: { kind: 'oauth2', client: 'metrica', scheme: 'OAuth' },
+      resources: [resource()],
+    })
+    const { seen, transport } = rawTransport((req) =>
+      req.url.host === 'oauth.example'
+        ? { body: { access_token: 'm2', refresh_token: 'r2', expires_in: 3600 } }
+        : { body: [{ id: 1 }] },
+    )
+    let stored: Record<string, string> = {
+      accessToken: 'm1',
+      refreshToken: 'r1',
+      expiresAt: new Date(Date.now() - 1_000).toISOString(),
+    }
+    const client = createRestClient({
+      config: cfg,
+      transport,
+      oauthClients: {
+        metrica: {
+          clientId: 'cid',
+          clientSecret: 'cs',
+          redirectUri: 'https://aera.example/cb',
+          tokenUrl: 'https://oauth.example/token',
+          tokenRequest: 'form',
+          clientAuth: 'basic',
+        },
+      },
+    })
+    await client.fetchPage(cfg.resources[0]!, stored, null, undefined, undefined, {
+      key: 'ws:metrica',
+      store: {
+        load: async () => stored,
+        save: async (c) => {
+          stored = { ...c }
+        },
+      },
+    })
+    const refresh = seen.find((r) => r.url.host === 'oauth.example')!
+    expect(refresh.headers['authorization']).toBe(
+      `Basic ${Buffer.from('cid:cs').toString('base64')}`,
+    )
+    expect(new URLSearchParams(refresh.body).has('client_secret')).toBe(false)
+    expect(stored).toMatchObject({ accessToken: 'm2', refreshToken: 'r2' })
+    const page = seen.find((r) => r.url.host === 'api.example.com')!
+    expect(page.headers['authorization']).toBe('OAuth m2')
+  })
 })

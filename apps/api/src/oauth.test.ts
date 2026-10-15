@@ -54,6 +54,14 @@ const OAUTH: OAuthRuntimeConfig = {
       tokenRequest: 'form',
       headers: { 'developer-token': 'dev-token' },
     },
+    pipedrive: {
+      clientId: 'pd-client',
+      clientSecret: 'pd-secret',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/pipedrive',
+      tokenUrl: 'https://oauth.pipedrive.com/oauth/token',
+      tokenRequest: 'form',
+      clientAuth: 'basic',
+    },
   },
 }
 
@@ -74,10 +82,33 @@ function ads(request: SafeRequest): JsonResponse | null {
       'api.direct.yandex.com',
       'oauth2.googleapis.com',
       'googleads.googleapis.com',
+      'oauth.pipedrive.com',
+      'acme.pipedrive.com',
     ].includes(host)
   )
     return null
   adsRequests.push(request)
+  if (host === 'oauth.pipedrive.com') {
+    // Pipedrive wants HTTP Basic client authentication; the secret never travels in the body.
+    const basic = `Basic ${Buffer.from('pd-client:pd-secret').toString('base64')}`
+    const form = new URLSearchParams(request.body)
+    if (
+      request.headers['authorization'] !== basic ||
+      form.has('client_secret') ||
+      form.get('code') !== 'pd-code'
+    )
+      return reply(401, { error: 'invalid_client' })
+    return reply(200, {
+      access_token: 'pd-access',
+      refresh_token: 'pd-refresh',
+      expires_in: 3600,
+      api_domain: 'https://acme.pipedrive.com',
+    })
+  }
+  if (host === 'acme.pipedrive.com') {
+    if (request.headers['authorization'] !== 'Bearer pd-access') return reply(401, null)
+    return reply(200, { success: true, data: [], additional_data: { next_cursor: null } })
+  }
   if (host === 'oauth.yandex.ru' || host === 'oauth2.googleapis.com') {
     const form = new URLSearchParams(request.body)
     const [code, prefix] = host === 'oauth.yandex.ru' ? ['ya-code', 'ya'] : ['g-code', 'g']
@@ -264,6 +295,11 @@ describe('api: oauth connect without configuration', () => {
       ['vk-ads', false, false],
       ['google-ads', false, false],
       ['google-analytics', false, false],
+      ['yandex_metrica', false, false],
+      ['hubspot', false, false],
+      ['pipedrive', false, false],
+      ['zendesk_sell', false, false],
+      ['keap', false, false],
     ])
     const start = await call<ApiErrorDto>(
       owner,
@@ -286,6 +322,11 @@ describe('api: oauth connect', () => {
       true,
       false,
       true,
+      false,
+      false,
+      false,
+      true,
+      false,
       false,
     ])
     expect((await api.app.request('/v1/oauth/providers')).status).toBe(401)
@@ -556,8 +597,18 @@ describe('api: generic oauth providers (ADR-018)', () => {
         needsPortal: false,
         fields: ['propertyId', 'currency', 'timezone'],
       },
+      {
+        id: 'yandex_metrica',
+        configured: false,
+        needsPortal: false,
+        fields: ['counterId', 'currency'],
+      },
+      { id: 'hubspot', configured: false, needsPortal: false, fields: ['currency'] },
+      { id: 'pipedrive', configured: true, needsPortal: false, fields: ['company'] },
+      { id: 'zendesk_sell', configured: false, needsPortal: false, fields: [] },
+      { id: 'keap', configured: false, needsPortal: false, fields: ['currency'] },
     ])
-    for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9-]{0,47}$/)
+    for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9_-]{0,47}$/)
   })
 
   it('connects Yandex Direct by consent as an auxiliary source with tokens in the vault', async () => {
@@ -653,6 +704,35 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const search = adsRequests.filter((r) => r.url.host === 'googleads.googleapis.com')
     expect(search.length).toBeGreaterThan(0)
     expect(search.every((r) => r.headers['developer-token'] === 'dev-token')).toBe(true)
+  })
+
+  it('connects Pipedrive by consent with HTTP Basic client authentication at the token endpoint', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/pipedrive/start`,
+      { values: { company: 'acme' } },
+    )
+    expect(start.status).toBe(200)
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.origin + url.pathname).toBe('https://oauth.pipedrive.com/oauth/authorize')
+    expect(url.searchParams.get('client_id')).toBe('pd-client')
+    // Pipedrive scopes live on the app, so the consent URL carries none.
+    expect(url.searchParams.has('scope')).toBe(false)
+    const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/pipedrive/complete', {
+      code: 'pd-code',
+      state: stateOf(start.body.authorizeUrl),
+      nonce: start.body.nonce,
+    })
+    expect(done.status).toBe(201)
+    expect(done.text).not.toMatch(/pd-access|pd-refresh|pd-secret/)
+    const exchange = adsRequests.find((r) => r.url.host === 'oauth.pipedrive.com')!
+    expect(new URLSearchParams(exchange.body).has('client_secret')).toBe(false)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = await repo.getConnection(done.body.source.id)
+    expect(connection?.config?.['auth']).toEqual({ kind: 'oauth2', client: 'pipedrive' })
+    expect(connection?.config?.['baseUrl']).toBe('https://acme.pipedrive.com/api/v2')
   })
 
   it('refuses an unconfigured generic provider', async () => {

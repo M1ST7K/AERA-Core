@@ -150,7 +150,7 @@ export function compilePreset(preset: Preset, raw: unknown): CompiledApiPreset {
 export function compileOAuthPreset(preset: Preset, raw: unknown): CompiledApiPreset {
   if (preset.method !== 'api' || !preset.oauth)
     throw new PresetError({ preset: 'OAUTH_NOT_SUPPORTED' })
-  const { client, paramName } = preset.oauth
+  const { client, paramName, scheme } = preset.oauth
   const plain: Preset = { ...preset, fields: preset.fields.filter((f) => !f.secret) }
   const compiled = compilePreset(
     {
@@ -158,7 +158,12 @@ export function compileOAuthPreset(preset: Preset, raw: unknown): CompiledApiPre
       method: 'api',
       build: (values) => ({
         ...preset.build(values),
-        auth: { kind: 'oauth2', client, ...(paramName ? { paramName } : {}) },
+        auth: {
+          kind: 'oauth2',
+          client,
+          ...(paramName ? { paramName } : {}),
+          ...(scheme ? { scheme } : {}),
+        },
       }),
     } as Preset,
     raw,

@@ -95,7 +95,7 @@ export type ApiPreset = PresetBase & {
    * not asked for in this mode. A preset with `oauth` and no secret field is OAuth-only: its
    * template already uses the `oauth2` auth kind and it cannot be connected with a key.
    */
-  oauth?: { client: string; paramName?: string }
+  oauth?: { client: string; paramName?: string; scheme?: 'OAuth' }
   /**
    * Values read from the system with the customer's credentials before building, for ids the
    * customer cannot easily find (e.g. the organization URI). One authenticated GET.

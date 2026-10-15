@@ -35,12 +35,13 @@ const hubspot: ApiPreset = {
       'token',
       L('Токен приватного приложения', 'Private app access token'),
       L(
-        'Settings → Integrations → Private apps → Create, права crm.objects.deals.read и crm.objects.contacts.read → Access token.',
-        'Settings → Integrations → Private apps → Create with crm.objects.deals.read and crm.objects.contacts.read → Access token.',
+        'Settings → Integrations → Private apps → Create, права crm.objects.deals.read и crm.objects.contacts.read → Access token. Проще — кнопка «Подключить через HubSpot», когда она доступна.',
+        'Settings → Integrations → Private apps → Create with crm.objects.deals.read and crm.objects.contacts.read → Access token. Simpler: the “Connect with HubSpot” button when available.',
       ),
     ),
     currencyField('USD'),
   ],
+  oauth: { client: 'hubspot' },
   build: (v) => {
     const list = (key: string, entityType: string, object: string, properties: string) => ({
       key,
@@ -108,11 +109,12 @@ const pipedrive: ApiPreset = {
       'apiKey',
       L('Персональный API-токен', 'Personal API token'),
       L(
-        'Аватар → Personal preferences → API → Your personal API token.',
-        'Avatar → Personal preferences → API → Your personal API token.',
+        'Аватар → Personal preferences → API → Your personal API token. Проще — кнопка «Подключить через Pipedrive», когда она доступна.',
+        'Avatar → Personal preferences → API → Your personal API token. Simpler: the “Connect with Pipedrive” button when available.',
       ),
     ),
   ],
+  oauth: { client: 'pipedrive' },
   build: (v) => {
     const list = (key: string, entityType: string, path: string) => ({
       key,
@@ -456,12 +458,13 @@ const keap: ApiPreset = {
       'apiKey',
       L('Personal Access Token', 'Personal Access Token'),
       L(
-        'Settings → API → Personal Access Tokens → New token.',
-        'Settings → API → Personal Access Tokens → New token.',
+        'Settings → API → Personal Access Tokens → New token. Проще — кнопка «Подключить через Keap», когда она доступна.',
+        'Settings → API → Personal Access Tokens → New token. Simpler: the “Connect with Keap” button when available.',
       ),
     ),
     currencyField('USD'),
   ],
+  oauth: { client: 'keap' },
   build: (v) => {
     const list = (
       key: string,
@@ -533,11 +536,12 @@ const zendeskSell: ApiPreset = {
       'token',
       L('Персональный токен доступа', 'Personal access token'),
       L(
-        'Settings → Integrations → OAuth → Access Tokens → Add Access Token (Read).',
-        'Settings → Integrations → OAuth → Access Tokens → Add Access Token (Read).',
+        'Settings → Integrations → OAuth → Access Tokens → Add Access Token (Read). Проще — кнопка «Подключить через Zendesk», когда она доступна.',
+        'Settings → Integrations → OAuth → Access Tokens → Add Access Token (Read). Simpler: the “Connect with Zendesk” button when available.',
       ),
     ),
   ],
+  oauth: { client: 'zendesk_sell' },
   build: () => {
     const list = (key: string, entityType: string, path: string) => ({
       key,

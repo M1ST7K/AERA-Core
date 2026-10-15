@@ -64,9 +64,10 @@ export type RestAuth =
    * OAuth 2.0 access token kept in the vault as `accessToken` / `refreshToken` / `expiresAt`
    * and refreshed through the server-configured client named `client` (its id, secret and
    * token endpoint never come from this configuration). The token goes into `Authorization:
-   * Bearer`, or into the query parameter `paramName` when set.
+   * Bearer` (or `Authorization: OAuth` with `scheme: 'OAuth'`, as Yandex Metrica expects), or
+   * into the query parameter `paramName` when set.
    */
-  | { kind: 'oauth2'; client: string; paramName?: string }
+  | { kind: 'oauth2'; client: string; paramName?: string; scheme?: 'Bearer' | 'OAuth' }
 
 export type RestSecrets = Partial<Record<SecretField, string>>
 
@@ -329,7 +330,13 @@ function parseAuth(raw: unknown, errors: ConfigErrors): RestAuth | undefined {
         errors['auth.client'] = client ? 'INVALID' : 'REQUIRED'
         return undefined
       }
-      if (raw['paramName'] === undefined) return { kind: 'oauth2', client }
+      const scheme = raw['scheme']
+      if (scheme !== undefined && scheme !== 'Bearer' && scheme !== 'OAuth') {
+        errors['auth.scheme'] = 'INVALID'
+        return undefined
+      }
+      if (raw['paramName'] === undefined)
+        return { kind: 'oauth2', client, ...(scheme === 'OAuth' ? { scheme } : {}) }
       const paramName = str(raw['paramName'], 64)
       if (!paramName || !PARAM.test(paramName)) {
         errors['auth.paramName'] = 'INVALID'
@@ -822,7 +829,9 @@ export function authHeaders(
         ? { [auth.headerName]: fill(auth.template, { access_token: accessToken }) }
         : {}
     case 'oauth2':
-      return accessToken && !auth.paramName ? { authorization: `Bearer ${accessToken}` } : {}
+      return accessToken && !auth.paramName
+        ? { authorization: `${auth.scheme ?? 'Bearer'} ${accessToken}` }
+        : {}
     case 'query_param':
     case 'path_secret':
     case 'body_template':

@@ -25,6 +25,7 @@ import {
 import {
   isConnectorError,
   oauthCredentials,
+  tokenRequestAuth,
   tokensFromResponse,
   type OAuthClientConfig,
   type OAuthTokens,
@@ -392,19 +393,18 @@ async function completeGeneric(
   const preset = oauthPreset(provider)
   if (!preset || !client.tokenUrl) throw exchangeFailed()
   let tokens: OAuthTokens
+  const exchange = tokenRequestAuth(client, {
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: client.redirectUri,
+  })
   try {
     const response = await (deps.restTransport ?? safeGetJson)({
       url: new URL(client.tokenUrl),
       method: 'POST',
       contentType: 'form',
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        code,
-        client_id: client.clientId,
-        client_secret: client.clientSecret,
-        redirect_uri: client.redirectUri,
-      }).toString(),
-      headers: { accept: 'application/json' },
+      body: new URLSearchParams(exchange.params).toString(),
+      headers: { accept: 'application/json', ...exchange.headers },
       policy: deps.restEgress,
       timeoutMs: 15_000,
     })

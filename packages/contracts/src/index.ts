@@ -535,7 +535,17 @@ export type ConnectorPresetsDto = { locale: 'ru' | 'en'; presets: ConnectorPrese
 /** OAuth consent connect (ADR-017). Tokens never appear in any of these. */
 /** Equal to the catalog preset id of the system (`^[a-z0-9][a-z0-9-]{0,47}$`). */
 export type OAuthProviderIdDto =
-  'amocrm' | 'bitrix24' | 'yandex-direct' | 'vk-ads' | 'google-ads' | 'google-analytics'
+  | 'amocrm'
+  | 'bitrix24'
+  | 'yandex-direct'
+  | 'vk-ads'
+  | 'google-ads'
+  | 'google-analytics'
+  | 'yandex_metrica'
+  | 'hubspot'
+  | 'pipedrive'
+  | 'zendesk_sell'
+  | 'keap'
 export type OAuthProvidersDto = {
   providers: Array<{
     id: OAuthProviderIdDto

@@ -38,7 +38,7 @@ simply, through OAuth applications.
   the provider's delay (`retryOn`), a `daily` window for APIs that return totals per requested
   period, micro-unit amounts, `YYYYMMDD` dates, provider-fixed page sizes, and a 7-day
   restatement window after a completed ad report scan.
-- **OAuth registry.** Provider ids equal catalog preset ids (`^[a-z0-9][a-z0-9-]{0,47}$`).
+- **OAuth registry.** Provider ids equal catalog preset ids (`^[a-z0-9][a-z0-9_-]{0,47}$`).
   Each entry fixes the consent URL, scope, token endpoint and request format; nothing comes from
   the request or a stored configuration. Variables: `<PREFIX>_CLIENT_ID|SECRET|REDIRECT_URI`, plus
   server headers such as `GOOGLE_ADS_DEVELOPER_TOKEN` (required with its client, sent on every
@@ -48,6 +48,14 @@ simply, through OAuth applications.
   the preset on `oauth2` like any REST source. `GET /v1/oauth/providers` lists every provider with
   `configured`, `needsPortal` and the input keys (`fields`) the site collects. Refresh may be a
   form POST; a provider that does not rotate refresh tokens (Google) keeps the stored one.
+  `clientAuth: 'basic'` sends the client credentials as an HTTP Basic header on code exchange and
+  refresh (Pipedrive, Zendesk Sell); `oauth.scheme: 'OAuth'` on a preset sends
+  `Authorization: OAuth <token>` instead of `Bearer` (Yandex Metrica).
+- **More OAuth providers (2026-10).** Yandex Metrica (`yandex_metrica`, Yandex ID, `metrika:read`),
+  HubSpot, Pipedrive, Zendesk Sell and Keap connect by consent next to their key presets. Yandex
+  Market stays on its API key: Market marks OAuth for the Partner API as deprecated. Providers
+  whose tokens never expire and come without a refresh token (Intercom, monday.com) and those
+  that require PKCE public clients (Calendly, Airtable) are not on the generic flow yet.
 - **Presets.** Direct presets `yandex-direct`, `vk-ads`, `google-ads`, `meta-ads` and
   `google-analytics` sit next to the integration-platform routes (`yandex_direct`, `vk_ads`, …)
   of the required-systems audit, which keep working while the AERA applications are not
@@ -59,8 +67,10 @@ simply, through OAuth applications.
 
 - Ad cabinets connect without using a business slot; owners see spend, cost per lead, CAC and
   ROMI, with per-campaign return only where links carry the campaign id.
-- Each OAuth application must be registered by AERA (Yandex ID with Direct API access, VK Ads
-  API access, Google Cloud with the Google Ads developer token, Google Analytics Data API).
+- Each OAuth application must be registered by AERA (Yandex ID with Direct API access and the
+  Metrica `metrika:read` permission, VK Ads API access, Google Cloud with the Google Ads developer
+  token, Google Analytics Data API, HubSpot public app, Pipedrive Marketplace app, Zendesk Sell
+  OAuth client, Keap developer app).
   Until then the providers report `configured: false`.
 - Systems whose official API could not be verified, or that offer no API, are not in the
   catalog; the generic webhook entry and integration platforms remain the path for them.

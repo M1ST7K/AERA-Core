@@ -41,6 +41,7 @@ describe('configuration validation', () => {
     [{ auth: { kind: 'oauth1' } }, 'auth.kind', 'UNSUPPORTED'],
     [{ auth: { kind: 'oauth2' } }, 'auth.client', 'REQUIRED'],
     [{ auth: { kind: 'oauth2', client: 'x', paramName: 'a b' } }, 'auth.paramName', 'INVALID'],
+    [{ auth: { kind: 'oauth2', client: 'x', scheme: 'Token' } }, 'auth.scheme', 'INVALID'],
     [
       { auth: { kind: 'api_key_header', headerName: 'Authorization' } },
       'auth.headerName',
