@@ -35,6 +35,8 @@ export const OAUTH_FIELDS = {
   refreshToken: 'refreshToken',
   expiresAt: 'expiresAt',
   lifecycle: 'oauthLifecycle',
+  /** Server-selected endpoint for providers whose authorization server varies by tenant/DC. */
+  tokenUrl: 'oauthTokenUrl',
 } as const
 
 /**
@@ -58,8 +60,13 @@ export type OAuthClientConfig = {
   clientId: string
   clientSecret: string
   redirectUri: string
-  /** Fixed token endpoint for providers with one authorization server (absolute HTTPS URL). */
+  /** Default fixed token endpoint for ordinary providers and the default DC. */
   tokenUrl?: string
+  /**
+   * Additional exact token endpoints the server permits for this OAuth app (multi-DC providers).
+   * A per-connection endpoint is usable only when it is present here or equals `tokenUrl`.
+   */
+  tokenUrls?: readonly string[]
   /** How a refresh request is sent: query string of a GET, a JSON POST body or a form POST. */
   tokenRequest?: 'query' | 'json' | 'form'
   /** Token endpoint client authentication: body parameters (default) or an HTTP Basic header. */
@@ -72,6 +79,36 @@ export type OAuthClientConfig = {
 }
 
 export type OAuthClients = Readonly<Record<string, OAuthClientConfig>>
+
+/**
+ * Returns an exact server-allowlisted HTTPS token endpoint. A stored per-connection endpoint can
+ * select another DC, but can never introduce a host that was not present in server configuration.
+ */
+export function allowedOAuthTokenUrl(
+  client: OAuthClientConfig,
+  candidate?: string,
+): string | null {
+  const selected = candidate ?? client.tokenUrl
+  if (!selected) return null
+  const allowed = new Set(
+    [client.tokenUrl, ...(client.tokenUrls ?? [])].filter((value): value is string => !!value),
+  )
+  if (!allowed.has(selected)) return null
+  try {
+    const url = new URL(selected)
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      return null
+  } catch {
+    return null
+  }
+  return selected
+}
 
 /**
  * Token request parameters and headers for one client: with `basic` client authentication the
