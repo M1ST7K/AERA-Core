@@ -39,6 +39,12 @@ export type CanonicalRecord = {
     adId?: string
     impressions?: number
     clicks?: number
+    sessions?: number
+    activeUsers?: number
+    engagedSessions?: number
+    views?: number
+    addToCarts?: number
+    checkouts?: number
     /** Marketing facts: advertising cost (never revenue; ADR-018). */
     spend?: Money
     conversions?: number
