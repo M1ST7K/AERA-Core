@@ -741,6 +741,13 @@ export function parseRestConfig(raw: unknown): ParseResult<RestConfig> {
     for (const field of auth.fields)
       if (!used.has(`secret:${field}`)) errors['auth.fields'] = 'SECRET_NOT_USED'
   }
+  if (auth && resources.some((resource) => resource.pagination.kind === 'next_url')) {
+    const changesProviderUrl =
+      auth.kind === 'query_param' ||
+      auth.kind === 'path_secret' ||
+      (auth.kind === 'oauth2' && auth.paramName !== undefined)
+    if (changesProviderUrl) errors['auth.kind'] = 'NEXT_URL_REQUIRES_HEADER_AUTH'
+  }
   const timezone = raw['timezone']
   if (timezone !== undefined && !(typeof timezone === 'string' && isValidOffset(timezone)))
     errors['timezone'] = 'INVALID'
