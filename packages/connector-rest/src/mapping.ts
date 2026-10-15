@@ -50,7 +50,33 @@ const MONEY_TYPES: readonly CanonicalType[] = [
   'payment',
   'marketing_performance',
 ]
-const AD_FIELDS = ['campaignId', 'campaignName', 'impressions', 'clicks', 'utm'] as const
+const MARKETING_FIELDS = [
+  'campaignId',
+  'campaignName',
+  'landingPage',
+  'impressions',
+  'clicks',
+  'sessions',
+  'activeUsers',
+  'engagedSessions',
+  'views',
+  'addToCarts',
+  'checkouts',
+  'conversions',
+  'conversionValue',
+  'utm',
+] as const
+const COUNTER_FIELDS = [
+  'impressions',
+  'clicks',
+  'sessions',
+  'activeUsers',
+  'engagedSessions',
+  'views',
+  'addToCarts',
+  'checkouts',
+  'conversions',
+] as const
 const STATUS_TYPES: readonly CanonicalType[] = ['lead', 'opportunity', 'booking', 'order']
 const RELATION_TARGET: Record<'customer' | 'lead' | 'outcome', (t: CanonicalType) => boolean> = {
   customer: (t) => t === 'customer',
@@ -95,15 +121,36 @@ export function validateMapping(
     const k = resource.key
     const records = samples[k] ?? []
 
-    const paths = [
+    const paths: Array<[string, string | undefined]> = [
       ['idPath', resource.idPath],
       ['amount', map.amount?.path],
       ['currency', map.currency && 'path' in map.currency ? map.currency.path : undefined],
       ['status', map.status?.path],
-    ].filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-    for (const [field, path] of paths) if (!isValidPath(path)) add(k, field, 'INVALID_PATH')
+      ['campaignId', map.campaignId && 'path' in map.campaignId ? map.campaignId.path : undefined],
+      ['campaignName', map.campaignName?.path],
+      ['landingPage', map.landingPage?.path],
+      ['impressions', map.impressions?.path],
+      ['clicks', map.clicks?.path],
+      ['sessions', map.sessions?.path],
+      ['activeUsers', map.activeUsers?.path],
+      ['engagedSessions', map.engagedSessions?.path],
+      ['views', map.views?.path],
+      ['addToCarts', map.addToCarts?.path],
+      ['checkouts', map.checkouts?.path],
+      ['conversions', map.conversions?.path],
+      ['conversionValue', map.conversionValue?.path],
+      ...Object.entries(map.utm ?? {}).map(([name, rule]) => [
+        `utm.${name}`,
+        'path' in rule ? rule.path : undefined,
+      ] as [string, string | undefined]),
+    ]
+    const presentPaths = paths.filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+    for (const [field, path] of presentPaths)
+      if (!isValidPath(path)) add(k, field, 'INVALID_PATH')
     const seenPaths = new Map<string, string>()
-    for (const [field, path] of paths) {
+    for (const [field, path] of presentPaths) {
+      const critical = ['idPath', 'amount', 'currency', 'status'].includes(field)
+      if (!critical) continue
       const other = seenPaths.get(path)
       if (other) add(k, field, 'DUPLICATE_CRITICAL_MAPPING')
       else seenPaths.set(path, field)
@@ -111,12 +158,13 @@ export function validateMapping(
 
     if (map.amount && !MONEY_TYPES.includes(type)) add(k, 'amount', 'FIELD_NOT_ALLOWED_FOR_TYPE')
     if (map.amount && !map.currency) add(k, 'currency', 'CURRENCY_REQUIRED')
+    if (map.conversionValue && !map.currency) add(k, 'currency', 'CURRENCY_REQUIRED')
     if (map.currency && 'fixed' in map.currency && !normalizeCurrency(map.currency.fixed))
       add(k, 'currency', 'INVALID_CURRENCY')
     if (map.status && !STATUS_TYPES.includes(type)) add(k, 'status', 'FIELD_NOT_ALLOWED_FOR_TYPE')
     if ((map.confirmed || map.refund) && type !== 'payment')
       add(k, map.confirmed ? 'confirmed' : 'refund', 'FIELD_NOT_ALLOWED_FOR_TYPE')
-    for (const field of AD_FIELDS)
+    for (const field of MARKETING_FIELDS)
       if (map[field] && type !== 'marketing_performance')
         add(k, field, 'FIELD_NOT_ALLOWED_FOR_TYPE')
     if (type === 'marketing_performance') {
@@ -159,17 +207,30 @@ export function validateMapping(
       else if (ids.has(item.id)) problems.push('DUPLICATE_EXTERNAL_ID')
       else ids.add(item.id)
       const invalid = (item.payload['invalid'] as string[] | undefined) ?? []
-      if (invalid.includes('amount')) problems.push('INVALID_AMOUNT_TYPE')
+      if (invalid.includes('amount_minor')) problems.push('INVALID_AMOUNT_TYPE')
+      if (invalid.includes('conversion_value_minor')) problems.push('INVALID_CONVERSION_VALUE')
       if (invalid.includes('currency_missing')) problems.push('CURRENCY_MISSING')
       if (invalid.includes('currency')) problems.push('INVALID_CURRENCY')
       if (invalid.includes('created_at') || invalid.includes('updated_at'))
         problems.push('UNPARSEABLE_TIMESTAMP')
-      if (invalid.includes('impressions') || invalid.includes('clicks'))
+      if (
+        COUNTER_FIELDS.some((field) => {
+          const key =
+            field === 'activeUsers'
+              ? 'active_users'
+              : field === 'engagedSessions'
+                ? 'engaged_sessions'
+                : field === 'addToCarts'
+                  ? 'add_to_carts'
+                  : field
+          return invalid.includes(key)
+        })
+      )
         problems.push('INVALID_COUNTER')
       if (
         type === 'payment' &&
         item.payload['amount_minor'] === undefined &&
-        !invalid.includes('amount')
+        !invalid.includes('amount_minor')
       )
         problems.push('AMOUNT_MISSING')
       const nativeStatus =
@@ -197,8 +258,9 @@ export function validateMapping(
       MISSING_EXTERNAL_ID: 'idPath',
       DUPLICATE_EXTERNAL_ID: 'idPath',
       INVALID_AMOUNT_TYPE: 'amount',
+      INVALID_CONVERSION_VALUE: 'conversionValue',
       AMOUNT_MISSING: 'amount',
-      INVALID_COUNTER: 'impressions',
+      INVALID_COUNTER: 'analytics',
       CURRENCY_MISSING: 'currency',
       INVALID_CURRENCY: 'currency',
       UNPARSEABLE_TIMESTAMP: resource.createdAtPath ? 'createdAtPath' : 'updatedAtPath',
@@ -242,6 +304,7 @@ export function requiredFieldsFor(
     const map = fieldMaps[resource.key] ?? {}
     const fields = [
       map.amount ? 'amount_minor' : null,
+      map.conversionValue ? 'conversion_value_minor' : null,
       map.currency && 'path' in map.currency ? 'currency' : null,
       map.status ? 'status' : null,
     ].filter((f): f is string => f !== null)

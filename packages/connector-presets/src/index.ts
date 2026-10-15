@@ -1,6 +1,7 @@
 import { catalogSummary } from './compile'
 import { GLOBAL_PRESETS } from './global'
 import { GLOBAL_INTEGRATOR_PRESETS, RU_INTEGRATOR_PRESETS } from './integrators'
+import { withGoogleAnalyticsInsights } from './google-analytics-insights'
 import { GOOGLE_ANALYTICS_SETUP_NOTES } from './google-analytics'
 import { DEPLOYABLE_REQUIRED_PRESETS } from './required-runtime'
 import { RU_PRESETS } from './ru'
@@ -10,11 +11,14 @@ export * from './types'
 export * from './compile'
 export * from './oauth-context'
 export * from './google-analytics'
+export * from './google-analytics-insights'
 export * from './required-integrations'
 export * from './required-runtime'
 
 const globalPresets = GLOBAL_PRESETS.map((preset) =>
-  preset.id === 'google-analytics' ? { ...preset, notes: GOOGLE_ANALYTICS_SETUP_NOTES } : preset,
+  preset.id === 'google-analytics'
+    ? withGoogleAnalyticsInsights({ ...preset, notes: GOOGLE_ANALYTICS_SETUP_NOTES })
+    : preset,
 )
 
 /** The full catalog, in display order. */

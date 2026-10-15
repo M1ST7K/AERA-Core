@@ -31,14 +31,23 @@ export type CanonicalRecord = {
     referrer?: string
     analyticsClientId?: string
     eventType?: string
+    eventCount?: number
     periodStart?: string
     periodEnd?: string
     campaignId?: string
     campaignName?: string
     adGroupId?: string
     adId?: string
+    audienceType?: 'new' | 'returning'
     impressions?: number
     clicks?: number
+    sessions?: number
+    activeUsers?: number
+    engagedSessions?: number
+    views?: number
+    addToCarts?: number
+    checkouts?: number
+    transactions?: number
     /** Marketing facts: advertising cost (never revenue; ADR-018). */
     spend?: Money
     conversions?: number
