@@ -305,11 +305,11 @@ function PresetForm({
   const workspaceIdRef = useRef(workspace.id)
 
   useEffect(() => {
-    workspaceIdRef.current = workspace.id
-    setDiscovery(null)
-    setPropertyError(null)
-    setErrors({})
-    setBusy(false)
+    const activeWorkspaceId = workspace.id
+    workspaceIdRef.current = activeWorkspaceId
+    return () => {
+      if (workspaceIdRef.current === activeWorkspaceId) workspaceIdRef.current = ''
+    }
   }, [workspace.id])
 
   const oauthValues = () =>
@@ -375,7 +375,10 @@ function PresetForm({
 
   const selectGoogleAnalytics = async (propertyId: string) => {
     if (!discovery) return
-    if (discovery.workspaceId !== workspace.id || workspaceIdRef.current !== discovery.workspaceId) {
+    if (
+      discovery.workspaceId !== workspace.id ||
+      workspaceIdRef.current !== discovery.workspaceId
+    ) {
       setDiscovery(null)
       setPropertyError(null)
       setErrors({ _: 'presets.googleAnalytics.workspaceChanged' })
@@ -436,7 +439,9 @@ function PresetForm({
           <strong>{t('presets.integrator.reason')}:</strong> {preset.instructions.reason}
         </p>
       )}
-      {googleAnalytics && <p className="aera-muted note">{t('presets.googleAnalytics.description')}</p>}
+      {googleAnalytics && (
+        <p className="aera-muted note">{t('presets.googleAnalytics.description')}</p>
+      )}
       {errors['_'] && (
         <div className="form-error" role="alert">
           {t(errors['_'])}
@@ -519,7 +524,7 @@ function PresetForm({
   )
 }
 
-export function PresetPicker({
+function WorkspacePresetPicker({
   onActivated,
   onClose,
 }: {
@@ -539,4 +544,12 @@ export function PresetPicker({
       />
     )
   return <PresetList onPick={setPreset} />
+}
+
+export function PresetPicker(props: {
+  onActivated: (result: ActivatedSourceDto) => void
+  onClose: () => void
+}) {
+  const { workspace } = useWorkspace()
+  return <WorkspacePresetPicker key={workspace.id} {...props} />
 }
