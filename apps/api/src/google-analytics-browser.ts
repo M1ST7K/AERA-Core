@@ -50,6 +50,7 @@ export type GoogleAnalyticsOAuthTrace = {
   phase: 'callback' | 'poll' | 'discovery'
   outcome: 'accepted' | 'denied' | 'rate_limited' | 'ready' | 'retryable' | 'error'
   workspaceId?: string
+  errorCode?: string
 }
 
 /**
@@ -91,7 +92,7 @@ export type GoogleAnalyticsBrowserDeps = {
   runtime: IntegrationRuntime
   oauth?: OAuthRuntimeConfig | undefined
   now?: () => Date
-  /** Receives only coarse phases/outcomes; never code, state, nonce, tokens or user id. */
+  /** Receives only safe coarse phases/outcomes and error codes; never code, state, nonce, tokens or user id. */
   trace?: (event: GoogleAnalyticsOAuthTrace) => void
 }
 
@@ -238,7 +239,7 @@ export function registerGoogleAnalyticsBrowserRoutes(
             { kind: 'error', workspaceId, userId, errorCode, expiresAt: callback.expiresAt },
             now(),
           )
-          deps.trace?.({ phase: 'discovery', outcome: 'error', workspaceId })
+          deps.trace?.({ phase: 'discovery', outcome: 'error', workspaceId, errorCode })
           return
         }
         const discovery = (await response.json()) as GoogleAnalyticsDiscoveryDto
