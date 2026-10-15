@@ -218,8 +218,8 @@ export function registerGoogleAnalyticsBrowserRoutes(
       }),
     )
       .then(async (response) => {
-        // These failures happen before the one-time Google code is exchanged, so restore the raw
-        // callback record and let a later authenticated poll retry safely.
+        // Restore the browser callback for retryable failures. Before token exchange this retries
+        // the code; after exchange the discovery route resumes from its staged server-side exchange.
         if (
           response.status === 401 ||
           response.status === 408 ||
