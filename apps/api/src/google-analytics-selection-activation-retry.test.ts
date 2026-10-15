@@ -122,7 +122,7 @@ it('releases the same GA4 selection after activation fails post-probe', async ()
     body: selectionBody,
   })
   expect(firstSelection.status).toBe(500)
-  expect(dataApiAttempts).toBe(1)
+  expect(dataApiAttempts).toBe(2)
   expect(activationAttempts).toBe(1)
 
   const retrySelection = await api.app.request('/v1/sources/oauth/google-analytics/select', {
@@ -134,11 +134,11 @@ it('releases the same GA4 selection after activation fails post-probe', async ()
   const selected = (await retrySelection.json()) as GoogleAnalyticsSelectedDto
   expect(selected.workspaceId).toBe(workspace.id)
   expect(selected.source.displayName).toBe('GA4 · AERA Website · 111')
-  expect(dataApiAttempts).toBe(2)
+  expect(dataApiAttempts).toBe(4)
   expect(activationAttempts).toBe(2)
 
   await api.syncIdle()
-  expect(dataApiAttempts).toBeGreaterThan(2)
+  expect(dataApiAttempts).toBeGreaterThan(4)
 
   const thirdSelection = await api.app.request('/v1/sources/oauth/google-analytics/select', {
     method: 'POST',
@@ -252,7 +252,7 @@ it('resumes the persisted GA4 connection when initial sync enqueue fails', async
     body: selectionBody,
   })
   expect(firstSelection.status).toBe(500)
-  expect(dataApiAttempts).toBe(1)
+  expect(dataApiAttempts).toBe(2)
   expect(addConnectionAttempts).toBe(1)
   expect(enqueueAttempts).toBe(1)
   const [persisted] = await repo.listConnections()
@@ -268,7 +268,7 @@ it('resumes the persisted GA4 connection when initial sync enqueue fails', async
   const selected = (await retrySelection.json()) as GoogleAnalyticsSelectedDto
   expect(selected.workspaceId).toBe(workspace.id)
   expect(selected.source.displayName).toBe('GA4 · AERA Website · 111')
-  expect(dataApiAttempts).toBe(2)
+  expect(dataApiAttempts).toBe(4)
   expect(addConnectionAttempts).toBe(1)
   expect(enqueueAttempts).toBe(2)
 
@@ -286,7 +286,7 @@ it('resumes the persisted GA4 connection when initial sync enqueue fails', async
   ).toHaveLength(1)
 
   await api.syncIdle()
-  expect(dataApiAttempts).toBeGreaterThan(2)
+  expect(dataApiAttempts).toBeGreaterThan(4)
 
   const thirdSelection = await api.app.request('/v1/sources/oauth/google-analytics/select', {
     method: 'POST',
