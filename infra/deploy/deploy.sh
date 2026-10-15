@@ -6,13 +6,22 @@ COMPOSE_FILE="$ROOT/infra/docker/compose.yml"
 PUBLIC_HEALTH_URL=""
 WAIT_SECONDS="${AERA_DEPLOY_WAIT_SECONDS:-120}"
 LOCK_FILE="${AERA_DEPLOY_LOCK_FILE:-/tmp/aera-production-deploy.lock}"
+RUNTIME_ENV_FILE="${AERA_RUNTIME_ENV_FILE:-/home/aera-deploy/.config/aera/runtime.env}"
+RUNTIME_FILTERED_ENV_FILE=""
+RUNTIME_COMPOSE_FILE=""
 
 fail() {
   printf 'deploy: ERROR: %s\n' "$*" >&2
   exit 1
 }
 
-for command_name in git docker curl node flock; do
+cleanup_runtime_files() {
+  [[ -z "$RUNTIME_FILTERED_ENV_FILE" ]] || rm -f "$RUNTIME_FILTERED_ENV_FILE"
+  [[ -z "$RUNTIME_COMPOSE_FILE" ]] || rm -f "$RUNTIME_COMPOSE_FILE"
+}
+trap cleanup_runtime_files EXIT
+
+for command_name in git docker curl node flock grep mktemp stat; do
   command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"
 done
 
@@ -38,9 +47,56 @@ export AERA_BUILD_SHA="$sha"
 
 # Fail closed before any Docker mutation, migration or HTTP request.
 PUBLIC_HEALTH_URL="$(node "$ROOT/infra/isolation/isolation.mjs" "$ROOT")" || fail "dedicated infrastructure verification failed"
+
+prepare_runtime_oauth_env() {
+  [[ -f "$RUNTIME_ENV_FILE" ]] || {
+    printf 'deploy: runtime OAuth env not present; using base production env only\n'
+    return 0
+  }
+  [[ -r "$RUNTIME_ENV_FILE" ]] || fail "runtime OAuth env is not readable: $RUNTIME_ENV_FILE"
+  [[ "$(stat -c '%a' "$RUNTIME_ENV_FILE")" == "600" ]] ||
+    fail "runtime OAuth env must have mode 600: $RUNTIME_ENV_FILE"
+
+  local keys=(
+    AERA_OAUTH_STATE_SECRET
+    GOOGLE_ANALYTICS_CLIENT_ID
+    GOOGLE_ANALYTICS_CLIENT_SECRET
+    GOOGLE_ANALYTICS_REDIRECT_URI
+  )
+  local key count
+  for key in "${keys[@]}"; do
+    count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"
+    [[ "$count" == "1" ]] || fail "runtime OAuth env must contain exactly one $key"
+  done
+
+  RUNTIME_FILTERED_ENV_FILE="$(mktemp /tmp/aera-runtime-oauth.XXXXXX.env)"
+  chmod 600 "$RUNTIME_FILTERED_ENV_FILE"
+  for key in "${keys[@]}"; do
+    grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_FILTERED_ENV_FILE"
+  done
+
+  RUNTIME_COMPOSE_FILE="$(mktemp /tmp/aera-runtime-oauth.XXXXXX.yml)"
+  chmod 600 "$RUNTIME_COMPOSE_FILE"
+  cat >"$RUNTIME_COMPOSE_FILE" <<EOF
+services:
+  api:
+    env_file:
+      - $RUNTIME_FILTERED_ENV_FILE
+  worker:
+    env_file:
+      - $RUNTIME_FILTERED_ENV_FILE
+EOF
+  printf 'deploy: runtime OAuth env enabled from %s\n' "$RUNTIME_ENV_FILE"
+}
+prepare_runtime_oauth_env
+
 # Pin every call to the local daemon; never inherit a remote Docker context.
 docker() { command docker --host unix:///var/run/docker.sock "$@"; }
-compose() { docker compose --project-name aera-production --env-file /dev/null -f "$COMPOSE_FILE" "$@"; }
+compose() {
+  local args=(--project-name aera-production --env-file /dev/null -f "$COMPOSE_FILE")
+  [[ -z "$RUNTIME_COMPOSE_FILE" ]] || args+=(-f "$RUNTIME_COMPOSE_FILE")
+  docker compose "${args[@]}" "$@"
+}
 compose version >/dev/null
 [[ -f "$COMPOSE_FILE" ]] || fail "compose file not found: $COMPOSE_FILE"
 
