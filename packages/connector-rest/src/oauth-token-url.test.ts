@@ -53,11 +53,13 @@ describe('OAuth per-connection refresh endpoint', () => {
           status: 200,
           headers: {},
           body: { access_token: 'rotated-access', refresh_token: 'rotated-refresh', expires_in: 3600 },
+          bytes: 0,
+          durationMs: 0,
         }
       }
       expect(request.url.origin).toBe('https://www.zohoapis.eu')
       expect(request.headers.authorization).toBe('Bearer rotated-access')
-      return { status: 200, headers: {}, body: { data: [] } }
+      return { status: 200, headers: {}, body: { data: [] }, bytes: 0, durationMs: 0 }
     }
 
     const client = createRestClient({
@@ -103,7 +105,7 @@ describe('OAuth per-connection refresh endpoint', () => {
     }
     const transport: RestTransport = async () => {
       calls += 1
-      return { status: 500, headers: {}, body: null }
+      return { status: 500, headers: {}, body: null, bytes: 0, durationMs: 0 }
     }
     const client = createRestClient({
       config,
