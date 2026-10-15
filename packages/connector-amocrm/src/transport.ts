@@ -102,7 +102,7 @@ export function createAmoClient(options: {
 
   async function oauthToken(current: OAuthTokens, rejected?: string): Promise<string> {
     if (!oauth) {
-      if (rejected || Date.parse(current.expiresAt) <= options.now().getTime())
+      if (rejected || !current.expiresAt || Date.parse(current.expiresAt) <= options.now().getTime())
         throw new ConnectorError('AUTH_EXPIRED', 'amoCRM access token has expired')
       return current.accessToken
     }

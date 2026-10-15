@@ -34,9 +34,21 @@ export const OAUTH_FIELDS = {
   accessToken: 'accessToken',
   refreshToken: 'refreshToken',
   expiresAt: 'expiresAt',
+  lifecycle: 'oauthLifecycle',
 } as const
 
-export type OAuthTokens = { accessToken: string; refreshToken: string; expiresAt: string }
+/**
+ * Some providers issue only a long-lived access token. Missing `refreshToken` means reconnect is
+ * required after provider rejection; missing `expiresAt` means AERA must not invent an expiry.
+ */
+export type OAuthTokens = { accessToken: string; refreshToken?: string; expiresAt?: string }
+
+/** Mapping of provider-specific token-response fields to AERA's normalized token set. */
+export type OAuthTokenResponseMapping = {
+  accessTokenPath?: string
+  refreshTokenPath?: string | false
+  expiresInPath?: string | false
+}
 
 /**
  * Server-side OAuth application credentials. They come from server configuration only, never
@@ -88,6 +100,8 @@ export const OAUTH_REFRESH_MARGIN_MS = 5 * 60_000
 const MAX_TOKEN = 4_096
 // eslint-disable-next-line no-control-regex
 const UNSAFE = /[\u0000- \u007f]/
+const PATH_SEGMENT = /^[A-Za-z0-9_-]{1,128}$/
+const ACCESS_ONLY = 'access_only'
 
 export function isSafeToken(value: unknown): value is string {
   return (
@@ -98,49 +112,89 @@ export function isSafeToken(value: unknown): value is string {
   )
 }
 
-/** The token set stored for a connection, or null when the credentials are not OAuth ones. */
+/**
+ * The token set stored for a connection, or null when the credentials are not OAuth ones.
+ * Legacy/ordinary OAuth sets remain recognizable by refreshToken+expiresAt. Access-token-only
+ * OAuth is explicit via a server-written lifecycle marker so private integrations that happen to
+ * use an `accessToken` credential are never reclassified as OAuth.
+ */
 export function readOAuthTokens(credentials: ConnectorCredentials): OAuthTokens | null {
   const accessToken = credentials[OAUTH_FIELDS.accessToken]
   const refreshToken = credentials[OAUTH_FIELDS.refreshToken]
   const expiresAt = credentials[OAUTH_FIELDS.expiresAt]
-  if (!isSafeToken(accessToken) || !isSafeToken(refreshToken) || !expiresAt) return null
-  if (Number.isNaN(Date.parse(expiresAt))) return null
-  return { accessToken, refreshToken, expiresAt }
+  const accessOnly = credentials[OAUTH_FIELDS.lifecycle] === ACCESS_ONLY
+  if (!isSafeToken(accessToken)) return null
+  if (!accessOnly && (!isSafeToken(refreshToken) || !expiresAt || Number.isNaN(Date.parse(expiresAt))))
+    return null
+  if (refreshToken !== undefined && !isSafeToken(refreshToken)) return null
+  if (
+    expiresAt !== undefined &&
+    (typeof expiresAt !== 'string' || expiresAt.length > 64 || Number.isNaN(Date.parse(expiresAt)))
+  )
+    return null
+  return {
+    accessToken,
+    ...(refreshToken ? { refreshToken } : {}),
+    ...(expiresAt ? { expiresAt } : {}),
+  }
 }
 
 export function oauthCredentials(tokens: OAuthTokens): Record<string, string> {
+  const accessOnly = !tokens.refreshToken || !tokens.expiresAt
   return {
     [OAUTH_FIELDS.accessToken]: tokens.accessToken,
-    [OAUTH_FIELDS.refreshToken]: tokens.refreshToken,
-    [OAUTH_FIELDS.expiresAt]: tokens.expiresAt,
+    ...(tokens.refreshToken ? { [OAUTH_FIELDS.refreshToken]: tokens.refreshToken } : {}),
+    ...(tokens.expiresAt ? { [OAUTH_FIELDS.expiresAt]: tokens.expiresAt } : {}),
+    ...(accessOnly ? { [OAUTH_FIELDS.lifecycle]: ACCESS_ONLY } : {}),
   }
 }
 
 export function needsRefresh(tokens: OAuthTokens, now: Date, marginMs = OAUTH_REFRESH_MARGIN_MS) {
-  return Date.parse(tokens.expiresAt) - marginMs <= now.getTime()
+  return tokens.expiresAt ? Date.parse(tokens.expiresAt) - marginMs <= now.getTime() : false
+}
+
+function responsePath(body: unknown, path: string): unknown {
+  let current: unknown = body
+  for (const segment of path.split('.')) {
+    if (!PATH_SEGMENT.test(segment) || !current || typeof current !== 'object') return undefined
+    current = (current as Record<string, unknown>)[segment]
+  }
+  return current
 }
 
 /**
- * Reads a standard token response (`access_token`, `refresh_token`, `expires_in` seconds).
- * Anything malformed is a provider schema problem, never a partially stored token.
+ * Reads a token response. Standard OAuth names are defaults, while a preset may point to nested
+ * or differently named fields and may explicitly declare that refresh/expiry do not exist.
  */
 export function tokensFromResponse(
   body: unknown,
   now: Date,
   previousRefreshToken?: string,
+  mapping: OAuthTokenResponseMapping = {},
 ): OAuthTokens {
-  const record = (body ?? {}) as Record<string, unknown>
-  const accessToken = record['access_token']
-  // Providers that do not rotate may omit the refresh token on refresh.
-  const refreshToken = record['refresh_token'] ?? previousRefreshToken
-  const expiresIn = Number(record['expires_in'])
-  if (!isSafeToken(accessToken) || !isSafeToken(refreshToken))
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token response has no usable tokens')
+  const accessToken = responsePath(body, mapping.accessTokenPath ?? 'access_token')
+  const refreshPath = mapping.refreshTokenPath === undefined ? 'refresh_token' : mapping.refreshTokenPath
+  const refreshToken =
+    refreshPath === false ? undefined : responsePath(body, refreshPath) ?? previousRefreshToken
+
+  if (!isSafeToken(accessToken))
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token response has no usable access token')
+  if (refreshPath !== false && !isSafeToken(refreshToken))
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token response has no usable refresh token')
+
+  const expiryPath = mapping.expiresInPath === undefined ? 'expires_in' : mapping.expiresInPath
+  if (expiryPath === false)
+    return {
+      accessToken,
+      ...(refreshToken ? { refreshToken } : {}),
+    }
+
+  const expiresIn = Number(responsePath(body, expiryPath))
   const seconds =
     Number.isFinite(expiresIn) && expiresIn > 0 ? Math.min(expiresIn, 31_536_000) : 3_600
   return {
     accessToken,
-    refreshToken,
+    ...(refreshToken ? { refreshToken } : {}),
     expiresAt: new Date(now.getTime() + seconds * 1_000).toISOString(),
   }
 }
@@ -158,6 +212,8 @@ const inflight = new Map<string, Promise<OAuthTokens>>()
  *   vault does not hold.
  * - Without a credential store nothing can be persisted, so an expired token is reported as
  *   AUTH_EXPIRED instead of being refreshed (a rotation would lose the only valid refresh token).
+ * - A provider that issued no refresh token stays usable while its access token is accepted;
+ *   after expiry/rejection the customer must reconnect.
  *
  * `rejected` is the access token a provider just answered 401 for: it forces one refresh
  * unless the store already holds a different token.
@@ -185,6 +241,8 @@ export async function usableOAuthTokens(input: {
     const stored = await store.load()
     const latest = readOAuthTokens(stored) ?? input.current
     if (!stale(latest)) return latest
+    if (!latest.refreshToken)
+      throw new ConnectorError('AUTH_EXPIRED', 'The access token is no longer usable; reconnect')
     let rotated: OAuthTokens
     try {
       rotated = await input.refresh(latest.refreshToken)

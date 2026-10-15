@@ -7,6 +7,7 @@ import type { Preset } from './types'
 
 export * from './types'
 export * from './compile'
+export * from './oauth-context'
 export * from './google-analytics'
 export * from './required-integrations'
 export * from './required-runtime'

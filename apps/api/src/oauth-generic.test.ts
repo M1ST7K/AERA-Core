@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest'
+import type { OAuthPresetConfig } from '@aera/connector-presets'
+import type { OAuthClientConfig } from '@aera/connector-sdk'
+import {
+  buildAuthorizationCodeRequest,
+  oauthCallbackCodeParam,
+  oauthCallbackValues,
+  oauthTokenResponseValues,
+  oauthTokensFromPresetResponse,
+} from './oauth-generic'
+
+const client: OAuthClientConfig = {
+  clientId: 'app-123',
+  clientSecret: 'secret-456',
+  redirectUri: 'https://aera.example/oauth/callback',
+  tokenUrl: 'https://business-api.tiktok.com/open_api/v1.3/oauth2/access_token/',
+  tokenRequest: 'form',
+}
+
+const oauth: OAuthPresetConfig = {
+  client: 'tiktok_ads',
+  callback: {
+    codeParam: 'auth_code',
+    values: { companyId: 'realmId' },
+  },
+  tokenRequest: {
+    codeParam: 'auth_code',
+    clientIdParam: 'app_id',
+    clientSecretParam: 'secret',
+    grantTypeParam: false,
+    redirectUriParam: false,
+  },
+  tokenResponse: {
+    accessTokenPath: 'data.access_token',
+    refreshTokenPath: false,
+    expiresInPath: false,
+    values: { apiBaseUrl: 'data.api_domain' },
+  },
+}
+
+describe('generic OAuth provider variations', () => {
+  it('uses provider-specific callback fields without exposing them as customer values', () => {
+    expect(oauthCallbackCodeParam(oauth)).toBe('auth_code')
+    expect(oauthCallbackValues(oauth, { realmId: '934145738291' })).toEqual({
+      companyId: '934145738291',
+    })
+  })
+
+  it('builds a provider-specific authorization-code exchange', () => {
+    expect(buildAuthorizationCodeRequest(client, oauth, 'one-time-code')).toEqual({
+      params: {
+        auth_code: 'one-time-code',
+        app_id: 'app-123',
+        secret: 'secret-456',
+      },
+      headers: {},
+    })
+  })
+
+  it('normalizes nested non-refreshable tokens and response context', () => {
+    const body = {
+      data: {
+        access_token: 'advertiser-token',
+        api_domain: 'https://tenant.example.com',
+      },
+    }
+    expect(oauthTokensFromPresetResponse(oauth, body, new Date('2026-10-15T10:00:00Z'))).toEqual({
+      accessToken: 'advertiser-token',
+    })
+    expect(oauthTokenResponseValues(oauth, body)).toEqual({
+      apiBaseUrl: 'https://tenant.example.com',
+    })
+  })
+})

@@ -85,6 +85,41 @@ export type NativePreset = PresetBase & {
   entityTypes?: GenericEntityType[]
 }
 
+/** Declarative differences of an OAuth provider from the ordinary authorization-code flow. */
+export type OAuthPresetConfig = {
+  client: string
+  paramName?: string
+  scheme?: 'OAuth'
+  /** Values returned by the browser callback. They are server context, never customer input. */
+  callback?: {
+    /** Query/body field carrying the authorization code; `code` by default. */
+    codeParam?: string
+    /** Preset value key → callback field name (for example `companyId: realmId`). */
+    values?: Readonly<Record<string, string>>
+  }
+  /** Parameter names used by the provider's authorization-code token exchange. */
+  tokenRequest?: {
+    codeParam?: string
+    clientIdParam?: string
+    clientSecretParam?: string
+    /** `false` omits the field; otherwise defaults to `grant_type`. */
+    grantTypeParam?: string | false
+    /** `false` omits the field; otherwise defaults to `redirect_uri`. */
+    redirectUriParam?: string | false
+  }
+  /** Paths inside the token response and values that must feed the REST preset. */
+  tokenResponse?: {
+    /** Defaults to `access_token`; dotted paths are supported. */
+    accessTokenPath?: string
+    /** Defaults to `refresh_token`; `false` means the provider has no refresh token. */
+    refreshTokenPath?: string | false
+    /** Defaults to `expires_in`; `false` means the access token has no declared expiry. */
+    expiresInPath?: string | false
+    /** Preset value key → token-response path (for example `apiBaseUrl: instance_url`). */
+    values?: Readonly<Record<string, string>>
+  }
+}
+
 export type ApiPreset = PresetBase & {
   method: 'api'
   build: (values: FieldValues) => RestTemplate
@@ -95,7 +130,7 @@ export type ApiPreset = PresetBase & {
    * not asked for in this mode. A preset with `oauth` and no secret field is OAuth-only: its
    * template already uses the `oauth2` auth kind and it cannot be connected with a key.
    */
-  oauth?: { client: string; paramName?: string; scheme?: 'OAuth' }
+  oauth?: OAuthPresetConfig
   /**
    * Values read from the system with the customer's credentials before building, for ids the
    * customer cannot easily find (e.g. the organization URI). One authenticated GET.
