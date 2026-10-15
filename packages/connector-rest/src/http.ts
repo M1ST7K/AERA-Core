@@ -181,6 +181,31 @@ function once(
 }
 
 /**
+ * Google Analytics Data API omits `rows` when a successful runReport has no matching rows.
+ * Normalize only that exact official response shape; every other provider remains fail-closed.
+ */
+export function normalizeProviderJson(url: URL, body: unknown): unknown {
+  if (
+    url.hostname !== 'analyticsdata.googleapis.com' ||
+    !/^\/v1beta\/properties\/[1-9]\d*:runReport$/.test(url.pathname) ||
+    !body ||
+    typeof body !== 'object' ||
+    Array.isArray(body)
+  )
+    return body
+
+  const report = body as Record<string, unknown>
+  const rowCount = report['rowCount']
+  if (
+    report['kind'] === 'analyticsData#runReport' &&
+    !Object.hasOwn(report, 'rows') &&
+    (rowCount === undefined || rowCount === 0)
+  )
+    return { ...report, rows: [] }
+  return body
+}
+
+/**
  * GET (or POST to a list endpoint) a JSON document from a user-configured endpoint. Redirects are
  * followed only within the same origin (so credentials never travel to another host), at most
  * three times, and never for POST.
@@ -211,7 +236,7 @@ export async function safeGetJson(input: SafeRequest): Promise<JsonResponse> {
       body = text.length === 0 ? null : text
     } else if (response.status >= 200 && response.status < 300) {
       try {
-        body = text.length === 0 ? null : JSON.parse(text)
+        body = text.length === 0 ? null : normalizeProviderJson(url, JSON.parse(text))
       } catch {
         throw new RestHttpError('INVALID_JSON')
       }
