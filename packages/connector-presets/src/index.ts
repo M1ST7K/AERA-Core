@@ -1,7 +1,6 @@
 import { catalogSummary } from './compile'
 import { GLOBAL_PRESETS } from './global'
 import { GLOBAL_INTEGRATOR_PRESETS, RU_INTEGRATOR_PRESETS } from './integrators'
-import { GOOGLE_ANALYTICS_SETUP_NOTES } from './google-analytics'
 import { DEPLOYABLE_REQUIRED_PRESETS } from './required-runtime'
 import { RU_PRESETS } from './ru'
 import type { Preset } from './types'
@@ -13,16 +12,12 @@ export * from './google-analytics'
 export * from './required-integrations'
 export * from './required-runtime'
 
-const globalPresets = GLOBAL_PRESETS.map((preset) =>
-  preset.id === 'google-analytics' ? { ...preset, notes: GOOGLE_ANALYTICS_SETUP_NOTES } : preset,
-)
-
 /** The full catalog, in display order. */
 export const PRESETS: readonly Preset[] = [
   ...RU_PRESETS,
   ...DEPLOYABLE_REQUIRED_PRESETS,
   ...RU_INTEGRATOR_PRESETS,
-  ...globalPresets,
+  ...GLOBAL_PRESETS,
   ...GLOBAL_INTEGRATOR_PRESETS,
 ]
 
@@ -34,12 +29,5 @@ export function presetById(id: string): Preset | undefined {
 
 /** JSON-serializable summary rendered by the website (docs/integrations/catalog.json). */
 export function presetCatalog() {
-  return {
-    version: 1,
-    presets: catalogSummary(PRESETS).map((preset) =>
-      preset.id === 'google-analytics'
-        ? { ...preset, notes: GOOGLE_ANALYTICS_SETUP_NOTES }
-        : preset,
-    ),
-  }
+  return { version: 1, presets: catalogSummary(PRESETS) }
 }
