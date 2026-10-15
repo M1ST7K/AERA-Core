@@ -104,6 +104,12 @@ export type RestPagination =
       sizeParam?: string
       in?: 'body'
     }
+  | {
+      /** Provider returns the exact URL/URI for the next page (Salesforce, OData/Dataverse). */
+      kind: 'next_url'
+      /** Response field containing the next URL; missing/empty means the last page. */
+      nextUrlPath: string
+    }
 
 export type RestResource = {
   /** Stable provider entity type of the records, e.g. `orders`. Immutable after activation. */
@@ -495,6 +501,13 @@ function parsePagination(raw: unknown, prefix: string, errors: ConfigErrors): Re
         ...location,
       }
     }
+    case 'next_url': {
+      if (raw['in'] !== undefined) return fail('in')
+      const nextUrlPath = str(raw['nextUrlPath'], 256)
+      if (!nextUrlPath || !isValidPath(nextUrlPath))
+        return fail('nextUrlPath', nextUrlPath ? 'INVALID_PATH' : 'REQUIRED')
+      return { kind: 'next_url', nextUrlPath }
+    }
     default:
       return fail('kind', 'UNSUPPORTED')
   }
@@ -578,6 +591,8 @@ export function parseResource(
   }
   if (pagination.kind !== 'none' && 'in' in pagination && method !== 'POST')
     errors[`${prefix}.pagination.in`] = 'INVALID'
+  if (pagination.kind === 'next_url' && method !== 'GET')
+    errors[`${prefix}.pagination.kind`] = 'GET_REQUIRED'
   const dateFormat = raw['dateFormat']
   if (dateFormat !== undefined && !DATE_FORMATS.includes(dateFormat as DateFormat))
     errors[`${prefix}.dateFormat`] = 'UNSUPPORTED'
