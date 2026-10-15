@@ -129,7 +129,7 @@ export type WebSessionEntity = EntityBase & {
 
 /**
  * One marketing reporting row or discrete campaign event. Advertising APIs usually fill the
- * numeric fields; email/messaging platforms may instead set `eventType` (open, click, unsubscribe…).
+ * numeric fields; analytics APIs may add acquisition, engagement and funnel aggregates.
  */
 export type MarketingPerformanceEntity = EntityBase & {
   type: 'marketing_performance'
@@ -140,12 +140,19 @@ export type MarketingPerformanceEntity = EntityBase & {
   campaignName?: string
   adGroupId?: string
   adId?: string
+  landingPage?: string
   impressions?: number
   clicks?: number
+  sessions?: number
+  activeUsers?: number
+  engagedSessions?: number
+  views?: number
+  addToCarts?: number
+  checkouts?: number
   spend?: Money
   conversions?: number
   conversionValue?: Money
-  /** UTM values the campaign's links carry, when the customer declares them (ADR-018). */
+  /** UTM/acquisition values associated with this reporting row. */
   utm?: Partial<Record<'source' | 'medium' | 'campaign', string>>
 }
 
