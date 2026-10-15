@@ -30,8 +30,17 @@ const FIELD_KEYS = new Set([
   'crossReferences',
   'campaignId',
   'campaignName',
+  'landingPage',
   'impressions',
   'clicks',
+  'sessions',
+  'activeUsers',
+  'engagedSessions',
+  'views',
+  'addToCarts',
+  'checkouts',
+  'conversions',
+  'conversionValue',
   'utm',
 ])
 
@@ -56,13 +65,21 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
     if (!path) errors[`${prefix}.${field}`] = 'INVALID'
     return path
   }
-  if (raw['amount'] !== undefined) {
-    const a = raw['amount']
-    const path = pathOf(a, 'amount')
-    const unit = isRecord(a) ? a['unit'] : undefined
+  const moneyRule = (rawRule: unknown, field: 'amount' | 'conversionValue') => {
+    const path = pathOf(rawRule, field)
+    const unit = isRecord(rawRule) ? rawRule['unit'] : undefined
     if (unit !== 'major' && unit !== 'minor' && unit !== 'micro')
-      errors[`${prefix}.amount.unit`] = 'INVALID'
-    else if (path) map.amount = { path, unit }
+      errors[`${prefix}.${field}.unit`] = 'INVALID'
+    else if (path) return { path, unit }
+    return undefined
+  }
+  if (raw['amount'] !== undefined) {
+    const parsed = moneyRule(raw['amount'], 'amount')
+    if (parsed) map.amount = parsed
+  }
+  if (raw['conversionValue'] !== undefined) {
+    const parsed = moneyRule(raw['conversionValue'], 'conversionValue')
+    if (parsed) map.conversionValue = parsed
   }
   if (raw['currency'] !== undefined) {
     const c = raw['currency']
@@ -73,7 +90,21 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
       if (path) map.currency = { path }
     }
   }
-  for (const field of ['status', 'label', 'campaignName', 'impressions', 'clicks'] as const)
+  for (const field of [
+    'status',
+    'label',
+    'campaignName',
+    'landingPage',
+    'impressions',
+    'clicks',
+    'sessions',
+    'activeUsers',
+    'engagedSessions',
+    'views',
+    'addToCarts',
+    'checkouts',
+    'conversions',
+  ] as const)
     if (raw[field] !== undefined) {
       const path = pathOf(raw[field], field)
       if (path) map[field] = { path }
