@@ -48,9 +48,16 @@ export const REST_CONNECTOR_VERSION = '1.0.0'
 export const MAX_PAGES_PER_BATCH = 20
 export const MAX_RECORDS_PER_RESOURCE_SCAN = 10_000
 const MAX_WATERMARK_IDS = 200
+const MAX_PROVIDER_NEXT_URL = 8_192
 
 type Watermark = { at: string; ids: string[] }
-type PageState = { page?: number; offset?: number; cursor?: string; day?: string }
+type PageState = {
+  page?: number
+  offset?: number
+  cursor?: string
+  nextUrl?: string
+  day?: string
+}
 
 type ScanState = {
   v: 1
@@ -218,6 +225,26 @@ export function syncWindow(resource: RestResource, since: string | undefined, no
   return { since: from, now: now.toISOString() }
 }
 
+/**
+ * Provider-driven paging URLs are untrusted response data. Resolve relative URLs against the
+ * configured provider and reject anything that could move credentials to another origin.
+ */
+export function providerNextUrl(baseUrl: string, raw: unknown): URL | null {
+  if (raw === undefined || raw === null || raw === '') return null
+  if (typeof raw !== 'string' || raw.length > MAX_PROVIDER_NEXT_URL)
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Provider returned an invalid next-page URL')
+  const base = new URL(baseUrl)
+  let url: URL
+  try {
+    url = new URL(raw, base)
+  } catch {
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Provider returned an invalid next-page URL')
+  }
+  if (url.origin !== base.origin || url.username || url.password || url.hash)
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Provider next-page URL left its API origin')
+  return url
+}
+
 export function createRestClient(options: RestConnectorOptions) {
   const policy = options.policy ?? DEFAULT_EGRESS_POLICY
   const { config } = options
@@ -376,19 +403,28 @@ export function createRestClient(options: RestConnectorOptions) {
       rendered.since = formatInstant(at, format)
       rendered.now = formatInstant(at, format)
     }
-    const url = resourceUrl(config, resource, {
-      ...(auth.kind === 'path_secret' ? { pathSecret: credentials['token'] ?? '' } : {}),
-      window: rendered,
-    })
     const p = resource.pagination
+    const nextPage = p.kind === 'next_url' && page?.nextUrl ? providerNextUrl(config.baseUrl, page.nextUrl) : null
+    const followingProviderLink = nextPage !== null
+    const url =
+      nextPage ??
+      resourceUrl(config, resource, {
+        ...(auth.kind === 'path_secret' ? { pathSecret: credentials['token'] ?? '' } : {}),
+        window: rendered,
+      })
     const size = resource.pageSize
     const paging: Record<string, string | number | undefined> = { limit: size }
     if (p.kind === 'page') paging['page'] = page?.page ?? p.firstPage
     else if (p.kind === 'offset') paging['offset'] = page?.offset ?? p.firstOffset ?? 0
     else if (p.kind === 'cursor') paging['cursor'] = page?.cursor ?? p.firstCursor
-    const inQuery = p.kind !== 'none' && !('in' in p && p.in === 'body')
-    // The sync window is set first so a cursor sharing its parameter name takes precedence.
-    if ((window.since || resource.window === 'daily') && resource.updatedSinceParam)
+    const inQuery =
+      !followingProviderLink && p.kind !== 'none' && p.kind !== 'next_url' && !('in' in p && p.in === 'body')
+    // Initial request gets the sync window. Provider next-links already contain their complete query.
+    if (
+      !followingProviderLink &&
+      (window.since || resource.window === 'daily') &&
+      resource.updatedSinceParam
+    )
       url.searchParams.set(resource.updatedSinceParam, rendered.since)
     if (inQuery) {
       if (p.kind === 'page') {
@@ -517,6 +553,12 @@ export function createRestClient(options: RestConnectorOptions) {
         fetched.length > 0
       )
         next = { cursor }
+    } else if (p.kind === 'next_url') {
+      const nextUrl = providerNextUrl(config.baseUrl, readPath(response.body, p.nextUrlPath))
+      if (nextUrl) {
+        const normalized = nextUrl.toString()
+        if (normalized !== page?.nextUrl) next = { nextUrl: normalized }
+      }
     }
     if (day) {
       if (next) next = { ...next, day }
