@@ -28,9 +28,12 @@ const FIELD_KEYS = new Set([
   'confirmed',
   'refund',
   'crossReferences',
+  'eventType',
+  'eventCount',
   'campaignId',
   'campaignName',
   'landingPage',
+  'audienceType',
   'impressions',
   'clicks',
   'sessions',
@@ -39,6 +42,7 @@ const FIELD_KEYS = new Set([
   'views',
   'addToCarts',
   'checkouts',
+  'transactions',
   'conversions',
   'conversionValue',
   'utm',
@@ -93,8 +97,11 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
   for (const field of [
     'status',
     'label',
+    'eventType',
+    'eventCount',
     'campaignName',
     'landingPage',
+    'audienceType',
     'impressions',
     'clicks',
     'sessions',
@@ -103,6 +110,7 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
     'views',
     'addToCarts',
     'checkouts',
+    'transactions',
     'conversions',
   ] as const)
     if (raw[field] !== undefined) {
@@ -155,7 +163,13 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
       const parsed: NonNullable<EntityFieldMap['utm']> = {}
       for (const [key, rule] of Object.entries(utm)) {
         const value = pathOrFixed(rule)
-        if (key !== 'source' && key !== 'medium' && key !== 'campaign')
+        if (
+          key !== 'source' &&
+          key !== 'medium' &&
+          key !== 'campaign' &&
+          key !== 'content' &&
+          key !== 'term'
+        )
           errors[`${prefix}.utm.${key}`] = 'UNKNOWN_FIELD'
         else if (!value) errors[`${prefix}.utm.${key}`] = 'INVALID'
         else parsed[key] = value
