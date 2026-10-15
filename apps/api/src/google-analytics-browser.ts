@@ -113,7 +113,7 @@ async function assertWorkspaceAccess(
     throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
 }
 
-const successHtml = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>AERA — Google Analytics</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#0b0d10;color:#f5f7fa;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:32px;text-align:center"><h1>Доступ Google подтверждён</h1><p>Вернитесь в AERA и выберите ресурс Google Analytics. Это окно можно закрыть.</p></main></body></html>`
+const successHtml = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>AERA — Google Analytics</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#0b0d10;color:#f5f7fa;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:32px;text-align:center"><h1>Доступ Google подтверждён</h1><p>Возвращаемся в AERA, чтобы выбрать ресурс Google Analytics.</p></main><script>try{if(window.opener&&!window.opener.closed)window.opener.focus()}catch{}setTimeout(()=>window.close(),150)</script></body></html>`
 const errorHtml = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>AERA — Google Analytics</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#0b0d10;color:#f5f7fa;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:32px;text-align:center"><h1>Подключение не завершено</h1><p>Вернитесь в AERA и повторите подключение.</p></main></body></html>`
 
 /** Registers ADR-019 public callback + authenticated polling bridge. */
@@ -183,10 +183,14 @@ export function registerGoogleAnalyticsBrowserRoutes(
     if (!record) return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
     if (record.userId !== userId || record.workspaceId !== workspaceId)
       throw new HttpError(404, 'OAUTH_CALLBACK_NOT_FOUND', 'errors.notFound')
-    if (record.kind === 'ready')
+    if (record.kind === 'ready') {
+      deps.trace?.({ phase: 'poll', outcome: 'ready', workspaceId })
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'ready', discovery: record.discovery })
-    if (record.kind === 'error')
+    }
+    if (record.kind === 'error') {
+      deps.trace?.({ phase: 'poll', outcome: 'error', workspaceId, errorCode: record.errorCode })
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'error', code: record.errorCode })
+    }
     if (record.kind === 'processing')
       return c.json<GoogleAnalyticsOAuthStatusDto>({ status: 'pending' })
 
