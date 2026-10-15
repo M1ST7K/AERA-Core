@@ -10,10 +10,12 @@ import {
 } from '@aera/connector-amocrm'
 import {
   compileOAuthPreset,
+  compileOAuthPresetWithContext,
   CONNECTION_CATEGORY,
   PresetError,
   presetById,
   type ApiPreset,
+  type OAuthPresetConfig,
 } from '@aera/connector-presets'
 import {
   DraftError,
@@ -25,7 +27,6 @@ import {
 import {
   isConnectorError,
   oauthCredentials,
-  tokenRequestAuth,
   tokensFromResponse,
   type OAuthClientConfig,
   type OAuthTokens,
@@ -57,6 +58,13 @@ import type { Context, Hono } from 'hono'
 import { createAmoSource, type AmoRouteDeps } from './amocrm'
 import { listGoogleAnalyticsProperties } from './google-analytics'
 import { HttpError, jsonObject, type Env } from './http'
+import {
+  buildAuthorizationCodeRequest,
+  oauthCallbackCodeParam,
+  oauthCallbackValues,
+  oauthTokenResponseValues,
+  oauthTokensFromPresetResponse,
+} from './oauth-generic'
 import { RateLimiter } from './rate-limit'
 import { activateRestSource, assertDraftValid, type SourceRouteDeps } from './sources'
 
@@ -409,10 +417,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const userId = await deps.requireUser(c)
     if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const client = clientFor(GOOGLE_ANALYTICS_PROVIDER)
-    if (!client || !deps.oauth)
+    const preset = oauthPreset(GOOGLE_ANALYTICS_PROVIDER)
+    if (!client || !deps.oauth || !preset)
       throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
     const body = await jsonObject(c)
-    const code = bodyString(body, 'code', 1_024)
+    const code = bodyString(body, oauthCallbackCodeParam(preset.oauth), 1_024)
     const stateToken = bodyString(body, 'state')
     const nonce = bodyString(body, 'nonce', 64)
     if (!code || !stateToken || !nonce) throw invalidState()
@@ -426,11 +435,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     await authorizedWorkspace(deps, userId, state.w)
     if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
 
-    const tokens = await exchangeGenericTokens(deps, client, code)
+    const exchange = await exchangeGenericTokens(deps, client, code, preset.oauth)
     let properties: GoogleAnalyticsPropertyDto[]
     try {
       properties = await listGoogleAnalyticsProperties({
-        accessToken: tokens.accessToken,
+        accessToken: exchange.tokens.accessToken,
         policy: deps.restEgress,
         ...(deps.restTransport ? { transport: deps.restTransport } : {}),
       })
@@ -446,8 +455,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       {
         workspaceId: state.w,
         userId,
-        values: state.vals ?? {},
-        credentials: oauthCredentials(tokens),
+        values: { ...(state.vals ?? {}), ...exchange.values },
+        credentials: oauthCredentials(exchange.tokens),
         properties,
       },
       deps.now(),
@@ -508,7 +517,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (!client || !deps.oauth)
       throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
     const body = await jsonObject(c)
-    const code = bodyString(body, 'code', 1_024)
+    const preset = SPECIAL.has(provider) ? undefined : oauthPreset(provider)
+    const code = bodyString(body, oauthCallbackCodeParam(preset?.oauth), 1_024)
     const stateToken = bodyString(body, 'state')
     const nonce = bodyString(body, 'nonce', 64)
     if (!code || !stateToken || !nonce) throw invalidState()
@@ -531,7 +541,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
               bodyString(body, 'domain', 255),
               userId,
             )
-          : await completeGeneric(repo, deps, provider, client, code, state, userId)
+          : await completeGeneric(repo, deps, provider, client, code, state, body, userId)
     return c.json<OAuthCompletedDto>(
       {
         workspaceId: state.w,
@@ -583,25 +593,36 @@ async function exchangeGenericTokens(
   deps: OAuthRouteDeps,
   client: OAuthClientConfig,
   code: string,
-): Promise<OAuthTokens> {
+  oauth?: OAuthPresetConfig,
+): Promise<{ tokens: OAuthTokens; values: Record<string, string> }> {
   if (!client.tokenUrl) throw exchangeFailed()
-  const exchange = tokenRequestAuth(client, {
-    grant_type: 'authorization_code',
-    code,
-    redirect_uri: client.redirectUri,
-  })
+  const exchange = buildAuthorizationCodeRequest(client, oauth, code)
+  const url = new URL(client.tokenUrl)
+  const json = client.tokenRequest === 'json'
+  const form = client.tokenRequest === 'form'
+  if (!json && !form)
+    for (const [key, value] of Object.entries(exchange.params)) url.searchParams.set(key, value)
   try {
     const response = await (deps.restTransport ?? safeGetJson)({
-      url: new URL(client.tokenUrl),
-      method: 'POST',
-      contentType: 'form',
-      body: new URLSearchParams(exchange.params).toString(),
+      url,
+      ...(json
+        ? { method: 'POST' as const, body: JSON.stringify(exchange.params) }
+        : form
+          ? {
+              method: 'POST' as const,
+              contentType: 'form' as const,
+              body: new URLSearchParams(exchange.params).toString(),
+            }
+          : {}),
       headers: { accept: 'application/json', ...exchange.headers },
       policy: deps.restEgress,
       timeoutMs: 15_000,
     })
     if (response.status !== 200) throw exchangeFailed()
-    return tokensFromResponse(response.body, deps.now())
+    return {
+      tokens: oauthTokensFromPresetResponse(oauth, response.body, deps.now()),
+      values: oauthTokenResponseValues(oauth, response.body),
+    }
   } catch (error) {
     if (error instanceof HttpError || error instanceof RestHttpError || isConnectorError(error))
       throw exchangeFailed()
@@ -616,12 +637,13 @@ async function activateGenericPreset(
   credentials: Record<string, string>,
   values: Record<string, string>,
   actorId: string,
+  context: Record<string, string> = {},
 ): Promise<ActivatedSourceDto> {
   const preset = oauthPreset(provider)
   if (!preset) throw exchangeFailed()
   const compiled = (() => {
     try {
-      return compileOAuthPreset(preset, values)
+      return compileOAuthPresetWithContext(preset, values, context)
     } catch (error) {
       return sourceError(error)
     }
@@ -662,9 +684,9 @@ async function activateGenericPreset(
 }
 
 /**
- * Generic authorization-code exchange at the provider's fixed token endpoint (form POST), then
- * the catalog preset on `oauth2`, probed and activated like any REST source. The source's kind
- * follows its capabilities, so a spend-only ad platform is auxiliary.
+ * Generic authorization-code exchange at the provider's fixed token endpoint, then the catalog
+ * preset on `oauth2`, probed and activated like any REST source. Provider-specific callback and
+ * token-response values are server context and never become customer-controlled preset inputs.
  */
 async function completeGeneric(
   repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
@@ -673,16 +695,26 @@ async function completeGeneric(
   client: OAuthClientConfig,
   code: string,
   state: OAuthState,
+  callbackBody: Readonly<Record<string, unknown>>,
   actorId: string,
 ): Promise<ActivatedSourceDto> {
-  const tokens = await exchangeGenericTokens(deps, client, code)
+  const preset = oauthPreset(provider)
+  if (!preset) throw exchangeFailed()
+  let callbackValues: Record<string, string>
+  try {
+    callbackValues = oauthCallbackValues(preset.oauth, callbackBody)
+  } catch {
+    throw invalidState()
+  }
+  const exchange = await exchangeGenericTokens(deps, client, code, preset.oauth)
   return activateGenericPreset(
     repo,
     deps,
     provider,
-    oauthCredentials(tokens),
+    oauthCredentials(exchange.tokens),
     state.vals ?? {},
     actorId,
+    { ...callbackValues, ...exchange.values },
   )
 }
 
