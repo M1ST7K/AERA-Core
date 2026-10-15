@@ -234,41 +234,66 @@ export async function activateRestSource(
     category?: ConnectionCategory
     /** Vault payload written by a server flow (OAuth consent) instead of `secrets`. */
     credentials?: Record<string, string>
+    /** Stable server-only identity used by retryable activation flows to resume after persistence. */
+    connectionId?: string
   },
 ): Promise<ActivatedSourceDto> {
   const { draft, now } = { ...input, now: deps.now }
+  const connector = createRestConnector({
+    config: draft.config,
+    capabilities: draft.capabilities,
+    policy: deps.restEgress,
+    ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+    ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
+  })
+  const kind = connectionKindFor(draft.capabilities)
+  const accountDescriptor = new URL(draft.config.baseUrl).host
+  const category = input.category ?? 'custom_api'
   let connection: Connection
-  try {
-    connection = await deps.runtime.addConnection(repo, {
-      connector: createRestConnector({
-        config: draft.config,
-        capabilities: draft.capabilities,
-        policy: deps.restEgress,
-        ...(deps.restTransport ? { transport: deps.restTransport } : {}),
-        ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
-      }),
-      // A spend-only ad platform is auxiliary and never takes a business slot (ADR-018).
-      kind: connectionKindFor(draft.capabilities),
-      displayName: input.displayName,
-      accountDescriptor: new URL(draft.config.baseUrl).host,
-      category: input.category ?? 'custom_api',
-      credentials: input.credentials ?? secretsForVault(input.secrets),
-      actorId: input.actorId,
-      config: draft.config as unknown as Record<string, unknown>,
-      mapping: {
-        statusMaps: draft.statusMaps,
-        fieldMaps: draft.fieldMaps,
-        requiredFields: requiredFieldsFor(draft.config, draft.fieldMaps),
-      },
-      linkRules: input.links.map((l) => ({ ...l, method: 'exact_external_id' as const })),
-    })
-  } catch (error) {
-    if (error instanceof EntitlementError)
-      throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
-    throw error
+  const existing = input.connectionId ? await repo.getConnection(input.connectionId) : undefined
+  if (existing) {
+    const config = parseRestConfig(existing.config ?? {})
+    if (
+      existing.providerKey !== REST_CONNECTOR_KEY ||
+      existing.health.status === 'disconnected' ||
+      existing.kind !== kind ||
+      existing.displayName !== input.displayName ||
+      existing.accountDescriptor !== accountDescriptor ||
+      existing.category !== category ||
+      !config.ok ||
+      JSON.stringify(config.value) !== JSON.stringify(draft.config)
+    )
+      throw new Error('Retry activation connection does not match the persisted source')
+    connection = existing
+    deps.runtime.bindConnector(connection.id, connector)
+  } else {
+    try {
+      connection = await deps.runtime.addConnection(repo, {
+        connector,
+        // A spend-only ad platform is auxiliary and never takes a business slot (ADR-018).
+        kind,
+        displayName: input.displayName,
+        accountDescriptor,
+        category,
+        credentials: input.credentials ?? secretsForVault(input.secrets),
+        actorId: input.actorId,
+        ...(input.connectionId ? { id: input.connectionId } : {}),
+        config: draft.config as unknown as Record<string, unknown>,
+        mapping: {
+          statusMaps: draft.statusMaps,
+          fieldMaps: draft.fieldMaps,
+          requiredFields: requiredFieldsFor(draft.config, draft.fieldMaps),
+        },
+        linkRules: input.links.map((l) => ({ ...l, method: 'exact_external_id' as const })),
+      })
+    } catch (error) {
+      if (error instanceof EntitlementError)
+        throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
+      throw error
+    }
   }
   const { job } = await enqueueSyncJob(repo, {
-    id: `initial_${randomUUID()}`,
+    id: input.connectionId ? `initial_${connection.id}` : `initial_${randomUUID()}`,
     connectionId: connection.id,
     kind: 'initial',
     at: now().toISOString(),

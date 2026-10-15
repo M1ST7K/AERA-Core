@@ -47,6 +47,7 @@ const KNOWN_ENVIRONMENTS = ['production', 'local', 'development', 'test']
 const GIT_SHA = /^[0-9a-f]{7,40}$/i
 const TELEGRAM_SECRET = /^[A-Za-z0-9_-]{16,256}$/
 const SMTP_HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/
+const GOOGLE_ANALYTICS_CALLBACK_PATH = '/v1/oauth/callback/google-analytics'
 
 function buildSha(env: Env): string | null {
   const value = env['AERA_BUILD_SHA']?.trim()
@@ -140,6 +141,14 @@ function oauthConfig(env: Env, production: boolean): OAuthRuntimeConfig | undefi
     clients = oauthClientsFromEnv(env, { production })
   } catch (error) {
     throw new ConfigError((error as Error).message)
+  }
+  const googleAnalytics = clients['google-analytics']
+  if (googleAnalytics) {
+    const redirectUrl = new URL(googleAnalytics.redirectUri)
+    if (redirectUrl.pathname !== GOOGLE_ANALYTICS_CALLBACK_PATH || redirectUrl.search)
+      throw new ConfigError(
+        `GOOGLE_ANALYTICS_REDIRECT_URI must use ${GOOGLE_ANALYTICS_CALLBACK_PATH} without query`,
+      )
   }
   if (Object.keys(clients).length === 0) return undefined
   const stateSecret = env['AERA_OAUTH_STATE_SECRET']?.trim() ?? ''
