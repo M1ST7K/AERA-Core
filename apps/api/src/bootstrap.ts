@@ -118,9 +118,15 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
     drain = drain
-      .then(async () =>
-        runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), { limit: 4, now }),
-      )
+      .then(async () => {
+        // Keep provider I/O outside the mutation request turn, matching production where the
+        // worker consumes queued jobs independently. `syncIdle()` still tracks the deferred work.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        return runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), {
+          limit: 4,
+          now,
+        })
+      })
       .catch((error: unknown) =>
         console.error('[api] demo sync failed:', error instanceof Error ? error.message : error),
       )

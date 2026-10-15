@@ -88,3 +88,42 @@ describe('production verification email config', () => {
     })
   })
 })
+
+const GOOGLE_ANALYTICS_OAUTH: Env = {
+  AERA_OAUTH_STATE_SECRET: 's'.repeat(32),
+  GOOGLE_ANALYTICS_CLIENT_ID: 'ga-client',
+  GOOGLE_ANALYTICS_CLIENT_SECRET: 'ga-secret',
+}
+
+describe('production Google Analytics OAuth config', () => {
+  it('accepts the server-owned callback path', () => {
+    const config = loadApiConfig({
+      ...BASE,
+      ...GOOGLE_ANALYTICS_OAUTH,
+      GOOGLE_ANALYTICS_REDIRECT_URI:
+        'https://api.aera-platform.ru/v1/oauth/callback/google-analytics',
+    })
+
+    expect(config.oauth?.clients['google-analytics']?.redirectUri).toBe(
+      'https://api.aera-platform.ru/v1/oauth/callback/google-analytics',
+    )
+  })
+
+  it('rejects a mismatched callback path or query before startup', () => {
+    const wrong = (redirectUri: string) =>
+      loadApiConfig({
+        ...BASE,
+        ...GOOGLE_ANALYTICS_OAUTH,
+        GOOGLE_ANALYTICS_REDIRECT_URI: redirectUri,
+      })
+
+    expect(() => wrong('https://api.aera-platform.ru/oauth/callback/google-analytics')).toThrow(
+      'GOOGLE_ANALYTICS_REDIRECT_URI must use /v1/oauth/callback/google-analytics without query',
+    )
+    expect(() =>
+      wrong('https://api.aera-platform.ru/v1/oauth/callback/google-analytics?source=desktop'),
+    ).toThrow(
+      'GOOGLE_ANALYTICS_REDIRECT_URI must use /v1/oauth/callback/google-analytics without query',
+    )
+  })
+})
