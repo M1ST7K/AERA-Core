@@ -27,6 +27,17 @@ export function isValidPath(path: string): boolean {
 
 export function readPath(value: unknown, path: string): unknown {
   if (path === '') return value
+  // OData annotations such as `@odata.nextLink` are literal top-level JSON keys whose dots are
+  // part of the property name, not nesting. Restrict the exact-key shortcut to annotations so
+  // ordinary dotted paths keep their existing nested-property semantics.
+  if (
+    path.startsWith('@') &&
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.hasOwn(value, path)
+  )
+    return (value as Record<string, unknown>)[path]
   const segments = parsePath(path)
   if (!segments) return undefined
   let current: unknown = value
