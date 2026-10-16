@@ -1,13 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type {
-  CheckoutAttempt,
-  Payment,
-  PaymentWebhookEvent,
-  PlanCode,
-  Subscription,
+import {
+  isAddonQuantity,
+  MAX_ADDON_QUANTITY,
+  OPERATOR_UNLIMITED,
+  PLAN_CODES,
+  planConnectionLimit,
+  type CheckoutAttempt,
+  type Payment,
+  type PaymentWebhookEvent,
+  type PlanCode,
+  type Subscription,
 } from '@aera/domain'
 import { and, eq, gt, isNull, lte, or } from 'drizzle-orm'
 import {
+  aiRequestPackPrices,
   checkoutAttempts,
   integrationSlotPrices,
   paymentAttempts,
@@ -18,11 +24,13 @@ import {
   subscriptionItems,
   subscriptions,
 } from './billing-schema'
+import { workspaces } from './schema'
 import type { AeraDatabase } from './store'
 
 export type BillingStoreErrorCode =
   | 'PLAN_PRICE_UNAVAILABLE'
   | 'SLOT_PRICE_UNAVAILABLE'
+  | 'AI_PACK_PRICE_UNAVAILABLE'
   | 'CHECKOUT_IDEMPOTENCY_CONFLICT'
   | 'CHECKOUT_ALREADY_OPEN'
   | 'CHECKOUT_NOT_FOUND'
@@ -43,6 +51,8 @@ export type BillingCheckoutSelection = {
   workspaceId: string
   planCode: PlanCode
   integrationSlotQuantity: number
+  /** Extra +500 AI request packs; omitted means none. */
+  aiRequestPackQuantity?: number
   idempotencyKey: string
   at: Date
 }
@@ -78,6 +88,8 @@ function checkoutDto(row: typeof checkoutAttempts.$inferSelect): CheckoutAttempt
     planPriceId: row.planPriceId,
     integrationSlotPriceId: row.integrationSlotPriceId,
     integrationSlotQuantity: row.integrationSlotQuantity,
+    aiRequestPackPriceId: row.aiRequestPackPriceId,
+    aiRequestPackQuantity: row.aiRequestPackQuantity,
     amountMinor: row.amountMinor,
     currency: 'RUB',
     providerCheckoutId: row.providerCheckoutId,
@@ -143,8 +155,17 @@ function webhookDto(row: typeof paymentWebhookEvents.$inferSelect): PaymentWebho
   }
 }
 
-function checkoutFingerprint(planCode: PlanCode, integrationSlotQuantity: number): string {
-  return createHash('sha256').update(`${planCode}:${integrationSlotQuantity}`).digest('hex')
+function checkoutFingerprint(
+  planCode: PlanCode,
+  integrationSlotQuantity: number,
+  aiRequestPackQuantity: number,
+): string {
+  // Checkouts without AI packs keep the original fingerprint so earlier attempts stay replayable.
+  const selection =
+    aiRequestPackQuantity === 0
+      ? `${planCode}:${integrationSlotQuantity}`
+      : `${planCode}:${integrationSlotQuantity}:ai${aiRequestPackQuantity}`
+  return createHash('sha256').update(selection).digest('hex')
 }
 
 function nextMonth(value: Date): string {
@@ -163,16 +184,23 @@ export class DrizzleBillingStore {
   constructor(private readonly db: AeraDatabase) {}
 
   async createOrReuseCheckout(input: BillingCheckoutSelection): Promise<BillingCheckoutContext> {
-    if (
-      !Number.isInteger(input.integrationSlotQuantity) ||
-      input.integrationSlotQuantity < 0 ||
-      input.integrationSlotQuantity > 10
-    )
-      throw new Error('integrationSlotQuantity must be an integer between 0 and 10')
+    const aiRequestPackQuantity = input.aiRequestPackQuantity ?? 0
+    if (!isAddonQuantity(input.integrationSlotQuantity))
+      throw new Error(
+        `integrationSlotQuantity must be an integer between 0 and ${MAX_ADDON_QUANTITY}`,
+      )
+    if (!isAddonQuantity(aiRequestPackQuantity))
+      throw new Error(
+        `aiRequestPackQuantity must be an integer between 0 and ${MAX_ADDON_QUANTITY}`,
+      )
     if (!input.idempotencyKey || input.idempotencyKey.length > 128)
       throw new Error('idempotencyKey must be 1-128 characters')
 
-    const fingerprint = checkoutFingerprint(input.planCode, input.integrationSlotQuantity)
+    const fingerprint = checkoutFingerprint(
+      input.planCode,
+      input.integrationSlotQuantity,
+      aiRequestPackQuantity,
+    )
     const [existing] = await this.db
       .select()
       .from(checkoutAttempts)
@@ -229,12 +257,32 @@ export class DrizzleBillingStore {
       slotPrice = slotPriceRows[0]!
     }
 
+    let aiPackPrice: typeof aiRequestPackPrices.$inferSelect | undefined
+    if (aiRequestPackQuantity > 0) {
+      const aiPackPriceRows = await this.db
+        .select()
+        .from(aiRequestPackPrices)
+        .where(
+          and(
+            eq(aiRequestPackPrices.unitRequests, 500),
+            eq(aiRequestPackPrices.billingPeriod, 'MONTH'),
+            lte(aiRequestPackPrices.activeFrom, at),
+            or(isNull(aiRequestPackPrices.activeUntil), gt(aiRequestPackPrices.activeUntil, at)),
+          ),
+        )
+        .limit(2)
+      if (aiPackPriceRows.length !== 1) throw new BillingStoreError('AI_PACK_PRICE_UNAVAILABLE')
+      aiPackPrice = aiPackPriceRows[0]!
+    }
+
     const subscription = await this.ensureSubscription(input.workspaceId, input.at)
     if (['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD'].includes(subscription.status))
       throw new BillingStoreError('SUBSCRIPTION_ALREADY_PAID')
 
     const amountMinor =
-      planPrice.amountMinor + (slotPrice?.amountMinor ?? 0) * input.integrationSlotQuantity
+      planPrice.amountMinor +
+      (slotPrice?.amountMinor ?? 0) * input.integrationSlotQuantity +
+      (aiPackPrice?.amountMinor ?? 0) * aiRequestPackQuantity
     const id = `chk_${randomUUID()}`
     try {
       const [created] = await this.db
@@ -250,6 +298,8 @@ export class DrizzleBillingStore {
           planPriceId: planPrice.id,
           integrationSlotPriceId: slotPrice?.id ?? null,
           integrationSlotQuantity: input.integrationSlotQuantity,
+          aiRequestPackPriceId: aiPackPrice?.id ?? null,
+          aiRequestPackQuantity,
           amountMinor,
           currency: 'RUB',
           createdAt: at,
@@ -570,7 +620,9 @@ export class DrizzleBillingStore {
         if (Number.isNaN(paidAt.getTime())) throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
         if (
           (checkout.integrationSlotQuantity === 0 && checkout.integrationSlotPriceId !== null) ||
-          (checkout.integrationSlotQuantity > 0 && checkout.integrationSlotPriceId === null)
+          (checkout.integrationSlotQuantity > 0 && checkout.integrationSlotPriceId === null) ||
+          (checkout.aiRequestPackQuantity === 0 && checkout.aiRequestPackPriceId !== null) ||
+          (checkout.aiRequestPackQuantity > 0 && checkout.aiRequestPackPriceId === null)
         )
           throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
 
@@ -621,6 +673,7 @@ export class DrizzleBillingStore {
             type: 'BASE_PLAN',
             planPriceId: checkout.planPriceId,
             integrationSlotPriceId: null,
+            aiRequestPackPriceId: null,
             quantity: 1,
             createdAt: at.toISOString(),
             updatedAt: at.toISOString(),
@@ -644,6 +697,7 @@ export class DrizzleBillingStore {
               type: 'CRM_SLOT',
               planPriceId: null,
               integrationSlotPriceId: checkout.integrationSlotPriceId,
+              aiRequestPackPriceId: null,
               quantity: checkout.integrationSlotQuantity,
               createdAt: at.toISOString(),
               updatedAt: at.toISOString(),
@@ -666,6 +720,76 @@ export class DrizzleBillingStore {
                 eq(subscriptionItems.type, 'CRM_SLOT'),
               ),
             )
+        }
+        if (checkout.aiRequestPackQuantity > 0 && checkout.aiRequestPackPriceId) {
+          await tx
+            .insert(subscriptionItems)
+            .values({
+              id: `sit_${randomUUID()}`,
+              workspaceId: payment.workspaceId,
+              subscriptionId: payment.subscriptionId,
+              type: 'AI_REQUEST_PACK',
+              planPriceId: null,
+              integrationSlotPriceId: null,
+              aiRequestPackPriceId: checkout.aiRequestPackPriceId,
+              quantity: checkout.aiRequestPackQuantity,
+              createdAt: at.toISOString(),
+              updatedAt: at.toISOString(),
+            })
+            .onConflictDoUpdate({
+              target: [subscriptionItems.subscriptionId, subscriptionItems.type],
+              set: {
+                planPriceId: null,
+                integrationSlotPriceId: null,
+                aiRequestPackPriceId: checkout.aiRequestPackPriceId,
+                quantity: checkout.aiRequestPackQuantity,
+                updatedAt: at.toISOString(),
+              },
+            })
+        } else {
+          await tx
+            .delete(subscriptionItems)
+            .where(
+              and(
+                eq(subscriptionItems.subscriptionId, payment.subscriptionId),
+                eq(subscriptionItems.type, 'AI_REQUEST_PACK'),
+              ),
+            )
+        }
+
+        // The paid plan and bought CRMs become the enforced business-connection limit.
+        // Operator-granted workspaces keep their grant; the onboarding plan never exceeds the limit.
+        const [plan] = await tx
+          .select({ code: plans.code })
+          .from(plans)
+          .where(eq(plans.id, planPrice.planId))
+          .limit(1)
+        if (!plan || !PLAN_CODES.includes(plan.code as PlanCode))
+          throw new BillingStoreError('PLAN_PRICE_UNAVAILABLE')
+        const [workspace] = await tx
+          .select({
+            maxBusinessConnections: workspaces.maxBusinessConnections,
+            expectedBusinessSources: workspaces.expectedBusinessSources,
+          })
+          .from(workspaces)
+          .where(eq(workspaces.id, payment.workspaceId))
+          .limit(1)
+        if (workspace && workspace.maxBusinessConnections !== OPERATOR_UNLIMITED) {
+          const maxBusinessConnections = planConnectionLimit(
+            plan.code as PlanCode,
+            checkout.integrationSlotQuantity,
+          )
+          await tx
+            .update(workspaces)
+            .set({
+              maxBusinessConnections,
+              expectedBusinessSources:
+                workspace.expectedBusinessSources === null
+                  ? null
+                  : Math.min(workspace.expectedBusinessSources, maxBusinessConnections),
+              aiEnabled: true,
+            })
+            .where(eq(workspaces.id, payment.workspaceId))
         }
       } else if (snapshot.providerState === 'canceled') {
         await tx

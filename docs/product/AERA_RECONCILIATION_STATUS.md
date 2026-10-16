@@ -112,7 +112,7 @@ Billing Stage 2A is production-confirmed:
 - plans/prices are server-owned versioned data;
 - canonical monthly base plan prices are 2,990 / 6,990 / 14,990 RUB;
 - subscriptions, subscription items, checkout attempts, payments, payment attempts and YooKassa event journal are durable;
-- paid integration capacity is expressed as one priced unit (`unit_slots=1`) multiplied by selected quantity; the actual slot price remains intentionally unseeded;
+- paid integration capacity is expressed as one priced unit (`unit_slots=1`) multiplied by selected quantity; the approved slot price (349 RUB/month) and the +500 AI request pack price (349 RUB/month) are seeded by migration 0017;
 - base-only checkout selection uses quantity 0;
 - provider payment identity is durable and required;
 - TrialGrant may mirror into a TRIALING subscription but cannot downgrade an existing paid ACTIVE state;
