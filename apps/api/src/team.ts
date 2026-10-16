@@ -67,6 +67,7 @@ export type TeamMutationResult =
   | { kind: 'owner' }
   | { kind: 'exists' }
   | { kind: 'seat-limit' }
+  | { kind: 'forbidden' }
 
 export type TeamWorkspaceRepository = WorkspaceRepository & {
   listTeamMemberships(): Promise<WorkspaceMembership[]>
@@ -138,6 +139,8 @@ function throwMutation(result: Exclude<TeamMutationResult, { kind: 'ok' }>): nev
   if (result.kind === 'missing') throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
   if (result.kind === 'owner') throw new HttpError(409, 'OWNER_IMMUTABLE', 'errors.forbidden')
   if (result.kind === 'exists') throw new HttpError(409, 'MEMBER_EXISTS', 'errors.validation')
+  if (result.kind === 'forbidden')
+    throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
   throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
 }
 
