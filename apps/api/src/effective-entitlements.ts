@@ -1,5 +1,6 @@
 import type { AuthService } from '@aera/auth'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
+import type { WorkspaceSubscriptionDto } from '@aera/contracts/subscription'
 import {
   resolveEffectiveAccess,
   workspaceRoleHasPermission,
@@ -18,6 +19,12 @@ export type EffectiveEntitlementRouteDeps = {
   now?: () => Date
 }
 
+type SubscriptionOverviewReader = BillingReader & {
+  getSubscriptionOverview?: (
+    workspaceId: string,
+  ) => Promise<WorkspaceSubscriptionDto['subscription']>
+}
+
 /**
  * Register the dedicated server-owned commercial/trial access projection.
  *
@@ -30,7 +37,7 @@ export function registerEffectiveEntitlementRoutes(
 ): void {
   const now = deps.now ?? (() => new Date())
 
-  const requireWorkspaceRead = async (c: Context<Env>): Promise<string> => {
+  const requireWorkspaceRead = async (c: Context<Env>) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
     c.set('userId', userId)
     const workspaceId = c.req.param('workspaceId')
@@ -44,11 +51,12 @@ export function registerEffectiveEntitlementRoutes(
     const workspace = await (await deps.store.forWorkspace(workspaceId)).getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    return workspaceId
+    return workspace
   }
 
   app.get('/workspaces/:workspaceId/entitlements', async (c) => {
-    const workspaceId = await requireWorkspaceRead(c)
+    const workspace = await requireWorkspaceRead(c)
+    const workspaceId = workspace.id
     if (!deps.billing || !deps.onboarding)
       throw new HttpError(503, 'ENTITLEMENTS_UNAVAILABLE', 'errors.entitlementsUnavailable')
 
@@ -64,6 +72,23 @@ export function registerEffectiveEntitlementRoutes(
         ...(trialGrant ? { trialGrant } : {}),
         now: now(),
       }),
+    })
+  })
+
+  app.get('/workspaces/:workspaceId/billing/subscription', async (c) => {
+    const workspace = await requireWorkspaceRead(c)
+    const billing = deps.billing as SubscriptionOverviewReader | undefined
+    if (!billing?.getSubscriptionOverview)
+      throw new HttpError(
+        503,
+        'BILLING_SUBSCRIPTION_UNAVAILABLE',
+        'errors.billing.unavailable',
+      )
+
+    return c.json<WorkspaceSubscriptionDto>({
+      workspaceId: workspace.id,
+      subscription: await billing.getSubscriptionOverview(workspace.id),
+      limits: workspace.entitlements,
     })
   })
 }
