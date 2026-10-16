@@ -1,5 +1,6 @@
-import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import type { AuthSessionDto, MeDto } from '@aera/contracts'
+import { MVP_ENTITLEMENTS } from '@aera/domain'
+import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 
@@ -16,17 +17,19 @@ beforeEach(async () => {
 
 async function seedUser(id: string, email: string, displayName = id) {
   const at = new Date().toISOString()
-  await ctx.auth.store.ensureUser({
-    id,
-    email,
-    displayName,
-    createdAt: at,
-    emailVerifiedAt: at,
+  await ctx.auth.store.ensureUser({ id, email, displayName, createdAt: at, emailVerifiedAt: at })
+}
+
+async function add(email: string, role: 'admin' | 'member' = 'member', workspaceId = DEMO_WORKSPACE_ID) {
+  return ctx.app.request(`/v1/workspaces/${workspaceId}/members`, {
+    method: 'POST',
+    headers: auth(),
+    body: JSON.stringify({ email, role }),
   })
 }
 
-async function members() {
-  return ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, { headers: auth() })
+async function members(workspaceId = DEMO_WORKSPACE_ID) {
+  return ctx.app.request(`/v1/workspaces/${workspaceId}/members`, { headers: auth() })
 }
 
 describe('profile and team API', () => {
@@ -38,7 +41,6 @@ describe('profile and team API', () => {
     })
     expect(update.status).toBe(200)
     expect(await update.json()).toMatchObject({ user: { displayName: 'Новый профиль' } })
-
     const me = await ctx.app.request('/v1/me', { headers: auth() })
     expect(((await me.json()) as MeDto).user.displayName).toBe('Новый профиль')
   })
@@ -52,11 +54,7 @@ describe('profile and team API', () => {
     })
 
     await seedUser('usr_team_1', 'team1@example.com', 'Team One')
-    const added = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, {
-      method: 'POST',
-      headers: auth(),
-      body: JSON.stringify({ email: 'team1@example.com', role: 'member' }),
-    })
+    const added = await add('team1@example.com')
     expect(added.status).toBe(201)
     expect(await added.json()).toMatchObject({
       member: { userId: 'usr_team_1', email: 'team1@example.com', role: 'member', status: 'active' },
@@ -74,7 +72,6 @@ describe('profile and team API', () => {
       { method: 'PATCH', headers: auth(), body: JSON.stringify({ role: 'member' }) },
     )
     expect(ownerRole.status).toBe(409)
-
     const ownerDelete = await ctx.app.request(
       `/v1/workspaces/${DEMO_WORKSPACE_ID}/members/${DEMO_USER_ID}`,
       { method: 'DELETE', headers: auth() },
@@ -84,16 +81,11 @@ describe('profile and team API', () => {
 
   it('members cannot read the team, while an owner can promote them to admin', async () => {
     await seedUser('usr_team_2', 'team2@example.com', 'Team Two')
-    await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, {
-      method: 'POST',
-      headers: auth(),
-      body: JSON.stringify({ email: 'team2@example.com', role: 'member' }),
-    })
+    await add('team2@example.com')
     const memberSession = await ctx.auth.issueSession('usr_team_2', 'test')
     const memberHeaders = { authorization: `Bearer ${memberSession.accessToken}` }
     expect(
-      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, { headers: memberHeaders }))
-        .status,
+      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, { headers: memberHeaders })).status,
     ).toBe(403)
 
     const promoted = await ctx.app.request(
@@ -103,18 +95,13 @@ describe('profile and team API', () => {
     expect(promoted.status).toBe(200)
     expect(await promoted.json()).toMatchObject({ member: { role: 'admin' } })
     expect(
-      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, { headers: memberHeaders }))
-        .status,
+      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, { headers: memberHeaders })).status,
     ).toBe(200)
   })
 
   it('suspends a non-owner member and removes their workspace access', async () => {
     await seedUser('usr_team_3', 'team3@example.com')
-    await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, {
-      method: 'POST',
-      headers: auth(),
-      body: JSON.stringify({ email: 'team3@example.com', role: 'member' }),
-    })
+    await add('team3@example.com')
     const memberSession = await ctx.auth.issueSession('usr_team_3', 'test')
     const removed = await ctx.app.request(
       `/v1/workspaces/${DEMO_WORKSPACE_ID}/members/usr_team_3`,
@@ -127,25 +114,38 @@ describe('profile and team API', () => {
     expect(((await me.json()) as MeDto).workspaces).toHaveLength(0)
   })
 
-  it('enforces the workspace maxUsers entitlement', async () => {
-    for (let index = 1; index <= 4; index += 1) {
-      const id = `usr_slot_${index}`
-      const email = `slot${index}@example.com`
-      await seedUser(id, email)
-      const response = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, {
-        method: 'POST',
-        headers: auth(),
-        body: JSON.stringify({ email, role: 'member' }),
-      })
-      expect(response.status).toBe(201)
-    }
-    await seedUser('usr_slot_over', 'slot-over@example.com')
-    const overflow = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, {
-      method: 'POST',
-      headers: auth(),
-      body: JSON.stringify({ email: 'slot-over@example.com', role: 'member' }),
+  it('serializes concurrent additions at the maxUsers boundary', async () => {
+    for (let index = 1; index <= 5; index += 1)
+      await seedUser(`usr_race_${index}`, `race${index}@example.com`)
+    for (let index = 1; index <= 3; index += 1)
+      expect((await add(`race${index}@example.com`)).status).toBe(201)
+
+    const competing = await Promise.all([add('race4@example.com'), add('race5@example.com')])
+    expect(competing.map((response) => response.status).sort()).toEqual([201, 409])
+    const current = await members()
+    expect(await current.json()).toMatchObject({ seats: { used: 5, max: 5 } })
+  })
+
+  it('keeps team membership visible for workspaces created after bootstrap', async () => {
+    const workspaceId = 'ws_later_team'
+    await ctx.runtime.store.createOwnedWorkspace(
+      {
+        id: workspaceId,
+        name: 'Later team',
+        status: 'active',
+        baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: MVP_ENTITLEMENTS,
+      },
+      DEMO_USER_ID,
+    )
+    const response = await members(workspaceId)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      members: [{ userId: DEMO_USER_ID, role: 'owner', status: 'active' }],
+      seats: { used: 1, max: MVP_ENTITLEMENTS.maxUsers },
     })
-    expect(overflow.status).toBe(409)
-    expect(await overflow.json()).toMatchObject({ error: { code: 'ENTITLEMENT_EXCEEDED' } })
   })
 })

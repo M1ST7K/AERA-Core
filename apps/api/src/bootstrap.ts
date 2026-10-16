@@ -13,17 +13,17 @@ import {
   DrizzleBillingReader,
   DrizzleBillingStore,
   DrizzleOnboardingReader,
-  DrizzleTeamDirectory,
+  DrizzleProfileDirectory,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
-  DrizzleTenantStore,
+  TeamDrizzleTenantStore,
   MemoryTelegramStore,
   type AeraDatabase,
 } from '@aera/db'
 import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
 import type { BillingReader, OnboardingReader } from '@aera/domain'
-import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
+import type { TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
   CredentialVault,
@@ -42,7 +42,8 @@ import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
-import { MemoryTeamDirectory, registerTeamRoutes, type TeamDirectory } from './team'
+import { MemoryProfileDirectory, registerTeamRoutes, type ProfileDirectory, type TeamTenantStore } from './team'
+import { TeamMemoryTenantStore } from './team-memory-store'
 import type { OAuthRuntimeConfig } from './oauth'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 import { YooKassaClient, type YooKassaConfig } from './yookassa'
@@ -54,7 +55,7 @@ export type BootstrapOptions = {
   credentialsKeyBase64?: string
   store?: TenantStore
   authStore?: AuthStore
-  teamDirectory?: TeamDirectory
+  profiles?: ProfileDirectory
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
   telegram?: TelegramRuntimeConfig
@@ -88,12 +89,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauthClients: options.oauth.clients } : {}),
   })
-  const runtime = new IntegrationRuntime({
-    store: options.store ?? new MemoryTenantStore(),
-    vault,
-    resolver: registry.resolve,
-    now,
-  })
+  const store = options.store ?? new TeamMemoryTenantStore()
+  const runtime = new IntegrationRuntime({ store, vault, resolver: registry.resolve, now })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
   const authStore = options.authStore ?? new MemoryAuthStore()
   const seededAt = now().toISOString()
@@ -118,21 +115,13 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     authStore,
     { now, registrationOpen: true, verificationMailer },
   )
-  const teamDirectory = options.teamDirectory ?? new MemoryTeamDirectory(authStore, runtime.store)
-  if (teamDirectory instanceof MemoryTeamDirectory) {
-    teamDirectory.seedMemberships(await runtime.store.listMemberships(DEMO_USER_ID))
-  }
+  const profiles = options.profiles ?? new MemoryProfileDirectory(authStore)
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
     drain = drain
       .then(async () => {
-        // Keep provider I/O outside the mutation request turn, matching production where the
-        // worker consumes queued jobs independently. `syncIdle()` still tracks the deferred work.
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
-        return runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), {
-          limit: 4,
-          now,
-        })
+        return runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), { limit: 4, now })
       })
       .catch((error: unknown) =>
         console.error('[api] demo sync failed:', error instanceof Error ? error.message : error),
@@ -162,7 +151,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
-  registerTeamRoutes(app, { auth, store: runtime.store, directory: teamDirectory, now })
+  registerTeamRoutes(app, { auth, store: runtime.store as TeamTenantStore, profiles, now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerEffectiveEntitlementRoutes(app, {
     auth,
@@ -227,17 +216,12 @@ export async function bootstrapProductionApi(
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
 ) {
-  if (
-    config.auth.registrationOpen &&
-    !options.database &&
-    !options.verificationMailer &&
-    !config.email
-  )
+  if (config.auth.registrationOpen && !options.database && !options.verificationMailer && !config.email)
     throw new Error('Production email verification transport is required')
 
   const now = options.now ?? (() => new Date())
   const pg = options.database ?? createPostgresDb(config.databaseUrl)
-  const store = new DrizzleTenantStore(pg.db)
+  const store = new TeamDrizzleTenantStore(pg.db)
   const authStore = new DrizzleAuthStore(pg.db)
   const registry = createBuiltinConnectorRegistry({
     restEgress: config.restEgress,
@@ -294,8 +278,8 @@ export async function bootstrapProductionApi(
   })
   registerTeamRoutes(app, {
     auth,
-    store: runtime.store,
-    directory: new DrizzleTeamDirectory(pg.db),
+    store,
+    profiles: new DrizzleProfileDirectory(pg.db),
     now,
   })
   registerEmailVerificationRoutes(app, { auth, now })

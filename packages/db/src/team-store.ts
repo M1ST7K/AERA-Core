@@ -1,33 +1,30 @@
 import { randomUUID } from 'node:crypto'
-import type { WorkspaceMembershipStatus, WorkspaceRole } from '@aera/domain'
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
-import type { AeraDatabase } from './store'
+import type { WorkspaceMembership } from '@aera/domain'
+import { and, count, eq, isNull, sql } from 'drizzle-orm'
+import { DrizzleTenantStore, type AeraDatabase } from './store'
 import * as s from './schema'
+import { telegramAccounts } from './telegram-schema'
 
-export type DrizzleTeamUser = {
-  id: string
-  email: string
-  displayName: string
-}
-
-export type DrizzleTeamMember = DrizzleTeamUser & {
-  membershipId: string
-  workspaceId: string
-  userId: string
-  role: WorkspaceRole
-  status: WorkspaceMembershipStatus
-  invitedAt: string | null
-  joinedAt: string | null
-  createdAt: string
-}
+export type DrizzleProfileUser = { id: string; email: string; displayName: string }
 
 const iso = (value: string): string => new Date(value).toISOString()
 const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
+const membership = (row: typeof s.workspaceMemberships.$inferSelect): WorkspaceMembership => ({
+  id: row.id,
+  workspaceId: row.workspaceId,
+  userId: row.userId,
+  role: row.role,
+  status: row.status,
+  invitedAt: isoOrNull(row.invitedAt),
+  joinedAt: isoOrNull(row.joinedAt),
+  createdAt: iso(row.createdAt),
+})
 
-export class DrizzleTeamDirectory {
+/** Global identity/profile adapter. It deliberately contains no workspace membership access. */
+export class DrizzleProfileDirectory {
   constructor(private readonly db: AeraDatabase) {}
 
-  async findUserByEmail(email: string): Promise<DrizzleTeamUser | undefined> {
+  async findUserByEmail(email: string): Promise<DrizzleProfileUser | undefined> {
     const [row] = await this.db
       .select({ id: s.users.id, email: s.users.email, displayName: s.users.displayName })
       .from(s.users)
@@ -36,7 +33,16 @@ export class DrizzleTeamDirectory {
     return row
   }
 
-  async updateDisplayName(userId: string, displayName: string): Promise<DrizzleTeamUser | undefined> {
+  async getUser(userId: string): Promise<DrizzleProfileUser | undefined> {
+    const [row] = await this.db
+      .select({ id: s.users.id, email: s.users.email, displayName: s.users.displayName })
+      .from(s.users)
+      .where(and(eq(s.users.id, userId), isNull(s.users.disabledAt)))
+      .limit(1)
+    return row
+  }
+
+  async updateDisplayName(userId: string, displayName: string): Promise<DrizzleProfileUser | undefined> {
     const [row] = await this.db
       .update(s.users)
       .set({ displayName })
@@ -44,98 +50,188 @@ export class DrizzleTeamDirectory {
       .returning({ id: s.users.id, email: s.users.email, displayName: s.users.displayName })
     return row
   }
+}
 
-  async listWorkspaceMembers(workspaceId: string): Promise<DrizzleTeamMember[]> {
-    const rows = await this.db
-      .select({
-        membershipId: s.workspaceMemberships.id,
-        workspaceId: s.workspaceMemberships.workspaceId,
-        userId: s.workspaceMemberships.userId,
-        role: s.workspaceMemberships.role,
-        status: s.workspaceMemberships.status,
-        invitedAt: s.workspaceMemberships.invitedAt,
-        joinedAt: s.workspaceMemberships.joinedAt,
-        createdAt: s.workspaceMemberships.createdAt,
-        id: s.users.id,
-        email: s.users.email,
-        displayName: s.users.displayName,
-      })
-      .from(s.workspaceMemberships)
-      .innerJoin(s.users, eq(s.users.id, s.workspaceMemberships.userId))
-      .where(eq(s.workspaceMemberships.workspaceId, workspaceId))
-      .orderBy(asc(s.workspaceMemberships.createdAt), asc(s.workspaceMemberships.userId))
-    return rows.map((row) => ({
-      ...row,
-      invitedAt: isoOrNull(row.invitedAt),
-      joinedAt: isoOrNull(row.joinedAt),
-      createdAt: iso(row.createdAt),
-    }))
+/**
+ * Extends the canonical tenant store with workspace-bound team operations. Every method is bound
+ * to the workspace resolved by `forWorkspace`; callers never pass a workspace id to the write.
+ * PostgreSQL advisory locks serialize seat-changing writes per workspace and each membership
+ * mutation commits its audit record in the same transaction.
+ */
+export class TeamDrizzleTenantStore extends DrizzleTenantStore {
+  constructor(private readonly teamDb: AeraDatabase) {
+    super(teamDb)
   }
 
-  async upsertWorkspaceMember(input: {
-    workspaceId: string
-    userId: string
-    role: Exclude<WorkspaceRole, 'owner'>
-    status: WorkspaceMembershipStatus
-  }): Promise<DrizzleTeamMember> {
-    const now = new Date().toISOString()
-    await this.db
-      .insert(s.workspaceMemberships)
-      .values({
-        id: `mem_${randomUUID()}`,
-        workspaceId: input.workspaceId,
-        userId: input.userId,
-        role: input.role,
-        status: input.status,
-        invitedAt: input.status === 'invited' ? now : null,
-        joinedAt: input.status === 'active' ? now : null,
-        createdAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [s.workspaceMemberships.workspaceId, s.workspaceMemberships.userId],
-        set: {
-          role: input.role,
-          status: input.status,
-          invitedAt:
-            input.status === 'invited'
-              ? sql`coalesce(${s.workspaceMemberships.invitedAt}, ${now})`
-              : s.workspaceMemberships.invitedAt,
-          joinedAt:
-            input.status === 'active'
-              ? sql`coalesce(${s.workspaceMemberships.joinedAt}, ${now})`
-              : s.workspaceMemberships.joinedAt,
-        },
-      })
-
-    const [member] = await this.db
-      .select({
-        membershipId: s.workspaceMemberships.id,
-        workspaceId: s.workspaceMemberships.workspaceId,
-        userId: s.workspaceMemberships.userId,
-        role: s.workspaceMemberships.role,
-        status: s.workspaceMemberships.status,
-        invitedAt: s.workspaceMemberships.invitedAt,
-        joinedAt: s.workspaceMemberships.joinedAt,
-        createdAt: s.workspaceMemberships.createdAt,
-        id: s.users.id,
-        email: s.users.email,
-        displayName: s.users.displayName,
-      })
-      .from(s.workspaceMemberships)
-      .innerJoin(s.users, eq(s.users.id, s.workspaceMemberships.userId))
-      .where(
-        and(
-          eq(s.workspaceMemberships.workspaceId, input.workspaceId),
-          eq(s.workspaceMemberships.userId, input.userId),
-        ),
+  override async forWorkspace(workspaceId: string) {
+    const base = await super.forWorkspace(workspaceId)
+    const db = this.teamDb
+    const whereMember = (userId: string) =>
+      and(
+        eq(s.workspaceMemberships.workspaceId, workspaceId),
+        eq(s.workspaceMemberships.userId, userId),
       )
-      .limit(1)
-    if (!member) throw new Error('Workspace member write was not readable')
-    return {
-      ...member,
-      invitedAt: isoOrNull(member.invitedAt),
-      joinedAt: isoOrNull(member.joinedAt),
-      createdAt: iso(member.createdAt),
-    }
+    const lockKey = `aera:workspace-members:${workspaceId}`
+
+    return Object.assign(base, {
+      async listTeamMemberships(): Promise<WorkspaceMembership[]> {
+        const rows = await db
+          .select()
+          .from(s.workspaceMemberships)
+          .where(eq(s.workspaceMemberships.workspaceId, workspaceId))
+        return rows.map(membership)
+      },
+
+      async addTeamMember(input: {
+        userId: string
+        role: 'admin' | 'member'
+        actorId: string
+        at: string
+      }) {
+        return db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+          const [existing] = await tx
+            .select()
+            .from(s.workspaceMemberships)
+            .where(whereMember(input.userId))
+            .limit(1)
+            .for('update')
+          if (existing?.role === 'owner') return { kind: 'owner' as const }
+          if (existing?.status === 'active') return { kind: 'exists' as const }
+
+          const [workspace] = await tx
+            .select({ maxUsers: s.workspaces.maxUsers })
+            .from(s.workspaces)
+            .where(eq(s.workspaces.id, workspaceId))
+            .limit(1)
+          if (!workspace) return { kind: 'missing' as const }
+          const [usage] = await tx
+            .select({ used: count() })
+            .from(s.workspaceMemberships)
+            .where(
+              and(
+                eq(s.workspaceMemberships.workspaceId, workspaceId),
+                eq(s.workspaceMemberships.status, 'active'),
+              ),
+            )
+          if (Number(usage?.used ?? 0) >= workspace.maxUsers) return { kind: 'seat-limit' as const }
+
+          const [row] = await tx
+            .insert(s.workspaceMemberships)
+            .values({
+              id: existing?.id ?? `mem_${randomUUID()}`,
+              workspaceId,
+              userId: input.userId,
+              role: input.role,
+              status: 'active',
+              invitedAt: existing?.invitedAt ?? null,
+              joinedAt: existing?.joinedAt ?? input.at,
+              createdAt: existing?.createdAt ?? input.at,
+            })
+            .onConflictDoUpdate({
+              target: [s.workspaceMemberships.workspaceId, s.workspaceMemberships.userId],
+              set: {
+                role: input.role,
+                status: 'active',
+                joinedAt: sql`coalesce(${s.workspaceMemberships.joinedAt}, ${input.at})`,
+              },
+            })
+            .returning()
+          if (!row) throw new Error('Team membership write failed')
+          await tx.insert(s.auditLog).values({
+            id: randomUUID(),
+            workspaceId,
+            actorId: input.actorId,
+            action: 'role_changed',
+            targetType: 'workspace_member',
+            targetId: input.userId,
+            at: input.at,
+            details: { operation: existing ? 'reactivated' : 'added', role: input.role },
+          })
+          return { kind: 'ok' as const, membership: membership(row), created: !existing }
+        })
+      },
+
+      async changeTeamMemberRole(input: {
+        userId: string
+        role: 'admin' | 'member'
+        actorId: string
+        at: string
+      }) {
+        return db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+          const [existing] = await tx
+            .select()
+            .from(s.workspaceMemberships)
+            .where(whereMember(input.userId))
+            .limit(1)
+            .for('update')
+          if (!existing) return { kind: 'missing' as const }
+          if (existing.role === 'owner') return { kind: 'owner' as const }
+          const [row] = await tx
+            .update(s.workspaceMemberships)
+            .set({ role: input.role })
+            .where(whereMember(input.userId))
+            .returning()
+          if (!row) return { kind: 'missing' as const }
+          await tx.insert(s.auditLog).values({
+            id: randomUUID(),
+            workspaceId,
+            actorId: input.actorId,
+            action: 'role_changed',
+            targetType: 'workspace_member',
+            targetId: input.userId,
+            at: input.at,
+            details: { operation: 'role_updated', from: existing.role, to: input.role },
+          })
+          return { kind: 'ok' as const, membership: membership(row), created: false }
+        })
+      },
+
+      async suspendTeamMember(input: { userId: string; actorId: string; at: string }) {
+        return db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+          const [existing] = await tx
+            .select()
+            .from(s.workspaceMemberships)
+            .where(whereMember(input.userId))
+            .limit(1)
+            .for('update')
+          if (!existing) return { kind: 'missing' as const }
+          if (existing.role === 'owner') return { kind: 'owner' as const }
+          const [row] = await tx
+            .update(s.workspaceMemberships)
+            .set({ status: 'suspended' })
+            .where(whereMember(input.userId))
+            .returning()
+          if (!row) return { kind: 'missing' as const }
+          await tx
+            .update(telegramAccounts)
+            .set({
+              notificationsEnabled: false,
+              digestEnabled: false,
+              criticalAlertsEnabled: false,
+              lastSeenAt: input.at,
+            })
+            .where(
+              and(
+                eq(telegramAccounts.workspaceId, workspaceId),
+                eq(telegramAccounts.userId, input.userId),
+              ),
+            )
+          await tx.insert(s.auditLog).values({
+            id: randomUUID(),
+            workspaceId,
+            actorId: input.actorId,
+            action: 'role_changed',
+            targetType: 'workspace_member',
+            targetId: input.userId,
+            at: input.at,
+            details: { operation: 'suspended', role: existing.role },
+          })
+          return { kind: 'ok' as const, membership: membership(row), created: false }
+        })
+      },
+    })
   }
 }

@@ -1,148 +1,95 @@
-import { randomUUID } from 'node:crypto'
 import { normalizeEmail, type AuthService, type AuthStore } from '@aera/auth'
 import {
   workspaceRoleHasPermission,
   type WorkspaceMembership,
-  type WorkspaceMembershipStatus,
   type WorkspaceRole,
 } from '@aera/domain'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 
-export type TeamDirectoryUser = {
+export type ProfileUser = {
   id: string
   email: string
   displayName: string
 }
 
-export type TeamDirectoryMember = TeamDirectoryUser & {
-  membershipId: string
-  workspaceId: string
-  userId: string
-  role: WorkspaceRole
-  status: WorkspaceMembershipStatus
-  invitedAt: string | null
-  joinedAt: string | null
-  createdAt: string
+export type ProfileDirectory = {
+  findUserByEmail(email: string): Promise<ProfileUser | undefined>
+  getUser(userId: string): Promise<ProfileUser | undefined>
+  updateDisplayName(userId: string, displayName: string): Promise<ProfileUser | undefined>
 }
 
-export type TeamDirectory = {
-  findUserByEmail(email: string): Promise<TeamDirectoryUser | undefined>
-  updateDisplayName(userId: string, displayName: string): Promise<TeamDirectoryUser | undefined>
-  listWorkspaceMembers(workspaceId: string): Promise<TeamDirectoryMember[]>
-  upsertWorkspaceMember(input: {
-    workspaceId: string
-    userId: string
-    role: Exclude<WorkspaceRole, 'owner'>
-    status: WorkspaceMembershipStatus
-  }): Promise<TeamDirectoryMember>
+type MutableAuthStore = AuthStore & {
+  updateDisplayName?: (userId: string, displayName: string) => Promise<ProfileUser | undefined>
 }
 
-type MutableMemoryAuthStore = AuthStore & {
-  updateDisplayName?: (userId: string, displayName: string) => Promise<TeamDirectoryUser | undefined>
-}
+/** Demo/test profile adapter. Team memberships always remain in the canonical TenantStore. */
+export class MemoryProfileDirectory implements ProfileDirectory {
+  constructor(private readonly authStore: AuthStore) {}
 
-/** Demo/test adapter. Production uses DrizzleTeamDirectory. */
-export class MemoryTeamDirectory implements TeamDirectory {
-  private readonly memberships = new Map<string, WorkspaceMembership>()
-
-  constructor(
-    private readonly authStore: AuthStore,
-    private readonly tenantStore: TenantStore,
-  ) {}
-
-  seedMemberships(items: readonly WorkspaceMembership[]) {
-    for (const item of items) this.memberships.set(`${item.workspaceId}:${item.userId}`, { ...item })
-  }
-
-  async findUserByEmail(email: string): Promise<TeamDirectoryUser | undefined> {
+  async findUserByEmail(email: string): Promise<ProfileUser | undefined> {
     const user = await this.authStore.findUserByEmail(normalizeEmail(email))
     return user && !user.disabledAt
       ? { id: user.id, email: user.email, displayName: user.displayName }
       : undefined
   }
 
-  async updateDisplayName(userId: string, displayName: string): Promise<TeamDirectoryUser | undefined> {
-    const mutable = this.authStore as MutableMemoryAuthStore
-    if (!mutable.updateDisplayName) return undefined
-    const user = await mutable.updateDisplayName(userId, displayName)
+  async getUser(userId: string): Promise<ProfileUser | undefined> {
+    const user = await this.authStore.getUser(userId)
+    return user && !user.disabledAt
+      ? { id: user.id, email: user.email, displayName: user.displayName }
+      : undefined
+  }
+
+  async updateDisplayName(userId: string, displayName: string): Promise<ProfileUser | undefined> {
+    const mutable = this.authStore as MutableAuthStore
+    const user = await mutable.updateDisplayName?.(userId, displayName)
     return user ? { id: user.id, email: user.email, displayName: user.displayName } : undefined
   }
+}
 
-  async listWorkspaceMembers(workspaceId: string): Promise<TeamDirectoryMember[]> {
-    const items = [...this.memberships.values()]
-      .filter((item) => item.workspaceId === workspaceId)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.userId.localeCompare(b.userId))
-    const result: TeamDirectoryMember[] = []
-    for (const membership of items) {
-      const user = await this.authStore.getUser(membership.userId)
-      if (!user) continue
-      result.push({
-        membershipId: membership.id,
-        workspaceId,
-        userId: membership.userId,
-        role: membership.role,
-        status: membership.status,
-        invitedAt: membership.invitedAt,
-        joinedAt: membership.joinedAt,
-        createdAt: membership.createdAt,
-        id: user.id,
-        email: user.email,
-        displayName: user.displayName,
-      })
-    }
-    return result
-  }
+export type TeamMutationResult =
+  | { kind: 'ok'; membership: WorkspaceMembership; created: boolean }
+  | { kind: 'missing' }
+  | { kind: 'owner' }
+  | { kind: 'exists' }
+  | { kind: 'seat-limit' }
 
-  async upsertWorkspaceMember(input: {
-    workspaceId: string
+export type TeamWorkspaceRepository = WorkspaceRepository & {
+  listTeamMemberships(): Promise<WorkspaceMembership[]>
+  addTeamMember(input: {
     userId: string
     role: Exclude<WorkspaceRole, 'owner'>
-    status: WorkspaceMembershipStatus
-  }): Promise<TeamDirectoryMember> {
-    const key = `${input.workspaceId}:${input.userId}`
-    const current = this.memberships.get(key)
-    const at = new Date().toISOString()
-    const membership: WorkspaceMembership = {
-      id: current?.id ?? `mem_${randomUUID()}`,
-      workspaceId: input.workspaceId,
-      userId: input.userId,
-      role: input.role,
-      status: input.status,
-      invitedAt: current?.invitedAt ?? null,
-      joinedAt: current?.joinedAt ?? (input.status === 'active' ? at : null),
-      createdAt: current?.createdAt ?? at,
-    }
-    this.memberships.set(key, membership)
-    await this.tenantStore.addMembership(membership)
-    const user = await this.authStore.getUser(input.userId)
-    if (!user) throw new Error('Team member user disappeared')
-    return {
-      membershipId: membership.id,
-      workspaceId: membership.workspaceId,
-      userId: membership.userId,
-      role: membership.role,
-      status: membership.status,
-      invitedAt: membership.invitedAt,
-      joinedAt: membership.joinedAt,
-      createdAt: membership.createdAt,
-      id: user.id,
-      email: user.email,
-      displayName: user.displayName,
-    }
-  }
+    actorId: string
+    at: string
+  }): Promise<TeamMutationResult>
+  changeTeamMemberRole(input: {
+    userId: string
+    role: Exclude<WorkspaceRole, 'owner'>
+    actorId: string
+    at: string
+  }): Promise<TeamMutationResult>
+  suspendTeamMember(input: {
+    userId: string
+    actorId: string
+    at: string
+  }): Promise<TeamMutationResult>
+}
+
+export type TeamTenantStore = TenantStore & {
+  forWorkspace(workspaceId: string): Promise<TeamWorkspaceRepository>
 }
 
 type TeamRouteDeps = {
   auth: AuthService
-  store: TenantStore
-  directory: TeamDirectory
+  store: TeamTenantStore
+  profiles: ProfileDirectory
   now?: () => Date
 }
 
 type WorkspaceAccess = {
-  repo: WorkspaceRepository
+  repo: TeamWorkspaceRepository
   actorId: string
   role: WorkspaceRole
   workspace: Awaited<ReturnType<WorkspaceRepository['getWorkspace']>>
@@ -154,6 +101,31 @@ function roleField(body: Record<string, unknown>): Exclude<WorkspaceRole, 'owner
     throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { role: 'INVALID' })
   }
   return role
+}
+
+async function memberDto(profiles: ProfileDirectory, membership: WorkspaceMembership) {
+  const user = await profiles.getUser(membership.userId)
+  if (!user) return null
+  return {
+    membershipId: membership.id,
+    workspaceId: membership.workspaceId,
+    userId: membership.userId,
+    role: membership.role,
+    status: membership.status,
+    invitedAt: membership.invitedAt,
+    joinedAt: membership.joinedAt,
+    createdAt: membership.createdAt,
+    id: user.id,
+    email: user.email,
+    displayName: user.displayName,
+  }
+}
+
+function throwMutation(result: Exclude<TeamMutationResult, { kind: 'ok' }>): never {
+  if (result.kind === 'missing') throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
+  if (result.kind === 'owner') throw new HttpError(409, 'OWNER_IMMUTABLE', 'errors.forbidden')
+  if (result.kind === 'exists') throw new HttpError(409, 'MEMBER_EXISTS', 'errors.validation')
+  throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
 }
 
 export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
@@ -191,112 +163,61 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
     const displayName = stringField(body, 'displayName', { max: 120 })!.trim()
     if (!displayName)
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { displayName: 'REQUIRED' })
-    const user = await deps.directory.updateDisplayName(userId, displayName)
+    const user = await deps.profiles.updateDisplayName(userId, displayName)
     if (!user) throw new HttpError(404, 'USER_NOT_FOUND', 'errors.notFound')
     return c.json({ user })
   })
 
   app.get('/workspaces/:workspaceId/members', async (c) => {
-    const { workspace } = await workspaceAccess(c, 'members.read')
-    const members = await deps.directory.listWorkspaceMembers(workspace.id)
-    const used = members.filter((member) => member.status === 'active').length
-    return c.json({
-      members,
-      seats: { used, max: workspace.entitlements.maxUsers },
-    })
+    const { repo, workspace } = await workspaceAccess(c, 'members.read')
+    const memberships = await repo.listTeamMemberships()
+    const members = (await Promise.all(memberships.map((item) => memberDto(deps.profiles, item)))).filter(
+      (item): item is NonNullable<typeof item> => item !== null,
+    )
+    const used = memberships.filter((member) => member.status === 'active').length
+    return c.json({ members, seats: { used, max: workspace.entitlements.maxUsers } })
   })
 
   app.post('/workspaces/:workspaceId/members', async (c) => {
-    const { repo, actorId, workspace } = await workspaceAccess(c, 'members.manage')
+    const { repo, actorId } = await workspaceAccess(c, 'members.manage')
     const body = await jsonObject(c)
     const email = normalizeEmail(stringField(body, 'email', { max: 254 })!)
     const role = roleField(body)
-    const user = await deps.directory.findUserByEmail(email)
+    const user = await deps.profiles.findUserByEmail(email)
     if (!user) throw new HttpError(404, 'USER_NOT_FOUND', 'errors.notFound')
-
-    const members = await deps.directory.listWorkspaceMembers(workspace.id)
-    const existing = members.find((member) => member.userId === user.id)
-    if (existing?.role === 'owner')
-      throw new HttpError(409, 'OWNER_IMMUTABLE', 'errors.forbidden')
-    if (existing?.status === 'active')
-      throw new HttpError(409, 'MEMBER_EXISTS', 'errors.validation')
-    const used = members.filter((member) => member.status === 'active').length
-    if (used >= workspace.entitlements.maxUsers)
-      throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
-
-    const member = await deps.directory.upsertWorkspaceMember({
-      workspaceId: workspace.id,
-      userId: user.id,
-      role,
-      status: 'active',
-    })
-    await repo.appendAudit({
-      id: randomUUID(),
-      actorId,
-      action: 'role_changed',
-      targetType: 'workspace_member',
-      targetId: user.id,
-      at: now().toISOString(),
-      details: { operation: existing ? 'reactivated' : 'added', role },
-    })
-    return c.json({ member }, existing ? 200 : 201)
+    const result = await repo.addTeamMember({ userId: user.id, role, actorId, at: now().toISOString() })
+    if (result.kind !== 'ok') throwMutation(result)
+    const member = await memberDto(deps.profiles, result.membership)
+    if (!member) throw new HttpError(404, 'USER_NOT_FOUND', 'errors.notFound')
+    return c.json({ member }, result.created ? 201 : 200)
   })
 
   app.patch('/workspaces/:workspaceId/members/:userId', async (c) => {
-    const { repo, actorId, workspace } = await workspaceAccess(c, 'members.manage')
+    const { repo, actorId } = await workspaceAccess(c, 'members.manage')
     const targetId = c.req.param('userId')
     if (targetId === actorId)
       throw new HttpError(409, 'SELF_MEMBER_MUTATION', 'errors.forbidden')
-    const members = await deps.directory.listWorkspaceMembers(workspace.id)
-    const target = members.find((member) => member.userId === targetId)
-    if (!target) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
-    if (target.role === 'owner')
-      throw new HttpError(409, 'OWNER_IMMUTABLE', 'errors.forbidden')
     const body = await jsonObject(c)
     const role = roleField(body)
-    const member = await deps.directory.upsertWorkspaceMember({
-      workspaceId: workspace.id,
-      userId: target.userId,
+    const result = await repo.changeTeamMemberRole({
+      userId: targetId,
       role,
-      status: target.status,
-    })
-    await repo.appendAudit({
-      id: randomUUID(),
       actorId,
-      action: 'role_changed',
-      targetType: 'workspace_member',
-      targetId: target.userId,
       at: now().toISOString(),
-      details: { operation: 'role_updated', from: target.role, to: role },
     })
+    if (result.kind !== 'ok') throwMutation(result)
+    const member = await memberDto(deps.profiles, result.membership)
+    if (!member) throw new HttpError(404, 'USER_NOT_FOUND', 'errors.notFound')
     return c.json({ member })
   })
 
   app.delete('/workspaces/:workspaceId/members/:userId', async (c) => {
-    const { repo, actorId, workspace } = await workspaceAccess(c, 'members.manage')
+    const { repo, actorId } = await workspaceAccess(c, 'members.manage')
     const targetId = c.req.param('userId')
     if (targetId === actorId)
       throw new HttpError(409, 'SELF_MEMBER_MUTATION', 'errors.forbidden')
-    const members = await deps.directory.listWorkspaceMembers(workspace.id)
-    const target = members.find((member) => member.userId === targetId)
-    if (!target) throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
-    if (target.role === 'owner')
-      throw new HttpError(409, 'OWNER_IMMUTABLE', 'errors.forbidden')
-    await deps.directory.upsertWorkspaceMember({
-      workspaceId: workspace.id,
-      userId: target.userId,
-      role: target.role,
-      status: 'suspended',
-    })
-    await repo.appendAudit({
-      id: randomUUID(),
-      actorId,
-      action: 'role_changed',
-      targetType: 'workspace_member',
-      targetId: target.userId,
-      at: now().toISOString(),
-      details: { operation: 'suspended', role: target.role },
-    })
+    const result = await repo.suspendTeamMember({ userId: targetId, actorId, at: now().toISOString() })
+    if (result.kind !== 'ok') throwMutation(result)
     return c.body(null, 204)
   })
 }
