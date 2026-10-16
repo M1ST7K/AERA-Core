@@ -18,13 +18,14 @@ const overview = {
   integrationSlotQuantity: 2,
 }
 
+let subscriptionOverview: typeof overview | null = overview
 const reader = {
   getSubscriptionAccess: vi.fn(async (workspaceId: string) => ({
     workspaceId,
     status: 'ACTIVE' as const,
     currentPeriodEnd: overview.currentPeriodEnd,
   })),
-  getSubscriptionOverview: vi.fn(async () => overview),
+  getSubscriptionOverview: vi.fn(async () => subscriptionOverview),
 }
 
 let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
@@ -38,6 +39,7 @@ async function subscriptionRequest(authorization: string, app = ctx.app) {
 
 beforeEach(async () => {
   vi.clearAllMocks()
+  subscriptionOverview = overview
   ctx = await bootstrapDemoApi({ now: () => NOW, billingReader: reader })
   const response = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
   const session = (await response.json()) as AuthSessionDto
@@ -79,7 +81,7 @@ describe('account subscription projection', () => {
   })
 
   it('returns null instead of inventing a plan when no subscription exists', async () => {
-    reader.getSubscriptionOverview.mockResolvedValueOnce(null)
+    subscriptionOverview = null
     const response = await subscriptionRequest(ownerAuthorization)
     expect(response.status).toBe(200)
     expect((await response.json()).subscription).toBeNull()
