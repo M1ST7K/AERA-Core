@@ -43,6 +43,14 @@ export class MemoryAuthStore implements AuthStore {
     return user ? { ...user } : undefined
   }
 
+  /** Demo/test profile mutation used by the shared team directory. */
+  async updateDisplayName(userId: string, displayName: string): Promise<AuthUser | undefined> {
+    const user = this.users.get(userId)
+    if (!user || user.disabledAt) return undefined
+    user.displayName = displayName
+    return { ...user }
+  }
+
   async getPasswordHash(userId: string): Promise<string | undefined> {
     return this.passwords.get(userId)
   }

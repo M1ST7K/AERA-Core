@@ -120,6 +120,13 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
       for (const account of accounts) {
         if (!account.notificationsEnabled) continue
         try {
+          // Telegram delivery is workspace access: suspended/removed users must stop receiving
+          // business data immediately, even if their linked Telegram account remains enabled.
+          const membership = (await options.tenantStore.listMemberships(account.userId)).find(
+            (item) => item.workspaceId === account.workspaceId,
+          )
+          if (!membership || membership.status !== 'active') continue
+
           const repo = await options.tenantStore.forWorkspace(account.workspaceId)
           const workspace = await repo.getWorkspace()
           const state = await getState(account.telegramUserId)
