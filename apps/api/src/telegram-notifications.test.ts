@@ -1,5 +1,6 @@
 import type { TelegramAccount, TelegramStore } from '@aera/db'
-import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import type { WorkspaceMembershipInput } from '@aera/domain'
+import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
@@ -15,7 +16,7 @@ function account(patch: Partial<TelegramAccount> = {}): TelegramAccount {
   return {
     telegramUserId: '42',
     workspaceId: DEMO_WORKSPACE_ID,
-    userId: 'u1',
+    userId: DEMO_USER_ID,
     username: null,
     firstName: 'Owner',
     lastName: null,
@@ -50,8 +51,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function run(accounts: TelegramAccount[], fetchImpl: typeof fetch) {
+async function run(
+  accounts: TelegramAccount[],
+  fetchImpl: typeof fetch,
+  extraMemberships: WorkspaceMembershipInput[] = [],
+) {
   const api = await bootstrapDemoApi()
+  for (const membership of extraMemberships) await api.runtime.store.addMembership(membership)
   const repo = await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
   const at = nineAm((await repo.getWorkspace()).timezone)
   vi.useFakeTimers({ now: at, toFake: ['setTimeout', 'setInterval', 'Date'] })
@@ -101,6 +107,27 @@ describe('telegram notification scheduler', () => {
       okFetch(sent),
     )
     await s.first()
+    s.stop()
+    expect(sent).toEqual([])
+  })
+
+  it('does not send workspace data to a suspended member', async () => {
+    const sent: string[] = []
+    const suspendedUserId = 'usr_suspended_telegram'
+    const s = await run(
+      [account({ userId: suspendedUserId })],
+      okFetch(sent),
+      [
+        {
+          workspaceId: DEMO_WORKSPACE_ID,
+          userId: suspendedUserId,
+          role: 'member',
+          status: 'suspended',
+        },
+      ],
+    )
+    await s.first()
+    await s.sweep()
     s.stop()
     expect(sent).toEqual([])
   })
