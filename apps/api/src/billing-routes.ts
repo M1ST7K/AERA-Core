@@ -4,7 +4,12 @@ import {
   BillingStoreError,
   type DrizzleBillingLifecycleStore,
 } from '@aera/db'
-import { PLAN_CODES, workspaceRoleHasPermission, type PlanCode } from '@aera/domain'
+import {
+  isAddonQuantity,
+  PLAN_CODES,
+  workspaceRoleHasPermission,
+  type PlanCode,
+} from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { BillingWebhookInputError, type BillingPaymentService } from './billing-payments'
@@ -37,6 +42,7 @@ function billingError(error: unknown): never {
     if (
       error.code === 'PLAN_PRICE_UNAVAILABLE' ||
       error.code === 'SLOT_PRICE_UNAVAILABLE' ||
+      error.code === 'AI_PACK_PRICE_UNAVAILABLE' ||
       error.code === 'CHECKOUT_IDEMPOTENCY_CONFLICT' ||
       error.code === 'CHECKOUT_ALREADY_OPEN' ||
       error.code === 'SUBSCRIPTION_ALREADY_PAID'
@@ -74,18 +80,18 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
     const body = await jsonObject(c)
     const planCode = body['planCode']
     const integrationSlotQuantity = body['integrationSlotQuantity'] ?? 0
+    const aiRequestPackQuantity = body['aiRequestPackQuantity'] ?? 0
     if (typeof planCode !== 'string' || !PLAN_CODES.includes(planCode as PlanCode))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         planCode: 'INVALID',
       })
-    if (
-      typeof integrationSlotQuantity !== 'number' ||
-      !Number.isInteger(integrationSlotQuantity) ||
-      integrationSlotQuantity < 0 ||
-      integrationSlotQuantity > 10
-    )
+    if (!isAddonQuantity(integrationSlotQuantity))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         integrationSlotQuantity: 'OUT_OF_RANGE',
+      })
+    if (!isAddonQuantity(aiRequestPackQuantity))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        aiRequestPackQuantity: 'OUT_OF_RANGE',
       })
     const idempotencyKey = c.req.header('x-aera-idempotency-key')?.trim()
     if (!idempotencyKey || idempotencyKey.length > 128)
@@ -98,6 +104,7 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
         workspaceId: c.req.param('workspaceId'),
         planCode: planCode as PlanCode,
         integrationSlotQuantity,
+        aiRequestPackQuantity,
         idempotencyKey,
       })
       return c.json(result, 201)

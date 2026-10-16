@@ -10,6 +10,7 @@ import {
   createPostgresDb,
   DrizzleAuthStore,
   DrizzleBillingLifecycleStore,
+  DrizzleAiRequestMeter,
   DrizzleBillingReader,
   DrizzleBillingStore,
   DrizzleOnboardingReader,
@@ -22,7 +23,7 @@ import {
 } from '@aera/db'
 import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
-import type { BillingReader, OnboardingReader } from '@aera/domain'
+import type { AiRequestMeter, BillingReader, OnboardingReader } from '@aera/domain'
 import {
   createBuiltinConnectorRegistry,
   CredentialVault,
@@ -70,6 +71,8 @@ export type BootstrapOptions = {
   onboardingReader?: OnboardingReader
   /** Read-only commercial access authority; production uses PostgreSQL. */
   billingReader?: BillingReader
+  /** Test/local seam for AI request quota; production meters in PostgreSQL. */
+  aiRequests?: AiRequestMeter
   /** Test/local seam. Production constructs payment billing from PostgreSQL + YooKassa config. */
   billing?: BillingPaymentService
   /** Test/local seam. Production always constructs lifecycle authority from PostgreSQL. */
@@ -135,7 +138,10 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     drain = drain
       .then(async () => {
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
-        return runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), { limit: 4, now })
+        return runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), {
+          limit: 4,
+          now,
+        })
       })
       .catch((error: unknown) =>
         console.error('[api] demo sync failed:', error instanceof Error ? error.message : error),
@@ -173,6 +179,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     ...(options.billingReader ? { billing: options.billingReader } : {}),
     ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
+    ...(options.aiRequests ? { aiRequests: options.aiRequests } : {}),
   })
   registerBillingRoutes(app, {
     auth,
@@ -191,6 +198,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       config: options.telegram,
       now,
       onSyncEnqueued,
+      ...(options.aiRequests ? { aiRequests: options.aiRequests } : {}),
     })
   }
   return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
@@ -230,7 +238,12 @@ export async function bootstrapProductionApi(
     database?: { db: AeraDatabase; close: () => Promise<void> }
   } = {},
 ) {
-  if (config.auth.registrationOpen && !options.database && !options.verificationMailer && !config.email)
+  if (
+    config.auth.registrationOpen &&
+    !options.database &&
+    !options.verificationMailer &&
+    !config.email
+  )
     throw new Error('Production email verification transport is required')
 
   const now = options.now ?? (() => new Date())
@@ -279,6 +292,7 @@ export async function bootstrapProductionApi(
   )
   const onboardingReader = options.onboardingReader ?? new DrizzleOnboardingReader(pg.db)
   const billingReader = options.billingReader ?? new DrizzleBillingReader(pg.db)
+  const aiRequests = new DrizzleAiRequestMeter(pg.db)
   const app = createApp({
     runtime,
     auth,
@@ -302,6 +316,7 @@ export async function bootstrapProductionApi(
     store: runtime.store,
     billing: billingReader,
     onboarding: onboardingReader,
+    aiRequests,
     now,
   })
   const billingStore = new DrizzleBillingStore(pg.db)
@@ -321,7 +336,14 @@ export async function bootstrapProductionApi(
   if (options.telegram) {
     const telegramStore = new DrizzleTelegramStore(pg.db)
     registerTelegramExperience(app, options.telegram, telegramStore)
-    registerTelegramRoutes(app, { runtime, auth, telegramStore, config: options.telegram, now })
+    registerTelegramRoutes(app, {
+      runtime,
+      auth,
+      telegramStore,
+      config: options.telegram,
+      now,
+      aiRequests,
+    })
     stopTelegramNotifications = startTelegramNotificationScheduler({
       tenantStore: runtime.store,
       telegramStore,

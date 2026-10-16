@@ -1,4 +1,5 @@
 import type {
+  AiRequestUsage,
   BillingPeriod,
   PlanCode,
   SubscriptionStatus,
@@ -26,6 +27,9 @@ export type WorkspaceSubscriptionDto = {
       billingPeriod: BillingPeriod
     } | null
     integrationSlotQuantity: number
+    aiRequestPackQuantity: number
   } | null
   limits: WorkspaceEntitlements
+  /** AI requests of the current metering period; null when metering is not configured. */
+  aiRequests: AiRequestUsage | null
 }
