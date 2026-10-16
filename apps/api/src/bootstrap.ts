@@ -13,6 +13,7 @@ import {
   DrizzleBillingReader,
   DrizzleBillingStore,
   DrizzleOnboardingReader,
+  DrizzleTeamDirectory,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
   DrizzleTenantStore,
@@ -41,6 +42,7 @@ import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
+import { MemoryTeamDirectory, registerTeamRoutes, type TeamDirectory } from './team'
 import type { OAuthRuntimeConfig } from './oauth'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 import { YooKassaClient, type YooKassaConfig } from './yookassa'
@@ -52,6 +54,7 @@ export type BootstrapOptions = {
   credentialsKeyBase64?: string
   store?: TenantStore
   authStore?: AuthStore
+  teamDirectory?: TeamDirectory
   scrypt?: ScryptParams
   restEgress?: EgressPolicy
   telegram?: TelegramRuntimeConfig
@@ -115,6 +118,10 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     authStore,
     { now, registrationOpen: true, verificationMailer },
   )
+  const teamDirectory = options.teamDirectory ?? new MemoryTeamDirectory(authStore, runtime.store)
+  if (teamDirectory instanceof MemoryTeamDirectory) {
+    teamDirectory.seedMemberships(await runtime.store.listMemberships(DEMO_USER_ID))
+  }
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
     drain = drain
@@ -155,6 +162,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
+  registerTeamRoutes(app, { auth, store: runtime.store, directory: teamDirectory, now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerEffectiveEntitlementRoutes(app, {
     auth,
@@ -283,6 +291,12 @@ export async function bootstrapProductionApi(
     restEgress: config.restEgress,
     onboarding: onboardingReader,
     ...(options.oauth ? { oauth: options.oauth } : {}),
+  })
+  registerTeamRoutes(app, {
+    auth,
+    store: runtime.store,
+    directory: new DrizzleTeamDirectory(pg.db),
+    now,
   })
   registerEmailVerificationRoutes(app, { auth, now })
   registerEffectiveEntitlementRoutes(app, {
