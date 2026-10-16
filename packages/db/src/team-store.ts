@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { WorkspaceMembership } from '@aera/domain'
+import { workspaceRoleHasPermission, type WorkspaceMembership } from '@aera/domain'
 import { and, count, eq, isNull, sql } from 'drizzle-orm'
 import { DrizzleTenantStore, type AeraDatabase } from './store'
 import * as s from './schema'
-import { telegramAccounts } from './telegram-schema'
 
 export type DrizzleProfileUser = {
   id: string
@@ -72,8 +71,8 @@ export class DrizzleProfileDirectory {
 /**
  * Extends the canonical tenant store with workspace-bound team operations. Every method is bound
  * to the workspace resolved by `forWorkspace`; callers never pass a workspace id to the write.
- * PostgreSQL advisory locks serialize seat-changing writes per workspace and each membership
- * mutation commits its audit record in the same transaction.
+ * PostgreSQL advisory locks serialize team writes per workspace and each membership mutation
+ * commits its audit record in the same transaction.
  */
 export class TeamDrizzleTenantStore extends DrizzleTenantStore {
   constructor(private readonly teamDb: AeraDatabase) {
@@ -107,6 +106,19 @@ export class TeamDrizzleTenantStore extends DrizzleTenantStore {
       }) {
         return db.transaction(async (tx) => {
           await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+          const [actor] = await tx
+            .select({ role: s.workspaceMemberships.role, status: s.workspaceMemberships.status })
+            .from(s.workspaceMemberships)
+            .where(whereMember(input.actorId))
+            .limit(1)
+            .for('update')
+          if (
+            !actor ||
+            actor.status !== 'active' ||
+            !workspaceRoleHasPermission(actor.role, 'members.manage')
+          )
+            return { kind: 'forbidden' as const }
+
           const [existing] = await tx
             .select()
             .from(s.workspaceMemberships)
@@ -179,6 +191,19 @@ export class TeamDrizzleTenantStore extends DrizzleTenantStore {
       }) {
         return db.transaction(async (tx) => {
           await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+          const [actor] = await tx
+            .select({ role: s.workspaceMemberships.role, status: s.workspaceMemberships.status })
+            .from(s.workspaceMemberships)
+            .where(whereMember(input.actorId))
+            .limit(1)
+            .for('update')
+          if (
+            !actor ||
+            actor.status !== 'active' ||
+            !workspaceRoleHasPermission(actor.role, 'members.manage')
+          )
+            return { kind: 'forbidden' as const }
+
           const [existing] = await tx
             .select()
             .from(s.workspaceMemberships)
@@ -210,6 +235,19 @@ export class TeamDrizzleTenantStore extends DrizzleTenantStore {
       async suspendTeamMember(input: { userId: string; actorId: string; at: string }) {
         return db.transaction(async (tx) => {
           await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+          const [actor] = await tx
+            .select({ role: s.workspaceMemberships.role, status: s.workspaceMemberships.status })
+            .from(s.workspaceMemberships)
+            .where(whereMember(input.actorId))
+            .limit(1)
+            .for('update')
+          if (
+            !actor ||
+            actor.status !== 'active' ||
+            !workspaceRoleHasPermission(actor.role, 'members.manage')
+          )
+            return { kind: 'forbidden' as const }
+
           const [existing] = await tx
             .select()
             .from(s.workspaceMemberships)
@@ -224,20 +262,6 @@ export class TeamDrizzleTenantStore extends DrizzleTenantStore {
             .where(whereMember(input.userId))
             .returning()
           if (!row) return { kind: 'missing' as const }
-          await tx
-            .update(telegramAccounts)
-            .set({
-              notificationsEnabled: false,
-              digestEnabled: false,
-              criticalAlertsEnabled: false,
-              lastSeenAt: input.at,
-            })
-            .where(
-              and(
-                eq(telegramAccounts.workspaceId, workspaceId),
-                eq(telegramAccounts.userId, input.userId),
-              ),
-            )
           await tx.insert(s.auditLog).values({
             id: randomUUID(),
             workspaceId,

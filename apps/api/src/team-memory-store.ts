@@ -1,4 +1,8 @@
-import type { WorkspaceMembershipInput, WorkspaceRole } from '@aera/domain'
+import {
+  workspaceRoleHasPermission,
+  type WorkspaceMembershipInput,
+  type WorkspaceRole,
+} from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
 import type {
   ProfileDirectory,
@@ -74,6 +78,14 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
       operation: 'add' | 'role' | 'suspend',
     ): Promise<TeamMutationResult> =>
       queue.run(async () => {
+        const actor = (await list()).find((item) => item.userId === input.actorId)
+        if (
+          !actor ||
+          actor.status !== 'active' ||
+          !workspaceRoleHasPermission(actor.role, 'members.manage')
+        )
+          return { kind: 'forbidden' }
+
         const current = (await list()).find((item) => item.userId === input.userId)
         if (!current && operation !== 'add') return { kind: 'missing' }
         if (current?.role === 'owner') return { kind: 'owner' }
