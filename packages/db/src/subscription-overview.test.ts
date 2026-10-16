@@ -126,4 +126,54 @@ describe('DrizzleBillingReader subscription overview', () => {
     expect(JSON.stringify(result)).not.toContain('provider_customer_private')
     expect(JSON.stringify(result)).not.toContain('provider_subscription_private')
   })
+
+  it('ignores subscription items whose workspace does not match the subscription workspace', async () => {
+    const otherWorkspaceId = 'ws_subscription_overview_other'
+    await db.insert(workspaces).values({
+      id: otherWorkspaceId,
+      name: 'Other Workspace',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+    })
+    await db.insert(subscriptions).values({
+      id: 'sub_overview_scope',
+      workspaceId,
+      planId: 'plan_business_overview',
+      status: 'ACTIVE',
+      currentPeriodStart: createdAt,
+      currentPeriodEnd: '2026-11-01T00:00:00.000Z',
+      cancelAtPeriodEnd: false,
+      createdAt,
+      updatedAt: createdAt,
+    })
+    await db.insert(subscriptionItems).values([
+      {
+        id: 'item_base_wrong_workspace',
+        workspaceId: otherWorkspaceId,
+        subscriptionId: 'sub_overview_scope',
+        type: 'BASE_PLAN',
+        planPriceId: 'price_business_overview',
+        integrationSlotPriceId: null,
+        quantity: 1,
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: 'item_slots_wrong_workspace',
+        workspaceId: otherWorkspaceId,
+        subscriptionId: 'sub_overview_scope',
+        type: 'CRM_SLOT',
+        planPriceId: null,
+        integrationSlotPriceId: 'slot_price_overview',
+        quantity: 3,
+        createdAt,
+        updatedAt: createdAt,
+      },
+    ])
+
+    const result = await reader.getSubscriptionOverview(workspaceId)
+    expect(result?.basePrice).toBeNull()
+    expect(result?.integrationSlotQuantity).toBe(0)
+  })
 })

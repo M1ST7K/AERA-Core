@@ -7,11 +7,16 @@ import {
   type SubscriptionStatus,
 } from '@aera/domain'
 import { and, eq } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { planPrices, plans, subscriptionItems, subscriptions } from './billing-schema'
 import type { AeraDatabase } from './store'
 
 const isoOrNull = (value: string | null): string | null =>
   value === null ? null : new Date(value).toISOString()
+
+const baseItems = alias(subscriptionItems, 'subscription_base_items')
+const slotItems = alias(subscriptionItems, 'subscription_slot_items')
+const basePlanPrices = alias(planPrices, 'subscription_base_plan_prices')
 
 export type SubscriptionOverviewState = {
   plan: { code: PlanCode; name: string } | null
@@ -57,7 +62,6 @@ export class DrizzleBillingReader implements BillingReader {
   async getSubscriptionOverview(workspaceId: string): Promise<SubscriptionOverviewState | null> {
     const [row] = await this.db
       .select({
-        subscriptionId: subscriptions.id,
         planId: subscriptions.planId,
         status: subscriptions.status,
         currentPeriodStart: subscriptions.currentPeriodStart,
@@ -68,9 +72,30 @@ export class DrizzleBillingReader implements BillingReader {
         canceledAt: subscriptions.canceledAt,
         planCode: plans.code,
         planName: plans.name,
+        baseAmountMinor: basePlanPrices.amountMinor,
+        baseCurrency: basePlanPrices.currency,
+        baseBillingPeriod: basePlanPrices.billingPeriod,
+        slotQuantity: slotItems.quantity,
       })
       .from(subscriptions)
       .leftJoin(plans, eq(plans.id, subscriptions.planId))
+      .leftJoin(
+        baseItems,
+        and(
+          eq(baseItems.subscriptionId, subscriptions.id),
+          eq(baseItems.workspaceId, subscriptions.workspaceId),
+          eq(baseItems.type, 'BASE_PLAN'),
+        ),
+      )
+      .leftJoin(basePlanPrices, eq(basePlanPrices.id, baseItems.planPriceId))
+      .leftJoin(
+        slotItems,
+        and(
+          eq(slotItems.subscriptionId, subscriptions.id),
+          eq(slotItems.workspaceId, subscriptions.workspaceId),
+          eq(slotItems.type, 'CRM_SLOT'),
+        ),
+      )
       .where(eq(subscriptions.workspaceId, workspaceId))
       .limit(1)
 
@@ -85,35 +110,14 @@ export class DrizzleBillingReader implements BillingReader {
       plan = { code: row.planCode as PlanCode, name: row.planName }
     }
 
-    const [basePriceRow] = await this.db
-      .select({
-        amountMinor: planPrices.amountMinor,
-        currency: planPrices.currency,
-        billingPeriod: planPrices.billingPeriod,
-      })
-      .from(subscriptionItems)
-      .innerJoin(planPrices, eq(subscriptionItems.planPriceId, planPrices.id))
-      .where(
-        and(
-          eq(subscriptionItems.subscriptionId, row.subscriptionId),
-          eq(subscriptionItems.type, 'BASE_PLAN'),
-        ),
-      )
-      .limit(1)
-
-    if (basePriceRow && basePriceRow.currency !== 'RUB')
-      throw new Error(`Unsupported subscription currency: ${basePriceRow.currency}`)
-
-    const [slotRow] = await this.db
-      .select({ quantity: subscriptionItems.quantity })
-      .from(subscriptionItems)
-      .where(
-        and(
-          eq(subscriptionItems.subscriptionId, row.subscriptionId),
-          eq(subscriptionItems.type, 'CRM_SLOT'),
-        ),
-      )
-      .limit(1)
+    const hasAnyBasePriceField =
+      row.baseAmountMinor !== null || row.baseCurrency !== null || row.baseBillingPeriod !== null
+    const hasCompleteBasePrice =
+      row.baseAmountMinor !== null && row.baseCurrency !== null && row.baseBillingPeriod !== null
+    if (hasAnyBasePriceField && !hasCompleteBasePrice)
+      throw new Error('Subscription base price projection is incomplete')
+    if (row.baseCurrency !== null && row.baseCurrency !== 'RUB')
+      throw new Error(`Unsupported subscription currency: ${row.baseCurrency}`)
 
     return {
       plan,
@@ -124,14 +128,14 @@ export class DrizzleBillingReader implements BillingReader {
       trialEnd: isoOrNull(row.trialEnd),
       cancelAtPeriodEnd: row.cancelAtPeriodEnd,
       canceledAt: isoOrNull(row.canceledAt),
-      basePrice: basePriceRow
+      basePrice: hasCompleteBasePrice
         ? {
-            amountMinor: basePriceRow.amountMinor,
+            amountMinor: row.baseAmountMinor,
             currency: 'RUB',
-            billingPeriod: basePriceRow.billingPeriod,
+            billingPeriod: row.baseBillingPeriod,
           }
         : null,
-      integrationSlotQuantity: slotRow?.quantity ?? 0,
+      integrationSlotQuantity: row.slotQuantity ?? 0,
     }
   }
 }
