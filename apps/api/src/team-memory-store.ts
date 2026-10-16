@@ -1,12 +1,19 @@
 import type { WorkspaceMembershipInput, WorkspaceRole } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
-import type { TeamMutationResult, TeamWorkspaceRepository } from './team'
+import type {
+  ProfileDirectory,
+  TeamMutationResult,
+  TeamWorkspaceRepository,
+} from './team'
 
 class Queue {
   private chain = Promise.resolve()
   run<T>(fn: () => Promise<T>): Promise<T> {
     const result = this.chain.then(fn, fn)
-    this.chain = result.then(() => undefined, () => undefined)
+    this.chain = result.then(
+      () => undefined,
+      () => undefined,
+    )
     return result
   }
 }
@@ -16,13 +23,20 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
   private readonly workspaceUsers = new Map<string, Set<string>>()
   private readonly memberQueues = new Map<string, Queue>()
 
+  constructor(private readonly profiles: ProfileDirectory) {
+    super()
+  }
+
   private remember(workspaceId: string, userId: string) {
     const users = this.workspaceUsers.get(workspaceId) ?? new Set<string>()
     users.add(userId)
     this.workspaceUsers.set(workspaceId, users)
   }
 
-  override async createOwnedWorkspace(workspace: Parameters<MemoryTenantStore['createOwnedWorkspace']>[0], ownerUserId: string) {
+  override async createOwnedWorkspace(
+    workspace: Parameters<MemoryTenantStore['createOwnedWorkspace']>[0],
+    ownerUserId: string,
+  ) {
     await super.createOwnedWorkspace(workspace, ownerUserId)
     this.remember(workspace.id, ownerUserId)
   }
@@ -44,8 +58,19 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
       return memberships.flat().filter((item) => item.workspaceId === workspaceId)
     }
 
+    const activeSeatUsage = async () => {
+      const active = (await list()).filter((item) => item.status === 'active')
+      const users = await Promise.all(active.map((item) => store.profiles.getUser(item.userId)))
+      return users.filter((user) => user && !user.disabled).length
+    }
+
     const write = async (
-      input: { userId: string; role?: Exclude<WorkspaceRole, 'owner'>; actorId: string; at: string },
+      input: {
+        userId: string
+        role?: Exclude<WorkspaceRole, 'owner'>
+        actorId: string
+        at: string
+      },
       operation: 'add' | 'role' | 'suspend',
     ): Promise<TeamMutationResult> =>
       queue.run(async () => {
@@ -54,12 +79,12 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
         if (current?.role === 'owner') return { kind: 'owner' }
         if (operation === 'add' && current?.status === 'active') return { kind: 'exists' }
         const workspace = await base.getWorkspace()
-        if (operation === 'add') {
-          const used = (await list()).filter((item) => item.status === 'active').length
-          if (used >= workspace.entitlements.maxUsers) return { kind: 'seat-limit' }
-        }
+        if (operation === 'add' && (await activeSeatUsage()) >= workspace.entitlements.maxUsers)
+          return { kind: 'seat-limit' }
+
         const role = input.role ?? (current?.role as Exclude<WorkspaceRole, 'owner'>)
-        const status = operation === 'suspend' ? 'suspended' : operation === 'role' ? current!.status : 'active'
+        const status =
+          operation === 'suspend' ? 'suspended' : operation === 'role' ? current!.status : 'active'
         await store.addMembership({
           ...(current ?? { workspaceId, userId: input.userId, role }),
           workspaceId,
@@ -91,10 +116,18 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
 
     return Object.assign(base, {
       listTeamMemberships: list,
-      addTeamMember: (input: { userId: string; role: 'admin' | 'member'; actorId: string; at: string }) =>
-        write(input, 'add'),
-      changeTeamMemberRole: (input: { userId: string; role: 'admin' | 'member'; actorId: string; at: string }) =>
-        write(input, 'role'),
+      addTeamMember: (input: {
+        userId: string
+        role: 'admin' | 'member'
+        actorId: string
+        at: string
+      }) => write(input, 'add'),
+      changeTeamMemberRole: (input: {
+        userId: string
+        role: 'admin' | 'member'
+        actorId: string
+        at: string
+      }) => write(input, 'role'),
       suspendTeamMember: (input: { userId: string; actorId: string; at: string }) =>
         write(input, 'suspend'),
     })

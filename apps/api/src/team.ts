@@ -12,6 +12,7 @@ export type ProfileUser = {
   id: string
   email: string
   displayName: string
+  disabled: boolean
 }
 
 export type ProfileDirectory = {
@@ -21,7 +22,11 @@ export type ProfileDirectory = {
 }
 
 type MutableAuthStore = AuthStore & {
-  updateDisplayName?: (userId: string, displayName: string) => Promise<ProfileUser | undefined>
+  updateDisplayName?: (userId: string, displayName: string) => Promise<{
+    id: string
+    email: string
+    displayName: string
+  } | undefined>
 }
 
 /** Demo/test profile adapter. Team memberships always remain in the canonical TenantStore. */
@@ -31,21 +36,28 @@ export class MemoryProfileDirectory implements ProfileDirectory {
   async findUserByEmail(email: string): Promise<ProfileUser | undefined> {
     const user = await this.authStore.findUserByEmail(normalizeEmail(email))
     return user && !user.disabledAt
-      ? { id: user.id, email: user.email, displayName: user.displayName }
+      ? { id: user.id, email: user.email, displayName: user.displayName, disabled: false }
       : undefined
   }
 
   async getUser(userId: string): Promise<ProfileUser | undefined> {
     const user = await this.authStore.getUser(userId)
-    return user && !user.disabledAt
-      ? { id: user.id, email: user.email, displayName: user.displayName }
+    return user
+      ? {
+          id: user.id,
+          email: user.email,
+          displayName: user.displayName,
+          disabled: Boolean(user.disabledAt),
+        }
       : undefined
   }
 
   async updateDisplayName(userId: string, displayName: string): Promise<ProfileUser | undefined> {
     const mutable = this.authStore as MutableAuthStore
     const user = await mutable.updateDisplayName?.(userId, displayName)
-    return user ? { id: user.id, email: user.email, displayName: user.displayName } : undefined
+    return user
+      ? { id: user.id, email: user.email, displayName: user.displayName, disabled: false }
+      : undefined
   }
 }
 
@@ -118,6 +130,7 @@ async function memberDto(profiles: ProfileDirectory, membership: WorkspaceMember
     id: user.id,
     email: user.email,
     displayName: user.displayName,
+    disabled: user.disabled,
   }
 }
 
@@ -171,10 +184,10 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
   app.get('/workspaces/:workspaceId/members', async (c) => {
     const { repo, workspace } = await workspaceAccess(c, 'members.read')
     const memberships = await repo.listTeamMemberships()
-    const members = (await Promise.all(memberships.map((item) => memberDto(deps.profiles, item)))).filter(
-      (item): item is NonNullable<typeof item> => item !== null,
-    )
-    const used = memberships.filter((member) => member.status === 'active').length
+    const members = (
+      await Promise.all(memberships.map((item) => memberDto(deps.profiles, item)))
+    ).filter((item): item is NonNullable<typeof item> => item !== null)
+    const used = members.filter((member) => member.status === 'active' && !member.disabled).length
     return c.json({ members, seats: { used, max: workspace.entitlements.maxUsers } })
   })
 
@@ -185,7 +198,12 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
     const role = roleField(body)
     const user = await deps.profiles.findUserByEmail(email)
     if (!user) throw new HttpError(404, 'USER_NOT_FOUND', 'errors.notFound')
-    const result = await repo.addTeamMember({ userId: user.id, role, actorId, at: now().toISOString() })
+    const result = await repo.addTeamMember({
+      userId: user.id,
+      role,
+      actorId,
+      at: now().toISOString(),
+    })
     if (result.kind !== 'ok') throwMutation(result)
     const member = await memberDto(deps.profiles, result.membership)
     if (!member) throw new HttpError(404, 'USER_NOT_FOUND', 'errors.notFound')
@@ -216,7 +234,11 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
     const targetId = c.req.param('userId')
     if (targetId === actorId)
       throw new HttpError(409, 'SELF_MEMBER_MUTATION', 'errors.forbidden')
-    const result = await repo.suspendTeamMember({ userId: targetId, actorId, at: now().toISOString() })
+    const result = await repo.suspendTeamMember({
+      userId: targetId,
+      actorId,
+      at: now().toISOString(),
+    })
     if (result.kind !== 'ok') throwMutation(result)
     return c.body(null, 204)
   })

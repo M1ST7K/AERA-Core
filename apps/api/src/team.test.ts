@@ -1,3 +1,4 @@
+import { MemoryAuthStore } from '@aera/auth'
 import type { AuthSessionDto, MeDto } from '@aera/contracts'
 import { MVP_ENTITLEMENTS } from '@aera/domain'
 import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
@@ -45,6 +46,14 @@ describe('profile and team API', () => {
     expect(((await me.json()) as MeDto).user.displayName).toBe('Новый профиль')
   })
 
+  it('fails composition explicitly when a custom auth store cannot mutate profiles', async () => {
+    const authStore = new MemoryAuthStore()
+    Object.defineProperty(authStore, 'updateDisplayName', { value: undefined })
+    await expect(bootstrapDemoApi({ authStore })).rejects.toThrow(
+      'Custom authStore requires a ProfileDirectory with display-name mutation support',
+    )
+  })
+
   it('lists the real owner and lets the owner add an existing registered user', async () => {
     const initial = await members()
     expect(initial.status).toBe(200)
@@ -64,6 +73,36 @@ describe('profile and team API', () => {
       role: 'member',
       status: 'active',
     })
+  })
+
+  it('keeps disabled members manageable without consuming a seat', async () => {
+    await seedUser('usr_disabled_team', 'disabled-team@example.com', 'Disabled Member')
+    expect((await add('disabled-team@example.com')).status).toBe(201)
+    const memberSession = await ctx.auth.issueSession('usr_disabled_team', 'test')
+    const disabled = await ctx.app.request('/v1/me', {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${memberSession.accessToken}` },
+    })
+    expect(disabled.status).toBe(204)
+
+    const response = await members()
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      members: Array<{ userId: string; status: string; disabled: boolean }>
+      seats: { used: number; max: number }
+    }
+    expect(body.seats).toEqual({ used: 1, max: 5 })
+    expect(body.members.find((member) => member.userId === 'usr_disabled_team')).toMatchObject({
+      userId: 'usr_disabled_team',
+      status: 'active',
+      disabled: true,
+    })
+
+    const removed = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/members/usr_disabled_team`,
+      { method: 'DELETE', headers: auth() },
+    )
+    expect(removed.status).toBe(204)
   })
 
   it('keeps owners immutable and forbids self team mutation', async () => {

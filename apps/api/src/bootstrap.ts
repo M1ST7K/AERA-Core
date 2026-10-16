@@ -23,7 +23,6 @@ import {
 import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
 import type { BillingReader, OnboardingReader } from '@aera/domain'
-import type { TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
   CredentialVault,
@@ -42,7 +41,12 @@ import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
-import { MemoryProfileDirectory, registerTeamRoutes, type ProfileDirectory, type TeamTenantStore } from './team'
+import {
+  MemoryProfileDirectory,
+  registerTeamRoutes,
+  type ProfileDirectory,
+  type TeamTenantStore,
+} from './team'
 import { TeamMemoryTenantStore } from './team-memory-store'
 import type { OAuthRuntimeConfig } from './oauth'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
@@ -53,7 +57,7 @@ export type BootstrapOptions = {
   buildSha?: string
   corsOrigins?: readonly string[]
   credentialsKeyBase64?: string
-  store?: TenantStore
+  store?: TeamTenantStore
   authStore?: AuthStore
   profiles?: ProfileDirectory
   scrypt?: ScryptParams
@@ -89,10 +93,21 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauthClients: options.oauth.clients } : {}),
   })
-  const store = options.store ?? new TeamMemoryTenantStore()
+
+  const authStore = options.authStore ?? new MemoryAuthStore()
+  if (options.authStore && !options.profiles) {
+    const mutable = authStore as AuthStore & { updateDisplayName?: unknown }
+    if (typeof mutable.updateDisplayName !== 'function') {
+      throw new Error(
+        'Custom authStore requires a ProfileDirectory with display-name mutation support',
+      )
+    }
+  }
+  const profiles = options.profiles ?? new MemoryProfileDirectory(authStore)
+  const store = options.store ?? new TeamMemoryTenantStore(profiles)
   const runtime = new IntegrationRuntime({ store, vault, resolver: registry.resolve, now })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
-  const authStore = options.authStore ?? new MemoryAuthStore()
+
   const seededAt = now().toISOString()
   await authStore.ensureUser({
     id: DEMO_USER_ID,
@@ -115,7 +130,6 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     authStore,
     { now, registrationOpen: true, verificationMailer },
   )
-  const profiles = options.profiles ?? new MemoryProfileDirectory(authStore)
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
     drain = drain
@@ -151,7 +165,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
-  registerTeamRoutes(app, { auth, store: runtime.store as TeamTenantStore, profiles, now })
+  registerTeamRoutes(app, { auth, store, profiles, now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerEffectiveEntitlementRoutes(app, {
     auth,

@@ -5,7 +5,12 @@ import { DrizzleTenantStore, type AeraDatabase } from './store'
 import * as s from './schema'
 import { telegramAccounts } from './telegram-schema'
 
-export type DrizzleProfileUser = { id: string; email: string; displayName: string }
+export type DrizzleProfileUser = {
+  id: string
+  email: string
+  displayName: string
+  disabled: boolean
+}
 
 const iso = (value: string): string => new Date(value).toISOString()
 const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
@@ -30,16 +35,28 @@ export class DrizzleProfileDirectory {
       .from(s.users)
       .where(and(eq(s.users.email, email), isNull(s.users.disabledAt)))
       .limit(1)
-    return row
+    return row ? { ...row, disabled: false } : undefined
   }
 
   async getUser(userId: string): Promise<DrizzleProfileUser | undefined> {
     const [row] = await this.db
-      .select({ id: s.users.id, email: s.users.email, displayName: s.users.displayName })
+      .select({
+        id: s.users.id,
+        email: s.users.email,
+        displayName: s.users.displayName,
+        disabledAt: s.users.disabledAt,
+      })
       .from(s.users)
-      .where(and(eq(s.users.id, userId), isNull(s.users.disabledAt)))
+      .where(eq(s.users.id, userId))
       .limit(1)
     return row
+      ? {
+          id: row.id,
+          email: row.email,
+          displayName: row.displayName,
+          disabled: row.disabledAt !== null,
+        }
+      : undefined
   }
 
   async updateDisplayName(userId: string, displayName: string): Promise<DrizzleProfileUser | undefined> {
@@ -48,7 +65,7 @@ export class DrizzleProfileDirectory {
       .set({ displayName })
       .where(and(eq(s.users.id, userId), isNull(s.users.disabledAt)))
       .returning({ id: s.users.id, email: s.users.email, displayName: s.users.displayName })
-    return row
+    return row ? { ...row, disabled: false } : undefined
   }
 }
 
@@ -108,10 +125,12 @@ export class TeamDrizzleTenantStore extends DrizzleTenantStore {
           const [usage] = await tx
             .select({ used: count() })
             .from(s.workspaceMemberships)
+            .innerJoin(s.users, eq(s.users.id, s.workspaceMemberships.userId))
             .where(
               and(
                 eq(s.workspaceMemberships.workspaceId, workspaceId),
                 eq(s.workspaceMemberships.status, 'active'),
+                isNull(s.users.disabledAt),
               ),
             )
           if (Number(usage?.used ?? 0) >= workspace.maxUsers) return { kind: 'seat-limit' as const }
