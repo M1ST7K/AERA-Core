@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import type { TelegramAccount, TelegramLanguage, TelegramStore } from '@aera/db'
-import { workspaceRoleHasPermission, type WorkspaceRole } from '@aera/domain'
+import { workspaceRoleHasPermission, type AiRequestMeter, type WorkspaceRole } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
@@ -27,6 +27,7 @@ import {
   presentMetric,
   adKpis,
   questionHelp,
+  aiLimitReached,
   topInsights,
   windowFor,
   type Lang,
@@ -312,6 +313,8 @@ type TelegramRouteOptions = {
   config: TelegramRuntimeConfig
   now?: () => Date
   onSyncEnqueued?: (workspaceId: string) => void
+  /** Each answered question spends one AI request of the workspace. */
+  aiRequests?: AiRequestMeter
 }
 
 export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOptions) {
@@ -914,11 +917,15 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         let reply = questionHelp(lang)
         if (intent?.kind === 'sources') reply = composeSources(await repo.listConnections(), lang)
         else if (intent) {
-          const { analysis, days } = await windowAnalysis(repo, now(), intent.days)
-          reply =
-            intent.kind === 'changes'
-              ? answerChanges(analysis, days, lang)
-              : answerMetric(analysis, intent, days, lang)
+          const quota = await options.aiRequests?.consume(repo.workspaceId, now())
+          if (quota && !quota.allowed) reply = aiLimitReached(quota.usage, lang)
+          else {
+            const { analysis, days } = await windowAnalysis(repo, now(), intent.days)
+            reply =
+              intent.kind === 'changes'
+                ? answerChanges(analysis, days, lang)
+                : answerMetric(analysis, intent, days, lang)
+          }
         }
         await bot.sendMessage(message.chat.id, reply, mainKeyboard(options.config, lang))
       }
