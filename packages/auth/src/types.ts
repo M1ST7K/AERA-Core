@@ -57,6 +57,23 @@ export type AuthSessionContext = {
   userAgent?: string
 }
 
+/** Per-account security preferences. Missing rows mean the defaults below. */
+export type SecuritySettings = {
+  /** Email the account owner after every successful password sign-in. On by default. */
+  loginAlerts: boolean
+}
+
+export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = { loginAlerts: true }
+
+export interface SecuritySettingsStore {
+  getSecuritySettings(userId: string): Promise<SecuritySettings>
+  updateSecuritySettings(
+    userId: string,
+    patch: Partial<SecuritySettings>,
+    at: string,
+  ): Promise<SecuritySettings>
+}
+
 /** A desktop/browser session. Only SHA-256 hashes of the tokens are ever persisted. */
 export type StoredSession = {
   id: string

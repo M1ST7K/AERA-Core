@@ -1,6 +1,7 @@
 import {
   AuthService,
   MemoryAuthStore,
+  MemorySecuritySettingsStore,
   PasswordIdentityProvider,
   type AuthStore,
   type ScryptParams,
@@ -15,6 +16,7 @@ import {
   DrizzleBillingStore,
   DrizzleOnboardingReader,
   DrizzleProfileDirectory,
+  DrizzleSecuritySettingsStore,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
   TeamDrizzleTenantStore,
@@ -45,6 +47,14 @@ import {
 } from './email'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
+import {
+  consoleLoginAlertTransport,
+  LoginAlerts,
+  registerSecuritySettingsRoutes,
+  resendLoginAlertTransport,
+  smtpLoginAlertTransport,
+  type LoginAlertTransport,
+} from './login-alerts'
 import { registerTelegramExperience } from './telegram-experience'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
 import {
@@ -83,6 +93,8 @@ export type BootstrapOptions = {
   /** Test/local seam. Production always constructs lifecycle authority from PostgreSQL. */
   billingLifecycle?: BillingLifecycleStore
   verificationMailer?: VerificationMailer
+  /** Test seam for sign-in alert emails; the demo only logs that one would be sent. */
+  loginAlertTransport?: LoginAlertTransport
   localVerificationUrl?: string
   oauth?: OAuthRuntimeConfig
 }
@@ -152,10 +164,17 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
         console.error('[api] demo sync failed:', error instanceof Error ? error.message : error),
       )
   }
+  const securitySettings = new MemorySecuritySettingsStore()
+  const loginAlerts = new LoginAlerts(
+    securitySettings,
+    options.loginAlertTransport ?? consoleLoginAlertTransport,
+    options.localVerificationUrl ?? 'http://localhost:3000/verify-email',
+  )
   const app = createApp({
     runtime,
     auth,
     now,
+    onLogin: (event) => void loginAlerts.notify(event),
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     trackingSites: new Map([
       [
@@ -179,6 +198,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   registerTeamRoutes(app, { auth, store, profiles, now })
   registerEmailVerificationRoutes(app, { auth, now })
+  registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerEffectiveEntitlementRoutes(app, {
     auth,
     store: runtime.store,
@@ -252,6 +272,7 @@ export async function bootstrapProductionApi(
     oauth?: OAuthRuntimeConfig
     yookassa?: YooKassaConfig
     verificationMailer?: VerificationMailer
+    loginAlertTransport?: LoginAlertTransport
     onboardingReader?: OnboardingReader
     billingReader?: BillingReader
     database?: { db: AeraDatabase; close: () => Promise<void> }
@@ -320,10 +341,32 @@ export async function bootstrapProductionApi(
         now: now(),
       })
     ).frozen
+  const securitySettings = new DrizzleSecuritySettingsStore(pg.db)
+  const loginAlertTransport =
+    options.loginAlertTransport ??
+    (config.email?.provider === 'resend'
+      ? resendLoginAlertTransport({ apiKey: config.email.apiKey, from: config.email.from })
+      : config.email?.provider === 'smtp'
+        ? smtpLoginAlertTransport({
+            host: config.email.host,
+            port: config.email.port,
+            username: config.email.username,
+            password: config.email.password,
+            from: config.email.from,
+          })
+        : undefined)
+  const loginAlerts = loginAlertTransport
+    ? new LoginAlerts(
+        securitySettings,
+        loginAlertTransport,
+        config.email?.verifyUrl ?? 'https://aera-platform.ru/',
+      )
+    : undefined
   const app = createApp({
     runtime,
     auth,
     now,
+    ...(loginAlerts ? { onLogin: (event) => void loginAlerts.notify(event) } : {}),
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     trackingSites: new Map(),
     corsOrigins: config.corsOrigins,
@@ -339,6 +382,7 @@ export async function bootstrapProductionApi(
     now,
   })
   registerEmailVerificationRoutes(app, { auth, now })
+  registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerEffectiveEntitlementRoutes(app, {
     auth,
     store: runtime.store,
