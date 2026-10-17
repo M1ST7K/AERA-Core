@@ -24,6 +24,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { createApp } from './app'
 import { bootstrapDemoApi } from './bootstrap'
 import { RateLimiter } from './rate-limit'
+import { analyzeWorkspace, defaultPeriods } from '@aera/semantic-layer'
 
 const ORIGIN = 'http://localhost:1420'
 let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
@@ -552,5 +553,26 @@ describe('api: tracking intake', () => {
       body: JSON.stringify({ siteKey: 'nope', events: [event('e2')] }),
     })
     expect(res.status).toBe(400)
+  })
+})
+
+describe('removed sources', () => {
+  it('drop out of analysis, insights and numbers once disconnected', async () => {
+    const api = await bootstrapDemoApi()
+    await api.syncIdle()
+    const repo = await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const now = new Date()
+    const before = await analyzeWorkspace(repo, { ...defaultPeriods(now, 30), now })
+    expect(before.connections.map((c) => c.id)).toContain(DEMO_CONNECTIONS.crm)
+
+    await api.runtime.removeConnection(repo, DEMO_CONNECTIONS.crm, 'user_test')
+    const after = await analyzeWorkspace(repo, { ...defaultPeriods(now, 30), now })
+
+    expect(after.connections.map((c) => c.id)).not.toContain(DEMO_CONNECTIONS.crm)
+    const mentioned = JSON.stringify([after.insights, after.dataQuality])
+    expect(mentioned).not.toContain(DEMO_CONNECTIONS.crm)
+    expect(after.current.metrics.expected_revenue.value).not.toBe(
+      before.current.metrics.expected_revenue.value,
+    )
   })
 })
