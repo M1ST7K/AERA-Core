@@ -17,11 +17,13 @@ import {
   DrizzleBillingStore,
   DrizzleOnboardingReader,
   DrizzleProfileDirectory,
+  DrizzleNotificationStore,
   DrizzleSecuritySettingsStore,
   DrizzleTwoFactorStore,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
   TeamDrizzleTenantStore,
+  MemoryNotificationStore,
   MemoryTelegramStore,
   type AeraDatabase,
 } from '@aera/db'
@@ -49,6 +51,11 @@ import {
 } from './email'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
+import {
+  NotificationCenter,
+  registerNotificationRoutes,
+  startAppNotificationScheduler,
+} from './notifications'
 import {
   consoleLoginAlertTransport,
   LoginAlerts,
@@ -209,6 +216,15 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
+  registerNotificationRoutes(app, {
+    auth,
+    center: new NotificationCenter(
+      new MemoryNotificationStore(),
+      options.credentialsKeyBase64,
+      now,
+    ),
+    now,
+  })
   registerEffectiveEntitlementRoutes(app, {
     auth,
     store: runtime.store,
@@ -401,6 +417,19 @@ export async function bootstrapProductionApi(
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
+  const notifications = new NotificationCenter(
+    new DrizzleNotificationStore(pg.db),
+    config.credentialsKeyBase64,
+    now,
+  )
+  registerNotificationRoutes(app, { auth, center: notifications, now })
+  const stopAppNotifications = startAppNotificationScheduler({
+    tenantStore: runtime.store,
+    center: notifications,
+    billing: billingReader,
+    onboarding: onboardingReader,
+    now,
+  })
   registerEffectiveEntitlementRoutes(app, {
     auth,
     store: runtime.store,
@@ -453,6 +482,7 @@ export async function bootstrapProductionApi(
     registry,
     close: async () => {
       stopTelegramNotifications?.()
+      stopAppNotifications()
       await pg.close()
     },
   }

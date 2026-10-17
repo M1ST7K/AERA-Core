@@ -148,6 +148,13 @@
       "when": 1792080000000,
       "tag": "0020_user_two_factor",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1792166400000,
+      "tag": "0021_notifications_web_push",
+      "breakpoints": true
     }
   ]
 }
