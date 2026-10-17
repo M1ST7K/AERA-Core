@@ -112,11 +112,11 @@ describe('billing authority persistence', () => {
       rows.map((price) => [price.billingPeriod, price.amountMinor]).sort()
     expect(addonPrices(await db.select().from(integrationSlotPrices))).toEqual([
       ['MONTH', 34_900],
-      ['YEAR', 376_920],
+      ['YEAR', 376_900],
     ])
     expect(addonPrices(await db.select().from(aiRequestPackPrices))).toEqual([
       ['MONTH', 34_900],
-      ['YEAR', 376_920],
+      ['YEAR', 376_900],
     ])
     await expect(
       db.insert(planPrices).values({

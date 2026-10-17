@@ -202,10 +202,10 @@ describe('DrizzleBillingStore', () => {
       planPriceId: 'price_business_year_2026_10_17',
       integrationSlotPriceId: 'slot_price_year_2026_10_17',
       aiRequestPackPriceId: 'ai_pack_price_year_2026_10_17',
-      amountMinor: 7_549_200 + 3 * 376_920,
+      amountMinor: 7_549_200 + 3 * 376_900,
     })
     expect(7_549_200).toBe(Math.round(699_000 * 12 * 0.9))
-    expect(376_920).toBe(Math.round(34_900 * 12 * 0.9))
+    expect(376_900).toBe(Math.round(349 * 12 * 0.9) * 100)
     await expect(
       store.createOrReuseCheckout({
         workspaceId: 'ws_billing_store',
