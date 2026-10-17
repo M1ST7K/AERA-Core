@@ -65,6 +65,7 @@ describe('account subscription projection', () => {
         exportEnabled: false,
       },
       aiRequests: null,
+      paymentsEnabled: false,
     })
     expect(JSON.stringify(body)).not.toContain('providerCustomerId')
     expect(JSON.stringify(body)).not.toContain('providerSubscriptionId')

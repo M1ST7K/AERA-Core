@@ -1,8 +1,15 @@
 export const PLAN_CODES = ['START', 'BUSINESS', 'PRO'] as const
 export type PlanCode = (typeof PLAN_CODES)[number]
 
-export const BILLING_PERIODS = ['MONTH'] as const
+export const BILLING_PERIODS = ['MONTH', 'YEAR'] as const
 export type BillingPeriod = (typeof BILLING_PERIODS)[number]
+
+/** Paying for a year at once takes this share off the 12 monthly prices. */
+export const YEARLY_DISCOUNT = 0.1
+
+export function isBillingPeriod(value: unknown): value is BillingPeriod {
+  return BILLING_PERIODS.includes(value as BillingPeriod)
+}
 
 export const SUBSCRIPTION_STATUSES = [
   'NONE',
@@ -267,6 +274,17 @@ export function aiRequestLimit(input: {
  * Metering window for AI requests: the paid subscription period when one covers `at`, otherwise
  * the UTC calendar month.
  */
+/** Adds calendar months, clamping the day to the target month (31 Jan + 1 month = 28/29 Feb). */
+function addUtcMonths(time: number, months: number): number {
+  const date = new Date(time)
+  const day = date.getUTCDate()
+  date.setUTCDate(1)
+  date.setUTCMonth(date.getUTCMonth() + months)
+  const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate()
+  date.setUTCDate(Math.min(day, lastDay))
+  return date.getTime()
+}
+
 export function aiUsagePeriod(
   subscription: { currentPeriodStart: string | null; currentPeriodEnd: string | null } | undefined,
   at: Date,
@@ -275,8 +293,19 @@ export function aiUsagePeriod(
   if (subscription?.currentPeriodStart && subscription.currentPeriodEnd) {
     const start = Date.parse(subscription.currentPeriodStart)
     const end = Date.parse(subscription.currentPeriodEnd)
-    if (time >= start && time < end)
-      return { start: new Date(start).toISOString(), end: new Date(end).toISOString() }
+    if (time >= start && time < end) {
+      // A yearly period still meters AI requests monthly, in windows anchored at its start.
+      let windowStart = start
+      for (let month = 1; ; month += 1) {
+        const windowEnd = Math.min(addUtcMonths(start, month), end)
+        if (time < windowEnd)
+          return {
+            start: new Date(windowStart).toISOString(),
+            end: new Date(windowEnd).toISOString(),
+          }
+        windowStart = windowEnd
+      }
+    }
   }
   return {
     start: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1)).toISOString(),

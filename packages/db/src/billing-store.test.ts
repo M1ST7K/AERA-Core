@@ -186,6 +186,73 @@ describe('DrizzleBillingStore', () => {
     expect(attempts[0]).toMatchObject({ providerState: 'succeeded', status: 'SUCCEEDED' })
   })
 
+  it('sells a year at once with the 10% discount and keeps it apart from monthly retries', async () => {
+    const at = new Date('2026-10-20T09:00:00.000Z')
+    const yearly = await store.createOrReuseCheckout({
+      workspaceId: 'ws_billing_store',
+      planCode: 'BUSINESS',
+      integrationSlotQuantity: 2,
+      aiRequestPackQuantity: 1,
+      billingPeriod: 'YEAR',
+      idempotencyKey: 'checkout-year',
+      at,
+    })
+    expect(yearly.billingPeriod).toBe('YEAR')
+    expect(yearly.checkout).toMatchObject({
+      planPriceId: 'price_business_year_2026_10_17',
+      integrationSlotPriceId: 'slot_price_year_2026_10_17',
+      aiRequestPackPriceId: 'ai_pack_price_year_2026_10_17',
+      amountMinor: 7_549_200 + 3 * 376_920,
+    })
+    expect(7_549_200).toBe(Math.round(699_000 * 12 * 0.9))
+    expect(376_920).toBe(Math.round(34_900 * 12 * 0.9))
+    await expect(
+      store.createOrReuseCheckout({
+        workspaceId: 'ws_billing_store',
+        planCode: 'BUSINESS',
+        integrationSlotQuantity: 2,
+        aiRequestPackQuantity: 1,
+        idempotencyKey: 'checkout-year',
+        at,
+      }),
+    ).rejects.toMatchObject({ code: 'CHECKOUT_IDEMPOTENCY_CONFLICT' })
+    await expect(
+      store.createOrReuseCheckout({
+        workspaceId: 'ws_billing_store',
+        planCode: 'BUSINESS',
+        integrationSlotQuantity: 0,
+        billingPeriod: 'WEEK' as never,
+        idempotencyKey: 'checkout-week',
+        at,
+      }),
+    ).rejects.toThrow(/billingPeriod/)
+
+    await store.attachProviderPayment({
+      checkoutId: yearly.checkout.id,
+      providerPaymentId: 'provider_pay_year',
+      confirmationUrl: 'https://yookassa.test/confirm',
+      at,
+    })
+    await store.applyVerifiedProviderPayment(
+      {
+        providerPaymentId: 'provider_pay_year',
+        providerState: 'succeeded',
+        amountMinor: yearly.checkout.amountMinor,
+        currency: 'RUB',
+        paid: true,
+        paidAt: '2026-10-20T09:01:00.000Z',
+        metadata: { ...providerMetadata, checkout_attempt_id: yearly.checkout.id },
+      },
+      at,
+    )
+    const [subscription] = await db
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.workspaceId, 'ws_billing_store'))
+    expect(subscription).toMatchObject({ status: 'ACTIVE', planId: 'plan_business' })
+    expect(new Date(subscription!.currentPeriodEnd!).toISOString()).toBe('2027-10-20T09:01:00.000Z')
+  })
+
   it('sells extra CRMs and AI packs on Pro without a cap and turns them into enforced limits', async () => {
     const at = new Date('2026-10-20T09:00:00.000Z')
     await db

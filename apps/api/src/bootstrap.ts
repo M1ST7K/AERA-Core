@@ -186,6 +186,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.billingReader ? { billing: options.billingReader } : {}),
     ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
     ...(options.aiRequests ? { aiRequests: options.aiRequests } : {}),
+    paymentsEnabled: options.billing !== undefined,
   })
   registerBillingRoutes(app, {
     auth,
@@ -344,6 +345,7 @@ export async function bootstrapProductionApi(
     billing: billingReader,
     onboarding: onboardingReader,
     aiRequests,
+    paymentsEnabled: options.yookassa !== undefined,
     now,
   })
   const billingStore = new DrizzleBillingStore(pg.db)

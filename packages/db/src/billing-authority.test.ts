@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   aiRequestPackPrices,
@@ -89,18 +89,44 @@ describe('billing authority persistence', () => {
     expect(catalog.map((plan) => plan.code).sort()).toEqual(['BUSINESS', 'PRO', 'START'])
 
     const prices = await db.select().from(planPrices)
-    expect(Object.fromEntries(prices.map((price) => [price.planId, price.amountMinor]))).toEqual({
+    const byPeriod = (period: string) =>
+      Object.fromEntries(
+        prices
+          .filter((price) => price.billingPeriod === period)
+          .map((price) => [price.planId, price.amountMinor]),
+      )
+    expect(prices).toHaveLength(6)
+    expect(byPeriod('MONTH')).toEqual({
       plan_start: 299_000,
       plan_business: 699_000,
       plan_pro: 1_499_000,
     })
+    // A year costs 12 months minus 10%.
+    expect(byPeriod('YEAR')).toEqual({
+      plan_start: 3_229_200,
+      plan_business: 7_549_200,
+      plan_pro: 16_189_200,
+    })
 
-    const slotPrices = await db.select().from(integrationSlotPrices)
-    expect(slotPrices.map((price) => [price.unitSlots, price.amountMinor])).toEqual([[1, 34_900]])
-    const aiPackPrices = await db.select().from(aiRequestPackPrices)
-    expect(aiPackPrices.map((price) => [price.unitRequests, price.amountMinor])).toEqual([
-      [500, 34_900],
+    const addonPrices = (rows: { billingPeriod: string; amountMinor: number }[]) =>
+      rows.map((price) => [price.billingPeriod, price.amountMinor]).sort()
+    expect(addonPrices(await db.select().from(integrationSlotPrices))).toEqual([
+      ['MONTH', 34_900],
+      ['YEAR', 376_920],
     ])
+    expect(addonPrices(await db.select().from(aiRequestPackPrices))).toEqual([
+      ['MONTH', 34_900],
+      ['YEAR', 376_920],
+    ])
+    await expect(
+      db.insert(planPrices).values({
+        id: 'price_start_week',
+        planId: 'plan_start',
+        amountMinor: 100_000,
+        billingPeriod: 'WEEK' as never,
+        activeFrom: '2026-10-17T00:00:00.000Z',
+      }),
+    ).rejects.toThrow()
   })
 
   it('mirrors TrialGrant into one TRIALING subscription without making billing trial authority', async () => {
@@ -124,7 +150,10 @@ describe('billing authority persistence', () => {
 
   it('allows base-only checkout, rejects unpriced slots, and enforces one open checkout', async () => {
     await createOwnedWorkspace('ws_checkout', 'user_checkout')
-    const [price] = await db.select().from(planPrices).where(eq(planPrices.planId, 'plan_start'))
+    const [price] = await db
+      .select()
+      .from(planPrices)
+      .where(and(eq(planPrices.planId, 'plan_start'), eq(planPrices.billingPeriod, 'MONTH')))
 
     await expect(
       db.insert(checkoutAttempts).values({

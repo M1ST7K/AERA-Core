@@ -4,7 +4,7 @@ import {
   type DrizzleBillingLifecycleStore,
   type DrizzleBillingStore,
 } from '@aera/db'
-import type { PlanCode } from '@aera/domain'
+import type { BillingPeriod, PlanCode } from '@aera/domain'
 import { parseYooKassaNotification, type YooKassaClient, type YooKassaPayment } from './yookassa'
 
 export type BillingCheckoutResult = {
@@ -117,6 +117,7 @@ export class BillingPaymentService {
     planCode: PlanCode
     integrationSlotQuantity: number
     aiRequestPackQuantity?: number
+    billingPeriod?: BillingPeriod
     idempotencyKey: string
   }): Promise<BillingCheckoutResult> {
     const at = this.now()
@@ -169,7 +170,10 @@ export class BillingPaymentService {
       amountMinor: checkout.amountMinor,
       // Provider idempotency is server-owned and stable across retries of this checkout attempt.
       idempotencyKey: checkout.id,
-      description: `AERA ${context.planCode}`,
+      description:
+        context.billingPeriod === 'YEAR'
+          ? `AERA ${context.planCode} · 12 мес.`
+          : `AERA ${context.planCode}`,
       metadata,
     })
     if (providerPayment.amountMinor !== checkout.amountMinor || providerPayment.currency !== 'RUB')
