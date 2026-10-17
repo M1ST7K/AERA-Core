@@ -226,6 +226,7 @@ describe('effective entitlements route', () => {
         effectiveUntil: '2026-11-01T00:00:00.000Z',
         subscriptionStatus: 'ACTIVE',
       },
+      frozen: false,
     })
     expect(Object.keys(body.effectiveAccess).sort()).toEqual([
       'effectiveUntil',
@@ -258,6 +259,7 @@ describe('effective entitlements route', () => {
         effectiveUntil: '2026-10-19T12:00:00.000Z',
         subscriptionStatus: null,
       },
+      frozen: false,
     })
   })
 
@@ -282,6 +284,7 @@ describe('effective entitlements route', () => {
         effectiveUntil: null,
         subscriptionStatus: null,
       },
+      frozen: false,
     })
   })
 

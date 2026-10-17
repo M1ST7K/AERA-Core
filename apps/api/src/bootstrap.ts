@@ -23,7 +23,12 @@ import {
 } from '@aera/db'
 import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
-import type { AiRequestMeter, BillingReader, OnboardingReader } from '@aera/domain'
+import {
+  resolveWorkspaceFreeze,
+  type AiRequestMeter,
+  type BillingReader,
+  type OnboardingReader,
+} from '@aera/domain'
 import {
   createBuiltinConnectorRegistry,
   CredentialVault,
@@ -167,6 +172,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     onSyncEnqueued,
     restEgress,
     ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
+    ...(options.billingReader ? { billing: options.billingReader } : {}),
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
@@ -199,6 +205,18 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       now,
       onSyncEnqueued,
       ...(options.aiRequests ? { aiRequests: options.aiRequests } : {}),
+      ...(options.billingReader && options.onboardingReader
+        ? {
+            isFrozen: async (workspaceId: string) =>
+              (
+                await resolveWorkspaceFreeze(workspaceId, {
+                  billing: options.billingReader!,
+                  onboarding: options.onboardingReader!,
+                  now: now(),
+                })
+              ).frozen,
+          }
+        : {}),
     })
   }
   return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
@@ -293,6 +311,14 @@ export async function bootstrapProductionApi(
   const onboardingReader = options.onboardingReader ?? new DrizzleOnboardingReader(pg.db)
   const billingReader = options.billingReader ?? new DrizzleBillingReader(pg.db)
   const aiRequests = new DrizzleAiRequestMeter(pg.db)
+  const isFrozen = async (workspaceId: string) =>
+    (
+      await resolveWorkspaceFreeze(workspaceId, {
+        billing: billingReader,
+        onboarding: onboardingReader,
+        now: now(),
+      })
+    ).frozen
   const app = createApp({
     runtime,
     auth,
@@ -302,6 +328,7 @@ export async function bootstrapProductionApi(
     corsOrigins: config.corsOrigins,
     restEgress: config.restEgress,
     onboarding: onboardingReader,
+    billing: billingReader,
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   registerTeamRoutes(app, {
@@ -343,6 +370,7 @@ export async function bootstrapProductionApi(
       config: options.telegram,
       now,
       aiRequests,
+      isFrozen,
     })
     stopTelegramNotifications = startTelegramNotificationScheduler({
       tenantStore: runtime.store,
@@ -350,6 +378,7 @@ export async function bootstrapProductionApi(
       deliveryStore: new DrizzleTelegramDeliveryStore(pg.db),
       config: options.telegram,
       now,
+      isFrozen,
     })
   }
 

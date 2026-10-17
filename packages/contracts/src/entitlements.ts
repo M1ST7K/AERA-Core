@@ -18,4 +18,9 @@ export type WorkspaceEntitlementsDto = {
     effectiveUntil: string | null
     subscriptionStatus: SubscriptionStatus | null
   }
+  /**
+   * True once the trial ended (or a paid period lapsed) without payment: product data, syncs and
+   * the bot are paused until the workspace pays. False during setup before the trial starts.
+   */
+  frozen: boolean
 }
