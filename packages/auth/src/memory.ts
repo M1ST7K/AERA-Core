@@ -1,9 +1,12 @@
 import {
+  DEFAULT_SECURITY_SETTINGS,
   EmailTakenError,
   type AuthStore,
   type AuthUser,
   type EmailVerificationChallenge,
   type PasswordResetChallenge,
+  type SecuritySettings,
+  type SecuritySettingsStore,
   type SessionRotation,
   type StoredLegalConsent,
   type StoredSession,
@@ -168,5 +171,23 @@ export class MemoryAuthStore implements AuthStore {
       if (session.userId === userId && !session.revokedAt)
         Object.assign(session, { revokedAt: at, revokedReason: 'account_disabled' })
     return true
+  }
+}
+
+/** In-memory security preferences for the local demo and tests. */
+export class MemorySecuritySettingsStore implements SecuritySettingsStore {
+  private readonly settings = new Map<string, SecuritySettings>()
+
+  async getSecuritySettings(userId: string): Promise<SecuritySettings> {
+    return { ...(this.settings.get(userId) ?? DEFAULT_SECURITY_SETTINGS) }
+  }
+
+  async updateSecuritySettings(
+    userId: string,
+    patch: Partial<SecuritySettings>,
+  ): Promise<SecuritySettings> {
+    const next = { ...(await this.getSecuritySettings(userId)), ...patch }
+    this.settings.set(userId, next)
+    return { ...next }
   }
 }

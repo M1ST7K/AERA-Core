@@ -1,9 +1,12 @@
 import {
+  DEFAULT_SECURITY_SETTINGS,
   EmailTakenError,
   type AuthStore,
   type AuthUser,
   type EmailVerificationChallenge,
   type PasswordResetChallenge,
+  type SecuritySettings,
+  type SecuritySettingsStore,
   type SessionRotation,
   type StoredLegalConsent,
   type StoredSession,
@@ -14,6 +17,7 @@ import {
   emailVerificationState,
   passwordResetState,
   registrationLegalConsents,
+  userSecuritySettings,
 } from './auth-schema'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
@@ -348,5 +352,34 @@ export class DrizzleAuthStore implements AuthStore {
         .where(and(eq(s.authSessions.userId, userId), isNull(s.authSessions.revokedAt)))
       return true
     })
+  }
+}
+
+export class DrizzleSecuritySettingsStore implements SecuritySettingsStore {
+  constructor(private readonly db: AeraDatabase) {}
+
+  async getSecuritySettings(userId: string): Promise<SecuritySettings> {
+    const [row] = await this.db
+      .select()
+      .from(userSecuritySettings)
+      .where(eq(userSecuritySettings.userId, userId))
+      .limit(1)
+    return row ? { loginAlerts: row.loginAlerts } : { ...DEFAULT_SECURITY_SETTINGS }
+  }
+
+  async updateSecuritySettings(
+    userId: string,
+    patch: Partial<SecuritySettings>,
+    at: string,
+  ): Promise<SecuritySettings> {
+    const next = { ...(await this.getSecuritySettings(userId)), ...patch }
+    await this.db
+      .insert(userSecuritySettings)
+      .values({ userId, loginAlerts: next.loginAlerts, updatedAt: at })
+      .onConflictDoUpdate({
+        target: userSecuritySettings.userId,
+        set: { loginAlerts: next.loginAlerts, updatedAt: at },
+      })
+    return next
   }
 }

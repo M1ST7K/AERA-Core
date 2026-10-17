@@ -57,6 +57,7 @@ import {
   type Env,
 } from './http'
 import { parseOverviewDashboardLayout } from './dashboard-layout'
+import type { LoginEvent } from './login-alerts'
 import { parsePeriods, PeriodError } from './period'
 import {
   connectionDto,
@@ -260,6 +261,8 @@ export type ApiOptions = {
   restTransport?: RestTransport
   /** OAuth consent connect (ADR-017); absent when no OAuth application is configured. */
   oauth?: OAuthRuntimeConfig
+  /** Called after a successful password sign-in (sign-in alert email); must not throw. */
+  onLogin?: (event: LoginEvent) => void
 }
 
 /** Workspace routes (after `/workspaces/:id`) that a frozen workspace may not use. */
@@ -547,7 +550,15 @@ export function createApp(options: ApiOptions) {
     const password = stringField(body, 'password', { max: 256 })!
     if (!loginLimiter.allow(`email:${email.trim().toLowerCase()}`))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    const { user, session } = await auth.login({ email, password }, clientLabel(c))
+    const context = clientLabel(c)
+    const { user, session } = await auth.login({ email, password }, context)
+    options.onLogin?.({
+      userId: user.id,
+      email: user.email,
+      displayName: user.displayName,
+      context,
+      at: now(),
+    })
     return c.json<AuthSessionDto>(sessionDto(user, session))
   })
 

@@ -46,6 +46,15 @@ export const authSessionMetadata = pgTable('auth_session_metadata', {
   userAgent: text('user_agent').notNull(),
 })
 
+/** Per-account security preferences; a missing row means the defaults (alerts on). */
+export const userSecuritySettings = pgTable('user_security_settings', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  loginAlerts: boolean('login_alerts').notNull().default(true),
+  updatedAt: tstz('updated_at').notNull(),
+})
+
 /**
  * Append-only evidence of the legal texts accepted at registration. user_id is deliberately not
  * a foreign key: the minimum proof record can outlive deletion of the operational account where

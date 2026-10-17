@@ -33,7 +33,7 @@ function registrationUrl(base: string): string {
   return url.toString()
 }
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
     switch (character) {
       case '&':
@@ -137,12 +137,12 @@ function message(input: VerificationEmail, config: VerificationEmailConfig) {
   return { code, url, text, html }
 }
 
-function headerValue(value: string, label: string): string {
+export function headerValue(value: string, label: string): string {
   if (!value || /[\r\n]/.test(value)) throw new Error(`SMTP ${label} header is invalid`)
   return value
 }
 
-function mailbox(value: string, label: string): string {
+export function mailbox(value: string, label: string): string {
   const safe = headerValue(value, label).trim()
   const angle = safe.match(/<\s*([^<>]+)\s*>$/)
   const address = (angle?.[1] ?? safe).trim()
@@ -151,7 +151,7 @@ function mailbox(value: string, label: string): string {
   return address
 }
 
-function base64Lines(value: string): string {
+export function base64Lines(value: string): string {
   const encoded = Buffer.from(value, 'utf8').toString('base64')
   return encoded.match(/.{1,76}/g)?.join('\r\n') ?? ''
 }
@@ -264,7 +264,7 @@ function assertReply(reply: SmtpReply, expected: readonly number[], stage: strin
     throw new Error(`SMTP ${stage} failed with status ${reply.code}: ${reply.text}`)
 }
 
-async function sendSmtpDelivery(delivery: SmtpDelivery): Promise<void> {
+export async function sendSmtpDelivery(delivery: SmtpDelivery): Promise<void> {
   if (delivery.username.includes('\0') || delivery.password.includes('\0'))
     throw new Error('SMTP credentials contain an invalid null byte')
 
