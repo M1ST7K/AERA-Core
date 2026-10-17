@@ -14,6 +14,14 @@ export type ProductAccessAuthority = {
   now?: () => Date
 }
 
+/** HTTP safe reads consume the read authority; every other method is a product mutation. */
+export function productAccessRequirementForMethod(method: string): ProductAccessRequirement {
+  const normalized = method.toUpperCase()
+  return normalized === 'GET' || normalized === 'HEAD' || normalized === 'OPTIONS'
+    ? 'read'
+    : 'write'
+}
+
 /**
  * Resolves the same server-owned paid + immutable TrialGrant authority exposed by the
  * entitlements projection. Callers must perform tenant/RBAC/workspace authorization first.
