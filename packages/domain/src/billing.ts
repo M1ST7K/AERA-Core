@@ -224,6 +224,25 @@ export const MAX_ADDON_QUANTITY = 999
  */
 export const OPERATOR_UNLIMITED = 2_147_483_647
 
+/**
+ * How many extra CRMs and AI request packs each plan may add. A lower plan can grow up to, but not
+ * reach, the allowance of the next plan — beyond that the next plan is the offer. Pro is open-ended.
+ */
+export const PLAN_ADDON_LIMITS = {
+  START: { crm: 1, aiRequestPacks: 1 },
+  BUSINESS: { crm: 6, aiRequestPacks: 6 },
+  PRO: { crm: MAX_ADDON_QUANTITY, aiRequestPacks: MAX_ADDON_QUANTITY },
+} as const satisfies Record<PlanCode, { crm: number; aiRequestPacks: number }>
+
+/** Whether a plan allows this many extra CRMs and AI request packs. */
+export function addonsWithinPlan(
+  planCode: PlanCode,
+  addons: { crm: number; aiRequestPacks: number },
+): boolean {
+  const limit = PLAN_ADDON_LIMITS[planCode]
+  return addons.crm <= limit.crm && addons.aiRequestPacks <= limit.aiRequestPacks
+}
+
 /** Business-connection limit bought by a plan plus extra CRMs. */
 export function planConnectionLimit(planCode: PlanCode, extraCrm: number): number {
   return PLAN_TERMS[planCode].crm + extraCrm

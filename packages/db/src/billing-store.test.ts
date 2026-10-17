@@ -186,7 +186,7 @@ describe('DrizzleBillingStore', () => {
     expect(attempts[0]).toMatchObject({ providerState: 'succeeded', status: 'SUCCEEDED' })
   })
 
-  it('sells unlimited extra CRMs and AI packs and turns them into enforced limits', async () => {
+  it('sells extra CRMs and AI packs on Pro without a cap and turns them into enforced limits', async () => {
     const at = new Date('2026-10-20T09:00:00.000Z')
     await db
       .update(workspaces)
@@ -194,7 +194,7 @@ describe('DrizzleBillingStore', () => {
       .where(eq(workspaces.id, 'ws_billing_store'))
     const ctx = await store.createOrReuseCheckout({
       workspaceId: 'ws_billing_store',
-      planCode: 'BUSINESS',
+      planCode: 'PRO',
       integrationSlotQuantity: 25,
       aiRequestPackQuantity: 2,
       idempotencyKey: 'checkout-addons',
@@ -205,18 +205,27 @@ describe('DrizzleBillingStore', () => {
       integrationSlotPriceId: 'slot_price_month_2026_10_16',
       aiRequestPackQuantity: 2,
       aiRequestPackPriceId: 'ai_pack_price_month_2026_10_16',
-      amountMinor: 699_000 + 25 * 34_900 + 2 * 34_900,
+      amountMinor: 1_499_000 + 25 * 34_900 + 2 * 34_900,
     })
     await expect(
       store.createOrReuseCheckout({
         workspaceId: 'ws_billing_store',
-        planCode: 'BUSINESS',
+        planCode: 'PRO',
         integrationSlotQuantity: 25,
         aiRequestPackQuantity: 3,
         idempotencyKey: 'checkout-addons',
         at,
       }),
     ).rejects.toMatchObject({ code: 'CHECKOUT_IDEMPOTENCY_CONFLICT' })
+    await expect(
+      store.createOrReuseCheckout({
+        workspaceId: 'ws_billing_store',
+        planCode: 'BUSINESS',
+        integrationSlotQuantity: 7,
+        idempotencyKey: 'checkout-business-above-limit',
+        at,
+      }),
+    ).rejects.toThrow(/exceed what plan BUSINESS allows/)
 
     await store.attachProviderPayment({
       checkoutId: ctx.checkout.id,
@@ -251,7 +260,7 @@ describe('DrizzleBillingStore', () => {
       .from(workspaces)
       .where(eq(workspaces.id, 'ws_billing_store'))
     expect(workspace).toMatchObject({
-      maxBusinessConnections: 28,
+      maxBusinessConnections: 35,
       expectedBusinessSources: 3,
       aiEnabled: true,
     })

@@ -121,9 +121,10 @@ Stage 2A is canonical and production-confirmed:
 - versioned monthly base prices: 2,990 / 6,990 / 14,990 RUB;
 - durable subscription lifecycle: NONE / TRIALING / ACTIVE / PAST_DUE / GRACE_PERIOD / CANCELED / EXPIRED;
 - durable subscription items for BASE_PLAN, paid CRM_SLOT capacity and AI_REQUEST_PACK packs;
-- integration slot price authority models one paid unit (`unit_slots=1`); selected quantity is separate, commercially unlimited and bounded at 999 per subscription (same for AI request packs, `unit_requests=500`);
+- integration slot price authority models one paid unit (`unit_slots=1`); selected quantity is separate; per plan (`PLAN_ADDON_LIMITS`) Start may add up to 1 CRM and 1 AI request pack (`unit_requests=500`), Business up to 6 and 6, Pro is open-ended (sanity bound 999), so a lower plan never reaches the next plan's allowance;
 - since migration 0017 (2026-10-16) one extra CRM and one +500 AI request pack cost 349 RUB/month each; plans include Start 1 CRM/500 AI requests, Business 3/1 500, Pro 10/5 000 (`PLAN_TERMS`); a paid checkout sets the workspace business-connection limit to plan + extra CRMs (operator-granted workspaces keep theirs);
 - AI requests are metered per workspace and period (paid period, else UTC month) in `ai_request_usage`; each answered Telegram question spends one;
+- analysis (numbers, insights, data quality) ignores disconnected sources and the records they brought in;
 - base-only checkout uses selected slot quantity 0;
 - durable CheckoutAttempt, Payment, PaymentAttempt and YooKassa webhook event journal;
 - workspace/idempotency/provider uniqueness and one-open-checkout constraints are enforced in PostgreSQL;

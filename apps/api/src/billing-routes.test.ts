@@ -207,7 +207,7 @@ describe('billing HTTP authority boundary', () => {
     }
   })
 
-  it('passes extra CRMs and AI packs to checkout and bounds them at 999', async () => {
+  it('passes extra CRMs and AI packs to checkout within the plan limit', async () => {
     const request = (key: string, body: Record<string, unknown>) =>
       ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/billing/checkout`, {
         method: 'POST',
@@ -221,15 +221,15 @@ describe('billing HTTP authority boundary', () => {
 
     vi.mocked(billingStore.createOrReuseCheckout).mockClear()
     const ok = await request('route-addons', {
-      integrationSlotQuantity: 40,
-      aiRequestPackQuantity: 3,
+      integrationSlotQuantity: 1,
+      aiRequestPackQuantity: 1,
     })
     expect(ok.status).toBe(201)
     expect(billingStore.createOrReuseCheckout).toHaveBeenCalledWith(
       expect.objectContaining({
         planCode: 'START',
-        integrationSlotQuantity: 40,
-        aiRequestPackQuantity: 3,
+        integrationSlotQuantity: 1,
+        aiRequestPackQuantity: 1,
       }),
     )
 
@@ -238,6 +238,9 @@ describe('billing HTTP authority boundary', () => {
     expect(JSON.stringify(await tooManyPacks.json())).toContain('aiRequestPackQuantity')
     const fractional = await request('route-crm-half', { integrationSlotQuantity: 1.5 })
     expect(fractional.status).toBe(400)
+    const abovePlan = await request('route-start-2-crm', { integrationSlotQuantity: 2 })
+    expect(abovePlan.status).toBe(400)
+    expect(JSON.stringify(await abovePlan.json())).toContain('ABOVE_PLAN_LIMIT')
   })
 
   it('allows owner to schedule and resume cancellation without provider calls', async () => {

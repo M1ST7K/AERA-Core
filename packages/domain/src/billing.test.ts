@@ -6,6 +6,8 @@ import {
   OPERATOR_UNLIMITED,
   PLAN_TERMS,
   aiRequestLimit,
+  addonsWithinPlan,
+  PLAN_ADDON_LIMITS,
   aiUsagePeriod,
   assertCheckoutAiPackSelection,
   planConnectionLimit,
@@ -143,6 +145,24 @@ describe('billing domain', () => {
       AI_REQUEST_PACK: 34_900,
     })
     expect(AI_REQUEST_PACK_SIZE).toBe(500)
+  })
+
+  it('lets a plan grow with add-ons only up to the next plan allowance', () => {
+    const order = ['START', 'BUSINESS', 'PRO'] as const
+    for (const [index, code] of order.slice(0, -1).entries()) {
+      const next = PLAN_TERMS[order[index + 1]!]
+      const own = PLAN_TERMS[code]
+      const limit = PLAN_ADDON_LIMITS[code]
+      expect(own.crm + limit.crm).toBeLessThan(next.crm)
+      expect(own.crm + limit.crm + 1).toBe(next.crm)
+      expect(own.aiRequests + limit.aiRequestPacks * AI_REQUEST_PACK_SIZE).toBeLessThan(
+        next.aiRequests,
+      )
+    }
+    expect(addonsWithinPlan('START', { crm: 1, aiRequestPacks: 1 })).toBe(true)
+    expect(addonsWithinPlan('START', { crm: 2, aiRequestPacks: 0 })).toBe(false)
+    expect(addonsWithinPlan('BUSINESS', { crm: 6, aiRequestPacks: 7 })).toBe(false)
+    expect(addonsWithinPlan('PRO', { crm: 120, aiRequestPacks: 40 })).toBe(true)
   })
 
   it('derives connection and AI request limits from plan and add-ons', () => {

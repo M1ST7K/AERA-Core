@@ -90,13 +90,20 @@ export async function analyzeWorkspace(
   repo: WorkspaceRepository,
   options: { period: Period; comparison: Period; now: Date },
 ): Promise<WorkspaceAnalysis> {
-  const [workspace, connections, records, linkRules, persistedIssues] = await Promise.all([
+  const [workspace, allConnections, allRecords, linkRules, persistedIssues] = await Promise.all([
     repo.getWorkspace(),
     repo.listConnections(),
     repo.listRecords(),
     repo.listLinkRules(),
     repo.listDataQualityIssues(),
   ])
+  // A deleted (disconnected) source is gone for the user: neither it nor the data it brought in
+  // may show up in numbers, insights or data-quality checks.
+  const removed = new Set(
+    allConnections.filter((c) => c.health.status === 'disconnected').map((c) => c.id),
+  )
+  const connections = allConnections.filter((c) => !removed.has(c.id))
+  const records = allRecords.filter((r) => !removed.has(r.connectionId))
   const policy = await resolvePolicy(repo, connections)
   const graph = buildIdentityGraph(records, linkRules, options.now.toISOString())
   const attribution = attribute(graph)
