@@ -1,5 +1,15 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core'
 import { authSessions, users } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -54,6 +64,32 @@ export const userSecuritySettings = pgTable('user_security_settings', {
   loginAlerts: boolean('login_alerts').notNull().default(true),
   updatedAt: tstz('updated_at').notNull(),
 })
+
+/**
+ * Authenticator-app (TOTP) enrolment. The shared secret is AES-256-GCM ciphertext bound to the
+ * user id; recovery codes are stored only as SHA-256 hashes. enabled_at is null while pending.
+ */
+export const userTwoFactor = pgTable(
+  'user_two_factor',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    secretIv: text('secret_iv').notNull(),
+    secretTag: text('secret_tag').notNull(),
+    secretCiphertext: text('secret_ciphertext').notNull(),
+    enabledAt: tstz('enabled_at'),
+    lastUsedStep: integer('last_used_step'),
+    recoveryCodeHashes: jsonb('recovery_code_hashes').$type<string[]>().notNull().default([]),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (table) => [
+    check(
+      'user_two_factor_step_check',
+      sql`${table.lastUsedStep} is null or ${table.lastUsedStep} >= 0`,
+    ),
+  ],
+)
 
 /**
  * Append-only evidence of the legal texts accepted at registration. user_id is deliberately not

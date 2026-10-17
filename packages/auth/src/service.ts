@@ -6,6 +6,7 @@ import {
   type AuthStore,
   type AuthUser,
   type RegistrationLegalConsentInput,
+  type SecondFactor,
   type StoredLegalConsent,
   type StoredSession,
 } from './types'
@@ -135,6 +136,8 @@ export type AuthServiceOptions = {
    */
   verificationMailer?: VerificationMailer
   registrationOpen: boolean
+  /** Authenticator-app codes for accounts that turned two-factor sign-in on. */
+  secondFactor?: SecondFactor
 }
 
 export type IssuedSession = {
@@ -289,12 +292,19 @@ export class AuthService {
   }
 
   async login(
-    input: { email: string; password: string },
+    input: { email: string; password: string; code?: string },
     context: string | AuthSessionContext,
   ): Promise<{ user: AuthUser; session: IssuedSession }> {
-    const user = await this.identity.authenticate(input)
+    const user = await this.identity.authenticate({ email: input.email, password: input.password })
     if (!user) throw new AuthError('INVALID_CREDENTIALS')
     if (!user.emailVerifiedAt) throw new AuthError('EMAIL_NOT_VERIFIED')
+    // The second factor is asked only after the password is right, so it reveals nothing to a
+    // guesser; every password sign-in path (website, API, Telegram link) goes through here.
+    if (this.options.secondFactor && (await this.options.secondFactor.isRequired(user.id))) {
+      if (!input.code) throw new AuthError('TWO_FACTOR_REQUIRED')
+      if (!(await this.options.secondFactor.verify(user.id, input.code)))
+        throw new AuthError('INVALID_TWO_FACTOR_CODE')
+    }
     return { user, session: await this.issueSession(user.id, context) }
   }
 

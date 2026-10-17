@@ -2,6 +2,7 @@ import {
   AuthService,
   MemoryAuthStore,
   MemorySecuritySettingsStore,
+  MemoryTwoFactorStore,
   PasswordIdentityProvider,
   type AuthStore,
   type ScryptParams,
@@ -17,6 +18,7 @@ import {
   DrizzleOnboardingReader,
   DrizzleProfileDirectory,
   DrizzleSecuritySettingsStore,
+  DrizzleTwoFactorStore,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
   TeamDrizzleTenantStore,
@@ -56,6 +58,7 @@ import {
   type LoginAlertTransport,
 } from './login-alerts'
 import { registerTelegramExperience } from './telegram-experience'
+import { registerTwoFactorRoutes, TwoFactorService } from './two-factor'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
 import {
   MemoryProfileDirectory,
@@ -142,13 +145,19 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       from: 'AERA local <noreply@localhost>',
       verifyUrl: options.localVerificationUrl ?? 'http://localhost:3000/verify-email',
     })
+  const twoFactor = new TwoFactorService(
+    new MemoryTwoFactorStore(),
+    authStore,
+    options.credentialsKeyBase64,
+    now,
+  )
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
       ...(options.scrypt ? { scrypt: options.scrypt } : {}),
     }),
     authStore,
-    { now, registrationOpen: true, verificationMailer },
+    { now, registrationOpen: true, verificationMailer, secondFactor: twoFactor },
   )
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
@@ -199,6 +208,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerTeamRoutes(app, { auth, store, profiles, now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
+  registerTwoFactorRoutes(app, { auth, twoFactor, now })
   registerEffectiveEntitlementRoutes(app, {
     auth,
     store: runtime.store,
@@ -318,6 +328,12 @@ export async function bootstrapProductionApi(
             verifyUrl: config.email.verifyUrl,
           })
         : undefined)
+  const twoFactor = new TwoFactorService(
+    new DrizzleTwoFactorStore(pg.db),
+    authStore,
+    config.credentialsKeyBase64,
+    now,
+  )
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
@@ -327,6 +343,7 @@ export async function bootstrapProductionApi(
     {
       now,
       registrationOpen: config.auth.registrationOpen,
+      secondFactor: twoFactor,
       ...(verificationMailer ? { verificationMailer } : {}),
     },
   )
@@ -383,6 +400,7 @@ export async function bootstrapProductionApi(
   })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
+  registerTwoFactorRoutes(app, { auth, twoFactor, now })
   registerEffectiveEntitlementRoutes(app, {
     auth,
     store: runtime.store,
