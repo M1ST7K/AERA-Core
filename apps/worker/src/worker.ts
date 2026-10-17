@@ -131,6 +131,19 @@ export async function scheduleDurableSyncs(
  * attempts; auth and mapping failures wait for a person. The in-memory JobQueue is only for
  * generic retry unit tests, not the production sync queue.
  */
+/** Decides whether a workspace may sync now (false for a workspace frozen after its trial). */
+export type SyncAllowed = (workspaceId: string) => Promise<boolean>
+
+/** Workspaces that may sync now; every workspace when no policy is given. */
+export async function syncableWorkspaces(
+  workspaceIds: readonly string[],
+  allowed?: SyncAllowed,
+): Promise<string[]> {
+  if (!allowed) return [...workspaceIds]
+  const decisions = await Promise.all(workspaceIds.map((id) => allowed(id)))
+  return workspaceIds.filter((_, index) => decisions[index])
+}
+
 export class DurableSyncWorker {
   private inFlight = false
 
@@ -139,6 +152,7 @@ export class DurableSyncWorker {
     private readonly concurrency = 4,
     private readonly now: () => Date = () => new Date(),
     private readonly workerId = 'worker',
+    private readonly allowed?: SyncAllowed,
   ) {}
 
   /** Overlapping ticks are skipped so the concurrency limit holds when a tick runs long. */
@@ -148,7 +162,11 @@ export class DurableSyncWorker {
     try {
       let remaining = this.concurrency
       let attempted = 0
-      for (const workspaceId of await this.runtime.store.listWorkspaceIds()) {
+      const workspaceIds = await syncableWorkspaces(
+        await this.runtime.store.listWorkspaceIds(),
+        this.allowed,
+      )
+      for (const workspaceId of workspaceIds) {
         if (remaining <= 0) break
         const repo = await this.runtime.store.forWorkspace(workspaceId)
         const claimed = await runDueSyncJobs(this.runtime, repo, {

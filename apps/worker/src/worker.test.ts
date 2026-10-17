@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import { JobQueue } from './queue'
 import {
+  syncableWorkspaces,
   DurableSyncWorker,
   JOB_TYPES,
   scheduleDurableSyncs,
@@ -207,5 +208,16 @@ describe('worker sync scheduling', () => {
     )
     await new Worker(q, syncHandlers(runtime)).tick()
     expect(q.stats().succeeded).toBe(3)
+  })
+})
+
+describe('frozen workspaces', () => {
+  it('neither schedule nor run syncs', async () => {
+    const allowed = async (workspaceId: string) => workspaceId !== 'ws_frozen'
+    expect(await syncableWorkspaces(['ws_paid', 'ws_frozen', 'ws_trial'], allowed)).toEqual([
+      'ws_paid',
+      'ws_trial',
+    ])
+    expect(await syncableWorkspaces(['ws_any'])).toEqual(['ws_any'])
   })
 })
