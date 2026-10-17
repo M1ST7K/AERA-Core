@@ -37,6 +37,8 @@ const AUTH_STATUS: Record<AuthErrorCode, HttpStatus> = {
   REFRESH_CONFLICT: 401,
   REGISTRATION_CLOSED: 403,
   ACCOUNT_DISABLED: 401,
+  TWO_FACTOR_REQUIRED: 401,
+  INVALID_TWO_FACTOR_CODE: 401,
 }
 
 export function httpErrorFromAuth(error: AuthError): HttpError {

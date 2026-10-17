@@ -10,6 +10,8 @@ import {
   type SessionRotation,
   type StoredLegalConsent,
   type StoredSession,
+  type StoredTwoFactor,
+  type TwoFactorStore,
 } from '@aera/auth'
 import { and, desc, eq, gt, isNull, type SQL } from 'drizzle-orm'
 import {
@@ -18,6 +20,7 @@ import {
   passwordResetState,
   registrationLegalConsents,
   userSecuritySettings,
+  userTwoFactor,
 } from './auth-schema'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
@@ -381,5 +384,46 @@ export class DrizzleSecuritySettingsStore implements SecuritySettingsStore {
         set: { loginAlerts: next.loginAlerts, updatedAt: at },
       })
     return next
+  }
+}
+
+export class DrizzleTwoFactorStore implements TwoFactorStore {
+  constructor(private readonly db: AeraDatabase) {}
+
+  async getTwoFactor(userId: string): Promise<StoredTwoFactor | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(userTwoFactor)
+      .where(eq(userTwoFactor.userId, userId))
+      .limit(1)
+    if (!row) return undefined
+    return {
+      userId: row.userId,
+      secret: { iv: row.secretIv, tag: row.secretTag, ciphertext: row.secretCiphertext },
+      enabledAt: row.enabledAt ? new Date(row.enabledAt).toISOString() : null,
+      lastUsedStep: row.lastUsedStep,
+      recoveryCodeHashes: row.recoveryCodeHashes,
+      updatedAt: new Date(row.updatedAt).toISOString(),
+    }
+  }
+
+  async saveTwoFactor(row: StoredTwoFactor): Promise<void> {
+    const values = {
+      secretIv: row.secret.iv,
+      secretTag: row.secret.tag,
+      secretCiphertext: row.secret.ciphertext,
+      enabledAt: row.enabledAt,
+      lastUsedStep: row.lastUsedStep,
+      recoveryCodeHashes: row.recoveryCodeHashes,
+      updatedAt: row.updatedAt,
+    }
+    await this.db
+      .insert(userTwoFactor)
+      .values({ userId: row.userId, ...values })
+      .onConflictDoUpdate({ target: userTwoFactor.userId, set: values })
+  }
+
+  async deleteTwoFactor(userId: string): Promise<void> {
+    await this.db.delete(userTwoFactor).where(eq(userTwoFactor.userId, userId))
   }
 }

@@ -378,6 +378,9 @@ export const ru = {
   'errors.auth.REGISTRATION_CLOSED': 'Регистрация сейчас закрыта.',
   'errors.auth.ACCOUNT_DISABLED':
     'Аккаунт отключён. Войдите в другой аккаунт или напишите в Telegram-бот @aera_platform_bot.',
+  'errors.auth.TWO_FACTOR_REQUIRED': 'Введите код из приложения-аутентификатора.',
+  'errors.auth.INVALID_TWO_FACTOR_CODE':
+    'Код не подошёл. Проверьте время на телефоне и попробуйте снова.',
   'errors.source.AUTH_EXPIRED': 'Срок доступа к системе истёк.',
   'errors.source.AUTH_REVOKED': 'Доступ к системе отозван.',
   'errors.source.AUTH_SCOPE_MISSING': 'Недостаточно прав доступа к системе.',

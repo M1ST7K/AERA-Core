@@ -10,6 +10,8 @@ import {
   type SessionRotation,
   type StoredLegalConsent,
   type StoredSession,
+  type StoredTwoFactor,
+  type TwoFactorStore,
 } from './types'
 
 /** Tests and the local demo only; production composition requires the PostgreSQL store. */
@@ -189,5 +191,23 @@ export class MemorySecuritySettingsStore implements SecuritySettingsStore {
     const next = { ...(await this.getSecuritySettings(userId)), ...patch }
     this.settings.set(userId, next)
     return { ...next }
+  }
+}
+
+/** In-memory authenticator enrolments for the local demo and tests. */
+export class MemoryTwoFactorStore implements TwoFactorStore {
+  private readonly rows = new Map<string, StoredTwoFactor>()
+
+  async getTwoFactor(userId: string): Promise<StoredTwoFactor | undefined> {
+    const row = this.rows.get(userId)
+    return row ? structuredClone(row) : undefined
+  }
+
+  async saveTwoFactor(row: StoredTwoFactor): Promise<void> {
+    this.rows.set(row.userId, structuredClone(row))
+  }
+
+  async deleteTwoFactor(userId: string): Promise<void> {
+    this.rows.delete(userId)
   }
 }

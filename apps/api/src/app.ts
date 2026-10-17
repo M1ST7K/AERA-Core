@@ -550,8 +550,12 @@ export function createApp(options: ApiOptions) {
     const password = stringField(body, 'password', { max: 256 })!
     if (!loginLimiter.allow(`email:${email.trim().toLowerCase()}`))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const code = stringField(body, 'code', { max: 32, optional: true })
     const context = clientLabel(c)
-    const { user, session } = await auth.login({ email, password }, context)
+    const { user, session } = await auth.login(
+      { email, password, ...(code ? { code } : {}) },
+      context,
+    )
     options.onLogin?.({
       userId: user.id,
       email: user.email,

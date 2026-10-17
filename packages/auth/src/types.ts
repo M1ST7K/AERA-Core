@@ -74,6 +74,32 @@ export interface SecuritySettingsStore {
   ): Promise<SecuritySettings>
 }
 
+/** An authenticator-app (TOTP) enrolment. The secret is stored only as AES-GCM ciphertext. */
+export type StoredTwoFactor = {
+  userId: string
+  secret: { iv: string; tag: string; ciphertext: string }
+  /** Null while enrolment waits for the first valid code. */
+  enabledAt: string | null
+  /** The last accepted 30-second step; a code is never accepted twice. */
+  lastUsedStep: number | null
+  /** SHA-256 hashes of unused one-time recovery codes. */
+  recoveryCodeHashes: string[]
+  updatedAt: string
+}
+
+export interface TwoFactorStore {
+  getTwoFactor(userId: string): Promise<StoredTwoFactor | undefined>
+  saveTwoFactor(row: StoredTwoFactor): Promise<void>
+  deleteTwoFactor(userId: string): Promise<void>
+}
+
+/** Second sign-in factor checked by AuthService on every password sign-in. */
+export interface SecondFactor {
+  isRequired(userId: string): Promise<boolean>
+  /** Accepts a current authenticator code or an unused recovery code (consuming it). */
+  verify(userId: string, code: string): Promise<boolean>
+}
+
 /** A desktop/browser session. Only SHA-256 hashes of the tokens are ever persisted. */
 export type StoredSession = {
   id: string
@@ -181,6 +207,8 @@ export const AUTH_ERROR_CODES = [
   'REFRESH_CONFLICT',
   'REGISTRATION_CLOSED',
   'ACCOUNT_DISABLED',
+  'TWO_FACTOR_REQUIRED',
+  'INVALID_TWO_FACTOR_CODE',
 ] as const
 export type AuthErrorCode = (typeof AUTH_ERROR_CODES)[number]
 

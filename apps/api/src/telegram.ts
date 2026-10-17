@@ -470,11 +470,13 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const body = (await c.req.json()) as {
         email?: string
         password?: string
+        code?: string
         workspaceId?: string
       }
       if (!body.email || !body.password) return c.json({ error: 'VALIDATION_FAILED' }, 400)
+      const code = typeof body.code === 'string' ? body.code.slice(0, 32) : undefined
       const { user, session } = await options.auth.login(
-        { email: body.email, password: body.password },
+        { email: body.email, password: body.password, ...(code ? { code } : {}) },
         `telegram-link:${init.user.id}`,
       )
       try {
