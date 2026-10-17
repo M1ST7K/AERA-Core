@@ -19,6 +19,8 @@ export type EffectiveEntitlementRouteDeps = {
   billing?: BillingReader
   onboarding?: OnboardingReader
   aiRequests?: AiRequestMeter
+  /** Whether checkout has a payment provider behind it. */
+  paymentsEnabled?: boolean
   now?: () => Date
 }
 
@@ -96,6 +98,7 @@ export function registerEffectiveEntitlementRoutes(
       subscription: await billing.getSubscriptionOverview(workspace.id),
       limits: workspace.entitlements,
       aiRequests: deps.aiRequests ? await deps.aiRequests.getUsage(workspace.id, now()) : null,
+      paymentsEnabled: deps.paymentsEnabled === true,
     })
   })
 }

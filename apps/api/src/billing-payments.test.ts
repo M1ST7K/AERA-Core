@@ -50,6 +50,7 @@ const checkoutContext = {
     updatedAt: NOW.toISOString(),
   },
   planCode: 'START' as const,
+  billingPeriod: 'MONTH' as const,
 }
 
 const providerPayment = (overrides: Partial<YooKassaPayment> = {}): YooKassaPayment => ({

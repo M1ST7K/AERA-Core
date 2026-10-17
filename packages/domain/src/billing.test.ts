@@ -198,6 +198,25 @@ describe('billing domain', () => {
     })
   })
 
+  it('meters AI requests monthly inside a yearly period', () => {
+    const yearly = {
+      currentPeriodStart: '2026-01-31T10:00:00.000Z',
+      currentPeriodEnd: '2027-01-31T10:00:00.000Z',
+    }
+    expect(aiUsagePeriod(yearly, new Date('2026-02-10T00:00:00.000Z'))).toEqual({
+      start: '2026-01-31T10:00:00.000Z',
+      end: '2026-02-28T10:00:00.000Z',
+    })
+    expect(aiUsagePeriod(yearly, new Date('2026-03-01T00:00:00.000Z'))).toEqual({
+      start: '2026-02-28T10:00:00.000Z',
+      end: '2026-03-31T10:00:00.000Z',
+    })
+    expect(aiUsagePeriod(yearly, new Date('2027-01-30T00:00:00.000Z'))).toEqual({
+      start: '2026-12-31T10:00:00.000Z',
+      end: '2027-01-31T10:00:00.000Z',
+    })
+  })
+
   it('requires price authority for AI request packs in checkout', () => {
     expect(() =>
       assertCheckoutAiPackSelection({ aiRequestPackPriceId: null, aiRequestPackQuantity: 0 }),

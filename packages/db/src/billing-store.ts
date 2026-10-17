@@ -2,10 +2,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   addonsWithinPlan,
   isAddonQuantity,
+  isBillingPeriod,
   MAX_ADDON_QUANTITY,
   OPERATOR_UNLIMITED,
   PLAN_CODES,
   planConnectionLimit,
+  type BillingPeriod,
   type CheckoutAttempt,
   type Payment,
   type PaymentWebhookEvent,
@@ -54,6 +56,8 @@ export type BillingCheckoutSelection = {
   integrationSlotQuantity: number
   /** Extra +500 AI request packs; omitted means none. */
   aiRequestPackQuantity?: number
+  /** MONTH when omitted; YEAR buys 12 months at once at the yearly price. */
+  billingPeriod?: BillingPeriod
   idempotencyKey: string
   at: Date
 }
@@ -61,6 +65,7 @@ export type BillingCheckoutSelection = {
 export type BillingCheckoutContext = {
   checkout: CheckoutAttempt
   subscription: Subscription
+  billingPeriod: BillingPeriod
   planCode: PlanCode
 }
 
@@ -160,20 +165,23 @@ function checkoutFingerprint(
   planCode: PlanCode,
   integrationSlotQuantity: number,
   aiRequestPackQuantity: number,
+  billingPeriod: BillingPeriod,
 ): string {
-  // Checkouts without AI packs keep the original fingerprint so earlier attempts stay replayable.
-  const selection =
+  // Monthly checkouts without AI packs keep the original fingerprint so earlier attempts stay
+  // replayable; each later dimension is appended only when it differs from the original default.
+  const monthly =
     aiRequestPackQuantity === 0
       ? `${planCode}:${integrationSlotQuantity}`
       : `${planCode}:${integrationSlotQuantity}:ai${aiRequestPackQuantity}`
+  const selection = billingPeriod === 'MONTH' ? monthly : `${monthly}:${billingPeriod}`
   return createHash('sha256').update(selection).digest('hex')
 }
 
-function nextMonth(value: Date): string {
+function periodEnd(value: Date, period: BillingPeriod): string {
   const result = new Date(value)
   const day = result.getUTCDate()
   result.setUTCDate(1)
-  result.setUTCMonth(result.getUTCMonth() + 1)
+  result.setUTCMonth(result.getUTCMonth() + (period === 'YEAR' ? 12 : 1))
   const lastDay = new Date(
     Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0),
   ).getUTCDate()
@@ -186,6 +194,8 @@ export class DrizzleBillingStore {
 
   async createOrReuseCheckout(input: BillingCheckoutSelection): Promise<BillingCheckoutContext> {
     const aiRequestPackQuantity = input.aiRequestPackQuantity ?? 0
+    const period = input.billingPeriod ?? 'MONTH'
+    if (!isBillingPeriod(period)) throw new Error('billingPeriod must be MONTH or YEAR')
     if (!isAddonQuantity(input.integrationSlotQuantity))
       throw new Error(
         `integrationSlotQuantity must be an integer between 0 and ${MAX_ADDON_QUANTITY}`,
@@ -208,6 +218,7 @@ export class DrizzleBillingStore {
       input.planCode,
       input.integrationSlotQuantity,
       aiRequestPackQuantity,
+      period,
     )
     const [existing] = await this.db
       .select()
@@ -235,7 +246,7 @@ export class DrizzleBillingStore {
       .where(
         and(
           eq(planPrices.planId, plan.id),
-          eq(planPrices.billingPeriod, 'MONTH'),
+          eq(planPrices.billingPeriod, period),
           lte(planPrices.activeFrom, at),
           or(isNull(planPrices.activeUntil), gt(planPrices.activeUntil, at)),
         ),
@@ -252,7 +263,7 @@ export class DrizzleBillingStore {
         .where(
           and(
             eq(integrationSlotPrices.unitSlots, 1),
-            eq(integrationSlotPrices.billingPeriod, 'MONTH'),
+            eq(integrationSlotPrices.billingPeriod, period),
             lte(integrationSlotPrices.activeFrom, at),
             or(
               isNull(integrationSlotPrices.activeUntil),
@@ -273,7 +284,7 @@ export class DrizzleBillingStore {
         .where(
           and(
             eq(aiRequestPackPrices.unitRequests, 500),
-            eq(aiRequestPackPrices.billingPeriod, 'MONTH'),
+            eq(aiRequestPackPrices.billingPeriod, period),
             lte(aiRequestPackPrices.activeFrom, at),
             or(isNull(aiRequestPackPrices.activeUntil), gt(aiRequestPackPrices.activeUntil, at)),
           ),
@@ -314,7 +325,12 @@ export class DrizzleBillingStore {
           updatedAt: at,
         })
         .returning()
-      return { checkout: checkoutDto(created!), subscription, planCode: input.planCode }
+      return {
+        checkout: checkoutDto(created!),
+        subscription,
+        planCode: input.planCode,
+        billingPeriod: planPrice.billingPeriod,
+      }
     } catch (error) {
       const [raced] = await this.db
         .select()
@@ -664,7 +680,7 @@ export class DrizzleBillingStore {
             planId: planPrice.planId,
             status: 'ACTIVE',
             currentPeriodStart: paidAt.toISOString(),
-            currentPeriodEnd: nextMonth(paidAt),
+            currentPeriodEnd: periodEnd(paidAt, planPrice.billingPeriod),
             cancelAtPeriodEnd: false,
             canceledAt: null,
             provider: 'YOOKASSA',
@@ -831,7 +847,7 @@ export class DrizzleBillingStore {
       ? await this.subscriptionById(existing.subscriptionId)
       : await this.ensureSubscription(input.workspaceId, input.at)
     const [price] = await this.db
-      .select({ code: plans.code })
+      .select({ code: plans.code, billingPeriod: planPrices.billingPeriod })
       .from(planPrices)
       .innerJoin(plans, eq(plans.id, planPrices.planId))
       .where(eq(planPrices.id, existing.planPriceId))
@@ -840,6 +856,7 @@ export class DrizzleBillingStore {
       checkout: checkoutDto(existing),
       subscription,
       planCode: (price?.code ?? input.planCode) as PlanCode,
+      billingPeriod: price?.billingPeriod ?? input.billingPeriod ?? 'MONTH',
     }
   }
 

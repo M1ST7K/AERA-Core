@@ -7,6 +7,7 @@ import {
 import {
   addonsWithinPlan,
   isAddonQuantity,
+  isBillingPeriod,
   PLAN_CODES,
   workspaceRoleHasPermission,
   type PlanCode,
@@ -82,6 +83,11 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
     const planCode = body['planCode']
     const integrationSlotQuantity = body['integrationSlotQuantity'] ?? 0
     const aiRequestPackQuantity = body['aiRequestPackQuantity'] ?? 0
+    const billingPeriod = body['billingPeriod'] ?? 'MONTH'
+    if (!isBillingPeriod(billingPeriod))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        billingPeriod: 'INVALID',
+      })
     if (typeof planCode !== 'string' || !PLAN_CODES.includes(planCode as PlanCode))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         planCode: 'INVALID',
@@ -115,6 +121,7 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
         planCode: planCode as PlanCode,
         integrationSlotQuantity,
         aiRequestPackQuantity,
+        billingPeriod,
         idempotencyKey,
       })
       return c.json(result, 201)

@@ -32,4 +32,6 @@ export type WorkspaceSubscriptionDto = {
   limits: WorkspaceEntitlements
   /** AI requests of the current metering period; null when metering is not configured. */
   aiRequests: AiRequestUsage | null
+  /** True when a payment provider is configured and checkout can start. */
+  paymentsEnabled: boolean
 }

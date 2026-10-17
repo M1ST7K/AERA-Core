@@ -109,6 +109,7 @@ const billingStore: BillingPaymentStore = {
       updatedAt: NOW.toISOString(),
     },
     planCode: input.planCode,
+    billingPeriod: input.billingPeriod ?? 'MONTH',
   })),
   attachProviderPayment: vi.fn(async () => localPayment()),
   findPaymentByProviderId: vi.fn(async (id) =>
@@ -241,6 +242,18 @@ describe('billing HTTP authority boundary', () => {
     const abovePlan = await request('route-start-2-crm', { integrationSlotQuantity: 2 })
     expect(abovePlan.status).toBe(400)
     expect(JSON.stringify(await abovePlan.json())).toContain('ABOVE_PLAN_LIMIT')
+
+    const yearly = await request('route-year', { billingPeriod: 'YEAR' })
+    expect(yearly.status).toBe(201)
+    expect(billingStore.createOrReuseCheckout).toHaveBeenLastCalledWith(
+      expect.objectContaining({ planCode: 'START', billingPeriod: 'YEAR' }),
+    )
+    expect(vi.mocked(provider.createPayment)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ description: 'AERA START · 12 мес.' }),
+    )
+    const weekly = await request('route-week', { billingPeriod: 'WEEK' })
+    expect(weekly.status).toBe(400)
+    expect(JSON.stringify(await weekly.json())).toContain('billingPeriod')
   })
 
   it('allows owner to schedule and resume cancellation without provider calls', async () => {

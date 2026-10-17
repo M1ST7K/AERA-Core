@@ -12,11 +12,11 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
+import { BILLING_PERIODS } from '@aera/domain'
 import { workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
 
-export const billingPeriod = pgEnum('billing_period', ['MONTH'])
 export const subscriptionStatus = pgEnum('subscription_status', [
   'NONE',
   'TRIALING',
@@ -82,7 +82,7 @@ export const planPrices = pgTable(
       .references(() => plans.id, { onDelete: 'restrict' }),
     currency: text('currency').notNull().default('RUB'),
     amountMinor: integer('amount_minor').notNull(),
-    billingPeriod: billingPeriod('billing_period').notNull().default('MONTH'),
+    billingPeriod: text('billing_period', { enum: BILLING_PERIODS }).notNull().default('MONTH'),
     activeFrom: tstz('active_from').notNull(),
     activeUntil: tstz('active_until'),
     createdAt: tstz('created_at').notNull().defaultNow(),
@@ -90,6 +90,7 @@ export const planPrices = pgTable(
   (table) => [
     uniqueIndex('plan_prices_version_uq').on(table.planId, table.billingPeriod, table.activeFrom),
     index('plan_prices_lookup_idx').on(table.planId, table.billingPeriod, table.activeFrom),
+    check('plan_prices_billing_period_check', sql`${table.billingPeriod} in ('MONTH', 'YEAR')`),
     check('plan_prices_currency_check', sql`${table.currency} = 'RUB'`),
     check('plan_prices_amount_check', sql`${table.amountMinor} > 0`),
     check(
@@ -110,7 +111,7 @@ export const integrationSlotPrices = pgTable(
     unitSlots: integer('unit_slots').notNull().default(1),
     currency: text('currency').notNull().default('RUB'),
     amountMinor: integer('amount_minor').notNull(),
-    billingPeriod: billingPeriod('billing_period').notNull().default('MONTH'),
+    billingPeriod: text('billing_period', { enum: BILLING_PERIODS }).notNull().default('MONTH'),
     activeFrom: tstz('active_from').notNull(),
     activeUntil: tstz('active_until'),
     createdAt: tstz('created_at').notNull().defaultNow(),
@@ -127,6 +128,10 @@ export const integrationSlotPrices = pgTable(
       table.activeFrom,
     ),
     check('integration_slot_prices_unit_check', sql`${table.unitSlots} = 1`),
+    check(
+      'integration_slot_prices_billing_period_check',
+      sql`${table.billingPeriod} in ('MONTH', 'YEAR')`,
+    ),
     check('integration_slot_prices_currency_check', sql`${table.currency} = 'RUB'`),
     check('integration_slot_prices_amount_check', sql`${table.amountMinor} > 0`),
     check(
@@ -144,7 +149,7 @@ export const aiRequestPackPrices = pgTable(
     unitRequests: integer('unit_requests').notNull().default(500),
     currency: text('currency').notNull().default('RUB'),
     amountMinor: integer('amount_minor').notNull(),
-    billingPeriod: billingPeriod('billing_period').notNull().default('MONTH'),
+    billingPeriod: text('billing_period', { enum: BILLING_PERIODS }).notNull().default('MONTH'),
     activeFrom: tstz('active_from').notNull(),
     activeUntil: tstz('active_until'),
     createdAt: tstz('created_at').notNull().defaultNow(),
@@ -156,6 +161,10 @@ export const aiRequestPackPrices = pgTable(
       table.activeFrom,
     ),
     check('ai_request_pack_prices_unit_check', sql`${table.unitRequests} = 500`),
+    check(
+      'ai_request_pack_prices_billing_period_check',
+      sql`${table.billingPeriod} in ('MONTH', 'YEAR')`,
+    ),
     check('ai_request_pack_prices_currency_check', sql`${table.currency} = 'RUB'`),
     check('ai_request_pack_prices_amount_check', sql`${table.amountMinor} > 0`),
     check(

@@ -127,6 +127,13 @@
       "when": 1791820800000,
       "tag": "0017_plan_terms_ai_request_packs",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1791907200000,
+      "tag": "0018_yearly_billing_period",
+      "breakpoints": true
     }
   ]
 }
