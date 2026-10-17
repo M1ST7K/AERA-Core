@@ -59,6 +59,7 @@ import {
 import { parseOverviewDashboardLayout } from './dashboard-layout'
 import type { LoginEvent } from './login-alerts'
 import { parsePeriods, PeriodError } from './period'
+import { assertProductAccess, productAccessRequirementForMethod } from './product-access'
 import {
   connectionDto,
   dataQualityDto,
@@ -431,8 +432,8 @@ export function createApp(options: ApiOptions) {
         })
       : null
 
-  // Product data and source changes of a frozen workspace answer 403 after the caller is
-  // authenticated as an active member; account, team, billing and deleting a source stay open.
+  // Product data and source changes of a frozen workspace are commercial-access guarded after
+  // active tenant/RBAC authorization; account, team, billing and deleting a source stay open.
   app.use('/workspaces/:workspaceId/*', async (c, next) => {
     const workspaceId = c.req.param('workspaceId')
     const rest = c.req.path.slice(
@@ -445,12 +446,7 @@ export function createApp(options: ApiOptions) {
     await access(c)
     const decision = await frozen(workspaceId)
     if (decision?.frozen)
-      throw new HttpError(403, 'PRODUCT_ACCESS_BLOCKED', 'errors.productAccessBlocked', {
-        mode: decision.access.mode,
-        reason: decision.access.reason,
-        source: decision.access.source,
-        subscriptionStatus: decision.access.subscriptionStatus ?? 'NONE',
-      })
+      assertProductAccess(decision.access, productAccessRequirementForMethod(c.req.method))
     return next()
   })
 
