@@ -41,7 +41,7 @@ const SYSTEMS: readonly [RegExp, string][] = [
 
 /** Human-readable device from the display-only session metadata; null when it is not known. */
 export function describeDevice(context: Pick<AuthSessionContext, 'client' | 'userAgent'>) {
-  if (context.client === 'desktop') return 'Приложение AERA для компьютера'
+  if (context.client.startsWith('desktop')) return 'Приложение AERA для компьютера'
   const agent = context.userAgent ?? ''
   const browser = BROWSERS.find(([pattern]) => pattern.test(agent))?.[1]
   const system = SYSTEMS.find(([pattern]) => pattern.test(agent))?.[1]

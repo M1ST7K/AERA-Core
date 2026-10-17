@@ -75,7 +75,7 @@ describe('sign-in alerts', () => {
   it('names the device from the browser user agent and never invents one', () => {
     expect(describeDevice({ client: 'website', userAgent: MAC_CHROME })).toBe('Chrome · macOS')
     expect(describeDevice({ client: 'website', userAgent: IPHONE_SAFARI })).toBe('Safari · iPhone')
-    expect(describeDevice({ client: 'desktop', userAgent: 'tauri' })).toBe(
+    expect(describeDevice({ client: 'desktop/0.1.0', userAgent: 'tauri' })).toBe(
       'Приложение AERA для компьютера',
     )
     expect(describeDevice({ client: 'website', userAgent: 'node' })).toBeNull()
