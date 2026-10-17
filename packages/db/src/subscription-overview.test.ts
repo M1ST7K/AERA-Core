@@ -2,9 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   createPgliteDb,
   DrizzleBillingReader,
-  integrationSlotPrices,
-  planPrices,
-  plans,
   subscriptionItems,
   subscriptions,
   workspaces,
@@ -29,34 +26,6 @@ beforeEach(async () => {
     timezone: 'Europe/Moscow',
     locale: 'ru-RU',
   })
-  await db.insert(plans).values({
-    id: 'plan_business_overview',
-    code: 'BUSINESS',
-    name: 'Business',
-    active: true,
-    createdAt,
-    updatedAt: createdAt,
-  })
-  await db.insert(planPrices).values({
-    id: 'price_business_overview',
-    planId: 'plan_business_overview',
-    currency: 'RUB',
-    amountMinor: 699_000,
-    billingPeriod: 'MONTH',
-    activeFrom: createdAt,
-    activeUntil: null,
-    createdAt,
-  })
-  await db.insert(integrationSlotPrices).values({
-    id: 'slot_price_overview',
-    unitSlots: 1,
-    currency: 'RUB',
-    amountMinor: 100_000,
-    billingPeriod: 'MONTH',
-    activeFrom: createdAt,
-    activeUntil: null,
-    createdAt,
-  })
 })
 
 afterEach(async () => close())
@@ -70,7 +39,7 @@ describe('DrizzleBillingReader subscription overview', () => {
     await db.insert(subscriptions).values({
       id: 'sub_overview',
       workspaceId,
-      planId: 'plan_business_overview',
+      planId: 'plan_business',
       status: 'ACTIVE',
       currentPeriodStart: createdAt,
       currentPeriodEnd: '2026-11-01T00:00:00.000Z',
@@ -91,7 +60,7 @@ describe('DrizzleBillingReader subscription overview', () => {
         workspaceId,
         subscriptionId: 'sub_overview',
         type: 'BASE_PLAN',
-        planPriceId: 'price_business_overview',
+        planPriceId: 'price_business_month_2026_10_11',
         integrationSlotPriceId: null,
         quantity: 1,
         createdAt,
@@ -103,8 +72,18 @@ describe('DrizzleBillingReader subscription overview', () => {
         subscriptionId: 'sub_overview',
         type: 'CRM_SLOT',
         planPriceId: null,
-        integrationSlotPriceId: 'slot_price_overview',
+        integrationSlotPriceId: 'slot_price_month_2026_10_16',
         quantity: 2,
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: 'item_ai_packs_overview',
+        workspaceId,
+        subscriptionId: 'sub_overview',
+        type: 'AI_REQUEST_PACK',
+        aiRequestPackPriceId: 'ai_pack_price_month_2026_10_16',
+        quantity: 3,
         createdAt,
         updatedAt: createdAt,
       },
@@ -122,6 +101,7 @@ describe('DrizzleBillingReader subscription overview', () => {
       canceledAt: null,
       basePrice: { amountMinor: 699_000, currency: 'RUB', billingPeriod: 'MONTH' },
       integrationSlotQuantity: 2,
+      aiRequestPackQuantity: 3,
     })
     expect(JSON.stringify(result)).not.toContain('provider_customer_private')
     expect(JSON.stringify(result)).not.toContain('provider_subscription_private')
@@ -139,7 +119,7 @@ describe('DrizzleBillingReader subscription overview', () => {
     await db.insert(subscriptions).values({
       id: 'sub_overview_scope',
       workspaceId,
-      planId: 'plan_business_overview',
+      planId: 'plan_business',
       status: 'ACTIVE',
       currentPeriodStart: createdAt,
       currentPeriodEnd: '2026-11-01T00:00:00.000Z',
@@ -153,7 +133,7 @@ describe('DrizzleBillingReader subscription overview', () => {
         workspaceId: otherWorkspaceId,
         subscriptionId: 'sub_overview_scope',
         type: 'BASE_PLAN',
-        planPriceId: 'price_business_overview',
+        planPriceId: 'price_business_month_2026_10_11',
         integrationSlotPriceId: null,
         quantity: 1,
         createdAt,
@@ -165,7 +145,7 @@ describe('DrizzleBillingReader subscription overview', () => {
         subscriptionId: 'sub_overview_scope',
         type: 'CRM_SLOT',
         planPriceId: null,
-        integrationSlotPriceId: 'slot_price_overview',
+        integrationSlotPriceId: 'slot_price_month_2026_10_16',
         quantity: 3,
         createdAt,
         updatedAt: createdAt,
@@ -175,5 +155,6 @@ describe('DrizzleBillingReader subscription overview', () => {
     const result = await reader.getSubscriptionOverview(workspaceId)
     expect(result?.basePrice).toBeNull()
     expect(result?.integrationSlotQuantity).toBe(0)
+    expect(result?.aiRequestPackQuantity).toBe(0)
   })
 })

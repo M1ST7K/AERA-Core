@@ -116,6 +116,7 @@ export class BillingPaymentService {
     workspaceId: string
     planCode: PlanCode
     integrationSlotQuantity: number
+    aiRequestPackQuantity?: number
     idempotencyKey: string
   }): Promise<BillingCheckoutResult> {
     const at = this.now()

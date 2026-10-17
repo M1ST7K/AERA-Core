@@ -120,9 +120,10 @@ Stage 2A is canonical and production-confirmed:
 - canonical plans: START / BUSINESS / PRO;
 - versioned monthly base prices: 2,990 / 6,990 / 14,990 RUB;
 - durable subscription lifecycle: NONE / TRIALING / ACTIVE / PAST_DUE / GRACE_PERIOD / CANCELED / EXPIRED;
-- durable subscription items for BASE_PLAN and paid CRM_SLOT capacity;
-- integration slot price authority models one paid unit (`unit_slots=1`); selected quantity is separate and capped at 10;
-- no integration-slot commercial price is seeded yet;
+- durable subscription items for BASE_PLAN, paid CRM_SLOT capacity and AI_REQUEST_PACK packs;
+- integration slot price authority models one paid unit (`unit_slots=1`); selected quantity is separate, commercially unlimited and bounded at 999 per subscription (same for AI request packs, `unit_requests=500`);
+- since migration 0017 (2026-10-16) one extra CRM and one +500 AI request pack cost 349 RUB/month each; plans include Start 1 CRM/500 AI requests, Business 3/1 500, Pro 10/5 000 (`PLAN_TERMS`); a paid checkout sets the workspace business-connection limit to plan + extra CRMs (operator-granted workspaces keep theirs);
+- AI requests are metered per workspace and period (paid period, else UTC month) in `ai_request_usage`; each answered Telegram question spends one;
 - base-only checkout uses selected slot quantity 0;
 - durable CheckoutAttempt, Payment, PaymentAttempt and YooKassa webhook event journal;
 - workspace/idempotency/provider uniqueness and one-open-checkout constraints are enforced in PostgreSQL;
@@ -152,7 +153,7 @@ Stage 2A production smoke confirms:
 
 - 9 billing tables;
 - canonical START/BUSINESS/PRO price rows;
-- 0 integration-slot price rows;
+- 0 integration-slot price rows (seeded by migration 0017);
 - `unit_slots` model and base-only checkout shape checks;
 - required non-null provider payment identity;
 - payment/checkout/webhook rows initially zero.

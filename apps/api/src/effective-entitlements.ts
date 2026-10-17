@@ -4,6 +4,7 @@ import type { WorkspaceSubscriptionDto } from '@aera/contracts/subscription'
 import {
   resolveEffectiveAccess,
   workspaceRoleHasPermission,
+  type AiRequestMeter,
   type BillingReader,
   type OnboardingReader,
 } from '@aera/domain'
@@ -16,6 +17,7 @@ export type EffectiveEntitlementRouteDeps = {
   store: TenantStore
   billing?: BillingReader
   onboarding?: OnboardingReader
+  aiRequests?: AiRequestMeter
   now?: () => Date
 }
 
@@ -79,16 +81,13 @@ export function registerEffectiveEntitlementRoutes(
     const workspace = await requireWorkspaceRead(c)
     const billing = deps.billing as SubscriptionOverviewReader | undefined
     if (!billing?.getSubscriptionOverview)
-      throw new HttpError(
-        503,
-        'BILLING_SUBSCRIPTION_UNAVAILABLE',
-        'errors.billing.unavailable',
-      )
+      throw new HttpError(503, 'BILLING_SUBSCRIPTION_UNAVAILABLE', 'errors.billing.unavailable')
 
     return c.json<WorkspaceSubscriptionDto>({
       workspaceId: workspace.id,
       subscription: await billing.getSubscriptionOverview(workspace.id),
       limits: workspace.entitlements,
+      aiRequests: deps.aiRequests ? await deps.aiRequests.getUsage(workspace.id, now()) : null,
     })
   })
 }

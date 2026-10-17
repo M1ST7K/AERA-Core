@@ -81,6 +81,8 @@ const billingStore: BillingPaymentStore = {
       planPriceId: 'price_start',
       integrationSlotPriceId: null,
       integrationSlotQuantity: 0,
+      aiRequestPackPriceId: null,
+      aiRequestPackQuantity: 0,
       amountMinor: 299_000,
       currency: 'RUB' as const,
       providerCheckoutId: null,
@@ -203,6 +205,39 @@ describe('billing HTTP authority boundary', () => {
       const response = await checkoutRequest(`Bearer ${session.accessToken}`, `route-${role}`)
       expect(response.status).toBe(403)
     }
+  })
+
+  it('passes extra CRMs and AI packs to checkout and bounds them at 999', async () => {
+    const request = (key: string, body: Record<string, unknown>) =>
+      ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/billing/checkout`, {
+        method: 'POST',
+        headers: {
+          authorization: ownerAuthorization,
+          'content-type': 'application/json',
+          'x-aera-idempotency-key': key,
+        },
+        body: JSON.stringify({ planCode: 'START', ...body }),
+      })
+
+    vi.mocked(billingStore.createOrReuseCheckout).mockClear()
+    const ok = await request('route-addons', {
+      integrationSlotQuantity: 40,
+      aiRequestPackQuantity: 3,
+    })
+    expect(ok.status).toBe(201)
+    expect(billingStore.createOrReuseCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        planCode: 'START',
+        integrationSlotQuantity: 40,
+        aiRequestPackQuantity: 3,
+      }),
+    )
+
+    const tooManyPacks = await request('route-ai-1000', { aiRequestPackQuantity: 1_000 })
+    expect(tooManyPacks.status).toBe(400)
+    expect(JSON.stringify(await tooManyPacks.json())).toContain('aiRequestPackQuantity')
+    const fractional = await request('route-crm-half', { integrationSlotQuantity: 1.5 })
+    expect(fractional.status).toBe(400)
   })
 
   it('allows owner to schedule and resume cancellation without provider calls', async () => {

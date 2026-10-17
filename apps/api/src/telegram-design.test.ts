@@ -50,6 +50,17 @@ function initData(user: Record<string, unknown> = {}) {
 }
 
 type Sent = { method: string; payload: Record<string, unknown> }
+const aiUsage = {
+  limit: 500,
+  used: 500,
+  periodStart: '2026-10-01T00:00:00.000Z',
+  periodEnd: '2026-11-01T00:00:00.000Z',
+}
+let aiAllowed = true
+const aiRequests = {
+  getUsage: vi.fn(async () => aiUsage),
+  consume: vi.fn(async () => ({ allowed: aiAllowed, usage: aiUsage })),
+}
 let api: Awaited<ReturnType<typeof bootstrapDemoApi>>
 let sent: Sent[] = []
 
@@ -64,6 +75,7 @@ beforeAll(async () => {
   const verification = new Map<string, string>()
   api = await bootstrapDemoApi({
     telegram: config,
+    aiRequests,
     verificationMailer: {
       sendVerification: async (input) => {
         verification.set(input.email, input.token)
@@ -271,6 +283,45 @@ describe('chat menu', () => {
       .map((s) => String(s.payload['text']))
       .join('\n')
     expect(text).toContain('за 7 дней')
+  })
+})
+
+describe('AI request quota', () => {
+  const ask = async (update_id: number) => {
+    sent = []
+    await webhook({
+      update_id,
+      message: {
+        message_id: 100 + update_id,
+        chat: { id: 4242, type: 'private' },
+        from: { id: 4242, first_name: 'Анна' },
+        text: 'сколько сделок за месяц',
+      },
+    })
+    return sent
+      .filter((s) => s.method === 'sendMessage')
+      .map((s) => String(s.payload['text']))
+      .join('\n')
+  }
+
+  afterEach(() => {
+    aiAllowed = true
+  })
+
+  it('spends one AI request per answered question', async () => {
+    aiRequests.consume.mockClear()
+    const text = await ask(40)
+    expect(aiRequests.consume).toHaveBeenCalledTimes(1)
+    expect(text).not.toContain('закончились')
+  })
+
+  it('stops answering and offers a pack once the period quota is spent', async () => {
+    aiAllowed = false
+    const text = await ask(41)
+    expect(text).toContain('Запросы к ИИ на этот период закончились')
+    expect(text).toContain('Использовано 500 из 500')
+    expect(text).toContain('1 ноября')
+    expect(text).toContain('349 ₽')
   })
 })
 

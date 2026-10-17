@@ -1,5 +1,5 @@
 import type { TelegramLanguage } from '@aera/db'
-import type { Connection, MetricResult, TrustClass } from '@aera/domain'
+import type { AiRequestUsage, Connection, MetricResult, TrustClass } from '@aera/domain'
 import type { MetricKey } from '@aera/metrics'
 import { selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
 
@@ -885,6 +885,32 @@ export const QUESTION_HELP_EN = [
 ].join('\n')
 
 export const questionHelp = (lang: Lang = 'ru') => pick(lang, QUESTION_HELP, QUESTION_HELP_EN)
+
+/** Reply when the workspace has spent its AI requests for the current period. */
+export function aiLimitReached(usage: AiRequestUsage, lang: Lang = 'ru'): string {
+  const locale = lang === 'en' ? 'en-US' : 'ru-RU'
+  const count = (value: number) => value.toLocaleString(locale)
+  const renews = new Date(usage.periodEnd).toLocaleDateString(locale, {
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'UTC',
+  })
+  return pick(
+    lang,
+    [
+      '<b>Запросы к ИИ на этот период закончились</b>',
+      '',
+      `Использовано ${count(usage.used)} из ${count(usage.limit)}. Лимит обновится ${renews}.`,
+      'Добавить +500 запросов за 349 ₽ в месяц можно в кабинете AERA: Аккаунт → Тариф и оплата.',
+    ].join('\n'),
+    [
+      '<b>AI requests for this period are used up</b>',
+      '',
+      `Used ${count(usage.used)} of ${count(usage.limit)}. The limit renews on ${renews}.`,
+      'You can add +500 requests for 349 ₽ a month in the AERA account: Account → Plan and payment.',
+    ].join('\n'),
+  )
+}
 
 function valueLine(analysis: WorkspaceAnalysis, key: MetricKey, lang: Lang): string {
   const metric = analysis.current.metrics[key]

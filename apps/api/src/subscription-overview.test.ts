@@ -16,6 +16,7 @@ const overview = {
   canceledAt: null,
   basePrice: { amountMinor: 699_000, currency: 'RUB' as const, billingPeriod: 'MONTH' as const },
   integrationSlotQuantity: 2,
+  aiRequestPackQuantity: 1,
 }
 
 let subscriptionOverview: typeof overview | null = overview
@@ -63,10 +64,30 @@ describe('account subscription projection', () => {
         advancedInsights: false,
         exportEnabled: false,
       },
+      aiRequests: null,
     })
     expect(JSON.stringify(body)).not.toContain('providerCustomerId')
     expect(JSON.stringify(body)).not.toContain('providerSubscriptionId')
     expect(reader.getSubscriptionOverview).toHaveBeenCalledWith(DEMO_WORKSPACE_ID)
+  })
+
+  it('reports AI request usage of the current period when metering is configured', async () => {
+    const usage = {
+      limit: 2_000,
+      used: 17,
+      periodStart: '2026-10-01T00:00:00.000Z',
+      periodEnd: '2026-11-01T00:00:00.000Z',
+    }
+    const aiRequests = { getUsage: vi.fn(async () => usage), consume: vi.fn() }
+    const metered = await bootstrapDemoApi({ now: () => NOW, billingReader: reader, aiRequests })
+    const session = (await (
+      await metered.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    const response = await subscriptionRequest(`Bearer ${session.accessToken}`, metered.app)
+    expect(response.status).toBe(200)
+    expect((await response.json()).aiRequests).toEqual(usage)
+    expect(aiRequests.getUsage).toHaveBeenCalledWith(DEMO_WORKSPACE_ID, NOW)
+    expect(aiRequests.consume).not.toHaveBeenCalled()
   })
 
   it('allows admin and member roles to read subscription state via workspace.read', async () => {

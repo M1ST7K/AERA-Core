@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  aiRequestPackPrices,
   checkoutAttempts,
   connections,
   createPgliteDb,
@@ -83,7 +84,7 @@ async function activateTrial(workspaceId: string) {
 }
 
 describe('billing authority persistence', () => {
-  it('seeds only the approved canonical base-plan prices', async () => {
+  it('seeds only the approved canonical plan and add-on prices', async () => {
     const catalog = await db.select().from(plans)
     expect(catalog.map((plan) => plan.code).sort()).toEqual(['BUSINESS', 'PRO', 'START'])
 
@@ -94,7 +95,12 @@ describe('billing authority persistence', () => {
       plan_pro: 1_499_000,
     })
 
-    expect(await db.select().from(integrationSlotPrices)).toHaveLength(0)
+    const slotPrices = await db.select().from(integrationSlotPrices)
+    expect(slotPrices.map((price) => [price.unitSlots, price.amountMinor])).toEqual([[1, 34_900]])
+    const aiPackPrices = await db.select().from(aiRequestPackPrices)
+    expect(aiPackPrices.map((price) => [price.unitRequests, price.amountMinor])).toEqual([
+      [500, 34_900],
+    ])
   })
 
   it('mirrors TrialGrant into one TRIALING subscription without making billing trial authority', async () => {

@@ -15,7 +15,7 @@ export const SUBSCRIPTION_STATUSES = [
 ] as const
 export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number]
 
-export const SUBSCRIPTION_ITEM_TYPES = ['BASE_PLAN', 'CRM_SLOT'] as const
+export const SUBSCRIPTION_ITEM_TYPES = ['BASE_PLAN', 'CRM_SLOT', 'AI_REQUEST_PACK'] as const
 export type SubscriptionItemType = (typeof SUBSCRIPTION_ITEM_TYPES)[number]
 
 export const CHECKOUT_ATTEMPT_STATUSES = [
@@ -81,6 +81,18 @@ export type IntegrationSlotPrice = {
   createdAt: string
 }
 
+/** Versioned price for one pack of extra monthly AI requests ({@link AI_REQUEST_PACK_SIZE}). */
+export type AiRequestPackPrice = {
+  id: string
+  currency: 'RUB'
+  amountMinor: number
+  billingPeriod: BillingPeriod
+  unitRequests: typeof AI_REQUEST_PACK_SIZE
+  activeFrom: string
+  activeUntil: string | null
+  createdAt: string
+}
+
 export type Subscription = {
   id: string
   workspaceId: string
@@ -107,6 +119,7 @@ export type SubscriptionItem = {
   type: SubscriptionItemType
   planPriceId: string | null
   integrationSlotPriceId: string | null
+  aiRequestPackPriceId: string | null
   quantity: number
   createdAt: string
   updatedAt: string
@@ -124,6 +137,9 @@ export type CheckoutAttempt = {
   integrationSlotPriceId: string | null
   /** Number of paid integration units selected for this checkout; zero means base-plan only. */
   integrationSlotQuantity: number
+  aiRequestPackPriceId: string | null
+  /** Number of extra AI request packs selected for this checkout; zero means none. */
+  aiRequestPackQuantity: number
   amountMinor: number
   currency: 'RUB'
   providerCheckoutId: string | null
@@ -180,8 +196,77 @@ export const CANONICAL_MONTHLY_PLAN_PRICES_RUB = {
   PRO: 1_499_000,
 } as const satisfies Record<PlanCode, number>
 
+/** Approved monthly add-on prices (kopecks): one extra CRM, one pack of +500 AI requests. */
+export const CANONICAL_MONTHLY_ADDON_PRICES_RUB = {
+  CRM_SLOT: 34_900,
+  AI_REQUEST_PACK: 34_900,
+} as const
+
+/** What each plan includes: connected CRMs and AI requests per billing period. */
+export const PLAN_TERMS = {
+  START: { crm: 1, aiRequests: 500 },
+  BUSINESS: { crm: 3, aiRequests: 1_500 },
+  PRO: { crm: 10, aiRequests: 5_000 },
+} as const satisfies Record<PlanCode, { crm: number; aiRequests: number }>
+
+/** AI requests in one paid pack. */
+export const AI_REQUEST_PACK_SIZE = 500
+
+/**
+ * Commercially there is no limit on extra CRMs or AI packs; this is only a sanity bound for one
+ * subscription so a typo cannot produce an absurd provider charge.
+ */
+export const MAX_ADDON_QUANTITY = 999
+
+/**
+ * Operator-granted workspaces (internal/owner accounts) carry this business-connection limit.
+ * Paid plan changes never lower it, and AI requests are not metered for them.
+ */
+export const OPERATOR_UNLIMITED = 2_147_483_647
+
+/** Business-connection limit bought by a plan plus extra CRMs. */
+export function planConnectionLimit(planCode: PlanCode, extraCrm: number): number {
+  return PLAN_TERMS[planCode].crm + extraCrm
+}
+
+/**
+ * AI requests per period. Without a paid plan (trial, none) the Start allowance applies.
+ * Operator-granted workspaces are unlimited.
+ */
+export function aiRequestLimit(input: {
+  planCode: PlanCode | null
+  aiRequestPacks: number
+  operatorUnlimited: boolean
+}): number {
+  if (input.operatorUnlimited) return OPERATOR_UNLIMITED
+  return (
+    PLAN_TERMS[input.planCode ?? 'START'].aiRequests + input.aiRequestPacks * AI_REQUEST_PACK_SIZE
+  )
+}
+
+/**
+ * Metering window for AI requests: the paid subscription period when one covers `at`, otherwise
+ * the UTC calendar month.
+ */
+export function aiUsagePeriod(
+  subscription: { currentPeriodStart: string | null; currentPeriodEnd: string | null } | undefined,
+  at: Date,
+): { start: string; end: string } {
+  const time = at.getTime()
+  if (subscription?.currentPeriodStart && subscription.currentPeriodEnd) {
+    const start = Date.parse(subscription.currentPeriodStart)
+    const end = Date.parse(subscription.currentPeriodEnd)
+    if (time >= start && time < end)
+      return { start: new Date(start).toISOString(), end: new Date(end).toISOString() }
+  }
+  return {
+    start: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1)).toISOString(),
+    end: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)).toISOString(),
+  }
+}
+
 export function priceIsActive(
-  price: Pick<PlanPrice | IntegrationSlotPrice, 'activeFrom' | 'activeUntil'>,
+  price: Pick<PlanPrice | IntegrationSlotPrice | AiRequestPackPrice, 'activeFrom' | 'activeUntil'>,
   at: Date,
 ): boolean {
   const time = at.getTime()
@@ -225,34 +310,98 @@ export function activeIntegrationSlotPrice(
   return active[0] ?? null
 }
 
+export function activeAiRequestPackPrice(
+  prices: readonly AiRequestPackPrice[],
+  period: BillingPeriod,
+  at: Date,
+): AiRequestPackPrice | null {
+  const active = prices.filter(
+    (price) =>
+      price.unitRequests === AI_REQUEST_PACK_SIZE &&
+      price.billingPeriod === period &&
+      price.currency === 'RUB' &&
+      priceIsActive(price, at),
+  )
+  if (active.length > 1) throw new Error(`Multiple active AI request pack prices for ${period}`)
+  return active[0] ?? null
+}
+
+export function isAddonQuantity(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_ADDON_QUANTITY
+  )
+}
+
 export function assertSubscriptionItemPricing(
-  item: Pick<SubscriptionItem, 'type' | 'planPriceId' | 'integrationSlotPriceId' | 'quantity'>,
+  item: Pick<
+    SubscriptionItem,
+    'type' | 'planPriceId' | 'integrationSlotPriceId' | 'aiRequestPackPriceId' | 'quantity'
+  >,
 ): void {
   if (!Number.isInteger(item.quantity) || item.quantity < 1)
     throw new Error('Subscription item quantity must be a positive integer')
 
   if (item.type === 'BASE_PLAN') {
     if (item.quantity !== 1) throw new Error('BASE_PLAN quantity must equal 1')
-    if (item.planPriceId === null || item.integrationSlotPriceId !== null)
-      throw new Error('BASE_PLAN requires plan price and forbids integration-slot price')
+    if (
+      item.planPriceId === null ||
+      item.integrationSlotPriceId !== null ||
+      item.aiRequestPackPriceId !== null
+    )
+      throw new Error('BASE_PLAN requires plan price and forbids add-on prices')
     return
   }
 
-  if (item.quantity > 10) throw new Error('CRM_SLOT quantity cannot exceed 10 integrations')
-  if (item.planPriceId !== null || item.integrationSlotPriceId === null)
-    throw new Error('CRM_SLOT requires integration-slot price and forbids base plan price')
+  if (item.quantity > MAX_ADDON_QUANTITY)
+    throw new Error(`${item.type} quantity cannot exceed ${MAX_ADDON_QUANTITY}`)
+
+  if (item.type === 'CRM_SLOT') {
+    if (
+      item.planPriceId !== null ||
+      item.integrationSlotPriceId === null ||
+      item.aiRequestPackPriceId !== null
+    )
+      throw new Error('CRM_SLOT requires integration-slot price and forbids other prices')
+    return
+  }
+
+  if (
+    item.planPriceId !== null ||
+    item.integrationSlotPriceId !== null ||
+    item.aiRequestPackPriceId === null
+  )
+    throw new Error('AI_REQUEST_PACK requires AI request pack price and forbids other prices')
 }
 
 export function assertCheckoutSlotSelection(
   checkout: Pick<CheckoutAttempt, 'integrationSlotPriceId' | 'integrationSlotQuantity'>,
 ): void {
   const quantity = checkout.integrationSlotQuantity
-  if (!Number.isInteger(quantity) || quantity < 0 || quantity > 10)
-    throw new Error('Checkout integration-slot quantity must be an integer between 0 and 10')
+  if (!isAddonQuantity(quantity))
+    throw new Error(
+      `Checkout integration-slot quantity must be an integer between 0 and ${MAX_ADDON_QUANTITY}`,
+    )
   if (quantity === 0 && checkout.integrationSlotPriceId !== null)
     throw new Error('Base-plan-only checkout must not reference an integration-slot price')
   if (quantity > 0 && checkout.integrationSlotPriceId === null)
     throw new Error('Checkout with paid integration slots requires an integration-slot price')
+}
+
+export function assertCheckoutAiPackSelection(
+  checkout: Pick<CheckoutAttempt, 'aiRequestPackPriceId' | 'aiRequestPackQuantity'>,
+): void {
+  const quantity = checkout.aiRequestPackQuantity
+  if (!isAddonQuantity(quantity))
+    throw new Error(
+      `Checkout AI request pack quantity must be an integer between 0 and ${MAX_ADDON_QUANTITY}`,
+    )
+  if (quantity === 0 && checkout.aiRequestPackPriceId !== null)
+    throw new Error('Checkout without AI packs must not reference an AI request pack price')
+  if (quantity > 0 && checkout.aiRequestPackPriceId === null)
+    throw new Error('Checkout with AI request packs requires an AI request pack price')
 }
 
 const SUBSCRIPTION_TRANSITIONS: Readonly<
@@ -291,4 +440,18 @@ export function assertRefundBounds(amountMinor: number, refundedAmountMinor: num
     refundedAmountMinor > amountMinor
   )
     throw new Error('Refunded amount must be between zero and payment amount')
+}
+
+/** AI request usage of one workspace in its current metering period. */
+export type AiRequestUsage = {
+  limit: number
+  used: number
+  periodStart: string
+  periodEnd: string
+}
+
+/** Server-side AI request quota. `consume` is atomic: it never lets `used` exceed `limit`. */
+export interface AiRequestMeter {
+  getUsage(workspaceId: string, at: Date): Promise<AiRequestUsage>
+  consume(workspaceId: string, at: Date): Promise<{ allowed: boolean; usage: AiRequestUsage }>
 }

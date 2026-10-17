@@ -1,7 +1,10 @@
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   createPgliteDb,
+  DrizzleAiRequestMeter,
   DrizzleBillingReader,
+  subscriptionItems,
   subscriptions,
   workspaces,
   type AeraDatabase,
@@ -81,5 +84,95 @@ describe('DrizzleBillingReader', () => {
       status: 'EXPIRED',
       currentPeriodEnd: null,
     })
+  })
+})
+
+describe('DrizzleAiRequestMeter', () => {
+  let meter: DrizzleAiRequestMeter
+  const at = new Date('2026-10-20T12:00:00.000Z')
+
+  beforeEach(async () => {
+    meter = new DrizzleAiRequestMeter(db as unknown as AeraDatabase)
+    await db.insert(workspaces).values({
+      id: 'ws_meter',
+      name: 'Meter',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+    })
+  })
+
+  async function subscribe(status: 'ACTIVE' | 'EXPIRED', aiPacks = 0) {
+    await db.insert(subscriptions).values({
+      id: 'sub_meter',
+      workspaceId: 'ws_meter',
+      planId: 'plan_pro',
+      status,
+      currentPeriodStart: '2026-10-05T10:00:00.000Z',
+      currentPeriodEnd: '2026-11-05T10:00:00.000Z',
+    })
+    if (aiPacks > 0)
+      await db.insert(subscriptionItems).values({
+        id: 'sit_meter_ai',
+        workspaceId: 'ws_meter',
+        subscriptionId: 'sub_meter',
+        type: 'AI_REQUEST_PACK',
+        aiRequestPackPriceId: 'ai_pack_price_month_2026_10_16',
+        quantity: aiPacks,
+      })
+  }
+
+  it('gives the Start allowance per calendar month without a paid plan', async () => {
+    expect(await meter.getUsage('ws_meter', at)).toEqual({
+      limit: 500,
+      used: 0,
+      periodStart: '2026-10-01T00:00:00.000Z',
+      periodEnd: '2026-11-01T00:00:00.000Z',
+    })
+  })
+
+  it('meters a paid plan plus AI packs over the subscription period', async () => {
+    await subscribe('ACTIVE', 2)
+    const first = await meter.consume('ws_meter', at)
+    expect(first).toEqual({
+      allowed: true,
+      usage: {
+        limit: 6_000,
+        used: 1,
+        periodStart: '2026-10-05T10:00:00.000Z',
+        periodEnd: '2026-11-05T10:00:00.000Z',
+      },
+    })
+    expect((await meter.consume('ws_meter', at)).usage.used).toBe(2)
+  })
+
+  it('ignores the plan of a lapsed subscription', async () => {
+    await subscribe('EXPIRED', 2)
+    expect((await meter.getUsage('ws_meter', at)).limit).toBe(500)
+  })
+
+  it('never overspends the quota, even under concurrent requests', async () => {
+    await db.execute(
+      `insert into ai_request_usage (workspace_id, period_start, period_end, used)
+       values ('ws_meter', '2026-10-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', 497)`,
+    )
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () => meter.consume('ws_meter', at)),
+    )
+    expect(results.filter((result) => result.allowed)).toHaveLength(3)
+    expect(results.find((result) => !result.allowed)?.usage).toMatchObject({
+      limit: 500,
+      used: 500,
+    })
+    expect((await meter.getUsage('ws_meter', at)).used).toBe(500)
+  })
+
+  it('does not meter operator-granted workspaces', async () => {
+    await db
+      .update(workspaces)
+      .set({ maxBusinessConnections: 2_147_483_647 })
+      .where(eq(workspaces.id, 'ws_meter'))
+    expect((await meter.consume('ws_meter', at)).allowed).toBe(true)
+    expect((await meter.getUsage('ws_meter', at)).limit).toBe(2_147_483_647)
   })
 })

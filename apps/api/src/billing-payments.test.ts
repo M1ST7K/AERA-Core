@@ -22,6 +22,8 @@ const checkoutContext = {
     planPriceId: 'price_start',
     integrationSlotPriceId: null,
     integrationSlotQuantity: 0,
+    aiRequestPackPriceId: null,
+    aiRequestPackQuantity: 0,
     amountMinor: 299_000,
     currency: 'RUB' as const,
     providerCheckoutId: null,

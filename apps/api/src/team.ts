@@ -22,11 +22,17 @@ export type ProfileDirectory = {
 }
 
 type MutableAuthStore = AuthStore & {
-  updateDisplayName?: (userId: string, displayName: string) => Promise<{
-    id: string
-    email: string
-    displayName: string
-  } | undefined>
+  updateDisplayName?: (
+    userId: string,
+    displayName: string,
+  ) => Promise<
+    | {
+        id: string
+        email: string
+        displayName: string
+      }
+    | undefined
+  >
 }
 
 /** Demo/test profile adapter. Team memberships always remain in the canonical TenantStore. */
@@ -90,7 +96,7 @@ export type TeamWorkspaceRepository = WorkspaceRepository & {
   }): Promise<TeamMutationResult>
 }
 
-export type TeamTenantStore = TenantStore & {
+export type TeamTenantStore = Omit<TenantStore, 'forWorkspace'> & {
   forWorkspace(workspaceId: string): Promise<TeamWorkspaceRepository>
 }
 
@@ -139,8 +145,7 @@ function throwMutation(result: Exclude<TeamMutationResult, { kind: 'ok' }>): nev
   if (result.kind === 'missing') throw new HttpError(404, 'MEMBER_NOT_FOUND', 'errors.notFound')
   if (result.kind === 'owner') throw new HttpError(409, 'OWNER_IMMUTABLE', 'errors.forbidden')
   if (result.kind === 'exists') throw new HttpError(409, 'MEMBER_EXISTS', 'errors.validation')
-  if (result.kind === 'forbidden')
-    throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+  if (result.kind === 'forbidden') throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
   throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
 }
 
@@ -178,7 +183,9 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
     const body = await jsonObject(c)
     const displayName = stringField(body, 'displayName', { max: 120 })!.trim()
     if (!displayName)
-      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { displayName: 'REQUIRED' })
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        displayName: 'REQUIRED',
+      })
     const user = await deps.profiles.updateDisplayName(userId, displayName)
     if (!user) throw new HttpError(404, 'USER_NOT_FOUND', 'errors.notFound')
     return c.json({ user })
@@ -216,8 +223,7 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
   app.patch('/workspaces/:workspaceId/members/:userId', async (c) => {
     const { repo, actorId } = await workspaceAccess(c, 'members.manage')
     const targetId = c.req.param('userId')
-    if (targetId === actorId)
-      throw new HttpError(409, 'SELF_MEMBER_MUTATION', 'errors.forbidden')
+    if (targetId === actorId) throw new HttpError(409, 'SELF_MEMBER_MUTATION', 'errors.forbidden')
     const body = await jsonObject(c)
     const role = roleField(body)
     const result = await repo.changeTeamMemberRole({
@@ -235,8 +241,7 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
   app.delete('/workspaces/:workspaceId/members/:userId', async (c) => {
     const { repo, actorId } = await workspaceAccess(c, 'members.manage')
     const targetId = c.req.param('userId')
-    if (targetId === actorId)
-      throw new HttpError(409, 'SELF_MEMBER_MUTATION', 'errors.forbidden')
+    if (targetId === actorId) throw new HttpError(409, 'SELF_MEMBER_MUTATION', 'errors.forbidden')
     const result = await repo.suspendTeamMember({
       userId: targetId,
       actorId,

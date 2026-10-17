@@ -7,6 +7,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -25,7 +26,11 @@ export const subscriptionStatus = pgEnum('subscription_status', [
   'CANCELED',
   'EXPIRED',
 ])
-export const subscriptionItemType = pgEnum('subscription_item_type', ['BASE_PLAN', 'CRM_SLOT'])
+export const subscriptionItemType = pgEnum('subscription_item_type', [
+  'BASE_PLAN',
+  'CRM_SLOT',
+  'AI_REQUEST_PACK',
+])
 export const checkoutAttemptStatus = pgEnum('checkout_attempt_status', [
   'CREATED',
   'PROVIDER_PENDING',
@@ -131,6 +136,35 @@ export const integrationSlotPrices = pgTable(
   ],
 )
 
+/** Versioned price for one pack of +500 monthly AI requests; quantity lives on items/checkouts. */
+export const aiRequestPackPrices = pgTable(
+  'ai_request_pack_prices',
+  {
+    id: text('id').primaryKey(),
+    unitRequests: integer('unit_requests').notNull().default(500),
+    currency: text('currency').notNull().default('RUB'),
+    amountMinor: integer('amount_minor').notNull(),
+    billingPeriod: billingPeriod('billing_period').notNull().default('MONTH'),
+    activeFrom: tstz('active_from').notNull(),
+    activeUntil: tstz('active_until'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('ai_request_pack_prices_version_uq').on(
+      table.unitRequests,
+      table.billingPeriod,
+      table.activeFrom,
+    ),
+    check('ai_request_pack_prices_unit_check', sql`${table.unitRequests} = 500`),
+    check('ai_request_pack_prices_currency_check', sql`${table.currency} = 'RUB'`),
+    check('ai_request_pack_prices_amount_check', sql`${table.amountMinor} > 0`),
+    check(
+      'ai_request_pack_prices_interval_check',
+      sql`${table.activeUntil} is null or ${table.activeUntil} > ${table.activeFrom}`,
+    ),
+  ],
+)
+
 export const subscriptions = pgTable(
   'subscriptions',
   {
@@ -190,6 +224,10 @@ export const subscriptionItems = pgTable(
       () => integrationSlotPrices.id,
       { onDelete: 'restrict' },
     ),
+    aiRequestPackPriceId: text('ai_request_pack_price_id').references(
+      () => aiRequestPackPrices.id,
+      { onDelete: 'restrict' },
+    ),
     quantity: integer('quantity').notNull(),
     createdAt: tstz('created_at').notNull().defaultNow(),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
@@ -199,7 +237,7 @@ export const subscriptionItems = pgTable(
     index('subscription_items_workspace_idx').on(table.workspaceId),
     check(
       'subscription_items_shape_check',
-      sql`(${table.type} = 'BASE_PLAN' and ${table.quantity} = 1 and ${table.planPriceId} is not null and ${table.integrationSlotPriceId} is null) or (${table.type} = 'CRM_SLOT' and ${table.quantity} between 1 and 10 and ${table.planPriceId} is null and ${table.integrationSlotPriceId} is not null)`,
+      sql`(${table.type}::text = 'BASE_PLAN' and ${table.quantity} = 1 and ${table.planPriceId} is not null and ${table.integrationSlotPriceId} is null and ${table.aiRequestPackPriceId} is null) or (${table.type}::text = 'CRM_SLOT' and ${table.quantity} between 1 and 999 and ${table.planPriceId} is null and ${table.integrationSlotPriceId} is not null and ${table.aiRequestPackPriceId} is null) or (${table.type}::text = 'AI_REQUEST_PACK' and ${table.quantity} between 1 and 999 and ${table.planPriceId} is null and ${table.integrationSlotPriceId} is null and ${table.aiRequestPackPriceId} is not null)`,
     ),
   ],
 )
@@ -226,6 +264,11 @@ export const checkoutAttempts = pgTable(
       { onDelete: 'restrict' },
     ),
     integrationSlotQuantity: integer('integration_slot_quantity').notNull().default(0),
+    aiRequestPackPriceId: text('ai_request_pack_price_id').references(
+      () => aiRequestPackPrices.id,
+      { onDelete: 'restrict' },
+    ),
+    aiRequestPackQuantity: integer('ai_request_pack_quantity').notNull().default(0),
     amountMinor: integer('amount_minor').notNull(),
     currency: text('currency').notNull().default('RUB'),
     providerCheckoutId: text('provider_checkout_id'),
@@ -242,10 +285,18 @@ export const checkoutAttempts = pgTable(
       .on(table.workspaceId)
       .where(sql`${table.status} in ('CREATED', 'PROVIDER_PENDING')`),
     index('checkout_attempts_status_idx').on(table.status),
-    check('checkout_attempts_slots_check', sql`${table.integrationSlotQuantity} between 0 and 10`),
+    check('checkout_attempts_slots_check', sql`${table.integrationSlotQuantity} between 0 and 999`),
     check(
       'checkout_attempts_slot_price_shape_check',
-      sql`(${table.integrationSlotQuantity} = 0 and ${table.integrationSlotPriceId} is null) or (${table.integrationSlotQuantity} between 1 and 10 and ${table.integrationSlotPriceId} is not null)`,
+      sql`(${table.integrationSlotQuantity} = 0 and ${table.integrationSlotPriceId} is null) or (${table.integrationSlotQuantity} between 1 and 999 and ${table.integrationSlotPriceId} is not null)`,
+    ),
+    check(
+      'checkout_attempts_ai_packs_check',
+      sql`${table.aiRequestPackQuantity} between 0 and 999`,
+    ),
+    check(
+      'checkout_attempts_ai_pack_price_shape_check',
+      sql`(${table.aiRequestPackQuantity} = 0 and ${table.aiRequestPackPriceId} is null) or (${table.aiRequestPackQuantity} between 1 and 999 and ${table.aiRequestPackPriceId} is not null)`,
     ),
     check('checkout_attempts_amount_check', sql`${table.amountMinor} > 0`),
     check('checkout_attempts_currency_check', sql`${table.currency} = 'RUB'`),
@@ -328,14 +379,38 @@ export const paymentWebhookEvents = pgTable(
   ],
 )
 
+/**
+ * AI requests consumed by a workspace in one metering period (paid subscription period, or the
+ * UTC calendar month without one). One row per workspace and period start.
+ */
+export const aiRequestUsage = pgTable(
+  'ai_request_usage',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    periodStart: tstz('period_start').notNull(),
+    periodEnd: tstz('period_end').notNull(),
+    used: integer('used').notNull().default(0),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.periodStart] }),
+    check('ai_request_usage_used_check', sql`${table.used} >= 0`),
+    check('ai_request_usage_period_check', sql`${table.periodEnd} > ${table.periodStart}`),
+  ],
+)
+
 export const BILLING_TABLES = [
   plans,
   planPrices,
   integrationSlotPrices,
+  aiRequestPackPrices,
   subscriptions,
   subscriptionItems,
   checkoutAttempts,
   payments,
   paymentAttempts,
   paymentWebhookEvents,
+  aiRequestUsage,
 ] as const

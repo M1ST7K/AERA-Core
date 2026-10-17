@@ -98,7 +98,7 @@ describe('DrizzleBillingStore', () => {
     await expect(checkout()).rejects.toMatchObject({ code: 'PLAN_PRICE_UNAVAILABLE' })
   })
 
-  it('fails closed for paid slots while the canonical slot-price table is intentionally empty', async () => {
+  it('fails closed for paid slots before the approved slot price takes effect', async () => {
     await expect(
       store.createOrReuseCheckout({
         workspaceId: 'ws_billing_store',
@@ -184,6 +184,129 @@ describe('DrizzleBillingStore', () => {
     expect(items[0]).toMatchObject({ type: 'BASE_PLAN', quantity: 1 })
     expect(attempts).toHaveLength(1)
     expect(attempts[0]).toMatchObject({ providerState: 'succeeded', status: 'SUCCEEDED' })
+  })
+
+  it('sells unlimited extra CRMs and AI packs and turns them into enforced limits', async () => {
+    const at = new Date('2026-10-20T09:00:00.000Z')
+    await db
+      .update(workspaces)
+      .set({ expectedBusinessSources: 3 })
+      .where(eq(workspaces.id, 'ws_billing_store'))
+    const ctx = await store.createOrReuseCheckout({
+      workspaceId: 'ws_billing_store',
+      planCode: 'BUSINESS',
+      integrationSlotQuantity: 25,
+      aiRequestPackQuantity: 2,
+      idempotencyKey: 'checkout-addons',
+      at,
+    })
+    expect(ctx.checkout).toMatchObject({
+      integrationSlotQuantity: 25,
+      integrationSlotPriceId: 'slot_price_month_2026_10_16',
+      aiRequestPackQuantity: 2,
+      aiRequestPackPriceId: 'ai_pack_price_month_2026_10_16',
+      amountMinor: 699_000 + 25 * 34_900 + 2 * 34_900,
+    })
+    await expect(
+      store.createOrReuseCheckout({
+        workspaceId: 'ws_billing_store',
+        planCode: 'BUSINESS',
+        integrationSlotQuantity: 25,
+        aiRequestPackQuantity: 3,
+        idempotencyKey: 'checkout-addons',
+        at,
+      }),
+    ).rejects.toMatchObject({ code: 'CHECKOUT_IDEMPOTENCY_CONFLICT' })
+
+    await store.attachProviderPayment({
+      checkoutId: ctx.checkout.id,
+      providerPaymentId: 'provider_pay_addons',
+      confirmationUrl: 'https://yookassa.test/confirm',
+      at,
+    })
+    await store.applyVerifiedProviderPayment(
+      {
+        providerPaymentId: 'provider_pay_addons',
+        providerState: 'succeeded',
+        amountMinor: ctx.checkout.amountMinor,
+        currency: 'RUB',
+        paid: true,
+        paidAt: '2026-10-20T09:01:00.000Z',
+        metadata: { ...providerMetadata, checkout_attempt_id: ctx.checkout.id },
+      },
+      at,
+    )
+
+    const items = await db
+      .select()
+      .from(subscriptionItems)
+      .where(eq(subscriptionItems.workspaceId, 'ws_billing_store'))
+    expect(Object.fromEntries(items.map((item) => [item.type, item.quantity]))).toEqual({
+      BASE_PLAN: 1,
+      CRM_SLOT: 25,
+      AI_REQUEST_PACK: 2,
+    })
+    const [workspace] = await db
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, 'ws_billing_store'))
+    expect(workspace).toMatchObject({
+      maxBusinessConnections: 28,
+      expectedBusinessSources: 3,
+      aiEnabled: true,
+    })
+  })
+
+  it('lowers the limit to the paid plan and keeps operator-granted workspaces unlimited', async () => {
+    const at = new Date('2026-10-20T09:00:00.000Z')
+    const pay = async (workspaceId: string, key: string) => {
+      const ctx = await store.createOrReuseCheckout({
+        workspaceId,
+        planCode: 'START',
+        integrationSlotQuantity: 0,
+        idempotencyKey: key,
+        at,
+      })
+      await store.attachProviderPayment({
+        checkoutId: ctx.checkout.id,
+        providerPaymentId: `provider_${key}`,
+        confirmationUrl: 'https://yookassa.test/confirm',
+        at,
+      })
+      await store.applyVerifiedProviderPayment(
+        {
+          providerPaymentId: `provider_${key}`,
+          providerState: 'succeeded',
+          amountMinor: ctx.checkout.amountMinor,
+          currency: 'RUB',
+          paid: true,
+          paidAt: at.toISOString(),
+          metadata: { checkout_attempt_id: ctx.checkout.id, workspace_id: workspaceId },
+        },
+        at,
+      )
+      const [row] = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId))
+      return row!
+    }
+
+    await db
+      .update(workspaces)
+      .set({ expectedBusinessSources: 3 })
+      .where(eq(workspaces.id, 'ws_billing_store'))
+    expect(await pay('ws_billing_store', 'start-plan')).toMatchObject({
+      maxBusinessConnections: 1,
+      expectedBusinessSources: 1,
+    })
+
+    await db.insert(workspaces).values({
+      id: 'ws_operator',
+      name: 'Operator',
+      baseCurrency: 'RUB',
+      timezone: 'Europe/Moscow',
+      locale: 'ru-RU',
+      maxBusinessConnections: 2_147_483_647,
+    })
+    expect((await pay('ws_operator', 'operator-plan')).maxBusinessConnections).toBe(2_147_483_647)
   })
 
   it('rejects mismatched provider metadata and succeeded state without provider capture time', async () => {

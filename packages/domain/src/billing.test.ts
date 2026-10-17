@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AI_REQUEST_PACK_SIZE,
+  CANONICAL_MONTHLY_ADDON_PRICES_RUB,
   CANONICAL_MONTHLY_PLAN_PRICES_RUB,
+  OPERATOR_UNLIMITED,
+  PLAN_TERMS,
+  aiRequestLimit,
+  aiUsagePeriod,
+  assertCheckoutAiPackSelection,
+  planConnectionLimit,
   activeIntegrationSlotPrice,
   activePriceForPlan,
   assertCheckoutSlotSelection,
@@ -78,6 +86,7 @@ describe('billing domain', () => {
         type: 'BASE_PLAN',
         planPriceId: 'price_start',
         integrationSlotPriceId: null,
+        aiRequestPackPriceId: null,
         quantity: 1,
       }),
     ).not.toThrow()
@@ -87,7 +96,8 @@ describe('billing domain', () => {
         type: 'CRM_SLOT',
         planPriceId: null,
         integrationSlotPriceId: 'slot_price',
-        quantity: 10,
+        aiRequestPackPriceId: null,
+        quantity: 25,
       }),
     ).not.toThrow()
 
@@ -96,9 +106,94 @@ describe('billing domain', () => {
         type: 'CRM_SLOT',
         planPriceId: null,
         integrationSlotPriceId: 'slot_price',
-        quantity: 11,
+        aiRequestPackPriceId: null,
+        quantity: 1_000,
       }),
-    ).toThrow(/cannot exceed 10/)
+    ).toThrow(/cannot exceed 999/)
+
+    expect(() =>
+      assertSubscriptionItemPricing({
+        type: 'AI_REQUEST_PACK',
+        planPriceId: null,
+        integrationSlotPriceId: null,
+        aiRequestPackPriceId: 'ai_pack_price',
+        quantity: 4,
+      }),
+    ).not.toThrow()
+
+    expect(() =>
+      assertSubscriptionItemPricing({
+        type: 'AI_REQUEST_PACK',
+        planPriceId: null,
+        integrationSlotPriceId: 'slot_price',
+        aiRequestPackPriceId: null,
+        quantity: 1,
+      }),
+    ).toThrow(/requires AI request pack price/)
+  })
+
+  it('keeps the approved plan terms and add-on prices canonical', () => {
+    expect(PLAN_TERMS).toEqual({
+      START: { crm: 1, aiRequests: 500 },
+      BUSINESS: { crm: 3, aiRequests: 1_500 },
+      PRO: { crm: 10, aiRequests: 5_000 },
+    })
+    expect(CANONICAL_MONTHLY_ADDON_PRICES_RUB).toEqual({
+      CRM_SLOT: 34_900,
+      AI_REQUEST_PACK: 34_900,
+    })
+    expect(AI_REQUEST_PACK_SIZE).toBe(500)
+  })
+
+  it('derives connection and AI request limits from plan and add-ons', () => {
+    expect(planConnectionLimit('START', 0)).toBe(1)
+    expect(planConnectionLimit('BUSINESS', 12)).toBe(15)
+    expect(aiRequestLimit({ planCode: 'PRO', aiRequestPacks: 2, operatorUnlimited: false })).toBe(
+      6_000,
+    )
+    expect(aiRequestLimit({ planCode: null, aiRequestPacks: 0, operatorUnlimited: false })).toBe(
+      500,
+    )
+    expect(aiRequestLimit({ planCode: 'START', aiRequestPacks: 0, operatorUnlimited: true })).toBe(
+      OPERATOR_UNLIMITED,
+    )
+  })
+
+  it('meters AI requests per paid period, falling back to the UTC calendar month', () => {
+    const paid = {
+      currentPeriodStart: '2026-10-05T10:00:00.000Z',
+      currentPeriodEnd: '2026-11-05T10:00:00.000Z',
+    }
+    expect(aiUsagePeriod(paid, new Date('2026-10-20T00:00:00.000Z'))).toEqual({
+      start: '2026-10-05T10:00:00.000Z',
+      end: '2026-11-05T10:00:00.000Z',
+    })
+    expect(aiUsagePeriod(paid, new Date('2026-11-06T00:00:00.000Z'))).toEqual({
+      start: '2026-11-01T00:00:00.000Z',
+      end: '2026-12-01T00:00:00.000Z',
+    })
+    expect(aiUsagePeriod(undefined, new Date('2026-12-31T23:59:59.000Z'))).toEqual({
+      start: '2026-12-01T00:00:00.000Z',
+      end: '2027-01-01T00:00:00.000Z',
+    })
+  })
+
+  it('requires price authority for AI request packs in checkout', () => {
+    expect(() =>
+      assertCheckoutAiPackSelection({ aiRequestPackPriceId: null, aiRequestPackQuantity: 0 }),
+    ).not.toThrow()
+    expect(() =>
+      assertCheckoutAiPackSelection({ aiRequestPackPriceId: 'ai_pack', aiRequestPackQuantity: 3 }),
+    ).not.toThrow()
+    expect(() =>
+      assertCheckoutAiPackSelection({ aiRequestPackPriceId: null, aiRequestPackQuantity: 1 }),
+    ).toThrow(/requires an AI request pack price/)
+    expect(() =>
+      assertCheckoutAiPackSelection({
+        aiRequestPackPriceId: 'ai_pack',
+        aiRequestPackQuantity: 1_000,
+      }),
+    ).toThrow(/between 0 and 999/)
   })
 
   it('allows base-only checkout and requires price authority when paid slots are selected', () => {
@@ -112,7 +207,7 @@ describe('billing domain', () => {
     expect(() =>
       assertCheckoutSlotSelection({
         integrationSlotPriceId: 'slot_price',
-        integrationSlotQuantity: 3,
+        integrationSlotQuantity: 30,
       }),
     ).not.toThrow()
 

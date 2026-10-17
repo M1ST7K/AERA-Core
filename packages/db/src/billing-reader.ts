@@ -1,14 +1,26 @@
 import {
+  aiRequestLimit,
+  aiUsagePeriod,
+  OPERATOR_UNLIMITED,
   PLAN_CODES,
+  type AiRequestMeter,
+  type AiRequestUsage,
   type BillingPeriod,
   type BillingReader,
   type PlanCode,
   type SubscriptionAccessState,
   type SubscriptionStatus,
 } from '@aera/domain'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
-import { planPrices, plans, subscriptionItems, subscriptions } from './billing-schema'
+import {
+  aiRequestUsage,
+  planPrices,
+  plans,
+  subscriptionItems,
+  subscriptions,
+} from './billing-schema'
+import { workspaces } from './schema'
 import type { AeraDatabase } from './store'
 
 const isoOrNull = (value: string | null): string | null =>
@@ -16,6 +28,7 @@ const isoOrNull = (value: string | null): string | null =>
 
 const baseItems = alias(subscriptionItems, 'subscription_base_items')
 const slotItems = alias(subscriptionItems, 'subscription_slot_items')
+const aiPackItems = alias(subscriptionItems, 'subscription_ai_pack_items')
 const basePlanPrices = alias(planPrices, 'subscription_base_plan_prices')
 
 export type SubscriptionOverviewState = {
@@ -33,6 +46,7 @@ export type SubscriptionOverviewState = {
     billingPeriod: BillingPeriod
   } | null
   integrationSlotQuantity: number
+  aiRequestPackQuantity: number
 }
 
 /** Read-only billing projection. Provider/payment identifiers never leave this adapter. */
@@ -76,6 +90,7 @@ export class DrizzleBillingReader implements BillingReader {
         baseCurrency: basePlanPrices.currency,
         baseBillingPeriod: basePlanPrices.billingPeriod,
         slotQuantity: slotItems.quantity,
+        aiPackQuantity: aiPackItems.quantity,
       })
       .from(subscriptions)
       .leftJoin(plans, eq(plans.id, subscriptions.planId))
@@ -96,6 +111,14 @@ export class DrizzleBillingReader implements BillingReader {
           eq(slotItems.type, 'CRM_SLOT'),
         ),
       )
+      .leftJoin(
+        aiPackItems,
+        and(
+          eq(aiPackItems.subscriptionId, subscriptions.id),
+          eq(aiPackItems.workspaceId, subscriptions.workspaceId),
+          eq(aiPackItems.type, 'AI_REQUEST_PACK'),
+        ),
+      )
       .where(eq(subscriptions.workspaceId, workspaceId))
       .limit(1)
 
@@ -110,14 +133,22 @@ export class DrizzleBillingReader implements BillingReader {
       plan = { code: row.planCode as PlanCode, name: row.planName }
     }
 
-    const hasAnyBasePriceField =
-      row.baseAmountMinor !== null || row.baseCurrency !== null || row.baseBillingPeriod !== null
-    const hasCompleteBasePrice =
-      row.baseAmountMinor !== null && row.baseCurrency !== null && row.baseBillingPeriod !== null
-    if (hasAnyBasePriceField && !hasCompleteBasePrice)
+    const { baseAmountMinor, baseCurrency, baseBillingPeriod } = row
+    const basePrice =
+      baseAmountMinor !== null && baseCurrency !== null && baseBillingPeriod !== null
+        ? {
+            amountMinor: baseAmountMinor,
+            currency: 'RUB' as const,
+            billingPeriod: baseBillingPeriod,
+          }
+        : null
+    if (
+      !basePrice &&
+      (baseAmountMinor !== null || baseCurrency !== null || baseBillingPeriod !== null)
+    )
       throw new Error('Subscription base price projection is incomplete')
-    if (row.baseCurrency !== null && row.baseCurrency !== 'RUB')
-      throw new Error(`Unsupported subscription currency: ${row.baseCurrency}`)
+    if (baseCurrency !== null && baseCurrency !== 'RUB')
+      throw new Error(`Unsupported subscription currency: ${baseCurrency}`)
 
     return {
       plan,
@@ -128,14 +159,113 @@ export class DrizzleBillingReader implements BillingReader {
       trialEnd: isoOrNull(row.trialEnd),
       cancelAtPeriodEnd: row.cancelAtPeriodEnd,
       canceledAt: isoOrNull(row.canceledAt),
-      basePrice: hasCompleteBasePrice
-        ? {
-            amountMinor: row.baseAmountMinor,
-            currency: 'RUB',
-            billingPeriod: row.baseBillingPeriod,
-          }
-        : null,
+      basePrice,
       integrationSlotQuantity: row.slotQuantity ?? 0,
+      aiRequestPackQuantity: row.aiPackQuantity ?? 0,
+    }
+  }
+}
+
+const meterAiPackItems = alias(subscriptionItems, 'meter_ai_pack_items')
+
+/** Subscription states that still carry the paid plan and its add-ons. */
+const PAID_STATUSES = new Set(['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD'])
+
+type MeteringTerms = { limit: number; periodStart: string; periodEnd: string }
+
+/**
+ * PostgreSQL AI request quota. The limit is derived from the paid plan and AI request packs at
+ * request time; usage is one counter per workspace and metering period.
+ */
+export class DrizzleAiRequestMeter implements AiRequestMeter {
+  constructor(private readonly db: AeraDatabase) {}
+
+  async getUsage(workspaceId: string, at: Date): Promise<AiRequestUsage> {
+    const terms = await this.terms(workspaceId, at)
+    const [row] = await this.db
+      .select({ used: aiRequestUsage.used })
+      .from(aiRequestUsage)
+      .where(
+        and(
+          eq(aiRequestUsage.workspaceId, workspaceId),
+          eq(aiRequestUsage.periodStart, terms.periodStart),
+        ),
+      )
+      .limit(1)
+    return { ...terms, used: row?.used ?? 0 }
+  }
+
+  async consume(
+    workspaceId: string,
+    at: Date,
+  ): Promise<{ allowed: boolean; usage: AiRequestUsage }> {
+    const terms = await this.terms(workspaceId, at)
+    // One statement: the counter only moves while it is below the limit, so concurrent requests
+    // can never overspend the quota.
+    const rows = await this.db
+      .insert(aiRequestUsage)
+      .values({
+        workspaceId,
+        periodStart: terms.periodStart,
+        periodEnd: terms.periodEnd,
+        used: 1,
+        updatedAt: at.toISOString(),
+      })
+      .onConflictDoUpdate({
+        target: [aiRequestUsage.workspaceId, aiRequestUsage.periodStart],
+        set: { used: sql`${aiRequestUsage.used} + 1`, updatedAt: at.toISOString() },
+        setWhere: sql`${aiRequestUsage.used} < ${terms.limit}`,
+      })
+      .returning({ used: aiRequestUsage.used })
+    const consumed = rows[0]
+    if (consumed && consumed.used <= terms.limit)
+      return { allowed: true, usage: { ...terms, used: consumed.used } }
+    return { allowed: false, usage: await this.getUsage(workspaceId, at) }
+  }
+
+  private async terms(workspaceId: string, at: Date): Promise<MeteringTerms> {
+    const [row] = await this.db
+      .select({
+        maxBusinessConnections: workspaces.maxBusinessConnections,
+        status: subscriptions.status,
+        currentPeriodStart: subscriptions.currentPeriodStart,
+        currentPeriodEnd: subscriptions.currentPeriodEnd,
+        planCode: plans.code,
+        aiRequestPacks: meterAiPackItems.quantity,
+      })
+      .from(workspaces)
+      .leftJoin(subscriptions, eq(subscriptions.workspaceId, workspaces.id))
+      .leftJoin(plans, eq(plans.id, subscriptions.planId))
+      .leftJoin(
+        meterAiPackItems,
+        and(
+          eq(meterAiPackItems.subscriptionId, subscriptions.id),
+          eq(meterAiPackItems.type, 'AI_REQUEST_PACK'),
+        ),
+      )
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1)
+    if (!row) throw new Error(`Workspace ${workspaceId} not found`)
+
+    const paid =
+      row.status !== null &&
+      PAID_STATUSES.has(row.status) &&
+      row.planCode !== null &&
+      PLAN_CODES.includes(row.planCode as PlanCode)
+    const period = aiUsagePeriod(
+      paid
+        ? { currentPeriodStart: row.currentPeriodStart, currentPeriodEnd: row.currentPeriodEnd }
+        : undefined,
+      at,
+    )
+    return {
+      limit: aiRequestLimit({
+        planCode: paid ? (row.planCode as PlanCode) : null,
+        aiRequestPacks: paid ? (row.aiRequestPacks ?? 0) : 0,
+        operatorUnlimited: row.maxBusinessConnections === OPERATOR_UNLIMITED,
+      }),
+      periodStart: period.start,
+      periodEnd: period.end,
     }
   }
 }
