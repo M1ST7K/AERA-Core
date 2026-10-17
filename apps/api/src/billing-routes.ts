@@ -5,6 +5,7 @@ import {
   type DrizzleBillingLifecycleStore,
 } from '@aera/db'
 import {
+  addonsWithinPlan,
   isAddonQuantity,
   PLAN_CODES,
   workspaceRoleHasPermission,
@@ -92,6 +93,15 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
     if (!isAddonQuantity(aiRequestPackQuantity))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         aiRequestPackQuantity: 'OUT_OF_RANGE',
+      })
+    if (
+      !addonsWithinPlan(planCode as PlanCode, {
+        crm: integrationSlotQuantity,
+        aiRequestPacks: aiRequestPackQuantity,
+      })
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        addons: 'ABOVE_PLAN_LIMIT',
       })
     const idempotencyKey = c.req.header('x-aera-idempotency-key')?.trim()
     if (!idempotencyKey || idempotencyKey.length > 128)

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
+  addonsWithinPlan,
   isAddonQuantity,
   MAX_ADDON_QUANTITY,
   OPERATOR_UNLIMITED,
@@ -193,6 +194,13 @@ export class DrizzleBillingStore {
       throw new Error(
         `aiRequestPackQuantity must be an integer between 0 and ${MAX_ADDON_QUANTITY}`,
       )
+    if (
+      !addonsWithinPlan(input.planCode, {
+        crm: input.integrationSlotQuantity,
+        aiRequestPacks: aiRequestPackQuantity,
+      })
+    )
+      throw new Error(`Add-ons exceed what plan ${input.planCode} allows`)
     if (!input.idempotencyKey || input.idempotencyKey.length > 128)
       throw new Error('idempotencyKey must be 1-128 characters')
 
