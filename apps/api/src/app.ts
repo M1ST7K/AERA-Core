@@ -31,8 +31,10 @@ import type { BootstrapWithOnboardingDto } from '@aera/contracts/bootstrap'
 import {
   isValidExpectedBusinessSources,
   MVP_ENTITLEMENTS,
+  resolveWorkspaceFreeze,
   workspacePermissionsForRole,
   workspaceRoleHasPermission,
+  type BillingReader,
   type OnboardingReader,
   type Workspace,
   type WorkspacePermission,
@@ -245,6 +247,11 @@ export type ApiOptions = {
   now?: () => Date
   /** Read-only onboarding/trial authority. UI callers never receive a write path. */
   onboarding?: OnboardingReader
+  /**
+   * Read-only commercial authority. With `onboarding` it freezes product data, syncs and
+   * webhooks of a workspace whose trial ended without payment; absent in the offline demo.
+   */
+  billing?: BillingReader
   /** Outbound policy for user-configured REST sources; defaults to public HTTPS only. */
   restEgress?: EgressPolicy
   /** Test seam for amoCRM onboarding probes; production uses HTTPS to the account host. */
@@ -254,6 +261,17 @@ export type ApiOptions = {
   /** OAuth consent connect (ADR-017); absent when no OAuth application is configured. */
   oauth?: OAuthRuntimeConfig
 }
+
+/** Workspace routes (after `/workspaces/:id`) that a frozen workspace may not use. */
+const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
+  ['GET', /^\/(dashboard|funnel|sources|revenue|insights|data-quality|connections)$/],
+  ['GET', /^\/connections\/[^/]+$/],
+  ['*', /^\/connections\/[^/]+\/(sync|recover|credentials|config|mapping|mapping\/preview)$/],
+  [
+    'POST',
+    /^\/sources\/(rest|rest\/sample|rest\/validate|presets\/[^/]+|oauth\/[^/]+\/start|amocrm|amocrm\/test)$/,
+  ],
+]
 
 const CURRENCY = /^[A-Z]{3}$/
 
@@ -400,6 +418,38 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     return { repo, role: membership.role }
   }
+
+  const frozen = async (workspaceId: string) =>
+    options.billing && options.onboarding
+      ? resolveWorkspaceFreeze(workspaceId, {
+          billing: options.billing,
+          onboarding: options.onboarding,
+          now: now(),
+        })
+      : null
+
+  // Product data and source changes of a frozen workspace answer 403 after the caller is
+  // authenticated as an active member; account, team, billing and deleting a source stay open.
+  app.use('/workspaces/:workspaceId/*', async (c, next) => {
+    const workspaceId = c.req.param('workspaceId')
+    const rest = c.req.path.slice(
+      c.req.path.indexOf(`/workspaces/${workspaceId}`) + `/workspaces/${workspaceId}`.length,
+    )
+    const gated = FROZEN_ROUTES.some(
+      ([method, pattern]) => (method === '*' || method === c.req.method) && pattern.test(rest),
+    )
+    if (!gated || !options.billing || !options.onboarding) return next()
+    await access(c)
+    const decision = await frozen(workspaceId)
+    if (decision?.frozen)
+      throw new HttpError(403, 'PRODUCT_ACCESS_BLOCKED', 'errors.productAccessBlocked', {
+        mode: decision.access.mode,
+        reason: decision.access.reason,
+        source: decision.access.source,
+        subscriptionStatus: decision.access.subscriptionStatus ?? 'NONE',
+      })
+    return next()
+  })
 
   const onboardingProjection = async (
     workspaceId: string,
@@ -920,6 +970,9 @@ export function createApp(options: ApiOptions) {
     const connection = await repo.getConnection(c.req.param('connectionId'))
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    // A frozen workspace takes no new data. Answer like an empty delivery so the provider keeps
+    // the subscription and does not learn the commercial state.
+    if ((await frozen(repo.workspaceId))?.frozen) return c.json({ accepted: 0, duplicates: 0 })
     try {
       const stats = await options.runtime.webhook(repo, connection.id, {
         headers,

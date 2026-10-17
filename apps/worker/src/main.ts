@@ -1,6 +1,12 @@
 import { createServer } from 'node:http'
 import { hostname } from 'node:os'
-import { createPostgresDb, DrizzleTenantStore } from '@aera/db'
+import {
+  createPostgresDb,
+  DrizzleBillingReader,
+  DrizzleOnboardingReader,
+  DrizzleTenantStore,
+} from '@aera/db'
+import { resolveWorkspaceFreeze } from '@aera/domain'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
@@ -8,7 +14,12 @@ import {
   IntegrationRuntime,
 } from '@aera/integration-runtime'
 import { loadWorkerConfig } from './config'
-import { DurableSyncWorker, scheduleDurableSyncs } from './worker'
+import {
+  DurableSyncWorker,
+  scheduleDurableSyncs,
+  syncableWorkspaces,
+  type SyncAllowed,
+} from './worker'
 
 const config = loadWorkerConfig(process.env)
 const SYNC_INTERVAL_MS = config.syncIntervalMs
@@ -18,11 +29,17 @@ const production = config.mode === 'production'
 
 let store: TenantStore
 let closeDb: (() => Promise<void>) | undefined
+let allowed: SyncAllowed | undefined
 
 if (production) {
   const pg = createPostgresDb(config.databaseUrl!)
   closeDb = pg.close
   store = new DrizzleTenantStore(pg.db)
+  // A workspace frozen after its trial (no payment) neither schedules nor runs syncs.
+  const billing = new DrizzleBillingReader(pg.db)
+  const onboarding = new DrizzleOnboardingReader(pg.db)
+  allowed = async (workspaceId) =>
+    !(await resolveWorkspaceFreeze(workspaceId, { billing, onboarding, now: new Date() })).frozen
 } else {
   store = new MemoryTenantStore()
 }
@@ -44,7 +61,7 @@ if (!production) {
   await provisionDemoWorkspace(runtime, { now: new Date() })
 }
 
-const worker = new DurableSyncWorker(runtime, 4, undefined, `${hostname()}:${process.pid}`)
+const worker = new DurableSyncWorker(runtime, 4, undefined, `${hostname()}:${process.pid}`, allowed)
 const startedAt = Date.now()
 
 const logFailure = (what: string) => (error: unknown) =>
@@ -53,6 +70,7 @@ const logFailure = (what: string) => (error: unknown) =>
 setInterval(() => {
   runtime.store
     .listWorkspaceIds()
+    .then((ids) => syncableWorkspaces(ids, allowed))
     .then((ids) => scheduleDurableSyncs(runtime.store, ids, Date.now(), SYNC_INTERVAL_MS))
     .catch(logFailure('scheduling'))
 }, 30_000)

@@ -5,7 +5,10 @@ import type {
   TrialGrant,
 } from '@aera/domain'
 import type { BillingReader } from '@aera/domain'
-import { describe, expect, it } from 'vitest'
+import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import type { AuthSessionDto } from '@aera/contracts'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { bootstrapDemoApi } from './bootstrap'
 import { HttpError } from './http'
 import {
   assertProductAccess,
@@ -158,5 +161,105 @@ describe('product access guard', () => {
       status: 503,
       code: 'ENTITLEMENTS_UNAVAILABLE',
     })
+  })
+})
+
+const FREEZE_NOW = new Date('2026-10-20T12:00:00.000Z')
+let trialEnds = '2026-10-15T00:00:00.000Z'
+let paid = false
+
+const grant = (): TrialGrant => ({
+  id: 'trial_demo',
+  workspaceId: DEMO_WORKSPACE_ID,
+  granteeUserId: 'user_demo',
+  trigger: 'FIRST_INTEGRATION_ACTIVATED',
+  sourceConnectionId: DEMO_CONNECTIONS.crm,
+  sourceSyncJobId: 'job_demo',
+  grantedAt: '2026-10-08T00:00:00.000Z',
+  expiresAt: trialEnds,
+})
+const freezeOnboarding: OnboardingReader = {
+  getWorkspaceOnboarding: async (workspaceId) => ({
+    workspaceId,
+    granteeUserId: 'user_demo',
+    stage: 'activated',
+    firstBusinessConnectionId: DEMO_CONNECTIONS.crm,
+    activatedConnectionId: DEMO_CONNECTIONS.crm,
+    activatedSyncJobId: 'job_demo',
+    firstIntegrationActivatedAt: '2026-10-08T00:00:00.000Z',
+    createdAt: '2026-10-01T00:00:00.000Z',
+    updatedAt: '2026-10-08T00:00:00.000Z',
+  }),
+  getTrialGrantForWorkspace: async () => grant(),
+  getTrialGrantForGrantee: async () => grant(),
+}
+const freezeBilling: BillingReader & { getSubscriptionOverview: () => Promise<null> } = {
+  getSubscriptionAccess: async (workspaceId) =>
+    paid
+      ? { workspaceId, status: 'ACTIVE', currentPeriodEnd: '2026-11-20T00:00:00.000Z' }
+      : undefined,
+  getSubscriptionOverview: async () => null,
+}
+
+let api: Awaited<ReturnType<typeof bootstrapDemoApi>>
+let auth: string
+const get = (path: string, init: RequestInit = {}) =>
+  api.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}${path}`, {
+    ...init,
+    headers: { authorization: auth, ...(init.headers ?? {}) },
+  })
+
+describe('trial freeze', () => {
+  beforeEach(async () => {
+    trialEnds = '2026-10-15T00:00:00.000Z'
+    paid = false
+    api = await bootstrapDemoApi({
+      now: () => FREEZE_NOW,
+      billingReader: freezeBilling,
+      onboardingReader: freezeOnboarding,
+    })
+    const session = (await (
+      await api.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ).json()) as AuthSessionDto
+    auth = `Bearer ${session.accessToken}`
+  })
+
+  it('blocks product data and source changes once the trial ends without payment', async () => {
+    for (const path of ['/dashboard', '/revenue', '/insights', '/data-quality', '/connections']) {
+      const response = await get(path)
+      expect(response.status, path).toBe(403)
+      expect((await response.json()).error.code).toBe('PRODUCT_ACCESS_BLOCKED')
+    }
+    expect(
+      (await get(`/connections/${DEMO_CONNECTIONS.crm}/sync`, { method: 'POST' })).status,
+    ).toBe(403)
+  })
+
+  it('keeps account, billing and source removal open so the customer can pay', async () => {
+    expect((await get('/billing/subscription')).status).toBe(200)
+    expect((await get('/entitlements')).status).toBe(200)
+    expect((await get('/members')).status).toBe(200)
+  })
+
+  it('requires an authenticated member before revealing the freeze', async () => {
+    const anonymous = await api.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/dashboard`)
+    expect(anonymous.status).toBe(401)
+  })
+
+  it('opens again during the trial and after payment', async () => {
+    trialEnds = '2026-10-25T00:00:00.000Z'
+    expect((await get('/dashboard')).status).toBe(200)
+    trialEnds = '2026-10-15T00:00:00.000Z'
+    paid = true
+    expect((await get('/dashboard')).status).toBe(200)
+  })
+
+  it('takes no webhook data while frozen', async () => {
+    const response = await api.app.request(
+      `/v1/webhooks/${DEMO_WORKSPACE_ID}/${DEMO_CONNECTIONS.crm}`,
+      { method: 'POST', body: '{}' },
+    )
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ accepted: 0, duplicates: 0 })
   })
 })

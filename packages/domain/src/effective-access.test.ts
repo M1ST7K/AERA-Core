@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SubscriptionAccessState, TrialGrant } from './index'
-import { resolveEffectiveAccess } from './index'
+import { isWorkspaceFrozen, resolveEffectiveAccess } from './index'
 
 const now = new Date('2026-10-12T12:00:00.000Z')
 const workspaceId = 'ws_access'
@@ -235,5 +235,67 @@ describe('resolveEffectiveAccess', () => {
         now: new Date('invalid'),
       }),
     ).toMatchObject({ mode: 'BLOCKED', reason: 'TRIAL_GRANT_INVALID' })
+  })
+})
+
+describe('workspace freeze', () => {
+  const now = new Date('2026-10-20T00:00:00.000Z')
+  const grant: TrialGrant = {
+    id: 'trial_1',
+    workspaceId: 'ws_1',
+    granteeUserId: 'user_1',
+    trigger: 'FIRST_INTEGRATION_ACTIVATED',
+    sourceConnectionId: 'conn_1',
+    sourceSyncJobId: 'job_1',
+    grantedAt: '2026-10-01T00:00:00.000Z',
+    expiresAt: '2026-10-08T00:00:00.000Z',
+  }
+  const freeze = (input: {
+    subscription?: SubscriptionAccessState
+    trialGrant?: TrialGrant
+    stage?: 'workspace_created' | 'business_connection_connected' | 'activated'
+  }) =>
+    isWorkspaceFrozen({
+      access: resolveEffectiveAccess({ ...input, now }),
+      onboardingStage: input.stage ?? null,
+      trialGranted: input.trialGrant !== undefined,
+    })
+
+  it('freezes after the 7-day trial ends without payment', () => {
+    expect(freeze({ trialGrant: grant, stage: 'activated' })).toBe(true)
+  })
+
+  it('stays open during the trial and while a paid period is active', () => {
+    expect(
+      freeze({
+        trialGrant: { ...grant, expiresAt: '2026-10-25T00:00:00.000Z' },
+        stage: 'activated',
+      }),
+    ).toBe(false)
+    expect(
+      freeze({
+        trialGrant: grant,
+        stage: 'activated',
+        subscription: {
+          workspaceId: 'ws_1',
+          status: 'ACTIVE',
+          currentPeriodEnd: '2026-11-01T00:00:00.000Z',
+        },
+      }),
+    ).toBe(false)
+  })
+
+  it('keeps setup open before the first integration activates the trial', () => {
+    expect(freeze({ stage: 'workspace_created' })).toBe(false)
+    expect(freeze({ stage: 'business_connection_connected' })).toBe(false)
+  })
+
+  it('freezes a repeat trial (activated without a grant) and a lapsed paid subscription', () => {
+    expect(freeze({ stage: 'activated' })).toBe(true)
+    expect(
+      freeze({
+        subscription: { workspaceId: 'ws_1', status: 'EXPIRED', currentPeriodEnd: null },
+      }),
+    ).toBe(true)
   })
 })

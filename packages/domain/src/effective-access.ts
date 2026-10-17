@@ -1,5 +1,5 @@
 import type { SubscriptionStatus } from './billing'
-import type { TrialGrant } from './onboarding'
+import type { OnboardingReader, OnboardingStage, TrialGrant } from './onboarding'
 
 export const EFFECTIVE_ACCESS_MODES = ['FULL', 'READ_ONLY', 'BLOCKED'] as const
 export type EffectiveAccessMode = (typeof EFFECTIVE_ACCESS_MODES)[number]
@@ -196,4 +196,47 @@ export function resolveEffectiveAccess(input: EffectiveAccessInput): EffectiveAc
   }
 
   return trialOnlyAccess(trialGrant, nowMs, status)
+}
+
+/**
+ * A frozen workspace keeps account, team and billing open, but product data, syncs, webhooks and
+ * the bot stop until it pays. It freezes once the trial clock has started (first integration
+ * activated) or a paid subscription existed, and there is neither an active trial nor a paid
+ * period. Setup before the first activation stays open, so a new customer can connect a CRM and
+ * start the trial.
+ */
+export function isWorkspaceFrozen(input: {
+  access: EffectiveAccessSnapshot
+  onboardingStage: OnboardingStage | null
+  trialGranted: boolean
+}): boolean {
+  if (input.access.mode === 'FULL') return false
+  const status = input.access.subscriptionStatus
+  const paidBefore = status !== null && status !== 'NONE' && status !== 'TRIALING'
+  return input.trialGranted || input.onboardingStage === 'activated' || paidBefore
+}
+
+/** Reads the commercial and onboarding authorities and decides whether the workspace is frozen. */
+export async function resolveWorkspaceFreeze(
+  workspaceId: string,
+  authority: { billing: BillingReader; onboarding: OnboardingReader; now: Date },
+): Promise<{ frozen: boolean; access: EffectiveAccessSnapshot }> {
+  const [subscription, trialGrant, onboarding] = await Promise.all([
+    authority.billing.getSubscriptionAccess(workspaceId),
+    authority.onboarding.getTrialGrantForWorkspace(workspaceId),
+    authority.onboarding.getWorkspaceOnboarding(workspaceId),
+  ])
+  const access = resolveEffectiveAccess({
+    ...(subscription ? { subscription } : {}),
+    ...(trialGrant ? { trialGrant } : {}),
+    now: authority.now,
+  })
+  return {
+    frozen: isWorkspaceFrozen({
+      access,
+      onboardingStage: onboarding?.stage ?? null,
+      trialGranted: trialGrant !== undefined,
+    }),
+    access,
+  }
 }

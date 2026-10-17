@@ -28,6 +28,7 @@ import {
   adKpis,
   questionHelp,
   aiLimitReached,
+  workspaceFrozen,
   topInsights,
   windowFor,
   type Lang,
@@ -315,6 +316,8 @@ type TelegramRouteOptions = {
   onSyncEnqueued?: (workspaceId: string) => void
   /** Each answered question spends one AI request of the workspace. */
   aiRequests?: AiRequestMeter
+  /** True for a workspace frozen after its trial: the bot shows no business data. */
+  isFrozen?: (workspaceId: string) => Promise<boolean>
 }
 
 export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOptions) {
@@ -322,6 +325,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
   const bot = new TelegramBotApi(options.config.botToken)
   const tenantStore: TenantStore = options.runtime.store
   const configuredAdmins = new Set(options.config.adminUserIds)
+  const isFrozen = async (workspaceId: string) => (await options.isFrozen?.(workspaceId)) ?? false
 
   const initFromHeader = (header: string | undefined) => {
     if (!header) throw new Error('TELEGRAM_INIT_MISSING')
@@ -443,13 +447,16 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           language: lang,
         },
         admin: isAdmin(tgId, resolved.account),
-        dashboard: await dashboardPayload(
-          repo,
-          resolved.membership.role,
-          now(),
-          Number(c.req.query('days') ?? 7),
-          lang,
-        ),
+        frozen: await isFrozen(repo.workspaceId),
+        dashboard: (await isFrozen(repo.workspaceId))
+          ? null
+          : await dashboardPayload(
+              repo,
+              resolved.membership.role,
+              now(),
+              Number(c.req.query('days') ?? 7),
+              lang,
+            ),
         tickets: await options.telegramStore.listUserTickets(tgId),
       })
     } catch (error) {
@@ -561,6 +568,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       if (!workspaceRoleHasPermission(ctx.membership.role, 'integrations.manage'))
         return c.json({ error: 'FORBIDDEN' }, 403)
       const repo = await tenantStore.forWorkspace(ctx.membership.workspaceId)
+      if (await isFrozen(repo.workspaceId)) return c.json({ error: 'PRODUCT_ACCESS_BLOCKED' }, 403)
       const connection = await repo.getConnection(c.req.param('connectionId'))
       if (!connection || connection.health.status === 'disconnected')
         return c.json({ error: 'NOT_FOUND' }, 404)
@@ -758,7 +766,12 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         }
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         let reply: string | null = null
-        if (query.data === 'summary') {
+        if (
+          ['summary', 'insights', 'sources'].includes(query.data ?? '') &&
+          (await isFrozen(repo.workspaceId))
+        )
+          reply = workspaceFrozen(lang)
+        else if (query.data === 'summary') {
           const { analysis, days } = await windowAnalysis(repo, now(), 7)
           reply = composeSummary(analysis, days, lang)
         } else if (query.data === 'insights')
@@ -883,6 +896,16 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         const name = escapeHtml(message.from.first_name)
         const body = resolved ? t.startLinked(name) : t.startUnlinked(name)
         await bot.sendMessage(message.chat.id, body, mainKeyboard(options.config, lang))
+      } else if (
+        (command === '/summary' || isSummaryButton(text) || isChangesButton(text)) &&
+        resolved &&
+        (await isFrozen(resolved.membership.workspaceId))
+      ) {
+        await bot.sendMessage(
+          message.chat.id,
+          workspaceFrozen(lang),
+          mainKeyboard(options.config, lang),
+        )
       } else if ((command === '/summary' || isSummaryButton(text)) && resolved) {
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         const { analysis, days } = await windowAnalysis(repo, now(), 7)
@@ -915,7 +938,9 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         const intent = interpretQuestion(text.slice(0, 500))
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         let reply = questionHelp(lang)
-        if (intent?.kind === 'sources') reply = composeSources(await repo.listConnections(), lang)
+        if (intent && (await isFrozen(repo.workspaceId))) reply = workspaceFrozen(lang)
+        else if (intent?.kind === 'sources')
+          reply = composeSources(await repo.listConnections(), lang)
         else if (intent) {
           const quota = await options.aiRequests?.consume(repo.workspaceId, now())
           if (quota && !quota.allowed) reply = aiLimitReached(quota.usage, lang)

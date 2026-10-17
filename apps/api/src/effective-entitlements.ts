@@ -2,6 +2,7 @@ import type { AuthService } from '@aera/auth'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 import type { WorkspaceSubscriptionDto } from '@aera/contracts/subscription'
 import {
+  isWorkspaceFrozen,
   resolveEffectiveAccess,
   workspaceRoleHasPermission,
   type AiRequestMeter,
@@ -67,12 +68,19 @@ export function registerEffectiveEntitlementRoutes(
       deps.onboarding.getTrialGrantForWorkspace(workspaceId),
     ])
 
+    const effectiveAccess = resolveEffectiveAccess({
+      ...(subscription ? { subscription } : {}),
+      ...(trialGrant ? { trialGrant } : {}),
+      now: now(),
+    })
+    const onboarding = await deps.onboarding.getWorkspaceOnboarding(workspaceId)
     return c.json<WorkspaceEntitlementsDto>({
       workspaceId,
-      effectiveAccess: resolveEffectiveAccess({
-        ...(subscription ? { subscription } : {}),
-        ...(trialGrant ? { trialGrant } : {}),
-        now: now(),
+      effectiveAccess,
+      frozen: isWorkspaceFrozen({
+        access: effectiveAccess,
+        onboardingStage: onboarding?.stage ?? null,
+        trialGranted: trialGrant !== undefined,
       }),
     })
   })
