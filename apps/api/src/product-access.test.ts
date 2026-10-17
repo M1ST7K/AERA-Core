@@ -12,6 +12,7 @@ import { bootstrapDemoApi } from './bootstrap'
 import { HttpError } from './http'
 import {
   assertProductAccess,
+  productAccessRequirementForMethod,
   requireProductAccess,
   resolveWorkspaceProductAccess,
 } from './product-access'
@@ -46,6 +47,13 @@ function onboarding(grant?: TrialGrant): OnboardingReader {
 }
 
 describe('product access guard', () => {
+  it('maps safe HTTP methods to reads and mutations to writes', () => {
+    for (const method of ['GET', 'HEAD', 'OPTIONS', 'get'])
+      expect(productAccessRequirementForMethod(method), method).toBe('read')
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'])
+      expect(productAccessRequirementForMethod(method), method).toBe('write')
+  })
+
   it('allows FULL for product reads and writes', () => {
     expect(() => assertProductAccess(snapshot('FULL'), 'read')).not.toThrow()
     expect(() => assertProductAccess(snapshot('FULL'), 'write')).not.toThrow()
