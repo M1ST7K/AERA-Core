@@ -26,6 +26,8 @@ export type TelegramDeliveryStore = {
 }
 
 type SchedulerOptions = {
+  /** True for a workspace frozen after its trial: it receives no digests or alerts. */
+  isFrozen?: (workspaceId: string) => Promise<boolean>
   tenantStore: TenantStore
   telegramStore: TelegramStore
   deliveryStore?: TelegramDeliveryStore
@@ -126,6 +128,8 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             (item) => item.workspaceId === account.workspaceId,
           )
           if (!membership || membership.status !== 'active') continue
+          // A frozen workspace (trial over, no payment) gets no business data in Telegram.
+          if (await options.isFrozen?.(account.workspaceId)) continue
 
           const repo = await options.tenantStore.forWorkspace(account.workspaceId)
           const workspace = await repo.getWorkspace()

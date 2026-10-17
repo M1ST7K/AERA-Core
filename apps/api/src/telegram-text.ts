@@ -886,6 +886,23 @@ export const QUESTION_HELP_EN = [
 
 export const questionHelp = (lang: Lang = 'ru') => pick(lang, QUESTION_HELP, QUESTION_HELP_EN)
 
+/** Reply instead of business data while the workspace is frozen after its trial. */
+export function workspaceFrozen(lang: Lang = 'ru'): string {
+  return pick(
+    lang,
+    [
+      '<b>Пробный период закончился</b>',
+      '',
+      'Данные и синхронизация с CRM приостановлены. Выберите тариф в кабинете AERA: Аккаунт → Тариф и оплата — и всё продолжит работать с того же места.',
+    ].join('\n'),
+    [
+      '<b>Your trial has ended</b>',
+      '',
+      'Data and CRM sync are paused. Choose a plan in your AERA account: Account → Plan and payment — and everything continues where it stopped.',
+    ].join('\n'),
+  )
+}
+
 /** Reply when the workspace has spent its AI requests for the current period. */
 export function aiLimitReached(usage: AiRequestUsage, lang: Lang = 'ru'): string {
   const locale = lang === 'en' ? 'en-US' : 'ru-RU'
