@@ -1,4 +1,5 @@
 import type { AuthService } from '@aera/auth'
+import type { AskAeraLocale, AskAeraResponseDto } from '@aera/contracts/ask-aera'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 import type { WorkspaceSubscriptionDto } from '@aera/contracts/subscription'
 import {
@@ -11,7 +12,9 @@ import {
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
-import { bearer, HttpError, type Env } from './http'
+import { answerWorkspaceQuestion } from './ask-aera'
+import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
+import { requireProductAccess } from './product-access'
 
 export type EffectiveEntitlementRouteDeps = {
   auth: AuthService
@@ -53,14 +56,15 @@ export function registerEffectiveEntitlementRoutes(
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     if (!workspaceRoleHasPermission(membership.role, 'workspace.read'))
       throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
-    const workspace = await (await deps.store.forWorkspace(workspaceId)).getWorkspace()
+    const repo = await deps.store.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    return workspace
+    return { repo, workspace }
   }
 
   app.get('/workspaces/:workspaceId/entitlements', async (c) => {
-    const workspace = await requireWorkspaceRead(c)
+    const { workspace } = await requireWorkspaceRead(c)
     const workspaceId = workspace.id
     if (!deps.billing || !deps.onboarding)
       throw new HttpError(503, 'ENTITLEMENTS_UNAVAILABLE', 'errors.entitlementsUnavailable')
@@ -88,7 +92,7 @@ export function registerEffectiveEntitlementRoutes(
   })
 
   app.get('/workspaces/:workspaceId/billing/subscription', async (c) => {
-    const workspace = await requireWorkspaceRead(c)
+    const { workspace } = await requireWorkspaceRead(c)
     const billing = deps.billing as SubscriptionOverviewReader | undefined
     if (!billing?.getSubscriptionOverview)
       throw new HttpError(503, 'BILLING_SUBSCRIPTION_UNAVAILABLE', 'errors.billing.unavailable')
@@ -100,5 +104,46 @@ export function registerEffectiveEntitlementRoutes(
       aiRequests: deps.aiRequests ? await deps.aiRequests.getUsage(workspace.id, now()) : null,
       paymentsEnabled: deps.paymentsEnabled === true,
     })
+  })
+
+  app.post('/workspaces/:workspaceId/ask-aera', async (c) => {
+    const { repo, workspace } = await requireWorkspaceRead(c)
+    await requireProductAccess(workspace.id, 'write', {
+      billing: deps.billing,
+      onboarding: deps.onboarding,
+      now,
+    })
+    if (!deps.aiRequests)
+      throw new HttpError(503, 'AI_REQUEST_METER_UNAVAILABLE', 'errors.aiRequestsUnavailable')
+
+    const body = await jsonObject(c)
+    const message = stringField(body, 'message', { max: 500 })!.trim()
+    if (!message)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { message: 'REQUIRED' })
+    const requestedLocale = stringField(body, 'locale', { max: 2, optional: true }) ?? 'ru'
+    if (requestedLocale !== 'ru' && requestedLocale !== 'en')
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { locale: 'INVALID' })
+    const locale: AskAeraLocale = requestedLocale
+
+    const result = await answerWorkspaceQuestion({
+      repo,
+      message,
+      locale,
+      at: now(),
+      aiRequests: deps.aiRequests,
+    })
+
+    if (result.state === 'meter-unavailable')
+      throw new HttpError(503, 'AI_REQUEST_METER_UNAVAILABLE', 'errors.aiRequestsUnavailable')
+    if (result.state === 'limit')
+      throw new HttpError(429, 'AI_REQUEST_LIMIT_REACHED', 'errors.aiRequestLimitReached', {
+        used: String(result.usage.used),
+        limit: String(result.usage.limit),
+        periodEnd: result.usage.periodEnd,
+      })
+    if (result.state === 'frozen')
+      throw new HttpError(403, 'PRODUCT_ACCESS_BLOCKED', 'errors.productAccessBlocked')
+
+    return c.json<AskAeraResponseDto>(result.response)
   })
 }
