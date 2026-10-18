@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./ask-aera": "./src/ask-aera.ts",
     "./bootstrap": "./src/bootstrap.ts",
     "./entitlements": "./src/entitlements.ts",
     "./google-analytics": "./src/google-analytics.ts",
