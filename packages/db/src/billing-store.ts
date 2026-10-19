@@ -83,7 +83,8 @@ export type BillingCheckoutContext = {
 }
 
 export type ProviderPaymentSnapshot = {
-  provider: PersistedPaymentProvider
+  /** Historical callers may omit provider; omission means the legacy YooKassa path only. */
+  provider?: PersistedPaymentProvider
   providerPaymentId: string
   providerState: 'pending' | 'waiting_for_capture' | 'succeeded' | 'canceled'
   amountMinor: number
@@ -508,20 +509,22 @@ export class DrizzleBillingStore {
   }
 
   async journalWebhook(input: {
-    provider: PersistedPaymentProvider
+    /** Historical callers may omit provider; omission means the legacy YooKassa path only. */
+    provider?: PersistedPaymentProvider
     providerEventId: string
     payloadHash: string
     payload: Readonly<Record<string, unknown>>
     eventType: string
     occurredAt: Date
   }): Promise<{ event: PaymentWebhookEvent; created: boolean }> {
+    const provider = input.provider ?? 'YOOKASSA'
     const id = `wev_${randomUUID()}`
     const at = input.occurredAt.toISOString()
     const rows = await this.db
       .insert(paymentWebhookEvents)
       .values({
         id,
-        provider: input.provider,
+        provider,
         providerEventId: input.providerEventId,
         payloadHash: input.payloadHash,
         payload: { ...input.payload },
@@ -542,7 +545,7 @@ export class DrizzleBillingStore {
       .from(paymentWebhookEvents)
       .where(
         and(
-          eq(paymentWebhookEvents.provider, input.provider),
+          eq(paymentWebhookEvents.provider, provider),
           eq(paymentWebhookEvents.providerEventId, input.providerEventId),
         ),
       )
@@ -594,13 +597,14 @@ export class DrizzleBillingStore {
     snapshot: ProviderPaymentSnapshot,
     at: Date,
   ): Promise<Payment> {
+    const provider = snapshot.provider ?? 'YOOKASSA'
     return this.db.transaction(async (tx) => {
       const [payment] = await tx
         .select()
         .from(payments)
         .where(
           and(
-            eq(payments.provider, snapshot.provider),
+            eq(payments.provider, provider),
             eq(payments.providerPaymentId, snapshot.providerPaymentId),
           ),
         )
@@ -624,7 +628,7 @@ export class DrizzleBillingStore {
         !checkout ||
         checkout.workspaceId !== payment.workspaceId ||
         checkout.subscriptionId !== payment.subscriptionId ||
-        checkout.provider !== snapshot.provider ||
+        checkout.provider !== provider ||
         checkout.currency !== snapshot.currency ||
         checkout.providerCheckoutId !== snapshot.providerPaymentId
       )
@@ -661,7 +665,7 @@ export class DrizzleBillingStore {
         .values({
           id: `pat_${randomUUID()}`,
           paymentId: payment.id,
-          providerAttemptId: `${snapshot.provider}:${snapshot.providerPaymentId}:${snapshot.providerState}`,
+          providerAttemptId: `${provider}:${snapshot.providerPaymentId}:${snapshot.providerState}`,
           status: attemptStatus,
           providerState: snapshot.providerState,
           occurredAt: at.toISOString(),
@@ -716,7 +720,7 @@ export class DrizzleBillingStore {
             currentPeriodEnd: periodEnd(paidAt, planPrice.billingPeriod),
             cancelAtPeriodEnd: false,
             canceledAt: null,
-            provider: snapshot.provider,
+            provider,
             providerStateUpdatedAt: at.toISOString(),
             updatedAt: at.toISOString(),
           })
