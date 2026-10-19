@@ -9,6 +9,7 @@ import {
   suggestAuthority,
   type Connection,
   type Period,
+  type RevenueTruth,
   type SourceAuthorityPolicy,
   type Workspace,
 } from '@aera/domain'
@@ -16,6 +17,9 @@ import { buildIdentityGraph } from '@aera/identity'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { evaluateInsights, type Insight } from '@aera/insights'
 import { analyze, type Analysis, type MetricKey } from '@aera/metrics'
+import { calculateRevenueTruth } from './revenue-truth'
+
+export { calculateRevenueTruth } from './revenue-truth'
 
 export type WorkspaceAnalysis = {
   workspace: Workspace
@@ -24,6 +28,7 @@ export type WorkspaceAnalysis = {
   current: Analysis
   comparison: Analysis
   dataQuality: DataQualityReport
+  revenueTruth: RevenueTruth
   insights: Insight[]
 }
 
@@ -125,6 +130,7 @@ export async function analyzeWorkspace(
     analysis: current,
     now: options.now,
   })
+  const revenueTruth = calculateRevenueTruth({ analysis: current, dataQuality })
   const insights = evaluateInsights({
     current,
     comparison,
@@ -132,5 +138,5 @@ export async function analyzeWorkspace(
     issues: persistedIssues,
     now: options.now,
   })
-  return { workspace, connections, policy, current, comparison, dataQuality, insights }
+  return { workspace, connections, policy, current, comparison, dataQuality, revenueTruth, insights }
 }
