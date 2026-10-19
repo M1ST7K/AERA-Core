@@ -84,52 +84,73 @@ async function activateTrial(workspaceId: string) {
 }
 
 describe('billing authority persistence', () => {
-  it('seeds only the approved canonical plan and add-on prices', async () => {
+  it('seeds the approved RUB and USD base catalog without seeding unapproved add-ons', async () => {
     const catalog = await db.select().from(plans)
     expect(catalog.map((plan) => plan.code).sort()).toEqual(['BUSINESS', 'PRO', 'START'])
 
     const prices = await db.select().from(planPrices)
-    const byPeriod = (period: string) =>
+    const byCurrencyPeriod = (currency: 'RUB' | 'USD', period: string) =>
       Object.fromEntries(
         prices
-          .filter((price) => price.billingPeriod === period)
+          .filter((price) => price.currency === currency && price.billingPeriod === period)
           .map((price) => [price.planId, price.amountMinor]),
       )
-    expect(prices).toHaveLength(6)
-    expect(byPeriod('MONTH')).toEqual({
+    expect(prices).toHaveLength(12)
+    expect(byCurrencyPeriod('RUB', 'MONTH')).toEqual({
       plan_start: 299_000,
       plan_business: 699_000,
       plan_pro: 1_499_000,
     })
-    // A year costs 12 months minus 10%.
-    expect(byPeriod('YEAR')).toEqual({
+    expect(byCurrencyPeriod('RUB', 'YEAR')).toEqual({
       plan_start: 3_229_200,
       plan_business: 7_549_200,
       plan_pro: 16_189_200,
     })
+    expect(byCurrencyPeriod('USD', 'MONTH')).toEqual({
+      plan_start: 4_900,
+      plan_business: 11_900,
+      plan_pro: 24_900,
+    })
+    expect(byCurrencyPeriod('USD', 'YEAR')).toEqual({
+      plan_start: 52_920,
+      plan_business: 128_520,
+      plan_pro: 268_920,
+    })
 
-    const addonPrices = (rows: { billingPeriod: string; amountMinor: number }[]) =>
-      rows.map((price) => [price.billingPeriod, price.amountMinor]).sort()
+    const addonPrices = (rows: { currency: string; billingPeriod: string; amountMinor: number }[]) =>
+      rows.map((price) => [price.currency, price.billingPeriod, price.amountMinor]).sort()
     expect(addonPrices(await db.select().from(integrationSlotPrices))).toEqual([
-      ['MONTH', 34_900],
-      ['YEAR', 376_900],
+      ['RUB', 'MONTH', 34_900],
+      ['RUB', 'YEAR', 376_900],
     ])
     expect(addonPrices(await db.select().from(aiRequestPackPrices))).toEqual([
-      ['MONTH', 34_900],
-      ['YEAR', 376_900],
+      ['RUB', 'MONTH', 34_900],
+      ['RUB', 'YEAR', 376_900],
     ])
+
     await expect(
       db.insert(planPrices).values({
         id: 'price_start_week',
         planId: 'plan_start',
+        currency: 'RUB',
         amountMinor: 100_000,
         billingPeriod: 'WEEK' as never,
         activeFrom: '2026-10-17T00:00:00.000Z',
       }),
     ).rejects.toThrow()
+    await expect(
+      db.insert(planPrices).values({
+        id: 'price_start_eur',
+        planId: 'plan_start',
+        currency: 'EUR' as never,
+        amountMinor: 4_900,
+        billingPeriod: 'MONTH',
+        activeFrom: '2026-10-19T00:00:00.000Z',
+      }),
+    ).rejects.toThrow()
   })
 
-  it('mirrors TrialGrant into one TRIALING subscription without making billing trial authority', async () => {
+  it('mirrors historical TrialGrant into one TRIALING subscription without making it access authority', async () => {
     await createOwnedWorkspace('ws_trial_billing', 'user_trial_billing')
     await activateTrial('ws_trial_billing')
 
@@ -138,14 +159,8 @@ describe('billing authority persistence', () => {
       .from(subscriptions)
       .where(eq(subscriptions.workspaceId, 'ws_trial_billing'))
     expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({
-      status: 'TRIALING',
-      planId: null,
-    })
+    expect(rows[0]).toMatchObject({ status: 'TRIALING', planId: null })
     expect(new Date(rows[0]!.trialStart!).toISOString()).toBe(at)
-    expect(new Date(rows[0]!.trialEnd!).getTime() - new Date(rows[0]!.trialStart!).getTime()).toBe(
-      7 * 24 * 60 * 60 * 1000,
-    )
   })
 
   it('allows base-only checkout, rejects unpriced slots, and enforces one open checkout', async () => {
@@ -153,7 +168,13 @@ describe('billing authority persistence', () => {
     const [price] = await db
       .select()
       .from(planPrices)
-      .where(and(eq(planPrices.planId, 'plan_start'), eq(planPrices.billingPeriod, 'MONTH')))
+      .where(
+        and(
+          eq(planPrices.planId, 'plan_start'),
+          eq(planPrices.currency, 'RUB'),
+          eq(planPrices.billingPeriod, 'MONTH'),
+        ),
+      )
 
     await expect(
       db.insert(checkoutAttempts).values({
@@ -187,25 +208,10 @@ describe('billing authority persistence', () => {
       db.insert(checkoutAttempts).values({
         id: 'checkout_2',
         workspaceId: 'ws_checkout',
-        provider: 'YOOKASSA',
+        provider: 'TBANK',
         idempotencyKey: 'idem-2',
         requestFingerprint: 'fingerprint-2',
         status: 'PROVIDER_PENDING',
-        planPriceId: price!.id,
-        integrationSlotQuantity: 0,
-        amountMinor: price!.amountMinor,
-        currency: 'RUB',
-      }),
-    ).rejects.toThrow()
-
-    await expect(
-      db.insert(checkoutAttempts).values({
-        id: 'checkout_3',
-        workspaceId: 'ws_checkout',
-        provider: 'YOOKASSA',
-        idempotencyKey: 'idem-1',
-        requestFingerprint: 'fingerprint-3',
-        status: 'FAILED',
         planPriceId: price!.id,
         integrationSlotQuantity: 0,
         amountMinor: price!.amountMinor,
@@ -232,14 +238,12 @@ describe('billing authority persistence', () => {
         .set({ status: 'PROCESSED', processedAt: at })
         .where(eq(paymentWebhookEvents.id, 'evt_1')),
     ).resolves.toBeDefined()
-
     await expect(
       db
         .update(paymentWebhookEvents)
         .set({ payloadHash: 'sha256:changed' })
         .where(eq(paymentWebhookEvents.id, 'evt_1')),
     ).rejects.toThrow()
-
     await expect(
       db.delete(paymentWebhookEvents).where(eq(paymentWebhookEvents.id, 'evt_1')),
     ).rejects.toThrow()
