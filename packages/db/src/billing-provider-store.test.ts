@@ -5,7 +5,6 @@ import {
   DrizzleBillingStore,
   payments,
   subscriptions,
-  workspaceMemberships,
   workspaces,
   type AeraDatabase,
   type PgliteDb,
@@ -25,15 +24,6 @@ beforeEach(async () => {
     baseCurrency: 'USD',
     timezone: 'UTC',
     locale: 'en-US',
-  })
-  await db.insert(workspaceMemberships).values({
-    id: 'mem_global_billing',
-    workspaceId: 'ws_global_billing',
-    userId: 'user_owner',
-    role: 'owner',
-    status: 'active',
-    joinedAt: now.toISOString(),
-    createdAt: now.toISOString(),
   })
 })
 
