@@ -1,8 +1,4 @@
-import type {
-  BillingReader,
-  EffectiveAccessSnapshot,
-  SubscriptionAccessState,
-} from '@aera/domain'
+import type { BillingReader, EffectiveAccessSnapshot, SubscriptionAccessState } from '@aera/domain'
 import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import type { AuthSessionDto } from '@aera/contracts'
 import { beforeEach, describe, expect, it } from 'vitest'
