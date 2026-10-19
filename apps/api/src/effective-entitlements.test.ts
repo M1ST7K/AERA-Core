@@ -2,9 +2,7 @@ import { AuthError, type AuthService } from '@aera/auth'
 import {
   MVP_ENTITLEMENTS,
   type BillingReader,
-  type OnboardingReader,
   type SubscriptionAccessState,
-  type TrialGrant,
   type Workspace,
 } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
@@ -66,31 +64,7 @@ class BillingReaderSpy implements BillingReader {
   }
 }
 
-class OnboardingReaderSpy implements OnboardingReader {
-  readonly workspaceGrantCalls: string[] = []
-
-  constructor(private readonly grants = new Map<string, TrialGrant>()) {}
-
-  async getWorkspaceOnboarding() {
-    return undefined
-  }
-
-  async getTrialGrantForWorkspace(workspaceId: string): Promise<TrialGrant | undefined> {
-    this.workspaceGrantCalls.push(workspaceId)
-    return this.grants.get(workspaceId)
-  }
-
-  async getTrialGrantForGrantee() {
-    return undefined
-  }
-}
-
-function routeApp(
-  store: MemoryTenantStore,
-  billing?: BillingReader,
-  onboarding?: OnboardingReader,
-  userId = USER_ID,
-) {
+function routeApp(store: MemoryTenantStore, billing?: BillingReader, userId = USER_ID) {
   const auth = authService(userId)
   const runtime = { store } as unknown as IntegrationRuntime
   const app = createApp({
@@ -104,7 +78,6 @@ function routeApp(
     auth,
     store,
     ...(billing ? { billing } : {}),
-    ...(onboarding ? { onboarding } : {}),
     now: () => new Date(NOW),
   })
   return app
@@ -125,39 +98,20 @@ async function activeMembership(store: MemoryTenantStore, workspaceId: string, u
   })
 }
 
-function trial(workspaceId: string, expiresAt = '2026-10-19T12:00:00.000Z'): TrialGrant {
-  return {
-    id: `trial_${workspaceId}`,
-    workspaceId,
-    granteeUserId: USER_ID,
-    trigger: 'FIRST_INTEGRATION_ACTIVATED',
-    sourceConnectionId: `connection_${workspaceId}`,
-    sourceSyncJobId: `job_${workspaceId}`,
-    grantedAt: '2026-10-12T11:00:00.000Z',
-    expiresAt,
-  }
-}
-
 describe('effective entitlements route', () => {
-  it('returns 401 before reading billing or trial authority when unauthenticated', async () => {
+  it('returns 401 before reading billing authority when unauthenticated', async () => {
     const store = new MemoryTenantStore()
     await store.createWorkspace(workspace('ws_unauthenticated'))
     await activeMembership(store, 'ws_unauthenticated')
     const billing = new BillingReaderSpy()
-    const onboarding = new OnboardingReaderSpy()
 
-    const response = await request(
-      routeApp(store, billing, onboarding),
-      'ws_unauthenticated',
-      false,
-    )
+    const response = await request(routeApp(store, billing), 'ws_unauthenticated', false)
 
     expect(response.status).toBe(401)
     expect(billing.calls).toEqual([])
-    expect(onboarding.workspaceGrantCalls).toEqual([])
   })
 
-  it('returns 404 before reading commercial authority for foreign or inactive membership', async () => {
+  it('returns 404 before reading commercial authority for foreign/inactive membership', async () => {
     const store = new MemoryTenantStore()
     await store.createWorkspace(workspace('ws_foreign'))
     await store.createWorkspace(workspace('ws_inactive_member'))
@@ -169,33 +123,27 @@ describe('effective entitlements route', () => {
       joinedAt: NOW,
     })
     const billing = new BillingReaderSpy()
-    const onboarding = new OnboardingReaderSpy()
-    const app = routeApp(store, billing, onboarding)
+    const app = routeApp(store, billing)
 
     expect((await request(app, 'ws_foreign')).status).toBe(404)
     expect((await request(app, 'ws_inactive_member')).status).toBe(404)
     expect(billing.calls).toEqual([])
-    expect(onboarding.workspaceGrantCalls).toEqual([])
   })
 
-  it('returns 404 before reading commercial authority for suspended or deleted workspace', async () => {
+  it('returns 404 before reading commercial authority for suspended/deleted workspace', async () => {
     for (const status of ['suspended', 'deleted'] as const) {
       const workspaceId = `ws_${status}`
       const store = new MemoryTenantStore()
       await store.createWorkspace(workspace(workspaceId, status))
       await activeMembership(store, workspaceId)
       const billing = new BillingReaderSpy()
-      const onboarding = new OnboardingReaderSpy()
 
-      const response = await request(routeApp(store, billing, onboarding), workspaceId)
-
-      expect(response.status).toBe(404)
+      expect((await request(routeApp(store, billing), workspaceId)).status).toBe(404)
       expect(billing.calls).toEqual([])
-      expect(onboarding.workspaceGrantCalls).toEqual([])
     }
   })
 
-  it('returns the paid FULL snapshot and never serializes provider/payment fields', async () => {
+  it('returns the paid FULL snapshot without provider/payment fields', async () => {
     const workspaceId = 'ws_paid'
     const store = new MemoryTenantStore()
     await store.createWorkspace(workspace(workspaceId))
@@ -208,9 +156,8 @@ describe('effective entitlements route', () => {
       paymentId: 'payment_must_not_leak',
     } as SubscriptionAccessState & { providerCustomerId: string; paymentId: string }
     const billing = new BillingReaderSpy(new Map([[workspaceId, paidState]]))
-    const onboarding = new OnboardingReaderSpy()
 
-    const response = await request(routeApp(store, billing, onboarding), workspaceId)
+    const response = await request(routeApp(store, billing), workspaceId)
     const body = (await response.json()) as {
       workspaceId: string
       effectiveAccess: Record<string, unknown>
@@ -228,59 +175,25 @@ describe('effective entitlements route', () => {
       },
       frozen: false,
     })
-    expect(Object.keys(body.effectiveAccess).sort()).toEqual([
-      'effectiveUntil',
-      'mode',
-      'reason',
-      'source',
-      'subscriptionStatus',
-    ])
     expect(JSON.stringify(body)).not.toContain('provider_customer_must_not_leak')
     expect(JSON.stringify(body)).not.toContain('payment_must_not_leak')
   })
 
-  it('returns FULL from immutable TrialGrant when there is no paid subscription', async () => {
-    const workspaceId = 'ws_trial'
+  it('returns no-card FREE_ACCESS when there is no paid subscription', async () => {
+    const workspaceId = 'ws_free'
     const store = new MemoryTenantStore()
     await store.createWorkspace(workspace(workspaceId))
     await activeMembership(store, workspaceId)
-    const billing = new BillingReaderSpy()
-    const onboarding = new OnboardingReaderSpy(new Map([[workspaceId, trial(workspaceId)]]))
 
-    const response = await request(routeApp(store, billing, onboarding), workspaceId)
+    const response = await request(routeApp(store, new BillingReaderSpy()), workspaceId)
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
       workspaceId,
       effectiveAccess: {
         mode: 'FULL',
-        reason: 'TRIAL_ACTIVE',
-        source: 'TRIAL_GRANT',
-        effectiveUntil: '2026-10-19T12:00:00.000Z',
-        subscriptionStatus: null,
-      },
-      frozen: false,
-    })
-  })
-
-  it('returns a server-owned BLOCKED snapshot when no current authority exists', async () => {
-    const workspaceId = 'ws_blocked'
-    const store = new MemoryTenantStore()
-    await store.createWorkspace(workspace(workspaceId))
-    await activeMembership(store, workspaceId)
-
-    const response = await request(
-      routeApp(store, new BillingReaderSpy(), new OnboardingReaderSpy()),
-      workspaceId,
-    )
-
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({
-      workspaceId,
-      effectiveAccess: {
-        mode: 'BLOCKED',
-        reason: 'NO_ACCESS_AUTHORITY',
-        source: 'NONE',
+        reason: 'FREE_ACCESS',
+        source: 'FREE_ACCESS',
         effectiveUntil: null,
         subscriptionStatus: null,
       },
@@ -288,7 +201,33 @@ describe('effective entitlements route', () => {
     })
   })
 
-  it('fails closed with 503 after workspace authority when access readers are not composed', async () => {
+  it('falls back to FREE_ACCESS when a paid subscription is no longer active', async () => {
+    const workspaceId = 'ws_lapsed'
+    const store = new MemoryTenantStore()
+    await store.createWorkspace(workspace(workspaceId))
+    await activeMembership(store, workspaceId)
+    const billing = new BillingReaderSpy(
+      new Map([
+        [workspaceId, { workspaceId, status: 'EXPIRED', currentPeriodEnd: null }],
+      ]),
+    )
+
+    const response = await request(routeApp(store, billing), workspaceId)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      workspaceId,
+      effectiveAccess: {
+        mode: 'FULL',
+        reason: 'FREE_ACCESS',
+        source: 'FREE_ACCESS',
+        effectiveUntil: null,
+        subscriptionStatus: 'EXPIRED',
+      },
+      frozen: false,
+    })
+  })
+
+  it('fails closed with 503 after workspace authority when billing reader is not composed', async () => {
     const workspaceId = 'ws_unavailable'
     const store = new MemoryTenantStore()
     await store.createWorkspace(workspace(workspaceId))
