@@ -10,6 +10,7 @@ export type ProductAccessRequirement = 'read' | 'write'
 
 export type ProductAccessAuthority = {
   billing?: BillingReader
+  /** Kept for source compatibility; Revenue Control access no longer reads TrialGrant/onboarding. */
   onboarding?: OnboardingReader
   now?: () => Date
 }
@@ -23,32 +24,27 @@ export function productAccessRequirementForMethod(method: string): ProductAccess
 }
 
 /**
- * Resolves the same server-owned paid + immutable TrialGrant authority exposed by the
- * entitlements projection. Callers must perform tenant/RBAC/workspace authorization first.
+ * Resolves the server-owned paid + no-card free access projection. Historical TrialGrant rows are
+ * intentionally not consulted. Callers must perform tenant/RBAC/workspace authorization first.
  */
 export async function resolveWorkspaceProductAccess(
   workspaceId: string,
   authority: ProductAccessAuthority,
 ): Promise<EffectiveAccessSnapshot> {
-  if (!authority.billing || !authority.onboarding)
+  if (!authority.billing)
     throw new HttpError(503, 'ENTITLEMENTS_UNAVAILABLE', 'errors.entitlementsUnavailable')
 
-  const [subscription, trialGrant] = await Promise.all([
-    authority.billing.getSubscriptionAccess(workspaceId),
-    authority.onboarding.getTrialGrantForWorkspace(workspaceId),
-  ])
-
+  const subscription = await authority.billing.getSubscriptionAccess(workspaceId)
   return resolveEffectiveAccess({
     ...(subscription ? { subscription } : {}),
-    ...(trialGrant ? { trialGrant } : {}),
     now: (authority.now ?? (() => new Date()))(),
   })
 }
 
 /**
  * Product-data reads accept FULL and the reserved future READ_ONLY mode. Product writes accept
- * FULL only. BLOCKED never inherits an implicit grace rule; the resolver's reason is preserved
- * in safe machine-readable fields for first-party clients.
+ * FULL only. BLOCKED remains part of the stable protocol for explicit future policies, but the
+ * Revenue Control commercial resolver currently falls back to FREE_ACCESS instead of blocking.
  */
 export function assertProductAccess(
   snapshot: EffectiveAccessSnapshot,

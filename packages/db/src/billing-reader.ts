@@ -1,6 +1,8 @@
 import {
   aiRequestLimit,
   aiUsagePeriod,
+  FREE_AI_REQUEST_LIMIT,
+  FREE_AI_USAGE_PERIOD,
   OPERATOR_UNLIMITED,
   PLAN_CODES,
   type AiRequestMeter,
@@ -168,14 +170,32 @@ export class DrizzleBillingReader implements BillingReader {
 
 const meterAiPackItems = alias(subscriptionItems, 'meter_ai_pack_items')
 
-/** Subscription states that still carry the paid plan and its add-ons. */
-const PAID_STATUSES = new Set(['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD'])
-
 type MeteringTerms = { limit: number; periodStart: string; periodEnd: string }
 
+function hasActivePaidPeriod(input: {
+  status: SubscriptionStatus | null
+  currentPeriodEnd: string | null
+  planCode: string | null
+  at: Date
+}): input is {
+  status: 'ACTIVE'
+  currentPeriodEnd: string
+  planCode: PlanCode
+  at: Date
+} {
+  if (input.status !== 'ACTIVE') return false
+  if (input.planCode === null || !PLAN_CODES.includes(input.planCode as PlanCode)) return false
+  if (input.currentPeriodEnd === null) return false
+  const periodEnd = Date.parse(input.currentPeriodEnd)
+  const now = input.at.getTime()
+  return Number.isFinite(periodEnd) && Number.isFinite(now) && periodEnd > now
+}
+
 /**
- * PostgreSQL AI request quota. The limit is derived from the paid plan and AI request packs at
- * request time; usage is one counter per workspace and metering period.
+ * PostgreSQL AI request quota. A paid limit is available only while the same ACTIVE paid period
+ * that grants product access is still valid. The no-card Revenue Control free tier has one lifetime
+ * window of 15 interactions. Historical AI packs stay readable for valid paid subscriptions but
+ * are never granted to lapsed/free workspaces.
  */
 export class DrizzleAiRequestMeter implements AiRequestMeter {
   constructor(private readonly db: AeraDatabase) {}
@@ -200,8 +220,6 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
     at: Date,
   ): Promise<{ allowed: boolean; usage: AiRequestUsage }> {
     const terms = await this.terms(workspaceId, at)
-    // One statement: the counter only moves while it is below the limit, so concurrent requests
-    // can never overspend the quota.
     const rows = await this.db
       .insert(aiRequestUsage)
       .values({
@@ -247,22 +265,31 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       .limit(1)
     if (!row) throw new Error(`Workspace ${workspaceId} not found`)
 
-    const paid =
-      row.status !== null &&
-      PAID_STATUSES.has(row.status) &&
-      row.planCode !== null &&
-      PLAN_CODES.includes(row.planCode as PlanCode)
+    const paid = hasActivePaidPeriod({
+      status: row.status,
+      currentPeriodEnd: row.currentPeriodEnd,
+      planCode: row.planCode,
+      at,
+    })
+    const operatorUnlimited = row.maxBusinessConnections === OPERATOR_UNLIMITED
+
+    if (!paid) {
+      return {
+        limit: operatorUnlimited ? OPERATOR_UNLIMITED : FREE_AI_REQUEST_LIMIT,
+        periodStart: FREE_AI_USAGE_PERIOD.start,
+        periodEnd: FREE_AI_USAGE_PERIOD.end,
+      }
+    }
+
     const period = aiUsagePeriod(
-      paid
-        ? { currentPeriodStart: row.currentPeriodStart, currentPeriodEnd: row.currentPeriodEnd }
-        : undefined,
+      { currentPeriodStart: row.currentPeriodStart, currentPeriodEnd: row.currentPeriodEnd },
       at,
     )
     return {
       limit: aiRequestLimit({
-        planCode: paid ? (row.planCode as PlanCode) : null,
-        aiRequestPacks: paid ? (row.aiRequestPacks ?? 0) : 0,
-        operatorUnlimited: row.maxBusinessConnections === OPERATOR_UNLIMITED,
+        planCode: row.planCode,
+        aiRequestPacks: row.aiRequestPacks ?? 0,
+        operatorUnlimited,
       }),
       periodStart: period.start,
       periodEnd: period.end,

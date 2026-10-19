@@ -6,6 +6,8 @@ export type EffectiveAccessMode = (typeof EFFECTIVE_ACCESS_MODES)[number]
 
 export const EFFECTIVE_ACCESS_REASONS = [
   'PAID_PERIOD_ACTIVE',
+  'FREE_ACCESS',
+  // Legacy values remain in the stable vocabulary so historical snapshots can still be decoded.
   'TRIAL_ACTIVE',
   'PAID_PERIOD_MISSING',
   'PAID_PERIOD_EXPIRED',
@@ -19,7 +21,12 @@ export const EFFECTIVE_ACCESS_REASONS = [
 ] as const
 export type EffectiveAccessReason = (typeof EFFECTIVE_ACCESS_REASONS)[number]
 
-export type EffectiveAccessSource = 'PAID_SUBSCRIPTION' | 'TRIAL_GRANT' | 'NONE'
+/** TRIAL_GRANT/NONE remain decodable historical values; new Revenue Control decisions emit FREE_ACCESS. */
+export type EffectiveAccessSource =
+  | 'PAID_SUBSCRIPTION'
+  | 'FREE_ACCESS'
+  | 'TRIAL_GRANT'
+  | 'NONE'
 
 /** Minimal subscription read model needed to resolve product access. */
 export type SubscriptionAccessState = {
@@ -35,8 +42,8 @@ export interface BillingReader {
 
 /**
  * Server-owned product-access decision. Capability quotas and RBAC remain separate authorities.
- * READ_ONLY is part of the stable public vocabulary but Stage 3A does not emit it until an explicit
- * delinquency policy is approved.
+ * Revenue Control has a no-card free baseline; a valid paid period overrides it, but a missing or
+ * lapsed subscription never starts a time-limited trial and never freezes the free product loop.
  */
 export type EffectiveAccessSnapshot = {
   mode: EffectiveAccessMode
@@ -48,6 +55,7 @@ export type EffectiveAccessSnapshot = {
 
 export type EffectiveAccessInput = {
   subscription?: SubscriptionAccessState
+  /** Historical compatibility only. TrialGrant is no longer a Revenue Control access authority. */
   trialGrant?: TrialGrant
   now: Date
 }
@@ -57,186 +65,72 @@ function parsedInstant(value: string): number | null {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-type TrialEvaluation =
-  | { state: 'missing' }
-  | { state: 'invalid' }
-  | { state: 'not_started' }
-  | { state: 'expired' }
-  | { state: 'active'; effectiveUntil: string }
-
-/** TrialGrant is valid on the half-open interval [grantedAt, expiresAt). */
-function evaluateTrial(grant: TrialGrant | undefined, nowMs: number): TrialEvaluation {
-  if (!grant) return { state: 'missing' }
-  const grantedAt = parsedInstant(grant.grantedAt)
-  const expiresAt = parsedInstant(grant.expiresAt)
-  if (!Number.isFinite(nowMs) || grantedAt === null || expiresAt === null || expiresAt <= grantedAt)
-    return { state: 'invalid' }
-  if (nowMs < grantedAt) return { state: 'not_started' }
-  if (nowMs >= expiresAt) return { state: 'expired' }
-  return { state: 'active', effectiveUntil: new Date(expiresAt).toISOString() }
-}
-
-function activeTrial(
-  grant: TrialGrant | undefined,
-  nowMs: number,
-): { effectiveUntil: string } | null {
-  const evaluation = evaluateTrial(grant, nowMs)
-  return evaluation.state === 'active' ? { effectiveUntil: evaluation.effectiveUntil } : null
-}
-
-function trialOnlyAccess(
-  grant: TrialGrant | undefined,
-  nowMs: number,
-  subscriptionStatus: SubscriptionStatus | null,
-): EffectiveAccessSnapshot {
-  const trial = evaluateTrial(grant, nowMs)
-  if (trial.state === 'active') {
-    return {
-      mode: 'FULL',
-      reason: 'TRIAL_ACTIVE',
-      source: 'TRIAL_GRANT',
-      effectiveUntil: trial.effectiveUntil,
-      subscriptionStatus,
-    }
-  }
-  if (trial.state !== 'missing') {
-    const reason: EffectiveAccessReason =
-      trial.state === 'invalid'
-        ? 'TRIAL_GRANT_INVALID'
-        : trial.state === 'not_started'
-          ? 'TRIAL_NOT_STARTED'
-          : 'TRIAL_EXPIRED'
-    return {
-      mode: 'BLOCKED',
-      reason,
-      source: 'TRIAL_GRANT',
-      effectiveUntil: null,
-      subscriptionStatus,
-    }
-  }
+function freeAccess(subscriptionStatus: SubscriptionStatus | null): EffectiveAccessSnapshot {
   return {
-    mode: 'BLOCKED',
-    reason: subscriptionStatus === 'TRIALING' ? 'TRIAL_AUTHORITY_MISSING' : 'NO_ACCESS_AUTHORITY',
-    source: 'NONE',
+    mode: 'FULL',
+    reason: 'FREE_ACCESS',
+    source: 'FREE_ACCESS',
     effectiveUntil: null,
     subscriptionStatus,
   }
 }
 
 /**
- * Deterministic effective-access resolver.
+ * Deterministic Revenue Control access resolver.
  *
- * Paid ACTIVE access always validates currentPeriodEnd instead of trusting durable status alone.
- * PAST_DUE / GRACE_PERIOD intentionally fail closed until the product approves their access mode.
- * Immutable TrialGrant remains the only trial authority; subscription trial timestamps are not read.
+ * A paid ACTIVE subscription is authoritative only while its currentPeriodEnd is a valid future
+ * instant. Every other commercial state falls back to the no-card free baseline. Historical
+ * TrialGrant rows are deliberately ignored: they remain readable for audit/backward compatibility
+ * but cannot grant, expire or freeze current product access.
  */
 export function resolveEffectiveAccess(input: EffectiveAccessInput): EffectiveAccessSnapshot {
-  const { subscription, trialGrant } = input
-  const nowMs = input.now.getTime()
+  const subscription = input.subscription
   const status = subscription?.status ?? null
 
-  if (subscription?.status === 'PAST_DUE' || subscription?.status === 'GRACE_PERIOD') {
-    return {
-      mode: 'BLOCKED',
-      reason: 'POLICY_UNRESOLVED',
-      source: 'PAID_SUBSCRIPTION',
-      effectiveUntil: null,
-      subscriptionStatus: subscription.status,
-    }
-  }
-
-  if (subscription?.status === 'ACTIVE') {
-    if (subscription.currentPeriodEnd !== null) {
-      const periodEnd = parsedInstant(subscription.currentPeriodEnd)
-      if (periodEnd !== null && periodEnd > nowMs) {
-        return {
-          mode: 'FULL',
-          reason: 'PAID_PERIOD_ACTIVE',
-          source: 'PAID_SUBSCRIPTION',
-          effectiveUntil: new Date(periodEnd).toISOString(),
-          subscriptionStatus: subscription.status,
-        }
-      }
-      const trial = activeTrial(trialGrant, nowMs)
-      if (trial) {
-        return {
-          mode: 'FULL',
-          reason: 'TRIAL_ACTIVE',
-          source: 'TRIAL_GRANT',
-          effectiveUntil: trial.effectiveUntil,
-          subscriptionStatus: subscription.status,
-        }
-      }
-      return {
-        mode: 'BLOCKED',
-        reason: periodEnd === null ? 'PAID_PERIOD_INVALID' : 'PAID_PERIOD_EXPIRED',
-        source: 'PAID_SUBSCRIPTION',
-        effectiveUntil: null,
-        subscriptionStatus: subscription.status,
-      }
-    }
-
-    const trial = activeTrial(trialGrant, nowMs)
-    if (trial) {
+  if (subscription?.status === 'ACTIVE' && subscription.currentPeriodEnd !== null) {
+    const nowMs = input.now.getTime()
+    const periodEnd = parsedInstant(subscription.currentPeriodEnd)
+    if (Number.isFinite(nowMs) && periodEnd !== null && periodEnd > nowMs) {
       return {
         mode: 'FULL',
-        reason: 'TRIAL_ACTIVE',
-        source: 'TRIAL_GRANT',
-        effectiveUntil: trial.effectiveUntil,
+        reason: 'PAID_PERIOD_ACTIVE',
+        source: 'PAID_SUBSCRIPTION',
+        effectiveUntil: new Date(periodEnd).toISOString(),
         subscriptionStatus: subscription.status,
       }
     }
-    return {
-      mode: 'BLOCKED',
-      reason: 'PAID_PERIOD_MISSING',
-      source: 'PAID_SUBSCRIPTION',
-      effectiveUntil: null,
-      subscriptionStatus: subscription.status,
-    }
   }
 
-  return trialOnlyAccess(trialGrant, nowMs, status)
+  return freeAccess(status)
 }
 
 /**
- * A frozen workspace keeps account, team and billing open, but product data, syncs, webhooks and
- * the bot stop until it pays. It freezes once the trial clock has started (first integration
- * activated) or a paid subscription existed, and there is neither an active trial nor a paid
- * period. Setup before the first activation stays open, so a new customer can connect a CRM and
- * start the trial.
+ * Revenue Control does not commercially freeze an active workspace after a trial/payment clock.
+ * Suspension/deletion is workspace authority; plan capabilities and quotas are enforced separately.
+ * Legacy parameters remain in the signature to avoid breaking historical callers while trial state
+ * is removed from the access decision.
  */
 export function isWorkspaceFrozen(input: {
   access: EffectiveAccessSnapshot
   onboardingStage: OnboardingStage | null
   trialGranted: boolean
 }): boolean {
-  if (input.access.mode === 'FULL') return false
-  const status = input.access.subscriptionStatus
-  const paidBefore = status !== null && status !== 'NONE' && status !== 'TRIALING'
-  return input.trialGranted || input.onboardingStage === 'activated' || paidBefore
+  void input
+  return false
 }
 
-/** Reads the commercial and onboarding authorities and decides whether the workspace is frozen. */
+/**
+ * Resolves commercial access without consulting TrialGrant. `onboarding` remains accepted only for
+ * source compatibility with existing callers and can be removed in a later contract cleanup.
+ */
 export async function resolveWorkspaceFreeze(
   workspaceId: string,
   authority: { billing: BillingReader; onboarding: OnboardingReader; now: Date },
 ): Promise<{ frozen: boolean; access: EffectiveAccessSnapshot }> {
-  const [subscription, trialGrant, onboarding] = await Promise.all([
-    authority.billing.getSubscriptionAccess(workspaceId),
-    authority.onboarding.getTrialGrantForWorkspace(workspaceId),
-    authority.onboarding.getWorkspaceOnboarding(workspaceId),
-  ])
+  const subscription = await authority.billing.getSubscriptionAccess(workspaceId)
   const access = resolveEffectiveAccess({
     ...(subscription ? { subscription } : {}),
-    ...(trialGrant ? { trialGrant } : {}),
     now: authority.now,
   })
-  return {
-    frozen: isWorkspaceFrozen({
-      access,
-      onboardingStage: onboarding?.stage ?? null,
-      trialGranted: trialGrant !== undefined,
-    }),
-    access,
-  }
+  return { frozen: false, access }
 }

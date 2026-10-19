@@ -6,7 +6,7 @@ import type {
 } from '@aera/domain'
 
 /**
- * Dedicated public projection of commercial/trial access for one workspace.
+ * Dedicated public projection of paid/no-card-free product access for one workspace.
  * Capability quotas, RBAC and provider/payment identities are intentionally not part of this DTO.
  */
 export type WorkspaceEntitlementsDto = {
@@ -19,8 +19,8 @@ export type WorkspaceEntitlementsDto = {
     subscriptionStatus: SubscriptionStatus | null
   }
   /**
-   * True once the trial ended (or a paid period lapsed) without payment: product data, syncs and
-   * the bot are paused until the workspace pays. False during setup before the trial starts.
+   * Revenue Control does not freeze an active workspace because a trial/payment clock ended.
+   * Suspension/deletion is owned by workspace status and plan quotas are enforced separately.
    */
   frozen: boolean
 }
