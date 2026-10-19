@@ -47,21 +47,13 @@ export type FreeAiAllowance = {
   remaining: number
 }
 
-export const REVENUE_CONTROL_CHECKOUT_PROVIDERS = [
-  'TBANK',
-  'CLOUDPAYMENTS',
-  'YOOKASSA',
-  'NONE',
-] as const
-export type RevenueControlCheckoutProvider = (typeof REVENUE_CONTROL_CHECKOUT_PROVIDERS)[number]
-
 /**
- * Single checkout authority consumed by projections. `ready` is intentionally inseparable from
- * provider selection so clients cannot reconstruct readiness from legacy billing flags.
+ * Provider-agnostic checkout authority. Provider-specific identifiers belong to payment connector
+ * packages and are projected to public DTOs by the API composition layer.
  */
-export type RevenueControlCheckout = {
+export type RevenueControlCheckoutAuthority = {
   ready: boolean
-  provider: RevenueControlCheckoutProvider
+  providerCode: string | null
 }
 
 export function normalizeRevenueTruth(input: RevenueTruth): RevenueTruth {
@@ -81,13 +73,13 @@ export function freeAiAllowance(limit: number, used: number): FreeAiAllowance {
   }
 }
 
-export function revenueControlCheckout(input: {
-  provider: RevenueControlCheckoutProvider
+export function revenueControlCheckoutAuthority(input: {
+  providerCode: string | null
+  providerSupported: boolean
   providerReady: boolean
-}): RevenueControlCheckout {
-  const supported = input.provider === 'TBANK' || input.provider === 'CLOUDPAYMENTS'
+}): RevenueControlCheckoutAuthority {
   return {
-    provider: input.provider,
-    ready: supported && input.providerReady,
+    providerCode: input.providerCode,
+    ready: input.providerCode !== null && input.providerSupported && input.providerReady,
   }
 }
