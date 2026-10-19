@@ -152,14 +152,13 @@ function parseOrder(value: unknown, expected: { invoiceId: string; accountId: st
   const model = asRecord(root['Model'])
   const currency = requiredString(model, 'Currency')
   if (currency !== 'USD') throw new Error('CloudPayments order currency must be USD')
-  const invoiceId = requiredString(model, 'InvoiceId')
-  const accountId = requiredString(model, 'AccountId')
-  if (invoiceId !== expected.invoiceId || accountId !== expected.accountId)
-    throw new Error('CloudPayments order identity does not match server checkout')
+  // orders/create does not echo InvoiceId/AccountId in its documented response. Those identities
+  // therefore remain the exact server-owned values sent in this request, and are revalidated later
+  // against /v2/payments/find before any subscription state is changed.
   return {
     orderId: requiredString(model, 'Id'),
-    invoiceId,
-    accountId,
+    invoiceId: expected.invoiceId,
+    accountId: expected.accountId,
     amountMinor: toMinor(model['Amount']),
     currency: 'USD',
     confirmationUrl: assertHttps(requiredString(model, 'Url'), 'CloudPayments payment URL'),
