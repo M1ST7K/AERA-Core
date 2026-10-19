@@ -1,6 +1,7 @@
 import type { AuthService } from '@aera/auth'
 import type { AskAeraLocale, AskAeraResponseDto } from '@aera/contracts/ask-aera'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
+import type { RevenueControlCheckoutDto } from '@aera/contracts/revenue-control'
 import type { WorkspaceSubscriptionDto } from '@aera/contracts/subscription'
 import {
   resolveEffectiveAccess,
@@ -28,6 +29,8 @@ export type EffectiveEntitlementRouteDeps = {
   onboarding?: OnboardingReader
   aiRequests?: AiRequestMeter
   cloudRu?: CloudRuFoundationModelsConfig
+  /** Authoritative Revenue Control checkout projection. Missing means fail closed. */
+  checkout?: RevenueControlCheckoutDto | null
   /** Legacy UI signal only. It must never be used as Revenue Control checkout authority. */
   paymentsEnabled?: boolean
   now?: () => Date
@@ -85,6 +88,7 @@ export function registerEffectiveEntitlementRoutes(
       subscription: await billing.getSubscriptionOverview(workspace.id),
       limits: workspace.entitlements,
       aiRequests: deps.aiRequests ? await deps.aiRequests.getUsage(workspace.id, now()) : null,
+      checkout: deps.checkout ?? null,
       paymentsEnabled: deps.paymentsEnabled === true,
     })
   })
