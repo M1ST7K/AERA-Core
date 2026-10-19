@@ -1,65 +1,64 @@
-export type GigaChatConfig = {
-  credentials: string
-  scope: 'GIGACHAT_API_PERS' | 'GIGACHAT_API_B2B' | 'GIGACHAT_API_CORP'
-  model: string
+export type CloudRuFoundationModelsConfig = {
+  apiKey: string
+  fastModel: string
+  qualityModel: string
 }
 
-type TokenResponse = { access_token?: string }
+export type AskAeraModelTier = 'fast' | 'quality'
+
+type ModelsResponse = { data?: Array<{ id?: string }> }
 type ChatResponse = { choices?: Array<{ message?: { content?: string } }> }
 
-const API_BASE = 'https://api.giga.chat'
-let cachedToken: { value: string; expiresAt: number } | undefined
+const API_BASE = 'https://foundation-models.api.cloud.ru/v1'
+export const DEFAULT_FAST_MODEL = 'ai-sage/GigaChat3-10B-A1.8B'
+export const DEFAULT_QUALITY_MODEL = 'ai-sage/GigaChat3.5-432B-A28B'
 
-export function gigaChatConfigFromEnv(
+export function cloudRuFoundationModelsConfigFromEnv(
   env: Readonly<Record<string, string | undefined>>,
-): GigaChatConfig | undefined {
-  const credentials = env['GIGACHAT_CREDENTIALS']?.trim()
-  if (!credentials) return undefined
-  const scope = env['GIGACHAT_SCOPE']?.trim() || 'GIGACHAT_API_PERS'
-  if (scope !== 'GIGACHAT_API_PERS' && scope !== 'GIGACHAT_API_B2B' && scope !== 'GIGACHAT_API_CORP')
-    throw new Error('GIGACHAT_SCOPE must be GIGACHAT_API_PERS, GIGACHAT_API_B2B or GIGACHAT_API_CORP')
-  return { credentials, scope, model: env['GIGACHAT_MODEL']?.trim() || 'GigaChat-2-Max' }
+): CloudRuFoundationModelsConfig | undefined {
+  const apiKey = env['CLOUDRU_API_KEY']?.trim()
+  if (!apiKey) return undefined
+  return {
+    apiKey,
+    fastModel: env['AERA_LLM_FAST_MODEL']?.trim() || DEFAULT_FAST_MODEL,
+    qualityModel: env['AERA_LLM_QUALITY_MODEL']?.trim() || DEFAULT_QUALITY_MODEL,
+  }
 }
 
-async function accessToken(config: GigaChatConfig): Promise<string> {
-  const now = Date.now()
-  if (cachedToken && cachedToken.expiresAt > now + 60_000) return cachedToken.value
-  const response = await fetch(`${API_BASE}/api/v2/oauth`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${config.credentials}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Accept: 'application/json',
-      RqUID: crypto.randomUUID(),
-    },
-    body: new URLSearchParams({ scope: config.scope }),
+export async function listCloudRuModels(config: CloudRuFoundationModelsConfig): Promise<string[]> {
+  const response = await fetch(`${API_BASE}/models`, {
+    headers: { Authorization: `Bearer ${config.apiKey}`, Accept: 'application/json' },
     signal: AbortSignal.timeout(10_000),
   })
-  if (!response.ok) throw new Error(`GigaChat OAuth failed with HTTP ${response.status}`)
-  const body = (await response.json()) as TokenResponse
-  if (!body.access_token) throw new Error('GigaChat OAuth response has no access_token')
-  cachedToken = { value: body.access_token, expiresAt: now + 29 * 60_000 }
-  return body.access_token
+  if (!response.ok) throw new Error(`Cloud.ru models request failed with HTTP ${response.status}`)
+  const body = (await response.json()) as ModelsResponse
+  return (body.data ?? []).flatMap((model) => (model.id ? [model.id] : []))
 }
 
-export async function improveWithGigaChat(input: {
+export async function improveWithCloudRu(input: {
   question: string
   factualAnswer: string
   locale: 'ru' | 'en'
-  config: GigaChatConfig
+  tier: AskAeraModelTier
+  config: CloudRuFoundationModelsConfig
 }): Promise<string> {
-  const token = await accessToken(input.config)
   const language = input.locale === 'ru' ? 'Russian' : 'English'
-  const response = await fetch(`${API_BASE}/v1/chat/completions`, {
+  const model = input.tier === 'quality' ? input.config.qualityModel : input.config.fastModel
+  const response = await fetch(`${API_BASE}/chat/completions`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: {
+      Authorization: `Bearer ${input.config.apiKey}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
     body: JSON.stringify({
-      model: input.config.model,
+      model,
+      max_tokens: input.tier === 'quality' ? 900 : 450,
       temperature: 0.2,
       messages: [
         {
           role: 'system',
-          content: `You are AERA, a concise business intelligence assistant. Answer in ${language}. Use ONLY the supplied factual business answer. Never invent metrics, dates, causes, sources or recommendations unsupported by it. Preserve all numbers and their meaning. Return plain text without markdown.`,
+          content: `You are AERA, a concise business intelligence assistant. Answer in ${language}. Use ONLY the supplied verified business answer as factual authority. Never invent metrics, dates, causes, sources, forecasts or recommendations unsupported by it. Preserve every number and its meaning. Explain clearly and return plain text without markdown.`,
         },
         {
           role: 'user',
@@ -67,11 +66,11 @@ export async function improveWithGigaChat(input: {
         },
       ],
     }),
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(input.tier === 'quality' ? 30_000 : 20_000),
   })
-  if (!response.ok) throw new Error(`GigaChat completion failed with HTTP ${response.status}`)
+  if (!response.ok) throw new Error(`Cloud.ru completion failed with HTTP ${response.status}`)
   const body = (await response.json()) as ChatResponse
   const answer = body.choices?.[0]?.message?.content?.trim()
-  if (!answer) throw new Error('GigaChat completion response is empty')
+  if (!answer) throw new Error('Cloud.ru completion response is empty')
   return answer
 }

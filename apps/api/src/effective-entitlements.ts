@@ -12,6 +12,11 @@ import {
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { answerWorkspaceQuestion } from './ask-aera'
+import {
+  cloudRuFoundationModelsConfigFromEnv,
+  improveWithCloudRu,
+  type CloudRuFoundationModelsConfig,
+} from './gigachat'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 import { requireProductAccess } from './product-access'
 
@@ -22,6 +27,7 @@ export type EffectiveEntitlementRouteDeps = {
   /** Historical compatibility only; TrialGrant no longer participates in access decisions. */
   onboarding?: OnboardingReader
   aiRequests?: AiRequestMeter
+  cloudRu?: CloudRuFoundationModelsConfig
   /** Legacy UI signal only. It must never be used as Revenue Control checkout authority. */
   paymentsEnabled?: boolean
   now?: () => Date
@@ -39,6 +45,7 @@ export function registerEffectiveEntitlementRoutes(
   deps: EffectiveEntitlementRouteDeps,
 ): void {
   const now = deps.now ?? (() => new Date())
+  const cloudRu = deps.cloudRu ?? cloudRuFoundationModelsConfigFromEnv(process.env)
 
   const requireWorkspaceRead = async (c: Context<Env>) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
@@ -63,17 +70,9 @@ export function registerEffectiveEntitlementRoutes(
     const workspaceId = workspace.id
     if (!deps.billing)
       throw new HttpError(503, 'ENTITLEMENTS_UNAVAILABLE', 'errors.entitlementsUnavailable')
-
     const subscription = await deps.billing.getSubscriptionAccess(workspaceId)
-    const effectiveAccess = resolveEffectiveAccess({
-      ...(subscription ? { subscription } : {}),
-      now: now(),
-    })
-    return c.json<WorkspaceEntitlementsDto>({
-      workspaceId,
-      effectiveAccess,
-      frozen: false,
-    })
+    const effectiveAccess = resolveEffectiveAccess({ ...(subscription ? { subscription } : {}), now: now() })
+    return c.json<WorkspaceEntitlementsDto>({ workspaceId, effectiveAccess, frozen: false })
   })
 
   app.get('/workspaces/:workspaceId/billing/subscription', async (c) => {
@@ -81,7 +80,6 @@ export function registerEffectiveEntitlementRoutes(
     const billing = deps.billing as SubscriptionOverviewReader | undefined
     if (!billing?.getSubscriptionOverview)
       throw new HttpError(503, 'BILLING_SUBSCRIPTION_UNAVAILABLE', 'errors.billing.unavailable')
-
     return c.json<WorkspaceSubscriptionDto>({
       workspaceId: workspace.id,
       subscription: await billing.getSubscriptionOverview(workspace.id),
@@ -93,10 +91,7 @@ export function registerEffectiveEntitlementRoutes(
 
   app.post('/workspaces/:workspaceId/ask-aera', async (c) => {
     const { repo, workspace } = await requireWorkspaceRead(c)
-    await requireProductAccess(workspace.id, 'write', {
-      billing: deps.billing,
-      now,
-    })
+    await requireProductAccess(workspace.id, 'write', { billing: deps.billing, now })
     if (!deps.aiRequests)
       throw new HttpError(503, 'AI_REQUEST_METER_UNAVAILABLE', 'errors.aiRequestsUnavailable')
 
@@ -109,25 +104,32 @@ export function registerEffectiveEntitlementRoutes(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { locale: 'INVALID' })
     const locale: AskAeraLocale = requestedLocale
 
-    const result = await answerWorkspaceQuestion({
-      repo,
-      message,
-      locale,
-      at: now(),
-      aiRequests: deps.aiRequests,
-    })
-
+    const result = await answerWorkspaceQuestion({ repo, message, locale, at: now(), aiRequests: deps.aiRequests })
     if (result.state === 'meter-unavailable')
       throw new HttpError(503, 'AI_REQUEST_METER_UNAVAILABLE', 'errors.aiRequestsUnavailable')
     if (result.state === 'limit')
       throw new HttpError(429, 'AI_REQUEST_LIMIT_REACHED', 'errors.aiRequestLimitReached', {
-        used: String(result.usage.used),
-        limit: String(result.usage.limit),
-        periodEnd: result.usage.periodEnd,
+        used: String(result.usage.used), limit: String(result.usage.limit), periodEnd: result.usage.periodEnd,
       })
     if (result.state === 'frozen')
       throw new HttpError(403, 'PRODUCT_ACCESS_BLOCKED', 'errors.productAccessBlocked')
 
-    return c.json<AskAeraResponseDto>(result.response)
+    if (!cloudRu || !result.response.recognized || result.response.kind === 'sources')
+      return c.json<AskAeraResponseDto>(result.response)
+
+    try {
+      const tier = result.response.kind === 'changes' ? 'quality' : 'fast'
+      const answer = await improveWithCloudRu({
+        question: message,
+        factualAnswer: result.response.answer,
+        locale,
+        tier,
+        config: cloudRu,
+      })
+      return c.json<AskAeraResponseDto>({ ...result.response, answer })
+    } catch (error) {
+      console.error('[ask-aera] Cloud.ru presentation failed; using semantic fallback:', error instanceof Error ? error.message : error)
+      return c.json<AskAeraResponseDto>(result.response)
+    }
   })
 }
