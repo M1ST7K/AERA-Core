@@ -104,14 +104,18 @@ describe('DrizzleAiRequestMeter', () => {
     })
   })
 
-  async function subscribe(status: 'ACTIVE' | 'EXPIRED', aiPacks = 0) {
+  async function subscribe(
+    status: 'ACTIVE' | 'PAST_DUE' | 'GRACE_PERIOD' | 'EXPIRED',
+    aiPacks = 0,
+    currentPeriodEnd = '2026-11-05T10:00:00.000Z',
+  ) {
     await db.insert(subscriptions).values({
       id: 'sub_meter',
       workspaceId: 'ws_meter',
       planId: 'plan_pro',
       status,
       currentPeriodStart: '2026-10-05T10:00:00.000Z',
-      currentPeriodEnd: '2026-11-05T10:00:00.000Z',
+      currentPeriodEnd,
     })
     if (aiPacks > 0)
       await db.insert(subscriptionItems).values({
@@ -124,24 +128,21 @@ describe('DrizzleAiRequestMeter', () => {
       })
   }
 
+  const freeUsage = {
+    limit: 15,
+    used: 0,
+    periodStart: freePeriodStart,
+    periodEnd: freePeriodEnd,
+  }
+
   it('gives an unpaid workspace exactly 15 lifetime Ask AERA interactions', async () => {
-    expect(await meter.getUsage('ws_meter', at)).toEqual({
-      limit: 15,
-      used: 0,
-      periodStart: freePeriodStart,
-      periodEnd: freePeriodEnd,
-    })
+    expect(await meter.getUsage('ws_meter', at)).toEqual(freeUsage)
 
     const later = new Date('2027-05-01T00:00:00.000Z')
-    expect(await meter.getUsage('ws_meter', later)).toEqual({
-      limit: 15,
-      used: 0,
-      periodStart: freePeriodStart,
-      periodEnd: freePeriodEnd,
-    })
+    expect(await meter.getUsage('ws_meter', later)).toEqual(freeUsage)
   })
 
-  it('meters a paid plan plus historical AI packs over the subscription period', async () => {
+  it('meters an active paid plan plus historical AI packs over the valid paid period', async () => {
     await subscribe('ACTIVE', 2)
     const first = await meter.consume('ws_meter', at)
     expect(first).toEqual({
@@ -156,14 +157,17 @@ describe('DrizzleAiRequestMeter', () => {
     expect((await meter.consume('ws_meter', at)).usage.used).toBe(2)
   })
 
-  it('falls back to the lifetime free budget after a subscription lapses', async () => {
-    await subscribe('EXPIRED', 2)
-    expect(await meter.getUsage('ws_meter', at)).toEqual({
-      limit: 15,
-      used: 0,
-      periodStart: freePeriodStart,
-      periodEnd: freePeriodEnd,
-    })
+  it.each(['PAST_DUE', 'GRACE_PERIOD', 'EXPIRED'] as const)(
+    'falls back to the lifetime free budget for %s subscriptions',
+    async (status) => {
+      await subscribe(status, 2)
+      expect(await meter.getUsage('ws_meter', at)).toEqual(freeUsage)
+    },
+  )
+
+  it('falls back to the lifetime free budget when an ACTIVE paid period has expired', async () => {
+    await subscribe('ACTIVE', 2, '2026-10-20T11:59:59.999Z')
+    expect(await meter.getUsage('ws_meter', at)).toEqual(freeUsage)
   })
 
   it('never overspends the 15-interaction free quota, even under concurrent requests', async () => {
