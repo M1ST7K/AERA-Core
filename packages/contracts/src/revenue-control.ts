@@ -13,6 +13,14 @@ export type RevenueControlCheckoutDto = {
   provider: RevenueControlCheckoutProvider
 }
 
+export type RevenueControlCheckoutSessionDto = {
+  checkoutId: string
+  provider: 'TBANK' | 'CLOUDPAYMENTS'
+  amountMinor: number
+  currency: 'RUB' | 'USD'
+  confirmationUrl: string
+}
+
 export const REVENUE_CONTROL_BRIEF_UI_STATES = [
   'no_source',
   'connecting',
