@@ -33,12 +33,25 @@ import {
 } from './first-revenue-brief'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 
+export type RevenueControlCheckoutSource =
+  | RevenueControlCheckoutDto
+  | null
+  | ((workspace: { baseCurrency: string }) => RevenueControlCheckoutDto | null)
+
+export function resolveRevenueControlCheckout(
+  source: RevenueControlCheckoutSource | undefined,
+  workspace: { baseCurrency: string },
+): RevenueControlCheckoutDto | null {
+  if (typeof source === 'function') return source(workspace)
+  return source ?? null
+}
+
 export type RevenueControlRouteDeps = {
   auth: AuthService
   store: TenantStore
   billing?: BillingReader
   aiRequests?: AiRequestMeter
-  checkout?: RevenueControlCheckoutDto | null
+  checkout?: RevenueControlCheckoutSource
   now?: () => Date
 }
 
@@ -97,8 +110,6 @@ function attention(analysis: WorkspaceAnalysis): RevenueControlAttentionItemDto[
       id: insight.id,
       fingerprint: `${insight.type}:${insight.calculationVersion}:${affected}`,
       severity: insight.severity,
-      // The existing insight engine owns the i18n key. This projection deliberately does not
-      // manufacture stronger explanatory copy or causal language.
       title: insight.titleKey,
       claimClass: 'observation',
       trust: insight.trust,
@@ -194,8 +205,7 @@ export function projectRevenueControl(input: {
     },
     dataHealth: {
       freshness: freshness(paidFreshness ?? expectedFreshness),
-      coverage:
-        coverageMetric.availability === 'unavailable' ? null : coverageMetric.value,
+      coverage: coverageMetric.availability === 'unavailable' ? null : coverageMetric.value,
       criticalIssues,
       staleSources,
       conflicts,
@@ -255,10 +265,6 @@ async function allowance(
   return freeAiAllowance(FREE_AI_REQUEST_LIMIT, usage.used)
 }
 
-/**
- * Revenue Control API authority used by Website/BFF. Every projection is built from existing
- * semantic-layer facts; this module never recomputes canonical metrics, insight ranking or DQ.
- */
 export function registerRevenueControlRoutes(
   app: Hono<Env>,
   deps: RevenueControlRouteDeps,
@@ -278,7 +284,7 @@ export function registerRevenueControlRoutes(
         analysis,
         lifecycle,
         freeAllowance,
-        checkout: deps.checkout ?? null,
+        checkout: resolveRevenueControlCheckout(deps.checkout, analysis.workspace),
       }),
     )
   })
