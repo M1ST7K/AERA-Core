@@ -4,7 +4,6 @@ import {
   type AiRequestMeter,
   type AiRequestUsage,
   type BillingReader,
-  type OnboardingReader,
   type SubscriptionAccessState,
   type Workspace,
 } from '@aera/domain'
@@ -17,6 +16,8 @@ import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 const NOW = new Date('2026-10-18T09:00:00.000Z')
 const USER_ID = 'user_ask_aera'
 const TOKEN = 'ask-aera-access'
+const FREE_PERIOD_START = '1970-01-01T00:00:00.000Z'
+const FREE_PERIOD_END = '9999-12-31T23:59:59.999Z'
 
 function workspace(id: string): Workspace {
   return {
@@ -58,20 +59,6 @@ class Billing implements BillingReader {
   }
 }
 
-class Onboarding implements OnboardingReader {
-  async getWorkspaceOnboarding() {
-    return undefined
-  }
-
-  async getTrialGrantForWorkspace() {
-    return undefined
-  }
-
-  async getTrialGrantForGrantee() {
-    return undefined
-  }
-}
-
 class Meter implements AiRequestMeter {
   consumeCalls = 0
 
@@ -79,10 +66,10 @@ class Meter implements AiRequestMeter {
 
   private usage(): AiRequestUsage {
     return {
-      limit: 500,
-      used: this.allowed ? 1 : 500,
-      periodStart: '2026-10-01T00:00:00.000Z',
-      periodEnd: '2026-11-01T00:00:00.000Z',
+      limit: 15,
+      used: this.allowed ? 1 : 15,
+      periodStart: FREE_PERIOD_START,
+      periodEnd: FREE_PERIOD_END,
     }
   }
 
@@ -121,7 +108,6 @@ async function setup(input: { active?: boolean; meter?: Meter } = {}) {
     auth,
     store,
     billing: new Billing(input.active ?? true),
-    onboarding: new Onboarding(),
     aiRequests: meter,
     now: () => NOW,
   })
@@ -161,14 +147,19 @@ describe('Ask Aera HTTP route', () => {
     expect(meter.consumeCalls).toBe(0)
   })
 
-  it('requires FULL product access before spending quota', async () => {
+  it('uses the no-card free baseline when no paid subscription exists', async () => {
     const { app, meter, workspaceId } = await setup({ active: false })
     const response = await ask(app, workspaceId, { message: 'выручка за неделю' })
-    const body = (await response.json()) as { error: { code: string } }
+    const body = (await response.json()) as { aiRequests: AiRequestUsage | null }
 
-    expect(response.status).toBe(403)
-    expect(body.error.code).toBe('PRODUCT_ACCESS_BLOCKED')
-    expect(meter.consumeCalls).toBe(0)
+    expect(response.status).toBe(200)
+    expect(body.aiRequests).toMatchObject({
+      limit: 15,
+      used: 1,
+      periodStart: FREE_PERIOD_START,
+      periodEnd: FREE_PERIOD_END,
+    })
+    expect(meter.consumeCalls).toBe(1)
   })
 
   it('validates message and locale at the HTTP boundary', async () => {
@@ -202,7 +193,7 @@ describe('Ask Aera HTTP route', () => {
 
     expect(response.status).toBe(429)
     expect(body.error.code).toBe('AI_REQUEST_LIMIT_REACHED')
-    expect(body.error.fields).toMatchObject({ used: '500', limit: '500' })
+    expect(body.error.fields).toMatchObject({ used: '15', limit: '15' })
     expect(meter.consumeCalls).toBe(1)
   })
 
