@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   freeAiAllowance,
   normalizeRevenueTruth,
-  revenueControlCheckout,
+  revenueControlCheckoutAuthority,
 } from './revenue-control'
 
 describe('Revenue Control authority invariants', () => {
@@ -25,13 +25,17 @@ describe('Revenue Control authority invariants', () => {
   })
 
   it.each([
-    ['TBANK', false, false],
-    ['CLOUDPAYMENTS', false, false],
-    ['TBANK', true, true],
-    ['CLOUDPAYMENTS', true, true],
-    ['YOOKASSA', true, false],
-    ['NONE', true, false],
-  ] as const)('fails checkout closed for provider=%s providerReady=%s', (provider, providerReady, ready) => {
-    expect(revenueControlCheckout({ provider, providerReady })).toEqual({ provider, ready })
-  })
+    [null, false, false, false],
+    ['provider-a', false, false, false],
+    ['provider-a', true, false, false],
+    ['provider-a', false, true, false],
+    ['provider-a', true, true, true],
+  ] as const)(
+    'fails checkout closed for providerCode=%s supported=%s ready=%s',
+    (providerCode, providerSupported, providerReady, ready) => {
+      expect(
+        revenueControlCheckoutAuthority({ providerCode, providerSupported, providerReady }),
+      ).toEqual({ providerCode, ready })
+    },
+  )
 })
