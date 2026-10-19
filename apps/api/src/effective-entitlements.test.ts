@@ -174,6 +174,7 @@ describe('effective entitlements route', () => {
         subscriptionStatus: 'ACTIVE',
       },
       frozen: false,
+      productAccess: 'PAID',
     })
     expect(JSON.stringify(body)).not.toContain('provider_customer_must_not_leak')
     expect(JSON.stringify(body)).not.toContain('payment_must_not_leak')
@@ -198,6 +199,7 @@ describe('effective entitlements route', () => {
         subscriptionStatus: null,
       },
       frozen: false,
+      productAccess: 'SETUP',
     })
   })
 
@@ -207,9 +209,7 @@ describe('effective entitlements route', () => {
     await store.createWorkspace(workspace(workspaceId))
     await activeMembership(store, workspaceId)
     const billing = new BillingReaderSpy(
-      new Map([
-        [workspaceId, { workspaceId, status: 'EXPIRED', currentPeriodEnd: null }],
-      ]),
+      new Map([[workspaceId, { workspaceId, status: 'EXPIRED', currentPeriodEnd: null }]]),
     )
 
     const response = await request(routeApp(store, billing), workspaceId)
@@ -224,6 +224,7 @@ describe('effective entitlements route', () => {
         subscriptionStatus: 'EXPIRED',
       },
       frozen: false,
+      productAccess: 'SETUP',
     })
   })
 

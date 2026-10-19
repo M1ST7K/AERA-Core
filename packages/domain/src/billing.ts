@@ -1,3 +1,5 @@
+import type { AiAllowanceBucket } from './free-access'
+
 export const PLAN_CODES = ['START', 'BUSINESS', 'PRO'] as const
 export type PlanCode = (typeof PLAN_CODES)[number]
 
@@ -6,6 +8,18 @@ export type BillingPeriod = (typeof BILLING_PERIODS)[number]
 
 export const BILLING_CURRENCIES = ['RUB', 'USD'] as const
 export type BillingCurrency = (typeof BILLING_CURRENCIES)[number]
+
+/** Catalog currencies that exist as names only. They must not enable live checkout. */
+export const INACTIVE_CATALOG_CURRENCIES = ['GBP', 'EUR', 'AED'] as const
+export type InactiveCatalogCurrency = (typeof INACTIVE_CATALOG_CURRENCIES)[number]
+
+export const CATALOG_CURRENCY_STATUS = {
+  RUB: 'live',
+  USD: 'live',
+  GBP: 'inactive',
+  EUR: 'inactive',
+  AED: 'inactive',
+} as const
 
 /** Paying for a year at once takes this share off the 12 monthly prices. */
 export const YEARLY_DISCOUNT = 0.1
@@ -540,8 +554,29 @@ export function assertRefundBounds(amountMinor: number, refundedAmountMinor: num
 export type AiRequestUsage = {
   limit: number
   used: number
+  remaining: number
   periodStart: string
   periodEnd: string
+  bucket?: AiAllowanceBucket
+}
+
+export function aiRequestUsage(input: {
+  limit: number
+  used: number
+  periodStart: string
+  periodEnd: string
+  bucket?: AiAllowanceBucket
+}): AiRequestUsage {
+  const limit = Math.max(0, Math.floor(input.limit))
+  const used = Math.max(0, Math.floor(input.used))
+  return {
+    limit,
+    used,
+    remaining: Math.max(0, limit - used),
+    periodStart: input.periodStart,
+    periodEnd: input.periodEnd,
+    ...(input.bucket ? { bucket: input.bucket } : {}),
+  }
 }
 
 /** Server-side AI request quota. `consume` is atomic: it never lets `used` exceed `limit`. */

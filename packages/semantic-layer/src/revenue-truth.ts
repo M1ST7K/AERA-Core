@@ -2,6 +2,7 @@ import type { DataQualityReport } from '@aera/data-quality'
 import {
   ATTRIBUTION_COVERAGE_THRESHOLDS,
   normalizeRevenueTruth,
+  revenueTruthFactorImpact,
   type RevenueTruth,
   type RevenueTruthFactor,
 } from '@aera/domain'
@@ -28,6 +29,7 @@ function factor(
     key,
     status,
     label: key,
+    impact: revenueTruthFactorImpact(status),
     ...(explanation ? { explanation } : {}),
   }
 }
@@ -57,8 +59,7 @@ function freshnessFactor(analysis: Analysis): RevenueTruthFactor {
 
 function dataQualityFactor(report: DataQualityReport): RevenueTruthFactor {
   const severe = report.bySeverity.critical + report.bySeverity.high
-  if (severe > 0)
-    return factor('data_quality', 'WARNING', `HIGH_OR_CRITICAL_ISSUES:${severe}`)
+  if (severe > 0) return factor('data_quality', 'WARNING', `HIGH_OR_CRITICAL_ISSUES:${severe}`)
   return factor('data_quality', 'OK')
 }
 

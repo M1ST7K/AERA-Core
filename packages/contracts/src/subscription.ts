@@ -24,7 +24,7 @@ export type WorkspaceSubscriptionDto = {
     canceledAt: string | null
     basePrice: {
       amountMinor: number
-      currency: 'RUB'
+      currency: 'RUB' | 'USD'
       billingPeriod: BillingPeriod
     } | null
     integrationSlotQuantity: number

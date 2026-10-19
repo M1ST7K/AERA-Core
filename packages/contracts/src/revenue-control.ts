@@ -5,8 +5,7 @@ export const REVENUE_CONTROL_CHECKOUT_PROVIDERS = [
   'NONE',
 ] as const
 
-export type RevenueControlCheckoutProvider =
-  (typeof REVENUE_CONTROL_CHECKOUT_PROVIDERS)[number]
+export type RevenueControlCheckoutProvider = (typeof REVENUE_CONTROL_CHECKOUT_PROVIDERS)[number]
 
 export type RevenueControlCheckoutDto = {
   ready: boolean
@@ -84,13 +83,17 @@ export type RevenueControlAttentionItemDto = {
   trust: RevenueControlEvidenceDto['trust']
   freshness: string | null
   action: string | null
+  /** Primary evidence item; clients that need the full set must read `evidenceItems`. */
   evidence: RevenueControlEvidenceDto | null
+  evidenceItems: RevenueControlEvidenceDto[]
 }
 
 export type RevenueControlTruthFactorDto = {
   key: string
   status: 'ok' | 'warning' | 'critical' | 'unknown'
   label: string
+  explanation: string | null
+  impact: 'positive' | 'negative' | 'neutral' | null
 }
 
 export type RevenueControlProjectionDto = {
@@ -100,8 +103,11 @@ export type RevenueControlProjectionDto = {
   revenueSnapshot: {
     verifiedPaid: RevenueControlMoneyFactDto | null
     expected: RevenueControlMoneyFactDto | null
-    netVerified: RevenueControlMoneyFactDto | null
+    committed: RevenueControlMoneyFactDto | null
     refunded: RevenueControlMoneyFactDto | null
+    netVerified: RevenueControlMoneyFactDto | null
+    attributedVerified: RevenueControlMoneyFactDto | null
+    unattributed: RevenueControlMoneyFactDto | null
   }
   revenueTruth: {
     score: number | null
@@ -143,7 +149,9 @@ export type InsightFeedbackResponseDto = {
 }
 
 export type RevenueControlActivationDto = {
+  /** First valid business sync with canonical data. Not a mere connection_created event. */
   sourceConnected: boolean
+  firstValidSync: boolean
   firstRevenueBriefViewed: boolean
   activated: boolean
 }

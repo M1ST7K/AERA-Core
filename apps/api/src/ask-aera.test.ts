@@ -81,6 +81,7 @@ class Meter implements AiRequestMeter {
     return {
       limit: 500,
       used: this.allowed ? 1 : 500,
+      remaining: this.allowed ? 499 : 0,
       periodStart: '2026-10-01T00:00:00.000Z',
       periodEnd: '2026-11-01T00:00:00.000Z',
     }
@@ -183,12 +184,23 @@ describe('Ask Aera HTTP route', () => {
     const { app, meter, workspaceId } = await setup()
 
     const help = await ask(app, workspaceId, { message: 'привет', locale: 'ru' })
-    const helpBody = (await help.json()) as { recognized: boolean; kind: string; aiRequests: unknown }
+    const helpBody = (await help.json()) as {
+      recognized: boolean
+      kind: string
+      aiRequests: unknown
+    }
     expect(help.status).toBe(200)
     expect(helpBody).toMatchObject({ recognized: false, kind: 'help', aiRequests: null })
 
-    const sources = await ask(app, workspaceId, { message: 'какие источники подключены?', locale: 'ru' })
-    const sourcesBody = (await sources.json()) as { recognized: boolean; kind: string; sources: unknown[] }
+    const sources = await ask(app, workspaceId, {
+      message: 'какие источники подключены?',
+      locale: 'ru',
+    })
+    const sourcesBody = (await sources.json()) as {
+      recognized: boolean
+      kind: string
+      sources: unknown[]
+    }
     expect(sources.status).toBe(200)
     expect(sourcesBody).toMatchObject({ recognized: true, kind: 'sources', sources: [] })
     expect(meter.consumeCalls).toBe(0)
@@ -197,8 +209,13 @@ describe('Ask Aera HTTP route', () => {
   it('returns 429 with current usage when a recognized business question exhausts quota', async () => {
     const meter = new Meter(false)
     const { app, workspaceId } = await setup({ meter })
-    const response = await ask(app, workspaceId, { message: 'что изменилось за неделю?', locale: 'ru' })
-    const body = (await response.json()) as { error: { code: string; fields?: Record<string, string> } }
+    const response = await ask(app, workspaceId, {
+      message: 'что изменилось за неделю?',
+      locale: 'ru',
+    })
+    const body = (await response.json()) as {
+      error: { code: string; fields?: Record<string, string> }
+    }
 
     expect(response.status).toBe(429)
     expect(body.error.code).toBe('AI_REQUEST_LIMIT_REACHED')
@@ -208,7 +225,10 @@ describe('Ask Aera HTTP route', () => {
 
   it('spends one request and returns semantic-layer output for a recognized metric', async () => {
     const { app, meter, workspaceId } = await setup()
-    const response = await ask(app, workspaceId, { message: 'какая выручка за неделю?', locale: 'ru' })
+    const response = await ask(app, workspaceId, {
+      message: 'какая выручка за неделю?',
+      locale: 'ru',
+    })
     const body = (await response.json()) as {
       recognized: boolean
       kind: string

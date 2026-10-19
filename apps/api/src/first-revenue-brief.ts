@@ -1,4 +1,4 @@
-import type { AuditEntry, FirstRevenueBriefLifecycle } from '@aera/domain'
+import type { AuditEntry, FirstRevenueBriefLifecycle, FreeAccessLifecycle } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 
 export type FirstRevenueBriefRepository = Pick<
@@ -84,9 +84,22 @@ async function appendOnce(
 export async function ensureFirstRevenueBriefLifecycle(input: {
   repo: FirstRevenueBriefRepository
   at: Date
+  freeAccess?: FreeAccessLifecycle
 }): Promise<FirstRevenueBriefLifecycle> {
   const existing = persistedLifecycle(await input.repo.listAudit())
-  if (existing) return existing
+  if (existing) {
+    if (input.freeAccess && existing.generatedAt)
+      await input.freeAccess.recordBriefGenerated(
+        input.repo.workspaceId,
+        new Date(existing.generatedAt),
+      )
+    if (input.freeAccess && existing.firstViewedAt)
+      await input.freeAccess.recordBriefViewed(
+        input.repo.workspaceId,
+        new Date(existing.firstViewedAt),
+      )
+    return existing
+  }
 
   const connections = await input.repo.listConnections()
   const activeBusiness = connections.filter(
@@ -95,10 +108,7 @@ export async function ensureFirstRevenueBriefLifecycle(input: {
   if (activeBusiness.length === 0) return emptyLifecycle('NOT_READY')
 
   const activeIds = new Set(activeBusiness.map((connection) => connection.id))
-  const [jobs, records] = await Promise.all([
-    input.repo.listSyncJobs(),
-    input.repo.listRecords(),
-  ])
+  const [jobs, records] = await Promise.all([input.repo.listSyncJobs(), input.repo.listRecords()])
   const relevantJobs = jobs.filter((job) => activeIds.has(job.connectionId))
   const completedSync = relevantJobs.some((job) => COMPLETED_SYNC_STATES.has(job.state))
   const canonicalData = records.some(
@@ -116,6 +126,7 @@ export async function ensureFirstRevenueBriefLifecycle(input: {
       at,
       details: { eligibleAt: at },
     })
+    await input.freeAccess?.recordBriefGenerated(input.repo.workspaceId, input.at)
     const persisted = persistedLifecycle(await input.repo.listAudit())
     return (
       persisted ?? {
@@ -141,11 +152,20 @@ export async function markFirstRevenueBriefViewed(input: {
   repo: FirstRevenueBriefRepository
   actorId: string
   at: Date
+  freeAccess?: FreeAccessLifecycle
 }): Promise<FirstRevenueBriefLifecycle> {
-  const lifecycle = await ensureFirstRevenueBriefLifecycle({ repo: input.repo, at: input.at })
-  if (lifecycle.state === 'VIEWED') return lifecycle
+  const lifecycle = await ensureFirstRevenueBriefLifecycle({
+    repo: input.repo,
+    at: input.at,
+    ...(input.freeAccess ? { freeAccess: input.freeAccess } : {}),
+  })
+  if (lifecycle.state === 'VIEWED') {
+    await input.freeAccess?.recordBriefViewed(input.repo.workspaceId, input.at)
+    return lifecycle
+  }
   if (lifecycle.state !== 'READY') return lifecycle
-  if (input.actorId.trim().length === 0) throw new Error('First Revenue Brief view requires actorId')
+  if (input.actorId.trim().length === 0)
+    throw new Error('First Revenue Brief view requires actorId')
 
   const at = input.at.toISOString()
   await appendOnce(input.repo, {
@@ -157,6 +177,7 @@ export async function markFirstRevenueBriefViewed(input: {
     at,
     details: { eligibleAt: lifecycle.eligibleAt },
   })
+  await input.freeAccess?.recordBriefViewed(input.repo.workspaceId, input.at)
 
   return (
     persistedLifecycle(await input.repo.listAudit()) ?? {

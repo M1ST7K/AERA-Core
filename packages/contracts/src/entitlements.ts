@@ -2,6 +2,7 @@ import type {
   EffectiveAccessMode,
   EffectiveAccessReason,
   EffectiveAccessSource,
+  ProductAccessState,
   SubscriptionStatus,
 } from '@aera/domain'
 
@@ -23,4 +24,5 @@ export type WorkspaceEntitlementsDto = {
    * Suspension/deletion is owned by workspace status and plan quotas are enforced separately.
    */
   frozen: boolean
+  productAccess: ProductAccessState
 }

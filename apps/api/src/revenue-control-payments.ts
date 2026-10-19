@@ -42,7 +42,10 @@ export type RevenueControlPaymentStore = Pick<
   | 'applyVerifiedProviderPayment'
 >
 
-export type RevenueControlPaymentLifecycle = Pick<DrizzleBillingLifecycleStore, 'reconcilePeriodEnd'>
+export type RevenueControlPaymentLifecycle = Pick<
+  DrizzleBillingLifecycleStore,
+  'reconcilePeriodEnd'
+>
 
 export class RevenueControlCheckoutUnavailableError extends Error {
   constructor(readonly currency: string) {
@@ -67,6 +70,12 @@ export type RevenueControlPaymentServiceOptions = {
   now?: () => Date
 }
 
+/**
+ * PaymentProvider composition for new checkout. T-Bank Init uses customer-present
+ * `OperationInitiatorType: 0` and CloudPayments `orders/create` without a subscription/recurring
+ * token. Recurring is fail-closed until a production API flow is confirmed. Historical YooKassa
+ * stays on BillingPaymentService and never sets checkout.ready.
+ */
 export class RevenueControlPaymentService {
   private readonly now: () => Date
 
@@ -139,7 +148,9 @@ export class RevenueControlPaymentService {
       }
     }
     if (checkout.status !== 'CREATED')
-      throw new Error(`Checkout ${checkout.id} cannot start provider payment from ${checkout.status}`)
+      throw new Error(
+        `Checkout ${checkout.id} cannot start provider payment from ${checkout.status}`,
+      )
 
     const description =
       input.billingPeriod === 'YEAR'
@@ -250,7 +261,8 @@ export class RevenueControlPaymentService {
           amountMinor: verified.amountMinor,
           currency: 'RUB',
           paid: verified.paid,
-          paidAt: verified.state === 'succeeded' ? (verified.paidAt ?? verifiedAt.toISOString()) : null,
+          paidAt:
+            verified.state === 'succeeded' ? (verified.paidAt ?? verifiedAt.toISOString()) : null,
           metadata: {
             checkout_attempt_id: local!.checkoutAttemptId,
             workspace_id: local!.workspaceId,
@@ -302,7 +314,9 @@ export class RevenueControlPaymentService {
         verified.amountMinor !== local!.amountMinor ||
         verified.currency !== local!.currency
       )
-        throw new RevenueControlWebhookError('CloudPayments provider state does not match local payment')
+        throw new RevenueControlWebhookError(
+          'CloudPayments provider state does not match local payment',
+        )
       this.assertTerminalState(notification.state, verified.state, 'CloudPayments')
       const verifiedAt = this.now()
       await this.options.store.applyVerifiedProviderPayment(
@@ -315,7 +329,8 @@ export class RevenueControlPaymentService {
           amountMinor: verified.amountMinor,
           currency: 'USD',
           paid: verified.paid,
-          paidAt: verified.state === 'succeeded' ? (verified.paidAt ?? verifiedAt.toISOString()) : null,
+          paidAt:
+            verified.state === 'succeeded' ? (verified.paidAt ?? verifiedAt.toISOString()) : null,
           metadata: {
             checkout_attempt_id: local!.checkoutAttemptId,
             workspace_id: local!.workspaceId,
@@ -344,10 +359,7 @@ export class RevenueControlPaymentService {
       .select()
       .from(payments)
       .where(
-        and(
-          eq(payments.provider, provider),
-          eq(payments.checkoutAttemptId, checkoutAttemptId),
-        ),
+        and(eq(payments.provider, provider), eq(payments.checkoutAttemptId, checkoutAttemptId)),
       )
       .limit(1)
     if (!row) return undefined
@@ -368,7 +380,10 @@ export class RevenueControlPaymentService {
     }
   }
 
-  private assertTBankNotification(local: Payment | undefined, notification: TBankNotification): void {
+  private assertTBankNotification(
+    local: Payment | undefined,
+    notification: TBankNotification,
+  ): void {
     if (
       !local ||
       local.provider !== 'TBANK' ||
@@ -401,11 +416,10 @@ export class RevenueControlPaymentService {
     verified: 'pending' | 'waiting_for_capture' | 'succeeded' | 'canceled',
     provider: string,
   ): void {
-    if (
-      (notification === 'succeeded' || notification === 'canceled') &&
-      notification !== verified
-    )
-      throw new RevenueControlWebhookError(`${provider} terminal notification does not match revalidated state`)
+    if ((notification === 'succeeded' || notification === 'canceled') && notification !== verified)
+      throw new RevenueControlWebhookError(
+        `${provider} terminal notification does not match revalidated state`,
+      )
   }
 }
 
@@ -468,7 +482,9 @@ export function registerRevenueControlPaymentRoutes(
     if (typeof planCode !== 'string' || !PLAN_CODES.includes(planCode as PlanCode))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { planCode: 'INVALID' })
     if (!isBillingPeriod(billingPeriod))
-      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { billingPeriod: 'INVALID' })
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        billingPeriod: 'INVALID',
+      })
     if (!isAddonQuantity(integrationSlotQuantity))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         integrationSlotQuantity: 'OUT_OF_RANGE',

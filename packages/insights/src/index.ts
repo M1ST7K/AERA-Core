@@ -395,12 +395,37 @@ export const INSIGHT_RULES: InsightRule[] = [
 
 const SEVERITY_RANK: Record<InsightSeverity, number> = { critical: 0, warning: 1, info: 2 }
 
+const TRUST_RANK: Record<TrustClass, number> = {
+  VERIFIED: 0,
+  OBSERVED: 1,
+  ATTRIBUTED: 2,
+  DERIVED: 3,
+  ESTIMATED: 4,
+  DEGRADED: 5,
+  UNAVAILABLE: 6,
+}
+
+/**
+ * Ranking layer over the existing insight engine. It does not invent insights; it only orders
+ * material + trusted + larger-magnitude observations first.
+ */
+export function rankInsights(insights: readonly Insight[]): Insight[] {
+  return [...insights].sort((left, right) => {
+    const severity = SEVERITY_RANK[left.severity] - SEVERITY_RANK[right.severity]
+    if (severity !== 0) return severity
+    const trust = TRUST_RANK[left.trust] - TRUST_RANK[right.trust]
+    if (trust !== 0) return trust
+    const magnitude = Math.abs(right.magnitude ?? 0) - Math.abs(left.magnitude ?? 0)
+    if (magnitude !== 0) return magnitude
+    return left.id.localeCompare(right.id)
+  })
+}
+
 export function evaluateInsights(
   ctx: InsightContext,
   rules: readonly InsightRule[] = INSIGHT_RULES,
 ): Insight[] {
-  return rules
-    .map((rule) => rule.evaluate(ctx))
-    .filter((i): i is Insight => i !== null)
-    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+  return rankInsights(
+    rules.map((rule) => rule.evaluate(ctx)).filter((i): i is Insight => i !== null),
+  )
 }
