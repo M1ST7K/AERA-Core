@@ -5,6 +5,7 @@ import type {
   SubscriptionStatus,
   WorkspaceEntitlements,
 } from '@aera/domain'
+import type { RevenueControlCheckoutDto } from './revenue-control'
 
 /**
  * Safe account-facing view of one workspace subscription.
@@ -32,6 +33,14 @@ export type WorkspaceSubscriptionDto = {
   limits: WorkspaceEntitlements
   /** AI requests of the current metering period; null when metering is not configured. */
   aiRequests: AiRequestUsage | null
-  /** True when a payment provider is configured and checkout can start. */
+  /**
+   * Revenue Control checkout authority. Clients must use this field, not `paymentsEnabled`, to
+   * decide whether a new checkout may be started. Null means the authority is unavailable.
+   */
+  checkout: RevenueControlCheckoutDto | null
+  /**
+   * Historical UI compatibility only. It may describe an old payment integration and must never
+   * enable Revenue Control checkout.
+   */
   paymentsEnabled: boolean
 }
