@@ -17,6 +17,8 @@ let reader: DrizzleBillingReader
 
 const workspaceId = 'ws_billing_reader'
 const periodEnd = '2026-11-01T00:00:00.000Z'
+const freePeriodStart = '1970-01-01T00:00:00.000Z'
+const freePeriodEnd = '9999-12-31T23:59:59.999Z'
 
 beforeEach(async () => {
   ;({ db, close } = await createPgliteDb())
@@ -122,16 +124,24 @@ describe('DrizzleAiRequestMeter', () => {
       })
   }
 
-  it('gives the Start allowance per calendar month without a paid plan', async () => {
+  it('gives an unpaid workspace exactly 15 lifetime Ask AERA interactions', async () => {
     expect(await meter.getUsage('ws_meter', at)).toEqual({
-      limit: 500,
+      limit: 15,
       used: 0,
-      periodStart: '2026-10-01T00:00:00.000Z',
-      periodEnd: '2026-11-01T00:00:00.000Z',
+      periodStart: freePeriodStart,
+      periodEnd: freePeriodEnd,
+    })
+
+    const later = new Date('2027-05-01T00:00:00.000Z')
+    expect(await meter.getUsage('ws_meter', later)).toEqual({
+      limit: 15,
+      used: 0,
+      periodStart: freePeriodStart,
+      periodEnd: freePeriodEnd,
     })
   })
 
-  it('meters a paid plan plus AI packs over the subscription period', async () => {
+  it('meters a paid plan plus historical AI packs over the subscription period', async () => {
     await subscribe('ACTIVE', 2)
     const first = await meter.consume('ws_meter', at)
     expect(first).toEqual({
@@ -146,28 +156,33 @@ describe('DrizzleAiRequestMeter', () => {
     expect((await meter.consume('ws_meter', at)).usage.used).toBe(2)
   })
 
-  it('ignores the plan of a lapsed subscription', async () => {
+  it('falls back to the lifetime free budget after a subscription lapses', async () => {
     await subscribe('EXPIRED', 2)
-    expect((await meter.getUsage('ws_meter', at)).limit).toBe(500)
+    expect(await meter.getUsage('ws_meter', at)).toEqual({
+      limit: 15,
+      used: 0,
+      periodStart: freePeriodStart,
+      periodEnd: freePeriodEnd,
+    })
   })
 
-  it('never overspends the quota, even under concurrent requests', async () => {
+  it('never overspends the 15-interaction free quota, even under concurrent requests', async () => {
     await db.execute(
       `insert into ai_request_usage (workspace_id, period_start, period_end, used)
-       values ('ws_meter', '2026-10-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', 497)`,
+       values ('ws_meter', '${freePeriodStart}', '${freePeriodEnd}', 12)`,
     )
     const results = await Promise.all(
       Array.from({ length: 6 }, () => meter.consume('ws_meter', at)),
     )
     expect(results.filter((result) => result.allowed)).toHaveLength(3)
     expect(results.find((result) => !result.allowed)?.usage).toMatchObject({
-      limit: 500,
-      used: 500,
+      limit: 15,
+      used: 15,
     })
-    expect((await meter.getUsage('ws_meter', at)).used).toBe(500)
+    expect((await meter.getUsage('ws_meter', at)).used).toBe(15)
   })
 
-  it('does not meter operator-granted workspaces', async () => {
+  it('does not constrain operator-granted workspaces', async () => {
     await db
       .update(workspaces)
       .set({ maxBusinessConnections: 2_147_483_647 })
