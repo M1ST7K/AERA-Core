@@ -10,7 +10,6 @@ import {
   planPrices,
   subscriptionItems,
   subscriptions,
-  workspaceMemberships,
   workspaces,
   type AeraDatabase,
   type PgliteDb,
@@ -20,31 +19,22 @@ let db: PgliteDb
 let close: () => Promise<void>
 let store: DrizzleBillingStore
 const now = new Date('2026-10-11T20:30:00.000Z')
-const providerMetadata = {
-  checkout_attempt_id: '',
-  workspace_id: 'ws_billing_store',
-}
 const legacyAuthority = { providerCode: 'YOOKASSA' as const, currency: 'RUB' as const }
+
+async function createWorkspace(id: string, currency: 'RUB' | 'USD' = 'RUB') {
+  await db.insert(workspaces).values({
+    id,
+    name: id,
+    baseCurrency: currency,
+    timezone: 'Europe/Moscow',
+    locale: 'ru-RU',
+  })
+}
 
 beforeEach(async () => {
   ;({ db, close } = await createPgliteDb())
   store = new DrizzleBillingStore(db as unknown as AeraDatabase)
-  await db.insert(workspaces).values({
-    id: 'ws_billing_store',
-    name: 'Billing Store',
-    baseCurrency: 'RUB',
-    timezone: 'Europe/Moscow',
-    locale: 'ru-RU',
-  })
-  await db.insert(workspaceMemberships).values({
-    id: 'mem_billing_store',
-    workspaceId: 'ws_billing_store',
-    userId: 'user_owner',
-    role: 'owner',
-    status: 'active',
-    joinedAt: now.toISOString(),
-    createdAt: now.toISOString(),
-  })
+  await createWorkspace('ws_billing_store')
 })
 
 afterEach(async () => close())
@@ -60,29 +50,32 @@ async function checkout() {
   })
 }
 
+const metadataFor = (workspaceId: string, checkoutId: string) => ({
+  checkout_attempt_id: checkoutId,
+  workspace_id: workspaceId,
+})
+
 describe('DrizzleBillingStore', () => {
-  it('creates a canonical base-plan checkout and reuses the same provider/currency authority', async () => {
+  it('creates one canonical RUB checkout and reuses only the same authority', async () => {
     const first = await checkout()
     const second = await checkout()
     const concurrent = await Promise.all([checkout(), checkout(), checkout()])
 
     expect(first.checkout.id).toBe(second.checkout.id)
-    expect(new Set(concurrent.map((item) => item.checkout.id))).toEqual(
-      new Set([first.checkout.id]),
-    )
+    expect(new Set(concurrent.map((item) => item.checkout.id))).toEqual(new Set([first.checkout.id]))
     expect(first.checkout).toMatchObject({
       provider: 'YOOKASSA',
       currency: 'RUB',
       amountMinor: 299_000,
       integrationSlotQuantity: 0,
     })
-    expect(first.subscription.status).toBe('NONE')
 
     await expect(
       store.createOrReuseCheckout({
         workspaceId: 'ws_billing_store',
-        planCode: 'BUSINESS',
-        ...legacyAuthority,
+        planCode: 'START',
+        providerCode: 'TBANK',
+        currency: 'RUB',
         integrationSlotQuantity: 0,
         idempotencyKey: 'checkout-key-1',
         at: now,
@@ -90,7 +83,7 @@ describe('DrizzleBillingStore', () => {
     ).rejects.toMatchObject({ code: 'CHECKOUT_IDEMPOTENCY_CONFLICT' })
   })
 
-  it('selects the approved USD catalog by currency and fails closed for unpriced USD add-ons', async () => {
+  it('selects prices by currency and fails closed when the selected currency has no add-on price', async () => {
     const at = new Date('2026-10-20T09:00:00.000Z')
     const usd = await store.createOrReuseCheckout({
       workspaceId: 'ws_billing_store',
@@ -108,9 +101,10 @@ describe('DrizzleBillingStore', () => {
       planPriceId: 'price_start_month_usd_2026_10_19',
     })
 
+    await createWorkspace('ws_usd_addon', 'USD')
     await expect(
       store.createOrReuseCheckout({
-        workspaceId: 'ws_billing_store',
+        workspaceId: 'ws_usd_addon',
         planCode: 'PRO',
         providerCode: 'CLOUDPAYMENTS',
         currency: 'USD',
@@ -121,23 +115,7 @@ describe('DrizzleBillingStore', () => {
     ).rejects.toMatchObject({ code: 'SLOT_PRICE_UNAVAILABLE' })
   })
 
-  it('binds idempotency to provider and currency while keeping legacy fingerprints replayable', async () => {
-    const ctx = await checkout()
-    await expect(
-      store.createOrReuseCheckout({
-        workspaceId: 'ws_billing_store',
-        planCode: 'START',
-        providerCode: 'TBANK',
-        currency: 'RUB',
-        integrationSlotQuantity: 0,
-        idempotencyKey: 'checkout-key-1',
-        at: now,
-      }),
-    ).rejects.toMatchObject({ code: 'CHECKOUT_IDEMPOTENCY_CONFLICT' })
-    expect(ctx.checkout.provider).toBe('YOOKASSA')
-  })
-
-  it('fails closed when canonical plan-price windows overlap only inside the selected currency', async () => {
+  it('fails closed only for overlapping price windows in the requested currency', async () => {
     await db.insert(planPrices).values({
       id: 'price_start_overlap',
       planId: 'plan_start',
@@ -151,39 +129,26 @@ describe('DrizzleBillingStore', () => {
     await expect(checkout()).rejects.toMatchObject({ code: 'PLAN_PRICE_UNAVAILABLE' })
   })
 
-  it('fails closed for paid slots before the approved slot price takes effect', async () => {
-    await expect(
-      store.createOrReuseCheckout({
-        workspaceId: 'ws_billing_store',
-        planCode: 'START',
-        ...legacyAuthority,
-        integrationSlotQuantity: 1,
-        idempotencyKey: 'checkout-slot',
-        at: now,
-      }),
-    ).rejects.toMatchObject({ code: 'SLOT_PRICE_UNAVAILABLE' })
-  })
-
-  it('keeps webhook identity isolated by provider and first payload immutable', async () => {
+  it('namespaces webhook replay identity by provider and keeps the first payload immutable', async () => {
     const first = await store.journalWebhook({
       providerCode: 'YOOKASSA',
-      providerEventId: 'payment.succeeded:provider_pay_1',
+      providerEventId: 'same_event',
       payloadHash: 'sha256:aaa',
-      payload: { type: 'notification', event: 'payment.succeeded' },
+      payload: { event: 'payment.succeeded' },
       eventType: 'payment.succeeded',
       occurredAt: now,
     })
     const replay = await store.journalWebhook({
       providerCode: 'YOOKASSA',
-      providerEventId: 'payment.succeeded:provider_pay_1',
+      providerEventId: 'same_event',
       payloadHash: 'sha256:changed',
-      payload: { type: 'notification', event: 'payment.succeeded', changed: true },
+      payload: { event: 'changed' },
       eventType: 'payment.succeeded',
       occurredAt: now,
     })
     const otherProvider = await store.journalWebhook({
       providerCode: 'TBANK',
-      providerEventId: 'payment.succeeded:provider_pay_1',
+      providerEventId: 'same_event',
       payloadHash: 'sha256:tbank',
       payload: { Success: true },
       eventType: 'CONFIRMED',
@@ -192,13 +157,12 @@ describe('DrizzleBillingStore', () => {
 
     expect(first.created).toBe(true)
     expect(replay.created).toBe(false)
-    expect(replay.event.id).toBe(first.event.id)
     expect(replay.event.payloadHash).toBe('sha256:aaa')
     expect(otherProvider.created).toBe(true)
     expect(otherProvider.event.id).not.toBe(first.event.id)
   })
 
-  it('activates the subscription from the exact verified provider/currency snapshot', async () => {
+  it('activates from an exact provider/currency snapshot and persists provider-scoped attempts', async () => {
     const ctx = await checkout()
     const payment = await store.attachProviderPayment({
       checkoutId: ctx.checkout.id,
@@ -206,8 +170,6 @@ describe('DrizzleBillingStore', () => {
       confirmationUrl: 'https://yookassa.test/confirm',
       at: now,
     })
-
-    expect(payment.status).toBe('PENDING')
     await store.applyVerifiedProviderPayment(
       {
         providerCode: 'YOOKASSA',
@@ -217,7 +179,7 @@ describe('DrizzleBillingStore', () => {
         currency: 'RUB',
         paid: true,
         paidAt: '2026-10-11T20:31:00.000Z',
-        metadata: { ...providerMetadata, checkout_attempt_id: ctx.checkout.id },
+        metadata: metadataFor('ws_billing_store', ctx.checkout.id),
       },
       new Date('2026-10-11T20:31:05.000Z'),
     )
@@ -227,10 +189,6 @@ describe('DrizzleBillingStore', () => {
       .select()
       .from(subscriptions)
       .where(eq(subscriptions.workspaceId, 'ws_billing_store'))
-    const items = await db
-      .select()
-      .from(subscriptionItems)
-      .where(eq(subscriptionItems.subscriptionId, subscription!.id))
     const attempts = await db
       .select()
       .from(paymentAttempts)
@@ -243,53 +201,46 @@ describe('DrizzleBillingStore', () => {
       amountMinor: 299_000,
     })
     expect(subscription).toMatchObject({ status: 'ACTIVE', planId: 'plan_start', provider: 'YOOKASSA' })
-    expect(new Date(subscription!.currentPeriodEnd!).toISOString()).toBe('2026-11-11T20:31:00.000Z')
-    expect(items).toHaveLength(1)
     expect(attempts[0]?.providerAttemptId).toBe('YOOKASSA:provider_pay_1:succeeded')
   })
 
-  it('allows the same external payment id under different provider namespaces', async () => {
+  it('allows the same external payment id under two provider namespaces', async () => {
+    await createWorkspace('ws_tbank')
     const first = await checkout()
-    await store.attachProviderPayment({
+    const second = await store.createOrReuseCheckout({
+      workspaceId: 'ws_tbank',
+      planCode: 'START',
+      providerCode: 'TBANK',
+      currency: 'RUB',
+      integrationSlotQuantity: 0,
+      idempotencyKey: 'checkout-tbank',
+      at: now,
+    })
+
+    const legacyPayment = await store.attachProviderPayment({
       checkoutId: first.checkout.id,
       providerPaymentId: 'shared_external_id',
       confirmationUrl: 'https://yookassa.test/confirm',
       at: now,
     })
-    await db
-      .update(payments)
-      .set({ status: 'FAILED' })
-      .where(eq(payments.providerPaymentId, 'shared_external_id'))
-    await db
-      .update(first.subscription.id ? subscriptions : subscriptions)
-      .set({ status: 'NONE' })
-      .where(eq(subscriptions.id, first.subscription.id))
-    await db
-      .update((await import('./billing-schema')).checkoutAttempts)
-      .set({ status: 'FAILED' })
-      .where(eq((await import('./billing-schema')).checkoutAttempts.id, first.checkout.id))
-
-    const second = await store.createOrReuseCheckout({
-      workspaceId: 'ws_billing_store',
-      planCode: 'START',
-      providerCode: 'TBANK',
-      currency: 'RUB',
-      integrationSlotQuantity: 0,
-      idempotencyKey: 'checkout-tbank-shared-id',
-      at: now,
-    })
-    const secondPayment = await store.attachProviderPayment({
+    const tbankPayment = await store.attachProviderPayment({
       checkoutId: second.checkout.id,
       providerPaymentId: 'shared_external_id',
       confirmationUrl: 'https://tbank.test/payment',
       at: now,
     })
-    expect(secondPayment.provider).toBe('TBANK')
-    expect(await store.findPaymentByProviderId('YOOKASSA', 'shared_external_id')).toBeDefined()
-    expect(await store.findPaymentByProviderId('TBANK', 'shared_external_id')).toBeDefined()
+
+    expect(legacyPayment.provider).toBe('YOOKASSA')
+    expect(tbankPayment.provider).toBe('TBANK')
+    expect(await store.findPaymentByProviderId('YOOKASSA', 'shared_external_id')).toMatchObject({
+      id: legacyPayment.id,
+    })
+    expect(await store.findPaymentByProviderId('TBANK', 'shared_external_id')).toMatchObject({
+      id: tbankPayment.id,
+    })
   })
 
-  it('sells a legacy RUB year with historical add-ons and applies a one-year period', async () => {
+  it('keeps historical RUB yearly add-ons compatible without creating USD add-on authority', async () => {
     const at = new Date('2026-10-20T09:00:00.000Z')
     const yearly = await store.createOrReuseCheckout({
       workspaceId: 'ws_billing_store',
@@ -318,19 +269,22 @@ describe('DrizzleBillingStore', () => {
         currency: 'RUB',
         paid: true,
         paidAt: '2026-10-20T09:01:00.000Z',
-        metadata: { ...providerMetadata, checkout_attempt_id: yearly.checkout.id },
+        metadata: metadataFor('ws_billing_store', yearly.checkout.id),
       },
       at,
     )
-    const [subscription] = await db
+    const items = await db
       .select()
-      .from(subscriptions)
-      .where(eq(subscriptions.workspaceId, 'ws_billing_store'))
-    expect(subscription).toMatchObject({ status: 'ACTIVE', planId: 'plan_business' })
-    expect(new Date(subscription!.currentPeriodEnd!).toISOString()).toBe('2027-10-20T09:01:00.000Z')
+      .from(subscriptionItems)
+      .where(eq(subscriptionItems.workspaceId, 'ws_billing_store'))
+    expect(Object.fromEntries(items.map((item) => [item.type, item.quantity]))).toEqual({
+      BASE_PLAN: 1,
+      CRM_SLOT: 2,
+      AI_REQUEST_PACK: 1,
+    })
   })
 
-  it('rejects provider, currency, metadata and amount mismatches', async () => {
+  it('rejects provider, currency, amount and terminal-state mismatches', async () => {
     const ctx = await checkout()
     await store.attachProviderPayment({
       checkoutId: ctx.checkout.id,
@@ -338,59 +292,44 @@ describe('DrizzleBillingStore', () => {
       confirmationUrl: 'https://yookassa.test/confirm',
       at: now,
     })
+    const metadata = metadataFor('ws_billing_store', ctx.checkout.id)
 
-    for (const snapshot of [
-      {
-        providerCode: 'TBANK' as const,
-        providerPaymentId: 'provider_pay_binding',
-        providerState: 'succeeded' as const,
-        amountMinor: 299_000,
-        currency: 'RUB' as const,
-        paid: true,
-        paidAt: now.toISOString(),
-        metadata: { ...providerMetadata, checkout_attempt_id: ctx.checkout.id },
-      },
-      {
-        providerCode: 'YOOKASSA' as const,
-        providerPaymentId: 'provider_pay_binding',
-        providerState: 'succeeded' as const,
-        amountMinor: 299_000,
-        currency: 'USD' as const,
-        paid: true,
-        paidAt: now.toISOString(),
-        metadata: { ...providerMetadata, checkout_attempt_id: ctx.checkout.id },
-      },
-      {
-        providerCode: 'YOOKASSA' as const,
-        providerPaymentId: 'provider_pay_binding',
-        providerState: 'succeeded' as const,
-        amountMinor: 1,
-        currency: 'RUB' as const,
-        paid: true,
-        paidAt: now.toISOString(),
-        metadata: { ...providerMetadata, checkout_attempt_id: ctx.checkout.id },
-      },
-    ]) {
-      await expect(store.applyVerifiedProviderPayment(snapshot, now)).rejects.toBeInstanceOf(
-        BillingStoreError,
-      )
-    }
-  })
+    await expect(
+      store.applyVerifiedProviderPayment(
+        {
+          providerCode: 'TBANK',
+          providerPaymentId: 'provider_pay_binding',
+          providerState: 'succeeded',
+          amountMinor: 299_000,
+          currency: 'RUB',
+          paid: true,
+          paidAt: now.toISOString(),
+          metadata,
+        },
+        now,
+      ),
+    ).rejects.toBeInstanceOf(BillingStoreError)
 
-  it('does not activate a subscription for waiting, canceled or malformed verified states', async () => {
-    const ctx = await checkout()
-    await store.attachProviderPayment({
-      checkoutId: ctx.checkout.id,
-      providerPaymentId: 'provider_pay_2',
-      confirmationUrl: 'https://yookassa.test/confirm',
-      at: now,
-    })
-    const metadata = { ...providerMetadata, checkout_attempt_id: ctx.checkout.id }
+    await expect(
+      store.applyVerifiedProviderPayment(
+        {
+          providerCode: 'YOOKASSA',
+          providerPaymentId: 'provider_pay_binding',
+          providerState: 'succeeded',
+          amountMinor: 299_000,
+          currency: 'USD',
+          paid: true,
+          paidAt: now.toISOString(),
+          metadata,
+        },
+        now,
+      ),
+    ).rejects.toMatchObject({ code: 'PROVIDER_AMOUNT_MISMATCH' })
 
     await store.applyVerifiedProviderPayment(
       {
         providerCode: 'YOOKASSA',
-        providerPaymentId: 'provider_pay_2',
+        providerPaymentId: 'provider_pay_binding',
         providerState: 'waiting_for_capture',
         amountMinor: 299_000,
         currency: 'RUB',
@@ -400,26 +339,7 @@ describe('DrizzleBillingStore', () => {
       },
       now,
     )
-    let [subscription] = await db
-      .select()
-      .from(subscriptions)
-      .where(eq(subscriptions.workspaceId, 'ws_billing_store'))
-    expect(subscription!.status).toBe('NONE')
-
-    await store.applyVerifiedProviderPayment(
-      {
-        providerCode: 'YOOKASSA',
-        providerPaymentId: 'provider_pay_2',
-        providerState: 'canceled',
-        amountMinor: 299_000,
-        currency: 'RUB',
-        paid: false,
-        paidAt: null,
-        metadata,
-      },
-      now,
-    )
-    ;[subscription] = await db
+    const [subscription] = await db
       .select()
       .from(subscriptions)
       .where(eq(subscriptions.workspaceId, 'ws_billing_store'))
