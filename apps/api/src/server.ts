@@ -10,6 +10,7 @@ import {
   SmtpPasswordResetMailer,
 } from './password-reset-email'
 import { registerPasswordResetRoutes } from './password-reset'
+import { loadRevenueControlPaymentProviderConfig } from './revenue-control-payment-config'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
 import { startTelegramPolling } from './telegram-polling'
@@ -26,11 +27,18 @@ let passwordResetMailer: PasswordResetMailer | undefined
 
 if (config.mode === 'production') {
   const yookassa = loadYooKassaConfig(process.env)
+  const revenuePayments = loadRevenueControlPaymentProviderConfig(process.env)
   const ctx = await bootstrapProductionApi(config.production, {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
     ...(config.telegram ? { telegram: config.telegram } : {}),
     ...(config.oauth ? { oauth: config.oauth } : {}),
+    // YooKassa is historical-only. Presence here keeps old webhook/reconciliation data readable;
+    // bootstrapProductionApi explicitly disables its legacy checkout route.
     ...(yookassa ? { yookassa } : {}),
+    ...(revenuePayments.tbank ? { tbank: revenuePayments.tbank } : {}),
+    ...(revenuePayments.cloudPayments
+      ? { cloudPayments: revenuePayments.cloudPayments }
+      : {}),
   })
   app = ctx.app
   auth = ctx.auth
@@ -131,7 +139,6 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
       const api = app
       stopPolling = startTelegramPolling({
         config: telegram,
-        // Same route, same secret check, same handlers as a webhook delivery.
         dispatch: async (update, secret) => {
           await api.request('/v1/telegram/webhook', {
             method: 'POST',
