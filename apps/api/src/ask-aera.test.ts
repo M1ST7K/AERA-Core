@@ -161,14 +161,14 @@ describe('Ask Aera HTTP route', () => {
     expect(meter.consumeCalls).toBe(0)
   })
 
-  it('requires FULL product access before spending quota', async () => {
+  it('allows no-card free product access and spends quota once', async () => {
     const { app, meter, workspaceId } = await setup({ active: false })
     const response = await ask(app, workspaceId, { message: 'выручка за неделю' })
-    const body = (await response.json()) as { error: { code: string } }
+    const body = (await response.json()) as { recognized: boolean; kind: string }
 
-    expect(response.status).toBe(403)
-    expect(body.error.code).toBe('PRODUCT_ACCESS_BLOCKED')
-    expect(meter.consumeCalls).toBe(0)
+    expect(response.status).toBe(200)
+    expect(body).toMatchObject({ recognized: true, kind: 'metric' })
+    expect(meter.consumeCalls).toBe(1)
   })
 
   it('validates message and locale at the HTTP boundary', async () => {
