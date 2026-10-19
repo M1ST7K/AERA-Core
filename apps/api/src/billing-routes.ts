@@ -28,6 +28,8 @@ export type BillingRouteDeps = {
   store: TenantStore
   billing?: BillingPaymentService
   lifecycle?: BillingLifecycleStore
+  /** Historical compatibility only. Production Revenue Control sets this false. */
+  allowLegacyCheckout?: boolean
   now?: () => Date
 }
 
@@ -76,6 +78,8 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
 
   app.post('/workspaces/:workspaceId/billing/checkout', async (c) => {
     await requireBillingManager(c)
+    if (deps.allowLegacyCheckout === false)
+      throw new HttpError(410, 'LEGACY_CHECKOUT_DISABLED', 'errors.billing.legacyCheckoutDisabled')
     if (!deps.billing)
       throw new HttpError(503, 'BILLING_PROVIDER_UNAVAILABLE', 'errors.billing.unavailable')
 
@@ -155,8 +159,8 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
     }
   })
 
-  // Public provider callback. It deliberately does not trust a browser session or return URL.
-  // Commercial mutation occurs only after durable journaling and an authenticated provider GET.
+  // Historical provider callback. This remains available for old YooKassa transactions even when
+  // new YooKassa checkout creation is disabled.
   app.post('/billing/yookassa/webhook', async (c) => {
     if (!deps.billing)
       throw new HttpError(503, 'BILLING_PROVIDER_UNAVAILABLE', 'errors.billing.unavailable')
@@ -165,7 +169,6 @@ export function registerBillingRoutes(app: Hono<Env>, deps: BillingRouteDeps): v
       throw new HttpError(400, 'INVALID_PAYMENT_WEBHOOK', 'errors.billing.webhook')
     try {
       await deps.billing.handleWebhook(rawBody)
-      // YooKassa treats HTTP 200 as acknowledgement; body content is irrelevant.
       return c.body(null, 200)
     } catch (error) {
       billingError(error)
