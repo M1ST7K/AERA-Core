@@ -7,7 +7,8 @@ PUBLIC_HEALTH_URL=""
 WAIT_SECONDS="${AERA_DEPLOY_WAIT_SECONDS:-120}"
 LOCK_FILE="${AERA_DEPLOY_LOCK_FILE:-/tmp/aera-production-deploy.lock}"
 RUNTIME_ENV_FILE="${AERA_RUNTIME_ENV_FILE:-/home/aera-deploy/.config/aera/runtime.env}"
-RUNTIME_FILTERED_ENV_FILE=""
+RUNTIME_SHARED_ENV_FILE=""
+RUNTIME_API_ENV_FILE=""
 RUNTIME_COMPOSE_FILE=""
 
 fail() {
@@ -16,7 +17,8 @@ fail() {
 }
 
 cleanup_runtime_files() {
-  [[ -z "$RUNTIME_FILTERED_ENV_FILE" ]] || rm -f "$RUNTIME_FILTERED_ENV_FILE"
+  [[ -z "$RUNTIME_SHARED_ENV_FILE" ]] || rm -f "$RUNTIME_SHARED_ENV_FILE"
+  [[ -z "$RUNTIME_API_ENV_FILE" ]] || rm -f "$RUNTIME_API_ENV_FILE"
   [[ -z "$RUNTIME_COMPOSE_FILE" ]] || rm -f "$RUNTIME_COMPOSE_FILE"
 }
 trap cleanup_runtime_files EXIT
@@ -48,47 +50,73 @@ export AERA_BUILD_SHA="$sha"
 # Fail closed before any Docker mutation, migration or HTTP request.
 PUBLIC_HEALTH_URL="$(node "$ROOT/infra/isolation/isolation.mjs" "$ROOT")" || fail "dedicated infrastructure verification failed"
 
-prepare_runtime_oauth_env() {
+prepare_runtime_env() {
   [[ -f "$RUNTIME_ENV_FILE" ]] || {
-    printf 'deploy: runtime OAuth env not present; using base production env only\n'
+    printf 'deploy: runtime env not present; using base production env only\n'
     return 0
   }
-  [[ -r "$RUNTIME_ENV_FILE" ]] || fail "runtime OAuth env is not readable: $RUNTIME_ENV_FILE"
+  [[ -r "$RUNTIME_ENV_FILE" ]] || fail "runtime env is not readable: $RUNTIME_ENV_FILE"
   [[ "$(stat -c '%a' "$RUNTIME_ENV_FILE")" == "600" ]] ||
-    fail "runtime OAuth env must have mode 600: $RUNTIME_ENV_FILE"
+    fail "runtime env must have mode 600: $RUNTIME_ENV_FILE"
 
-  local keys=(
+  local shared_keys=(
     AERA_OAUTH_STATE_SECRET
     GOOGLE_ANALYTICS_CLIENT_ID
     GOOGLE_ANALYTICS_CLIENT_SECRET
     GOOGLE_ANALYTICS_REDIRECT_URI
   )
-  local key count
-  for key in "${keys[@]}"; do
+  local api_keys=(
+    CLOUDRU_API_KEY
+    AERA_LLM_FAST_MODEL
+    AERA_LLM_QUALITY_MODEL
+  )
+  local key count cloudru_count model_count
+
+  for key in "${shared_keys[@]}"; do
     count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"
-    [[ "$count" == "1" ]] || fail "runtime OAuth env must contain exactly one $key"
+    [[ "$count" == "1" ]] || fail "runtime env must contain exactly one $key"
   done
 
-  RUNTIME_FILTERED_ENV_FILE="$(mktemp /tmp/aera-runtime-oauth.XXXXXX.env)"
-  chmod 600 "$RUNTIME_FILTERED_ENV_FILE"
-  for key in "${keys[@]}"; do
-    grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_FILTERED_ENV_FILE"
+  for key in "${api_keys[@]}"; do
+    count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"
+    [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"
+  done
+  cloudru_count="$(grep -c '^CLOUDRU_API_KEY=' "$RUNTIME_ENV_FILE" || true)"
+  model_count="$(( $(grep -c '^AERA_LLM_FAST_MODEL=' "$RUNTIME_ENV_FILE" || true) + $(grep -c '^AERA_LLM_QUALITY_MODEL=' "$RUNTIME_ENV_FILE" || true) ))"
+  if [[ "$model_count" -gt 0 && "$cloudru_count" != "1" ]]; then
+    fail "runtime model overrides require CLOUDRU_API_KEY"
+  fi
+
+  RUNTIME_SHARED_ENV_FILE="$(mktemp /tmp/aera-runtime-shared.XXXXXX.env)"
+  chmod 600 "$RUNTIME_SHARED_ENV_FILE"
+  for key in "${shared_keys[@]}"; do
+    grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_SHARED_ENV_FILE"
   done
 
-  RUNTIME_COMPOSE_FILE="$(mktemp /tmp/aera-runtime-oauth.XXXXXX.yml)"
+  if [[ "$cloudru_count" == "1" ]]; then
+    RUNTIME_API_ENV_FILE="$(mktemp /tmp/aera-runtime-api.XXXXXX.env)"
+    chmod 600 "$RUNTIME_API_ENV_FILE"
+    for key in "${api_keys[@]}"; do
+      grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true
+    done
+  fi
+
+  RUNTIME_COMPOSE_FILE="$(mktemp /tmp/aera-runtime.XXXXXX.yml)"
   chmod 600 "$RUNTIME_COMPOSE_FILE"
-  cat >"$RUNTIME_COMPOSE_FILE" <<EOF
-services:
-  api:
-    env_file:
-      - $RUNTIME_FILTERED_ENV_FILE
-  worker:
-    env_file:
-      - $RUNTIME_FILTERED_ENV_FILE
-EOF
-  printf 'deploy: runtime OAuth env enabled from %s\n' "$RUNTIME_ENV_FILE"
+  {
+    printf 'services:\n'
+    printf '  api:\n'
+    printf '    env_file:\n'
+    printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"
+    [[ -z "$RUNTIME_API_ENV_FILE" ]] || printf '      - %s\n' "$RUNTIME_API_ENV_FILE"
+    printf '  worker:\n'
+    printf '    env_file:\n'
+    printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"
+  } > "$RUNTIME_COMPOSE_FILE"
+  printf 'deploy: runtime env enabled from %s (Cloud.ru API secret: %s)\n' \
+    "$RUNTIME_ENV_FILE" "$([[ -n "$RUNTIME_API_ENV_FILE" ]] && printf enabled || printf disabled)"
 }
-prepare_runtime_oauth_env
+prepare_runtime_env
 
 # Pin every call to the local daemon; never inherit a remote Docker context.
 docker() { command docker --host unix:///var/run/docker.sock "$@"; }
