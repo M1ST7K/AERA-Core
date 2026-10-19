@@ -182,12 +182,11 @@ describe('no-card free product access', () => {
     expect((await get('/dashboard')).status).toBe(200)
   })
 
-  it('does not use commercial state to admit unauthenticated webhook data', async () => {
+  it('keeps webhook authentication independent from free or paid commercial access', async () => {
     const response = await api.app.request(
       `/v1/webhooks/${DEMO_WORKSPACE_ID}/${DEMO_CONNECTIONS.crm}`,
       { method: 'POST', body: '{}' },
     )
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ accepted: 0, duplicates: 0 })
+    expect(response.status).toBe(401)
   })
 })
