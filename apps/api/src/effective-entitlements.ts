@@ -3,7 +3,6 @@ import type { AskAeraLocale, AskAeraResponseDto } from '@aera/contracts/ask-aera
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 import type { WorkspaceSubscriptionDto } from '@aera/contracts/subscription'
 import {
-  isWorkspaceFrozen,
   resolveEffectiveAccess,
   workspaceRoleHasPermission,
   type AiRequestMeter,
@@ -20,9 +19,10 @@ export type EffectiveEntitlementRouteDeps = {
   auth: AuthService
   store: TenantStore
   billing?: BillingReader
+  /** Historical compatibility only; TrialGrant no longer participates in access decisions. */
   onboarding?: OnboardingReader
   aiRequests?: AiRequestMeter
-  /** Whether checkout has a payment provider behind it. */
+  /** Legacy UI signal only. It must never be used as Revenue Control checkout authority. */
   paymentsEnabled?: boolean
   now?: () => Date
 }
@@ -33,12 +33,7 @@ type SubscriptionOverviewReader = BillingReader & {
   ) => Promise<WorkspaceSubscriptionDto['subscription']>
 }
 
-/**
- * Register the dedicated server-owned commercial/trial access projection.
- *
- * Workspace/session authority is resolved before billing or TrialGrant state is read so foreign,
- * inactive and suspended tenants fail closed without leaking commercial state.
- */
+/** Register the server-owned paid + no-card free access projection. */
 export function registerEffectiveEntitlementRoutes(
   app: Hono<Env>,
   deps: EffectiveEntitlementRouteDeps,
@@ -66,28 +61,18 @@ export function registerEffectiveEntitlementRoutes(
   app.get('/workspaces/:workspaceId/entitlements', async (c) => {
     const { workspace } = await requireWorkspaceRead(c)
     const workspaceId = workspace.id
-    if (!deps.billing || !deps.onboarding)
+    if (!deps.billing)
       throw new HttpError(503, 'ENTITLEMENTS_UNAVAILABLE', 'errors.entitlementsUnavailable')
 
-    const [subscription, trialGrant] = await Promise.all([
-      deps.billing.getSubscriptionAccess(workspaceId),
-      deps.onboarding.getTrialGrantForWorkspace(workspaceId),
-    ])
-
+    const subscription = await deps.billing.getSubscriptionAccess(workspaceId)
     const effectiveAccess = resolveEffectiveAccess({
       ...(subscription ? { subscription } : {}),
-      ...(trialGrant ? { trialGrant } : {}),
       now: now(),
     })
-    const onboarding = await deps.onboarding.getWorkspaceOnboarding(workspaceId)
     return c.json<WorkspaceEntitlementsDto>({
       workspaceId,
       effectiveAccess,
-      frozen: isWorkspaceFrozen({
-        access: effectiveAccess,
-        onboardingStage: onboarding?.stage ?? null,
-        trialGranted: trialGrant !== undefined,
-      }),
+      frozen: false,
     })
   })
 
@@ -110,7 +95,6 @@ export function registerEffectiveEntitlementRoutes(
     const { repo, workspace } = await requireWorkspaceRead(c)
     await requireProductAccess(workspace.id, 'write', {
       billing: deps.billing,
-      onboarding: deps.onboarding,
       now,
     })
     if (!deps.aiRequests)
