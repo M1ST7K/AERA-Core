@@ -8,6 +8,8 @@ import {
   type ScryptParams,
   type VerificationMailer,
 } from '@aera/auth'
+import type { RevenueControlCheckoutDto } from '@aera/contracts/revenue-control'
+import { revenueControlCheckoutDto } from '@aera/contracts/revenue-control'
 import {
   createPostgresDb,
   DrizzleAuthStore,
@@ -100,6 +102,8 @@ export type BootstrapOptions = {
   aiRequests?: AiRequestMeter
   /** Test/local seam. Production constructs payment billing from PostgreSQL + YooKassa config. */
   billing?: BillingPaymentService
+  /** Authoritative Revenue Control checkout projection; omitted means fail closed. */
+  checkout?: RevenueControlCheckoutDto | null
   /** Test/local seam. Production always constructs lifecycle authority from PostgreSQL. */
   billingLifecycle?: BillingLifecycleStore
   verificationMailer?: VerificationMailer
@@ -232,6 +236,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.billingReader ? { billing: options.billingReader } : {}),
     ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
     ...(options.aiRequests ? { aiRequests: options.aiRequests } : {}),
+    checkout: options.checkout ?? null,
     paymentsEnabled: options.billing !== undefined,
   })
   registerBillingRoutes(app, {
@@ -297,6 +302,8 @@ export async function bootstrapProductionApi(
     telegram?: TelegramRuntimeConfig
     oauth?: OAuthRuntimeConfig
     yookassa?: YooKassaConfig
+    /** Server-composed Revenue Control checkout. Omitted until a supported provider is ready. */
+    checkout?: RevenueControlCheckoutDto | null
     verificationMailer?: VerificationMailer
     loginAlertTransport?: LoginAlertTransport
     onboardingReader?: OnboardingReader
@@ -430,12 +437,19 @@ export async function bootstrapProductionApi(
     onboarding: onboardingReader,
     now,
   })
+  const checkout =
+    options.checkout ??
+    revenueControlCheckoutDto({
+      provider: options.yookassa ? 'YOOKASSA' : 'NONE',
+      providerReady: false,
+    })
   registerEffectiveEntitlementRoutes(app, {
     auth,
     store: runtime.store,
     billing: billingReader,
     onboarding: onboardingReader,
     aiRequests,
+    checkout,
     paymentsEnabled: options.yookassa !== undefined,
     now,
   })
