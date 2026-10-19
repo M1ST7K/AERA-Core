@@ -2,6 +2,7 @@ import type { AskAeraLocale, AskAeraResponseDto, AskAeraSourceDto } from '@aera/
 import type { AiRequestMeter, AiRequestUsage } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace } from '@aera/semantic-layer'
+import { gigaChatConfigFromEnv, improveWithGigaChat } from './gigachat'
 import {
   aiLimitReached,
   answerChanges,
@@ -48,6 +49,17 @@ function sourceDtos(
       displayName: connection.displayName,
       status: connection.health.status,
     }))
+}
+
+async function aiAnswer(message: string, factualAnswer: string, locale: AskAeraLocale): Promise<string> {
+  const config = gigaChatConfigFromEnv(process.env)
+  if (!config) return factualAnswer
+  try {
+    return await improveWithGigaChat({ question: message, factualAnswer, locale, config })
+  } catch (error) {
+    console.error('[gigachat] Ask AERA fallback:', error instanceof Error ? error.message : error)
+    return factualAnswer
+  }
 }
 
 export async function answerWorkspaceQuestion(input: {
@@ -110,6 +122,8 @@ export async function answerWorkspaceQuestion(input: {
     intent.kind === 'changes'
       ? answerChanges(analysis, days, input.locale)
       : answerMetric(analysis, intent, days, input.locale)
+  const factualAnswer = telegramHtmlToPlainText(telegramHtml)
+  const answer = await aiAnswer(input.message, factualAnswer, input.locale)
 
   return {
     state: 'answered',
@@ -118,7 +132,7 @@ export async function answerWorkspaceQuestion(input: {
       workspaceId: input.repo.workspaceId,
       recognized: true,
       kind: intent.kind,
-      answer: telegramHtmlToPlainText(telegramHtml),
+      answer,
       periodDays: days,
       sources: sourceDtos(analysis.connections),
       aiRequests: quota.usage,
