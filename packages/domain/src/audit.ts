@@ -12,6 +12,8 @@ export const AUDIT_ACTIONS = [
   'role_changed',
   'workspace_changed',
   'reprocess_requested',
+  'first_revenue_brief_generated',
+  'first_revenue_brief_viewed',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 
