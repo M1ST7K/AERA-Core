@@ -12,7 +12,7 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
-import { BILLING_PERIODS } from '@aera/domain'
+import { BILLING_CURRENCIES, BILLING_PERIODS } from '@aera/domain'
 import { workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -55,7 +55,12 @@ export const paymentWebhookEventStatus = pgEnum('payment_webhook_event_status', 
   'PROCESSED',
   'FAILED',
 ])
-export const paymentProvider = pgEnum('payment_provider', ['YOOKASSA'])
+/** Concrete provider identity is persisted at the billing boundary, never in generic domain. */
+export const paymentProvider = pgEnum('payment_provider', [
+  'YOOKASSA',
+  'TBANK',
+  'CLOUDPAYMENTS',
+])
 
 export const plans = pgTable(
   'plans',
@@ -80,7 +85,7 @@ export const planPrices = pgTable(
     planId: text('plan_id')
       .notNull()
       .references(() => plans.id, { onDelete: 'restrict' }),
-    currency: text('currency').notNull().default('RUB'),
+    currency: text('currency', { enum: BILLING_CURRENCIES }).notNull().default('RUB'),
     amountMinor: integer('amount_minor').notNull(),
     billingPeriod: text('billing_period', { enum: BILLING_PERIODS }).notNull().default('MONTH'),
     activeFrom: tstz('active_from').notNull(),
@@ -88,10 +93,20 @@ export const planPrices = pgTable(
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex('plan_prices_version_uq').on(table.planId, table.billingPeriod, table.activeFrom),
-    index('plan_prices_lookup_idx').on(table.planId, table.billingPeriod, table.activeFrom),
+    uniqueIndex('plan_prices_version_uq').on(
+      table.planId,
+      table.currency,
+      table.billingPeriod,
+      table.activeFrom,
+    ),
+    index('plan_prices_lookup_idx').on(
+      table.planId,
+      table.currency,
+      table.billingPeriod,
+      table.activeFrom,
+    ),
     check('plan_prices_billing_period_check', sql`${table.billingPeriod} in ('MONTH', 'YEAR')`),
-    check('plan_prices_currency_check', sql`${table.currency} = 'RUB'`),
+    check('plan_prices_currency_check', sql`${table.currency} in ('RUB', 'USD')`),
     check('plan_prices_amount_check', sql`${table.amountMinor} > 0`),
     check(
       'plan_prices_interval_check',
@@ -109,7 +124,7 @@ export const integrationSlotPrices = pgTable(
   {
     id: text('id').primaryKey(),
     unitSlots: integer('unit_slots').notNull().default(1),
-    currency: text('currency').notNull().default('RUB'),
+    currency: text('currency', { enum: BILLING_CURRENCIES }).notNull().default('RUB'),
     amountMinor: integer('amount_minor').notNull(),
     billingPeriod: text('billing_period', { enum: BILLING_PERIODS }).notNull().default('MONTH'),
     activeFrom: tstz('active_from').notNull(),
@@ -119,11 +134,13 @@ export const integrationSlotPrices = pgTable(
   (table) => [
     uniqueIndex('integration_slot_prices_version_uq').on(
       table.unitSlots,
+      table.currency,
       table.billingPeriod,
       table.activeFrom,
     ),
     index('integration_slot_prices_lookup_idx').on(
       table.unitSlots,
+      table.currency,
       table.billingPeriod,
       table.activeFrom,
     ),
@@ -132,7 +149,7 @@ export const integrationSlotPrices = pgTable(
       'integration_slot_prices_billing_period_check',
       sql`${table.billingPeriod} in ('MONTH', 'YEAR')`,
     ),
-    check('integration_slot_prices_currency_check', sql`${table.currency} = 'RUB'`),
+    check('integration_slot_prices_currency_check', sql`${table.currency} in ('RUB', 'USD')`),
     check('integration_slot_prices_amount_check', sql`${table.amountMinor} > 0`),
     check(
       'integration_slot_prices_interval_check',
@@ -141,13 +158,13 @@ export const integrationSlotPrices = pgTable(
   ],
 )
 
-/** Versioned price for one pack of +500 monthly AI requests; quantity lives on items/checkouts. */
+/** Historical versioned price for one pack of +500 monthly AI requests. */
 export const aiRequestPackPrices = pgTable(
   'ai_request_pack_prices',
   {
     id: text('id').primaryKey(),
     unitRequests: integer('unit_requests').notNull().default(500),
-    currency: text('currency').notNull().default('RUB'),
+    currency: text('currency', { enum: BILLING_CURRENCIES }).notNull().default('RUB'),
     amountMinor: integer('amount_minor').notNull(),
     billingPeriod: text('billing_period', { enum: BILLING_PERIODS }).notNull().default('MONTH'),
     activeFrom: tstz('active_from').notNull(),
@@ -157,6 +174,13 @@ export const aiRequestPackPrices = pgTable(
   (table) => [
     uniqueIndex('ai_request_pack_prices_version_uq').on(
       table.unitRequests,
+      table.currency,
+      table.billingPeriod,
+      table.activeFrom,
+    ),
+    index('ai_request_pack_prices_lookup_idx').on(
+      table.unitRequests,
+      table.currency,
       table.billingPeriod,
       table.activeFrom,
     ),
@@ -165,7 +189,7 @@ export const aiRequestPackPrices = pgTable(
       'ai_request_pack_prices_billing_period_check',
       sql`${table.billingPeriod} in ('MONTH', 'YEAR')`,
     ),
-    check('ai_request_pack_prices_currency_check', sql`${table.currency} = 'RUB'`),
+    check('ai_request_pack_prices_currency_check', sql`${table.currency} in ('RUB', 'USD')`),
     check('ai_request_pack_prices_amount_check', sql`${table.amountMinor} > 0`),
     check(
       'ai_request_pack_prices_interval_check',
@@ -279,7 +303,7 @@ export const checkoutAttempts = pgTable(
     ),
     aiRequestPackQuantity: integer('ai_request_pack_quantity').notNull().default(0),
     amountMinor: integer('amount_minor').notNull(),
-    currency: text('currency').notNull().default('RUB'),
+    currency: text('currency', { enum: BILLING_CURRENCIES }).notNull().default('RUB'),
     providerCheckoutId: text('provider_checkout_id'),
     providerConfirmationUrl: text('provider_confirmation_url'),
     createdAt: tstz('created_at').notNull().defaultNow(),
@@ -308,7 +332,7 @@ export const checkoutAttempts = pgTable(
       sql`(${table.aiRequestPackQuantity} = 0 and ${table.aiRequestPackPriceId} is null) or (${table.aiRequestPackQuantity} between 1 and 999 and ${table.aiRequestPackPriceId} is not null)`,
     ),
     check('checkout_attempts_amount_check', sql`${table.amountMinor} > 0`),
-    check('checkout_attempts_currency_check', sql`${table.currency} = 'RUB'`),
+    check('checkout_attempts_currency_check', sql`${table.currency} in ('RUB', 'USD')`),
   ],
 )
 
@@ -329,7 +353,7 @@ export const payments = pgTable(
     providerPaymentId: text('provider_payment_id').notNull(),
     status: paymentStatus('status').notNull(),
     amountMinor: integer('amount_minor').notNull(),
-    currency: text('currency').notNull().default('RUB'),
+    currency: text('currency', { enum: BILLING_CURRENCIES }).notNull().default('RUB'),
     refundedAmountMinor: integer('refunded_amount_minor').notNull().default(0),
     paidAt: tstz('paid_at'),
     createdAt: tstz('created_at').notNull().defaultNow(),
@@ -339,7 +363,7 @@ export const payments = pgTable(
     uniqueIndex('payments_provider_payment_uq').on(table.provider, table.providerPaymentId),
     index('payments_workspace_created_idx').on(table.workspaceId, table.createdAt),
     check('payments_amount_check', sql`${table.amountMinor} > 0`),
-    check('payments_currency_check', sql`${table.currency} = 'RUB'`),
+    check('payments_currency_check', sql`${table.currency} in ('RUB', 'USD')`),
     check(
       'payments_refund_check',
       sql`${table.refundedAmountMinor} >= 0 and ${table.refundedAmountMinor} <= ${table.amountMinor}`,

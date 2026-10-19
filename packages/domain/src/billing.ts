@@ -4,11 +4,18 @@ export type PlanCode = (typeof PLAN_CODES)[number]
 export const BILLING_PERIODS = ['MONTH', 'YEAR'] as const
 export type BillingPeriod = (typeof BILLING_PERIODS)[number]
 
+export const BILLING_CURRENCIES = ['RUB', 'USD'] as const
+export type BillingCurrency = (typeof BILLING_CURRENCIES)[number]
+
 /** Paying for a year at once takes this share off the 12 monthly prices. */
 export const YEARLY_DISCOUNT = 0.1
 
 export function isBillingPeriod(value: unknown): value is BillingPeriod {
   return BILLING_PERIODS.includes(value as BillingPeriod)
+}
+
+export function isBillingCurrency(value: unknown): value is BillingCurrency {
+  return BILLING_CURRENCIES.includes(value as BillingCurrency)
 }
 
 export const SUBSCRIPTION_STATUSES = [
@@ -49,8 +56,11 @@ export type PaymentAttemptStatus = (typeof PAYMENT_ATTEMPT_STATUSES)[number]
 export const PAYMENT_WEBHOOK_EVENT_STATUSES = ['RECEIVED', 'PROCESSED', 'FAILED'] as const
 export type PaymentWebhookEventStatus = (typeof PAYMENT_WEBHOOK_EVENT_STATUSES)[number]
 
-export const PAYMENT_PROVIDERS = ['YOOKASSA'] as const
-export type PaymentProviderCode = (typeof PAYMENT_PROVIDERS)[number]
+/**
+ * Opaque persistence/composition code. Concrete payment-provider names are intentionally absent
+ * from generic domain; connector/adaptor packages and public contracts own those literals.
+ */
+export type PaymentProviderCode = string
 
 export type Plan = {
   id: string
@@ -64,7 +74,7 @@ export type Plan = {
 export type PlanPrice = {
   id: string
   planId: string
-  currency: 'RUB'
+  currency: BillingCurrency
   amountMinor: number
   billingPeriod: BillingPeriod
   activeFrom: string
@@ -74,12 +84,12 @@ export type PlanPrice = {
 
 /**
  * Versioned price for one paid integration-capacity unit. The canonical unit is exactly one
- * integration; quantity lives on SubscriptionItem/CheckoutAttempt. No public amount is seeded
- * until the commercial slot price is explicitly approved.
+ * integration; quantity lives on SubscriptionItem/CheckoutAttempt. Currency support does not seed
+ * an unapproved USD add-on price.
  */
 export type IntegrationSlotPrice = {
   id: string
-  currency: 'RUB'
+  currency: BillingCurrency
   amountMinor: number
   billingPeriod: BillingPeriod
   unitSlots: 1
@@ -88,10 +98,10 @@ export type IntegrationSlotPrice = {
   createdAt: string
 }
 
-/** Versioned price for one pack of extra monthly AI requests ({@link AI_REQUEST_PACK_SIZE}). */
+/** Historical versioned AI pack price. New Revenue Control checkout does not sell this add-on. */
 export type AiRequestPackPrice = {
   id: string
-  currency: 'RUB'
+  currency: BillingCurrency
   amountMinor: number
   billingPeriod: BillingPeriod
   unitRequests: typeof AI_REQUEST_PACK_SIZE
@@ -145,10 +155,10 @@ export type CheckoutAttempt = {
   /** Number of paid integration units selected for this checkout; zero means base-plan only. */
   integrationSlotQuantity: number
   aiRequestPackPriceId: string | null
-  /** Number of extra AI request packs selected for this checkout; zero means none. */
+  /** Historical number of extra AI request packs selected for this checkout. */
   aiRequestPackQuantity: number
   amountMinor: number
-  currency: 'RUB'
+  currency: BillingCurrency
   providerCheckoutId: string | null
   providerConfirmationUrl: string | null
   createdAt: string
@@ -164,7 +174,7 @@ export type Payment = {
   providerPaymentId: string
   status: PaymentStatus
   amountMinor: number
-  currency: 'RUB'
+  currency: BillingCurrency
   refundedAmountMinor: number
   paidAt: string | null
   createdAt: string
@@ -203,25 +213,68 @@ export const CANONICAL_MONTHLY_PLAN_PRICES_RUB = {
   PRO: 1_499_000,
 } as const satisfies Record<PlanCode, number>
 
-/** Approved monthly add-on prices (kopecks): one extra CRM, one pack of +500 AI requests. */
+export const CANONICAL_MONTHLY_PLAN_PRICES_USD = {
+  START: 4_900,
+  BUSINESS: 11_900,
+  PRO: 24_900,
+} as const satisfies Record<PlanCode, number>
+
+function yearlyFromMonthly(monthly: number): number {
+  return Math.round(monthly * 12 * (1 - YEARLY_DISCOUNT))
+}
+
+export const CANONICAL_YEARLY_PLAN_PRICES_RUB = {
+  START: yearlyFromMonthly(CANONICAL_MONTHLY_PLAN_PRICES_RUB.START),
+  BUSINESS: yearlyFromMonthly(CANONICAL_MONTHLY_PLAN_PRICES_RUB.BUSINESS),
+  PRO: yearlyFromMonthly(CANONICAL_MONTHLY_PLAN_PRICES_RUB.PRO),
+} as const satisfies Record<PlanCode, number>
+
+export const CANONICAL_YEARLY_PLAN_PRICES_USD = {
+  START: yearlyFromMonthly(CANONICAL_MONTHLY_PLAN_PRICES_USD.START),
+  BUSINESS: yearlyFromMonthly(CANONICAL_MONTHLY_PLAN_PRICES_USD.BUSINESS),
+  PRO: yearlyFromMonthly(CANONICAL_MONTHLY_PLAN_PRICES_USD.PRO),
+} as const satisfies Record<PlanCode, number>
+
+export function canonicalPlanPriceMinor(
+  plan: PlanCode,
+  currency: BillingCurrency,
+  period: BillingPeriod,
+): number {
+  if (currency === 'RUB')
+    return period === 'MONTH'
+      ? CANONICAL_MONTHLY_PLAN_PRICES_RUB[plan]
+      : CANONICAL_YEARLY_PLAN_PRICES_RUB[plan]
+  return period === 'MONTH'
+    ? CANONICAL_MONTHLY_PLAN_PRICES_USD[plan]
+    : CANONICAL_YEARLY_PLAN_PRICES_USD[plan]
+}
+
+/** Historical approved monthly add-ons. They are not the Revenue Control public target. */
 export const CANONICAL_MONTHLY_ADDON_PRICES_RUB = {
   CRM_SLOT: 34_900,
   AI_REQUEST_PACK: 34_900,
 } as const
 
-/** What each plan includes: connected CRMs and AI requests per billing period. */
+/** Proposed only. This must not be seeded or exposed as a sellable checkout item. */
+export const PROPOSED_AI_REQUEST_PACK_RUB = {
+  unitRequests: 1_000,
+  amountMinor: 99_000,
+  sellable: false,
+} as const
+
+/** What each paid legacy plan includes. Free access is resolved separately. */
 export const PLAN_TERMS = {
   START: { crm: 1, aiRequests: 500 },
   BUSINESS: { crm: 3, aiRequests: 1_500 },
   PRO: { crm: 10, aiRequests: 5_000 },
 } as const satisfies Record<PlanCode, { crm: number; aiRequests: number }>
 
-/** AI requests in one paid pack. */
+/** Historical AI requests in one paid pack. */
 export const AI_REQUEST_PACK_SIZE = 500
 
 /**
- * Commercially there is no limit on extra CRMs or AI packs; this is only a sanity bound for one
- * subscription so a typo cannot produce an absurd provider charge.
+ * Commercially there is no limit on extra CRMs or historical AI packs; this is only a sanity bound
+ * for one subscription so a typo cannot produce an absurd provider charge.
  */
 export const MAX_ADDON_QUANTITY = 999
 
@@ -232,8 +285,8 @@ export const MAX_ADDON_QUANTITY = 999
 export const OPERATOR_UNLIMITED = 2_147_483_647
 
 /**
- * How many extra CRMs and AI request packs each plan may add. A lower plan can grow up to, but not
- * reach, the allowance of the next plan — beyond that the next plan is the offer. Pro is open-ended.
+ * How many extra CRMs and historical AI request packs each plan may add. New Revenue Control
+ * checkout does not sell AI packs; these limits remain to decode existing paid subscriptions.
  */
 export const PLAN_ADDON_LIMITS = {
   START: { crm: 1, aiRequestPacks: 1 },
@@ -241,7 +294,6 @@ export const PLAN_ADDON_LIMITS = {
   PRO: { crm: MAX_ADDON_QUANTITY, aiRequestPacks: MAX_ADDON_QUANTITY },
 } as const satisfies Record<PlanCode, { crm: number; aiRequestPacks: number }>
 
-/** Whether a plan allows this many extra CRMs and AI request packs. */
 export function addonsWithinPlan(
   planCode: PlanCode,
   addons: { crm: number; aiRequestPacks: number },
@@ -250,15 +302,10 @@ export function addonsWithinPlan(
   return addons.crm <= limit.crm && addons.aiRequestPacks <= limit.aiRequestPacks
 }
 
-/** Business-connection limit bought by a plan plus extra CRMs. */
 export function planConnectionLimit(planCode: PlanCode, extraCrm: number): number {
   return PLAN_TERMS[planCode].crm + extraCrm
 }
 
-/**
- * AI requests per period. Without a paid plan (trial, none) the Start allowance applies.
- * Operator-granted workspaces are unlimited.
- */
 export function aiRequestLimit(input: {
   planCode: PlanCode | null
   aiRequestPacks: number
@@ -270,11 +317,6 @@ export function aiRequestLimit(input: {
   )
 }
 
-/**
- * Metering window for AI requests: the paid subscription period when one covers `at`, otherwise
- * the UTC calendar month.
- */
-/** Adds calendar months, clamping the day to the target month (31 Jan + 1 month = 28/29 Feb). */
 function addUtcMonths(time: number, months: number): number {
   const date = new Date(time)
   const day = date.getUTCDate()
@@ -294,7 +336,6 @@ export function aiUsagePeriod(
     const start = Date.parse(subscription.currentPeriodStart)
     const end = Date.parse(subscription.currentPeriodEnd)
     if (time >= start && time < end) {
-      // A yearly period still meters AI requests monthly, in windows anchored at its start.
       let windowStart = start
       for (let month = 1; ; month += 1) {
         const windowEnd = Math.min(addUtcMonths(start, month), end)
@@ -329,15 +370,17 @@ export function activePriceForPlan(
   planId: string,
   period: BillingPeriod,
   at: Date,
+  currency: BillingCurrency = 'RUB',
 ): PlanPrice | null {
   const active = prices.filter(
     (price) =>
       price.planId === planId &&
       price.billingPeriod === period &&
-      price.currency === 'RUB' &&
+      price.currency === currency &&
       priceIsActive(price, at),
   )
-  if (active.length > 1) throw new Error(`Multiple active prices for plan ${planId} / ${period}`)
+  if (active.length > 1)
+    throw new Error(`Multiple active prices for plan ${planId} / ${period} / ${currency}`)
   return active[0] ?? null
 }
 
@@ -345,16 +388,17 @@ export function activeIntegrationSlotPrice(
   prices: readonly IntegrationSlotPrice[],
   period: BillingPeriod,
   at: Date,
+  currency: BillingCurrency = 'RUB',
 ): IntegrationSlotPrice | null {
   const active = prices.filter(
     (price) =>
       price.unitSlots === 1 &&
       price.billingPeriod === period &&
-      price.currency === 'RUB' &&
+      price.currency === currency &&
       priceIsActive(price, at),
   )
   if (active.length > 1)
-    throw new Error(`Multiple active integration-slot unit prices for ${period}`)
+    throw new Error(`Multiple active integration-slot unit prices for ${period} / ${currency}`)
   return active[0] ?? null
 }
 
@@ -362,15 +406,17 @@ export function activeAiRequestPackPrice(
   prices: readonly AiRequestPackPrice[],
   period: BillingPeriod,
   at: Date,
+  currency: BillingCurrency = 'RUB',
 ): AiRequestPackPrice | null {
   const active = prices.filter(
     (price) =>
       price.unitRequests === AI_REQUEST_PACK_SIZE &&
       price.billingPeriod === period &&
-      price.currency === 'RUB' &&
+      price.currency === currency &&
       priceIsActive(price, at),
   )
-  if (active.length > 1) throw new Error(`Multiple active AI request pack prices for ${period}`)
+  if (active.length > 1)
+    throw new Error(`Multiple active AI request pack prices for ${period} / ${currency}`)
   return active[0] ?? null
 }
 
