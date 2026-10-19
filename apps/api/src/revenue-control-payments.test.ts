@@ -1,0 +1,310 @@
+import type { AeraDatabase } from '@aera/db'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  RevenueControlCheckoutUnavailableError,
+  RevenueControlPaymentService,
+  type RevenueControlPaymentStore,
+} from './revenue-control-payments'
+
+const NOW = new Date('2026-10-20T12:00:00.000Z')
+
+function checkoutContext(input: { provider: 'TBANK' | 'CLOUDPAYMENTS'; currency: 'RUB' | 'USD' }) {
+  return {
+    checkout: {
+      id: 'chk_123',
+      workspaceId: 'ws_1',
+      subscriptionId: 'sub_1',
+      provider: input.provider,
+      idempotencyKey: 'idem-1',
+      requestFingerprint: 'fingerprint',
+      status: 'CREATED' as const,
+      planPriceId: input.currency === 'RUB' ? 'price_start_rub' : 'price_start_usd',
+      integrationSlotPriceId: null,
+      integrationSlotQuantity: 0,
+      aiRequestPackPriceId: null,
+      aiRequestPackQuantity: 0,
+      amountMinor: input.currency === 'RUB' ? 299_000 : 4_900,
+      currency: input.currency,
+      providerCheckoutId: null,
+      providerConfirmationUrl: null,
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    },
+    subscription: {
+      id: 'sub_1',
+      workspaceId: 'ws_1',
+      planId: null,
+      status: 'NONE' as const,
+      currentPeriodStart: null,
+      currentPeriodEnd: null,
+      trialStart: null,
+      trialEnd: null,
+      cancelAtPeriodEnd: false,
+      canceledAt: null,
+      provider: null,
+      providerCustomerId: null,
+      providerSubscriptionId: null,
+      providerStateUpdatedAt: null,
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    },
+    billingPeriod: 'MONTH' as const,
+    planCode: 'START' as const,
+  }
+}
+
+function paymentStore(
+  context: ReturnType<typeof checkoutContext>,
+  overrides: Partial<RevenueControlPaymentStore> = {},
+): RevenueControlPaymentStore {
+  return {
+    createOrReuseCheckout: vi.fn(async () => context),
+    attachProviderPayment: vi.fn(async ({ providerPaymentId }) => ({
+      id: 'pay_1',
+      workspaceId: context.checkout.workspaceId,
+      subscriptionId: 'sub_1',
+      checkoutAttemptId: context.checkout.id,
+      provider: context.checkout.provider,
+      providerPaymentId,
+      status: 'PENDING' as const,
+      amountMinor: context.checkout.amountMinor,
+      currency: context.checkout.currency,
+      refundedAmountMinor: 0,
+      paidAt: null,
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    })),
+    findPaymentByProviderId: vi.fn(async () => undefined),
+    journalWebhook: vi.fn(async (input) => ({
+      created: true,
+      event: {
+        id: 'wev_1',
+        provider: input.provider,
+        providerEventId: input.providerEventId,
+        payloadHash: input.payloadHash,
+        payload: input.payload,
+        status: 'RECEIVED' as const,
+        eventType: input.eventType,
+        occurredAt: input.occurredAt.toISOString(),
+        processedAt: null,
+        failureCode: null,
+        createdAt: NOW.toISOString(),
+        updatedAt: NOW.toISOString(),
+      },
+    })),
+    markWebhookProcessed: vi.fn(async () => undefined),
+    markWebhookFailed: vi.fn(async () => undefined),
+    applyVerifiedProviderPayment: vi.fn(async () => ({
+      id: 'pay_1',
+      workspaceId: context.checkout.workspaceId,
+      subscriptionId: 'sub_1',
+      checkoutAttemptId: context.checkout.id,
+      provider: context.checkout.provider,
+      providerPaymentId: 'provider_1',
+      status: 'SUCCEEDED' as const,
+      amountMinor: context.checkout.amountMinor,
+      currency: context.checkout.currency,
+      refundedAmountMinor: 0,
+      paidAt: NOW.toISOString(),
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    })),
+    ...overrides,
+  }
+}
+
+const noDb = {} as AeraDatabase
+
+describe('RevenueControlPaymentService', () => {
+  it('projects provider readiness from workspace market and configured providers only', () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    const service = new RevenueControlPaymentService({
+      store: paymentStore(context),
+      db: noDb,
+      tbank: {
+        initPayment: vi.fn(),
+        getPayment: vi.fn(),
+        verifyNotification: vi.fn(),
+      } as never,
+      cloudPayments: {
+        createOrder: vi.fn(),
+        findPayment: vi.fn(),
+        verifyNotification: vi.fn(),
+      } as never,
+      now: () => NOW,
+    })
+
+    expect(service.checkoutAuthority('RUB')).toEqual({ provider: 'TBANK', ready: true })
+    expect(service.checkoutAuthority('USD')).toEqual({ provider: 'CLOUDPAYMENTS', ready: true })
+    expect(service.checkoutAuthority('EUR')).toEqual({ provider: 'NONE', ready: false })
+  })
+
+  it('creates a T-Bank RUB checkout from server-owned amount and never sells an AI pack', async () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    const store = paymentStore(context)
+    const initPayment = vi.fn(async () => ({
+      id: 'tb_1',
+      orderId: 'chk_123',
+      providerStatus: 'NEW',
+      state: 'pending' as const,
+      amountMinor: 299_000,
+      currency: 'RUB' as const,
+      paid: false,
+      paidAt: null,
+      confirmationUrl: 'https://securepay.tinkoff.ru/pay/1',
+    }))
+    const service = new RevenueControlPaymentService({
+      store,
+      db: noDb,
+      tbank: { initPayment, getPayment: vi.fn(), verifyNotification: vi.fn() } as never,
+      now: () => NOW,
+    })
+
+    const result = await service.createCheckout({
+      workspaceId: 'ws_1',
+      baseCurrency: 'RUB',
+      planCode: 'START',
+      integrationSlotQuantity: 0,
+      billingPeriod: 'MONTH',
+      idempotencyKey: 'idem-1',
+    })
+
+    expect(store.createOrReuseCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: 'ws_1',
+        provider: 'TBANK',
+        currency: 'RUB',
+        aiRequestPackQuantity: 0,
+        at: NOW,
+      }),
+    )
+    expect(initPayment).toHaveBeenCalledWith({
+      amountMinor: 299_000,
+      orderId: 'chk_123',
+      description: 'AERA START',
+    })
+    expect(store.attachProviderPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ checkoutId: 'chk_123', providerPaymentId: 'tb_1' }),
+    )
+    expect(result).toEqual({
+      checkoutId: 'chk_123',
+      provider: 'TBANK',
+      amountMinor: 299_000,
+      currency: 'RUB',
+      confirmationUrl: 'https://securepay.tinkoff.ru/pay/1',
+    })
+  })
+
+  it('creates a CloudPayments USD hosted order with server-owned InvoiceId and AccountId', async () => {
+    const context = checkoutContext({ provider: 'CLOUDPAYMENTS', currency: 'USD' })
+    const store = paymentStore(context)
+    const createOrder = vi.fn(async () => ({
+      orderId: 'cp_order_1',
+      invoiceId: 'chk_123',
+      accountId: 'ws_1',
+      amountMinor: 4_900,
+      currency: 'USD' as const,
+      confirmationUrl: 'https://orders.cloudpayments.ru/d/cp_order_1',
+    }))
+    const service = new RevenueControlPaymentService({
+      store,
+      db: noDb,
+      cloudPayments: { createOrder, findPayment: vi.fn(), verifyNotification: vi.fn() } as never,
+      now: () => NOW,
+    })
+
+    const result = await service.createCheckout({
+      workspaceId: 'ws_1',
+      baseCurrency: 'USD',
+      planCode: 'START',
+      integrationSlotQuantity: 0,
+      billingPeriod: 'MONTH',
+      idempotencyKey: 'idem-1',
+    })
+
+    expect(store.createOrReuseCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'CLOUDPAYMENTS',
+        currency: 'USD',
+        aiRequestPackQuantity: 0,
+      }),
+    )
+    expect(createOrder).toHaveBeenCalledWith({
+      amountMinor: 4_900,
+      invoiceId: 'chk_123',
+      accountId: 'ws_1',
+      description: 'AERA START',
+      idempotencyKey: 'chk_123',
+    })
+    expect(store.attachProviderPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ checkoutId: 'chk_123', providerPaymentId: 'cp_order_1' }),
+    )
+    expect(result.provider).toBe('CLOUDPAYMENTS')
+    expect(result.currency).toBe('USD')
+  })
+
+  it('fails closed for unsupported or unconfigured workspace markets', async () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    const service = new RevenueControlPaymentService({
+      store: paymentStore(context),
+      db: noDb,
+      now: () => NOW,
+    })
+
+    expect(service.checkoutAuthority('RUB')).toEqual({ provider: 'NONE', ready: false })
+    expect(service.checkoutAuthority('USD')).toEqual({ provider: 'NONE', ready: false })
+    expect(service.checkoutAuthority('AED')).toEqual({ provider: 'NONE', ready: false })
+    await expect(
+      service.createCheckout({
+        workspaceId: 'ws_1',
+        baseCurrency: 'AED',
+        planCode: 'START',
+        integrationSlotQuantity: 0,
+        billingPeriod: 'MONTH',
+        idempotencyKey: 'idem-1',
+      }),
+    ).rejects.toBeInstanceOf(RevenueControlCheckoutUnavailableError)
+  })
+
+  it('rejects invalid T-Bank notification before journaling', async () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    const store = paymentStore(context)
+    const service = new RevenueControlPaymentService({
+      store,
+      db: noDb,
+      tbank: {
+        initPayment: vi.fn(),
+        getPayment: vi.fn(),
+        verifyNotification: vi.fn(() => {
+          throw new Error('Invalid T-Bank notification token')
+        }),
+      } as never,
+      now: () => NOW,
+    })
+
+    await expect(service.handleTBankWebhook('{"Token":"bad"}')).rejects.toThrow(/token/)
+    expect(store.journalWebhook).not.toHaveBeenCalled()
+    expect(store.applyVerifiedProviderPayment).not.toHaveBeenCalled()
+  })
+
+  it('rejects invalid CloudPayments HMAC before journaling or DB lookup', async () => {
+    const context = checkoutContext({ provider: 'CLOUDPAYMENTS', currency: 'USD' })
+    const store = paymentStore(context)
+    const service = new RevenueControlPaymentService({
+      store,
+      db: noDb,
+      cloudPayments: {
+        createOrder: vi.fn(),
+        findPayment: vi.fn(),
+        verifyNotification: vi.fn(() => {
+          throw new Error('Invalid CloudPayments notification signature')
+        }),
+      } as never,
+      now: () => NOW,
+    })
+
+    await expect(service.handleCloudPaymentsWebhook('x=1', 'bad')).rejects.toThrow(/signature/)
+    expect(store.journalWebhook).not.toHaveBeenCalled()
+    expect(store.applyVerifiedProviderPayment).not.toHaveBeenCalled()
+  })
+})
