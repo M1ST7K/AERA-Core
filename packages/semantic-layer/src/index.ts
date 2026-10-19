@@ -8,6 +8,7 @@ import {
   policyFromSuggestions,
   suggestAuthority,
   type Connection,
+  type InsightEvidenceProjection,
   type Period,
   type RevenueTruth,
   type SourceAuthorityPolicy,
@@ -17,8 +18,10 @@ import { buildIdentityGraph } from '@aera/identity'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { evaluateInsights, type Insight } from '@aera/insights'
 import { analyze, type Analysis, type MetricKey } from '@aera/metrics'
+import { projectInsightEvidenceMap } from './evidence'
 import { calculateRevenueTruth } from './revenue-truth'
 
+export { projectInsightEvidence, projectInsightEvidenceMap } from './evidence'
 export { calculateRevenueTruth } from './revenue-truth'
 
 export type WorkspaceAnalysis = {
@@ -30,6 +33,7 @@ export type WorkspaceAnalysis = {
   dataQuality: DataQualityReport
   revenueTruth: RevenueTruth
   insights: Insight[]
+  insightEvidence: Record<string, InsightEvidenceProjection[]>
 }
 
 const DAY_MS = 86_400_000
@@ -138,5 +142,16 @@ export async function analyzeWorkspace(
     issues: persistedIssues,
     now: options.now,
   })
-  return { workspace, connections, policy, current, comparison, dataQuality, revenueTruth, insights }
+  const insightEvidence = projectInsightEvidenceMap({ insights, analysis: current, dataQuality })
+  return {
+    workspace,
+    connections,
+    policy,
+    current,
+    comparison,
+    dataQuality,
+    revenueTruth,
+    insights,
+    insightEvidence,
+  }
 }
