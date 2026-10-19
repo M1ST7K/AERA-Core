@@ -265,15 +265,15 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       .limit(1)
     if (!row) throw new Error(`Workspace ${workspaceId} not found`)
 
-    const paid = hasActivePaidPeriod({
+    const paidState = {
       status: row.status,
       currentPeriodEnd: row.currentPeriodEnd,
       planCode: row.planCode,
       at,
-    })
+    }
     const operatorUnlimited = row.maxBusinessConnections === OPERATOR_UNLIMITED
 
-    if (!paid) {
+    if (!hasActivePaidPeriod(paidState)) {
       return {
         limit: operatorUnlimited ? OPERATOR_UNLIMITED : FREE_AI_REQUEST_LIMIT,
         periodStart: FREE_AI_USAGE_PERIOD.start,
@@ -282,12 +282,12 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
     }
 
     const period = aiUsagePeriod(
-      { currentPeriodStart: row.currentPeriodStart, currentPeriodEnd: row.currentPeriodEnd },
+      { currentPeriodStart: row.currentPeriodStart, currentPeriodEnd: paidState.currentPeriodEnd },
       at,
     )
     return {
       limit: aiRequestLimit({
-        planCode: row.planCode,
+        planCode: paidState.planCode,
         aiRequestPacks: row.aiRequestPacks ?? 0,
         operatorUnlimited,
       }),
