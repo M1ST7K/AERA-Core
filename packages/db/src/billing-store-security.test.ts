@@ -20,6 +20,7 @@ let db: PgliteDb
 let close: () => Promise<void>
 let store: DrizzleBillingStore
 const now = new Date('2026-10-11T21:30:00.000Z')
+const legacyAuthority = { providerCode: 'YOOKASSA' as const, currency: 'RUB' as const }
 
 beforeEach(async () => {
   ;({ db, close } = await createPgliteDb())
@@ -48,6 +49,7 @@ async function checkout(key = 'security-key') {
   return store.createOrReuseCheckout({
     workspaceId: 'ws_payment_security',
     planCode: 'START',
+    ...legacyAuthority,
     integrationSlotQuantity: 0,
     idempotencyKey: key,
     at: now,
@@ -56,6 +58,7 @@ async function checkout(key = 'security-key') {
 
 function verifiedSucceeded(checkoutId: string) {
   return {
+    providerCode: 'YOOKASSA' as const,
     providerPaymentId: 'provider_security_1',
     providerState: 'succeeded' as const,
     amountMinor: 299_000,
@@ -153,6 +156,7 @@ describe('DrizzleBillingStore payment application hardening', () => {
 
   it('does not let a late failed handler overwrite an already processed webhook journal', async () => {
     const journal = await store.journalWebhook({
+      providerCode: 'YOOKASSA',
       providerEventId: 'payment.succeeded:provider_security_1',
       payloadHash: 'sha256:first',
       payload: { type: 'notification', event: 'payment.succeeded' },
