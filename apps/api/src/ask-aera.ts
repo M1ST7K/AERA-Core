@@ -2,7 +2,6 @@ import type { AskAeraLocale, AskAeraResponseDto, AskAeraSourceDto } from '@aera/
 import type { AiRequestMeter, AiRequestUsage } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace } from '@aera/semantic-layer'
-import { gigaChatConfigFromEnv, improveWithGigaChat } from './gigachat'
 import {
   aiLimitReached,
   answerChanges,
@@ -44,22 +43,7 @@ function sourceDtos(
 ): AskAeraSourceDto[] {
   return connections
     .filter((connection) => connection.health.status !== 'disconnected')
-    .map((connection) => ({
-      id: connection.id,
-      displayName: connection.displayName,
-      status: connection.health.status,
-    }))
-}
-
-async function aiAnswer(message: string, factualAnswer: string, locale: AskAeraLocale): Promise<string> {
-  const config = gigaChatConfigFromEnv(process.env)
-  if (!config) return factualAnswer
-  try {
-    return await improveWithGigaChat({ question: message, factualAnswer, locale, config })
-  } catch (error) {
-    console.error('[gigachat] Ask AERA fallback:', error instanceof Error ? error.message : error)
-    return factualAnswer
-  }
+    .map((connection) => ({ id: connection.id, displayName: connection.displayName, status: connection.health.status }))
 }
 
 export async function answerWorkspaceQuestion(input: {
@@ -74,17 +58,8 @@ export async function answerWorkspaceQuestion(input: {
   if (!intent) {
     const telegramHtml = questionHelp(input.locale)
     return {
-      state: 'answered',
-      telegramHtml,
-      response: {
-        workspaceId: input.repo.workspaceId,
-        recognized: false,
-        kind: 'help',
-        answer: telegramHtmlToPlainText(telegramHtml),
-        periodDays: null,
-        sources: [],
-        aiRequests: null,
-      },
+      state: 'answered', telegramHtml,
+      response: { workspaceId: input.repo.workspaceId, recognized: false, kind: 'help', answer: telegramHtmlToPlainText(telegramHtml), periodDays: null, sources: [], aiRequests: null },
     }
   }
 
@@ -94,45 +69,28 @@ export async function answerWorkspaceQuestion(input: {
     const connections = await input.repo.listConnections()
     const telegramHtml = composeSources(connections, input.locale)
     return {
-      state: 'answered',
-      telegramHtml,
-      response: {
-        workspaceId: input.repo.workspaceId,
-        recognized: true,
-        kind: 'sources',
-        answer: telegramHtmlToPlainText(telegramHtml),
-        periodDays: null,
-        sources: sourceDtos(connections),
-        aiRequests: null,
-      },
+      state: 'answered', telegramHtml,
+      response: { workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources', answer: telegramHtmlToPlainText(telegramHtml), periodDays: null, sources: sourceDtos(connections), aiRequests: null },
     }
   }
 
   if (!input.aiRequests) return { state: 'meter-unavailable' }
   const quota = await input.aiRequests.consume(input.repo.workspaceId, input.at)
   if (!quota.allowed)
-    return {
-      state: 'limit',
-      usage: quota.usage,
-      telegramHtml: aiLimitReached(quota.usage, input.locale),
-    }
+    return { state: 'limit', usage: quota.usage, telegramHtml: aiLimitReached(quota.usage, input.locale) }
 
   const { analysis, days } = await windowAnalysis(input.repo, input.at, intent.days)
-  const telegramHtml =
-    intent.kind === 'changes'
-      ? answerChanges(analysis, days, input.locale)
-      : answerMetric(analysis, intent, days, input.locale)
-  const factualAnswer = telegramHtmlToPlainText(telegramHtml)
-  const answer = await aiAnswer(input.message, factualAnswer, input.locale)
+  const telegramHtml = intent.kind === 'changes'
+    ? answerChanges(analysis, days, input.locale)
+    : answerMetric(analysis, intent, days, input.locale)
 
   return {
-    state: 'answered',
-    telegramHtml,
+    state: 'answered', telegramHtml,
     response: {
       workspaceId: input.repo.workspaceId,
       recognized: true,
       kind: intent.kind,
-      answer,
+      answer: telegramHtmlToPlainText(telegramHtml),
       periodDays: days,
       sources: sourceDtos(analysis.connections),
       aiRequests: quota.usage,
