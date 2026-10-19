@@ -112,14 +112,14 @@ const billingStore: BillingPaymentStore = {
     billingPeriod: input.billingPeriod ?? 'MONTH',
   })),
   attachProviderPayment: vi.fn(async () => localPayment()),
-  findPaymentByProviderId: vi.fn(async (id) =>
+  findPaymentByProviderId: vi.fn(async (_provider, id) =>
     id === providerPaymentId ? localPayment() : undefined,
   ),
   journalWebhook: vi.fn(async (input) => ({
     created: true,
     event: {
       id: 'wev_route',
-      provider: 'YOOKASSA' as const,
+      provider: input.provider ?? 'YOOKASSA',
       providerEventId: input.providerEventId,
       payloadHash: input.payloadHash,
       payload: input.payload,
@@ -185,7 +185,7 @@ beforeAll(async () => {
 })
 
 describe('billing HTTP authority boundary', () => {
-  it('allows only the owner billing.manage permission to create checkout', async () => {
+  it('allows only the owner billing.manage permission to create legacy checkout in demo compatibility mode', async () => {
     const owner = await checkoutRequest(ownerAuthorization, 'route-owner')
     expect(owner.status).toBe(201)
     expect(await owner.json()).toMatchObject({
@@ -208,7 +208,7 @@ describe('billing HTTP authority boundary', () => {
     }
   })
 
-  it('passes extra CRMs and AI packs to checkout within the plan limit', async () => {
+  it('passes historical extra CRMs and AI packs to legacy checkout within the plan limit', async () => {
     const request = (key: string, body: Record<string, unknown>) =>
       ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/billing/checkout`, {
         method: 'POST',

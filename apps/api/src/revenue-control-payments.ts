@@ -1,0 +1,527 @@
+import { createHash } from 'node:crypto'
+import type { AuthService } from '@aera/auth'
+import type {
+  RevenueControlCheckoutDto,
+  RevenueControlCheckoutSessionDto,
+} from '@aera/contracts/revenue-control'
+import {
+  BillingStoreError,
+  payments,
+  type AeraDatabase,
+  type DrizzleBillingLifecycleStore,
+  type DrizzleBillingStore,
+} from '@aera/db'
+import {
+  isAddonQuantity,
+  isBillingPeriod,
+  PLAN_CODES,
+  workspaceRoleHasPermission,
+  type BillingPeriod,
+  type Payment,
+  type PlanCode,
+} from '@aera/domain'
+import type { TenantStore } from '@aera/ingestion'
+import { and, eq } from 'drizzle-orm'
+import type { Context, Hono } from 'hono'
+import {
+  CloudPaymentsApiError,
+  type CloudPaymentsClient,
+  type CloudPaymentsNotification,
+} from './cloudpayments'
+import { bearer, HttpError, jsonObject, type Env } from './http'
+import { TBankApiError, type TBankClient, type TBankNotification } from './tbank'
+
+export type RevenueControlPaymentStore = Pick<
+  DrizzleBillingStore,
+  | 'createOrReuseCheckout'
+  | 'attachProviderPayment'
+  | 'findPaymentByProviderId'
+  | 'journalWebhook'
+  | 'markWebhookProcessed'
+  | 'markWebhookFailed'
+  | 'applyVerifiedProviderPayment'
+>
+
+export type RevenueControlPaymentLifecycle = Pick<DrizzleBillingLifecycleStore, 'reconcilePeriodEnd'>
+
+export class RevenueControlCheckoutUnavailableError extends Error {
+  constructor(readonly currency: string) {
+    super(`Revenue Control checkout is unavailable for ${currency}`)
+    this.name = 'RevenueControlCheckoutUnavailableError'
+  }
+}
+
+export class RevenueControlWebhookError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'RevenueControlWebhookError'
+  }
+}
+
+export type RevenueControlPaymentServiceOptions = {
+  store: RevenueControlPaymentStore
+  db: AeraDatabase
+  tbank?: TBankClient
+  cloudPayments?: CloudPaymentsClient
+  lifecycle?: RevenueControlPaymentLifecycle
+  now?: () => Date
+}
+
+export class RevenueControlPaymentService {
+  private readonly now: () => Date
+
+  constructor(private readonly options: RevenueControlPaymentServiceOptions) {
+    this.now = options.now ?? (() => new Date())
+  }
+
+  checkoutAuthority(baseCurrency: string): RevenueControlCheckoutDto {
+    if (baseCurrency === 'RUB')
+      return { provider: this.options.tbank ? 'TBANK' : 'NONE', ready: !!this.options.tbank }
+    if (baseCurrency === 'USD')
+      return {
+        provider: this.options.cloudPayments ? 'CLOUDPAYMENTS' : 'NONE',
+        ready: !!this.options.cloudPayments,
+      }
+    return { provider: 'NONE', ready: false }
+  }
+
+  async createCheckout(input: {
+    workspaceId: string
+    baseCurrency: string
+    planCode: PlanCode
+    integrationSlotQuantity: number
+    billingPeriod: BillingPeriod
+    idempotencyKey: string
+  }): Promise<RevenueControlCheckoutSessionDto> {
+    const authority = this.checkoutAuthority(input.baseCurrency)
+    if (!authority.ready || authority.provider === 'NONE' || authority.provider === 'YOOKASSA')
+      throw new RevenueControlCheckoutUnavailableError(input.baseCurrency)
+
+    const at = this.now()
+    const selection = {
+      workspaceId: input.workspaceId,
+      planCode: input.planCode,
+      integrationSlotQuantity: input.integrationSlotQuantity,
+      aiRequestPackQuantity: 0,
+      billingPeriod: input.billingPeriod,
+      provider: authority.provider,
+      currency: input.baseCurrency as 'RUB' | 'USD',
+      idempotencyKey: input.idempotencyKey,
+      at,
+    } as const
+
+    let context: Awaited<ReturnType<RevenueControlPaymentStore['createOrReuseCheckout']>>
+    try {
+      context = await this.options.store.createOrReuseCheckout(selection)
+    } catch (error) {
+      if (
+        !(error instanceof BillingStoreError) ||
+        error.code !== 'SUBSCRIPTION_ALREADY_PAID' ||
+        !this.options.lifecycle
+      )
+        throw error
+      await this.options.lifecycle.reconcilePeriodEnd(input.workspaceId, at)
+      context = await this.options.store.createOrReuseCheckout(selection)
+    }
+
+    const checkout = context.checkout
+    if (
+      checkout.status === 'PROVIDER_PENDING' &&
+      checkout.providerCheckoutId &&
+      checkout.providerConfirmationUrl
+    ) {
+      return {
+        checkoutId: checkout.id,
+        provider: authority.provider,
+        amountMinor: checkout.amountMinor,
+        currency: input.baseCurrency as 'RUB' | 'USD',
+        confirmationUrl: checkout.providerConfirmationUrl,
+      }
+    }
+    if (checkout.status !== 'CREATED')
+      throw new Error(`Checkout ${checkout.id} cannot start provider payment from ${checkout.status}`)
+
+    const description =
+      input.billingPeriod === 'YEAR'
+        ? `AERA ${input.planCode} · 12 months`
+        : `AERA ${input.planCode}`
+
+    if (authority.provider === 'TBANK') {
+      const provider = this.options.tbank
+      if (!provider) throw new RevenueControlCheckoutUnavailableError('RUB')
+      const payment = await provider.initPayment({
+        amountMinor: checkout.amountMinor,
+        orderId: checkout.id,
+        description,
+      })
+      if (
+        payment.orderId !== checkout.id ||
+        payment.amountMinor !== checkout.amountMinor ||
+        payment.currency !== 'RUB' ||
+        !payment.confirmationUrl
+      )
+        throw new Error('T-Bank checkout does not match canonical server checkout')
+      await this.options.store.attachProviderPayment({
+        checkoutId: checkout.id,
+        providerPaymentId: payment.id,
+        confirmationUrl: payment.confirmationUrl,
+        at: this.now(),
+      })
+      return {
+        checkoutId: checkout.id,
+        provider: 'TBANK',
+        amountMinor: checkout.amountMinor,
+        currency: 'RUB',
+        confirmationUrl: payment.confirmationUrl,
+      }
+    }
+
+    const provider = this.options.cloudPayments
+    if (!provider) throw new RevenueControlCheckoutUnavailableError('USD')
+    const order = await provider.createOrder({
+      amountMinor: checkout.amountMinor,
+      invoiceId: checkout.id,
+      accountId: checkout.workspaceId,
+      description,
+      idempotencyKey: checkout.id,
+    })
+    if (
+      order.invoiceId !== checkout.id ||
+      order.accountId !== checkout.workspaceId ||
+      order.amountMinor !== checkout.amountMinor ||
+      order.currency !== 'USD'
+    )
+      throw new Error('CloudPayments order does not match canonical server checkout')
+    await this.options.store.attachProviderPayment({
+      checkoutId: checkout.id,
+      providerPaymentId: order.orderId,
+      confirmationUrl: order.confirmationUrl,
+      at: this.now(),
+    })
+    return {
+      checkoutId: checkout.id,
+      provider: 'CLOUDPAYMENTS',
+      amountMinor: checkout.amountMinor,
+      currency: 'USD',
+      confirmationUrl: order.confirmationUrl,
+    }
+  }
+
+  async handleTBankWebhook(rawBody: string): Promise<{ duplicate: boolean }> {
+    const provider = this.options.tbank
+    if (!provider) throw new RevenueControlCheckoutUnavailableError('RUB')
+    let raw: unknown
+    try {
+      raw = JSON.parse(rawBody)
+    } catch {
+      throw new RevenueControlWebhookError('Invalid T-Bank webhook JSON')
+    }
+    const notification = provider.verifyNotification(raw)
+    const local = await this.options.store.findPaymentByProviderId('TBANK', notification.paymentId)
+    this.assertTBankNotification(local, notification)
+
+    const at = this.now()
+    const journal = await this.options.store.journalWebhook({
+      provider: 'TBANK',
+      providerEventId: notification.providerEventId,
+      payloadHash: `sha256:${createHash('sha256').update(rawBody).digest('hex')}`,
+      payload: raw as Readonly<Record<string, unknown>>,
+      eventType: notification.providerStatus,
+      occurredAt: at,
+    })
+    if (!journal.created && journal.event.status === 'PROCESSED') return { duplicate: true }
+
+    try {
+      const verified = await provider.getPayment(notification.paymentId)
+      if (
+        verified.id !== notification.paymentId ||
+        verified.orderId !== local!.checkoutAttemptId ||
+        verified.amountMinor !== local!.amountMinor ||
+        verified.currency !== local!.currency
+      )
+        throw new RevenueControlWebhookError('T-Bank provider state does not match local payment')
+      this.assertTerminalState(notification.state, verified.state, 'T-Bank')
+      const verifiedAt = this.now()
+      await this.options.store.applyVerifiedProviderPayment(
+        {
+          provider: 'TBANK',
+          providerPaymentId: local!.providerPaymentId,
+          providerState: verified.state,
+          amountMinor: verified.amountMinor,
+          currency: 'RUB',
+          paid: verified.paid,
+          paidAt: verified.state === 'succeeded' ? (verified.paidAt ?? verifiedAt.toISOString()) : null,
+          metadata: {
+            checkout_attempt_id: local!.checkoutAttemptId,
+            workspace_id: local!.workspaceId,
+          },
+        },
+        verifiedAt,
+      )
+      await this.options.store.markWebhookProcessed(journal.event.id, this.now())
+      return { duplicate: !journal.created }
+    } catch (error) {
+      await this.options.store.markWebhookFailed(
+        journal.event.id,
+        error instanceof Error ? error.name : 'UNKNOWN',
+        this.now(),
+      )
+      throw error
+    }
+  }
+
+  async handleCloudPaymentsWebhook(
+    rawBody: string,
+    contentHmac: string | null | undefined,
+  ): Promise<{ duplicate: boolean }> {
+    const provider = this.options.cloudPayments
+    if (!provider) throw new RevenueControlCheckoutUnavailableError('USD')
+    // Content-HMAC signs the exact URL-encoded POST body. X-Content-HMAC signs its decoded form and
+    // is intentionally not accepted here to avoid ambiguity between differently encoded bodies.
+    const notification = provider.verifyNotification(rawBody, contentHmac)
+    const local = await this.findPaymentByCheckout('CLOUDPAYMENTS', notification.invoiceId)
+    this.assertCloudPaymentsNotification(local, notification)
+
+    const at = this.now()
+    const payload = Object.fromEntries(new URLSearchParams(rawBody))
+    const journal = await this.options.store.journalWebhook({
+      provider: 'CLOUDPAYMENTS',
+      providerEventId: notification.providerEventId,
+      payloadHash: `sha256:${createHash('sha256').update(rawBody).digest('hex')}`,
+      payload,
+      eventType: notification.providerStatus,
+      occurredAt: at,
+    })
+    if (!journal.created && journal.event.status === 'PROCESSED') return { duplicate: true }
+
+    try {
+      const verified = await provider.findPayment(notification.invoiceId)
+      if (
+        verified.invoiceId !== local!.checkoutAttemptId ||
+        verified.accountId !== local!.workspaceId ||
+        verified.amountMinor !== local!.amountMinor ||
+        verified.currency !== local!.currency
+      )
+        throw new RevenueControlWebhookError('CloudPayments provider state does not match local payment')
+      this.assertTerminalState(notification.state, verified.state, 'CloudPayments')
+      const verifiedAt = this.now()
+      await this.options.store.applyVerifiedProviderPayment(
+        {
+          provider: 'CLOUDPAYMENTS',
+          // Local payment identity is the hosted order ID. The actual transaction ID remains in the
+          // durable webhook payload and is independently revalidated before this mutation.
+          providerPaymentId: local!.providerPaymentId,
+          providerState: verified.state,
+          amountMinor: verified.amountMinor,
+          currency: 'USD',
+          paid: verified.paid,
+          paidAt: verified.state === 'succeeded' ? (verified.paidAt ?? verifiedAt.toISOString()) : null,
+          metadata: {
+            checkout_attempt_id: local!.checkoutAttemptId,
+            workspace_id: local!.workspaceId,
+            provider_transaction_id: verified.transactionId,
+          },
+        },
+        verifiedAt,
+      )
+      await this.options.store.markWebhookProcessed(journal.event.id, this.now())
+      return { duplicate: !journal.created }
+    } catch (error) {
+      await this.options.store.markWebhookFailed(
+        journal.event.id,
+        error instanceof Error ? error.name : 'UNKNOWN',
+        this.now(),
+      )
+      throw error
+    }
+  }
+
+  private async findPaymentByCheckout(
+    provider: 'CLOUDPAYMENTS',
+    checkoutAttemptId: string,
+  ): Promise<Payment | undefined> {
+    const [row] = await this.options.db
+      .select()
+      .from(payments)
+      .where(
+        and(
+          eq(payments.provider, provider),
+          eq(payments.checkoutAttemptId, checkoutAttemptId),
+        ),
+      )
+      .limit(1)
+    if (!row) return undefined
+    return {
+      id: row.id,
+      workspaceId: row.workspaceId,
+      subscriptionId: row.subscriptionId,
+      checkoutAttemptId: row.checkoutAttemptId,
+      provider: row.provider,
+      providerPaymentId: row.providerPaymentId,
+      status: row.status,
+      amountMinor: row.amountMinor,
+      currency: row.currency,
+      refundedAmountMinor: row.refundedAmountMinor,
+      paidAt: row.paidAt ? new Date(row.paidAt).toISOString() : null,
+      createdAt: new Date(row.createdAt).toISOString(),
+      updatedAt: new Date(row.updatedAt).toISOString(),
+    }
+  }
+
+  private assertTBankNotification(local: Payment | undefined, notification: TBankNotification): void {
+    if (
+      !local ||
+      local.provider !== 'TBANK' ||
+      !local.checkoutAttemptId ||
+      local.checkoutAttemptId !== notification.orderId ||
+      local.amountMinor !== notification.amountMinor ||
+      local.currency !== 'RUB'
+    )
+      throw new RevenueControlWebhookError('Unknown or mismatched T-Bank payment')
+  }
+
+  private assertCloudPaymentsNotification(
+    local: Payment | undefined,
+    notification: CloudPaymentsNotification,
+  ): void {
+    if (
+      !local ||
+      local.provider !== 'CLOUDPAYMENTS' ||
+      !local.checkoutAttemptId ||
+      local.checkoutAttemptId !== notification.invoiceId ||
+      local.workspaceId !== notification.accountId ||
+      local.amountMinor !== notification.amountMinor ||
+      local.currency !== 'USD'
+    )
+      throw new RevenueControlWebhookError('Unknown or mismatched CloudPayments payment')
+  }
+
+  private assertTerminalState(
+    notification: 'pending' | 'waiting_for_capture' | 'succeeded' | 'canceled',
+    verified: 'pending' | 'waiting_for_capture' | 'succeeded' | 'canceled',
+    provider: string,
+  ): void {
+    if (
+      (notification === 'succeeded' || notification === 'canceled') &&
+      notification !== verified
+    )
+      throw new RevenueControlWebhookError(`${provider} terminal notification does not match revalidated state`)
+  }
+}
+
+export type RevenueControlPaymentRouteDeps = {
+  auth: AuthService
+  store: TenantStore
+  payments?: RevenueControlPaymentService
+}
+
+function paymentError(error: unknown): never {
+  if (error instanceof RevenueControlCheckoutUnavailableError)
+    throw new HttpError(503, 'BILLING_PROVIDER_UNAVAILABLE', 'errors.billing.unavailable')
+  if (error instanceof RevenueControlWebhookError)
+    throw new HttpError(400, 'INVALID_PAYMENT_WEBHOOK', 'errors.billing.webhook')
+  if (error instanceof BillingStoreError) {
+    if (
+      error.code === 'PLAN_PRICE_UNAVAILABLE' ||
+      error.code === 'SLOT_PRICE_UNAVAILABLE' ||
+      error.code === 'CHECKOUT_IDEMPOTENCY_CONFLICT' ||
+      error.code === 'CHECKOUT_ALREADY_OPEN' ||
+      error.code === 'SUBSCRIPTION_ALREADY_PAID'
+    )
+      throw new HttpError(409, error.code, `errors.billing.${error.code}`)
+  }
+  if (error instanceof TBankApiError || error instanceof CloudPaymentsApiError)
+    throw new HttpError(502, 'PAYMENT_PROVIDER_ERROR', 'errors.billing.provider')
+  throw error
+}
+
+export function registerRevenueControlPaymentRoutes(
+  app: Hono<Env>,
+  deps: RevenueControlPaymentRouteDeps,
+): void {
+  const requireBillingManager = async (c: Context<Env>) => {
+    const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
+    c.set('userId', userId)
+    const workspaceId = c.req.param('workspaceId')
+    const membership = (await deps.store.listMemberships(userId)).find(
+      (candidate) => candidate.workspaceId === workspaceId,
+    )
+    if (!workspaceId || !membership || membership.status !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!workspaceRoleHasPermission(membership.role, 'billing.manage'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const workspace = await (await deps.store.forWorkspace(workspaceId)).getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    return workspace
+  }
+
+  app.post('/workspaces/:workspaceId/revenue-control/checkout', async (c) => {
+    const workspace = await requireBillingManager(c)
+    if (!deps.payments)
+      throw new HttpError(503, 'BILLING_PROVIDER_UNAVAILABLE', 'errors.billing.unavailable')
+    const body = await jsonObject(c)
+    const planCode = body['planCode']
+    const billingPeriod = body['billingPeriod'] ?? 'MONTH'
+    const integrationSlotQuantity = body['integrationSlotQuantity'] ?? 0
+    const aiRequestPackQuantity = body['aiRequestPackQuantity'] ?? 0
+    if (typeof planCode !== 'string' || !PLAN_CODES.includes(planCode as PlanCode))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { planCode: 'INVALID' })
+    if (!isBillingPeriod(billingPeriod))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { billingPeriod: 'INVALID' })
+    if (!isAddonQuantity(integrationSlotQuantity))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        integrationSlotQuantity: 'OUT_OF_RANGE',
+      })
+    if (aiRequestPackQuantity !== 0)
+      throw new HttpError(400, 'AI_PACK_NOT_SELLABLE', 'errors.billing.aiPackNotSellable')
+    const idempotencyKey = c.req.header('x-aera-idempotency-key')?.trim()
+    if (!idempotencyKey || idempotencyKey.length > 128)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        idempotencyKey: 'REQUIRED',
+      })
+    try {
+      return c.json<RevenueControlCheckoutSessionDto>(
+        await deps.payments.createCheckout({
+          workspaceId: workspace.id,
+          baseCurrency: workspace.baseCurrency,
+          planCode: planCode as PlanCode,
+          integrationSlotQuantity,
+          billingPeriod,
+          idempotencyKey,
+        }),
+        201,
+      )
+    } catch (error) {
+      paymentError(error)
+    }
+  })
+
+  app.post('/billing/tbank/webhook', async (c) => {
+    if (!deps.payments)
+      throw new HttpError(503, 'BILLING_PROVIDER_UNAVAILABLE', 'errors.billing.unavailable')
+    const rawBody = await c.req.text()
+    if (!rawBody || rawBody.length > 256 * 1024)
+      throw new HttpError(400, 'INVALID_PAYMENT_WEBHOOK', 'errors.billing.webhook')
+    try {
+      await deps.payments.handleTBankWebhook(rawBody)
+      return c.text('OK', 200)
+    } catch (error) {
+      paymentError(error)
+    }
+  })
+
+  app.post('/billing/cloudpayments/webhook', async (c) => {
+    if (!deps.payments)
+      throw new HttpError(503, 'BILLING_PROVIDER_UNAVAILABLE', 'errors.billing.unavailable')
+    const rawBody = await c.req.text()
+    if (!rawBody || rawBody.length > 256 * 1024)
+      throw new HttpError(400, 'INVALID_PAYMENT_WEBHOOK', 'errors.billing.webhook')
+    try {
+      await deps.payments.handleCloudPaymentsWebhook(rawBody, c.req.header('content-hmac'))
+      return c.json({ code: 0 }, 200)
+    } catch (error) {
+      paymentError(error)
+    }
+  })
+}

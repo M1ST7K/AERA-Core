@@ -8,8 +8,6 @@ import {
   type ScryptParams,
   type VerificationMailer,
 } from '@aera/auth'
-import type { RevenueControlCheckoutDto } from '@aera/contracts/revenue-control'
-import { revenueControlCheckoutDto } from '@aera/contracts/revenue-control'
 import {
   createPostgresDb,
   DrizzleAuthStore,
@@ -46,6 +44,7 @@ import {
 import { createApp } from './app'
 import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
+import { CloudPaymentsClient, type CloudPaymentsConfig } from './cloudpayments'
 import {
   ConsoleVerificationMailer,
   ResendVerificationMailer,
@@ -66,6 +65,11 @@ import {
   smtpLoginAlertTransport,
   type LoginAlertTransport,
 } from './login-alerts'
+import type { RevenueControlCheckoutSource } from './revenue-control'
+import {
+  registerRevenueControlPaymentRoutes,
+  RevenueControlPaymentService,
+} from './revenue-control-payments'
 import { registerTelegramExperience } from './telegram-experience'
 import { registerTwoFactorRoutes, TwoFactorService } from './two-factor'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
@@ -76,6 +80,7 @@ import {
   type TeamTenantStore,
 } from './team'
 import { TeamMemoryTenantStore } from './team-memory-store'
+import { TBankClient, type TBankConfig } from './tbank'
 import type { OAuthRuntimeConfig } from './oauth'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
 import { YooKassaClient, type YooKassaConfig } from './yookassa'
@@ -100,10 +105,12 @@ export type BootstrapOptions = {
   billingReader?: BillingReader
   /** Test/local seam for AI request quota; production meters in PostgreSQL. */
   aiRequests?: AiRequestMeter
-  /** Test/local seam. Production constructs payment billing from PostgreSQL + YooKassa config. */
+  /** Historical YooKassa test seam only. */
   billing?: BillingPaymentService
-  /** Authoritative Revenue Control checkout projection; omitted means fail closed. */
-  checkout?: RevenueControlCheckoutDto | null
+  /** New Revenue Control payment test seam. */
+  revenuePayments?: RevenueControlPaymentService
+  /** Authoritative Revenue Control checkout projection/resolver; omitted means fail closed. */
+  checkout?: RevenueControlCheckoutSource
   /** Test/local seam. Production always constructs lifecycle authority from PostgreSQL. */
   billingLifecycle?: BillingLifecycleStore
   verificationMailer?: VerificationMailer
@@ -229,6 +236,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ),
     now,
   })
+  const checkout =
+    options.checkout ??
+    (options.revenuePayments
+      ? (workspace: { baseCurrency: string }) =>
+          options.revenuePayments!.checkoutAuthority(workspace.baseCurrency)
+      : null)
   registerEffectiveEntitlementRoutes(app, {
     auth,
     store: runtime.store,
@@ -236,7 +249,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.billingReader ? { billing: options.billingReader } : {}),
     ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
     ...(options.aiRequests ? { aiRequests: options.aiRequests } : {}),
-    checkout: options.checkout ?? null,
+    checkout,
     paymentsEnabled: options.billing !== undefined,
   })
   registerBillingRoutes(app, {
@@ -245,6 +258,11 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     ...(options.billing ? { billing: options.billing } : {}),
     ...(options.billingLifecycle ? { lifecycle: options.billingLifecycle } : {}),
+  })
+  registerRevenueControlPaymentRoutes(app, {
+    auth,
+    store: runtime.store,
+    ...(options.revenuePayments ? { payments: options.revenuePayments } : {}),
   })
   if (options.telegram) {
     const telegramStore = new MemoryTelegramStore()
@@ -301,9 +319,13 @@ export async function bootstrapProductionApi(
     scrypt?: ScryptParams
     telegram?: TelegramRuntimeConfig
     oauth?: OAuthRuntimeConfig
+    /** Historical provider config; never enables new checkout. */
     yookassa?: YooKassaConfig
-    /** Server-composed Revenue Control checkout. Omitted until a supported provider is ready. */
-    checkout?: RevenueControlCheckoutDto | null
+    /** New RU checkout config; only present after explicit environment enablement. */
+    tbank?: TBankConfig
+    /** New global checkout config; only present after explicit environment enablement. */
+    cloudPayments?: CloudPaymentsConfig
+    checkout?: RevenueControlCheckoutSource
     verificationMailer?: VerificationMailer
     loginAlertTransport?: LoginAlertTransport
     onboardingReader?: OnboardingReader
@@ -437,12 +459,32 @@ export async function bootstrapProductionApi(
     onboarding: onboardingReader,
     now,
   })
+
+  const billingStore = new DrizzleBillingStore(pg.db)
+  const lifecycle = new DrizzleBillingLifecycleStore(pg.db)
+  const historicalBilling = options.yookassa
+    ? new BillingPaymentService(billingStore, new YooKassaClient(options.yookassa), now, lifecycle)
+    : undefined
+  const revenuePayments =
+    options.tbank || options.cloudPayments
+      ? new RevenueControlPaymentService({
+          store: billingStore,
+          db: pg.db,
+          lifecycle,
+          now,
+          ...(options.tbank ? { tbank: new TBankClient(options.tbank) } : {}),
+          ...(options.cloudPayments
+            ? { cloudPayments: new CloudPaymentsClient(options.cloudPayments) }
+            : {}),
+        })
+      : undefined
   const checkout =
     options.checkout ??
-    revenueControlCheckoutDto({
-      provider: options.yookassa ? 'YOOKASSA' : 'NONE',
-      providerReady: false,
-    })
+    (revenuePayments
+      ? (workspace: { baseCurrency: string }) =>
+          revenuePayments.checkoutAuthority(workspace.baseCurrency)
+      : null)
+
   registerEffectiveEntitlementRoutes(app, {
     auth,
     store: runtime.store,
@@ -453,17 +495,18 @@ export async function bootstrapProductionApi(
     paymentsEnabled: options.yookassa !== undefined,
     now,
   })
-  const billingStore = new DrizzleBillingStore(pg.db)
-  const lifecycle = new DrizzleBillingLifecycleStore(pg.db)
-  const billing = options.yookassa
-    ? new BillingPaymentService(billingStore, new YooKassaClient(options.yookassa), now, lifecycle)
-    : undefined
   registerBillingRoutes(app, {
     auth,
     store: runtime.store,
     lifecycle,
+    allowLegacyCheckout: false,
     now,
-    ...(billing ? { billing } : {}),
+    ...(historicalBilling ? { billing: historicalBilling } : {}),
+  })
+  registerRevenueControlPaymentRoutes(app, {
+    auth,
+    store: runtime.store,
+    ...(revenuePayments ? { payments: revenuePayments } : {}),
   })
 
   let stopTelegramNotifications: (() => void) | undefined
