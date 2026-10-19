@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import type { AuditEntry, FirstRevenueBriefLifecycle } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 
@@ -146,11 +145,12 @@ export async function markFirstRevenueBriefViewed(input: {
   const lifecycle = await ensureFirstRevenueBriefLifecycle({ repo: input.repo, at: input.at })
   if (lifecycle.state === 'VIEWED') return lifecycle
   if (lifecycle.state !== 'READY') return lifecycle
+  if (input.actorId.trim().length === 0) throw new Error('First Revenue Brief view requires actorId')
 
   const at = input.at.toISOString()
   await appendOnce(input.repo, {
     id: `first_revenue_brief_viewed:${input.repo.workspaceId}`,
-    actorId: input.actorId || `system:${randomUUID()}`,
+    actorId: input.actorId,
     action: VIEWED_ACTION,
     targetType: TARGET_TYPE,
     targetId: TARGET_ID,
