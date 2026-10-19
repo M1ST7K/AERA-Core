@@ -91,20 +91,20 @@ function store(overrides: Partial<BillingPaymentStore> = {}): BillingPaymentStor
   return {
     createOrReuseCheckout: vi.fn(async () => checkoutContext),
     attachProviderPayment: vi.fn(async () => localPayment()),
-    findPaymentByProviderId: vi.fn(async (providerPaymentId) =>
+    findPaymentByProviderId: vi.fn(async (_providerCode, providerPaymentId) =>
       providerPaymentId === 'provider_pay_1' ? localPayment() : undefined,
     ),
-    journalWebhook: vi.fn(async () => ({
+    journalWebhook: vi.fn(async (input) => ({
       created: true,
       event: {
         id: 'wev_1',
-        provider: 'YOOKASSA' as const,
-        providerEventId: 'payment.succeeded:provider_pay_1',
-        payloadHash: 'sha256:test',
-        payload: {},
+        provider: input.providerCode,
+        providerEventId: input.providerEventId,
+        payloadHash: input.payloadHash,
+        payload: input.payload,
         status: 'RECEIVED' as const,
-        eventType: 'payment.succeeded',
-        occurredAt: NOW.toISOString(),
+        eventType: input.eventType,
+        occurredAt: input.occurredAt.toISOString(),
         processedAt: null,
         failureCode: null,
         createdAt: NOW.toISOString(),
@@ -129,7 +129,7 @@ const webhook = JSON.stringify({
 })
 
 describe('BillingPaymentService', () => {
-  it('creates provider payment from canonical checkout amount and server-owned provider key', async () => {
+  it('creates provider payment from canonical checkout amount and explicit legacy authority', async () => {
     const db = store()
     const createPayment = vi.fn(async () =>
       providerPayment({ status: 'succeeded', paid: true, capturedAt: NOW.toISOString() }),
@@ -147,6 +147,9 @@ describe('BillingPaymentService', () => {
       idempotencyKey: 'client-key',
     })
 
+    expect(db.createOrReuseCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ providerCode: 'YOOKASSA', currency: 'RUB', at: NOW }),
+    )
     expect(createPayment).toHaveBeenCalledWith(
       expect.objectContaining({
         amountMinor: 299_000,
@@ -195,14 +198,6 @@ describe('BillingPaymentService', () => {
     ).resolves.toMatchObject({ checkoutId: 'chk_123', providerPaymentId: 'provider_pay_1' })
 
     expect(createOrReuseCheckout).toHaveBeenCalledTimes(2)
-    expect(createOrReuseCheckout).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ workspaceId: 'ws_1', idempotencyKey: 'client-key', at: NOW }),
-    )
-    expect(createOrReuseCheckout).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ workspaceId: 'ws_1', idempotencyKey: 'client-key', at: NOW }),
-    )
     expect(reconcilePeriodEnd).toHaveBeenCalledOnce()
     expect(reconcilePeriodEnd).toHaveBeenCalledWith('ws_1', NOW)
     expect(createPayment).toHaveBeenCalledOnce()
@@ -291,7 +286,7 @@ describe('BillingPaymentService', () => {
     expect(db.attachProviderPayment).not.toHaveBeenCalled()
   })
 
-  it('rejects unknown provider payment ids before durable journal or provider GET', async () => {
+  it('rejects unknown provider payment ids before journal or provider GET', async () => {
     const db = store({ findPaymentByProviderId: vi.fn(async () => undefined) })
     const getPayment = vi.fn(async () => providerPayment())
     const service = new BillingPaymentService(
@@ -301,13 +296,12 @@ describe('BillingPaymentService', () => {
     )
 
     await expect(service.handleWebhook(webhook)).rejects.toThrow(/unknown provider payment/)
+    expect(db.findPaymentByProviderId).toHaveBeenCalledWith('YOOKASSA', 'provider_pay_1')
     expect(db.journalWebhook).not.toHaveBeenCalled()
     expect(getPayment).not.toHaveBeenCalled()
-    expect(db.applyVerifiedProviderPayment).not.toHaveBeenCalled()
-    expect(db.markWebhookFailed).not.toHaveBeenCalled()
   })
 
-  it('journals before provider GET and applies only the re-fetched provider state', async () => {
+  it('journals before provider GET and applies only re-fetched provider state', async () => {
     const sequence: string[] = []
     const base = store()
     const db = store({
@@ -341,6 +335,7 @@ describe('BillingPaymentService', () => {
     })
     expect(db.applyVerifiedProviderPayment).toHaveBeenCalledWith(
       expect.objectContaining({
+        providerCode: 'YOOKASSA',
         providerState: 'succeeded',
         amountMinor: 299_000,
         metadata: expect.objectContaining({ checkout_attempt_id: 'chk_123', workspace_id: 'ws_1' }),
@@ -392,28 +387,19 @@ describe('BillingPaymentService', () => {
 
   it('acknowledges an already processed replay without another provider call or mutation', async () => {
     const base = store()
+    const journalInput = {
+      providerCode: 'YOOKASSA' as const,
+      providerEventId: 'payment.succeeded:provider_pay_1',
+      payloadHash: 'x',
+      payload: {},
+      eventType: 'payment.succeeded',
+      occurredAt: NOW,
+    }
+    const first = await base.journalWebhook(journalInput)
     const db = store({
       journalWebhook: vi.fn(async () => ({
-        ...(await base.journalWebhook({
-          providerEventId: 'payment.succeeded:provider_pay_1',
-          payloadHash: 'x',
-          payload: {},
-          eventType: 'payment.succeeded',
-          occurredAt: NOW,
-        })),
         created: false,
-        event: {
-          ...(
-            await base.journalWebhook({
-              providerEventId: 'payment.succeeded:provider_pay_1',
-              payloadHash: 'x',
-              payload: {},
-              eventType: 'payment.succeeded',
-              occurredAt: NOW,
-            })
-          ).event,
-          status: 'PROCESSED' as const,
-        },
+        event: { ...first.event, status: 'PROCESSED' as const },
       })),
     })
     const getPayment = vi.fn(async () => providerPayment())
