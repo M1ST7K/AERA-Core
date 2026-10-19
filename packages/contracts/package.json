@@ -9,6 +9,7 @@
     "./bootstrap": "./src/bootstrap.ts",
     "./entitlements": "./src/entitlements.ts",
     "./google-analytics": "./src/google-analytics.ts",
+    "./revenue-control": "./src/revenue-control.ts",
     "./subscription": "./src/subscription.ts"
   },
   "scripts": {
