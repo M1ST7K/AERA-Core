@@ -291,19 +291,7 @@ export async function runNotificationSweep(options: SweepOptions, at: Date): Pro
       })
       return
     }
-    if (access.source === 'TRIAL_GRANT' && access.effectiveUntil) {
-      const left = Date.parse(access.effectiveUntil) - at.getTime()
-      if (left > 0 && left <= 2 * 86_400_000) {
-        const days = Math.max(1, Math.ceil(left / 86_400_000))
-        await notifyAll({
-          kind: 'trial',
-          title: t.trialSoon(days),
-          body: t.trialSoonBody,
-          link: '/account/billing',
-          dedupKey: `trial:soon:${access.effectiveUntil}:${days}`,
-        })
-      }
-    }
+    // Calendar TrialGrant is historical only: resolveEffectiveAccess never emits TRIAL_GRANT.
 
     const local = localDateHour(at, workspace.timezone)
     const window = windowFor(at, 7, workspace.entitlements.historyDays)
