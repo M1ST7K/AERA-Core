@@ -31,6 +31,12 @@ function metric(overrides: Partial<MetricResult> = {}): MetricResult {
   }
 }
 
+function withoutCoverage(value: MetricResult): MetricResult {
+  const result = { ...value }
+  delete result.coverage
+  return result
+}
+
 function analysis(metrics: Record<string, MetricResult>): Analysis {
   return { metrics } as unknown as Analysis
 }
@@ -115,15 +121,16 @@ describe('Revenue Control Evidence projection', () => {
   })
 
   it('preserves explicit insight limitations and unavailable metric reasons', () => {
-    const unavailable = metric({
-      value: null,
-      trust: 'UNAVAILABLE',
-      availability: 'unavailable',
-      provenance: [],
-      dataFreshnessSeconds: null,
-      coverage: undefined,
-      unavailableReason: 'AWAITING_FIRST_SYNC',
-    })
+    const unavailable = withoutCoverage(
+      metric({
+        value: null,
+        trust: 'UNAVAILABLE',
+        availability: 'unavailable',
+        provenance: [],
+        dataFreshnessSeconds: null,
+        unavailableReason: 'AWAITING_FIRST_SYNC',
+      }),
+    )
     const result = projectInsightEvidence({
       insight: insight({
         evidence: [
@@ -152,12 +159,9 @@ describe('Revenue Control Evidence projection', () => {
   })
 
   it('uses the evidence value itself as coverage for coverage metrics', () => {
-    const coverageMetric = metric({
-      key: 'revenue_attribution_coverage',
-      unit: 'ratio',
-      value: 0.62,
-      coverage: undefined,
-    })
+    const coverageMetric = withoutCoverage(
+      metric({ key: 'revenue_attribution_coverage', unit: 'ratio', value: 0.62 }),
+    )
     const result = projectInsightEvidence({
       insight: insight({
         evidence: [
