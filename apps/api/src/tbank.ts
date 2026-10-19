@@ -1,0 +1,256 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+
+export type TBankPaymentState = 'pending' | 'waiting_for_capture' | 'succeeded' | 'canceled'
+
+export type TBankPayment = {
+  id: string
+  orderId: string
+  providerStatus: string
+  state: TBankPaymentState
+  amountMinor: number
+  currency: 'RUB'
+  paid: boolean
+  /** T-Bank GetState does not expose a canonical paid timestamp. */
+  paidAt: null
+  confirmationUrl: string | null
+}
+
+export type TBankConfig = {
+  terminalKey: string
+  password: string
+  notificationUrl?: string
+  successUrl?: string
+  failUrl?: string
+  apiBaseUrl?: string
+}
+
+export type TBankTransport = (url: string, init: RequestInit) => Promise<Response>
+
+export class TBankApiError extends Error {
+  constructor(
+    readonly httpStatus: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'TBankApiError'
+  }
+}
+
+const asRecord = (value: unknown): Record<string, unknown> => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('T-Bank response must be an object')
+  return value as Record<string, unknown>
+}
+
+const requiredString = (value: Record<string, unknown>, key: string): string => {
+  const field = value[key]
+  if ((typeof field !== 'string' && typeof field !== 'number') || String(field).length === 0)
+    throw new Error(`T-Bank response is missing ${key}`)
+  return String(field)
+}
+
+function assertHttps(value: string, label: string): string {
+  const url = new URL(value)
+  if (url.protocol !== 'https:' || url.username || url.password)
+    throw new Error(`${label} must be absolute HTTPS without credentials`)
+  return url.href
+}
+
+function primitiveTokenValue(value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    return String(value)
+  return null
+}
+
+/**
+ * T-Bank e-acquiring signature: root primitive request fields + Password, sorted by key,
+ * concatenated values, SHA-256. Nested DATA/Receipt objects never participate.
+ */
+export function tbankToken(
+  payload: Readonly<Record<string, unknown>>,
+  password: string,
+): string {
+  if (!password) throw new Error('T-Bank password is required')
+  const fields = new Map<string, string>()
+  for (const [key, value] of Object.entries(payload)) {
+    if (key === 'Token' || key === 'Password') continue
+    const primitive = primitiveTokenValue(value)
+    if (primitive !== null) fields.set(key, primitive)
+  }
+  fields.set('Password', password)
+  const source = [...fields.entries()]
+    .sort(([a], [b]) => a.localeCompare(b, 'en'))
+    .map(([, value]) => value)
+    .join('')
+  return createHash('sha256').update(source, 'utf8').digest('hex')
+}
+
+export function verifyTBankToken(
+  payload: Readonly<Record<string, unknown>>,
+  password: string,
+): boolean {
+  const supplied = payload['Token']
+  if (typeof supplied !== 'string' || !/^[0-9a-f]{64}$/i.test(supplied)) return false
+  const expected = tbankToken(payload, password)
+  const left = Buffer.from(supplied.toLowerCase(), 'utf8')
+  const right = Buffer.from(expected, 'utf8')
+  return left.length === right.length && timingSafeEqual(left, right)
+}
+
+export function normalizeTBankStatus(status: string): TBankPaymentState {
+  if (status === 'CONFIRMED') return 'succeeded'
+  if (status === 'AUTHORIZED') return 'waiting_for_capture'
+  if (
+    [
+      'REJECTED',
+      'CANCELED',
+      'REVERSED',
+      'PARTIAL_REVERSED',
+      'REFUNDED',
+      'PARTIAL_REFUNDED',
+      'AUTH_FAIL',
+      'DEADLINE_EXPIRED',
+    ].includes(status)
+  )
+    return 'canceled'
+  return 'pending'
+}
+
+function parsePayment(value: unknown): TBankPayment {
+  const object = asRecord(value)
+  if (object['Success'] !== true || String(object['ErrorCode'] ?? '') !== '0') {
+    const message = typeof object['Message'] === 'string' ? object['Message'] : 'T-Bank request failed'
+    throw new Error(message)
+  }
+  const amount = Number(object['Amount'])
+  if (!Number.isSafeInteger(amount) || amount <= 0)
+    throw new Error('T-Bank amount must be a positive integer number of kopecks')
+  const providerStatus = requiredString(object, 'Status')
+  const state = normalizeTBankStatus(providerStatus)
+  const paymentUrl = object['PaymentURL']
+  const confirmationUrl =
+    typeof paymentUrl === 'string' && paymentUrl.length > 0
+      ? assertHttps(paymentUrl, 'T-Bank PaymentURL')
+      : null
+  return {
+    id: requiredString(object, 'PaymentId'),
+    orderId: requiredString(object, 'OrderId'),
+    providerStatus,
+    state,
+    amountMinor: amount,
+    currency: 'RUB',
+    paid: state === 'succeeded',
+    paidAt: null,
+    confirmationUrl,
+  }
+}
+
+export type TBankNotification = {
+  paymentId: string
+  orderId: string
+  amountMinor: number
+  providerStatus: string
+  state: TBankPaymentState
+  providerEventId: string
+}
+
+export function parseAndVerifyTBankNotification(
+  value: unknown,
+  password: string,
+): TBankNotification {
+  const object = asRecord(value)
+  if (!verifyTBankToken(object, password)) throw new Error('Invalid T-Bank notification token')
+  const amountMinor = Number(object['Amount'])
+  if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0)
+    throw new Error('Invalid T-Bank notification amount')
+  const paymentId = requiredString(object, 'PaymentId')
+  const orderId = requiredString(object, 'OrderId')
+  const providerStatus = requiredString(object, 'Status')
+  return {
+    paymentId,
+    orderId,
+    amountMinor,
+    providerStatus,
+    state: normalizeTBankStatus(providerStatus),
+    providerEventId: `${paymentId}:${providerStatus}`,
+  }
+}
+
+export class TBankClient {
+  private readonly baseUrl: string
+
+  constructor(
+    private readonly config: TBankConfig,
+    private readonly transport: TBankTransport = (url, init) => fetch(url, init),
+  ) {
+    if (!config.terminalKey.trim() || !config.password)
+      throw new Error('T-Bank terminal key and password are required')
+    const base = new URL(config.apiBaseUrl ?? 'https://securepay.tinkoff.ru/')
+    if (base.protocol !== 'https:' || base.username || base.password)
+      throw new Error('T-Bank API base URL must use HTTPS without credentials')
+    this.baseUrl = base.href.endsWith('/') ? base.href : `${base.href}/`
+    if (config.notificationUrl) assertHttps(config.notificationUrl, 'T-Bank NotificationURL')
+    if (config.successUrl) assertHttps(config.successUrl, 'T-Bank SuccessURL')
+    if (config.failUrl) assertHttps(config.failUrl, 'T-Bank FailURL')
+  }
+
+  async initPayment(input: {
+    amountMinor: number
+    orderId: string
+    description: string
+  }): Promise<TBankPayment> {
+    if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0)
+      throw new Error('T-Bank payment amount must be a positive safe integer')
+    if (!input.orderId || input.orderId.length > 50) throw new Error('Invalid T-Bank order id')
+    // 140 is the safe bound across supported hosted-payment methods.
+    if (!input.description || input.description.length > 140)
+      throw new Error('T-Bank description must be 1-140 characters')
+
+    const payload: Record<string, unknown> = {
+      TerminalKey: this.config.terminalKey,
+      Amount: input.amountMinor,
+      OrderId: input.orderId,
+      Description: input.description,
+      DATA: { OperationInitiatorType: '0' },
+      ...(this.config.notificationUrl ? { NotificationURL: this.config.notificationUrl } : {}),
+      ...(this.config.successUrl ? { SuccessURL: this.config.successUrl } : {}),
+      ...(this.config.failUrl ? { FailURL: this.config.failUrl } : {}),
+    }
+    payload['Token'] = tbankToken(payload, this.config.password)
+    return this.requestPayment('v2/Init', payload)
+  }
+
+  async getPayment(paymentId: string): Promise<TBankPayment> {
+    if (!/^\d{1,20}$/.test(paymentId)) throw new Error('Invalid T-Bank payment id')
+    const payload: Record<string, unknown> = {
+      TerminalKey: this.config.terminalKey,
+      PaymentId: paymentId,
+    }
+    payload['Token'] = tbankToken(payload, this.config.password)
+    return this.requestPayment('v2/GetState', payload)
+  }
+
+  verifyNotification(value: unknown): TBankNotification {
+    return parseAndVerifyTBankNotification(value, this.config.password)
+  }
+
+  private async requestPayment(path: string, payload: Record<string, unknown>): Promise<TBankPayment> {
+    const response = await this.transport(new URL(path, this.baseUrl).href, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const body: unknown = await response.json().catch(() => null)
+    if (!response.ok) {
+      const object = body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+      throw new TBankApiError(
+        response.status,
+        String(object['ErrorCode'] ?? 'provider_error'),
+        typeof object['Message'] === 'string' ? object['Message'] : 'T-Bank request failed',
+      )
+    }
+    return parsePayment(body)
+  }
+}
