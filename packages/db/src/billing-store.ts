@@ -2,11 +2,13 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   addonsWithinPlan,
   isAddonQuantity,
+  isBillingCurrency,
   isBillingPeriod,
   MAX_ADDON_QUANTITY,
   OPERATOR_UNLIMITED,
   PLAN_CODES,
   planConnectionLimit,
+  type BillingCurrency,
   type BillingPeriod,
   type CheckoutAttempt,
   type Payment,
@@ -29,6 +31,8 @@ import {
 } from './billing-schema'
 import { workspaces } from './schema'
 import type { AeraDatabase } from './store'
+
+export type BillingPersistenceProviderCode = (typeof checkoutAttempts.$inferSelect)['provider']
 
 export type BillingStoreErrorCode =
   | 'PLAN_PRICE_UNAVAILABLE'
@@ -53,10 +57,11 @@ export class BillingStoreError extends Error {
 export type BillingCheckoutSelection = {
   workspaceId: string
   planCode: PlanCode
+  providerCode: BillingPersistenceProviderCode
+  currency: BillingCurrency
   integrationSlotQuantity: number
-  /** Extra +500 AI request packs; omitted means none. */
+  /** Historical +500 AI request packs; new Revenue Control checkout keeps this zero. */
   aiRequestPackQuantity?: number
-  /** MONTH when omitted; YEAR buys 12 months at once at the yearly price. */
   billingPeriod?: BillingPeriod
   idempotencyKey: string
   at: Date
@@ -70,10 +75,11 @@ export type BillingCheckoutContext = {
 }
 
 export type ProviderPaymentSnapshot = {
+  providerCode: BillingPersistenceProviderCode
   providerPaymentId: string
   providerState: 'pending' | 'waiting_for_capture' | 'succeeded' | 'canceled'
   amountMinor: number
-  currency: 'RUB'
+  currency: BillingCurrency
   paid: boolean
   paidAt: string | null
   metadata: Readonly<Record<string, unknown>>
@@ -97,7 +103,7 @@ function checkoutDto(row: typeof checkoutAttempts.$inferSelect): CheckoutAttempt
     aiRequestPackPriceId: row.aiRequestPackPriceId,
     aiRequestPackQuantity: row.aiRequestPackQuantity,
     amountMinor: row.amountMinor,
-    currency: 'RUB',
+    currency: row.currency,
     providerCheckoutId: row.providerCheckoutId,
     providerConfirmationUrl: row.providerConfirmationUrl,
     createdAt: iso(row.createdAt),
@@ -136,7 +142,7 @@ function paymentDto(row: typeof payments.$inferSelect): Payment {
     providerPaymentId: row.providerPaymentId,
     status: row.status,
     amountMinor: row.amountMinor,
-    currency: 'RUB',
+    currency: row.currency,
     refundedAmountMinor: row.refundedAmountMinor,
     paidAt: isoOrNull(row.paidAt),
     createdAt: iso(row.createdAt),
@@ -161,19 +167,29 @@ function webhookDto(row: typeof paymentWebhookEvents.$inferSelect): PaymentWebho
   }
 }
 
-function checkoutFingerprint(
+function legacyCheckoutFingerprint(
   planCode: PlanCode,
   integrationSlotQuantity: number,
   aiRequestPackQuantity: number,
   billingPeriod: BillingPeriod,
 ): string {
-  // Monthly checkouts without AI packs keep the original fingerprint so earlier attempts stay
-  // replayable; each later dimension is appended only when it differs from the original default.
   const monthly =
     aiRequestPackQuantity === 0
       ? `${planCode}:${integrationSlotQuantity}`
       : `${planCode}:${integrationSlotQuantity}:ai${aiRequestPackQuantity}`
   const selection = billingPeriod === 'MONTH' ? monthly : `${monthly}:${billingPeriod}`
+  return createHash('sha256').update(selection).digest('hex')
+}
+
+function checkoutFingerprint(
+  planCode: PlanCode,
+  integrationSlotQuantity: number,
+  aiRequestPackQuantity: number,
+  billingPeriod: BillingPeriod,
+  providerCode: BillingPersistenceProviderCode,
+  currency: BillingCurrency,
+): string {
+  const selection = `${planCode}:${integrationSlotQuantity}:ai${aiRequestPackQuantity}:${billingPeriod}:${providerCode}:${currency}`
   return createHash('sha256').update(selection).digest('hex')
 }
 
@@ -196,6 +212,8 @@ export class DrizzleBillingStore {
     const aiRequestPackQuantity = input.aiRequestPackQuantity ?? 0
     const period = input.billingPeriod ?? 'MONTH'
     if (!isBillingPeriod(period)) throw new Error('billingPeriod must be MONTH or YEAR')
+    if (!isBillingCurrency(input.currency)) throw new Error('currency must be RUB or USD')
+    if (!input.providerCode) throw new Error('providerCode is required')
     if (!isAddonQuantity(input.integrationSlotQuantity))
       throw new Error(
         `integrationSlotQuantity must be an integer between 0 and ${MAX_ADDON_QUANTITY}`,
@@ -219,6 +237,14 @@ export class DrizzleBillingStore {
       input.integrationSlotQuantity,
       aiRequestPackQuantity,
       period,
+      input.providerCode,
+      input.currency,
+    )
+    const legacyFingerprint = legacyCheckoutFingerprint(
+      input.planCode,
+      input.integrationSlotQuantity,
+      aiRequestPackQuantity,
+      period,
     )
     const [existing] = await this.db
       .select()
@@ -230,7 +256,8 @@ export class DrizzleBillingStore {
         ),
       )
       .limit(1)
-    if (existing) return this.existingCheckoutContext(existing, input, fingerprint)
+    if (existing)
+      return this.existingCheckoutContext(existing, input, fingerprint, legacyFingerprint)
 
     const at = input.at.toISOString()
     const [plan] = await this.db
@@ -246,6 +273,7 @@ export class DrizzleBillingStore {
       .where(
         and(
           eq(planPrices.planId, plan.id),
+          eq(planPrices.currency, input.currency),
           eq(planPrices.billingPeriod, period),
           lte(planPrices.activeFrom, at),
           or(isNull(planPrices.activeUntil), gt(planPrices.activeUntil, at)),
@@ -263,6 +291,7 @@ export class DrizzleBillingStore {
         .where(
           and(
             eq(integrationSlotPrices.unitSlots, 1),
+            eq(integrationSlotPrices.currency, input.currency),
             eq(integrationSlotPrices.billingPeriod, period),
             lte(integrationSlotPrices.activeFrom, at),
             or(
@@ -284,6 +313,7 @@ export class DrizzleBillingStore {
         .where(
           and(
             eq(aiRequestPackPrices.unitRequests, 500),
+            eq(aiRequestPackPrices.currency, input.currency),
             eq(aiRequestPackPrices.billingPeriod, period),
             lte(aiRequestPackPrices.activeFrom, at),
             or(isNull(aiRequestPackPrices.activeUntil), gt(aiRequestPackPrices.activeUntil, at)),
@@ -310,7 +340,7 @@ export class DrizzleBillingStore {
           id,
           workspaceId: input.workspaceId,
           subscriptionId: subscription.id,
-          provider: 'YOOKASSA',
+          provider: input.providerCode,
           idempotencyKey: input.idempotencyKey,
           requestFingerprint: fingerprint,
           status: 'CREATED',
@@ -320,7 +350,7 @@ export class DrizzleBillingStore {
           aiRequestPackPriceId: aiPackPrice?.id ?? null,
           aiRequestPackQuantity,
           amountMinor,
-          currency: 'RUB',
+          currency: input.currency,
           createdAt: at,
           updatedAt: at,
         })
@@ -342,7 +372,8 @@ export class DrizzleBillingStore {
           ),
         )
         .limit(1)
-      if (raced) return this.existingCheckoutContext(raced, input, fingerprint)
+      if (raced)
+        return this.existingCheckoutContext(raced, input, fingerprint, legacyFingerprint)
 
       const [open] = await this.db
         .select({ id: checkoutAttempts.id })
@@ -381,7 +412,7 @@ export class DrizzleBillingStore {
       .from(payments)
       .where(
         and(
-          eq(payments.provider, 'YOOKASSA'),
+          eq(payments.provider, checkout.provider),
           eq(payments.providerPaymentId, input.providerPaymentId),
         ),
       )
@@ -429,11 +460,11 @@ export class DrizzleBillingStore {
             workspaceId: checkout.workspaceId,
             subscriptionId: checkout.subscriptionId!,
             checkoutAttemptId: checkout.id,
-            provider: 'YOOKASSA',
+            provider: checkout.provider,
             providerPaymentId: input.providerPaymentId,
             status: 'PENDING',
             amountMinor: checkout.amountMinor,
-            currency: 'RUB',
+            currency: checkout.currency,
             refundedAmountMinor: 0,
             createdAt: at,
             updatedAt: at,
@@ -447,7 +478,7 @@ export class DrizzleBillingStore {
         .from(payments)
         .where(
           and(
-            eq(payments.provider, 'YOOKASSA'),
+            eq(payments.provider, checkout.provider),
             eq(payments.providerPaymentId, input.providerPaymentId),
           ),
         )
@@ -465,18 +496,22 @@ export class DrizzleBillingStore {
     }
   }
 
-  async findPaymentByProviderId(providerPaymentId: string): Promise<Payment | undefined> {
+  async findPaymentByProviderId(
+    providerCode: BillingPersistenceProviderCode,
+    providerPaymentId: string,
+  ): Promise<Payment | undefined> {
     const [row] = await this.db
       .select()
       .from(payments)
       .where(
-        and(eq(payments.provider, 'YOOKASSA'), eq(payments.providerPaymentId, providerPaymentId)),
+        and(eq(payments.provider, providerCode), eq(payments.providerPaymentId, providerPaymentId)),
       )
       .limit(1)
     return row ? paymentDto(row) : undefined
   }
 
   async journalWebhook(input: {
+    providerCode: BillingPersistenceProviderCode
     providerEventId: string
     payloadHash: string
     payload: Readonly<Record<string, unknown>>
@@ -489,7 +524,7 @@ export class DrizzleBillingStore {
       .insert(paymentWebhookEvents)
       .values({
         id,
-        provider: 'YOOKASSA',
+        provider: input.providerCode,
         providerEventId: input.providerEventId,
         payloadHash: input.payloadHash,
         payload: { ...input.payload },
@@ -510,14 +545,12 @@ export class DrizzleBillingStore {
       .from(paymentWebhookEvents)
       .where(
         and(
-          eq(paymentWebhookEvents.provider, 'YOOKASSA'),
+          eq(paymentWebhookEvents.provider, input.providerCode),
           eq(paymentWebhookEvents.providerEventId, input.providerEventId),
         ),
       )
       .limit(1)
     if (!existing) throw new BillingStoreError('WEBHOOK_EVENT_CONFLICT')
-    // Keep the first raw payload/hash immutable for audit. A later delivery of the same semantic
-    // event may differ byte-for-byte, but it cannot mutate commercial state without provider GET.
     return { event: webhookDto(existing), created: false }
   }
 
@@ -570,13 +603,13 @@ export class DrizzleBillingStore {
         .from(payments)
         .where(
           and(
-            eq(payments.provider, 'YOOKASSA'),
+            eq(payments.provider, snapshot.providerCode),
             eq(payments.providerPaymentId, snapshot.providerPaymentId),
           ),
         )
         .limit(1)
       if (!payment) throw new BillingStoreError('PAYMENT_NOT_FOUND')
-      if (payment.amountMinor !== snapshot.amountMinor || snapshot.currency !== 'RUB')
+      if (payment.amountMinor !== snapshot.amountMinor || payment.currency !== snapshot.currency)
         throw new BillingStoreError('PROVIDER_AMOUNT_MISMATCH')
       if (
         payment.checkoutAttemptId === null ||
@@ -594,6 +627,8 @@ export class DrizzleBillingStore {
         !checkout ||
         checkout.workspaceId !== payment.workspaceId ||
         checkout.subscriptionId !== payment.subscriptionId ||
+        checkout.provider !== payment.provider ||
+        checkout.currency !== payment.currency ||
         checkout.providerCheckoutId !== snapshot.providerPaymentId
       )
         throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
@@ -629,7 +664,7 @@ export class DrizzleBillingStore {
         .values({
           id: `pat_${randomUUID()}`,
           paymentId: payment.id,
-          providerAttemptId: `${snapshot.providerPaymentId}:${snapshot.providerState}`,
+          providerAttemptId: `${payment.provider}:${snapshot.providerPaymentId}:${snapshot.providerState}`,
           status: attemptStatus,
           providerState: snapshot.providerState,
           occurredAt: at.toISOString(),
@@ -655,7 +690,8 @@ export class DrizzleBillingStore {
           .from(planPrices)
           .where(eq(planPrices.id, checkout.planPriceId))
           .limit(1)
-        if (!planPrice) throw new BillingStoreError('PLAN_PRICE_UNAVAILABLE')
+        if (!planPrice || planPrice.currency !== checkout.currency)
+          throw new BillingStoreError('PLAN_PRICE_UNAVAILABLE')
         const [subscription] = await tx
           .select()
           .from(subscriptions)
@@ -683,7 +719,7 @@ export class DrizzleBillingStore {
             currentPeriodEnd: periodEnd(paidAt, planPrice.billingPeriod),
             cancelAtPeriodEnd: false,
             canceledAt: null,
-            provider: 'YOOKASSA',
+            provider: payment.provider,
             providerStateUpdatedAt: at.toISOString(),
             updatedAt: at.toISOString(),
           })
@@ -707,6 +743,7 @@ export class DrizzleBillingStore {
             set: {
               planPriceId: checkout.planPriceId,
               integrationSlotPriceId: null,
+              aiRequestPackPriceId: null,
               quantity: 1,
               updatedAt: at.toISOString(),
             },
@@ -731,6 +768,7 @@ export class DrizzleBillingStore {
               set: {
                 planPriceId: null,
                 integrationSlotPriceId: checkout.integrationSlotPriceId,
+                aiRequestPackPriceId: null,
                 quantity: checkout.integrationSlotQuantity,
                 updatedAt: at.toISOString(),
               },
@@ -781,8 +819,6 @@ export class DrizzleBillingStore {
             )
         }
 
-        // The paid plan and bought CRMs become the enforced business-connection limit.
-        // Operator-granted workspaces keep their grant; the onboarding plan never exceeds the limit.
         const [plan] = await tx
           .select({ code: plans.code })
           .from(plans)
@@ -840,8 +876,13 @@ export class DrizzleBillingStore {
     existing: typeof checkoutAttempts.$inferSelect,
     input: BillingCheckoutSelection,
     fingerprint: string,
+    legacyFingerprint: string,
   ): Promise<BillingCheckoutContext> {
-    if (existing.requestFingerprint !== fingerprint)
+    const sameAuthority = existing.provider === input.providerCode && existing.currency === input.currency
+    if (
+      !sameAuthority ||
+      (existing.requestFingerprint !== fingerprint && existing.requestFingerprint !== legacyFingerprint)
+    )
       throw new BillingStoreError('CHECKOUT_IDEMPOTENCY_CONFLICT')
     const subscription = existing.subscriptionId
       ? await this.subscriptionById(existing.subscriptionId)
@@ -868,6 +909,8 @@ export class DrizzleBillingStore {
       existing.workspaceId !== checkout.workspaceId ||
       existing.subscriptionId !== checkout.subscriptionId ||
       existing.checkoutAttemptId !== checkout.id ||
+      existing.provider !== checkout.provider ||
+      existing.currency !== checkout.currency ||
       existing.amountMinor !== checkout.amountMinor ||
       (checkout.providerCheckoutId !== null &&
         existing.providerPaymentId !== checkout.providerCheckoutId)
