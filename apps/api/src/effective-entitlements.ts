@@ -20,6 +20,7 @@ import {
 } from './gigachat'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 import { requireProductAccess } from './product-access'
+import { registerRevenueControlRoutes } from './revenue-control'
 
 export type EffectiveEntitlementRouteDeps = {
   auth: AuthService
@@ -49,6 +50,15 @@ export function registerEffectiveEntitlementRoutes(
 ): void {
   const now = deps.now ?? (() => new Date())
   const cloudRu = deps.cloudRu ?? cloudRuFoundationModelsConfigFromEnv(process.env)
+
+  registerRevenueControlRoutes(app, {
+    auth: deps.auth,
+    store: deps.store,
+    ...(deps.billing ? { billing: deps.billing } : {}),
+    ...(deps.aiRequests ? { aiRequests: deps.aiRequests } : {}),
+    checkout: deps.checkout ?? null,
+    now,
+  })
 
   const requireWorkspaceRead = async (c: Context<Env>) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))

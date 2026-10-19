@@ -8,13 +8,136 @@ export const REVENUE_CONTROL_CHECKOUT_PROVIDERS = [
 export type RevenueControlCheckoutProvider =
   (typeof REVENUE_CONTROL_CHECKOUT_PROVIDERS)[number]
 
-/**
- * Public checkout authority consumed by Website/BFF clients.
- * Only the server composition layer may project this object.
- */
 export type RevenueControlCheckoutDto = {
   ready: boolean
   provider: RevenueControlCheckoutProvider
+}
+
+export const REVENUE_CONTROL_BRIEF_UI_STATES = [
+  'no_source',
+  'connecting',
+  'initial_sync',
+  'checking_data',
+  'generating',
+  'ready',
+  'partial',
+  'source_error',
+] as const
+export type RevenueControlBriefUiState = (typeof REVENUE_CONTROL_BRIEF_UI_STATES)[number]
+
+export const REVENUE_CONTROL_CLAIM_CLASSES = [
+  'observation',
+  'available_factor',
+  'correlation',
+  'hypothesis',
+  'insufficient_data',
+] as const
+export type RevenueControlClaimClass = (typeof REVENUE_CONTROL_CLAIM_CLASSES)[number]
+
+export type RevenueControlMoneyFactDto = {
+  value: number | null
+  currency: string | null
+  comparison: number | null
+  availability: 'available' | 'degraded' | 'unavailable'
+}
+
+export type RevenueControlEvidenceDto = {
+  metricKey: string
+  unit: 'money' | 'count' | 'ratio' | null
+  currency: string | null
+  current: number | null
+  comparison: number | null
+  delta: number | null
+  periodFrom: string | null
+  periodTo: string | null
+  sources: string[]
+  trust:
+    | 'VERIFIED'
+    | 'OBSERVED'
+    | 'ATTRIBUTED'
+    | 'DERIVED'
+    | 'ESTIMATED'
+    | 'DEGRADED'
+    | 'UNAVAILABLE'
+    | null
+  freshness: string | null
+  coverage: number | null
+  calculationVersion: string | null
+  dataQualityIssues: string[]
+  limitations: string[]
+}
+
+export type RevenueControlAttentionItemDto = {
+  id: string
+  fingerprint: string
+  severity: 'critical' | 'warning' | 'info'
+  title: string
+  claimClass: RevenueControlClaimClass
+  trust: RevenueControlEvidenceDto['trust']
+  freshness: string | null
+  action: string | null
+  evidence: RevenueControlEvidenceDto | null
+}
+
+export type RevenueControlTruthFactorDto = {
+  key: string
+  status: 'ok' | 'warning' | 'critical' | 'unknown'
+  label: string
+}
+
+export type RevenueControlProjectionDto = {
+  workspaceId: string
+  currency: string
+  attention: RevenueControlAttentionItemDto[]
+  revenueSnapshot: {
+    verifiedPaid: RevenueControlMoneyFactDto | null
+    expected: RevenueControlMoneyFactDto | null
+    netVerified: RevenueControlMoneyFactDto | null
+    refunded: RevenueControlMoneyFactDto | null
+  }
+  revenueTruth: {
+    score: number | null
+    factors: RevenueControlTruthFactorDto[]
+  }
+  dataHealth: {
+    freshness: string | null
+    coverage: number | null
+    criticalIssues: number
+    staleSources: string[]
+    conflicts: number
+  }
+  firstBrief: {
+    state: 'NOT_READY' | 'SYNCING' | 'READY' | 'VIEWED'
+    ui: RevenueControlBriefUiState
+    eligibleAt: string | null
+    generatedAt: string | null
+    firstViewedAt: string | null
+    headline: string | null
+    nextAction: string | null
+  }
+  freeAiAllowance: { limit: number; used: number; remaining: number } | null
+  checkout: RevenueControlCheckoutDto | null
+}
+
+export const INSIGHT_FEEDBACK_VALUES = ['USEFUL', 'NOT_USEFUL'] as const
+export type InsightFeedbackValue = (typeof INSIGHT_FEEDBACK_VALUES)[number]
+
+export type InsightFeedbackRequestDto = {
+  insightId: string
+  feedback: InsightFeedbackValue
+}
+
+export type InsightFeedbackResponseDto = {
+  accepted: true
+  insightId: string
+  feedback: InsightFeedbackValue
+  recordedAt: string
+}
+
+export type RevenueControlActivationDto = {
+  sourceConnected: boolean
+  firstRevenueBriefViewed: boolean
+  activated: boolean
 }
 
 /**
