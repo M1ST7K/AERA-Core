@@ -7,6 +7,9 @@ import {
 import type { BillingPeriod, PlanCode } from '@aera/domain'
 import { parseYooKassaNotification, type YooKassaClient, type YooKassaPayment } from './yookassa'
 
+const LEGACY_PROVIDER = 'YOOKASSA' as const
+const LEGACY_CURRENCY = 'RUB' as const
+
 export type BillingCheckoutResult = {
   checkoutId: string
   providerPaymentId: string
@@ -57,9 +60,6 @@ function assertNotificationMatchesProviderState(
   payment: YooKassaPayment,
 ): void {
   const expected = notificationState(notification.event)
-
-  // A waiting_for_capture notification may arrive late, after the provider has already moved to
-  // a terminal state. That is safe because the authenticated GET is newer commercial truth.
   if (notification.event === 'payment.waiting_for_capture') {
     if (payment.status === 'pending')
       throw new BillingWebhookVerificationError(
@@ -67,10 +67,6 @@ function assertNotificationMatchesProviderState(
       )
     return
   }
-
-  // succeeded/canceled are final YooKassa states. Never mark those semantic events processed
-  // unless the authenticated GET confirms the same terminal transition; otherwise a forged early
-  // webhook could poison the durable replay key and suppress the real provider notification.
   if (payment.status !== expected)
     throw new BillingWebhookVerificationError(
       'YooKassa terminal notification does not match the revalidated provider payment state',
@@ -121,7 +117,12 @@ export class BillingPaymentService {
     idempotencyKey: string
   }): Promise<BillingCheckoutResult> {
     const at = this.now()
-    const selection = { ...input, at }
+    const selection = {
+      ...input,
+      providerCode: LEGACY_PROVIDER,
+      currency: LEGACY_CURRENCY,
+      at,
+    }
     let context: CanonicalCheckoutContext
     try {
       context = await this.store.createOrReuseCheckout(selection)
@@ -132,14 +133,12 @@ export class BillingPaymentService {
         !this.lifecycle
       )
         throw error
-
-      // The current YooKassa integration is one-time per paid period. A stale ACTIVE-like row
-      // after currentPeriodEnd must be terminalized before a manual renewal checkout can exist.
-      // A live paid period remains ACTIVE-like and the identical retry below still fails closed.
       await this.lifecycle.reconcilePeriodEnd(input.workspaceId, at)
       context = await this.store.createOrReuseCheckout(selection)
     }
     const checkout = context.checkout
+    if (checkout.provider !== LEGACY_PROVIDER || checkout.currency !== LEGACY_CURRENCY)
+      throw new Error('Legacy YooKassa service received a non-YooKassa/RUB checkout')
 
     if (
       checkout.status === 'PROVIDER_PENDING' &&
@@ -152,7 +151,7 @@ export class BillingPaymentService {
         providerPaymentId: checkout.providerCheckoutId,
         confirmationUrl: checkout.providerConfirmationUrl,
         amountMinor: checkout.amountMinor,
-        currency: 'RUB',
+        currency: LEGACY_CURRENCY,
       }
     }
 
@@ -168,7 +167,6 @@ export class BillingPaymentService {
     }
     const providerPayment = await this.provider.createPayment({
       amountMinor: checkout.amountMinor,
-      // Provider idempotency is server-owned and stable across retries of this checkout attempt.
       idempotencyKey: checkout.id,
       description:
         context.billingPeriod === 'YEAR'
@@ -176,7 +174,10 @@ export class BillingPaymentService {
           : `AERA ${context.planCode}`,
       metadata,
     })
-    if (providerPayment.amountMinor !== checkout.amountMinor || providerPayment.currency !== 'RUB')
+    if (
+      providerPayment.amountMinor !== checkout.amountMinor ||
+      providerPayment.currency !== LEGACY_CURRENCY
+    )
       throw new Error('YooKassa create-payment amount does not match canonical checkout amount')
     assertProviderMetadata(providerPayment, {
       checkoutId: checkout.id,
@@ -194,14 +195,12 @@ export class BillingPaymentService {
       at: this.now(),
     })
 
-    // Even if a create response already says succeeded, paid state is not applied here. The
-    // durable application path is a journaled event/reconciliation followed by provider GET.
     return {
       checkoutId: checkout.id,
       providerPaymentId: providerPayment.id,
       confirmationUrl: providerPayment.confirmationUrl,
       amountMinor: checkout.amountMinor,
-      currency: 'RUB',
+      currency: LEGACY_CURRENCY,
     }
   }
 
@@ -219,10 +218,10 @@ export class BillingPaymentService {
       throw new BillingWebhookInputError()
     }
 
-    // Only provider payment ids already attached to a server-created AERA checkout may enter the
-    // durable journal or trigger an outbound provider GET. A legitimate notification that races
-    // the local attach receives non-success and is retried by YooKassa instead of creating junk.
-    const knownPayment = await this.store.findPaymentByProviderId(notification.paymentId)
+    const knownPayment = await this.store.findPaymentByProviderId(
+      LEGACY_PROVIDER,
+      notification.paymentId,
+    )
     if (!knownPayment)
       throw new BillingWebhookVerificationError(
         'YooKassa webhook references an unknown provider payment',
@@ -231,10 +230,8 @@ export class BillingPaymentService {
     const occurredAt = this.now()
     const payloadHash = `sha256:${createHash('sha256').update(rawBody).digest('hex')}`
     const payload = parsedBody as Readonly<Record<string, unknown>>
-
-    // Journal first. The first raw payload is immutable audit evidence. Replays with the same
-    // semantic provider event never replace it; commercial truth is always re-fetched below.
     const journal = await this.store.journalWebhook({
+      providerCode: LEGACY_PROVIDER,
       providerEventId: notification.providerEventId,
       payloadHash,
       payload,
@@ -250,8 +247,6 @@ export class BillingPaymentService {
     }
 
     try {
-      // The notification body is only a trigger/identity source. The authenticated provider GET
-      // below is the commercial source of truth and must return the exact object we requested.
       const verified = await this.provider.getPayment(notification.paymentId)
       if (verified.id !== notification.paymentId)
         throw new BillingWebhookVerificationError(
@@ -260,6 +255,7 @@ export class BillingPaymentService {
       assertNotificationMatchesProviderState(notification, verified)
       await this.store.applyVerifiedProviderPayment(
         {
+          providerCode: LEGACY_PROVIDER,
           providerPaymentId: verified.id,
           providerState: verified.status,
           amountMinor: verified.amountMinor,
