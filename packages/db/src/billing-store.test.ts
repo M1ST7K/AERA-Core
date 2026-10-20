@@ -84,6 +84,11 @@ describe('DrizzleBillingStore', () => {
     ).rejects.toMatchObject({ code: 'CHECKOUT_IDEMPOTENCY_CONFLICT' })
   })
 
+  it('issues checkout ids that fit the 36-character T-Bank order id', async () => {
+    const { checkout: created } = await checkout()
+    expect(created.id).toMatch(/^chk_[0-9a-f]{32}$/)
+  })
+
   it('does not let a checkout that never reached the provider lock the workspace', async () => {
     const stuck = await checkout()
     const retry = (key: string, at: Date) =>
