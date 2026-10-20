@@ -118,6 +118,12 @@ const STALE_CREATED_CHECKOUT_MS = 10 * 60 * 1000
 /** T-Bank accepts an OrderId of at most 36 characters, so the id is `chk_` plus 32 hex digits. */
 const checkoutId = () => `chk_${randomUUID().replaceAll('-', '')}`
 
+/** An unpaid checkout for the same purchase whose payment page can simply be opened again. */
+const resumable = (open: typeof checkoutAttempts.$inferSelect, fingerprint: string) =>
+  open.status === 'PROVIDER_PENDING' &&
+  open.providerConfirmationUrl !== null &&
+  open.requestFingerprint === fingerprint
+
 const iso = (value: string): string => new Date(value).toISOString()
 const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
 
@@ -400,19 +406,10 @@ export class DrizzleBillingStore {
         .limit(1)
       if (raced) return this.existingCheckoutContext(raced, input, fingerprint)
 
-      const [open] = await this.db
-        .select({ id: checkoutAttempts.id })
-        .from(checkoutAttempts)
-        .where(
-          and(
-            eq(checkoutAttempts.workspaceId, input.workspaceId),
-            or(
-              eq(checkoutAttempts.status, 'CREATED'),
-              eq(checkoutAttempts.status, 'PROVIDER_PENDING'),
-            ),
-          ),
-        )
-        .limit(1)
+      const open = await this.openCheckoutRow(input.workspaceId)
+      // Coming back to the same purchase reopens the payment page that is already waiting.
+      if (open && resumable(open, fingerprint))
+        return this.existingCheckoutContext(open, input, fingerprint)
       if (open) throw new BillingStoreError('CHECKOUT_ALREADY_OPEN')
       throw error
     }
@@ -577,22 +574,60 @@ export class DrizzleBillingStore {
         .returning()
       return { checkout: checkoutDto(created!), subscription, planCode, billingPeriod: period }
     } catch (error) {
-      const [open] = await this.db
-        .select({ id: checkoutAttempts.id })
-        .from(checkoutAttempts)
-        .where(
-          and(
-            eq(checkoutAttempts.workspaceId, input.workspaceId),
-            or(
-              eq(checkoutAttempts.status, 'CREATED'),
-              eq(checkoutAttempts.status, 'PROVIDER_PENDING'),
-            ),
-          ),
-        )
-        .limit(1)
+      const open = await this.openCheckoutRow(input.workspaceId)
+      if (open && resumable(open, fingerprint))
+        return { checkout: checkoutDto(open), subscription, planCode, billingPeriod: period }
       if (open) throw new BillingStoreError('CHECKOUT_ALREADY_OPEN')
       throw error
     }
+  }
+
+  /** The one checkout that still blocks a new one in this workspace, if any. */
+  async findOpenCheckout(workspaceId: string): Promise<CheckoutAttempt | undefined> {
+    const open = await this.openCheckoutRow(workspaceId)
+    return open ? checkoutDto(open) : undefined
+  }
+
+  /**
+   * Closes a checkout whose payment the provider has already canceled, because the customer left
+   * it unpaid and chose something else. The subscription does not change: nothing was charged.
+   */
+  async releaseAbandonedCheckout(input: { checkoutId: string; at: Date }): Promise<void> {
+    const at = input.at.toISOString()
+    await this.db.transaction(async (tx) => {
+      const [released] = await tx
+        .update(checkoutAttempts)
+        .set({ status: 'CANCELED', updatedAt: at })
+        .where(
+          and(
+            eq(checkoutAttempts.id, input.checkoutId),
+            eq(checkoutAttempts.status, 'PROVIDER_PENDING'),
+          ),
+        )
+        .returning({ id: checkoutAttempts.id })
+      if (!released) return
+      await tx
+        .update(payments)
+        .set({ status: 'FAILED', updatedAt: at })
+        .where(and(eq(payments.checkoutAttemptId, released.id), eq(payments.status, 'PENDING')))
+    })
+  }
+
+  private async openCheckoutRow(workspaceId: string) {
+    const [open] = await this.db
+      .select()
+      .from(checkoutAttempts)
+      .where(
+        and(
+          eq(checkoutAttempts.workspaceId, workspaceId),
+          or(
+            eq(checkoutAttempts.status, 'CREATED'),
+            eq(checkoutAttempts.status, 'PROVIDER_PENDING'),
+          ),
+        ),
+      )
+      .limit(1)
+    return open
   }
 
   /**

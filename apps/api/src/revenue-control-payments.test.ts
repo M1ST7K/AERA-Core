@@ -1,5 +1,6 @@
 import type { AeraDatabase } from '@aera/db'
 import { describe, expect, it, vi } from 'vitest'
+import { BillingStoreError } from '@aera/db'
 import { TBankApiError } from './tbank'
 import {
   RevenueControlCheckoutUnavailableError,
@@ -63,6 +64,8 @@ function paymentStore(
     createOrReuseCheckout: vi.fn(async () => context),
     createOrReuseAddonCheckout: vi.fn(async () => context),
     failCheckout: vi.fn(async () => undefined),
+    findOpenCheckout: vi.fn(async () => undefined),
+    releaseAbandonedCheckout: vi.fn(async () => undefined),
     attachProviderPayment: vi.fn(async ({ providerPaymentId }) => ({
       id: 'pay_1',
       workspaceId: context.checkout.workspaceId,
@@ -288,6 +291,104 @@ describe('RevenueControlPaymentService', () => {
     expect(store.attachProviderPayment).not.toHaveBeenCalled()
     expect(error.mock.calls[0]?.join(' ')).toContain('309 Неверные параметры')
     error.mockRestore()
+  })
+
+  it('cancels an unpaid T-Bank page the customer left and starts the new purchase', async () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    const abandoned = {
+      ...context.checkout,
+      id: 'chk_old',
+      status: 'PROVIDER_PENDING' as const,
+      providerCheckoutId: '7001',
+      providerConfirmationUrl: 'https://pay.tbank.ru/old',
+    }
+    const createOrReuseCheckout = vi
+      .fn()
+      .mockRejectedValueOnce(new BillingStoreError('CHECKOUT_ALREADY_OPEN'))
+      .mockResolvedValue(context)
+    const store = paymentStore(context, {
+      createOrReuseCheckout,
+      findOpenCheckout: vi.fn(async () => abandoned),
+    })
+    const getPayment = vi.fn(async () => ({ providerStatus: 'FORM_SHOWED', state: 'pending' }))
+    const cancelUnpaidPayment = vi.fn(async () => ({
+      providerStatus: 'CANCELED',
+      state: 'canceled',
+    }))
+    const initPayment = vi.fn(async () => ({
+      id: 'tb_new',
+      orderId: 'chk_123',
+      providerStatus: 'NEW',
+      state: 'pending' as const,
+      amountMinor: 299_000,
+      currency: 'RUB' as const,
+      paid: false,
+      paidAt: null,
+      confirmationUrl: 'https://pay.tbank.ru/new',
+    }))
+    const service = new RevenueControlPaymentService({
+      store,
+      db: noDb,
+      tbank: { initPayment, getPayment, cancelUnpaidPayment, verifyNotification: vi.fn() } as never,
+      now: () => NOW,
+    })
+
+    const result = await service.createCheckout({
+      workspaceId: 'ws_1',
+      baseCurrency: 'RUB',
+      planCode: 'START',
+      integrationSlotQuantity: 0,
+      billingPeriod: 'MONTH',
+      idempotencyKey: 'idem-new',
+    })
+
+    expect(cancelUnpaidPayment).toHaveBeenCalledWith('7001')
+    expect(store.releaseAbandonedCheckout).toHaveBeenCalledWith({ checkoutId: 'chk_old', at: NOW })
+    expect(createOrReuseCheckout).toHaveBeenCalledTimes(2)
+    expect(result.confirmationUrl).toBe('https://pay.tbank.ru/new')
+  })
+
+  it('never cancels a T-Bank payment the customer has already paid or is paying', async () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    const store = paymentStore(context, {
+      createOrReuseCheckout: vi.fn(async () => {
+        throw new BillingStoreError('CHECKOUT_ALREADY_OPEN')
+      }),
+      findOpenCheckout: vi.fn(async () => ({
+        ...context.checkout,
+        status: 'PROVIDER_PENDING' as const,
+        providerCheckoutId: '7002',
+        providerConfirmationUrl: 'https://pay.tbank.ru/old',
+      })),
+    })
+    const cancelUnpaidPayment = vi.fn()
+    const service = new RevenueControlPaymentService({
+      store,
+      db: noDb,
+      tbank: {
+        initPayment: vi.fn(),
+        getPayment: vi.fn(async () => ({
+          providerStatus: 'AUTHORIZED',
+          state: 'waiting_for_capture',
+        })),
+        cancelUnpaidPayment,
+        verifyNotification: vi.fn(),
+      } as never,
+      now: () => NOW,
+    })
+
+    await expect(
+      service.createCheckout({
+        workspaceId: 'ws_1',
+        baseCurrency: 'RUB',
+        planCode: 'START',
+        integrationSlotQuantity: 0,
+        billingPeriod: 'MONTH',
+        idempotencyKey: 'idem-new',
+      }),
+    ).rejects.toMatchObject({ code: 'CHECKOUT_ALREADY_OPEN' })
+    expect(cancelUnpaidPayment).not.toHaveBeenCalled()
+    expect(store.releaseAbandonedCheckout).not.toHaveBeenCalled()
   })
 
   it('asks for a fresh attempt instead of reusing a failed checkout', async () => {

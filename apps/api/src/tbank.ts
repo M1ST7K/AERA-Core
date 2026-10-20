@@ -296,6 +296,35 @@ export class TBankClient {
     return this.requestPayment('v2/GetState', payload, { allowZeroAmount: true })
   }
 
+  /**
+   * Cancels a payment the customer never paid (NEW or FORM_SHOWED). Nothing was charged, so no
+   * refund receipt is sent. Callers check the state first: on a paid payment Cancel is a refund.
+   */
+  async cancelUnpaidPayment(
+    paymentId: string,
+  ): Promise<{ providerStatus: string; state: TBankPaymentState }> {
+    if (!/^\d{1,20}$/.test(paymentId)) throw new Error('Invalid T-Bank payment id')
+    const payload: Record<string, unknown> = {
+      TerminalKey: this.config.terminalKey,
+      PaymentId: paymentId,
+    }
+    payload['Token'] = tbankToken(payload, this.config.password)
+    const response = await this.transport(new URL('v2/Cancel', this.baseUrl).href, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const object = asRecord(await response.json().catch(() => null))
+    if (!response.ok || object['Success'] !== true || String(object['ErrorCode'] ?? '') !== '0')
+      throw new TBankApiError(
+        response.status,
+        String(object['ErrorCode'] ?? 'provider_error'),
+        typeof object['Message'] === 'string' ? object['Message'] : 'T-Bank cancel failed',
+      )
+    const providerStatus = requiredString(object, 'Status')
+    return { providerStatus, state: normalizeTBankStatus(providerStatus) }
+  }
+
   /** Full or partial cancel/refund. The refund receipt mirrors the refunded amount. */
   async cancelPayment(input: {
     paymentId: string

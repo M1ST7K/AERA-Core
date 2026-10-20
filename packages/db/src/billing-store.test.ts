@@ -84,6 +84,49 @@ describe('DrizzleBillingStore', () => {
     ).rejects.toMatchObject({ code: 'CHECKOUT_IDEMPOTENCY_CONFLICT' })
   })
 
+  it('reopens the waiting payment page for the same purchase and releases an abandoned one', async () => {
+    const first = await checkout()
+    await store.attachProviderPayment({
+      checkoutId: first.checkout.id,
+      providerPaymentId: '7001',
+      confirmationUrl: 'https://pay.tbank.ru/7001',
+      at: now,
+    })
+    const again = await store.createOrReuseCheckout({
+      workspaceId: 'ws_billing_store',
+      planCode: 'START',
+      integrationSlotQuantity: 0,
+      idempotencyKey: 'checkout-key-reload',
+      at: now,
+    })
+    expect(again.checkout.id).toBe(first.checkout.id)
+    expect(again.checkout.providerConfirmationUrl).toBe('https://pay.tbank.ru/7001')
+
+    const business = () =>
+      store.createOrReuseCheckout({
+        workspaceId: 'ws_billing_store',
+        planCode: 'BUSINESS',
+        integrationSlotQuantity: 0,
+        idempotencyKey: 'checkout-key-business',
+        at: now,
+      })
+    await expect(business()).rejects.toMatchObject({ code: 'CHECKOUT_ALREADY_OPEN' })
+    expect((await store.findOpenCheckout('ws_billing_store'))?.id).toBe(first.checkout.id)
+
+    await store.releaseAbandonedCheckout({ checkoutId: first.checkout.id, at: now })
+    const [payment] = await db
+      .select({ status: payments.status })
+      .from(payments)
+      .where(eq(payments.checkoutAttemptId, first.checkout.id))
+    expect(payment?.status).toBe('FAILED')
+    expect((await business()).checkout.status).toBe('CREATED')
+    const [sub] = await db
+      .select({ status: subscriptions.status })
+      .from(subscriptions)
+      .where(eq(subscriptions.workspaceId, 'ws_billing_store'))
+    expect(sub?.status).not.toBe('PAST_DUE')
+  })
+
   it('issues checkout ids that fit the 36-character T-Bank order id', async () => {
     const { checkout: created } = await checkout()
     expect(created.id).toMatch(/^chk_[0-9a-f]{32}$/)

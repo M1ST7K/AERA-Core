@@ -41,6 +41,40 @@ describe('T-Bank provider boundary', () => {
     )
   })
 
+  it('cancels an unpaid payment without a refund receipt even on a receipt terminal', async () => {
+    let sent: Record<string, unknown> = {}
+    const transport: TBankTransport = async (_url, init) => {
+      sent = JSON.parse(String(init.body)) as Record<string, unknown>
+      return new Response(
+        JSON.stringify({
+          Success: true,
+          ErrorCode: '0',
+          TerminalKey: 'TBankTest',
+          Status: 'CANCELED',
+          PaymentId: '13660',
+          OrderId: 'chk_1',
+          OriginalAmount: 299_000,
+          NewAmount: 0,
+        }),
+        { status: 200 },
+      )
+    }
+    const client = new TBankClient(
+      {
+        terminalKey: 'TBankTest',
+        password: 'very-secret',
+        receipt: { taxation: 'usn_income_outcome', vat: 'none' },
+      } as never,
+      transport,
+    )
+
+    await expect(client.cancelUnpaidPayment('13660')).resolves.toEqual({
+      providerStatus: 'CANCELED',
+      state: 'canceled',
+    })
+    expect(Object.keys(sent).sort()).toEqual(['PaymentId', 'TerminalKey', 'Token'])
+  })
+
   it('reports a refused Init as a provider error with its code and details', async () => {
     const transport: TBankTransport = async () =>
       new Response(
