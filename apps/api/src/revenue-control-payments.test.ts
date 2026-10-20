@@ -60,6 +60,7 @@ function paymentStore(
 ): RevenueControlPaymentStore {
   return {
     createOrReuseCheckout: vi.fn(async () => context),
+    createOrReuseAddonCheckout: vi.fn(async () => context),
     attachProviderPayment: vi.fn(async ({ providerPaymentId }) => ({
       id: 'pay_1',
       workspaceId: context.checkout.workspaceId,
@@ -211,6 +212,50 @@ describe('RevenueControlPaymentService', () => {
       orderId: 'chk_123',
       description: 'AERA START +1000 AI',
     })
+  })
+
+  it('starts an add-on payment for a paid period and names what it adds and until when', async () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    context.checkout.aiRequestPackPriceId = 'ai_pack_1000_price_month_2026_10_20' as never
+    context.checkout.aiRequestPackQuantity = 1
+    context.checkout.amountMinor = 49_500
+    context.subscription.currentPeriodEnd = '2026-11-20T09:00:00.000Z' as never
+    const store = paymentStore(context)
+    const initPayment = vi.fn(async () => ({
+      id: 'tb_3',
+      orderId: 'chk_123',
+      providerStatus: 'NEW',
+      state: 'pending' as const,
+      amountMinor: 49_500,
+      currency: 'RUB' as const,
+      paid: false,
+      paidAt: null,
+      confirmationUrl: 'https://securepay.tinkoff.ru/pay/3',
+    }))
+    const service = new RevenueControlPaymentService({
+      store,
+      db: noDb,
+      tbank: { initPayment, getPayment: vi.fn(), verifyNotification: vi.fn() } as never,
+      now: () => NOW,
+    })
+
+    const result = await service.createAddonCheckout({
+      workspaceId: 'ws_1',
+      baseCurrency: 'RUB',
+      integrationSlotQuantity: 0,
+      aiRequestPackQuantity: 1,
+      idempotencyKey: 'idem-addon',
+    })
+
+    expect(store.createOrReuseAddonCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ aiRequestPackQuantity: 1, provider: 'TBANK', currency: 'RUB' }),
+    )
+    expect(initPayment).toHaveBeenCalledWith({
+      amountMinor: 49_500,
+      orderId: 'chk_123',
+      description: 'AERA START add-on +1000 AI until 2026-11-20',
+    })
+    expect(result.confirmationUrl).toBe('https://securepay.tinkoff.ru/pay/3')
   })
 
   it('creates a T-Bank RUB checkout from server-owned amount', async () => {

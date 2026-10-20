@@ -302,6 +302,10 @@ export const checkoutAttempts = pgTable(
     currency: text('currency', { enum: BILLING_CURRENCIES }).notNull().default('RUB'),
     providerCheckoutId: text('provider_checkout_id'),
     providerConfirmationUrl: text('provider_confirmation_url'),
+    kind: text('kind', { enum: ['SUBSCRIPTION', 'ADDON'] })
+      .notNull()
+      .default('SUBSCRIPTION'),
+    addonPeriodEnd: tstz('addon_period_end'),
     createdAt: tstz('created_at').notNull().defaultNow(),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
   },
@@ -329,6 +333,10 @@ export const checkoutAttempts = pgTable(
     ),
     check('checkout_attempts_amount_check', sql`${table.amountMinor} > 0`),
     check('checkout_attempts_currency_check', sql`${table.currency} in ('RUB', 'USD')`),
+    check(
+      'checkout_attempts_kind_check',
+      sql`(${table.kind} = 'SUBSCRIPTION' and ${table.addonPeriodEnd} is null) or (${table.kind} = 'ADDON' and ${table.addonPeriodEnd} is not null and ${table.integrationSlotQuantity} + ${table.aiRequestPackQuantity} > 0)`,
+    ),
   ],
 )
 

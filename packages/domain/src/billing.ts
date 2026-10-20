@@ -175,8 +175,35 @@ export type CheckoutAttempt = {
   currency: BillingCurrency
   providerCheckoutId: string | null
   providerConfirmationUrl: string | null
+  /**
+   * SUBSCRIPTION pays a plan period with its add-ons. ADDON adds extra CRMs or AI packs to an
+   * already paid period; its quantities are the increase, not the new total. Omitted = SUBSCRIPTION.
+   */
+  kind?: CheckoutKind
+  /** ADDON only: the end of the paid period the add-ons were priced for. */
+  addonPeriodEnd?: string | null
   createdAt: string
   updatedAt: string
+}
+
+export type CheckoutKind = 'SUBSCRIPTION' | 'ADDON'
+
+/**
+ * Price of add-ons bought in the middle of a paid period: the full period price times the share
+ * of the period that is still left, rounded up to whole roubles/dollars so we never undercharge by
+ * a fraction. Nothing is charged for days that already passed.
+ */
+export function proratedAddonMinor(input: {
+  fullPeriodMinor: number
+  periodStart: Date
+  periodEnd: Date
+  at: Date
+}): number {
+  const total = input.periodEnd.getTime() - input.periodStart.getTime()
+  const left = input.periodEnd.getTime() - input.at.getTime()
+  if (total <= 0 || left <= 0 || input.fullPeriodMinor <= 0) return 0
+  const share = Math.min(1, left / total)
+  return Math.ceil((input.fullPeriodMinor * share) / 100) * 100
 }
 
 export type Payment = {

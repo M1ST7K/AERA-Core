@@ -1,7 +1,8 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   BillingStoreError,
+  checkoutAttempts,
   createPgliteDb,
   DrizzleBillingStore,
   paymentAttempts,
@@ -332,6 +333,162 @@ describe('DrizzleBillingStore', () => {
       expectedBusinessSources: 3,
       aiEnabled: true,
     })
+  })
+
+  it('adds CRMs and AI packs to a paid period for the days left, without moving its end', async () => {
+    const paidAt = '2026-10-20T09:00:00.000Z'
+    const at = new Date(paidAt)
+    const pay = async (
+      checkoutId: string,
+      providerPaymentId: string,
+      amountMinor: number,
+      when: Date,
+      state: 'succeeded' | 'canceled' = 'succeeded',
+    ) => {
+      await store.attachProviderPayment({
+        checkoutId,
+        providerPaymentId,
+        confirmationUrl: 'https://securepay.test/confirm',
+        at: when,
+      })
+      const [checkout] = await db
+        .select()
+        .from(checkoutAttempts)
+        .where(eq(checkoutAttempts.id, checkoutId))
+      await store.applyVerifiedProviderPayment(
+        {
+          provider: checkout!.provider,
+          providerPaymentId,
+          providerState: state,
+          amountMinor,
+          currency: 'RUB',
+          paid: state === 'succeeded',
+          paidAt: state === 'succeeded' ? when.toISOString() : null,
+          metadata: { ...providerMetadata, checkout_attempt_id: checkoutId },
+        },
+        when,
+      )
+    }
+    const plan = await store.createOrReuseCheckout({
+      workspaceId: 'ws_billing_store',
+      planCode: 'BUSINESS',
+      integrationSlotQuantity: 0,
+      idempotencyKey: 'checkout-business-plain',
+      at,
+    })
+    await pay(plan.checkout.id, 'provider_pay_business', plan.checkout.amountMinor, at)
+    const [paid] = await db
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.workspaceId, 'ws_billing_store'))
+    expect(paid).toMatchObject({ status: 'ACTIVE' })
+    const periodEnd = paid!.currentPeriodEnd
+
+    // Exactly half of the 31-day period is left: half of 349 + 2 × 990, rounded up to a rouble.
+    const mid = new Date('2026-11-04T21:00:00.000Z')
+    const addon = await store.createOrReuseAddonCheckout({
+      workspaceId: 'ws_billing_store',
+      integrationSlotQuantity: 1,
+      aiRequestPackQuantity: 2,
+      provider: 'TBANK',
+      currency: 'RUB',
+      idempotencyKey: 'addon-1',
+      at: mid,
+    })
+    expect(addon.checkout).toMatchObject({
+      kind: 'ADDON',
+      addonPeriodEnd: new Date(periodEnd!).toISOString(),
+      integrationSlotQuantity: 1,
+      aiRequestPackQuantity: 2,
+      amountMinor: 116_500,
+    })
+    expect(Math.ceil((34_900 + 2 * 99_000) / 2 / 100) * 100).toBe(116_500)
+
+    // A declined add-on payment leaves the paid period alone.
+    await pay(addon.checkout.id, 'provider_pay_addon_declined', 116_500, mid, 'canceled')
+    const [afterDecline] = await db
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.workspaceId, 'ws_billing_store'))
+    expect(afterDecline).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: periodEnd })
+
+    const retry = await store.createOrReuseAddonCheckout({
+      workspaceId: 'ws_billing_store',
+      integrationSlotQuantity: 1,
+      aiRequestPackQuantity: 2,
+      provider: 'TBANK',
+      currency: 'RUB',
+      idempotencyKey: 'addon-2',
+      at: mid,
+    })
+    await pay(retry.checkout.id, 'provider_pay_addon', retry.checkout.amountMinor, mid)
+
+    const [after] = await db
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.workspaceId, 'ws_billing_store'))
+    expect(after).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: periodEnd })
+    const items = await db
+      .select()
+      .from(subscriptionItems)
+      .where(eq(subscriptionItems.workspaceId, 'ws_billing_store'))
+    expect(Object.fromEntries(items.map((item) => [item.type, item.quantity]))).toEqual({
+      BASE_PLAN: 1,
+      CRM_SLOT: 1,
+      AI_REQUEST_PACK: 2,
+    })
+    const [workspace] = await db
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, 'ws_billing_store'))
+    expect(workspace?.maxBusinessConnections).toBe(4)
+
+    // Business allows at most +3 packs in total, so two more would outgrow the plan.
+    await expect(
+      store.createOrReuseAddonCheckout({
+        workspaceId: 'ws_billing_store',
+        integrationSlotQuantity: 0,
+        aiRequestPackQuantity: 2,
+        provider: 'TBANK',
+        currency: 'RUB',
+        idempotencyKey: 'addon-3',
+        at: mid,
+      }),
+    ).rejects.toThrow(/exceed what plan BUSINESS allows/)
+    const last = await store.createOrReuseAddonCheckout({
+      workspaceId: 'ws_billing_store',
+      integrationSlotQuantity: 0,
+      aiRequestPackQuantity: 1,
+      provider: 'TBANK',
+      currency: 'RUB',
+      idempotencyKey: 'addon-4',
+      at: mid,
+    })
+    await pay(last.checkout.id, 'provider_pay_addon_last', last.checkout.amountMinor, mid)
+    const [ai] = await db
+      .select()
+      .from(subscriptionItems)
+      .where(
+        and(
+          eq(subscriptionItems.workspaceId, 'ws_billing_store'),
+          eq(subscriptionItems.type, 'AI_REQUEST_PACK'),
+        ),
+      )
+    expect(ai?.quantity).toBe(3)
+  })
+
+  it('refuses add-ons without a paid period', async () => {
+    await expect(
+      store.createOrReuseAddonCheckout({
+        workspaceId: 'ws_billing_store',
+        integrationSlotQuantity: 0,
+        aiRequestPackQuantity: 1,
+        provider: 'TBANK',
+        currency: 'RUB',
+        idempotencyKey: 'addon-unpaid',
+        at: new Date('2026-10-20T09:00:00.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'SUBSCRIPTION_NOT_ACTIVE' })
   })
 
   it('lowers the limit to the paid plan and keeps operator-granted workspaces unlimited', async () => {

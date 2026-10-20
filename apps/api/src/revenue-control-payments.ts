@@ -37,6 +37,7 @@ import { TBankApiError, type TBankClient, type TBankNotification } from './tbank
 export type RevenueControlPaymentStore = Pick<
   DrizzleBillingStore,
   | 'createOrReuseCheckout'
+  | 'createOrReuseAddonCheckout'
   | 'attachProviderPayment'
   | 'findPaymentByProviderId'
   | 'journalWebhook'
@@ -159,6 +160,86 @@ export class RevenueControlPaymentService {
     }
 
     const checkout = context.checkout
+    const addons = [
+      checkout.integrationSlotQuantity > 0 ? `+${checkout.integrationSlotQuantity} CRM` : null,
+      checkout.aiRequestPackQuantity > 0
+        ? `+${checkout.aiRequestPackQuantity * AI_REQUEST_PACK_SIZE} AI`
+        : null,
+    ].filter(Boolean)
+    const description = [
+      `AERA ${input.planCode}`,
+      ...addons,
+      input.billingPeriod === 'YEAR' ? '· 12 months' : null,
+    ]
+      .filter(Boolean)
+      .join(' ')
+
+    return this.startProviderPayment(
+      {
+        workspaceId: input.workspaceId,
+        baseCurrency: input.baseCurrency,
+        customerEmail: input.customerEmail,
+      },
+      { ...authority, provider: authority.provider },
+      checkout,
+      description,
+    )
+  }
+
+  /**
+   * Adds extra CRMs or AI packs to an already paid period. The customer pays only for the days left
+   * in that period, and the period end does not move.
+   */
+  async createAddonCheckout(input: {
+    workspaceId: string
+    baseCurrency: string
+    integrationSlotQuantity: number
+    aiRequestPackQuantity: number
+    idempotencyKey: string
+    customerEmail?: string
+  }): Promise<RevenueControlCheckoutSessionDto> {
+    const authority = this.checkoutAuthority(input.baseCurrency)
+    if (!authority.ready || authority.provider === 'NONE' || authority.provider === 'YOOKASSA')
+      throw new RevenueControlCheckoutUnavailableError(input.baseCurrency)
+    const context = await this.options.store.createOrReuseAddonCheckout({
+      workspaceId: input.workspaceId,
+      integrationSlotQuantity: input.integrationSlotQuantity,
+      aiRequestPackQuantity: input.aiRequestPackQuantity,
+      provider: authority.provider,
+      currency: input.baseCurrency as 'RUB' | 'USD',
+      idempotencyKey: input.idempotencyKey,
+      at: this.now(),
+    })
+    const checkout = context.checkout
+    const until = context.subscription.currentPeriodEnd?.slice(0, 10) ?? ''
+    const description = [
+      `AERA ${context.planCode} add-on`,
+      checkout.integrationSlotQuantity > 0 ? `+${checkout.integrationSlotQuantity} CRM` : null,
+      checkout.aiRequestPackQuantity > 0
+        ? `+${checkout.aiRequestPackQuantity * AI_REQUEST_PACK_SIZE} AI`
+        : null,
+      until ? `until ${until}` : null,
+    ]
+      .filter(Boolean)
+      .join(' ')
+    return this.startProviderPayment(
+      {
+        workspaceId: input.workspaceId,
+        baseCurrency: input.baseCurrency,
+        customerEmail: input.customerEmail,
+      },
+      { ...authority, provider: authority.provider },
+      checkout,
+      description,
+    )
+  }
+
+  private async startProviderPayment(
+    input: { workspaceId: string; baseCurrency: string; customerEmail?: string | undefined },
+    authority: RevenueControlCheckoutDto & { provider: 'TBANK' | 'CLOUDPAYMENTS' },
+    checkout: Awaited<ReturnType<RevenueControlPaymentStore['createOrReuseCheckout']>>['checkout'],
+    description: string,
+  ): Promise<RevenueControlCheckoutSessionDto> {
     if (
       checkout.status === 'PROVIDER_PENDING' &&
       checkout.providerCheckoutId &&
@@ -176,20 +257,6 @@ export class RevenueControlPaymentService {
       throw new Error(
         `Checkout ${checkout.id} cannot start provider payment from ${checkout.status}`,
       )
-
-    const addons = [
-      checkout.integrationSlotQuantity > 0 ? `+${checkout.integrationSlotQuantity} CRM` : null,
-      checkout.aiRequestPackQuantity > 0
-        ? `+${checkout.aiRequestPackQuantity * AI_REQUEST_PACK_SIZE} AI`
-        : null,
-    ].filter(Boolean)
-    const description = [
-      `AERA ${input.planCode}`,
-      ...addons,
-      input.billingPeriod === 'YEAR' ? '· 12 months' : null,
-    ]
-      .filter(Boolean)
-      .join(' ')
 
     if (authority.provider === 'TBANK') {
       const provider = this.options.tbank
@@ -535,7 +602,9 @@ function paymentError(error: unknown): never {
       error.code === 'AI_PACK_PRICE_UNAVAILABLE' ||
       error.code === 'CHECKOUT_IDEMPOTENCY_CONFLICT' ||
       error.code === 'CHECKOUT_ALREADY_OPEN' ||
-      error.code === 'SUBSCRIPTION_ALREADY_PAID'
+      error.code === 'SUBSCRIPTION_ALREADY_PAID' ||
+      error.code === 'SUBSCRIPTION_NOT_ACTIVE' ||
+      error.code === 'ADDON_PRICE_CHANGED'
     )
       throw new HttpError(409, error.code, `errors.billing.${error.code}`)
   }
@@ -618,6 +687,48 @@ export function registerRevenueControlPaymentRoutes(
         201,
       )
     } catch (error) {
+      paymentError(error)
+    }
+  })
+
+  app.post('/workspaces/:workspaceId/revenue-control/addon-checkout', async (c) => {
+    const workspace = await requireBillingManager(c)
+    if (!deps.payments)
+      throw new HttpError(503, 'BILLING_PROVIDER_UNAVAILABLE', 'errors.billing.unavailable')
+    const body = await jsonObject(c)
+    const integrationSlotQuantity = body['integrationSlotQuantity'] ?? 0
+    const aiRequestPackQuantity = body['aiRequestPackQuantity'] ?? 0
+    if (
+      !isAddonQuantity(integrationSlotQuantity) ||
+      !isAddonQuantity(aiRequestPackQuantity) ||
+      integrationSlotQuantity + aiRequestPackQuantity === 0
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        addons: 'OUT_OF_RANGE',
+      })
+    const idempotencyKey = c.req.header('x-aera-idempotency-key')?.trim()
+    if (!idempotencyKey || idempotencyKey.length > 128)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        idempotencyKey: 'REQUIRED',
+      })
+    const customerEmail = (await deps.auth.store.getUser(c.get('userId')))?.email
+    try {
+      return c.json<RevenueControlCheckoutSessionDto>(
+        await deps.payments.createAddonCheckout({
+          workspaceId: workspace.id,
+          baseCurrency: workspace.baseCurrency,
+          integrationSlotQuantity,
+          aiRequestPackQuantity,
+          idempotencyKey,
+          ...(customerEmail ? { customerEmail } : {}),
+        }),
+        201,
+      )
+    } catch (error) {
+      if (error instanceof Error && /exceed what plan/.test(error.message))
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          addons: 'ABOVE_PLAN_LIMIT',
+        })
       paymentError(error)
     }
   })
