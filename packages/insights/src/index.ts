@@ -24,6 +24,8 @@ export const INSIGHT_TYPES = [
   'SCHEMA_MAPPING_BROKEN',
   'UNMATCHED_PAYMENT_SPIKE',
   'CROSS_SOURCE_CONFLICT_SPIKE',
+  'DEAL_RISK_STALE',
+  'FORECAST_GAP',
 ] as const
 export type InsightType = (typeof INSIGHT_TYPES)[number]
 
@@ -51,6 +53,8 @@ export type Insight = {
   comparisonPeriod: Period
   affected: Array<{ kind: 'connection' | 'channel' | 'metric'; id: string }>
   nextView: 'funnel' | 'sources' | 'revenue' | 'data-quality' | 'integrations'
+  /** Advisory only. Never a CRM write-back. */
+  advisoryAction?: string
   calculationVersion: number
 }
 
@@ -391,6 +395,85 @@ export const INSIGHT_RULES: InsightRule[] = [
       }
     },
   },
+  {
+    key: 'DEAL_RISK_STALE',
+    requiredMetrics: ['weighted_pipeline_revenue'],
+    evaluate({ current, comparison, now }) {
+      const stale = current.resolution.outcomes.filter((outcome) => {
+        if (outcome.payments.length > 0) return false
+        if (
+          outcome.state !== 'created' &&
+          outcome.state !== 'qualified' &&
+          outcome.state !== 'committed'
+        )
+          return false
+        const age = now.getTime() - Date.parse(outcome.cluster.occurredAt)
+        return Number.isFinite(age) && age > 14 * 86_400_000
+      })
+      if (stale.length === 0) return null
+      return {
+        id: `DEAL_RISK_STALE:${current.period.from}`,
+        type: 'DEAL_RISK_STALE',
+        severity: stale.length >= 5 ? 'critical' : 'warning',
+        trust: 'ESTIMATED',
+        titleKey: 'insight.dealRiskStale',
+        params: { count: stale.length, action: 'review_open_deals' },
+        magnitude: stale.length,
+        evidence: [
+          {
+            metricKey: 'weighted_pipeline_revenue',
+            current: current.metrics.weighted_pipeline_revenue.value,
+            comparison: comparison.metrics.weighted_pipeline_revenue.value,
+            unit: 'money',
+            note: `${stale.length} open deals without payment older than 14 days`,
+          },
+        ],
+        period: current.period,
+        comparisonPeriod: comparison.period,
+        affected: stale
+          .slice(0, 8)
+          .map((outcome) => ({ kind: 'metric' as const, id: outcome.cluster.id })),
+        nextView: 'revenue',
+        advisoryAction: 'review_open_deals',
+        calculationVersion: RULES_VERSION,
+      }
+    },
+  },
+  {
+    key: 'FORECAST_GAP',
+    requiredMetrics: ['projected_month_revenue'],
+    evaluate({ current, comparison }) {
+      const a = current.metrics.projected_month_revenue
+      const b = comparison.metrics.projected_month_revenue
+      if (a.availability === 'unavailable' || b.availability === 'unavailable') return null
+      if (a.value === null || b.value === null || b.value === 0) return null
+      const delta = (a.value - b.value) / b.value
+      if (delta > -RELATIVE_DROP) return null
+      return {
+        id: `FORECAST_GAP:${current.period.from}`,
+        type: 'FORECAST_GAP',
+        severity: delta <= -RELATIVE_DROP * 2 ? 'critical' : 'warning',
+        trust: weakestTrust(a, b),
+        titleKey: 'insight.forecastGap',
+        params: { percent: Math.round(Math.abs(delta) * 100), action: 'review_forecast' },
+        magnitude: delta,
+        evidence: [
+          {
+            metricKey: 'projected_month_revenue',
+            current: a.value,
+            comparison: b.value,
+            unit: 'money',
+          },
+        ],
+        period: current.period,
+        comparisonPeriod: comparison.period,
+        affected: [{ kind: 'metric', id: 'projected_month_revenue' }],
+        nextView: 'revenue',
+        advisoryAction: 'review_forecast',
+        calculationVersion: RULES_VERSION,
+      }
+    },
+  },
 ]
 
 const SEVERITY_RANK: Record<InsightSeverity, number> = { critical: 0, warning: 1, info: 2 }
@@ -419,6 +502,26 @@ export function rankInsights(insights: readonly Insight[]): Insight[] {
     if (magnitude !== 0) return magnitude
     return left.id.localeCompare(right.id)
   })
+}
+
+export function insightFingerprint(
+  insight: Pick<Insight, 'type' | 'calculationVersion' | 'affected' | 'id'>,
+): string {
+  const affected = insight.affected
+    .map((item) => item.id)
+    .sort()
+    .join('|')
+  return `${insight.type}:${insight.calculationVersion}:${affected || insight.id}`
+}
+
+/** Daily/weekly executive briefs only surface material, trusted, actionable insights. */
+export function isMaterialTrustedActionable(insight: Insight): boolean {
+  return (
+    insight.severity !== 'info' &&
+    insight.trust !== 'DEGRADED' &&
+    insight.trust !== 'UNAVAILABLE' &&
+    Boolean(insight.nextView)
+  )
 }
 
 export function evaluateInsights(

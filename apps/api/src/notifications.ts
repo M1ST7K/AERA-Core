@@ -14,7 +14,7 @@ import {
   type WorkspaceMembership,
 } from '@aera/domain'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
-import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
+import { analyzeWorkspace, isMaterialTrustedActionable, selectHomeKpis } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import {
@@ -193,16 +193,22 @@ function localDateHour(date: Date, timeZone: string) {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
+    weekday: 'short',
     hourCycle: 'h23',
   }).formatToParts(date)
   const get = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((part) => part.type === type)?.value ?? ''
-  return { date: `${get('year')}-${get('month')}-${get('day')}`, hour: Number(get('hour')) }
+  return {
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+    hour: Number(get('hour')),
+    weekday: get('weekday'),
+  }
 }
 
 const text = {
   ru: {
     digest: (name: string) => `Сводка · ${name}`,
+    weekly: (name: string) => `Еженедельная сводка · ${name}`,
     signal: 'AERA заметила изменения',
     dataProblem: 'Проблема с данными',
     dataBody: (issues: number, broken: number) =>
@@ -225,6 +231,7 @@ const text = {
   },
   en: {
     digest: (name: string) => `Summary · ${name}`,
+    weekly: (name: string) => `Weekly briefing · ${name}`,
     signal: 'AERA noticed changes',
     dataProblem: 'Data problem',
     dataBody: (issues: number, broken: number) =>
@@ -364,6 +371,34 @@ export async function runNotificationSweep(options: SweepOptions, at: Date): Pro
         link: '/account',
         dedupKey: `digest:${local.date}`,
       })
+      const weekday = new Intl.DateTimeFormat('en-US', {
+        timeZone: workspace.timezone,
+        weekday: 'short',
+      }).format(at)
+      if (weekday === 'Mon') {
+        const material = analysis.insights.filter(isMaterialTrustedActionable)
+        const executive = material
+          .slice(0, 5)
+          .map((insight) => insightText(insight, lang))
+          .filter(Boolean)
+          .join('\n')
+        await notifyAll({
+          kind: 'digest',
+          title: t.weekly(workspace.name),
+          body: executive || body,
+          link: '/revenue-control',
+          dedupKey: `digest:weekly:${local.date}`,
+        })
+        await repo.appendAudit({
+          id: `executive_brief:${local.date}:${workspaceId}`,
+          actorId: 'system',
+          action: 'executive_brief_generated',
+          targetType: 'workspace',
+          targetId: workspaceId,
+          at: at.toISOString(),
+          details: { kind: 'EXECUTIVE_BRIEF', count: material.length },
+        })
+      }
     }
   }
 

@@ -83,6 +83,10 @@ export type RevenueControlAttentionItemDto = {
   trust: RevenueControlEvidenceDto['trust']
   freshness: string | null
   action: string | null
+  advisoryAction: string | null
+  writeBack: false
+  lifecycle: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED' | 'DISMISSED'
+  usefulness: 'USEFUL' | 'NOT_USEFUL' | null
   /** Primary evidence item; clients that need the full set must read `evidenceItems`. */
   evidence: RevenueControlEvidenceDto | null
   evidenceItems: RevenueControlEvidenceDto[]
@@ -131,6 +135,40 @@ export type RevenueControlProjectionDto = {
   }
   freeAiAllowance: { limit: number; used: number; remaining: number } | null
   checkout: RevenueControlCheckoutDto | null
+  forecast: {
+    plan: RevenueControlMoneyFactDto | null
+    forecast: RevenueControlMoneyFactDto | null
+    gap: RevenueControlMoneyFactDto | null
+    confidence: number | null
+    weightedPipeline: RevenueControlMoneyFactDto | null
+    actualPaid: RevenueControlMoneyFactDto | null
+    evidence: {
+      dealCount: number
+      missingValues: number
+      staleOpen: number
+    }
+  }
+  reconciliation: {
+    matched: number
+    partial: number
+    unmatched: number
+    ambiguous: number
+    items: Array<{
+      paymentId: string
+      outcomeId: string | null
+      status: 'matched' | 'partial' | 'unmatched' | 'ambiguous'
+      paymentMinor: number | null
+      expectedMinor: number | null
+      refund: boolean
+    }>
+  }
+  sourcesHealth: Array<{
+    connectionId: string
+    displayName: string
+    state: 'HEALTHY' | 'DELAYED' | 'PARTIAL' | 'BROKEN' | 'AUTH_EXPIRED' | 'RATE_LIMITED'
+    lastSuccessAt: string | null
+    reconnect: boolean
+  }>
 }
 
 export const INSIGHT_FEEDBACK_VALUES = ['USEFUL', 'NOT_USEFUL'] as const
@@ -144,7 +182,24 @@ export type InsightFeedbackRequestDto = {
 export type InsightFeedbackResponseDto = {
   accepted: true
   insightId: string
+  fingerprint: string
   feedback: InsightFeedbackValue
+  recordedAt: string
+}
+
+export const INSIGHT_LIFECYCLE_VALUES = ['OPEN', 'ACKNOWLEDGED', 'RESOLVED', 'DISMISSED'] as const
+export type InsightLifecycleValue = (typeof INSIGHT_LIFECYCLE_VALUES)[number]
+
+export type InsightLifecycleRequestDto = {
+  insightId: string
+  state: InsightLifecycleValue
+}
+
+export type InsightLifecycleResponseDto = {
+  accepted: true
+  insightId: string
+  fingerprint: string
+  state: InsightLifecycleValue
   recordedAt: string
 }
 
@@ -152,7 +207,11 @@ export type RevenueControlActivationDto = {
   /** First valid business sync with canonical data. Not a mere connection_created event. */
   sourceConnected: boolean
   firstValidSync: boolean
+  firstValidSyncAt: string | null
   firstRevenueBriefViewed: boolean
+  firstRevenueBriefViewedAt: string | null
+  /** Milliseconds from first valid sync to first brief viewed. Unknown = null, never 0. */
+  ttfvMs: number | null
   activated: boolean
 }
 

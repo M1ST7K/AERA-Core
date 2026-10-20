@@ -136,6 +136,30 @@ export class DrizzleBillingLifecycleStore {
    * subscription as still paid. Scheduled cancellation ends as CANCELED; natural period expiry
    * ends as EXPIRED. This transition is idempotent and never creates payment authority.
    */
+  /**
+   * Failed-payment recovery without calling a provider. ACTIVE → PAST_DUE, then PAST_DUE →
+   * GRACE_PERIOD. Recurring charges are not created here.
+   */
+  async markPaymentFailed(workspaceId: string, at: Date): Promise<Subscription> {
+    const current = await this.getWorkspaceSubscription(workspaceId)
+    const target: SubscriptionStatus =
+      current.status === 'ACTIVE'
+        ? 'PAST_DUE'
+        : current.status === 'PAST_DUE'
+          ? 'GRACE_PERIOD'
+          : current.status
+    if (target === current.status) return subscriptionDto(current)
+    assertSubscriptionTransition(current.status, target)
+    const timestamp = at.toISOString()
+    const rows = await this.db
+      .update(subscriptions)
+      .set({ status: target, updatedAt: timestamp })
+      .where(and(eq(subscriptions.id, current.id), eq(subscriptions.status, current.status)))
+      .returning()
+    if (rows[0]) return subscriptionDto(rows[0])
+    throw new BillingLifecycleStoreError('SUBSCRIPTION_LIFECYCLE_CONFLICT')
+  }
+
   async reconcilePeriodEnd(workspaceId: string, at: Date): Promise<Subscription> {
     const timestamp = at.toISOString()
 

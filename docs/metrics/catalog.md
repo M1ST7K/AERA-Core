@@ -47,6 +47,13 @@ has no `RevenueType` and is never added to or netted into a revenue metric.
 | `cac`           | money | DERIVED            | `ad_spend` divided by customers whose first verified payment (all synced history) is in the period, linked deterministically.   | No spend source; no paid-revenue source; no new paying customer. |
 | `romi`          | ratio | DERIVED            | (`verified_paid_revenue` − `ad_spend`) / `ad_spend`. Only verified paid revenue; expected or committed revenue never enters it. | No spend source; no paid-revenue source; spend is 0.             |
 
+## Forecast (P1)
+
+| Key                          | Unit  | Trust when healthy | Definition                                                                                          | Unavailable when                                      |
+| ---------------------------- | ----- | ------------------ | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `weighted_pipeline_revenue`  | money | ESTIMATED          | Open outcomes weighted by stage (`created` 0.2, `qualified` 0.5, `committed` 0.8). Unknown ≠ 0.     | No expected-value source; every open deal has no value. |
+| `projected_month_revenue`    | money | ESTIMATED          | Verified paid in the period plus weighted pipeline. Plan/gap live on the Revenue Control DTO.       | Paid and pipeline both unknown.                       |
+
 Spend in another currency is excluded, never converted, and makes the spend metrics DEGRADED;
 payments in another currency also degrade `romi`.
 

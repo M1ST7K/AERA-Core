@@ -183,6 +183,8 @@ export const ru = {
   'insight.schemaMappingBroken': 'Нарушено сопоставление данных ({count})',
   'insight.unmatchedPaymentSpike': 'Оплаты без связанной сделки: {count}',
   'insight.conflictSpike': 'Расхождений между системами: {count}',
+  'insight.dealRiskStale': 'Открытые сделки без оплаты дольше 14 дней: {count}',
+  'insight.forecastGap': 'Прогноз месяца ниже прошлого периода на {percent}%',
   'severity.critical': 'Критично',
   'severity.warning': 'Внимание',
   'severity.high': 'Высокая',

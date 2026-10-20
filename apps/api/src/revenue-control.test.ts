@@ -210,6 +210,10 @@ describe('Revenue Control projection', () => {
       explanation: 'VERIFIED_REVENUE_STALE',
       impact: 'negative',
     })
+    expect(result.attention[0]?.writeBack).toBe(false)
+    expect(result.forecast.forecast?.availability).toBe('unavailable')
+    expect(result.reconciliation.items).toEqual([])
+    expect(result.sourcesHealth[0]?.state).toBe('HEALTHY')
   })
 })
 
@@ -229,7 +233,10 @@ describe('Revenue Control activation', () => {
     expect(activationFromAudit([])).toEqual({
       sourceConnected: false,
       firstValidSync: false,
+      firstValidSyncAt: null,
       firstRevenueBriefViewed: false,
+      firstRevenueBriefViewedAt: null,
+      ttfvMs: null,
       activated: false,
     })
     expect(activationFromAudit([audit('connection_created')]).activated).toBe(false)
@@ -242,7 +249,10 @@ describe('Revenue Control activation', () => {
     ).toEqual({
       sourceConnected: true,
       firstValidSync: true,
+      firstValidSyncAt: '2026-10-19T12:00:00.000Z',
       firstRevenueBriefViewed: true,
+      firstRevenueBriefViewedAt: '2026-10-19T12:00:00.000Z',
+      ttfvMs: 0,
       activated: true,
     })
   })

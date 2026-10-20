@@ -10,6 +10,8 @@ export type ProductAccessState = (typeof PRODUCT_ACCESS_STATES)[number]
 
 export const EFFECTIVE_ACCESS_REASONS = [
   'PAID_PERIOD_ACTIVE',
+  'PAID_PAST_DUE',
+  'PAID_GRACE_PERIOD',
   'FREE_ACCESS',
   // Legacy values remain in the stable vocabulary so historical snapshots can still be decoded.
   'TRIAL_ACTIVE',
@@ -79,25 +81,34 @@ function freeAccess(subscriptionStatus: SubscriptionStatus | null): EffectiveAcc
  * Deterministic Revenue Control access resolver.
  *
  * A paid ACTIVE subscription is authoritative only while its currentPeriodEnd is a valid future
- * instant. Every other commercial state falls back to the no-card free baseline. Historical
- * TrialGrant rows are deliberately ignored: they remain readable for audit/backward compatibility
- * but cannot grant, expire or freeze current product access.
+ * instant. Failed-payment recovery (PAST_DUE / GRACE_PERIOD) is READ_ONLY, not a freeze and not
+ * a return to the free Ask allowance. Historical TrialGrant rows are ignored.
  */
 export function resolveEffectiveAccess(input: EffectiveAccessInput): EffectiveAccessSnapshot {
   const subscription = input.subscription
   const status = subscription?.status ?? null
+  const nowMs = input.now.getTime()
+  const periodEnd = subscription?.currentPeriodEnd
+    ? parsedInstant(subscription.currentPeriodEnd)
+    : null
 
-  if (subscription?.status === 'ACTIVE' && subscription.currentPeriodEnd !== null) {
-    const nowMs = input.now.getTime()
-    const periodEnd = parsedInstant(subscription.currentPeriodEnd)
-    if (Number.isFinite(nowMs) && periodEnd !== null && periodEnd > nowMs) {
-      return {
-        mode: 'FULL',
-        reason: 'PAID_PERIOD_ACTIVE',
-        source: 'PAID_SUBSCRIPTION',
-        effectiveUntil: new Date(periodEnd).toISOString(),
-        subscriptionStatus: subscription.status,
-      }
+  if (subscription?.status === 'ACTIVE' && periodEnd !== null && periodEnd > nowMs) {
+    return {
+      mode: 'FULL',
+      reason: 'PAID_PERIOD_ACTIVE',
+      source: 'PAID_SUBSCRIPTION',
+      effectiveUntil: new Date(periodEnd).toISOString(),
+      subscriptionStatus: subscription.status,
+    }
+  }
+
+  if (status === 'PAST_DUE' || status === 'GRACE_PERIOD') {
+    return {
+      mode: 'READ_ONLY',
+      reason: status === 'GRACE_PERIOD' ? 'PAID_GRACE_PERIOD' : 'PAID_PAST_DUE',
+      source: 'PAID_SUBSCRIPTION',
+      effectiveUntil: periodEnd !== null ? new Date(periodEnd).toISOString() : null,
+      subscriptionStatus: status,
     }
   }
 

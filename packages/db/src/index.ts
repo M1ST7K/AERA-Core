@@ -29,6 +29,7 @@ export * from './billing-store'
 export * from './billing-lifecycle-store'
 export * from './billing-reader'
 export * from './free-access-store'
+export * from './insight-store'
 export const schema = {
   ...coreSchema,
   ...authSchema,
