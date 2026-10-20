@@ -12,6 +12,8 @@ export type RevenueControlCheckoutDto = {
   provider: RevenueControlCheckoutProvider
   /** True only when the ready provider runs on a sandbox terminal: no real money moves. */
   testMode?: boolean
+  /** Currency a checkout for this workspace is charged in. Clients price plans in it. */
+  currency?: 'RUB' | 'USD'
 }
 
 export type RevenueControlCheckoutSessionDto = {
