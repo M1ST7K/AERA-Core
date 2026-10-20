@@ -39,6 +39,7 @@ export type RevenueControlPaymentStore = Pick<
   | 'createOrReuseCheckout'
   | 'createOrReuseAddonCheckout'
   | 'attachProviderPayment'
+  | 'failCheckout'
   | 'findPaymentByProviderId'
   | 'journalWebhook'
   | 'markWebhookProcessed'
@@ -253,11 +254,35 @@ export class RevenueControlPaymentService {
         confirmationUrl: checkout.providerConfirmationUrl,
       }
     }
+    if (checkout.status === 'FAILED' || checkout.status === 'CANCELED')
+      throw new BillingStoreError('CHECKOUT_FAILED')
     if (checkout.status !== 'CREATED')
       throw new Error(
         `Checkout ${checkout.id} cannot start provider payment from ${checkout.status}`,
       )
+    try {
+      return await this.initProviderPayment(input, authority, checkout, description)
+    } catch (error) {
+      // A payment the provider never created must not keep the workspace locked out of paying.
+      await this.options.store.failCheckout({ checkoutId: checkout.id, at: this.now() })
+      console.error(
+        `[payments] ${authority.provider} could not start checkout ${checkout.id}:`,
+        error instanceof TBankApiError
+          ? `${error.code} ${error.message}`
+          : error instanceof Error
+            ? error.message
+            : error,
+      )
+      throw error
+    }
+  }
 
+  private async initProviderPayment(
+    input: { workspaceId: string; baseCurrency: string; customerEmail?: string | undefined },
+    authority: RevenueControlCheckoutDto & { provider: 'TBANK' | 'CLOUDPAYMENTS' },
+    checkout: Awaited<ReturnType<RevenueControlPaymentStore['createOrReuseCheckout']>>['checkout'],
+    description: string,
+  ): Promise<RevenueControlCheckoutSessionDto> {
     if (authority.provider === 'TBANK') {
       const provider = this.options.tbank
       if (!provider) throw new RevenueControlCheckoutUnavailableError('RUB')
@@ -604,7 +629,8 @@ function paymentError(error: unknown): never {
       error.code === 'CHECKOUT_ALREADY_OPEN' ||
       error.code === 'SUBSCRIPTION_ALREADY_PAID' ||
       error.code === 'SUBSCRIPTION_NOT_ACTIVE' ||
-      error.code === 'ADDON_PRICE_CHANGED'
+      error.code === 'ADDON_PRICE_CHANGED' ||
+      error.code === 'CHECKOUT_FAILED'
     )
       throw new HttpError(409, error.code, `errors.billing.${error.code}`)
   }

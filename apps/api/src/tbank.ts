@@ -138,9 +138,14 @@ export function normalizeTBankStatus(status: string): TBankPaymentState {
 function parsePayment(value: unknown, options: { allowZeroAmount?: boolean } = {}): TBankPayment {
   const object = asRecord(value)
   if (object['Success'] !== true || String(object['ErrorCode'] ?? '') !== '0') {
-    const message =
-      typeof object['Message'] === 'string' ? object['Message'] : 'T-Bank request failed'
-    throw new Error(message)
+    const message = [object['Message'], object['Details']]
+      .filter((part): part is string => typeof part === 'string' && part.length > 0)
+      .join(': ')
+    throw new TBankApiError(
+      200,
+      String(object['ErrorCode'] ?? 'provider_error'),
+      message || 'T-Bank request failed',
+    )
   }
   const amount = Number(object['Amount'])
   // GetState reports Amount=0 after a full refund; Init must always carry a positive amount.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   parseAndVerifyTBankNotification,
+  TBankApiError,
   TBankClient,
   tbankToken,
   verifyTBankToken,
@@ -38,6 +39,31 @@ describe('T-Bank provider boundary', () => {
     expect(tbankToken(payload, '11111111111')).toBe(
       '1c0964277d0213349243065a0d5b838b8e90d2d25f740d0f2767836e710e80c8',
     )
+  })
+
+  it('reports a refused Init as a provider error with its code and details', async () => {
+    const transport: TBankTransport = async () =>
+      new Response(
+        JSON.stringify({
+          Success: false,
+          ErrorCode: '309',
+          Message: 'Неверные параметры.',
+          Details: 'Поле Receipt.Taxation заполнено неверно',
+        }),
+        { status: 200 },
+      )
+    const client = new TBankClient({ terminalKey: 'TBankTest', password: 'very-secret' }, transport)
+
+    const refused = client.initPayment({
+      amountMinor: 299_000,
+      orderId: 'chk_1',
+      description: 'AERA START',
+    })
+    await expect(refused).rejects.toBeInstanceOf(TBankApiError)
+    await expect(refused).rejects.toMatchObject({
+      code: '309',
+      message: 'Неверные параметры.: Поле Receipt.Taxation заполнено неверно',
+    })
   })
 
   it('creates RUB checkout from the server amount and signs Init without exposing password', async () => {
