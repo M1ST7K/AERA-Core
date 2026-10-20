@@ -6,6 +6,7 @@ import {
   OPERATOR_UNLIMITED,
   PLAN_TERMS,
   aiRequestLimit,
+  proratedAddonMinor,
   addonsWithinPlan,
   PLAN_ADDON_LIMITS,
   aiUsagePeriod,
@@ -281,5 +282,25 @@ describe('billing domain', () => {
     expect(() => assertRefundBounds(10_000, 0)).not.toThrow()
     expect(() => assertRefundBounds(10_000, 10_000)).not.toThrow()
     expect(() => assertRefundBounds(10_000, 10_001)).toThrow(/Refunded amount/)
+  })
+})
+
+describe('proratedAddonMinor', () => {
+  const periodStart = new Date('2026-10-20T09:00:00.000Z')
+  const periodEnd = new Date('2026-11-20T09:00:00.000Z')
+
+  it('charges the share of the period that is left, rounded up to a whole rouble', () => {
+    const at = new Date('2026-11-04T21:00:00.000Z')
+    expect(proratedAddonMinor({ fullPeriodMinor: 99_000, periodStart, periodEnd, at })).toBe(49_500)
+    expect(proratedAddonMinor({ fullPeriodMinor: 34_900, periodStart, periodEnd, at })).toBe(17_500)
+  })
+
+  it('charges the full price at the start and nothing once the period is over', () => {
+    expect(
+      proratedAddonMinor({ fullPeriodMinor: 99_000, periodStart, periodEnd, at: periodStart }),
+    ).toBe(99_000)
+    expect(
+      proratedAddonMinor({ fullPeriodMinor: 99_000, periodStart, periodEnd, at: periodEnd }),
+    ).toBe(0)
   })
 })

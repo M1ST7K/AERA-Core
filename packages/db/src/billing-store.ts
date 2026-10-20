@@ -10,6 +10,7 @@ import {
   OPERATOR_UNLIMITED,
   PLAN_CODES,
   planConnectionLimit,
+  proratedAddonMinor,
   type BillingCurrency,
   type BillingPeriod,
   type CheckoutAttempt,
@@ -18,7 +19,7 @@ import {
   type PlanCode,
   type Subscription,
 } from '@aera/domain'
-import { and, eq, gt, isNull, lte, or } from 'drizzle-orm'
+import { and, eq, gt, isNull, lte, or, sql } from 'drizzle-orm'
 import {
   aiRequestPackPrices,
   checkoutAttempts,
@@ -53,6 +54,8 @@ export type BillingStoreErrorCode =
   | 'WEBHOOK_EVENT_CONFLICT'
   | 'PAYMENT_NOT_FOUND'
   | 'PROVIDER_AMOUNT_MISMATCH'
+  | 'SUBSCRIPTION_NOT_ACTIVE'
+  | 'ADDON_PRICE_CHANGED'
 
 export class BillingStoreError extends Error {
   constructor(readonly code: BillingStoreErrorCode) {
@@ -82,6 +85,18 @@ export type BillingCheckoutContext = {
   subscription: Subscription
   billingPeriod: BillingPeriod
   planCode: PlanCode
+}
+
+export type BillingAddonSelection = {
+  workspaceId: string
+  /** Extra CRMs to add on top of what the paid period already has. */
+  integrationSlotQuantity: number
+  /** Extra AI request packs to add on top of what the paid period already has. */
+  aiRequestPackQuantity: number
+  provider: PersistedPaymentProvider
+  currency: BillingCurrency
+  idempotencyKey: string
+  at: Date
 }
 
 export type ProviderPaymentSnapshot = {
@@ -117,6 +132,8 @@ function checkoutDto(row: typeof checkoutAttempts.$inferSelect): CheckoutAttempt
     currency: row.currency,
     providerCheckoutId: row.providerCheckoutId,
     providerConfirmationUrl: row.providerConfirmationUrl,
+    kind: row.kind,
+    addonPeriodEnd: row.addonPeriodEnd ? iso(row.addonPeriodEnd) : null,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   }
@@ -375,6 +392,182 @@ export class DrizzleBillingStore {
         .limit(1)
       if (raced) return this.existingCheckoutContext(raced, input, fingerprint)
 
+      const [open] = await this.db
+        .select({ id: checkoutAttempts.id })
+        .from(checkoutAttempts)
+        .where(
+          and(
+            eq(checkoutAttempts.workspaceId, input.workspaceId),
+            or(
+              eq(checkoutAttempts.status, 'CREATED'),
+              eq(checkoutAttempts.status, 'PROVIDER_PENDING'),
+            ),
+          ),
+        )
+        .limit(1)
+      if (open) throw new BillingStoreError('CHECKOUT_ALREADY_OPEN')
+      throw error
+    }
+  }
+
+  /**
+   * Adds extra CRMs or AI packs to an ACTIVE paid period. The customer pays only for the part of
+   * the period that is left, at the add-on prices of the plan's billing period, and the period end
+   * does not move. Plan limits still apply to the new totals, so a plan never outgrows the next one.
+   */
+  async createOrReuseAddonCheckout(input: BillingAddonSelection): Promise<BillingCheckoutContext> {
+    if (!isPersistedPaymentProvider(input.provider)) throw new Error('Unsupported payment provider')
+    if (!isBillingCurrency(input.currency)) throw new Error('currency must be RUB or USD')
+    if (
+      !isAddonQuantity(input.integrationSlotQuantity) ||
+      !isAddonQuantity(input.aiRequestPackQuantity) ||
+      input.integrationSlotQuantity + input.aiRequestPackQuantity === 0
+    )
+      throw new Error('An add-on purchase needs at least one extra CRM or AI pack')
+    if (!input.idempotencyKey || input.idempotencyKey.length > 128)
+      throw new Error('idempotencyKey must be 1-128 characters')
+
+    const subscription = await this.ensureSubscription(input.workspaceId, input.at)
+    if (
+      subscription.status !== 'ACTIVE' ||
+      !subscription.currentPeriodStart ||
+      !subscription.currentPeriodEnd ||
+      new Date(subscription.currentPeriodEnd).getTime() <= input.at.getTime()
+    )
+      throw new BillingStoreError('SUBSCRIPTION_NOT_ACTIVE')
+
+    const items = await this.db
+      .select()
+      .from(subscriptionItems)
+      .where(eq(subscriptionItems.subscriptionId, subscription.id))
+    const base = items.find((item) => item.type === 'BASE_PLAN')
+    const crmItem = items.find((item) => item.type === 'CRM_SLOT')
+    const aiItem = items.find((item) => item.type === 'AI_REQUEST_PACK')
+    if (!base?.planPriceId) throw new BillingStoreError('SUBSCRIPTION_NOT_ACTIVE')
+    const [planRow] = await this.db
+      .select({ price: planPrices, code: plans.code })
+      .from(planPrices)
+      .innerJoin(plans, eq(plans.id, planPrices.planId))
+      .where(eq(planPrices.id, base.planPriceId))
+      .limit(1)
+    if (!planRow || !PLAN_CODES.includes(planRow.code as PlanCode))
+      throw new BillingStoreError('PLAN_PRICE_UNAVAILABLE')
+    const planCode = planRow.code as PlanCode
+    const period = planRow.price.billingPeriod
+    if (planRow.price.currency !== input.currency)
+      throw new BillingStoreError('PLAN_PRICE_UNAVAILABLE')
+    if (
+      !addonsWithinPlan(planCode, {
+        crm: (crmItem?.quantity ?? 0) + input.integrationSlotQuantity,
+        aiRequestPacks: (aiItem?.quantity ?? 0) + input.aiRequestPackQuantity,
+      })
+    )
+      throw new Error(`Add-ons exceed what plan ${planCode} allows`)
+
+    const fingerprint = `ADDON:${planCode}:${input.integrationSlotQuantity}:ai${input.aiRequestPackQuantity}:${period}:${input.provider}:${input.currency}:${subscription.currentPeriodEnd}`
+    const [existing] = await this.db
+      .select()
+      .from(checkoutAttempts)
+      .where(
+        and(
+          eq(checkoutAttempts.workspaceId, input.workspaceId),
+          eq(checkoutAttempts.idempotencyKey, input.idempotencyKey),
+        ),
+      )
+      .limit(1)
+    if (existing) {
+      if (existing.requestFingerprint !== fingerprint)
+        throw new BillingStoreError('CHECKOUT_IDEMPOTENCY_CONFLICT')
+      return { checkout: checkoutDto(existing), subscription, planCode, billingPeriod: period }
+    }
+
+    const at = input.at.toISOString()
+    let slotPrice: typeof integrationSlotPrices.$inferSelect | undefined
+    if (input.integrationSlotQuantity > 0) {
+      const rows = await this.db
+        .select()
+        .from(integrationSlotPrices)
+        .where(
+          and(
+            eq(integrationSlotPrices.unitSlots, 1),
+            eq(integrationSlotPrices.currency, input.currency),
+            eq(integrationSlotPrices.billingPeriod, period),
+            lte(integrationSlotPrices.activeFrom, at),
+            or(
+              isNull(integrationSlotPrices.activeUntil),
+              gt(integrationSlotPrices.activeUntil, at),
+            ),
+          ),
+        )
+        .limit(2)
+      if (rows.length !== 1) throw new BillingStoreError('SLOT_PRICE_UNAVAILABLE')
+      slotPrice = rows[0]!
+    }
+    let aiPackPrice: typeof aiRequestPackPrices.$inferSelect | undefined
+    if (input.aiRequestPackQuantity > 0) {
+      const rows = await this.db
+        .select()
+        .from(aiRequestPackPrices)
+        .where(
+          and(
+            eq(aiRequestPackPrices.unitRequests, AI_REQUEST_PACK_SIZE),
+            eq(aiRequestPackPrices.currency, input.currency),
+            eq(aiRequestPackPrices.billingPeriod, period),
+            lte(aiRequestPackPrices.activeFrom, at),
+            or(isNull(aiRequestPackPrices.activeUntil), gt(aiRequestPackPrices.activeUntil, at)),
+          ),
+        )
+        .limit(2)
+      if (rows.length !== 1) throw new BillingStoreError('AI_PACK_PRICE_UNAVAILABLE')
+      aiPackPrice = rows[0]!
+      // Packs of different sizes cannot share one subscription item.
+      if (aiItem?.aiRequestPackPriceId) {
+        const [current] = await this.db
+          .select({ unitRequests: aiRequestPackPrices.unitRequests })
+          .from(aiRequestPackPrices)
+          .where(eq(aiRequestPackPrices.id, aiItem.aiRequestPackPriceId))
+          .limit(1)
+        if (current && current.unitRequests !== aiPackPrice.unitRequests)
+          throw new BillingStoreError('ADDON_PRICE_CHANGED')
+      }
+    }
+
+    const amountMinor = proratedAddonMinor({
+      fullPeriodMinor:
+        (slotPrice?.amountMinor ?? 0) * input.integrationSlotQuantity +
+        (aiPackPrice?.amountMinor ?? 0) * input.aiRequestPackQuantity,
+      periodStart: new Date(subscription.currentPeriodStart),
+      periodEnd: new Date(subscription.currentPeriodEnd),
+      at: input.at,
+    })
+    if (amountMinor <= 0) throw new BillingStoreError('SUBSCRIPTION_NOT_ACTIVE')
+
+    try {
+      const [created] = await this.db
+        .insert(checkoutAttempts)
+        .values({
+          id: `chk_${randomUUID()}`,
+          workspaceId: input.workspaceId,
+          subscriptionId: subscription.id,
+          provider: input.provider,
+          idempotencyKey: input.idempotencyKey,
+          requestFingerprint: fingerprint,
+          status: 'CREATED',
+          planPriceId: base.planPriceId,
+          integrationSlotPriceId: slotPrice?.id ?? null,
+          integrationSlotQuantity: input.integrationSlotQuantity,
+          aiRequestPackPriceId: aiPackPrice?.id ?? null,
+          aiRequestPackQuantity: input.aiRequestPackQuantity,
+          amountMinor,
+          currency: input.currency,
+          kind: 'ADDON',
+          addonPeriodEnd: subscription.currentPeriodEnd,
+          createdAt: at,
+          updatedAt: at,
+        })
+        .returning()
+      return { checkout: checkoutDto(created!), subscription, planCode, billingPeriod: period }
+    } catch (error) {
       const [open] = await this.db
         .select({ id: checkoutAttempts.id })
         .from(checkoutAttempts)
@@ -688,6 +881,16 @@ export class DrizzleBillingStore {
         )
           throw new BillingStoreError('PROVIDER_PAYMENT_CONFLICT')
 
+        if (checkout.kind === 'ADDON') {
+          await this.applyAddonPayment(tx, { payment, checkout, paidAt, at })
+          const [updated] = await tx
+            .select()
+            .from(payments)
+            .where(eq(payments.id, payment.id))
+            .limit(1)
+          return paymentDto(updated!)
+        }
+
         const [planPrice] = await tx
           .select()
           .from(planPrices)
@@ -868,7 +1071,10 @@ export class DrizzleBillingStore {
           .from(subscriptions)
           .where(eq(subscriptions.workspaceId, payment.workspaceId))
           .limit(1)
-        if (subscription?.status === 'ACTIVE') {
+        // A declined add-on purchase leaves the already paid period untouched.
+        if (checkout.kind === 'ADDON') {
+          // no subscription change
+        } else if (subscription?.status === 'ACTIVE') {
           assertSubscriptionTransition('ACTIVE', 'PAST_DUE')
           await tx
             .update(subscriptions)
@@ -891,6 +1097,121 @@ export class DrizzleBillingStore {
       const [updated] = await tx.select().from(payments).where(eq(payments.id, payment.id)).limit(1)
       return paymentDto(updated!)
     })
+  }
+
+  /**
+   * Adds the paid extra CRMs/AI packs to the current period without moving its end. If the period
+   * the customer paid for is no longer active (it lapsed while the bank was confirming), the payment
+   * is still recorded so it can be refunded, but nothing is granted.
+   */
+  private async applyAddonPayment(
+    tx: Parameters<Parameters<AeraDatabase['transaction']>[0]>[0],
+    input: {
+      payment: typeof payments.$inferSelect
+      checkout: typeof checkoutAttempts.$inferSelect
+      paidAt: Date
+      at: Date
+    },
+  ): Promise<void> {
+    const { payment, checkout, paidAt, at } = input
+    await tx
+      .update(payments)
+      .set({ status: 'SUCCEEDED', paidAt: paidAt.toISOString(), updatedAt: at.toISOString() })
+      .where(eq(payments.id, payment.id))
+    await tx
+      .update(checkoutAttempts)
+      .set({ status: 'SUCCEEDED', updatedAt: at.toISOString() })
+      .where(eq(checkoutAttempts.id, checkout.id))
+
+    const [subscription] = await tx
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.id, payment.subscriptionId))
+      .limit(1)
+    if (
+      !subscription ||
+      subscription.workspaceId !== payment.workspaceId ||
+      !['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD'].includes(subscription.status) ||
+      !subscription.currentPeriodEnd ||
+      !checkout.addonPeriodEnd ||
+      new Date(subscription.currentPeriodEnd).getTime() <
+        new Date(checkout.addonPeriodEnd).getTime()
+    ) {
+      console.error(
+        `[billing] add-on payment ${payment.id} arrived after its period ended; refund it manually`,
+      )
+      return
+    }
+
+    const addItem = async (
+      type: 'CRM_SLOT' | 'AI_REQUEST_PACK',
+      quantity: number,
+      priceId: string | null,
+    ) => {
+      if (quantity <= 0 || !priceId) return
+      await tx
+        .insert(subscriptionItems)
+        .values({
+          id: `sit_${randomUUID()}`,
+          workspaceId: payment.workspaceId,
+          subscriptionId: subscription.id,
+          type,
+          planPriceId: null,
+          integrationSlotPriceId: type === 'CRM_SLOT' ? priceId : null,
+          aiRequestPackPriceId: type === 'AI_REQUEST_PACK' ? priceId : null,
+          quantity,
+          createdAt: at.toISOString(),
+          updatedAt: at.toISOString(),
+        })
+        .onConflictDoUpdate({
+          target: [subscriptionItems.subscriptionId, subscriptionItems.type],
+          set: {
+            ...(type === 'CRM_SLOT'
+              ? { integrationSlotPriceId: priceId }
+              : { aiRequestPackPriceId: priceId }),
+            quantity: sql`${subscriptionItems.quantity} + ${quantity}`,
+            updatedAt: at.toISOString(),
+          },
+        })
+    }
+    await addItem('CRM_SLOT', checkout.integrationSlotQuantity, checkout.integrationSlotPriceId)
+    await addItem('AI_REQUEST_PACK', checkout.aiRequestPackQuantity, checkout.aiRequestPackPriceId)
+
+    if (checkout.integrationSlotQuantity > 0) {
+      const [plan] = await tx
+        .select({ code: plans.code })
+        .from(planPrices)
+        .innerJoin(plans, eq(plans.id, planPrices.planId))
+        .where(eq(planPrices.id, checkout.planPriceId))
+        .limit(1)
+      const [crm] = await tx
+        .select({ quantity: subscriptionItems.quantity })
+        .from(subscriptionItems)
+        .where(
+          and(
+            eq(subscriptionItems.subscriptionId, subscription.id),
+            eq(subscriptionItems.type, 'CRM_SLOT'),
+          ),
+        )
+        .limit(1)
+      const [workspace] = await tx
+        .select({ maxBusinessConnections: workspaces.maxBusinessConnections })
+        .from(workspaces)
+        .where(eq(workspaces.id, payment.workspaceId))
+        .limit(1)
+      if (
+        plan &&
+        PLAN_CODES.includes(plan.code as PlanCode) &&
+        workspace &&
+        workspace.maxBusinessConnections !== OPERATOR_UNLIMITED
+      )
+        await tx
+          .update(workspaces)
+          .set({
+            maxBusinessConnections: planConnectionLimit(plan.code as PlanCode, crm?.quantity ?? 0),
+          })
+          .where(eq(workspaces.id, payment.workspaceId))
+    }
   }
 
   private async existingCheckoutContext(
