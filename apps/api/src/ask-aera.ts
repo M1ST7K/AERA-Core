@@ -17,8 +17,10 @@ import {
   describeInsight,
   formatValue,
   interpretQuestion,
+  METRIC_LABELS,
   metricLabel,
   questionHelp,
+  topInsights,
   windowFor,
   workspaceFrozen,
 } from './telegram-text'
@@ -281,4 +283,38 @@ export async function answerWorkspaceQuestion(input: {
       context,
     },
   }
+}
+
+export const OPEN_QUESTION_DAYS = 30
+
+/**
+ * Verified Core facts for a free-form question: labelled metrics for the last 30 days against the
+ * previous 30, top signals and connected sources. The model may only quote these.
+ */
+export async function openQuestionFacts(input: {
+  repo: WorkspaceRepository
+  at: Date
+  locale: AskAeraLocale
+}): Promise<{ facts: string; periodDays: number; sources: AskAeraSourceDto[] }> {
+  const { analysis, days } = await windowAnalysis(input.repo, input.at, OPEN_QUESTION_DAYS)
+  const lines = [`Period: last ${days} days compared with the previous ${days} days.`]
+  for (const key of Object.keys(METRIC_LABELS)) {
+    if (!isMetricKey(key)) continue
+    const current = analysis.current.metrics[key]
+    const previous = analysis.comparison.metrics[key]
+    if (!current) continue
+    lines.push(
+      `${metricLabel(key, input.locale)}: ${formatValue(current, input.locale)} (previous period: ${previous ? formatValue(previous, input.locale) : '—'})`,
+    )
+  }
+  const signals = topInsights(analysis.insights, 5)
+  if (signals.length > 0) {
+    lines.push('Signals:')
+    for (const insight of signals) lines.push(`- ${describeInsight(insight, input.locale)}`)
+  }
+  const sources = sourceDtos(analysis.connections)
+  lines.push(
+    `Connected sources: ${sources.length > 0 ? sources.map((source) => `${source.displayName} (${source.status})`).join(', ') : 'none'}`,
+  )
+  return { facts: lines.join('\n'), periodDays: days, sources }
 }

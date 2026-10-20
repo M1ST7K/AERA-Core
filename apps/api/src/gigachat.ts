@@ -84,3 +84,46 @@ export async function improveWithCloudRu(input: {
   if (!answer) throw new Error('Cloud.ru completion response is empty')
   return answer
 }
+
+export type AskAeraHistoryTurn = { role: 'user' | 'assistant'; text: string }
+
+/**
+ * Free-form question. Context is the caller's current login session only, so every new login
+ * starts a clean conversation and token spend stays proportional to the question.
+ */
+export async function answerOpenWithCloudRu(input: {
+  question: string
+  facts: string
+  history: readonly AskAeraHistoryTurn[]
+  locale: 'ru' | 'en'
+  config: CloudRuFoundationModelsConfig
+}): Promise<string> {
+  const language = input.locale === 'ru' ? 'Russian' : 'English'
+  const response = await fetch(`${API_BASE}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${input.config.apiKey}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      model: input.config.qualityModel,
+      max_tokens: 700,
+      temperature: 0.2,
+      messages: [
+        {
+          role: 'system',
+          content: `You are AERA, a concise business intelligence assistant for one company. Answer in ${language}. Use ONLY the verified company facts below as factual authority. Never invent metrics, dates, causes, sources, forecasts or numbers that are not in the facts. Never recompute, convert, round, sum or subtract numbers; copy every number exactly as given. If the facts do not answer the question, say so briefly and name which of the available facts could help. General business advice is allowed only when clearly labelled as general and not tied to invented numbers. Return plain text without markdown.\n\nVerified company facts:\n${input.facts}`,
+        },
+        ...input.history.map((turn) => ({ role: turn.role, content: turn.text })),
+        { role: 'user', content: input.question },
+      ],
+    }),
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (!response.ok) throw new Error(`Cloud.ru completion failed with HTTP ${response.status}`)
+  const body = (await response.json()) as ChatResponse
+  const answer = body.choices?.[0]?.message?.content?.trim()
+  if (!answer) throw new Error('Cloud.ru completion response is empty')
+  return answer
+}

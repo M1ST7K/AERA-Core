@@ -149,10 +149,37 @@ export const forecastSnapshots = pgTable(
   ],
 )
 
+export const askAeraMessages = pgTable(
+  'ask_aera_messages',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull(),
+    sessionId: text('session_id').notNull(),
+    role: text('role').notNull(),
+    text: text('text').notNull(),
+    kind: text('kind'),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (table) => [
+    index('ask_aera_messages_user_idx').on(table.workspaceId, table.userId, table.createdAt),
+    index('ask_aera_messages_session_idx').on(
+      table.workspaceId,
+      table.userId,
+      table.sessionId,
+      table.createdAt,
+    ),
+    check('ask_aera_messages_role_check', sql`${table.role} in ('user', 'assistant')`),
+  ],
+)
+
 export const ONBOARDING_TENANT_TABLES = [
   workspaceOnboarding,
   trialGrants,
   freeAccess,
   insightStates,
   forecastSnapshots,
+  askAeraMessages,
 ] as const
