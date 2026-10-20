@@ -40,6 +40,8 @@ export type RevenueControlPaymentStore = Pick<
   | 'createOrReuseAddonCheckout'
   | 'attachProviderPayment'
   | 'failCheckout'
+  | 'findOpenCheckout'
+  | 'releaseAbandonedCheckout'
   | 'findPaymentByProviderId'
   | 'journalWebhook'
   | 'markWebhookProcessed'
@@ -51,6 +53,9 @@ export type RevenueControlPaymentLifecycle = Pick<
   DrizzleBillingLifecycleStore,
   'reconcilePeriodEnd'
 >
+
+/** T-Bank statuses of a payment the customer has not paid yet; Cancel on them charges nothing. */
+const UNPAID_TBANK_STATUSES = new Set(['NEW', 'FORM_SHOWED'])
 
 export class RevenueControlCheckoutUnavailableError extends Error {
   constructor(readonly currency: string) {
@@ -147,8 +152,12 @@ export class RevenueControlPaymentService {
     } as const
 
     let context: Awaited<ReturnType<RevenueControlPaymentStore['createOrReuseCheckout']>>
+    const create = () =>
+      this.replacingAbandonedCheckout(input.workspaceId, () =>
+        this.options.store.createOrReuseCheckout(selection),
+      )
     try {
-      context = await this.options.store.createOrReuseCheckout(selection)
+      context = await create()
     } catch (error) {
       if (
         !(error instanceof BillingStoreError) ||
@@ -157,7 +166,7 @@ export class RevenueControlPaymentService {
       )
         throw error
       await this.options.lifecycle.reconcilePeriodEnd(input.workspaceId, at)
-      context = await this.options.store.createOrReuseCheckout(selection)
+      context = await create()
     }
 
     const checkout = context.checkout
@@ -202,15 +211,18 @@ export class RevenueControlPaymentService {
     const authority = this.checkoutAuthority(input.baseCurrency)
     if (!authority.ready || authority.provider === 'NONE' || authority.provider === 'YOOKASSA')
       throw new RevenueControlCheckoutUnavailableError(input.baseCurrency)
-    const context = await this.options.store.createOrReuseAddonCheckout({
-      workspaceId: input.workspaceId,
-      integrationSlotQuantity: input.integrationSlotQuantity,
-      aiRequestPackQuantity: input.aiRequestPackQuantity,
-      provider: authority.provider,
-      currency: input.baseCurrency as 'RUB' | 'USD',
-      idempotencyKey: input.idempotencyKey,
-      at: this.now(),
-    })
+    const provider = authority.provider
+    const context = await this.replacingAbandonedCheckout(input.workspaceId, () =>
+      this.options.store.createOrReuseAddonCheckout({
+        workspaceId: input.workspaceId,
+        integrationSlotQuantity: input.integrationSlotQuantity,
+        aiRequestPackQuantity: input.aiRequestPackQuantity,
+        provider,
+        currency: input.baseCurrency as 'RUB' | 'USD',
+        idempotencyKey: input.idempotencyKey,
+        at: this.now(),
+      }),
+    )
     const checkout = context.checkout
     const until = context.subscription.currentPeriodEnd?.slice(0, 10) ?? ''
     const description = [
@@ -233,6 +245,54 @@ export class RevenueControlPaymentService {
       checkout,
       description,
     )
+  }
+
+  /**
+   * A customer who left a T-Bank page unpaid and then chose another purchase should not wait for
+   * the bank to expire it. The unpaid payment is canceled at T-Bank and the new checkout starts.
+   * Anything the bank reports as paid or in progress keeps the old checkout and the 409.
+   */
+  private async replacingAbandonedCheckout<T>(
+    workspaceId: string,
+    create: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await create()
+    } catch (error) {
+      if (!(error instanceof BillingStoreError) || error.code !== 'CHECKOUT_ALREADY_OPEN')
+        throw error
+      if (!(await this.releaseAbandonedCheckout(workspaceId))) throw error
+      return create()
+    }
+  }
+
+  private async releaseAbandonedCheckout(workspaceId: string): Promise<boolean> {
+    const provider = this.options.tbank
+    const open = await this.options.store.findOpenCheckout(workspaceId)
+    if (
+      !provider ||
+      !open ||
+      open.provider !== 'TBANK' ||
+      open.status !== 'PROVIDER_PENDING' ||
+      !open.providerCheckoutId
+    )
+      return false
+    try {
+      const current = await provider.getPayment(open.providerCheckoutId)
+      if (current.state !== 'canceled') {
+        if (!UNPAID_TBANK_STATUSES.has(current.providerStatus)) return false
+        const canceled = await provider.cancelUnpaidPayment(open.providerCheckoutId)
+        if (canceled.state !== 'canceled') return false
+      }
+    } catch (error) {
+      console.error(
+        `[payments] could not release unpaid checkout ${open.id}:`,
+        error instanceof Error ? error.message : error,
+      )
+      return false
+    }
+    await this.options.store.releaseAbandonedCheckout({ checkoutId: open.id, at: this.now() })
+    return true
   }
 
   private async startProviderPayment(
