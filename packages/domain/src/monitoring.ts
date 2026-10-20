@@ -138,3 +138,30 @@ export function isInsightLifecycleState(value: unknown): value is InsightLifecyc
 export function isInsightUsefulness(value: unknown): value is InsightUsefulness {
   return INSIGHT_USEFULNESS_VALUES.includes(value as InsightUsefulness)
 }
+
+export type AskAeraMessageRole = 'user' | 'assistant'
+
+/** One persisted Ask AERA turn. The LLM only ever sees turns from the caller's current login session. */
+export type AskAeraMessageRecord = {
+  id: string
+  workspaceId: string
+  userId: string
+  sessionId: string
+  role: AskAeraMessageRole
+  text: string
+  kind: string | null
+  createdAt: string
+}
+
+export interface AskAeraHistoryStore {
+  append(records: readonly AskAeraMessageRecord[]): Promise<void>
+  /** Newest `limit` messages of this user in this workspace, oldest first. */
+  listRecent(workspaceId: string, userId: string, limit: number): Promise<AskAeraMessageRecord[]>
+  /** Newest `limit` messages of one login session, oldest first. */
+  listSession(
+    workspaceId: string,
+    userId: string,
+    sessionId: string,
+    limit: number,
+  ): Promise<AskAeraMessageRecord[]>
+}

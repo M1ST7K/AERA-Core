@@ -36,11 +36,26 @@ export type AskAeraRequestDto = {
 export type AskAeraResponseDto = {
   workspaceId: string
   recognized: boolean
-  kind: 'help' | 'sources' | 'changes' | 'metric' | 'insight' | 'brief'
+  kind: 'help' | 'sources' | 'changes' | 'metric' | 'insight' | 'brief' | 'open'
   answer: string
   periodDays: number | null
   sources: AskAeraSourceDto[]
   /** Current metering state after a consumed business question; null when no quota was spent. */
   aiRequests: AiRequestUsage | null
   context: AskAeraBoundContextDto
+}
+
+export type AskAeraHistoryMessageDto = {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  kind: string | null
+  createdAt: string
+  /** True for turns of the caller's current login session; only these reach the model. */
+  currentSession: boolean
+}
+
+export type AskAeraHistoryDto = {
+  workspaceId: string
+  messages: AskAeraHistoryMessageDto[]
 }

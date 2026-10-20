@@ -1,5 +1,5 @@
 import type { AuthService } from '@aera/auth'
-import type { AskAeraLocale, AskAeraResponseDto } from '@aera/contracts/ask-aera'
+import type { AskAeraHistoryDto, AskAeraLocale, AskAeraResponseDto } from '@aera/contracts/ask-aera'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 import type { WorkspaceSubscriptionDto } from '@aera/contracts/subscription'
 import {
@@ -7,6 +7,7 @@ import {
   resolveProductAccess,
   workspaceRoleHasPermission,
   type AiRequestMeter,
+  type AskAeraHistoryStore,
   type BillingReader,
   type ForecastSnapshotStore,
   type FreeAccessLifecycle,
@@ -15,12 +16,15 @@ import {
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
+import { randomUUID } from 'node:crypto'
 import {
   answerWorkspaceQuestion,
+  openQuestionFacts,
   verifiedFactsForLlm,
   type AskAeraQuestionContext,
 } from './ask-aera'
 import {
+  answerOpenWithCloudRu,
   cloudRuFoundationModelsConfigFromEnv,
   improveWithCloudRu,
   type CloudRuFoundationModelsConfig,
@@ -44,6 +48,8 @@ export type EffectiveEntitlementRouteDeps = {
   insightStates?: InsightStateStore
   forecastSnapshots?: ForecastSnapshotStore
   cloudRu?: CloudRuFoundationModelsConfig
+  /** Persisted Ask AERA turns. The model only sees turns from the caller's current login session. */
+  askHistory?: AskAeraHistoryStore
   /** Authoritative Revenue Control checkout projection or server-owned per-workspace resolver. */
   checkout?: RevenueControlCheckoutSource
   /** Legacy UI signal only. It must never be used as Revenue Control checkout authority. */
@@ -73,6 +79,11 @@ function optionalStringList(
     return item.trim()
   })
 }
+
+/** Turns shown in the cabinet history. */
+const ASK_HISTORY_LIMIT = 50
+/** Turns of the current login session sent to the model (3 question/answer pairs). */
+const ASK_CONTEXT_TURNS = 6
 
 /** Bind keys only. Client-supplied `current`/`comparison` amounts are discarded. */
 function evidenceBindKeys(value: unknown): string[] {
@@ -131,7 +142,9 @@ export function registerEffectiveEntitlementRoutes(
   })
 
   const requireWorkspaceRead = async (c: Context<Env>) => {
-    const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
+    const { userId, sessionId } = await deps.auth.resolveAccess(
+      bearer(c.req.header('authorization')),
+    )
     c.set('userId', userId)
     const workspaceId = c.req.param('workspaceId')
     const membership = (await deps.store.listMemberships(userId)).find(
@@ -145,7 +158,7 @@ export function registerEffectiveEntitlementRoutes(
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    return { repo, workspace, userId }
+    return { repo, workspace, userId, sessionId }
   }
 
   app.get('/workspaces/:workspaceId/entitlements', async (c) => {
@@ -200,8 +213,26 @@ export function registerEffectiveEntitlementRoutes(
     })
   })
 
+  app.get('/workspaces/:workspaceId/ask-aera/history', async (c) => {
+    const { workspace, userId, sessionId } = await requireWorkspaceRead(c)
+    const messages = deps.askHistory
+      ? await deps.askHistory.listRecent(workspace.id, userId, ASK_HISTORY_LIMIT)
+      : []
+    return c.json<AskAeraHistoryDto>({
+      workspaceId: workspace.id,
+      messages: messages.map((message) => ({
+        id: message.id,
+        role: message.role,
+        text: message.text,
+        kind: message.kind,
+        createdAt: message.createdAt,
+        currentSession: message.sessionId === sessionId,
+      })),
+    })
+  })
+
   app.post('/workspaces/:workspaceId/ask-aera', async (c) => {
-    const { repo, workspace, userId } = await requireWorkspaceRead(c)
+    const { repo, workspace, userId, sessionId } = await requireWorkspaceRead(c)
     await requireProductAccess(workspace.id, 'write', {
       ...(deps.billing ? { billing: deps.billing } : {}),
       now,
@@ -246,8 +277,88 @@ export function registerEffectiveEntitlementRoutes(
         result.code === 'BRIEF_NOT_FOUND' ? 'errors.briefNotFound' : 'errors.insightNotFound',
       )
 
+    const remember = async (response: AskAeraResponseDto): Promise<AskAeraResponseDto> => {
+      if (!deps.askHistory) return response
+      const at = now()
+      try {
+        await deps.askHistory.append([
+          {
+            id: randomUUID(),
+            workspaceId: workspace.id,
+            userId,
+            sessionId,
+            role: 'user',
+            text: message,
+            kind: null,
+            createdAt: at.toISOString(),
+          },
+          {
+            id: randomUUID(),
+            workspaceId: workspace.id,
+            userId,
+            sessionId,
+            role: 'assistant',
+            text: response.answer,
+            kind: response.kind,
+            createdAt: new Date(at.getTime() + 1).toISOString(),
+          },
+        ])
+      } catch (error) {
+        console.error(
+          '[ask-aera] history write failed:',
+          error instanceof Error ? error.message : error,
+        )
+      }
+      return response
+    }
+
+    if (cloudRu && result.response.kind === 'help' && !result.response.recognized) {
+      // Free-form question: answered by the model from verified Core facts. The quota is spent
+      // only after the model has answered, so a provider failure never costs the customer.
+      const at = now()
+      const usage = await deps.aiRequests.getUsage(workspace.id, at)
+      if (usage.remaining <= 0)
+        throw new HttpError(429, 'AI_REQUEST_LIMIT_REACHED', 'errors.aiRequestLimitReached', {
+          used: String(usage.used),
+          limit: String(usage.limit),
+          remaining: String(usage.remaining),
+          periodEnd: usage.periodEnd,
+        })
+      try {
+        const open = await openQuestionFacts({ repo, at, locale })
+        const history = deps.askHistory
+          ? await deps.askHistory.listSession(workspace.id, userId, sessionId, ASK_CONTEXT_TURNS)
+          : []
+        const answer = await answerOpenWithCloudRu({
+          question: message,
+          facts: open.facts,
+          history: history.map((turn) => ({ role: turn.role, text: turn.text })),
+          locale,
+          config: cloudRu,
+        })
+        const quota = await deps.aiRequests.consume(workspace.id, at)
+        return c.json<AskAeraResponseDto>(
+          await remember({
+            ...result.response,
+            recognized: true,
+            kind: 'open',
+            answer,
+            periodDays: open.periodDays,
+            sources: open.sources,
+            aiRequests: quota.usage,
+          }),
+        )
+      } catch (error) {
+        console.error(
+          '[ask-aera] Cloud.ru open answer failed; using semantic help:',
+          error instanceof Error ? error.message : error,
+        )
+        return c.json<AskAeraResponseDto>(await remember(result.response))
+      }
+    }
+
     if (!cloudRu || !result.response.recognized || result.response.kind === 'sources')
-      return c.json<AskAeraResponseDto>(result.response)
+      return c.json<AskAeraResponseDto>(await remember(result.response))
 
     try {
       const tier =
@@ -265,13 +376,13 @@ export function registerEffectiveEntitlementRoutes(
         config: cloudRu,
         ...(boundFacts ? { boundFacts } : {}),
       })
-      return c.json<AskAeraResponseDto>({ ...result.response, answer })
+      return c.json<AskAeraResponseDto>(await remember({ ...result.response, answer }))
     } catch (error) {
       console.error(
         '[ask-aera] Cloud.ru presentation failed; using semantic fallback:',
         error instanceof Error ? error.message : error,
       )
-      return c.json<AskAeraResponseDto>(result.response)
+      return c.json<AskAeraResponseDto>(await remember(result.response))
     }
   })
 }

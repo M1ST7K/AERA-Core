@@ -10,7 +10,8 @@ import {
 } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
-import { describe, expect, it } from 'vitest'
+import { MemoryAskAeraHistoryStore } from '@aera/db'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 
@@ -32,12 +33,12 @@ function workspace(id: string): Workspace {
   }
 }
 
-function authService(): AuthService {
+function authService(session: { id: string } = { id: 'session_ask_aera' }): AuthService {
   return {
     registrationOpen: false,
     resolveAccess: async (token: string | undefined) => {
       if (token !== TOKEN) throw new AuthError('UNAUTHENTICATED')
-      return { userId: USER_ID, sessionId: 'session_ask_aera' }
+      return { userId: USER_ID, sessionId: session.id }
     },
     store: {
       getUser: async () => undefined,
@@ -97,7 +98,15 @@ class Meter implements AiRequestMeter {
   }
 }
 
-async function setup(input: { active?: boolean; meter?: Meter } = {}) {
+async function setup(
+  input: {
+    active?: boolean
+    meter?: Meter
+    cloudRu?: boolean
+    session?: { id: string }
+    askHistory?: MemoryAskAeraHistoryStore
+  } = {},
+) {
   const store = new MemoryTenantStore()
   const id = 'ws_ask_aera'
   await store.createWorkspace(workspace(id))
@@ -108,7 +117,7 @@ async function setup(input: { active?: boolean; meter?: Meter } = {}) {
     status: 'active',
     joinedAt: NOW.toISOString(),
   })
-  const auth = authService()
+  const auth = authService(input.session)
   const runtime = { store } as unknown as IntegrationRuntime
   const app = createApp({
     runtime,
@@ -124,6 +133,10 @@ async function setup(input: { active?: boolean; meter?: Meter } = {}) {
     billing: new Billing(input.active ?? true),
     onboarding: new Onboarding(),
     aiRequests: meter,
+    ...(input.cloudRu
+      ? { cloudRu: { apiKey: 'test-key', fastModel: 'fast', qualityModel: 'quality' } }
+      : {}),
+    ...(input.askHistory ? { askHistory: input.askHistory } : {}),
     now: () => NOW,
   })
   return { app, meter, workspaceId: id, store }
@@ -295,6 +308,97 @@ describe('Ask Aera HTTP route', () => {
 
     expect(response.status).toBe(404)
     expect(body.error.code).toBe('INSIGHT_NOT_FOUND')
+    expect(meter.consumeCalls).toBe(0)
+  })
+})
+
+describe('Ask Aera open questions and history', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function stubModel(answer: string | null) {
+    const calls: Array<{ messages: Array<{ role: string; content: string }> }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        calls.push(JSON.parse(String(init.body)))
+        if (answer === null) return new Response('Not enough money', { status: 402 })
+        return Response.json({ choices: [{ message: { content: answer } }] })
+      }),
+    )
+    return calls
+  }
+
+  function history(app: ReturnType<typeof createApp>, workspaceId: string) {
+    return app.request(`http://aera.test/v1/workspaces/${workspaceId}/ask-aera/history`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+  }
+
+  it('answers a free-form question from Core facts and spends one request after the model answers', async () => {
+    const calls = stubModel('Данных о складе нет, но выручка за 30 дней — 0 ₽.')
+    const askHistory = new MemoryAskAeraHistoryStore()
+    const { app, meter, workspaceId } = await setup({ cloudRu: true, askHistory })
+
+    const response = await ask(app, workspaceId, { message: 'как дела со складом?' })
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toMatchObject({ recognized: true, kind: 'open', periodDays: 30 })
+    expect(body.answer).toBe('Данных о складе нет, но выручка за 30 дней — 0 ₽.')
+    expect(meter.consumeCalls).toBe(1)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.messages[0]!.content).toContain('Verified company facts')
+    expect(calls[0]!.messages.at(-1)).toEqual({ role: 'user', content: 'как дела со складом?' })
+  })
+
+  it('keeps history across logins but sends the model only the current login session', async () => {
+    const calls = stubModel('ответ')
+    const askHistory = new MemoryAskAeraHistoryStore()
+    const session = { id: 'session_one' }
+    const { app, workspaceId } = await setup({ cloudRu: true, askHistory, session })
+
+    await ask(app, workspaceId, { message: 'первый вопрос' })
+    await ask(app, workspaceId, { message: 'второй вопрос' })
+    expect(calls[1]!.messages.map((message) => message.content)).toEqual([
+      expect.stringContaining('Verified company facts'),
+      'первый вопрос',
+      'ответ',
+      'второй вопрос',
+    ])
+
+    session.id = 'session_two'
+    await ask(app, workspaceId, { message: 'новый вход' })
+    expect(calls[2]!.messages).toHaveLength(2)
+
+    const listed = await (await history(app, workspaceId)).json()
+    expect(listed.messages).toHaveLength(6)
+    expect(
+      listed.messages.map((message: { currentSession: boolean }) => message.currentSession),
+    ).toEqual([false, false, false, false, true, true])
+  })
+
+  it('does not spend quota when the model fails and falls back to help', async () => {
+    stubModel(null)
+    const { app, meter, workspaceId } = await setup({ cloudRu: true })
+
+    const response = await ask(app, workspaceId, { message: 'как дела со складом?' })
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toMatchObject({ recognized: false, kind: 'help' })
+    expect(meter.consumeCalls).toBe(0)
+  })
+
+  it('refuses a free-form question when the quota is used up, without calling the model', async () => {
+    const calls = stubModel('ответ')
+    const { app, meter, workspaceId } = await setup({ cloudRu: true, meter: new Meter(false) })
+
+    const response = await ask(app, workspaceId, { message: 'как дела со складом?' })
+
+    expect(response.status).toBe(429)
+    expect(calls).toHaveLength(0)
     expect(meter.consumeCalls).toBe(0)
   })
 })

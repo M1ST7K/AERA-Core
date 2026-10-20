@@ -30,6 +30,7 @@ export * from './billing-lifecycle-store'
 export * from './billing-reader'
 export * from './free-access-store'
 export * from './insight-store'
+export * from './ask-aera-history-store'
 export const schema = {
   ...coreSchema,
   ...authSchema,
