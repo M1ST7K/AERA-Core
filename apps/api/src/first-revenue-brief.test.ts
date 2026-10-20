@@ -45,8 +45,7 @@ function syncJob(state: SyncJob['state'], connectionId = 'conn_crm'): SyncJob {
     leaseExpiresAt: null,
     leaseOwner: null,
     startedAt: '2026-10-19T19:30:00.000Z',
-    finishedAt:
-      state === 'succeeded' || state === 'partial' ? '2026-10-19T19:35:00.000Z' : null,
+    finishedAt: state === 'succeeded' || state === 'partial' ? '2026-10-19T19:35:00.000Z' : null,
     durationMs: state === 'succeeded' || state === 'partial' ? 300_000 : null,
     errorCode: null,
   }
@@ -141,9 +140,15 @@ describe('First Revenue Brief lifecycle', () => {
       firstViewedAt: null,
     })
     expect(second).toEqual(first)
-    expect(repo.audit.filter((entry) => entry.action === 'first_revenue_brief_generated')).toHaveLength(
-      1,
-    )
+    expect(
+      repo.audit.filter((entry) => entry.action === 'first_revenue_brief_generated'),
+    ).toHaveLength(1)
+    expect(
+      repo.audit.filter(
+        (entry) =>
+          entry.action === 'value_event_recorded' && entry.details['kind'] === 'FIRST_VALID_SYNC',
+      ),
+    ).toHaveLength(1)
   })
 
   it('records the first view idempotently and never advances an unready brief', async () => {
@@ -170,12 +175,17 @@ describe('First Revenue Brief lifecycle', () => {
     expect(firstView.state).toBe('VIEWED')
     expect(firstView.firstViewedAt).toBe(viewedAt.toISOString())
     expect(secondView).toEqual(firstView)
-    expect(repo.audit.filter((entry) => entry.action === 'first_revenue_brief_viewed')).toHaveLength(1)
+    expect(
+      repo.audit.filter((entry) => entry.action === 'first_revenue_brief_viewed'),
+    ).toHaveLength(1)
   })
 
   it('ignores disconnected or auxiliary sources even when they contain records', async () => {
     const repo = new Repo()
-    const auxiliary = { ...businessConnection('healthy', 'conn_aux'), kind: 'auxiliary' } as Connection
+    const auxiliary = {
+      ...businessConnection('healthy', 'conn_aux'),
+      kind: 'auxiliary',
+    } as Connection
     repo.connections = [businessConnection('disconnected'), auxiliary]
     repo.jobs = [syncJob('succeeded'), syncJob('succeeded', 'conn_aux')]
     repo.records = [canonicalRecord(), canonicalRecord('conn_aux')]

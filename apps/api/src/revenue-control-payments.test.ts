@@ -195,6 +195,81 @@ describe('RevenueControlPaymentService', () => {
     })
   })
 
+  it('records CHECKOUT_STARTED and PAYMENT_SUCCEEDED without IP', async () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    const store = paymentStore(context, {
+      findPaymentByProviderId: vi.fn(async () => ({
+        id: 'pay_1',
+        workspaceId: 'ws_1',
+        subscriptionId: 'sub_1',
+        checkoutAttemptId: 'chk_123',
+        provider: 'TBANK' as const,
+        providerPaymentId: 'tb_1',
+        status: 'PENDING' as const,
+        amountMinor: 299_000,
+        currency: 'RUB' as const,
+        refundedAmountMinor: 0,
+        paidAt: null,
+        createdAt: NOW.toISOString(),
+        updatedAt: NOW.toISOString(),
+      })),
+    })
+    const events: Array<{ kind: string; details?: Record<string, unknown> }> = []
+    const service = new RevenueControlPaymentService({
+      store,
+      db: noDb,
+      onValueEvent: async (event) => {
+        events.push(event)
+      },
+      tbank: {
+        initPayment: vi.fn(async () => ({
+          id: 'tb_1',
+          orderId: 'chk_123',
+          providerStatus: 'NEW',
+          state: 'pending' as const,
+          amountMinor: 299_000,
+          currency: 'RUB' as const,
+          paid: false,
+          paidAt: null,
+          confirmationUrl: 'https://securepay.tinkoff.ru/pay/1',
+        })),
+        verifyNotification: vi.fn(() => ({
+          paymentId: 'tb_1',
+          orderId: 'chk_123',
+          amountMinor: 299_000,
+          providerStatus: 'CONFIRMED',
+          state: 'succeeded' as const,
+          providerEventId: 'evt_1',
+        })),
+        getPayment: vi.fn(async () => ({
+          id: 'tb_1',
+          orderId: 'chk_123',
+          providerStatus: 'CONFIRMED',
+          state: 'succeeded' as const,
+          amountMinor: 299_000,
+          currency: 'RUB' as const,
+          paid: true,
+          paidAt: NOW.toISOString(),
+          confirmationUrl: null,
+        })),
+      } as never,
+      now: () => NOW,
+    })
+
+    await service.createCheckout({
+      workspaceId: 'ws_1',
+      baseCurrency: 'RUB',
+      planCode: 'START',
+      integrationSlotQuantity: 0,
+      billingPeriod: 'MONTH',
+      idempotencyKey: 'idem-1',
+    })
+    await service.handleTBankWebhook('{"ok":true}')
+
+    expect(events.map((event) => event.kind)).toEqual(['CHECKOUT_STARTED', 'PAYMENT_SUCCEEDED'])
+    expect(JSON.stringify(events)).not.toMatch(/ip|userAgent|prompt/i)
+  })
+
   it('creates a CloudPayments USD hosted order with server-owned InvoiceId and AccountId', async () => {
     const context = checkoutContext({ provider: 'CLOUDPAYMENTS', currency: 'USD' })
     const store = paymentStore(context)

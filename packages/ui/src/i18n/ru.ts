@@ -87,6 +87,8 @@ export const ru = {
   'metric.cost_per_lead': 'Стоимость обращения',
   'metric.cac': 'Стоимость привлечения клиента',
   'metric.romi': 'ROMI',
+  'metric.weighted_pipeline_revenue': 'Взвешенный пайплайн',
+  'metric.projected_month_revenue': 'Прогноз месяца',
   'metric.hint.romi':
     '(Оплаченная выручка − расход на рекламу) / расход. Ожидаемая выручка не учитывается.',
   'metric.connection_health': 'Состояние подключения',
@@ -185,6 +187,7 @@ export const ru = {
   'insight.conflictSpike': 'Расхождений между системами: {count}',
   'insight.dealRiskStale': 'Открытые сделки без оплаты дольше 14 дней: {count}',
   'insight.forecastGap': 'Прогноз месяца ниже прошлого периода на {percent}%',
+  'insight.pipelineDrop': 'Взвешенный пайплайн снизился на {percent}%',
   'severity.critical': 'Критично',
   'severity.warning': 'Внимание',
   'severity.high': 'Высокая',

@@ -1,5 +1,6 @@
 import type { AuditEntry, FirstRevenueBriefLifecycle, FreeAccessLifecycle } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
+import { recordValueEvent } from './value-events'
 
 export type FirstRevenueBriefRepository = Pick<
   WorkspaceRepository,
@@ -125,6 +126,13 @@ export async function ensureFirstRevenueBriefLifecycle(input: {
       targetId: TARGET_ID,
       at,
       details: { eligibleAt: at },
+    })
+    await recordValueEvent(input.repo, {
+      actorId: SYSTEM_ACTOR,
+      kind: 'FIRST_VALID_SYNC',
+      targetType: TARGET_TYPE,
+      targetId: TARGET_ID,
+      at: input.at,
     })
     await input.freeAccess?.recordBriefGenerated(input.repo.workspaceId, input.at)
     const persisted = persistedLifecycle(await input.repo.listAudit())

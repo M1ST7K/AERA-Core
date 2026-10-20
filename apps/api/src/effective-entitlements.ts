@@ -15,7 +15,11 @@ import {
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
-import { answerWorkspaceQuestion } from './ask-aera'
+import {
+  answerWorkspaceQuestion,
+  verifiedFactsForLlm,
+  type AskAeraQuestionContext,
+} from './ask-aera'
 import {
   cloudRuFoundationModelsConfigFromEnv,
   improveWithCloudRu,
@@ -53,6 +57,59 @@ type SubscriptionOverviewReader = BillingReader & {
   ) => Promise<WorkspaceSubscriptionDto['subscription']>
 }
 
+function optionalStringList(
+  body: Record<string, unknown>,
+  key: string,
+  maxItems: number,
+  maxLength: number,
+): string[] | undefined {
+  const value = body[key]
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length > maxItems)
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [key]: 'INVALID' })
+  return value.map((item) => {
+    if (typeof item !== 'string' || item.trim().length === 0 || item.length > maxLength)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [key]: 'INVALID' })
+    return item.trim()
+  })
+}
+
+/** Bind keys only. Client-supplied `current`/`comparison` amounts are discarded. */
+function evidenceBindKeys(value: unknown): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > 16)
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { evidence: 'INVALID' })
+  const keys: string[] = []
+  for (const item of value) {
+    if (typeof item === 'string' && item.trim()) keys.push(item.trim().slice(0, 64))
+    else if (
+      item &&
+      typeof item === 'object' &&
+      !Array.isArray(item) &&
+      typeof (item as { metricKey?: unknown }).metricKey === 'string'
+    )
+      keys.push(
+        String((item as { metricKey: string }).metricKey)
+          .trim()
+          .slice(0, 64),
+      )
+  }
+  return keys.filter(Boolean)
+}
+
+function parseAskAeraContext(body: Record<string, unknown>): AskAeraQuestionContext {
+  const briefId = stringField(body, 'briefId', { max: 80, optional: true })?.trim()
+  const insightId = stringField(body, 'insightId', { max: 80, optional: true })?.trim()
+  const metricKeys = optionalStringList(body, 'metricKeys', 8, 64)
+  const evidenceKeys = evidenceBindKeys(body['evidence'])
+  return {
+    ...(briefId ? { briefId } : {}),
+    ...(insightId ? { insightId } : {}),
+    ...(metricKeys && metricKeys.length > 0 ? { metricKeys } : {}),
+    ...(evidenceKeys.length > 0 ? { evidenceKeys } : {}),
+  }
+}
+
 /** Register the server-owned paid + no-card free access projection. */
 export function registerEffectiveEntitlementRoutes(
   app: Hono<Env>,
@@ -88,7 +145,7 @@ export function registerEffectiveEntitlementRoutes(
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    return { repo, workspace }
+    return { repo, workspace, userId }
   }
 
   app.get('/workspaces/:workspaceId/entitlements', async (c) => {
@@ -144,7 +201,7 @@ export function registerEffectiveEntitlementRoutes(
   })
 
   app.post('/workspaces/:workspaceId/ask-aera', async (c) => {
-    const { repo, workspace } = await requireWorkspaceRead(c)
+    const { repo, workspace, userId } = await requireWorkspaceRead(c)
     await requireProductAccess(workspace.id, 'write', {
       ...(deps.billing ? { billing: deps.billing } : {}),
       now,
@@ -160,6 +217,7 @@ export function registerEffectiveEntitlementRoutes(
     if (requestedLocale !== 'ru' && requestedLocale !== 'en')
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { locale: 'INVALID' })
     const locale: AskAeraLocale = requestedLocale
+    const askContext = parseAskAeraContext(body)
 
     const result = await answerWorkspaceQuestion({
       repo,
@@ -167,6 +225,8 @@ export function registerEffectiveEntitlementRoutes(
       locale,
       at: now(),
       aiRequests: deps.aiRequests,
+      actorId: userId,
+      ...(Object.keys(askContext).length > 0 ? { context: askContext } : {}),
     })
     if (result.state === 'meter-unavailable')
       throw new HttpError(503, 'AI_REQUEST_METER_UNAVAILABLE', 'errors.aiRequestsUnavailable')
@@ -179,18 +239,31 @@ export function registerEffectiveEntitlementRoutes(
       })
     if (result.state === 'frozen')
       throw new HttpError(403, 'PRODUCT_ACCESS_BLOCKED', 'errors.productAccessBlocked')
+    if (result.state === 'not-found')
+      throw new HttpError(
+        404,
+        result.code,
+        result.code === 'BRIEF_NOT_FOUND' ? 'errors.briefNotFound' : 'errors.insightNotFound',
+      )
 
     if (!cloudRu || !result.response.recognized || result.response.kind === 'sources')
       return c.json<AskAeraResponseDto>(result.response)
 
     try {
-      const tier = result.response.kind === 'changes' ? 'quality' : 'fast'
+      const tier =
+        result.response.kind === 'changes' ||
+        result.response.kind === 'insight' ||
+        result.response.kind === 'brief'
+          ? 'quality'
+          : 'fast'
+      const boundFacts = verifiedFactsForLlm(result.response.context)
       const answer = await improveWithCloudRu({
         question: message,
         factualAnswer: result.response.answer,
         locale,
         tier,
         config: cloudRu,
+        ...(boundFacts ? { boundFacts } : {}),
       })
       return c.json<AskAeraResponseDto>({ ...result.response, answer })
     } catch (error) {

@@ -126,7 +126,7 @@ async function setup(input: { active?: boolean; meter?: Meter } = {}) {
     aiRequests: meter,
     now: () => NOW,
   })
-  return { app, meter, workspaceId: id }
+  return { app, meter, workspaceId: id, store }
 }
 
 function ask(
@@ -245,5 +245,56 @@ describe('Ask Aera HTTP route', () => {
     expect(body.periodDays).toBe(7)
     expect(body.aiRequests?.used).toBe(1)
     expect(meter.consumeCalls).toBe(1)
+  })
+
+  it('binds structured context and ignores client-supplied money', async () => {
+    const { app, meter, workspaceId, store } = await setup()
+    const response = await ask(app, workspaceId, {
+      message: 'что с выручкой?',
+      locale: 'ru',
+      briefId: 'first',
+      metricKeys: ['verified_paid_revenue'],
+      evidence: [{ metricKey: 'verified_paid_revenue', current: 999_999_999, comparison: 1 }],
+    })
+    const body = (await response.json()) as {
+      recognized: boolean
+      kind: string
+      answer: string
+      context: {
+        briefId: string | null
+        metricKeys: string[]
+        evidence: Array<{ metricKey: string; current: number | null }>
+      }
+    }
+
+    expect(response.status).toBe(200)
+    expect(body.kind).toBe('brief')
+    expect(body.context.briefId).toBe('first')
+    expect(body.context.metricKeys).toContain('verified_paid_revenue')
+    expect(body.context.evidence[0]?.metricKey).toBe('verified_paid_revenue')
+    expect(body.context.evidence[0]?.current).not.toBe(999_999_999)
+    expect(body.answer).not.toContain('999999999')
+    expect(meter.consumeCalls).toBe(1)
+
+    const audit = await (await store.forWorkspace(workspaceId)).listAudit()
+    expect(
+      audit.some(
+        (entry) => entry.action === 'value_event_recorded' && entry.details['kind'] === 'ASK_AERA',
+      ),
+    ).toBe(true)
+    expect(JSON.stringify(audit)).not.toMatch(/"ip"|userAgent|999999999/)
+  })
+
+  it('fails closed for an unknown insight without spending quota', async () => {
+    const { app, meter, workspaceId } = await setup()
+    const response = await ask(app, workspaceId, {
+      message: 'разбери этот инсайт',
+      insightId: 'missing-insight',
+    })
+    const body = (await response.json()) as { error: { code: string } }
+
+    expect(response.status).toBe(404)
+    expect(body.error.code).toBe('INSIGHT_NOT_FOUND')
+    expect(meter.consumeCalls).toBe(0)
   })
 })

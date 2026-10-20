@@ -33,8 +33,17 @@ export const VALUE_EVENT_KINDS = [
   'INSIGHT_FEEDBACK',
   'INSIGHT_LIFECYCLE',
   'EXECUTIVE_BRIEF',
+  'ASK_AERA',
+  'CHECKOUT_STARTED',
+  'PAYMENT_SUCCEEDED',
+  'PAYMENT_FAILED',
+  'CONNECTION_CREATED',
 ] as const
 export type ValueEventKind = (typeof VALUE_EVENT_KINDS)[number]
+
+export function isValueEventKind(value: unknown): value is ValueEventKind {
+  return VALUE_EVENT_KINDS.includes(value as ValueEventKind)
+}
 
 const AUTH_ERROR = /auth|token|oauth|401|403|expired/i
 
