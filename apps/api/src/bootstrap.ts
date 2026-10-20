@@ -76,6 +76,7 @@ import {
   registerRevenueControlPaymentRoutes,
   RevenueControlPaymentService,
 } from './revenue-control-payments'
+import { recordValueEvent } from './value-events'
 import { registerTelegramExperience } from './telegram-experience'
 import { registerTwoFactorRoutes, TwoFactorService } from './two-factor'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
@@ -481,6 +482,10 @@ export async function bootstrapProductionApi(
           db: pg.db,
           lifecycle,
           now,
+          onValueEvent: async (event) => {
+            const repo = await runtime.store.forWorkspace(event.workspaceId)
+            await recordValueEvent(repo, { actorId: 'system', ...event })
+          },
           ...(options.tbank ? { tbank: new TBankClient(options.tbank) } : {}),
           ...(options.cloudPayments
             ? { cloudPayments: new CloudPaymentsClient(options.cloudPayments) }

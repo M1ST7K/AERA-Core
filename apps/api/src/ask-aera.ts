@@ -1,23 +1,44 @@
-import type { AskAeraLocale, AskAeraResponseDto, AskAeraSourceDto } from '@aera/contracts/ask-aera'
+import type {
+  AskAeraBoundContextDto,
+  AskAeraBoundEvidenceDto,
+  AskAeraLocale,
+  AskAeraResponseDto,
+  AskAeraSourceDto,
+} from '@aera/contracts/ask-aera'
 import type { AiRequestMeter, AiRequestUsage } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
-import { analyzeWorkspace } from '@aera/semantic-layer'
+import { isMetricKey, type MetricKey } from '@aera/metrics'
+import { analyzeWorkspace, insightFingerprint, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import {
   aiLimitReached,
   answerChanges,
   answerMetric,
   composeSources,
+  describeInsight,
+  formatValue,
   interpretQuestion,
+  metricLabel,
   questionHelp,
   windowFor,
   workspaceFrozen,
 } from './telegram-text'
+import { recordValueEvent } from './value-events'
+
+export const FIRST_REVENUE_BRIEF_ID = 'first'
+
+export type AskAeraQuestionContext = {
+  briefId?: string
+  insightId?: string
+  metricKeys?: string[]
+  evidenceKeys?: string[]
+}
 
 export type WorkspaceQuestionResult =
   | { state: 'answered'; response: AskAeraResponseDto; telegramHtml: string }
   | { state: 'limit'; usage: AiRequestUsage; telegramHtml: string }
   | { state: 'frozen'; telegramHtml: string }
   | { state: 'meter-unavailable' }
+  | { state: 'not-found'; code: 'INSIGHT_NOT_FOUND' | 'BRIEF_NOT_FOUND' }
 
 function telegramHtmlToPlainText(value: string): string {
   return value
@@ -43,7 +64,82 @@ function sourceDtos(
 ): AskAeraSourceDto[] {
   return connections
     .filter((connection) => connection.health.status !== 'disconnected')
-    .map((connection) => ({ id: connection.id, displayName: connection.displayName, status: connection.health.status }))
+    .map((connection) => ({
+      id: connection.id,
+      displayName: connection.displayName,
+      status: connection.health.status,
+    }))
+}
+
+function emptyContext(): AskAeraBoundContextDto {
+  return { briefId: null, insightId: null, metricKeys: [], evidence: [] }
+}
+
+function coreEvidence(
+  analysis: WorkspaceAnalysis,
+  keys: readonly string[],
+): AskAeraBoundEvidenceDto[] {
+  const unique = [...new Set(keys.filter(isMetricKey))]
+  return unique.map((key) => {
+    const current = analysis.current.metrics[key]
+    const previous = analysis.comparison.metrics[key]
+    return {
+      metricKey: key,
+      current: current.value,
+      comparison: previous.value,
+      unit: current.unit,
+    }
+  })
+}
+
+function hasStructuredBind(context: AskAeraQuestionContext | undefined): boolean {
+  return Boolean(
+    context?.briefId ||
+    context?.insightId ||
+    (context?.metricKeys && context.metricKeys.length > 0) ||
+    (context?.evidenceKeys && context.evidenceKeys.length > 0),
+  )
+}
+
+function answerBoundMetrics(
+  analysis: WorkspaceAnalysis,
+  keys: readonly MetricKey[],
+  days: number,
+  locale: AskAeraLocale,
+): string {
+  return keys
+    .map((key) => answerMetric(analysis, { kind: 'metric', metric: key, days }, days, locale))
+    .join('\n\n')
+}
+
+function answerBoundInsight(
+  analysis: WorkspaceAnalysis,
+  insight: WorkspaceAnalysis['insights'][number],
+  locale: AskAeraLocale,
+): string {
+  const lines = [`<b>${describeInsight(insight, locale)}</b>`, '']
+  for (const item of insight.evidence) {
+    if (item.unit === 'text') continue
+    const key = isMetricKey(item.metricKey) ? item.metricKey : undefined
+    const label = key ? metricLabel(key, locale) : item.metricKey
+    const current = key
+      ? formatValue(analysis.current.metrics[key], locale)
+      : item.current === null
+        ? '—'
+        : String(item.current)
+    lines.push(`${label}: <b>${current}</b>`)
+  }
+  return lines.join('\n')
+}
+
+export function verifiedFactsForLlm(context: AskAeraBoundContextDto): string {
+  if (context.evidence.length === 0) return ''
+  return context.evidence
+    .map(
+      (item) =>
+        `${item.metricKey}: current=${item.current === null ? 'unavailable' : item.current} comparison=${item.comparison === null ? 'unavailable' : item.comparison} unit=${item.unit}`,
+    )
+    .join('\n')
 }
 
 export async function answerWorkspaceQuestion(input: {
@@ -53,47 +149,136 @@ export async function answerWorkspaceQuestion(input: {
   at: Date
   aiRequests?: AiRequestMeter
   frozen?: boolean
+  actorId?: string
+  context?: AskAeraQuestionContext
 }): Promise<WorkspaceQuestionResult> {
+  const bind = input.context ?? {}
   const intent = interpretQuestion(input.message.slice(0, 500))
-  if (!intent) {
+  const structured = hasStructuredBind(bind)
+
+  if (!intent && !structured) {
     const telegramHtml = questionHelp(input.locale)
     return {
-      state: 'answered', telegramHtml,
-      response: { workspaceId: input.repo.workspaceId, recognized: false, kind: 'help', answer: telegramHtmlToPlainText(telegramHtml), periodDays: null, sources: [], aiRequests: null },
+      state: 'answered',
+      telegramHtml,
+      response: {
+        workspaceId: input.repo.workspaceId,
+        recognized: false,
+        kind: 'help',
+        answer: telegramHtmlToPlainText(telegramHtml),
+        periodDays: null,
+        sources: [],
+        aiRequests: null,
+        context: emptyContext(),
+      },
     }
   }
 
   if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
 
-  if (intent.kind === 'sources') {
+  if (intent?.kind === 'sources' && !structured) {
     const connections = await input.repo.listConnections()
     const telegramHtml = composeSources(connections, input.locale)
     return {
-      state: 'answered', telegramHtml,
-      response: { workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources', answer: telegramHtmlToPlainText(telegramHtml), periodDays: null, sources: sourceDtos(connections), aiRequests: null },
+      state: 'answered',
+      telegramHtml,
+      response: {
+        workspaceId: input.repo.workspaceId,
+        recognized: true,
+        kind: 'sources',
+        answer: telegramHtmlToPlainText(telegramHtml),
+        periodDays: null,
+        sources: sourceDtos(connections),
+        aiRequests: null,
+        context: emptyContext(),
+      },
     }
   }
+
+  const requestedDays = intent && intent.kind !== 'sources' ? intent.days : 7
+  const { analysis, days } = await windowAnalysis(input.repo, input.at, requestedDays)
+
+  if (bind.briefId && bind.briefId !== FIRST_REVENUE_BRIEF_ID)
+    return { state: 'not-found', code: 'BRIEF_NOT_FOUND' }
+
+  const insight = bind.insightId
+    ? analysis.insights.find(
+        (candidate) =>
+          candidate.id === bind.insightId || insightFingerprint(candidate) === bind.insightId,
+      )
+    : undefined
+  if (bind.insightId && !insight) return { state: 'not-found', code: 'INSIGHT_NOT_FOUND' }
 
   if (!input.aiRequests) return { state: 'meter-unavailable' }
   const quota = await input.aiRequests.consume(input.repo.workspaceId, input.at)
   if (!quota.allowed)
-    return { state: 'limit', usage: quota.usage, telegramHtml: aiLimitReached(quota.usage, input.locale) }
+    return {
+      state: 'limit',
+      usage: quota.usage,
+      telegramHtml: aiLimitReached(quota.usage, input.locale),
+    }
 
-  const { analysis, days } = await windowAnalysis(input.repo, input.at, intent.days)
-  const telegramHtml = intent.kind === 'changes'
-    ? answerChanges(analysis, days, input.locale)
-    : answerMetric(analysis, intent, days, input.locale)
+  const requestedKeys = [...(bind.metricKeys ?? []), ...(bind.evidenceKeys ?? [])].filter(
+    isMetricKey,
+  )
+  const insightKeys = (insight?.evidence ?? []).map((item) => item.metricKey).filter(isMetricKey)
+  const metricKeys = [...new Set([...requestedKeys, ...insightKeys])]
+  const evidence = coreEvidence(analysis, metricKeys)
+  const context: AskAeraBoundContextDto = {
+    briefId: bind.briefId === FIRST_REVENUE_BRIEF_ID ? FIRST_REVENUE_BRIEF_ID : null,
+    insightId: insight?.id ?? null,
+    metricKeys,
+    evidence,
+  }
+
+  let kind: AskAeraResponseDto['kind'] = intent?.kind === 'changes' ? 'changes' : 'metric'
+  let telegramHtml: string
+  if (insight) {
+    kind = 'insight'
+    telegramHtml = answerBoundInsight(analysis, insight, input.locale)
+  } else if (bind.briefId === FIRST_REVENUE_BRIEF_ID) {
+    kind = 'brief'
+    telegramHtml = answerChanges(analysis, days, input.locale)
+  } else if (requestedKeys.length > 0) {
+    kind = 'metric'
+    telegramHtml = answerBoundMetrics(analysis, requestedKeys, days, input.locale)
+  } else if (intent?.kind === 'changes') {
+    telegramHtml = answerChanges(analysis, days, input.locale)
+  } else if (intent && intent.kind !== 'sources') {
+    telegramHtml = answerMetric(analysis, intent, days, input.locale)
+  } else {
+    telegramHtml = questionHelp(input.locale)
+    kind = 'help'
+  }
+
+  if (input.actorId) {
+    await recordValueEvent(input.repo, {
+      actorId: input.actorId,
+      kind: 'ASK_AERA',
+      targetType: 'ask_aera',
+      targetId: input.repo.workspaceId,
+      at: input.at,
+      details: {
+        recognized: kind !== 'help',
+        askKind: kind,
+        ...(context.briefId ? { briefId: context.briefId } : {}),
+        ...(context.insightId ? { insightId: context.insightId } : {}),
+      },
+    })
+  }
 
   return {
-    state: 'answered', telegramHtml,
+    state: 'answered',
+    telegramHtml,
     response: {
       workspaceId: input.repo.workspaceId,
-      recognized: true,
-      kind: intent.kind,
+      recognized: kind !== 'help',
+      kind,
       answer: telegramHtmlToPlainText(telegramHtml),
       periodDays: days,
       sources: sourceDtos(analysis.connections),
       aiRequests: quota.usage,
+      context,
     },
   }
 }

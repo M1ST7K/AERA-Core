@@ -60,6 +60,8 @@ export const METRIC_LABELS: Partial<Record<MetricKey, string>> = {
   cost_per_lead: 'Стоимость обращения',
   cac: 'Стоимость привлечения клиента',
   romi: 'ROMI',
+  weighted_pipeline_revenue: 'Взвешенный пайплайн',
+  projected_month_revenue: 'Прогноз месяца',
 }
 
 const METRIC_LABELS_EN: Partial<Record<MetricKey, string>> = {
@@ -90,6 +92,8 @@ const METRIC_LABELS_EN: Partial<Record<MetricKey, string>> = {
   cost_per_lead: 'Cost per request',
   cac: 'Customer acquisition cost',
   romi: 'ROMI',
+  weighted_pipeline_revenue: 'Weighted pipeline',
+  projected_month_revenue: 'Month forecast',
 }
 
 /** The metric's name for users; never the raw key. */
@@ -286,6 +290,8 @@ export function insightText(insight: Insight, lang: Lang = 'ru'): string {
       return `Открытые сделки без оплаты дольше 14 дней: ${v('count')}`
     case 'FORECAST_GAP':
       return `Прогноз месяца ниже прошлого периода на ${v('percent')}%`
+    case 'PIPELINE_DROP':
+      return `Взвешенный пайплайн снизился на ${v('percent')}%`
   }
 }
 
@@ -321,6 +327,8 @@ function insightTextEn(insight: Insight, v: (key: string) => string): string {
       return `Open deals unpaid for more than 14 days: ${v('count')}`
     case 'FORECAST_GAP':
       return `Month forecast is ${v('percent')}% below the previous period`
+    case 'PIPELINE_DROP':
+      return `Weighted pipeline fell by ${v('percent')}%`
   }
 }
 
@@ -340,6 +348,7 @@ export const BUSINESS_SIGNALS: ReadonlySet<Insight['type']> = new Set([
   'SOURCE_QUALITY_GAP',
   'DEAL_RISK_STALE',
   'FORECAST_GAP',
+  'PIPELINE_DROP',
 ])
 
 export const isBusinessSignal = (insight: Insight) => BUSINESS_SIGNALS.has(insight.type)

@@ -19,6 +19,7 @@ import {
   type BillingPeriod,
   type Payment,
   type PlanCode,
+  type ValueEventKind,
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import { and, eq } from 'drizzle-orm'
@@ -61,6 +62,15 @@ export class RevenueControlWebhookError extends Error {
   }
 }
 
+export type RevenueControlValueEvent = {
+  workspaceId: string
+  kind: Extract<ValueEventKind, 'CHECKOUT_STARTED' | 'PAYMENT_SUCCEEDED' | 'PAYMENT_FAILED'>
+  targetType: string
+  targetId: string
+  at: Date
+  details?: Record<string, string | number | boolean | null>
+}
+
 export type RevenueControlPaymentServiceOptions = {
   store: RevenueControlPaymentStore
   db: AeraDatabase
@@ -68,6 +78,7 @@ export type RevenueControlPaymentServiceOptions = {
   cloudPayments?: CloudPaymentsClient
   lifecycle?: RevenueControlPaymentLifecycle
   now?: () => Date
+  onValueEvent?: (event: RevenueControlValueEvent) => Promise<void>
 }
 
 /**
@@ -178,6 +189,14 @@ export class RevenueControlPaymentService {
         confirmationUrl: payment.confirmationUrl,
         at: this.now(),
       })
+      await this.emitValueEvent({
+        workspaceId: input.workspaceId,
+        kind: 'CHECKOUT_STARTED',
+        targetType: 'checkout',
+        targetId: checkout.id,
+        at: this.now(),
+        details: { currency: 'RUB', amountMinor: checkout.amountMinor },
+      })
       return {
         checkoutId: checkout.id,
         provider: 'TBANK',
@@ -208,6 +227,14 @@ export class RevenueControlPaymentService {
       providerPaymentId: order.orderId,
       confirmationUrl: order.confirmationUrl,
       at: this.now(),
+    })
+    await this.emitValueEvent({
+      workspaceId: input.workspaceId,
+      kind: 'CHECKOUT_STARTED',
+      targetType: 'checkout',
+      targetId: checkout.id,
+      at: this.now(),
+      details: { currency: 'USD', amountMinor: checkout.amountMinor },
     })
     return {
       checkoutId: checkout.id,
@@ -270,6 +297,7 @@ export class RevenueControlPaymentService {
         },
         verifiedAt,
       )
+      await this.emitPaymentValueEvent(local!, verified.state, verified.paid, verifiedAt)
       await this.options.store.markWebhookProcessed(journal.event.id, this.now())
       return { duplicate: !journal.created }
     } catch (error) {
@@ -339,6 +367,7 @@ export class RevenueControlPaymentService {
         },
         verifiedAt,
       )
+      await this.emitPaymentValueEvent(local!, verified.state, verified.paid, verifiedAt)
       await this.options.store.markWebhookProcessed(journal.event.id, this.now())
       return { duplicate: !journal.created }
     } catch (error) {
@@ -409,6 +438,40 @@ export class RevenueControlPaymentService {
       local.currency !== 'USD'
     )
       throw new RevenueControlWebhookError('Unknown or mismatched CloudPayments payment')
+  }
+
+  private async emitPaymentValueEvent(
+    local: Payment,
+    state: 'pending' | 'waiting_for_capture' | 'succeeded' | 'canceled',
+    paid: boolean,
+    at: Date,
+  ): Promise<void> {
+    const kind =
+      state === 'succeeded' && paid
+        ? 'PAYMENT_SUCCEEDED'
+        : state === 'canceled'
+          ? 'PAYMENT_FAILED'
+          : null
+    if (!kind) return
+    await this.emitValueEvent({
+      workspaceId: local.workspaceId,
+      kind,
+      targetType: 'payment',
+      targetId: local.checkoutAttemptId ?? local.id,
+      at,
+      details: { amountMinor: local.amountMinor, currency: local.currency, paid },
+    })
+  }
+
+  private async emitValueEvent(event: RevenueControlValueEvent): Promise<void> {
+    try {
+      await this.options.onValueEvent?.(event)
+    } catch (error) {
+      console.error(
+        '[value-event] payment funnel record failed:',
+        error instanceof Error ? error.message : error,
+      )
+    }
   }
 
   private assertTerminalState(

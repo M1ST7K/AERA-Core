@@ -163,6 +163,15 @@ export class IntegrationRuntime {
         fromConnectionId: connection.id,
       })),
     })
+    await repo.appendAudit({
+      id: `value_event:CONNECTION_CREATED:${created.id}`,
+      actorId: input.actorId,
+      action: 'value_event_recorded',
+      targetType: 'connection',
+      targetId: created.id,
+      at,
+      details: { kind: 'CONNECTION_CREATED' },
+    })
     this.bindConnector(created.id, input.connector)
     return created
   }

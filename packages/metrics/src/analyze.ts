@@ -65,6 +65,10 @@ export const METRIC_KEYS = [
 ] as const
 export type MetricKey = (typeof METRIC_KEYS)[number]
 
+export function isMetricKey(value: string): value is MetricKey {
+  return (METRIC_KEYS as readonly string[]).includes(value)
+}
+
 export type AnalysisInput = {
   workspace: Workspace
   connections: Connection[]

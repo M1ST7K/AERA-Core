@@ -26,6 +26,7 @@ export const INSIGHT_TYPES = [
   'CROSS_SOURCE_CONFLICT_SPIKE',
   'DEAL_RISK_STALE',
   'FORECAST_GAP',
+  'PIPELINE_DROP',
 ] as const
 export type InsightType = (typeof INSIGHT_TYPES)[number]
 
@@ -139,6 +140,12 @@ export const INSIGHT_RULES: InsightRule[] = [
     threshold: RELATIVE_DROP,
     titleKey: 'insight.revenueDrop',
     nextView: 'revenue',
+  }),
+  comparisonRule('PIPELINE_DROP', 'weighted_pipeline_revenue', {
+    direction: 'drop',
+    threshold: RELATIVE_DROP,
+    titleKey: 'insight.pipelineDrop',
+    nextView: 'funnel',
   }),
   comparisonRule('LEAD_TO_OUTCOME_DROP', 'lead_to_committed_rate', {
     direction: 'drop',
@@ -389,7 +396,7 @@ export const INSIGHT_RULES: InsightRule[] = [
         ],
         period: current.period,
         comparisonPeriod: comparison.period,
-        affected: [],
+        affected: [{ kind: 'metric', id: 'cross_source_conflicts' }],
         nextView: 'data-quality',
         calculationVersion: RULES_VERSION,
       }
@@ -430,9 +437,7 @@ export const INSIGHT_RULES: InsightRule[] = [
         ],
         period: current.period,
         comparisonPeriod: comparison.period,
-        affected: stale
-          .slice(0, 8)
-          .map((outcome) => ({ kind: 'metric' as const, id: outcome.cluster.id })),
+        affected: [{ kind: 'metric', id: 'weighted_pipeline_revenue' }],
         nextView: 'revenue',
         advisoryAction: 'review_open_deals',
         calculationVersion: RULES_VERSION,
@@ -504,14 +509,19 @@ export function rankInsights(insights: readonly Insight[]): Insight[] {
   })
 }
 
+/**
+ * Lifecycle identity. Period-scoped `insight.id` is never part of the fingerprint, so
+ * ACKNOWLEDGED/RESOLVED state survives a rolling window.
+ */
 export function insightFingerprint(
-  insight: Pick<Insight, 'type' | 'calculationVersion' | 'affected' | 'id'>,
+  insight: Pick<Insight, 'type' | 'calculationVersion' | 'affected'>,
 ): string {
-  const affected = insight.affected
-    .map((item) => item.id)
+  const affected = [...new Set(insight.affected.map((item) => `${item.kind}:${item.id}`))]
     .sort()
     .join('|')
-  return `${insight.type}:${insight.calculationVersion}:${affected || insight.id}`
+  return affected
+    ? `${insight.type}:${insight.calculationVersion}:${affected}`
+    : `${insight.type}:${insight.calculationVersion}`
 }
 
 /** Daily/weekly executive briefs only surface material, trusted, actionable insights. */

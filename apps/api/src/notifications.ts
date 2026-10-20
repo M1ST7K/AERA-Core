@@ -25,6 +25,7 @@ import {
   windowFor,
   type Lang,
 } from './telegram-text'
+import { recordValueEvent } from './value-events'
 import {
   generateVapidKeys,
   parseSubscription,
@@ -397,6 +398,14 @@ export async function runNotificationSweep(options: SweepOptions, at: Date): Pro
           targetId: workspaceId,
           at: at.toISOString(),
           details: { kind: 'EXECUTIVE_BRIEF', count: material.length },
+        })
+        await recordValueEvent(repo, {
+          actorId: 'system',
+          kind: 'EXECUTIVE_BRIEF',
+          targetType: 'workspace',
+          targetId: workspaceId,
+          at,
+          details: { count: material.length },
         })
       }
     }

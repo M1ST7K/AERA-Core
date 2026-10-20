@@ -41,9 +41,13 @@ export async function improveWithCloudRu(input: {
   locale: 'ru' | 'en'
   tier: AskAeraModelTier
   config: CloudRuFoundationModelsConfig
+  boundFacts?: string
 }): Promise<string> {
   const language = input.locale === 'ru' ? 'Russian' : 'English'
   const model = input.tier === 'quality' ? input.config.qualityModel : input.config.fastModel
+  const facts = input.boundFacts?.trim()
+    ? `\n\nVerified metric facts (do not recalculate):\n${input.boundFacts.trim()}`
+    : ''
   const response = await fetch(`${API_BASE}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -58,11 +62,11 @@ export async function improveWithCloudRu(input: {
       messages: [
         {
           role: 'system',
-          content: `You are AERA, a concise business intelligence assistant. Answer in ${language}. Use ONLY the supplied verified business answer as factual authority. Never invent metrics, dates, causes, sources, forecasts or recommendations unsupported by it. Preserve every number and its meaning. Explain clearly and return plain text without markdown.`,
+          content: `You are AERA, a concise business intelligence assistant. Answer in ${language}. Use ONLY the supplied verified business answer and verified metric facts as factual authority. Never invent metrics, dates, causes, sources, forecasts or recommendations unsupported by them. Never recompute, convert, round, sum, subtract or invent money or other numeric metrics. Copy every number and its meaning exactly as given. If a metric is unavailable, say so; do not estimate. Explain clearly and return plain text without markdown.`,
         },
         {
           role: 'user',
-          content: `User question:\n${input.question}\n\nVerified factual answer:\n${input.factualAnswer}`,
+          content: `User question:\n${input.question}\n\nVerified factual answer:\n${input.factualAnswer}${facts}`,
         },
       ],
     }),

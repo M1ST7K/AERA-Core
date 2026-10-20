@@ -23,27 +23,74 @@ describe('Cloud.ru Foundation Models', () => {
   })
 
   it('lists models with Bearer authentication', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ data: [{ id: 'fast-model' }, { id: 'quality-model' }] }), { status: 200 }),
-    )
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ data: [{ id: 'fast-model' }, { id: 'quality-model' }] }), {
+          status: 200,
+        }),
+      )
     vi.stubGlobal('fetch', fetchMock)
     await expect(listCloudRuModels(config)).resolves.toEqual(['fast-model', 'quality-model'])
     expect(fetchMock).toHaveBeenCalledWith(
       'https://foundation-models.api.cloud.ru/v1/models',
-      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-key' }) }),
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer test-key' }),
+      }),
     )
   })
 
   it('uses the requested tier and never sends an OAuth request', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ choices: [{ message: { content: 'Полезный ответ' } }] }), { status: 200 }),
-    )
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ choices: [{ message: { content: 'Полезный ответ' } }] }), {
+          status: 200,
+        }),
+      )
     vi.stubGlobal('fetch', fetchMock)
     await expect(
-      improveWithCloudRu({ question: 'Почему?', factualAnswer: 'Выручка 10 ₽.', locale: 'ru', tier: 'quality', config }),
+      improveWithCloudRu({
+        question: 'Почему?',
+        factualAnswer: 'Выручка 10 ₽.',
+        locale: 'ru',
+        tier: 'quality',
+        config,
+      }),
     ).resolves.toBe('Полезный ответ')
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('https://foundation-models.api.cloud.ru/v1/chat/completions')
-    expect(JSON.parse(String(init.body))).toMatchObject({ model: 'quality-model', temperature: 0.2 })
+    const body = JSON.parse(String(init.body)) as {
+      model: string
+      temperature: number
+      messages: Array<{ role: string; content: string }>
+    }
+    expect(body).toMatchObject({ model: 'quality-model', temperature: 0.2 })
+    expect(body.messages[0]?.content).toMatch(/Never recompute/)
+    expect(body.messages[0]?.content).toMatch(/money/)
+  })
+
+  it('passes Core metric facts and never asks the model to invent money', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ choices: [{ message: { content: 'Ответ' } }] }), {
+          status: 200,
+        }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    await improveWithCloudRu({
+      question: 'Сколько выручки?',
+      factualAnswer: 'Оплаченная выручка 10 ₽.',
+      boundFacts: 'verified_paid_revenue: current=1000 comparison=900 unit=money',
+      locale: 'ru',
+      tier: 'fast',
+      config,
+    })
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)) as {
+      messages: Array<{ content: string }>
+    }
+    expect(body.messages[1]?.content).toContain('current=1000')
+    expect(body.messages[0]?.content).toMatch(/do not estimate/i)
   })
 })
