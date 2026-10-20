@@ -10,6 +10,8 @@ export type RevenueControlCheckoutProvider = (typeof REVENUE_CONTROL_CHECKOUT_PR
 export type RevenueControlCheckoutDto = {
   ready: boolean
   provider: RevenueControlCheckoutProvider
+  /** True only when the ready provider runs on a sandbox terminal: no real money moves. */
+  testMode?: boolean
 }
 
 export type RevenueControlCheckoutSessionDto = {

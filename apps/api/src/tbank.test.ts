@@ -138,9 +138,9 @@ describe('T-Bank provider boundary', () => {
       providerEventId: '13660:CONFIRMED',
     })
 
-    expect(() =>
-      parseAndVerifyTBankNotification({ ...payload, Amount: 1 }, password),
-    ).toThrow(/token/i)
+    expect(() => parseAndVerifyTBankNotification({ ...payload, Amount: 1 }, password)).toThrow(
+      /token/i,
+    )
   })
 
   it('fails closed on unsafe transport/config input', async () => {
@@ -158,5 +158,15 @@ describe('T-Bank provider boundary', () => {
       async () => new Response(JSON.stringify(response({ Amount: 29.9 })), { status: 200 }),
     )
     await expect(client.getPayment('13660')).rejects.toThrow(/integer number of kopecks/)
+  })
+
+  it('reports test mode only for DEMO terminals', () => {
+    const transport: TBankTransport = async () => new Response('{}')
+    expect(
+      new TBankClient({ terminalKey: '1234567890DEMO', password: 'p' }, transport).testMode,
+    ).toBe(true)
+    expect(new TBankClient({ terminalKey: '1234567890', password: 'p' }, transport).testMode).toBe(
+      false,
+    )
   })
 })

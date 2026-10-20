@@ -70,7 +70,21 @@ prepare_runtime_env() {
     AERA_LLM_FAST_MODEL
     AERA_LLM_QUALITY_MODEL
   )
-  local key count cloudru_count model_count
+  # Payment provider secrets reach the API container only, never the worker or migrate jobs.
+  local payment_keys=(
+    AERA_TBANK_CHECKOUT_ENABLED
+    AERA_TBANK_TERMINAL_KEY
+    AERA_TBANK_PASSWORD
+    AERA_TBANK_NOTIFICATION_URL
+    AERA_TBANK_SUCCESS_URL
+    AERA_TBANK_FAIL_URL
+    AERA_CLOUDPAYMENTS_CHECKOUT_ENABLED
+    AERA_CLOUDPAYMENTS_PUBLIC_ID
+    AERA_CLOUDPAYMENTS_API_SECRET
+    AERA_CLOUDPAYMENTS_SUCCESS_URL
+    AERA_CLOUDPAYMENTS_FAIL_URL
+  )
+  local key count cloudru_count model_count payment_count=0
 
   for key in "${shared_keys[@]}"; do
     count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"
@@ -80,6 +94,11 @@ prepare_runtime_env() {
   for key in "${api_keys[@]}"; do
     count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"
     [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"
+  done
+  for key in "${payment_keys[@]}"; do
+    count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"
+    [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"
+    payment_count="$(( payment_count + count ))"
   done
   cloudru_count="$(grep -c '^CLOUDRU_API_KEY=' "$RUNTIME_ENV_FILE" || true)"
   model_count="$(( $(grep -c '^AERA_LLM_FAST_MODEL=' "$RUNTIME_ENV_FILE" || true) + $(grep -c '^AERA_LLM_QUALITY_MODEL=' "$RUNTIME_ENV_FILE" || true) ))"
@@ -93,10 +112,15 @@ prepare_runtime_env() {
     grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_SHARED_ENV_FILE"
   done
 
-  if [[ "$cloudru_count" == "1" ]]; then
+  if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 ]]; then
     RUNTIME_API_ENV_FILE="$(mktemp /tmp/aera-runtime-api.XXXXXX.env)"
     chmod 600 "$RUNTIME_API_ENV_FILE"
-    for key in "${api_keys[@]}"; do
+    if [[ "$cloudru_count" == "1" ]]; then
+      for key in "${api_keys[@]}"; do
+        grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true
+      done
+    fi
+    for key in "${payment_keys[@]}"; do
       grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true
     done
   fi
@@ -113,8 +137,9 @@ prepare_runtime_env() {
     printf '    env_file:\n'
     printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"
   } > "$RUNTIME_COMPOSE_FILE"
-  printf 'deploy: runtime env enabled from %s (Cloud.ru API secret: %s)\n' \
-    "$RUNTIME_ENV_FILE" "$([[ -n "$RUNTIME_API_ENV_FILE" ]] && printf enabled || printf disabled)"
+  printf 'deploy: runtime env enabled from %s (Cloud.ru API secret: %s, payment keys: %s)\n' \
+    "$RUNTIME_ENV_FILE" "$([[ "$cloudru_count" == "1" ]] && printf enabled || printf disabled)" \
+    "$([[ "$payment_count" -gt 0 ]] && printf "$payment_count" || printf none)"
 }
 prepare_runtime_env
 

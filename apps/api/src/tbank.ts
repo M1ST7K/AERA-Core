@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { createTBankTlsTransport } from './tbank-transport'
 
 export type TBankPaymentState = 'pending' | 'waiting_for_capture' | 'succeeded' | 'canceled'
 
@@ -64,10 +65,7 @@ function primitiveTokenValue(value: unknown): string | null {
 }
 
 /** T-Bank token: root primitive values + Password, alphabetic keys, concatenated, SHA-256. */
-export function tbankToken(
-  payload: Readonly<Record<string, unknown>>,
-  password: string,
-): string {
+export function tbankToken(payload: Readonly<Record<string, unknown>>, password: string): string {
   if (!password) throw new Error('T-Bank password is required')
   const fields = new Map<string, string>()
   for (const [key, value] of Object.entries(payload)) {
@@ -117,7 +115,8 @@ export function normalizeTBankStatus(status: string): TBankPaymentState {
 function parsePayment(value: unknown): TBankPayment {
   const object = asRecord(value)
   if (object['Success'] !== true || String(object['ErrorCode'] ?? '') !== '0') {
-    const message = typeof object['Message'] === 'string' ? object['Message'] : 'T-Bank request failed'
+    const message =
+      typeof object['Message'] === 'string' ? object['Message'] : 'T-Bank request failed'
     throw new Error(message)
   }
   const amount = Number(object['Amount'])
@@ -181,7 +180,7 @@ export class TBankClient {
 
   constructor(
     private readonly config: TBankConfig,
-    private readonly transport: TBankTransport = (url, init) => fetch(url, init),
+    private readonly transport: TBankTransport = createTBankTlsTransport(),
   ) {
     if (!config.terminalKey.trim() || !config.password)
       throw new Error('T-Bank terminal key and password are required')
@@ -191,6 +190,11 @@ export class TBankClient {
     if (config.notificationUrl) assertHttps(config.notificationUrl, 'T-Bank NotificationURL')
     if (config.successUrl) assertHttps(config.successUrl, 'T-Bank SuccessURL')
     if (config.failUrl) assertHttps(config.failUrl, 'T-Bank FailURL')
+  }
+
+  /** T-Bank test terminals carry the DEMO suffix; payments on them never move money. */
+  get testMode(): boolean {
+    return this.config.terminalKey.trim().endsWith('DEMO')
   }
 
   async initPayment(input: {
@@ -232,7 +236,10 @@ export class TBankClient {
     return parseAndVerifyTBankNotification(value, this.config.password)
   }
 
-  private async requestPayment(path: string, payload: Record<string, unknown>): Promise<TBankPayment> {
+  private async requestPayment(
+    path: string,
+    payload: Record<string, unknown>,
+  ): Promise<TBankPayment> {
     const response = await this.transport(new URL(path, this.baseUrl).href, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

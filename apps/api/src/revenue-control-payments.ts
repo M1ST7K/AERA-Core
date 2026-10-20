@@ -96,7 +96,13 @@ export class RevenueControlPaymentService {
 
   checkoutAuthority(baseCurrency: string): RevenueControlCheckoutDto {
     if (baseCurrency === 'RUB')
-      return { provider: this.options.tbank ? 'TBANK' : 'NONE', ready: !!this.options.tbank }
+      return this.options.tbank
+        ? {
+            provider: 'TBANK',
+            ready: true,
+            ...(this.options.tbank.testMode ? { testMode: true } : {}),
+          }
+        : { provider: 'NONE', ready: false }
     if (baseCurrency === 'USD')
       return {
         provider: this.options.cloudPayments ? 'CLOUDPAYMENTS' : 'NONE',

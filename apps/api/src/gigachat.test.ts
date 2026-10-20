@@ -17,19 +17,17 @@ describe('Cloud.ru Foundation Models', () => {
   it('loads the secret and model routing from env', () => {
     expect(cloudRuFoundationModelsConfigFromEnv({ CLOUDRU_API_KEY: ' secret ' })).toMatchObject({
       apiKey: 'secret',
-      fastModel: 'ai-sage/GigaChat3-10B-A1.8B',
-      qualityModel: 'ai-sage/GigaChat3.5-432B-A28B',
+      fastModel: 'GigaChat/GigaChat-3-Pro',
+      qualityModel: 'GigaChat/GigaChat-3-Pro',
     })
   })
 
   it('lists models with Bearer authentication', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ data: [{ id: 'fast-model' }, { id: 'quality-model' }] }), {
-          status: 200,
-        }),
-      )
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ data: [{ id: 'fast-model' }, { id: 'quality-model' }] }), {
+        status: 200,
+      }),
+    )
     vi.stubGlobal('fetch', fetchMock)
     await expect(listCloudRuModels(config)).resolves.toEqual(['fast-model', 'quality-model'])
     expect(fetchMock).toHaveBeenCalledWith(
@@ -41,13 +39,11 @@ describe('Cloud.ru Foundation Models', () => {
   })
 
   it('uses the requested tier and never sends an OAuth request', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ choices: [{ message: { content: 'Полезный ответ' } }] }), {
-          status: 200,
-        }),
-      )
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ choices: [{ message: { content: 'Полезный ответ' } }] }), {
+        status: 200,
+      }),
+    )
     vi.stubGlobal('fetch', fetchMock)
     await expect(
       improveWithCloudRu({
@@ -71,13 +67,11 @@ describe('Cloud.ru Foundation Models', () => {
   })
 
   it('passes Core metric facts and never asks the model to invent money', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ choices: [{ message: { content: 'Ответ' } }] }), {
-          status: 200,
-        }),
-      )
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ choices: [{ message: { content: 'Ответ' } }] }), {
+        status: 200,
+      }),
+    )
     vi.stubGlobal('fetch', fetchMock)
     await improveWithCloudRu({
       question: 'Сколько выручки?',
