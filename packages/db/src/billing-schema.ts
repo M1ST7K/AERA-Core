@@ -159,7 +159,7 @@ export const aiRequestPackPrices = pgTable(
   'ai_request_pack_prices',
   {
     id: text('id').primaryKey(),
-    unitRequests: integer('unit_requests').notNull().default(500),
+    unitRequests: integer('unit_requests').notNull().default(1000),
     currency: text('currency', { enum: BILLING_CURRENCIES }).notNull().default('RUB'),
     amountMinor: integer('amount_minor').notNull(),
     billingPeriod: text('billing_period', { enum: BILLING_PERIODS }).notNull().default('MONTH'),
@@ -180,7 +180,7 @@ export const aiRequestPackPrices = pgTable(
       table.billingPeriod,
       table.activeFrom,
     ),
-    check('ai_request_pack_prices_unit_check', sql`${table.unitRequests} = 500`),
+    check('ai_request_pack_prices_unit_check', sql`${table.unitRequests} in (500, 1000)`),
     check(
       'ai_request_pack_prices_billing_period_check',
       sql`${table.billingPeriod} in ('MONTH', 'YEAR')`,

@@ -169,7 +169,51 @@ describe('RevenueControlPaymentService', () => {
     })
   })
 
-  it('creates a T-Bank RUB checkout from server-owned amount and never sells an AI pack', async () => {
+  it('adds the monthly AI pack to the plan checkout and names it on the receipt', async () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    context.checkout.aiRequestPackPriceId = 'ai_pack_1000_price_month_2026_10_20' as never
+    context.checkout.aiRequestPackQuantity = 1
+    context.checkout.amountMinor = 299_000 + 99_000
+    const store = paymentStore(context)
+    const initPayment = vi.fn(async () => ({
+      id: 'tb_2',
+      orderId: 'chk_123',
+      providerStatus: 'NEW',
+      state: 'pending' as const,
+      amountMinor: 398_000,
+      currency: 'RUB' as const,
+      paid: false,
+      paidAt: null,
+      confirmationUrl: 'https://securepay.tinkoff.ru/pay/2',
+    }))
+    const service = new RevenueControlPaymentService({
+      store,
+      db: noDb,
+      tbank: { initPayment, getPayment: vi.fn(), verifyNotification: vi.fn() } as never,
+      now: () => NOW,
+    })
+
+    await service.createCheckout({
+      workspaceId: 'ws_1',
+      baseCurrency: 'RUB',
+      planCode: 'START',
+      integrationSlotQuantity: 0,
+      aiRequestPackQuantity: 1,
+      billingPeriod: 'MONTH',
+      idempotencyKey: 'idem-2',
+    })
+
+    expect(store.createOrReuseCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ aiRequestPackQuantity: 1 }),
+    )
+    expect(initPayment).toHaveBeenCalledWith({
+      amountMinor: 398_000,
+      orderId: 'chk_123',
+      description: 'AERA START +1000 AI',
+    })
+  })
+
+  it('creates a T-Bank RUB checkout from server-owned amount', async () => {
     const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
     const store = paymentStore(context)
     const initPayment = vi.fn(async () => ({

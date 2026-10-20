@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   addonsWithinPlan,
+  AI_REQUEST_PACK_SIZE,
   assertSubscriptionTransition,
   isAddonQuantity,
   isBillingCurrency,
@@ -312,7 +313,7 @@ export class DrizzleBillingStore {
         .from(aiRequestPackPrices)
         .where(
           and(
-            eq(aiRequestPackPrices.unitRequests, 500),
+            eq(aiRequestPackPrices.unitRequests, AI_REQUEST_PACK_SIZE),
             eq(aiRequestPackPrices.currency, currency),
             eq(aiRequestPackPrices.billingPeriod, period),
             lte(aiRequestPackPrices.activeFrom, at),

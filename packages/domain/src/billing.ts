@@ -263,17 +263,13 @@ export function canonicalPlanPriceMinor(
     : CANONICAL_YEARLY_PLAN_PRICES_USD[plan]
 }
 
-/** Historical approved monthly add-ons. They are not the Revenue Control public target. */
+/**
+ * Monthly add-ons sold on top of a plan and billed with it: one extra CRM, and one pack of
+ * AI_REQUEST_PACK_SIZE requests a month (approved 2026-10-20: 1000 requests for 990 RUB).
+ */
 export const CANONICAL_MONTHLY_ADDON_PRICES_RUB = {
   CRM_SLOT: 34_900,
-  AI_REQUEST_PACK: 34_900,
-} as const
-
-/** Proposed only. This must not be seeded or exposed as a sellable checkout item. */
-export const PROPOSED_AI_REQUEST_PACK_RUB = {
-  unitRequests: 1_000,
-  amountMinor: 99_000,
-  sellable: false,
+  AI_REQUEST_PACK: 99_000,
 } as const
 
 /** What each paid legacy plan includes. Free access is resolved separately. */
@@ -283,8 +279,8 @@ export const PLAN_TERMS = {
   PRO: { crm: 10, aiRequests: 5_000 },
 } as const satisfies Record<PlanCode, { crm: number; aiRequests: number }>
 
-/** Historical AI requests in one paid pack. */
-export const AI_REQUEST_PACK_SIZE = 500
+/** AI requests a month in one paid pack. */
+export const AI_REQUEST_PACK_SIZE = 1_000
 
 /**
  * Commercially there is no limit on extra CRMs or historical AI packs; this is only a sanity bound
@@ -299,12 +295,12 @@ export const MAX_ADDON_QUANTITY = 999
 export const OPERATOR_UNLIMITED = 2_147_483_647
 
 /**
- * How many extra CRMs and historical AI request packs each plan may add. New Revenue Control
- * checkout does not sell AI packs; these limits remain to decode existing paid subscriptions.
+ * How many extra CRMs and AI request packs each plan may add. A plan with add-ons never gets more
+ * AI requests than the next plan includes, so upgrading stays the better deal.
  */
 export const PLAN_ADDON_LIMITS = {
   START: { crm: 1, aiRequestPacks: 1 },
-  BUSINESS: { crm: 6, aiRequestPacks: 6 },
+  BUSINESS: { crm: 6, aiRequestPacks: 3 },
   PRO: { crm: MAX_ADDON_QUANTITY, aiRequestPacks: MAX_ADDON_QUANTITY },
 } as const satisfies Record<PlanCode, { crm: number; aiRequestPacks: number }>
 
@@ -323,11 +319,14 @@ export function planConnectionLimit(planCode: PlanCode, extraCrm: number): numbe
 export function aiRequestLimit(input: {
   planCode: PlanCode | null
   aiRequestPacks: number
+  /** Requests in each bought pack, from its price. Packs sold before 2026-10-20 hold 500. */
+  requestsPerPack?: number
   operatorUnlimited: boolean
 }): number {
   if (input.operatorUnlimited) return OPERATOR_UNLIMITED
   return (
-    PLAN_TERMS[input.planCode ?? 'START'].aiRequests + input.aiRequestPacks * AI_REQUEST_PACK_SIZE
+    PLAN_TERMS[input.planCode ?? 'START'].aiRequests +
+    input.aiRequestPacks * (input.requestsPerPack ?? AI_REQUEST_PACK_SIZE)
   )
 }
 

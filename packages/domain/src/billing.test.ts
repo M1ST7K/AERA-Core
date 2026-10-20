@@ -142,9 +142,9 @@ describe('billing domain', () => {
     })
     expect(CANONICAL_MONTHLY_ADDON_PRICES_RUB).toEqual({
       CRM_SLOT: 34_900,
-      AI_REQUEST_PACK: 34_900,
+      AI_REQUEST_PACK: 99_000,
     })
-    expect(AI_REQUEST_PACK_SIZE).toBe(500)
+    expect(AI_REQUEST_PACK_SIZE).toBe(1_000)
   })
 
   it('lets a plan grow with add-ons only up to the next plan allowance', () => {
@@ -155,13 +155,13 @@ describe('billing domain', () => {
       const limit = PLAN_ADDON_LIMITS[code]
       expect(own.crm + limit.crm).toBeLessThan(next.crm)
       expect(own.crm + limit.crm + 1).toBe(next.crm)
-      expect(own.aiRequests + limit.aiRequestPacks * AI_REQUEST_PACK_SIZE).toBeLessThan(
+      expect(own.aiRequests + limit.aiRequestPacks * AI_REQUEST_PACK_SIZE).toBeLessThanOrEqual(
         next.aiRequests,
       )
     }
     expect(addonsWithinPlan('START', { crm: 1, aiRequestPacks: 1 })).toBe(true)
     expect(addonsWithinPlan('START', { crm: 2, aiRequestPacks: 0 })).toBe(false)
-    expect(addonsWithinPlan('BUSINESS', { crm: 6, aiRequestPacks: 7 })).toBe(false)
+    expect(addonsWithinPlan('BUSINESS', { crm: 6, aiRequestPacks: 4 })).toBe(false)
     expect(addonsWithinPlan('PRO', { crm: 120, aiRequestPacks: 40 })).toBe(true)
   })
 
@@ -169,8 +169,16 @@ describe('billing domain', () => {
     expect(planConnectionLimit('START', 0)).toBe(1)
     expect(planConnectionLimit('BUSINESS', 12)).toBe(15)
     expect(aiRequestLimit({ planCode: 'PRO', aiRequestPacks: 2, operatorUnlimited: false })).toBe(
-      6_000,
+      7_000,
     )
+    expect(
+      aiRequestLimit({
+        planCode: 'PRO',
+        aiRequestPacks: 2,
+        requestsPerPack: 500,
+        operatorUnlimited: false,
+      }),
+    ).toBe(6_000)
     expect(aiRequestLimit({ planCode: null, aiRequestPacks: 0, operatorUnlimited: false })).toBe(
       500,
     )
