@@ -139,6 +139,22 @@ describe('RevenueControlPaymentService', () => {
     expect(service.checkoutAuthority('EUR')).toEqual({ provider: 'NONE', ready: false })
   })
 
+  it('marks T-Bank checkout as test mode only for a DEMO terminal', () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    const service = new RevenueControlPaymentService({
+      store: paymentStore(context),
+      db: noDb,
+      tbank: { testMode: true, initPayment: vi.fn() } as never,
+      now: () => NOW,
+    })
+    expect(service.checkoutAuthority('RUB')).toEqual({
+      provider: 'TBANK',
+      ready: true,
+      testMode: true,
+    })
+    expect(service.checkoutAuthority('USD')).toEqual({ provider: 'NONE', ready: false })
+  })
+
   it('creates a T-Bank RUB checkout from server-owned amount and never sells an AI pack', async () => {
     const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
     const store = paymentStore(context)

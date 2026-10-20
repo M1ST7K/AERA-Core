@@ -96,7 +96,13 @@ export class RevenueControlPaymentService {
 
   checkoutAuthority(baseCurrency: string): RevenueControlCheckoutDto {
     if (baseCurrency === 'RUB')
-      return { provider: this.options.tbank ? 'TBANK' : 'NONE', ready: !!this.options.tbank }
+      return this.options.tbank
+        ? {
+            provider: 'TBANK',
+            ready: true,
+            ...(this.options.tbank.testMode ? { testMode: true } : {}),
+          }
+        : { provider: 'NONE', ready: false }
     if (baseCurrency === 'USD')
       return {
         provider: this.options.cloudPayments ? 'CLOUDPAYMENTS' : 'NONE',
@@ -112,6 +118,8 @@ export class RevenueControlPaymentService {
     integrationSlotQuantity: number
     billingPeriod: BillingPeriod
     idempotencyKey: string
+    /** Receipt recipient (54-FZ). Required only when the T-Bank terminal sends receipts. */
+    customerEmail?: string
   }): Promise<RevenueControlCheckoutSessionDto> {
     const authority = this.checkoutAuthority(input.baseCurrency)
     if (!authority.ready || authority.provider === 'NONE' || authority.provider === 'YOOKASSA')
@@ -175,6 +183,9 @@ export class RevenueControlPaymentService {
         amountMinor: checkout.amountMinor,
         orderId: checkout.id,
         description,
+        ...(provider.sendsReceipts && input.customerEmail
+          ? { receipt: { email: input.customerEmail, itemName: description } }
+          : {}),
       })
       if (
         payment.orderId !== checkout.id ||
@@ -559,6 +570,7 @@ export function registerRevenueControlPaymentRoutes(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         idempotencyKey: 'REQUIRED',
       })
+    const customerEmail = (await deps.auth.store.getUser(c.get('userId')))?.email
     try {
       return c.json<RevenueControlCheckoutSessionDto>(
         await deps.payments.createCheckout({
@@ -568,6 +580,7 @@ export function registerRevenueControlPaymentRoutes(
           integrationSlotQuantity,
           billingPeriod,
           idempotencyKey,
+          ...(customerEmail ? { customerEmail } : {}),
         }),
         201,
       )

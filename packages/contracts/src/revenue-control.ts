@@ -10,6 +10,8 @@ export type RevenueControlCheckoutProvider = (typeof REVENUE_CONTROL_CHECKOUT_PR
 export type RevenueControlCheckoutDto = {
   ready: boolean
   provider: RevenueControlCheckoutProvider
+  /** True only when the ready provider runs on a sandbox terminal: no real money moves. */
+  testMode?: boolean
 }
 
 export type RevenueControlCheckoutSessionDto = {
@@ -78,7 +80,9 @@ export type RevenueControlAttentionItemDto = {
   id: string
   fingerprint: string
   severity: 'critical' | 'warning' | 'info'
+  /** Message key; clients render it with `titleParams`, never as visible text. */
   title: string
+  titleParams: Record<string, string | number>
   claimClass: RevenueControlClaimClass
   trust: RevenueControlEvidenceDto['trust']
   freshness: string | null
@@ -131,6 +135,7 @@ export type RevenueControlProjectionDto = {
     generatedAt: string | null
     firstViewedAt: string | null
     headline: string | null
+    headlineParams: Record<string, string | number>
     nextAction: string | null
   }
   freeAiAllowance: { limit: number; used: number; remaining: number } | null

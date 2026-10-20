@@ -10,8 +10,14 @@ type ModelsResponse = { data?: Array<{ id?: string }> }
 type ChatResponse = { choices?: Array<{ message?: { content?: string } }> }
 
 const API_BASE = 'https://foundation-models.api.cloud.ru/v1'
-export const DEFAULT_FAST_MODEL = 'ai-sage/GigaChat3-10B-A1.8B'
-export const DEFAULT_QUALITY_MODEL = 'ai-sage/GigaChat3.5-432B-A28B'
+/**
+ * First production version: GigaChat-3-Pro serves every Ask AERA call. GigaChat3-10B-A1.8B is the
+ * planned cheap router/fast path and is enabled only through AERA_LLM_FAST_MODEL after the
+ * provider benchmark. GigaChat-2-Max is not used.
+ */
+export const DEFAULT_QUALITY_MODEL = 'GigaChat/GigaChat-3-Pro'
+export const DEFAULT_FAST_MODEL = DEFAULT_QUALITY_MODEL
+export const PLANNED_FAST_ROUTER_MODEL = 'ai-sage/GigaChat3-10B-A1.8B'
 
 export function cloudRuFoundationModelsConfigFromEnv(
   env: Readonly<Record<string, string | undefined>>,

@@ -205,6 +205,8 @@ describe('Revenue Control projection', () => {
     expect(result.attention[0]?.evidenceItems).toHaveLength(2)
     expect(result.attention[0]?.evidence?.metricKey).toBe('verified_paid_revenue')
     expect(result.firstBrief.headline).toBe('insight.connectionStale')
+    expect(result.firstBrief.headlineParams).toEqual(result.attention[0]?.titleParams)
+    expect(result.attention.every((item) => typeof item.titleParams === 'object')).toBe(true)
     expect(result.firstBrief.nextAction).toBe('integrations')
     expect(result.revenueTruth.factors[0]).toMatchObject({
       explanation: 'VERIFIED_REVENUE_STALE',
