@@ -29,6 +29,22 @@ describe('source health projection', () => {
       }),
     ).toMatchObject({ state: 'AUTH_EXPIRED', reconnect: true })
   })
+
+  it('reports a healthy connector that missed the freshness SLA as delayed', () => {
+    const connection = {
+      id: 'c4',
+      displayName: 'Bookings',
+      health: { status: 'healthy' as const, errorCount: 0 },
+    }
+    expect(projectSourceHealth(connection, { stale: true }).state).toBe('DELAYED')
+    expect(projectSourceHealth(connection, { stale: false }).state).toBe('HEALTHY')
+    expect(
+      projectSourceHealth(
+        { ...connection, health: { status: 'rate_limited', errorCount: 1 } },
+        { stale: true },
+      ).state,
+    ).toBe('RATE_LIMITED')
+  })
 })
 
 describe('value event kinds', () => {

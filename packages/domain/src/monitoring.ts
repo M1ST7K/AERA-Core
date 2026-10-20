@@ -56,13 +56,18 @@ export type SourceHealthProjection = {
 }
 
 /** Maps stored connection health onto the Revenue Control reconnect vocabulary. */
-export function projectSourceHealth(connection: {
-  id: string
-  displayName: string
-  health: ConnectionHealth
-}): SourceHealthProjection {
+export function projectSourceHealth(
+  connection: {
+    id: string
+    displayName: string
+    health: ConnectionHealth
+  },
+  options: { stale?: boolean } = {},
+): SourceHealthProjection {
   const lastSuccessAt = lastSuccess(connection.health)
-  const state = sourceHealthState(connection.health)
+  const reported = sourceHealthState(connection.health)
+  // A connector that reports healthy but missed the freshness SLA is delayed, not healthy.
+  const state = reported === 'HEALTHY' && options.stale ? 'DELAYED' : reported
   return {
     connectionId: connection.id,
     displayName: connection.displayName || connection.id,

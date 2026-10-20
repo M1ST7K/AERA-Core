@@ -180,6 +180,7 @@ function attention(
         fingerprint,
         severity: insight.severity,
         title: insight.titleKey,
+        titleParams: { ...insight.params },
         claimClass: 'observation',
         trust: insight.trust,
         freshness: evidence?.freshness ?? null,
@@ -277,6 +278,11 @@ export function projectRevenueControl(input: {
         ? (connectionNames.get(issue.connectionId) ?? issue.connectionId)
         : issue.id,
     )
+  const staleConnectionIds = new Set(
+    analysis.dataQuality.issues.flatMap((issue) =>
+      issue.section === 'freshness' && issue.connectionId ? [issue.connectionId] : [],
+    ),
+  )
   const conflicts = analysis.dataQuality.issues
     .filter((issue) => issue.section === 'cross_source_conflicts')
     .reduce((total, issue) => total + Math.max(1, issue.occurrences), 0)
@@ -321,6 +327,10 @@ export function projectRevenueControl(input: {
         lifecycle.state === 'READY' || lifecycle.state === 'VIEWED'
           ? (headlineInsight?.title ?? null)
           : null,
+      headlineParams:
+        lifecycle.state === 'READY' || lifecycle.state === 'VIEWED'
+          ? (headlineInsight?.titleParams ?? {})
+          : {},
       nextAction:
         lifecycle.state === 'READY' || lifecycle.state === 'VIEWED'
           ? (headlineInsight?.action ?? null)
@@ -336,7 +346,9 @@ export function projectRevenueControl(input: {
       ambiguous: 0,
       items: [],
     },
-    sourcesHealth: analysis.connections.map((connection) => projectSourceHealth(connection)),
+    sourcesHealth: analysis.connections.map((connection) =>
+      projectSourceHealth(connection, { stale: staleConnectionIds.has(connection.id) }),
+    ),
   }
 }
 
