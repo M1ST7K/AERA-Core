@@ -89,4 +89,33 @@ describe('Revenue Control payment provider config', () => {
     expect(config.tbank).toBeDefined()
     expect(config.cloudPayments).toBeDefined()
   })
+
+  it('adds T-Bank receipts only with an explicit, valid tax system and VAT', () => {
+    const base = {
+      AERA_TBANK_CHECKOUT_ENABLED: 'true',
+      AERA_TBANK_TERMINAL_KEY: 'terminal',
+      AERA_TBANK_PASSWORD: 'password',
+      AERA_TBANK_NOTIFICATION_URL: 'https://api.aera.test/v1/billing/tbank/webhook',
+    }
+    expect(loadRevenueControlPaymentProviderConfig(base).tbank?.receipt).toBeUndefined()
+    expect(() =>
+      loadRevenueControlPaymentProviderConfig({ ...base, AERA_TBANK_RECEIPTS_ENABLED: 'true' }),
+    ).toThrow(/AERA_TBANK_RECEIPT_TAXATION/)
+    expect(() =>
+      loadRevenueControlPaymentProviderConfig({
+        ...base,
+        AERA_TBANK_RECEIPTS_ENABLED: 'true',
+        AERA_TBANK_RECEIPT_TAXATION: 'usn',
+        AERA_TBANK_RECEIPT_VAT: 'none',
+      }),
+    ).toThrow(/must be one of/)
+    expect(
+      loadRevenueControlPaymentProviderConfig({
+        ...base,
+        AERA_TBANK_RECEIPTS_ENABLED: 'true',
+        AERA_TBANK_RECEIPT_TAXATION: 'usn_income',
+        AERA_TBANK_RECEIPT_VAT: 'none',
+      }).tbank?.receipt,
+    ).toEqual({ taxation: 'usn_income', vat: 'none' })
+  })
 })

@@ -15,9 +15,32 @@ export type TBankPayment = {
   confirmationUrl: string | null
 }
 
+/** 54-FZ receipt settings. Taxation and VAT are the merchant's legal facts, never defaults. */
+export const TBANK_TAXATIONS = ['osn', 'usn_income', 'usn_income_outcome', 'esn', 'patent'] as const
+export const TBANK_VATS = ['none', 'vat0', 'vat5', 'vat7', 'vat10', 'vat20', 'vat22'] as const
+export type TBankReceiptConfig = {
+  taxation: (typeof TBANK_TAXATIONS)[number]
+  vat: (typeof TBANK_VATS)[number]
+}
+
+export type TBankReceiptInput = {
+  email: string
+  itemName: string
+}
+
+export type TBankCancellation = {
+  paymentId: string
+  orderId: string
+  providerStatus: string
+  state: TBankPaymentState
+  originalAmountMinor: number
+  newAmountMinor: number
+}
+
 export type TBankConfig = {
   terminalKey: string
   password: string
+  receipt?: TBankReceiptConfig
   notificationUrl?: string
   successUrl?: string
   failUrl?: string
@@ -112,7 +135,7 @@ export function normalizeTBankStatus(status: string): TBankPaymentState {
   return 'pending'
 }
 
-function parsePayment(value: unknown): TBankPayment {
+function parsePayment(value: unknown, options: { allowZeroAmount?: boolean } = {}): TBankPayment {
   const object = asRecord(value)
   if (object['Success'] !== true || String(object['ErrorCode'] ?? '') !== '0') {
     const message =
@@ -120,7 +143,8 @@ function parsePayment(value: unknown): TBankPayment {
     throw new Error(message)
   }
   const amount = Number(object['Amount'])
-  if (!Number.isSafeInteger(amount) || amount <= 0)
+  // GetState reports Amount=0 after a full refund; Init must always carry a positive amount.
+  if (!Number.isSafeInteger(amount) || amount < 0 || (amount === 0 && !options.allowZeroAmount))
     throw new Error('T-Bank amount must be a positive integer number of kopecks')
   const providerStatus = requiredString(object, 'Status')
   const state = normalizeTBankStatus(providerStatus)
@@ -197,10 +221,41 @@ export class TBankClient {
     return this.config.terminalKey.trim().endsWith('DEMO')
   }
 
+  /** Present only when the merchant's fiscal settings are configured; then every Init sends one. */
+  get sendsReceipts(): boolean {
+    return !!this.config.receipt
+  }
+
+  private receipt(amountMinor: number, input: TBankReceiptInput): Record<string, unknown> {
+    const config = this.config.receipt
+    if (!config) throw new Error('T-Bank receipt settings are not configured')
+    const email = input.email.trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 64)
+      throw new Error('T-Bank receipt requires a valid customer email')
+    const name = input.itemName.trim().slice(0, 128)
+    if (!name) throw new Error('T-Bank receipt item name is required')
+    return {
+      Email: email,
+      Taxation: config.taxation,
+      Items: [
+        {
+          Name: name,
+          Price: amountMinor,
+          Quantity: 1,
+          Amount: amountMinor,
+          Tax: config.vat,
+          PaymentMethod: 'full_prepayment',
+          PaymentObject: 'service',
+        },
+      ],
+    }
+  }
+
   async initPayment(input: {
     amountMinor: number
     orderId: string
     description: string
+    receipt?: TBankReceiptInput
   }): Promise<TBankPayment> {
     if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0)
       throw new Error('T-Bank payment amount must be a positive safe integer')
@@ -218,6 +273,10 @@ export class TBankClient {
       ...(this.config.successUrl ? { SuccessURL: this.config.successUrl } : {}),
       ...(this.config.failUrl ? { FailURL: this.config.failUrl } : {}),
     }
+    if (this.config.receipt) {
+      if (!input.receipt) throw new Error('T-Bank receipt is required for this terminal')
+      payload['Receipt'] = this.receipt(input.amountMinor, input.receipt)
+    }
     payload['Token'] = tbankToken(payload, this.config.password)
     return this.requestPayment('v2/Init', payload)
   }
@@ -229,7 +288,57 @@ export class TBankClient {
       PaymentId: paymentId,
     }
     payload['Token'] = tbankToken(payload, this.config.password)
-    return this.requestPayment('v2/GetState', payload)
+    return this.requestPayment('v2/GetState', payload, { allowZeroAmount: true })
+  }
+
+  /** Full or partial cancel/refund. The refund receipt mirrors the refunded amount. */
+  async cancelPayment(input: {
+    paymentId: string
+    amountMinor?: number
+    receipt?: TBankReceiptInput
+  }): Promise<TBankCancellation> {
+    if (!/^\d{1,20}$/.test(input.paymentId)) throw new Error('Invalid T-Bank payment id')
+    if (
+      input.amountMinor !== undefined &&
+      (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0)
+    )
+      throw new Error('T-Bank refund amount must be a positive safe integer')
+    const payload: Record<string, unknown> = {
+      TerminalKey: this.config.terminalKey,
+      PaymentId: input.paymentId,
+      ...(input.amountMinor !== undefined ? { Amount: input.amountMinor } : {}),
+    }
+    if (this.config.receipt) {
+      if (!input.receipt || input.amountMinor === undefined)
+        throw new Error('T-Bank refund receipt requires the refunded amount and customer email')
+      payload['Receipt'] = this.receipt(input.amountMinor, input.receipt)
+    }
+    payload['Token'] = tbankToken(payload, this.config.password)
+    const response = await this.transport(new URL('v2/Cancel', this.baseUrl).href, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const object = asRecord(await response.json().catch(() => null))
+    if (!response.ok || object['Success'] !== true || String(object['ErrorCode'] ?? '') !== '0')
+      throw new TBankApiError(
+        response.status,
+        String(object['ErrorCode'] ?? 'provider_error'),
+        typeof object['Message'] === 'string' ? object['Message'] : 'T-Bank cancel failed',
+      )
+    const originalAmountMinor = Number(object['OriginalAmount'])
+    const newAmountMinor = Number(object['NewAmount'])
+    if (!Number.isSafeInteger(originalAmountMinor) || !Number.isSafeInteger(newAmountMinor))
+      throw new Error('T-Bank cancel response has invalid amounts')
+    const providerStatus = requiredString(object, 'Status')
+    return {
+      paymentId: requiredString(object, 'PaymentId'),
+      orderId: requiredString(object, 'OrderId'),
+      providerStatus,
+      state: normalizeTBankStatus(providerStatus),
+      originalAmountMinor,
+      newAmountMinor,
+    }
   }
 
   verifyNotification(value: unknown): TBankNotification {
@@ -239,6 +348,7 @@ export class TBankClient {
   private async requestPayment(
     path: string,
     payload: Record<string, unknown>,
+    options: { allowZeroAmount?: boolean } = {},
   ): Promise<TBankPayment> {
     const response = await this.transport(new URL(path, this.baseUrl).href, {
       method: 'POST',
@@ -254,6 +364,6 @@ export class TBankClient {
         typeof object['Message'] === 'string' ? object['Message'] : 'T-Bank request failed',
       )
     }
-    return parsePayment(body)
+    return parsePayment(body, options)
   }
 }

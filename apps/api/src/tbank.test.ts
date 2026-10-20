@@ -169,4 +169,74 @@ describe('T-Bank provider boundary', () => {
       false,
     )
   })
+
+  it('sends a 54-FZ receipt on Init and Cancel only when receipts are configured', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const transport: TBankTransport = async (_url, init) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      bodies.push(body)
+      return new Response(
+        JSON.stringify(
+          'Amount' in body && !('PaymentId' in body)
+            ? response()
+            : {
+                Success: true,
+                ErrorCode: '0',
+                PaymentId: '13660',
+                OrderId: 'chk_1',
+                Status: 'REFUNDED',
+                OriginalAmount: 299_000,
+                NewAmount: 0,
+              },
+        ),
+      )
+    }
+    const client = new TBankClient(
+      {
+        terminalKey: 'TBankTest',
+        password: 'secret',
+        receipt: { taxation: 'usn_income_outcome', vat: 'none' },
+      },
+      transport,
+    )
+    const receipt = { email: 'buyer@example.com', itemName: 'AERA START' }
+    await client.initPayment({
+      amountMinor: 299_000,
+      orderId: 'chk_1',
+      description: 'AERA START',
+      receipt,
+    })
+    expect(bodies[0]?.['Receipt']).toMatchObject({
+      Email: 'buyer@example.com',
+      Taxation: 'usn_income_outcome',
+      Items: [
+        { Price: 299_000, Amount: 299_000, Quantity: 1, Tax: 'none', PaymentObject: 'service' },
+      ],
+    })
+    expect(verifyTBankToken(bodies[0]!, 'secret')).toBe(true)
+    await expect(
+      client.initPayment({ amountMinor: 299_000, orderId: 'chk_2', description: 'AERA START' }),
+    ).rejects.toThrow('receipt is required')
+
+    const refund = await client.cancelPayment({ paymentId: '13660', amountMinor: 299_000, receipt })
+    expect(refund).toMatchObject({
+      providerStatus: 'REFUNDED',
+      state: 'canceled',
+      newAmountMinor: 0,
+    })
+    expect(bodies.at(-1)?.['Receipt']).toBeTruthy()
+  })
+
+  it('reads a fully refunded payment whose GetState amount is zero', async () => {
+    const transport: TBankTransport = async () =>
+      new Response(
+        JSON.stringify(response({ Amount: 0, Status: 'REFUNDED', PaymentURL: undefined })),
+      )
+    const client = new TBankClient({ terminalKey: 'TBankTest', password: 'p' }, transport)
+    await expect(client.getPayment('13660')).resolves.toMatchObject({
+      providerStatus: 'REFUNDED',
+      state: 'canceled',
+      amountMinor: 0,
+    })
+  })
 })
