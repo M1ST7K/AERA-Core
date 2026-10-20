@@ -1,5 +1,6 @@
 import type { AeraDatabase } from '@aera/db'
 import { describe, expect, it, vi } from 'vitest'
+import { TBankApiError } from './tbank'
 import {
   RevenueControlCheckoutUnavailableError,
   RevenueControlPaymentService,
@@ -61,6 +62,7 @@ function paymentStore(
   return {
     createOrReuseCheckout: vi.fn(async () => context),
     createOrReuseAddonCheckout: vi.fn(async () => context),
+    failCheckout: vi.fn(async () => undefined),
     attachProviderPayment: vi.fn(async ({ providerPaymentId }) => ({
       id: 'pay_1',
       workspaceId: context.checkout.workspaceId,
@@ -256,6 +258,60 @@ describe('RevenueControlPaymentService', () => {
       description: 'AERA START add-on +1000 AI until 2026-11-20',
     })
     expect(result.confirmationUrl).toBe('https://securepay.tinkoff.ru/pay/3')
+  })
+
+  it('releases the checkout when T-Bank refuses to start the payment', async () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    const store = paymentStore(context)
+    const initPayment = vi.fn(async () => {
+      throw new TBankApiError(200, '309', 'Неверные параметры')
+    })
+    const service = new RevenueControlPaymentService({
+      store,
+      db: noDb,
+      tbank: { initPayment, getPayment: vi.fn(), verifyNotification: vi.fn() } as never,
+      now: () => NOW,
+    })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    await expect(
+      service.createCheckout({
+        workspaceId: 'ws_1',
+        baseCurrency: 'RUB',
+        planCode: 'START',
+        integrationSlotQuantity: 0,
+        billingPeriod: 'MONTH',
+        idempotencyKey: 'idem-fail',
+      }),
+    ).rejects.toBeInstanceOf(TBankApiError)
+    expect(store.failCheckout).toHaveBeenCalledWith({ checkoutId: 'chk_123', at: NOW })
+    expect(store.attachProviderPayment).not.toHaveBeenCalled()
+    expect(error.mock.calls[0]?.join(' ')).toContain('309 Неверные параметры')
+    error.mockRestore()
+  })
+
+  it('asks for a fresh attempt instead of reusing a failed checkout', async () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    context.checkout.status = 'FAILED' as never
+    const initPayment = vi.fn()
+    const service = new RevenueControlPaymentService({
+      store: paymentStore(context),
+      db: noDb,
+      tbank: { initPayment, getPayment: vi.fn(), verifyNotification: vi.fn() } as never,
+      now: () => NOW,
+    })
+
+    await expect(
+      service.createCheckout({
+        workspaceId: 'ws_1',
+        baseCurrency: 'RUB',
+        planCode: 'START',
+        integrationSlotQuantity: 0,
+        billingPeriod: 'MONTH',
+        idempotencyKey: 'idem-fail',
+      }),
+    ).rejects.toMatchObject({ code: 'CHECKOUT_FAILED' })
+    expect(initPayment).not.toHaveBeenCalled()
   })
 
   it('creates a T-Bank RUB checkout from server-owned amount', async () => {

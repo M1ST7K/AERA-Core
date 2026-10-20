@@ -84,6 +84,35 @@ describe('DrizzleBillingStore', () => {
     ).rejects.toMatchObject({ code: 'CHECKOUT_IDEMPOTENCY_CONFLICT' })
   })
 
+  it('does not let a checkout that never reached the provider lock the workspace', async () => {
+    const stuck = await checkout()
+    const retry = (key: string, at: Date) =>
+      store.createOrReuseCheckout({
+        workspaceId: 'ws_billing_store',
+        planCode: 'START',
+        integrationSlotQuantity: 0,
+        idempotencyKey: key,
+        at,
+      })
+    await expect(retry('checkout-key-2', now)).rejects.toMatchObject({
+      code: 'CHECKOUT_ALREADY_OPEN',
+    })
+
+    await store.failCheckout({ checkoutId: stuck.checkout.id, at: now })
+    const fresh = await retry('checkout-key-2', now)
+    expect(fresh.checkout.status).toBe('CREATED')
+    expect((await checkout()).checkout.status).toBe('FAILED')
+
+    const later = new Date(now.getTime() + 11 * 60 * 1000)
+    const afterTimeout = await retry('checkout-key-3', later)
+    expect(afterTimeout.checkout.id).not.toBe(fresh.checkout.id)
+    const [abandoned] = await db
+      .select({ status: checkoutAttempts.status })
+      .from(checkoutAttempts)
+      .where(eq(checkoutAttempts.id, fresh.checkout.id))
+    expect(abandoned?.status).toBe('FAILED')
+  })
+
   it('fails closed when canonical plan-price windows overlap', async () => {
     await db.insert(planPrices).values({
       id: 'price_start_overlap',

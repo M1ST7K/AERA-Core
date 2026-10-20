@@ -19,7 +19,7 @@ import {
   type PlanCode,
   type Subscription,
 } from '@aera/domain'
-import { and, eq, gt, isNull, lte, or, sql } from 'drizzle-orm'
+import { and, eq, gt, isNull, lt, lte, or, sql } from 'drizzle-orm'
 import {
   aiRequestPackPrices,
   checkoutAttempts,
@@ -56,6 +56,7 @@ export type BillingStoreErrorCode =
   | 'PROVIDER_AMOUNT_MISMATCH'
   | 'SUBSCRIPTION_NOT_ACTIVE'
   | 'ADDON_PRICE_CHANGED'
+  | 'CHECKOUT_FAILED'
 
 export class BillingStoreError extends Error {
   constructor(readonly code: BillingStoreErrorCode) {
@@ -110,6 +111,9 @@ export type ProviderPaymentSnapshot = {
   paidAt: string | null
   metadata: Readonly<Record<string, unknown>>
 }
+
+/** How long a checkout may sit before the provider payment starts; a start takes seconds. */
+const STALE_CREATED_CHECKOUT_MS = 10 * 60 * 1000
 
 const iso = (value: string): string => new Date(value).toISOString()
 const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
@@ -265,6 +269,7 @@ export class DrizzleBillingStore {
       provider,
       currency,
     )
+    await this.releaseStaleCheckouts(input.workspaceId, input.at)
     const [existing] = await this.db
       .select()
       .from(checkoutAttempts)
@@ -465,6 +470,7 @@ export class DrizzleBillingStore {
       throw new Error(`Add-ons exceed what plan ${planCode} allows`)
 
     const fingerprint = `ADDON:${planCode}:${input.integrationSlotQuantity}:ai${input.aiRequestPackQuantity}:${period}:${input.provider}:${input.currency}:${subscription.currentPeriodEnd}`
+    await this.releaseStaleCheckouts(input.workspaceId, input.at)
     const [existing] = await this.db
       .select()
       .from(checkoutAttempts)
@@ -584,6 +590,39 @@ export class DrizzleBillingStore {
       if (open) throw new BillingStoreError('CHECKOUT_ALREADY_OPEN')
       throw error
     }
+  }
+
+  /**
+   * Closes a checkout whose provider payment could not be started, so it no longer blocks the
+   * workspace from paying. Only a checkout that never reached the provider can fail this way.
+   */
+  async failCheckout(input: { checkoutId: string; at: Date }): Promise<void> {
+    await this.db
+      .update(checkoutAttempts)
+      .set({ status: 'FAILED', updatedAt: input.at.toISOString() })
+      .where(
+        and(
+          eq(checkoutAttempts.id, input.checkoutId),
+          eq(checkoutAttempts.status, 'CREATED'),
+          isNull(checkoutAttempts.providerCheckoutId),
+        ),
+      )
+  }
+
+  /** A checkout that never reached the provider after this long was abandoned by a failed start. */
+  private async releaseStaleCheckouts(workspaceId: string, at: Date): Promise<void> {
+    const cutoff = new Date(at.getTime() - STALE_CREATED_CHECKOUT_MS).toISOString()
+    await this.db
+      .update(checkoutAttempts)
+      .set({ status: 'FAILED', updatedAt: at.toISOString() })
+      .where(
+        and(
+          eq(checkoutAttempts.workspaceId, workspaceId),
+          eq(checkoutAttempts.status, 'CREATED'),
+          isNull(checkoutAttempts.providerCheckoutId),
+          lt(checkoutAttempts.createdAt, cutoff),
+        ),
+      )
   }
 
   async attachProviderPayment(input: {
