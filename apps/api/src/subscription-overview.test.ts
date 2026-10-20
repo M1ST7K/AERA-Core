@@ -65,6 +65,7 @@ describe('account subscription projection', () => {
         exportEnabled: false,
       },
       aiRequests: null,
+      checkout: null,
       paymentsEnabled: false,
     })
     expect(JSON.stringify(body)).not.toContain('providerCustomerId')
@@ -76,6 +77,7 @@ describe('account subscription projection', () => {
     const usage = {
       limit: 2_000,
       used: 17,
+      remaining: 1_983,
       periodStart: '2026-10-01T00:00:00.000Z',
       periodEnd: '2026-11-01T00:00:00.000Z',
     }

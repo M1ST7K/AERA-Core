@@ -13,7 +13,7 @@ function metric(
     key,
     unit,
     value,
-    currency: unit === 'money' ? 'RUB' : undefined,
+    ...(unit === 'money' ? { currency: 'RUB' } : {}),
     trust: availability === 'unavailable' ? 'UNAVAILABLE' : 'VERIFIED',
     availability,
     provenance: [],
@@ -27,8 +27,10 @@ function analysisFixture(): WorkspaceAnalysis {
   const current = {
     verified_paid_revenue: metric('verified_paid_revenue', 123_00, 'unavailable'),
     expected_revenue: metric('expected_revenue', 0),
+    committed_revenue: metric('committed_revenue', 50_00),
     net_verified_revenue: metric('net_verified_revenue', 100_00),
     refunded_revenue: metric('refunded_revenue', 23_00),
+    attributed_verified_revenue: metric('attributed_verified_revenue', null, 'unavailable'),
     revenue_attribution_coverage: metric(
       'revenue_attribution_coverage',
       0.75,
@@ -39,14 +41,11 @@ function analysisFixture(): WorkspaceAnalysis {
   const comparison = {
     verified_paid_revenue: metric('verified_paid_revenue', 90_00),
     expected_revenue: metric('expected_revenue', 10_00),
+    committed_revenue: metric('committed_revenue', 40_00),
     net_verified_revenue: metric('net_verified_revenue', 80_00),
     refunded_revenue: metric('refunded_revenue', 10_00),
-    revenue_attribution_coverage: metric(
-      'revenue_attribution_coverage',
-      0.7,
-      'available',
-      'ratio',
-    ),
+    attributed_verified_revenue: metric('attributed_verified_revenue', 70_00),
+    revenue_attribution_coverage: metric('revenue_attribution_coverage', 0.7, 'available', 'ratio'),
   }
   return {
     workspace: {
@@ -97,10 +96,120 @@ describe('Revenue Control projection', () => {
       availability: 'unavailable',
     })
     expect(result.revenueSnapshot.expected?.value).toBe(0)
+    expect(result.revenueSnapshot.committed?.value).toBe(5000)
+    expect(result.revenueSnapshot.attributedVerified?.value).toBeNull()
+    expect(result.revenueSnapshot.unattributed).toMatchObject({
+      value: null,
+      availability: 'unavailable',
+    })
     expect(result.revenueTruth.score).toBeNull()
     expect(result.firstBrief.ui).toBe('no_source')
     expect(result.freeAiAllowance).toEqual({ limit: 15, used: 4, remaining: 11 })
     expect(result.checkout).toEqual({ provider: 'YOOKASSA', ready: false })
+  })
+
+  it('projects ranked attention evidence items and brief copy from existing insights', () => {
+    const base = analysisFixture()
+    const analysis = {
+      ...base,
+      connections: [
+        {
+          id: 'conn_crm',
+          kind: 'business',
+          health: { status: 'healthy' },
+        },
+      ],
+      insights: [
+        {
+          id: 'ins_warn',
+          type: 'REVENUE_DROP',
+          severity: 'warning',
+          trust: 'DERIVED',
+          titleKey: 'insight.revenueDrop',
+          nextView: 'revenue',
+          calculationVersion: 1,
+          affected: [],
+        },
+        {
+          id: 'ins_crit',
+          type: 'CONNECTION_STALE',
+          severity: 'critical',
+          trust: 'VERIFIED',
+          titleKey: 'insight.connectionStale',
+          nextView: 'integrations',
+          calculationVersion: 1,
+          affected: [],
+        },
+      ],
+      insightEvidence: {
+        ins_crit: [
+          {
+            metric: 'verified_paid_revenue',
+            current: 1,
+            comparison: 2,
+            delta: -1,
+            period: { from: 'a', to: 'b' },
+            comparisonPeriod: { from: 'c', to: 'd' },
+            source: ['conn_crm'],
+            trust: 'VERIFIED',
+            freshnessSeconds: 30,
+            coverage: null,
+            calculationVersion: 1,
+            dataQualityIssues: [],
+            limitations: [],
+          },
+          {
+            metric: 'expected_revenue',
+            current: 3,
+            comparison: 4,
+            delta: -1,
+            period: { from: 'a', to: 'b' },
+            comparisonPeriod: { from: 'c', to: 'd' },
+            source: ['conn_crm'],
+            trust: 'DERIVED',
+            freshnessSeconds: 30,
+            coverage: null,
+            calculationVersion: 1,
+            dataQualityIssues: [],
+            limitations: ['NOTE'],
+          },
+        ],
+      },
+      revenueTruth: {
+        score: 80,
+        factors: [
+          {
+            key: 'freshness',
+            status: 'WARNING',
+            label: 'freshness',
+            explanation: 'VERIFIED_REVENUE_STALE',
+            impact: 'negative',
+          },
+        ],
+      },
+    } as unknown as WorkspaceAnalysis
+
+    const result = projectRevenueControl({
+      analysis,
+      lifecycle: {
+        state: 'READY',
+        eligibleAt: '2026-10-19T12:00:00.000Z',
+        generatedAt: '2026-10-19T12:00:00.000Z',
+        firstViewedAt: null,
+      },
+      freeAllowance: { limit: 15, used: 0, remaining: 15 },
+      checkout: { provider: 'TBANK', ready: false },
+    })
+
+    expect(result.attention.map((item) => item.id)).toEqual(['ins_crit', 'ins_warn'])
+    expect(result.attention[0]?.evidenceItems).toHaveLength(2)
+    expect(result.attention[0]?.evidence?.metricKey).toBe('verified_paid_revenue')
+    expect(result.firstBrief.headline).toBe('insight.connectionStale')
+    expect(result.firstBrief.nextAction).toBe('integrations')
+    expect(result.revenueTruth.factors[0]).toMatchObject({
+      explanation: 'VERIFIED_REVENUE_STALE',
+      impact: 'negative',
+    })
   })
 })
 
@@ -116,18 +225,25 @@ describe('Revenue Control activation', () => {
     details: {},
   })
 
-  it('activates only after source connection and first brief view both occurred', () => {
+  it('activates only after first valid sync and first brief view both occurred', () => {
     expect(activationFromAudit([])).toEqual({
       sourceConnected: false,
+      firstValidSync: false,
       firstRevenueBriefViewed: false,
       activated: false,
     })
     expect(activationFromAudit([audit('connection_created')]).activated).toBe(false)
+    expect(activationFromAudit([audit('first_revenue_brief_generated')]).activated).toBe(false)
     expect(
       activationFromAudit([
-        audit('connection_created'),
+        audit('first_revenue_brief_generated'),
         audit('first_revenue_brief_viewed'),
       ]),
-    ).toEqual({ sourceConnected: true, firstRevenueBriefViewed: true, activated: true })
+    ).toEqual({
+      sourceConnected: true,
+      firstValidSync: true,
+      firstRevenueBriefViewed: true,
+      activated: true,
+    })
   })
 })

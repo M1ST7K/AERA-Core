@@ -53,6 +53,7 @@ type Sent = { method: string; payload: Record<string, unknown> }
 const aiUsage = {
   limit: 500,
   used: 500,
+  remaining: 0,
   periodStart: '2026-10-01T00:00:00.000Z',
   periodEnd: '2026-11-01T00:00:00.000Z',
 }

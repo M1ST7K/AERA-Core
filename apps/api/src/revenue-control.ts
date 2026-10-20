@@ -10,7 +10,6 @@ import type {
   RevenueControlProjectionDto,
 } from '@aera/contracts/revenue-control'
 import {
-  FREE_AI_REQUEST_LIMIT,
   freeAiAllowance,
   resolveEffectiveAccess,
   workspaceRoleHasPermission,
@@ -18,12 +17,14 @@ import {
   type AuditEntry,
   type BillingReader,
   type FirstRevenueBriefLifecycle,
+  type FreeAccessLifecycle,
   type MetricResult,
 } from '@aera/domain'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import {
   analyzeWorkspace,
   defaultPeriods,
+  rankInsights,
   type WorkspaceAnalysis,
 } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
@@ -51,6 +52,7 @@ export type RevenueControlRouteDeps = {
   store: TenantStore
   billing?: BillingReader
   aiRequests?: AiRequestMeter
+  freeAccess?: FreeAccessLifecycle
   checkout?: RevenueControlCheckoutSource
   now?: () => Date
 }
@@ -61,7 +63,13 @@ function freshness(seconds: number | null): string | null {
 
 function moneyFact(
   analysis: WorkspaceAnalysis,
-  metricKey: 'verified_paid_revenue' | 'expected_revenue' | 'net_verified_revenue' | 'refunded_revenue',
+  metricKey:
+    | 'verified_paid_revenue'
+    | 'expected_revenue'
+    | 'committed_revenue'
+    | 'net_verified_revenue'
+    | 'refunded_revenue'
+    | 'attributed_verified_revenue',
 ): RevenueControlMoneyFactDto {
   const current = analysis.current.metrics[metricKey]
   const comparison = analysis.comparison.metrics[metricKey]
@@ -73,17 +81,42 @@ function moneyFact(
   }
 }
 
-function evidenceFor(
+function unattributedFact(analysis: WorkspaceAnalysis): RevenueControlMoneyFactDto {
+  const verified = moneyFact(analysis, 'verified_paid_revenue')
+  const attributed = moneyFact(analysis, 'attributed_verified_revenue')
+  if (verified.availability === 'unavailable' || attributed.availability === 'unavailable') {
+    return {
+      value: null,
+      currency: verified.currency ?? attributed.currency,
+      comparison: null,
+      availability: 'unavailable',
+    }
+  }
+  const availability =
+    verified.availability === 'degraded' || attributed.availability === 'degraded'
+      ? 'degraded'
+      : 'available'
+  return {
+    value: Math.max(0, (verified.value ?? 0) - (attributed.value ?? 0)),
+    currency: verified.currency,
+    comparison:
+      verified.comparison === null || attributed.comparison === null
+        ? null
+        : Math.max(0, verified.comparison - attributed.comparison),
+    availability,
+  }
+}
+
+function evidenceDto(
   analysis: WorkspaceAnalysis,
-  insightId: string,
-): RevenueControlEvidenceDto | null {
-  const projected = analysis.insightEvidence[insightId]?.[0]
-  if (!projected) return null
+  projected: NonNullable<WorkspaceAnalysis['insightEvidence'][string]>[number],
+): RevenueControlEvidenceDto {
   const metric = (analysis.current.metrics as Record<string, MetricResult>)[projected.metric]
   return {
     metricKey: projected.metric,
     unit: metric?.unit ?? null,
-    currency: metric?.unit === 'money' ? (metric.currency ?? analysis.workspace.baseCurrency) : null,
+    currency:
+      metric?.unit === 'money' ? (metric.currency ?? analysis.workspace.baseCurrency) : null,
     current: projected.current,
     comparison: projected.comparison,
     delta: projected.delta,
@@ -99,25 +132,36 @@ function evidenceFor(
   }
 }
 
+function evidenceItemsFor(
+  analysis: WorkspaceAnalysis,
+  insightId: string,
+): RevenueControlEvidenceDto[] {
+  return (analysis.insightEvidence[insightId] ?? []).map((item) => evidenceDto(analysis, item))
+}
+
 function attention(analysis: WorkspaceAnalysis): RevenueControlAttentionItemDto[] {
-  return analysis.insights.slice(0, 3).map((insight) => {
-    const evidence = evidenceFor(analysis, insight.id)
-    const affected = insight.affected
-      .map((item) => `${item.kind}:${item.id}`)
-      .sort()
-      .join('|')
-    return {
-      id: insight.id,
-      fingerprint: `${insight.type}:${insight.calculationVersion}:${affected}`,
-      severity: insight.severity,
-      title: insight.titleKey,
-      claimClass: 'observation',
-      trust: insight.trust,
-      freshness: evidence?.freshness ?? null,
-      action: insight.nextView,
-      evidence,
-    }
-  })
+  return rankInsights(analysis.insights)
+    .slice(0, 3)
+    .map((insight) => {
+      const evidenceItems = evidenceItemsFor(analysis, insight.id)
+      const evidence = evidenceItems[0] ?? null
+      const affected = insight.affected
+        .map((item) => `${item.kind}:${item.id}`)
+        .sort()
+        .join('|')
+      return {
+        id: insight.id,
+        fingerprint: `${insight.type}:${insight.calculationVersion}:${affected}`,
+        severity: insight.severity,
+        title: insight.titleKey,
+        claimClass: 'observation',
+        trust: insight.trust,
+        freshness: evidence?.freshness ?? null,
+        action: insight.nextView,
+        evidence,
+        evidenceItems,
+      }
+    })
 }
 
 function firstBriefUi(
@@ -137,6 +181,7 @@ function firstBriefUi(
     if (business.some((connection) => connection.health.status === 'syncing')) return 'initial_sync'
     return 'checking_data'
   }
+  if (lifecycle.state === 'READY' && analysis.insights.length === 0) return 'generating'
   const blockingQuality = analysis.dataQuality.issues.some(
     (issue) => issue.severity === 'critical' || issue.severity === 'high',
   )
@@ -144,14 +189,15 @@ function firstBriefUi(
 }
 
 export function activationFromAudit(audit: readonly AuditEntry[]): RevenueControlActivationDto {
-  const sourceConnected = audit.some((entry) => entry.action === 'connection_created')
+  const firstValidSync = audit.some((entry) => entry.action === 'first_revenue_brief_generated')
   const firstRevenueBriefViewed = audit.some(
     (entry) => entry.action === 'first_revenue_brief_viewed',
   )
   return {
-    sourceConnected,
+    sourceConnected: firstValidSync,
+    firstValidSync,
     firstRevenueBriefViewed,
-    activated: sourceConnected && firstRevenueBriefViewed,
+    activated: firstValidSync && firstRevenueBriefViewed,
   }
 }
 
@@ -162,6 +208,8 @@ export function projectRevenueControl(input: {
   checkout: RevenueControlCheckoutDto | null
 }): RevenueControlProjectionDto {
   const { analysis, lifecycle } = input
+  const ranked = attention(analysis)
+  const headlineInsight = ranked[0]
   const paidFreshness = analysis.current.metrics.verified_paid_revenue.dataFreshnessSeconds
   const expectedFreshness = analysis.current.metrics.expected_revenue.dataFreshnessSeconds
   const coverageMetric = analysis.current.metrics.revenue_attribution_coverage
@@ -174,7 +222,9 @@ export function projectRevenueControl(input: {
   const staleSources = analysis.dataQuality.issues
     .filter((issue) => issue.section === 'freshness')
     .map((issue) =>
-      issue.connectionId ? (connectionNames.get(issue.connectionId) ?? issue.connectionId) : issue.id,
+      issue.connectionId
+        ? (connectionNames.get(issue.connectionId) ?? issue.connectionId)
+        : issue.id,
     )
   const conflicts = analysis.dataQuality.issues
     .filter((issue) => issue.section === 'cross_source_conflicts')
@@ -183,24 +233,24 @@ export function projectRevenueControl(input: {
   return {
     workspaceId: analysis.workspace.id,
     currency: analysis.workspace.baseCurrency,
-    attention: attention(analysis),
+    attention: ranked,
     revenueSnapshot: {
       verifiedPaid: moneyFact(analysis, 'verified_paid_revenue'),
       expected: moneyFact(analysis, 'expected_revenue'),
-      netVerified: moneyFact(analysis, 'net_verified_revenue'),
+      committed: moneyFact(analysis, 'committed_revenue'),
       refunded: moneyFact(analysis, 'refunded_revenue'),
+      netVerified: moneyFact(analysis, 'net_verified_revenue'),
+      attributedVerified: moneyFact(analysis, 'attributed_verified_revenue'),
+      unattributed: unattributedFact(analysis),
     },
     revenueTruth: {
       score: analysis.revenueTruth.factors.length === 0 ? null : analysis.revenueTruth.score,
       factors: analysis.revenueTruth.factors.map((factor) => ({
         key: factor.key,
-        status:
-          factor.status === 'OK'
-            ? 'ok'
-            : factor.status === 'WARNING'
-              ? 'warning'
-              : 'unknown',
+        status: factor.status === 'OK' ? 'ok' : factor.status === 'WARNING' ? 'warning' : 'unknown',
         label: factor.label,
+        explanation: factor.explanation ?? null,
+        impact: factor.impact ?? null,
       })),
     },
     dataHealth: {
@@ -216,8 +266,14 @@ export function projectRevenueControl(input: {
       eligibleAt: lifecycle.eligibleAt,
       generatedAt: lifecycle.generatedAt,
       firstViewedAt: lifecycle.firstViewedAt,
-      headline: null,
-      nextAction: null,
+      headline:
+        lifecycle.state === 'READY' || lifecycle.state === 'VIEWED'
+          ? (headlineInsight?.title ?? null)
+          : null,
+      nextAction:
+        lifecycle.state === 'READY' || lifecycle.state === 'VIEWED'
+          ? (headlineInsight?.action ?? null)
+          : null,
     },
     freeAiAllowance: input.freeAllowance,
     checkout: input.checkout,
@@ -260,15 +316,21 @@ async function allowance(
     ? await deps.billing.getSubscriptionAccess(workspaceId)
     : undefined
   const access = resolveEffectiveAccess({ ...(subscription ? { subscription } : {}), now: at })
-  if (access.source !== 'FREE_ACCESS') return null
   const usage = await deps.aiRequests.getUsage(workspaceId, at)
-  return freeAiAllowance(FREE_AI_REQUEST_LIMIT, usage.used)
+  if (deps.freeAccess) {
+    await deps.freeAccess.project({
+      workspaceId,
+      paid: access.source === 'PAID_SUBSCRIPTION',
+      limit: usage.limit,
+      used: usage.used,
+      at,
+    })
+  }
+  if (access.source !== 'FREE_ACCESS') return null
+  return freeAiAllowance(usage.limit, usage.used)
 }
 
-export function registerRevenueControlRoutes(
-  app: Hono<Env>,
-  deps: RevenueControlRouteDeps,
-): void {
+export function registerRevenueControlRoutes(app: Hono<Env>, deps: RevenueControlRouteDeps): void {
   const now = deps.now ?? (() => new Date())
 
   app.get('/workspaces/:workspaceId/revenue-control', async (c) => {
@@ -276,7 +338,11 @@ export function registerRevenueControlRoutes(
     const at = now()
     const [analysis, lifecycle, freeAllowance] = await Promise.all([
       currentAnalysis(repo, at),
-      ensureFirstRevenueBriefLifecycle({ repo, at }),
+      ensureFirstRevenueBriefLifecycle({
+        repo,
+        at,
+        ...(deps.freeAccess ? { freeAccess: deps.freeAccess } : {}),
+      }),
       allowance(repo.workspaceId, at, deps),
     ])
     return c.json<RevenueControlProjectionDto>(
@@ -291,7 +357,12 @@ export function registerRevenueControlRoutes(
 
   app.post('/workspaces/:workspaceId/revenue-control/brief-viewed', async (c) => {
     const { userId, repo } = await workspaceAccess(c, deps)
-    const lifecycle = await markFirstRevenueBriefViewed({ repo, actorId: userId, at: now() })
+    const lifecycle = await markFirstRevenueBriefViewed({
+      repo,
+      actorId: userId,
+      at: now(),
+      ...(deps.freeAccess ? { freeAccess: deps.freeAccess } : {}),
+    })
     return c.json({ firstBrief: lifecycle })
   })
 

@@ -18,7 +18,7 @@ import {
 
 let db: PgliteDb
 let close: () => Promise<void>
-const at = '2026-10-11T17:30:00.000Z'
+const at = new Date(Date.now() - 2 * 86_400_000).toISOString()
 
 beforeEach(async () => {
   ;({ db, close } = await createPgliteDb())
@@ -117,8 +117,9 @@ describe('billing authority persistence', () => {
       plan_pro: 268_920,
     })
 
-    const addonPrices = (rows: { currency: string; billingPeriod: string; amountMinor: number }[]) =>
-      rows.map((price) => [price.currency, price.billingPeriod, price.amountMinor]).sort()
+    const addonPrices = (
+      rows: { currency: string; billingPeriod: string; amountMinor: number }[],
+    ) => rows.map((price) => [price.currency, price.billingPeriod, price.amountMinor]).sort()
     expect(addonPrices(await db.select().from(integrationSlotPrices))).toEqual([
       ['RUB', 'MONTH', 34_900],
       ['RUB', 'YEAR', 376_900],

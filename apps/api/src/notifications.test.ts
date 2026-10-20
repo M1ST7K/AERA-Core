@@ -7,7 +7,7 @@ import {
   type PgliteDb,
 } from '@aera/db'
 import type { BillingReader, OnboardingReader } from '@aera/domain'
-import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import { DEMO_USER_ID } from '@aera/integration-runtime/demo'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { bootstrapDemoApi, bootstrapProductionApi, type ProductionApiConfig } from './bootstrap'
 import { NotificationCenter, plainText, runNotificationSweep } from './notifications'
@@ -193,17 +193,13 @@ describe('cabinet notifications and web push', () => {
     )
   })
 
-  it('warns every member two days before the trial ends, once', async () => {
+  it('does not emit calendar trial warnings from historical TrialGrant rows', async () => {
     const demo = await bootstrapDemoApi({ now: () => NOW })
-    const pushed: unknown[] = []
     const center = new NotificationCenter(
       new MemoryNotificationStore(),
       undefined,
       () => NOW,
-      async (_s, payload) => {
-        pushed.push(payload)
-        return 'sent'
-      },
+      async () => 'sent',
     )
     const billing = { getSubscriptionAccess: async () => undefined } as unknown as BillingReader
     const onboarding = {
@@ -224,12 +220,6 @@ describe('cabinet notifications and web push', () => {
     await runNotificationSweep(options, NOW)
     await runNotificationSweep(options, NOW)
     const feed = await center.store.listNotifications(DEMO_USER_ID, 10)
-    const trial = feed.items.filter((item) => item.kind === 'trial')
-    expect(trial).toHaveLength(1)
-    expect(trial[0]).toMatchObject({
-      workspaceId: DEMO_WORKSPACE_ID,
-      title: 'Пробный период закончится через 2 дня',
-      link: '/account/billing',
-    })
+    expect(feed.items.filter((item) => item.kind === 'trial')).toEqual([])
   })
 })

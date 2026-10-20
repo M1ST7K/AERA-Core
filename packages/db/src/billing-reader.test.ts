@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  aiUsageEvents,
   createPgliteDb,
   DrizzleAiRequestMeter,
   DrizzleBillingReader,
@@ -131,9 +132,23 @@ describe('DrizzleAiRequestMeter', () => {
   const freeUsage = {
     limit: 15,
     used: 0,
+    remaining: 15,
     periodStart: freePeriodStart,
     periodEnd: freePeriodEnd,
+    bucket: 'FREE_ALLOWANCE',
   }
+
+  it('writes a prompt-free AI usage ledger event for each consumed request', async () => {
+    await meter.consume('ws_meter', at)
+    const events = await db.select().from(aiUsageEvents)
+    expect(events).toEqual([
+      expect.objectContaining({
+        workspaceId: 'ws_meter',
+        bucket: 'FREE_ALLOWANCE',
+      }),
+    ])
+    expect(JSON.stringify(events)).not.toMatch(/prompt|question|message/i)
+  })
 
   it('gives an unpaid workspace exactly 15 lifetime Ask AERA interactions', async () => {
     expect(await meter.getUsage('ws_meter', at)).toEqual(freeUsage)
@@ -150,8 +165,10 @@ describe('DrizzleAiRequestMeter', () => {
       usage: {
         limit: 6_000,
         used: 1,
+        remaining: 5_999,
         periodStart: '2026-10-05T10:00:00.000Z',
         periodEnd: '2026-11-05T10:00:00.000Z',
+        bucket: 'PAID_PLAN_ALLOWANCE',
       },
     })
     expect((await meter.consume('ws_meter', at)).usage.used).toBe(2)

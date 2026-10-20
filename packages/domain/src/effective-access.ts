@@ -1,8 +1,12 @@
 import type { SubscriptionStatus } from './billing'
+import type { FreeAccessStatus } from './free-access'
 import type { OnboardingReader, OnboardingStage, TrialGrant } from './onboarding'
 
 export const EFFECTIVE_ACCESS_MODES = ['FULL', 'READ_ONLY', 'BLOCKED'] as const
 export type EffectiveAccessMode = (typeof EFFECTIVE_ACCESS_MODES)[number]
+
+export const PRODUCT_ACCESS_STATES = ['SETUP', 'FREE', 'PAID', 'READ_ONLY', 'BLOCKED'] as const
+export type ProductAccessState = (typeof PRODUCT_ACCESS_STATES)[number]
 
 export const EFFECTIVE_ACCESS_REASONS = [
   'PAID_PERIOD_ACTIVE',
@@ -22,11 +26,7 @@ export const EFFECTIVE_ACCESS_REASONS = [
 export type EffectiveAccessReason = (typeof EFFECTIVE_ACCESS_REASONS)[number]
 
 /** TRIAL_GRANT/NONE remain decodable historical values; new Revenue Control decisions emit FREE_ACCESS. */
-export type EffectiveAccessSource =
-  | 'PAID_SUBSCRIPTION'
-  | 'FREE_ACCESS'
-  | 'TRIAL_GRANT'
-  | 'NONE'
+export type EffectiveAccessSource = 'PAID_SUBSCRIPTION' | 'FREE_ACCESS' | 'TRIAL_GRANT' | 'NONE'
 
 /** Minimal subscription read model needed to resolve product access. */
 export type SubscriptionAccessState = {
@@ -133,4 +133,25 @@ export async function resolveWorkspaceFreeze(
     now: authority.now,
   })
   return { frozen: false, access }
+}
+
+/**
+ * Product-loop state. Exhausted Ask quota stays FREE (paywall only on Ask). READ_ONLY is reserved
+ * for failed-payment recovery, not for the 15-question free allowance.
+ */
+export function resolveProductAccess(input: {
+  workspaceStatus?: 'active' | 'suspended' | 'deleted'
+  onboardingStage?: OnboardingStage | null
+  access: EffectiveAccessSnapshot
+  freeAccessStatus?: FreeAccessStatus | null
+}): ProductAccessState {
+  if (input.workspaceStatus === 'suspended' || input.workspaceStatus === 'deleted') return 'BLOCKED'
+  if (input.access.source === 'PAID_SUBSCRIPTION' && input.access.mode === 'FULL') return 'PAID'
+  if (
+    input.access.subscriptionStatus === 'PAST_DUE' ||
+    input.access.subscriptionStatus === 'GRACE_PERIOD'
+  )
+    return 'READ_ONLY'
+  if (input.onboardingStage !== 'activated' && !input.freeAccessStatus) return 'SETUP'
+  return 'FREE'
 }

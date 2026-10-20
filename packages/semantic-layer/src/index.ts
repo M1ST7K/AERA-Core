@@ -23,6 +23,7 @@ import { calculateRevenueTruth } from './revenue-truth'
 
 export { projectInsightEvidence, projectInsightEvidenceMap } from './evidence'
 export { calculateRevenueTruth } from './revenue-truth'
+export { rankInsights } from '@aera/insights'
 
 export type WorkspaceAnalysis = {
   workspace: Workspace

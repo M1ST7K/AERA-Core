@@ -1,10 +1,14 @@
 import {
+  aiAllowanceBucket,
   aiRequestLimit,
+  aiRequestUsage as toAiRequestUsage,
   aiUsagePeriod,
   FREE_AI_REQUEST_LIMIT,
   FREE_AI_USAGE_PERIOD,
+  isBillingCurrency,
   OPERATOR_UNLIMITED,
   PLAN_CODES,
+  PLAN_TERMS,
   type AiRequestMeter,
   type AiRequestUsage,
   type BillingPeriod,
@@ -17,6 +21,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import {
   aiRequestUsage,
+  aiUsageEvents,
   planPrices,
   plans,
   subscriptionItems,
@@ -44,7 +49,7 @@ export type SubscriptionOverviewState = {
   canceledAt: string | null
   basePrice: {
     amountMinor: number
-    currency: 'RUB'
+    currency: 'RUB' | 'USD'
     billingPeriod: BillingPeriod
   } | null
   integrationSlotQuantity: number
@@ -137,10 +142,13 @@ export class DrizzleBillingReader implements BillingReader {
 
     const { baseAmountMinor, baseCurrency, baseBillingPeriod } = row
     const basePrice =
-      baseAmountMinor !== null && baseCurrency !== null && baseBillingPeriod !== null
+      baseAmountMinor !== null &&
+      baseCurrency !== null &&
+      isBillingCurrency(baseCurrency) &&
+      baseBillingPeriod !== null
         ? {
             amountMinor: baseAmountMinor,
-            currency: 'RUB' as const,
+            currency: baseCurrency,
             billingPeriod: baseBillingPeriod,
           }
         : null
@@ -149,7 +157,7 @@ export class DrizzleBillingReader implements BillingReader {
       (baseAmountMinor !== null || baseCurrency !== null || baseBillingPeriod !== null)
     )
       throw new Error('Subscription base price projection is incomplete')
-    if (baseCurrency !== null && baseCurrency !== 'RUB')
+    if (baseCurrency !== null && !isBillingCurrency(baseCurrency))
       throw new Error(`Unsupported subscription currency: ${baseCurrency}`)
 
     return {
@@ -170,7 +178,13 @@ export class DrizzleBillingReader implements BillingReader {
 
 const meterAiPackItems = alias(subscriptionItems, 'meter_ai_pack_items')
 
-type MeteringTerms = { limit: number; periodStart: string; periodEnd: string }
+type MeteringTerms = {
+  limit: number
+  periodStart: string
+  periodEnd: string
+  paid: boolean
+  planAllowance: number
+}
 
 function hasActivePaidPeriod(input: {
   status: SubscriptionStatus | null
@@ -212,7 +226,7 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
         ),
       )
       .limit(1)
-    return { ...terms, used: row?.used ?? 0 }
+    return this.usageFrom(terms, row?.used ?? 0)
   }
 
   async consume(
@@ -236,9 +250,31 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       })
       .returning({ used: aiRequestUsage.used })
     const consumed = rows[0]
-    if (consumed && consumed.used <= terms.limit)
-      return { allowed: true, usage: { ...terms, used: consumed.used } }
+    if (consumed && consumed.used <= terms.limit) {
+      const usage = this.usageFrom(terms, consumed.used)
+      await this.db.insert(aiUsageEvents).values({
+        id: `ai_usage:${workspaceId}:${terms.periodStart}:${consumed.used}`,
+        workspaceId,
+        bucket: usage.bucket ?? 'FREE_ALLOWANCE',
+        at: at.toISOString(),
+      })
+      return { allowed: true, usage }
+    }
     return { allowed: false, usage: await this.getUsage(workspaceId, at) }
+  }
+
+  private usageFrom(terms: MeteringTerms, used: number): AiRequestUsage {
+    return toAiRequestUsage({
+      limit: terms.limit,
+      used,
+      periodStart: terms.periodStart,
+      periodEnd: terms.periodEnd,
+      bucket: aiAllowanceBucket({
+        paid: terms.paid,
+        planAllowance: terms.planAllowance,
+        usedAfterConsume: Math.max(used, 1),
+      }),
+    })
   }
 
   private async terms(workspaceId: string, at: Date): Promise<MeteringTerms> {
@@ -278,6 +314,8 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
         limit: operatorUnlimited ? OPERATOR_UNLIMITED : FREE_AI_REQUEST_LIMIT,
         periodStart: FREE_AI_USAGE_PERIOD.start,
         periodEnd: FREE_AI_USAGE_PERIOD.end,
+        paid: false,
+        planAllowance: FREE_AI_REQUEST_LIMIT,
       }
     }
 
@@ -285,14 +323,18 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       { currentPeriodStart: row.currentPeriodStart, currentPeriodEnd: row.currentPeriodEnd },
       at,
     )
+    const planCode = row.planCode as PlanCode
+    const planAllowance = PLAN_TERMS[planCode].aiRequests
     return {
       limit: aiRequestLimit({
-        planCode: row.planCode,
+        planCode,
         aiRequestPacks: row.aiRequestPacks ?? 0,
         operatorUnlimited,
       }),
       periodStart: period.start,
       periodEnd: period.end,
+      paid: true,
+      planAllowance,
     }
   }
 }

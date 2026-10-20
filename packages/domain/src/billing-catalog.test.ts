@@ -4,6 +4,8 @@ import {
   CANONICAL_MONTHLY_PLAN_PRICES_USD,
   CANONICAL_YEARLY_PLAN_PRICES_RUB,
   CANONICAL_YEARLY_PLAN_PRICES_USD,
+  CATALOG_CURRENCY_STATUS,
+  INACTIVE_CATALOG_CURRENCIES,
   PROPOSED_AI_REQUEST_PACK_RUB,
   activePriceForPlan,
   canonicalPlanPriceMinor,
@@ -58,6 +60,17 @@ describe('Revenue Control billing catalog', () => {
     const prices = [price('rub', 'RUB', 299_000), price('usd', 'USD', 4_900)]
     expect(activePriceForPlan(prices, 'plan_start', 'MONTH', at, 'RUB')?.id).toBe('rub')
     expect(activePriceForPlan(prices, 'plan_start', 'MONTH', at, 'USD')?.id).toBe('usd')
+  })
+
+  it('names GBP/EUR/AED as inactive catalog currencies without live checkout', () => {
+    expect(INACTIVE_CATALOG_CURRENCIES).toEqual(['GBP', 'EUR', 'AED'])
+    expect(CATALOG_CURRENCY_STATUS).toEqual({
+      RUB: 'live',
+      USD: 'live',
+      GBP: 'inactive',
+      EUR: 'inactive',
+      AED: 'inactive',
+    })
   })
 
   it('keeps the +1000 / 990 RUB AI pack proposal disabled', () => {

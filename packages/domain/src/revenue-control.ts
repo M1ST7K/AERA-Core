@@ -13,11 +13,15 @@ export type FirstRevenueBriefLifecycle = {
 export const REVENUE_TRUTH_FACTOR_STATUSES = ['OK', 'WARNING', 'UNAVAILABLE'] as const
 export type RevenueTruthFactorStatus = (typeof REVENUE_TRUTH_FACTOR_STATUSES)[number]
 
+export const REVENUE_TRUTH_FACTOR_IMPACTS = ['positive', 'negative', 'neutral'] as const
+export type RevenueTruthFactorImpact = (typeof REVENUE_TRUTH_FACTOR_IMPACTS)[number]
+
 export type RevenueTruthFactor = {
   key: string
   status: RevenueTruthFactorStatus
   label: string
   explanation?: string
+  impact?: RevenueTruthFactorImpact
 }
 
 export type RevenueTruth = {
@@ -56,8 +60,19 @@ export type RevenueControlCheckoutAuthority = {
   providerCode: string | null
 }
 
+export function revenueTruthFactorImpact(
+  status: RevenueTruthFactorStatus,
+): RevenueTruthFactorImpact {
+  if (status === 'OK') return 'positive'
+  if (status === 'WARNING') return 'negative'
+  return 'neutral'
+}
+
 export function normalizeRevenueTruth(input: RevenueTruth): RevenueTruth {
-  const factors = input.factors.map((factor) => ({ ...factor }))
+  const factors = input.factors.map((factor) => ({
+    ...factor,
+    impact: factor.impact ?? revenueTruthFactorImpact(factor.status),
+  }))
   if (factors.length === 0) return { score: null, factors }
   if (input.score === null) return { score: null, factors }
   return { score: Math.max(0, Math.min(100, Math.round(input.score))), factors }

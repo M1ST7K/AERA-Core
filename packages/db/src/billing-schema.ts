@@ -56,11 +56,7 @@ export const paymentWebhookEventStatus = pgEnum('payment_webhook_event_status', 
   'FAILED',
 ])
 /** Concrete provider identity is persisted at the billing boundary, never in generic domain. */
-export const paymentProvider = pgEnum('payment_provider', [
-  'YOOKASSA',
-  'TBANK',
-  'CLOUDPAYMENTS',
-])
+export const paymentProvider = pgEnum('payment_provider', ['YOOKASSA', 'TBANK', 'CLOUDPAYMENTS'])
 
 export const plans = pgTable(
   'plans',
@@ -434,6 +430,29 @@ export const aiRequestUsage = pgTable(
   ],
 )
 
+export const aiAllowanceBucket = pgEnum('ai_allowance_bucket', [
+  'FREE_ALLOWANCE',
+  'PAID_PLAN_ALLOWANCE',
+  'ADDON_ALLOWANCE',
+])
+
+/**
+ * Append-only Ask metering ledger. Prompt/content is forbidden. The counter table remains the
+ * atomic guard; this table explains which allowance bucket was consumed.
+ */
+export const aiUsageEvents = pgTable(
+  'ai_usage_events',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    bucket: aiAllowanceBucket('bucket').notNull(),
+    at: tstz('at').notNull(),
+  },
+  (table) => [index('ai_usage_events_workspace_time_idx').on(table.workspaceId, table.at)],
+)
+
 export const BILLING_TABLES = [
   plans,
   planPrices,
@@ -446,4 +465,5 @@ export const BILLING_TABLES = [
   paymentAttempts,
   paymentWebhookEvents,
   aiRequestUsage,
+  aiUsageEvents,
 ] as const

@@ -70,4 +70,26 @@ export const trialGrants = pgTable(
   ],
 )
 
-export const ONBOARDING_TENANT_TABLES = [workspaceOnboarding, trialGrants] as const
+export const freeAccessStatus = pgEnum('free_access_status', ['ACTIVE', 'EXHAUSTED', 'CONVERTED'])
+
+/**
+ * No-card Revenue Control access. `trial_grants` remain historical evidence and are never rewritten
+ * by this table.
+ */
+export const freeAccess = pgTable(
+  'free_access',
+  {
+    workspaceId: text('workspace_id')
+      .primaryKey()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    activatedAt: tstz('activated_at').notNull(),
+    firstBriefGeneratedAt: tstz('first_brief_generated_at'),
+    firstBriefViewedAt: tstz('first_brief_viewed_at'),
+    status: freeAccessStatus('status').notNull().default('ACTIVE'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (table) => [index('free_access_status_idx').on(table.status)],
+)
+
+export const ONBOARDING_TENANT_TABLES = [workspaceOnboarding, trialGrants, freeAccess] as const
