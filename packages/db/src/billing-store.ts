@@ -115,6 +115,9 @@ export type ProviderPaymentSnapshot = {
 /** How long a checkout may sit before the provider payment starts; a start takes seconds. */
 const STALE_CREATED_CHECKOUT_MS = 10 * 60 * 1000
 
+/** T-Bank accepts an OrderId of at most 36 characters, so the id is `chk_` plus 32 hex digits. */
+const checkoutId = () => `chk_${randomUUID().replaceAll('-', '')}`
+
 const iso = (value: string): string => new Date(value).toISOString()
 const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
 
@@ -355,7 +358,7 @@ export class DrizzleBillingStore {
       planPrice.amountMinor +
       (slotPrice?.amountMinor ?? 0) * input.integrationSlotQuantity +
       (aiPackPrice?.amountMinor ?? 0) * aiRequestPackQuantity
-    const id = `chk_${randomUUID()}`
+    const id = checkoutId()
     try {
       const [created] = await this.db
         .insert(checkoutAttempts)
@@ -552,7 +555,7 @@ export class DrizzleBillingStore {
       const [created] = await this.db
         .insert(checkoutAttempts)
         .values({
-          id: `chk_${randomUUID()}`,
+          id: checkoutId(),
           workspaceId: input.workspaceId,
           subscriptionId: subscription.id,
           provider: input.provider,
