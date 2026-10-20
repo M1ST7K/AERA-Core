@@ -100,13 +100,15 @@ export class RevenueControlPaymentService {
         ? {
             provider: 'TBANK',
             ready: true,
+            currency: 'RUB',
             ...(this.options.tbank.testMode ? { testMode: true } : {}),
           }
-        : { provider: 'NONE', ready: false }
+        : { provider: 'NONE', ready: false, currency: 'RUB' }
     if (baseCurrency === 'USD')
       return {
         provider: this.options.cloudPayments ? 'CLOUDPAYMENTS' : 'NONE',
         ready: !!this.options.cloudPayments,
+        currency: 'USD',
       }
     return { provider: 'NONE', ready: false }
   }

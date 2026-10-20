@@ -135,8 +135,16 @@ describe('RevenueControlPaymentService', () => {
       now: () => NOW,
     })
 
-    expect(service.checkoutAuthority('RUB')).toEqual({ provider: 'TBANK', ready: true })
-    expect(service.checkoutAuthority('USD')).toEqual({ provider: 'CLOUDPAYMENTS', ready: true })
+    expect(service.checkoutAuthority('RUB')).toEqual({
+      provider: 'TBANK',
+      ready: true,
+      currency: 'RUB',
+    })
+    expect(service.checkoutAuthority('USD')).toEqual({
+      provider: 'CLOUDPAYMENTS',
+      ready: true,
+      currency: 'USD',
+    })
     expect(service.checkoutAuthority('EUR')).toEqual({ provider: 'NONE', ready: false })
   })
 
@@ -151,9 +159,14 @@ describe('RevenueControlPaymentService', () => {
     expect(service.checkoutAuthority('RUB')).toEqual({
       provider: 'TBANK',
       ready: true,
+      currency: 'RUB',
       testMode: true,
     })
-    expect(service.checkoutAuthority('USD')).toEqual({ provider: 'NONE', ready: false })
+    expect(service.checkoutAuthority('USD')).toEqual({
+      provider: 'NONE',
+      ready: false,
+      currency: 'USD',
+    })
   })
 
   it('creates a T-Bank RUB checkout from server-owned amount and never sells an AI pack', async () => {
@@ -343,8 +356,16 @@ describe('RevenueControlPaymentService', () => {
       now: () => NOW,
     })
 
-    expect(service.checkoutAuthority('RUB')).toEqual({ provider: 'NONE', ready: false })
-    expect(service.checkoutAuthority('USD')).toEqual({ provider: 'NONE', ready: false })
+    expect(service.checkoutAuthority('RUB')).toEqual({
+      provider: 'NONE',
+      ready: false,
+      currency: 'RUB',
+    })
+    expect(service.checkoutAuthority('USD')).toEqual({
+      provider: 'NONE',
+      ready: false,
+      currency: 'USD',
+    })
     expect(service.checkoutAuthority('AED')).toEqual({ provider: 'NONE', ready: false })
     await expect(
       service.createCheckout({
