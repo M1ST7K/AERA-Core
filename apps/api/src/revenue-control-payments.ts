@@ -265,7 +265,12 @@ export class RevenueControlPaymentService {
     } catch {
       throw new RevenueControlWebhookError('Invalid T-Bank webhook JSON')
     }
-    const notification = provider.verifyNotification(raw)
+    let notification: ReturnType<TBankClient['verifyNotification']>
+    try {
+      notification = provider.verifyNotification(raw)
+    } catch {
+      throw new RevenueControlWebhookError('Invalid T-Bank webhook signature or payload')
+    }
     const local = await this.options.store.findPaymentByProviderId('TBANK', notification.paymentId)
     this.assertTBankNotification(local, notification)
 
