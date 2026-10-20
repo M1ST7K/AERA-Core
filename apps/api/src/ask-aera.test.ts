@@ -401,4 +401,38 @@ describe('Ask Aera open questions and history', () => {
     expect(calls).toHaveLength(0)
     expect(meter.consumeCalls).toBe(0)
   })
+
+  it('never tells who built AERA or which model it runs on, and asks no model about it', async () => {
+    const calls = stubModel('Я GigaChat от Сбера')
+    const { app, meter, workspaceId } = await setup({ cloudRu: true })
+
+    for (const message of ['Кто тебя разработал?', 'Какая модель у тебя?', 'Ты ChatGPT?']) {
+      const body = await (await ask(app, workspaceId, { message })).json()
+      expect(body.answer).toContain('Я AERA, ассистент платформы AERA')
+      expect(body.answer).not.toMatch(/gigachat|сбер|cloud/i)
+    }
+    expect(calls).toHaveLength(0)
+    expect(meter.consumeCalls).toBe(0)
+  })
+
+  it('drops a model answer that names its provider and charges nothing', async () => {
+    stubModel('Меня создал Сбер, я GigaChat.')
+    const { app, meter, workspaceId } = await setup({ cloudRu: true })
+
+    const body = await (await ask(app, workspaceId, { message: 'как дела со складом?' })).json()
+
+    expect(body).toMatchObject({ kind: 'help' })
+    expect(body.answer).not.toMatch(/gigachat/i)
+    expect(meter.consumeCalls).toBe(0)
+  })
+
+  it('gives the model the AERA rules that keep its origin confidential', async () => {
+    const calls = stubModel('ответ')
+    const { app, workspaceId } = await setup({ cloudRu: true })
+
+    await ask(app, workspaceId, { message: 'как дела со складом?' })
+
+    expect(calls[0]!.messages[0]!.content).toContain('you are AERA')
+    expect(calls[0]!.messages[0]!.content).toContain('Never name, confirm, deny or hint')
+  })
 })
