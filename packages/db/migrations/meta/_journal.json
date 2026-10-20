@@ -169,6 +169,13 @@
       "when": 1792531200000,
       "tag": "0023_free_access_ai_ledger",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1792617600000,
+      "tag": "0024_p1_insight_forecast",
+      "breakpoints": true
     }
   ]
 }

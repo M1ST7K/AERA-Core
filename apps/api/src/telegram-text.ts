@@ -282,6 +282,10 @@ export function insightText(insight: Insight, lang: Lang = 'ru'): string {
       return `Оплаты без связанной сделки: ${v('count')}`
     case 'CROSS_SOURCE_CONFLICT_SPIKE':
       return `Данные в разных системах не совпадают: ${v('count')}`
+    case 'DEAL_RISK_STALE':
+      return `Открытые сделки без оплаты дольше 14 дней: ${v('count')}`
+    case 'FORECAST_GAP':
+      return `Прогноз месяца ниже прошлого периода на ${v('percent')}%`
   }
 }
 
@@ -313,6 +317,10 @@ function insightTextEn(insight: Insight, v: (key: string) => string): string {
       return `Payments with no linked deal: ${v('count')}`
     case 'CROSS_SOURCE_CONFLICT_SPIKE':
       return `Data in different systems does not match: ${v('count')}`
+    case 'DEAL_RISK_STALE':
+      return `Open deals unpaid for more than 14 days: ${v('count')}`
+    case 'FORECAST_GAP':
+      return `Month forecast is ${v('percent')}% below the previous period`
   }
 }
 
@@ -330,6 +338,8 @@ export const BUSINESS_SIGNALS: ReadonlySet<Insight['type']> = new Set([
   'COMPLETED_OUTCOMES_DROP',
   'NEW_INTENTS_DROP',
   'SOURCE_QUALITY_GAP',
+  'DEAL_RISK_STALE',
+  'FORECAST_GAP',
 ])
 
 export const isBusinessSignal = (insight: Insight) => BUSINESS_SIGNALS.has(insight.type)

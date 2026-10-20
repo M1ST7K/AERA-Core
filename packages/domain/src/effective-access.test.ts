@@ -47,7 +47,7 @@ describe('Revenue Control effective access', () => {
     })
   })
 
-  it.each(['NONE', 'TRIALING', 'PAST_DUE', 'GRACE_PERIOD', 'CANCELED', 'EXPIRED'] as const)(
+  it.each(['NONE', 'TRIALING', 'CANCELED', 'EXPIRED'] as const)(
     'falls back to free access for non-active subscription status %s',
     (status) => {
       expect(resolveEffectiveAccess({ subscription: subscription(status, null), now })).toEqual({
@@ -59,6 +59,27 @@ describe('Revenue Control effective access', () => {
       })
     },
   )
+
+  it('puts PAST_DUE and GRACE_PERIOD into READ_ONLY without freezing the workspace', () => {
+    expect(
+      resolveEffectiveAccess({
+        subscription: subscription('PAST_DUE', '2026-11-01T00:00:00.000Z'),
+        now,
+      }),
+    ).toEqual({
+      mode: 'READ_ONLY',
+      reason: 'PAID_PAST_DUE',
+      source: 'PAID_SUBSCRIPTION',
+      effectiveUntil: '2026-11-01T00:00:00.000Z',
+      subscriptionStatus: 'PAST_DUE',
+    })
+    expect(
+      resolveEffectiveAccess({
+        subscription: subscription('GRACE_PERIOD', '2026-11-01T00:00:00.000Z'),
+        now,
+      }),
+    ).toMatchObject({ mode: 'READ_ONLY', reason: 'PAID_GRACE_PERIOD' })
+  })
 
   it('falls back to free access when an ACTIVE paid period is expired, missing or malformed', () => {
     for (const currentPeriodEnd of [

@@ -22,6 +22,8 @@ import {
   type Workspace,
 } from '@aera/domain'
 import type { IdentityGraph } from '@aera/identity'
+import { projectedMonth, weightedPipeline } from './forecast'
+import { projectReconciliation, type ReconciliationProjection } from './reconciliation'
 import { resolve, type Resolution, type ResolvedOutcome } from './resolve'
 
 export const CALCULATION_VERSION = 1
@@ -58,6 +60,8 @@ export const METRIC_KEYS = [
   'cost_per_lead',
   'cac',
   'romi',
+  'weighted_pipeline_revenue',
+  'projected_month_revenue',
 ] as const
 export type MetricKey = (typeof METRIC_KEYS)[number]
 
@@ -139,6 +143,7 @@ export type Analysis = {
   resolution: Resolution
   unmappedOutcomeShare: number
   unmatchedPaymentCount: number
+  reconciliation: ReconciliationProjection
 }
 
 export function analyze(input: AnalysisInput, period: Period): Analysis {
@@ -323,6 +328,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   const attributedPaid = sum(
     payments.filter((p) => isAttributed(p.attribution)).map((p) => p.amountBase),
   )
+  const pipeline = weightedPipeline(outcomes, now)
 
   const leads = input.records.filter(
     (r) => r.canonicalType === 'lead' && !r.deleted && inPeriod(r.occurredAt),
@@ -563,6 +569,36 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       () => (spend.total > 0 ? (verifiedPaid - spend.total) / spend.total : null),
       { spendBased: true },
     ),
+    weighted_pipeline_revenue: metric(
+      'weighted_pipeline_revenue',
+      'money',
+      [expectedSources],
+      'ESTIMATED',
+      () => pipeline.weightedMinor,
+      { outcomeBased: true },
+    ),
+    projected_month_revenue: metric(
+      'projected_month_revenue',
+      'money',
+      [
+        ...(paidSources.connections.length ? [paidSources] : []),
+        ...(expectedSources.connections.length ? [expectedSources] : []),
+      ].length
+        ? [
+            ...(paidSources.connections.length ? [paidSources] : []),
+            ...(expectedSources.connections.length ? [expectedSources] : []),
+          ]
+        : [paidSources],
+      'ESTIMATED',
+      () =>
+        projectedMonth({
+          paidMinor: verifiedPaid,
+          paidAvailable: paidSources.connections.length > 0,
+          pipeline,
+          hasOutcomeSource: expectedSources.connections.length > 0,
+        }),
+      { outcomeBased: true },
+    ),
   }
   if (
     resolution.currencyMismatches.some((r) => inPeriod(r.occurredAt)) &&
@@ -591,6 +627,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     resolution,
     unmappedOutcomeShare,
     unmatchedPaymentCount: payments.filter((p) => p.clusterId === null).length,
+    reconciliation: projectReconciliation(graph, resolution),
   }
 }
 

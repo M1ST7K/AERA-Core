@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import type {
   InsightFeedbackResponseDto,
+  InsightLifecycleResponseDto,
   RevenueControlActivationDto,
   RevenueControlAttentionItemDto,
   RevenueControlCheckoutDto,
@@ -11,19 +12,25 @@ import type {
 } from '@aera/contracts/revenue-control'
 import {
   freeAiAllowance,
+  isInsightLifecycleState,
+  projectSourceHealth,
   resolveEffectiveAccess,
   workspaceRoleHasPermission,
   type AiRequestMeter,
   type AuditEntry,
   type BillingReader,
   type FirstRevenueBriefLifecycle,
+  type ForecastSnapshotStore,
   type FreeAccessLifecycle,
+  type InsightStateStore,
   type MetricResult,
 } from '@aera/domain'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
+import { forecastConfidence, weightedPipeline } from '@aera/metrics'
 import {
   analyzeWorkspace,
   defaultPeriods,
+  insightFingerprint,
   rankInsights,
   type WorkspaceAnalysis,
 } from '@aera/semantic-layer'
@@ -53,6 +60,8 @@ export type RevenueControlRouteDeps = {
   billing?: BillingReader
   aiRequests?: AiRequestMeter
   freeAccess?: FreeAccessLifecycle
+  insightStates?: InsightStateStore
+  forecastSnapshots?: ForecastSnapshotStore
   checkout?: RevenueControlCheckoutSource
   now?: () => Date
 }
@@ -69,14 +78,24 @@ function moneyFact(
     | 'committed_revenue'
     | 'net_verified_revenue'
     | 'refunded_revenue'
-    | 'attributed_verified_revenue',
+    | 'attributed_verified_revenue'
+    | 'weighted_pipeline_revenue'
+    | 'projected_month_revenue',
 ): RevenueControlMoneyFactDto {
   const current = analysis.current.metrics[metricKey]
   const comparison = analysis.comparison.metrics[metricKey]
+  if (!current) {
+    return {
+      value: null,
+      currency: analysis.workspace.baseCurrency,
+      comparison: null,
+      availability: 'unavailable',
+    }
+  }
   return {
     value: current.availability === 'unavailable' ? null : current.value,
     currency: current.currency ?? analysis.workspace.baseCurrency,
-    comparison: comparison.availability === 'unavailable' ? null : comparison.value,
+    comparison: !comparison || comparison.availability === 'unavailable' ? null : comparison.value,
     availability: current.availability,
   }
 }
@@ -139,25 +158,36 @@ function evidenceItemsFor(
   return (analysis.insightEvidence[insightId] ?? []).map((item) => evidenceDto(analysis, item))
 }
 
-function attention(analysis: WorkspaceAnalysis): RevenueControlAttentionItemDto[] {
+function attention(
+  analysis: WorkspaceAnalysis,
+  states: Map<
+    string,
+    {
+      lifecycle: RevenueControlAttentionItemDto['lifecycle']
+      usefulness: RevenueControlAttentionItemDto['usefulness']
+    }
+  >,
+): RevenueControlAttentionItemDto[] {
   return rankInsights(analysis.insights)
     .slice(0, 3)
     .map((insight) => {
       const evidenceItems = evidenceItemsFor(analysis, insight.id)
       const evidence = evidenceItems[0] ?? null
-      const affected = insight.affected
-        .map((item) => `${item.kind}:${item.id}`)
-        .sort()
-        .join('|')
+      const fingerprint = insightFingerprint(insight)
+      const state = states.get(fingerprint)
       return {
         id: insight.id,
-        fingerprint: `${insight.type}:${insight.calculationVersion}:${affected}`,
+        fingerprint,
         severity: insight.severity,
         title: insight.titleKey,
         claimClass: 'observation',
         trust: insight.trust,
         freshness: evidence?.freshness ?? null,
         action: insight.nextView,
+        advisoryAction: insight.advisoryAction ?? null,
+        writeBack: false,
+        lifecycle: state?.lifecycle ?? 'OPEN',
+        usefulness: state?.usefulness ?? null,
         evidence,
         evidenceItems,
       }
@@ -189,14 +219,24 @@ function firstBriefUi(
 }
 
 export function activationFromAudit(audit: readonly AuditEntry[]): RevenueControlActivationDto {
-  const firstValidSync = audit.some((entry) => entry.action === 'first_revenue_brief_generated')
-  const firstRevenueBriefViewed = audit.some(
-    (entry) => entry.action === 'first_revenue_brief_viewed',
-  )
+  const firstValidSyncAt =
+    audit.find((entry) => entry.action === 'first_revenue_brief_generated')?.at ?? null
+  const firstRevenueBriefViewedAt =
+    audit.find((entry) => entry.action === 'first_revenue_brief_viewed')?.at ?? null
+  const firstValidSync = firstValidSyncAt !== null
+  const firstRevenueBriefViewed = firstRevenueBriefViewedAt !== null
+  const syncMs = firstValidSyncAt ? Date.parse(firstValidSyncAt) : NaN
+  const viewedMs = firstRevenueBriefViewedAt ? Date.parse(firstRevenueBriefViewedAt) : NaN
   return {
     sourceConnected: firstValidSync,
     firstValidSync,
+    firstValidSyncAt,
     firstRevenueBriefViewed,
+    firstRevenueBriefViewedAt,
+    ttfvMs:
+      Number.isFinite(syncMs) && Number.isFinite(viewedMs) && viewedMs >= syncMs
+        ? viewedMs - syncMs
+        : null,
     activated: firstValidSync && firstRevenueBriefViewed,
   }
 }
@@ -206,9 +246,20 @@ export function projectRevenueControl(input: {
   lifecycle: FirstRevenueBriefLifecycle
   freeAllowance: RevenueControlProjectionDto['freeAiAllowance']
   checkout: RevenueControlCheckoutDto | null
+  insightStates?: Array<{
+    fingerprint: string
+    lifecycle: RevenueControlAttentionItemDto['lifecycle']
+    usefulness: RevenueControlAttentionItemDto['usefulness']
+  }>
 }): RevenueControlProjectionDto {
   const { analysis, lifecycle } = input
-  const ranked = attention(analysis)
+  const states = new Map(
+    (input.insightStates ?? []).map((row) => [
+      row.fingerprint,
+      { lifecycle: row.lifecycle, usefulness: row.usefulness },
+    ]),
+  )
+  const ranked = attention(analysis, states)
   const headlineInsight = ranked[0]
   const paidFreshness = analysis.current.metrics.verified_paid_revenue.dataFreshnessSeconds
   const expectedFreshness = analysis.current.metrics.expected_revenue.dataFreshnessSeconds
@@ -277,6 +328,69 @@ export function projectRevenueControl(input: {
     },
     freeAiAllowance: input.freeAllowance,
     checkout: input.checkout,
+    forecast: forecastDto(analysis),
+    reconciliation: analysis.current.reconciliation ?? {
+      matched: 0,
+      partial: 0,
+      unmatched: 0,
+      ambiguous: 0,
+      items: [],
+    },
+    sourcesHealth: analysis.connections.map((connection) => projectSourceHealth(connection)),
+  }
+}
+
+function forecastDto(analysis: WorkspaceAnalysis): RevenueControlProjectionDto['forecast'] {
+  const forecast = moneyFact(analysis, 'projected_month_revenue')
+  const weighted = moneyFact(analysis, 'weighted_pipeline_revenue')
+  const actualPaid = moneyFact(analysis, 'verified_paid_revenue')
+  const pipeline = weightedPipeline(
+    analysis.current.resolution?.outcomes ?? [],
+    new Date(analysis.current.period?.to ?? Date.now()),
+  )
+  const prior = analysis.comparison.metrics.projected_month_revenue
+  const plan =
+    !prior || prior.availability === 'unavailable'
+      ? null
+      : {
+          value: prior.value,
+          currency: prior.currency ?? analysis.workspace.baseCurrency,
+          comparison: null,
+          availability: prior.availability,
+        }
+  const gap =
+    plan &&
+    plan.value !== null &&
+    forecast.value !== null &&
+    forecast.availability !== 'unavailable'
+      ? {
+          value: forecast.value - plan.value,
+          currency: forecast.currency,
+          comparison: null,
+          availability: forecast.availability,
+        }
+      : null
+  return {
+    plan,
+    forecast,
+    gap,
+    confidence: forecastConfidence({
+      paidAvailable: actualPaid.availability !== 'unavailable',
+      pipeline,
+      coverage:
+        analysis.current.metrics.revenue_attribution_coverage.availability === 'unavailable'
+          ? null
+          : analysis.current.metrics.revenue_attribution_coverage.value,
+      freshnessSeconds: analysis.current.metrics.verified_paid_revenue.dataFreshnessSeconds,
+      unmatchedPayments: analysis.current.unmatchedPaymentCount,
+    }),
+    weightedPipeline: weighted,
+    actualPaid,
+    evidence: {
+      dealCount: pipeline.dealCount,
+      missingValues: pipeline.missingValueCount,
+      staleOpen: pipeline.staleOpenCount,
+    },
   }
 }
 
@@ -336,7 +450,7 @@ export function registerRevenueControlRoutes(app: Hono<Env>, deps: RevenueContro
   app.get('/workspaces/:workspaceId/revenue-control', async (c) => {
     const { repo } = await workspaceAccess(c, deps)
     const at = now()
-    const [analysis, lifecycle, freeAllowance] = await Promise.all([
+    const [analysis, lifecycle, freeAllowance, insightStates] = await Promise.all([
       currentAnalysis(repo, at),
       ensureFirstRevenueBriefLifecycle({
         repo,
@@ -344,6 +458,7 @@ export function registerRevenueControlRoutes(app: Hono<Env>, deps: RevenueContro
         ...(deps.freeAccess ? { freeAccess: deps.freeAccess } : {}),
       }),
       allowance(repo.workspaceId, at, deps),
+      deps.insightStates?.list(repo.workspaceId) ?? Promise.resolve([]),
     ])
     return c.json<RevenueControlProjectionDto>(
       projectRevenueControl({
@@ -351,17 +466,32 @@ export function registerRevenueControlRoutes(app: Hono<Env>, deps: RevenueContro
         lifecycle,
         freeAllowance,
         checkout: resolveRevenueControlCheckout(deps.checkout, analysis.workspace),
+        insightStates: insightStates.map((row) => ({
+          fingerprint: row.fingerprint,
+          lifecycle: row.lifecycle,
+          usefulness: row.usefulness,
+        })),
       }),
     )
   })
 
   app.post('/workspaces/:workspaceId/revenue-control/brief-viewed', async (c) => {
     const { userId, repo } = await workspaceAccess(c, deps)
+    const at = now()
     const lifecycle = await markFirstRevenueBriefViewed({
       repo,
       actorId: userId,
-      at: now(),
+      at,
       ...(deps.freeAccess ? { freeAccess: deps.freeAccess } : {}),
+    })
+    await repo.appendAudit({
+      id: `value_event:${randomUUID()}`,
+      actorId: userId,
+      action: 'value_event_recorded',
+      targetType: 'first_revenue_brief',
+      targetId: repo.workspaceId,
+      at: at.toISOString(),
+      details: { kind: 'FIRST_REVENUE_BRIEF_VIEWED' },
     })
     return c.json({ firstBrief: lifecycle })
   })
@@ -385,6 +515,17 @@ export function registerRevenueControlRoutes(app: Hono<Env>, deps: RevenueContro
     if (!insight) throw new HttpError(404, 'INSIGHT_NOT_FOUND', 'errors.insightNotFound')
 
     const recordedAt = at.toISOString()
+    const fingerprint = insightFingerprint(insight)
+    if (deps.insightStates) {
+      const current = await deps.insightStates.get(repo.workspaceId, fingerprint)
+      await deps.insightStates.save({
+        workspaceId: repo.workspaceId,
+        fingerprint,
+        lifecycle: current?.lifecycle ?? 'OPEN',
+        usefulness: feedback,
+        updatedAt: recordedAt,
+      })
+    }
     await repo.appendAudit({
       id: `insight_feedback:${randomUUID()}`,
       actorId: userId,
@@ -394,15 +535,76 @@ export function registerRevenueControlRoutes(app: Hono<Env>, deps: RevenueContro
       at: recordedAt,
       details: {
         feedback,
-        fingerprint: `${insight.type}:${insight.calculationVersion}`,
+        fingerprint,
         calculationVersion: insight.calculationVersion,
       },
+    })
+    await repo.appendAudit({
+      id: `value_event:${randomUUID()}`,
+      actorId: userId,
+      action: 'value_event_recorded',
+      targetType: 'insight',
+      targetId: insight.id,
+      at: recordedAt,
+      details: { kind: 'INSIGHT_FEEDBACK' },
     })
 
     return c.json<InsightFeedbackResponseDto>({
       accepted: true,
       insightId: insight.id,
+      fingerprint,
       feedback,
+      recordedAt,
+    })
+  })
+
+  app.post('/workspaces/:workspaceId/insights/lifecycle', async (c) => {
+    const { userId, repo } = await workspaceAccess(c, deps)
+    const body = await jsonObject(c)
+    const insightId = stringField(body, 'insightId', { max: 80 })?.trim()
+    const state = stringField(body, 'state', { max: 20 })?.trim()
+    if (!insightId || !isInsightLifecycleState(state))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+    if (!deps.insightStates)
+      throw new HttpError(503, 'INSIGHT_STATE_UNAVAILABLE', 'errors.insightStateUnavailable')
+
+    const at = now()
+    const analysis = await currentAnalysis(repo, at)
+    const insight = analysis.insights.find((candidate) => candidate.id === insightId)
+    if (!insight) throw new HttpError(404, 'INSIGHT_NOT_FOUND', 'errors.insightNotFound')
+    const fingerprint = insightFingerprint(insight)
+    const recordedAt = at.toISOString()
+    const current = await deps.insightStates.get(repo.workspaceId, fingerprint)
+    await deps.insightStates.save({
+      workspaceId: repo.workspaceId,
+      fingerprint,
+      lifecycle: state,
+      usefulness: current?.usefulness ?? null,
+      updatedAt: recordedAt,
+    })
+    await repo.appendAudit({
+      id: `insight_lifecycle:${randomUUID()}`,
+      actorId: userId,
+      action: 'insight_lifecycle_changed',
+      targetType: 'insight',
+      targetId: insight.id,
+      at: recordedAt,
+      details: { state, fingerprint },
+    })
+    await repo.appendAudit({
+      id: `value_event:${randomUUID()}`,
+      actorId: userId,
+      action: 'value_event_recorded',
+      targetType: 'insight',
+      targetId: insight.id,
+      at: recordedAt,
+      details: { kind: 'INSIGHT_LIFECYCLE' },
+    })
+    return c.json<InsightLifecycleResponseDto>({
+      accepted: true,
+      insightId: insight.id,
+      fingerprint,
+      state,
       recordedAt,
     })
   })

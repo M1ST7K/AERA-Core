@@ -1,4 +1,14 @@
-import { check, index, pgEnum, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import {
+  check,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { connections, syncJobs, workspaces } from './schema'
 
@@ -92,4 +102,57 @@ export const freeAccess = pgTable(
   (table) => [index('free_access_status_idx').on(table.status)],
 )
 
-export const ONBOARDING_TENANT_TABLES = [workspaceOnboarding, trialGrants, freeAccess] as const
+export const insightLifecycle = pgEnum('insight_lifecycle', [
+  'OPEN',
+  'ACKNOWLEDGED',
+  'RESOLVED',
+  'DISMISSED',
+])
+
+export const insightStates = pgTable(
+  'insight_states',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    fingerprint: text('fingerprint').notNull(),
+    lifecycle: insightLifecycle('lifecycle').notNull().default('OPEN'),
+    usefulness: text('usefulness'),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.fingerprint] }),
+    index('insight_states_workspace_idx').on(table.workspaceId, table.updatedAt),
+    check(
+      'insight_states_usefulness_check',
+      sql`${table.usefulness} is null or ${table.usefulness} in ('USEFUL', 'NOT_USEFUL')`,
+    ),
+  ],
+)
+
+export const forecastSnapshots = pgTable(
+  'forecast_snapshots',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    horizon: text('horizon').notNull(),
+    asOf: tstz('as_of').notNull(),
+    projectedMinor: integer('projected_minor'),
+    actualMinor: integer('actual_minor'),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (table) => [
+    index('forecast_snapshots_workspace_idx').on(table.workspaceId, table.asOf),
+    check('forecast_snapshots_horizon_check', sql`${table.horizon} in ('D30', 'D14', 'D7')`),
+  ],
+)
+
+export const ONBOARDING_TENANT_TABLES = [
+  workspaceOnboarding,
+  trialGrants,
+  freeAccess,
+  insightStates,
+  forecastSnapshots,
+] as const

@@ -8,7 +8,9 @@ import {
   workspaceRoleHasPermission,
   type AiRequestMeter,
   type BillingReader,
+  type ForecastSnapshotStore,
   type FreeAccessLifecycle,
+  type InsightStateStore,
   type OnboardingReader,
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
@@ -35,6 +37,8 @@ export type EffectiveEntitlementRouteDeps = {
   onboarding?: OnboardingReader
   aiRequests?: AiRequestMeter
   freeAccess?: FreeAccessLifecycle
+  insightStates?: InsightStateStore
+  forecastSnapshots?: ForecastSnapshotStore
   cloudRu?: CloudRuFoundationModelsConfig
   /** Authoritative Revenue Control checkout projection or server-owned per-workspace resolver. */
   checkout?: RevenueControlCheckoutSource
@@ -63,6 +67,8 @@ export function registerEffectiveEntitlementRoutes(
     ...(deps.billing ? { billing: deps.billing } : {}),
     ...(deps.aiRequests ? { aiRequests: deps.aiRequests } : {}),
     ...(deps.freeAccess ? { freeAccess: deps.freeAccess } : {}),
+    ...(deps.insightStates ? { insightStates: deps.insightStates } : {}),
+    ...(deps.forecastSnapshots ? { forecastSnapshots: deps.forecastSnapshots } : {}),
     checkout: deps.checkout ?? null,
     now,
   })

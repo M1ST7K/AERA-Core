@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   addonsWithinPlan,
+  assertSubscriptionTransition,
   isAddonQuantity,
   isBillingCurrency,
   isBillingPeriod,
@@ -861,6 +862,24 @@ export class DrizzleBillingStore {
           .update(checkoutAttempts)
           .set({ status: 'CANCELED', updatedAt: at.toISOString() })
           .where(eq(checkoutAttempts.id, payment.checkoutAttemptId))
+        const [subscription] = await tx
+          .select()
+          .from(subscriptions)
+          .where(eq(subscriptions.workspaceId, payment.workspaceId))
+          .limit(1)
+        if (subscription?.status === 'ACTIVE') {
+          assertSubscriptionTransition('ACTIVE', 'PAST_DUE')
+          await tx
+            .update(subscriptions)
+            .set({ status: 'PAST_DUE', updatedAt: at.toISOString() })
+            .where(eq(subscriptions.id, subscription.id))
+        } else if (subscription?.status === 'PAST_DUE') {
+          assertSubscriptionTransition('PAST_DUE', 'GRACE_PERIOD')
+          await tx
+            .update(subscriptions)
+            .set({ status: 'GRACE_PERIOD', updatedAt: at.toISOString() })
+            .where(eq(subscriptions.id, subscription.id))
+        }
       } else {
         await tx
           .update(payments)

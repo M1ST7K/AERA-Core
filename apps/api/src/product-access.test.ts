@@ -1,8 +1,4 @@
-import type {
-  BillingReader,
-  EffectiveAccessSnapshot,
-  SubscriptionAccessState,
-} from '@aera/domain'
+import type { BillingReader, EffectiveAccessSnapshot, SubscriptionAccessState } from '@aera/domain'
 import { DEMO_CONNECTIONS, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import type { AuthSessionDto } from '@aera/contracts'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -98,7 +94,7 @@ describe('product access guard', () => {
     })
   })
 
-  it('falls back to free access instead of freezing PAST_DUE workspaces', async () => {
+  it('keeps PAST_DUE reads and blocks writes as READ_ONLY recovery', async () => {
     const state: SubscriptionAccessState = {
       workspaceId: WORKSPACE_ID,
       status: 'PAST_DUE',
@@ -106,16 +102,22 @@ describe('product access guard', () => {
     }
 
     await expect(
-      requireProductAccess(WORKSPACE_ID, 'write', {
+      requireProductAccess(WORKSPACE_ID, 'read', {
         billing: billing(state),
         now: () => NOW,
       }),
     ).resolves.toMatchObject({
-      mode: 'FULL',
-      reason: 'FREE_ACCESS',
-      source: 'FREE_ACCESS',
+      mode: 'READ_ONLY',
+      reason: 'PAID_PAST_DUE',
+      source: 'PAID_SUBSCRIPTION',
       subscriptionStatus: 'PAST_DUE',
     })
+    await expect(
+      requireProductAccess(WORKSPACE_ID, 'write', {
+        billing: billing(state),
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ status: 403, code: 'PRODUCT_ACCESS_READ_ONLY' })
   })
 
   it('fails closed when billing authority is not composed', async () => {
