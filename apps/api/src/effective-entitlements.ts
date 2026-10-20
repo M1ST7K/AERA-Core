@@ -25,6 +25,8 @@ import {
 } from './ask-aera'
 import {
   answerOpenWithCloudRu,
+  asksAboutAssistantOrigin,
+  assistantIdentityAnswer,
   cloudRuFoundationModelsConfigFromEnv,
   improveWithCloudRu,
   type CloudRuFoundationModelsConfig,
@@ -311,6 +313,19 @@ export function registerEffectiveEntitlementRoutes(
       }
       return response
     }
+
+    if (asksAboutAssistantOrigin(message))
+      // The provider and model behind AERA are confidential; this answer never reaches a model.
+      return c.json<AskAeraResponseDto>(
+        await remember({
+          ...result.response,
+          recognized: true,
+          kind: 'help',
+          answer: assistantIdentityAnswer(locale),
+          periodDays: null,
+          sources: [],
+        }),
+      )
 
     if (cloudRu && result.response.kind === 'help' && !result.response.recognized) {
       // Free-form question: answered by the model from verified Core facts. The quota is spent
