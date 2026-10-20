@@ -20,6 +20,7 @@ import {
 import { and, eq, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import {
+  aiRequestPackPrices,
   aiRequestUsage,
   aiUsageEvents,
   planPrices,
@@ -286,6 +287,7 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
         currentPeriodEnd: subscriptions.currentPeriodEnd,
         planCode: plans.code,
         aiRequestPacks: meterAiPackItems.quantity,
+        requestsPerPack: aiRequestPackPrices.unitRequests,
       })
       .from(workspaces)
       .leftJoin(subscriptions, eq(subscriptions.workspaceId, workspaces.id))
@@ -296,6 +298,10 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
           eq(meterAiPackItems.subscriptionId, subscriptions.id),
           eq(meterAiPackItems.type, 'AI_REQUEST_PACK'),
         ),
+      )
+      .leftJoin(
+        aiRequestPackPrices,
+        eq(aiRequestPackPrices.id, meterAiPackItems.aiRequestPackPriceId),
       )
       .where(eq(workspaces.id, workspaceId))
       .limit(1)
@@ -329,6 +335,7 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       limit: aiRequestLimit({
         planCode,
         aiRequestPacks: row.aiRequestPacks ?? 0,
+        ...(row.requestsPerPack ? { requestsPerPack: row.requestsPerPack } : {}),
         operatorUnlimited,
       }),
       periodStart: period.start,

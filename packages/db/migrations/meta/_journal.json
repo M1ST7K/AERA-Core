@@ -183,6 +183,13 @@
       "when": 1792704000000,
       "tag": "0025_ask_aera_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1792790400000,
+      "tag": "0026_ai_request_pack_1000",
+      "breakpoints": true
     }
   ]
 }

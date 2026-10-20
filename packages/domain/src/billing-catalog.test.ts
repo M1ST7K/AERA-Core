@@ -6,7 +6,8 @@ import {
   CANONICAL_YEARLY_PLAN_PRICES_USD,
   CATALOG_CURRENCY_STATUS,
   INACTIVE_CATALOG_CURRENCIES,
-  PROPOSED_AI_REQUEST_PACK_RUB,
+  AI_REQUEST_PACK_SIZE,
+  CANONICAL_MONTHLY_ADDON_PRICES_RUB,
   activePriceForPlan,
   canonicalPlanPriceMinor,
   type PlanPrice,
@@ -73,11 +74,8 @@ describe('Revenue Control billing catalog', () => {
     })
   })
 
-  it('keeps the +1000 / 990 RUB AI pack proposal disabled', () => {
-    expect(PROPOSED_AI_REQUEST_PACK_RUB).toEqual({
-      unitRequests: 1_000,
-      amountMinor: 99_000,
-      sellable: false,
-    })
+  it('sells the AI pack as 1000 requests a month for 990 RUB', () => {
+    expect(AI_REQUEST_PACK_SIZE).toBe(1_000)
+    expect(CANONICAL_MONTHLY_ADDON_PRICES_RUB.AI_REQUEST_PACK).toBe(99_000)
   })
 })

@@ -12,6 +12,8 @@ import {
   type DrizzleBillingStore,
 } from '@aera/db'
 import {
+  addonsWithinPlan,
+  AI_REQUEST_PACK_SIZE,
   isAddonQuantity,
   isBillingPeriod,
   PLAN_CODES,
@@ -118,6 +120,8 @@ export class RevenueControlPaymentService {
     baseCurrency: string
     planCode: PlanCode
     integrationSlotQuantity: number
+    /** Monthly packs of AI_REQUEST_PACK_SIZE requests, billed with the plan. */
+    aiRequestPackQuantity?: number
     billingPeriod: BillingPeriod
     idempotencyKey: string
     /** Receipt recipient (54-FZ). Required only when the T-Bank terminal sends receipts. */
@@ -132,7 +136,7 @@ export class RevenueControlPaymentService {
       workspaceId: input.workspaceId,
       planCode: input.planCode,
       integrationSlotQuantity: input.integrationSlotQuantity,
-      aiRequestPackQuantity: 0,
+      aiRequestPackQuantity: input.aiRequestPackQuantity ?? 0,
       billingPeriod: input.billingPeriod,
       provider: authority.provider,
       currency: input.baseCurrency as 'RUB' | 'USD',
@@ -173,10 +177,19 @@ export class RevenueControlPaymentService {
         `Checkout ${checkout.id} cannot start provider payment from ${checkout.status}`,
       )
 
-    const description =
-      input.billingPeriod === 'YEAR'
-        ? `AERA ${input.planCode} · 12 months`
-        : `AERA ${input.planCode}`
+    const addons = [
+      checkout.integrationSlotQuantity > 0 ? `+${checkout.integrationSlotQuantity} CRM` : null,
+      checkout.aiRequestPackQuantity > 0
+        ? `+${checkout.aiRequestPackQuantity * AI_REQUEST_PACK_SIZE} AI`
+        : null,
+    ].filter(Boolean)
+    const description = [
+      `AERA ${input.planCode}`,
+      ...addons,
+      input.billingPeriod === 'YEAR' ? '· 12 months' : null,
+    ]
+      .filter(Boolean)
+      .join(' ')
 
     if (authority.provider === 'TBANK') {
       const provider = this.options.tbank
@@ -519,6 +532,7 @@ function paymentError(error: unknown): never {
     if (
       error.code === 'PLAN_PRICE_UNAVAILABLE' ||
       error.code === 'SLOT_PRICE_UNAVAILABLE' ||
+      error.code === 'AI_PACK_PRICE_UNAVAILABLE' ||
       error.code === 'CHECKOUT_IDEMPOTENCY_CONFLICT' ||
       error.code === 'CHECKOUT_ALREADY_OPEN' ||
       error.code === 'SUBSCRIPTION_ALREADY_PAID'
@@ -570,8 +584,19 @@ export function registerRevenueControlPaymentRoutes(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         integrationSlotQuantity: 'OUT_OF_RANGE',
       })
-    if (aiRequestPackQuantity !== 0)
-      throw new HttpError(400, 'AI_PACK_NOT_SELLABLE', 'errors.billing.aiPackNotSellable')
+    if (!isAddonQuantity(aiRequestPackQuantity))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        aiRequestPackQuantity: 'OUT_OF_RANGE',
+      })
+    if (
+      !addonsWithinPlan(planCode as PlanCode, {
+        crm: integrationSlotQuantity,
+        aiRequestPacks: aiRequestPackQuantity,
+      })
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        addons: 'ABOVE_PLAN_LIMIT',
+      })
     const idempotencyKey = c.req.header('x-aera-idempotency-key')?.trim()
     if (!idempotencyKey || idempotencyKey.length > 128)
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
@@ -585,6 +610,7 @@ export function registerRevenueControlPaymentRoutes(
           baseCurrency: workspace.baseCurrency,
           planCode: planCode as PlanCode,
           integrationSlotQuantity,
+          aiRequestPackQuantity,
           billingPeriod,
           idempotencyKey,
           ...(customerEmail ? { customerEmail } : {}),

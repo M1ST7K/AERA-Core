@@ -126,6 +126,8 @@ describe('billing authority persistence', () => {
     ])
     expect(addonPrices(await db.select().from(aiRequestPackPrices))).toEqual([
       ['RUB', 'MONTH', 34_900],
+      ['RUB', 'MONTH', 99_000],
+      ['RUB', 'YEAR', 1_069_200],
       ['RUB', 'YEAR', 376_900],
     ])
 
