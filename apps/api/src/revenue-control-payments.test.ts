@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   RevenueControlCheckoutUnavailableError,
   RevenueControlPaymentService,
+  RevenueControlWebhookError,
   type RevenueControlPaymentStore,
 } from './revenue-control-payments'
 
@@ -373,7 +374,9 @@ describe('RevenueControlPaymentService', () => {
       now: () => NOW,
     })
 
-    await expect(service.handleTBankWebhook('{"Token":"bad"}')).rejects.toThrow(/token/)
+    await expect(service.handleTBankWebhook('{"Token":"bad"}')).rejects.toBeInstanceOf(
+      RevenueControlWebhookError,
+    )
     expect(store.journalWebhook).not.toHaveBeenCalled()
     expect(store.applyVerifiedProviderPayment).not.toHaveBeenCalled()
   })
