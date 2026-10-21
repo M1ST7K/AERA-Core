@@ -171,7 +171,8 @@ write_runtime_env 'YANDEX_METRICA_CLIENT_ID=ym-id' 'YANDEX_METRICA_CLIENT_SECRET
   'YANDEX_METRICA_REDIRECT_URI=https://aera.test/api/connect/callback/yandex_metrica' \
   'GOOGLE_ADS_CLIENT_ID=ga-ads-id' 'GOOGLE_ADS_CLIENT_SECRET=ga-ads-secret' \
   'GOOGLE_ADS_REDIRECT_URI=https://aera.test/api/connect/callback/google-ads' \
-  'GOOGLE_ADS_DEVELOPER_TOKEN=dev-token' 'UNRELATED_SECRET=never-copied'
+  'GOOGLE_ADS_DEVELOPER_TOKEN=dev-token' 'UNRELATED_SECRET=never-copied' \
+  'HUBSPOT_CLIENT_ID=' 'HUBSPOT_CLIENT_SECRET=' 'HUBSPOT_REDIRECT_URI='
 : >"$LOG"
 : >"$CAPTURE"
 oauth="$(run_runtime_deploy 2>&1)" || {
@@ -187,6 +188,7 @@ for key in YANDEX_METRICA_CLIENT_ID YANDEX_METRICA_CLIENT_SECRET YANDEX_METRICA_
   grep -q "^${key}=" "$CAPTURE" || fail "$key did not reach the services"
 done
 grep -q '^UNRELATED_SECRET=' "$CAPTURE" && fail "an unlisted runtime key reached the services"
+grep -q '^HUBSPOT_' "$CAPTURE" && fail "a blank placeholder client reached the services"
 
 expect_runtime_rejection() {
   local expected="$1"
@@ -204,6 +206,11 @@ expect_runtime_rejection() {
 }
 expect_runtime_rejection 'must set AMOCRM_CLIENT_ID, AMOCRM_CLIENT_SECRET and AMOCRM_REDIRECT_URI together' \
   'AMOCRM_CLIENT_ID=amo-id' 'AMOCRM_CLIENT_SECRET=amo-secret'
+expect_runtime_rejection 'must set AMOCRM_CLIENT_ID, AMOCRM_CLIENT_SECRET and AMOCRM_REDIRECT_URI together' \
+  'AMOCRM_CLIENT_ID=amo-id' 'AMOCRM_CLIENT_SECRET=amo-secret' 'AMOCRM_REDIRECT_URI= '
+expect_runtime_rejection 'exactly one GOOGLE_ADS_DEVELOPER_TOKEN' \
+  'GOOGLE_ADS_CLIENT_ID=i' 'GOOGLE_ADS_CLIENT_SECRET=s' 'GOOGLE_ADS_REDIRECT_URI=https://aera.test/cb' \
+  'GOOGLE_ADS_DEVELOPER_TOKEN='
 expect_runtime_rejection 'at most one VK_ADS_CLIENT_ID' \
   'VK_ADS_CLIENT_ID=a' 'VK_ADS_CLIENT_ID=b' 'VK_ADS_CLIENT_SECRET=s' 'VK_ADS_REDIRECT_URI=https://aera.test/cb'
 expect_runtime_rejection 'exactly one GOOGLE_ADS_DEVELOPER_TOKEN' \

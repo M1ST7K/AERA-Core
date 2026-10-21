@@ -6,6 +6,7 @@ import {
   fetchAmoAccount,
   fetchAmoPipelines,
   fetchTransport,
+  isKommoZone,
   parseAmoReferer,
 } from '@aera/connector-amocrm'
 import {
@@ -91,7 +92,7 @@ const MAX_PENDING_GOOGLE_ANALYTICS_DISCOVERIES = 1_000
 /** The catalog preset whose template an OAuth-connected Bitrix24 portal runs on. */
 const BITRIX24_PRESET = 'bitrix24'
 /** Providers with their own consent and exchange; every other one uses the generic flow. */
-const SPECIAL: ReadonlySet<OAuthProviderId> = new Set(['amocrm', 'bitrix24'])
+const SPECIAL: ReadonlySet<OAuthProviderId> = new Set(['amocrm', 'kommo', 'bitrix24'])
 
 /** The catalog preset an OAuth provider connects (ids are equal by contract), on `oauth2`. */
 function oauthPreset(provider: OAuthProviderId): ApiPreset | undefined {
@@ -500,8 +501,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       deps.oauth.stateSecret,
     )
     const authorizeUrl =
-      provider === 'amocrm'
-        ? amoAuthorizeUrl(client.clientId, state)
+      provider === 'amocrm' || provider === 'kommo'
+        ? amoAuthorizeUrl(client.clientId, state, provider === 'kommo')
         : provider === 'bitrix24'
           ? bitrixAuthorizeUrl(portal!, client.clientId, state)
           : genericAuthorizeUrl(provider, client, state, authorizeScope)
@@ -649,8 +650,16 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
 
     const activated =
-      provider === 'amocrm'
-        ? await completeAmo(repo, deps, client, code, bodyString(body, 'referer', 255), userId)
+      provider === 'amocrm' || provider === 'kommo'
+        ? await completeAmo(
+            repo,
+            deps,
+            provider,
+            client,
+            code,
+            bodyString(body, 'referer', 255),
+            userId,
+          )
         : provider === 'bitrix24'
           ? await completeBitrix(
               repo,
@@ -846,15 +855,10 @@ async function completeGeneric(
     ...oauthCredentials(exchange.tokens),
     ...(preset.oauth?.tokenEndpoint ? { [OAUTH_FIELDS.tokenUrl]: exchange.tokenUrl } : {}),
   }
-  return activateGenericPreset(
-    repo,
-    deps,
-    provider,
-    credentials,
-    state.vals ?? {},
-    actorId,
-    { ...callbackValues, ...exchange.values },
-  )
+  return activateGenericPreset(repo, deps, provider, credentials, state.vals ?? {}, actorId, {
+    ...callbackValues,
+    ...exchange.values,
+  })
 }
 
 function bitrixAuthorizeUrl(portal: string, clientId: string, state: string): string {
@@ -867,14 +871,16 @@ function bitrixAuthorizeUrl(portal: string, clientId: string, state: string): st
 async function completeAmo(
   repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
   deps: OAuthRouteDeps,
+  provider: 'amocrm' | 'kommo',
   client: OAuthClientConfig,
   code: string,
   referer: string | undefined,
   actorId: string,
 ): Promise<ActivatedSourceDto> {
-  // SSRF guard: the code is exchanged only at `{subdomain}.{fixed amoCRM zone}`.
+  // SSRF guard: the code is exchanged only at `{subdomain}.{fixed amoCRM zone}`, and only at
+  // a zone of the application that issued it (a Kommo code never goes to amoCRM, or back).
   const account = parseAmoReferer(referer)
-  if (!account.ok)
+  if (!account.ok || isKommoZone(account.zone) !== (provider === 'kommo'))
     throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { referer: 'INVALID' })
   const transport = deps.amoTransport ?? fetchTransport
   let tokens: OAuthTokens
@@ -891,7 +897,7 @@ async function completeAmo(
   ]).catch(sourceError)
   return createAmoSource(
     repo,
-    { ...deps, ...(deps.oauth?.clients.amocrm ? { amoOAuth: deps.oauth.clients.amocrm } : {}) },
+    { ...deps, amoOAuth: client },
     { account, details, pipelines, credentials, body: {}, actorId },
   )
 }

@@ -91,6 +91,7 @@ prepare_runtime_env() {
   # on a partial set, so a half-configured provider fails here before any Docker mutation.
   local oauth_prefixes=(
     AMOCRM
+    KOMMO
     BITRIX24
     YANDEX_DIRECT
     YANDEX_METRICA
@@ -118,11 +119,13 @@ prepare_runtime_env() {
     [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"
     payment_count="$(( payment_count + count ))"
   done
+  # Core trims values and treats a blank one as unset, so only non-blank assignments count.
   for prefix in "${oauth_prefixes[@]}"; do
     present=0
     for suffix in CLIENT_ID CLIENT_SECRET REDIRECT_URI; do
       count="$(grep -c "^${prefix}_${suffix}=" "$RUNTIME_ENV_FILE" || true)"
       [[ "$count" -le 1 ]] || fail "runtime env may contain at most one ${prefix}_${suffix}"
+      count="$(grep -c "^${prefix}_${suffix}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" || true)"
       present="$(( present + count ))"
     done
     [[ "$present" == "0" ]] && continue
@@ -133,6 +136,8 @@ prepare_runtime_env() {
   done
   # Every Google Ads API call carries the developer token; Core requires it with the client.
   count="$(grep -c '^GOOGLE_ADS_DEVELOPER_TOKEN=' "$RUNTIME_ENV_FILE" || true)"
+  [[ "$count" -le 1 ]] || fail "runtime env may contain at most one GOOGLE_ADS_DEVELOPER_TOKEN"
+  count="$(grep -c '^GOOGLE_ADS_DEVELOPER_TOKEN=.*[^[:space:]]' "$RUNTIME_ENV_FILE" || true)"
   if [[ " ${oauth_names[*]} " == *" GOOGLE_ADS "* ]]; then
     [[ "$count" == "1" ]] || fail "runtime env must contain exactly one GOOGLE_ADS_DEVELOPER_TOKEN"
     oauth_keys+=(GOOGLE_ADS_DEVELOPER_TOKEN)

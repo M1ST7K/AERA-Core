@@ -38,6 +38,11 @@ const OAUTH: OAuthRuntimeConfig = {
       clientSecret: 'amo-secret',
       redirectUri: 'https://aera-platform.ru/api/connect/callback/amocrm',
     },
+    kommo: {
+      clientId: 'kommo-client',
+      clientSecret: 'kommo-secret',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/kommo',
+    },
     bitrix24: {
       clientId: 'bx-client',
       clientSecret: 'bx-secret',
@@ -408,6 +413,7 @@ describe('api: oauth connect without configuration', () => {
     const providers = await call<OAuthProvidersDto>(owner, 'GET', '/oauth/providers')
     expect(providers.body.providers.map((p) => [p.id, p.configured, p.needsPortal])).toEqual([
       ['amocrm', false, false],
+      ['kommo', false, false],
       ['bitrix24', false, true],
       ['yandex-direct', false, false],
       ['vk-ads', false, false],
@@ -435,6 +441,7 @@ describe('api: oauth connect', () => {
     const { api, call, owner } = await setup(OAUTH)
     const res = await call<OAuthProvidersDto>(owner, 'GET', '/oauth/providers')
     expect(res.body.providers.map((p) => p.configured)).toEqual([
+      true,
       true,
       true,
       true,
@@ -492,6 +499,56 @@ describe('api: oauth connect', () => {
     const replay = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/amocrm/complete', body)
     expect(replay.status).toBe(400)
     expect(replay.body.error.code).toBe('OAUTH_STATE_INVALID')
+  })
+
+  it('connects a Kommo account with the Kommo application only', async () => {
+    const { call, owner, workspaceId } = await setup(OAUTH)
+    const begin = async (provider: 'amocrm' | 'kommo') =>
+      (
+        await call<OAuthStartDto>(
+          owner,
+          'POST',
+          `/workspaces/${workspaceId}/sources/oauth/${provider}/start`,
+          {},
+        )
+      ).body
+    const start = await begin('kommo')
+    const url = new URL(start.authorizeUrl)
+    expect(url.origin + url.pathname).toBe('https://www.kommo.com/oauth')
+    expect(url.searchParams.get('client_id')).toBe('kommo-client')
+    expect(JSON.stringify(start)).not.toContain('kommo-secret')
+
+    // A Kommo code is never sent to an amoCRM host, nor an amoCRM code to Kommo.
+    const wrongZone = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/kommo/complete', {
+      code: 'kommo-code',
+      state: stateOf(start.authorizeUrl),
+      nonce: start.nonce,
+      referer: 'demo.amocrm.ru',
+    })
+    expect(wrongZone.status).toBe(422)
+    const amoStart = await begin('amocrm')
+    const amoToKommo = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/amocrm/complete', {
+      code: 'amo-code',
+      state: stateOf(amoStart.authorizeUrl),
+      nonce: amoStart.nonce,
+      referer: 'demo.kommo.com',
+    })
+    expect(amoToKommo.status).toBe(422)
+
+    const again = await begin('kommo')
+    amo.codes.add('kommo-code')
+    const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/kommo/complete', {
+      code: 'kommo-code',
+      state: stateOf(again.authorizeUrl),
+      nonce: again.nonce,
+      referer: 'demo.kommo.com',
+    })
+    expect(done.status).toBe(201)
+    expect(done.body.source).toMatchObject({ providerKey: 'amocrm' })
+    expect(amo.tokenRequests.at(-1)).toMatchObject({
+      client_id: 'kommo-client',
+      grant_type: 'authorization_code',
+    })
   })
 
   it('rejects a foreign nonce, another user, a wrong provider and an SSRF referer', async () => {
@@ -704,6 +761,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const res = await call<OAuthProvidersDto>(owner, 'GET', '/oauth/providers')
     expect(res.body.providers).toEqual([
       { id: 'amocrm', configured: true, needsPortal: false, fields: [] },
+      { id: 'kommo', configured: true, needsPortal: false, fields: [] },
       { id: 'bitrix24', configured: true, needsPortal: true, fields: [] },
       {
         id: 'yandex-direct',

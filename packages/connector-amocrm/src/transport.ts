@@ -156,13 +156,15 @@ export function createAmoClient(options: {
 }
 
 const AMO_AUTHORIZE_URL = 'https://www.amocrm.ru/oauth'
+// developers.kommo.com/docs/oauth-20: the same flow on Kommo's own consent page.
+const KOMMO_AUTHORIZE_URL = 'https://www.kommo.com/oauth'
 
 /**
  * The consent page. `redirect_uri` is fixed in the integration settings, so it is not sent;
  * with `mode=post_message` the redirect happens in the window that opened the page.
  */
-export function amoAuthorizeUrl(clientId: string, state: string): string {
-  const url = new URL(AMO_AUTHORIZE_URL)
+export function amoAuthorizeUrl(clientId: string, state: string, kommo = false): string {
+  const url = new URL(kommo ? KOMMO_AUTHORIZE_URL : AMO_AUTHORIZE_URL)
   url.searchParams.set('client_id', clientId)
   url.searchParams.set('state', state)
   url.searchParams.set('mode', 'post_message')

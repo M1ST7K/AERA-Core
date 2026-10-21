@@ -5,7 +5,14 @@ import {
   type ConnectorContext,
 } from '@aera/connector-sdk'
 import { describe, expect, it } from 'vitest'
-import { inspectToken, parseAmoAddress, parseAmoConfig, parseAmoReferer } from './config'
+import {
+  amoOAuthClientId,
+  inspectToken,
+  isKommoZone,
+  parseAmoAddress,
+  parseAmoConfig,
+  parseAmoReferer,
+} from './config'
 import {
   amoClientFor,
   createAmoConnector,
@@ -302,6 +309,18 @@ describe('amoCRM OAuth', () => {
       state: 's.t',
       mode: 'post_message',
     })
+    const kommo = new URL(amoAuthorizeUrl('kommo-client', 's.t', true))
+    expect(kommo.origin + kommo.pathname).toBe('https://www.kommo.com/oauth')
+    expect(kommo.searchParams.get('client_id')).toBe('kommo-client')
+  })
+
+  it('authorizes only kommo.com accounts with the Kommo application', () => {
+    expect(isKommoZone('kommo.com')).toBe(true)
+    expect(isKommoZone('amocrm.ru')).toBe(false)
+    expect(isKommoZone('amocrm.com')).toBe(false)
+    expect(amoOAuthClientId({ zone: 'kommo.com' })).toBe('kommo')
+    expect(amoOAuthClientId({ zone: 'amocrm.ru' })).toBe('amocrm')
+    expect(amoOAuthClientId({})).toBe('amocrm')
   })
 
   it('exchanges the code at the account host and rejects a reused code', async () => {
