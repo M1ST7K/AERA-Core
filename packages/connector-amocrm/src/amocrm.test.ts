@@ -6,6 +6,7 @@ import {
 } from '@aera/connector-sdk'
 import { describe, expect, it } from 'vitest'
 import {
+  amoOAuthClientId,
   inspectToken,
   isKommoZone,
   parseAmoAddress,
@@ -317,6 +318,9 @@ describe('amoCRM OAuth', () => {
     expect(isKommoZone('kommo.com')).toBe(true)
     expect(isKommoZone('amocrm.ru')).toBe(false)
     expect(isKommoZone('amocrm.com')).toBe(false)
+    expect(amoOAuthClientId({ zone: 'kommo.com' })).toBe('kommo')
+    expect(amoOAuthClientId({ zone: 'amocrm.ru' })).toBe('amocrm')
+    expect(amoOAuthClientId({})).toBe('amocrm')
   })
 
   it('exchanges the code at the account host and rejects a reused code', async () => {

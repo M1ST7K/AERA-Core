@@ -29,6 +29,12 @@ export function isKommoZone(zone: AmoZone): boolean {
   return zone === 'kommo.com'
 }
 
+/** The server OAuth application that refreshes a stored connection of this connector. */
+export function amoOAuthClientId(stored: Readonly<Record<string, unknown>>): 'amocrm' | 'kommo' {
+  const zone = stored['zone']
+  return isAmoZone(zone) && isKommoZone(zone) ? 'kommo' : AMOCRM_CONNECTOR_KEY
+}
+
 export function isAmoZone(value: unknown): value is AmoZone {
   return typeof value === 'string' && (AMOCRM_ZONES as readonly string[]).includes(value)
 }

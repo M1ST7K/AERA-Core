@@ -1,9 +1,8 @@
 import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
 import {
   AMOCRM_CONNECTOR_KEY,
+  amoOAuthClientId,
   createAmoConnectorFromConfig,
-  isAmoZone,
-  isKommoZone,
   type AmoTransport,
 } from '@aera/connector-amocrm'
 import {
@@ -97,15 +96,13 @@ export function createBuiltinConnectorRegistry(
       ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
     })
   })
-  registry.register(AMOCRM_CONNECTOR_KEY, (connection) => {
-    const zone = connection.config?.['zone']
-    const client = isAmoZone(zone) && isKommoZone(zone) ? 'kommo' : AMOCRM_CONNECTOR_KEY
-    return createAmoConnectorFromConfig(
+  registry.register(AMOCRM_CONNECTOR_KEY, (connection) =>
+    createAmoConnectorFromConfig(
       connection.config ?? {},
       options.amoTransport,
-      options.oauthClients?.[client],
-    )
-  })
+      options.oauthClients?.[amoOAuthClientId(connection.config ?? {})],
+    ),
+  )
   registry.register(GENERIC_WEBHOOK_KEY, (connection) =>
     createGenericWebhookConnector({
       entityTypes: GENERIC_ENTITY_TYPES.filter(

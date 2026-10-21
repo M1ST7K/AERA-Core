@@ -745,12 +745,14 @@ const kommo: ApiPreset = {
       'token',
       L('Долгосрочный токен', 'Long-lived token'),
       L(
-        'Settings → Integrations → Create integration (private) → Keys and scopes → Long-lived token.',
-        'Settings → Integrations → Create integration (private) → Keys and scopes → Long-lived token.',
+        'Settings → Integrations → Create integration (private) → Keys and scopes → Long-lived token. Проще — кнопка «Подключить через Kommo», когда она доступна.',
+        'Settings → Integrations → Create integration (private) → Keys and scopes → Long-lived token. Simpler: the “Connect with Kommo” button when available.',
       ),
     ),
     currencyField('USD'),
   ],
+  // The consent and token exchange run on the amoCRM connector (see the API's Kommo route).
+  oauth: { client: 'kommo' },
   build: (v) => {
     const list = (key: string, entityType: string, path: string, root: string, extra = {}) => ({
       key,
