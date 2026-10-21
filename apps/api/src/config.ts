@@ -117,6 +117,17 @@ function telegramConfig(env: Env, production: boolean): TelegramRuntimeConfig | 
   const bootstrap = env['TELEGRAM_ADMIN_BOOTSTRAP_CODE']?.trim()
   if (bootstrap && bootstrap.length < 16)
     throw new ConfigError('TELEGRAM_ADMIN_BOOTSTRAP_CODE must be at least 16 characters')
+  const cabinetUrl = env['TELEGRAM_CABINET_URL']?.trim()
+  if (cabinetUrl) {
+    let cabinet: URL
+    try {
+      cabinet = new URL(cabinetUrl)
+    } catch {
+      throw new ConfigError('TELEGRAM_CABINET_URL must be an absolute URL')
+    }
+    if ((production && cabinet.protocol !== 'https:') || cabinet.origin !== cabinetUrl)
+      throw new ConfigError('TELEGRAM_CABINET_URL must be an exact HTTPS origin in production')
+  }
   const updateMode = env['TELEGRAM_UPDATE_MODE']?.trim() || 'webhook'
   if (updateMode !== 'webhook' && updateMode !== 'polling')
     throw new ConfigError('TELEGRAM_UPDATE_MODE must be "webhook" or "polling"')
@@ -126,6 +137,7 @@ function telegramConfig(env: Env, production: boolean): TelegramRuntimeConfig | 
     publicBaseUrl,
     webhookSecret,
     adminUserIds,
+    ...(cabinetUrl ? { cabinetUrl } : {}),
     ...(bootstrap ? { adminBootstrapCode: bootstrap } : {}),
   }
 }

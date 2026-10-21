@@ -7,6 +7,7 @@ import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { connectionDto, latestJobs } from './present'
 import type { ApiApp } from './app'
+import { bearer } from './http'
 import { isChangesButton, isSummaryButton, persistentMenu } from './telegram-experience'
 import { telegramMiniAppHtml, telegramWebAppSdk } from './telegram-miniapp'
 import {
@@ -39,6 +40,11 @@ export type TelegramRuntimeConfig = {
   /** `webhook` (default) or `polling` for hosts Telegram cannot reach. */
   updateMode?: 'webhook' | 'polling'
   publicBaseUrl: string
+  /**
+   * Website origin whose cabinet the Mini App opens, so Telegram shows the same cabinet as the
+   * site. Unset keeps the built-in Mini App page.
+   */
+  cabinetUrl?: string
   webhookSecret: string
   adminBootstrapCode?: string
   adminUserIds: readonly string[]
@@ -163,6 +169,8 @@ export type ValidatedTelegramInit = {
 
 const APP_PATH = '/v1/telegram/app'
 const MAX_INIT_AGE_SECONDS = 6 * 60 * 60
+/** Launch data traded for a cabinet session must come from a recent app launch. */
+const SESSION_INIT_MAX_AGE_SECONDS = 60 * 60
 
 function safeEqualHex(expectedHex: string, actualHex: string): boolean {
   if (!/^[a-f0-9]{64}$/i.test(expectedHex) || !/^[a-f0-9]{64}$/i.test(actualHex)) return false
@@ -381,6 +389,25 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     return { init, ...resolved, admin: isAdmin(String(init.user.id), resolved.account) }
   }
 
+  const linkAccount = async (init: ValidatedTelegramInit, userId: string, workspaceId: string) => {
+    // A re-link keeps the language the user chose; a first link follows Telegram's language.
+    const previous = await options.telegramStore.getAccount(String(init.user.id))
+    await options.telegramStore.upsertAccount({
+      telegramUserId: String(init.user.id),
+      workspaceId,
+      userId,
+      username: init.user.username ?? null,
+      firstName: init.user.first_name,
+      lastName: init.user.last_name ?? null,
+      notificationsEnabled: true,
+      digestEnabled: true,
+      criticalAlertsEnabled: true,
+      language: previous?.language ?? languageFromCode(init.user.language_code),
+      isPlatformAdmin: configuredAdmins.has(String(init.user.id)),
+      lastSeenAt: now().toISOString(),
+    })
+  }
+
   /** Each admin gets the alert in their own language; admins without an account get Russian. */
   const sendAdminAlert = async (text: (lang: Lang) => string) => {
     const accounts = await options.telegramStore.listAccounts()
@@ -403,7 +430,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
   )
 
   app.get('/telegram/app', (c) =>
-    c.html(telegramMiniAppHtml(), 200, {
+    c.html(telegramMiniAppHtml(options.config.cabinetUrl), 200, {
       'cache-control': 'no-store',
       'content-security-policy':
         "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'self'",
@@ -485,23 +512,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           ? memberships.find((item) => item.workspaceId === body.workspaceId)
           : memberships[0]
         if (!membership) return c.json({ error: 'WORKSPACE_NOT_FOUND' }, 404)
-        const at = now().toISOString()
-        // A re-link keeps the language the user chose; a first link follows Telegram's language.
-        const previous = await options.telegramStore.getAccount(String(init.user.id))
-        await options.telegramStore.upsertAccount({
-          telegramUserId: String(init.user.id),
-          workspaceId: membership.workspaceId,
-          userId: user.id,
-          username: init.user.username ?? null,
-          firstName: init.user.first_name,
-          lastName: init.user.last_name ?? null,
-          notificationsEnabled: true,
-          digestEnabled: true,
-          criticalAlertsEnabled: true,
-          language: previous?.language ?? languageFromCode(init.user.language_code),
-          isPlatformAdmin: configuredAdmins.has(String(init.user.id)),
-          lastSeenAt: at,
-        })
+        await linkAccount(init, user.id, membership.workspaceId)
         return c.json({ ok: true })
       } finally {
         await options.auth.logout({
@@ -511,6 +522,52 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       }
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'LINK_FAILED' }, 401)
+    }
+  })
+
+  /**
+   * The cabinet opened inside Telegram trades the signed launch data of an already linked
+   * account for a regular session, so a linked user is not asked for the password again. The
+   * account was linked with the password (and second factor), and the launch data must be fresh.
+   */
+  app.post('/telegram/api/session', async (c) => {
+    try {
+      const init = initFromHeader(c.req.header('x-telegram-init-data'))
+      if (now().getTime() / 1000 - init.authDate > SESSION_INIT_MAX_AGE_SECONDS)
+        return c.json({ error: 'TELEGRAM_INIT_EXPIRED' }, 401)
+      const resolved = await resolveAccount(String(init.user.id))
+      if (!resolved) return c.json({ error: 'TELEGRAM_NOT_LINKED' }, 404)
+      const user = await options.auth.store.getUser(resolved.account.userId)
+      if (!user) return c.json({ error: 'TELEGRAM_NOT_LINKED' }, 404)
+      const session = await options.auth.issueSession(user.id, 'telegram-cabinet')
+      return c.json({
+        accessToken: session.accessToken,
+        accessExpiresAt: session.accessExpiresAt,
+        refreshToken: session.refreshToken,
+        refreshExpiresAt: session.refreshExpiresAt,
+        user: { id: user.id, email: user.email, displayName: user.displayName },
+      })
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'TELEGRAM_ERROR' }, 401)
+    }
+  })
+
+  /**
+   * A user signed in to the cabinet inside Telegram links this Telegram account, so the bot
+   * sends them summaries. An account already linked to the same user is left as it is.
+   */
+  app.post('/telegram/api/link-session', async (c) => {
+    try {
+      const init = initFromHeader(c.req.header('x-telegram-init-data'))
+      const { userId } = await options.auth.resolveAccess(bearer(c.req.header('authorization')))
+      const current = await options.telegramStore.getAccount(String(init.user.id))
+      if (current?.userId === userId) return c.json({ ok: true, linked: 'existing' })
+      const membership = (await activeMembershipsForUser(userId))[0]
+      if (!membership) return c.json({ error: 'WORKSPACE_NOT_FOUND' }, 404)
+      await linkAccount(init, userId, membership.workspaceId)
+      return c.json({ ok: true, linked: 'new' })
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'TELEGRAM_ERROR' }, 401)
     }
   })
 
