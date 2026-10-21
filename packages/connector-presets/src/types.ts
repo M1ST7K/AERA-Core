@@ -130,6 +130,11 @@ export type OAuthPresetConfig = {
    * segment to the server-configured token URL, e.g. Ecwid's `/api/oauth/token/{store_id}`.
    */
   tokenPathValue?: string
+  /**
+   * A second call at the same token URL that trades the code-exchanged token for a longer-lived
+   * one (Meta `grant_type=fb_exchange_token`), with the client credentials and `tokenParam`.
+   */
+  tokenUpgrade?: { grantType: string; tokenParam: string }
   /** Paths inside the token response and values that must feed the REST preset. */
   tokenResponse?: {
     /** Defaults to `access_token`; dotted paths are supported. */

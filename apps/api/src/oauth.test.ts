@@ -73,6 +73,13 @@ const OAUTH: OAuthRuntimeConfig = {
       tokenRequest: 'form',
       clientAuth: 'basic',
     },
+    'meta-ads': {
+      clientId: 'fb-client',
+      clientSecret: 'fb-secret',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/meta-ads',
+      tokenUrl: 'https://graph.facebook.com/v25.0/oauth/access_token',
+      tokenRequest: 'query',
+    },
     ecwid: {
       clientId: 'ec-client',
       clientSecret: 'ec-secret',
@@ -113,6 +120,7 @@ function ads(request: SafeRequest): JsonResponse | null {
       'analyticsdata.googleapis.com',
       'my.ecwid.com',
       'app.ecwid.com',
+      'graph.facebook.com',
     ].includes(host)
   )
     return null
@@ -149,6 +157,21 @@ function ads(request: SafeRequest): JsonResponse | null {
       scope: 'read_store_profile read_orders read_customers',
       store_id: 1003,
     })
+  }
+  if (host === 'graph.facebook.com' && request.url.pathname === '/v25.0/oauth/access_token') {
+    // Code → short-lived token, then fb_exchange_token → ~60-day token; never a refresh token.
+    const q = request.url.searchParams
+    if (q.get('client_id') !== 'fb-client' || q.get('client_secret') !== 'fb-secret')
+      return reply(400, { error: { type: 'OAuthException' } })
+    if (q.get('grant_type') === 'fb_exchange_token' && q.get('fb_exchange_token') === 'fb-short')
+      return reply(200, { access_token: 'fb-long', token_type: 'bearer', expires_in: 5_183_944 })
+    if (q.get('code') === 'fb-code' && !q.has('grant_type'))
+      return reply(200, { access_token: 'fb-short', token_type: 'bearer', expires_in: 5_400 })
+    return reply(400, { error: { type: 'OAuthException' } })
+  }
+  if (host === 'graph.facebook.com') {
+    if (request.url.searchParams.get('access_token') !== 'fb-long') return reply(401, null)
+    return reply(200, { data: [], paging: {} })
   }
   if (host === 'app.ecwid.com') {
     if (request.headers['authorization'] !== 'Bearer ec-access') return reply(401, null)
@@ -454,6 +477,7 @@ describe('api: oauth connect without configuration', () => {
       ['zendesk_sell', false, false],
       ['keap', false, false],
       ['ecwid', false, false],
+      ['meta-ads', false, false],
       ['woocommerce', false, false],
     ])
     const start = await call<ApiErrorDto>(
@@ -484,6 +508,7 @@ describe('api: oauth connect', () => {
       true,
       false,
       false,
+      true,
       true,
       false,
     ])
@@ -827,6 +852,12 @@ describe('api: generic oauth providers (ADR-018)', () => {
       { id: 'keap', configured: false, needsPortal: false, fields: ['currency'] },
       // The store id comes back with consent, so only the currency is asked.
       { id: 'ecwid', configured: true, needsPortal: false, fields: ['currency'] },
+      {
+        id: 'meta-ads',
+        configured: true,
+        needsPortal: false,
+        fields: ['adAccountId', 'utmCampaign'],
+      },
       // No application: the store issues the key, so only its address is asked.
       { id: 'woocommerce', configured: false, needsPortal: false, fields: ['siteUrl'] },
     ])
@@ -1111,6 +1142,45 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(Object.keys(stored)).not.toContain('refreshToken')
     expect(Object.keys(stored)).not.toContain('expiresAt')
     expect(stored['accessToken']).toBe('ec-access')
+  })
+
+  it('connects Meta Ads by consent with a long-lived token and no refresh token', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/meta-ads/start`,
+      { values: { adAccountId: 'act_1234567890' } },
+    )
+    expect(start.status).toBe(200)
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.origin + url.pathname).toBe('https://www.facebook.com/v25.0/dialog/oauth')
+    expect(url.searchParams.get('scope')).toBe('ads_read')
+    expect(url.searchParams.get('client_id')).toBe('fb-client')
+    const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/meta-ads/complete', {
+      code: 'fb-code',
+      state: stateOf(start.body.authorizeUrl),
+      nonce: start.body.nonce,
+    })
+    expect(done.status).toBe(201)
+    expect(done.text).not.toMatch(/fb-short|fb-long|fb-secret/)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = await repo.getConnection(done.body.source.id)
+    expect(connection?.config?.['auth']).toEqual({
+      kind: 'oauth2',
+      client: 'meta-ads',
+      paramName: 'access_token',
+    })
+    const stored = await api.runtime.vault.get(repo, {
+      workspaceId,
+      connectionId: done.body.source.id,
+    })
+    // Only the upgraded token is kept; it expires in ~60 days and then needs a reconnect.
+    expect(stored['accessToken']).toBe('fb-long')
+    expect(Object.keys(stored)).not.toContain('refreshToken')
+    expect(Date.parse(stored['expiresAt']!) - clock).toBeGreaterThan(59 * 86_400_000)
+    const insights = adsRequests.find((r) => r.url.pathname === '/v25.0/act_1234567890/insights')
+    expect(insights?.url.searchParams.get('access_token')).toBe('fb-long')
   })
 
   it('refuses an unconfigured generic provider', async () => {

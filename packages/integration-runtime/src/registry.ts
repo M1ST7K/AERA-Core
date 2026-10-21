@@ -247,14 +247,24 @@ const OAUTH_PROVIDERS = {
     scope: 'full',
     needsPortal: false,
   },
-  // Ecwid app (docs.ecwid.com, "Get access token"): form POST to /api/oauth/token; the
-  // token does not expire and the response names the store (`store_id`).
+  // Ecwid app (docs.ecwid.com, "Native and external apps"): form POST to
+  // /api/oauth/token/{store_id} (the preset appends the store); the token does not expire.
   ecwid: {
     prefix: 'ECWID',
     authorizeUrl: 'https://my.ecwid.com/api/oauth/authorize',
     tokenUrl: 'https://my.ecwid.com/api/oauth/token',
     tokenRequest: 'form',
     scope: 'read_store_profile read_orders read_customers',
+    needsPortal: false,
+  },
+  // Meta (Facebook Login, manual flow): GET code exchange at the Graph API; the preset then
+  // trades the short-lived token for a ~60-day one (fb_exchange_token). No refresh token.
+  'meta-ads': {
+    prefix: 'META_ADS',
+    authorizeUrl: 'https://www.facebook.com/v25.0/dialog/oauth',
+    tokenUrl: 'https://graph.facebook.com/v25.0/oauth/access_token',
+    tokenRequest: 'query',
+    scope: 'ads_read',
     needsPortal: false,
   },
 } as const satisfies Record<string, OAuthProviderSpec>

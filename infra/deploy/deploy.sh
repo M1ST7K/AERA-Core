@@ -102,6 +102,7 @@ prepare_runtime_env() {
     ZENDESK_SELL
     KEAP
     ECWID
+    META_ADS
   )
   # WooCommerce one-click key needs no application, only both public URLs (API only).
   local woocommerce_keys=(WOOCOMMERCE_CALLBACK_URL WOOCOMMERCE_RETURN_URL)
