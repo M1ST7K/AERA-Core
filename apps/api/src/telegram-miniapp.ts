@@ -19,7 +19,22 @@ export function telegramWebAppSdk(): string {
   return sdk
 }
 
-export function telegramMiniAppHtml(): string {
+/** Cabinet page for each Mini App tab; the admin tab exists only in the built-in page. */
+const CABINET_PATHS: Record<string, string> = {
+  overview: '/account',
+  app: '/account',
+  insights: '/analytics',
+  sources: '/connect',
+  settings: '/account/notifications',
+  support: '/account/help',
+}
+
+/**
+ * With `cabinetUrl` the page hands over to the website cabinet, carrying Telegram's launch data
+ * in the hash so the cabinet can sign a linked user in. Telegram Web embeds Mini Apps in a frame
+ * the website does not allow, so there the built-in page stays.
+ */
+export function telegramMiniAppHtml(cabinetUrl?: string): string {
   return `<!doctype html>
 <html lang="ru">
 <head>
@@ -110,10 +125,13 @@ export function telegramMiniAppHtml(): string {
  function setLang(l){lang=l==='en'?'en':'ru';L=I18N[lang];document.documentElement.lang=lang}
  function launchParams(){var out={};try{var h=location.hash.slice(1);if(!h){var s=sessionStorage.getItem('__telegram__initParams');if(s){return JSON.parse(s)}}h.split('&').forEach(function(p){var i=p.indexOf('=');if(i>0){out[decodeURIComponent(p.slice(0,i))]=decodeURIComponent(p.slice(i+1))}})}catch(e){}return out} function fallbackWebApp(){var p=launchParams();if(!p.tgWebAppData)return null;var theme={};try{theme=JSON.parse(p.tgWebAppThemeParams||'{}')}catch(e){}var bg=theme.bg_color||'';var dark=false;if(/^#[0-9a-f]{6}$/i.test(bg)){var n=parseInt(bg.slice(1),16);dark=((n>>16)*299+((n>>8)&255)*587+(n&255)*114)/1000<128}var noop=function(){};return {initData:p.tgWebAppData,colorScheme:dark?'dark':'light',platform:p.tgWebAppPlatform||'unknown',ready:noop,expand:noop,onEvent:noop,setHeaderColor:noop,setBackgroundColor:noop,setBottomBarColor:noop,openLink:function(u){location.href=u},openTelegramLink:function(u){location.href=u},close:noop,showAlert:function(m,cb){alert(m);if(cb)cb()},showConfirm:function(m,cb){cb(confirm(m))}}} var tg=(window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.initData)?window.Telegram.WebApp:(fallbackWebApp()||(window.Telegram&&window.Telegram.WebApp));var root=document.getElementById('app');
  function initialLang(){try{var u=tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user;if(u&&u.language_code)return langOf(u.language_code);var raw=tg&&tg.initData?new URLSearchParams(tg.initData).get('user'):null;if(raw)return langOf(JSON.parse(raw).language_code)}catch(e){}return langOf(navigator.language)}
- setLang(initialLang());
+ setLang(initialLang());var redirected=false;
  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]})}
  function applyTheme(){var dark=tg&&tg.colorScheme==='dark';document.documentElement.setAttribute('data-theme',dark?'dark':'light');var bg=dark?'#0b0c10':'#f2eee6';try{tg.setHeaderColor(bg);tg.setBackgroundColor(bg);tg.setBottomBarColor(dark?'#14151b':'#fffaf1')}catch(e){}}
  if(!tg||!tg.initData){applyTheme();root.innerHTML='<div class="center"><div><div class="mark" style="margin:0 auto 16px">'+MARK+'</div><h1>'+t('openTg')+'</h1><p class="muted">'+t('openTgBody')+'</p></div></div>';return}
+ var CABINET=${JSON.stringify(cabinetUrl ?? '')};var CABINET_PATHS=${JSON.stringify(CABINET_PATHS)};
+ (function(){var tabName=new URLSearchParams(location.search).get('tab')||'overview';var path=CABINET_PATHS[tabName];if(!CABINET||!path||/^web/.test(String(tg.platform||'')))return;var hash=location.hash.indexOf('tgWebAppData=')>=0?location.hash:'#tgWebAppData='+encodeURIComponent(tg.initData)+'&tgWebAppVersion='+encodeURIComponent(tg.version||'')+'&tgWebAppPlatform='+encodeURIComponent(tg.platform||'');var prefix=initialLang()==='en'?'/en':'';redirected=true;location.replace(CABINET+prefix+path+hash)})();
+ if(redirected)return;
  tg.ready();tg.expand();applyTheme();try{tg.onEvent('themeChanged',applyTheme)}catch(e){}
  var headers={'x-telegram-init-data':tg.initData,'content-type':'application/json'};var state=null;
  var params=new URLSearchParams(location.search);var tab=params.get('tab')||'overview';if(tab==='app')tab='overview';var days=7;

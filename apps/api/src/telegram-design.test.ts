@@ -153,6 +153,66 @@ describe('Mini App shell', () => {
   })
 })
 
+describe('cabinet inside Telegram', () => {
+  it('trades fresh launch data of a linked account for a cabinet session', async () => {
+    const res = await api.app.request('/v1/telegram/api/session', {
+      method: 'POST',
+      headers: { 'x-telegram-init-data': initData() },
+    })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { accessToken: string; user: { email: string } }
+    expect(body.user.email).toBe('anna@design.example')
+    const me = await api.app.request('/v1/me', {
+      headers: { authorization: `Bearer ${body.accessToken}` },
+    })
+    expect(me.status).toBe(200)
+  })
+
+  it('refuses unlinked, forged and old launch data', async () => {
+    const session = (init: string) =>
+      api.app.request('/v1/telegram/api/session', {
+        method: 'POST',
+        headers: { 'x-telegram-init-data': init },
+      })
+    expect((await session(initData({ id: 9999 }))).status).toBe(404)
+    expect((await session(initData().replace('anna', 'eve'))).status).toBe(401)
+    const old = new URLSearchParams(initData())
+    old.set('auth_date', String(Math.floor(Date.now() / 1000) - 2 * 60 * 60))
+    expect((await session(old.toString())).status).toBe(401)
+  })
+
+  it('links the Telegram account of a user signed in to the cabinet', async () => {
+    const login = await api.app.request('/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'anna@design.example', password: 'design password 1' }),
+    })
+    const { accessToken } = (await login.json()) as { accessToken: string }
+    const link = (init: string, token = accessToken) =>
+      api.app.request('/v1/telegram/api/link-session', {
+        method: 'POST',
+        headers: { 'x-telegram-init-data': init, authorization: `Bearer ${token}` },
+      })
+    expect(await (await link(initData())).json()).toMatchObject({ linked: 'existing' })
+    expect(await (await link(initData({ id: 5151 }))).json()).toMatchObject({ linked: 'new' })
+    expect((await link(initData({ id: 5252 }), 'aat_wrong')).status).toBe(401)
+    const session = await api.app.request('/v1/telegram/api/session', {
+      method: 'POST',
+      headers: { 'x-telegram-init-data': initData({ id: 5151 }) },
+    })
+    expect(session.status).toBe(200)
+  })
+
+  it('hands the Mini App over to the website cabinet only when one is configured', async () => {
+    expect(await (await api.app.request('/v1/telegram/app')).text()).toContain('var CABINET=""')
+    const { telegramMiniAppHtml } = await import('./telegram-miniapp')
+    const html = telegramMiniAppHtml('https://aera.example')
+    expect(html).toContain('var CABINET="https://aera.example"')
+    expect(html).toContain('"insights":"/analytics"')
+    expect(html).not.toContain('"admin":"')
+  })
+})
+
 describe('Mini App state', () => {
   async function state(query = '') {
     const res = await api.app.request(`/v1/telegram/api/state${query}`, {
