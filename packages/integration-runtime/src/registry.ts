@@ -247,6 +247,16 @@ const OAUTH_PROVIDERS = {
     scope: 'full',
     needsPortal: false,
   },
+  // Ecwid app (docs.ecwid.com, "Get access token"): form POST to /api/oauth/token; the
+  // token does not expire and the response names the store (`store_id`).
+  ecwid: {
+    prefix: 'ECWID',
+    authorizeUrl: 'https://my.ecwid.com/api/oauth/authorize',
+    tokenUrl: 'https://my.ecwid.com/api/oauth/token',
+    tokenRequest: 'form',
+    scope: 'read_store_profile read_orders read_customers',
+    needsPortal: false,
+  },
 } as const satisfies Record<string, OAuthProviderSpec>
 
 export type OAuthProviderId = keyof typeof OAUTH_PROVIDERS

@@ -1188,12 +1188,21 @@ const ecwid: ApiPreset = {
       'token',
       L('Секретный токен', 'Secret token'),
       L(
-        'Панель → Приложения → Мои приложения → ваше приложение → Секретный токен (права read_orders, read_customers).',
-        'Control panel → Apps → My apps → your app → Secret token (read_orders, read_customers).',
+        'Панель → Приложения → Мои приложения → ваше приложение → Секретный токен (права read_orders, read_customers). Проще — кнопка «Подключить через Ecwid», когда она доступна.',
+        'Control panel → Apps → My apps → your app → Secret token (read_orders, read_customers). Simpler: the “Connect with Ecwid” button when available.',
       ),
     ),
     currencyField('USD'),
   ],
+  // The token never expires and comes with the store it opens, so no store ID is asked.
+  oauth: {
+    client: 'ecwid',
+    tokenResponse: {
+      refreshTokenPath: false,
+      expiresInPath: false,
+      values: { storeId: 'store_id' },
+    },
+  },
   build: (v) => {
     const orders = (key: string, entityType: string) => ({
       key,

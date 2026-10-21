@@ -100,11 +100,24 @@ function oauthPreset(provider: OAuthProviderId): ApiPreset | undefined {
   return preset?.method === 'api' && preset.oauth ? preset : undefined
 }
 
+/**
+ * Preset inputs the provider itself returns with consent (token response or callback, e.g. the
+ * Ecwid store id). They are never asked before consent; the returned value is used instead.
+ */
+function oauthContextKeys(preset: ApiPreset | undefined): Set<string> {
+  return new Set([
+    ...Object.keys(preset?.oauth?.tokenResponse?.values ?? {}),
+    ...Object.keys(preset?.oauth?.callback?.values ?? {}),
+  ])
+}
+
 /** Non-secret preset inputs the site sends as `values` to /start (generic providers only). */
 function oauthFields(provider: OAuthProviderId): string[] {
   if (SPECIAL.has(provider)) return []
-  return (oauthPreset(provider)?.fields ?? [])
-    .filter((field) => !field.secret)
+  const preset = oauthPreset(provider)
+  const fromProvider = oauthContextKeys(preset)
+  return (preset?.fields ?? [])
+    .filter((field) => !field.secret && !fromProvider.has(field.key))
     .filter((field) => provider !== GOOGLE_ANALYTICS_PROVIDER || field.key !== 'propertyId')
     .map((field) => field.key)
 }
@@ -456,10 +469,16 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       if (!preset || !spec.authorizeUrl || !hasTokenEndpoint)
         throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
       vals = startValues(provider, body['values'])
-      // GA4 property is discovered after Google consent; a placeholder validates the remaining
-      // preset values and preserves the current business-slot calculation before consent.
+      // GA4 property is discovered after Google consent, and values the provider returns with
+      // consent are not known yet; placeholders validate the remaining preset values and keep
+      // the business-slot calculation before consent.
+      const placeholders = Object.fromEntries(
+        [...oauthContextKeys(preset)].map((key) => [key, '1'] as const),
+      )
       const compileValues =
-        provider === GOOGLE_ANALYTICS_PROVIDER ? { ...vals, propertyId: '1' } : vals
+        provider === GOOGLE_ANALYTICS_PROVIDER
+          ? { ...vals, propertyId: '1' }
+          : { ...placeholders, ...vals }
       const compiled = (() => {
         try {
           return compileOAuthPreset(preset, compileValues)

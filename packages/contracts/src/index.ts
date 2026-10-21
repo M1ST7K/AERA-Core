@@ -584,6 +584,7 @@ export type OAuthProviderIdDto =
   | 'pipedrive'
   | 'zendesk_sell'
   | 'keap'
+  | 'ecwid'
 export type OAuthProvidersDto = {
   providers: Array<{
     id: OAuthProviderIdDto

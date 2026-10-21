@@ -73,6 +73,13 @@ const OAUTH: OAuthRuntimeConfig = {
       tokenRequest: 'form',
       clientAuth: 'basic',
     },
+    ecwid: {
+      clientId: 'ec-client',
+      clientSecret: 'ec-secret',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/ecwid',
+      tokenUrl: 'https://my.ecwid.com/api/oauth/token',
+      tokenRequest: 'form',
+    },
     'google-analytics': {
       clientId: 'ga-client',
       clientSecret: 'ga-secret',
@@ -104,6 +111,8 @@ function ads(request: SafeRequest): JsonResponse | null {
       'acme.pipedrive.com',
       'analyticsadmin.googleapis.com',
       'analyticsdata.googleapis.com',
+      'my.ecwid.com',
+      'app.ecwid.com',
     ].includes(host)
   )
     return null
@@ -124,6 +133,22 @@ function ads(request: SafeRequest): JsonResponse | null {
       expires_in: 3600,
       api_domain: 'https://acme.pipedrive.com',
     })
+  }
+  if (host === 'my.ecwid.com') {
+    // Ecwid answers with a non-expiring token and the store it opens.
+    const form = new URLSearchParams(request.body)
+    if (form.get('code') !== 'ec-code' || form.get('client_secret') !== 'ec-secret')
+      return reply(400, { error: 'invalid_grant' })
+    return reply(200, {
+      access_token: 'ec-access',
+      token_type: 'bearer',
+      scope: 'read_store_profile read_orders read_customers',
+      store_id: 1003,
+    })
+  }
+  if (host === 'app.ecwid.com') {
+    if (request.headers['authorization'] !== 'Bearer ec-access') return reply(401, null)
+    return reply(200, { total: 0, count: 0, offset: 0, limit: 100, items: [] })
   }
   if (host === 'acme.pipedrive.com') {
     if (request.headers['authorization'] !== 'Bearer pd-access') return reply(401, null)
@@ -424,6 +449,7 @@ describe('api: oauth connect without configuration', () => {
       ['pipedrive', false, false],
       ['zendesk_sell', false, false],
       ['keap', false, false],
+      ['ecwid', false, false],
     ])
     const start = await call<ApiErrorDto>(
       owner,
@@ -453,6 +479,7 @@ describe('api: oauth connect', () => {
       true,
       false,
       false,
+      true,
     ])
     expect((await api.app.request('/v1/oauth/providers')).status).toBe(401)
   })
@@ -792,6 +819,8 @@ describe('api: generic oauth providers (ADR-018)', () => {
       { id: 'pipedrive', configured: true, needsPortal: false, fields: ['company'] },
       { id: 'zendesk_sell', configured: false, needsPortal: false, fields: [] },
       { id: 'keap', configured: false, needsPortal: false, fields: ['currency'] },
+      // The store id comes back with consent, so only the currency is asked.
+      { id: 'ecwid', configured: true, needsPortal: false, fields: ['currency'] },
     ])
     for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9_-]{0,47}$/)
   })
@@ -1007,6 +1036,46 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const connection = await repo.getConnection(done.body.source.id)
     expect(connection?.config?.['auth']).toEqual({ kind: 'oauth2', client: 'pipedrive' })
     expect(connection?.config?.['baseUrl']).toBe('https://acme.pipedrive.com/api/v2')
+  })
+
+  it('connects an Ecwid store by consent without asking for its store id', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const refused = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/ecwid/start`,
+      { values: { storeId: '42', currency: 'USD' } },
+    )
+    expect(refused.status).toBe(422)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/ecwid/start`,
+      { values: { currency: 'USD' } },
+    )
+    expect(start.status).toBe(200)
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.origin + url.pathname).toBe('https://my.ecwid.com/api/oauth/authorize')
+    expect(url.searchParams.get('scope')).toBe('read_store_profile read_orders read_customers')
+    const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/ecwid/complete', {
+      code: 'ec-code',
+      state: stateOf(start.body.authorizeUrl),
+      nonce: start.body.nonce,
+    })
+    expect(done.status).toBe(201)
+    expect(done.text).not.toMatch(/ec-access|ec-secret/)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = await repo.getConnection(done.body.source.id)
+    expect(connection?.config?.['auth']).toEqual({ kind: 'oauth2', client: 'ecwid' })
+    expect(connection?.config?.['baseUrl']).toBe('https://app.ecwid.com/api/v3/1003')
+    const stored = await api.runtime.vault.get(repo, {
+      workspaceId,
+      connectionId: done.body.source.id,
+    })
+    // Nothing to refresh: no refresh token and no expiry are stored.
+    expect(Object.keys(stored)).not.toContain('refreshToken')
+    expect(Object.keys(stored)).not.toContain('expiresAt')
+    expect(stored['accessToken']).toBe('ec-access')
   })
 
   it('refuses an unconfigured generic provider', async () => {
