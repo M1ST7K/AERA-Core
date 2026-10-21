@@ -796,8 +796,26 @@ async function exchangeGenericTokens(
       timeoutMs: 15_000,
     })
     if (response.status !== 200) throw exchangeFailed()
+    let tokens = oauthTokensFromPresetResponse(oauth, response.body, deps.now())
+    const upgrade = oauth?.tokenUpgrade
+    if (upgrade) {
+      // Meta: the code yields a short-lived token; the same endpoint trades it for a ~60-day one.
+      const longer = new URL(tokenUrl)
+      longer.searchParams.set('grant_type', upgrade.grantType)
+      longer.searchParams.set('client_id', client.clientId)
+      longer.searchParams.set('client_secret', client.clientSecret)
+      longer.searchParams.set(upgrade.tokenParam, tokens.accessToken)
+      const upgraded = await (deps.restTransport ?? safeGetJson)({
+        url: longer,
+        headers: { accept: 'application/json' },
+        policy: deps.restEgress,
+        timeoutMs: 15_000,
+      })
+      if (upgraded.status !== 200) throw exchangeFailed()
+      tokens = oauthTokensFromPresetResponse(oauth, upgraded.body, deps.now())
+    }
     return {
-      tokens: oauthTokensFromPresetResponse(oauth, response.body, deps.now()),
+      tokens,
       values: oauthTokenResponseValues(oauth, response.body),
       tokenUrl,
     }

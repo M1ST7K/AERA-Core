@@ -1715,6 +1715,15 @@ const metaAds: ApiPreset = {
       ),
     ),
   ],
+  // Facebook Login with ads_read; the token is traded for a ~60-day one and has no refresh, so
+  // the customer reconnects when it expires.
+  oauth: {
+    client: 'meta-ads',
+    paramName: 'access_token',
+    tokenRequest: { grantTypeParam: false },
+    tokenUpgrade: { grantType: 'fb_exchange_token', tokenParam: 'fb_exchange_token' },
+    tokenResponse: { refreshTokenPath: false },
+  },
   build: (v) => ({
     baseUrl: 'https://graph.facebook.com/v25.0',
     auth: { kind: 'query_param', paramName: 'access_token' },
