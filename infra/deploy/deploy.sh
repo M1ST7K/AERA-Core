@@ -91,6 +91,7 @@ prepare_runtime_env() {
   # on a partial set, so a half-configured provider fails here before any Docker mutation.
   local oauth_prefixes=(
     AMOCRM
+    KOMMO
     BITRIX24
     YANDEX_DIRECT
     YANDEX_METRICA

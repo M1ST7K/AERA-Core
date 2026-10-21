@@ -21,6 +21,14 @@ export type AmoConfigResult =
 const SUBDOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const CURRENCY = /^[A-Z]{3}$/
 
+/**
+ * Kommo (the international amoCRM) runs its own integrations and consent page, so a kommo.com
+ * account is authorized by the Kommo OAuth application, every other zone by the amoCRM one.
+ */
+export function isKommoZone(zone: AmoZone): boolean {
+  return zone === 'kommo.com'
+}
+
 export function isAmoZone(value: unknown): value is AmoZone {
   return typeof value === 'string' && (AMOCRM_ZONES as readonly string[]).includes(value)
 }

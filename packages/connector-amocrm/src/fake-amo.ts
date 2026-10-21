@@ -81,9 +81,13 @@ export class FakeAmo {
     }
   }
 
-  private token(body: Record<string, string>): AmoResponse {
+  private token(host: string, body: Record<string, string>): AmoResponse {
     this.tokenRequests.push(body)
-    if (body['client_id'] !== 'amo-client' || body['client_secret'] !== 'amo-secret')
+    // Kommo accounts accept only the Kommo integration; amoCRM accounts only the amoCRM one.
+    const [id, secret] = host.endsWith('.kommo.com')
+      ? ['kommo-client', 'kommo-secret']
+      : ['amo-client', 'amo-secret']
+    if (body['client_id'] !== id || body['client_secret'] !== secret)
       return { status: 401, headers: {}, body: { hint: 'client' } }
     if (body['grant_type'] === 'authorization_code' && this.codes.delete(body['code'] ?? ''))
       return this.issueTokens()
@@ -100,7 +104,7 @@ export class FakeAmo {
     const parsed = new URL(url)
     this.requests.push(`${parsed.pathname}${parsed.search}`)
     if (method === 'POST' && parsed.pathname === '/oauth2/access_token')
-      return this.token(JSON.parse(body ?? '{}') as Record<string, string>)
+      return this.token(parsed.host, JSON.parse(body ?? '{}') as Record<string, string>)
     if (this.failNext === 'rate') {
       this.failNext = null
       return { status: 429, headers: { 'retry-after': '3' }, body: null }

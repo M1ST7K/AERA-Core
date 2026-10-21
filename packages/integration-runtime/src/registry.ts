@@ -2,6 +2,8 @@ import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
 import {
   AMOCRM_CONNECTOR_KEY,
   createAmoConnectorFromConfig,
+  isAmoZone,
+  isKommoZone,
   type AmoTransport,
 } from '@aera/connector-amocrm'
 import {
@@ -95,13 +97,15 @@ export function createBuiltinConnectorRegistry(
       ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
     })
   })
-  registry.register(AMOCRM_CONNECTOR_KEY, (connection) =>
-    createAmoConnectorFromConfig(
+  registry.register(AMOCRM_CONNECTOR_KEY, (connection) => {
+    const zone = connection.config?.['zone']
+    const client = isAmoZone(zone) && isKommoZone(zone) ? 'kommo' : AMOCRM_CONNECTOR_KEY
+    return createAmoConnectorFromConfig(
       connection.config ?? {},
       options.amoTransport,
-      options.oauthClients?.[AMOCRM_CONNECTOR_KEY],
-    ),
-  )
+      options.oauthClients?.[client],
+    )
+  })
   registry.register(GENERIC_WEBHOOK_KEY, (connection) =>
     createGenericWebhookConnector({
       entityTypes: GENERIC_ENTITY_TYPES.filter(
@@ -148,6 +152,8 @@ export type OAuthProviderSpec = {
 const OAUTH_PROVIDERS = {
   // Token endpoint is per account host; the connector derives it from the account address.
   amocrm: { prefix: 'AMOCRM', needsPortal: false },
+  // Kommo accounts (kommo.com) use the same flow with Kommo's own integration and consent page.
+  kommo: { prefix: 'KOMMO', needsPortal: false },
   // Bitrix24 issues and refreshes every portal's tokens on one authorization server
   // (apidocs.bitrix24.ru/settings/oauth: GET with the parameters in the query string).
   bitrix24: {

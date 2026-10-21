@@ -573,6 +573,7 @@ export type ConnectorPresetsDto = { locale: 'ru' | 'en'; presets: ConnectorPrese
 /** Equal to the catalog preset id of the system (`^[a-z0-9][a-z0-9-]{0,47}$`). */
 export type OAuthProviderIdDto =
   | 'amocrm'
+  | 'kommo'
   | 'bitrix24'
   | 'yandex-direct'
   | 'vk-ads'
