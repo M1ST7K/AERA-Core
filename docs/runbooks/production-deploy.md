@@ -47,7 +47,7 @@ image under a timestamped rollback tag. Success requires healthy API/worker and 
 
 `~/.config/aera/runtime.env` (mode 600) always carries `AERA_OAUTH_STATE_SECRET` and the Google
 Analytics client. Every other OAuth application (amoCRM, Kommo, Bitrix24, Yandex Direct, Yandex Metrica,
-VK Ads, Google Ads, HubSpot, Pipedrive, Zendesk Sell, Keap) is optional: add its
+VK Ads, Google Ads, HubSpot, Pipedrive, Zendesk Sell, Keap, Ecwid) is optional: add its
 `<PREFIX>_CLIENT_ID`, `_CLIENT_SECRET` and `_REDIRECT_URI` together, plus
 `GOOGLE_ADS_DEVELOPER_TOKEN` for Google Ads. The helper copies complete sets to the API and worker,
 names the enabled clients in its log, and stops before any Docker call on a partial set. The site

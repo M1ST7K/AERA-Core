@@ -84,6 +84,9 @@ services:
       KEAP_CLIENT_ID:
       KEAP_CLIENT_SECRET:
       KEAP_REDIRECT_URI:
+      ECWID_CLIENT_ID:
+      ECWID_CLIENT_SECRET:
+      ECWID_REDIRECT_URI:
     volumes:
       - aera_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -161,6 +164,9 @@ services:
       KEAP_CLIENT_ID:
       KEAP_CLIENT_SECRET:
       KEAP_REDIRECT_URI:
+      ECWID_CLIENT_ID:
+      ECWID_CLIENT_SECRET:
+      ECWID_REDIRECT_URI:
     command: ['pnpm', 'db:migrate']
     depends_on:
       db:

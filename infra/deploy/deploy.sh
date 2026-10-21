@@ -101,6 +101,7 @@ prepare_runtime_env() {
     PIPEDRIVE
     ZENDESK_SELL
     KEAP
+    ECWID
   )
   local oauth_keys=() oauth_names=() prefix suffix present
   local key count cloudru_count model_count payment_count=0
