@@ -137,7 +137,11 @@ function ads(request: SafeRequest): JsonResponse | null {
   if (host === 'my.ecwid.com') {
     // Ecwid answers with a non-expiring token and the store it opens.
     const form = new URLSearchParams(request.body)
-    if (form.get('code') !== 'ec-code' || form.get('client_secret') !== 'ec-secret')
+    if (
+      request.url.pathname !== '/api/oauth/token/1003' ||
+      form.get('code') !== 'ec-code' ||
+      form.get('client_secret') !== 'ec-secret'
+    )
       return reply(400, { error: 'invalid_grant' })
     return reply(200, {
       access_token: 'ec-access',
@@ -1061,10 +1065,37 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const url = new URL(start.body.authorizeUrl)
     expect(url.origin + url.pathname).toBe('https://my.ecwid.com/api/oauth/authorize')
     expect(url.searchParams.get('scope')).toBe('read_store_profile read_orders read_customers')
+    // Ecwid names the store in its redirect; the code is exchanged only at that store's
+    // token path, and anything but a numeric store id never reaches the token server.
+    const tokenCalls = () => adsRequests.filter((r) => r.url.host === 'my.ecwid.com').length
+    const before = tokenCalls()
+    for (const params of [{}, { store_id: '1003/../x' }, { store_id: '0' }]) {
+      const attempt = await call<OAuthStartDto>(
+        owner,
+        'POST',
+        `/workspaces/${workspaceId}/sources/oauth/ecwid/start`,
+        { values: { currency: 'USD' } },
+      )
+      const refused = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/ecwid/complete', {
+        code: 'ec-code',
+        state: stateOf(attempt.body.authorizeUrl),
+        nonce: attempt.body.nonce,
+        params,
+      })
+      expect(refused.status).toBeGreaterThanOrEqual(400)
+    }
+    expect(tokenCalls()).toBe(before)
+    const retry = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/ecwid/start`,
+      { values: { currency: 'USD' } },
+    )
     const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/ecwid/complete', {
       code: 'ec-code',
-      state: stateOf(start.body.authorizeUrl),
-      nonce: start.body.nonce,
+      state: stateOf(retry.body.authorizeUrl),
+      nonce: retry.body.nonce,
+      params: { store_id: '1003' },
     })
     expect(done.status).toBe(201)
     expect(done.text).not.toMatch(/ec-access|ec-secret/)

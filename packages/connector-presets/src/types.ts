@@ -125,6 +125,11 @@ export type OAuthPresetConfig = {
     /** Fixed path appended to the validated callback origin, e.g. `/oauth/v2/token`. */
     path: string
   }
+  /**
+   * Server-context key (from `callback.values`) whose value is appended as one numeric path
+   * segment to the server-configured token URL, e.g. Ecwid's `/api/oauth/token/{store_id}`.
+   */
+  tokenPathValue?: string
   /** Paths inside the token response and values that must feed the REST preset. */
   tokenResponse?: {
     /** Defaults to `access_token`; dotted paths are supported. */
