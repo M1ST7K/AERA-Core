@@ -87,6 +87,21 @@ prepare_runtime_env() {
     AERA_CLOUDPAYMENTS_SUCCESS_URL
     AERA_CLOUDPAYMENTS_FAIL_URL
   )
+  # Further OAuth applications (ADR-017) are optional. Each goes in whole: Core refuses to boot
+  # on a partial set, so a half-configured provider fails here before any Docker mutation.
+  local oauth_prefixes=(
+    AMOCRM
+    BITRIX24
+    YANDEX_DIRECT
+    YANDEX_METRICA
+    VK_ADS
+    GOOGLE_ADS
+    HUBSPOT
+    PIPEDRIVE
+    ZENDESK_SELL
+    KEAP
+  )
+  local oauth_keys=() oauth_names=() prefix suffix present
   local key count cloudru_count model_count payment_count=0
 
   for key in "${shared_keys[@]}"; do
@@ -103,6 +118,28 @@ prepare_runtime_env() {
     [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"
     payment_count="$(( payment_count + count ))"
   done
+  for prefix in "${oauth_prefixes[@]}"; do
+    present=0
+    for suffix in CLIENT_ID CLIENT_SECRET REDIRECT_URI; do
+      count="$(grep -c "^${prefix}_${suffix}=" "$RUNTIME_ENV_FILE" || true)"
+      [[ "$count" -le 1 ]] || fail "runtime env may contain at most one ${prefix}_${suffix}"
+      present="$(( present + count ))"
+    done
+    [[ "$present" == "0" ]] && continue
+    [[ "$present" == "3" ]] ||
+      fail "runtime env must set ${prefix}_CLIENT_ID, ${prefix}_CLIENT_SECRET and ${prefix}_REDIRECT_URI together"
+    oauth_keys+=("${prefix}_CLIENT_ID" "${prefix}_CLIENT_SECRET" "${prefix}_REDIRECT_URI")
+    oauth_names+=("$prefix")
+  done
+  # Every Google Ads API call carries the developer token; Core requires it with the client.
+  count="$(grep -c '^GOOGLE_ADS_DEVELOPER_TOKEN=' "$RUNTIME_ENV_FILE" || true)"
+  if [[ " ${oauth_names[*]} " == *" GOOGLE_ADS "* ]]; then
+    [[ "$count" == "1" ]] || fail "runtime env must contain exactly one GOOGLE_ADS_DEVELOPER_TOKEN"
+    oauth_keys+=(GOOGLE_ADS_DEVELOPER_TOKEN)
+  else
+    [[ "$count" == "0" ]] || fail "GOOGLE_ADS_DEVELOPER_TOKEN requires the GOOGLE_ADS OAuth client"
+  fi
+
   cloudru_count="$(grep -c '^CLOUDRU_API_KEY=' "$RUNTIME_ENV_FILE" || true)"
   model_count="$(( $(grep -c '^AERA_LLM_FAST_MODEL=' "$RUNTIME_ENV_FILE" || true) + $(grep -c '^AERA_LLM_QUALITY_MODEL=' "$RUNTIME_ENV_FILE" || true) ))"
   if [[ "$model_count" -gt 0 && "$cloudru_count" != "1" ]]; then
@@ -111,7 +148,7 @@ prepare_runtime_env() {
 
   RUNTIME_SHARED_ENV_FILE="$(mktemp /tmp/aera-runtime-shared.XXXXXX.env)"
   chmod 600 "$RUNTIME_SHARED_ENV_FILE"
-  for key in "${shared_keys[@]}"; do
+  for key in "${shared_keys[@]}" "${oauth_keys[@]}"; do
     grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_SHARED_ENV_FILE"
   done
 
@@ -140,9 +177,10 @@ prepare_runtime_env() {
     printf '    env_file:\n'
     printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"
   } > "$RUNTIME_COMPOSE_FILE"
-  printf 'deploy: runtime env enabled from %s (Cloud.ru API secret: %s, payment keys: %s)\n' \
+  printf 'deploy: runtime env enabled from %s (Cloud.ru API secret: %s, payment keys: %s, OAuth clients: GOOGLE_ANALYTICS%s)\n' \
     "$RUNTIME_ENV_FILE" "$([[ "$cloudru_count" == "1" ]] && printf enabled || printf disabled)" \
-    "$([[ "$payment_count" -gt 0 ]] && printf "$payment_count" || printf none)"
+    "$([[ "$payment_count" -gt 0 ]] && printf "$payment_count" || printf none)" \
+    "${oauth_names[*]:+ ${oauth_names[*]}}"
 }
 prepare_runtime_env
 
