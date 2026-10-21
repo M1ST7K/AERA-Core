@@ -82,7 +82,16 @@ export type OAuthRuntimeConfig = {
   /** HMAC key of `state`; at least 32 characters. */
   stateSecret: string
   clients: Partial<Record<OAuthProviderId, OAuthClientConfig>>
+  /**
+   * WooCommerce one-click key: the store posts a read-only key to `callbackUrl` (this API), then
+   * sends the browser to `returnUrl` (the website's connect callback). No application to register.
+   */
+  woocommerce?: { callbackUrl: string; returnUrl: string }
 }
+
+/** Not an OAuth client: the store itself issues a read-only REST key (WooCommerce wc-auth). */
+export const WOOCOMMERCE_PROVIDER = 'woocommerce' as const
+type StateProvider = OAuthProviderId | typeof WOOCOMMERCE_PROVIDER
 
 export const OAUTH_STATE_TTL_MS = 10 * 60_000
 export const GOOGLE_ANALYTICS_SELECTION_TTL_MS = 10 * 60_000
@@ -124,7 +133,7 @@ function oauthFields(provider: OAuthProviderId): string[] {
 
 export type OAuthState = {
   v: 1
-  p: OAuthProviderId
+  p: StateProvider
   w: string
   u: string
   portal?: string
@@ -166,7 +175,7 @@ export function verifyOAuthState(token: string, secret: string, now: Date): OAut
   }
   if (
     state?.v !== 1 ||
-    !OAUTH_PROVIDER_IDS.includes(state.p) ||
+    !(state.p === WOOCOMMERCE_PROVIDER || OAUTH_PROVIDER_IDS.includes(state.p)) ||
     typeof state.w !== 'string' ||
     typeof state.u !== 'string' ||
     typeof state.n !== 'string' ||
@@ -400,7 +409,11 @@ function sourceError(error: unknown): never {
   throw error
 }
 
-async function authorizedWorkspace(deps: OAuthRouteDeps, userId: string, workspaceId: string) {
+export async function authorizedWorkspace(
+  deps: OAuthRouteDeps,
+  userId: string,
+  workspaceId: string,
+) {
   const membership = (await deps.runtime.store.listMemberships(userId)).find(
     (candidate) => candidate.workspaceId === workspaceId,
   )
@@ -431,12 +444,21 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   app.get('/oauth/providers', async (c) => {
     await deps.requireUser(c)
     return c.json<OAuthProvidersDto>({
-      providers: OAUTH_PROVIDER_IDS.map((id) => ({
-        id,
-        configured: clientFor(id) !== undefined,
-        needsPortal: oauthProviderSpec(id).needsPortal,
-        fields: oauthFields(id),
-      })),
+      providers: [
+        ...OAUTH_PROVIDER_IDS.map((id) => ({
+          id,
+          configured: clientFor(id) !== undefined,
+          needsPortal: oauthProviderSpec(id).needsPortal,
+          fields: oauthFields(id),
+        })),
+        // WooCommerce needs only the store address; the store's own approval screen issues the key.
+        {
+          id: WOOCOMMERCE_PROVIDER,
+          configured: Boolean(deps.oauth?.stateSecret && deps.oauth.woocommerce),
+          needsPortal: false,
+          fields: ['siteUrl'],
+        },
+      ],
     })
   })
 

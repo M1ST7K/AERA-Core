@@ -60,6 +60,8 @@ if [[ "$1" == "compose" ]]; then
     for arg in "$@"; do
       [[ "$arg" == /tmp/aera-runtime.*.yml ]] || continue
       grep -o '/tmp/aera-runtime-[a-z]*\.[A-Za-z0-9]*\.env' "$arg" | sort -u | xargs cat >"$MOCK_ENV_CAPTURE"
+      # The shared file also reaches the worker; API-only keys must never appear in it.
+      grep -o '/tmp/aera-runtime-shared\.[A-Za-z0-9]*\.env' "$arg" | sort -u | xargs cat >"$MOCK_ENV_CAPTURE.shared"
     done
   fi
   if [[ "$*" == *"ps -q api"* ]]; then printf '%s\n' 'mock-api'; exit 0; fi
@@ -180,7 +182,7 @@ oauth="$(run_runtime_deploy 2>&1)" || {
   fail "OAuth runtime env deploy failed"
 }
 [[ "$oauth" == *"OAuth clients: GOOGLE_ANALYTICS YANDEX_DIRECT"* ]] && fail "unset client reported"
-[[ "$oauth" == *"OAuth clients: GOOGLE_ANALYTICS YANDEX_METRICA GOOGLE_ADS)"* ]] ||
+[[ "$oauth" == *"OAuth clients: GOOGLE_ANALYTICS YANDEX_METRICA GOOGLE_ADS, WooCommerce keys: disabled)"* ]] ||
   fail "configured OAuth clients were not reported"
 for key in YANDEX_METRICA_CLIENT_ID YANDEX_METRICA_CLIENT_SECRET YANDEX_METRICA_REDIRECT_URI \
   GOOGLE_ADS_CLIENT_ID GOOGLE_ADS_CLIENT_SECRET GOOGLE_ADS_REDIRECT_URI GOOGLE_ADS_DEVELOPER_TOKEN \
@@ -189,6 +191,22 @@ for key in YANDEX_METRICA_CLIENT_ID YANDEX_METRICA_CLIENT_SECRET YANDEX_METRICA_
 done
 grep -q '^UNRELATED_SECRET=' "$CAPTURE" && fail "an unlisted runtime key reached the services"
 grep -q '^HUBSPOT_' "$CAPTURE" && fail "a blank placeholder client reached the services"
+grep -q '^WOOCOMMERCE_' "$CAPTURE" && fail "unset WooCommerce URLs reached the services"
+
+# WooCommerce one-click key URLs reach the API only, and only as a pair.
+write_runtime_env 'WOOCOMMERCE_CALLBACK_URL=https://api.aera.test/v1/sources/oauth/woocommerce/keys' \
+  'WOOCOMMERCE_RETURN_URL=https://aera.test/api/connect/callback/woocommerce'
+: >"$LOG"
+: >"$CAPTURE"
+woo="$(run_runtime_deploy 2>&1)" || {
+  printf '%s\n' "$woo" >&2
+  fail "WooCommerce runtime env deploy failed"
+}
+[[ "$woo" == *"WooCommerce keys: enabled"* ]] || fail "WooCommerce keys were not reported"
+for key in WOOCOMMERCE_CALLBACK_URL WOOCOMMERCE_RETURN_URL; do
+  grep -q "^${key}=https://" "$CAPTURE" || fail "$key did not reach the API"
+  grep -q "^${key}=" "$CAPTURE.shared" && fail "$key reached the worker"
+done
 
 expect_runtime_rejection() {
   local expected="$1"
@@ -217,5 +235,11 @@ expect_runtime_rejection 'exactly one GOOGLE_ADS_DEVELOPER_TOKEN' \
   'GOOGLE_ADS_CLIENT_ID=i' 'GOOGLE_ADS_CLIENT_SECRET=s' 'GOOGLE_ADS_REDIRECT_URI=https://aera.test/cb'
 expect_runtime_rejection 'GOOGLE_ADS_DEVELOPER_TOKEN requires the GOOGLE_ADS OAuth client' \
   'GOOGLE_ADS_DEVELOPER_TOKEN=dev-token'
+expect_runtime_rejection 'must set WOOCOMMERCE_CALLBACK_URL and WOOCOMMERCE_RETURN_URL together' \
+  'WOOCOMMERCE_CALLBACK_URL=https://api.aera.test/v1/sources/oauth/woocommerce/keys' \
+  'WOOCOMMERCE_RETURN_URL= '
+expect_runtime_rejection 'at most one WOOCOMMERCE_RETURN_URL' \
+  'WOOCOMMERCE_CALLBACK_URL=https://api.aera.test/v1/sources/oauth/woocommerce/keys' \
+  'WOOCOMMERCE_RETURN_URL=https://a.test/cb' 'WOOCOMMERCE_RETURN_URL=https://b.test/cb'
 
 printf 'test:production-deploy ok\n'

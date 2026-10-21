@@ -1194,9 +1194,12 @@ const ecwid: ApiPreset = {
     ),
     currencyField('USD'),
   ],
-  // The token never expires and comes with the store it opens, so no store ID is asked.
+  // The token never expires and comes with the store it opens, so no store ID is asked. Ecwid
+  // redirects with `store_id` and exchanges the code only at `/api/oauth/token/{store_id}`.
   oauth: {
     client: 'ecwid',
+    callback: { values: { storeId: 'store_id' } },
+    tokenPathValue: 'storeId',
     tokenResponse: {
       refreshTokenPath: false,
       expiresInPath: false,

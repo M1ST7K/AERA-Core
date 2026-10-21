@@ -73,6 +73,7 @@ import { RateLimiter } from './rate-limit'
 import { registerAmoRoutes } from './amocrm'
 import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
+import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
 
 export const API_BUILD_VERSION = '0.1.0'
@@ -951,6 +952,19 @@ export function createApp(options: ApiOptions) {
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
     ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
+    ...oauthDeps,
+  })
+
+  registerWooCommerceKeyRoutes(app, {
+    runtime: options.runtime,
+    restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    now,
+    access,
+    requireUser,
+    ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
+    ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
+    ...(options.restTransport ? { restTransport: options.restTransport } : {}),
+    ...(options.oauth ? { oauth: options.oauth } : {}),
     ...oauthDeps,
   })
 

@@ -67,8 +67,14 @@ export function oauthCallbackValues(
   body: Readonly<Record<string, unknown>>,
 ): Record<string, string> {
   const values: Record<string, string> = {}
+  // The website forwards provider-specific redirect parameters under `params`.
+  const params = body['params']
+  const extra =
+    params && typeof params === 'object' && !Array.isArray(params)
+      ? (params as Readonly<Record<string, unknown>>)
+      : {}
   for (const [target, source] of Object.entries(oauth?.callback?.values ?? {}))
-    values[target] = checkedContext(body[source], `callback value ${source}`)
+    values[target] = checkedContext(body[source] ?? extra[source], `callback value ${source}`)
   return values
 }
 
@@ -84,8 +90,14 @@ export function oauthTokenEndpoint(
   const spec = oauth?.tokenEndpoint
   if (!spec) {
     const fixed = allowedOAuthTokenUrl(client)
-    if (!fixed) throw new ConnectorError('VALIDATION_FAILED', 'OAuth token endpoint is not configured')
-    return fixed
+    if (!fixed)
+      throw new ConnectorError('VALIDATION_FAILED', 'OAuth token endpoint is not configured')
+    if (!oauth?.tokenPathValue) return fixed
+    // Only a bounded positive integer joins the fixed endpoint: never a path, host or query.
+    const segment = context[oauth.tokenPathValue]
+    if (!segment || !/^[1-9]\d{0,19}$/.test(segment))
+      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth callback has no token path value')
+    return `${fixed.replace(/\/+$/, '')}/${segment}`
   }
   const rawOrigin = context[spec.context]
   if (!rawOrigin)
@@ -112,7 +124,10 @@ export function oauthTokenEndpoint(
   const candidate = new URL(spec.path, `${origin.origin}/`).toString()
   const allowed = allowedOAuthTokenUrl(client, candidate)
   if (!allowed)
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth callback token server is not allowed')
+    throw new ConnectorError(
+      'PROVIDER_SCHEMA_CHANGED',
+      'OAuth callback token server is not allowed',
+    )
   return allowed
 }
 

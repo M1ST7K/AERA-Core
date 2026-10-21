@@ -585,6 +585,7 @@ export type OAuthProviderIdDto =
   | 'zendesk_sell'
   | 'keap'
   | 'ecwid'
+  | 'woocommerce'
 export type OAuthProvidersDto = {
   providers: Array<{
     id: OAuthProviderIdDto

@@ -87,6 +87,8 @@ services:
       ECWID_CLIENT_ID:
       ECWID_CLIENT_SECRET:
       ECWID_REDIRECT_URI:
+      WOOCOMMERCE_CALLBACK_URL:
+      WOOCOMMERCE_RETURN_URL:
     volumes:
       - aera_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -167,6 +169,8 @@ services:
       ECWID_CLIENT_ID:
       ECWID_CLIENT_SECRET:
       ECWID_REDIRECT_URI:
+      WOOCOMMERCE_CALLBACK_URL:
+      WOOCOMMERCE_RETURN_URL:
     command: ['pnpm', 'db:migrate']
     depends_on:
       db:
