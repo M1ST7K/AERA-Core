@@ -43,6 +43,16 @@ The helper derives `AERA_BUILD_SHA` from Git HEAD and rejects mismatches. It pre
 image under a timestamped rollback tag. Success requires healthy API/worker and public
 `/v1/health` reporting the exact SHA. The health URL comes from the verified identity record.
 
+## OAuth applications
+
+`~/.config/aera/runtime.env` (mode 600) always carries `AERA_OAUTH_STATE_SECRET` and the Google
+Analytics client. Every other OAuth application (amoCRM, Bitrix24, Yandex Direct, Yandex Metrica,
+VK Ads, Google Ads, HubSpot, Pipedrive, Zendesk Sell, Keap) is optional: add its
+`<PREFIX>_CLIENT_ID`, `_CLIENT_SECRET` and `_REDIRECT_URI` together, plus
+`GOOGLE_ADS_DEVELOPER_TOKEN` for Google Ads. The helper copies complete sets to the API and worker,
+names the enabled clients in its log, and stops before any Docker call on a partial set. The site
+shows a provider's "Connect" button once Core reports it configured.
+
 ## Failure
 
 Isolation failure stops the helper with a generic message so Docker environment secrets cannot leak.

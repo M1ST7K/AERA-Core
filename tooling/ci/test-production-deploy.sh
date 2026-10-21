@@ -55,6 +55,13 @@ if [[ "$1" == "inspect" ]]; then
   exit 0
 fi
 if [[ "$1" == "compose" ]]; then
+  # Keep the env files the runtime override hands to the services; deploy deletes them on exit.
+  if [[ -n "${MOCK_ENV_CAPTURE:-}" && "$*" == *"up -d"* ]]; then
+    for arg in "$@"; do
+      [[ "$arg" == /tmp/aera-runtime.*.yml ]] || continue
+      grep -o '/tmp/aera-runtime-[a-z]*\.[A-Za-z0-9]*\.env' "$arg" | sort -u | xargs cat >"$MOCK_ENV_CAPTURE"
+    done
+  fi
   if [[ "$*" == *"ps -q api"* ]]; then printf '%s\n' 'mock-api'; exit 0; fi
   if [[ "$*" == *"ps -q worker"* ]]; then printf '%s\n' 'mock-worker'; exit 0; fi
   exit 0
@@ -141,5 +148,67 @@ set -e
 [[ "$unhealthy_code" -ne 0 ]] || fail "unhealthy worker was accepted"
 [[ "$unhealthy" == *"worker=starting"* ]] ||
   fail "unhealthy worker status was not surfaced"
+
+# Optional OAuth clients from the runtime env reach the services only as whole sets.
+RUNTIME_ENV="$TEMP/runtime.env"
+CAPTURE="$TEMP/captured.env"
+write_runtime_env() {
+  {
+    printf '%s\n' 'AERA_OAUTH_STATE_SECRET=state-secret-state-secret-state-secret' \
+      'GOOGLE_ANALYTICS_CLIENT_ID=ga-id' 'GOOGLE_ANALYTICS_CLIENT_SECRET=ga-secret' \
+      'GOOGLE_ANALYTICS_REDIRECT_URI=https://api.aera.test/v1/oauth/callback/google-analytics'
+    printf '%s\n' "$@"
+  } >"$RUNTIME_ENV"
+  chmod 600 "$RUNTIME_ENV"
+}
+run_runtime_deploy() {
+  PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" MOCK_ENV_CAPTURE="$CAPTURE" \
+    AERA_DEPLOY_LOCK_FILE="$LOCK" AERA_DEPLOY_WAIT_SECONDS=1 \
+    AERA_RUNTIME_ENV_FILE="$RUNTIME_ENV" "$DEPLOY"
+}
+
+write_runtime_env 'YANDEX_METRICA_CLIENT_ID=ym-id' 'YANDEX_METRICA_CLIENT_SECRET=ym-secret' \
+  'YANDEX_METRICA_REDIRECT_URI=https://aera.test/api/connect/callback/yandex_metrica' \
+  'GOOGLE_ADS_CLIENT_ID=ga-ads-id' 'GOOGLE_ADS_CLIENT_SECRET=ga-ads-secret' \
+  'GOOGLE_ADS_REDIRECT_URI=https://aera.test/api/connect/callback/google-ads' \
+  'GOOGLE_ADS_DEVELOPER_TOKEN=dev-token' 'UNRELATED_SECRET=never-copied'
+: >"$LOG"
+: >"$CAPTURE"
+oauth="$(run_runtime_deploy 2>&1)" || {
+  printf '%s\n' "$oauth" >&2
+  fail "OAuth runtime env deploy failed"
+}
+[[ "$oauth" == *"OAuth clients: GOOGLE_ANALYTICS YANDEX_DIRECT"* ]] && fail "unset client reported"
+[[ "$oauth" == *"OAuth clients: GOOGLE_ANALYTICS YANDEX_METRICA GOOGLE_ADS)"* ]] ||
+  fail "configured OAuth clients were not reported"
+for key in YANDEX_METRICA_CLIENT_ID YANDEX_METRICA_CLIENT_SECRET YANDEX_METRICA_REDIRECT_URI \
+  GOOGLE_ADS_CLIENT_ID GOOGLE_ADS_CLIENT_SECRET GOOGLE_ADS_REDIRECT_URI GOOGLE_ADS_DEVELOPER_TOKEN \
+  GOOGLE_ANALYTICS_CLIENT_ID AERA_OAUTH_STATE_SECRET; do
+  grep -q "^${key}=" "$CAPTURE" || fail "$key did not reach the services"
+done
+grep -q '^UNRELATED_SECRET=' "$CAPTURE" && fail "an unlisted runtime key reached the services"
+
+expect_runtime_rejection() {
+  local expected="$1"
+  shift
+  write_runtime_env "$@"
+  : >"$LOG"
+  set +e
+  local output
+  output="$(run_runtime_deploy 2>&1)"
+  local code=$?
+  set -e
+  [[ "$code" -ne 0 ]] || fail "runtime env accepted: $expected"
+  [[ "$output" == *"$expected"* ]] || fail "runtime env did not report: $expected"
+  [[ ! -s "$LOG" ]] || fail "Docker was called before rejecting: $expected"
+}
+expect_runtime_rejection 'must set AMOCRM_CLIENT_ID, AMOCRM_CLIENT_SECRET and AMOCRM_REDIRECT_URI together' \
+  'AMOCRM_CLIENT_ID=amo-id' 'AMOCRM_CLIENT_SECRET=amo-secret'
+expect_runtime_rejection 'at most one VK_ADS_CLIENT_ID' \
+  'VK_ADS_CLIENT_ID=a' 'VK_ADS_CLIENT_ID=b' 'VK_ADS_CLIENT_SECRET=s' 'VK_ADS_REDIRECT_URI=https://aera.test/cb'
+expect_runtime_rejection 'exactly one GOOGLE_ADS_DEVELOPER_TOKEN' \
+  'GOOGLE_ADS_CLIENT_ID=i' 'GOOGLE_ADS_CLIENT_SECRET=s' 'GOOGLE_ADS_REDIRECT_URI=https://aera.test/cb'
+expect_runtime_rejection 'GOOGLE_ADS_DEVELOPER_TOKEN requires the GOOGLE_ADS OAuth client' \
+  'GOOGLE_ADS_DEVELOPER_TOKEN=dev-token'
 
 printf 'test:production-deploy ok\n'
