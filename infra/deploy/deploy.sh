@@ -103,7 +103,9 @@ prepare_runtime_env() {
     KEAP
     ECWID
   )
-  local oauth_keys=() oauth_names=() prefix suffix present
+  # WooCommerce one-click key needs no application, only both public URLs (API only).
+  local woocommerce_keys=(WOOCOMMERCE_CALLBACK_URL WOOCOMMERCE_RETURN_URL)
+  local oauth_keys=() oauth_names=() prefix suffix present woocommerce_count=0
   local key count cloudru_count model_count payment_count=0
 
   for key in "${shared_keys[@]}"; do
@@ -146,6 +148,15 @@ prepare_runtime_env() {
     [[ "$count" == "0" ]] || fail "GOOGLE_ADS_DEVELOPER_TOKEN requires the GOOGLE_ADS OAuth client"
   fi
 
+  for key in "${woocommerce_keys[@]}"; do
+    count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"
+    [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"
+    count="$(grep -c "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" || true)"
+    woocommerce_count="$(( woocommerce_count + count ))"
+  done
+  [[ "$woocommerce_count" == "0" || "$woocommerce_count" == "2" ]] ||
+    fail "runtime env must set WOOCOMMERCE_CALLBACK_URL and WOOCOMMERCE_RETURN_URL together"
+
   cloudru_count="$(grep -c '^CLOUDRU_API_KEY=' "$RUNTIME_ENV_FILE" || true)"
   model_count="$(( $(grep -c '^AERA_LLM_FAST_MODEL=' "$RUNTIME_ENV_FILE" || true) + $(grep -c '^AERA_LLM_QUALITY_MODEL=' "$RUNTIME_ENV_FILE" || true) ))"
   if [[ "$model_count" -gt 0 && "$cloudru_count" != "1" ]]; then
@@ -158,7 +169,7 @@ prepare_runtime_env() {
     grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_SHARED_ENV_FILE"
   done
 
-  if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 ]]; then
+  if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" ]]; then
     RUNTIME_API_ENV_FILE="$(mktemp /tmp/aera-runtime-api.XXXXXX.env)"
     chmod 600 "$RUNTIME_API_ENV_FILE"
     if [[ "$cloudru_count" == "1" ]]; then
@@ -169,6 +180,11 @@ prepare_runtime_env() {
     for key in "${payment_keys[@]}"; do
       grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true
     done
+    if [[ "$woocommerce_count" == "2" ]]; then
+      for key in "${woocommerce_keys[@]}"; do
+        grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"
+      done
+    fi
   fi
 
   RUNTIME_COMPOSE_FILE="$(mktemp /tmp/aera-runtime.XXXXXX.yml)"
@@ -183,10 +199,11 @@ prepare_runtime_env() {
     printf '    env_file:\n'
     printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"
   } > "$RUNTIME_COMPOSE_FILE"
-  printf 'deploy: runtime env enabled from %s (Cloud.ru API secret: %s, payment keys: %s, OAuth clients: GOOGLE_ANALYTICS%s)\n' \
+  printf 'deploy: runtime env enabled from %s (Cloud.ru API secret: %s, payment keys: %s, OAuth clients: GOOGLE_ANALYTICS%s, WooCommerce keys: %s)\n' \
     "$RUNTIME_ENV_FILE" "$([[ "$cloudru_count" == "1" ]] && printf enabled || printf disabled)" \
     "$([[ "$payment_count" -gt 0 ]] && printf "$payment_count" || printf none)" \
-    "${oauth_names[*]:+ ${oauth_names[*]}}"
+    "${oauth_names[*]:+ ${oauth_names[*]}}" \
+    "$([[ "$woocommerce_count" == "2" ]] && printf enabled || printf disabled)"
 }
 prepare_runtime_env
 

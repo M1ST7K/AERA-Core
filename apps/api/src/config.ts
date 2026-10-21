@@ -48,6 +48,7 @@ const GIT_SHA = /^[0-9a-f]{7,40}$/i
 const TELEGRAM_SECRET = /^[A-Za-z0-9_-]{16,256}$/
 const SMTP_HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/
 const GOOGLE_ANALYTICS_CALLBACK_PATH = '/v1/oauth/callback/google-analytics'
+const WOOCOMMERCE_KEYS_PATH = '/v1/sources/oauth/woocommerce/keys'
 
 function buildSha(env: Env): string | null {
   const value = env['AERA_BUILD_SHA']?.trim()
@@ -162,11 +163,38 @@ function oauthConfig(env: Env, production: boolean): OAuthRuntimeConfig | undefi
         `GOOGLE_ANALYTICS_REDIRECT_URI must use ${GOOGLE_ANALYTICS_CALLBACK_PATH} without query`,
       )
   }
-  if (Object.keys(clients).length === 0) return undefined
+  const woocommerce = wooCommerceConfig(env)
+  if (Object.keys(clients).length === 0 && !woocommerce) return undefined
   const stateSecret = env['AERA_OAUTH_STATE_SECRET']?.trim() ?? ''
   if (stateSecret.length < 32)
     throw new ConfigError('AERA_OAUTH_STATE_SECRET must be at least 32 characters')
-  return { stateSecret, clients }
+  return { stateSecret, clients, ...(woocommerce ? { woocommerce } : {}) }
+}
+
+/**
+ * WooCommerce one-click key: both URLs or neither. The store posts the key to the callback
+ * (this API, HTTPS as WooCommerce requires) and returns the browser to the website callback.
+ */
+function wooCommerceConfig(env: Env): OAuthRuntimeConfig['woocommerce'] {
+  const callbackUrl = env['WOOCOMMERCE_CALLBACK_URL']?.trim() ?? ''
+  const returnUrl = env['WOOCOMMERCE_RETURN_URL']?.trim() ?? ''
+  if (!callbackUrl && !returnUrl) return undefined
+  const parse = (name: string, value: string, path?: string) => {
+    let url: URL
+    try {
+      url = new URL(value)
+    } catch {
+      throw new ConfigError(`${name} must be an https URL`)
+    }
+    if (url.protocol !== 'https:' || url.search || url.hash || url.username || url.password)
+      throw new ConfigError(`${name} must be an https URL without query`)
+    if (path && url.pathname !== path) throw new ConfigError(`${name} must use ${path}`)
+    return url.toString()
+  }
+  return {
+    callbackUrl: parse('WOOCOMMERCE_CALLBACK_URL', callbackUrl, WOOCOMMERCE_KEYS_PATH),
+    returnUrl: parse('WOOCOMMERCE_RETURN_URL', returnUrl),
+  }
 }
 
 /** Production starts only with explicit core configuration and fails closed otherwise. */

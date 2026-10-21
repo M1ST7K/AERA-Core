@@ -53,6 +53,11 @@ VK Ads, Google Ads, HubSpot, Pipedrive, Zendesk Sell, Keap, Ecwid) is optional: 
 names the enabled clients in its log, and stops before any Docker call on a partial set. The site
 shows a provider's "Connect" button once Core reports it configured.
 
+WooCommerce needs no application: set `WOOCOMMERCE_CALLBACK_URL`
+(`https://<api host>/v1/sources/oauth/woocommerce/keys`) and `WOOCOMMERCE_RETURN_URL`
+(`https://<site>/api/connect/callback/woocommerce`) together. They reach the API only. The store
+posts a read-only key to the callback after the owner approves AERA in WooCommerce.
+
 ## Failure
 
 Isolation failure stops the helper with a generic message so Docker environment secrets cannot leak.

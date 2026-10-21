@@ -450,6 +450,7 @@ describe('api: oauth connect without configuration', () => {
       ['zendesk_sell', false, false],
       ['keap', false, false],
       ['ecwid', false, false],
+      ['woocommerce', false, false],
     ])
     const start = await call<ApiErrorDto>(
       owner,
@@ -480,6 +481,7 @@ describe('api: oauth connect', () => {
       false,
       false,
       true,
+      false,
     ])
     expect((await api.app.request('/v1/oauth/providers')).status).toBe(401)
   })
@@ -821,6 +823,8 @@ describe('api: generic oauth providers (ADR-018)', () => {
       { id: 'keap', configured: false, needsPortal: false, fields: ['currency'] },
       // The store id comes back with consent, so only the currency is asked.
       { id: 'ecwid', configured: true, needsPortal: false, fields: ['currency'] },
+      // No application: the store issues the key, so only its address is asked.
+      { id: 'woocommerce', configured: false, needsPortal: false, fields: ['siteUrl'] },
     ])
     for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9_-]{0,47}$/)
   })
