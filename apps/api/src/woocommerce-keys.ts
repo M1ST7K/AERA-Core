@@ -118,8 +118,6 @@ function bodyText(body: Record<string, unknown>, key: string, max: number): stri
 /** Registered before the generic OAuth routes, so `woocommerce` never reaches them. */
 export function registerWooCommerceKeyRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const limiter = new RateLimiter(deps.now, 30, 60_000)
-  // The store's post carries no user; one ceiling bounds it (a valid state is still required).
-  const intake = new RateLimiter(deps.now, 120, 60_000, 1)
   const pending = new PendingWooCommerceKeys()
   const config = () =>
     deps.oauth?.stateSecret && deps.oauth.woocommerce
@@ -179,8 +177,9 @@ export function registerWooCommerceKeyRoutes(app: Hono<Env>, deps: OAuthRouteDep
   })
 
   // The store posts the key here before redirecting the browser (server to server, no session).
+  // No shared rate limit: anyone could exhaust it. The signed state (a cheap HMAC check) gates
+  // everything, and each state carries at most one key into the bounded pending map.
   app.post(`/sources/oauth/${WOOCOMMERCE_PROVIDER}/keys`, async (c) => {
-    if (!intake.allow('store')) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const settings = config()
     if (!settings) throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
     const body = await jsonObject(c)

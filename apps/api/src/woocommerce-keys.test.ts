@@ -216,6 +216,9 @@ describe('api: woocommerce one-click key', () => {
       expect((await call(null, 'POST', '/sources/oauth/woocommerce/keys', forged)).status).not.toBe(
         200,
       )
+    // A flood of forged posts cannot crowd out the real one.
+    for (let i = 0; i < 150; i++)
+      await call(null, 'POST', '/sources/oauth/woocommerce/keys', { ...keys, user_id: `x.${i}` })
     const posted = await call(null, 'POST', '/sources/oauth/woocommerce/keys', keys)
     expect(posted.status).toBe(200)
     expect(posted.text).not.toContain(KEY_SECRET)
