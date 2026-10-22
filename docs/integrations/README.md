@@ -13,3 +13,8 @@ for each exclusion, see `required-systems-audit-2026-10-10.md`.
 
 The public website maintains a presentation copy of the runtime list in the AERA-Website repository;
 product activation always goes through the runtime preset API, not through the static website list.
+
+The [2026-10-23 direct rollout baseline](direct-rollout-2026-10-23.md) records the actual production
+PRESETS inventory, OAuth provisioning observation, security gaps and active execution backlog.
+Its [machine-readable matrix](runtime-inventory.json) and [complete table](runtime-inventory.md) are
+generated audit artifacts, not product configuration or a completed rollout claim.

@@ -90,7 +90,7 @@ const OAUTH: OAuthRuntimeConfig = {
     'google-analytics': {
       clientId: 'ga-client',
       clientSecret: 'ga-secret',
-      redirectUri: 'https://aera-platform.ru/api/connect/callback/google-analytics',
+      redirectUri: 'https://api.aera-platform.ru/v1/oauth/callback/google-analytics',
       tokenUrl: 'https://oauth2.googleapis.com/token',
       tokenRequest: 'form',
     },
@@ -235,6 +235,27 @@ function ads(request: SafeRequest): JsonResponse | null {
   if (host === 'analyticsdata.googleapis.com') {
     if (request.headers['authorization'] !== 'Bearer ga-access') return reply(401, null)
     if (request.url.pathname !== '/v1beta/properties/111:runReport') return reply(404, null)
+    const report = JSON.parse(request.body ?? '{}') as { metrics?: Array<{ name: string }> }
+    if (report.metrics?.[0]?.name === 'sessions')
+      return reply(200, {
+        rows: [
+          {
+            dimensionValues: [
+              '20261012',
+              'google',
+              'cpc',
+              'google / cpc',
+              '42',
+              'Autumn',
+              '/pricing',
+            ].map((value) => ({ value })),
+            metricValues: ['100', '80', '60', '200', '10', '5', '1', '2500.50'].map((value) => ({
+              value,
+            })),
+          },
+        ],
+        rowCount: 1,
+      })
     return reply(200, {
       rows: [
         {
@@ -798,10 +819,19 @@ describe('oauth configuration', () => {
         GOOGLE_ANALYTICS_CLIENT_ID: 'ga',
         GOOGLE_ANALYTICS_CLIENT_SECRET: 'x',
         GOOGLE_ANALYTICS_REDIRECT_URI:
-          'https://aera-platform.ru/api/connect/callback/google-analytics',
+          'https://api.aera-platform.ru/v1/oauth/callback/google-analytics',
         AERA_OAUTH_STATE_SECRET: SECRET,
       }).oauth?.clients['google-analytics'],
     ).toMatchObject({ tokenUrl: 'https://oauth2.googleapis.com/token', tokenRequest: 'form' })
+    expect(() =>
+      loadApiConfig({
+        GOOGLE_ANALYTICS_CLIENT_ID: 'ga',
+        GOOGLE_ANALYTICS_CLIENT_SECRET: 'x',
+        GOOGLE_ANALYTICS_REDIRECT_URI:
+          'https://aera-platform.ru/api/connect/callback/google-analytics',
+        AERA_OAUTH_STATE_SECRET: SECRET,
+      }),
+    ).toThrow(/GOOGLE_ANALYTICS_REDIRECT_URI/)
     expect(
       loadApiConfig({
         YANDEX_DIRECT_CLIENT_ID: 'y',
@@ -1135,6 +1165,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(stored['refreshToken']).toBe('ga-refresh')
     await api.syncIdle()
     expect((await repo.listRecords()).some((record) => record.canonicalType === 'order')).toBe(true)
+    expect(
+      (await repo.listRecords()).some((record) => record.canonicalType === 'marketing_performance'),
+    ).toBe(true)
   })
 
   it('connects Pipedrive by consent with HTTP Basic client authentication at the token endpoint', async () => {
