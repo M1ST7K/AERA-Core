@@ -30,6 +30,8 @@ import type {
 import type { BootstrapWithOnboardingDto } from '@aera/contracts/bootstrap'
 import {
   isValidExpectedBusinessSources,
+  isWorkspaceIndustry,
+  isWorkspaceReportingPeriod,
   MVP_ENTITLEMENTS,
   resolveWorkspaceFreeze,
   workspacePermissionsForRole,
@@ -742,9 +744,24 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         expectedBusinessSources: 'OUT_OF_RANGE',
       })
+    // Company settings: a known key sets the choice, null clears it.
+    const industry = body['industry']
+    if (industry !== undefined && industry !== null && !isWorkspaceIndustry(industry))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { industry: 'INVALID' })
+    const reportingPeriod = body['reportingPeriod']
+    if (
+      reportingPeriod !== undefined &&
+      reportingPeriod !== null &&
+      !isWorkspaceReportingPeriod(reportingPeriod)
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        reportingPeriod: 'INVALID',
+      })
     const updated = await repo.updateWorkspace({
       ...(name !== undefined ? { name } : {}),
       ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
+      ...(industry !== undefined ? { industry } : {}),
+      ...(reportingPeriod !== undefined ? { reportingPeriod } : {}),
     })
     await repo.appendAudit({
       id: randomUUID(),
@@ -756,6 +773,8 @@ export function createApp(options: ApiOptions) {
       details: {
         ...(name !== undefined ? { name } : {}),
         ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
+        ...(industry !== undefined ? { industry } : {}),
+        ...(reportingPeriod !== undefined ? { reportingPeriod } : {}),
       },
     })
     return c.json<WorkspaceSummaryDto>(workspaceSummary(updated, role))

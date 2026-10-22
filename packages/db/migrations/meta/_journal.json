@@ -197,6 +197,13 @@
       "when": 1792794000000,
       "tag": "0027_addon_checkout",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1792797600000,
+      "tag": "0028_workspace_company_settings",
+      "breakpoints": true
     }
   ]
 }

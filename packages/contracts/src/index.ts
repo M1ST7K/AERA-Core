@@ -20,6 +20,8 @@ import type {
   WorkspaceMembershipStatus,
   WorkspacePermission,
   WorkspaceRole,
+  WorkspaceIndustry,
+  WorkspaceReportingPeriod,
 } from '@aera/domain'
 
 /**
@@ -52,6 +54,9 @@ export type WorkspaceSummaryDto = {
   /** Onboarding plan (1..maxBusinessSources); null until chosen. */
   expectedBusinessSources: number | null
   maxBusinessSources: number
+  /** Company settings; null until the owner chooses. */
+  industry: WorkspaceIndustry | null
+  reportingPeriod: WorkspaceReportingPeriod | null
 }
 
 export type UserDto = { id: string; email: string | null; displayName: string }
@@ -128,7 +133,12 @@ export type CreateWorkspaceDto = {
   expectedBusinessSources: number
 }
 
-export type UpdateWorkspaceDto = { name?: string; expectedBusinessSources?: number }
+export type UpdateWorkspaceDto = {
+  name?: string
+  expectedBusinessSources?: number
+  industry?: WorkspaceIndustry | null
+  reportingPeriod?: WorkspaceReportingPeriod | null
+}
 
 export type MetricDto = {
   key: string
