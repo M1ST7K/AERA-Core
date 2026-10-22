@@ -67,8 +67,14 @@ function analysisFixture(): WorkspaceAnalysis {
     },
     connections: [],
     policy: { workspaceId: 'workspace_01', rules: [] },
-    current: { metrics: current },
-    comparison: { metrics: comparison },
+    current: {
+      period: { from: '2026-07-21T12:00:00.000Z', to: '2026-10-19T12:00:00.000Z' },
+      metrics: current,
+    },
+    comparison: {
+      period: { from: '2026-04-22T12:00:00.000Z', to: '2026-07-21T12:00:00.000Z' },
+      metrics: comparison,
+    },
     dataQuality: { issues: [], bySeverity: {}, bySection: {} },
     revenueTruth: { score: 92, factors: [] },
     insights: [],
@@ -216,6 +222,40 @@ describe('Revenue Control projection', () => {
     expect(result.forecast.forecast?.availability).toBe('unavailable')
     expect(result.reconciliation.items).toEqual([])
     expect(result.sourcesHealth[0]?.state).toBe('HEALTHY')
+  })
+})
+
+describe('Revenue Control attention queue', () => {
+  it('returns every open signal and the window the brief was computed for', () => {
+    const base = analysisFixture()
+    const insights = Array.from({ length: 5 }, (_, index) => ({
+      id: `ins_${index}`,
+      type: 'REVENUE_DROP',
+      severity: 'warning',
+      trust: 'DERIVED',
+      titleKey: 'insight.revenueDrop',
+      params: { index },
+      nextView: 'revenue',
+      calculationVersion: 1,
+      affected: [],
+    }))
+    const projection = projectRevenueControl({
+      analysis: { ...base, insights } as unknown as WorkspaceAnalysis,
+      lifecycle: {
+        state: 'READY',
+        eligibleAt: null,
+        generatedAt: null,
+        firstViewedAt: null,
+      } as never,
+      freeAllowance: null,
+      checkout: null,
+    })
+    expect(projection.attention).toHaveLength(5)
+    expect(projection.period).toEqual({
+      from: '2026-07-21T12:00:00.000Z',
+      to: '2026-10-19T12:00:00.000Z',
+    })
+    expect(projection.comparisonPeriod.to).toBe('2026-07-21T12:00:00.000Z')
   })
 })
 
