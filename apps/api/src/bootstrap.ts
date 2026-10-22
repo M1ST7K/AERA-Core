@@ -89,6 +89,7 @@ import {
   type TeamTenantStore,
 } from './team'
 import { TeamMemoryTenantStore } from './team-memory-store'
+import { consoleInviteTransport, type InviteTransport } from './invite-email'
 import { TBankClient, type TBankConfig } from './tbank'
 import type { OAuthRuntimeConfig } from './oauth'
 import { registerTelegramRoutes, type TelegramRuntimeConfig } from './telegram'
@@ -125,6 +126,8 @@ export type BootstrapOptions = {
   verificationMailer?: VerificationMailer
   /** Test seam for sign-in alert emails; the demo only logs that one would be sent. */
   loginAlertTransport?: LoginAlertTransport
+  /** Test seam for workspace invite emails; the demo prints the link instead. */
+  inviteTransport?: InviteTransport
   localVerificationUrl?: string
   oauth?: OAuthRuntimeConfig
 }
@@ -232,7 +235,16 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
-  registerTeamRoutes(app, { auth, store, profiles, now })
+  registerTeamRoutes(app, {
+    auth,
+    store,
+    profiles,
+    now,
+    invites: {
+      send: options.inviteTransport ?? consoleInviteTransport(),
+      baseUrl: options.localVerificationUrl ?? 'http://localhost:3000',
+    },
+  })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
@@ -341,6 +353,7 @@ export async function bootstrapProductionApi(
     checkout?: RevenueControlCheckoutSource
     verificationMailer?: VerificationMailer
     loginAlertTransport?: LoginAlertTransport
+    inviteTransport?: InviteTransport
     onboardingReader?: OnboardingReader
     billingReader?: BillingReader
     database?: { db: AeraDatabase; close: () => Promise<void> }
@@ -450,11 +463,21 @@ export async function bootstrapProductionApi(
     billing: billingReader,
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
+  // Invites go out through the same mailbox as sign-in alerts; without one, no invites.
+  const inviteTransport = options.inviteTransport ?? loginAlertTransport
   registerTeamRoutes(app, {
     auth,
     store,
     profiles: new DrizzleProfileDirectory(pg.db),
     now,
+    ...(inviteTransport
+      ? {
+          invites: {
+            send: inviteTransport,
+            baseUrl: config.email?.verifyUrl ?? 'https://aera-platform.ru/',
+          },
+        }
+      : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })

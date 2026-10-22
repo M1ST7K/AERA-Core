@@ -100,6 +100,28 @@ export type WorkspaceMembership = {
   createdAt: string
 }
 
+/**
+ * An email invitation to join a workspace for someone who may not have an AERA account yet.
+ * Only a hash of the link token is stored; the raw token exists only in the email.
+ */
+export type WorkspaceInvite = {
+  id: string
+  workspaceId: string
+  /** Normalized email the invite is bound to; only that account can accept it. */
+  email: string
+  role: Exclude<WorkspaceRole, 'owner'>
+  invitedBy: string
+  createdAt: string
+  expiresAt: string
+  acceptedAt: string | null
+  revokedAt: string | null
+}
+
+/** Pending = neither accepted nor revoked and not yet expired; it holds a seat until then. */
+export function isInvitePending(invite: WorkspaceInvite, at: Date): boolean {
+  return !invite.acceptedAt && !invite.revokedAt && Date.parse(invite.expiresAt) > at.getTime()
+}
+
 export type WorkspaceMembershipInput = Pick<
   WorkspaceMembership,
   'workspaceId' | 'userId' | 'role'
