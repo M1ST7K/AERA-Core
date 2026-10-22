@@ -12,6 +12,7 @@ export {
   PASSWORD_MIN_LENGTH,
   PasswordIdentityProvider,
   hashToken,
+  isAccountEmail,
   normalizeEmail,
   verificationCodeFromToken,
   type AuthServiceOptions,

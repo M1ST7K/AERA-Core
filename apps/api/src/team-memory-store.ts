@@ -6,6 +6,7 @@ import {
   type WorkspaceMembershipInput,
   type WorkspaceRole,
 } from '@aera/domain'
+import { normalizeEmail } from '@aera/auth'
 import { MemoryTenantStore } from '@aera/ingestion'
 import type {
   InviteMutationResult,
@@ -55,11 +56,6 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
     this.remember(input.workspaceId, input.userId)
   }
 
-  async findInviteByTokenHash(tokenHash: string): Promise<WorkspaceInvite | undefined> {
-    const found = [...this.invites.values()].find((item) => item.tokenHash === tokenHash)
-    return found ? structuredClone(found.invite) : undefined
-  }
-
   override async forWorkspace(workspaceId: string): Promise<TeamWorkspaceRepository> {
     const base = await super.forWorkspace(workspaceId)
     const queue = this.memberQueues.get(workspaceId) ?? new Queue()
@@ -83,6 +79,14 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
       ownInvites().filter(
         (item) => item.invite.id !== exceptId && isInvitePending(item.invite, new Date(at)),
       ).length
+    const ownPendingFor = (email: string | undefined, at: string) =>
+      email
+        ? ownInvites().filter(
+            (item) =>
+              item.invite.email === normalizeEmail(email) &&
+              isInvitePending(item.invite, new Date(at)),
+          )
+        : []
     const canManage = async (actorId: string) => {
       const actor = (await list()).find((item) => item.userId === actorId)
       return Boolean(
@@ -202,11 +206,17 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
         if (current?.role === 'owner') return { kind: 'owner' }
         if (operation === 'add' && current?.status === 'active') return { kind: 'exists' }
         const workspace = await base.getWorkspace()
+        // An invite to this person's own address is the seat a direct add takes; the add closes it.
+        const email =
+          operation === 'add' ? (await store.profiles.getUser(input.userId))?.email : undefined
+        const ownInvites = ownPendingFor(email, input.at)
         if (
           operation === 'add' &&
-          (await activeSeatUsage()) + pendingSeats(input.at) >= workspace.entitlements.maxUsers
+          (await activeSeatUsage()) + pendingSeats(input.at) - ownInvites.length >=
+            workspace.entitlements.maxUsers
         )
           return { kind: 'seat-limit' }
+        for (const item of ownInvites) item.invite = { ...item.invite, acceptedAt: input.at }
 
         const role = input.role ?? (current?.role as Exclude<WorkspaceRole, 'owner'>)
         const status =
@@ -243,6 +253,10 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
     return Object.assign(base, {
       listTeamMemberships: list,
       listInvites: async () => ownInvites().map((item) => structuredClone(item.invite)),
+      findInviteByTokenHash: async (tokenHash: string) => {
+        const found = ownInvites().find((item) => item.tokenHash === tokenHash)
+        return found ? structuredClone(found.invite) : undefined
+      },
       createInvite,
       revokeInvite,
       acceptInvite,

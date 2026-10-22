@@ -167,4 +167,54 @@ describe('workspace invites by email', () => {
     expect(await failed.json()).toMatchObject({ error: { code: 'INVITE_DELIVERY_FAILED' } })
     expect((await team()).seats).toMatchObject({ used: 1, pending: 3 })
   })
+
+  it('the link names its workspace and resolves only there', async () => {
+    await invite('scoped@example.com')
+    const link = lastToken()
+    expect(link.startsWith(`${DEMO_WORKSPACE_ID}.`)).toBe(true)
+    const personToken = await signUp('usr_scoped', 'scoped@example.com')
+    const secret = link.slice(DEMO_WORKSPACE_ID.length)
+    expect((await accept(personToken, `ws_other${secret}`)).status).toBe(404)
+    expect((await accept(personToken, secret.slice(1))).status).toBe(404)
+    expect((await accept(personToken, link)).status).toBe(200)
+  })
+
+  it('adding an invitee who already registered takes the invite seat and closes the invite', async () => {
+    await invite('early@example.com')
+    for (let index = 1; index <= 3; index += 1) await invite(`hold${index}@example.com`)
+    await signUp('usr_early', 'early@example.com')
+    const added = await invite('early@example.com')
+    expect(added.status).toBe(201)
+    const after = await team()
+    expect(after.seats).toMatchObject({ used: 2, pending: 3 })
+    expect(after.invites.map((item) => item.email)).not.toContain('early@example.com')
+  })
+
+  it('sends no invite to an address that registration would refuse or a disabled account owns', async () => {
+    const short = await invite('person@example.c')
+    expect(short.status).toBe(400)
+    expect(await short.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED' } })
+    const at = clock.toISOString()
+    await ctx.auth.store.ensureUser({
+      id: 'usr_disabled',
+      email: 'gone@example.com',
+      displayName: 'gone',
+      createdAt: at,
+      emailVerifiedAt: at,
+      disabledAt: at,
+    })
+    const disabled = await invite('gone@example.com')
+    expect(disabled.status).toBe(404)
+    expect(await disabled.json()).toMatchObject({ error: { code: 'USER_NOT_FOUND' } })
+    expect(sent).toHaveLength(0)
+  })
+
+  it('caps repeated sends to one address', async () => {
+    for (let index = 1; index <= 3; index += 1)
+      expect((await invite('spam@example.com')).status).toBe(202)
+    const capped = await invite('spam@example.com')
+    expect(capped.status).toBe(429)
+    expect(await capped.json()).toMatchObject({ error: { code: 'RATE_LIMITED' } })
+    expect(sent).toHaveLength(3)
+  })
 })

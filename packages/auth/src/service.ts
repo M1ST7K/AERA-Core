@@ -52,6 +52,11 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase()
 }
 
+/** Whether a normalized address can register an account; invites use the same rule. */
+export function isAccountEmail(email: string): boolean {
+  return EMAIL_PATTERN.test(email) && email.length <= 254
+}
+
 /** First-party email + password identity, stored as memory-hard scrypt hashes. */
 export class PasswordIdentityProvider implements IdentityProvider {
   readonly kind = 'password'
@@ -64,7 +69,7 @@ export class PasswordIdentityProvider implements IdentityProvider {
 
   async register(input: IdentityRegistrationInput): Promise<AuthUser> {
     const email = normalizeEmail(input.email)
-    if (!EMAIL_PATTERN.test(email) || email.length > 254) throw new AuthError('INVALID_EMAIL')
+    if (!isAccountEmail(email)) throw new AuthError('INVALID_EMAIL')
     if (input.password.length < PASSWORD_MIN_LENGTH || input.password.length > PASSWORD_MAX_LENGTH)
       throw new AuthError('WEAK_PASSWORD')
     const displayName = input.displayName.trim()

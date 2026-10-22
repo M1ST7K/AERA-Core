@@ -65,8 +65,8 @@ describe('TeamDrizzleTenantStore invites', () => {
       expiresAt: week,
     })
     expect(resent).toMatchObject({ kind: 'ok', resent: true })
-    expect(await store.findInviteByTokenHash('hash-1')).toBeUndefined()
-    const found = await store.findInviteByTokenHash('hash-2')
+    expect(await repo.findInviteByTokenHash('hash-1')).toBeUndefined()
+    const found = await repo.findInviteByTokenHash('hash-2')
     expect(found).toMatchObject({ workspaceId: 'ws_inv', email: 'new@example.com' })
 
     const joined = await repo.acceptInvite({ inviteId: found!.id, userId: 'usr_new', at })
@@ -126,5 +126,22 @@ describe('TeamDrizzleTenantStore invites', () => {
         })
       ).kind,
     ).toBe('ok')
+  })
+
+  it('a direct add of an invitee who registered takes the invite seat and closes the invite', async () => {
+    const repo = await store.forWorkspace('ws_inv')
+    await db
+      .insert(users)
+      .values({ id: 'usr_fourth', email: 'fourth@example.com', displayName: 'Fourth' })
+    const added = await repo.addTeamMember({
+      userId: 'usr_fourth',
+      role: 'member',
+      actorId: 'usr_owner',
+      at,
+    })
+    expect(added).toMatchObject({ kind: 'ok', created: true })
+    const fourth = (await repo.listInvites()).find((item) => item.email === 'fourth@example.com')
+    expect(fourth).toMatchObject({ acceptedAt: at })
+    expect(await repo.findInviteByTokenHash('hash-4')).toMatchObject({ acceptedAt: at })
   })
 })

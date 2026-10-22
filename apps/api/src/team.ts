@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { normalizeEmail, type AuthService, type AuthStore } from '@aera/auth'
+import { isAccountEmail, normalizeEmail, type AuthService, type AuthStore } from '@aera/auth'
 import {
   isInvitePending,
   workspaceRoleHasPermission,
@@ -11,6 +11,7 @@ import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 import { inviteMessage, type InviteTransport } from './invite-email'
+import { RateLimiter } from './rate-limit'
 
 export type ProfileUser = {
   id: string
@@ -21,6 +22,8 @@ export type ProfileUser = {
 
 export type ProfileDirectory = {
   findUserByEmail(email: string): Promise<ProfileUser | undefined>
+  /** True for any account on this address, disabled ones included. */
+  emailRegistered(email: string): Promise<boolean>
   getUser(userId: string): Promise<ProfileUser | undefined>
   updateDisplayName(userId: string, displayName: string): Promise<ProfileUser | undefined>
 }
@@ -48,6 +51,10 @@ export class MemoryProfileDirectory implements ProfileDirectory {
     return user && !user.disabledAt
       ? { id: user.id, email: user.email, displayName: user.displayName, disabled: false }
       : undefined
+  }
+
+  async emailRegistered(email: string): Promise<boolean> {
+    return Boolean(await this.authStore.findUserByEmail(normalizeEmail(email)))
   }
 
   async getUser(userId: string): Promise<ProfileUser | undefined> {
@@ -87,6 +94,8 @@ export type InviteMutationResult =
 export type TeamWorkspaceRepository = WorkspaceRepository & {
   listTeamMemberships(): Promise<WorkspaceMembership[]>
   listInvites(): Promise<WorkspaceInvite[]>
+  /** The invite a link token belongs to, in this workspace only. */
+  findInviteByTokenHash(tokenHash: string): Promise<WorkspaceInvite | undefined>
   /** A pending invite for the same email is re-sent: new token, new expiry, same seat. */
   createInvite(input: {
     email: string
@@ -124,7 +133,6 @@ export type TeamWorkspaceRepository = WorkspaceRepository & {
 
 export type TeamTenantStore = Omit<TenantStore, 'forWorkspace'> & {
   forWorkspace(workspaceId: string): Promise<TeamWorkspaceRepository>
-  findInviteByTokenHash(tokenHash: string): Promise<WorkspaceInvite | undefined>
 }
 
 /** Invites by email; without it adding someone who has no account stays USER_NOT_FOUND. */
@@ -138,6 +146,17 @@ export type TeamInviteDeps = {
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 const tokenHash = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex')
+
+/**
+ * A link token names its workspace (`<workspaceId>.<secret>`), so accepting resolves the invite
+ * through that workspace's repository and never searches across tenants. Only the hash is stored.
+ */
+const newInviteToken = (workspaceId: string) =>
+  `${workspaceId}.${randomBytes(32).toString('base64url')}`
+const inviteTokenWorkspace = (token: string) => {
+  const dot = token.lastIndexOf('.')
+  return dot > 0 ? token.slice(0, dot) : null
+}
 
 function inviteDto(invite: WorkspaceInvite) {
   return {
@@ -205,6 +224,10 @@ const invalidInvite = () => new HttpError(404, 'INVITE_INVALID', 'errors.notFoun
 
 export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
   const now = deps.now ?? (() => new Date())
+  // Each send mails a fresh link, so repeats are capped per address, per sender and overall.
+  const invitesByAddress = new RateLimiter(now, 3, 60 * 60_000)
+  const invitesByActor = new RateLimiter(now, 30, 60 * 60_000)
+  const invitesGlobal = new RateLimiter(now, 300, 60 * 60_000, 1)
 
   const requireUser = async (c: Context<Env>) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
@@ -269,11 +292,18 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
     const email = normalizeEmail(stringField(body, 'email', { max: 254 })!)
     const role = roleField(body)
     const user = await deps.profiles.findUserByEmail(email)
-    if (!user && deps.invites) {
-      if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email))
+    // A disabled account hides from the lookup but still owns its address: no invite for it.
+    if (!user && deps.invites && !(await deps.profiles.emailRegistered(email))) {
+      if (!isAccountEmail(email))
         throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { email: 'INVALID' })
+      if (
+        !invitesByAddress.allow(`${workspace.id}:${email}`) ||
+        !invitesByActor.allow(actorId) ||
+        !invitesGlobal.allow('all')
+      )
+        throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
       const invites = deps.invites
-      const token = randomBytes(32).toString('base64url')
+      const token = newInviteToken(workspace.id)
       const at = now()
       const result = await repo.createInvite({
         email,
@@ -367,14 +397,18 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
     const userId = await requireUser(c)
     const body = await jsonObject(c)
     const token = stringField(body, 'token', { max: 128 })!
-    const invite = await deps.store.findInviteByTokenHash(tokenHash(token))
+    const workspaceId = inviteTokenWorkspace(token)
+    if (!workspaceId) throw invalidInvite()
+    const repo = await deps.store.forWorkspace(workspaceId).catch(() => {
+      throw invalidInvite()
+    })
+    const invite = await repo.findInviteByTokenHash(tokenHash(token))
     const at = now()
     if (!invite || !isInvitePending(invite, at)) throw invalidInvite()
     const user = await deps.profiles.getUser(userId)
     if (!user || user.disabled) throw invalidInvite()
     if (normalizeEmail(user.email) !== invite.email)
       throw new HttpError(403, 'INVITE_EMAIL_MISMATCH', 'errors.forbidden')
-    const repo = await deps.store.forWorkspace(invite.workspaceId)
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active') throw invalidInvite()
     const result = await repo.acceptInvite({

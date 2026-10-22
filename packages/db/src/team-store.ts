@@ -54,6 +54,16 @@ export class DrizzleProfileDirectory {
     return row ? { ...row, disabled: false } : undefined
   }
 
+  /** True for any account on this address, disabled ones included. */
+  async emailRegistered(email: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: s.users.id })
+      .from(s.users)
+      .where(eq(s.users.email, email))
+      .limit(1)
+    return Boolean(row)
+  }
+
   async getUser(userId: string): Promise<DrizzleProfileUser | undefined> {
     const [row] = await this.db
       .select({
@@ -97,16 +107,6 @@ export class DrizzleProfileDirectory {
 export class TeamDrizzleTenantStore extends DrizzleTenantStore {
   constructor(private readonly teamDb: AeraDatabase) {
     super(teamDb)
-  }
-
-  /** The invite a link token belongs to, in any workspace; the caller checks who may accept it. */
-  async findInviteByTokenHash(tokenHash: string): Promise<WorkspaceInvite | undefined> {
-    const [row] = await this.teamDb
-      .select()
-      .from(s.workspaceInvites)
-      .where(eq(s.workspaceInvites.tokenHash, tokenHash))
-      .limit(1)
-    return row ? invite(row) : undefined
   }
 
   override async forWorkspace(workspaceId: string) {
@@ -158,6 +158,20 @@ export class TeamDrizzleTenantStore extends DrizzleTenantStore {
           .from(s.workspaceInvites)
           .where(eq(s.workspaceInvites.workspaceId, workspaceId))
         return rows.map(invite)
+      },
+
+      async findInviteByTokenHash(tokenHash: string): Promise<WorkspaceInvite | undefined> {
+        const [row] = await db
+          .select()
+          .from(s.workspaceInvites)
+          .where(
+            and(
+              eq(s.workspaceInvites.workspaceId, workspaceId),
+              eq(s.workspaceInvites.tokenHash, tokenHash),
+            ),
+          )
+          .limit(1)
+        return row ? invite(row) : undefined
       },
 
       async createInvite(input: {
@@ -389,15 +403,30 @@ export class TeamDrizzleTenantStore extends DrizzleTenantStore {
             .where(eq(s.workspaces.id, workspaceId))
             .limit(1)
           if (!workspace) return { kind: 'missing' as const }
-          // Pending invites hold their seats, so a direct add cannot take one of them.
-          const pending = and(
+          // Pending invites hold their seats, so a direct add cannot take one of them; an invite
+          // to this person's own address is the seat they take, and the add closes it.
+          const [target] = await tx
+            .select({ email: s.users.email })
+            .from(s.users)
+            .where(eq(s.users.id, input.userId))
+            .limit(1)
+          const pendingFor = and(
             eq(s.workspaceInvites.workspaceId, workspaceId),
             isNull(s.workspaceInvites.acceptedAt),
             isNull(s.workspaceInvites.revokedAt),
             gt(s.workspaceInvites.expiresAt, input.at),
           )
-          if ((await activeSeats(tx)) + (await pendingSeats(tx, pending)) >= workspace.maxUsers)
+          const ownInvite = target ? eq(s.workspaceInvites.email, target.email) : undefined
+          const others = target
+            ? and(pendingFor, ne(s.workspaceInvites.email, target.email))
+            : pendingFor
+          if ((await activeSeats(tx)) + (await pendingSeats(tx, others)) >= workspace.maxUsers)
             return { kind: 'seat-limit' as const }
+          if (ownInvite)
+            await tx
+              .update(s.workspaceInvites)
+              .set({ acceptedAt: input.at, acceptedBy: input.userId })
+              .where(and(pendingFor, ownInvite))
 
           const [row] = await tx
             .insert(s.workspaceMemberships)
