@@ -491,6 +491,13 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (reconnectId !== undefined) {
       // Re-consent writes new tokens onto the same source; amoCRM, Kommo and Bitrix24 are not yet.
       const { config } = await reconnectTarget(repo, reconnectId)
+      // Only systems whose request names the account can prove the consent is for the same one.
+      if (!oauthPreset(provider)?.account?.length)
+        throw new HttpError(
+          409,
+          'PRESET_RECONNECT_UNSUPPORTED',
+          'errors.sourceReconnectUnsupported',
+        )
       if (
         SPECIAL.has(provider) ||
         config.auth.kind !== 'oauth2' ||

@@ -168,6 +168,10 @@ export async function replaceSourceCredentials(
   credentials: Record<string, string>,
   actorId: string,
 ): Promise<ActivatedSourceDto> {
+  // A running job already holds the old grant: it would fail after this reports success, and an
+  // OAuth refresh from it could write the old tokens back over the new ones.
+  if ((await repo.listSyncJobs(connection.id)).some((job) => job.state === 'running'))
+    throw new HttpError(409, 'SYNC_IN_PROGRESS', 'errors.syncInProgress')
   deps.runtime.bindConnector(
     connection.id,
     createRestConnector({
@@ -544,8 +548,12 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     if (body['values'] !== undefined) {
       // A catalog source: the person re-enters the preset form, as when connecting it.
       const preset = config.template ? presetById(config.template) : undefined
-      if (!preset || preset.method !== 'api' || isOAuthOnly(preset))
-        throw new HttpError(409, 'PRESET_RECONNECT_UNSUPPORTED', 'errors.validation')
+      if (!preset || preset.method !== 'api' || isOAuthOnly(preset) || !preset.account?.length)
+        throw new HttpError(
+          409,
+          'PRESET_RECONNECT_UNSUPPORTED',
+          'errors.sourceReconnectUnsupported',
+        )
       const values = body['values']
       if (!values || typeof values !== 'object' || Array.isArray(values))
         throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { values: 'REQUIRED' })
