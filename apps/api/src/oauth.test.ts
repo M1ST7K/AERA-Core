@@ -913,6 +913,62 @@ describe('api: generic oauth providers (ADR-018)', () => {
     })
   })
 
+  it('reconnects an OAuth source by new consent onto the same source and slot', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const connect = async (body: Record<string, unknown>) => {
+      const start = await call<OAuthStartDto>(
+        owner,
+        'POST',
+        `/workspaces/${workspaceId}/sources/oauth/yandex-direct/start`,
+        body,
+      )
+      expect(start.status).toBe(200)
+      return call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/yandex-direct/complete', {
+        code: 'ya-code',
+        state: stateOf(start.body.authorizeUrl),
+        nonce: start.body.nonce,
+      })
+    }
+    const first = await connect({ values: { currency: 'RUB', utmCampaign: 'id' } })
+    expect(first.status).toBe(201)
+    await api.syncIdle()
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const count = (await repo.listConnections()).length
+
+    const again = await connect({
+      values: { currency: 'RUB', utmCampaign: 'id' },
+      connectionId: first.body.source.id,
+    })
+    expect(again.status).toBe(201)
+    expect(again.body.source.id).toBe(first.body.source.id)
+    expect(first.body.source.reconnect).toEqual({ method: 'oauth', provider: 'yandex-direct' })
+    expect(again.text).not.toMatch(/ya-access|ya-refresh/)
+    expect((await repo.listConnections()).length).toBe(count)
+    const audit = await repo.listAudit()
+    expect(
+      audit.some(
+        (entry) => entry.action === 'credential_changed' && entry.targetId === first.body.source.id,
+      ),
+    ).toBe(true)
+
+    // Consent for another provider cannot be written onto this source.
+    const foreign = await call<{ error: { code: string } }>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/pipedrive/start`,
+      { values: { company: 'acme' }, connectionId: first.body.source.id },
+    )
+    expect(foreign.status).toBe(409)
+    expect(foreign.body.error.code).toBe('SOURCE_ACCOUNT_MISMATCH')
+    const missing = await call<{ error: { code: string } }>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/yandex-direct/start`,
+      { values: { currency: 'RUB', utmCampaign: 'id' }, connectionId: 'conn_nope' },
+    )
+    expect(missing.status).toBe(404)
+  })
+
   it('validates start values per provider and sends the Google developer token server-side', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH)
     const bad = await call<ApiErrorDto>(

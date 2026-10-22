@@ -22,6 +22,8 @@ import {
   type Workspace,
   type WorkspaceRole,
 } from '@aera/domain'
+import { isOAuthOnly, presetById } from '@aera/connector-presets'
+import { REST_CONNECTOR_KEY } from '@aera/connector-rest'
 import { STALE_AFTER_SECONDS, type SourceRow } from '@aera/metrics'
 import type { WorkspaceAnalysis } from '@aera/semantic-layer'
 
@@ -183,7 +185,22 @@ export function connectionDto(
     syncState: syncUiState(connection, latestJob, stale),
     lastJob: latestJob ? syncJobDto(latestJob) : null,
     resources: resourcesOf(connection).map((r) => ({ key: r.key, entityType: r.entityType })),
+    reconnect: reconnectOf(connection),
   }
+}
+
+/** Catalog REST sources renew access in place; custom and native sources are added anew. */
+function reconnectOf(connection: Connection): NonNullable<ConnectionDto['reconnect']> | null {
+  const config = connection.config
+  if (connection.providerKey !== REST_CONNECTOR_KEY || !config) return null
+  const template = typeof config['template'] === 'string' ? config['template'] : null
+  const preset = template ? presetById(template) : undefined
+  if (!template || !preset || preset.method !== 'api') return null
+  const auth = (config['auth'] ?? {}) as { kind?: string }
+  // Bitrix24 re-consent goes through its portal flow, which cannot target a source yet.
+  if (auth.kind === 'oauth2')
+    return template === 'bitrix24' ? null : { method: 'oauth', provider: template }
+  return isOAuthOnly(preset) ? null : { method: 'key', provider: template }
 }
 
 /** Non-secret description of a user-configured source. Static header values are withheld. */

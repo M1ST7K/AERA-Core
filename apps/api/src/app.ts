@@ -950,6 +950,8 @@ export function createApp(options: ApiOptions) {
     now,
     access,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
+    // Reconnecting a catalog source probes the provider through the same seam as creating it.
+    ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...oauthDeps,
   })
 

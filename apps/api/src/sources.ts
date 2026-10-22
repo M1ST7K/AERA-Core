@@ -23,6 +23,13 @@ import {
   type RestSecrets,
   type RestTransport,
 } from '@aera/connector-rest'
+import {
+  compilePreset,
+  discoverPresetValues,
+  isOAuthOnly,
+  PresetError,
+  presetById,
+} from '@aera/connector-presets'
 import { isConnectorError, type OAuthClients } from '@aera/connector-sdk'
 import type {
   ActivatedSourceDto,
@@ -69,6 +76,8 @@ export type SourceRouteDeps = {
 }
 
 function draftError(error: unknown): never {
+  if (error instanceof PresetError)
+    throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', error.errors)
   if (error instanceof DraftError)
     throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', error.errors)
   if (isConnectorError(error))
@@ -108,11 +117,105 @@ function sameResourceIdentity(before: RestConfig, after: RestConfig): boolean {
   return before.resources.every((r) => next.get(r.key) === r.entityType)
 }
 
+/** Which account and datasets a source reads: everything a reconnect must leave unchanged. */
+function sourceIdentity(config: RestConfig): string {
+  return JSON.stringify({
+    baseUrl: config.baseUrl,
+    template: config.template ?? null,
+    staticHeaders: config.staticHeaders,
+    resources: config.resources.map((r) => [
+      r.key,
+      r.entityType,
+      r.path,
+      r.query,
+      r.method,
+      r.body,
+    ]),
+  })
+}
+
+export function isSameSource(current: RestConfig, next: RestConfig): boolean {
+  return sourceIdentity(current) === sourceIdentity(next)
+}
+
+/**
+ * A reconnect may replace only the key or token: the new grant must reach the same account and
+ * the same datasets, or it would silently mix another account's records into this source.
+ */
+export function assertSameSource(current: RestConfig, next: RestConfig): void {
+  if (!isSameSource(current, next))
+    throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
+}
+
+/** The live REST source a reconnect writes to, with its stored configuration. */
+export async function reconnectTarget(repo: WorkspaceRepository, connectionId: string) {
+  const connection = await restConnection(repo, connectionId)
+  return { connection, config: storedConfig(connection) }
+}
+
+/**
+ * Stores a new vault payload on an existing source, audits it and queues the verification sync.
+ * The connector is rebuilt, so no token cached from the old grant outlives the reconnect.
+ */
+export async function replaceSourceCredentials(
+  repo: WorkspaceRepository,
+  deps: Pick<
+    SourceRouteDeps,
+    'runtime' | 'restEgress' | 'now' | 'onSyncEnqueued' | 'restTransport' | 'oauthClients'
+  >,
+  connection: Connection,
+  config: RestConfig,
+  credentials: Record<string, string>,
+  actorId: string,
+): Promise<ActivatedSourceDto> {
+  deps.runtime.bindConnector(
+    connection.id,
+    createRestConnector({
+      config,
+      capabilities: connection.capabilities,
+      policy: deps.restEgress,
+      ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+      ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
+    }),
+  )
+  const at = deps.now().toISOString()
+  await deps.runtime.vault.put(
+    repo,
+    {
+      workspaceId: repo.workspaceId,
+      connectionId: connection.id,
+      providerKey: connection.providerKey,
+    },
+    credentials,
+    at,
+  )
+  await repo.appendAudit({
+    id: randomUUID(),
+    actorId,
+    action: 'credential_changed',
+    targetType: 'connection',
+    targetId: connection.id,
+    at,
+    details: {},
+  })
+  const recovery = await enqueueRecovery(repo, connection, deps)
+  return {
+    connection: connectionDto(
+      recovery.connection,
+      await repo.listRecords(),
+      deps.now(),
+      recovery.job,
+    ),
+    jobId: recovery.job.id,
+    jobState: recovery.job.state,
+  }
+}
+
 /** Marks a repaired source runnable again and durably queues the verification sync. */
 async function enqueueRecovery(
   repo: WorkspaceRepository,
   connection: Connection,
-  deps: SourceRouteDeps,
+  deps: Pick<SourceRouteDeps, 'now' | 'onSyncEnqueued'>,
   kind: 'initial' | 'incremental' | 'reconciliation' = 'incremental',
 ) {
   const { lastErrorCode: _lastErrorCode, ...previousHealth } = connection.health
@@ -432,43 +535,46 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
 
   app.put('/workspaces/:workspaceId/connections/:connectionId/credentials', async (c) => {
     const { repo, body } = await probe(c)
-    const connection = await restConnection(repo, c.req.param('connectionId'))
-    const config = storedConfig(connection)
+    const { connection, config } = await reconnectTarget(repo, c.req.param('connectionId'))
     // OAuth tokens are only ever written by the consent flow; reconnecting means re-consenting.
     if (config.auth.kind === 'oauth2')
       throw new HttpError(409, 'OAUTH_REAUTH_REQUIRED', 'errors.oauthReauthRequired')
-    const parsed = parseRestSecrets(config.auth, body['secrets'])
-    if (!parsed.ok)
-      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', parsed.errors)
-    const credentials = secretsForVault(parsed.value)
+    const transport = deps.restTransport ? { transport: deps.restTransport } : {}
+    let credentials: Record<string, string>
+    if (body['values'] !== undefined) {
+      // A catalog source: the person re-enters the preset form, as when connecting it.
+      const preset = config.template ? presetById(config.template) : undefined
+      if (!preset || preset.method !== 'api' || isOAuthOnly(preset))
+        throw new HttpError(409, 'PRESET_RECONNECT_UNSUPPORTED', 'errors.validation')
+      const values = body['values']
+      if (!values || typeof values !== 'object' || Array.isArray(values))
+        throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { values: 'REQUIRED' })
+      const input = await discoverPresetValues(preset, values, { policy, ...transport }).catch(
+        draftError,
+      )
+      const compiled = (() => {
+        try {
+          return compilePreset(preset, input)
+        } catch (error) {
+          return draftError(error)
+        }
+      })()
+      assertSameSource(config, compiled.config)
+      credentials = secretsForVault(compiled.secrets)
+    } else {
+      const parsed = parseRestSecrets(config.auth, body['secrets'])
+      if (!parsed.ok)
+        throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', parsed.errors)
+      credentials = secretsForVault(parsed.value)
+    }
     const first = config.resources[0]
     if (!first) throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
-    await createRestClient({ config, policy }).fetchPage(first, credentials, null).catch(draftError)
-    const at = now().toISOString()
-    await runtime.vault.put(
-      repo,
-      {
-        workspaceId: repo.workspaceId,
-        connectionId: connection.id,
-        providerKey: connection.providerKey,
-      },
-      credentials,
-      at,
+    await createRestClient({ config, policy, ...transport })
+      .fetchPage(first, credentials, null)
+      .catch(draftError)
+    return c.json<ConnectionMutationDto>(
+      await replaceSourceCredentials(repo, deps, connection, config, credentials, c.get('userId')),
     )
-    await repo.appendAudit({
-      id: randomUUID(),
-      actorId: c.get('userId'),
-      action: 'credential_changed',
-      targetType: 'connection',
-      targetId: connection.id,
-      at,
-      details: {},
-    })
-    const recovery = await enqueueRecovery(repo, connection, deps)
-    return c.json<ConnectionMutationDto>({
-      connection: connectionDto(recovery.connection, await repo.listRecords(), now(), recovery.job),
-      jobId: recovery.job.id,
-    })
   })
 
   app.put('/workspaces/:workspaceId/connections/:connectionId/config', async (c) => {

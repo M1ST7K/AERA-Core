@@ -70,7 +70,15 @@ import {
   oauthTokensFromPresetResponse,
 } from './oauth-generic'
 import { RateLimiter } from './rate-limit'
-import { activateRestSource, assertDraftValid, type SourceRouteDeps } from './sources'
+import {
+  activateRestSource,
+  assertDraftValid,
+  assertSameSource,
+  isSameSource,
+  reconnectTarget,
+  replaceSourceCredentials,
+  type SourceRouteDeps,
+} from './sources'
 
 /**
  * OAuth consent connect (ADR-017): start → provider consent page → the website's callback →
@@ -139,6 +147,8 @@ export type OAuthState = {
   portal?: string
   /** Non-secret preset values given at start (generic providers). */
   vals?: Record<string, string>
+  /** Existing connection this consent reconnects instead of creating a source. */
+  c?: string
   n: string
   /** Expiry, unix milliseconds. */
   exp: number
@@ -180,6 +190,7 @@ export function verifyOAuthState(token: string, secret: string, now: Date): OAut
     typeof state.u !== 'string' ||
     typeof state.n !== 'string' ||
     typeof state.exp !== 'number' ||
+    (state.c !== undefined && typeof state.c !== 'string') ||
     (state.vals !== undefined &&
       (typeof state.vals !== 'object' ||
         state.vals === null ||
@@ -210,6 +221,8 @@ export class UsedNonces {
 type PendingGoogleAnalyticsSelection = {
   workspaceId: string
   userId: string
+  /** Set when the consent reconnects an existing GA4 source. */
+  reconnectId?: string
   values: Record<string, string>
   credentials: Record<string, string>
   properties: GoogleAnalyticsPropertyDto[]
@@ -473,6 +486,18 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (!client || !deps.oauth)
       throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
     const body = await jsonObject(c)
+    const reconnectId =
+      typeof body['connectionId'] === 'string' ? body['connectionId'].slice(0, 100) : undefined
+    if (reconnectId !== undefined) {
+      // Re-consent writes new tokens onto the same source; amoCRM, Kommo and Bitrix24 are not yet.
+      const { config } = await reconnectTarget(repo, reconnectId)
+      if (
+        SPECIAL.has(provider) ||
+        config.auth.kind !== 'oauth2' ||
+        config.template !== oauthPreset(provider)?.id
+      )
+        throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
+    }
     const spec = oauthProviderSpec(provider)
     let portal: string | undefined
     if (spec.needsPortal) {
@@ -520,7 +545,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     }
     // Fail before the consent page when no business slot is free (ad platforms take none).
     try {
-      if (business)
+      // A reconnect keeps the source's slot.
+      if (business && reconnectId === undefined)
         assertCanAddBusinessConnection(await repo.getWorkspace(), await repo.listConnections())
     } catch (error) {
       if (error instanceof EntitlementError)
@@ -536,6 +562,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         u: c.get('userId'),
         ...(portal ? { portal } : {}),
         ...(vals && Object.keys(vals).length ? { vals } : {}),
+        ...(reconnectId !== undefined ? { c: reconnectId } : {}),
         n: nonce,
         exp: deps.now().getTime() + OAUTH_STATE_TTL_MS,
       },
@@ -596,6 +623,25 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             'errors.oauthExchangeFailed',
           )
         }
+        if (state.c !== undefined) {
+          // A reconnect offers only the property this source already reads.
+          const repo = await authorizedWorkspace(deps, userId, state.w)
+          const { config } = await reconnectTarget(repo, state.c)
+          const values = { ...(state.vals ?? {}), ...exchange.values }
+          properties = properties.filter((property) => {
+            try {
+              const next = compileOAuthPresetWithContext(preset, {
+                ...values,
+                propertyId: property.propertyId,
+              })
+              return isSameSource(config, next.config)
+            } catch {
+              return false
+            }
+          })
+          if (properties.length === 0)
+            throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
+        }
         if (properties.length === 0)
           throw new HttpError(422, 'GOOGLE_ANALYTICS_NO_PROPERTIES', 'errors.validation', {
             propertyId: 'NOT_FOUND',
@@ -604,6 +650,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           {
             workspaceId: state.w,
             userId,
+            ...(state.c !== undefined ? { reconnectId: state.c } : {}),
             values: { ...(state.vals ?? {}), ...exchange.values },
             credentials: oauthCredentials(exchange.tokens),
             properties,
@@ -640,19 +687,29 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     }
 
     try {
-      const activated = await activateGenericPreset(
-        repo,
-        deps,
-        GOOGLE_ANALYTICS_PROVIDER,
-        grant.credentials,
-        { ...grant.values, propertyId },
-        userId,
-        {},
-        {
-          displayName: googleAnalyticsDisplayName(property),
-          connectionId: `conn_ga4_${selectionId}`,
-        },
-      )
+      const activated = grant.reconnectId
+        ? await reconnectGenericPreset(
+            repo,
+            deps,
+            GOOGLE_ANALYTICS_PROVIDER,
+            grant.reconnectId,
+            grant.credentials,
+            { ...grant.values, propertyId },
+            userId,
+          )
+        : await activateGenericPreset(
+            repo,
+            deps,
+            GOOGLE_ANALYTICS_PROVIDER,
+            grant.credentials,
+            { ...grant.values, propertyId },
+            userId,
+            {},
+            {
+              displayName: googleAnalyticsDisplayName(property),
+              connectionId: `conn_ga4_${selectionId}`,
+            },
+          )
       if (!googleSelections.commit(selectionId, userId)) throw invalidSelection()
       return c.json<GoogleAnalyticsSelectedDto>(
         {
@@ -841,6 +898,55 @@ async function activateGenericPreset(
   context: Record<string, string> = {},
   options: GenericActivationOptions = {},
 ): Promise<ActivatedSourceDto> {
+  const { preset, draft } = await probeGenericPreset(deps, provider, credentials, values, context)
+  return activateRestSource(repo, deps, {
+    draft,
+    secrets: {},
+    credentials,
+    displayName: options.displayName ?? preset.name,
+    links: [],
+    actorId,
+    category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
+    ...(options.connectionId ? { connectionId: options.connectionId } : {}),
+  })
+}
+
+/**
+ * New consent for a source that already exists: the grant must reach the same account and
+ * datasets, then only the stored tokens change and a verification sync is queued.
+ */
+async function reconnectGenericPreset(
+  repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
+  deps: OAuthRouteDeps,
+  provider: OAuthProviderId,
+  connectionId: string,
+  credentials: Record<string, string>,
+  values: Record<string, string>,
+  actorId: string,
+  context: Record<string, string> = {},
+): Promise<ActivatedSourceDto> {
+  const { connection, config } = await reconnectTarget(repo, connectionId)
+  const { draft } = await probeGenericPreset(deps, provider, credentials, values, context)
+  assertSameSource(config, draft.config)
+  const result = await replaceSourceCredentials(
+    repo,
+    deps,
+    connection,
+    config,
+    credentials,
+    actorId,
+  )
+  return { connection: result.connection, jobId: result.jobId, jobState: result.jobState }
+}
+
+/** Compiles the catalog preset on `oauth2` and probes it live with the consented tokens. */
+async function probeGenericPreset(
+  deps: OAuthRouteDeps,
+  provider: OAuthProviderId,
+  credentials: Record<string, string>,
+  values: Record<string, string>,
+  context: Record<string, string>,
+) {
   const preset = oauthPreset(provider)
   if (!preset) throw exchangeFailed()
   const compiled = (() => {
@@ -874,16 +980,7 @@ async function activateGenericPreset(
     },
   ).catch(sourceError)
   assertDraftValid(draft)
-  return activateRestSource(repo, deps, {
-    draft,
-    secrets: {},
-    credentials,
-    displayName: options.displayName ?? preset.name,
-    links: [],
-    actorId,
-    category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
-    ...(options.connectionId ? { connectionId: options.connectionId } : {}),
-  })
+  return { preset, draft }
 }
 
 /**
@@ -914,10 +1011,19 @@ async function completeGeneric(
     ...oauthCredentials(exchange.tokens),
     ...(preset.oauth?.tokenEndpoint ? { [OAUTH_FIELDS.tokenUrl]: exchange.tokenUrl } : {}),
   }
-  return activateGenericPreset(repo, deps, provider, credentials, state.vals ?? {}, actorId, {
-    ...callbackValues,
-    ...exchange.values,
-  })
+  const context = { ...callbackValues, ...exchange.values }
+  return state.c !== undefined
+    ? reconnectGenericPreset(
+        repo,
+        deps,
+        provider,
+        state.c,
+        credentials,
+        state.vals ?? {},
+        actorId,
+        context,
+      )
+    : activateGenericPreset(repo, deps, provider, credentials, state.vals ?? {}, actorId, context)
 }
 
 function bitrixAuthorizeUrl(portal: string, clientId: string, state: string): string {

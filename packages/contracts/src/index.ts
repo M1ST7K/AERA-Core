@@ -208,6 +208,11 @@ export type ConnectionDto = {
   lastJob: SyncJobDto | null
   /** Configured resources of user-described sources (non-secret). */
   resources: Array<{ key: string; entityType: string }>
+  /**
+   * How access can be renewed on this same source: the catalog key form (`key`, PUT credentials
+   * with `values`) or new consent (`oauth`, OAuth start with `connectionId`). Null: add it anew.
+   */
+  reconnect?: { method: 'key' | 'oauth'; provider: string } | null
 }
 
 export type RestAuthDto =

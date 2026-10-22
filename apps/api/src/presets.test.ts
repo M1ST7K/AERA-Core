@@ -16,6 +16,8 @@ const now = () => new Date(START * 1000)
 const AMO_TOKEN = jwt({ exp: START + 86_400 })
 const HUBSPOT_TOKEN = 'pat-na1-secret-value'
 const DIRECT_TOKEN = 'y0_direct-secret'
+const ROTATED_HUBSPOT_TOKEN = 'pat-na1-rotated-value'
+const hubspotTokens = new Set([HUBSPOT_TOKEN])
 const amo = new FakeAmo(START)
 amo.accepted.add(AMO_TOKEN)
 
@@ -39,7 +41,7 @@ async function hubspot(request: SafeRequest): Promise<JsonResponse> {
       `Date\tCampaignId\tCampaignName\tImpressions\tClicks\tCost\n${day}\t42\tПоиск\t100\t5\t1500.00\n`,
     )
   }
-  if (request.headers['authorization'] !== `Bearer ${HUBSPOT_TOKEN}`)
+  if (![...hubspotTokens].some((t) => request.headers['authorization'] === `Bearer ${t}`))
     return { status: 401, headers: {}, body: null, bytes: 0, durationMs: 1 }
   const at = new Date((START - 3_600) * 1000).toISOString()
   if (request.url.pathname === '/crm/v3/objects/deals')
@@ -338,6 +340,40 @@ describe('api: connector presets', () => {
     )
     expect(res.status).toBe(409)
     expect(res.body.error.code).toBe('OAUTH_REQUIRED')
+  })
+
+  it('reconnects a key source in place: same source, new key in the vault, old one refused', async () => {
+    const created = await call<ActivatedPresetSourceDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/hubspot`,
+      { values: { token: HUBSPOT_TOKEN }, displayName: 'HubSpot rotate' },
+    )
+    expect(created.status).toBe(201)
+    await api.syncIdle()
+    const id = created.body.connection.id
+    const path = `/workspaces/${workspaceId}/connections/${id}/credentials`
+    const wrong = await call<ApiErrorDto>('PUT', path, { values: { token: 'pat-na1-wrong' } })
+    expect(wrong.status).toBe(502)
+    expect(wrong.text).not.toContain('pat-na1-wrong')
+
+    hubspotTokens.add(ROTATED_HUBSPOT_TOKEN)
+    hubspotTokens.delete(HUBSPOT_TOKEN)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const before = (await repo.listConnections()).length
+    const done = await call<{ connection: { id: string }; jobId: string }>('PUT', path, {
+      values: { token: ROTATED_HUBSPOT_TOKEN },
+    })
+    expect(done.status).toBe(200)
+    expect(done.text).not.toContain(ROTATED_HUBSPOT_TOKEN)
+    expect(done.body.connection.id).toBe(id)
+    expect(created.body.connection.reconnect).toEqual({ method: 'key', provider: 'hubspot' })
+    expect((await repo.listConnections()).length).toBe(before)
+    expect(await api.runtime.vault.get(repo, { workspaceId, connectionId: id })).toEqual({
+      token: ROTATED_HUBSPOT_TOKEN,
+    })
+    await api.syncIdle()
+    expect((await repo.getConnection(id))?.health.status).toBe('healthy')
+    hubspotTokens.add(HUBSPOT_TOKEN)
   })
 
   it('requires the admin role', async () => {

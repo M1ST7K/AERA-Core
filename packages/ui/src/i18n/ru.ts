@@ -358,6 +358,8 @@ export const ru = {
   'errors.oauthExchangeFailed': 'Система не подтвердила доступ. Попробуйте подключить ещё раз.',
   'errors.oauthReauthRequired':
     'Источник подключён через вход в систему: переподключите его заново.',
+  'errors.sourceAccountMismatch':
+    'Новый доступ ведёт к другому аккаунту. Переподключите тот же аккаунт или добавьте новый источник.',
   'errors.mappingMissing': 'Сопоставление ещё не создано.',
   'errors.mappingVersionConflict': 'Сопоставление уже изменили. Обновите страницу.',
   'errors.mappingInvalid': 'Сопоставление нельзя сохранить: есть ошибки.',
