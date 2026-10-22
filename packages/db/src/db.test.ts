@@ -11,6 +11,7 @@ import {
   workspaces,
   type PgliteDb,
 } from './index'
+import { DrizzleTenantStore } from './store'
 
 let db: PgliteDb
 let close: () => Promise<void>
@@ -161,5 +162,20 @@ describe('@aera/db migrations', () => {
       .from(canonicalRecords)
       .where(eq(canonicalRecords.id, 'rec_money'))
     expect(row?.expectedValueMinor).toBe(10_000_000)
+  })
+})
+
+describe('workspace company settings', () => {
+  it('stores industry and reporting period, clears them with null and rejects unknown keys', async () => {
+    const repo = await new DrizzleTenantStore(db).forWorkspace('ws_a')
+    expect(await repo.getWorkspace()).not.toHaveProperty('industry')
+    const saved = await repo.updateWorkspace({ industry: 'retail', reportingPeriod: 'rolling_30' })
+    expect(saved).toMatchObject({ industry: 'retail', reportingPeriod: 'rolling_30' })
+    const cleared = await repo.updateWorkspace({ industry: null })
+    expect(cleared).not.toHaveProperty('industry')
+    expect(cleared.reportingPeriod).toBe('rolling_30')
+    await expect(
+      db.update(workspaces).set({ industry: 'casino' }).where(eq(workspaces.id, 'ws_b')),
+    ).rejects.toThrow()
   })
 })

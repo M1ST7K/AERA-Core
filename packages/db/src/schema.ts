@@ -122,6 +122,8 @@ export const workspaces = pgTable(
     advancedInsights: boolean('advanced_insights').notNull().default(false),
     exportEnabled: boolean('export_enabled').notNull().default(false),
     expectedBusinessSources: integer('expected_business_sources'),
+    industry: text('industry'),
+    reportingPeriod: text('reporting_period'),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [
@@ -129,6 +131,14 @@ export const workspaces = pgTable(
     check(
       'workspaces_expected_business_sources_range',
       sql`${t.expectedBusinessSources} is null or (${t.expectedBusinessSources} >= 1 and ${t.expectedBusinessSources} <= ${t.maxBusinessConnections})`,
+    ),
+    check(
+      'workspaces_industry_check',
+      sql`${t.industry} is null or ${t.industry} in ('it_software', 'services', 'retail', 'ecommerce', 'finance', 'real_estate', 'other')`,
+    ),
+    check(
+      'workspaces_reporting_period_check',
+      sql`${t.reportingPeriod} is null or ${t.reportingPeriod} in ('calendar_month', 'rolling_30', 'calendar_quarter')`,
     ),
   ],
 )

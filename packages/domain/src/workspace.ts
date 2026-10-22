@@ -39,6 +39,38 @@ export type Workspace = {
    * Planning only: the entitlement above stays the enforced limit.
    */
   expectedBusinessSources?: number
+  /** Owner's line of business (company settings); absent until chosen. */
+  industry?: WorkspaceIndustry
+  /** How the owner reads their reports (company settings); absent until chosen. */
+  reportingPeriod?: WorkspaceReportingPeriod
+}
+
+export const WORKSPACE_INDUSTRIES = [
+  'it_software',
+  'services',
+  'retail',
+  'ecommerce',
+  'finance',
+  'real_estate',
+  'other',
+] as const
+export type WorkspaceIndustry = (typeof WORKSPACE_INDUSTRIES)[number]
+
+export const WORKSPACE_REPORTING_PERIODS = [
+  'calendar_month',
+  'rolling_30',
+  'calendar_quarter',
+] as const
+export type WorkspaceReportingPeriod = (typeof WORKSPACE_REPORTING_PERIODS)[number]
+
+export function isWorkspaceIndustry(value: unknown): value is WorkspaceIndustry {
+  return typeof value === 'string' && (WORKSPACE_INDUSTRIES as readonly string[]).includes(value)
+}
+
+export function isWorkspaceReportingPeriod(value: unknown): value is WorkspaceReportingPeriod {
+  return (
+    typeof value === 'string' && (WORKSPACE_REPORTING_PERIODS as readonly string[]).includes(value)
+  )
 }
 
 export const MIN_EXPECTED_BUSINESS_SOURCES = 1

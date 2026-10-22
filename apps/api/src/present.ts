@@ -43,6 +43,8 @@ export function workspaceSummary(workspace: Workspace, role: WorkspaceRole): Wor
     locale: workspace.locale,
     expectedBusinessSources: workspace.expectedBusinessSources ?? null,
     maxBusinessSources: workspace.entitlements.maxBusinessConnections,
+    industry: workspace.industry ?? null,
+    reportingPeriod: workspace.reportingPeriod ?? null,
   }
 }
 

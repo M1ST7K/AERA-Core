@@ -16,6 +16,8 @@ import {
   type Workspace,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
+  isWorkspaceIndustry,
+  isWorkspaceReportingPeriod,
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
@@ -372,6 +374,8 @@ export class DrizzleTenantStore implements TenantStore {
         if (patch.name !== undefined) set.name = patch.name
         if (patch.expectedBusinessSources !== undefined)
           set.expectedBusinessSources = patch.expectedBusinessSources
+        if (patch.industry !== undefined) set.industry = patch.industry
+        if (patch.reportingPeriod !== undefined) set.reportingPeriod = patch.reportingPeriod
         if (Object.keys(set).length === 0) return repo.getWorkspace()
         const [row] = await db
           .update(s.workspaces)
@@ -1066,6 +1070,8 @@ function workspaceRow(workspace: Workspace): typeof s.workspaces.$inferInsert {
     isDemo: workspace.isDemo,
     ...workspace.entitlements,
     expectedBusinessSources: workspace.expectedBusinessSources ?? null,
+    industry: workspace.industry ?? null,
+    reportingPeriod: workspace.reportingPeriod ?? null,
   }
 }
 
@@ -1088,5 +1094,9 @@ function toWorkspace(row: typeof s.workspaces.$inferSelect): Workspace {
       exportEnabled: row.exportEnabled,
     },
     ...optional('expectedBusinessSources', row.expectedBusinessSources),
+    ...(isWorkspaceIndustry(row.industry) ? { industry: row.industry } : {}),
+    ...(isWorkspaceReportingPeriod(row.reportingPeriod)
+      ? { reportingPeriod: row.reportingPeriod }
+      : {}),
   }
 }

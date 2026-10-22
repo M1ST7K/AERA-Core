@@ -249,6 +249,30 @@ describe('v0.1 acceptance: two REST sources, durable sync, restart, revenue sepa
     expect(workspace).toMatchObject({ isDemo: false, expectedBusinessSources: 2, role: 'owner' })
   })
 
+  it('1b. keeps company settings in Core and rejects unknown values', async () => {
+    const saved = await call<WorkspaceSummaryDto>(api.app, 'PATCH', `/workspaces/${workspace.id}`, {
+      token: session.accessToken,
+      body: { industry: 'services', reportingPeriod: 'calendar_quarter' },
+    })
+    expect(saved.status).toBe(200)
+    expect(saved.body).toMatchObject({ industry: 'services', reportingPeriod: 'calendar_quarter' })
+    const cleared = await call<WorkspaceSummaryDto>(
+      api.app,
+      'PATCH',
+      `/workspaces/${workspace.id}`,
+      {
+        token: session.accessToken,
+        body: { industry: null },
+      },
+    )
+    expect(cleared.body).toMatchObject({ industry: null, reportingPeriod: 'calendar_quarter' })
+    const invalid = await call(api.app, 'PATCH', `/workspaces/${workspace.id}`, {
+      token: session.accessToken,
+      body: { reportingPeriod: 'weekly' },
+    })
+    expect(invalid.status).toBe(400)
+  })
+
   it('2. tests the connection, fetches a sample and validates the mapping of source A', async () => {
     const test = await call<RestTestResultDto>(
       api.app,

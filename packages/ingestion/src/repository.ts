@@ -20,6 +20,8 @@ import {
   type Workspace,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
+  type WorkspaceIndustry,
+  type WorkspaceReportingPeriod,
 } from '@aera/domain'
 
 /** Job states that still represent outstanding work for a connection. */
@@ -141,6 +143,10 @@ export type ConnectionCreationBundle = {
 export type WorkspaceSettingsPatch = {
   name?: string
   expectedBusinessSources?: number
+  /** null clears the choice. */
+  industry?: WorkspaceIndustry | null
+  /** null clears the choice. */
+  reportingPeriod?: WorkspaceReportingPeriod | null
 }
 
 export type StoredConnectorCredential = {
@@ -380,7 +386,11 @@ export class MemoryTenantStore implements TenantStore {
           ...(patch.expectedBusinessSources !== undefined
             ? { expectedBusinessSources: patch.expectedBusinessSources }
             : {}),
+          ...(patch.industry ? { industry: patch.industry } : {}),
+          ...(patch.reportingPeriod ? { reportingPeriod: patch.reportingPeriod } : {}),
         }
+        if (patch.industry === null) delete d.workspace.industry
+        if (patch.reportingPeriod === null) delete d.workspace.reportingPeriod
         return clone(d.workspace)
       },
       getDashboardLayout: async (userId, dashboardId) => {
