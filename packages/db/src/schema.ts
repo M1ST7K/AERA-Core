@@ -165,6 +165,31 @@ export const workspaceMemberships = pgTable(
   ],
 )
 
+/** Email invitations to a workspace; the raw link token is never stored, only its SHA-256. */
+export const workspaceInvites = pgTable(
+  'workspace_invites',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: workspaceRole('role').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    invitedBy: text('invited_by').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    expiresAt: tstz('expires_at').notNull(),
+    acceptedAt: tstz('accepted_at'),
+    acceptedBy: text('accepted_by'),
+    revokedAt: tstz('revoked_at'),
+  },
+  (t) => [
+    uniqueIndex('workspace_invites_token_hash_unique').on(t.tokenHash),
+    index('workspace_invites_workspace_idx').on(t.workspaceId),
+    check('workspace_invites_role_check', sql`${t.role} <> 'owner'`),
+  ],
+)
+
 export const dashboardLayouts = pgTable(
   'dashboard_layouts',
   {
@@ -514,6 +539,7 @@ export const metricFacts = pgTable(
 
 export const TENANT_TABLES = [
   workspaceMemberships,
+  workspaceInvites,
   dashboardLayouts,
   connections,
   connectorCredentials,

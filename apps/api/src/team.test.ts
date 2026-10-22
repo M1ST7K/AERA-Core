@@ -91,7 +91,7 @@ describe('profile and team API', () => {
       members: Array<{ userId: string; status: string; disabled: boolean }>
       seats: { used: number; max: number }
     }
-    expect(body.seats).toEqual({ used: 1, max: 5 })
+    expect(body.seats).toEqual({ used: 1, pending: 0, max: 5 })
     expect(body.members.find((member) => member.userId === 'usr_disabled_team')).toMatchObject({
       userId: 'usr_disabled_team',
       status: 'active',
