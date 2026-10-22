@@ -98,8 +98,7 @@ Validation:
 
 - API typecheck: passed.
 - Inventory exporter strict typecheck and targeted ESLint: passed.
-- OAuth API/generic/routing/context/token-endpoint suite: 34 tests passed before the final additional
-  assertions; the three API OAuth files were rerun after those assertions: 31/31 passed.
+- OAuth API/generic/routing/context/token-endpoint suite: 34/34 passed after the final assertions.
 - All connector contracts: 443/443 passed.
 - Infrastructure isolation: 35/35 passed.
 - Full `pnpm check`: stopped at the pre-existing repository file-budget gate: the baseline already
