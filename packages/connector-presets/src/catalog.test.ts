@@ -328,6 +328,12 @@ describe('integrator presets: webhook mapping', () => {
 })
 
 describe('catalog', () => {
+  it('declares no account for Bitrix24 until its portal consent can target an existing source', () => {
+    // A declared account is what offers a reconnect; Bitrix24 consent still creates a new source.
+    const bitrix = PRESETS.find((p) => p.id === 'bitrix24')
+    expect(bitrix?.method === 'api' ? bitrix.account : undefined).toBeUndefined()
+  })
+
   it('has 77 systems with unique ids and every method represented', () => {
     expect(PRESETS).toHaveLength(77)
     expect(new Set(PRESETS.map((p) => p.id)).size).toBe(PRESETS.length)

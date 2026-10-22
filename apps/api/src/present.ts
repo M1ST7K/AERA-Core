@@ -198,9 +198,7 @@ function reconnectOf(connection: Connection): NonNullable<ConnectionDto['reconne
   // Without account values in the request another account's grant would look the same.
   if (!template || !preset || preset.method !== 'api' || !preset.account?.length) return null
   const auth = (config['auth'] ?? {}) as { kind?: string }
-  // Bitrix24 re-consent goes through its portal flow, which cannot target a source yet.
-  if (auth.kind === 'oauth2')
-    return template === 'bitrix24' ? null : { method: 'oauth', provider: template }
+  if (auth.kind === 'oauth2') return { method: 'oauth', provider: template }
   return isOAuthOnly(preset) ? null : { method: 'key', provider: template }
 }
 
