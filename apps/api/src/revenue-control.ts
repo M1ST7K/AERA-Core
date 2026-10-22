@@ -40,6 +40,7 @@ import {
   markFirstRevenueBriefViewed,
 } from './first-revenue-brief'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
+import { parsePeriods, PeriodError } from './period'
 
 export type RevenueControlCheckoutSource =
   | RevenueControlCheckoutDto
@@ -168,31 +169,30 @@ function attention(
     }
   >,
 ): RevenueControlAttentionItemDto[] {
-  return rankInsights(analysis.insights)
-    .slice(0, 3)
-    .map((insight) => {
-      const evidenceItems = evidenceItemsFor(analysis, insight.id)
-      const evidence = evidenceItems[0] ?? null
-      const fingerprint = insightFingerprint(insight)
-      const state = states.get(fingerprint)
-      return {
-        id: insight.id,
-        fingerprint,
-        severity: insight.severity,
-        title: insight.titleKey,
-        titleParams: { ...insight.params },
-        claimClass: 'observation',
-        trust: insight.trust,
-        freshness: evidence?.freshness ?? null,
-        action: insight.nextView,
-        advisoryAction: insight.advisoryAction ?? null,
-        writeBack: false,
-        lifecycle: state?.lifecycle ?? 'OPEN',
-        usefulness: state?.usefulness ?? null,
-        evidence,
-        evidenceItems,
-      }
-    })
+  // Every open signal: the attention queue is the cabinet's to-do list, so nothing is cut here.
+  return rankInsights(analysis.insights).map((insight) => {
+    const evidenceItems = evidenceItemsFor(analysis, insight.id)
+    const evidence = evidenceItems[0] ?? null
+    const fingerprint = insightFingerprint(insight)
+    const state = states.get(fingerprint)
+    return {
+      id: insight.id,
+      fingerprint,
+      severity: insight.severity,
+      title: insight.titleKey,
+      titleParams: { ...insight.params },
+      claimClass: 'observation',
+      trust: insight.trust,
+      freshness: evidence?.freshness ?? null,
+      action: insight.nextView,
+      advisoryAction: insight.advisoryAction ?? null,
+      writeBack: false,
+      lifecycle: state?.lifecycle ?? 'OPEN',
+      usefulness: state?.usefulness ?? null,
+      evidence,
+      evidenceItems,
+    }
+  })
 }
 
 function firstBriefUi(
@@ -290,6 +290,8 @@ export function projectRevenueControl(input: {
   return {
     workspaceId: analysis.workspace.id,
     currency: analysis.workspace.baseCurrency,
+    period: { ...analysis.current.period },
+    comparisonPeriod: { ...analysis.comparison.period },
     attention: ranked,
     revenueSnapshot: {
       verifiedPaid: moneyFact(analysis, 'verified_paid_revenue'),
@@ -427,8 +429,27 @@ async function workspaceAccess(
   return { userId, repo }
 }
 
-async function currentAnalysis(repo: WorkspaceRepository, at: Date): Promise<WorkspaceAnalysis> {
-  const periods = defaultPeriods(at)
+/**
+ * The analysis behind the brief and the insight actions. It reads the same `days` / `from`+`to`
+ * query as analytics, so a cabinet screen with one chosen period shows one set of numbers and
+ * an insight acted on from that screen is found in the same window. No query keeps the default.
+ */
+async function currentAnalysis(
+  repo: WorkspaceRepository,
+  at: Date,
+  query: { days?: string | undefined; from?: string | undefined; to?: string | undefined } = {},
+): Promise<WorkspaceAnalysis> {
+  let periods = defaultPeriods(at)
+  if (query.days !== undefined || query.from !== undefined || query.to !== undefined) {
+    const workspace = await repo.getWorkspace()
+    try {
+      periods = parsePeriods(query, at, workspace.entitlements.historyDays)
+    } catch (err) {
+      if (err instanceof PeriodError)
+        throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
+      throw err
+    }
+  }
   return analyzeWorkspace(repo, { period: periods.period, comparison: periods.comparison, now: at })
 }
 
@@ -463,7 +484,7 @@ export function registerRevenueControlRoutes(app: Hono<Env>, deps: RevenueContro
     const { repo } = await workspaceAccess(c, deps)
     const at = now()
     const [analysis, lifecycle, freeAllowance, insightStates] = await Promise.all([
-      currentAnalysis(repo, at),
+      currentAnalysis(repo, at, c.req.query()),
       ensureFirstRevenueBriefLifecycle({
         repo,
         at,
@@ -522,7 +543,7 @@ export function registerRevenueControlRoutes(app: Hono<Env>, deps: RevenueContro
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
 
     const at = now()
-    const analysis = await currentAnalysis(repo, at)
+    const analysis = await currentAnalysis(repo, at, c.req.query())
     const insight = analysis.insights.find((candidate) => candidate.id === insightId)
     if (!insight) throw new HttpError(404, 'INSIGHT_NOT_FOUND', 'errors.insightNotFound')
 
@@ -581,7 +602,7 @@ export function registerRevenueControlRoutes(app: Hono<Env>, deps: RevenueContro
       throw new HttpError(503, 'INSIGHT_STATE_UNAVAILABLE', 'errors.insightStateUnavailable')
 
     const at = now()
-    const analysis = await currentAnalysis(repo, at)
+    const analysis = await currentAnalysis(repo, at, c.req.query())
     const insight = analysis.insights.find((candidate) => candidate.id === insightId)
     if (!insight) throw new HttpError(404, 'INSIGHT_NOT_FOUND', 'errors.insightNotFound')
     const fingerprint = insightFingerprint(insight)

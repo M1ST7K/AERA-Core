@@ -109,6 +109,10 @@ export type RevenueControlTruthFactorDto = {
 export type RevenueControlProjectionDto = {
   workspaceId: string
   currency: string
+  /** The window every number below is computed for, and the window it is compared with. */
+  period: { from: string; to: string }
+  comparisonPeriod: { from: string; to: string }
+  /** All open signals, ranked; the client decides how many to show. */
   attention: RevenueControlAttentionItemDto[]
   revenueSnapshot: {
     verifiedPaid: RevenueControlMoneyFactDto | null
