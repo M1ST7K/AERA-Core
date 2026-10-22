@@ -323,6 +323,24 @@ export function assertExpected(normalized: NormalizedEnvelope[], expected: Expec
 }
 
 /** One test per `api` preset of a catalog list; fails if a preset has no fixture. */
+/**
+ * The same kind of value for a neighbouring account: a host's first letter or digit changes,
+ * any other id's last one (ids keep their prefixes, such as `act_` or `app`).
+ */
+function otherAccount(value: string): string {
+  const scheme = /^https?:\/\//.exec(value)?.[0].length ?? 0
+  const chars = [...value].map((c, i) => (i >= scheme && /[a-z0-9]/i.test(c) ? i : -1))
+  const positions = chars.filter((i) => i >= 0)
+  const at = value.includes('.') ? positions[0]! : positions[positions.length - 1]!
+  const c = value[at]!
+  const next = /\d/.test(c)
+    ? String((Number(c) + 1) % 10)
+    : c.toLowerCase() === 'z'
+      ? 'a'
+      : String.fromCharCode(c.charCodeAt(0) + 1)
+  return value.slice(0, at) + next + value.slice(at + 1)
+}
+
 export function describePresetFixtures(
   title: string,
   presets: readonly Preset[],
@@ -334,6 +352,25 @@ export function describePresetFixtures(
     it('every api preset has a contract fixture', () => {
       expect(apiPresets.map((p) => p.id).filter((id) => !fixtures[id])).toEqual([])
     })
+
+    // A reconnect trusts the compiled request to name the account, so each declared account
+    // value has to change it: same request, same account.
+    it.each(apiPresets.filter((p) => p.account?.length).map((p) => [p.id, p] as const))(
+      '%s names its account in the request',
+      (id, preset) => {
+        const values = fixtures[id]!.values
+        const request = (v: Record<string, string>) => {
+          const { config } = compilePreset(preset, v)
+          return JSON.stringify([config.baseUrl, config.staticHeaders, config.resources])
+        }
+        for (const key of preset.account!) {
+          expect(preset.fields.find((f) => f.key === key && !f.optional && !f.secret)).toBeTruthy()
+          const value = values[key]!
+          expect(value).toBeTruthy()
+          expect(request({ ...values, [key]: otherAccount(value) })).not.toBe(request(values))
+        }
+      },
+    )
 
     it.each(apiPresets.map((p) => [p.id, p] as const))(
       '%s syncs canonical records',

@@ -137,6 +137,7 @@ const retailcrm: ApiPreset = {
   category: 'ecommerce',
   region: 'ru',
   method: 'api',
+  account: ['account'],
   docsUrl: 'https://docs.retailcrm.ru/Developers/API/APIVersions/APIv5',
   reads: L(
     'Заказы (сумма, статус, клиент) и клиенты.',
@@ -225,6 +226,7 @@ const onec: ApiPreset = {
   category: 'accounting',
   region: 'ru',
   method: 'api',
+  account: ['baseUrl'],
   docsUrl: 'https://its.1c.ru/db/v8326doc#bookmark:dev:TI000001358',
   reads: L(
     'Заказы клиентов, безналичные поступления (проведённые) и партнёров/контрагентов через стандартный интерфейс OData.',
@@ -408,6 +410,7 @@ const yclients: ApiPreset = {
   category: 'booking',
   region: 'ru',
   method: 'api',
+  account: ['companyId'],
   docsUrl: 'https://developers.yclients.com/ru/',
   reads: L(
     'Записи клиентов: дата визита, статус посещения (пришёл / не пришёл / подтвердил).',
@@ -627,6 +630,7 @@ const planfix: ApiPreset = {
   category: 'crm',
   region: 'ru',
   method: 'api',
+  account: ['account'],
   docsUrl: 'https://help.planfix.com/restapidocs/',
   reads: L(
     'Задачи/сделки (статус, контрагент) и контакты.',
@@ -719,6 +723,7 @@ const insales: ApiPreset = {
   category: 'ecommerce',
   region: 'ru',
   method: 'api',
+  account: ['shop'],
   docsUrl: 'https://api.insales.ru/',
   reads: L(
     'Заказы (сумма, статус доставки), оплаченные заказы как подтверждённые платежи и покупателей.',
@@ -822,6 +827,7 @@ const ozon: ApiPreset = {
   category: 'marketplace',
   region: 'ru',
   method: 'api',
+  account: ['clientId'],
   docsUrl: 'https://docs.ozon.ru/api/seller/',
   reads: L(
     'Отправления FBS и FBO: статусы и даты заказов.',
@@ -1102,6 +1108,7 @@ const tbank: ApiPreset = {
   category: 'payments',
   region: 'ru',
   method: 'api',
+  account: ['accountNumber'],
   docsUrl: 'https://developer.tbank.ru/docs/api/get-api-v-1-statement',
   reads: L(
     'Поступления на расчётный счёт (в т.ч. возмещение по эквайрингу) как подтверждённые платежи.',
@@ -1168,6 +1175,7 @@ const ecwid: ApiPreset = {
   category: 'ecommerce',
   region: 'global',
   method: 'api',
+  account: ['storeId'],
   docsUrl: 'https://api-docs.ecwid.com/reference/search-orders',
   reads: L(
     'Заказы (сумма, статус выполнения), оплаченные заказы как платежи и покупателей.',
@@ -1278,6 +1286,7 @@ const iiko: ApiPreset = {
   category: 'sales',
   region: 'ru',
   method: 'api',
+  account: ['organizationId'],
   docsUrl: 'https://api-ru.iiko.services/',
   reads: L(
     'Заказы доставки: сумма, статус, время создания.',
@@ -1370,6 +1379,7 @@ const roistat: ApiPreset = {
   category: 'analytics',
   region: 'ru',
   method: 'api',
+  account: ['projectId'],
   docsUrl: 'https://help-ru.roistat.com/API/methods/',
   reads: L(
     'Сделки из CRM, собранные Roistat: выручка и статус (оплачена / отменена / в работе).',
@@ -1426,6 +1436,7 @@ const calltouch: ApiPreset = {
   category: 'analytics',
   region: 'ru',
   method: 'api',
+  account: ['siteId'],
   docsUrl: 'https://www.calltouch.ru/support/api-metod-vygruzki-zhurnala-zvonkov/',
   reads: L(
     'Журнал звонков как обращения: дата, успешность звонка.',
@@ -1477,6 +1488,7 @@ const yandexMetrica: ApiPreset = {
   category: 'analytics',
   region: 'ru',
   method: 'api',
+  account: ['counterId'],
   docsUrl: 'https://yandex.ru/dev/metrika/ru/stat/',
   reads: L(
     'Покупки электронной коммерции по ID покупки и доходу — как заказы с сайта (ожидаемая, не оплаченная выручка).',
@@ -1551,6 +1563,7 @@ const yandexMarket: ApiPreset = {
   category: 'marketplace',
   region: 'ru',
   method: 'api',
+  account: ['businessId'],
   docsUrl: 'https://yandex.ru/dev/market/partner-api/doc/ru/reference/orders/getBusinessOrders',
   reads: L(
     'Заказы кабинета: сумма к оплате покупателем, статус, даты.',

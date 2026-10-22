@@ -16,6 +16,10 @@ const now = () => new Date(START * 1000)
 const AMO_TOKEN = jwt({ exp: START + 86_400 })
 const HUBSPOT_TOKEN = 'pat-na1-secret-value'
 const DIRECT_TOKEN = 'y0_direct-secret'
+const PLANFIX_TOKEN = 'planfix-secret-value'
+const ROTATED_PLANFIX_TOKEN = 'planfix-rotated-value'
+const hubspotTokens = new Set([HUBSPOT_TOKEN])
+const planfixTokens = new Set([PLANFIX_TOKEN])
 const amo = new FakeAmo(START)
 amo.accepted.add(AMO_TOKEN)
 
@@ -39,7 +43,13 @@ async function hubspot(request: SafeRequest): Promise<JsonResponse> {
       `Date\tCampaignId\tCampaignName\tImpressions\tClicks\tCost\n${day}\t42\tПоиск\t100\t5\t1500.00\n`,
     )
   }
-  if (request.headers['authorization'] !== `Bearer ${HUBSPOT_TOKEN}`)
+  // Planfix REST lists for one account; the account's address is in the URL.
+  if (request.url.host === 'acme.planfix.ru') {
+    if (![...planfixTokens].some((t) => request.headers['authorization'] === `Bearer ${t}`))
+      return { status: 401, headers: {}, body: null, bytes: 0, durationMs: 1 }
+    return ok(request.url.pathname.endsWith('/task/list') ? { tasks: [] } : { contacts: [] })
+  }
+  if (![...hubspotTokens].some((t) => request.headers['authorization'] === `Bearer ${t}`))
     return { status: 401, headers: {}, body: null, bytes: 0, durationMs: 1 }
   const at = new Date((START - 3_600) * 1000).toISOString()
   if (request.url.pathname === '/crm/v3/objects/deals')
@@ -338,6 +348,92 @@ describe('api: connector presets', () => {
     )
     expect(res.status).toBe(409)
     expect(res.body.error.code).toBe('OAUTH_REQUIRED')
+  })
+
+  it('reconnects a key source in place: same source, new key in the vault, old one refused', async () => {
+    const created = await call<ActivatedPresetSourceDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/planfix`,
+      { values: { account: 'acme.planfix.ru', token: PLANFIX_TOKEN }, displayName: 'Planfix' },
+    )
+    expect(created.status).toBe(201)
+    expect(created.body.connection.reconnect).toEqual({ method: 'key', provider: 'planfix' })
+    await api.syncIdle()
+    const id = created.body.connection.id
+    const path = `/workspaces/${workspaceId}/connections/${id}/credentials`
+    const wrong = await call<ApiErrorDto>('PUT', path, {
+      values: { account: 'acme.planfix.ru', token: 'planfix-wrong' },
+    })
+    expect(wrong.status).toBe(502)
+    expect(wrong.text).not.toContain('planfix-wrong')
+    // A key for another Planfix account is refused before it is tried.
+    const other = await call<ApiErrorDto>('PUT', path, {
+      values: { account: 'other.planfix.ru', token: PLANFIX_TOKEN },
+    })
+    expect(other.status).toBe(409)
+    expect(other.body.error.code).toBe('SOURCE_ACCOUNT_MISMATCH')
+
+    planfixTokens.add(ROTATED_PLANFIX_TOKEN)
+    planfixTokens.delete(PLANFIX_TOKEN)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const before = (await repo.listConnections()).length
+    const done = await call<{ connection: { id: string }; jobId: string }>('PUT', path, {
+      values: { account: 'acme.planfix.ru', token: ROTATED_PLANFIX_TOKEN },
+    })
+    expect(done.status).toBe(200)
+    expect(done.text).not.toContain(ROTATED_PLANFIX_TOKEN)
+    expect(done.body.connection.id).toBe(id)
+    expect((await repo.listConnections()).length).toBe(before)
+    expect(await api.runtime.vault.get(repo, { workspaceId, connectionId: id })).toEqual({
+      token: ROTATED_PLANFIX_TOKEN,
+    })
+    await api.syncIdle()
+    expect((await repo.getConnection(id))?.health.status).toBe('healthy')
+
+    // While a sync runs on the old key, the key is not swapped under it.
+    const at = now().toISOString()
+    await repo.insertSyncJobUnlessPending({
+      id: 'running_planfix',
+      workspaceId,
+      connectionId: id,
+      kind: 'incremental',
+      state: 'running',
+      cursor: null,
+      recordsFetched: 0,
+      recordsNormalized: 0,
+      duplicates: 0,
+      warnings: [],
+      retryCount: 0,
+      nextRetryAt: null,
+      startedAt: at,
+      finishedAt: null,
+      durationMs: null,
+      errorCode: null,
+      leaseExpiresAt: null,
+      leaseOwner: null,
+    })
+    const busy = await call<ApiErrorDto>('PUT', path, {
+      values: { account: 'acme.planfix.ru', token: ROTATED_PLANFIX_TOKEN },
+    })
+    expect(busy.status).toBe(409)
+    expect(busy.body.error.code).toBe('SYNC_IN_PROGRESS')
+  })
+
+  it('does not reconnect a system whose key does not name the account', async () => {
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const source = (await repo.listConnections()).find((c) => c.config?.['template'] === 'hubspot')!
+    const list = await call<{ connections: Array<{ id: string; reconnect: unknown }> }>(
+      'GET',
+      `/workspaces/${workspaceId}/connections`,
+    )
+    expect(list.body.connections.find((c) => c.id === source.id)?.reconnect).toBeNull()
+    const res = await call<ApiErrorDto>(
+      'PUT',
+      `/workspaces/${workspaceId}/connections/${source.id}/credentials`,
+      { values: { token: HUBSPOT_TOKEN } },
+    )
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('PRESET_RECONNECT_UNSUPPORTED')
   })
 
   it('requires the admin role', async () => {

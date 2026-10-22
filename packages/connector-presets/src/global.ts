@@ -86,6 +86,7 @@ const pipedrive: ApiPreset = {
   category: 'crm',
   region: 'global',
   method: 'api',
+  account: ['company'],
   docsUrl: 'https://developers.pipedrive.com/docs/api/v1/Deals#getDeals',
   // pipedrive.readme.io/docs/how-to-find-the-api-token links this page.
   keyUrl: 'https://app.pipedrive.com/settings/api',
@@ -157,6 +158,7 @@ const freshsales: ApiPreset = {
   category: 'crm',
   region: 'global',
   method: 'api',
+  account: ['domain'],
   docsUrl: 'https://developers.freshworks.com/crm/api/#list_all_deals',
   reads: L(
     'Сделки из выбранного представления: сумма и этап.',
@@ -231,6 +233,7 @@ const monday: ApiPreset = {
   category: 'crm',
   region: 'global',
   method: 'api',
+  account: ['boardId'],
   docsUrl: 'https://developer.monday.com/api-reference/reference/items-page',
   reads: L(
     'Сделки доски: сумма из колонки «Deal value» и этап из колонки «Deal stage».',
@@ -580,6 +583,7 @@ const odoo: ApiPreset = {
   category: 'accounting',
   region: 'global',
   method: 'api',
+  account: ['baseUrl', 'database'],
   docsUrl: 'https://www.odoo.com/documentation/18.0/developer/reference/external_api.html',
   reads: L(
     'Заказы продаж (сумма, валюта, статус), проведённые входящие платежи и клиентов.',
@@ -805,6 +809,7 @@ const shopify: ApiPreset = {
   category: 'ecommerce',
   region: 'global',
   method: 'api',
+  account: ['shop'],
   docsUrl: 'https://shopify.dev/docs/api/admin-graphql/latest/queries/orders',
   reads: L(
     'Заказы (сумма, статус выполнения), оплаченные заказы как платежи и покупателей.',
@@ -900,6 +905,7 @@ const woocommerce: ApiPreset = {
   category: 'ecommerce',
   region: 'global',
   method: 'api',
+  account: ['siteUrl'],
   docsUrl: 'https://woocommerce.github.io/woocommerce-rest-api-docs/#list-all-orders',
   reads: L(
     'Заказы (сумма, валюта, статус), оплаченные заказы как платежи и покупателей.',
@@ -998,6 +1004,7 @@ const bigcommerce: ApiPreset = {
   category: 'ecommerce',
   region: 'global',
   method: 'api',
+  account: ['storeHash'],
   docsUrl: 'https://developer.bigcommerce.com/docs/rest-management/orders#get-all-orders',
   reads: L(
     'Заказы (сумма, валюта, статус), оплаченные заказы как платежи и покупателей.',
@@ -1240,6 +1247,7 @@ const activecampaign: ApiPreset = {
   category: 'marketing',
   region: 'global',
   method: 'api',
+  account: ['account'],
   docsUrl: 'https://developers.activecampaign.com/reference/list-all-deals',
   reads: L(
     'Сделки (сумма, валюта, статус) и контакты.',
@@ -1307,6 +1315,7 @@ const mailchimp: ApiPreset = {
   category: 'marketing',
   region: 'global',
   method: 'api',
+  account: ['server', 'listId'],
   docsUrl: 'https://mailchimp.com/developer/marketing/api/list-members/list-members-info/',
   reads: L(
     'Подписчиков аудитории как обращения со статусом подписки.',
@@ -1490,6 +1499,7 @@ const airtable: ApiPreset = {
   category: 'other',
   region: 'global',
   method: 'api',
+  account: ['baseId'],
   docsUrl: 'https://airtable.com/developers/web/api/list-records',
   reads: L(
     'Записи одной таблицы как сделки, заказы, обращения или клиенты: сумма и статус из выбранных полей.',
@@ -1605,6 +1615,7 @@ const googleAds: ApiPreset = {
   category: 'advertising',
   region: 'global',
   method: 'api',
+  account: ['customerId'],
   docsUrl: 'https://developers.google.com/google-ads/api/rest/common/search',
   reads: L(
     'Расходы, показы и клики по каждой кампании за каждый день (GAQL-запрос к ресурсу campaign).',
@@ -1685,6 +1696,7 @@ const metaAds: ApiPreset = {
   category: 'advertising',
   region: 'global',
   method: 'api',
+  account: ['adAccountId'],
   docsUrl: 'https://developers.facebook.com/docs/marketing-api/reference/ad-account/insights/',
   reads: L(
     'Расходы, показы и клики по каждой кампании за каждый день (Insights рекламного аккаунта, level=campaign).',
@@ -1773,6 +1785,7 @@ const googleAnalytics: ApiPreset = {
   category: 'analytics',
   region: 'global',
   method: 'api',
+  account: ['propertyId'],
   docsUrl:
     'https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport',
   reads: L(

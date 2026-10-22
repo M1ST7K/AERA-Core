@@ -59,6 +59,11 @@ async function google(request: SafeRequest): Promise<JsonResponse> {
               displayName: 'AERA Website',
               propertyType: 'PROPERTY_TYPE_ORDINARY',
             },
+            {
+              property: 'properties/222',
+              displayName: 'AERA Shop',
+              propertyType: 'PROPERTY_TYPE_ORDINARY',
+            },
           ],
         },
       ],
@@ -175,6 +180,13 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
       {
         accountId: '10',
         accountName: 'AERA Account',
+        propertyId: '222',
+        propertyName: 'AERA Shop',
+        propertyType: 'PROPERTY_TYPE_ORDINARY',
+      },
+      {
+        accountId: '10',
+        accountName: 'AERA Account',
         propertyId: '111',
         propertyName: 'AERA Website',
         propertyType: 'PROPERTY_TYPE_ORDINARY',
@@ -199,6 +211,57 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     const selected = (await selectedResponse.json()) as GoogleAnalyticsSelectedDto
     expect(selected.source.providerKey).toBe('rest-api')
     expect(selected.source.displayName).toBe('GA4 · AERA Website · 111')
+  })
+
+  it('reconnects by new consent onto the same source and offers only its property', async () => {
+    const { api, headers, workspaceId } = await setup()
+    const consent = async (body: Record<string, unknown>) => {
+      const startResponse = await api.app.request(
+        `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/start`,
+        { method: 'POST', headers, body: JSON.stringify(body) },
+      )
+      expect(startResponse.status).toBe(200)
+      const start = (await startResponse.json()) as OAuthStartDto
+      const state = new URL(start.authorizeUrl).searchParams.get('state')!
+      await api.app.request(
+        `/v1/oauth/callback/google-analytics?code=ga-browser-code&state=${encodeURIComponent(state)}`,
+      )
+      const status = await pollReady(api, headers, workspaceId, start.nonce)
+      if (status.status !== 'ready')
+        throw new Error(`expected ready, got ${JSON.stringify(status)}`)
+      return status.discovery
+    }
+    const select = async (selectionId: string, propertyId: string) => {
+      const response = await api.app.request('/v1/sources/oauth/google-analytics/select', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ selectionId, propertyId }),
+      })
+      return {
+        status: response.status,
+        body: (await response.json()) as GoogleAnalyticsSelectedDto,
+      }
+    }
+    const values = { currency: 'RUB', timezone: '+03:00' }
+    const first = await consent({ values })
+    const created = await select(first.selectionId, '222')
+    expect(created.status).toBe(201)
+    const sourceId = created.body.source.id
+    await api.syncIdle()
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const count = (await repo.listConnections()).length
+
+    const again = await consent({ values, connectionId: sourceId })
+    expect(again.properties.map((property) => property.propertyId)).toEqual(['222'])
+    const reconnected = await select(again.selectionId, '222')
+    expect(reconnected.status).toBe(201)
+    expect(reconnected.body.source.id).toBe(sourceId)
+    expect((await repo.listConnections()).length).toBe(count)
+    expect(
+      (await repo.listAudit()).some(
+        (entry) => entry.action === 'credential_changed' && entry.targetId === sourceId,
+      ),
+    ).toBe(true)
   })
 
   it('rate-limits abusive polling without weakening nonce validation', async () => {

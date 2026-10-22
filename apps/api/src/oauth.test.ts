@@ -913,6 +913,95 @@ describe('api: generic oauth providers (ADR-018)', () => {
     })
   })
 
+  it('reconnects an OAuth source by new consent onto the same source and slot', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const values = { customerId: '123-456-7890', currency: 'USD' }
+    const connect = async (body: Record<string, unknown>) => {
+      const start = await call<OAuthStartDto>(
+        owner,
+        'POST',
+        `/workspaces/${workspaceId}/sources/oauth/google-ads/start`,
+        body,
+      )
+      expect(start.status).toBe(200)
+      return call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/google-ads/complete', {
+        code: 'g-code',
+        state: stateOf(start.body.authorizeUrl),
+        nonce: start.body.nonce,
+      })
+    }
+    const first = await connect({ values })
+    expect(first.status).toBe(201)
+    await api.syncIdle()
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const count = (await repo.listConnections()).length
+
+    const again = await connect({ values, connectionId: first.body.source.id })
+    expect(again.status).toBe(201)
+    expect(again.body.source.id).toBe(first.body.source.id)
+    expect(first.body.source.reconnect).toEqual({ method: 'oauth', provider: 'google-ads' })
+    expect(again.text).not.toMatch(/g-access|g-refresh|dev-token/)
+    expect((await repo.listConnections()).length).toBe(count)
+    const audit = await repo.listAudit()
+    expect(
+      audit.some(
+        (entry) => entry.action === 'credential_changed' && entry.targetId === first.body.source.id,
+      ),
+    ).toBe(true)
+
+    // Consent for another ads account cannot be written onto this source.
+    const otherAccount = await connect({
+      values: { ...values, customerId: '123-456-7891' },
+      connectionId: first.body.source.id,
+    })
+    expect(otherAccount.status).toBe(409)
+    expect((otherAccount.body as unknown as { error: { code: string } }).error.code).toBe(
+      'SOURCE_ACCOUNT_MISMATCH',
+    )
+    // Nor consent for another provider.
+    const foreign = await call<{ error: { code: string } }>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/pipedrive/start`,
+      { values: { company: 'acme' }, connectionId: first.body.source.id },
+    )
+    expect(foreign.status).toBe(409)
+    expect(foreign.body.error.code).toBe('SOURCE_ACCOUNT_MISMATCH')
+    const missing = await call<{ error: { code: string } }>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/google-ads/start`,
+      { values, connectionId: 'conn_nope' },
+    )
+    expect(missing.status).toBe(404)
+  })
+
+  it('does not reconnect Yandex Direct, whose consent does not name the account', async () => {
+    const { call, owner, workspaceId } = await setup(OAUTH)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/yandex-direct/start`,
+      { values: { currency: 'RUB', utmCampaign: 'id' } },
+    )
+    const first = await call<OAuthCompletedDto>(
+      owner,
+      'POST',
+      '/sources/oauth/yandex-direct/complete',
+      { code: 'ya-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
+    )
+    expect(first.status).toBe(201)
+    expect(first.body.source.reconnect).toBeNull()
+    const again = await call<{ error: { code: string } }>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/yandex-direct/start`,
+      { values: { currency: 'RUB', utmCampaign: 'id' }, connectionId: first.body.source.id },
+    )
+    expect(again.status).toBe(409)
+    expect(again.body.error.code).toBe('PRESET_RECONNECT_UNSUPPORTED')
+  })
+
   it('validates start values per provider and sends the Google developer token server-side', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH)
     const bad = await call<ApiErrorDto>(

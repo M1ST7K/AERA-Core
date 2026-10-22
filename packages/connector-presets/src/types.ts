@@ -160,6 +160,13 @@ export type ApiPreset = PresetBase & {
    */
   oauth?: OAuthPresetConfig
   /**
+   * Required values that name the provider account (portal, shop, property). They must reach the
+   * compiled request, so a reconnect that keeps the source's identity provably keeps its account.
+   * Without them a key or consent from another account looks identical, and the source cannot be
+   * reconnected in place, only added anew.
+   */
+  account?: readonly string[]
+  /**
    * Values read from the system with the customer's credentials before building, for ids the
    * customer cannot easily find (e.g. the organization URI). One authenticated GET.
    */
