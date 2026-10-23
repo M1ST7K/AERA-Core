@@ -26,3 +26,14 @@ describe('workspace authorization matrix', () => {
     expect(workspaceRoleHasPermission('member', 'workspace.update')).toBe(false)
   })
 })
+
+describe('CRM permissions', () => {
+  it('gives members read and write, admins everything in CRM', () => {
+    expect(workspaceRoleHasPermission('member', 'crm.read')).toBe(true)
+    expect(workspaceRoleHasPermission('member', 'crm.write')).toBe(true)
+    for (const permission of ['crm.delete', 'crm.settings', 'crm.import', 'crm.export'] as const) {
+      expect(workspaceRoleHasPermission('member', permission)).toBe(false)
+      expect(workspaceRoleHasPermission('admin', permission)).toBe(true)
+    }
+  })
+})

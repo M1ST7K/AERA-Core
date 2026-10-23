@@ -271,6 +271,7 @@ export type ApiOptions = {
 
 /** Workspace routes (after `/workspaces/:id`) that a frozen workspace may not use. */
 const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
+  ['*', /^\/crm(\/.*)?$/],
   ['GET', /^\/(dashboard|funnel|sources|revenue|insights|data-quality|connections)$/],
   ['GET', /^\/connections\/[^/]+$/],
   ['*', /^\/connections\/[^/]+\/(sync|recover|credentials|config|mapping|mapping\/preview)$/],

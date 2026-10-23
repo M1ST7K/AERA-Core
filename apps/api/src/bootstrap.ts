@@ -11,6 +11,8 @@ import {
 import {
   createPostgresDb,
   DrizzleAuthStore,
+  DrizzleCrmStore,
+  MemoryCrmStore,
   DrizzleBillingLifecycleStore,
   DrizzleAiRequestMeter,
   DrizzleBillingReader,
@@ -82,6 +84,7 @@ import { recordValueEvent } from './value-events'
 import { registerTelegramExperience } from './telegram-experience'
 import { registerTwoFactorRoutes, TwoFactorService } from './two-factor'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
+import { registerCrmRoutes } from './crm'
 import {
   MemoryProfileDirectory,
   registerTeamRoutes,
@@ -245,6 +248,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       baseUrl: options.localVerificationUrl ?? 'http://localhost:3000',
     },
   })
+  registerCrmRoutes(app, { auth, store, profiles, crm: new MemoryCrmStore(), now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
@@ -478,6 +482,13 @@ export async function bootstrapProductionApi(
           },
         }
       : {}),
+  })
+  registerCrmRoutes(app, {
+    auth,
+    store,
+    profiles: new DrizzleProfileDirectory(pg.db),
+    crm: new DrizzleCrmStore(pg.db),
+    now,
   })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
