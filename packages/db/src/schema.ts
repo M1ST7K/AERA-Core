@@ -744,7 +744,7 @@ export const lifecycleFeedback = pgTable(
     index('lifecycle_feedback_workspace_idx').on(t.workspaceId, t.kind),
     check(
       'lifecycle_feedback_score_check',
-      sql`(${t.kind} = 'nps' and ${t.score} between -100 and 100) or (${t.kind} = 'csat' and ${t.score} between 1 and 5) or (${t.kind} = 'ces' and ${t.score} between 1 and 7)`,
+      sql`(${t.kind} = 'nps' and ${t.score} between 0 and 10) or (${t.kind} = 'csat' and ${t.score} between 1 and 5) or (${t.kind} = 'ces' and ${t.score} between 1 and 7)`,
     ),
   ],
 )

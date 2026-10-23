@@ -21,7 +21,7 @@ CREATE TABLE "lifecycle_feedback" (
 	"ticket_id" text,
 	"subject_id" text,
 	"responded_at" timestamp with time zone NOT NULL,
-	CONSTRAINT "lifecycle_feedback_score_check" CHECK (("lifecycle_feedback"."kind" = 'nps' and "lifecycle_feedback"."score" between -100 and 100) or ("lifecycle_feedback"."kind" = 'csat' and "lifecycle_feedback"."score" between 1 and 5) or ("lifecycle_feedback"."kind" = 'ces' and "lifecycle_feedback"."score" between 1 and 7))
+	CONSTRAINT "lifecycle_feedback_score_check" CHECK (("lifecycle_feedback"."kind" = 'nps' and "lifecycle_feedback"."score" between 0 and 10) or ("lifecycle_feedback"."kind" = 'csat' and "lifecycle_feedback"."score" between 1 and 5) or ("lifecycle_feedback"."kind" = 'ces' and "lifecycle_feedback"."score" between 1 and 7))
 );
 --> statement-breakpoint
 CREATE TABLE "lifecycle_health_factors" (

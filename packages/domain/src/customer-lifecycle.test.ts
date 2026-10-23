@@ -8,15 +8,18 @@ import {
   effectResult,
   feedbackScore,
   healthFromFactors,
+  npsIndex,
   LifecycleValidationError,
   subjectMatches,
 } from './customer-lifecycle'
 
 describe('customer lifecycle figures', () => {
   it('rejects out-of-range scores instead of coercing them', () => {
-    expect(feedbackScore('nps', -100)).toBe(-100)
     expect(feedbackScore('nps', 0)).toBe(0)
-    expect(() => feedbackScore('nps', 101)).toThrow(LifecycleValidationError)
+    expect(feedbackScore('nps', 10)).toBe(10)
+    expect(() => feedbackScore('nps', -1)).toThrow(LifecycleValidationError)
+    expect(() => feedbackScore('nps', 11)).toThrow(LifecycleValidationError)
+    expect(() => feedbackScore('nps', -100)).toThrow(LifecycleValidationError)
     expect(() => feedbackScore('csat', 0)).toThrow(LifecycleValidationError)
     expect(() => feedbackScore('ces', 8)).toThrow(LifecycleValidationError)
   })
@@ -24,6 +27,9 @@ describe('customer lifecycle figures', () => {
   it('leaves aggregates null when nothing valid was stored', () => {
     expect(averageScore([])).toBeNull()
     expect(averageScore([1, 5])).toBe(3)
+    expect(npsIndex([])).toBeNull()
+    expect(npsIndex([10, 9, 0, 8])).toBe(25)
+    expect(npsIndex([6])).toBe(-100)
   })
 
   it('does not derive health from anything except stored factors with evidence', () => {

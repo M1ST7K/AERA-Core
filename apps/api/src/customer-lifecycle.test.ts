@@ -205,12 +205,31 @@ describe('customer lifecycle API', () => {
       body: JSON.stringify({ kind: 'csat', score: 0 }),
     })
     expect(csat.status).toBe(400)
+    const indexAsAnswer = await call(app, '/workspaces/ws_1/customer-lifecycle/feedback', {
+      method: 'POST',
+      body: JSON.stringify({ kind: 'nps', score: -100 }),
+    })
+    expect(indexAsAnswer.status).toBe(400)
+    expect(((await indexAsAnswer.json()) as { error: { code: string } }).error.code).toBe(
+      'OUT_OF_RANGE',
+    )
+    const answer = await call(app, '/workspaces/ws_1/customer-lifecycle/feedback', {
+      method: 'POST',
+      body: JSON.stringify({ kind: 'nps', score: 10 }),
+    })
+    expect(answer.status).toBe(201)
+    expect(((await answer.json()) as { score: number }).score).toBe(10)
     const analytics = await call(app, '/workspaces/ws_1/customer-lifecycle/analytics')
     const figures = (await analytics.json()) as {
-      service: { csat: { value: null; ids: string[] } }
+      service: {
+        csat: { value: null; ids: string[] }
+        nps: { value: number | null; ids: string[] }
+      }
     }
     expect(figures.service.csat.value).toBeNull()
     expect(figures.service.csat.ids).toEqual([])
+    expect(figures.service.nps.value).toBe(100)
+    expect(figures.service.nps.ids).toHaveLength(1)
   })
 
   it('scopes the customer portal to the granting workspace', async () => {

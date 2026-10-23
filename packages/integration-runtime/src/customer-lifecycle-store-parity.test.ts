@@ -80,7 +80,7 @@ async function roundTrip(store: TenantStore) {
   await repo.customerLifecycle.saveFeedback({
     id: 'fb_1',
     kind: 'nps',
-    score: 40,
+    score: 9,
     ticketId: null,
     subjectId: 'sub_1',
     respondedAt: NOW,
@@ -139,7 +139,7 @@ describe('customer lifecycle store parity', () => {
       members: ['sub_1'],
       resources: ['mail_1'],
       effect: 'queued',
-      scores: [40],
+      scores: [9],
     })
   })
 })

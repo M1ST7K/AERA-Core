@@ -238,7 +238,7 @@ function integer(value: unknown, min: number, max: number): number {
 }
 
 export function feedbackScore(kind: FeedbackKind, score: unknown): number {
-  if (kind === 'nps') return integer(score, -100, 100)
+  if (kind === 'nps') return integer(score, 0, 10)
   if (kind === 'csat') return integer(score, 1, 5)
   return integer(score, 1, 7)
 }
@@ -319,6 +319,21 @@ export function averageScore(scores: number[]): number | null {
   if (scores.length === 0) return null
   const total = scores.reduce((sum, score) => sum + score, 0)
   return total / scores.length
+}
+
+/**
+ * NPS index is the share of promoters (9–10) minus the share of detractors (0–6), in percentage points.
+ * Passives (7–8) count in the denominator. The response row keeps the 0–10 answer, not this index.
+ */
+export function npsIndex(scores: number[]): number | null {
+  if (scores.length === 0) return null
+  let promoters = 0
+  let detractors = 0
+  for (const score of scores) {
+    if (score >= 9) promoters += 1
+    else if (score <= 6) detractors += 1
+  }
+  return ((promoters - detractors) / scores.length) * 100
 }
 
 /** Health is the mean of stored factor weights that carry evidence. Revenue is not an input. */
@@ -417,6 +432,7 @@ export function serviceAnalytics(input: {
     const rows = ofKind(kind)
     return { value: averageScore(rows.map((row) => row.score)), ids: rows.map((row) => row.id) }
   }
+  const npsRows = ofKind('nps')
   return {
     openTickets: { value: open.length, ids: open.map((ticket) => ticket.id) },
     breachedSla: {
@@ -424,7 +440,7 @@ export function serviceAnalytics(input: {
       ids: breached.map((ticket) => ticket.id),
       unscheduledIds: unscheduled.map((ticket) => ticket.id),
     },
-    nps: aggregate('nps'),
+    nps: { value: npsIndex(npsRows.map((row) => row.score)), ids: npsRows.map((row) => row.id) },
     csat: aggregate('csat'),
     ces: aggregate('ces'),
   }
