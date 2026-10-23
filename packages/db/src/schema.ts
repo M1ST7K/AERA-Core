@@ -537,6 +537,35 @@ export const metricFacts = pgTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.metricKey, t.dimensionsKey, t.dateBucket] })],
 )
 
+/** Customer sales work. Amounts are integer minor units and stay null when unknown. */
+export const salesRecords = pgTable(
+  'sales_records',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    id: text('id').notNull(),
+    kind: text('kind').notNull(),
+    status: text('status'),
+    ownerId: text('owner_id'),
+    subjectType: text('subject_type'),
+    subjectId: text('subject_id'),
+    currency: text('currency'),
+    amountMinor: bigint('amount_minor', { mode: 'number' }),
+    periodStart: text('period_start'),
+    periodEnd: text('period_end'),
+    searchText: text('search_text').notNull().default(''),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+    payload: jsonb('payload').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.id] }),
+    index('sales_records_kind_idx').on(t.workspaceId, t.kind, t.updatedAt),
+    index('sales_records_subject_idx').on(t.workspaceId, t.subjectType, t.subjectId),
+  ],
+)
+
 export const TENANT_TABLES = [
   workspaceMemberships,
   workspaceInvites,
@@ -554,4 +583,5 @@ export const TENANT_TABLES = [
   syncJobs,
   syncCursors,
   metricFacts,
+  salesRecords,
 ] as const

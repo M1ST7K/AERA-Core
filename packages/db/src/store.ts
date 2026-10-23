@@ -13,6 +13,10 @@ import {
   type MappingProfile,
   type SourceAuthorityPolicy,
   type SyncJob,
+  pageSalesRecords,
+  type SalesKind,
+  type SalesRecord,
+  type SalesWriter,
   type Workspace,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
@@ -1021,6 +1025,14 @@ export class DrizzleTenantStore implements TenantStore {
             set: { cursor, updatedAt: sql`now()` },
           })
       },
+      async runSales(fn) {
+        return db.transaction(async (tx) => {
+          const writer = salesWriter(tx as unknown as AeraDatabase, workspaceId)
+          return fn(writer, async (entry) => {
+            await tx.insert(s.auditLog).values({ ...entry, workspaceId })
+          })
+        })
+      },
     }
     return repo
   }
@@ -1072,6 +1084,52 @@ function workspaceRow(workspace: Workspace): typeof s.workspaces.$inferInsert {
     expectedBusinessSources: workspace.expectedBusinessSources ?? null,
     industry: workspace.industry ?? null,
     reportingPeriod: workspace.reportingPeriod ?? null,
+  }
+}
+
+function salesWriter(db: AeraDatabase, workspaceId: string): SalesWriter {
+  const toRecord = (row: typeof s.salesRecords.$inferSelect): SalesRecord => ({
+    id: row.id,
+    kind: row.kind as SalesKind,
+    status: row.status,
+    ownerId: row.ownerId,
+    subjectType: row.subjectType,
+    subjectId: row.subjectId,
+    currency: row.currency,
+    amountMinor: row.amountMinor,
+    periodStart: row.periodStart,
+    periodEnd: row.periodEnd,
+    searchText: row.searchText,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+    payload: (row.payload ?? {}) as Record<string, unknown>,
+  })
+  return {
+    async get(id) {
+      const [row] = await db
+        .select()
+        .from(s.salesRecords)
+        .where(and(eq(s.salesRecords.workspaceId, workspaceId), eq(s.salesRecords.id, id)))
+      return row ? toRecord(row) : null
+    },
+    async insert(record) {
+      await db.insert(s.salesRecords).values({ ...record, workspaceId, payload: record.payload })
+    },
+    async replace(record) {
+      const updated = await db
+        .update(s.salesRecords)
+        .set({ ...record, workspaceId, payload: record.payload })
+        .where(and(eq(s.salesRecords.workspaceId, workspaceId), eq(s.salesRecords.id, record.id)))
+        .returning({ id: s.salesRecords.id })
+      if (updated.length === 0) throw new Error('SALES_MISSING')
+    },
+    async query(query) {
+      const rows = await db
+        .select()
+        .from(s.salesRecords)
+        .where(eq(s.salesRecords.workspaceId, workspaceId))
+      return pageSalesRecords(rows.map(toRecord), query)
+    },
   }
 }
 

@@ -16,6 +16,7 @@ describe('workspace authorization matrix', () => {
     expect(workspaceRoleHasPermission('admin', 'integrations.manage')).toBe(true)
     expect(workspaceRoleHasPermission('admin', 'billing.manage')).toBe(false)
     expect(workspaceRoleHasPermission('admin', 'workspace.delete')).toBe(false)
+    expect(workspaceRoleHasPermission('admin', 'sales.manage')).toBe(true)
   })
 
   it('keeps members on analytics, reports and their own dashboard layout', () => {
@@ -24,5 +25,8 @@ describe('workspace authorization matrix', () => {
     expect(workspaceRoleHasPermission('member', 'dashboard.layout.manage')).toBe(true)
     expect(workspaceRoleHasPermission('member', 'integrations.read')).toBe(false)
     expect(workspaceRoleHasPermission('member', 'workspace.update')).toBe(false)
+    expect(workspaceRoleHasPermission('member', 'sales.read')).toBe(true)
+    expect(workspaceRoleHasPermission('member', 'sales.send')).toBe(true)
+    expect(workspaceRoleHasPermission('member', 'sales.manage')).toBe(false)
   })
 })
