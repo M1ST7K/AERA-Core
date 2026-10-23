@@ -70,6 +70,7 @@ import {
 } from '@aera/integration-runtime'
 import { createApp } from './app'
 import { registerAutomationRoutes } from './automation'
+import { startAutomationEmailScheduler } from './automation-email-delivery'
 import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
@@ -528,6 +529,7 @@ export async function bootstrapProductionApi(
   const nativeRecords = new CrmNativeRecordsStore(crm, new DrizzleCabinetOverlay(pg.db))
   const recordAccess = new DrizzleAccessPolicyStore(pg.db)
   const salesMail = config.email ? createSalesMail(config.email) : undefined
+  const automationRepo = new DrizzleAutomationRepository(pg.db)
   const app = createApp({
     runtime,
     auth,
@@ -591,13 +593,23 @@ export async function bootstrapProductionApi(
     now,
     isFrozen,
     service: new AutomationService(
-      new DrizzleAutomationRepository(pg.db),
+      automationRepo,
       now,
       () => `auto_${randomUUID()}`,
       () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
       options.webhookTransport ?? createHttpsWebhookTransport(),
     ),
   })
+  const stopAutomationEmail =
+    salesMail && config.email
+      ? startAutomationEmailScheduler({
+          repository: automationRepo,
+          listWorkspaceIds: () => runtime.store.listWorkspaceIds(),
+          mail: ({ workspaceId, to, subject, text }) =>
+            salesMail({ workspaceId, from: config.email!.from, to, subject, text }),
+          now,
+        })
+      : undefined
   const stopAppNotifications = startAppNotificationScheduler({
     tenantStore: runtime.store,
     center: notifications,
@@ -700,6 +712,7 @@ export async function bootstrapProductionApi(
     registry,
     close: async () => {
       stopTelegramNotifications?.()
+      stopAutomationEmail?.()
       stopAppNotifications()
       await pg.close()
     },
