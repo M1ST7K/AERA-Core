@@ -36,9 +36,7 @@ if (config.mode === 'production') {
     // bootstrapProductionApi explicitly disables its legacy checkout route.
     ...(yookassa ? { yookassa } : {}),
     ...(revenuePayments.tbank ? { tbank: revenuePayments.tbank } : {}),
-    ...(revenuePayments.cloudPayments
-      ? { cloudPayments: revenuePayments.cloudPayments }
-      : {}),
+    ...(revenuePayments.cloudPayments ? { cloudPayments: revenuePayments.cloudPayments } : {}),
   })
   app = ctx.app
   auth = ctx.auth

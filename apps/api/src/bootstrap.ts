@@ -19,10 +19,13 @@ import {
   DrizzleFreeAccessStore,
   DrizzleInsightStateStore,
   DrizzleAskAeraHistoryStore,
+  DrizzleCommerceStore,
   MemoryForecastSnapshotStore,
   MemoryFreeAccessStore,
   MemoryInsightStateStore,
   MemoryAskAeraHistoryStore,
+  MemoryCommerceStore,
+  type CommerceStore,
   DrizzleOnboardingReader,
   DrizzleProfileDirectory,
   DrizzleNotificationStore,
@@ -58,6 +61,7 @@ import {
   ResendVerificationMailer,
   SmtpVerificationMailer,
 } from './email'
+import { registerCommerceRoutes } from './commerce'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
 import {
@@ -130,6 +134,8 @@ export type BootstrapOptions = {
   inviteTransport?: InviteTransport
   localVerificationUrl?: string
   oauth?: OAuthRuntimeConfig
+  /** Test seam for the commerce store; the demo keeps commerce in memory. */
+  commerceStore?: CommerceStore
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
@@ -255,6 +261,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       options.credentialsKeyBase64,
       now,
     ),
+    now,
+  })
+  registerCommerceRoutes(app, {
+    auth,
+    store,
+    commerce: options.commerceStore ?? new MemoryCommerceStore(),
     now,
   })
   const checkout =
@@ -488,6 +500,7 @@ export async function bootstrapProductionApi(
     now,
   )
   registerNotificationRoutes(app, { auth, center: notifications, now })
+  registerCommerceRoutes(app, { auth, store, commerce: new DrizzleCommerceStore(pg.db), now })
   const stopAppNotifications = startAppNotificationScheduler({
     tenantStore: runtime.store,
     center: notifications,

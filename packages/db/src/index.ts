@@ -7,6 +7,7 @@ import { migrate as migratePostgres } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
 import * as authSchema from './auth-schema'
 import * as billingSchema from './billing-schema'
+import * as commerceSchema from './commerce-schema'
 import * as coreSchema from './schema'
 import * as notificationSchema from './notification-schema'
 import * as onboardingSchema from './onboarding-schema'
@@ -18,6 +19,7 @@ export * from './telegram-schema'
 export * from './onboarding-schema'
 export * from './billing-schema'
 export * from './notification-schema'
+export * from './commerce-schema'
 export * from './notification-store'
 export * from './store'
 export * from './auth-store'
@@ -31,6 +33,7 @@ export * from './billing-reader'
 export * from './free-access-store'
 export * from './insight-store'
 export * from './ask-aera-history-store'
+export * from './commerce-store'
 export const schema = {
   ...coreSchema,
   ...authSchema,
@@ -38,6 +41,7 @@ export const schema = {
   ...onboardingSchema,
   ...billingSchema,
   ...notificationSchema,
+  ...commerceSchema,
 }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))

@@ -114,18 +114,14 @@ describe('telegram notification scheduler', () => {
   it('does not send workspace data to a suspended member', async () => {
     const sent: string[] = []
     const suspendedUserId = 'usr_suspended_telegram'
-    const s = await run(
-      [account({ userId: suspendedUserId })],
-      okFetch(sent),
-      [
-        {
-          workspaceId: DEMO_WORKSPACE_ID,
-          userId: suspendedUserId,
-          role: 'member',
-          status: 'suspended',
-        },
-      ],
-    )
+    const s = await run([account({ userId: suspendedUserId })], okFetch(sent), [
+      {
+        workspaceId: DEMO_WORKSPACE_ID,
+        userId: suspendedUserId,
+        role: 'member',
+        status: 'suspended',
+      },
+    ])
     await s.first()
     await s.sweep()
     s.stop()

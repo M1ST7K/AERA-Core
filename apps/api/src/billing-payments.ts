@@ -209,7 +209,10 @@ export class BillingPaymentService {
       throw new BillingWebhookInputError()
     }
 
-    const knownPayment = await this.store.findPaymentByProviderId('YOOKASSA', notification.paymentId)
+    const knownPayment = await this.store.findPaymentByProviderId(
+      'YOOKASSA',
+      notification.paymentId,
+    )
     if (!knownPayment)
       throw new BillingWebhookVerificationError(
         'YooKassa webhook references an unknown provider payment',

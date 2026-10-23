@@ -43,9 +43,9 @@ describe('generic OAuth routing primitives', () => {
       tokenEndpoint: { context: 'accountsServer', path: '/oauth/v2/token' },
     }
 
-    expect(
-      oauthTokenEndpoint(client, oauth, { accountsServer: 'https://accounts.zoho.eu' }),
-    ).toBe('https://accounts.zoho.eu/oauth/v2/token')
+    expect(oauthTokenEndpoint(client, oauth, { accountsServer: 'https://accounts.zoho.eu' })).toBe(
+      'https://accounts.zoho.eu/oauth/v2/token',
+    )
     expect(() =>
       oauthTokenEndpoint(client, oauth, { accountsServer: 'https://evil.example' }),
     ).toThrow(expect.objectContaining({ code: 'PROVIDER_SCHEMA_CHANGED' }))

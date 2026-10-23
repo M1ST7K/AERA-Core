@@ -278,6 +278,7 @@ const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
     'POST',
     /^\/sources\/(rest|rest\/sample|rest\/validate|presets\/[^/]+|oauth\/[^/]+\/start|amocrm|amocrm\/test)$/,
   ],
+  ['*', /^\/commerce(\/.*)?$/],
 ]
 
 const CURRENCY = /^[A-Z]{3}$/
