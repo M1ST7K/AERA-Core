@@ -34,6 +34,7 @@ import {
 } from '@aera/ingestion'
 import { and, asc, count, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
+import { drizzleLifecycle, findLifecyclePortal } from './customer-lifecycle-store'
 import * as s from './schema'
 
 export type AeraDatabase = PgDatabase<PgQueryResultHKT, typeof s>
@@ -319,6 +320,10 @@ export class DrizzleTenantStore implements TenantStore {
     return rows.map((r) => r.id).sort()
   }
 
+  async findLifecyclePortal(tokenHash: string) {
+    return findLifecyclePortal(this.db, tokenHash)
+  }
+
   async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
     const db = this.db
     const [ws] = await db
@@ -441,6 +446,7 @@ export class DrizzleTenantStore implements TenantStore {
           updatedAt: iso(row.updatedAt),
         }
       },
+      customerLifecycle: drizzleLifecycle(db, workspaceId),
 
       async listConnections() {
         const rows = await db

@@ -77,6 +77,7 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import { registerCustomerLifecycleRoutes } from './customer-lifecycle'
 
 export const API_BUILD_VERSION = '0.1.0'
 
@@ -271,7 +272,11 @@ export type ApiOptions = {
 
 /** Workspace routes (after `/workspaces/:id`) that a frozen workspace may not use. */
 const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
-  ['GET', /^\/(dashboard|funnel|sources|revenue|insights|data-quality|connections)$/],
+  [
+    'GET',
+    /^\/(dashboard|funnel|sources|revenue|insights|data-quality|connections|customer-lifecycle|customer-lifecycle\/analytics)$/,
+  ],
+  ['*', /^\/customer-lifecycle(\/.*)?$/],
   ['GET', /^\/connections\/[^/]+$/],
   ['*', /^\/connections\/[^/]+\/(sync|recover|credentials|config|mapping|mapping\/preview)$/],
   [
@@ -362,7 +367,7 @@ export function createApp(options: ApiOptions) {
     return cors({
       origin: (origin) => (options.corsOrigins.includes(origin) ? origin : null),
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      allowHeaders: ['authorization', 'content-type', 'x-aera-client'],
+      allowHeaders: ['authorization', 'content-type', 'x-aera-client', 'idempotency-key'],
       exposeHeaders: ['x-request-id'],
       maxAge: 600,
     })(c, next)
@@ -1065,6 +1070,15 @@ export function createApp(options: ApiOptions) {
       { accepted: events.length, rejected: body.events.length - events.length },
       202,
     )
+  })
+
+  registerCustomerLifecycleRoutes(app, {
+    store,
+    now,
+    access: async (c, permission) => {
+      const result = await access(c, permission)
+      return { repo: result.repo }
+    },
   })
 
   return app

@@ -1,4 +1,5 @@
 export * from './repository'
+export * from './customer-lifecycle'
 export * from './pipeline'
 export * from './sync'
 export * from './reprocess'
