@@ -22,6 +22,9 @@ import type {
   WorkspaceRole,
   WorkspaceIndustry,
   WorkspaceReportingPeriod,
+  AnalyticsAnnotation,
+  AnalyticsView,
+  ExplainedRecord,
 } from '@aera/domain'
 
 /**
@@ -505,6 +508,7 @@ export type RevenueDto = {
   byConnection: Array<{ connectionId: string; verifiedPaid: number }>
   byProduct: Array<{ label: string; verifiedPaid: number }>
   conflicts: Array<{ concept: string; count: number }>
+  limitations?: DimensionLimitationDto[]
 }
 
 export type PeriodsDto = { period: Period; comparison: Period }
@@ -524,10 +528,19 @@ export type DashboardDto = PeriodsDto & {
   connections: ConnectionDto[]
   dataQuality: { bySeverity: Record<DataQualitySeverity, number>; openIssues: number }
   generatedAt: string
+  limitations?: DimensionLimitationDto[]
 }
 
-export type FunnelDto = PeriodsDto & { stages: FunnelStageDto[]; metrics: MetricDto[] }
-export type SourcesDto = PeriodsDto & { rows: SourceRowDto[]; coverage: MetricDto }
+export type FunnelDto = PeriodsDto & {
+  stages: FunnelStageDto[]
+  metrics: MetricDto[]
+  limitations?: DimensionLimitationDto[]
+}
+export type SourcesDto = PeriodsDto & {
+  rows: SourceRowDto[]
+  coverage: MetricDto
+  limitations?: DimensionLimitationDto[]
+}
 export type InsightsDto = PeriodsDto & { insights: InsightDto[] }
 
 export type TrackingBatchDto = { siteKey: string; events: unknown[] }
@@ -639,4 +652,32 @@ export type ActivatedPresetSourceDto = Omit<ActivatedSourceDto, 'jobId' | 'jobSt
   jobState: SyncJobState | null
   /** Integrator presets only: where the platform posts events. The secret is shown once. */
   webhook: { path: string; header: string; secret: string } | null
+}
+
+export type DimensionLimitationDto = {
+  code: 'TEAM_DIMENSION_ABSENT' | 'UNKNOWN_CONNECTION' | 'FILTER_APPLIED'
+  dimension: 'team' | 'connection' | 'channel' | 'funnel' | 'owner'
+}
+
+export type AnalyticsViewDto = AnalyticsView
+export type AnalyticsAnnotationDto = AnalyticsAnnotation
+export type AnalyticsViewsDto = { views: AnalyticsViewDto[] }
+export type AnalyticsViewResponseDto = { view: AnalyticsViewDto | null }
+export type AnalyticsAnnotationsDto = { annotations: AnalyticsAnnotationDto[] }
+
+export type AnalyticsDimensionsDto = {
+  connections: Array<{ id: string; displayName: string }>
+  channels: string[]
+  owners: Array<{ id: string; label: string }>
+  funnel: Array<{ key: 'sessions' | 'intents' | 'committed' | 'completed' | 'paid' }>
+  team: { available: false; reason: 'TEAM_DIMENSION_ABSENT' }
+}
+
+export type AnalyticsRecordsDto = {
+  metric: MetricDto
+  calculationVersion: number
+  records: ExplainedRecord[]
+  truncated: boolean
+  reason: 'METRIC_NOT_RECORD_BACKED' | 'ROW_CAP' | null
+  limitations: DimensionLimitationDto[]
 }

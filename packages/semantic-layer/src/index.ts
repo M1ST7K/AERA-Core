@@ -8,7 +8,9 @@ import {
   policyFromSuggestions,
   suggestAuthority,
   type Connection,
+  type CanonicalRecord,
   type InsightEvidenceProjection,
+  type MetricResult,
   type Period,
   type RevenueTruth,
   type SourceAuthorityPolicy,
@@ -18,11 +20,24 @@ import { buildIdentityGraph } from '@aera/identity'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { evaluateInsights, type Insight } from '@aera/insights'
 import { analyze, type Analysis, type MetricKey } from '@aera/metrics'
+import {
+  dimensionFilterActive,
+  restrictForDimensions,
+  type AnalyticsDimensionFilter,
+  type DimensionLimitation,
+} from './dimensions'
 import { projectInsightEvidenceMap } from './evidence'
 import { calculateRevenueTruth } from './revenue-truth'
 
 export { projectInsightEvidence, projectInsightEvidenceMap } from './evidence'
 export { calculateRevenueTruth } from './revenue-truth'
+export { explainMetric, type MetricExplanation } from './explain'
+export {
+  dimensionFilterActive,
+  restrictForDimensions,
+  type AnalyticsDimensionFilter,
+  type DimensionLimitation,
+} from './dimensions'
 export { insightFingerprint, isMaterialTrustedActionable, rankInsights } from '@aera/insights'
 
 export type WorkspaceAnalysis = {
@@ -35,6 +50,10 @@ export type WorkspaceAnalysis = {
   revenueTruth: RevenueTruth
   insights: Insight[]
   insightEvidence: Record<string, InsightEvidenceProjection[]>
+  /** Empty when the request did not filter. Present codes explain an empty or narrowed slice. */
+  limitations: DimensionLimitation[]
+  /** Canonical rows the metrics were computed from, after disconnected sources and dimension filters. */
+  scopedRecords: CanonicalRecord[]
 }
 
 const DAY_MS = 86_400_000
@@ -98,7 +117,12 @@ export function selectHomeKpis(connections: readonly Connection[]): MetricKey[] 
  */
 export async function analyzeWorkspace(
   repo: WorkspaceRepository,
-  options: { period: Period; comparison: Period; now: Date },
+  options: {
+    period: Period
+    comparison: Period
+    now: Date
+    filters?: AnalyticsDimensionFilter
+  },
 ): Promise<WorkspaceAnalysis> {
   const [workspace, allConnections, allRecords, linkRules, persistedIssues] = await Promise.all([
     repo.getWorkspace(),
@@ -112,8 +136,21 @@ export async function analyzeWorkspace(
   const removed = new Set(
     allConnections.filter((c) => c.health.status === 'disconnected').map((c) => c.id),
   )
-  const connections = allConnections.filter((c) => !removed.has(c.id))
-  const records = allRecords.filter((r) => !removed.has(r.connectionId))
+  const activeConnections = allConnections.filter((c) => !removed.has(c.id))
+  const activeRecords = allRecords.filter((r) => !removed.has(r.connectionId))
+  const filtered =
+    options.filters && dimensionFilterActive(options.filters)
+      ? restrictForDimensions({
+          connections: activeConnections,
+          records: activeRecords,
+          linkRules,
+          now: options.now.toISOString(),
+          filter: options.filters,
+        })
+      : null
+  const connections = filtered?.connections ?? activeConnections
+  const records = filtered?.records ?? activeRecords
+  const limitations = filtered?.limitations ?? []
   const policy = await resolvePolicy(repo, connections)
   const graph = buildIdentityGraph(records, linkRules, options.now.toISOString())
   const attribution = attribute(graph)
@@ -127,8 +164,12 @@ export async function analyzeWorkspace(
     degradedMetricKeys: degradedMetricKeys(persistedIssues),
     now: options.now,
   }
-  const current = analyze(input, options.period)
-  const comparison = analyze(input, options.comparison)
+  const current = filtered?.conceal
+    ? concealAnalysis(analyze(input, options.period))
+    : analyze(input, options.period)
+  const comparison = filtered?.conceal
+    ? concealAnalysis(analyze(input, options.comparison))
+    : analyze(input, options.comparison)
   const dataQuality = buildDataQualityReport(persistedIssues, {
     workspaceId: workspace.id,
     connections,
@@ -154,5 +195,47 @@ export async function analyzeWorkspace(
     revenueTruth,
     insights,
     insightEvidence,
+    limitations,
+    scopedRecords: records,
   }
+}
+
+/** A filter that cannot be answered must not surface zeros or the unfiltered company totals. */
+function concealAnalysis(analysis: Analysis): Analysis {
+  const metrics = { ...analysis.metrics }
+  for (const key of Object.keys(metrics) as MetricKey[]) {
+    const metric = metrics[key]
+    metrics[key] = concealMetric(metric)
+  }
+  return {
+    ...analysis,
+    metrics,
+    funnel: analysis.funnel.map((stage) => ({
+      ...stage,
+      value: null,
+      conversionFromPrevious: null,
+      trust: 'UNAVAILABLE',
+    })),
+    sources: [],
+    revenue: { daily: [], byConnection: [], byProduct: [] },
+    campaigns: [],
+  }
+}
+
+function concealMetric(metric: MetricResult): MetricResult {
+  const next: MetricResult = {
+    key: metric.key,
+    unit: metric.unit,
+    value: null,
+    trust: 'UNAVAILABLE',
+    availability: 'unavailable',
+    unavailableReason: 'DIMENSION_UNAVAILABLE',
+    provenance: metric.provenance,
+    calculatedAt: metric.calculatedAt,
+    calculationVersion: metric.calculationVersion,
+    dataFreshnessSeconds: metric.dataFreshnessSeconds,
+  }
+  if (metric.currency !== undefined) next.currency = metric.currency
+  if (metric.revenueType !== undefined) next.revenueType = metric.revenueType
+  return next
 }

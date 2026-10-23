@@ -11,6 +11,8 @@ export const WORKSPACE_PERMISSIONS = [
   'integrations.read',
   'integrations.manage',
   'analytics.read',
+  'analytics.export',
+  'analytics.views.manage',
   'reports.read',
   'dashboard.layout.manage',
 ] as const
@@ -28,6 +30,8 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'integrations.read',
     'integrations.manage',
     'analytics.read',
+    'analytics.export',
+    'analytics.views.manage',
     'reports.read',
     'dashboard.layout.manage',
   ],

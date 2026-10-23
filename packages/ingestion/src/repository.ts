@@ -9,6 +9,8 @@ import {
   type CanonicalRecord,
   type Connection,
   type CrossConnectionLinkRule,
+  type AnalyticsAnnotation,
+  type AnalyticsView,
   type DashboardLayout,
   type DataQualityIssue,
   type MappingProfile,
@@ -243,6 +245,22 @@ export interface WorkspaceRepository {
   listDataQualityIssues(): Promise<DataQualityIssue[]>
   clearDataQualityIssues(predicate: (issue: DataQualityIssue) => boolean): Promise<void>
 
+  listAnalyticsViews(): Promise<AnalyticsView[]>
+  getAnalyticsView(id: string): Promise<AnalyticsView | undefined>
+  insertAnalyticsView(view: AnalyticsView): Promise<AnalyticsView>
+  /**
+   * Replaces a view when `expectedVersion` matches. Returns `conflict` when another write won,
+   * `missing` when the id is not in this workspace.
+   */
+  replaceAnalyticsView(
+    view: AnalyticsView,
+    expectedVersion: number,
+  ): Promise<AnalyticsView | 'conflict' | 'missing'>
+  deleteAnalyticsView(id: string): Promise<boolean>
+  listAnalyticsAnnotations(): Promise<AnalyticsAnnotation[]>
+  insertAnalyticsAnnotation(annotation: AnalyticsAnnotation): Promise<void>
+  deleteAnalyticsAnnotation(id: string): Promise<boolean>
+
   appendAudit(entry: Omit<AuditEntry, 'workspaceId'>): Promise<void>
   listAudit(): Promise<AuditEntry[]>
 
@@ -303,9 +321,23 @@ type WorkspaceData = {
   cursors: Map<string, string | null>
   dashboardLayouts: Map<string, DashboardLayout>
   oauthStateConsumptions: Map<string, OAuthStateConsumption>
+  analyticsViews: Map<string, AnalyticsView>
+  analyticsAnnotations: Map<string, AnalyticsAnnotation>
 }
 
 const clone = <T>(value: T): T => structuredClone(value)
+
+function clearAnalyticsViewDefaults(data: WorkspaceData, view: AnalyticsView): void {
+  if (!view.isDefault) return
+  for (const [id, existing] of data.analyticsViews) {
+    if (id === view.id || !existing.isDefault) continue
+    const sameScope =
+      view.visibility === 'personal'
+        ? existing.visibility === 'personal' && existing.ownerUserId === view.ownerUserId
+        : existing.visibility === 'shared'
+    if (sameScope) data.analyticsViews.set(id, { ...existing, isDefault: false })
+  }
+}
 
 class SerialQueue {
   private chain = Promise.resolve()
@@ -343,6 +375,8 @@ export class MemoryTenantStore implements TenantStore {
       cursors: new Map(),
       dashboardLayouts: new Map(),
       oauthStateConsumptions: new Map(),
+      analyticsViews: new Map(),
+      analyticsAnnotations: new Map(),
     })
   }
 
@@ -586,6 +620,40 @@ export class MemoryTenantStore implements TenantStore {
       clearDataQualityIssues: async (predicate) => {
         for (const [key, issue] of d.issues) if (predicate(issue)) d.issues.delete(key)
       },
+
+      listAnalyticsViews: async () => [...d.analyticsViews.values()].map(clone),
+      getAnalyticsView: async (id) => {
+        const view = d.analyticsViews.get(id)
+        return view ? clone(view) : undefined
+      },
+      insertAnalyticsView: async (view) => {
+        if (view.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        if (d.analyticsViews.has(view.id)) throw new Error('Analytics view already exists')
+        clearAnalyticsViewDefaults(d, view)
+        d.analyticsViews.set(view.id, clone(view))
+        return clone(view)
+      },
+      replaceAnalyticsView: async (view, expectedVersion) => {
+        if (view.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        const existing = d.analyticsViews.get(view.id)
+        if (!existing) return 'missing'
+        if (existing.version !== expectedVersion) return 'conflict'
+        const saved = clone({ ...view, version: existing.version + 1 })
+        clearAnalyticsViewDefaults(d, saved)
+        d.analyticsViews.set(view.id, saved)
+        return clone(saved)
+      },
+      deleteAnalyticsView: async (id) => d.analyticsViews.delete(id),
+      listAnalyticsAnnotations: async () =>
+        [...d.analyticsAnnotations.values()]
+          .sort((a, b) => a.periodFrom.localeCompare(b.periodFrom) || a.id.localeCompare(b.id))
+          .map(clone),
+      insertAnalyticsAnnotation: async (annotation) => {
+        if (annotation.workspaceId !== workspaceId)
+          throw new Error('Cross-workspace write rejected')
+        d.analyticsAnnotations.set(annotation.id, clone(annotation))
+      },
+      deleteAnalyticsAnnotation: async (id) => d.analyticsAnnotations.delete(id),
 
       appendAudit: async (entry) => {
         d.audit.push(Object.freeze({ ...clone(entry), workspaceId }))

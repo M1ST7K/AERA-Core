@@ -59,6 +59,7 @@ import {
   type Env,
 } from './http'
 import { parseOverviewDashboardLayout } from './dashboard-layout'
+import { registerAnalyticsExplorerRoutes, parseDimensionFilter } from './analytics-explorer'
 import type { LoginEvent } from './login-alerts'
 import { parsePeriods, PeriodError } from './period'
 import { assertProductAccess, productAccessRequirementForMethod } from './product-access'
@@ -272,6 +273,7 @@ export type ApiOptions = {
 /** Workspace routes (after `/workspaces/:id`) that a frozen workspace may not use. */
 const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['GET', /^\/(dashboard|funnel|sources|revenue|insights|data-quality|connections)$/],
+  ['*', /^\/analytics(\/.*)?$/],
   ['GET', /^\/connections\/[^/]+$/],
   ['*', /^\/connections\/[^/]+\/(sync|recover|credentials|config|mapping|mapping\/preview)$/],
   [
@@ -418,7 +420,7 @@ export function createApp(options: ApiOptions) {
     if (!membership || !workspaceId || membership.status !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     if (!workspaceRoleHasPermission(membership.role, permission))
-      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', { permission })
     const repo = await store.forWorkspace(workspaceId)
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
@@ -490,7 +492,12 @@ export function createApp(options: ApiOptions) {
     const at = now()
     try {
       const periods = parsePeriods(c.req.query(), at, workspace.entitlements.historyDays)
-      return await analyzeWorkspace(repo, { ...periods, now: at })
+      const filters = parseDimensionFilter(c.req.query())
+      return await analyzeWorkspace(repo, {
+        ...periods,
+        now: at,
+        ...(filters ? { filters } : {}),
+      })
     } catch (err) {
       if (err instanceof PeriodError)
         throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
@@ -830,6 +837,7 @@ export function createApp(options: ApiOptions) {
         openIssues: analysis.dataQuality.issues.length,
       },
       generatedAt: at.toISOString(),
+      ...(analysis.limitations.length > 0 ? { limitations: analysis.limitations } : {}),
     })
   })
 
@@ -841,6 +849,7 @@ export function createApp(options: ApiOptions) {
       comparison: analysis.comparison.period,
       stages: analysis.current.funnel,
       metrics: metricsDto(analysis, FUNNEL_METRICS),
+      ...(analysis.limitations.length > 0 ? { limitations: analysis.limitations } : {}),
     })
   })
 
@@ -853,6 +862,7 @@ export function createApp(options: ApiOptions) {
       comparison: analysis.comparison.period,
       rows: analysis.current.sources.map(sourceRowDto),
       coverage: coverage!,
+      ...(analysis.limitations.length > 0 ? { limitations: analysis.limitations } : {}),
     })
   })
 
@@ -870,6 +880,7 @@ export function createApp(options: ApiOptions) {
       byConnection: analysis.current.revenue.byConnection,
       byProduct: analysis.current.revenue.byProduct,
       conflicts: [...conflictCounts].map(([concept, count]) => ({ concept, count })),
+      ...(analysis.limitations.length > 0 ? { limitations: analysis.limitations } : {}),
     })
   })
 
@@ -1001,6 +1012,8 @@ export function createApp(options: ApiOptions) {
     ...(options.oauth ? { oauth: options.oauth } : {}),
     ...oauthDeps,
   })
+
+  registerAnalyticsExplorerRoutes(app, { access, now, analysisFor })
 
   // Provider webhooks: authenticated by signature, never by session.
   app.post('/webhooks/:workspaceId/:connectionId', async (c) => {

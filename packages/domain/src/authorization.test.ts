@@ -22,6 +22,8 @@ describe('workspace authorization matrix', () => {
     expect(workspaceRoleHasPermission('member', 'analytics.read')).toBe(true)
     expect(workspaceRoleHasPermission('member', 'reports.read')).toBe(true)
     expect(workspaceRoleHasPermission('member', 'dashboard.layout.manage')).toBe(true)
+    expect(workspaceRoleHasPermission('member', 'analytics.export')).toBe(false)
+    expect(workspaceRoleHasPermission('member', 'analytics.views.manage')).toBe(false)
     expect(workspaceRoleHasPermission('member', 'integrations.read')).toBe(false)
     expect(workspaceRoleHasPermission('member', 'workspace.update')).toBe(false)
   })

@@ -218,6 +218,13 @@
       "when": 1792801200001,
       "tag": "0030_oauth_state_consumptions",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1792808400000,
+      "tag": "0031_analytics_explorer",
+      "breakpoints": true
     }
   ]
 }

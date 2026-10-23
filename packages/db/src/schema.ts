@@ -190,6 +190,54 @@ export const workspaceInvites = pgTable(
   ],
 )
 
+export const analyticsViewVisibility = pgEnum('analytics_view_visibility', ['personal', 'shared'])
+
+/** Saved analytics explorer views. Module order lives in `state`; chart size is not a column. */
+export const analyticsViews = pgTable(
+  'analytics_views',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    ownerUserId: text('owner_user_id').notNull(),
+    name: text('name').notNull(),
+    visibility: analyticsViewVisibility('visibility').notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    version: integer('version').notNull(),
+    state: jsonb('state').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    index('analytics_views_workspace_idx').on(t.workspaceId),
+    uniqueIndex('analytics_views_personal_default_idx')
+      .on(t.workspaceId, t.ownerUserId)
+      .where(sql`${t.isDefault} = true and ${t.visibility} = 'personal'`),
+    uniqueIndex('analytics_views_shared_default_idx')
+      .on(t.workspaceId)
+      .where(sql`${t.isDefault} = true and ${t.visibility} = 'shared'`),
+  ],
+)
+
+/** Notes attached to a reporting period. Data-quality incidents stay in data_quality_issues. */
+export const analyticsAnnotations = pgTable(
+  'analytics_annotations',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    authorUserId: text('author_user_id').notNull(),
+    metricKey: text('metric_key'),
+    periodFrom: tstz('period_from').notNull(),
+    periodTo: tstz('period_to').notNull(),
+    body: text('body').notNull(),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [index('analytics_annotations_workspace_idx').on(t.workspaceId, t.periodFrom)],
+)
+
 export const dashboardLayouts = pgTable(
   'dashboard_layouts',
   {
@@ -563,6 +611,8 @@ export const TENANT_TABLES = [
   workspaceMemberships,
   workspaceInvites,
   dashboardLayouts,
+  analyticsViews,
+  analyticsAnnotations,
   connections,
   connectorCredentials,
   mappingProfiles,

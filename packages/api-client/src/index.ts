@@ -18,6 +18,12 @@ import type {
   FunnelDto,
   HealthDto,
   InsightsDto,
+  AnalyticsAnnotationsDto,
+  AnalyticsDimensionsDto,
+  AnalyticsRecordsDto,
+  AnalyticsViewDto,
+  AnalyticsViewResponseDto,
+  AnalyticsViewsDto,
   LoginDto,
   MappingImpactDto,
   MappingUpdatedDto,
@@ -78,13 +84,27 @@ export type ApiClientOptions = {
   client?: string
 }
 
-export type PeriodQuery = { from?: string; to?: string; days?: number }
+export type PeriodQuery = {
+  from?: string
+  to?: string
+  days?: number
+  connectionId?: string
+  channel?: string
+  funnelKey?: string
+  ownerId?: string
+  teamId?: string
+}
 
 function query(params: PeriodQuery): string {
   const search = new URLSearchParams()
   if (params.from) search.set('from', params.from)
   if (params.to) search.set('to', params.to)
   if (params.days !== undefined) search.set('days', String(params.days))
+  if (params.connectionId) search.set('connectionId', params.connectionId)
+  if (params.channel) search.set('channel', params.channel)
+  if (params.funnelKey) search.set('funnelKey', params.funnelKey)
+  if (params.ownerId) search.set('ownerId', params.ownerId)
+  if (params.teamId) search.set('teamId', params.teamId)
   const s = search.toString()
   return s ? `?${s}` : ''
 }
@@ -193,8 +213,37 @@ export function createApiClient(options: ApiClientOptions) {
       request<RevenueDto>(`${ws(workspaceId)}/revenue${query(p)}`),
     insights: (workspaceId: string, p: PeriodQuery = {}) =>
       request<InsightsDto>(`${ws(workspaceId)}/insights${query(p)}`),
-    dataQuality: (workspaceId: string) =>
-      request<DataQualityDto>(`${ws(workspaceId)}/data-quality`),
+    dataQuality: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<DataQualityDto>(`${ws(workspaceId)}/data-quality${query(p)}`),
+    analyticsDimensions: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<AnalyticsDimensionsDto>(`${ws(workspaceId)}/analytics/dimensions${query(p)}`),
+    analyticsViews: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<AnalyticsViewsDto>(`${ws(workspaceId)}/analytics/views${query(p)}`),
+    analyticsView: (workspaceId: string, viewId: string) =>
+      request<AnalyticsViewDto>(`${ws(workspaceId)}/analytics/views/${encodeURIComponent(viewId)}`),
+    defaultAnalyticsView: (workspaceId: string) =>
+      request<AnalyticsViewResponseDto>(`${ws(workspaceId)}/analytics/views/default`),
+    createAnalyticsView: (workspaceId: string, body: Record<string, unknown>) =>
+      request<AnalyticsViewDto>(`${ws(workspaceId)}/analytics/views`, post(body)),
+    updateAnalyticsView: (workspaceId: string, viewId: string, body: Record<string, unknown>) =>
+      request<AnalyticsViewDto>(
+        `${ws(workspaceId)}/analytics/views/${encodeURIComponent(viewId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        },
+      ),
+    analyticsAnnotations: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<AnalyticsAnnotationsDto>(`${ws(workspaceId)}/analytics/annotations${query(p)}`),
+    createAnalyticsAnnotation: (workspaceId: string, body: Record<string, unknown>) =>
+      request<AnalyticsAnnotationsDto['annotations'][number]>(
+        `${ws(workspaceId)}/analytics/annotations`,
+        post(body),
+      ),
+    analyticsRecords: (workspaceId: string, metricKey: string, p: PeriodQuery = {}) =>
+      request<AnalyticsRecordsDto>(
+        `${ws(workspaceId)}/analytics/metrics/${encodeURIComponent(metricKey)}/records${query(p)}`,
+      ),
     connections: (workspaceId: string) => request<ConnectionsDto>(`${ws(workspaceId)}/connections`),
     connection: (workspaceId: string, connectionId: string) =>
       request<ConnectionDetailDto>(conn(workspaceId, connectionId)),

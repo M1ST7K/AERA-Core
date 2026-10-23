@@ -5,6 +5,8 @@ import {
   assertBusinessSourceSlotAvailable,
   nextBusinessConnectionPosition,
   type AuditEntry,
+  type AnalyticsAnnotation,
+  type AnalyticsView,
   type CanonicalRecord,
   type Connection,
   type CrossConnectionLinkRule,
@@ -18,6 +20,7 @@ import {
   type WorkspaceMembershipInput,
   isWorkspaceIndustry,
   isWorkspaceReportingPeriod,
+  parseAnalyticsViewState,
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
@@ -49,6 +52,60 @@ const optional = <K extends string, V>(
 
 function rejectCrossWorkspace(expected: string, actual: string) {
   if (expected !== actual) throw new Error('Cross-workspace write rejected')
+}
+
+function toAnalyticsView(row: typeof s.analyticsViews.$inferSelect): AnalyticsView {
+  const state = parseAnalyticsViewState(row.state)
+  if (!state) throw new Error('Stored analytics view state is invalid')
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    ownerUserId: row.ownerUserId,
+    name: row.name,
+    visibility: row.visibility,
+    isDefault: row.isDefault,
+    version: row.version,
+    state,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }
+}
+
+function toAnalyticsAnnotation(
+  row: typeof s.analyticsAnnotations.$inferSelect,
+): AnalyticsAnnotation {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    authorUserId: row.authorUserId,
+    metricKey: row.metricKey,
+    periodFrom: iso(row.periodFrom),
+    periodTo: iso(row.periodTo),
+    body: row.body,
+    createdAt: iso(row.createdAt),
+  }
+}
+
+async function clearAnalyticsViewDefaults(db: AeraDatabase, view: AnalyticsView): Promise<void> {
+  if (!view.isDefault) return
+  const scope =
+    view.visibility === 'personal'
+      ? and(
+          eq(s.analyticsViews.visibility, 'personal'),
+          eq(s.analyticsViews.ownerUserId, view.ownerUserId),
+        )
+      : eq(s.analyticsViews.visibility, 'shared')
+  await db
+    .update(s.analyticsViews)
+    .set({ isDefault: false })
+    .where(
+      and(
+        eq(s.analyticsViews.workspaceId, view.workspaceId),
+        eq(s.analyticsViews.isDefault, true),
+        sql`${s.analyticsViews.id} <> ${view.id}`,
+        scope,
+      ),
+    )
 }
 
 type RecordRow = typeof s.canonicalRecords.$inferSelect
@@ -865,6 +922,88 @@ export class DrizzleTenantStore implements TenantStore {
           await db
             .delete(s.dataQualityIssues)
             .where(and(W(s.dataQualityIssues), inArray(s.dataQualityIssues.id, ids)))
+      },
+
+      async listAnalyticsViews() {
+        const rows = await db.select().from(s.analyticsViews).where(W(s.analyticsViews))
+        return rows.map(toAnalyticsView)
+      },
+      async getAnalyticsView(id) {
+        const [row] = await db
+          .select()
+          .from(s.analyticsViews)
+          .where(and(W(s.analyticsViews), eq(s.analyticsViews.id, id)))
+          .limit(1)
+        return row ? toAnalyticsView(row) : undefined
+      },
+      async insertAnalyticsView(view) {
+        rejectCrossWorkspace(workspaceId, view.workspaceId)
+        return db.transaction(async (tx) => {
+          await clearAnalyticsViewDefaults(tx, view)
+          const [row] = await tx.insert(s.analyticsViews).values(view).returning()
+          if (!row) throw new Error('Analytics view insert failed')
+          return toAnalyticsView(row)
+        })
+      },
+      async replaceAnalyticsView(view, expectedVersion) {
+        rejectCrossWorkspace(workspaceId, view.workspaceId)
+        return db.transaction(async (tx) => {
+          const [existing] = await tx
+            .select()
+            .from(s.analyticsViews)
+            .where(and(W(s.analyticsViews), eq(s.analyticsViews.id, view.id)))
+            .limit(1)
+          if (!existing) return 'missing' as const
+          if (existing.version !== expectedVersion) return 'conflict' as const
+          await clearAnalyticsViewDefaults(tx, view)
+          const now = new Date().toISOString()
+          const [row] = await tx
+            .update(s.analyticsViews)
+            .set({
+              name: view.name,
+              visibility: view.visibility,
+              isDefault: view.isDefault,
+              version: existing.version + 1,
+              state: view.state,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                W(s.analyticsViews),
+                eq(s.analyticsViews.id, view.id),
+                eq(s.analyticsViews.version, expectedVersion),
+              ),
+            )
+            .returning()
+          if (!row) return 'conflict' as const
+          return toAnalyticsView(row)
+        })
+      },
+      async deleteAnalyticsView(id) {
+        const deleted = await db
+          .delete(s.analyticsViews)
+          .where(and(W(s.analyticsViews), eq(s.analyticsViews.id, id)))
+          .returning({ id: s.analyticsViews.id })
+        return deleted.length > 0
+      },
+      async listAnalyticsAnnotations() {
+        const rows = await db
+          .select()
+          .from(s.analyticsAnnotations)
+          .where(W(s.analyticsAnnotations))
+          .orderBy(asc(s.analyticsAnnotations.periodFrom), asc(s.analyticsAnnotations.id))
+        return rows.map(toAnalyticsAnnotation)
+      },
+      async insertAnalyticsAnnotation(annotation) {
+        rejectCrossWorkspace(workspaceId, annotation.workspaceId)
+        await db.insert(s.analyticsAnnotations).values(annotation)
+      },
+      async deleteAnalyticsAnnotation(id) {
+        const deleted = await db
+          .delete(s.analyticsAnnotations)
+          .where(and(W(s.analyticsAnnotations), eq(s.analyticsAnnotations.id, id)))
+          .returning({ id: s.analyticsAnnotations.id })
+        return deleted.length > 0
       },
 
       async appendAudit(entry: Omit<AuditEntry, 'workspaceId'>) {

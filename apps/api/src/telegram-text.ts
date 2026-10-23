@@ -141,6 +141,7 @@ const UNAVAILABLE: Record<NonNullable<MetricResult['unavailableReason']>, string
   INSUFFICIENT_DATA: 'данных пока недостаточно',
   MAPPING_REQUIRED: 'нужно указать, какие этапы и поля CRM что означают',
   SPEND_SOURCE_NOT_CONNECTED: 'не подключён источник расходов',
+  DIMENSION_UNAVAILABLE: 'этот срез в данных не существует',
 }
 
 const UNAVAILABLE_EN: typeof UNAVAILABLE = {
@@ -150,6 +151,7 @@ const UNAVAILABLE_EN: typeof UNAVAILABLE = {
   INSUFFICIENT_DATA: 'not enough data yet',
   MAPPING_REQUIRED: 'the CRM stages and fields need to be set up',
   SPEND_SOURCE_NOT_CONNECTED: 'no ad spend source is connected',
+  DIMENSION_UNAVAILABLE: 'this slice is not present in the data',
 }
 
 /** Why a metric is `—`, in plain words. */
