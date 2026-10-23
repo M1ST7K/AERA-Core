@@ -1,6 +1,7 @@
 export * from './repository'
 export * from './sales-memory'
 export * from './customer-lifecycle'
+export * from './platform-repository'
 export * from './pipeline'
 export * from './sync'
 export * from './reprocess'

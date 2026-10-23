@@ -31,9 +31,17 @@ import {
   type Workspace,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
+  publicContentOf,
+  type PublicContent,
   type WorkspaceIndustry,
   type WorkspaceReportingPeriod,
 } from '@aera/domain'
+import {
+  emptyPlatformState,
+  platformMemoryMethods,
+  type PlatformRepository,
+  type PlatformState,
+} from './platform-repository'
 
 /** Job states that still represent outstanding work for a connection. */
 export const PENDING_SYNC_STATES = ['queued', 'running', 'rate_limited'] as const
@@ -200,7 +208,7 @@ export function validOAuthStateConsumption(input: OAuthStateConsumption): boolea
   )
 }
 
-export interface WorkspaceRepository {
+export interface WorkspaceRepository extends PlatformRepository {
   readonly workspaceId: string
   getWorkspace(): Promise<Workspace>
   /** Only display name and planning settings; entitlements and demo flag are immutable here. */
@@ -328,6 +336,7 @@ export interface TenantStore {
   findLifecyclePortal(
     tokenHash: string,
   ): Promise<{ workspaceId: string; customerId: string; expiresAt: string } | undefined>
+  findPublishedContent(slug: string): Promise<PublicContent | null>
 }
 
 type WorkspaceData = {
@@ -349,6 +358,7 @@ type WorkspaceData = {
   analyticsViews: Map<string, AnalyticsView>
   analyticsAnnotations: Map<string, AnalyticsAnnotation>
   lifecycle: LifecycleMemory
+  platform: PlatformState
 }
 
 const clone = <T>(value: T): T => structuredClone(value)
@@ -405,7 +415,17 @@ export class MemoryTenantStore implements TenantStore {
       analyticsViews: new Map(),
       analyticsAnnotations: new Map(),
       lifecycle: emptyLifecycleMemory(),
+      platform: emptyPlatformState(),
     })
+  }
+
+  async findPublishedContent(slug: string): Promise<PublicContent | null> {
+    for (const data of this.data.values()) {
+      const entry = [...data.platform.content.values()].find((item) => item.slug === slug)
+      const published = entry ? publicContentOf(entry) : null
+      if (published) return published
+    }
+    return null
   }
 
   async createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void> {
@@ -753,6 +773,8 @@ export class MemoryTenantStore implements TenantStore {
             d.audit.push(Object.freeze({ ...structuredClone(entry), workspaceId }))
           }),
         ),
+      ...platformMemoryMethods(d.platform, workspaceId, this.data, (entry) => {
+        d.audit.push(Object.freeze({ ...clone(entry), workspaceId }))
     }
   }
 }

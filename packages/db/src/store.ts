@@ -38,6 +38,7 @@ import {
 import { and, asc, count, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import { drizzleLifecycle, findLifecyclePortal } from './customer-lifecycle-store'
+import { findPublishedContentSql, platformSqlMethods } from './platform-sql'
 import * as s from './schema'
 import { salesWriter } from './sales-store'
 
@@ -380,6 +381,10 @@ export class DrizzleTenantStore implements TenantStore {
 
   async findLifecyclePortal(tokenHash: string) {
     return findLifecyclePortal(this.db, tokenHash)
+  }
+
+  async findPublishedContent(slug: string) {
+    return findPublishedContentSql(this.db, slug)
   }
 
   async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
@@ -1203,6 +1208,7 @@ export class DrizzleTenantStore implements TenantStore {
           })
         })
       },
+      ...platformSqlMethods(db, workspaceId),
     }
     return repo
   }
