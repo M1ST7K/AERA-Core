@@ -34,6 +34,19 @@ function leaseExpired(row: OutboxRow, at: string, leaseMs: number): boolean {
   return Number.isFinite(updated) && Number.isFinite(now) && now - updated >= leaseMs
 }
 
+function queuedSubject(row: OutboxRow): string | null {
+  if (bodyHash(row.payload) !== row.bodyHash) return null
+  try {
+    const value: unknown = JSON.parse(row.payload)
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+    const record = value as Record<string, unknown>
+    if (record['delivered'] !== false || typeof record['subject'] !== 'string') return null
+    return record['subject']
+  } catch {
+    return null
+  }
+}
+
 async function claimPending(
   repo: AutomationRepository,
   workspaceId: string,
@@ -145,10 +158,27 @@ async function deliverOne(
     await failDelivery(repo, row, run, step, 'AUTOMATION_DELIVERY_CONTEXT_MISSING', 'run or step is unavailable', at)
     return
   }
+  const queued = queuedSubject(row)
+  if (queued === null) {
+    await failDelivery(repo, row, run, step, 'AUTOMATION_EMAIL_OUTBOX_INTEGRITY', 'queued email payload is invalid', at)
+    return
+  }
   const workflow = await repo.getWorkflow(row.workspaceId, run.workflowId)
   const action = workflow ? findAction(workflow.definition, step.actionId) : null
   if (!workflow || !action || action.type !== 'send_email') {
     await failDelivery(repo, row, run, step, 'AUTOMATION_EMAIL_ACTION_MISSING', 'email action is unavailable', at)
+    return
+  }
+  if (workflow.updatedAt > row.createdAt || action.subject !== queued) {
+    await failDelivery(
+      repo,
+      row,
+      run,
+      step,
+      'AUTOMATION_EMAIL_ACTION_CHANGED',
+      'workflow changed after the email was queued; manual retry required',
+      at,
+    )
     return
   }
   const body = (action as { body?: unknown }).body
