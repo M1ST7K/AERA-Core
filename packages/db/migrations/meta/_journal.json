@@ -232,6 +232,13 @@
       "when": 1792812000000,
       "tag": "0032_native_records",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1792815600000,
+      "tag": "0033_automation",
+      "breakpoints": true
     }
   ]
 }
