@@ -8,6 +8,7 @@ export default defineConfig({
     './src/telegram-schema.ts',
     './src/onboarding-schema.ts',
     './src/billing-schema.ts',
+    './src/crm-work-schema.ts',
   ],
   out: './migrations',
   strict: true,

@@ -8,6 +8,7 @@ import postgres from 'postgres'
 import * as authSchema from './auth-schema'
 import * as billingSchema from './billing-schema'
 import * as coreSchema from './schema'
+import * as crmWorkSchema from './crm-work-schema'
 import * as notificationSchema from './notification-schema'
 import * as onboardingSchema from './onboarding-schema'
 import * as telegramSchema from './telegram-schema'
@@ -31,6 +32,8 @@ export * from './billing-reader'
 export * from './free-access-store'
 export * from './insight-store'
 export * from './ask-aera-history-store'
+export * from './crm-work-schema'
+export * from './crm-work-store'
 export const schema = {
   ...coreSchema,
   ...authSchema,
@@ -38,6 +41,7 @@ export const schema = {
   ...onboardingSchema,
   ...billingSchema,
   ...notificationSchema,
+  ...crmWorkSchema,
 }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))

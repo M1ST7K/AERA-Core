@@ -211,6 +211,13 @@
       "when": 1792801200000,
       "tag": "0029_workspace_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1792890000000,
+      "tag": "0031_crm_work",
+      "breakpoints": true
     }
   ]
 }

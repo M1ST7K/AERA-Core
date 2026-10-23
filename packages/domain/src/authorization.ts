@@ -13,6 +13,12 @@ export const WORKSPACE_PERMISSIONS = [
   'analytics.read',
   'reports.read',
   'dashboard.layout.manage',
+  'crm.read',
+  'crm.write',
+  'crm.delete',
+  'crm.settings',
+  'crm.import',
+  'crm.export',
 ] as const
 export type WorkspacePermission = (typeof WORKSPACE_PERMISSIONS)[number]
 
@@ -30,8 +36,21 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'analytics.read',
     'reports.read',
     'dashboard.layout.manage',
+    'crm.read',
+    'crm.write',
+    'crm.delete',
+    'crm.settings',
+    'crm.import',
+    'crm.export',
   ],
-  member: ['workspace.read', 'analytics.read', 'reports.read', 'dashboard.layout.manage'],
+  member: [
+    'workspace.read',
+    'analytics.read',
+    'reports.read',
+    'dashboard.layout.manage',
+    'crm.read',
+    'crm.write',
+  ],
 }
 
 export function workspacePermissionsForRole(role: WorkspaceRole): readonly WorkspacePermission[] {
