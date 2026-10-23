@@ -21,10 +21,18 @@ function workspace(id: string): Workspace {
   }
 }
 
+type MailInput = {
+  workspaceId: string
+  from: string
+  to: string
+  subject: string
+  text: string
+}
+
 function appFor(
   store: MemoryTenantStore,
   userId: string,
-  mail?: (input: { to: string }) => Promise<{ acceptanceId: string }>,
+  mail?: (input: MailInput) => Promise<{ acceptanceId: string }>,
 ) {
   const auth = {
     resolveAccess: async () => ({ userId, sessionId: 'session' }),
@@ -60,9 +68,9 @@ describe('sales operations API', () => {
   it('sends only after the transport accepts and then replays the same response', async () => {
     const store = new MemoryTenantStore()
     await store.createOwnedWorkspace(workspace('ws_1'), 'user_1')
-    const sent: string[] = []
+    const sent: MailInput[] = []
     const app = appFor(store, 'user_1', async (input) => {
-      sent.push(input.to)
+      sent.push(input)
       return { acceptanceId: 'smtp_1' }
     })
     const mailbox = await post(app, '/workspaces/ws_1/sales-operations', {
@@ -111,7 +119,15 @@ describe('sales operations API', () => {
     expect(body.sent).toBe(true)
     expect(body.auditEventId).toBeTruthy()
     expect(body.record.status).toBe('sent')
-    expect(sent).toEqual(['buyer@example.com'])
+    expect(sent).toEqual([
+      {
+        workspaceId: 'ws_1',
+        from: 'owner@example.com',
+        to: 'buyer@example.com',
+        subject: 'Hello',
+        text: 'Hello',
+      },
+    ])
     const replay = await post(
       app,
       '/workspaces/ws_1/sales-operations',

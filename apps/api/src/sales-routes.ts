@@ -50,6 +50,7 @@ const PREVIEW = new Set(['preview_message', 'preview_sequence'])
 
 export type SalesMail = (input: {
   workspaceId: string
+  from: string
   to: string
   subject: string
   text: string
@@ -234,8 +235,20 @@ export function registerSalesRoutes(
         const dispatch = begun.body.dispatch
         let outcome: Record<string, unknown>
         try {
+          const from = await repo.runSales(async (writer) => {
+            const message = await writer.get(dispatch.messageId)
+            if (!message || message.kind !== 'message' || !message.mailboxId) {
+              throw new Error('sales message mailbox is unavailable')
+            }
+            const mailbox = await writer.get(message.mailboxId)
+            if (!mailbox || mailbox.kind !== 'mailbox' || !mailbox.address) {
+              throw new Error('sales message sender is unavailable')
+            }
+            return mailbox.address
+          })
           const accepted = await deps.mail?.({
             workspaceId: c.req.param('workspaceId'),
+            from,
             to: dispatch.to,
             subject: dispatch.subject,
             text: dispatch.text,
