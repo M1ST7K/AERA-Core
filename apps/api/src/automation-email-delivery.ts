@@ -15,11 +15,11 @@ export type AutomationEmailDeliveryOptions = {
   mail: AutomationEmailTransport
   now?: () => Date
   intervalMs?: number
-  retryLeaseMs?: number
+  deliveryLeaseMs?: number
 }
 
 const BATCH = 100
-const DEFAULT_RETRY_LEASE_MS = 5 * 60_000
+const DEFAULT_DELIVERY_LEASE_MS = 5 * 60_000
 
 const bodyHash = (payload: string) => createHash('sha256').update(payload).digest('hex')
 
@@ -28,28 +28,24 @@ function errorMessage(error: unknown): string {
   return error.message.replace(/[\r\n\0]/g, ' ').slice(0, 500) || 'provider rejected delivery'
 }
 
-async function claim(
+function leaseExpired(row: OutboxRow, at: string, leaseMs: number): boolean {
+  const updated = Date.parse(row.updatedAt)
+  const now = Date.parse(at)
+  return Number.isFinite(updated) && Number.isFinite(now) && now - updated >= leaseMs
+}
+
+async function claimPending(
   repo: AutomationRepository,
   workspaceId: string,
   outboxId: string,
   at: string,
-  retryLeaseMs: number,
 ): Promise<OutboxRow | null> {
   return repo.lock(workspaceId, async () => {
     const row = await repo.getOutbox(workspaceId, outboxId)
-    if (!row || row.kind !== 'email') return null
-    if (row.status === 'pending') {
-      const claimed = { ...row, status: 'retrying' as const, updatedAt: at }
-      await repo.updateOutbox(claimed)
-      return claimed
-    }
-    if (row.status !== 'retrying') return null
-    const updated = Date.parse(row.updatedAt)
-    const now = Date.parse(at)
-    if (!Number.isFinite(updated) || !Number.isFinite(now) || now - updated < retryLeaseMs) return null
-    const reclaimed = { ...row, updatedAt: at }
-    await repo.updateOutbox(reclaimed)
-    return reclaimed
+    if (!row || row.kind !== 'email' || row.status !== 'pending') return null
+    const claimed = { ...row, status: 'retrying' as const, updatedAt: at }
+    await repo.updateOutbox(claimed)
+    return claimed
   })
 }
 
@@ -91,6 +87,12 @@ async function failDelivery(
       })
     }
   })
+}
+
+async function contextOf(repo: AutomationRepository, row: OutboxRow) {
+  const run = row.runId ? await repo.getRun(row.workspaceId, row.runId) : null
+  const step = run && row.stepId ? (await repo.listSteps(run.id)).find((item) => item.id === row.stepId) ?? null : null
+  return { run, step }
 }
 
 async function acceptDelivery(
@@ -138,8 +140,7 @@ async function deliverOne(
   at: string,
 ): Promise<void> {
   const repo = options.repository
-  const run = row.runId ? await repo.getRun(row.workspaceId, row.runId) : null
-  const step = run && row.stepId ? (await repo.listSteps(run.id)).find((item) => item.id === row.stepId) ?? null : null
+  const { run, step } = await contextOf(repo, row)
   if (!run || !step) {
     await failDelivery(repo, row, run, step, 'AUTOMATION_DELIVERY_CONTEXT_MISSING', 'run or step is unavailable', at)
     return
@@ -195,13 +196,32 @@ async function deliverOne(
   }
 }
 
+async function failUncertainDelivery(
+  options: AutomationEmailDeliveryOptions,
+  row: OutboxRow,
+  at: string,
+): Promise<void> {
+  const { run, step } = await contextOf(options.repository, row)
+  await failDelivery(
+    options.repository,
+    row,
+    run,
+    step,
+    'AUTOMATION_EMAIL_DELIVERY_UNCERTAIN',
+    'provider outcome is unknown after an interrupted delivery; manual retry required',
+    at,
+  )
+}
+
 export async function runAutomationEmailSweep(
   options: AutomationEmailDeliveryOptions,
   at = (options.now ?? (() => new Date()))(),
 ): Promise<void> {
   const atIso = at.toISOString()
-  const retryLeaseMs = options.retryLeaseMs ?? DEFAULT_RETRY_LEASE_MS
+  const deliveryLeaseMs = options.deliveryLeaseMs ?? DEFAULT_DELIVERY_LEASE_MS
   for (const workspaceId of await options.listWorkspaceIds()) {
+    const settings = await options.repository.readSettings(workspaceId)
+    if (!settings?.enabled) continue
     let offset = 0
     let total = 0
     do {
@@ -213,14 +233,14 @@ export async function runAutomationEmailSweep(
       total = page.total
       for (const candidate of page.items) {
         if (candidate.kind !== 'email') continue
-        if (candidate.status !== 'pending' && candidate.status !== 'retrying') continue
-        const row = await claim(
-          options.repository,
-          workspaceId,
-          candidate.id,
-          atIso,
-          retryLeaseMs,
-        )
+        if (candidate.status === 'retrying') {
+          if (leaseExpired(candidate, atIso, deliveryLeaseMs)) {
+            await failUncertainDelivery(options, candidate, atIso)
+          }
+          continue
+        }
+        if (candidate.status !== 'pending') continue
+        const row = await claimPending(options.repository, workspaceId, candidate.id, atIso)
         if (row) await deliverOne(options, row, atIso)
       }
       offset += page.items.length
