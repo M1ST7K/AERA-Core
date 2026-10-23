@@ -78,6 +78,7 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import { registerSalesRoutes, type SalesMail } from './sales-routes'
 
 export const API_BUILD_VERSION = '0.1.0'
 
@@ -268,6 +269,11 @@ export type ApiOptions = {
   oauth?: OAuthRuntimeConfig
   /** Called after a successful password sign-in (sign-in alert email); must not throw. */
   onLogin?: (event: LoginEvent) => void
+  /**
+   * Real outbound mail transport. When absent, sales messages stay queued and are not
+   * reported as sent.
+   */
+  salesMail?: SalesMail
 }
 
 /** Workspace routes (after `/workspaces/:id`) that a frozen workspace may not use. */
@@ -275,6 +281,7 @@ const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['GET', /^\/(dashboard|funnel|sources|revenue|insights|data-quality|connections)$/],
   ['*', /^\/analytics(\/.*)?$/],
   ['*', /^\/automation(\/.*)?$/],
+  ['*', /^\/sales-operations$/],
   ['GET', /^\/connections\/[^/]+$/],
   ['*', /^\/connections\/[^/]+\/(sync|recover|credentials|config|mapping|mapping\/preview)$/],
   [
@@ -1091,6 +1098,14 @@ export function createApp(options: ApiOptions) {
       { accepted: events.length, rejected: body.events.length - events.length },
       202,
     )
+  })
+
+  registerSalesRoutes(app, {
+    access,
+    openWorkspace: (workspaceId) => store.forWorkspace(workspaceId),
+    now,
+    isFrozen: async (workspaceId) => Boolean((await frozen(workspaceId))?.frozen),
+    ...(options.salesMail ? { mail: options.salesMail } : {}),
   })
 
   return app

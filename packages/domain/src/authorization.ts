@@ -18,6 +18,10 @@ export const WORKSPACE_PERMISSIONS = [
   'records.read',
   'records.write',
   'records.delete',
+  'sales.read',
+  'sales.write',
+  'sales.send',
+  'sales.manage',
 ] as const
 export type WorkspacePermission = (typeof WORKSPACE_PERMISSIONS)[number]
 
@@ -40,6 +44,10 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'records.read',
     'records.write',
     'records.delete',
+    'sales.read',
+    'sales.write',
+    'sales.send',
+    'sales.manage',
   ],
   member: [
     'workspace.read',
@@ -47,6 +55,9 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'reports.read',
     'dashboard.layout.manage',
     'records.read',
+    'sales.read',
+    'sales.write',
+    'sales.send',
   ],
 }
 

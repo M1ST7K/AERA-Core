@@ -38,6 +38,7 @@ import {
 import { and, asc, count, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
+import { salesWriter } from './sales-store'
 
 export type AeraDatabase = PgDatabase<PgQueryResultHKT, typeof s>
 
@@ -1187,6 +1188,14 @@ export class DrizzleTenantStore implements TenantStore {
             target: [s.syncCursors.connectionId, s.syncCursors.kind],
             set: { cursor, updatedAt: sql`now()` },
           })
+      },
+      async runSales(fn) {
+        return db.transaction(async (tx) => {
+          const writer = salesWriter(tx as unknown as AeraDatabase, workspaceId)
+          return fn(writer, async (entry) => {
+            await tx.insert(s.auditLog).values({ ...entry, workspaceId })
+          })
+        })
       },
     }
     return repo

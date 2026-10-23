@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createMemorySales } from './sales-memory'
 import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
   assertBusinessSourceSlotAvailable,
@@ -15,6 +16,8 @@ import {
   type DataQualityIssue,
   type MappingProfile,
   type ProviderRef,
+  type SalesDocument,
+  type SalesWriter,
   type SourceAuthorityPolicy,
   type SyncJob,
   type SyncJobKind,
@@ -293,6 +296,16 @@ export interface WorkspaceRepository {
   updateLeasedSyncJob(job: SyncJob, leaseOwner: string): Promise<boolean>
   getCursor(connectionId: string, kind: SyncJobKind): Promise<string | null>
   setCursor(connectionId: string, kind: SyncJobKind, cursor: string | null): Promise<void>
+  /**
+   * Runs a sales mutation and its audit insert without interleaving another sales write
+   * for this workspace. The writer cannot see another workspace's rows.
+   */
+  runSales<T>(
+    fn: (
+      writer: SalesWriter,
+      audit: (entry: Omit<AuditEntry, 'workspaceId'>) => Promise<void>,
+    ) => Promise<T>,
+  ): Promise<T>
 }
 
 export interface TenantStore {
@@ -320,6 +333,7 @@ type WorkspaceData = {
   jobs: SyncJob[]
   cursors: Map<string, string | null>
   dashboardLayouts: Map<string, DashboardLayout>
+  sales: Map<string, SalesDocument>
   oauthStateConsumptions: Map<string, OAuthStateConsumption>
   analyticsViews: Map<string, AnalyticsView>
   analyticsAnnotations: Map<string, AnalyticsAnnotation>
@@ -374,6 +388,7 @@ export class MemoryTenantStore implements TenantStore {
       jobs: [],
       cursors: new Map(),
       dashboardLayouts: new Map(),
+      sales: new Map(),
       oauthStateConsumptions: new Map(),
       analyticsViews: new Map(),
       analyticsAnnotations: new Map(),
@@ -710,6 +725,12 @@ export class MemoryTenantStore implements TenantStore {
       setCursor: async (connectionId, kind, cursor) => {
         d.cursors.set(`${connectionId}:${kind}`, cursor)
       },
+      runSales: (fn) =>
+        slotQueue.enqueue(() =>
+          fn(createMemorySales(d.sales), async (entry) => {
+            d.audit.push(Object.freeze({ ...structuredClone(entry), workspaceId }))
+          }),
+        ),
     }
   }
 }

@@ -239,6 +239,13 @@
       "when": 1792815600000,
       "tag": "0033_automation",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1792819200000,
+      "tag": "0034_relational_sales",
+      "breakpoints": true
     }
   ]
 }

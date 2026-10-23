@@ -8,6 +8,7 @@ import {
   mappingProfiles,
   rawIngestionEnvelopes,
   TENANT_TABLES,
+  SALES_TENANT_TABLES,
   workspaces,
   type PgliteDb,
 } from './index'
@@ -86,7 +87,9 @@ afterAll(async () => {
 
 describe('@aera/db migrations', () => {
   it('every tenant table carries workspace_id', () => {
-    for (const table of TENANT_TABLES) expect('workspaceId' in table).toBe(true)
+    for (const table of [...TENANT_TABLES, ...SALES_TENANT_TABLES]) {
+      expect('workspaceId' in table).toBe(true)
+    }
   })
 
   it('rejects a duplicate raw envelope within a workspace (DB-level idempotency)', async () => {
