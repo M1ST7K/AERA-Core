@@ -73,7 +73,7 @@ export type WorkflowAction =
   | DelayAction
   | { id: string; type: 'create_task'; title: string; assigneeId?: string }
   | { id: string; type: 'webhook'; url: string }
-  | { id: string; type: 'send_email'; subject: string }
+  | { id: string; type: 'send_email'; subject: string; body: string }
   | { id: string; type: 'send_message'; body: string }
   | { id: string; type: 'update_lead_field'; field: string; value: string }
   | { id: string; type: 'tag_lead'; tag: string }
@@ -370,11 +370,11 @@ function parseAction(
   }
   if (type === 'send_email') {
     const subject = text(value['subject'], 200)
-    if (!subject) {
-      fields[`${prefix}.subject`] = 'REQUIRED'
-      return null
-    }
-    return { id, type, subject }
+    const body = text(value['body'], 8000)
+    if (!subject) fields[`${prefix}.subject`] = 'REQUIRED'
+    if (!body) fields[`${prefix}.body`] = 'REQUIRED'
+    if (!subject || !body) return null
+    return { id, type, subject, body }
   }
   if (type === 'send_message') {
     const body = text(value['body'], 2000)
