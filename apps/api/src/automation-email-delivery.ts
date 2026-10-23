@@ -9,10 +9,20 @@ export type AutomationEmailTransport = (input: {
   text: string
 }) => Promise<{ acceptanceId: string }>
 
+export type AutomationEmailAudit = (input: {
+  workspaceId: string
+  outboxId: string
+  at: string
+  status: 'succeeded' | 'failed'
+  code?: string
+  acceptanceId?: string
+}) => Promise<void>
+
 export type AutomationEmailDeliveryOptions = {
   repository: AutomationRepository
   listWorkspaceIds: () => Promise<string[]>
   mail: AutomationEmailTransport
+  audit?: AutomationEmailAudit
   now?: () => Date
   intervalMs?: number
   deliveryLeaseMs?: number
@@ -47,6 +57,21 @@ function queuedSubject(row: OutboxRow): string | null {
   }
 }
 
+async function recordAudit(
+  audit: AutomationEmailAudit | undefined,
+  input: Parameters<AutomationEmailAudit>[0],
+): Promise<void> {
+  if (!audit) return
+  try {
+    await audit(input)
+  } catch (error) {
+    console.error(
+      '[automation-email] audit write failed:',
+      error instanceof Error ? error.message : 'unknown error',
+    )
+  }
+}
+
 async function claimPending(
   repo: AutomationRepository,
   workspaceId: string,
@@ -70,7 +95,9 @@ async function failDelivery(
   code: string,
   error: string,
   at: string,
+  audit?: AutomationEmailAudit,
 ): Promise<void> {
+  let recorded = false
   await repo.lock(row.workspaceId, async () => {
     const current = await repo.getOutbox(row.workspaceId, row.id)
     if (!current || current.status !== 'retrying') return
@@ -99,12 +126,25 @@ async function failDelivery(
         finishedAt: at,
       })
     }
+    recorded = true
   })
+  if (recorded) {
+    await recordAudit(audit, {
+      workspaceId: row.workspaceId,
+      outboxId: row.id,
+      at,
+      status: 'failed',
+      code,
+    })
+  }
 }
 
 async function contextOf(repo: AutomationRepository, row: OutboxRow) {
   const run = row.runId ? await repo.getRun(row.workspaceId, row.runId) : null
-  const step = run && row.stepId ? (await repo.listSteps(run.id)).find((item) => item.id === row.stepId) ?? null : null
+  const step =
+    run && row.stepId
+      ? ((await repo.listSteps(run.id)).find((item) => item.id === row.stepId) ?? null)
+      : null
   return { run, step }
 }
 
@@ -115,7 +155,9 @@ async function acceptDelivery(
   input: { to: string; subject: string; text: string },
   acceptanceId: string,
   at: string,
+  audit?: AutomationEmailAudit,
 ): Promise<void> {
+  let recorded = false
   await repo.lock(row.workspaceId, async () => {
     const current = await repo.getOutbox(row.workspaceId, row.id)
     if (!current || current.status !== 'retrying') return
@@ -134,7 +176,12 @@ async function acceptDelivery(
       payload,
       attempts: [
         ...current.attempts,
-        { at, outcome: `accepted:${acceptanceId}`.slice(0, 300), statusCode: null, error: null },
+        {
+          at,
+          outcome: `accepted:${acceptanceId}`.slice(0, 300),
+          statusCode: null,
+          error: null,
+        },
       ],
       updatedAt: at,
     })
@@ -144,7 +191,17 @@ async function acceptDelivery(
       failureReason: null,
       finishedAt: at,
     })
+    recorded = true
   })
+  if (recorded) {
+    await recordAudit(audit, {
+      workspaceId: row.workspaceId,
+      outboxId: row.id,
+      at,
+      status: 'succeeded',
+      acceptanceId,
+    })
+  }
 }
 
 async function deliverOne(
@@ -155,18 +212,45 @@ async function deliverOne(
   const repo = options.repository
   const { run, step } = await contextOf(repo, row)
   if (!run || !step) {
-    await failDelivery(repo, row, run, step, 'AUTOMATION_DELIVERY_CONTEXT_MISSING', 'run or step is unavailable', at)
+    await failDelivery(
+      repo,
+      row,
+      run,
+      step,
+      'AUTOMATION_DELIVERY_CONTEXT_MISSING',
+      'run or step is unavailable',
+      at,
+      options.audit,
+    )
     return
   }
   const queued = queuedSubject(row)
   if (queued === null) {
-    await failDelivery(repo, row, run, step, 'AUTOMATION_EMAIL_OUTBOX_INTEGRITY', 'queued email payload is invalid', at)
+    await failDelivery(
+      repo,
+      row,
+      run,
+      step,
+      'AUTOMATION_EMAIL_OUTBOX_INTEGRITY',
+      'queued email payload is invalid',
+      at,
+      options.audit,
+    )
     return
   }
   const workflow = await repo.getWorkflow(row.workspaceId, run.workflowId)
   const action = workflow ? findAction(workflow.definition, step.actionId) : null
   if (!workflow || !action || action.type !== 'send_email') {
-    await failDelivery(repo, row, run, step, 'AUTOMATION_EMAIL_ACTION_MISSING', 'email action is unavailable', at)
+    await failDelivery(
+      repo,
+      row,
+      run,
+      step,
+      'AUTOMATION_EMAIL_ACTION_MISSING',
+      'email action is unavailable',
+      at,
+      options.audit,
+    )
     return
   }
   if (workflow.updatedAt > row.createdAt || action.subject !== queued) {
@@ -178,22 +262,50 @@ async function deliverOne(
       'AUTOMATION_EMAIL_ACTION_CHANGED',
       'workflow changed after the email was queued; manual retry required',
       at,
+      options.audit,
     )
     return
   }
   const body = (action as { body?: unknown }).body
   if (typeof body !== 'string' || !body.trim()) {
-    await failDelivery(repo, row, run, step, 'AUTOMATION_EMAIL_BODY_MISSING', 'email body is unavailable', at)
+    await failDelivery(
+      repo,
+      row,
+      run,
+      step,
+      'AUTOMATION_EMAIL_BODY_MISSING',
+      'email body is unavailable',
+      at,
+      options.audit,
+    )
     return
   }
   if (run.subjectType !== 'lead') {
-    await failDelivery(repo, row, run, step, 'AUTOMATION_EMAIL_RECIPIENT_MISSING', 'workflow subject is not a lead', at)
+    await failDelivery(
+      repo,
+      row,
+      run,
+      step,
+      'AUTOMATION_EMAIL_RECIPIENT_MISSING',
+      'workflow subject is not a lead',
+      at,
+      options.audit,
+    )
     return
   }
   const lead = await repo.getLead(row.workspaceId, run.subjectId)
   const to = lead?.email?.trim() ?? ''
   if (!to) {
-    await failDelivery(repo, row, run, step, 'AUTOMATION_EMAIL_RECIPIENT_MISSING', 'lead email is unavailable', at)
+    await failDelivery(
+      repo,
+      row,
+      run,
+      step,
+      'AUTOMATION_EMAIL_RECIPIENT_MISSING',
+      'lead email is unavailable',
+      at,
+      options.audit,
+    )
     return
   }
 
@@ -212,6 +324,7 @@ async function deliverOne(
       { to, subject: action.subject, text: body },
       accepted.acceptanceId,
       at,
+      options.audit,
     )
   } catch (error) {
     await failDelivery(
@@ -222,6 +335,7 @@ async function deliverOne(
       'AUTOMATION_EMAIL_PROVIDER_REJECTED',
       errorMessage(error),
       at,
+      options.audit,
     )
   }
 }
@@ -240,6 +354,7 @@ async function failUncertainDelivery(
     'AUTOMATION_EMAIL_DELIVERY_UNCERTAIN',
     'provider outcome is unknown after an interrupted delivery; manual retry required',
     at,
+    options.audit,
   )
 }
 
