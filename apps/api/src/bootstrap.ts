@@ -60,6 +60,7 @@ import {
 } from './email'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
+import { registerPlatformRoutes } from './platform'
 import {
   NotificationCenter,
   registerNotificationRoutes,
@@ -245,6 +246,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       baseUrl: options.localVerificationUrl ?? 'http://localhost:3000',
     },
   })
+  registerPlatformRoutes(app, { auth, store, profiles, now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
@@ -465,10 +467,11 @@ export async function bootstrapProductionApi(
   })
   // Invites go out through the same mailbox as sign-in alerts; without one, no invites.
   const inviteTransport = options.inviteTransport ?? loginAlertTransport
+  const profiles = new DrizzleProfileDirectory(pg.db)
   registerTeamRoutes(app, {
     auth,
     store,
-    profiles: new DrizzleProfileDirectory(pg.db),
+    profiles,
     now,
     ...(inviteTransport
       ? {
@@ -479,6 +482,7 @@ export async function bootstrapProductionApi(
         }
       : {}),
   })
+  registerPlatformRoutes(app, { auth, store, profiles, now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })

@@ -34,6 +34,7 @@ import {
 } from '@aera/ingestion'
 import { and, asc, count, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
+import { findPublishedContentSql, platformSqlMethods } from './platform-sql'
 import * as s from './schema'
 
 export type AeraDatabase = PgDatabase<PgQueryResultHKT, typeof s>
@@ -317,6 +318,10 @@ export class DrizzleTenantStore implements TenantStore {
   async listWorkspaceIds(): Promise<string[]> {
     const rows = await this.db.select({ id: s.workspaces.id }).from(s.workspaces)
     return rows.map((r) => r.id).sort()
+  }
+
+  async findPublishedContent(slug: string) {
+    return findPublishedContentSql(this.db, slug)
   }
 
   async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
@@ -1049,6 +1054,7 @@ export class DrizzleTenantStore implements TenantStore {
             set: { cursor, updatedAt: sql`now()` },
           })
       },
+      ...platformSqlMethods(db, workspaceId),
     }
     return repo
   }

@@ -558,7 +558,348 @@ export const oauthStateConsumptions = pgTable(
   ],
 )
 
+export const customObjectDefinitions = pgTable(
+  'custom_object_definitions',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    apiName: text('api_name').notNull(),
+    label: text('label').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('custom_object_definitions_name_uq').on(t.workspaceId, t.apiName),
+    index('custom_object_definitions_workspace_idx').on(t.workspaceId),
+  ],
+)
+
+export const customObjectProperties = pgTable(
+  'custom_object_properties',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    definitionId: text('definition_id')
+      .notNull()
+      .references(() => customObjectDefinitions.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    label: text('label').notNull(),
+    valueType: text('value_type').notNull(),
+    required: boolean('required').notNull(),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('custom_object_properties_key_uq').on(t.definitionId, t.key),
+    index('custom_object_properties_workspace_idx').on(t.workspaceId),
+    check(
+      'custom_object_properties_type',
+      sql`${t.valueType} in ('string', 'number', 'boolean', 'time')`,
+    ),
+  ],
+)
+
+export const customObjectRecords = pgTable(
+  'custom_object_records',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    definitionId: text('definition_id')
+      .notNull()
+      .references(() => customObjectDefinitions.id, { onDelete: 'cascade' }),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [index('custom_object_records_definition_idx').on(t.workspaceId, t.definitionId, t.id)],
+)
+
+export const customObjectValues = pgTable(
+  'custom_object_values',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    recordId: text('record_id')
+      .notNull()
+      .references(() => customObjectRecords.id, { onDelete: 'cascade' }),
+    propertyId: text('property_id')
+      .notNull()
+      .references(() => customObjectProperties.id, { onDelete: 'cascade' }),
+    valueText: text('value_text'),
+    valueNumber: text('value_number'),
+    valueBoolean: boolean('value_boolean'),
+    valueTime: tstz('value_time'),
+  },
+  (t) => [
+    uniqueIndex('custom_object_values_property_uq').on(t.recordId, t.propertyId),
+    index('custom_object_values_workspace_idx').on(t.workspaceId),
+    check(
+      'custom_object_values_one_value',
+      sql`(
+        (${t.valueText} is not null)::int +
+        (${t.valueNumber} is not null)::int +
+        (${t.valueBoolean} is not null)::int +
+        (${t.valueTime} is not null)::int
+      ) = 1`,
+    ),
+  ],
+)
+
+export const customObjectAssociations = pgTable(
+  'custom_object_associations',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    fromRecordId: text('from_record_id')
+      .notNull()
+      .references(() => customObjectRecords.id, { onDelete: 'cascade' }),
+    toRecordId: text('to_record_id')
+      .notNull()
+      .references(() => customObjectRecords.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('custom_object_associations_uq').on(
+      t.workspaceId,
+      t.fromRecordId,
+      t.toRecordId,
+      t.kind,
+    ),
+  ],
+)
+
+export const permissionSets = pgTable(
+  'permission_sets',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [uniqueIndex('permission_sets_name_uq').on(t.workspaceId, t.name)],
+)
+
+export const permissionSetGrants = pgTable(
+  'permission_set_grants',
+  {
+    setId: text('set_id')
+      .notNull()
+      .references(() => permissionSets.id, { onDelete: 'cascade' }),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    permission: text('permission').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.setId, t.permission] })],
+)
+
+export const permissionSetMembers = pgTable(
+  'permission_set_members',
+  {
+    setId: text('set_id')
+      .notNull()
+      .references(() => permissionSets.id, { onDelete: 'cascade' }),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.setId, t.userId] })],
+)
+
+export const enterpriseIdpConfigs = pgTable('enterprise_idp_configs', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  id: text('id').notNull(),
+  issuer: text('issuer').notNull(),
+  audience: text('audience').notNull(),
+  publicKeyPem: text('public_key_pem').notNull(),
+  createdAt: tstz('created_at').notNull(),
+  updatedAt: tstz('updated_at').notNull(),
+})
+
+export const enterpriseSsoAssertions = pgTable(
+  'enterprise_sso_assertions',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    assertionId: text('assertion_id').notNull(),
+    subject: text('subject').notNull(),
+    verifiedAt: tstz('verified_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    consumedAt: tstz('consumed_at'),
+  },
+  (t) => [uniqueIndex('enterprise_sso_assertions_jti_uq').on(t.workspaceId, t.assertionId)],
+)
+
+export const workspaceExtensions = pgTable(
+  'workspace_extensions',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    extensionKey: text('extension_key').notNull(),
+    status: text('status').notNull(),
+    config: jsonb('config').notNull(),
+    installedAt: tstz('installed_at').notNull(),
+    revokedAt: tstz('revoked_at'),
+    installedBy: text('installed_by').notNull(),
+  },
+  (t) => [
+    index('workspace_extensions_workspace_idx').on(t.workspaceId),
+    uniqueIndex('workspace_extensions_installed_uq')
+      .on(t.workspaceId, t.extensionKey)
+      .where(sql`${t.status} = 'installed'`),
+    check('workspace_extensions_status', sql`${t.status} in ('installed', 'revoked')`),
+  ],
+)
+
+export const savedDatasets = pgTable(
+  'saved_datasets',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    sourceKind: text('source_kind').notNull(),
+    metricKeys: jsonb('metric_keys'),
+    definitionId: text('definition_id'),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [
+    index('saved_datasets_workspace_idx').on(t.workspaceId),
+    check('saved_datasets_one_source', sql`${t.sourceKind} in ('metrics', 'custom_object')`),
+  ],
+)
+
+export const datasetExports = pgTable(
+  'dataset_exports',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    datasetId: text('dataset_id')
+      .notNull()
+      .references(() => savedDatasets.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+    freshnessAt: tstz('freshness_at'),
+    createdAt: tstz('created_at').notNull(),
+    createdBy: text('created_by').notNull(),
+  },
+  (t) => [index('dataset_exports_workspace_idx').on(t.workspaceId)],
+)
+
+export const automationBots = pgTable(
+  'automation_bots',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [index('automation_bots_workspace_idx').on(t.workspaceId)],
+)
+
+export const automationSteps = pgTable(
+  'automation_steps',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    botId: text('bot_id')
+      .notNull()
+      .references(() => automationBots.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    kind: text('kind').notNull(),
+    config: jsonb('config').notNull(),
+  },
+  (t) => [uniqueIndex('automation_steps_position_uq').on(t.botId, t.position)],
+)
+
+export const automationOutbox = pgTable(
+  'automation_outbox',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    botId: text('bot_id')
+      .notNull()
+      .references(() => automationBots.id, { onDelete: 'cascade' }),
+    delivered: boolean('delivered').notNull(),
+    summary: text('summary').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    actorId: text('actor_id').notNull(),
+  },
+  (t) => [index('automation_outbox_workspace_idx').on(t.workspaceId)],
+)
+
+export const contentEntries = pgTable(
+  'content_entries',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    slug: text('slug').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    seoTitle: text('seo_title'),
+    seoDescription: text('seo_description'),
+    publishState: text('publish_state').notNull(),
+    publishedAt: tstz('published_at'),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('content_entries_workspace_slug_uq').on(t.workspaceId, t.slug),
+    uniqueIndex('content_entries_published_slug_uq')
+      .on(t.slug)
+      .where(sql`${t.publishState} = 'published'`),
+    check('content_entries_state', sql`${t.publishState} in ('draft', 'published')`),
+    check('content_entries_kind', sql`${t.kind} in ('page', 'post')`),
+  ],
+)
+
 export const TENANT_TABLES = [
+  contentEntries,
+  automationOutbox,
+  automationSteps,
+  automationBots,
+  datasetExports,
+  savedDatasets,
+  workspaceExtensions,
+  enterpriseSsoAssertions,
+  enterpriseIdpConfigs,
+  permissionSetMembers,
+  permissionSetGrants,
+  permissionSets,
+  customObjectAssociations,
+  customObjectValues,
+  customObjectRecords,
+  customObjectProperties,
+  customObjectDefinitions,
   oauthStateConsumptions,
   workspaceMemberships,
   workspaceInvites,
