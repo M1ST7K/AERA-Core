@@ -8,7 +8,9 @@ import {
   SalesCommandError,
   summarizeMoney,
   type CommandCtx,
-  type SalesRecord,
+  type ForecastCommitDocument,
+  type ForecastItemDocument,
+  type SalesDocument,
   type SalesWriter,
 } from './sales-operations'
 
@@ -16,7 +18,7 @@ const NOW = '2026-10-22T12:00:00.000Z'
 const PERIOD_START = '2026-10-01T00:00:00.000Z'
 const PERIOD_END = '2026-11-01T00:00:00.000Z'
 
-function writer(seed: SalesRecord[] = []): SalesWriter & { rows: Map<string, SalesRecord> } {
+function writer(seed: SalesDocument[] = []): SalesWriter & { rows: Map<string, SalesDocument> } {
   const rows = new Map(seed.map((row) => [row.id, clone(row)]))
   return {
     rows,
@@ -40,7 +42,7 @@ function writer(seed: SalesRecord[] = []): SalesWriter & { rows: Map<string, Sal
 
 function ctx(
   permissions: CommandCtx['permissions'],
-  seed: SalesRecord[] = [],
+  seed: SalesDocument[] = [],
 ): CommandCtx & { audits: AuditEntry[]; writer: ReturnType<typeof writer> } {
   const audits: AuditEntry[] = []
   const sales = writer(seed)
@@ -62,7 +64,7 @@ const member = ['sales.read', 'sales.write', 'sales.send'] as const
 
 describe('sales money and forecast', () => {
   it('keeps an unknown amount null and refuses a blended total', () => {
-    const unknown: SalesRecord = record('forecast_item', { amountMinor: null, currency: 'EUR' })
+    const unknown = forecastItem({ amountMinor: null, currency: 'EUR' })
     const summary = summarizeMoney([unknown])
     expect(summary.valueMinor).toBeNull()
     expect(summary.reason).toBe('incomplete_amounts')
@@ -70,18 +72,14 @@ describe('sales money and forecast', () => {
   })
 
   it('does not add categories or manual commits into one total', () => {
-    const pipeline = record('forecast_item', {
-      amountMinor: 100,
-      currency: 'EUR',
-      payload: { category: 'pipeline' },
-    })
-    const closed = record('forecast_item', {
+    const pipeline = forecastItem({ amountMinor: 100, currency: 'EUR', category: 'pipeline' })
+    const closed = forecastItem({
       id: 'closed',
       amountMinor: 40,
       currency: 'EUR',
-      payload: { category: 'closed' },
+      category: 'closed',
     })
-    const commit = record('forecast_commit', { id: 'commit', amountMinor: 25, currency: 'EUR' })
+    const commit = forecastCommit({ id: 'commit', amountMinor: 25, currency: 'EUR' })
     const rollup = rollupForecast([pipeline, closed], [commit])
     expect(rollup.blendedTotal).toBeNull()
     expect(rollup.categories['pipeline']?.valueMinor).toBe(100)
@@ -235,7 +233,9 @@ describe('sales mutations', () => {
       periodEnd: PERIOD_END,
     })
     expect(missing.body.record?.amountMinor).toBeNull()
-    expect(missing.body.record?.payload['availability']).toBe('unavailable')
+    expect(missing.body.record?.kind === 'score' && missing.body.record.availability).toBe(
+      'unavailable',
+    )
     await expect(
       executeSalesCommand(sales, {
         action: 'apply_score',
@@ -295,7 +295,7 @@ describe('sales mutations', () => {
     const messages = [...sales.writer.rows.values()].filter((row) => row.kind === 'message')
     expect(messages).toHaveLength(1)
     expect(messages[0]?.status).toBe('queued')
-    expect(messages[0]?.payload['acceptanceId']).toBeNull()
+    expect(messages[0]?.kind === 'message' && messages[0].acceptanceId).toBeNull()
   })
 
   it('audits a playbook field write and a manual forecast commit', async () => {
@@ -317,7 +317,7 @@ describe('sales mutations', () => {
       value: 'known',
     })
     expect(written.body.auditEventId).toBeTruthy()
-    expect(written.body.record?.payload['value']).toBe('known')
+    expect(written.body.record?.kind === 'field_value' && written.body.record.value).toBe('known')
     const scored = await executeSalesCommand(sales, {
       action: 'apply_score',
       origin: 'user',
@@ -411,8 +411,8 @@ describe('sales mutations', () => {
       subjectId: 'deal_1',
       occurredAt: NOW,
     })
-    expect(call.body.record?.payload['source']).toBe('user')
-    expect(call.body.record?.payload['recording']).toBeUndefined()
+    expect(call.body.record?.kind === 'call' && call.body.record.source).toBe('user')
+    expect(call.body.record && 'recording' in call.body.record).toBe(false)
     const meeting = await executeSalesCommand(sales, {
       action: 'save_meeting',
       origin: 'user',
@@ -426,7 +426,9 @@ describe('sales mutations', () => {
       subjectId: 'deal_1',
     })
     expect(meeting.body.record?.status).toBe('scheduled')
-    expect(meeting.body.record?.payload['reminderStatus']).toBe('scheduled')
+    expect(meeting.body.record?.kind === 'meeting' && meeting.body.record.reminderStatus).toBe(
+      'scheduled',
+    )
   })
 })
 
@@ -434,21 +436,48 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
-function record(kind: SalesRecord['kind'], patch: Partial<SalesRecord> = {}): SalesRecord {
+function forecastItem(
+  patch: Partial<ForecastItemDocument> & { id?: string },
+): ForecastItemDocument {
   return {
-    id: patch.id ?? kind,
-    kind,
+    id: patch.id ?? 'forecast_item',
+    kind: 'forecast_item',
     status: patch.status ?? 'active',
-    ownerId: patch.ownerId ?? 'user_1',
-    subjectType: patch.subjectType ?? 'deal',
-    subjectId: patch.subjectId ?? 'deal_1',
-    currency: patch.currency ?? null,
+    ownerId: 'user_1',
+    subjectType: 'deal',
+    subjectId: 'deal_1',
+    currency: patch.currency === undefined ? null : patch.currency,
     amountMinor: patch.amountMinor === undefined ? null : patch.amountMinor,
-    periodStart: patch.periodStart ?? PERIOD_START,
-    periodEnd: patch.periodEnd ?? PERIOD_END,
-    searchText: patch.searchText ?? kind,
+    periodStart: PERIOD_START,
+    periodEnd: PERIOD_END,
+    searchText: 'forecast',
     createdAt: NOW,
     updatedAt: NOW,
-    payload: patch.payload ?? {},
+    stage: patch.stage ?? null,
+    category: patch.category ?? 'pipeline',
+    coverage: patch.coverage ?? null,
+  }
+}
+
+function forecastCommit(
+  patch: Partial<ForecastCommitDocument> & { id?: string },
+): ForecastCommitDocument {
+  return {
+    id: patch.id ?? 'forecast_commit',
+    kind: 'forecast_commit',
+    status: 'committed',
+    ownerId: 'user_1',
+    subjectType: null,
+    subjectId: null,
+    currency: patch.currency === undefined ? null : patch.currency,
+    amountMinor: patch.amountMinor === undefined ? null : patch.amountMinor,
+    periodStart: PERIOD_START,
+    periodEnd: PERIOD_END,
+    searchText: 'commit',
+    createdAt: NOW,
+    updatedAt: NOW,
+    note: patch.note ?? null,
+    itemIds: patch.itemIds ?? [],
+    category: 'commit',
   }
 }

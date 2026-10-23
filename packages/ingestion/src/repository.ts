@@ -14,7 +14,7 @@ import {
   type DataQualityIssue,
   type MappingProfile,
   type ProviderRef,
-  type SalesRecord,
+  type SalesDocument,
   type SalesWriter,
   type SourceAuthorityPolicy,
   type SyncJob,
@@ -315,7 +315,7 @@ type WorkspaceData = {
   jobs: SyncJob[]
   cursors: Map<string, string | null>
   dashboardLayouts: Map<string, DashboardLayout>
-  sales: Map<string, SalesRecord>
+  sales: Map<string, SalesDocument>
   oauthStateConsumptions: Map<string, OAuthStateConsumption>
 }
 

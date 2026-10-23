@@ -6,7 +6,7 @@ import {
   SalesCommandError,
   workspacePermissionsForRole,
   type CommandBody,
-  type SalesRecord,
+  type SalesDocument,
   type WorkspacePermission,
   type WorkspaceRole,
 } from '@aera/domain'
@@ -99,19 +99,19 @@ function mapSalesError(error: unknown): never {
 }
 
 async function replay(
-  writer: { get(id: string): Promise<SalesRecord | null> },
+  writer: { get(id: string): Promise<SalesDocument | null> },
   key: string,
   requestHash: string,
 ) {
   const existing = await writer.get(`idem_${key}`)
   if (!existing) return
-  if (existing.payload['hash'] !== requestHash)
-    throw new SalesCommandError(409, 'IDEMPOTENCY_CONFLICT')
-  throw new CachedSalesResponse(Number(existing.payload['status'] ?? 200), existing.payload['body'])
+  if (existing.kind !== 'idempotency') return
+  if (existing.requestHash !== requestHash) throw new SalesCommandError(409, 'IDEMPOTENCY_CONFLICT')
+  throw new CachedSalesResponse(existing.responseStatus ?? 200, existing.responseBody)
 }
 
 async function remember(
-  writer: { insert(record: SalesRecord): Promise<void> },
+  writer: { insert(record: SalesDocument): Promise<void> },
   key: string,
   requestHash: string,
   status: number,
@@ -132,7 +132,9 @@ async function remember(
     searchText: '',
     createdAt: now,
     updatedAt: now,
-    payload: { hash: requestHash, status, body: responseBody },
+    requestHash,
+    responseStatus: status,
+    responseBody,
   })
 }
 
@@ -310,7 +312,11 @@ export function registerSalesRoutes(
     try {
       const result = await repo.runSales(async (writer, audit) => {
         const config = await writer.get('telephony')
-        if (!config || !tokenMatches(config.payload['tokenHash'], token)) {
+        if (
+          !config ||
+          config.kind !== 'telephony_config' ||
+          !tokenMatches(config.tokenHash, token)
+        ) {
           throw new HttpError(401, 'WEBHOOK_SIGNATURE_INVALID', 'errors.webhookSignature')
         }
         return applyProviderEvent(

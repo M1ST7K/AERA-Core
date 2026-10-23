@@ -1,34 +1,44 @@
 import type { AuditAction, AuditEntry } from './audit'
 import type { WorkspacePermission } from './authorization'
+import {
+  ofKind,
+  salesMeta,
+  type CallDocument,
+  type ChatMessageDocument,
+  type ConversationDocument,
+  type EnrollmentDocument,
+  type ExclusionDocument,
+  type FieldValueDocument,
+  type ForecastCommitDocument,
+  type ForecastItemDocument,
+  type GoalDocument,
+  type MailboxDocument,
+  type MeetingDocument,
+  type MessageDocument,
+  type PlaybookDocument,
+  type PlaybookRunDocument,
+  type SalesDocument,
+  type ScoreDocument,
+  type ScoreRuleDocument,
+  type SequenceDocument,
+  type SequenceStepDocument,
+  type TaskItemDocument,
+  type TelephonyConfigDocument,
+  type TemplateDocument,
+} from './sales-documents'
+
+export {
+  SALES_KINDS,
+  ofKind,
+  salesMeta,
+  type CallDocument,
+  type ForecastCommitDocument,
+  type ForecastItemDocument,
+  type SalesDocument,
+  type SalesKind,
+} from './sales-documents'
 
 export const SALES_CONTRACT = '2026-10-22.sales-operations.v1'
-
-export const SALES_KINDS = [
-  'mailbox',
-  'template',
-  'exclusion',
-  'message',
-  'conversation',
-  'chat_message',
-  'telephony_config',
-  'call',
-  'sequence',
-  'sequence_step',
-  'enrollment',
-  'task_item',
-  'call_task',
-  'meeting',
-  'playbook',
-  'playbook_run',
-  'field_value',
-  'score_rule',
-  'score',
-  'goal',
-  'forecast_item',
-  'forecast_commit',
-  'idempotency',
-] as const
-export type SalesKind = (typeof SALES_KINDS)[number]
 
 export const FORECAST_CATEGORIES = ['pipeline', 'best_case', 'commit', 'closed'] as const
 export type ForecastCategory = (typeof FORECAST_CATEGORIES)[number]
@@ -54,25 +64,8 @@ export class SalesCommandError extends Error {
   }
 }
 
-export type SalesRecord = {
-  id: string
-  kind: SalesKind
-  status: string | null
-  ownerId: string | null
-  subjectType: string | null
-  subjectId: string | null
-  currency: string | null
-  amountMinor: number | null
-  periodStart: string | null
-  periodEnd: string | null
-  searchText: string
-  createdAt: string
-  updatedAt: string
-  payload: Record<string, unknown>
-}
-
 export type SalesQuery = {
-  kind: SalesKind
+  kind: SalesDocument['kind']
   status: string | null
   ownerId: string | null
   subjectType: string | null
@@ -85,10 +78,10 @@ export type SalesQuery = {
 }
 
 export type SalesWriter = {
-  get(id: string): Promise<SalesRecord | null>
-  insert(record: SalesRecord): Promise<void>
-  replace(record: SalesRecord): Promise<void>
-  query(query: SalesQuery): Promise<{ items: SalesRecord[]; nextCursor: string | null }>
+  get(id: string): Promise<SalesDocument | null>
+  insert(record: SalesDocument): Promise<void>
+  replace(record: SalesDocument): Promise<void>
+  query(query: SalesQuery): Promise<{ items: SalesDocument[]; nextCursor: string | null }>
 }
 
 export type CommandCtx = {
@@ -106,12 +99,12 @@ export type CommandBody = {
   applied: boolean
   auditEventId: string | null
   code: string | null
-  record: SalesRecord | null
+  record: SalesDocument | null
   preview: { text: string; unresolved: string[] } | null
   dispatch: { messageId: string; to: string; subject: string; text: string } | null
 }
 
-function emptyQuery(kind: SalesKind, limit = 50): SalesQuery {
+function emptyQuery(kind: SalesDocument['kind'], limit = 50): SalesQuery {
   return {
     kind,
     status: null,
@@ -138,7 +131,7 @@ export function decodeSalesCursor(cursor: string): { updatedAt: string; id: stri
   return { updatedAt, id }
 }
 
-function matches(row: SalesRecord, query: SalesQuery): boolean {
+function matches(row: SalesDocument, query: SalesQuery): boolean {
   if (row.kind !== query.kind) return false
   if (query.status && row.status !== query.status) return false
   if (query.ownerId && row.ownerId !== query.ownerId) return false
@@ -154,10 +147,10 @@ function matches(row: SalesRecord, query: SalesQuery): boolean {
 }
 
 /** Server-side filter, sort, and cursor page. Both stores call this so they agree. */
-export function pageSalesRecords(
-  rows: readonly SalesRecord[],
+export function pageSalesRecords<T extends SalesDocument>(
+  rows: readonly T[],
   query: SalesQuery,
-): { items: SalesRecord[]; nextCursor: string | null } {
+): { items: T[]; nextCursor: string | null } {
   if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 50) {
     throw new SalesCommandError(400, 'INVALID_CURSOR')
   }
@@ -181,8 +174,8 @@ export function pageSalesRecords(
   return { items, nextCursor }
 }
 
-export async function listAll(writer: SalesWriter, query: SalesQuery): Promise<SalesRecord[]> {
-  const items: SalesRecord[] = []
+export async function listAll(writer: SalesWriter, query: SalesQuery): Promise<SalesDocument[]> {
+  const items: SalesDocument[] = []
   let cursor: string | null = null
   for (let page = 0; page < 200; page += 1) {
     const result = await writer.query({ ...query, cursor, limit: 50 })
@@ -289,34 +282,6 @@ function newId(prefix: string): string {
   return `${prefix}_${idSequence.toString(36)}_${Math.random().toString(36).slice(2, 12)}`
 }
 
-function base(
-  kind: SalesKind,
-  id: string,
-  now: string,
-  patch: Omit<Partial<SalesRecord>, 'createdAt'> & {
-    payload: Record<string, unknown>
-    searchText: string
-    createdAt?: string | undefined
-  },
-): SalesRecord {
-  return {
-    id,
-    kind,
-    status: patch.status ?? null,
-    ownerId: patch.ownerId ?? null,
-    subjectType: patch.subjectType ?? null,
-    subjectId: patch.subjectId ?? null,
-    currency: patch.currency ?? null,
-    amountMinor: patch.amountMinor ?? null,
-    periodStart: patch.periodStart ?? null,
-    periodEnd: patch.periodEnd ?? null,
-    searchText: patch.searchText.toLowerCase(),
-    createdAt: patch.createdAt ?? now,
-    updatedAt: now,
-    payload: patch.payload,
-  }
-}
-
 async function writeAudit(
   ctx: CommandCtx,
   action: AuditAction,
@@ -356,33 +321,29 @@ export function renderTemplate(
   values: Record<string, string>,
 ): { text: string; unresolved: string[] } {
   const unresolved = new Set<string>()
-  const text = source.replace(/\{\{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}/g, (_match, name: string) => {
-    const value = values[name]
-    if (value === undefined) {
-      unresolved.add(name)
-      return `{{${name}}}`
-    }
-    return value
-  })
-  return { text, unresolved: [...unresolved] }
+  const textOut = source.replace(
+    /\{\{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}/g,
+    (_match, name: string) => {
+      const value = values[name]
+      if (value === undefined) {
+        unresolved.add(name)
+        return `{{${name}}}`
+      }
+      return value
+    },
+  )
+  return { text: textOut, unresolved: [...unresolved] }
 }
 
-function payloadString(record: SalesRecord, key: string): string | null {
-  const value = record.payload[key]
-  return typeof value === 'string' ? value : null
-}
-
-function payloadNumber(record: SalesRecord, key: string): number | null {
-  const value = record.payload[key]
-  return typeof value === 'number' && Number.isInteger(value) ? value : null
-}
-
-async function existingOrNull(writer: SalesWriter, id: string | null): Promise<SalesRecord | null> {
+async function existingOrNull(
+  writer: SalesWriter,
+  id: string | null,
+): Promise<SalesDocument | null> {
   if (!id) return null
   return writer.get(id)
 }
 
-export function summarizeMoney(rows: readonly SalesRecord[]): {
+export function summarizeMoney(rows: readonly SalesDocument[]): {
   valueMinor: number | null
   currency: string | null
   availability: 'available' | 'unavailable'
@@ -452,11 +413,14 @@ export function summarizeMoney(rows: readonly SalesRecord[]): {
   }
 }
 
-export function rollupForecast(items: readonly SalesRecord[], commits: readonly SalesRecord[]) {
+export function rollupForecast(
+  items: readonly ForecastItemDocument[],
+  commits: readonly ForecastCommitDocument[],
+) {
   const categories = Object.fromEntries(
     FORECAST_CATEGORIES.map((category) => [
       category,
-      summarizeMoney(items.filter((row) => payloadString(row, 'category') === category)),
+      summarizeMoney(items.filter((row) => row.category === category)),
     ]),
   )
   return {
@@ -468,10 +432,8 @@ export function rollupForecast(items: readonly SalesRecord[], commits: readonly 
       periodStart: row.periodStart,
       periodEnd: row.periodEnd,
       freshness: row.updatedAt,
-      note: payloadString(row, 'note'),
-      recordIds: Array.isArray(row.payload['itemIds'])
-        ? row.payload['itemIds'].filter((item): item is string => typeof item === 'string')
-        : [],
+      note: row.note,
+      recordIds: row.itemIds,
       availability: row.amountMinor === null ? 'unavailable' : 'available',
     })),
     blendedTotal: null,
@@ -493,7 +455,7 @@ export async function readSalesSection(
   },
   now: string,
 ) {
-  const sections: Record<string, SalesKind[]> = {
+  const sections: Record<string, SalesDocument['kind'][]> = {
     communications: ['mailbox', 'template', 'exclusion', 'message'],
     chat: ['conversation', 'chat_message'],
     calls: ['telephony_config', 'call'],
@@ -506,7 +468,7 @@ export async function readSalesSection(
   }
   const kinds = sections[input.section]
   if (!kinds) throw new SalesCommandError(400, 'INVALID_SECTION')
-  const lists: Record<string, { items: SalesRecord[]; nextCursor: string | null }> = {}
+  const lists: Record<string, { items: SalesDocument[]; nextCursor: string | null }> = {}
   for (const kind of kinds) {
     lists[kind] = await writer.query({
       kind,
@@ -521,48 +483,69 @@ export async function readSalesSection(
       limit: input.limit,
     })
   }
-  const messages = await listAll(writer, { ...emptyQuery('message'), status: 'failed' })
+  const messages = ofKind(
+    await listAll(writer, { ...emptyQuery('message'), status: 'failed' }),
+    'message',
+  )
   const dispatching = await listAll(writer, { ...emptyQuery('message'), status: 'dispatching' })
-  const conversations = await listAll(writer, { ...emptyQuery('conversation'), status: 'open' })
-  const enrollments = await listAll(writer, { ...emptyQuery('enrollment'), status: 'active' })
-  const meetings = await listAll(writer, { ...emptyQuery('meeting'), status: 'scheduled' })
+  const conversations = ofKind(
+    await listAll(writer, { ...emptyQuery('conversation'), status: 'open' }),
+    'conversation',
+  )
+  const enrollments = ofKind(
+    await listAll(writer, { ...emptyQuery('enrollment'), status: 'active' }),
+    'enrollment',
+  )
+  const meetings = ofKind(
+    await listAll(writer, { ...emptyQuery('meeting'), status: 'scheduled' }),
+    'meeting',
+  )
   const attention = [
     messages.length > 0 ? 'messages_failed' : null,
     dispatching.length > 0 ? 'dispatch_incomplete' : null,
-    conversations.some((row) => payloadString(row, 'assigneeUserId') === null)
-      ? 'conversations_unassigned'
-      : null,
-    enrollments.some((row) => (payloadString(row, 'nextDueAt') ?? '') <= now) ? 'steps_due' : null,
-    meetings.some((row) => {
-      const due = payloadString(row, 'reminderDueAt')
-      return due !== null && due <= now && payloadString(row, 'reminderStatus') === 'scheduled'
-    })
+    conversations.some((row) => row.assigneeUserId === null) ? 'conversations_unassigned' : null,
+    enrollments.some((row) => (row.nextDueAt ?? '') <= now) ? 'steps_due' : null,
+    meetings.some(
+      (row) =>
+        row.reminderDueAt !== null &&
+        row.reminderDueAt <= now &&
+        row.reminderStatus === 'scheduled',
+    )
       ? 'reminders_due'
       : null,
   ].filter((item): item is string => item !== null)
 
   let forecast = null
   if (input.section === 'forecast') {
-    const items = await listAll(writer, {
-      ...emptyQuery('forecast_item'),
-      periodStart: input.periodStart,
-      periodEnd: input.periodEnd,
-    })
-    const commits = await listAll(writer, {
-      ...emptyQuery('forecast_commit'),
-      periodStart: input.periodStart,
-      periodEnd: input.periodEnd,
-    })
+    const items = ofKind(
+      await listAll(writer, {
+        ...emptyQuery('forecast_item'),
+        periodStart: input.periodStart,
+        periodEnd: input.periodEnd,
+      }),
+      'forecast_item',
+    )
+    const commits = ofKind(
+      await listAll(writer, {
+        ...emptyQuery('forecast_commit'),
+        periodStart: input.periodStart,
+        periodEnd: input.periodEnd,
+      }),
+      'forecast_commit',
+    )
     forecast = input.periodStart && input.periodEnd ? rollupForecast(items, commits) : null
   }
 
   let goals = null
   if (input.section === 'goals') {
-    const goalRows = await listAll(writer, {
-      ...emptyQuery('goal'),
-      periodStart: input.periodStart,
-      periodEnd: input.periodEnd,
-    })
+    const goalRows = ofKind(
+      await listAll(writer, {
+        ...emptyQuery('goal'),
+        periodStart: input.periodStart,
+        periodEnd: input.periodEnd,
+      }),
+      'goal',
+    )
     goals = await Promise.all(goalRows.map((goal) => goalProgress(writer, goal)))
   }
 
@@ -583,19 +566,17 @@ export async function readSalesSection(
   }
 }
 
-async function goalProgress(writer: SalesWriter, goal: SalesRecord) {
-  const metric = payloadString(goal, 'metric')
+async function goalProgress(writer: SalesWriter, goal: GoalDocument) {
   const periodStart = goal.periodStart
   const periodEnd = goal.periodEnd
   const ownerId = goal.ownerId
-  const scope = payloadString(goal, 'scope')
-  if (metric === 'calls_logged' || metric === 'meetings_held') {
-    const kind = metric === 'calls_logged' ? 'call' : 'meeting'
+  if (goal.metric === 'calls_logged' || goal.metric === 'meetings_held') {
+    const kind = goal.metric === 'calls_logged' ? 'call' : 'meeting'
     const rows = await listAll(writer, {
       ...emptyQuery(kind),
       periodStart,
       periodEnd,
-      ownerId: scope === 'user' ? ownerId : null,
+      ownerId: goal.scope === 'user' ? ownerId : null,
     })
     return {
       goal,
@@ -610,13 +591,16 @@ async function goalProgress(writer: SalesWriter, goal: SalesRecord) {
       },
     }
   }
-  const items = await listAll(writer, {
-    ...emptyQuery('forecast_item'),
-    periodStart,
-    periodEnd,
-    ownerId: scope === 'user' ? ownerId : null,
-  })
-  const closed = items.filter((row) => payloadString(row, 'category') === 'closed')
+  const items = ofKind(
+    await listAll(writer, {
+      ...emptyQuery('forecast_item'),
+      periodStart,
+      periodEnd,
+      ownerId: goal.scope === 'user' ? ownerId : null,
+    }),
+    'forecast_item',
+  )
+  const closed = items.filter((row) => row.category === 'closed')
   const summary = summarizeMoney(
     goal.currency ? closed.filter((row) => row.currency === goal.currency) : closed,
   )
@@ -638,7 +622,7 @@ function rejectBilling(subjectType: string) {
   if (BILLING_SUBJECTS.has(subjectType)) throw new SalesCommandError(400, 'BILLING_MIX_FORBIDDEN')
 }
 
-async function saveRecord(ctx: CommandCtx, record: SalesRecord, previous: SalesRecord | null) {
+async function saveRecord(ctx: CommandCtx, record: SalesDocument, previous: SalesDocument | null) {
   if (previous) await ctx.writer.replace({ ...record, createdAt: previous.createdAt })
   else await ctx.writer.insert(record)
 }
@@ -738,19 +722,22 @@ async function saveMailbox(ctx: CommandCtx, input: Record<string, unknown>): Pro
   const address = text(input['address'], 320).toLowerCase()
   if (!EMAIL.test(address)) throw new SalesCommandError(400, 'INVALID_BODY')
   const members = scope === 'team' ? stringList(input['memberUserIds']) : [ctx.actorId]
-  const record = base('mailbox', id, ctx.now, {
-    status: 'active',
-    ownerId: ctx.actorId,
-    searchText: `${text(input['name'], 200)} ${address}`,
-    createdAt: previous?.createdAt,
-    payload: {
-      name: text(input['name'], 200),
-      scope,
-      address,
-      memberUserIds: members,
-      signature: optionalText(input['signature'], 4_000),
-    },
-  })
+  const name = text(input['name'], 200)
+  const record: MailboxDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'active',
+      ownerId: ctx.actorId,
+      searchText: `${name} ${address}`,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'mailbox',
+    name,
+    scope,
+    address,
+    memberUserIds: members,
+    signature: optionalText(input['signature'], 4_000),
+  }
   await saveRecord(ctx, record, previous)
   const auditEventId = await writeAudit(ctx, 'sales_mailbox_saved', 'mailbox', id, {
     scope,
@@ -761,22 +748,32 @@ async function saveMailbox(ctx: CommandCtx, input: Record<string, unknown>): Pro
 
 async function saveTemplate(ctx: CommandCtx, input: Record<string, unknown>): Promise<CommandBody> {
   deny('sales.write', ctx)
-  const kind = text(input['kind'], 20)
-  if (kind !== 'template' && kind !== 'snippet') throw new SalesCommandError(400, 'INVALID_BODY')
+  const templateKind = text(input['kind'], 20)
+  if (templateKind !== 'template' && templateKind !== 'snippet')
+    throw new SalesCommandError(400, 'INVALID_BODY')
   const id = optionalId(input['id']) ?? newId('tpl')
   const previous = await existingOrNull(ctx.writer, optionalId(input['id']))
   if (previous && previous.kind !== 'template') throw new SalesCommandError(404, 'NOT_FOUND')
   const source = text(input['body'], 20_000)
-  const names = stringList(input['variables'] ?? [])
-  const record = base('template', id, ctx.now, {
-    status: 'active',
-    ownerId: ctx.actorId,
-    searchText: `${text(input['name'], 200)} ${source}`,
-    createdAt: previous?.createdAt,
-    payload: { name: text(input['name'], 200), templateKind: kind, body: source, variables: names },
-  })
+  const name = text(input['name'], 200)
+  const record: TemplateDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'active',
+      ownerId: ctx.actorId,
+      searchText: `${name} ${source}`,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'template',
+    name,
+    templateKind,
+    body: source,
+    variables: stringList(input['variables'] ?? []),
+  }
   await saveRecord(ctx, record, previous)
-  const auditEventId = await writeAudit(ctx, 'sales_template_saved', 'template', id, { kind })
+  const auditEventId = await writeAudit(ctx, 'sales_template_saved', 'template', id, {
+    kind: templateKind,
+  })
   return body('save_template', { applied: true, auditEventId, record })
 }
 
@@ -789,22 +786,28 @@ async function saveExclusion(
   if (!EMAIL.test(address)) throw new SalesCommandError(400, 'INVALID_BODY')
   const id = optionalId(input['id']) ?? newId('ex')
   const previous = await existingOrNull(ctx.writer, optionalId(input['id']))
-  const record = base('exclusion', id, ctx.now, {
-    status: 'active',
-    searchText: address,
-    createdAt: previous?.createdAt,
-    payload: { address, reason: text(input['reason'], 500) },
-  })
+  const record: ExclusionDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'active',
+      searchText: address,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'exclusion',
+    address,
+    reason: text(input['reason'], 500),
+  }
   await saveRecord(ctx, record, previous)
   const auditEventId = await writeAudit(ctx, 'sales_exclusion_saved', 'exclusion', id, { address })
   return body('save_exclusion', { applied: true, auditEventId, record })
 }
 
 async function exclusions(writer: SalesWriter): Promise<Set<string>> {
-  const rows = await listAll(writer, { ...emptyQuery('exclusion'), status: 'active' })
-  return new Set(
-    rows.map((row) => payloadString(row, 'address')).filter((item): item is string => !!item),
+  const rows = ofKind(
+    await listAll(writer, { ...emptyQuery('exclusion'), status: 'active' }),
+    'exclusion',
   )
+  return new Set(rows.map((row) => row.address).filter((item): item is string => !!item))
 }
 
 async function previewMessage(
@@ -814,6 +817,25 @@ async function previewMessage(
   deny('sales.read', ctx)
   const rendered = renderTemplate(text(input['body'], 20_000), variables(input['variables']))
   return body('preview_message', { preview: rendered, code: 'PREVIEW' })
+}
+
+function attachments(value: unknown): MessageDocument['attachments'] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value) || value.length > 10) throw new SalesCommandError(400, 'INVALID_BODY')
+  return value.map((item) => {
+    const row = objectBody(item)
+    const digest = text(row['digest'], 128)
+    if (!/^[a-f0-9]{64}$/.test(digest)) throw new SalesCommandError(400, 'INVALID_BODY')
+    return { name: text(row['name'], 200), byteSize: minor(row['byteSize']), digest }
+  })
+}
+
+function assertMailbox(ctx: CommandCtx, mailbox: MailboxDocument) {
+  const allowed =
+    mailbox.ownerId === ctx.actorId ||
+    mailbox.memberUserIds.includes(ctx.actorId) ||
+    ctx.permissions.includes('sales.manage')
+  if (!allowed) throw new SalesCommandError(403, 'MAILBOX_FORBIDDEN')
 }
 
 async function queueMessage(ctx: CommandCtx, input: Record<string, unknown>): Promise<CommandBody> {
@@ -826,32 +848,36 @@ async function queueMessage(ctx: CommandCtx, input: Record<string, unknown>): Pr
   if (previous && (previous.kind !== 'message' || previous.status === 'sent')) {
     throw new SalesCommandError(409, 'MESSAGE_LOCKED')
   }
-  const to = text(input['to'], 320).toLowerCase()
-  if (!EMAIL.test(to)) throw new SalesCommandError(400, 'INVALID_BODY')
+  const recipient = text(input['to'], 320).toLowerCase()
+  if (!EMAIL.test(recipient)) throw new SalesCommandError(400, 'INVALID_BODY')
   const rendered = renderTemplate(text(input['body'], 20_000), variables(input['variables']))
-  const blocked = (await exclusions(ctx.writer)).has(to)
-  const record = base('message', id, ctx.now, {
-    status: blocked ? 'failed' : 'draft',
-    ownerId: ctx.actorId,
-    subjectType: optionalText(input['subjectType'], 40),
-    subjectId: optionalText(input['subjectId'], 120),
-    searchText: `${to} ${text(input['subject'], 300)}`,
-    createdAt: previous?.createdAt,
-    payload: {
-      mailboxId: mailbox.id,
-      to,
-      subject: text(input['subject'], 300),
-      body: rendered.text,
-      threadId: optionalText(input['threadId'], 120) ?? id,
-      templateId: optionalId(input['templateId']),
-      unresolved: rendered.unresolved,
-      failureReason: blocked ? 'excluded' : null,
-      acceptanceId: null,
-      acceptedAt: null,
-      attachments: attachments(input['attachments']),
-    },
-  })
+  const blocked = (await exclusions(ctx.writer)).has(recipient)
+  const subject = text(input['subject'], 300)
   if (input['subjectType']) rejectBilling(text(input['subjectType'], 40))
+  const record: MessageDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: blocked ? 'failed' : 'draft',
+      ownerId: ctx.actorId,
+      subjectType: optionalText(input['subjectType'], 40),
+      subjectId: optionalText(input['subjectId'], 120),
+      searchText: `${recipient} ${subject}`,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'message',
+    mailboxId: mailbox.id,
+    recipient,
+    subject,
+    body: rendered.text,
+    threadId: optionalText(input['threadId'], 120) ?? id,
+    templateId: optionalId(input['templateId']),
+    unresolved: rendered.unresolved,
+    failureReason: blocked ? 'excluded' : null,
+    acceptanceId: null,
+    acceptedAt: null,
+    attachments: attachments(input['attachments']),
+    sequenceEnrollmentId: null,
+  }
   await saveRecord(ctx, record, previous)
   const auditEventId = await writeAudit(
     ctx,
@@ -868,49 +894,26 @@ async function queueMessage(ctx: CommandCtx, input: Record<string, unknown>): Pr
   })
 }
 
-function attachments(value: unknown): { name: string; byteSize: number; digest: string }[] {
-  if (value === undefined || value === null) return []
-  if (!Array.isArray(value) || value.length > 10) throw new SalesCommandError(400, 'INVALID_BODY')
-  return value.map((item) => {
-    const row = objectBody(item)
-    const digest = text(row['digest'], 128)
-    if (!/^[a-f0-9]{64}$/.test(digest)) throw new SalesCommandError(400, 'INVALID_BODY')
-    return { name: text(row['name'], 200), byteSize: minor(row['byteSize']), digest }
-  })
-}
-
-function assertMailbox(ctx: CommandCtx, mailbox: SalesRecord) {
-  const members = Array.isArray(mailbox.payload['memberUserIds'])
-    ? mailbox.payload['memberUserIds'].filter((item): item is string => typeof item === 'string')
-    : []
-  const allowed =
-    mailbox.ownerId === ctx.actorId ||
-    members.includes(ctx.actorId) ||
-    ctx.permissions.includes('sales.manage')
-  if (!allowed) throw new SalesCommandError(403, 'MAILBOX_FORBIDDEN')
-}
-
 async function beginSend(ctx: CommandCtx, input: Record<string, unknown>): Promise<CommandBody> {
   deny('sales.send', ctx)
   confirm(input['confirm'])
   const message = await ctx.writer.get(idOf(input['messageId']))
   if (!message || message.kind !== 'message') throw new SalesCommandError(404, 'NOT_FOUND')
-  if (message.status === 'sent' && payloadString(message, 'acceptanceId')) {
+  if (message.status === 'sent' && message.acceptanceId) {
     return body('begin_send', { sent: true, applied: true, record: message, code: 'ALREADY_SENT' })
   }
-  if (message.status === 'dispatching') {
-    throw new SalesCommandError(409, 'DISPATCH_IN_PROGRESS')
-  }
-  const mailbox = await ctx.writer.get(payloadString(message, 'mailboxId') ?? '')
-  if (!mailbox) throw new SalesCommandError(404, 'MAILBOX_NOT_FOUND')
+  if (message.status === 'dispatching') throw new SalesCommandError(409, 'DISPATCH_IN_PROGRESS')
+  const mailbox = await ctx.writer.get(message.mailboxId ?? '')
+  if (!mailbox || mailbox.kind !== 'mailbox') throw new SalesCommandError(404, 'MAILBOX_NOT_FOUND')
   assertMailbox(ctx, mailbox)
-  const to = payloadString(message, 'to') ?? ''
-  if (!EMAIL.test(to)) {
-    const failed = {
+  const recipient = message.recipient ?? ''
+  if (!EMAIL.test(recipient)) {
+    const failed: MessageDocument = {
       ...message,
       status: 'failed',
       updatedAt: ctx.now,
-      payload: { ...message.payload, failureReason: 'recipient_required', acceptanceId: null },
+      failureReason: 'recipient_required',
+      acceptanceId: null,
     }
     await ctx.writer.replace(failed)
     const auditEventId = await writeAudit(ctx, 'sales_message_failed', 'message', message.id, {
@@ -923,12 +926,12 @@ async function beginSend(ctx: CommandCtx, input: Record<string, unknown>): Promi
       code: 'recipient_required',
     })
   }
-  if ((await exclusions(ctx.writer)).has(to)) {
-    const failed = {
+  if ((await exclusions(ctx.writer)).has(recipient)) {
+    const failed: MessageDocument = {
       ...message,
       status: 'failed',
       updatedAt: ctx.now,
-      payload: { ...message.payload, failureReason: 'excluded' },
+      failureReason: 'excluded',
     }
     await ctx.writer.replace(failed)
     const auditEventId = await writeAudit(ctx, 'sales_message_failed', 'message', message.id, {
@@ -936,16 +939,14 @@ async function beginSend(ctx: CommandCtx, input: Record<string, unknown>): Promi
     })
     return body('begin_send', { applied: true, auditEventId, record: failed, code: 'excluded' })
   }
-  const unresolved = message.payload['unresolved']
-  if (Array.isArray(unresolved) && unresolved.length > 0) {
-    throw new SalesCommandError(400, 'UNRESOLVED_VARIABLES')
-  }
+  if (message.unresolved.length > 0) throw new SalesCommandError(400, 'UNRESOLVED_VARIABLES')
   if (input['transportConfigured'] !== true) {
-    const queued = {
+    const queued: MessageDocument = {
       ...message,
       status: 'queued',
       updatedAt: ctx.now,
-      payload: { ...message.payload, failureReason: 'transport_unavailable', acceptanceId: null },
+      failureReason: 'transport_unavailable',
+      acceptanceId: null,
     }
     await ctx.writer.replace(queued)
     const auditEventId = await writeAudit(ctx, 'sales_message_queued', 'message', message.id, {
@@ -958,11 +959,11 @@ async function beginSend(ctx: CommandCtx, input: Record<string, unknown>): Promi
       code: 'transport_unavailable',
     })
   }
-  const dispatching = {
+  const dispatching: MessageDocument = {
     ...message,
     status: 'dispatching',
     updatedAt: ctx.now,
-    payload: { ...message.payload, failureReason: null },
+    failureReason: null,
   }
   await ctx.writer.replace(dispatching)
   const auditEventId = await writeAudit(ctx, 'sales_message_queued', 'message', message.id, {
@@ -974,9 +975,9 @@ async function beginSend(ctx: CommandCtx, input: Record<string, unknown>): Promi
     record: dispatching,
     dispatch: {
       messageId: message.id,
-      to,
-      subject: payloadString(message, 'subject') ?? '',
-      text: payloadString(message, 'body') ?? '',
+      to: recipient,
+      subject: message.subject ?? '',
+      text: message.body ?? '',
     },
   })
 }
@@ -991,16 +992,13 @@ async function finishSend(ctx: CommandCtx, input: Record<string, unknown>): Prom
   const acceptanceId = optionalText(input['acceptanceId'], 200)
   if (accepted) {
     if (!acceptanceId) throw new SalesCommandError(400, 'ACCEPTANCE_REQUIRED')
-    const sent = {
+    const sent: MessageDocument = {
       ...message,
       status: 'sent',
       updatedAt: ctx.now,
-      payload: {
-        ...message.payload,
-        acceptanceId,
-        acceptedAt: ctx.now,
-        failureReason: null,
-      },
+      acceptanceId,
+      acceptedAt: ctx.now,
+      failureReason: null,
     }
     await ctx.writer.replace(sent)
     const auditEventId = await writeAudit(ctx, 'sales_message_sent', 'message', message.id, {
@@ -1009,11 +1007,13 @@ async function finishSend(ctx: CommandCtx, input: Record<string, unknown>): Prom
     return body('finish_send', { sent: true, applied: true, auditEventId, record: sent })
   }
   const reason = text(input['reason'], 200)
-  const failed = {
+  const failed: MessageDocument = {
     ...message,
     status: 'failed',
     updatedAt: ctx.now,
-    payload: { ...message.payload, failureReason: reason, acceptanceId: null, acceptedAt: null },
+    failureReason: reason,
+    acceptanceId: null,
+    acceptedAt: null,
   }
   await ctx.writer.replace(failed)
   const auditEventId = await writeAudit(ctx, 'sales_message_failed', 'message', message.id, {
@@ -1029,12 +1029,15 @@ async function releaseDispatch(
   deny('sales.send', ctx)
   confirm(input['confirm'])
   const message = await ctx.writer.get(idOf(input['messageId']))
-  if (!message || message.status !== 'dispatching') throw new SalesCommandError(404, 'NOT_FOUND')
-  const failed = {
+  if (!message || message.kind !== 'message' || message.status !== 'dispatching') {
+    throw new SalesCommandError(404, 'NOT_FOUND')
+  }
+  const failed: MessageDocument = {
     ...message,
     status: 'failed',
     updatedAt: ctx.now,
-    payload: { ...message.payload, failureReason: 'dispatch_incomplete', acceptanceId: null },
+    failureReason: 'dispatch_incomplete',
+    acceptanceId: null,
   }
   await ctx.writer.replace(failed)
   const auditEventId = await writeAudit(ctx, 'sales_message_failed', 'message', message.id, {
@@ -1058,22 +1061,24 @@ async function saveConversation(
   const subjectId = text(input['subjectId'], 120)
   const id = optionalId(input['id']) ?? newId('chat')
   const previous = await existingOrNull(ctx.writer, optionalId(input['id']))
-  const record = base('conversation', id, ctx.now, {
-    status: 'open',
-    ownerId: ctx.actorId,
-    subjectType,
-    subjectId,
-    searchText: `${subjectType} ${subjectId}`,
-    createdAt: previous?.createdAt,
-    payload: {
-      channel: 'messaging',
-      assigneeUserId: optionalId(input['assigneeUserId']),
-      autoCloseAfterMinutes: optionalMinor(input['autoCloseAfterMinutes']),
-    },
-  })
+  const record: ConversationDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'open',
+      ownerId: ctx.actorId,
+      subjectType,
+      subjectId,
+      searchText: `${subjectType} ${subjectId}`,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'conversation',
+    channel: 'messaging',
+    assigneeUserId: optionalId(input['assigneeUserId']),
+    autoCloseAfterMinutes: optionalMinor(input['autoCloseAfterMinutes']),
+  }
   await saveRecord(ctx, record, previous)
   const auditEventId = await writeAudit(ctx, 'sales_conversation_assigned', 'conversation', id, {
-    assignee: payloadString(record, 'assigneeUserId'),
+    assignee: record.assigneeUserId,
   })
   return body('save_conversation', { applied: true, auditEventId, record })
 }
@@ -1086,10 +1091,11 @@ async function assignConversation(
   confirm(input['confirm'])
   const conversation = await required(ctx, idOf(input['conversationId']), 'conversation')
   const assignee = idOf(input['assigneeUserId'])
-  const record = {
+  const before = conversation.assigneeUserId
+  const record: ConversationDocument = {
     ...conversation,
     updatedAt: ctx.now,
-    payload: { ...conversation.payload, assigneeUserId: assignee },
+    assigneeUserId: assignee,
   }
   await ctx.writer.replace(record)
   const auditEventId = await writeAudit(
@@ -1099,7 +1105,7 @@ async function assignConversation(
     record.id,
     {
       assignee,
-      before: payloadString(conversation, 'assigneeUserId'),
+      before,
     },
   )
   return body('assign_conversation', { applied: true, auditEventId, record })
@@ -1112,7 +1118,7 @@ async function closeConversation(
   deny('sales.write', ctx)
   confirm(input['confirm'])
   const conversation = await required(ctx, idOf(input['conversationId']), 'conversation')
-  const record = { ...conversation, status: 'closed', updatedAt: ctx.now }
+  const record: ConversationDocument = { ...conversation, status: 'closed', updatedAt: ctx.now }
   await ctx.writer.replace(record)
   const auditEventId = await writeAudit(
     ctx,
@@ -1133,20 +1139,24 @@ async function recordChat(ctx: CommandCtx, input: Record<string, unknown>): Prom
   if (direction !== 'inbound' && direction !== 'outbound')
     throw new SalesCommandError(400, 'INVALID_BODY')
   const id = newId('cmsg')
-  const record = base('chat_message', id, ctx.now, {
-    status: 'recorded',
-    ownerId: ctx.actorId,
-    subjectType: conversation.subjectType,
-    subjectId: conversation.subjectId,
-    searchText: text(input['body'], 20_000),
-    payload: {
-      conversationId: conversation.id,
-      body: text(input['body'], 20_000),
-      direction,
-      delivery: 'recorded',
-      acceptanceId: null,
-    },
-  })
+  const chatBody = text(input['body'], 20_000)
+  const record: ChatMessageDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'recorded',
+      ownerId: ctx.actorId,
+      subjectType: conversation.subjectType,
+      subjectId: conversation.subjectId,
+      searchText: chatBody,
+    }),
+    kind: 'chat_message',
+    conversationId: conversation.id,
+    body: chatBody,
+    direction,
+    delivery: 'recorded',
+    acceptanceId: null,
+    acceptedAt: null,
+  }
   await ctx.writer.insert(record)
   const auditEventId = await writeAudit(ctx, 'sales_chat_recorded', 'chat_message', id, {
     delivery: 'recorded',
@@ -1158,13 +1168,15 @@ async function recordChat(ctx: CommandCtx, input: Record<string, unknown>): Prom
 async function closeDue(ctx: CommandCtx, input: Record<string, unknown>): Promise<CommandBody> {
   deny('sales.write', ctx)
   confirm(input['confirm'])
-  const rows = await listAll(ctx.writer, { ...emptyQuery('conversation'), status: 'open' })
+  const rows = ofKind(
+    await listAll(ctx.writer, { ...emptyQuery('conversation'), status: 'open' }),
+    'conversation',
+  )
   let closed = 0
   let auditEventId: string | null = null
   for (const row of rows) {
-    const minutes = payloadNumber(row, 'autoCloseAfterMinutes')
-    if (minutes === null) continue
-    const due = new Date(row.updatedAt).getTime() + minutes * 60_000
+    if (row.autoCloseAfterMinutes === null) continue
+    const due = new Date(row.updatedAt).getTime() + row.autoCloseAfterMinutes * 60_000
     if (due > new Date(ctx.now).getTime()) continue
     await ctx.writer.replace({ ...row, status: 'closed', updatedAt: ctx.now })
     auditEventId = await writeAudit(ctx, 'sales_conversation_closed', 'conversation', row.id, {
@@ -1186,14 +1198,21 @@ async function saveTelephony(
   deny('sales.manage', ctx)
   const tokenHash = text(input['tokenHash'], 128)
   const previous = await ctx.writer.get('telephony')
-  const record = base('telephony_config', 'telephony', ctx.now, {
-    status: 'active',
-    ownerId: ctx.actorId,
-    searchText: text(input['displayName'], 200),
-    createdAt: previous?.createdAt,
-    payload: { displayName: text(input['displayName'], 200), tokenHash, channel: 'telephony' },
-  })
-  await saveRecord(ctx, record, previous)
+  const displayName = text(input['displayName'], 200)
+  const record: TelephonyConfigDocument = {
+    ...salesMeta(ctx.now, {
+      id: 'telephony',
+      status: 'active',
+      ownerId: ctx.actorId,
+      searchText: displayName,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'telephony_config',
+    displayName,
+    tokenHash,
+    channel: 'telephony',
+  }
+  await saveRecord(ctx, record, previous && previous.kind === 'telephony_config' ? previous : null)
   const auditEventId = await writeAudit(
     ctx,
     'sales_provider_event',
@@ -1226,24 +1245,32 @@ async function logCall(
   const subjectType = text(input['subjectType'], 40)
   rejectBilling(subjectType)
   const occurredAt = iso(input['occurredAt'])
-  const duration = optionalMinor(input['durationSeconds'])
+  const durationSeconds = optionalMinor(input['durationSeconds'])
   const id = newId('call')
-  const record = base('call', id, ctx.now, {
-    status: outcome,
-    ownerId: source === 'user' ? ctx.actorId : text(input['ownerUserId'], 120),
-    subjectType,
-    subjectId: text(input['subjectId'], 120),
-    periodStart: occurredAt,
-    periodEnd: occurredAt,
-    searchText: `${direction} ${outcome} ${subjectType}`,
-    payload: { direction, outcome, durationSeconds: duration, source, occurredAt },
-  })
+  const record: CallDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: outcome,
+      ownerId: source === 'user' ? ctx.actorId : text(input['ownerUserId'], 120),
+      subjectType,
+      subjectId: text(input['subjectId'], 120),
+      periodStart: occurredAt,
+      periodEnd: occurredAt,
+      searchText: `${direction} ${outcome} ${subjectType}`,
+    }),
+    kind: 'call',
+    direction,
+    outcome,
+    durationSeconds,
+    source,
+    occurredAt,
+  }
   await ctx.writer.insert(record)
   const auditEventId = await writeAudit(ctx, 'sales_call_logged', 'call', id, {
     direction,
     outcome,
     source,
-    durationSeconds: duration,
+    durationSeconds,
   })
   return body('log_call', { applied: true, auditEventId, record })
 }
@@ -1254,20 +1281,26 @@ async function saveSequence(ctx: CommandCtx, input: Record<string, unknown>): Pr
   const previous = await existingOrNull(ctx.writer, optionalId(input['id']))
   const steps = objectList(input['steps'])
   if (steps.length < 1 || steps.length > 30) throw new SalesCommandError(400, 'INVALID_BODY')
-  const record = base('sequence', id, ctx.now, {
-    status: 'active',
-    ownerId: ctx.actorId,
-    searchText: text(input['name'], 200),
-    createdAt: previous?.createdAt,
-    payload: {
-      name: text(input['name'], 200),
-      unenrollOnReply: bool(input['unenrollOnReply']),
-      unenrollOnMeeting: bool(input['unenrollOnMeeting']),
-    },
-  })
+  const name = text(input['name'], 200)
+  const record: SequenceDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'active',
+      ownerId: ctx.actorId,
+      searchText: name,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'sequence',
+    name,
+    unenrollOnReply: bool(input['unenrollOnReply']),
+    unenrollOnMeeting: bool(input['unenrollOnMeeting']),
+  }
   await saveRecord(ctx, record, previous)
-  const existingSteps = await listAll(ctx.writer, emptyQuery('sequence_step'))
-  for (const step of existingSteps.filter((row) => payloadString(row, 'sequenceId') === id)) {
+  const existingSteps = ofKind(
+    await listAll(ctx.writer, emptyQuery('sequence_step')),
+    'sequence_step',
+  )
+  for (const step of existingSteps.filter((row) => row.sequenceId === id)) {
     await ctx.writer.replace({ ...step, status: 'retired', updatedAt: ctx.now })
   }
   let position = 0
@@ -1276,20 +1309,19 @@ async function saveSequence(ctx: CommandCtx, input: Record<string, unknown>): Pr
     if (!['email', 'task', 'call'].includes(stepKind))
       throw new SalesCommandError(400, 'INVALID_BODY')
     position += 1
-    await ctx.writer.insert(
-      base('sequence_step', newId('step'), ctx.now, {
-        status: 'active',
-        searchText: stepKind,
-        payload: {
-          sequenceId: id,
-          position,
-          stepKind,
-          delayMinutes: minor(step['delayMinutes']),
-          body: text(step['body'], 20_000),
-          templateId: optionalId(step['templateId']),
-        },
-      }),
-    )
+    const stepId = newId('step')
+    const stepBody = text(step['body'], 20_000)
+    const stored: SequenceStepDocument = {
+      ...salesMeta(ctx.now, { id: stepId, status: 'active', searchText: stepKind }),
+      kind: 'sequence_step',
+      sequenceId: id,
+      position,
+      stepKind,
+      delayMinutes: minor(step['delayMinutes']),
+      body: stepBody,
+      templateId: optionalId(step['templateId']),
+    }
+    await ctx.writer.insert(stored)
   }
   const auditEventId = await writeAudit(ctx, 'sales_sequence_saved', 'sequence', id, {
     steps: position,
@@ -1302,21 +1334,29 @@ function objectList(value: unknown): Record<string, unknown>[] {
   return value.map((item) => objectBody(item))
 }
 
+async function activeSteps(
+  writer: SalesWriter,
+  sequenceId: string,
+): Promise<SequenceStepDocument[]> {
+  const steps = ofKind(
+    await listAll(writer, { ...emptyQuery('sequence_step'), status: 'active' }),
+    'sequence_step',
+  )
+  return steps
+    .filter((row) => row.sequenceId === sequenceId)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+}
+
 async function previewSequence(
   ctx: CommandCtx,
   input: Record<string, unknown>,
 ): Promise<CommandBody> {
   deny('sales.read', ctx)
   const sequence = await required(ctx, idOf(input['sequenceId']), 'sequence')
-  const steps = (
-    await listAll(ctx.writer, { ...emptyQuery('sequence_step'), status: 'active' })
-  ).filter((row) => payloadString(row, 'sequenceId') === sequence.id)
-  const rendered = steps
-    .sort((a, b) => (payloadNumber(a, 'position') ?? 0) - (payloadNumber(b, 'position') ?? 0))
-    .map(
-      (step) =>
-        renderTemplate(payloadString(step, 'body') ?? '', variables(input['variables'])).text,
-    )
+  const steps = await activeSteps(ctx.writer, sequence.id)
+  const rendered = steps.map(
+    (step) => renderTemplate(step.body ?? '', variables(input['variables'])).text,
+  )
   return body('preview_sequence', {
     preview: { text: rendered.join('\n---\n'), unresolved: [] },
     code: 'PREVIEW',
@@ -1334,30 +1374,30 @@ async function enrollSequence(
   const subjectType = text(input['subjectType'], 40)
   rejectBilling(subjectType)
   const subjectId = text(input['subjectId'], 120)
-  const steps = (await listAll(ctx.writer, { ...emptyQuery('sequence_step'), status: 'active' }))
-    .filter((row) => payloadString(row, 'sequenceId') === sequence.id)
-    .sort((a, b) => (payloadNumber(a, 'position') ?? 0) - (payloadNumber(b, 'position') ?? 0))
+  const steps = await activeSteps(ctx.writer, sequence.id)
   const first = steps[0]
   if (!first) throw new SalesCommandError(409, 'SEQUENCE_EMPTY')
-  const delay = payloadNumber(first, 'delayMinutes') ?? 0
+  const delay = first.delayMinutes ?? 0
   const due = new Date(new Date(ctx.now).getTime() + delay * 60_000).toISOString()
   const id = `enroll_${sequence.id}_${subjectType}_${subjectId}`.slice(0, 120)
   const previous = await ctx.writer.get(id)
-  const record = base('enrollment', id, ctx.now, {
-    status: 'active',
-    ownerId: ctx.actorId,
-    subjectType,
-    subjectId,
-    searchText: `${sequence.id} ${subjectId}`,
-    createdAt: previous?.createdAt,
-    payload: {
-      sequenceId: sequence.id,
-      mailboxId: optionalId(input['mailboxId']),
-      nextStepPosition: 1,
-      nextDueAt: due,
-      unenrollReason: null,
-    },
-  })
+  const record: EnrollmentDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'active',
+      ownerId: ctx.actorId,
+      subjectType,
+      subjectId,
+      searchText: `${sequence.id} ${subjectId}`,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'enrollment',
+    sequenceId: sequence.id,
+    mailboxId: optionalId(input['mailboxId']),
+    nextStepPosition: 1,
+    nextDueAt: due,
+    unenrollReason: null,
+  }
   await saveRecord(ctx, record, previous)
   const auditEventId = await writeAudit(ctx, 'sales_sequence_enrolled', 'enrollment', id, {
     sequenceId: sequence.id,
@@ -1378,11 +1418,11 @@ async function unenroll(
   }
   const enrollment = await required(ctx, idOf(input['enrollmentId']), 'enrollment')
   const reason = text(input['reason'], 200)
-  const record = {
+  const record: EnrollmentDocument = {
     ...enrollment,
     status: 'unenrolled',
     updatedAt: ctx.now,
-    payload: { ...enrollment.payload, unenrollReason: reason },
+    unenrollReason: reason,
   }
   await ctx.writer.replace(record)
   const auditEventId = await writeAudit(ctx, 'sales_sequence_unenrolled', 'enrollment', record.id, {
@@ -1394,84 +1434,93 @@ async function unenroll(
 async function runDueSteps(ctx: CommandCtx, input: Record<string, unknown>): Promise<CommandBody> {
   deny('sales.send', ctx)
   confirm(input['confirm'])
-  const enrollments = await listAll(ctx.writer, { ...emptyQuery('enrollment'), status: 'active' })
+  const enrollments = ofKind(
+    await listAll(ctx.writer, { ...emptyQuery('enrollment'), status: 'active' }),
+    'enrollment',
+  )
   let created = 0
   let auditEventId: string | null = null
   for (const enrollment of enrollments) {
-    const due = payloadString(enrollment, 'nextDueAt')
-    if (!due || due > ctx.now) continue
-    const position = payloadNumber(enrollment, 'nextStepPosition') ?? 1
-    const steps = (
-      await listAll(ctx.writer, { ...emptyQuery('sequence_step'), status: 'active' })
-    ).filter((row) => payloadString(row, 'sequenceId') === payloadString(enrollment, 'sequenceId'))
-    const step = steps.find((row) => payloadNumber(row, 'position') === position)
+    if (!enrollment.nextDueAt || enrollment.nextDueAt > ctx.now) continue
+    const position = enrollment.nextStepPosition ?? 1
+    const steps = await activeSteps(ctx.writer, enrollment.sequenceId ?? '')
+    const step = steps.find((row) => row.position === position)
     if (!step) {
       await ctx.writer.replace({ ...enrollment, status: 'completed', updatedAt: ctx.now })
       continue
     }
-    const stepKind = payloadString(step, 'stepKind')
     const queueId = newId('queue')
-    if (stepKind === 'email') {
-      const mailboxId = payloadString(enrollment, 'mailboxId')
-      if (!mailboxId) throw new SalesCommandError(409, 'MAILBOX_REQUIRED')
-      await ctx.writer.insert(
-        base('message', queueId, ctx.now, {
+    if (step.stepKind === 'email') {
+      if (!enrollment.mailboxId) throw new SalesCommandError(409, 'MAILBOX_REQUIRED')
+      const queued: MessageDocument = {
+        ...salesMeta(ctx.now, {
+          id: queueId,
           status: 'queued',
           ownerId: ctx.actorId,
           subjectType: enrollment.subjectType,
           subjectId: enrollment.subjectId,
-          searchText: payloadString(step, 'body') ?? '',
-          payload: {
-            mailboxId,
-            to: null,
-            subject: 'sequence',
-            body: payloadString(step, 'body'),
-            threadId: queueId,
-            unresolved: [],
-            failureReason: 'recipient_required',
-            acceptanceId: null,
-            acceptedAt: null,
-            sequenceEnrollmentId: enrollment.id,
-          },
+          searchText: step.body ?? '',
         }),
-      )
-    } else if (stepKind === 'task') {
-      await ctx.writer.insert(
-        base('task_item', queueId, ctx.now, {
+        kind: 'message',
+        mailboxId: enrollment.mailboxId,
+        recipient: null,
+        subject: 'sequence',
+        body: step.body,
+        threadId: queueId,
+        templateId: null,
+        unresolved: [],
+        failureReason: 'recipient_required',
+        acceptanceId: null,
+        acceptedAt: null,
+        attachments: [],
+        sequenceEnrollmentId: enrollment.id,
+      }
+      await ctx.writer.insert(queued)
+    } else if (step.stepKind === 'task') {
+      const task: TaskItemDocument = {
+        ...salesMeta(ctx.now, {
+          id: queueId,
           status: 'open',
           ownerId: ctx.actorId,
           subjectType: enrollment.subjectType,
           subjectId: enrollment.subjectId,
-          searchText: payloadString(step, 'body') ?? '',
-          payload: { body: payloadString(step, 'body'), enrollmentId: enrollment.id },
+          searchText: step.body ?? '',
         }),
-      )
+        kind: 'task_item',
+        body: step.body,
+        enrollmentId: enrollment.id,
+      }
+      await ctx.writer.insert(task)
     } else {
-      await ctx.writer.insert(
-        base('call_task', queueId, ctx.now, {
+      await ctx.writer.insert({
+        ...salesMeta(ctx.now, {
+          id: queueId,
           status: 'open',
           ownerId: ctx.actorId,
           subjectType: enrollment.subjectType,
           subjectId: enrollment.subjectId,
-          searchText: payloadString(step, 'body') ?? '',
-          payload: { body: payloadString(step, 'body'), enrollmentId: enrollment.id },
+          searchText: step.body ?? '',
         }),
-      )
+        kind: 'call_task',
+        body: step.body,
+        enrollmentId: enrollment.id,
+      })
     }
-    const next = steps.find((row) => payloadNumber(row, 'position') === position + 1)
+    const next = steps.find((row) => row.position === position + 1)
     if (!next) {
       await ctx.writer.replace({ ...enrollment, status: 'completed', updatedAt: ctx.now })
     } else {
-      const delay = payloadNumber(next, 'delayMinutes') ?? 0
+      const delay = next.delayMinutes ?? 0
       const nextDue = new Date(new Date(ctx.now).getTime() + delay * 60_000).toISOString()
       await ctx.writer.replace({
         ...enrollment,
         updatedAt: ctx.now,
-        payload: { ...enrollment.payload, nextStepPosition: position + 1, nextDueAt: nextDue },
+        nextStepPosition: position + 1,
+        nextDueAt: nextDue,
       })
     }
     auditEventId = await writeAudit(ctx, 'sales_step_queued', 'enrollment', enrollment.id, {
-      stepKind: stepKind ?? 'unknown',
+      stepKind: step.stepKind ?? 'unknown',
       queueId,
       sent: false,
     })
@@ -1482,8 +1531,8 @@ async function runDueSteps(ctx: CommandCtx, input: Record<string, unknown>): Pro
 
 async function saveMeeting(ctx: CommandCtx, input: Record<string, unknown>): Promise<CommandBody> {
   deny('sales.write', ctx)
-  const kind = text(input['kind'], 20)
-  if (!['one_to_one', 'group', 'round_robin'].includes(kind))
+  const meetingKind = text(input['kind'], 20)
+  if (!['one_to_one', 'group', 'round_robin'].includes(meetingKind))
     throw new SalesCommandError(400, 'INVALID_BODY')
   const startsAt = iso(input['startsAt'])
   const endsAt = iso(input['endsAt'])
@@ -1496,7 +1545,7 @@ async function saveMeeting(ctx: CommandCtx, input: Record<string, unknown>): Pro
   const participants = stringList(input['participantUserIds'] ?? [])
   const robin = stringList(input['roundRobinUserIds'] ?? [])
   const owner =
-    kind === 'round_robin'
+    meetingKind === 'round_robin'
       ? (robin[
           robin.length === 0
             ? -1
@@ -1505,30 +1554,33 @@ async function saveMeeting(ctx: CommandCtx, input: Record<string, unknown>): Pro
       : ctx.actorId
   const id = optionalId(input['id']) ?? newId('mtg')
   const previous = await existingOrNull(ctx.writer, optionalId(input['id']))
-  const record = base('meeting', id, ctx.now, {
-    status: 'scheduled',
-    ownerId: owner,
-    subjectType,
-    subjectId: optionalText(input['subjectId'], 120),
-    periodStart: startsAt,
-    periodEnd: endsAt,
-    searchText: text(input['title'], 200),
-    createdAt: previous?.createdAt,
-    payload: {
-      kind,
-      title: text(input['title'], 200),
-      startsAt,
-      endsAt,
-      participantUserIds: participants,
-      roundRobinUserIds: robin,
-      reminderDueAt,
-      reminderStatus: 'scheduled',
-    },
-  })
+  const title = text(input['title'], 200)
+  const record: MeetingDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'scheduled',
+      ownerId: owner,
+      subjectType,
+      subjectId: optionalText(input['subjectId'], 120),
+      periodStart: startsAt,
+      periodEnd: endsAt,
+      searchText: title,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'meeting',
+    meetingKind,
+    title,
+    startsAt,
+    endsAt,
+    participantUserIds: participants,
+    roundRobinUserIds: robin,
+    reminderDueAt,
+    reminderStatus: 'scheduled',
+  }
   await saveRecord(ctx, record, previous)
   if (subjectType && record.subjectId) await unenrollForMeeting(ctx, subjectType, record.subjectId)
   const auditEventId = await writeAudit(ctx, 'sales_meeting_scheduled', 'meeting', id, {
-    kind,
+    kind: meetingKind,
     reminderDueAt,
   })
   return body('save_meeting', { applied: true, auditEventId, record })
@@ -1541,23 +1593,27 @@ function hashOwner(value: string, size: number): number {
 }
 
 async function unenrollForMeeting(ctx: CommandCtx, subjectType: string, subjectId: string) {
-  const sequences = await listAll(ctx.writer, { ...emptyQuery('sequence'), status: 'active' })
-  const flagged = new Set(
-    sequences.filter((row) => row.payload['unenrollOnMeeting'] === true).map((row) => row.id),
+  const sequences = ofKind(
+    await listAll(ctx.writer, { ...emptyQuery('sequence'), status: 'active' }),
+    'sequence',
   )
-  const enrollments = await listAll(ctx.writer, {
-    ...emptyQuery('enrollment'),
-    status: 'active',
-    subjectType,
-    subjectId,
-  })
+  const flagged = new Set(sequences.filter((row) => row.unenrollOnMeeting).map((row) => row.id))
+  const enrollments = ofKind(
+    await listAll(ctx.writer, {
+      ...emptyQuery('enrollment'),
+      status: 'active',
+      subjectType,
+      subjectId,
+    }),
+    'enrollment',
+  )
   for (const enrollment of enrollments) {
-    if (!flagged.has(payloadString(enrollment, 'sequenceId') ?? '')) continue
+    if (!flagged.has(enrollment.sequenceId ?? '')) continue
     await ctx.writer.replace({
       ...enrollment,
       status: 'unenrolled',
       updatedAt: ctx.now,
-      payload: { ...enrollment.payload, unenrollReason: 'meeting_scheduled' },
+      unenrollReason: 'meeting_scheduled',
     })
     await writeAudit(ctx, 'sales_sequence_unenrolled', 'enrollment', enrollment.id, {
       reason: 'meeting_scheduled',
@@ -1572,7 +1628,7 @@ async function cancelMeeting(
   deny('sales.write', ctx)
   confirm(input['confirm'])
   const meeting = await required(ctx, idOf(input['meetingId']), 'meeting')
-  const record = { ...meeting, status: 'cancelled', updatedAt: ctx.now }
+  const record: MeetingDocument = { ...meeting, status: 'cancelled', updatedAt: ctx.now }
   await ctx.writer.replace(record)
   const auditEventId = await writeAudit(ctx, 'sales_meeting_cancelled', 'meeting', meeting.id, {
     status: 'cancelled',
@@ -1586,16 +1642,19 @@ async function markReminders(
 ): Promise<CommandBody> {
   deny('sales.write', ctx)
   confirm(input['confirm'])
-  const meetings = await listAll(ctx.writer, { ...emptyQuery('meeting'), status: 'scheduled' })
+  const meetings = ofKind(
+    await listAll(ctx.writer, { ...emptyQuery('meeting'), status: 'scheduled' }),
+    'meeting',
+  )
   let marked = 0
   for (const meeting of meetings) {
-    const due = payloadString(meeting, 'reminderDueAt')
-    if (!due || due > ctx.now || payloadString(meeting, 'reminderStatus') !== 'scheduled') continue
-    await ctx.writer.replace({
-      ...meeting,
-      updatedAt: ctx.now,
-      payload: { ...meeting.payload, reminderStatus: 'due' },
-    })
+    if (
+      !meeting.reminderDueAt ||
+      meeting.reminderDueAt > ctx.now ||
+      meeting.reminderStatus !== 'scheduled'
+    )
+      continue
+    await ctx.writer.replace({ ...meeting, updatedAt: ctx.now, reminderStatus: 'due' })
     marked += 1
   }
   return body('mark_due_reminders', { applied: marked > 0, code: String(marked) })
@@ -1611,13 +1670,19 @@ async function savePlaybook(ctx: CommandCtx, input: Record<string, unknown>): Pr
   if (steps.length < 1) throw new SalesCommandError(400, 'INVALID_BODY')
   const id = optionalId(input['id']) ?? newId('pb')
   const previous = await existingOrNull(ctx.writer, optionalId(input['id']))
-  const record = base('playbook', id, ctx.now, {
-    status: 'active',
-    ownerId: ctx.actorId,
-    searchText: text(input['name'], 200),
-    createdAt: previous?.createdAt,
-    payload: { name: text(input['name'], 200), steps },
-  })
+  const name = text(input['name'], 200)
+  const record: PlaybookDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'active',
+      ownerId: ctx.actorId,
+      searchText: name,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'playbook',
+    name,
+    steps,
+  }
   await saveRecord(ctx, record, previous)
   const auditEventId = await writeAudit(ctx, 'sales_playbook_saved', 'playbook', id, {
     steps: steps.length,
@@ -1630,37 +1695,47 @@ async function runPlaybook(ctx: CommandCtx, input: Record<string, unknown>): Pro
   confirm(input['confirm'])
   const playbook = await required(ctx, idOf(input['playbookId']), 'playbook')
   const stepId = idOf(input['stepId'])
-  const steps = Array.isArray(playbook.payload['steps']) ? playbook.payload['steps'] : []
-  const step = steps.find(
-    (item): item is Record<string, unknown> =>
-      !!item && typeof item === 'object' && (item as Record<string, unknown>)['id'] === stepId,
-  )
+  const step = playbook.steps.find((item) => item.id === stepId)
   if (!step) throw new SalesCommandError(404, 'NOT_FOUND')
-  const fieldKey = text(step['fieldKey'], 80)
   const subjectType = text(input['subjectType'], 40)
   rejectBilling(subjectType)
   const subjectId = text(input['subjectId'], 120)
   const value = text(input['value'], 2_000)
-  const fieldId = `field_${subjectType}_${subjectId}_${fieldKey}`.slice(0, 120)
+  const fieldId = `field_${subjectType}_${subjectId}_${step.fieldKey}`.slice(0, 120)
   const previous = await ctx.writer.get(fieldId)
-  const before = previous ? payloadString(previous, 'value') : null
-  const field = base('field_value', fieldId, ctx.now, {
-    status: 'active',
-    subjectType,
-    subjectId,
-    searchText: `${fieldKey} ${value}`,
-    createdAt: previous?.createdAt,
-    payload: { fieldKey, value, playbookId: playbook.id, stepId },
-  })
+  const before = previous && previous.kind === 'field_value' ? previous.value : null
+  const field: FieldValueDocument = {
+    ...salesMeta(ctx.now, {
+      id: fieldId,
+      status: 'active',
+      subjectType,
+      subjectId,
+      searchText: `${step.fieldKey} ${value}`,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'field_value',
+    fieldKey: step.fieldKey,
+    value,
+    playbookId: playbook.id,
+    stepId,
+  }
   await saveRecord(ctx, field, previous)
-  const run = base('playbook_run', newId('run'), ctx.now, {
-    status: 'applied',
-    ownerId: ctx.actorId,
-    subjectType,
-    subjectId,
-    searchText: fieldKey,
-    payload: { playbookId: playbook.id, stepId, fieldKey, before, after: value },
-  })
+  const run: PlaybookRunDocument = {
+    ...salesMeta(ctx.now, {
+      id: newId('run'),
+      status: 'applied',
+      ownerId: ctx.actorId,
+      subjectType,
+      subjectId,
+      searchText: step.fieldKey,
+    }),
+    kind: 'playbook_run',
+    playbookId: playbook.id,
+    stepId,
+    fieldKey: step.fieldKey,
+    beforeValue: before,
+    afterValue: value,
+  }
   await ctx.writer.insert(run)
   const auditEventId = await writeAudit(
     ctx,
@@ -1668,7 +1743,7 @@ async function runPlaybook(ctx: CommandCtx, input: Record<string, unknown>): Pro
     'field_value',
     fieldId,
     {
-      fieldKey,
+      fieldKey: step.fieldKey,
       before,
       after: value,
       playbookId: playbook.id,
@@ -1687,19 +1762,22 @@ async function saveScoreRule(
   const uncertainty = text(input['uncertainty'], 500)
   const id = optionalId(input['id']) ?? newId('rule')
   const previous = await existingOrNull(ctx.writer, optionalId(input['id']))
-  const record = base('score_rule', id, ctx.now, {
-    status: 'active',
-    searchText: text(input['name'], 200),
-    createdAt: previous?.createdAt,
-    payload: {
-      target,
-      name: text(input['name'], 200),
-      points: minor(input['points']),
-      whenField: text(input['whenField'], 80),
-      whenEquals: text(input['whenEquals'], 200),
-      uncertainty,
-    },
-  })
+  const name = text(input['name'], 200)
+  const record: ScoreRuleDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'active',
+      searchText: name,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'score_rule',
+    target,
+    name,
+    points: minor(input['points']),
+    whenField: text(input['whenField'], 80),
+    whenEquals: text(input['whenEquals'], 200),
+    uncertainty,
+  }
   await saveRecord(ctx, record, previous)
   const auditEventId = await writeAudit(ctx, 'sales_score_recorded', 'score_rule', id, { target })
   return body('save_score_rule', { applied: true, auditEventId, record })
@@ -1714,41 +1792,43 @@ async function applyScore(ctx: CommandCtx, input: Record<string, unknown>): Prom
   const subjectId = text(input['subjectId'], 120)
   const periodStart = iso(input['periodStart'])
   const periodEnd = iso(input['periodEnd'])
-  const whenField = payloadString(rule, 'whenField') ?? ''
+  const whenField = rule.whenField ?? ''
   const fieldId = `field_${subjectType}_${subjectId}_${whenField}`.slice(0, 120)
   const field = await ctx.writer.get(fieldId)
-  const observed = field ? payloadString(field, 'value') : null
-  const uncertainty = payloadString(rule, 'uncertainty')
-  const evidenceMissing = observed === null || !uncertainty
-  const matched = observed !== null && observed === payloadString(rule, 'whenEquals')
-  const points = evidenceMissing ? null : matched ? payloadNumber(rule, 'points') : 0
+  const observed = field && field.kind === 'field_value' ? field.value : null
+  const evidenceMissing = observed === null || !rule.uncertainty
+  const matched = observed !== null && observed === rule.whenEquals
+  const points = evidenceMissing ? null : matched ? rule.points : 0
   const id = `score_${rule.id}_${subjectType}_${subjectId}_${periodStart}`.slice(0, 120)
   const previous = await ctx.writer.get(id)
-  const record = base('score', id, ctx.now, {
-    status: evidenceMissing ? 'unavailable' : 'available',
-    subjectType,
-    subjectId,
-    amountMinor: points,
-    periodStart,
-    periodEnd,
-    searchText: `${payloadString(rule, 'name') ?? ''} ${subjectId}`,
-    createdAt: previous?.createdAt,
-    payload: {
-      target: payloadString(rule, 'target'),
-      ruleId: rule.id,
-      ruleName: payloadString(rule, 'name'),
-      points,
-      evidence: { field: whenField, observed },
-      uncertainty,
-      source: 'rule',
-      availability: evidenceMissing ? 'unavailable' : 'available',
-    },
-  })
+  const record: ScoreDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: evidenceMissing ? 'unavailable' : 'available',
+      subjectType,
+      subjectId,
+      amountMinor: points,
+      periodStart,
+      periodEnd,
+      searchText: `${rule.name ?? ''} ${subjectId}`,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'score',
+    target: rule.target,
+    ruleId: rule.id,
+    ruleName: rule.name,
+    points,
+    evidenceField: whenField,
+    evidenceObserved: observed,
+    uncertainty: rule.uncertainty,
+    source: 'rule',
+    availability: evidenceMissing ? 'unavailable' : 'available',
+  }
   await saveRecord(ctx, record, previous)
   const auditEventId = await writeAudit(ctx, 'sales_score_recorded', 'score', id, {
     ruleId: rule.id,
     points,
-    availability: evidenceMissing ? 'unavailable' : 'available',
+    availability: record.availability,
   })
   return body('apply_score', { applied: true, auditEventId, record })
 }
@@ -1766,18 +1846,24 @@ async function saveGoal(ctx: CommandCtx, input: Record<string, unknown>): Promis
   const periodEnd = iso(input['periodEnd'])
   const id = optionalId(input['id']) ?? newId('goal')
   const previous = await existingOrNull(ctx.writer, optionalId(input['id']))
-  const ownerId = scope === 'user' ? idOf(input['ownerUserId']) : null
-  const record = base('goal', id, ctx.now, {
-    status: 'active',
-    ownerId,
-    currency: optionalCurrency(input['currency']),
-    amountMinor: optionalMinor(input['targetMinor']),
-    periodStart,
-    periodEnd,
-    searchText: text(input['name'], 200),
-    createdAt: previous?.createdAt,
-    payload: { scope, name: text(input['name'], 200), metric },
-  })
+  const name = text(input['name'], 200)
+  const record: GoalDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'active',
+      ownerId: scope === 'user' ? idOf(input['ownerUserId']) : null,
+      currency: optionalCurrency(input['currency']),
+      amountMinor: optionalMinor(input['targetMinor']),
+      periodStart,
+      periodEnd,
+      searchText: name,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'goal',
+    scope,
+    name,
+    metric,
+  }
   await saveRecord(ctx, record, previous)
   const auditEventId = await writeAudit(ctx, 'sales_goal_saved', 'goal', id, {
     metric,
@@ -1803,29 +1889,32 @@ async function saveForecastItem(
   const id = optionalId(input['id']) ?? newId('fc')
   const previous = await existingOrNull(ctx.writer, optionalId(input['id']))
   const amountMinor = optionalMinor(input['amountMinor'])
-  const currency = optionalCurrency(input['currency'])
-  const record = base('forecast_item', id, ctx.now, {
-    status: amountMinor === null || currency === null ? 'unknown' : 'known',
-    ownerId: ctx.actorId,
-    subjectType,
-    subjectId: text(input['subjectId'], 120),
-    currency,
-    amountMinor,
-    periodStart: iso(input['periodStart']),
-    periodEnd: iso(input['periodEnd']),
-    searchText: `${text(input['stage'], 80)} ${category}`,
-    createdAt: previous?.createdAt,
-    payload: {
-      stage: text(input['stage'], 80),
-      category,
-      coverage: amountMinor === null ? 'amount_unknown' : 'amount_known',
-    },
-  })
+  const rowCurrency = optionalCurrency(input['currency'])
+  const stage = text(input['stage'], 80)
+  const record: ForecastItemDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: amountMinor === null || rowCurrency === null ? 'unknown' : 'known',
+      ownerId: ctx.actorId,
+      subjectType,
+      subjectId: text(input['subjectId'], 120),
+      currency: rowCurrency,
+      amountMinor,
+      periodStart: iso(input['periodStart']),
+      periodEnd: iso(input['periodEnd']),
+      searchText: `${stage} ${category}`,
+      createdAt: previous?.createdAt,
+    }),
+    kind: 'forecast_item',
+    stage,
+    category,
+    coverage: amountMinor === null ? 'amount_unknown' : 'amount_known',
+  }
   await saveRecord(ctx, record, previous)
   const auditEventId = await writeAudit(ctx, 'sales_forecast_item_saved', 'forecast_item', id, {
     category,
     amountMinor,
-    currency,
+    currency: rowCurrency,
   })
   return body('save_forecast_item', { applied: true, auditEventId, record })
 }
@@ -1847,20 +1936,23 @@ async function commitForecast(
     periodEnd,
   })
   const id = newId('commit')
-  const record = base('forecast_commit', id, ctx.now, {
-    status: 'committed',
-    ownerId: ctx.actorId,
-    currency: currency(input['currency']),
-    amountMinor: minor(input['amountMinor']),
-    periodStart,
-    periodEnd,
-    searchText: optionalText(input['note'], 500) ?? '',
-    payload: {
-      note: optionalText(input['note'], 500),
-      itemIds: items.map((row) => row.id),
-      category: 'commit',
-    },
-  })
+  const note = optionalText(input['note'], 500)
+  const record: ForecastCommitDocument = {
+    ...salesMeta(ctx.now, {
+      id,
+      status: 'committed',
+      ownerId: ctx.actorId,
+      currency: currency(input['currency']),
+      amountMinor: minor(input['amountMinor']),
+      periodStart,
+      periodEnd,
+      searchText: note ?? '',
+    }),
+    kind: 'forecast_commit',
+    note,
+    itemIds: items.map((row) => row.id),
+    category: 'commit',
+  }
   await ctx.writer.insert(record)
   const auditEventId = await writeAudit(ctx, 'sales_forecast_committed', 'forecast_commit', id, {
     amountMinor: record.amountMinor,
@@ -1871,10 +1963,14 @@ async function commitForecast(
   return body('commit_forecast', { applied: true, auditEventId, record })
 }
 
-async function required(ctx: CommandCtx, id: string, kind: SalesKind): Promise<SalesRecord> {
+async function required<K extends SalesDocument['kind']>(
+  ctx: CommandCtx,
+  id: string,
+  kind: K,
+): Promise<Extract<SalesDocument, { kind: K }>> {
   const record = await ctx.writer.get(id)
   if (!record || record.kind !== kind) throw new SalesCommandError(404, 'NOT_FOUND')
-  return record
+  return record as Extract<SalesDocument, { kind: K }>
 }
 
 export async function applyProviderEvent(
@@ -1882,22 +1978,31 @@ export async function applyProviderEvent(
   input: Record<string, unknown>,
 ): Promise<{ status: 200; body: CommandBody }> {
   const type = text(input['type'], 40)
-  if (type === 'call') {
-    const result = await logCall(ctx, input, 'webhook')
-    return { status: 200, body: result }
-  }
+  if (type === 'call') return { status: 200, body: await logCall(ctx, input, 'webhook') }
   if (type === 'delivery_accepted') {
     const record = await ctx.writer.get(idOf(input['recordId']))
     const acceptanceId = text(input['acceptanceId'], 200)
     if (!record || (record.kind !== 'chat_message' && record.kind !== 'message')) {
       throw new SalesCommandError(404, 'NOT_FOUND')
     }
-    const next = {
-      ...record,
-      status: record.kind === 'message' ? 'sent' : 'accepted',
-      updatedAt: ctx.now,
-      payload: { ...record.payload, delivery: 'accepted', acceptanceId, acceptedAt: ctx.now },
-    }
+    const next =
+      record.kind === 'message'
+        ? {
+            ...record,
+            status: 'sent',
+            updatedAt: ctx.now,
+            acceptanceId,
+            acceptedAt: ctx.now,
+            failureReason: null,
+          }
+        : {
+            ...record,
+            status: 'accepted',
+            updatedAt: ctx.now,
+            delivery: 'accepted',
+            acceptanceId,
+            acceptedAt: ctx.now,
+          }
     await ctx.writer.replace(next)
     const auditEventId = await writeAudit(ctx, 'sales_provider_event', record.kind, record.id, {
       acceptanceId,
@@ -1916,24 +2021,28 @@ export async function applyProviderEvent(
   if (type === 'reply') {
     const subjectType = text(input['subjectType'], 40)
     const subjectId = text(input['subjectId'], 120)
-    const sequences = await listAll(ctx.writer, { ...emptyQuery('sequence'), status: 'active' })
-    const flagged = new Set(
-      sequences.filter((row) => row.payload['unenrollOnReply'] === true).map((row) => row.id),
+    const sequences = ofKind(
+      await listAll(ctx.writer, { ...emptyQuery('sequence'), status: 'active' }),
+      'sequence',
     )
-    const enrollments = await listAll(ctx.writer, {
-      ...emptyQuery('enrollment'),
-      status: 'active',
-      subjectType,
-      subjectId,
-    })
+    const flagged = new Set(sequences.filter((row) => row.unenrollOnReply).map((row) => row.id))
+    const enrollments = ofKind(
+      await listAll(ctx.writer, {
+        ...emptyQuery('enrollment'),
+        status: 'active',
+        subjectType,
+        subjectId,
+      }),
+      'enrollment',
+    )
     let auditEventId: string | null = null
     for (const enrollment of enrollments) {
-      if (!flagged.has(payloadString(enrollment, 'sequenceId') ?? '')) continue
+      if (!flagged.has(enrollment.sequenceId ?? '')) continue
       await ctx.writer.replace({
         ...enrollment,
         status: 'unenrolled',
         updatedAt: ctx.now,
-        payload: { ...enrollment.payload, unenrollReason: 'reply' },
+        unenrollReason: 'reply',
       })
       auditEventId = await writeAudit(
         ctx,

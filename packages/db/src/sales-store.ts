@@ -1,10 +1,4 @@
-import {
-  canonicalizeSalesRecord,
-  pageSalesRecords,
-  type SalesKind,
-  type SalesRecord,
-  type SalesWriter,
-} from '@aera/domain'
+import { pageSalesRecords, salesMeta, type SalesDocument, type SalesWriter } from '@aera/domain'
 import { and, eq } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import {
@@ -42,81 +36,6 @@ import {
 
 const iso = (value: string): string => new Date(value).toISOString()
 
-function textOf(payload: Record<string, unknown>, key: string): string | null {
-  const value = payload[key]
-  return typeof value === 'string' ? value : null
-}
-
-function intOf(payload: Record<string, unknown>, key: string): number | null {
-  const value = payload[key]
-  return typeof value === 'number' && Number.isInteger(value) ? value : null
-}
-
-function boolOf(payload: Record<string, unknown>, key: string): boolean {
-  return payload[key] === true
-}
-
-function listOf(payload: Record<string, unknown>, key: string): string[] {
-  const value = payload[key]
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === 'string')
-    : []
-}
-
-function commonValues(workspaceId: string, record: SalesRecord) {
-  return {
-    workspaceId,
-    id: record.id,
-    status: record.status,
-    ownerId: record.ownerId,
-    subjectType: record.subjectType,
-    subjectId: record.subjectId,
-    currency: record.currency,
-    amountMinor: record.amountMinor,
-    periodStart: record.periodStart,
-    periodEnd: record.periodEnd,
-    searchText: record.searchText,
-    createdAt: record.createdAt,
-    updatedAt: record.updatedAt,
-  }
-}
-
-function shell(
-  kind: SalesKind,
-  row: {
-    id: string
-    status: string | null
-    ownerId: string | null
-    subjectType: string | null
-    subjectId: string | null
-    currency: string | null
-    amountMinor: number | null
-    periodStart: string | null
-    periodEnd: string | null
-    searchText: string
-    createdAt: string
-    updatedAt: string
-  },
-  payload: Record<string, unknown>,
-): SalesRecord {
-  return canonicalizeSalesRecord({
-    id: row.id,
-    kind,
-    status: row.status,
-    ownerId: row.ownerId,
-    subjectType: row.subjectType,
-    subjectId: row.subjectId,
-    currency: row.currency,
-    amountMinor: row.amountMinor,
-    periodStart: row.periodStart,
-    periodEnd: row.periodEnd,
-    searchText: row.searchText,
-    createdAt: iso(row.createdAt),
-    updatedAt: iso(row.updatedAt),
-    payload,
-  })
-}
-
 function duplicate(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return message.includes('duplicate key') || message.includes('23505')
@@ -142,7 +61,54 @@ function byParent<T>(rows: readonly T[], parent: (row: T) => string): Map<string
   return grouped
 }
 
-async function loadAll(db: AeraDatabase, workspaceId: string): Promise<SalesRecord[]> {
+function header(row: {
+  id: string
+  status: string | null
+  ownerId: string | null
+  subjectType: string | null
+  subjectId: string | null
+  currency: string | null
+  amountMinor: number | null
+  periodStart: string | null
+  periodEnd: string | null
+  searchText: string
+  createdAt: string
+  updatedAt: string
+}) {
+  return salesMeta(iso(row.updatedAt), {
+    id: row.id,
+    status: row.status,
+    ownerId: row.ownerId,
+    subjectType: row.subjectType,
+    subjectId: row.subjectId,
+    currency: row.currency,
+    amountMinor: row.amountMinor,
+    periodStart: row.periodStart,
+    periodEnd: row.periodEnd,
+    searchText: row.searchText,
+    createdAt: iso(row.createdAt),
+  })
+}
+
+function columns(workspaceId: string, record: SalesDocument) {
+  return {
+    workspaceId,
+    id: record.id,
+    status: record.status,
+    ownerId: record.ownerId,
+    subjectType: record.subjectType,
+    subjectId: record.subjectId,
+    currency: record.currency,
+    amountMinor: record.amountMinor,
+    periodStart: record.periodStart,
+    periodEnd: record.periodEnd,
+    searchText: record.searchText,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  }
+}
+
+async function loadAll(db: AeraDatabase, workspaceId: string): Promise<SalesDocument[]> {
   const mailboxes = await db
     .select()
     .from(salesMailboxes)
@@ -264,136 +230,145 @@ async function loadAll(db: AeraDatabase, workspaceId: string): Promise<SalesReco
   const itemsByCommit = byParent(commitItems, (row) => row.commitId)
   const names = (rows: { position: number; name: string }[] | undefined) =>
     [...(rows ?? [])].sort((a, b) => a.position - b.position).map((row) => row.name)
-
-  const records: SalesRecord[] = []
+  const records: SalesDocument[] = []
   for (const row of mailboxes) {
     const people = [...(membersByMailbox.get(row.id) ?? [])].sort((a, b) => a.position - b.position)
-    records.push(
-      shell('mailbox', row, {
-        name: row.name,
-        scope: row.scope,
-        address: row.address,
-        memberUserIds: people.map((person) => person.userId),
-        signature: row.signature,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'mailbox',
+      name: row.name,
+      scope: row.scope,
+      address: row.address,
+      memberUserIds: people.map((person) => person.userId),
+      signature: row.signature,
+    })
   }
   for (const row of templates) {
-    records.push(
-      shell('template', row, {
-        name: row.name,
-        templateKind: row.templateKind,
-        body: row.body,
-        variables: names(variablesByTemplate.get(row.id)),
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'template',
+      name: row.name,
+      templateKind: row.templateKind,
+      body: row.body,
+      variables: names(variablesByTemplate.get(row.id)),
+    })
   }
   for (const row of exclusions) {
-    records.push(shell('exclusion', row, { address: row.address, reason: row.reason }))
+    records.push({ ...header(row), kind: 'exclusion', address: row.address, reason: row.reason })
   }
   for (const row of messages) {
     const files = [...(attachmentsByMessage.get(row.id) ?? [])].sort(
       (a, b) => a.position - b.position,
     )
-    records.push(
-      shell('message', row, {
-        mailboxId: row.mailboxId,
-        to: row.recipient,
-        subject: row.subject,
-        body: row.body,
-        threadId: row.threadId,
-        templateId: row.templateId,
-        unresolved: names(unresolvedByMessage.get(row.id)),
-        failureReason: row.failureReason,
-        acceptanceId: row.acceptanceId,
-        acceptedAt: row.acceptedAt,
-        attachments: files.map((file) => ({
-          name: file.name,
-          byteSize: file.byteSize,
-          digest: file.digest,
-        })),
-        sequenceEnrollmentId: row.sequenceEnrollmentId,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'message',
+      mailboxId: row.mailboxId,
+      recipient: row.recipient,
+      subject: row.subject,
+      body: row.body,
+      threadId: row.threadId,
+      templateId: row.templateId,
+      unresolved: names(unresolvedByMessage.get(row.id)),
+      failureReason: row.failureReason,
+      acceptanceId: row.acceptanceId,
+      acceptedAt: row.acceptedAt,
+      attachments: files.map((file) => ({
+        name: file.name,
+        byteSize: file.byteSize,
+        digest: file.digest,
+      })),
+      sequenceEnrollmentId: row.sequenceEnrollmentId,
+    })
   }
   for (const row of conversations) {
-    records.push(
-      shell('conversation', row, {
-        channel: row.channel,
-        assigneeUserId: row.assigneeUserId,
-        autoCloseAfterMinutes: row.autoCloseAfterMinutes,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'conversation',
+      channel: row.channel,
+      assigneeUserId: row.assigneeUserId,
+      autoCloseAfterMinutes: row.autoCloseAfterMinutes,
+    })
   }
   for (const row of chats) {
-    records.push(
-      shell('chat_message', row, {
-        conversationId: row.conversationId,
-        body: row.body,
-        direction: row.direction,
-        delivery: row.delivery,
-        acceptanceId: row.acceptanceId,
-        acceptedAt: row.acceptedAt,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'chat_message',
+      conversationId: row.conversationId,
+      body: row.body,
+      direction: row.direction,
+      delivery: row.delivery,
+      acceptanceId: row.acceptanceId,
+      acceptedAt: row.acceptedAt,
+    })
   }
   for (const row of telephony) {
-    records.push(
-      shell('telephony_config', row, {
-        displayName: row.displayName,
-        tokenHash: row.tokenHash,
-        channel: row.channel,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'telephony_config',
+      displayName: row.displayName,
+      tokenHash: row.tokenHash,
+      channel: row.channel,
+    })
   }
   for (const row of calls) {
-    records.push(
-      shell('call', row, {
-        direction: row.direction,
-        outcome: row.outcome,
-        durationSeconds: row.durationSeconds,
-        source: row.source,
-        occurredAt: row.occurredAt,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'call',
+      direction: row.direction,
+      outcome: row.outcome,
+      durationSeconds: row.durationSeconds,
+      source: row.source,
+      occurredAt: row.occurredAt,
+    })
   }
   for (const row of sequences) {
-    records.push(
-      shell('sequence', row, {
-        name: row.name,
-        unenrollOnReply: row.unenrollOnReply,
-        unenrollOnMeeting: row.unenrollOnMeeting,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'sequence',
+      name: row.name,
+      unenrollOnReply: row.unenrollOnReply,
+      unenrollOnMeeting: row.unenrollOnMeeting,
+    })
   }
   for (const row of steps) {
-    records.push(
-      shell('sequence_step', row, {
-        sequenceId: row.sequenceId,
-        position: row.position,
-        stepKind: row.stepKind,
-        delayMinutes: row.delayMinutes,
-        body: row.body,
-        templateId: row.templateId,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'sequence_step',
+      sequenceId: row.sequenceId,
+      position: row.position,
+      stepKind: row.stepKind,
+      delayMinutes: row.delayMinutes,
+      body: row.body,
+      templateId: row.templateId,
+    })
   }
   for (const row of enrollments) {
-    records.push(
-      shell('enrollment', row, {
-        sequenceId: row.sequenceId,
-        mailboxId: row.mailboxId,
-        nextStepPosition: row.nextStepPosition,
-        nextDueAt: row.nextDueAt,
-        unenrollReason: row.unenrollReason,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'enrollment',
+      sequenceId: row.sequenceId,
+      mailboxId: row.mailboxId,
+      nextStepPosition: row.nextStepPosition,
+      nextDueAt: row.nextDueAt,
+      unenrollReason: row.unenrollReason,
+    })
   }
   for (const row of tasks) {
-    records.push(shell('task_item', row, { body: row.body, enrollmentId: row.enrollmentId }))
+    records.push({
+      ...header(row),
+      kind: 'task_item',
+      body: row.body,
+      enrollmentId: row.enrollmentId,
+    })
   }
   for (const row of callTasks) {
-    records.push(shell('call_task', row, { body: row.body, enrollmentId: row.enrollmentId }))
+    records.push({
+      ...header(row),
+      kind: 'call_task',
+      body: row.body,
+      enrollmentId: row.enrollmentId,
+    })
   }
   for (const row of meetings) {
     const users = usersByMeeting.get(row.id) ?? []
@@ -402,179 +377,189 @@ async function loadAll(db: AeraDatabase, workspaceId: string): Promise<SalesReco
         .filter((user) => user.role === role)
         .sort((a, b) => a.position - b.position)
         .map((user) => user.userId)
-    records.push(
-      shell('meeting', row, {
-        kind: row.kind,
-        title: row.title,
-        startsAt: row.startsAt,
-        endsAt: row.endsAt,
-        participantUserIds: ordered('participant'),
-        roundRobinUserIds: ordered('round_robin'),
-        reminderDueAt: row.reminderDueAt,
-        reminderStatus: row.reminderStatus,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'meeting',
+      meetingKind: row.kind,
+      title: row.title,
+      startsAt: row.startsAt,
+      endsAt: row.endsAt,
+      participantUserIds: ordered('participant'),
+      roundRobinUserIds: ordered('round_robin'),
+      reminderDueAt: row.reminderDueAt,
+      reminderStatus: row.reminderStatus,
+    })
   }
   for (const row of playbooks) {
     const stepsForBook = [...(stepsByPlaybook.get(row.id) ?? [])].sort(
       (a, b) => a.position - b.position,
     )
-    records.push(
-      shell('playbook', row, {
-        name: row.name,
-        steps: stepsForBook.map((step) => ({
-          id: step.stepId,
-          label: step.label,
-          fieldKey: step.fieldKey,
-        })),
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'playbook',
+      name: row.name,
+      steps: stepsForBook.map((step) => ({
+        id: step.stepId,
+        label: step.label,
+        fieldKey: step.fieldKey,
+      })),
+    })
   }
   for (const row of runs) {
-    records.push(
-      shell('playbook_run', row, {
-        playbookId: row.playbookId,
-        stepId: row.stepId,
-        fieldKey: row.fieldKey,
-        before: row.beforeValue,
-        after: row.afterValue,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'playbook_run',
+      playbookId: row.playbookId,
+      stepId: row.stepId,
+      fieldKey: row.fieldKey,
+      beforeValue: row.beforeValue,
+      afterValue: row.afterValue,
+    })
   }
   for (const row of fields) {
-    records.push(
-      shell('field_value', row, {
-        fieldKey: row.fieldKey,
-        value: row.value,
-        playbookId: row.playbookId,
-        stepId: row.stepId,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'field_value',
+      fieldKey: row.fieldKey,
+      value: row.value,
+      playbookId: row.playbookId,
+      stepId: row.stepId,
+    })
   }
   for (const row of rules) {
-    records.push(
-      shell('score_rule', row, {
-        target: row.target,
-        name: row.name,
-        points: row.points,
-        whenField: row.whenField,
-        whenEquals: row.whenEquals,
-        uncertainty: row.uncertainty,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'score_rule',
+      target: row.target,
+      name: row.name,
+      points: row.points,
+      whenField: row.whenField,
+      whenEquals: row.whenEquals,
+      uncertainty: row.uncertainty,
+    })
   }
   for (const row of scores) {
-    records.push(
-      shell('score', row, {
-        target: row.target,
-        ruleId: row.ruleId,
-        ruleName: row.ruleName,
-        points: row.points,
-        evidence: { field: row.evidenceField, observed: row.evidenceObserved },
-        uncertainty: row.uncertainty,
-        source: row.source,
-        availability: row.availability,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'score',
+      target: row.target,
+      ruleId: row.ruleId,
+      ruleName: row.ruleName,
+      points: row.points,
+      evidenceField: row.evidenceField,
+      evidenceObserved: row.evidenceObserved,
+      uncertainty: row.uncertainty,
+      source: row.source,
+      availability: row.availability,
+    })
   }
   for (const row of goals) {
-    records.push(shell('goal', row, { scope: row.scope, name: row.name, metric: row.metric }))
+    records.push({
+      ...header(row),
+      kind: 'goal',
+      scope: row.scope,
+      name: row.name,
+      metric: row.metric,
+    })
   }
   for (const row of forecastItems) {
-    records.push(
-      shell('forecast_item', row, {
-        stage: row.stage,
-        category: row.category,
-        coverage: row.coverage,
-      }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'forecast_item',
+      stage: row.stage,
+      category: row.category,
+      coverage: row.coverage,
+    })
   }
   for (const row of commits) {
-    const ids = [...(itemsByCommit.get(row.id) ?? [])]
-      .sort((a, b) => a.position - b.position)
-      .map((item) => item.itemId)
-    records.push(
-      shell('forecast_commit', row, { note: row.note, itemIds: ids, category: row.category }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'forecast_commit',
+      note: row.note,
+      itemIds: [...(itemsByCommit.get(row.id) ?? [])]
+        .sort((a, b) => a.position - b.position)
+        .map((item) => item.itemId),
+      category: row.category,
+    })
   }
   for (const row of idempotency) {
-    let body: unknown = null
+    let responseBody: unknown = null
     if (row.responseBody !== null) {
       try {
-        body = JSON.parse(row.responseBody) as unknown
+        responseBody = JSON.parse(row.responseBody) as unknown
       } catch {
-        body = null
+        responseBody = null
       }
     }
-    records.push(
-      shell('idempotency', row, { hash: row.requestHash, status: row.responseStatus, body }),
-    )
+    records.push({
+      ...header(row),
+      kind: 'idempotency',
+      requestHash: row.requestHash,
+      responseStatus: row.responseStatus,
+      responseBody,
+    })
   }
   return records
 }
 
-async function writeChildren(db: AeraDatabase, workspaceId: string, record: SalesRecord) {
-  const payload = record.payload
-  if (record.kind === 'mailbox') {
-    const members = listOf(payload, 'memberUserIds')
-    if (members.length > 0) {
-      await db.insert(salesMailboxMembers).values(
-        members.map((userId, position) => ({
+async function writeChildren(db: AeraDatabase, workspaceId: string, record: SalesDocument) {
+  if (record.kind === 'mailbox' && record.memberUserIds.length > 0) {
+    await db
+      .insert(salesMailboxMembers)
+      .values(
+        record.memberUserIds.map((userId, position) => ({
           workspaceId,
           mailboxId: record.id,
           position,
           userId,
         })),
       )
-    }
-  } else if (record.kind === 'template') {
-    const variables = listOf(payload, 'variables')
-    if (variables.length > 0) {
-      await db.insert(salesTemplateVariables).values(
-        variables.map((name, position) => ({
+  } else if (record.kind === 'template' && record.variables.length > 0) {
+    await db
+      .insert(salesTemplateVariables)
+      .values(
+        record.variables.map((name, position) => ({
           workspaceId,
           templateId: record.id,
           position,
           name,
         })),
       )
-    }
   } else if (record.kind === 'message') {
-    const unresolved = listOf(payload, 'unresolved')
-    if (unresolved.length > 0) {
-      await db.insert(salesMessageUnresolved).values(
-        unresolved.map((name, position) => ({
+    if (record.unresolved.length > 0) {
+      await db
+        .insert(salesMessageUnresolved)
+        .values(
+          record.unresolved.map((name, position) => ({
+            workspaceId,
+            messageId: record.id,
+            position,
+            name,
+          })),
+        )
+    }
+    if (record.attachments.length > 0) {
+      await db.insert(salesMessageAttachments).values(
+        record.attachments.map((file, position) => ({
           workspaceId,
           messageId: record.id,
           position,
-          name,
+          name: file.name,
+          byteSize: file.byteSize,
+          digest: file.digest,
         })),
-      )
-    }
-    const files = payload['attachments']
-    if (Array.isArray(files) && files.length > 0) {
-      await db.insert(salesMessageAttachments).values(
-        files.flatMap((item, position) => {
-          if (!item || typeof item !== 'object') return []
-          const row = item as Record<string, unknown>
-          const name = textOf(row, 'name')
-          const digest = textOf(row, 'digest')
-          const byteSize = intOf(row, 'byteSize')
-          if (!name || !digest || byteSize === null) return []
-          return [{ workspaceId, messageId: record.id, position, name, byteSize, digest }]
-        }),
       )
     }
   } else if (record.kind === 'meeting') {
     const rows = [
-      ...listOf(payload, 'participantUserIds').map((userId, position) => ({
+      ...record.participantUserIds.map((userId, position) => ({
         workspaceId,
         meetingId: record.id,
         role: 'participant',
         position,
         userId,
       })),
-      ...listOf(payload, 'roundRobinUserIds').map((userId, position) => ({
+      ...record.roundRobinUserIds.map((userId, position) => ({
         workspaceId,
         meetingId: record.id,
         role: 'round_robin',
@@ -583,37 +568,32 @@ async function writeChildren(db: AeraDatabase, workspaceId: string, record: Sale
       })),
     ]
     if (rows.length > 0) await db.insert(salesMeetingUsers).values(rows)
-  } else if (record.kind === 'playbook') {
-    const steps = payload['steps']
-    if (Array.isArray(steps) && steps.length > 0) {
-      await db.insert(salesPlaybookSteps).values(
-        steps.flatMap((item, position) => {
-          if (!item || typeof item !== 'object') return []
-          const row = item as Record<string, unknown>
-          const stepId = textOf(row, 'id')
-          const label = textOf(row, 'label')
-          const fieldKey = textOf(row, 'fieldKey')
-          if (!stepId || !label || !fieldKey) return []
-          return [{ workspaceId, playbookId: record.id, position, stepId, label, fieldKey }]
-        }),
-      )
-    }
-  } else if (record.kind === 'forecast_commit') {
-    const itemIds = listOf(payload, 'itemIds')
-    if (itemIds.length > 0) {
-      await db.insert(salesForecastCommitItems).values(
-        itemIds.map((itemId, position) => ({
+  } else if (record.kind === 'playbook' && record.steps.length > 0) {
+    await db.insert(salesPlaybookSteps).values(
+      record.steps.map((step, position) => ({
+        workspaceId,
+        playbookId: record.id,
+        position,
+        stepId: step.id,
+        label: step.label,
+        fieldKey: step.fieldKey,
+      })),
+    )
+  } else if (record.kind === 'forecast_commit' && record.itemIds.length > 0) {
+    await db
+      .insert(salesForecastCommitItems)
+      .values(
+        record.itemIds.map((itemId, position) => ({
           workspaceId,
           commitId: record.id,
           position,
           itemId,
         })),
       )
-    }
   }
 }
 
-async function deleteChildren(db: AeraDatabase, workspaceId: string, record: SalesRecord) {
+async function deleteChildren(db: AeraDatabase, workspaceId: string, record: SalesDocument) {
   if (record.kind === 'mailbox') {
     await db
       .delete(salesMailboxMembers)
@@ -679,232 +659,218 @@ async function deleteChildren(db: AeraDatabase, workspaceId: string, record: Sal
   }
 }
 
-async function insertParent(db: AeraDatabase, workspaceId: string, record: SalesRecord) {
-  const payload = record.payload
-  const common = commonValues(workspaceId, record)
+async function insertParent(db: AeraDatabase, workspaceId: string, record: SalesDocument) {
+  const common = columns(workspaceId, record)
   switch (record.kind) {
     case 'mailbox':
       await db.insert(salesMailboxes).values({
         ...common,
-        name: textOf(payload, 'name'),
-        scope: textOf(payload, 'scope'),
-        address: textOf(payload, 'address'),
-        signature: textOf(payload, 'signature'),
+        name: record.name,
+        scope: record.scope,
+        address: record.address,
+        signature: record.signature,
       })
       return
     case 'template':
       await db.insert(salesTemplates).values({
         ...common,
-        name: textOf(payload, 'name'),
-        templateKind: textOf(payload, 'templateKind'),
-        body: textOf(payload, 'body'),
+        name: record.name,
+        templateKind: record.templateKind,
+        body: record.body,
       })
       return
     case 'exclusion':
-      await db.insert(salesExclusions).values({
-        ...common,
-        address: textOf(payload, 'address'),
-        reason: textOf(payload, 'reason'),
-      })
+      await db
+        .insert(salesExclusions)
+        .values({ ...common, address: record.address, reason: record.reason })
       return
     case 'message':
       await db.insert(salesMessages).values({
         ...common,
-        mailboxId: textOf(payload, 'mailboxId'),
-        recipient: textOf(payload, 'to'),
-        subject: textOf(payload, 'subject'),
-        body: textOf(payload, 'body'),
-        threadId: textOf(payload, 'threadId'),
-        templateId: textOf(payload, 'templateId'),
-        failureReason: textOf(payload, 'failureReason'),
-        acceptanceId: textOf(payload, 'acceptanceId'),
-        acceptedAt: textOf(payload, 'acceptedAt'),
-        sequenceEnrollmentId: textOf(payload, 'sequenceEnrollmentId'),
+        mailboxId: record.mailboxId,
+        recipient: record.recipient,
+        subject: record.subject,
+        body: record.body,
+        threadId: record.threadId,
+        templateId: record.templateId,
+        failureReason: record.failureReason,
+        acceptanceId: record.acceptanceId,
+        acceptedAt: record.acceptedAt,
+        sequenceEnrollmentId: record.sequenceEnrollmentId,
       })
       return
     case 'conversation':
       await db.insert(salesConversations).values({
         ...common,
-        channel: textOf(payload, 'channel'),
-        assigneeUserId: textOf(payload, 'assigneeUserId'),
-        autoCloseAfterMinutes: intOf(payload, 'autoCloseAfterMinutes'),
+        channel: record.channel,
+        assigneeUserId: record.assigneeUserId,
+        autoCloseAfterMinutes: record.autoCloseAfterMinutes,
       })
       return
     case 'chat_message':
       await db.insert(salesChatMessages).values({
         ...common,
-        conversationId: textOf(payload, 'conversationId'),
-        body: textOf(payload, 'body'),
-        direction: textOf(payload, 'direction'),
-        delivery: textOf(payload, 'delivery'),
-        acceptanceId: textOf(payload, 'acceptanceId'),
-        acceptedAt: textOf(payload, 'acceptedAt'),
+        conversationId: record.conversationId,
+        body: record.body,
+        direction: record.direction,
+        delivery: record.delivery,
+        acceptanceId: record.acceptanceId,
+        acceptedAt: record.acceptedAt,
       })
       return
     case 'telephony_config':
       await db.insert(salesTelephonyConfigs).values({
         ...common,
-        displayName: textOf(payload, 'displayName'),
-        tokenHash: textOf(payload, 'tokenHash'),
-        channel: textOf(payload, 'channel'),
+        displayName: record.displayName,
+        tokenHash: record.tokenHash,
+        channel: record.channel,
       })
       return
     case 'call':
       await db.insert(salesCalls).values({
         ...common,
-        direction: textOf(payload, 'direction'),
-        outcome: textOf(payload, 'outcome'),
-        durationSeconds: intOf(payload, 'durationSeconds'),
-        source: textOf(payload, 'source'),
-        occurredAt: textOf(payload, 'occurredAt'),
+        direction: record.direction,
+        outcome: record.outcome,
+        durationSeconds: record.durationSeconds,
+        source: record.source,
+        occurredAt: record.occurredAt,
       })
       return
     case 'sequence':
       await db.insert(salesSequences).values({
         ...common,
-        name: textOf(payload, 'name'),
-        unenrollOnReply: boolOf(payload, 'unenrollOnReply'),
-        unenrollOnMeeting: boolOf(payload, 'unenrollOnMeeting'),
+        name: record.name,
+        unenrollOnReply: record.unenrollOnReply,
+        unenrollOnMeeting: record.unenrollOnMeeting,
       })
       return
     case 'sequence_step':
       await db.insert(salesSequenceSteps).values({
         ...common,
-        sequenceId: textOf(payload, 'sequenceId'),
-        position: intOf(payload, 'position'),
-        stepKind: textOf(payload, 'stepKind'),
-        delayMinutes: intOf(payload, 'delayMinutes'),
-        body: textOf(payload, 'body'),
-        templateId: textOf(payload, 'templateId'),
+        sequenceId: record.sequenceId,
+        position: record.position,
+        stepKind: record.stepKind,
+        delayMinutes: record.delayMinutes,
+        body: record.body,
+        templateId: record.templateId,
       })
       return
     case 'enrollment':
       await db.insert(salesEnrollments).values({
         ...common,
-        sequenceId: textOf(payload, 'sequenceId'),
-        mailboxId: textOf(payload, 'mailboxId'),
-        nextStepPosition: intOf(payload, 'nextStepPosition'),
-        nextDueAt: textOf(payload, 'nextDueAt'),
-        unenrollReason: textOf(payload, 'unenrollReason'),
+        sequenceId: record.sequenceId,
+        mailboxId: record.mailboxId,
+        nextStepPosition: record.nextStepPosition,
+        nextDueAt: record.nextDueAt,
+        unenrollReason: record.unenrollReason,
       })
       return
     case 'task_item':
-      await db.insert(salesTaskItems).values({
-        ...common,
-        body: textOf(payload, 'body'),
-        enrollmentId: textOf(payload, 'enrollmentId'),
-      })
+      await db
+        .insert(salesTaskItems)
+        .values({ ...common, body: record.body, enrollmentId: record.enrollmentId })
       return
     case 'call_task':
-      await db.insert(salesCallTasks).values({
-        ...common,
-        body: textOf(payload, 'body'),
-        enrollmentId: textOf(payload, 'enrollmentId'),
-      })
+      await db
+        .insert(salesCallTasks)
+        .values({ ...common, body: record.body, enrollmentId: record.enrollmentId })
       return
     case 'meeting':
       await db.insert(salesMeetings).values({
         ...common,
-        kind: textOf(payload, 'kind'),
-        title: textOf(payload, 'title'),
-        startsAt: textOf(payload, 'startsAt'),
-        endsAt: textOf(payload, 'endsAt'),
-        reminderDueAt: textOf(payload, 'reminderDueAt'),
-        reminderStatus: textOf(payload, 'reminderStatus'),
+        kind: record.meetingKind,
+        title: record.title,
+        startsAt: record.startsAt,
+        endsAt: record.endsAt,
+        reminderDueAt: record.reminderDueAt,
+        reminderStatus: record.reminderStatus,
       })
       return
     case 'playbook':
-      await db.insert(salesPlaybooks).values({ ...common, name: textOf(payload, 'name') })
+      await db.insert(salesPlaybooks).values({ ...common, name: record.name })
       return
     case 'playbook_run':
       await db.insert(salesPlaybookRuns).values({
         ...common,
-        playbookId: textOf(payload, 'playbookId'),
-        stepId: textOf(payload, 'stepId'),
-        fieldKey: textOf(payload, 'fieldKey'),
-        beforeValue: textOf(payload, 'before'),
-        afterValue: textOf(payload, 'after'),
+        playbookId: record.playbookId,
+        stepId: record.stepId,
+        fieldKey: record.fieldKey,
+        beforeValue: record.beforeValue,
+        afterValue: record.afterValue,
       })
       return
     case 'field_value':
       await db.insert(salesFieldValues).values({
         ...common,
-        fieldKey: textOf(payload, 'fieldKey'),
-        value: textOf(payload, 'value'),
-        playbookId: textOf(payload, 'playbookId'),
-        stepId: textOf(payload, 'stepId'),
+        fieldKey: record.fieldKey,
+        value: record.value,
+        playbookId: record.playbookId,
+        stepId: record.stepId,
       })
       return
     case 'score_rule':
       await db.insert(salesScoreRules).values({
         ...common,
-        target: textOf(payload, 'target'),
-        name: textOf(payload, 'name'),
-        points: intOf(payload, 'points'),
-        whenField: textOf(payload, 'whenField'),
-        whenEquals: textOf(payload, 'whenEquals'),
-        uncertainty: textOf(payload, 'uncertainty'),
+        target: record.target,
+        name: record.name,
+        points: record.points,
+        whenField: record.whenField,
+        whenEquals: record.whenEquals,
+        uncertainty: record.uncertainty,
       })
       return
-    case 'score': {
-      const evidence = payload['evidence']
-      const row =
-        evidence && typeof evidence === 'object' ? (evidence as Record<string, unknown>) : {}
+    case 'score':
       await db.insert(salesScores).values({
         ...common,
-        target: textOf(payload, 'target'),
-        ruleId: textOf(payload, 'ruleId'),
-        ruleName: textOf(payload, 'ruleName'),
-        points: intOf(payload, 'points'),
-        evidenceField: textOf(row, 'field'),
-        evidenceObserved: textOf(row, 'observed'),
-        uncertainty: textOf(payload, 'uncertainty'),
-        source: textOf(payload, 'source'),
-        availability: textOf(payload, 'availability'),
+        target: record.target,
+        ruleId: record.ruleId,
+        ruleName: record.ruleName,
+        points: record.points,
+        evidenceField: record.evidenceField,
+        evidenceObserved: record.evidenceObserved,
+        uncertainty: record.uncertainty,
+        source: record.source,
+        availability: record.availability,
       })
       return
-    }
     case 'goal':
       await db.insert(salesGoals).values({
         ...common,
-        scope: textOf(payload, 'scope'),
-        name: textOf(payload, 'name'),
-        metric: textOf(payload, 'metric'),
+        scope: record.scope,
+        name: record.name,
+        metric: record.metric,
       })
       return
     case 'forecast_item':
       await db.insert(salesForecastItems).values({
         ...common,
-        stage: textOf(payload, 'stage'),
-        category: textOf(payload, 'category'),
-        coverage: textOf(payload, 'coverage'),
+        stage: record.stage,
+        category: record.category,
+        coverage: record.coverage,
       })
       return
     case 'forecast_commit':
-      await db.insert(salesForecastCommits).values({
-        ...common,
-        note: textOf(payload, 'note'),
-        category: textOf(payload, 'category'),
-      })
+      await db
+        .insert(salesForecastCommits)
+        .values({ ...common, note: record.note, category: record.category })
       return
     case 'idempotency':
       await db.insert(salesIdempotency).values({
         ...common,
-        requestHash: textOf(payload, 'hash'),
-        responseStatus: intOf(payload, 'status'),
-        responseBody: JSON.stringify(payload['body'] ?? null),
+        requestHash: record.requestHash,
+        responseStatus: record.responseStatus,
+        responseBody: JSON.stringify(record.responseBody ?? null),
       })
       return
     default: {
-      const exhaustive: never = record.kind
+      const exhaustive: never = record
       throw new Error(`SALES_KIND_${String(exhaustive)}`)
     }
   }
 }
 
-async function replaceParent(db: AeraDatabase, workspaceId: string, record: SalesRecord) {
-  const payload = record.payload
-  const common = commonValues(workspaceId, record)
+async function replaceParent(db: AeraDatabase, workspaceId: string, record: SalesDocument) {
+  const common = columns(workspaceId, record)
   const changed = async (rows: { id: string }[]) => {
     if (rows.length === 0) throw new Error('SALES_MISSING')
   }
@@ -915,10 +881,10 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesMailboxes)
           .set({
             ...common,
-            name: textOf(payload, 'name'),
-            scope: textOf(payload, 'scope'),
-            address: textOf(payload, 'address'),
-            signature: textOf(payload, 'signature'),
+            name: record.name,
+            scope: record.scope,
+            address: record.address,
+            signature: record.signature,
           })
           .where(and(eq(salesMailboxes.workspaceId, workspaceId), eq(salesMailboxes.id, record.id)))
           .returning({ id: salesMailboxes.id }),
@@ -930,9 +896,9 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesTemplates)
           .set({
             ...common,
-            name: textOf(payload, 'name'),
-            templateKind: textOf(payload, 'templateKind'),
-            body: textOf(payload, 'body'),
+            name: record.name,
+            templateKind: record.templateKind,
+            body: record.body,
           })
           .where(and(eq(salesTemplates.workspaceId, workspaceId), eq(salesTemplates.id, record.id)))
           .returning({ id: salesTemplates.id }),
@@ -942,11 +908,7 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
       await changed(
         await db
           .update(salesExclusions)
-          .set({
-            ...common,
-            address: textOf(payload, 'address'),
-            reason: textOf(payload, 'reason'),
-          })
+          .set({ ...common, address: record.address, reason: record.reason })
           .where(
             and(eq(salesExclusions.workspaceId, workspaceId), eq(salesExclusions.id, record.id)),
           )
@@ -959,16 +921,16 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesMessages)
           .set({
             ...common,
-            mailboxId: textOf(payload, 'mailboxId'),
-            recipient: textOf(payload, 'to'),
-            subject: textOf(payload, 'subject'),
-            body: textOf(payload, 'body'),
-            threadId: textOf(payload, 'threadId'),
-            templateId: textOf(payload, 'templateId'),
-            failureReason: textOf(payload, 'failureReason'),
-            acceptanceId: textOf(payload, 'acceptanceId'),
-            acceptedAt: textOf(payload, 'acceptedAt'),
-            sequenceEnrollmentId: textOf(payload, 'sequenceEnrollmentId'),
+            mailboxId: record.mailboxId,
+            recipient: record.recipient,
+            subject: record.subject,
+            body: record.body,
+            threadId: record.threadId,
+            templateId: record.templateId,
+            failureReason: record.failureReason,
+            acceptanceId: record.acceptanceId,
+            acceptedAt: record.acceptedAt,
+            sequenceEnrollmentId: record.sequenceEnrollmentId,
           })
           .where(and(eq(salesMessages.workspaceId, workspaceId), eq(salesMessages.id, record.id)))
           .returning({ id: salesMessages.id }),
@@ -980,9 +942,9 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesConversations)
           .set({
             ...common,
-            channel: textOf(payload, 'channel'),
-            assigneeUserId: textOf(payload, 'assigneeUserId'),
-            autoCloseAfterMinutes: intOf(payload, 'autoCloseAfterMinutes'),
+            channel: record.channel,
+            assigneeUserId: record.assigneeUserId,
+            autoCloseAfterMinutes: record.autoCloseAfterMinutes,
           })
           .where(
             and(
@@ -999,12 +961,12 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesChatMessages)
           .set({
             ...common,
-            conversationId: textOf(payload, 'conversationId'),
-            body: textOf(payload, 'body'),
-            direction: textOf(payload, 'direction'),
-            delivery: textOf(payload, 'delivery'),
-            acceptanceId: textOf(payload, 'acceptanceId'),
-            acceptedAt: textOf(payload, 'acceptedAt'),
+            conversationId: record.conversationId,
+            body: record.body,
+            direction: record.direction,
+            delivery: record.delivery,
+            acceptanceId: record.acceptanceId,
+            acceptedAt: record.acceptedAt,
           })
           .where(
             and(
@@ -1021,9 +983,9 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesTelephonyConfigs)
           .set({
             ...common,
-            displayName: textOf(payload, 'displayName'),
-            tokenHash: textOf(payload, 'tokenHash'),
-            channel: textOf(payload, 'channel'),
+            displayName: record.displayName,
+            tokenHash: record.tokenHash,
+            channel: record.channel,
           })
           .where(
             and(
@@ -1040,11 +1002,11 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesCalls)
           .set({
             ...common,
-            direction: textOf(payload, 'direction'),
-            outcome: textOf(payload, 'outcome'),
-            durationSeconds: intOf(payload, 'durationSeconds'),
-            source: textOf(payload, 'source'),
-            occurredAt: textOf(payload, 'occurredAt'),
+            direction: record.direction,
+            outcome: record.outcome,
+            durationSeconds: record.durationSeconds,
+            source: record.source,
+            occurredAt: record.occurredAt,
           })
           .where(and(eq(salesCalls.workspaceId, workspaceId), eq(salesCalls.id, record.id)))
           .returning({ id: salesCalls.id }),
@@ -1056,9 +1018,9 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesSequences)
           .set({
             ...common,
-            name: textOf(payload, 'name'),
-            unenrollOnReply: boolOf(payload, 'unenrollOnReply'),
-            unenrollOnMeeting: boolOf(payload, 'unenrollOnMeeting'),
+            name: record.name,
+            unenrollOnReply: record.unenrollOnReply,
+            unenrollOnMeeting: record.unenrollOnMeeting,
           })
           .where(and(eq(salesSequences.workspaceId, workspaceId), eq(salesSequences.id, record.id)))
           .returning({ id: salesSequences.id }),
@@ -1070,12 +1032,12 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesSequenceSteps)
           .set({
             ...common,
-            sequenceId: textOf(payload, 'sequenceId'),
-            position: intOf(payload, 'position'),
-            stepKind: textOf(payload, 'stepKind'),
-            delayMinutes: intOf(payload, 'delayMinutes'),
-            body: textOf(payload, 'body'),
-            templateId: textOf(payload, 'templateId'),
+            sequenceId: record.sequenceId,
+            position: record.position,
+            stepKind: record.stepKind,
+            delayMinutes: record.delayMinutes,
+            body: record.body,
+            templateId: record.templateId,
           })
           .where(
             and(
@@ -1092,11 +1054,11 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesEnrollments)
           .set({
             ...common,
-            sequenceId: textOf(payload, 'sequenceId'),
-            mailboxId: textOf(payload, 'mailboxId'),
-            nextStepPosition: intOf(payload, 'nextStepPosition'),
-            nextDueAt: textOf(payload, 'nextDueAt'),
-            unenrollReason: textOf(payload, 'unenrollReason'),
+            sequenceId: record.sequenceId,
+            mailboxId: record.mailboxId,
+            nextStepPosition: record.nextStepPosition,
+            nextDueAt: record.nextDueAt,
+            unenrollReason: record.unenrollReason,
           })
           .where(
             and(eq(salesEnrollments.workspaceId, workspaceId), eq(salesEnrollments.id, record.id)),
@@ -1108,11 +1070,7 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
       await changed(
         await db
           .update(salesTaskItems)
-          .set({
-            ...common,
-            body: textOf(payload, 'body'),
-            enrollmentId: textOf(payload, 'enrollmentId'),
-          })
+          .set({ ...common, body: record.body, enrollmentId: record.enrollmentId })
           .where(and(eq(salesTaskItems.workspaceId, workspaceId), eq(salesTaskItems.id, record.id)))
           .returning({ id: salesTaskItems.id }),
       )
@@ -1121,11 +1079,7 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
       await changed(
         await db
           .update(salesCallTasks)
-          .set({
-            ...common,
-            body: textOf(payload, 'body'),
-            enrollmentId: textOf(payload, 'enrollmentId'),
-          })
+          .set({ ...common, body: record.body, enrollmentId: record.enrollmentId })
           .where(and(eq(salesCallTasks.workspaceId, workspaceId), eq(salesCallTasks.id, record.id)))
           .returning({ id: salesCallTasks.id }),
       )
@@ -1136,12 +1090,12 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesMeetings)
           .set({
             ...common,
-            kind: textOf(payload, 'kind'),
-            title: textOf(payload, 'title'),
-            startsAt: textOf(payload, 'startsAt'),
-            endsAt: textOf(payload, 'endsAt'),
-            reminderDueAt: textOf(payload, 'reminderDueAt'),
-            reminderStatus: textOf(payload, 'reminderStatus'),
+            kind: record.meetingKind,
+            title: record.title,
+            startsAt: record.startsAt,
+            endsAt: record.endsAt,
+            reminderDueAt: record.reminderDueAt,
+            reminderStatus: record.reminderStatus,
           })
           .where(and(eq(salesMeetings.workspaceId, workspaceId), eq(salesMeetings.id, record.id)))
           .returning({ id: salesMeetings.id }),
@@ -1151,7 +1105,7 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
       await changed(
         await db
           .update(salesPlaybooks)
-          .set({ ...common, name: textOf(payload, 'name') })
+          .set({ ...common, name: record.name })
           .where(and(eq(salesPlaybooks.workspaceId, workspaceId), eq(salesPlaybooks.id, record.id)))
           .returning({ id: salesPlaybooks.id }),
       )
@@ -1162,11 +1116,11 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesPlaybookRuns)
           .set({
             ...common,
-            playbookId: textOf(payload, 'playbookId'),
-            stepId: textOf(payload, 'stepId'),
-            fieldKey: textOf(payload, 'fieldKey'),
-            beforeValue: textOf(payload, 'before'),
-            afterValue: textOf(payload, 'after'),
+            playbookId: record.playbookId,
+            stepId: record.stepId,
+            fieldKey: record.fieldKey,
+            beforeValue: record.beforeValue,
+            afterValue: record.afterValue,
           })
           .where(
             and(
@@ -1183,10 +1137,10 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesFieldValues)
           .set({
             ...common,
-            fieldKey: textOf(payload, 'fieldKey'),
-            value: textOf(payload, 'value'),
-            playbookId: textOf(payload, 'playbookId'),
-            stepId: textOf(payload, 'stepId'),
+            fieldKey: record.fieldKey,
+            value: record.value,
+            playbookId: record.playbookId,
+            stepId: record.stepId,
           })
           .where(
             and(eq(salesFieldValues.workspaceId, workspaceId), eq(salesFieldValues.id, record.id)),
@@ -1200,12 +1154,12 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesScoreRules)
           .set({
             ...common,
-            target: textOf(payload, 'target'),
-            name: textOf(payload, 'name'),
-            points: intOf(payload, 'points'),
-            whenField: textOf(payload, 'whenField'),
-            whenEquals: textOf(payload, 'whenEquals'),
-            uncertainty: textOf(payload, 'uncertainty'),
+            target: record.target,
+            name: record.name,
+            points: record.points,
+            whenField: record.whenField,
+            whenEquals: record.whenEquals,
+            uncertainty: record.uncertainty,
           })
           .where(
             and(eq(salesScoreRules.workspaceId, workspaceId), eq(salesScoreRules.id, record.id)),
@@ -1213,40 +1167,31 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .returning({ id: salesScoreRules.id }),
       )
       return
-    case 'score': {
-      const evidence = payload['evidence']
-      const row =
-        evidence && typeof evidence === 'object' ? (evidence as Record<string, unknown>) : {}
+    case 'score':
       await changed(
         await db
           .update(salesScores)
           .set({
             ...common,
-            target: textOf(payload, 'target'),
-            ruleId: textOf(payload, 'ruleId'),
-            ruleName: textOf(payload, 'ruleName'),
-            points: intOf(payload, 'points'),
-            evidenceField: textOf(row, 'field'),
-            evidenceObserved: textOf(row, 'observed'),
-            uncertainty: textOf(payload, 'uncertainty'),
-            source: textOf(payload, 'source'),
-            availability: textOf(payload, 'availability'),
+            target: record.target,
+            ruleId: record.ruleId,
+            ruleName: record.ruleName,
+            points: record.points,
+            evidenceField: record.evidenceField,
+            evidenceObserved: record.evidenceObserved,
+            uncertainty: record.uncertainty,
+            source: record.source,
+            availability: record.availability,
           })
           .where(and(eq(salesScores.workspaceId, workspaceId), eq(salesScores.id, record.id)))
           .returning({ id: salesScores.id }),
       )
       return
-    }
     case 'goal':
       await changed(
         await db
           .update(salesGoals)
-          .set({
-            ...common,
-            scope: textOf(payload, 'scope'),
-            name: textOf(payload, 'name'),
-            metric: textOf(payload, 'metric'),
-          })
+          .set({ ...common, scope: record.scope, name: record.name, metric: record.metric })
           .where(and(eq(salesGoals.workspaceId, workspaceId), eq(salesGoals.id, record.id)))
           .returning({ id: salesGoals.id }),
       )
@@ -1257,9 +1202,9 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesForecastItems)
           .set({
             ...common,
-            stage: textOf(payload, 'stage'),
-            category: textOf(payload, 'category'),
-            coverage: textOf(payload, 'coverage'),
+            stage: record.stage,
+            category: record.category,
+            coverage: record.coverage,
           })
           .where(
             and(
@@ -1274,7 +1219,7 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
       await changed(
         await db
           .update(salesForecastCommits)
-          .set({ ...common, note: textOf(payload, 'note'), category: textOf(payload, 'category') })
+          .set({ ...common, note: record.note, category: record.category })
           .where(
             and(
               eq(salesForecastCommits.workspaceId, workspaceId),
@@ -1290,9 +1235,9 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
           .update(salesIdempotency)
           .set({
             ...common,
-            requestHash: textOf(payload, 'hash'),
-            responseStatus: intOf(payload, 'status'),
-            responseBody: JSON.stringify(payload['body'] ?? null),
+            requestHash: record.requestHash,
+            responseStatus: record.responseStatus,
+            responseBody: JSON.stringify(record.responseBody ?? null),
           })
           .where(
             and(eq(salesIdempotency.workspaceId, workspaceId), eq(salesIdempotency.id, record.id)),
@@ -1301,7 +1246,7 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
       )
       return
     default: {
-      const exhaustive: never = record.kind
+      const exhaustive: never = record
       throw new Error(`SALES_KIND_${String(exhaustive)}`)
     }
   }
@@ -1314,17 +1259,15 @@ export function salesWriter(db: AeraDatabase, workspaceId: string): SalesWriter 
       return rows.find((row) => row.id === id) ?? null
     },
     async insert(record) {
-      const stored = canonicalizeSalesRecord(record)
       await insertOrExists(async () => {
-        await insertParent(db, workspaceId, stored)
-        await writeChildren(db, workspaceId, stored)
+        await insertParent(db, workspaceId, record)
+        await writeChildren(db, workspaceId, record)
       })
     },
     async replace(record) {
-      const stored = canonicalizeSalesRecord(record)
-      await replaceParent(db, workspaceId, stored)
-      await deleteChildren(db, workspaceId, stored)
-      await writeChildren(db, workspaceId, stored)
+      await replaceParent(db, workspaceId, record)
+      await deleteChildren(db, workspaceId, record)
+      await writeChildren(db, workspaceId, record)
     },
     async query(query) {
       return pageSalesRecords(await loadAll(db, workspaceId), query)

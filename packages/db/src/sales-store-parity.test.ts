@@ -37,7 +37,11 @@ async function save(store: MemoryTenantStore | DrizzleTenantStore, workspaceId: 
       searchText: 'personal owner@example.com',
       createdAt: NOW,
       updatedAt: NOW,
-      payload: { address: 'owner@example.com' },
+      name: null,
+      scope: null,
+      address: 'owner@example.com',
+      memberUserIds: [],
+      signature: null,
     })
     await writer.insert({
       id: 'fc_unknown',
@@ -53,7 +57,9 @@ async function save(store: MemoryTenantStore | DrizzleTenantStore, workspaceId: 
       searchText: 'proposal pipeline',
       createdAt: NOW,
       updatedAt: '2026-10-22T12:00:00.000Z',
-      payload: { category: 'pipeline' },
+      stage: null,
+      category: 'pipeline',
+      coverage: null,
     })
     await audit({
       id: 'aud_1',
@@ -104,11 +110,10 @@ describe('sales store parity', () => {
       right.page.items.map((row) => row),
     )
     expect(left.page.items[0]?.amountMinor).toBeNull()
-    expect(left.page.items[0]?.payload).toEqual({
-      stage: null,
-      category: 'pipeline',
-      coverage: null,
-    })
+    expect(left.page.items[0]?.kind === 'forecast_item' && left.page.items[0].category).toBe(
+      'pipeline',
+    )
+    expect(left.page.items[0] && 'payload' in left.page.items[0]).toBe(false)
     expect(right.page.nextCursor).toBe(left.page.nextCursor)
     expect(left.audits.map((entry) => entry.action)).toEqual(['sales_forecast_item_saved'])
     expect(right.audits.map((entry) => entry.action)).toEqual(['sales_forecast_item_saved'])
