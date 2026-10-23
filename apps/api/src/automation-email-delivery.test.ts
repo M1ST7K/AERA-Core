@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { MemoryAutomationRepository } from '@aera/db'
 import { describe, expect, it, vi } from 'vitest'
 import { runAutomationEmailSweep } from './automation-email-delivery'
@@ -126,6 +127,9 @@ describe('automation email delivery', () => {
       delivered: true,
       acceptanceId: 'provider_1',
     })
+    expect(outbox?.bodyHash).toBe(
+      createHash('sha256').update(outbox?.payload ?? '').digest('hex'),
+    )
     expect(outbox?.attempts.at(-1)?.outcome).toBe('accepted:provider_1')
     const step = (await repository.listSteps('run_1'))[0]
     expect(step?.status).toBe('succeeded')
