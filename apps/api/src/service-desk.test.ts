@@ -19,7 +19,10 @@ const users: Record<'owner' | 'member' | 'outsider', { token: string; id: string
 const WS = 'ws_service'
 const OTHER_WS = 'ws_service_other'
 
-type Response = { status: number; body: Record<string, any> }
+/** Parsed JSON; the assertions below check its shape. */
+type Json = ReturnType<typeof JSON.parse>
+type Response = { status: number; body: Json }
+type Row = { id: string; number: number }
 
 const call = async (
   who: keyof typeof users,
@@ -281,7 +284,7 @@ describe('service desk API', () => {
     expect(list.body.items).toHaveLength(1)
     const ticket = list.body.items[0]
     await advanceTo(START + 50 * 60_000)
-    expect((await desk('owner', '/tickets?sla=at_risk')).body.items.map((t: any) => t.id)).toEqual([
+    expect((await desk('owner', '/tickets?sla=at_risk')).body.items.map((t: Row) => t.id)).toEqual([
       ticket.id,
     ])
     const reply = await desk('owner', `/tickets/${ticket.id}/events`, {
@@ -303,7 +306,7 @@ describe('service desk API', () => {
     await advanceTo(START + 4 * 86_400_000)
     const breached = await desk('owner', '/tickets?sla=breached')
     // Both open tickets are past their deadlines now: the urgent one and the unanswered 1002.
-    expect(breached.body.items.map((t: any) => t.number).sort()).toEqual([1001, 1002])
+    expect(breached.body.items.map((t: Row) => t.number).sort()).toEqual([1001, 1002])
     expect((await desk('owner', '/summary')).body).toMatchObject({
       open: 2,
       unassigned: 0,
@@ -393,13 +396,13 @@ describe('service desk API', () => {
     expect(due.slice(2)).toEqual([1003, 1004, 1005, 1006, 1007])
 
     expect(
-      (await desk('owner', '/tickets?status=closed')).body.items.map((t: any) => t.number).sort(),
+      (await desk('owner', '/tickets?status=closed')).body.items.map((t: Row) => t.number).sort(),
     ).toEqual([1001, 1002])
     expect(
-      (await desk('owner', '/tickets?q=%231004')).body.items.map((t: any) => t.number),
+      (await desk('owner', '/tickets?q=%231004')).body.items.map((t: Row) => t.number),
     ).toEqual([1004])
     expect(
-      (await desk('owner', '/tickets?q=поток 4')).body.items.map((t: any) => t.number),
+      (await desk('owner', '/tickets?q=поток 4')).body.items.map((t: Row) => t.number),
     ).toEqual([1007])
     expect((await desk('owner', '/tickets?assignee=unassigned')).body.items).toHaveLength(5)
     expect((await desk('owner', '/tickets?status=lost')).status).toBe(400)
