@@ -20,7 +20,7 @@ const definition = {
   ],
   elseActions: [
     { id: 'task', type: 'create_task', title: 'Process lead' },
-    { id: 'mail', type: 'send_email', subject: 'Thanks' },
+    { id: 'mail', type: 'send_email', subject: 'Thanks', body: 'Thanks for contacting us.' },
     { id: 'drop', type: 'delete_lead' },
     { id: 'deal', type: 'change_deal_stage', stage: 'won' },
   ],
@@ -52,6 +52,15 @@ describe('automation planning', () => {
       ['delete_lead', 'blocked', 'CONFIRM_REQUIRED'],
       ['change_deal_stage', 'unsupported', 'RECORD_NOT_PERSISTED'],
     ])
+  })
+
+  it('requires a body for newly saved email actions', () => {
+    const parsed = parseWorkflowDefinition({
+      ...definition,
+      branches: [],
+      elseActions: [{ id: 'mail', type: 'send_email', subject: 'Thanks' }],
+    })
+    expect(parsed).toEqual({ ok: false, fields: { 'elseActions.0.body': 'REQUIRED' } })
   })
 
   it('deduplicates on normalized email and rejects private webhook hosts', () => {
