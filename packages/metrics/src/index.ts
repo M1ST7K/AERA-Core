@@ -1,4 +1,5 @@
 export * from './resolve'
 export * from './analyze'
 export * from './forecast'
+export * from './deal-score'
 export * from './reconciliation'

@@ -85,3 +85,52 @@ export function forecastConfidence(input: {
   if (input.freshnessSeconds !== null && input.freshnessSeconds > 3600) score -= 0.1
   return Math.max(0.1, Math.min(1, score))
 }
+
+export const FORECAST_CATEGORY_OF_STATE: Readonly<
+  Partial<Record<OutcomeState, 'commit' | 'best_case' | 'pipeline'>>
+> = {
+  committed: 'commit',
+  qualified: 'best_case',
+  created: 'pipeline',
+}
+
+export type ForecastOpenCategory = {
+  key: 'commit' | 'best_case' | 'pipeline'
+  count: number
+  /** Unweighted expected value of deals with a known value; null when none is known. */
+  amountMinor: number | null
+  weightedMinor: number | null
+  missingValueCount: number
+}
+
+/**
+ * Open deals split into forecast categories by stage. Values are summed only where known;
+ * a category whose every deal lacks a value is null, never 0.
+ */
+export function forecastOpenCategories(
+  outcomes: readonly ResolvedOutcome[],
+): ForecastOpenCategory[] {
+  const keys = ['commit', 'best_case', 'pipeline'] as const
+  return keys.map((key) => {
+    const deals = outcomes.filter((outcome) => FORECAST_CATEGORY_OF_STATE[outcome.state] === key)
+    let amount = 0
+    let weighted = 0
+    let missingValueCount = 0
+    for (const deal of deals) {
+      if (deal.expectedValueBase === null) {
+        missingValueCount += 1
+        continue
+      }
+      amount += deal.expectedValueBase
+      weighted += Math.round(deal.expectedValueBase * (PIPELINE_STAGE_WEIGHTS[deal.state] ?? 0))
+    }
+    const known = deals.length - missingValueCount
+    return {
+      key,
+      count: deals.length,
+      amountMinor: known > 0 ? amount : deals.length === 0 ? 0 : null,
+      weightedMinor: known > 0 ? weighted : deals.length === 0 ? 0 : null,
+      missingValueCount,
+    }
+  })
+}

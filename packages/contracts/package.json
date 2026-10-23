@@ -10,6 +10,7 @@
     "./entitlements": "./src/entitlements.ts",
     "./google-analytics": "./src/google-analytics.ts",
     "./revenue-control": "./src/revenue-control.ts",
+    "./sales": "./src/sales.ts",
     "./subscription": "./src/subscription.ts"
   },
   "scripts": {

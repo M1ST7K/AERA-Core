@@ -10,6 +10,7 @@ import * as billingSchema from './billing-schema'
 import * as coreSchema from './schema'
 import * as notificationSchema from './notification-schema'
 import * as onboardingSchema from './onboarding-schema'
+import * as salesSchema from './sales-schema'
 import * as telegramSchema from './telegram-schema'
 
 export * from './schema'
@@ -31,6 +32,8 @@ export * from './billing-reader'
 export * from './free-access-store'
 export * from './insight-store'
 export * from './ask-aera-history-store'
+export * from './sales-schema'
+export * from './sales-store'
 export const schema = {
   ...coreSchema,
   ...authSchema,
@@ -38,6 +41,7 @@ export const schema = {
   ...onboardingSchema,
   ...billingSchema,
   ...notificationSchema,
+  ...salesSchema,
 }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))

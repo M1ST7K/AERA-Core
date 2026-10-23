@@ -16,12 +16,16 @@ import {
   DrizzleBillingReader,
   DrizzleBillingStore,
   DrizzleForecastSnapshotStore,
+  DrizzleForecastSubmissionStore,
   DrizzleFreeAccessStore,
   DrizzleInsightStateStore,
+  DrizzleSalesGoalStore,
   DrizzleAskAeraHistoryStore,
   MemoryForecastSnapshotStore,
+  MemoryForecastSubmissionStore,
   MemoryFreeAccessStore,
   MemoryInsightStateStore,
+  MemorySalesGoalStore,
   MemoryAskAeraHistoryStore,
   DrizzleOnboardingReader,
   DrizzleProfileDirectory,
@@ -80,6 +84,7 @@ import {
 } from './revenue-control-payments'
 import { recordValueEvent } from './value-events'
 import { registerTelegramExperience } from './telegram-experience'
+import { registerSalesRoutes } from './sales'
 import { registerTwoFactorRoutes, TwoFactorService } from './two-factor'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
 import {
@@ -288,6 +293,13 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     auth,
     store: runtime.store,
     ...(options.revenuePayments ? { payments: options.revenuePayments } : {}),
+  })
+  registerSalesRoutes(app, {
+    auth,
+    store: runtime.store,
+    goals: new MemorySalesGoalStore(),
+    submissions: new MemoryForecastSubmissionStore(),
+    now,
   })
   if (options.telegram) {
     const telegramStore = new MemoryTelegramStore()
@@ -551,6 +563,13 @@ export async function bootstrapProductionApi(
     auth,
     store: runtime.store,
     ...(revenuePayments ? { payments: revenuePayments } : {}),
+  })
+  registerSalesRoutes(app, {
+    auth,
+    store: runtime.store,
+    goals: new DrizzleSalesGoalStore(pg.db),
+    submissions: new DrizzleForecastSubmissionStore(pg.db),
+    now,
   })
 
   let stopTelegramNotifications: (() => void) | undefined

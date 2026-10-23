@@ -13,6 +13,7 @@ export const WORKSPACE_PERMISSIONS = [
   'analytics.read',
   'reports.read',
   'dashboard.layout.manage',
+  'goals.manage',
 ] as const
 export type WorkspacePermission = (typeof WORKSPACE_PERMISSIONS)[number]
 
@@ -30,6 +31,7 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'analytics.read',
     'reports.read',
     'dashboard.layout.manage',
+    'goals.manage',
   ],
   member: ['workspace.read', 'analytics.read', 'reports.read', 'dashboard.layout.manage'],
 }
