@@ -85,7 +85,12 @@ describe('automation API', () => {
             branches: [],
             elseActions: [
               { id: 'task', type: 'create_task', title: 'Call the lead' },
-              { id: 'mail', type: 'send_email', subject: 'Thanks' },
+              {
+                id: 'mail',
+                type: 'send_email',
+                subject: 'Thanks',
+                body: 'Thanks for contacting us.',
+              },
               { id: 'hook', type: 'webhook', url: 'https://hooks.example.com/aera' },
               { id: 'drop', type: 'delete_lead' },
               { id: 'deal', type: 'change_deal_stage', stage: 'won' },
