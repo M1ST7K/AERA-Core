@@ -22,6 +22,9 @@ export const WORKSPACE_PERMISSIONS = [
   'sales.write',
   'sales.send',
   'sales.manage',
+  'customerLifecycle.read',
+  'customerLifecycle.message',
+  'customerLifecycle.spend',
 ] as const
 export type WorkspacePermission = (typeof WORKSPACE_PERMISSIONS)[number]
 
@@ -48,6 +51,9 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'sales.write',
     'sales.send',
     'sales.manage',
+    'customerLifecycle.read',
+    'customerLifecycle.message',
+    'customerLifecycle.spend',
   ],
   member: [
     'workspace.read',
@@ -58,6 +64,7 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'sales.read',
     'sales.write',
     'sales.send',
+    'customerLifecycle.read',
   ],
 }
 

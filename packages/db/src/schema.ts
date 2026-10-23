@@ -844,6 +844,237 @@ export const nativeIdempotency = pgTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.key, t.route] })],
 )
 
+export const lifecycleSubjects = pgTable(
+  'lifecycle_subjects',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    displayName: text('display_name').notNull(),
+    attributes: jsonb('attributes').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [index('lifecycle_subjects_workspace_idx').on(t.workspaceId, t.updatedAt)],
+)
+
+export const lifecycleSegments = pgTable(
+  'lifecycle_segments',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    mode: text('mode').notNull(),
+    rules: jsonb('rules'),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    index('lifecycle_segments_workspace_idx').on(t.workspaceId, t.updatedAt),
+    check('lifecycle_segments_mode_check', sql`${t.mode} in ('static', 'dynamic')`),
+  ],
+)
+
+export const lifecycleSegmentMembers = pgTable(
+  'lifecycle_segment_members',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    segmentId: text('segment_id').notNull(),
+    subjectId: text('subject_id').notNull(),
+    ruleId: text('rule_id'),
+    evaluatedAt: tstz('evaluated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.segmentId, t.subjectId] })],
+)
+
+export const lifecycleResources = pgTable(
+  'lifecycle_resources',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    status: text('status').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+    formId: text('form_id'),
+    parentId: text('parent_id'),
+    variantKey: text('variant_key'),
+    goal: text('goal'),
+    budgetMinor: integer('budget_minor'),
+    currency: text('currency'),
+    channel: text('channel'),
+    skill: text('skill'),
+    capacity: integer('capacity'),
+    durationSeconds: integer('duration_seconds'),
+    body: text('body'),
+    tokens: jsonb('tokens'),
+    assets: jsonb('assets'),
+    periodStart: tstz('period_start'),
+    periodEnd: tstz('period_end'),
+    coverageBps: integer('coverage_bps'),
+    source: text('source'),
+    publishState: text('publish_state'),
+  },
+  (t) => [
+    index('lifecycle_resources_workspace_kind_idx').on(t.workspaceId, t.kind, t.updatedAt),
+    check(
+      'lifecycle_resources_money_check',
+      sql`(${t.budgetMinor} is null or ${t.budgetMinor} >= 0) and (${t.currency} is null or ${t.currency} ~ '^[A-Z]{3}$') and (${t.coverageBps} is null or (${t.coverageBps} >= 0 and ${t.coverageBps} <= 10000))`,
+    ),
+  ],
+)
+
+export const lifecycleEffects = pgTable(
+  'lifecycle_effects',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    resourceId: text('resource_id').notNull(),
+    action: text('action').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    status: text('status').notNull(),
+    confirmation: text('confirmation').notNull(),
+    actorId: text('actor_id').notNull(),
+    auditId: text('audit_id').notNull(),
+    providerEventId: text('provider_event_id'),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('lifecycle_effects_idempotency_idx').on(t.workspaceId, t.idempotencyKey),
+    index('lifecycle_effects_resource_idx').on(t.workspaceId, t.resourceId),
+    check(
+      'lifecycle_effects_status_check',
+      sql`${t.status} in ('queued', 'accepted', 'not_configured')`,
+    ),
+  ],
+)
+
+export const lifecycleProviderEvents = pgTable(
+  'lifecycle_provider_events',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    resourceId: text('resource_id').notNull(),
+    kind: text('kind').notNull(),
+    amountMinor: integer('amount_minor'),
+    currency: text('currency'),
+    occurredAt: tstz('occurred_at').notNull(),
+  },
+  (t) => [
+    index('lifecycle_provider_events_resource_idx').on(t.workspaceId, t.resourceId),
+    check(
+      'lifecycle_provider_events_kind_check',
+      sql`${t.kind} in ('acceptance', 'ad_spend', 'payment') and ((${t.kind} = 'acceptance' and ${t.amountMinor} is null) or (${t.kind} <> 'acceptance' and ${t.amountMinor} is not null and ${t.amountMinor} >= 0 and ${t.currency} ~ '^[A-Z]{3}$'))`,
+    ),
+  ],
+)
+
+export const lifecycleTickets = pgTable(
+  'lifecycle_tickets',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    subject: text('subject').notNull(),
+    status: text('status').notNull(),
+    channel: text('channel').notNull(),
+    customerId: text('customer_id').notNull(),
+    assigneeId: text('assignee_id'),
+    skill: text('skill'),
+    openedAt: tstz('opened_at').notNull(),
+    dueAt: tstz('due_at'),
+    closedAt: tstz('closed_at'),
+  },
+  (t) => [index('lifecycle_tickets_workspace_idx').on(t.workspaceId, t.openedAt)],
+)
+
+export const lifecycleTicketMessages = pgTable(
+  'lifecycle_ticket_messages',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    ticketId: text('ticket_id').notNull(),
+    channel: text('channel').notNull(),
+    body: text('body').notNull(),
+    at: tstz('at').notNull(),
+  },
+  (t) => [index('lifecycle_ticket_messages_ticket_idx').on(t.workspaceId, t.ticketId, t.at)],
+)
+
+export const lifecycleFeedback = pgTable(
+  'lifecycle_feedback',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    score: integer('score').notNull(),
+    ticketId: text('ticket_id'),
+    subjectId: text('subject_id'),
+    respondedAt: tstz('responded_at').notNull(),
+  },
+  (t) => [
+    index('lifecycle_feedback_workspace_idx').on(t.workspaceId, t.kind),
+    check(
+      'lifecycle_feedback_score_check',
+      sql`(${t.kind} = 'nps' and ${t.score} between 0 and 10) or (${t.kind} = 'csat' and ${t.score} between 1 and 5) or (${t.kind} = 'ces' and ${t.score} between 1 and 7)`,
+    ),
+  ],
+)
+
+export const lifecycleHealthFactors = pgTable(
+  'lifecycle_health_factors',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    subjectId: text('subject_id').notNull(),
+    factor: text('factor').notNull(),
+    evidence: text('evidence').notNull(),
+    weight: integer('weight').notNull(),
+    recordedAt: tstz('recorded_at').notNull(),
+  },
+  (t) => [
+    index('lifecycle_health_workspace_idx').on(t.workspaceId, t.subjectId),
+    check(
+      'lifecycle_health_evidence_check',
+      sql`char_length(${t.evidence}) > 0 and ${t.weight} between 0 and 100`,
+    ),
+  ],
+)
+
+export const lifecyclePortalGrants = pgTable(
+  'lifecycle_portal_grants',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    customerId: text('customer_id').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('lifecycle_portal_grants_token_idx').on(t.tokenHash),
+    index('lifecycle_portal_grants_workspace_idx').on(t.workspaceId, t.customerId),
+  ],
+)
+
+
 export const TENANT_TABLES = [
   oauthStateConsumptions,
   workspaceMemberships,
@@ -875,4 +1106,15 @@ export const TENANT_TABLES = [
   nativeSavedViews,
   nativeMerges,
   nativeIdempotency,
+  lifecycleSubjects,
+  lifecycleSegments,
+  lifecycleSegmentMembers,
+  lifecycleResources,
+  lifecycleEffects,
+  lifecycleProviderEvents,
+  lifecycleTickets,
+  lifecycleTicketMessages,
+  lifecycleFeedback,
+  lifecycleHealthFactors,
+  lifecyclePortalGrants,
 ] as const

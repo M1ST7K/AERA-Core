@@ -67,6 +67,8 @@ export const AUDIT_ACTIONS = [
   'sales_forecast_item_saved',
   'sales_forecast_committed',
   'sales_provider_event',
+  'lifecycle_changed',
+  'lifecycle_effect_queued',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 

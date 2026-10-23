@@ -79,6 +79,7 @@ import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
+import { registerCustomerLifecycleRoutes } from './customer-lifecycle'
 
 export const API_BUILD_VERSION = '0.1.0'
 
@@ -282,6 +283,7 @@ const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['*', /^\/analytics(\/.*)?$/],
   ['*', /^\/automation(\/.*)?$/],
   ['*', /^\/sales-operations$/],
+  ['*', /^\/customer-lifecycle(\/.*)?$/],
   ['GET', /^\/connections\/[^/]+$/],
   ['*', /^\/connections\/[^/]+\/(sync|recover|credentials|config|mapping|mapping\/preview)$/],
   [
@@ -1106,6 +1108,14 @@ export function createApp(options: ApiOptions) {
     now,
     isFrozen: async (workspaceId) => Boolean((await frozen(workspaceId))?.frozen),
     ...(options.salesMail ? { mail: options.salesMail } : {}),
+  })
+  registerCustomerLifecycleRoutes(app, {
+    store,
+    now,
+    access: async (c, permission) => {
+      const result = await access(c, permission)
+      return { repo: result.repo }
+    },
   })
 
   return app

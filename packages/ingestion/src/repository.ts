@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { createMemorySales } from './sales-memory'
+import {
+  emptyLifecycleMemory,
+  memoryLifecycle,
+  type CustomerLifecycleRepository,
+  type LifecycleMemory,
+} from './customer-lifecycle'
 import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
   assertBusinessSourceSlotAvailable,
@@ -202,6 +208,7 @@ export interface WorkspaceRepository {
 
   getDashboardLayout(userId: string, dashboardId: string): Promise<DashboardLayout | undefined>
   saveDashboardLayout(userId: string, layout: DashboardLayout): Promise<DashboardLayout>
+  readonly customerLifecycle: CustomerLifecycleRepository
 
   listConnections(): Promise<Connection[]>
   getConnection(connectionId: string): Promise<Connection | undefined>
@@ -317,6 +324,10 @@ export interface TenantStore {
   listWorkspaceIds(): Promise<string[]>
   /** Membership is resolved server-side; callers never pass a trusted workspace id alone. */
   forWorkspace(workspaceId: string): Promise<WorkspaceRepository>
+  /** Resolves a customer portal token without accepting a caller-supplied workspace id. */
+  findLifecyclePortal(
+    tokenHash: string,
+  ): Promise<{ workspaceId: string; customerId: string; expiresAt: string } | undefined>
 }
 
 type WorkspaceData = {
@@ -337,6 +348,7 @@ type WorkspaceData = {
   oauthStateConsumptions: Map<string, OAuthStateConsumption>
   analyticsViews: Map<string, AnalyticsView>
   analyticsAnnotations: Map<string, AnalyticsAnnotation>
+  lifecycle: LifecycleMemory
 }
 
 const clone = <T>(value: T): T => structuredClone(value)
@@ -392,6 +404,7 @@ export class MemoryTenantStore implements TenantStore {
       oauthStateConsumptions: new Map(),
       analyticsViews: new Map(),
       analyticsAnnotations: new Map(),
+      lifecycle: emptyLifecycleMemory(),
     })
   }
 
@@ -440,6 +453,14 @@ export class MemoryTenantStore implements TenantStore {
     return [...this.data.keys()].sort()
   }
 
+  async findLifecyclePortal(tokenHash: string) {
+    for (const [workspaceId, data] of this.data) {
+      const grant = data.lifecycle.portals.find((item) => item.tokenHash === tokenHash)
+      if (grant) return { workspaceId, customerId: grant.customerId, expiresAt: grant.expiresAt }
+    }
+    return undefined
+  }
+
   async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
     const d = this.data.get(workspaceId)
     if (!d) throw new Error('Workspace not found')
@@ -478,6 +499,7 @@ export class MemoryTenantStore implements TenantStore {
         d.dashboardLayouts.set(`${userId}:${layout.dashboardId}`, saved)
         return clone(saved)
       },
+      customerLifecycle: memoryLifecycle(d.lifecycle),
 
       listConnections: async () =>
         [...d.connections.values()].sort((a, b) => a.position - b.position).map(clone),
