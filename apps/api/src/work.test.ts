@@ -159,4 +159,54 @@ describe('work API', () => {
     })
     expect(other.status).toBe(404)
   })
+
+  it('projects an imported contact into the native CRM and finds its tasks by that id', async () => {
+    const csv = Buffer.from('email,name\nada@example.com,Ada\n', 'utf8').toString('base64')
+    const imported = await app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/imports`, {
+      method: 'POST',
+      headers: { ...headers(), 'idempotency-key': 'idempotency-key-crm1' },
+      body: JSON.stringify({
+        entityType: 'contact',
+        mode: 'entity',
+        format: 'csv',
+        fileName: 'people.csv',
+        mapping: { email: 'email', name: 'name' },
+        contentBase64: csv,
+      }),
+    })
+    expect(imported.status).toBe(201)
+    const job = (await imported.json()) as { nativeProjected: number }
+    expect(job.nativeProjected).toBe(1)
+    const listed = await app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/records/contacts`, {
+      headers: headers(),
+    })
+    expect(listed.status).toBe(200)
+    const contacts = (await listed.json()) as { items: Array<{ id: string; displayName: string }> }
+    expect(contacts.items).toEqual([expect.objectContaining({ displayName: 'Ada' })])
+    const contactId = contacts.items[0]?.id
+    expect(contactId).toBeTruthy()
+    const search = await app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/search?q=Ada&types=contact`,
+      { headers: headers() },
+    )
+    expect(search.status).toBe(200)
+    const hits = (await search.json()) as { groups: Array<{ items: Array<{ href: string }> }> }
+    expect(hits.groups[0]?.items[0]?.href).toBe(`/records/people/${contactId}`)
+    const task = await app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/tasks`, {
+      method: 'POST',
+      headers: { ...headers(), 'idempotency-key': 'idempotency-key-crm2' },
+      body: JSON.stringify({
+        title: 'Написать Ada',
+        type: 'todo',
+        associations: [{ entityType: 'contact', entityId: contactId }],
+      }),
+    })
+    expect(task.status).toBe(201)
+    const tasks = await app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/tasks?entityType=contact&entityId=${contactId}`,
+      { headers: headers() },
+    )
+    expect(tasks.status).toBe(200)
+    expect(((await tasks.json()) as { total: number }).total).toBe(1)
+  })
 })

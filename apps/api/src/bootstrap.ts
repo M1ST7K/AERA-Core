@@ -225,10 +225,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     options.loginAlertTransport ?? consoleLoginAlertTransport,
     options.localVerificationUrl ?? 'http://localhost:3000/verify-email',
   )
+  const nativeRecords = new MemoryNativeRecordsStore()
   const app = createApp({
     runtime,
     auth,
     now,
+    nativeRecords,
     onLogin: (event) => void loginAlerts.notify(event),
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     trackingSites: new Map([
@@ -261,7 +263,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       baseUrl: options.localVerificationUrl ?? 'http://localhost:3000',
     },
   })
-  registerNativeRecordRoutes(app, { auth, store, records: new MemoryNativeRecordsStore(), now })
+  registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
   registerPlatformRoutes(app, { auth, store, profiles, now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
@@ -499,10 +501,12 @@ export async function bootstrapProductionApi(
         config.email?.verifyUrl ?? 'https://aera-platform.ru/',
       )
     : undefined
+  const nativeRecords = new DrizzleNativeRecordsStore(pg.db)
   const app = createApp({
     runtime,
     auth,
     now,
+    nativeRecords,
     ...(loginAlerts ? { onLogin: (event) => void loginAlerts.notify(event) } : {}),
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     trackingSites: new Map(),
@@ -518,7 +522,7 @@ export async function bootstrapProductionApi(
   registerNativeRecordRoutes(app, {
     auth,
     store,
-    records: new DrizzleNativeRecordsStore(pg.db),
+    records: nativeRecords,
     now,
   })
   registerTeamRoutes(app, {

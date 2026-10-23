@@ -323,6 +323,13 @@ function stable(value: unknown, field: string): string {
   return value
 }
 
+/** A native CRM id and the imported work row that was projected onto it are the same record. */
+function sameRecord(state: WorkState, linkedId: string, entityId: string): boolean {
+  if (linkedId === entityId) return true
+  const record = state.records.find((item) => item.id === linkedId)
+  return record?.fields.nativeId === entityId
+}
+
 function linksFor(state: WorkState, type: string, id: string) {
   return state.links.filter((link) => link.fromType === type && link.fromId === id)
 }
@@ -409,7 +416,7 @@ export function filterTasks(state: WorkState, query: TaskQuery): WorkTask[] {
       const linked = linksFor(state, 'task', task.id).some(
         (link) =>
           (!query.entityType || link.toType === query.entityType) &&
-          (!query.entityId || link.toId === query.entityId),
+          (!query.entityId || sameRecord(state, link.toId, query.entityId)),
       )
       if (!linked) return false
     }
@@ -487,6 +494,8 @@ function activity(
 
 export class WorkEngine {
   readonly audits: AuditDraft[] = []
+  /** Contact, company and deal rows inserted by the current import. Catalog stays local. */
+  private imported: WorkRecord[] = []
 
   constructor(
     private state: WorkState,
@@ -675,7 +684,9 @@ export class WorkEngine {
       this.state.links
         .filter(
           (link) =>
-            link.fromType === 'note' && link.toType === entityType && link.toId === entityId,
+            link.fromType === 'note' &&
+            link.toType === entityType &&
+            sameRecord(this.state, link.toId, entityId),
         )
         .map((link) => link.fromId),
     )
@@ -760,14 +771,16 @@ export class WorkEngine {
       this.state.links
         .filter(
           (link) =>
-            link.fromType === 'activity' && link.toType === entityType && link.toId === entityId,
+            link.fromType === 'activity' &&
+            link.toType === entityType &&
+            sameRecord(this.state, link.toId, entityId),
         )
         .map((link) => link.fromId),
     )
     for (const link of this.state.links) {
       if (
         link.toType === entityType &&
-        link.toId === entityId &&
+        sameRecord(this.state, link.toId, entityId) &&
         (link.fromType === 'task' || link.fromType === 'note')
       ) {
         const related = this.state.links.filter(
@@ -894,7 +907,9 @@ export class WorkEngine {
       this.state.links
         .filter(
           (link) =>
-            link.fromType === 'attachment' && link.toType === entityType && link.toId === entityId,
+            link.fromType === 'attachment' &&
+            link.toType === entityType &&
+            sameRecord(this.state, link.toId, entityId),
         )
         .map((link) => link.fromId),
     )
@@ -955,12 +970,14 @@ export class WorkEngine {
           )
           .slice(0, 20)
           .map((record) => ({
-            id: record.id,
+            id: record.fields.nativeId || record.id,
             type: entityType,
             title:
               record.fields.name || record.fields.title || record.email || record.sku || record.id,
             subtitle: record.email ?? record.domain ?? record.sku,
-            href: `/work/records/${entityType}/${record.id}`,
+            href: record.fields.nativeId
+              ? `/records/${entityType === 'contact' ? 'people' : entityType === 'company' ? 'organizations' : 'deals'}/${record.fields.nativeId}`
+              : `/work/records/${entityType}/${record.id}`,
           })),
       })
     }
@@ -1017,6 +1034,7 @@ export class WorkEngine {
   }
 
   importRows(input: ImportInput) {
+    this.imported = []
     const issues: ImportIssue[] = []
     let accepted = 0
     let rejected = 0
@@ -1056,7 +1074,17 @@ export class WorkEngine {
         format: input.format,
       }),
     )
-    return { job, audit: this.audits.at(-1) ?? null }
+    return { job, created: this.imported, audit: this.audits.at(-1) ?? null }
+  }
+
+  /** Records the native CRM id on an imported work row so tasks and search share that record. */
+  rememberNative(workId: string, nativeId: string) {
+    const record = this.state.records.find((item) => item.id === workId)
+    if (!record || !nativeId) return null
+    record.fields = { ...record.fields, nativeId }
+    record.version += 1
+    record.updatedAt = this.ctx.now
+    return record
   }
 
   failedImport(input: {
@@ -1087,7 +1115,7 @@ export class WorkEngine {
         code: input.code,
       }),
     )
-    return { job, audit: this.audits.at(-1) ?? null }
+    return { job, created: [] as WorkRecord[], audit: this.audits.at(-1) ?? null }
   }
 
   getImport(id: string) {
@@ -1371,7 +1399,8 @@ export class WorkEngine {
       reject(rowNumber, match.field, 'DUPLICATE')
       return
     }
-    this.insertRecord(entityType, row)
+    const record = this.insertRecord(entityType, row)
+    if (entityType !== 'catalog') this.imported.push(record)
     accept()
   }
 
@@ -1418,7 +1447,9 @@ export class WorkEngine {
     }
     const contact =
       contactMatch.kind === 'one' ? contactMatch.record : this.insertRecord('contact', row)
+    if (contactMatch.kind !== 'one') this.imported.push(contact)
     const deal = this.insertRecord('deal', { ...row, title })
+    this.imported.push(deal)
     this.state.links.push({
       fromType: 'record',
       fromId: deal.id,

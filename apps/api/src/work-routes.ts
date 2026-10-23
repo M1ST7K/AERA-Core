@@ -1,9 +1,16 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   minimumRoleForPermission,
+  NativeRecordFailure,
   workspaceRoleHasPermission,
   WorkError,
+  type WorkGateway,
+  type NativeCommand,
+  type NativeCommandContext,
+  type NativeListQuery,
+  type NativeRecordsResult,
   type WorkEngine,
+  type WorkRecord,
   type ExportFormat,
   type RecordType,
   type TaskQuery,
@@ -18,10 +25,20 @@ import { bodyLimit } from 'hono/body-limit'
 import { HttpError, type Env } from './http'
 import { encodeTable, isLegacyXls, mapRows, parseCsv, parseXlsx } from './work-bytes'
 
+type NativeRecords = {
+  run(
+    workspaceId: string,
+    command: NativeCommand,
+    ctx: NativeCommandContext,
+  ): Promise<NativeRecordsResult>
+}
+
 type Deps = {
   store: TenantStore
   requireUser: (c: Context<Env>) => Promise<string>
   now: () => Date
+  /** When present, imported contacts, companies and deals are written into the native CRM. */
+  nativeRecords?: NativeRecords
 }
 
 const IDEM = /^[A-Za-z0-9_-]{16,80}$/
@@ -274,7 +291,17 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
       status: 201,
       body: runImport(engine, body, userId),
     }))
-    return c.json(outcome.body, outcome.status as 201)
+    const nativeProjected = deps.nativeRecords
+      ? await projectImported(
+          deps.nativeRecords,
+          c.req.param('workspaceId'),
+          userId,
+          repo,
+          outcome.body.created,
+          deps.now,
+        )
+      : 0
+    return c.json({ job: outcome.body.job, audit: outcome.body.audit, nativeProjected }, 201)
   })
 
   app.get('/workspaces/:workspaceId/imports/:jobId', async (c) => {
@@ -569,4 +596,164 @@ function runImport(engine: WorkEngine, body: Record<string, unknown>, actorId: s
     rows: mapRows(table, mapping),
     actorId,
   })
+}
+
+const EMPTY_LIST: NativeListQuery = {
+  limit: 20,
+  cursor: null,
+  sort: null,
+  q: '',
+  ownerId: null,
+  pipelineId: null,
+  stageId: null,
+  companyId: null,
+  contactId: null,
+  tag: null,
+  archived: null,
+  deleted: false,
+  viewId: null,
+}
+
+function nativeContext(actorId: string, now: () => Date, route: string): NativeCommandContext {
+  return {
+    now: now().toISOString(),
+    actorId,
+    origin: 'user',
+    confirmed: true,
+    correlationId: null,
+    idempotencyKey: null,
+    route,
+    bodyHash: route,
+    activeMemberIds: [],
+    allocateId: (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`,
+  }
+}
+
+async function projectImported(
+  records: NativeRecords,
+  workspaceId: string,
+  actorId: string,
+  repo: { work: () => WorkGateway },
+  created: readonly WorkRecord[],
+  now: () => Date,
+): Promise<number> {
+  if (created.length === 0) return 0
+  const pipeline = created.some((record) => record.entityType === 'deal')
+    ? await defaultPipeline(records, workspaceId, actorId, now)
+    : null
+  let projected = 0
+  for (const record of created) {
+    const live = await repo
+      .work()
+      .read((engine) => engine.snapshot().records.find((item) => item.id === record.id))
+    if (!live || live.fields.nativeId) {
+      if (live?.fields.nativeId) projected += 1
+      continue
+    }
+    const command = nativeCreate(record, pipeline)
+    if (!command) continue
+    try {
+      const result = await records.run(
+        workspaceId,
+        command,
+        nativeContext(actorId, now, `import:${record.id}`),
+      )
+      const nativeId = result.kind === 'entity' ? idOf(result.body) : null
+      if (!nativeId) continue
+      await repo.work().commit(null, (engine) => {
+        engine.rememberNative(record.id, nativeId)
+        return { status: 200, body: { nativeId } }
+      })
+      projected += 1
+    } catch (error) {
+      if (!(error instanceof NativeRecordFailure)) throw error
+    }
+  }
+  return projected
+}
+
+function idOf(body: unknown): string | null {
+  if (!body || typeof body !== 'object' || !('id' in body)) return null
+  const id = (body as { id?: unknown }).id
+  return typeof id === 'string' && id.length > 0 ? id : null
+}
+
+async function defaultPipeline(
+  records: NativeRecords,
+  workspaceId: string,
+  actorId: string,
+  now: () => Date,
+): Promise<{ id: string; stageId: string | null }> {
+  const listed = await records.run(
+    workspaceId,
+    { type: 'list', object: 'pipeline', query: EMPTY_LIST },
+    nativeContext(actorId, now, 'import:pipelines'),
+  )
+  if (listed.kind === 'list') {
+    const first = listed.body.items.find((item) => idOf(item))
+    const id = first ? idOf(first) : null
+    if (id && first && typeof first === 'object') {
+      const stages = (first as { stages?: unknown }).stages
+      const stageId = Array.isArray(stages) ? idOf(stages[0]) : null
+      return { id, stageId }
+    }
+  }
+  const created = await records.run(
+    workspaceId,
+    {
+      type: 'create',
+      object: 'pipeline',
+      body: { name: 'Основная', stages: [{ name: 'Новые' }] },
+    },
+    nativeContext(actorId, now, 'import:default-pipeline'),
+  )
+  const id = created.kind === 'entity' ? idOf(created.body) : null
+  if (!id) throw new NativeRecordFailure('validation', 'PIPELINE_REQUIRED', {})
+  const stages =
+    created.kind === 'entity' && created.body && typeof created.body === 'object'
+      ? (created.body as { stages?: unknown }).stages
+      : null
+  return { id, stageId: Array.isArray(stages) ? idOf(stages[0]) : null }
+}
+
+function nativeCreate(
+  record: WorkRecord,
+  pipeline: { id: string; stageId: string | null } | null,
+): Extract<NativeCommand, { type: 'create' }> | null {
+  if (record.entityType === 'contact') {
+    const displayName = record.fields.name || record.email
+    if (!displayName) return null
+    return {
+      type: 'create',
+      object: 'contact',
+      body: { displayName, ...(record.email ? { email: record.email } : {}) },
+    }
+  }
+  if (record.entityType === 'company') {
+    const name = record.fields.name || record.domain
+    if (!name) return null
+    return {
+      type: 'create',
+      object: 'company',
+      body: { name, ...(record.fields.name && record.domain ? { domain: record.domain } : {}) },
+    }
+  }
+  if (record.entityType === 'deal') {
+    if (!pipeline) return null
+    const name = record.fields.title || record.fields.name
+    if (!name) return null
+    const amountMinor = Number(record.fields.amountMinor)
+    const currency = record.fields.currency
+    return {
+      type: 'create',
+      object: 'deal',
+      body: {
+        name,
+        pipelineId: pipeline.id,
+        ...(pipeline.stageId ? { stageId: pipeline.stageId } : {}),
+        ...(Number.isInteger(amountMinor) && currency ? { amountMinor, currency } : {}),
+      },
+    }
+  }
+  return null
 }

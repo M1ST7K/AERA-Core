@@ -80,6 +80,7 @@ import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
 import { registerCustomerLifecycleRoutes } from './customer-lifecycle'
+import type { NativeRecordsStore } from '@aera/db'
 import { httpErrorFromWork, registerWorkRoutes } from './work-routes'
 import { WorkError } from '@aera/domain'
 
@@ -277,6 +278,11 @@ export type ApiOptions = {
    * reported as sent.
    */
   salesMail?: SalesMail
+  /**
+   * Native CRM store. Imported contacts, companies and deals are projected here so tasks,
+   * notes and search share one record with the records cabinet.
+   */
+  nativeRecords?: NativeRecordsStore
 }
 
 /** Workspace routes (after `/workspaces/:id`) that a frozen workspace may not use. */
@@ -994,7 +1000,12 @@ export function createApp(options: ApiOptions) {
     ...(oauthClients?.amocrm ? { amoOAuth: oauthClients.amocrm } : {}),
   }
 
-  registerWorkRoutes(app, { store, requireUser, now })
+  registerWorkRoutes(app, {
+    store,
+    requireUser,
+    now,
+    ...(options.nativeRecords ? { nativeRecords: options.nativeRecords } : {}),
+  })
 
   registerSourceRoutes(app, {
     runtime: options.runtime,
