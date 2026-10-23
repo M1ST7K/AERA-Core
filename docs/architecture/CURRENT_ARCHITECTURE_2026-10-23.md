@@ -1,19 +1,21 @@
 # Current AERA Core architecture — 2026-10-23
 
-Status: **current-main runtime map with explicit production skew**. This document supersedes `CURRENT_ARCHITECTURE_2026-10-11.md` for current engineering decisions; the older file remains a historical snapshot.
+Status: **current runtime/product map with production synchronization evidence**. This document supersedes `CURRENT_ARCHITECTURE_2026-10-11.md` for current engineering decisions; the older file remains a historical snapshot.
 
 ## Release identity
 
-- Canonical Core `main`: `9def2d9fa3dcf1a76844fc48461defe1d497a351`.
-- Production Core at the time of this document: `113b00347a829391724fd3cf51b7a3c5c2935eff`.
-- Website production already contains the Major 2–9 clients. Therefore the Core/Website release pair is **not production-synchronized yet**.
-- Do not call a Major 2–9 Website capability production-ready until Core production reports a compatible SHA and the combined smoke/contract matrix passes.
-
-Production truth is always the deployed health SHA plus database/smoke evidence, not branch position.
+- Reconciled Major 2–9 runtime feature head: `9def2d9fa3dcf1a76844fc48461defe1d497a351`.
+- Core production runtime: `11f7874b12b35799f70daeb17a42e6d66eafbfbe` (the reconciled runtime plus the first current-architecture docs merge).
+- Website production: `a7b4104f6e7f305f87668fad4763edc20056d6f7`.
+- Core and Website are now **release-synchronized at runtime/schema/route-wiring level**. The former `113b003…` ↔ Website release skew is closed.
+- A later Core `main` may be ahead of `11f7874…` by documentation-only commits. Production truth is the deployed health SHA plus database/smoke evidence, not branch position.
+- Authenticated business-path acceptance is still a separate gate; route presence and deployment health are not a substitute for a signed-in end-to-end acceptance run.
 
 ## Repository boundary
 
 Core is the only shared backend authority used by Website, Desktop, Mobile and Telegram. Client repositories remain independent and must not share UI/platform changes in one PR. A Core change may expose provider-neutral contracts; clients consume them separately.
+
+Desktop- or Mobile-specific UI must not be implemented in Core. Historical PRs that crossed this boundary are closed and retained only as reference.
 
 ## Runtime topology
 
@@ -21,7 +23,7 @@ Core is the only shared backend authority used by Website, Desktop, Mobile and T
 flowchart TB
   subgraph Clients[Independent clients]
     WEB[AERA Website\nNext.js + same-origin BFF]
-    DESK[AERA Desktop\nTauri + typed API client]
+    DESK[AERA Desktop\nseparate repository]
     MOBILE[AERA Mobile\nseparate repository]
     TG[Telegram Bot / Mini App]
   end
@@ -87,13 +89,13 @@ Canonical normalized data feeds deterministic analytics. Unknown values remain `
 
 ### Canonical CRM
 
-The current product writer for contacts, companies and deals is the `crm_*` family. The earlier `native_*` records remain historical storage and are not the product write path. Records/import flows write through the canonical CRM service/store, with versions, idempotency, tenancy and audit.
+The product writer for contacts, companies and deals is the `crm_*` family. The earlier `native_*` records remain historical storage and are not the product write path. Records/import flows write through the canonical CRM service/store, with versions, idempotency, tenancy and audit.
 
-The reconciliation head `9def2d9…` is the canonical choice; old alternative Major 3 PRs based on `113b003…` are superseded and must not be merged back.
+The reconciliation head `9def2d9…` is canonical. Old alternative Major 3/commerce/access PRs based on the previous production generation are superseded and closed.
 
 ### Work
 
-Work owns tasks, notes/activity, record-facing work state, saved views, import/export, duplicate handling and related workspace-scoped operations. It must reference the canonical CRM records rather than create a second CRM authority.
+Work owns tasks, notes/activity, record-facing work state, saved views, import/export, duplicate handling and related workspace-scoped operations. It references canonical CRM records instead of creating another CRM authority.
 
 ### Automation, forms and leads
 
@@ -111,7 +113,7 @@ Important boundary: queue/record state is not provider delivery. No UI may label
 
 Customer products, quotes, invoices, payment state, customer subscriptions, approvals, portal/acceptance, idempotency and commerce audit are a separate book from AERA billing.
 
-Current reconciliation writes customer commerce through the canonical commerce object/store path. Payment links may remain `provider_not_configured`; they are not a real acquiring success path until a provider is connected. E-sign is not implied by click-to-accept.
+Customer commerce writes through the reconciled commerce object/store path. Payment links may remain `provider_not_configured`; they are not a real acquiring success path until a provider is connected. Click-to-accept is not an e-sign vendor.
 
 ### Marketing and service lifecycle
 
@@ -129,47 +131,61 @@ Current limitations are explicit:
 - there is no theme designer;
 - permission sets do not grant `billing.manage`.
 
-## Migration line after production `113b003…`
+## Migration line deployed on 2026-10-23
 
-The current `main` adds migrations `0031` through `0043`. The new line is predominantly additive tables, indexes and constraints:
+The production rollout from `113b003…` to `11f7874…` applied migrations `0031` through `0043` using the canonical deploy path. This line added analytics explorer, historical/native records, automation, relational sales, customer lifecycle, platform phase 5, customer commerce, work records, canonical CRM, record access, service desk, CRM cabinet reconciliation state and reconciled commerce objects.
 
-- analytics explorer;
-- native/historical records;
-- automation;
-- relational sales;
-- customer lifecycle;
-- platform phase 5;
-- customer commerce;
-- work records;
-- canonical CRM foundation;
-- record access;
-- service desk;
-- CRM cabinet reconciliation state;
-- reconciled commerce objects.
+Production evidence after deploy:
 
-A production rollout across this range requires a verified database backup and restore path before migration. The canonical deploy script keeps an application rollback image, but schema changes are not automatically undone by a code rollback.
+- `drizzle.__drizzle_migrations` contains `44` rows;
+- API, worker and PostgreSQL containers are healthy;
+- public and loopback `/v1/health` report exact Core SHA `11f7874b12b35799f70daeb17a42e6d66eafbfbe`;
+- the expected `crm_*`, `commerce_*`, `automation_*`, `sales_*`, `service_*` and `work_*` table families exist;
+- `/srv/aera` is clean on `main` at the deployed SHA.
 
-## Known release blocker — Core deploy credential
+A verified pre-migration PostgreSQL custom-format recovery point is retained:
 
-As of 2026-10-23 the production checkout `/srv/aera` is clean at `113b003…`, but its Git remote is the old private HTTPS URL and the deploy account has no Core GitHub read credential. The Website deploy key is repository-scoped and correctly cannot read Core. Agent forwarding is also unavailable.
+- `/home/aera-deploy/backups/aera-before-major2-9-20261023T1930Z.dump`;
+- mode `0600`;
+- size `479183` bytes;
+- `pg_restore -l` verification passed;
+- SHA-256 `6b28239b665b259cea214e904acc7ea68da02c27ac8051d2df9ae8bd0f1b224c`.
 
-Do **not** weaken repository isolation or copy private source manually to bypass this. Provision a dedicated read-only Core deployment credential (deploy key or equivalent least-privilege GitHub App/machine credential), then fast-forward the clean checkout and use `infra/deploy/deploy.sh`.
+The deploy script retains the immediately previous application image as `aera-app:rollback-20261023T194751Z`. Schema rollback is not implied by application-image rollback; the database backup remains the migration recovery point.
 
-A pre-migration PostgreSQL custom-format backup was created and verified before the blocked rollout attempt:
+## Production deployment identity
 
-- `/home/aera-deploy/backups/aera-before-major2-9-20261023T1930Z.dump`
-- mode `0600`
-- SHA-256 `6b28239b665b259cea214e904acc7ea68da02c27ac8051d2df9ae8bd0f1b224c`
+Core production now uses its own repository-scoped read-only deploy key. The production remote is `git@github.com:M1ST7K/AERA-Core.git`; Website credentials are not reused. The private Core deployment key remains on the VPS and is not part of repository or Obsidian content.
 
-This backup is operational evidence, not a substitute for testing the candidate.
+This closes the former deploy-credential blocker without weakening Website/Core repository isolation.
+
+## Website ↔ Core route wiring evidence
+
+After the Core rollout, unauthenticated probes through the public Website BFF reached the deployed Core and returned the expected authorization boundary (`401`) for all new product contours rather than `404`/`503`:
+
+- Analytics;
+- Records/CRM;
+- Work;
+- Automation;
+- Sales Operations;
+- Customer Commerce / Revenue Operations;
+- Customer Lifecycle / Marketing;
+- Service;
+- Platform.
+
+Direct Core probes also confirm the actual Work route family (`/workspaces/:workspaceId/tasks`, not `/work/...`) and Platform route family (`/workspaces/:workspaceId/custom-objects`, not `/platform/...`) are registered and protected.
+
+This proves production route/transport compatibility. It does **not** prove signed-in business semantics, permissions, destructive flows or provider delivery.
 
 ## PR hygiene
 
-Alternative Claude PRs #173, #174, #175 and #177 were based on the older production generation and are superseded by the reconciled current `main`; they are closed and retained only as historical implementation/test evidence.
+The obsolete merge surface was removed on 2026-10-23:
 
-Older Blueprint/Signals/Investigations drafts are not automatically superseded by the current Majors. They must remain explicitly non-mergeable until intentionally rebased/re-scoped; do not merge an old stacked branch merely because CI is infrastructure-red.
+- alternative Major PRs #173, #174, #175 and #177 are closed;
+- Desktop-in-Core PRs #69 and #70 are closed as repository-boundary violations for future work;
+- stale stacked Stage 3B / Blueprint containers #64–#68, #71–#73 and #76 are closed as merge candidates.
 
-Desktop-specific draft work does not belong in Core going forward. Any future Desktop UI continuation must be recreated in the Aera-Desktop repository rather than merged from Core.
+Their branches/history may remain as reference, but any useful future Signals/Investigations or other work must start from current Core `main` and current authority/storage contracts rather than reviving an old stacked PR.
 
 ## CI and branch protection
 
@@ -177,16 +193,22 @@ Hosted CI still has the known zero-step runner-allocation failure pattern. A run
 
 `main` is currently not protected. After executable CI is restored, enable PR-only changes, required real checks and no force-push. Do not make a permanently red infrastructure check required before the runner problem is fixed.
 
-## Production acceptance required after synchronization
+## Production acceptance status
 
-After the Core deploy credential is provisioned and `main` is deployed, acceptance must verify the combined Website/Core release rather than only historical branch tests:
+Completed production-level checks:
 
-1. Core `/v1/health` reports the deployed exact SHA; API and worker are healthy.
-2. Database migrations complete once and the Core checkout stays clean.
-3. Existing auth/workspace/security/billing/source/Ask AERA/Revenue Control flows still pass.
-4. Analytics Explorer, Records, Work, Automation, Sales, Revenue Operations, Marketing, Service and Platform BFF/API routes are exercised against the deployed Core.
-5. Permission-denied, empty, partial, stale, unavailable, retry and destructive-confirmation states are checked.
-6. No queued provider action is presented as sent/paid/delivered without provider evidence.
-7. Website and Core production SHAs are recorded in their separate Obsidian projects.
+1. Core exact-SHA health is green; API and worker are healthy.
+2. Migrations completed and the Core checkout is clean.
+3. Website and Core are synchronized at runtime/schema/route-wiring level.
+4. Public Website BFF probes for Analytics, Records, Work, Automation, Sales, Revenue Operations, Marketing, Service and Platform reach Core and fail only at the expected unauthenticated boundary.
+5. Deployment and rollback/backup evidence are recorded.
 
-Until items 1–7 pass, the new Major 2–9 capability set is implemented in `main` but not fully production-accepted.
+Still required before calling every Major 2–9 business path fully production-accepted:
+
+- authenticated old-foundation regression: auth/workspace/security/billing/connections/Ask AERA/Revenue Control;
+- authenticated happy paths for Analytics Explorer, Records, Work, Automation, Sales, Revenue Operations, Marketing, Service and Platform;
+- permission/tenancy/error/empty/partial/stale/unavailable/retry/destructive-confirmation states against production data/session boundaries;
+- confirmation that UI never presents queued provider operations as sent/paid/delivered without provider evidence;
+- executable combined browser/visual regression once CI/browser infrastructure is available.
+
+Until those signed-in checks run, deployment compatibility is green but full business-path production acceptance remains intentionally partial.
