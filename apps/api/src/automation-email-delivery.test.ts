@@ -5,8 +5,21 @@ import { runAutomationEmailSweep } from './automation-email-delivery'
 
 const NOW = '2026-10-24T00:00:00.000Z'
 
-async function seeded(input: { email?: string | null; body?: string; outboxStatus?: 'pending' | 'retrying'; outboxUpdatedAt?: string } = {}) {
+type SeedInput = {
+  email?: string | null
+  body?: string
+  enabled?: boolean
+  outboxStatus?: 'pending' | 'retrying'
+  outboxUpdatedAt?: string
+}
+
+async function seeded(input: SeedInput = {}) {
   const repository = new MemoryAutomationRepository()
+  await repository.writeSettings({
+    workspaceId: 'ws_1',
+    enabled: input.enabled ?? true,
+    updatedAt: NOW,
+  })
   await repository.insertLead({
     id: 'lead_1',
     workspaceId: 'ws_1',
@@ -168,26 +181,44 @@ describe('automation email delivery', () => {
 
     const outbox = await repository.getOutbox('ws_1', 'out_1')
     expect(outbox?.status).toBe('failed')
-    expect(outbox?.payload).toContain('delivered')
+    expect(JSON.parse(outbox?.payload ?? '{}')).toEqual({ subject: 'Welcome', delivered: false })
     expect((await repository.getRun('ws_1', 'run_1'))?.failureReason).toBe(
       'AUTOMATION_EMAIL_PROVIDER_REJECTED',
     )
     expect(outbox?.attempts.at(-1)?.error).toContain('smtp rejected')
   })
 
-  it('reclaims only a stale retrying lease', async () => {
+  it('does not deliver while automation is disabled', async () => {
+    const repository = await seeded({ enabled: false })
+    const mail = vi.fn(async () => ({ acceptanceId: 'must-not-send' }))
+    await runAutomationEmailSweep({
+      repository,
+      listWorkspaceIds: async () => ['ws_1'],
+      mail,
+      now: () => new Date('2026-10-24T00:01:00.000Z'),
+    })
+
+    expect(mail).not.toHaveBeenCalled()
+    expect((await repository.getOutbox('ws_1', 'out_1'))?.status).toBe('pending')
+  })
+
+  it('marks a stale in-flight delivery uncertain instead of automatically sending twice', async () => {
     const stale = await seeded({
       outboxStatus: 'retrying',
       outboxUpdatedAt: '2026-10-23T23:50:00.000Z',
     })
-    const staleMail = vi.fn(async () => ({ acceptanceId: 'provider_2' }))
+    const staleMail = vi.fn(async () => ({ acceptanceId: 'must-not-send-twice' }))
     await runAutomationEmailSweep({
       repository: stale,
       listWorkspaceIds: async () => ['ws_1'],
       mail: staleMail,
       now: () => new Date('2026-10-24T00:01:00.000Z'),
     })
-    expect(staleMail).toHaveBeenCalledTimes(1)
+    expect(staleMail).not.toHaveBeenCalled()
+    expect((await stale.getOutbox('ws_1', 'out_1'))?.status).toBe('failed')
+    expect((await stale.getRun('ws_1', 'run_1'))?.failureReason).toBe(
+      'AUTOMATION_EMAIL_DELIVERY_UNCERTAIN',
+    )
 
     const fresh = await seeded({
       outboxStatus: 'retrying',
