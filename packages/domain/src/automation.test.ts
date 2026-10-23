@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { isPublicHttpsUrl, leadDedupKey, parseWorkflowDefinition, planWorkflow } from './automation'
+import {
+  formInstall,
+  isPublicHttpsUrl,
+  leadDedupKey,
+  parseWorkflowDefinition,
+  planWorkflow,
+} from './automation'
 
 const definition = {
   version: 1,
@@ -57,5 +63,19 @@ describe('automation planning', () => {
     expect(isPublicHttpsUrl('http://hooks.example.com/aera')).toBe(false)
     expect(isPublicHttpsUrl('https://127.0.0.1/hook')).toBe(false)
     expect(isPublicHttpsUrl('https://user:secret@hooks.example.com/a')).toBe(false)
+  })
+
+  it('builds an install snippet that posts to the public form and hides the workspace', () => {
+    const install = formInstall('https://api.example.com', 'publicform1')
+    expect(install).toEqual({
+      publicUrl: 'https://api.example.com/v1/public/forms/publicform1',
+      embedSnippet: expect.stringContaining(
+        'fetch("https://api.example.com/v1/public/forms/publicform1/submissions"',
+      ),
+    })
+    expect(install?.embedSnippet).toContain('consent:true')
+    expect(install?.embedSnippet).not.toMatch(/workspace|ws_/)
+    expect(formInstall('https://api.example.com/v1', 'publicform1')).toBeNull()
+    expect(formInstall('https://api.example.com', 'short')).toBeNull()
   })
 })

@@ -913,6 +913,37 @@ export function findAction(
   return definition.elseActions.find((action) => action.id === actionId) ?? null
 }
 
+const INSTALL_ORIGIN = /^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?$/
+const INSTALL_PUBLIC_ID = /^[A-Za-z0-9_-]{8,80}$/
+
+/** Public install target. The snippet posts JSON to the existing public submit route. */
+export function formInstall(
+  apiOrigin: string,
+  publicId: string,
+): { publicUrl: string; embedSnippet: string } | null {
+  if (!INSTALL_ORIGIN.test(apiOrigin) || !INSTALL_PUBLIC_ID.test(publicId)) return null
+  const publicUrl = `${apiOrigin}/v1/public/forms/${publicId}`
+  const submitUrl = `${publicUrl}/submissions`
+  const embedSnippet = [
+    `<form data-aera-form="${publicId}">`,
+    '<label>Email <input name="email" type="email" required></label>',
+    '<button type="submit">Send</button>',
+    '</form>',
+    '<script>',
+    '(function(){',
+    `var form=document.querySelector('[data-aera-form="${publicId}"]');`,
+    'if(!form)return;',
+    "form.addEventListener('submit',function(event){",
+    'event.preventDefault();',
+    "var email=new FormData(form).get('email');",
+    `fetch(${JSON.stringify(submitUrl)},{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({consent:true,values:{email:email},attribution:{source:'embed',medium:'form'}})});`,
+    '});',
+    '})();',
+    '</script>',
+  ].join('')
+  return { publicUrl, embedSnippet }
+}
+
 export function delayResumeAt(action: DelayAction, now: Date): string {
   if (action.mode === 'for') return new Date(now.getTime() + action.minutes * 60_000).toISOString()
   if (action.mode === 'until') return action.until

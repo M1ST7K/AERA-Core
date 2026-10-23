@@ -157,8 +157,13 @@ describe('automation API', () => {
       publicId: string
       id: string
       persistedMap: string
+      publicUrl: string
+      embedSnippet: string
     }
     expect(form.persistedMap).toBe('lead')
+    expect(form.publicUrl).toBe(`http://localhost/v1/public/forms/${form.publicId}`)
+    expect(form.embedSnippet).toContain(`${form.publicUrl}/submissions`)
+    expect(form.embedSnippet).not.toMatch(/workspace|ws_demo/)
 
     const publicForm = await ctx.app.request(`/v1/public/forms/${form.publicId}`)
     const publicBody = await publicForm.json()
@@ -213,6 +218,18 @@ describe('automation API', () => {
     })
     expect(duplicate.status).toBe(201)
     expect(((await duplicate.json()) as { duplicate: boolean }).duplicate).toBe(true)
+
+    const installed = await ctx.app.request(`${form.publicUrl}/submissions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        consent: true,
+        values: { email: 'lead@example.com' },
+        attribution: { source: 'embed', medium: 'form' },
+      }),
+    })
+    expect(installed.status).toBe(201)
+    expect(((await installed.json()) as { duplicate: boolean }).duplicate).toBe(true)
 
     const counts = await ctx.app.request(
       `/v1/workspaces/${DEMO_WORKSPACE_ID}/automation/leads/counts`,

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import { AutomationError, pageQuery, type AutomationAudit, type AutomationService } from '@aera/db'
-import { workspaceRoleHasPermission, type WorkspacePermission } from '@aera/domain'
+import { formInstall, workspaceRoleHasPermission, type WorkspacePermission } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { cors } from 'hono/cors'
@@ -104,18 +104,29 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     return result
   }
 
+  const presentForm = (origin: string, body: unknown): unknown => {
+    if (!body || typeof body !== 'object') return body
+    const value = body as { items?: unknown; publicId?: unknown }
+    if (Array.isArray(value.items))
+      return { ...value, items: value.items.map((item) => presentForm(origin, item)) }
+    if (typeof value.publicId !== 'string') return body
+    const install = formInstall(origin, value.publicId)
+    return install ? { ...value, ...install } : body
+  }
+
   const run = async (
     c: Context<Env>,
     permission: WorkspacePermission,
     fn: (
       actorId: string,
     ) => Promise<{ status: number; body: unknown; audits: AutomationAudit[]; workspaceId: string }>,
+    present?: (body: unknown) => unknown,
   ) => {
     const gate = await access(c, permission)
     try {
       const result = await fn(gate.actorId)
       const saved = await finish(result.workspaceId, gate.actorId, result)
-      return c.json(saved.body, saved.status as 200 | 201 | 409)
+      return c.json(present ? present(saved.body) : saved.body, saved.status as 200 | 201 | 409)
     } catch (error) {
       if (error instanceof AutomationError) {
         if (error.workspaceId && error.audits.length > 0)
@@ -397,34 +408,49 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
   )
 
   app.get('/workspaces/:workspaceId/automation/forms', (c) =>
-    run(c, 'workspace.read', () => {
-      const sort = c.req.query('sort') === 'name' ? 'name' : 'createdAt'
-      return deps.service.listForms(c.req.param('workspaceId'), { ...list(c), sort })
-    }),
+    run(
+      c,
+      'workspace.read',
+      () => {
+        const sort = c.req.query('sort') === 'name' ? 'name' : 'createdAt'
+        return deps.service.listForms(c.req.param('workspaceId'), { ...list(c), sort })
+      },
+      (body) => presentForm(new URL(c.req.url).origin, body),
+    ),
   )
   app.post('/workspaces/:workspaceId/automation/forms', (c) =>
-    run(c, 'workspace.update', async () => {
-      const body = await jsonObject(c)
-      return deps.service.saveForm(
-        c.req.param('workspaceId'),
-        { enabled: body['enabled'] !== false, definition: body['definition'] ?? body },
-        idempotency(c, body),
-      )
-    }),
+    run(
+      c,
+      'workspace.update',
+      async () => {
+        const body = await jsonObject(c)
+        return deps.service.saveForm(
+          c.req.param('workspaceId'),
+          { enabled: body['enabled'] !== false, definition: body['definition'] ?? body },
+          idempotency(c, body),
+        )
+      },
+      (body) => presentForm(new URL(c.req.url).origin, body),
+    ),
   )
   app.put('/workspaces/:workspaceId/automation/forms/:formId', (c) =>
-    run(c, 'workspace.update', async () => {
-      const body = await jsonObject(c)
-      return deps.service.saveForm(
-        c.req.param('workspaceId'),
-        {
-          id: c.req.param('formId'),
-          enabled: body['enabled'] !== false,
-          definition: body['definition'] ?? body,
-        },
-        idempotency(c, body),
-      )
-    }),
+    run(
+      c,
+      'workspace.update',
+      async () => {
+        const body = await jsonObject(c)
+        return deps.service.saveForm(
+          c.req.param('workspaceId'),
+          {
+            id: c.req.param('formId'),
+            enabled: body['enabled'] !== false,
+            definition: body['definition'] ?? body,
+          },
+          idempotency(c, body),
+        )
+      },
+      (body) => presentForm(new URL(c.req.url).origin, body),
+    ),
   )
   app.get('/workspaces/:workspaceId/automation/forms/:formId/submissions', (c) =>
     run(c, 'workspace.read', () =>
