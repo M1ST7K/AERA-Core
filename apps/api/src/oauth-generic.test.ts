@@ -7,6 +7,8 @@ import {
   oauthCallbackValues,
   oauthTokenResponseValues,
   oauthTokensFromPresetResponse,
+  oauthPkceVerifier,
+  oauthPkceChallenge,
 } from './oauth-generic'
 
 const client: OAuthClientConfig = {
@@ -39,6 +41,19 @@ const oauth: OAuthPresetConfig = {
 }
 
 describe('generic OAuth provider variations', () => {
+  it('uses S256 and keeps a per-state verifier derivable only with the server key', () => {
+    expect(oauthPkceChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk')).toBe(
+      'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+    )
+    const verifier = oauthPkceVerifier('signed-state-with-random-nonce', 'server-key')
+    expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(oauthPkceVerifier('signed-state-with-random-nonce', 'server-key')).toBe(verifier)
+    expect(oauthPkceVerifier('different-state', 'server-key')).not.toBe(verifier)
+    expect(oauthPkceVerifier('signed-state-with-random-nonce', 'different-key')).not.toBe(verifier)
+    expect(
+      buildAuthorizationCodeRequest(client, undefined, 'code', verifier).params['code_verifier'],
+    ).toBe(verifier)
+  })
   it('uses provider-specific callback fields without exposing them as customer values', () => {
     expect(oauthCallbackCodeParam(oauth)).toBe('auth_code')
     expect(oauthCallbackValues(oauth, { realmId: '934145738291' })).toEqual({

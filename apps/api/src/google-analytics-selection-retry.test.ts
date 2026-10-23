@@ -129,10 +129,11 @@ it('reuses the same selection grant after a transient pre-commit GA4 probe failu
   const selected = (await retrySelection.json()) as GoogleAnalyticsSelectedDto
   expect(selected.workspaceId).toBe(workspace.id)
   expect(selected.source.displayName).toBe('GA4 · AERA Website · 111')
-  expect(dataApiAttempts).toBe(2)
+  // Retry validates both purchase and traffic resources after the first failed purchase probe.
+  expect(dataApiAttempts).toBe(3)
 
   await api.syncIdle()
-  expect(dataApiAttempts).toBeGreaterThan(2)
+  expect(dataApiAttempts).toBeGreaterThan(3)
 
   const thirdSelection = await api.app.request('/v1/sources/oauth/google-analytics/select', {
     method: 'POST',

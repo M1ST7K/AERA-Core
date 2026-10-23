@@ -166,6 +166,29 @@ export type StoredConnectorCredential = {
  * All tenant data access goes through a repository bound to one workspace (blueprint §57).
  * There is deliberately no API that accepts a workspace id per call.
  */
+export type OAuthStateConsumption = {
+  nonceHash: string
+  userId: string
+  provider: string
+  expiresAt: string
+  consumedAt: string
+}
+
+/** Reject malformed/expired claims before either store writes anything. */
+export function validOAuthStateConsumption(input: OAuthStateConsumption): boolean {
+  const expires = Date.parse(input.expiresAt)
+  const consumed = Date.parse(input.consumedAt)
+  return (
+    /^[a-f0-9]{64}$/.test(input.nonceHash) &&
+    /^[a-z0-9][a-z0-9_-]{0,47}$/.test(input.provider) &&
+    input.userId.length > 0 &&
+    input.userId.length <= 128 &&
+    Number.isFinite(expires) &&
+    Number.isFinite(consumed) &&
+    expires > consumed
+  )
+}
+
 export interface WorkspaceRepository {
   readonly workspaceId: string
   getWorkspace(): Promise<Workspace>
@@ -195,6 +218,8 @@ export interface WorkspaceRepository {
   getCredential(connectionId: string): Promise<StoredConnectorCredential | undefined>
   saveCredential(credential: StoredConnectorCredential): Promise<void>
   deleteCredential(connectionId: string): Promise<void>
+  /** Atomic, durable one-time OAuth callback acceptance in this workspace. No token is stored. */
+  consumeOAuthState(input: OAuthStateConsumption): Promise<boolean>
 
   getMapping(connectionId: string): Promise<MappingProfile | undefined>
   listMappingVersions(connectionId: string): Promise<MappingProfile[]>
@@ -277,6 +302,7 @@ type WorkspaceData = {
   jobs: SyncJob[]
   cursors: Map<string, string | null>
   dashboardLayouts: Map<string, DashboardLayout>
+  oauthStateConsumptions: Map<string, OAuthStateConsumption>
 }
 
 const clone = <T>(value: T): T => structuredClone(value)
@@ -316,6 +342,7 @@ export class MemoryTenantStore implements TenantStore {
       jobs: [],
       cursors: new Map(),
       dashboardLayouts: new Map(),
+      oauthStateConsumptions: new Map(),
     })
   }
 
@@ -479,6 +506,15 @@ export class MemoryTenantStore implements TenantStore {
       },
       deleteCredential: async (connectionId) => {
         d.credentials.delete(connectionId)
+      },
+      consumeOAuthState: async (input) => {
+        if (!validOAuthStateConsumption(input)) return false
+        for (const [key, value] of d.oauthStateConsumptions)
+          if (Date.parse(value.expiresAt) <= Date.parse(input.consumedAt))
+            d.oauthStateConsumptions.delete(key)
+        if (d.oauthStateConsumptions.has(input.nonceHash)) return false
+        d.oauthStateConsumptions.set(input.nonceHash, clone(input))
+        return true
       },
 
       getMapping: async (connectionId) => {

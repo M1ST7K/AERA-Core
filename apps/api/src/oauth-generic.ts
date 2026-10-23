@@ -1,3 +1,4 @@
+import { createHash, createHmac } from 'node:crypto'
 import type { OAuthPresetConfig } from '@aera/connector-presets'
 import { readPath, scalarString } from '@aera/connector-rest'
 import {
@@ -14,6 +15,23 @@ const MAX_SCOPE = 2_048
 // eslint-disable-next-line no-control-regex
 const UNSAFE_CONTEXT = /[\u0000-\u001f\u007f]/
 const SCOPE_PLACEHOLDER = /\{\{([a-z][A-Za-z0-9_]{0,63})\}\}/g
+
+/**
+ * A per-consent 256-bit pseudorandom verifier, derivable only by the server. Domain separation
+ * keeps it independent from the public state MAC; neither state nor database contains the verifier.
+ * The random nonce in the signed state makes every authorization independent. This remains usable
+ * after an API restart without adding plaintext temporary secrets to the state or database.
+ */
+export function oauthPkceVerifier(stateToken: string, secret: string): string {
+  return createHmac('sha256', secret)
+    .update('AERA-OAUTH-PKCE-V1\0')
+    .update(stateToken)
+    .digest('base64url')
+}
+
+export function oauthPkceChallenge(verifier: string): string {
+  return createHash('sha256').update(verifier).digest('base64url')
+}
 
 function checkedContext(value: unknown, label: string): string {
   const string = scalarString(value)
@@ -139,9 +157,11 @@ export function buildAuthorizationCodeRequest(
   client: OAuthClientConfig,
   oauth: OAuthPresetConfig | undefined,
   code: string,
+  pkceVerifier?: string,
 ): { params: Record<string, string>; headers: Record<string, string> } {
   const spec = oauth?.tokenRequest
   const params: Record<string, string> = { [spec?.codeParam ?? 'code']: code }
+  if (pkceVerifier) params['code_verifier'] = pkceVerifier
   if (spec?.grantTypeParam !== false)
     params[spec?.grantTypeParam ?? 'grant_type'] = 'authorization_code'
   if (spec?.redirectUriParam !== false)
