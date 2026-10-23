@@ -25,6 +25,9 @@ export const WORKSPACE_PERMISSIONS = [
   'customerLifecycle.read',
   'customerLifecycle.message',
   'customerLifecycle.spend',
+  /** The workspace's own customer documents. Distinct from `billing.manage` (AERA SaaS plan). */
+  'commerce.read',
+  'commerce.manage',
 ] as const
 export type WorkspacePermission = (typeof WORKSPACE_PERMISSIONS)[number]
 
@@ -54,6 +57,8 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'customerLifecycle.read',
     'customerLifecycle.message',
     'customerLifecycle.spend',
+    'commerce.read',
+    'commerce.manage',
   ],
   member: [
     'workspace.read',
@@ -65,6 +70,7 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'sales.write',
     'sales.send',
     'customerLifecycle.read',
+    'commerce.read',
   ],
 }
 

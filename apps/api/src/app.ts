@@ -284,6 +284,7 @@ const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['*', /^\/automation(\/.*)?$/],
   ['*', /^\/sales-operations$/],
   ['*', /^\/customer-lifecycle(\/.*)?$/],
+  ['*', /^\/commerce(\/.*)?$/],
   ['GET', /^\/connections\/[^/]+$/],
   ['*', /^\/connections\/[^/]+\/(sync|recover|credentials|config|mapping|mapping\/preview)$/],
   [

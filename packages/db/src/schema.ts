@@ -1400,6 +1400,249 @@ export const contentEntries = pgTable(
 )
 
 
+export const commerceCatalogFields = pgTable(
+  'commerce_catalog_fields',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    fieldKey: text('field_key').notNull(),
+    label: text('label').notNull(),
+    valueType: text('value_type').notNull(),
+    required: boolean('required').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('commerce_catalog_fields_key_uq').on(t.workspaceId, t.fieldKey)],
+)
+
+export const commerceProducts = pgTable(
+  'commerce_products',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    sku: text('sku'),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text('currency').notNull(),
+    active: boolean('active').notNull(),
+    customFields: jsonb('custom_fields').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    index('commerce_products_workspace_idx').on(t.workspaceId, t.createdAt),
+    check('commerce_products_amount_nonneg', sql`${t.amountMinor} >= 0`),
+  ],
+)
+
+export const commerceLineItems = pgTable(
+  'commerce_line_items',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    ownerType: text('owner_type').notNull(),
+    ownerId: text('owner_id').notNull(),
+    productId: text('product_id'),
+    description: text('description').notNull(),
+    quantity: integer('quantity').notNull(),
+    unitAmountMinor: integer('unit_amount_minor').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text('currency').notNull(),
+    position: integer('position').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    index('commerce_line_items_owner_idx').on(t.workspaceId, t.ownerType, t.ownerId),
+    check('commerce_line_items_quantity_pos', sql`${t.quantity} >= 1`),
+    check('commerce_line_items_amount_nonneg', sql`${t.amountMinor} >= 0`),
+  ],
+)
+
+export const commerceQuotes = pgTable(
+  'commerce_quotes',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    status: text('status').notNull(),
+    customerRefType: text('customer_ref_type'),
+    customerRefId: text('customer_ref_id'),
+    dealRefType: text('deal_ref_type'),
+    dealRefId: text('deal_ref_id'),
+    customerName: text('customer_name'),
+    customerEmail: text('customer_email'),
+    currency: text('currency').notNull(),
+    expectedAmountMinor: integer('expected_amount_minor'),
+    decisionNote: text('decision_note'),
+    decidedBy: text('decided_by'),
+    decidedAt: tstz('decided_at'),
+    acceptanceActor: text('acceptance_actor'),
+    acceptanceAt: tstz('acceptance_at'),
+    acceptanceDocumentHash: text('acceptance_document_hash'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    index('commerce_quotes_workspace_idx').on(t.workspaceId, t.createdAt),
+    check(
+      'commerce_quotes_expected_nonneg',
+      sql`${t.expectedAmountMinor} is null or ${t.expectedAmountMinor} >= 0`,
+    ),
+  ],
+)
+
+export const commerceInvoices = pgTable(
+  'commerce_invoices',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    quoteId: text('quote_id'),
+    status: text('status').notNull(),
+    customerRefType: text('customer_ref_type'),
+    customerRefId: text('customer_ref_id'),
+    customerName: text('customer_name'),
+    customerEmail: text('customer_email'),
+    currency: text('currency').notNull(),
+    amountMinor: integer('amount_minor'),
+    issuedAt: tstz('issued_at'),
+    dueAt: tstz('due_at'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [index('commerce_invoices_workspace_idx').on(t.workspaceId, t.createdAt)],
+)
+
+export const commercePayments = pgTable(
+  'commerce_payments',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    invoiceId: text('invoice_id'),
+    state: text('state').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text('currency').notNull(),
+    origin: text('origin').notNull(),
+    manual: boolean('manual').notNull(),
+    providerEventId: text('provider_event_id'),
+    revenueType: text('revenue_type'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    index('commerce_payments_workspace_idx').on(t.workspaceId, t.createdAt),
+    check('commerce_payments_amount_pos', sql`${t.amountMinor} >= 1`),
+  ],
+)
+
+export const commerceSubscriptions = pgTable(
+  'commerce_subscriptions',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    subject: text('subject').notNull(),
+    customerRefType: text('customer_ref_type'),
+    customerRefId: text('customer_ref_id'),
+    customerName: text('customer_name'),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text('currency').notNull(),
+    interval: text('interval').notNull(),
+    status: text('status').notNull(),
+    periodStart: tstz('period_start').notNull(),
+    periodEnd: tstz('period_end').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    index('commerce_subscriptions_workspace_idx').on(t.workspaceId, t.createdAt),
+    check('commerce_subscriptions_subject_customer', sql`${t.subject} = 'customer'`),
+  ],
+)
+
+export const commercePaymentLinks = pgTable(
+  'commerce_payment_links',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    invoiceId: text('invoice_id').notNull(),
+    status: text('status').notNull(),
+    providerConfigured: boolean('provider_configured').notNull(),
+    amountMinor: integer('amount_minor'),
+    currency: text('currency').notNull(),
+    paymentId: text('payment_id'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    index('commerce_payment_links_workspace_idx').on(t.workspaceId, t.createdAt),
+    check('commerce_payment_links_provider_off', sql`${t.providerConfigured} = false`),
+  ],
+)
+
+export const commerceBuyerTokens = pgTable(
+  'commerce_buyer_tokens',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull(),
+    customerRefType: text('customer_ref_type').notNull(),
+    customerRefId: text('customer_ref_id').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    revokedAt: tstz('revoked_at'),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [uniqueIndex('commerce_buyer_tokens_hash_uq').on(t.tokenHash)],
+)
+
+export const commerceProviderEvents = pgTable(
+  'commerce_provider_events',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    paymentId: text('payment_id').notNull(),
+    externalEventId: text('external_event_id').notNull(),
+    outcome: text('outcome').notNull(),
+    receivedAt: tstz('received_at').notNull(),
+  },
+  (t) => [uniqueIndex('commerce_provider_events_uq').on(t.workspaceId, t.externalEventId)],
+)
+
+export const commerceIdempotency = pgTable(
+  'commerce_idempotency',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    scope: text('scope').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    requestHash: text('request_hash').notNull(),
+    statusCode: integer('status_code').notNull(),
+    response: jsonb('response').notNull(),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.scope, t.idempotencyKey] })],
+)
+
+
 export const TENANT_TABLES = [
   oauthStateConsumptions,
   workspaceMemberships,
@@ -1459,4 +1702,15 @@ export const TENANT_TABLES = [
   automationSteps,
   platformAutomationOutbox,
   contentEntries,
+  commerceCatalogFields,
+  commerceProducts,
+  commerceLineItems,
+  commerceQuotes,
+  commerceInvoices,
+  commercePayments,
+  commerceSubscriptions,
+  commercePaymentLinks,
+  commerceBuyerTokens,
+  commerceProviderEvents,
+  commerceIdempotency,
 ] as const

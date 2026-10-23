@@ -38,6 +38,7 @@ export * from './free-access-store'
 export * from './insight-store'
 export * from './ask-aera-history-store'
 export * from './native-records-store'
+export * from './commerce-store'
 export const schema = {
   ...coreSchema,
   ...salesSchema,

@@ -77,6 +77,7 @@ export const AUDIT_ACTIONS = [
   'platform_content_changed',
   'platform_sso_changed',
   'platform_assertion_verified',
+  'customer_commerce_changed',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 

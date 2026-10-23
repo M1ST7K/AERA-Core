@@ -20,6 +20,8 @@ import {
   DrizzleFreeAccessStore,
   DrizzleInsightStateStore,
   DrizzleAskAeraHistoryStore,
+  DrizzleCommerceStore,
+  MemoryCommerceStore,
   MemoryForecastSnapshotStore,
   MemoryFreeAccessStore,
   MemoryInsightStateStore,
@@ -61,6 +63,7 @@ import { registerAutomationRoutes } from './automation'
 import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
+import { registerCommerceRoutes } from './commerce-routes'
 import { CloudPaymentsClient, type CloudPaymentsConfig } from './cloudpayments'
 import {
   ConsoleVerificationMailer,
@@ -322,6 +325,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     ...(options.billing ? { billing: options.billing } : {}),
     ...(options.billingLifecycle ? { lifecycle: options.billingLifecycle } : {}),
+  })
+  registerCommerceRoutes(app, {
+    auth,
+    store: runtime.store,
+    commerce: new MemoryCommerceStore(),
+    now,
   })
   registerRevenueControlPaymentRoutes(app, {
     auth,
@@ -607,6 +616,12 @@ export async function bootstrapProductionApi(
     allowLegacyCheckout: false,
     now,
     ...(historicalBilling ? { billing: historicalBilling } : {}),
+  })
+  registerCommerceRoutes(app, {
+    auth,
+    store: runtime.store,
+    commerce: new DrizzleCommerceStore(pg.db),
+    now,
   })
   registerRevenueControlPaymentRoutes(app, {
     auth,

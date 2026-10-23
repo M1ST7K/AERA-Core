@@ -260,6 +260,13 @@
       "when": 1792826400000,
       "tag": "0036_platform_phase5",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1792830000000,
+      "tag": "0037_customer_commerce",
+      "breakpoints": true
     }
   ]
 }
