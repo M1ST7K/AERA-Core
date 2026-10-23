@@ -106,6 +106,7 @@ import {
   RevenueControlPaymentService,
 } from './revenue-control-payments'
 import { recordValueEvent } from './value-events'
+import { createSalesMail } from './sales-mail'
 import { registerTelegramExperience } from './telegram-experience'
 import { registerTwoFactorRoutes, TwoFactorService } from './two-factor'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
@@ -526,6 +527,7 @@ export async function bootstrapProductionApi(
   const crm = new DrizzleCrmStore(pg.db)
   const nativeRecords = new CrmNativeRecordsStore(crm, new DrizzleCabinetOverlay(pg.db))
   const recordAccess = new DrizzleAccessPolicyStore(pg.db)
+  const salesMail = config.email ? createSalesMail(config.email) : undefined
   const app = createApp({
     runtime,
     auth,
@@ -538,6 +540,7 @@ export async function bootstrapProductionApi(
     restEgress: config.restEgress,
     onboarding: onboardingReader,
     billing: billingReader,
+    ...(salesMail ? { salesMail } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
   // Invites go out through the same mailbox as sign-in alerts; without one, no invites.
