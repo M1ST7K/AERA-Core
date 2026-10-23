@@ -15,6 +15,7 @@ describe('workspace authorization matrix', () => {
     expect(workspaceRoleHasPermission('admin', 'members.manage')).toBe(true)
     expect(workspaceRoleHasPermission('admin', 'integrations.manage')).toBe(true)
     expect(workspaceRoleHasPermission('admin', 'billing.manage')).toBe(false)
+    expect(workspaceRoleHasPermission('admin', 'commerce.manage')).toBe(true)
     expect(workspaceRoleHasPermission('admin', 'workspace.delete')).toBe(false)
   })
 
@@ -23,6 +24,9 @@ describe('workspace authorization matrix', () => {
     expect(workspaceRoleHasPermission('member', 'reports.read')).toBe(true)
     expect(workspaceRoleHasPermission('member', 'dashboard.layout.manage')).toBe(true)
     expect(workspaceRoleHasPermission('member', 'integrations.read')).toBe(false)
+    expect(workspaceRoleHasPermission('member', 'commerce.read')).toBe(true)
+    expect(workspaceRoleHasPermission('member', 'commerce.manage')).toBe(false)
+    expect(workspaceRoleHasPermission('member', 'billing.manage')).toBe(false)
     expect(workspaceRoleHasPermission('member', 'workspace.update')).toBe(false)
   })
 })

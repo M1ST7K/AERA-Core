@@ -19,6 +19,7 @@ export const AUDIT_ACTIONS = [
   'value_event_recorded',
   'forecast_snapshot_recorded',
   'executive_brief_generated',
+  'customer_commerce_changed',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 
