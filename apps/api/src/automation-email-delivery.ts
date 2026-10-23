@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { AutomationRepository, OutboxRow, RunRow, StepRow } from '@aera/db'
 import { findAction } from '@aera/domain'
 
@@ -20,9 +21,11 @@ export type AutomationEmailDeliveryOptions = {
 const BATCH = 100
 const DEFAULT_RETRY_LEASE_MS = 5 * 60_000
 
+const bodyHash = (payload: string) => createHash('sha256').update(payload).digest('hex')
+
 function errorMessage(error: unknown): string {
   if (!(error instanceof Error)) return 'provider rejected delivery'
-  return error.message.slice(0, 500) || 'provider rejected delivery'
+  return error.message.replace(/[\r\n\0]/g, ' ').slice(0, 500) || 'provider rejected delivery'
 }
 
 async function claim(
@@ -112,6 +115,7 @@ async function acceptDelivery(
       ...current,
       status: 'succeeded',
       target: input.to,
+      bodyHash: bodyHash(payload),
       payload,
       attempts: [
         ...current.attempts,
