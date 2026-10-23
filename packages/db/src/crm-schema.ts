@@ -275,3 +275,15 @@ export const crmIdempotencyKeys = pgTable(
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.scope, t.key] })],
 )
+
+/**
+ * Cabinet working set for views, merges and idempotent replays. Contacts, companies and deals
+ * themselves live in crm_*; this document is not a second CRM.
+ */
+export const crmCabinetState = pgTable('crm_cabinet_state', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  document: jsonb('document').notNull(),
+  updatedAt: tstz('updated_at').notNull(),
+})

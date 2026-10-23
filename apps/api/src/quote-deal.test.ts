@@ -1,4 +1,9 @@
-import { MemoryCrmStore, MemoryNativeRecordsStore } from '@aera/db'
+import {
+  CrmNativeRecordsStore,
+  MemoryCabinetOverlay,
+  MemoryCrmStore,
+  MemoryNativeRecordsStore,
+} from '@aera/db'
 import type { CrmDeal, NativeCommandContext } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
 import { applyAcceptedQuoteToDeal } from './quote-deal'
@@ -78,9 +83,9 @@ describe('accepted quote deal amount', () => {
     expect(still && still.objectType === 'deal' ? still.amountMinor : 0).toBeNull()
   })
 
-  it('writes the same amount onto the cabinet deal', async () => {
+  it('writes the same amount onto the cabinet deal stored in CRM', async () => {
     const crm = new MemoryCrmStore()
-    const records = new MemoryNativeRecordsStore()
+    const records = new CrmNativeRecordsStore(crm, new MemoryCabinetOverlay())
     const actor = 'owner'
     const pipeline = await records.run(
       'ws',
@@ -129,5 +134,7 @@ describe('accepted quote deal amount', () => {
     expect(
       after.kind === 'entity' ? (after.body as { amountMinor: number }).amountMinor : null,
     ).toBe(8800)
+    const stored = await crm.getRecord('ws', 'deal', dealId)
+    expect(stored && stored.objectType === 'deal' ? stored.amountMinor : null).toBe(8800)
   })
 })

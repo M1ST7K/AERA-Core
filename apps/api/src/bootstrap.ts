@@ -20,8 +20,9 @@ import {
   DrizzleFreeAccessStore,
   DrizzleInsightStateStore,
   DrizzleAskAeraHistoryStore,
-  DrizzleCommerceStore,
-  MemoryCommerceStore,
+  DrizzleCommerceBookStore,
+  MemoryCommerceBookStore,
+  type CommerceBookStore,
   MemoryForecastSnapshotStore,
   MemoryFreeAccessStore,
   MemoryInsightStateStore,
@@ -39,10 +40,13 @@ import {
   MemoryAutomationRepository,
   MemoryNotificationStore,
   MemoryTelegramStore,
-  MemoryNativeRecordsStore,
-  DrizzleNativeRecordsStore,
+  CrmNativeRecordsStore,
+  MemoryCabinetOverlay,
+  DrizzleCabinetOverlay,
   MemoryCrmStore,
   DrizzleCrmStore,
+  type CrmStore,
+  type NativeRecordsStore,
   MemoryAccessPolicyStore,
   DrizzleAccessPolicyStore,
   MemoryServiceDeskStore,
@@ -69,7 +73,7 @@ import { registerAutomationRoutes } from './automation'
 import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
-import { registerCommerceRoutes } from './commerce-routes'
+import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
 import { registerRecordAccessRoutes } from './record-access'
 import { registerServiceDeskRoutes } from './service-desk'
@@ -156,6 +160,8 @@ export type BootstrapOptions = {
   oauth?: OAuthRuntimeConfig
   /** Outbound signed webhooks. Production resolves public HTTPS; tests can stub the response. */
   webhookTransport?: WebhookTransport
+  /** Claude commerce book. Tests pass a PostgreSQL store; the demo uses memory. */
+  commerceStore?: CommerceBookStore
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
@@ -235,8 +241,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     options.loginAlertTransport ?? consoleLoginAlertTransport,
     options.localVerificationUrl ?? 'http://localhost:3000/verify-email',
   )
-  const nativeRecords = new MemoryNativeRecordsStore()
   const crm = new MemoryCrmStore()
+  const nativeRecords = new CrmNativeRecordsStore(crm, new MemoryCabinetOverlay())
   const recordAccess = new MemoryAccessPolicyStore()
   const app = createApp({
     runtime,
@@ -343,13 +349,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.billing ? { billing: options.billing } : {}),
     ...(options.billingLifecycle ? { lifecycle: options.billingLifecycle } : {}),
   })
-  registerCommerceRoutes(app, {
+  registerCommerceBookRoutes(app, {
     auth,
-    store: runtime.store,
-    commerce: new MemoryCommerceStore(),
+    store,
+    commerce: options.commerceStore ?? new MemoryCommerceBookStore(),
     now,
-    applyAcceptedQuote: (input) =>
-      applyAcceptedQuoteToDeal({ ...input, crm, records: nativeRecords }),
+    crm: commerceCrm(crm, nativeRecords, now),
   })
   registerRevenueControlPaymentRoutes(app, {
     auth,
@@ -518,8 +523,8 @@ export async function bootstrapProductionApi(
         config.email?.verifyUrl ?? 'https://aera-platform.ru/',
       )
     : undefined
-  const nativeRecords = new DrizzleNativeRecordsStore(pg.db)
   const crm = new DrizzleCrmStore(pg.db)
+  const nativeRecords = new CrmNativeRecordsStore(crm, new DrizzleCabinetOverlay(pg.db))
   const recordAccess = new DrizzleAccessPolicyStore(pg.db)
   const app = createApp({
     runtime,
@@ -649,13 +654,12 @@ export async function bootstrapProductionApi(
     now,
     ...(historicalBilling ? { billing: historicalBilling } : {}),
   })
-  registerCommerceRoutes(app, {
+  registerCommerceBookRoutes(app, {
     auth,
     store: runtime.store,
-    commerce: new DrizzleCommerceStore(pg.db),
+    commerce: new DrizzleCommerceBookStore(pg.db),
     now,
-    applyAcceptedQuote: (input) =>
-      applyAcceptedQuoteToDeal({ ...input, crm, records: nativeRecords }),
+    crm: commerceCrm(crm, nativeRecords, now),
   })
   registerRevenueControlPaymentRoutes(app, {
     auth,
@@ -695,6 +699,29 @@ export async function bootstrapProductionApi(
       stopTelegramNotifications?.()
       stopAppNotifications()
       await pg.close()
+    },
+  }
+}
+
+function commerceCrm(
+  crm: CrmStore,
+  records: NativeRecordsStore,
+  now: () => Date,
+): CommerceCrmLinks {
+  return {
+    exists: async (workspaceId, type, id) => Boolean(await crm.getRecord(workspaceId, type, id)),
+    setDealAmountFromQuote: async (input) => {
+      await applyAcceptedQuoteToDeal({
+        crm,
+        records,
+        workspaceId: input.workspaceId,
+        actorId: 'system',
+        now: now().toISOString(),
+        quoteId: input.quoteId,
+        dealRef: { type: 'deal', id: input.dealId },
+        expectedAmountMinor: input.amountMinor,
+        currency: input.currency,
+      })
     },
   }
 }
