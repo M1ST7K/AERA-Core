@@ -19,6 +19,20 @@ export const AUDIT_ACTIONS = [
   'value_event_recorded',
   'forecast_snapshot_recorded',
   'executive_brief_generated',
+  'automation_settings_changed',
+  'workflow_saved',
+  'workflow_toggled',
+  'enrollment_recorded',
+  'enrollment_ended',
+  'run_recorded',
+  'lead_recorded',
+  'lead_decided',
+  'routing_rule_saved',
+  'form_saved',
+  'form_submitted',
+  'outbox_recorded',
+  'webhook_attempted',
+  'automation_origin_refused',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 

@@ -272,6 +272,7 @@ export type ApiOptions = {
 /** Workspace routes (after `/workspaces/:id`) that a frozen workspace may not use. */
 const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['GET', /^\/(dashboard|funnel|sources|revenue|insights|data-quality|connections)$/],
+  ['*', /^\/automation(\/.*)?$/],
   ['GET', /^\/connections\/[^/]+$/],
   ['*', /^\/connections\/[^/]+\/(sync|recover|credentials|config|mapping|mapping\/preview)$/],
   [
@@ -358,7 +359,8 @@ export function createApp(options: ApiOptions) {
     cors({ origin: '*', allowMethods: ['POST'], allowHeaders: ['content-type'], maxAge: 86_400 }),
   )
   app.use('*', async (c, next) => {
-    if (c.req.path.startsWith('/v1/tracking/')) return next()
+    if (c.req.path.startsWith('/v1/tracking/') || c.req.path.startsWith('/v1/public/forms/'))
+      return next()
     return cors({
       origin: (origin) => (options.corsOrigins.includes(origin) ? origin : null),
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],

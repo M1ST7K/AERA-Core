@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import {
   AuthService,
   MemoryAuthStore,
@@ -25,15 +26,19 @@ import {
   MemoryAskAeraHistoryStore,
   DrizzleOnboardingReader,
   DrizzleProfileDirectory,
+  DrizzleAutomationRepository,
   DrizzleNotificationStore,
   DrizzleSecuritySettingsStore,
   DrizzleTwoFactorStore,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
   TeamDrizzleTenantStore,
+  AutomationService,
+  MemoryAutomationRepository,
   MemoryNotificationStore,
   MemoryTelegramStore,
   type AeraDatabase,
+  type WebhookTransport,
 } from '@aera/db'
 import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
@@ -50,6 +55,8 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
+import { registerAutomationRoutes } from './automation'
+import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
 import { CloudPaymentsClient, type CloudPaymentsConfig } from './cloudpayments'
@@ -130,6 +137,8 @@ export type BootstrapOptions = {
   inviteTransport?: InviteTransport
   localVerificationUrl?: string
   oauth?: OAuthRuntimeConfig
+  /** Outbound signed webhooks. Production resolves public HTTPS; tests can stub the response. */
+  webhookTransport?: WebhookTransport
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
@@ -257,6 +266,30 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ),
     now,
   })
+  registerAutomationRoutes(app, {
+    auth,
+    store: runtime.store,
+    now,
+    service: new AutomationService(
+      new MemoryAutomationRepository(),
+      now,
+      () => `auto_${randomUUID()}`,
+      () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
+      options.webhookTransport ?? createHttpsWebhookTransport(),
+    ),
+    ...(options.billingReader && options.onboardingReader
+      ? {
+          isFrozen: async (workspaceId: string) =>
+            (
+              await resolveWorkspaceFreeze(workspaceId, {
+                billing: options.billingReader!,
+                onboarding: options.onboardingReader!,
+                now: now(),
+              })
+            ).frozen,
+        }
+      : {}),
+  })
   const checkout =
     options.checkout ??
     (options.revenuePayments
@@ -357,6 +390,7 @@ export async function bootstrapProductionApi(
     onboardingReader?: OnboardingReader
     billingReader?: BillingReader
     database?: { db: AeraDatabase; close: () => Promise<void> }
+    webhookTransport?: WebhookTransport
   } = {},
 ) {
   if (
@@ -488,6 +522,19 @@ export async function bootstrapProductionApi(
     now,
   )
   registerNotificationRoutes(app, { auth, center: notifications, now })
+  registerAutomationRoutes(app, {
+    auth,
+    store: runtime.store,
+    now,
+    isFrozen,
+    service: new AutomationService(
+      new DrizzleAutomationRepository(pg.db),
+      now,
+      () => `auto_${randomUUID()}`,
+      () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
+      options.webhookTransport ?? createHttpsWebhookTransport(),
+    ),
+  })
   const stopAppNotifications = startAppNotificationScheduler({
     tenantStore: runtime.store,
     center: notifications,
