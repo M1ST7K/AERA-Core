@@ -1,0 +1,253 @@
+import type { AutomationRepository, OutboxRow, RunRow, StepRow } from '@aera/db'
+import { findAction } from '@aera/domain'
+
+export type AutomationEmailTransport = (input: {
+  workspaceId: string
+  to: string
+  subject: string
+  text: string
+}) => Promise<{ acceptanceId: string }>
+
+export type AutomationEmailDeliveryOptions = {
+  repository: AutomationRepository
+  listWorkspaceIds: () => Promise<string[]>
+  mail: AutomationEmailTransport
+  now?: () => Date
+  intervalMs?: number
+  retryLeaseMs?: number
+}
+
+const BATCH = 100
+const DEFAULT_RETRY_LEASE_MS = 5 * 60_000
+
+function errorMessage(error: unknown): string {
+  if (!(error instanceof Error)) return 'provider rejected delivery'
+  return error.message.slice(0, 500) || 'provider rejected delivery'
+}
+
+async function claim(
+  repo: AutomationRepository,
+  workspaceId: string,
+  outboxId: string,
+  at: string,
+  retryLeaseMs: number,
+): Promise<OutboxRow | null> {
+  return repo.lock(workspaceId, async () => {
+    const row = await repo.getOutbox(workspaceId, outboxId)
+    if (!row || row.kind !== 'email') return null
+    if (row.status === 'pending') {
+      const claimed = { ...row, status: 'retrying' as const, updatedAt: at }
+      await repo.updateOutbox(claimed)
+      return claimed
+    }
+    if (row.status !== 'retrying') return null
+    const updated = Date.parse(row.updatedAt)
+    const now = Date.parse(at)
+    if (!Number.isFinite(updated) || !Number.isFinite(now) || now - updated < retryLeaseMs) return null
+    const reclaimed = { ...row, updatedAt: at }
+    await repo.updateOutbox(reclaimed)
+    return reclaimed
+  })
+}
+
+async function failDelivery(
+  repo: AutomationRepository,
+  row: OutboxRow,
+  run: RunRow | null,
+  step: StepRow | null,
+  code: string,
+  error: string,
+  at: string,
+): Promise<void> {
+  await repo.lock(row.workspaceId, async () => {
+    const current = await repo.getOutbox(row.workspaceId, row.id)
+    if (!current || current.status !== 'retrying') return
+    await repo.updateOutbox({
+      ...current,
+      status: 'failed',
+      attempts: [
+        ...current.attempts,
+        { at, outcome: 'failed', statusCode: null, error: `${code}: ${error}`.slice(0, 600) },
+      ],
+      updatedAt: at,
+    })
+    if (step) {
+      await repo.updateStep({
+        ...step,
+        status: 'failed',
+        failureReason: code,
+        finishedAt: at,
+      })
+    }
+    if (run) {
+      await repo.updateRun({
+        ...run,
+        status: 'failed',
+        failureReason: code,
+        finishedAt: at,
+      })
+    }
+  })
+}
+
+async function acceptDelivery(
+  repo: AutomationRepository,
+  row: OutboxRow,
+  step: StepRow,
+  input: { to: string; subject: string; text: string },
+  acceptanceId: string,
+  at: string,
+): Promise<void> {
+  await repo.lock(row.workspaceId, async () => {
+    const current = await repo.getOutbox(row.workspaceId, row.id)
+    if (!current || current.status !== 'retrying') return
+    const payload = JSON.stringify({
+      to: input.to,
+      subject: input.subject,
+      body: input.text,
+      delivered: true,
+      acceptanceId,
+    })
+    await repo.updateOutbox({
+      ...current,
+      status: 'succeeded',
+      target: input.to,
+      payload,
+      attempts: [
+        ...current.attempts,
+        { at, outcome: `accepted:${acceptanceId}`.slice(0, 300), statusCode: null, error: null },
+      ],
+      updatedAt: at,
+    })
+    await repo.updateStep({
+      ...step,
+      status: 'succeeded',
+      failureReason: null,
+      finishedAt: at,
+    })
+  })
+}
+
+async function deliverOne(
+  options: AutomationEmailDeliveryOptions,
+  row: OutboxRow,
+  at: string,
+): Promise<void> {
+  const repo = options.repository
+  const run = row.runId ? await repo.getRun(row.workspaceId, row.runId) : null
+  const step = run && row.stepId ? (await repo.listSteps(run.id)).find((item) => item.id === row.stepId) ?? null : null
+  if (!run || !step) {
+    await failDelivery(repo, row, run, step, 'AUTOMATION_DELIVERY_CONTEXT_MISSING', 'run or step is unavailable', at)
+    return
+  }
+  const workflow = await repo.getWorkflow(row.workspaceId, run.workflowId)
+  const action = workflow ? findAction(workflow.definition, step.actionId) : null
+  if (!workflow || !action || action.type !== 'send_email') {
+    await failDelivery(repo, row, run, step, 'AUTOMATION_EMAIL_ACTION_MISSING', 'email action is unavailable', at)
+    return
+  }
+  const body = (action as { body?: unknown }).body
+  if (typeof body !== 'string' || !body.trim()) {
+    await failDelivery(repo, row, run, step, 'AUTOMATION_EMAIL_BODY_MISSING', 'email body is unavailable', at)
+    return
+  }
+  if (run.subjectType !== 'lead') {
+    await failDelivery(repo, row, run, step, 'AUTOMATION_EMAIL_RECIPIENT_MISSING', 'workflow subject is not a lead', at)
+    return
+  }
+  const lead = await repo.getLead(row.workspaceId, run.subjectId)
+  const to = lead?.email?.trim() ?? ''
+  if (!to) {
+    await failDelivery(repo, row, run, step, 'AUTOMATION_EMAIL_RECIPIENT_MISSING', 'lead email is unavailable', at)
+    return
+  }
+
+  try {
+    const accepted = await options.mail({
+      workspaceId: row.workspaceId,
+      to,
+      subject: action.subject,
+      text: body,
+    })
+    if (!accepted.acceptanceId.trim()) throw new Error('provider returned no acceptance id')
+    await acceptDelivery(
+      repo,
+      row,
+      step,
+      { to, subject: action.subject, text: body },
+      accepted.acceptanceId,
+      at,
+    )
+  } catch (error) {
+    await failDelivery(
+      repo,
+      row,
+      run,
+      step,
+      'AUTOMATION_EMAIL_PROVIDER_REJECTED',
+      errorMessage(error),
+      at,
+    )
+  }
+}
+
+export async function runAutomationEmailSweep(
+  options: AutomationEmailDeliveryOptions,
+  at = (options.now ?? (() => new Date()))(),
+): Promise<void> {
+  const atIso = at.toISOString()
+  const retryLeaseMs = options.retryLeaseMs ?? DEFAULT_RETRY_LEASE_MS
+  for (const workspaceId of await options.listWorkspaceIds()) {
+    let offset = 0
+    let total = 0
+    do {
+      const page = await options.repository.listOutbox(workspaceId, {
+        limit: BATCH,
+        offset,
+        direction: 'asc',
+      })
+      total = page.total
+      for (const candidate of page.items) {
+        if (candidate.kind !== 'email') continue
+        if (candidate.status !== 'pending' && candidate.status !== 'retrying') continue
+        const row = await claim(
+          options.repository,
+          workspaceId,
+          candidate.id,
+          atIso,
+          retryLeaseMs,
+        )
+        if (row) await deliverOne(options, row, atIso)
+      }
+      offset += page.items.length
+    } while (offset < total && offset > 0)
+  }
+}
+
+export function startAutomationEmailScheduler(
+  options: AutomationEmailDeliveryOptions,
+): () => void {
+  let running = false
+  const sweep = async () => {
+    if (running) return
+    running = true
+    try {
+      await runAutomationEmailSweep(options)
+    } catch (error) {
+      console.error(
+        '[automation-email] sweep failed:',
+        error instanceof Error ? error.message : 'unknown error',
+      )
+    } finally {
+      running = false
+    }
+  }
+  const first = setTimeout(() => void sweep(), 1_000)
+  first.unref()
+  const timer = setInterval(() => void sweep(), options.intervalMs ?? 15_000)
+  timer.unref()
+  return () => {
+    clearTimeout(first)
+    clearInterval(timer)
+  }
+}
