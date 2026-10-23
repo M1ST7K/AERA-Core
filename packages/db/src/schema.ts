@@ -537,36 +537,29 @@ export const metricFacts = pgTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.metricKey, t.dimensionsKey, t.dateBucket] })],
 )
 
-/** Customer sales work. Amounts are integer minor units and stay null when unknown. */
-export const salesRecords = pgTable(
-  'sales_records',
+/** Only nonce hashes and binding metadata; OAuth secrets and PKCE verifiers never enter this table. */
+export const oauthStateConsumptions = pgTable(
+  'oauth_state_consumptions',
   {
     workspaceId: text('workspace_id')
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
-    id: text('id').notNull(),
-    kind: text('kind').notNull(),
-    status: text('status'),
-    ownerId: text('owner_id'),
-    subjectType: text('subject_type'),
-    subjectId: text('subject_id'),
-    currency: text('currency'),
-    amountMinor: bigint('amount_minor', { mode: 'number' }),
-    periodStart: text('period_start'),
-    periodEnd: text('period_end'),
-    searchText: text('search_text').notNull().default(''),
-    createdAt: tstz('created_at').notNull(),
-    updatedAt: tstz('updated_at').notNull(),
-    payload: jsonb('payload').notNull(),
+    nonceHash: text('nonce_hash').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    consumedAt: tstz('consumed_at').notNull(),
   },
   (t) => [
-    primaryKey({ columns: [t.workspaceId, t.id] }),
-    index('sales_records_kind_idx').on(t.workspaceId, t.kind, t.updatedAt),
-    index('sales_records_subject_idx').on(t.workspaceId, t.subjectType, t.subjectId),
+    primaryKey({ columns: [t.workspaceId, t.nonceHash] }),
+    index('oauth_state_consumptions_expiry_idx').on(t.workspaceId, t.expiresAt),
   ],
 )
 
 export const TENANT_TABLES = [
+  oauthStateConsumptions,
   workspaceMemberships,
   workspaceInvites,
   dashboardLayouts,
@@ -583,5 +576,4 @@ export const TENANT_TABLES = [
   syncJobs,
   syncCursors,
   metricFacts,
-  salesRecords,
 ] as const

@@ -189,7 +189,7 @@ describe('no-card free product access', () => {
       `/v1/webhooks/${DEMO_WORKSPACE_ID}/${DEMO_CONNECTIONS.crm}`,
       { method: 'POST', body: '{}' },
     )
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ accepted: 0, duplicates: 0 })
+    expect(response.status).toBe(401)
+    expect(await response.json()).toMatchObject({ error: { code: 'WEBHOOK_SIGNATURE_INVALID' } })
   })
 })

@@ -144,7 +144,7 @@ it('does not enqueue a second GA4 initial sync when the first job already comple
     body: selectionBody,
   })
   expect(firstSelection.status).toBe(500)
-  expect(dataApiAttempts).toBe(1)
+  expect(dataApiAttempts).toBe(2) // purchases + traffic
   expect(addConnectionAttempts).toBe(1)
   expect(enqueueAttempts).toBe(1)
 
@@ -164,7 +164,7 @@ it('does not enqueue a second GA4 initial sync when the first job already comple
   const selected = (await retrySelection.json()) as GoogleAnalyticsSelectedDto
   expect(selected.workspaceId).toBe(workspace.id)
   expect(selected.source.displayName).toBe('GA4 · AERA Website · 111')
-  expect(dataApiAttempts).toBe(2)
+  expect(dataApiAttempts).toBe(4) // retry probes both resources without creating a second source/job
   expect(addConnectionAttempts).toBe(1)
   expect(enqueueAttempts).toBe(2)
 

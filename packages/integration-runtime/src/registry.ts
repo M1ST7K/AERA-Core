@@ -137,6 +137,8 @@ export type OAuthProviderSpec = {
   authorizeUrl?: string
   scope?: string
   authorizeParams?: Readonly<Record<string, string>>
+  /** Authorization Code flow uses an S256 challenge and a server-only verifier. */
+  pkce?: boolean
   /** The customer names their account host (Bitrix24 portal) before consent. */
   needsPortal: boolean
   /**
@@ -180,6 +182,7 @@ const OAUTH_PROVIDERS = {
   // offline access returns a refresh token, which Google does not rotate on refresh.
   'google-ads': {
     prefix: 'GOOGLE_ADS',
+    pkce: true,
     authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
     tokenUrl: 'https://oauth2.googleapis.com/token',
     tokenRequest: 'form',
@@ -191,6 +194,7 @@ const OAUTH_PROVIDERS = {
   },
   'google-analytics': {
     prefix: 'GOOGLE_ANALYTICS',
+    pkce: true,
     authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
     tokenUrl: 'https://oauth2.googleapis.com/token',
     tokenRequest: 'form',

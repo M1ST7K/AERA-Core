@@ -21,10 +21,11 @@ import {
   PendingGoogleAnalyticsSelections,
   parseBitrixPortal,
   signOAuthState,
-  UsedNonces,
   verifyOAuthState,
   type OAuthRuntimeConfig,
 } from './oauth'
+import { createApp } from './app'
+import { oauthPkceChallenge } from './oauth-generic'
 
 const START = 1_790_000_000
 let clock = START * 1000
@@ -397,14 +398,6 @@ describe('oauth state', () => {
       )
   })
 
-  it('accepts a nonce once until its state expires', () => {
-    const used = new UsedNonces()
-    const at = new Date(START * 1000)
-    expect(used.consume('n1', at.getTime() + 1_000, at)).toBe(true)
-    expect(used.consume('n1', at.getTime() + 1_000, at)).toBe(false)
-    expect(used.consume('n1', at.getTime() + 5_000, new Date(at.getTime() + 2_000))).toBe(true)
-  })
-
   it('keeps GA4 pending selections short-lived, user-bound, property-bound and single-use', () => {
     const pending = new PendingGoogleAnalyticsSelections()
     const at = new Date(START * 1000)
@@ -578,6 +571,23 @@ describe('api: oauth connect', () => {
     const replay = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/amocrm/complete', body)
     expect(replay.status).toBe(400)
     expect(replay.body.error.code).toBe('OAUTH_STATE_INVALID')
+    const restarted = createApp({
+      runtime: api.runtime,
+      auth: api.auth,
+      trackingSites: new Map(),
+      corsOrigins: [],
+      now,
+      oauth: OAUTH,
+      amoTransport: amo.transport,
+      restTransport: bitrix,
+    })
+    const afterRestart = await restarted.request('/v1/sources/oauth/amocrm/complete', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    expect(afterRestart.status).toBe(400)
+    expect(((await afterRestart.json()) as ApiErrorDto).error.code).toBe('OAUTH_STATE_INVALID')
   })
 
   it('connects a Kommo account with the Kommo application only', async () => {
@@ -1056,6 +1066,8 @@ describe('api: generic oauth providers (ADR-018)', () => {
     )
     const url = new URL(start.body.authorizeUrl)
     expect(url.searchParams.get('scope')).toBe('https://www.googleapis.com/auth/adwords')
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256')
+    expect(url.searchParams.has('code_verifier')).toBe(false)
     expect(url.searchParams.get('access_type')).toBe('offline')
     expect(start.text).not.toContain('dev-token')
     const done = await call<OAuthCompletedDto>(
@@ -1070,6 +1082,13 @@ describe('api: generic oauth providers (ADR-018)', () => {
     )
     expect(done.status).toBe(201)
     expect(done.text).not.toContain('dev-token')
+    const exchange = adsRequests.findLast(
+      (request) => request.url.host === 'oauth2.googleapis.com',
+    )!
+    const verifier = new URLSearchParams(exchange.body).get('code_verifier')!
+    expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(oauthPkceChallenge(verifier)).toBe(url.searchParams.get('code_challenge'))
+    expect(start.text + done.text).not.toContain(verifier)
     const repo = await api.runtime.store.forWorkspace(workspaceId)
     const connection = await repo.getConnection(done.body.source.id)
     expect(JSON.stringify(connection?.config)).not.toContain('dev-token')

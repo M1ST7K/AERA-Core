@@ -13,10 +13,6 @@ import {
   type MappingProfile,
   type SourceAuthorityPolicy,
   type SyncJob,
-  pageSalesRecords,
-  type SalesKind,
-  type SalesRecord,
-  type SalesWriter,
   type Workspace,
   type WorkspaceMembership,
   type WorkspaceMembershipInput,
@@ -29,6 +25,7 @@ import {
   assertConnectionUpdateAllowed,
   claimedSyncJob,
   ConnectionUpdateError,
+  validOAuthStateConsumption,
   PENDING_SYNC_STATES,
   type DataQualityInput,
   type StoredConnectorCredential,
@@ -38,6 +35,7 @@ import {
 import { and, asc, count, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
+import { salesWriter } from './sales-store'
 
 export type AeraDatabase = PgDatabase<PgQueryResultHKT, typeof s>
 
@@ -628,6 +626,33 @@ export class DrizzleTenantStore implements TenantStore {
           )
       },
 
+      async consumeOAuthState(input) {
+        if (!validOAuthStateConsumption(input)) return false
+        return db.transaction(async (tx) => {
+          await tx
+            .delete(s.oauthStateConsumptions)
+            .where(
+              and(
+                eq(s.oauthStateConsumptions.workspaceId, workspaceId),
+                lte(s.oauthStateConsumptions.expiresAt, input.consumedAt),
+              ),
+            )
+          const accepted = await tx
+            .insert(s.oauthStateConsumptions)
+            .values({
+              workspaceId,
+              nonceHash: input.nonceHash,
+              userId: input.userId,
+              provider: input.provider,
+              expiresAt: input.expiresAt,
+              consumedAt: input.consumedAt,
+            })
+            .onConflictDoNothing()
+            .returning({ nonceHash: s.oauthStateConsumptions.nonceHash })
+          return accepted.length === 1
+        })
+      },
+
       async getMapping(connectionId) {
         const [row] = await db
           .select()
@@ -1084,52 +1109,6 @@ function workspaceRow(workspace: Workspace): typeof s.workspaces.$inferInsert {
     expectedBusinessSources: workspace.expectedBusinessSources ?? null,
     industry: workspace.industry ?? null,
     reportingPeriod: workspace.reportingPeriod ?? null,
-  }
-}
-
-function salesWriter(db: AeraDatabase, workspaceId: string): SalesWriter {
-  const toRecord = (row: typeof s.salesRecords.$inferSelect): SalesRecord => ({
-    id: row.id,
-    kind: row.kind as SalesKind,
-    status: row.status,
-    ownerId: row.ownerId,
-    subjectType: row.subjectType,
-    subjectId: row.subjectId,
-    currency: row.currency,
-    amountMinor: row.amountMinor,
-    periodStart: row.periodStart,
-    periodEnd: row.periodEnd,
-    searchText: row.searchText,
-    createdAt: iso(row.createdAt),
-    updatedAt: iso(row.updatedAt),
-    payload: (row.payload ?? {}) as Record<string, unknown>,
-  })
-  return {
-    async get(id) {
-      const [row] = await db
-        .select()
-        .from(s.salesRecords)
-        .where(and(eq(s.salesRecords.workspaceId, workspaceId), eq(s.salesRecords.id, id)))
-      return row ? toRecord(row) : null
-    },
-    async insert(record) {
-      await db.insert(s.salesRecords).values({ ...record, workspaceId, payload: record.payload })
-    },
-    async replace(record) {
-      const updated = await db
-        .update(s.salesRecords)
-        .set({ ...record, workspaceId, payload: record.payload })
-        .where(and(eq(s.salesRecords.workspaceId, workspaceId), eq(s.salesRecords.id, record.id)))
-        .returning({ id: s.salesRecords.id })
-      if (updated.length === 0) throw new Error('SALES_MISSING')
-    },
-    async query(query) {
-      const rows = await db
-        .select()
-        .from(s.salesRecords)
-        .where(eq(s.salesRecords.workspaceId, workspaceId))
-      return pageSalesRecords(rows.map(toRecord), query)
-    },
   }
 }
 

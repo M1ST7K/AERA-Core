@@ -1,7 +1,14 @@
-import { pageSalesRecords, type SalesQuery, type SalesRecord, type SalesWriter } from '@aera/domain'
+import {
+  canonicalizeSalesRecord,
+  pageSalesRecords,
+  type SalesQuery,
+  type SalesRecord,
+  type SalesWriter,
+} from '@aera/domain'
 
 export function createMemorySales(rows: Map<string, SalesRecord>): SalesWriter {
-  const snapshot = (record: SalesRecord): SalesRecord => structuredClone(record)
+  const snapshot = (record: SalesRecord): SalesRecord =>
+    structuredClone(canonicalizeSalesRecord(record))
   return {
     async get(id) {
       const row = rows.get(id)

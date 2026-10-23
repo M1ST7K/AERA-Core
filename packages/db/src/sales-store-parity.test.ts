@@ -1,7 +1,8 @@
 import { MVP_ENTITLEMENTS, type Workspace } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
+import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createPgliteDb, type PgliteDb } from './index'
+import { createPgliteDb, salesForecastItems, salesMailboxes, type PgliteDb } from './index'
 import { DrizzleTenantStore } from './store'
 
 const NOW = '2026-10-22T12:00:00.000Z'
@@ -103,9 +104,34 @@ describe('sales store parity', () => {
       right.page.items.map((row) => row),
     )
     expect(left.page.items[0]?.amountMinor).toBeNull()
+    expect(left.page.items[0]?.payload).toEqual({
+      stage: null,
+      category: 'pipeline',
+      coverage: null,
+    })
     expect(right.page.nextCursor).toBe(left.page.nextCursor)
     expect(left.audits.map((entry) => entry.action)).toEqual(['sales_forecast_item_saved'])
     expect(right.audits.map((entry) => entry.action)).toEqual(['sales_forecast_item_saved'])
+    const [forecast] = await pg.db
+      .select()
+      .from(salesForecastItems)
+      .where(sql`${salesForecastItems.workspaceId} = 'ws_pg'`)
+    expect(forecast?.amountMinor).toBeNull()
+    expect(forecast?.category).toBe('pipeline')
+    expect(forecast?.currency).toBe('EUR')
+    const [mailbox] = await pg.db
+      .select()
+      .from(salesMailboxes)
+      .where(sql`${salesMailboxes.workspaceId} = 'ws_pg'`)
+    expect(mailbox?.address).toBe('owner@example.com')
+    const tables = await pg.db.execute(
+      sql`select table_name from information_schema.tables where table_schema = 'public' and table_name = 'sales_records'`,
+    )
+    expect(tables.rows).toEqual([])
+    const callColumns = await pg.db.execute(
+      sql`select column_name from information_schema.columns where table_name = 'sales_calls' and column_name in ('recording', 'transcript', 'payload')`,
+    )
+    expect(callColumns.rows).toEqual([])
     const other = await drizzle.forWorkspace('ws_pg')
     const hidden = await other.runSales((writer) => writer.get('missing'))
     expect(hidden).toBeNull()

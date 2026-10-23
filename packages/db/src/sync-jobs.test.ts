@@ -234,6 +234,27 @@ describe.skipIf(!DATABASE_URL)('sync_jobs across concurrent processes (PostgreSQ
     expect(active).toHaveLength(1)
   })
 
+  it('atomically consumes OAuth state across independent PostgreSQL connections and adapter restarts', async () => {
+    await processes[0]!.db.insert(schema.users).values({
+      id: 'oauth-race-owner',
+      email: 'oauth-race@example.com',
+      displayName: 'OAuth owner',
+    })
+    const input = {
+      nonceHash: 'f'.repeat(64),
+      userId: 'oauth-race-owner',
+      provider: 'oauth-provider',
+      consumedAt: AT,
+      expiresAt: new Date(Date.parse(AT) + 600_000).toISOString(),
+    }
+    const accepted = await Promise.all(
+      Array.from({ length: 40 }, (_, index) => repos[index % 2]!.consumeOAuthState(input)),
+    )
+    expect(accepted.filter(Boolean)).toHaveLength(1)
+    const restarted = new DrizzleTenantStore(processes[1]!.db)
+    expect(await (await restarted.forWorkspace('ws_race')).consumeOAuthState(input)).toBe(false)
+  })
+
   it('concurrent claims from two processes never hand one job to both', async () => {
     const kinds = ['initial', 'reconciliation'] as const
     for (const connectionId of ['conn_r1', 'conn_r2', 'conn_r3'])

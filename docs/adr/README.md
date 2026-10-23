@@ -20,3 +20,5 @@
 - [ADR-018: Ad spend as auxiliary data and a general OAuth provider registry](ADR-018-ad-spend-and-oauth-providers.md)
 
 Every major deviation from the blueprint requires a new ADR.
+
+- [ADR-020: Durable OAuth state consumption and server-side S256 PKCE](ADR-020-durable-oauth-state-pkce.md)

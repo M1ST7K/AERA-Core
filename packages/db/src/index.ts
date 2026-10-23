@@ -7,12 +7,14 @@ import { migrate as migratePostgres } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
 import * as authSchema from './auth-schema'
 import * as billingSchema from './billing-schema'
+import * as salesSchema from './sales-schema'
 import * as coreSchema from './schema'
 import * as notificationSchema from './notification-schema'
 import * as onboardingSchema from './onboarding-schema'
 import * as telegramSchema from './telegram-schema'
 
 export * from './schema'
+export * from './sales-schema'
 export * from './auth-schema'
 export * from './telegram-schema'
 export * from './onboarding-schema'
@@ -33,6 +35,7 @@ export * from './insight-store'
 export * from './ask-aera-history-store'
 export const schema = {
   ...coreSchema,
+  ...salesSchema,
   ...authSchema,
   ...telegramSchema,
   ...onboardingSchema,
