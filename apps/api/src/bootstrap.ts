@@ -41,6 +41,12 @@ import {
   MemoryTelegramStore,
   MemoryNativeRecordsStore,
   DrizzleNativeRecordsStore,
+  MemoryCrmStore,
+  DrizzleCrmStore,
+  MemoryAccessPolicyStore,
+  DrizzleAccessPolicyStore,
+  MemoryServiceDeskStore,
+  DrizzleServiceDeskStore,
   type AeraDatabase,
   type WebhookTransport,
 } from '@aera/db'
@@ -64,6 +70,10 @@ import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
 import { registerCommerceRoutes } from './commerce-routes'
+import { registerCrmRoutes } from './crm'
+import { registerRecordAccessRoutes } from './record-access'
+import { registerServiceDeskRoutes } from './service-desk'
+import { applyAcceptedQuoteToDeal } from './quote-deal'
 import { CloudPaymentsClient, type CloudPaymentsConfig } from './cloudpayments'
 import {
   ConsoleVerificationMailer,
@@ -226,6 +236,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     options.localVerificationUrl ?? 'http://localhost:3000/verify-email',
   )
   const nativeRecords = new MemoryNativeRecordsStore()
+  const crm = new MemoryCrmStore()
+  const recordAccess = new MemoryAccessPolicyStore()
   const app = createApp({
     runtime,
     auth,
@@ -264,6 +276,9 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     },
   })
   registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
+  registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
+  registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
+  registerServiceDeskRoutes(app, { auth, store, profiles, desk: new MemoryServiceDeskStore(), now })
   registerPlatformRoutes(app, { auth, store, profiles, now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
@@ -333,6 +348,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     store: runtime.store,
     commerce: new MemoryCommerceStore(),
     now,
+    applyAcceptedQuote: (input) =>
+      applyAcceptedQuoteToDeal({ ...input, crm, records: nativeRecords }),
   })
   registerRevenueControlPaymentRoutes(app, {
     auth,
@@ -502,6 +519,8 @@ export async function bootstrapProductionApi(
       )
     : undefined
   const nativeRecords = new DrizzleNativeRecordsStore(pg.db)
+  const crm = new DrizzleCrmStore(pg.db)
+  const recordAccess = new DrizzleAccessPolicyStore(pg.db)
   const app = createApp({
     runtime,
     auth,
@@ -540,6 +559,15 @@ export async function bootstrapProductionApi(
       : {}),
   })
   registerPlatformRoutes(app, { auth, store, profiles, now })
+  registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
+  registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
+  registerServiceDeskRoutes(app, {
+    auth,
+    store,
+    profiles,
+    desk: new DrizzleServiceDeskStore(pg.db),
+    now,
+  })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
@@ -626,6 +654,8 @@ export async function bootstrapProductionApi(
     store: runtime.store,
     commerce: new DrizzleCommerceStore(pg.db),
     now,
+    applyAcceptedQuote: (input) =>
+      applyAcceptedQuoteToDeal({ ...input, crm, records: nativeRecords }),
   })
   registerRevenueControlPaymentRoutes(app, {
     auth,

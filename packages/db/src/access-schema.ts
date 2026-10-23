@@ -1,0 +1,97 @@
+import {
+  foreignKey,
+  index,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core'
+import type { AccessGrants } from '@aera/domain'
+import { workspaces } from './schema'
+
+const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
+
+/** Groups of workspace members; record access with scope `team` reaches the whole group. */
+export const accessTeams = pgTable(
+  'access_teams',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('access_teams_workspace_name_unique').on(t.workspaceId, t.name),
+    // Target of the composite FK below: a member row can only point at a team of its workspace.
+    unique('access_teams_workspace_id_unique').on(t.workspaceId, t.id),
+  ],
+)
+
+export const accessTeamMembers = pgTable(
+  'access_team_members',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    teamId: text('team_id').notNull(),
+    userId: text('user_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.teamId, t.userId] }),
+    foreignKey({
+      name: 'access_team_members_workspace_team_fk',
+      columns: [t.workspaceId, t.teamId],
+      foreignColumns: [accessTeams.workspaceId, accessTeams.id],
+    }).onDelete('cascade'),
+    index('access_team_members_workspace_user_idx').on(t.workspaceId, t.userId),
+  ],
+)
+
+export const accessPermissionSets = pgTable(
+  'access_permission_sets',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    grants: jsonb('grants').$type<AccessGrants>().notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('access_permission_sets_workspace_name_unique').on(t.workspaceId, t.name),
+    unique('access_permission_sets_workspace_id_unique').on(t.workspaceId, t.id),
+  ],
+)
+
+/** At most one permission set per member; no row means the role default. */
+export const accessAssignments = pgTable(
+  'access_assignments',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull(),
+    permissionSetId: text('permission_set_id').notNull(),
+    assignedBy: text('assigned_by').notNull(),
+    assignedAt: tstz('assigned_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.userId] }),
+    // A set of another workspace can never be assigned, whatever the caller passes.
+    foreignKey({
+      name: 'access_assignments_workspace_set_fk',
+      columns: [t.workspaceId, t.permissionSetId],
+      foreignColumns: [accessPermissionSets.workspaceId, accessPermissionSets.id],
+    }).onDelete('restrict'),
+    index('access_assignments_set_idx').on(t.permissionSetId),
+  ],
+)

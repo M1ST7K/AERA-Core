@@ -19,7 +19,7 @@ import {
 import { buildIdentityGraph } from '@aera/identity'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { evaluateInsights, type Insight } from '@aera/insights'
-import { analyze, type Analysis, type MetricKey } from '@aera/metrics'
+import { analyze, type Analysis, type AnalysisInput, type MetricKey } from '@aera/metrics'
 import {
   dimensionFilterActive,
   restrictForDimensions,
@@ -54,6 +54,8 @@ export type WorkspaceAnalysis = {
   limitations: DimensionLimitation[]
   /** Canonical rows the metrics were computed from, after disconnected sources and dimension filters. */
   scopedRecords: CanonicalRecord[]
+  /** The inputs both periods were analysed from, so an additive metric can be checked against its rows. */
+  input: AnalysisInput
 }
 
 const DAY_MS = 86_400_000
@@ -154,7 +156,7 @@ export async function analyzeWorkspace(
   const policy = await resolvePolicy(repo, connections)
   const graph = buildIdentityGraph(records, linkRules, options.now.toISOString())
   const attribution = attribute(graph)
-  const input = {
+  const input: AnalysisInput = {
     workspace,
     connections,
     policy,
@@ -197,6 +199,7 @@ export async function analyzeWorkspace(
     insightEvidence,
     limitations,
     scopedRecords: records,
+    input,
   }
 }
 

@@ -785,7 +785,7 @@ function buildRevenue(
 }
 
 /** Ad spend in the period, in base-currency minor units; other currencies are never converted. */
-function adSpendIn(input: AnalysisInput, period: Period) {
+export function adSpendIn(input: AnalysisInput, period: Period) {
   const base = input.workspace.baseCurrency
   const records: CanonicalRecord[] = []
   let total = 0

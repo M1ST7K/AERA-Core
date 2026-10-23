@@ -47,6 +47,17 @@ export const WORKSPACE_PERMISSIONS = [
   'attachments.read',
   'attachments.write',
   'views.manage',
+  'crm.read',
+  'crm.write',
+  'crm.delete',
+  'crm.settings',
+  'crm.import',
+  'crm.export',
+  'service.read',
+  'service.work',
+  'service.manage',
+  /** Teams and record scopes. Owner only: an admin who edits teams could widen their own access. */
+  'access.manage',
 ] as const
 export type WorkspacePermission = (typeof WORKSPACE_PERMISSIONS)[number]
 
@@ -97,6 +108,15 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'attachments.read',
     'attachments.write',
     'views.manage',
+    'crm.read',
+    'crm.write',
+    'crm.delete',
+    'crm.settings',
+    'crm.import',
+    'crm.export',
+    'service.read',
+    'service.work',
+    'service.manage',
   ],
   member: [
     'workspace.read',
@@ -119,6 +139,10 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'attachments.read',
     'attachments.write',
     'views.manage',
+    'crm.read',
+    'crm.write',
+    'service.read',
+    'service.work',
   ],
 }
 

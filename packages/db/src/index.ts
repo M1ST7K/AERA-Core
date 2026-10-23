@@ -11,6 +11,9 @@ import * as salesSchema from './sales-schema'
 import * as coreSchema from './schema'
 import * as automationSchema from './automation-schema'
 import * as workSchema from './work-schema'
+import * as crmSchema from './crm-schema'
+import * as accessSchema from './access-schema'
+import * as serviceSchema from './service-schema'
 import * as notificationSchema from './notification-schema'
 import * as onboardingSchema from './onboarding-schema'
 import * as telegramSchema from './telegram-schema'
@@ -41,6 +44,12 @@ export * from './insight-store'
 export * from './ask-aera-history-store'
 export * from './native-records-store'
 export * from './commerce-store'
+export * from './crm-schema'
+export * from './crm-store'
+export * from './access-schema'
+export * from './access-store'
+export * from './service-schema'
+export * from './service-store'
 export const schema = {
   ...coreSchema,
   ...salesSchema,
@@ -51,6 +60,9 @@ export const schema = {
   ...notificationSchema,
   ...automationSchema,
   ...workSchema,
+  ...crmSchema,
+  ...accessSchema,
+  ...serviceSchema,
 }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))

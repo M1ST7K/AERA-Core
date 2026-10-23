@@ -95,6 +95,9 @@ export const AUDIT_ACTIONS = [
   'work_view_saved',
   'work_view_deleted',
   'work_record_updated',
+  'access_team_changed',
+  'permission_set_changed',
+  'access_assignment_changed',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 

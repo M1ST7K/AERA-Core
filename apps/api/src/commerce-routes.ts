@@ -21,10 +21,22 @@ import { bearer, HttpError, jsonObject, type Env } from './http'
 
 const mutations = commerceMutations
 
+export type AcceptedQuoteDeal = {
+  workspaceId: string
+  actorId: string
+  now: string
+  quoteId: string
+  dealRef: TypedRef | null
+  expectedAmountMinor: number | null
+  currency: string
+}
+
 export type CommerceRouteDeps = {
   auth: AuthService
   store: TenantStore
   commerce: CommerceStore
+  /** Writes the accepted quote total onto the linked deal. A missing deal is not an error. */
+  applyAcceptedQuote?: (input: AcceptedQuoteDeal) => Promise<void>
   now?: () => Date
 }
 
@@ -276,7 +288,7 @@ export function registerCommerceRoutes(app: Hono<Env>, deps: CommerceRouteDeps):
 
   app.post('/workspaces/:workspaceId/commerce/quotes/:quoteId/acceptance', async (c) => {
     try {
-      const { userId, book } = await authorize(c, 'commerce.manage')
+      const { userId, workspaceId, book } = await authorize(c, 'commerce.manage')
       const body = await jsonObject(c)
       const key = idempotencyKey(c)
       const quoteId = c.req.param('quoteId') ?? ''
@@ -297,6 +309,18 @@ export function registerCommerceRoutes(app: Hono<Env>, deps: CommerceRouteDeps):
             }),
         ),
       )
+      const accepted = result.body
+      if (deps.applyAcceptedQuote && accepted.status === 'accepted') {
+        await deps.applyAcceptedQuote({
+          workspaceId,
+          actorId: userId,
+          now: now(),
+          quoteId: accepted.id,
+          dealRef: accepted.dealRef,
+          expectedAmountMinor: accepted.expectedAmountMinor,
+          currency: accepted.currency,
+        })
+      }
       return c.json(result.body, 200)
     } catch (error) {
       commerceError(error)
@@ -561,6 +585,18 @@ export function registerCommerceRoutes(app: Hono<Env>, deps: CommerceRouteDeps):
             }),
         ),
       )
+      const accepted = result.body
+      if (deps.applyAcceptedQuote && accepted.status === 'accepted') {
+        await deps.applyAcceptedQuote({
+          workspaceId: found.workspaceId,
+          actorId: `buyer:${found.portal.customerRef.type}:${found.portal.customerRef.id}`,
+          now: now(),
+          quoteId: accepted.id,
+          dealRef: accepted.dealRef,
+          expectedAmountMinor: accepted.expectedAmountMinor,
+          currency: accepted.currency,
+        })
+      }
       return c.json(result.body, 200)
     } catch (error) {
       commerceError(error)

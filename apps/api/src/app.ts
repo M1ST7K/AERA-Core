@@ -310,6 +310,16 @@ const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['POST', /^\/records(\/|$)/],
   ['PATCH', /^\/records(\/|$)/],
   ['DELETE', /^\/records(\/|$)/],
+  ['POST', /^\/crm(\/|$)/],
+  ['PATCH', /^\/crm(\/|$)/],
+  ['DELETE', /^\/crm(\/|$)/],
+  ['POST', /^\/service(\/|$)/],
+  ['PATCH', /^\/service(\/|$)/],
+  ['DELETE', /^\/service(\/|$)/],
+  ['POST', /^\/access(\/|$)/],
+  ['PATCH', /^\/access(\/|$)/],
+  ['PUT', /^\/access(\/|$)/],
+  ['DELETE', /^\/access(\/|$)/],
 ]
 
 const CURRENCY = /^[A-Z]{3}$/
