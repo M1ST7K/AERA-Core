@@ -280,6 +280,9 @@ const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
     'POST',
     /^\/sources\/(rest|rest\/sample|rest\/validate|presets\/[^/]+|oauth\/[^/]+\/start|amocrm|amocrm\/test)$/,
   ],
+  ['POST', /^\/records(\/|$)/],
+  ['PATCH', /^\/records(\/|$)/],
+  ['DELETE', /^\/records(\/|$)/],
 ]
 
 const CURRENCY = /^[A-Z]{3}$/
@@ -364,7 +367,14 @@ export function createApp(options: ApiOptions) {
     return cors({
       origin: (origin) => (options.corsOrigins.includes(origin) ? origin : null),
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      allowHeaders: ['authorization', 'content-type', 'x-aera-client'],
+      allowHeaders: [
+        'authorization',
+        'content-type',
+        'x-aera-client',
+        'idempotency-key',
+        'x-aera-record-origin',
+        'x-aera-record-confirmed',
+      ],
       exposeHeaders: ['x-request-id'],
       maxAge: 600,
     })(c, next)
@@ -381,6 +391,7 @@ export function createApp(options: ApiOptions) {
             messageKey: http.messageKey,
             requestId,
             ...(http.fields ? { fields: http.fields } : {}),
+            ...(http.requiredPermission ? { requiredPermission: http.requiredPermission } : {}),
           },
         },
         http.status,
@@ -420,7 +431,7 @@ export function createApp(options: ApiOptions) {
     if (!membership || !workspaceId || membership.status !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     if (!workspaceRoleHasPermission(membership.role, permission))
-      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', { permission })
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', undefined, permission)
     const repo = await store.forWorkspace(workspaceId)
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')

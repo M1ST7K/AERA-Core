@@ -33,6 +33,8 @@ import {
   TeamDrizzleTenantStore,
   MemoryNotificationStore,
   MemoryTelegramStore,
+  MemoryNativeRecordsStore,
+  DrizzleNativeRecordsStore,
   type AeraDatabase,
 } from '@aera/db'
 import type { AmoTransport } from '@aera/connector-amocrm'
@@ -88,6 +90,7 @@ import {
   type ProfileDirectory,
   type TeamTenantStore,
 } from './team'
+import { registerNativeRecordRoutes } from './native-records'
 import { TeamMemoryTenantStore } from './team-memory-store'
 import { consoleInviteTransport, type InviteTransport } from './invite-email'
 import { TBankClient, type TBankConfig } from './tbank'
@@ -245,6 +248,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       baseUrl: options.localVerificationUrl ?? 'http://localhost:3000',
     },
   })
+  registerNativeRecordRoutes(app, { auth, store, records: new MemoryNativeRecordsStore(), now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
@@ -465,6 +469,12 @@ export async function bootstrapProductionApi(
   })
   // Invites go out through the same mailbox as sign-in alerts; without one, no invites.
   const inviteTransport = options.inviteTransport ?? loginAlertTransport
+  registerNativeRecordRoutes(app, {
+    auth,
+    store,
+    records: new DrizzleNativeRecordsStore(pg.db),
+    now,
+  })
   registerTeamRoutes(app, {
     auth,
     store,

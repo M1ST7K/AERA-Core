@@ -25,6 +25,11 @@ export const AUDIT_ACTIONS = [
   'analytics_annotation_created',
   'analytics_annotation_deleted',
   'analytics_exported',
+  'native_record_created',
+  'native_record_updated',
+  'native_record_deleted',
+  'native_record_restored',
+  'native_record_merged',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 
