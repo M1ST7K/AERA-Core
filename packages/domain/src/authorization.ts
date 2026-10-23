@@ -13,6 +13,11 @@ export const WORKSPACE_PERMISSIONS = [
   'analytics.read',
   'reports.read',
   'dashboard.layout.manage',
+  /**
+   * Teams, permission sets and who has which; owner only. Team membership widens `team` scope,
+   * so an admin who manages teams could widen their own record access.
+   */
+  'access.manage',
 ] as const
 export type WorkspacePermission = (typeof WORKSPACE_PERMISSIONS)[number]
 

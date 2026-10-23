@@ -24,7 +24,9 @@ import {
   MemoryInsightStateStore,
   MemoryAskAeraHistoryStore,
   DrizzleOnboardingReader,
+  DrizzleAccessPolicyStore,
   DrizzleProfileDirectory,
+  MemoryAccessPolicyStore,
   DrizzleNotificationStore,
   DrizzleSecuritySettingsStore,
   DrizzleTwoFactorStore,
@@ -88,6 +90,7 @@ import {
   type ProfileDirectory,
   type TeamTenantStore,
 } from './team'
+import { registerRecordAccessRoutes } from './record-access'
 import { TeamMemoryTenantStore } from './team-memory-store'
 import { consoleInviteTransport, type InviteTransport } from './invite-email'
 import { TBankClient, type TBankConfig } from './tbank'
@@ -235,6 +238,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
   })
+  registerRecordAccessRoutes(app, { auth, store, policies: new MemoryAccessPolicyStore(), now })
   registerTeamRoutes(app, {
     auth,
     store,
@@ -465,6 +469,12 @@ export async function bootstrapProductionApi(
   })
   // Invites go out through the same mailbox as sign-in alerts; without one, no invites.
   const inviteTransport = options.inviteTransport ?? loginAlertTransport
+  registerRecordAccessRoutes(app, {
+    auth,
+    store,
+    policies: new DrizzleAccessPolicyStore(pg.db),
+    now,
+  })
   registerTeamRoutes(app, {
     auth,
     store,
