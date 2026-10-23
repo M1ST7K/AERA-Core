@@ -1,0 +1,119 @@
+import { sql } from 'drizzle-orm'
+import {
+  bigint,
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core'
+import type { SlaTargets } from '@aera/domain'
+import { users, workspaces } from './schema'
+
+const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
+
+/** SLA goals per priority; one default policy per workspace is applied to new tickets. */
+export const serviceSlaPolicies = pgTable(
+  'service_sla_policies',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    targets: jsonb('targets').$type<SlaTargets>().notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+    version: integer('version').notNull().default(1),
+  },
+  (t) => [
+    index('service_sla_policies_workspace_idx').on(t.workspaceId),
+    uniqueIndex('service_sla_policies_default_uq')
+      .on(t.workspaceId)
+      .where(sql`${t.isDefault}`),
+  ],
+)
+
+/** Help desk tickets. contact_id/company_id point at CRM records (Major 3) by id. */
+export const serviceTickets = pgTable(
+  'service_tickets',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    subject: text('subject').notNull(),
+    description: text('description').notNull(),
+    status: text('status').notNull(),
+    priority: text('priority').notNull(),
+    channel: text('channel').notNull(),
+    assigneeUserId: text('assignee_user_id').references(() => users.id, { onDelete: 'set null' }),
+    contactId: text('contact_id'),
+    companyId: text('company_id'),
+    sourceFormId: text('source_form_id'),
+    tags: jsonb('tags').$type<string[]>().notNull(),
+    slaPolicyId: text('sla_policy_id').references(() => serviceSlaPolicies.id, {
+      onDelete: 'set null',
+    }),
+    firstResponseDueAt: tstz('first_response_due_at'),
+    resolutionDueAt: tstz('resolution_due_at'),
+    firstRespondedAt: tstz('first_responded_at'),
+    solvedAt: tstz('solved_at'),
+    closedAt: tstz('closed_at'),
+    createdBy: text('created_by'),
+    idempotencyKey: text('idempotency_key'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+    version: integer('version').notNull().default(1),
+  },
+  (t) => [
+    uniqueIndex('service_tickets_number_uq').on(t.workspaceId, t.number),
+    uniqueIndex('service_tickets_idempotency_uq').on(t.workspaceId, t.idempotencyKey),
+    index('service_tickets_updated_idx').on(t.workspaceId, t.updatedAt),
+    index('service_tickets_status_idx').on(t.workspaceId, t.status),
+    check(
+      'service_tickets_status_check',
+      sql`${t.status} in ('new', 'open', 'pending', 'on_hold', 'solved', 'closed')`,
+    ),
+    check(
+      'service_tickets_priority_check',
+      sql`${t.priority} in ('low', 'normal', 'high', 'urgent')`,
+    ),
+  ],
+)
+
+/** Append-only ticket history: comments, logged replies and every field change. */
+export const serviceTicketEvents = pgTable(
+  'service_ticket_events',
+  {
+    id: text('id').primaryKey(),
+    /** Insertion order; events written in the same instant keep the order they happened in. */
+    seq: bigint('seq', { mode: 'number' }).generatedAlwaysAsIdentity(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    ticketId: text('ticket_id')
+      .notNull()
+      .references(() => serviceTickets.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    actorId: text('actor_id'),
+    origin: text('origin').notNull(),
+    correlationId: text('correlation_id'),
+    body: text('body'),
+    data: jsonb('data').$type<Record<string, string | number | boolean | null>>().notNull(),
+    at: tstz('at').notNull(),
+  },
+  (t) => [
+    index('service_ticket_events_ticket_idx').on(t.ticketId, t.at, t.seq),
+    check(
+      'service_ticket_events_origin_check',
+      sql`${t.origin} in ('user', 'workflow', 'integration', 'system', 'ai')`,
+    ),
+  ],
+)

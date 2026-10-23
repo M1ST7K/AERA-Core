@@ -26,12 +26,14 @@ import {
   DrizzleOnboardingReader,
   DrizzleProfileDirectory,
   DrizzleNotificationStore,
+  DrizzleServiceDeskStore,
   DrizzleSecuritySettingsStore,
   DrizzleTwoFactorStore,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
   TeamDrizzleTenantStore,
   MemoryNotificationStore,
+  MemoryServiceDeskStore,
   MemoryTelegramStore,
   type AeraDatabase,
 } from '@aera/db'
@@ -88,6 +90,7 @@ import {
   type ProfileDirectory,
   type TeamTenantStore,
 } from './team'
+import { registerServiceDeskRoutes } from './service-desk'
 import { TeamMemoryTenantStore } from './team-memory-store'
 import { consoleInviteTransport, type InviteTransport } from './invite-email'
 import { TBankClient, type TBankConfig } from './tbank'
@@ -244,6 +247,13 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       send: options.inviteTransport ?? consoleInviteTransport(),
       baseUrl: options.localVerificationUrl ?? 'http://localhost:3000',
     },
+  })
+  registerServiceDeskRoutes(app, {
+    auth,
+    store,
+    profiles,
+    desk: new MemoryServiceDeskStore(),
+    now,
   })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
@@ -478,6 +488,13 @@ export async function bootstrapProductionApi(
           },
         }
       : {}),
+  })
+  registerServiceDeskRoutes(app, {
+    auth,
+    store,
+    profiles: new DrizzleProfileDirectory(pg.db),
+    desk: new DrizzleServiceDeskStore(pg.db),
+    now,
   })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })

@@ -273,6 +273,8 @@ export type ApiOptions = {
 const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['GET', /^\/(dashboard|funnel|sources|revenue|insights|data-quality|connections)$/],
   ['GET', /^\/connections\/[^/]+$/],
+  // Help desk: a frozen workspace keeps reading tickets but cannot change them.
+  ['*', /^\/service(\/|$)/],
   ['*', /^\/connections\/[^/]+\/(sync|recover|credentials|config|mapping|mapping\/preview)$/],
   [
     'POST',
