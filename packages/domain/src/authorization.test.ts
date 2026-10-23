@@ -24,5 +24,14 @@ describe('workspace authorization matrix', () => {
     expect(workspaceRoleHasPermission('member', 'dashboard.layout.manage')).toBe(true)
     expect(workspaceRoleHasPermission('member', 'integrations.read')).toBe(false)
     expect(workspaceRoleHasPermission('member', 'workspace.update')).toBe(false)
+    expect(workspaceRoleHasPermission('member', 'records.read')).toBe(true)
+    expect(workspaceRoleHasPermission('member', 'records.write')).toBe(false)
+    expect(workspaceRoleHasPermission('member', 'records.delete')).toBe(false)
+  })
+
+  it('lets admins change records and keeps delete off a member', () => {
+    expect(workspaceRoleHasPermission('admin', 'records.delete')).toBe(true)
+    expect(workspaceRoleHasPermission('admin', 'records.write')).toBe(true)
+    expect(workspaceRoleHasPermission('owner', 'records.read')).toBe(true)
   })
 })

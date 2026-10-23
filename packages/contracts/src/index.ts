@@ -38,6 +38,8 @@ export type ApiErrorDto = {
     requestId: string
     /** Field-level validation codes, keyed by field name. */
     fields?: Record<string, string>
+    /** Permission the server evaluated and denied. Display only. */
+    requiredPermission?: string
   }
 }
 

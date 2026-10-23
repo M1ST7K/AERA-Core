@@ -1,0 +1,313 @@
+import type { AuthSessionDto, RevenueDto } from '@aera/contracts'
+import { dealAmountIsRevenue, MVP_ENTITLEMENTS } from '@aera/domain'
+import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { bootstrapDemoApi } from './bootstrap'
+
+let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
+let token: string
+
+const auth = (access = token) => ({
+  authorization: `Bearer ${access}`,
+  'content-type': 'application/json',
+  'idempotency-key': `idem_${Math.random().toString(36).slice(2, 12)}`,
+})
+
+beforeEach(async () => {
+  ctx = await bootstrapDemoApi()
+  const session = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
+  token = ((await session.json()) as AuthSessionDto).accessToken
+})
+
+async function call(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = auth(),
+) {
+  return ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}${path}`, {
+    method,
+    headers,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+}
+
+describe('native records', () => {
+  it('keeps an empty list distinct from a missing row and does not invent revenue', async () => {
+    expect(dealAmountIsRevenue()).toBe(false)
+    const empty = await call('GET', '/records/contacts', undefined, {
+      authorization: auth().authorization,
+    })
+    expect(empty.status).toBe(200)
+    expect(await empty.json()).toEqual({
+      object: 'contact',
+      items: [],
+      page: { limit: 50, nextCursor: null },
+    })
+    const missing = await call('GET', '/records/contacts/cnt_missing', undefined, {
+      authorization: auth().authorization,
+    })
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toMatchObject({ error: { code: 'RECORD_NOT_FOUND' } })
+
+    const before = await ctx.app.request(
+      '/v1/workspaces/' + DEMO_WORKSPACE_ID + '/revenue?from=2026-09-01&to=2026-09-30',
+      {
+        headers: { authorization: auth().authorization },
+      },
+    )
+    const beforeRevenue = ((await before.json()) as RevenueDto).metrics.map((metric) => [
+      metric.key,
+      metric.value,
+    ])
+    const pipeline = await call('POST', '/records/pipelines', {
+      name: 'Sales',
+      stages: [{ name: 'Open', position: 0 }],
+    })
+    expect(pipeline.status).toBe(201)
+    const created = (await pipeline.json()) as { id: string; stages: Array<{ id: string }> }
+    const deal = await call('POST', '/records/deals', {
+      name: 'North',
+      amountMinor: 150000,
+      currency: 'rub',
+      pipelineId: created.id,
+      stageId: created.stages[0]?.id,
+      ownerId: DEMO_USER_ID,
+    })
+    expect(deal.status).toBe(201)
+    const dealBody = (await deal.json()) as { amountMinor: number; currency: string }
+    expect(dealBody).toMatchObject({ amountMinor: 150000, currency: 'RUB' })
+    const after = await ctx.app.request(
+      '/v1/workspaces/' + DEMO_WORKSPACE_ID + '/revenue?from=2026-09-01&to=2026-09-30',
+      {
+        headers: { authorization: auth().authorization },
+      },
+    )
+    const afterRevenue = ((await after.json()) as RevenueDto).metrics.map((metric) => [
+      metric.key,
+      metric.value,
+    ])
+    expect(afterRevenue).toEqual(beforeRevenue)
+    expect(JSON.stringify(afterRevenue)).not.toContain('150000')
+  })
+
+  it('rejects a member write, an unconfirmed AI change, a bad owner and another workspace', async () => {
+    const at = new Date().toISOString()
+    await ctx.auth.store.ensureUser({
+      id: 'usr_records_member',
+      email: 'records-member@example.com',
+      displayName: 'Member',
+      createdAt: at,
+      emailVerifiedAt: at,
+    })
+    expect(
+      (await call('POST', '/members', { email: 'records-member@example.com', role: 'member' }))
+        .status,
+    ).toBe(201)
+    const memberToken = (await ctx.auth.issueSession('usr_records_member', 'test')).accessToken
+    const denied = await call(
+      'POST',
+      '/records/contacts',
+      { displayName: 'Ada' },
+      auth(memberToken),
+    )
+    expect(denied.status).toBe(403)
+    expect(await denied.json()).toMatchObject({
+      error: { code: 'PERMISSION_DENIED', requiredPermission: 'records.write' },
+    })
+    const read = await call('GET', '/records/contacts', undefined, {
+      authorization: `Bearer ${memberToken}`,
+    })
+    expect(read.status).toBe(200)
+
+    const ai = await call('POST', '/records/contacts', { displayName: 'Ada', origin: 'AI' })
+    expect(ai.status).toBe(403)
+    expect(await ai.json()).toMatchObject({ error: { code: 'AI_CONFIRMATION_REQUIRED' } })
+    expect(
+      (await call('GET', '/records/contacts', undefined, { authorization: auth().authorization }))
+        .status,
+    ).toBe(200)
+    expect(
+      (
+        (await (
+          await call('GET', '/records/contacts', undefined, { authorization: auth().authorization })
+        ).json()) as { items: unknown[] }
+      ).items,
+    ).toEqual([])
+
+    const stranger = await call('POST', '/records/contacts', {
+      displayName: 'Ada',
+      ownerId: 'usr_records_member_missing',
+    })
+    expect(stranger.status).toBe(400)
+    expect(await stranger.json()).toMatchObject({ error: { fields: { ownerId: 'INVALID_ID' } } })
+
+    await ctx.runtime.store.createOwnedWorkspace(
+      {
+        id: 'ws_other_records',
+        name: 'Other',
+        baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow',
+        locale: 'ru-RU',
+        isDemo: false,
+        entitlements: MVP_ENTITLEMENTS,
+      },
+      'usr_records_member',
+    )
+    const other = await ctx.app.request('/v1/workspaces/ws_other_records/records/contacts', {
+      method: 'POST',
+      headers: auth(memberToken),
+      body: JSON.stringify({ displayName: 'Other Person' }),
+    })
+    expect(other.status).toBe(201)
+    const otherId = ((await other.json()) as { id: string }).id
+    const ownerOther = await ctx.app.request('/v1/workspaces/ws_other_records/records/contacts', {
+      method: 'POST',
+      headers: auth(),
+      body: JSON.stringify({ displayName: 'Hidden' }),
+    })
+    expect(ownerOther.status).toBe(404)
+
+    const created = await call('POST', '/records/contacts', {
+      displayName: 'Ada',
+      email: 'ada@example.com',
+      origin: 'AI',
+      confirmed: true,
+    })
+    expect(created.status).toBe(201)
+    const contact = (await created.json()) as { id: string; audit: Array<{ origin: string }> }
+    expect(contact.audit[0]?.origin).toBe('AI')
+    const leaked = await call('POST', '/records/associations', {
+      type: 'contact_company',
+      fromObject: 'contact',
+      fromId: contact.id,
+      toObject: 'company',
+      toId: otherId,
+    })
+    expect(leaked.status).toBe(404)
+    const links = await call('GET', '/records/associations', undefined, {
+      authorization: auth().authorization,
+    })
+    expect(await links.json()).toMatchObject({ items: [] })
+  })
+
+  it('updates, pages, saves a view, moves a stage, merges only an exact duplicate and restores', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Sales',
+        stages: [{ name: 'Open' }, { name: 'Won' }],
+      })
+    ).json()) as {
+      id: string
+      stages: Array<{ id: string; name: string }>
+    }
+    const open = pipeline.stages.find((stage) => stage.name === 'Open')!
+    const won = pipeline.stages.find((stage) => stage.name === 'Won')!
+    const first = (await (
+      await call('POST', '/records/deals', {
+        name: 'Same',
+        pipelineId: pipeline.id,
+        stageId: open.id,
+        companyId: null,
+      })
+    ).json()) as {
+      id: string
+      version: number
+    }
+    const second = (await (
+      await call('POST', '/records/deals', {
+        name: 'Same',
+        pipelineId: pipeline.id,
+        stageId: open.id,
+      })
+    ).json()) as { id: string }
+    const fuzzy = await call('POST', '/records/deals', {
+      name: 'Same-ish',
+      pipelineId: pipeline.id,
+      stageId: open.id,
+    })
+    const fuzzyId = ((await fuzzy.json()) as { id: string }).id
+    const groups = await call('GET', '/records/duplicates?object=deal', undefined, {
+      authorization: auth().authorization,
+    })
+    const groupBody = (await groups.json()) as { groups: Array<{ ids: string[] }> }
+    expect(
+      groupBody.groups.some(
+        (group) => group.ids.includes(first.id) && group.ids.includes(second.id),
+      ),
+    ).toBe(true)
+    expect(groupBody.groups.some((group) => group.ids.includes(fuzzyId))).toBe(false)
+    const refused = await call('POST', `/records/deals/${first.id}/merge`, { sourceId: fuzzyId })
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ error: { code: 'MERGE_NOT_DETERMINISTIC' } })
+    const merged = await call('POST', `/records/deals/${first.id}/merge`, { sourceId: second.id })
+    expect(merged.status).toBe(200)
+    expect((await merged.json()) as { merges: unknown[] }).toMatchObject({
+      merges: [{ sourceId: second.id, match: 'deal' }],
+    })
+
+    const stale = await call('PATCH', `/records/deals/${first.id}`, { version: 1, stageId: won.id })
+    expect(stale.status).toBe(409)
+    const current = (await (
+      await call('GET', `/records/deals/${first.id}`, undefined, {
+        authorization: auth().authorization,
+      })
+    ).json()) as { version: number }
+    const moved = await call('PATCH', `/records/deals/${first.id}`, {
+      version: current.version,
+      stageId: won.id,
+    })
+    expect(moved.status).toBe(200)
+    const movedBody = (await moved.json()) as { stageId: string; audit: Array<{ action: string }> }
+    expect(movedBody.stageId).toBe(won.id)
+    expect(movedBody.audit.some((event) => event.action === 'stage')).toBe(true)
+
+    const view = await call('POST', '/records/views', {
+      name: 'Won',
+      object: 'deal',
+      visibility: 'shared',
+      filters: { stageId: won.id },
+      sort: '-updatedAt',
+      layout: 'board',
+      columns: ['name'],
+    })
+    expect(view.status).toBe(201)
+    const viewId = ((await view.json()) as { id: string }).id
+    const listed = await call('GET', `/records/deals?viewId=${viewId}`, undefined, {
+      authorization: auth().authorization,
+    })
+    const items = ((await listed.json()) as { items: Array<{ id: string }> }).items
+    expect(items.map((item) => item.id)).toContain(first.id)
+    expect(items.map((item) => item.id)).not.toContain(fuzzyId)
+
+    const deleted = await call('DELETE', `/records/deals/${fuzzyId}`)
+    expect(deleted.status).toBe(204)
+    const visible = await call('GET', '/records/deals', undefined, {
+      authorization: auth().authorization,
+    })
+    expect(
+      ((await visible.json()) as { items: Array<{ id: string }> }).items.map((item) => item.id),
+    ).not.toContain(fuzzyId)
+    const gone = await call('GET', `/records/deals/${fuzzyId}`, undefined, {
+      authorization: auth().authorization,
+    })
+    expect(gone.status).toBe(200)
+    expect(await gone.json()).toMatchObject({ deletedAt: expect.any(String) })
+    const restored = await call('POST', `/records/deals/${fuzzyId}/restore`, { origin: 'user' })
+    expect(restored.status).toBe(200)
+    const replay = await call(
+      'POST',
+      '/records/contacts',
+      { displayName: 'Once' },
+      { ...auth(), 'idempotency-key': 'idem_once_1' },
+    )
+    const again = await call(
+      'POST',
+      '/records/contacts',
+      { displayName: 'Twice' },
+      { ...auth(), 'idempotency-key': 'idem_once_1' },
+    )
+    expect(replay.status).toBe(201)
+    expect(again.status).toBe(409)
+  })
+})

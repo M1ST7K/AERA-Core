@@ -1,0 +1,376 @@
+import { createHash, randomBytes } from 'node:crypto'
+import type { AuthService } from '@aera/auth'
+import {
+  NATIVE_ORIGINS,
+  NativeRecordFailure,
+  workspaceRoleHasPermission,
+  type NativeCommand,
+  type NativeCommandContext,
+  type NativeListQuery,
+  type NativeObject,
+  type NativeOrigin,
+  type NativeRecordsResult,
+  type NativeRelated,
+  type WorkspaceRole,
+} from '@aera/domain'
+import type { NativeRecordsStore } from '@aera/db'
+import type { Context, Hono } from 'hono'
+import { bearer, HttpError, jsonObject, type Env } from './http'
+import type { TeamTenantStore } from './team'
+
+const IDEMPOTENCY = /^[A-Za-z0-9_-]{8,200}$/
+const OBJECTS = {
+  contacts: 'contact',
+  companies: 'company',
+  deals: 'deal',
+  pipelines: 'pipeline',
+  properties: 'property',
+} as const
+
+export type NativeRecordRoutesDeps = {
+  auth: AuthService
+  store: TeamTenantStore
+  records: NativeRecordsStore
+  now?: () => Date
+}
+
+export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRoutesDeps) {
+  const now = deps.now ?? (() => new Date())
+  const requireUser = async (c: Context<Env>) => {
+    const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
+    c.set('userId', userId)
+    return userId
+  }
+  const gate = async (
+    c: Context<Env>,
+    permission: 'records.read' | 'records.write' | 'records.delete',
+  ) => {
+    const actorId = await requireUser(c)
+    const workspaceId = c.req.param('workspaceId')
+    const membership = (await deps.store.listMemberships(actorId)).find(
+      (item) => item.workspaceId === workspaceId,
+    )
+    if (!workspaceId || !membership || membership.status !== 'active') {
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    }
+    if (!workspaceRoleHasPermission(membership.role, permission)) {
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', undefined, permission)
+    }
+    const repo = await deps.store.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active') {
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    }
+    const members = (await repo.listTeamMemberships())
+      .filter((item) => item.status === 'active')
+      .map((item) => item.userId)
+    return { actorId, workspaceId, role: membership.role as WorkspaceRole, members }
+  }
+
+  const run = async (
+    c: Context<Env>,
+    permission: 'records.read' | 'records.write' | 'records.delete',
+    command: NativeCommand,
+    options: { idempotent: boolean; body: Record<string, unknown> | null },
+  ) => {
+    const access = await gate(c, permission)
+    const key = c.req.header('idempotency-key')
+    if (options.idempotent && (!key || !IDEMPOTENCY.test(key))) {
+      throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'errors.validation')
+    }
+    const origin = originOf(c, options.body)
+    const ctx: NativeCommandContext = {
+      now: now().toISOString(),
+      actorId: access.actorId,
+      origin,
+      confirmed: confirmed(c, options.body),
+      correlationId: correlation(options.body),
+      idempotencyKey: options.idempotent ? (key ?? null) : null,
+      route: `${c.req.method} ${c.req.path}`,
+      bodyHash: createHash('sha256')
+        .update(JSON.stringify(options.body ?? {}))
+        .digest('hex'),
+      activeMemberIds: access.members,
+      allocateId: (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`,
+    }
+    try {
+      return answer(c, await deps.records.run(access.workspaceId, command, ctx))
+    } catch (error) {
+      if (error instanceof NativeRecordFailure) throw httpFailure(error)
+      throw error
+    }
+  }
+
+  for (const [collection, object] of Object.entries(OBJECTS) as Array<
+    [keyof typeof OBJECTS, NativeObject]
+  >) {
+    app.get(`/workspaces/:workspaceId/records/${collection}`, async (c) =>
+      run(
+        c,
+        'records.read',
+        { type: 'list', object, query: listQuery(c) },
+        { idempotent: false, body: null },
+      ),
+    )
+    app.post(`/workspaces/:workspaceId/records/${collection}`, async (c) => {
+      const body = await jsonObject(c)
+      return run(c, 'records.write', { type: 'create', object, body }, { idempotent: true, body })
+    })
+    app.get(`/workspaces/:workspaceId/records/${collection}/:id`, async (c) =>
+      run(
+        c,
+        'records.read',
+        { type: 'get', object, id: c.req.param('id') },
+        { idempotent: false, body: null },
+      ),
+    )
+    app.patch(`/workspaces/:workspaceId/records/${collection}/:id`, async (c) => {
+      const body = await jsonObject(c)
+      return run(
+        c,
+        'records.write',
+        { type: 'update', object, id: c.req.param('id'), body },
+        { idempotent: false, body },
+      )
+    })
+    app.delete(`/workspaces/:workspaceId/records/${collection}/:id`, async (c) =>
+      run(
+        c,
+        'records.delete',
+        { type: 'delete', object, id: c.req.param('id') },
+        { idempotent: true, body: null },
+      ),
+    )
+    if (object !== 'property') {
+      app.post(`/workspaces/:workspaceId/records/${collection}/:id/restore`, async (c) => {
+        const body = await optionalBody(c)
+        return run(
+          c,
+          'records.write',
+          { type: 'restore', object, id: c.req.param('id') },
+          { idempotent: true, body },
+        )
+      })
+    }
+  }
+
+  for (const object of ['contact', 'company', 'deal'] as const) {
+    const collection =
+      object === 'contact' ? 'contacts' : object === 'company' ? 'companies' : 'deals'
+    app.post(`/workspaces/:workspaceId/records/${collection}/:id/merge`, async (c) => {
+      const body = await jsonObject(c)
+      return run(
+        c,
+        'records.delete',
+        { type: 'merge', object, targetId: c.req.param('id'), body },
+        { idempotent: true, body },
+      )
+    })
+  }
+
+  app.get('/workspaces/:workspaceId/records/duplicates', async (c) => {
+    const object = c.req.query('object')
+    if (object !== 'contact' && object !== 'company' && object !== 'deal') {
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { object: 'INVALID' })
+    }
+    return run(c, 'records.read', { type: 'duplicates', object }, { idempotent: false, body: null })
+  })
+
+  app.get('/workspaces/:workspaceId/records/associations', async (c) =>
+    run(
+      c,
+      'records.read',
+      { type: 'associate', op: 'list', query: listQuery(c) },
+      { idempotent: false, body: null },
+    ),
+  )
+  app.post('/workspaces/:workspaceId/records/associations', async (c) => {
+    const body = await jsonObject(c)
+    return run(
+      c,
+      'records.write',
+      { type: 'associate', op: 'create', body },
+      { idempotent: true, body },
+    )
+  })
+  app.delete('/workspaces/:workspaceId/records/associations/:id', async (c) =>
+    run(
+      c,
+      'records.delete',
+      { type: 'associate', op: 'delete', id: c.req.param('id') },
+      { idempotent: true, body: null },
+    ),
+  )
+
+  app.post('/workspaces/:workspaceId/records/pipelines/:id/stages', async (c) => {
+    const body = await jsonObject(c)
+    return run(
+      c,
+      'records.write',
+      { type: 'stage', op: 'create', pipelineId: c.req.param('id'), body },
+      { idempotent: true, body },
+    )
+  })
+  app.patch('/workspaces/:workspaceId/records/pipelines/:id/stages/:stageId', async (c) => {
+    const body = await jsonObject(c)
+    return run(
+      c,
+      'records.write',
+      {
+        type: 'stage',
+        op: 'update',
+        pipelineId: c.req.param('id'),
+        id: c.req.param('stageId'),
+        body,
+      },
+      { idempotent: false, body },
+    )
+  })
+  app.delete('/workspaces/:workspaceId/records/pipelines/:id/stages/:stageId', async (c) =>
+    run(
+      c,
+      'records.delete',
+      { type: 'stage', op: 'delete', pipelineId: c.req.param('id'), id: c.req.param('stageId') },
+      { idempotent: true, body: null },
+    ),
+  )
+
+  app.get('/workspaces/:workspaceId/records/views', async (c) => {
+    const object = viewObject(c.req.query('object'))
+    return run(
+      c,
+      'records.read',
+      { type: 'views', op: 'list', object },
+      { idempotent: false, body: null },
+    )
+  })
+  app.post('/workspaces/:workspaceId/records/views', async (c) => {
+    const body = await jsonObject(c)
+    return run(
+      c,
+      'records.write',
+      { type: 'views', op: 'create', body },
+      { idempotent: true, body },
+    )
+  })
+  app.get('/workspaces/:workspaceId/records/views/:id', async (c) =>
+    run(
+      c,
+      'records.read',
+      { type: 'views', op: 'get', id: c.req.param('id') },
+      { idempotent: false, body: null },
+    ),
+  )
+  app.patch('/workspaces/:workspaceId/records/views/:id', async (c) => {
+    const body = await jsonObject(c)
+    return run(
+      c,
+      'records.write',
+      { type: 'views', op: 'update', id: c.req.param('id'), body },
+      { idempotent: false, body },
+    )
+  })
+  app.delete('/workspaces/:workspaceId/records/views/:id', async (c) =>
+    run(
+      c,
+      'records.delete',
+      { type: 'views', op: 'delete', id: c.req.param('id') },
+      { idempotent: true, body: null },
+    ),
+  )
+
+  app.get('/workspaces/:workspaceId/records/audit', async (c) => {
+    const object = viewObject(c.req.query('object'))
+    const id = c.req.query('id') ?? ''
+    if (!object)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { object: 'INVALID' })
+    return run(
+      c,
+      'records.read',
+      { type: 'audit', object, id, query: listQuery(c) },
+      { idempotent: false, body: null },
+    )
+  })
+}
+
+function answer(c: Context<Env>, result: NativeRecordsResult) {
+  if (result.status === 204) return c.body(null, 204)
+  return c.json(result.body, result.status as 200)
+}
+
+function httpFailure(error: NativeRecordFailure): HttpError {
+  if (error.kind === 'not_found') return new HttpError(404, 'RECORD_NOT_FOUND', 'records.notFound')
+  if (error.kind === 'unconfirmed')
+    return new HttpError(403, 'AI_CONFIRMATION_REQUIRED', 'records.aiConfirmation')
+  if (error.kind === 'conflict' && error.code === 'VERSION_CONFLICT') {
+    return new HttpError(409, 'VERSION_CONFLICT', 'records.versionConflict')
+  }
+  if (error.kind === 'conflict') return new HttpError(409, error.code, 'records.conflict')
+  return new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', error.fields)
+}
+
+function originOf(c: Context<Env>, body: Record<string, unknown> | null): NativeOrigin {
+  const raw = body?.origin ?? c.req.header('x-aera-record-origin') ?? 'user'
+  return (NATIVE_ORIGINS as readonly string[]).includes(String(raw))
+    ? (raw as NativeOrigin)
+    : 'user'
+}
+
+function confirmed(c: Context<Env>, body: Record<string, unknown> | null) {
+  return body?.confirmed === true || c.req.header('x-aera-record-confirmed') === 'true'
+}
+
+function correlation(body: Record<string, unknown> | null) {
+  const value = body?.correlationId
+  return typeof value === 'string' && value.length <= 80 ? value : null
+}
+
+function listQuery(c: Context<Env>): NativeListQuery {
+  const limit = Number(c.req.query('limit') ?? '50')
+  const archived = c.req.query('archived')
+  return {
+    limit: Number.isInteger(limit) ? Math.min(100, Math.max(1, limit)) : 50,
+    cursor: c.req.query('cursor') ?? null,
+    sort: c.req.query('sort') ?? null,
+    q: (c.req.query('q') ?? '').slice(0, 200),
+    ownerId: c.req.query('ownerId') ?? null,
+    pipelineId: c.req.query('pipelineId') ?? null,
+    stageId: c.req.query('stageId') ?? null,
+    companyId: c.req.query('companyId') ?? null,
+    contactId: c.req.query('contactId') ?? null,
+    tag: c.req.query('tag') ?? null,
+    archived: archived === 'true' ? true : archived === 'false' ? false : null,
+    deleted: c.req.query('deleted') === 'true',
+    viewId: c.req.query('viewId') ?? null,
+  }
+}
+
+function viewObject(value: string | undefined): NativeObject | null {
+  if (
+    value === 'contact' ||
+    value === 'company' ||
+    value === 'deal' ||
+    value === 'pipeline' ||
+    value === 'property'
+  ) {
+    return value
+  }
+  return null
+}
+
+async function optionalBody(c: Context<Env>) {
+  const text = await c.req.text()
+  if (!text) return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody')
+  }
+  return parsed as Record<string, unknown>
+}
+
+export type { NativeRelated }

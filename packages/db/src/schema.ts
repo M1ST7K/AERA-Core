@@ -558,6 +558,244 @@ export const oauthStateConsumptions = pgTable(
   ],
 )
 
+const nativeTags = () =>
+  jsonb('tags')
+    .notNull()
+    .default(sql`'[]'::jsonb`)
+
+export const nativeContacts = pgTable(
+  'native_contacts',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    displayName: text('display_name').notNull(),
+    email: text('email'),
+    phone: text('phone'),
+    ownerId: text('owner_id'),
+    companyId: text('company_id'),
+    tags: nativeTags(),
+    archived: boolean('archived').notNull().default(false),
+    deletedAt: tstz('deleted_at'),
+    mergedIntoId: text('merged_into_id'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [index('native_contacts_workspace_updated_idx').on(t.workspaceId, t.updatedAt, t.id)],
+)
+
+export const nativeCompanies = pgTable(
+  'native_companies',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    name: text('name').notNull(),
+    domain: text('domain'),
+    ownerId: text('owner_id'),
+    tags: nativeTags(),
+    archived: boolean('archived').notNull().default(false),
+    deletedAt: tstz('deleted_at'),
+    mergedIntoId: text('merged_into_id'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [index('native_companies_workspace_updated_idx').on(t.workspaceId, t.updatedAt, t.id)],
+)
+
+export const nativePipelines = pgTable(
+  'native_pipelines',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    name: text('name').notNull(),
+    archived: boolean('archived').notNull().default(false),
+    deletedAt: tstz('deleted_at'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [index('native_pipelines_workspace_idx').on(t.workspaceId, t.id)],
+)
+
+export const nativeStages = pgTable(
+  'native_stages',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    pipelineId: text('pipeline_id').notNull(),
+    version: integer('version').notNull(),
+    name: text('name').notNull(),
+    position: integer('position').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    index('native_stages_workspace_pipeline_idx').on(t.workspaceId, t.pipelineId, t.position),
+  ],
+)
+
+export const nativeDeals = pgTable(
+  'native_deals',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    name: text('name').notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'number' }),
+    currency: text('currency'),
+    ownerId: text('owner_id'),
+    pipelineId: text('pipeline_id').notNull(),
+    stageId: text('stage_id').notNull(),
+    companyId: text('company_id'),
+    contactId: text('contact_id'),
+    closeDate: text('close_date'),
+    tags: nativeTags(),
+    archived: boolean('archived').notNull().default(false),
+    deletedAt: tstz('deleted_at'),
+    mergedIntoId: text('merged_into_id'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    index('native_deals_workspace_updated_idx').on(t.workspaceId, t.updatedAt, t.id),
+    check(
+      'native_deals_amount_minor_nonnegative',
+      sql`${t.amountMinor} is null or ${t.amountMinor} >= 0`,
+    ),
+  ],
+)
+
+export const nativePropertyDefinitions = pgTable(
+  'native_property_definitions',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    key: text('key').notNull(),
+    label: text('label').notNull(),
+    type: text('type').notNull(),
+    appliesTo: text('applies_to').notNull(),
+    required: boolean('required').notNull().default(false),
+    options: jsonb('options')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    archived: boolean('archived').notNull().default(false),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('native_property_definitions_key_idx')
+      .on(t.workspaceId, t.appliesTo, t.key)
+      .where(sql`${t.archived} = false`),
+  ],
+)
+
+export const nativePropertyValues = pgTable(
+  'native_property_values',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    definitionId: text('definition_id').notNull(),
+    recordObject: text('record_object').notNull(),
+    recordId: text('record_id').notNull(),
+    key: text('key').notNull(),
+    type: text('type').notNull(),
+    valueText: text('value_text'),
+    valueNumber: text('value_number'),
+    valueBoolean: boolean('value_boolean'),
+    amountMinor: bigint('amount_minor', { mode: 'number' }),
+    currency: text('currency'),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.definitionId, t.recordId] })],
+)
+
+export const nativeAssociations = pgTable(
+  'native_associations',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    type: text('type').notNull(),
+    fromObject: text('from_object').notNull(),
+    fromId: text('from_id').notNull(),
+    toObject: text('to_object').notNull(),
+    toId: text('to_id').notNull(),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [index('native_associations_workspace_idx').on(t.workspaceId, t.fromId, t.toId)],
+)
+
+export const nativeSavedViews = pgTable(
+  'native_saved_views',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    object: text('object').notNull(),
+    name: text('name').notNull(),
+    ownerId: text('owner_id').notNull(),
+    visibility: text('visibility').notNull(),
+    filters: jsonb('filters').notNull(),
+    sort: text('sort').notNull(),
+    layout: text('layout').notNull(),
+    columns: jsonb('columns')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [index('native_saved_views_workspace_idx').on(t.workspaceId, t.object, t.ownerId)],
+)
+
+export const nativeMerges = pgTable(
+  'native_merges',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    object: text('object').notNull(),
+    targetId: text('target_id').notNull(),
+    sourceId: text('source_id').notNull(),
+    match: text('match').notNull(),
+    actorId: text('actor_id').notNull(),
+    at: tstz('at').notNull(),
+  },
+  (t) => [index('native_merges_workspace_idx').on(t.workspaceId, t.targetId)],
+)
+
+export const nativeIdempotency = pgTable(
+  'native_idempotency',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    route: text('route').notNull(),
+    bodyHash: text('body_hash').notNull(),
+    status: integer('status').notNull(),
+    body: jsonb('body'),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.key, t.route] })],
+)
+
 export const TENANT_TABLES = [
   oauthStateConsumptions,
   workspaceMemberships,
@@ -576,4 +814,15 @@ export const TENANT_TABLES = [
   syncJobs,
   syncCursors,
   metricFacts,
+  nativeContacts,
+  nativeCompanies,
+  nativePipelines,
+  nativeStages,
+  nativeDeals,
+  nativePropertyDefinitions,
+  nativePropertyValues,
+  nativeAssociations,
+  nativeSavedViews,
+  nativeMerges,
+  nativeIdempotency,
 ] as const

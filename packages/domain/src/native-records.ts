@@ -1,0 +1,2055 @@
+import type { AuditAction } from './audit'
+
+/**
+ * Native contacts, companies and deals. Deal `amountMinor` is a commercial amount on the
+ * record. It is not expected, committed, verified, refunded or subscription revenue.
+ */
+
+export const NATIVE_OBJECTS = ['contact', 'company', 'deal', 'pipeline', 'property'] as const
+export type NativeObject = (typeof NATIVE_OBJECTS)[number]
+
+export const NATIVE_RELATED = ['contact', 'company', 'deal'] as const
+export type NativeRelated = (typeof NATIVE_RELATED)[number]
+
+export const NATIVE_PROPERTY_TYPES = [
+  'string',
+  'number',
+  'boolean',
+  'date',
+  'enum',
+  'money',
+] as const
+export type NativePropertyType = (typeof NATIVE_PROPERTY_TYPES)[number]
+
+export const NATIVE_ASSOCIATION_TYPES = ['contact_company', 'contact_deal', 'company_deal'] as const
+export type NativeAssociationType = (typeof NATIVE_ASSOCIATION_TYPES)[number]
+
+export const NATIVE_ORIGINS = ['user', 'workflow', 'integration', 'system', 'AI'] as const
+export type NativeOrigin = (typeof NATIVE_ORIGINS)[number]
+
+export const NATIVE_LAYOUTS = ['list', 'board', 'table'] as const
+export type NativeLayout = (typeof NATIVE_LAYOUTS)[number]
+
+const ID = /^[A-Za-z0-9_-]{1,80}$/
+const CURRENCY = /^[A-Z]{3}$/
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const PHONE = /^[0-9+(). -]{6,40}$/
+const DOMAIN =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i
+const TAG = /^[\p{L}\p{N} _.-]{1,40}$/u
+const KEY = /^[a-z][a-z0-9_]{0,40}$/
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
+const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/
+const MAX_MINOR = 9_000_000_000_000_000
+
+export class NativeRecordFailure extends Error {
+  constructor(
+    readonly kind: 'validation' | 'not_found' | 'conflict' | 'unconfirmed',
+    readonly code: string,
+    readonly fields: Record<string, string> = {},
+  ) {
+    super(code)
+  }
+}
+
+export type NativeContact = {
+  id: string
+  version: number
+  displayName: string
+  email: string | null
+  phone: string | null
+  ownerId: string | null
+  companyId: string | null
+  tags: string[]
+  archived: boolean
+  deletedAt: string | null
+  mergedIntoId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type NativeCompany = {
+  id: string
+  version: number
+  name: string
+  domain: string | null
+  ownerId: string | null
+  tags: string[]
+  archived: boolean
+  deletedAt: string | null
+  mergedIntoId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type NativeDeal = {
+  id: string
+  version: number
+  name: string
+  amountMinor: number | null
+  currency: string | null
+  ownerId: string | null
+  pipelineId: string
+  stageId: string
+  companyId: string | null
+  contactId: string | null
+  closeDate: string | null
+  tags: string[]
+  archived: boolean
+  deletedAt: string | null
+  mergedIntoId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type NativePipeline = {
+  id: string
+  version: number
+  name: string
+  archived: boolean
+  deletedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type NativeStage = {
+  id: string
+  pipelineId: string
+  version: number
+  name: string
+  position: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type NativePropertyDefinition = {
+  id: string
+  version: number
+  key: string
+  label: string
+  type: NativePropertyType
+  appliesTo: NativeRelated
+  required: boolean
+  options: string[]
+  archived: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export type NativePropertyValue = {
+  definitionId: string
+  recordObject: NativeRelated
+  recordId: string
+  key: string
+  type: NativePropertyType
+  valueText: string | null
+  valueNumber: number | null
+  valueBoolean: boolean | null
+  amountMinor: number | null
+  currency: string | null
+}
+
+export type NativeAssociation = {
+  id: string
+  type: NativeAssociationType
+  fromObject: NativeRelated
+  fromId: string
+  toObject: NativeRelated
+  toId: string
+  createdAt: string
+}
+
+export type NativeSavedView = {
+  id: string
+  version: number
+  object: NativeObject
+  name: string
+  ownerId: string
+  visibility: 'personal' | 'shared'
+  filters: NativeViewFilters
+  sort: string
+  layout: NativeLayout
+  columns: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export type NativeViewFilters = {
+  q: string
+  ownerId: string | null
+  pipelineId: string | null
+  stageId: string | null
+  companyId: string | null
+  contactId: string | null
+  tag: string | null
+  archived: boolean | null
+}
+
+export type NativeMerge = {
+  id: string
+  object: NativeRelated
+  targetId: string
+  sourceId: string
+  match: string
+  actorId: string
+  at: string
+}
+
+export type NativeAuditEvent = {
+  id: string
+  actorId: string
+  at: string
+  action: 'create' | 'update' | 'delete' | 'restore' | 'merge' | 'stage'
+  object: string
+  objectId: string
+  before: unknown
+  after: unknown
+  origin: NativeOrigin
+  correlationId: string | null
+}
+
+export type NativeIdempotency = {
+  key: string
+  route: string
+  bodyHash: string
+  status: number
+  body: unknown
+}
+
+export type NativeRecordsState = {
+  contacts: NativeContact[]
+  companies: NativeCompany[]
+  deals: NativeDeal[]
+  pipelines: NativePipeline[]
+  stages: NativeStage[]
+  properties: NativePropertyDefinition[]
+  values: NativePropertyValue[]
+  associations: NativeAssociation[]
+  views: NativeSavedView[]
+  merges: NativeMerge[]
+  audit: NativeAuditEvent[]
+  idempotency: NativeIdempotency[]
+}
+
+export type NativeListQuery = {
+  limit: number
+  cursor: string | null
+  sort: string | null
+  q: string
+  ownerId: string | null
+  pipelineId: string | null
+  stageId: string | null
+  companyId: string | null
+  contactId: string | null
+  tag: string | null
+  archived: boolean | null
+  deleted: boolean
+  viewId: string | null
+}
+
+export type NativeCommandContext = {
+  now: string
+  actorId: string
+  origin: NativeOrigin
+  confirmed: boolean
+  correlationId: string | null
+  idempotencyKey: string | null
+  route: string
+  bodyHash: string
+  activeMemberIds: readonly string[]
+  allocateId: (prefix: string) => string
+}
+
+export type NativeRecordsResult =
+  | {
+      kind: 'list'
+      status: number
+      body: { object: string; items: unknown[]; page: { limit: number; nextCursor: string | null } }
+    }
+  | { kind: 'entity'; status: number; body: unknown }
+  | { kind: 'none'; status: 204; body: null }
+  | { kind: 'replay'; status: number; body: unknown }
+
+export function emptyNativeRecordsState(): NativeRecordsState {
+  return {
+    contacts: [],
+    companies: [],
+    deals: [],
+    pipelines: [],
+    stages: [],
+    properties: [],
+    values: [],
+    associations: [],
+    views: [],
+    merges: [],
+    audit: [],
+    idempotency: [],
+  }
+}
+
+export function nativeAuditAction(action: NativeAuditEvent['action']): AuditAction {
+  if (action === 'create') return 'native_record_created'
+  if (action === 'delete') return 'native_record_deleted'
+  if (action === 'restore') return 'native_record_restored'
+  if (action === 'merge') return 'native_record_merged'
+  return 'native_record_updated'
+}
+
+function fail(
+  kind: NativeRecordFailure['kind'],
+  code: string,
+  fields: Record<string, string> = {},
+): never {
+  throw new NativeRecordFailure(kind, code, fields)
+}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+export function reduceNativeRecords(
+  input: NativeRecordsState,
+  command: NativeCommand,
+  ctx: NativeCommandContext,
+): { state: NativeRecordsState; result: NativeRecordsResult } {
+  const replay = takeReplay(input, ctx)
+  if (replay) return { state: input, result: replay }
+  const state = clone(input)
+  const result = dispatch(state, command, ctx)
+  remember(state, ctx, result)
+  return { state, result }
+}
+
+export type NativeCommand =
+  | { type: 'list'; object: NativeObject; query: NativeListQuery }
+  | { type: 'get'; object: NativeObject; id: string }
+  | { type: 'create'; object: NativeObject; body: Record<string, unknown> }
+  | { type: 'update'; object: NativeObject; id: string; body: Record<string, unknown> }
+  | { type: 'delete'; object: NativeObject; id: string }
+  | { type: 'restore'; object: NativeObject; id: string }
+  | {
+      type: 'stage'
+      pipelineId: string
+      op: 'create' | 'update' | 'delete'
+      id?: string
+      body?: Record<string, unknown>
+    }
+  | {
+      type: 'associate'
+      op: 'create' | 'delete' | 'list'
+      id?: string
+      body?: Record<string, unknown>
+      query?: NativeListQuery
+    }
+  | { type: 'duplicates'; object: NativeRelated }
+  | { type: 'merge'; object: NativeRelated; targetId: string; body: Record<string, unknown> }
+  | {
+      type: 'views'
+      op: 'list' | 'get' | 'create' | 'update' | 'delete'
+      id?: string
+      object?: NativeObject | null
+      body?: Record<string, unknown>
+    }
+  | { type: 'audit'; object: NativeObject; id: string; query: NativeListQuery }
+
+function dispatch(
+  state: NativeRecordsState,
+  command: NativeCommand,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  if (
+    command.type !== 'list' &&
+    command.type !== 'get' &&
+    command.type !== 'audit' &&
+    command.type !== 'duplicates' &&
+    !(command.type === 'views' && (command.op === 'list' || command.op === 'get')) &&
+    !(command.type === 'associate' && command.op === 'list')
+  ) {
+    assertOrigin(ctx)
+  }
+  if (command.type === 'list') return listObjects(state, command.object, command.query, ctx)
+  if (command.type === 'get')
+    return { kind: 'entity', status: 200, body: detail(state, command.object, command.id) }
+  if (command.type === 'create') return createObject(state, command.object, command.body, ctx)
+  if (command.type === 'update')
+    return updateObject(state, command.object, command.id, command.body, ctx)
+  if (command.type === 'delete') return deleteObject(state, command.object, command.id, ctx)
+  if (command.type === 'restore') return restoreObject(state, command.object, command.id, ctx)
+  if (command.type === 'stage') return stageCommand(state, command, ctx)
+  if (command.type === 'associate') return associationCommand(state, command, ctx)
+  if (command.type === 'duplicates')
+    return {
+      kind: 'entity',
+      status: 200,
+      body: { object: command.object, groups: duplicateGroups(state, command.object) },
+    }
+  if (command.type === 'merge')
+    return mergeObjects(state, command.object, command.targetId, command.body, ctx)
+  if (command.type === 'views') return viewCommand(state, command, ctx)
+  return listAudit(state, command.object, command.id, command.query)
+}
+
+function assertOrigin(ctx: NativeCommandContext) {
+  if (ctx.origin === 'AI' && ctx.confirmed !== true) fail('unconfirmed', 'AI_CONFIRMATION_REQUIRED')
+}
+
+function takeReplay(
+  state: NativeRecordsState,
+  ctx: NativeCommandContext,
+): NativeRecordsResult | null {
+  if (!ctx.idempotencyKey) return null
+  const existing = state.idempotency.find(
+    (row) => row.key === ctx.idempotencyKey && row.route === ctx.route,
+  )
+  if (!existing) return null
+  if (existing.bodyHash !== ctx.bodyHash) fail('conflict', 'IDEMPOTENCY_CONFLICT')
+  return { kind: 'replay', status: existing.status, body: clone(existing.body) }
+}
+
+function remember(
+  state: NativeRecordsState,
+  ctx: NativeCommandContext,
+  result: NativeRecordsResult,
+) {
+  if (!ctx.idempotencyKey || result.kind === 'replay') return
+  state.idempotency.push({
+    key: ctx.idempotencyKey,
+    route: ctx.route,
+    bodyHash: ctx.bodyHash,
+    status: result.status,
+    body: result.kind === 'none' ? null : clone(result.body),
+  })
+}
+
+function allocate(ctx: NativeCommandContext, prefix: string) {
+  return ctx.allocateId(prefix)
+}
+
+function stamp(ctx: NativeCommandContext) {
+  if (!STAMP.test(ctx.now)) fail('validation', 'VALIDATION_FAILED')
+  return ctx.now
+}
+
+function audit(
+  state: NativeRecordsState,
+  ctx: NativeCommandContext,
+  action: NativeAuditEvent['action'],
+  object: string,
+  objectId: string,
+  before: unknown,
+  after: unknown,
+) {
+  state.audit.push({
+    id: allocate(ctx, 'aud'),
+    actorId: ctx.actorId,
+    at: stamp(ctx),
+    action,
+    object,
+    objectId,
+    before,
+    after,
+    origin: ctx.origin,
+    correlationId: ctx.correlationId,
+  })
+}
+
+function member(ctx: NativeCommandContext, ownerId: string | null, fields: Record<string, string>) {
+  if (!ownerId) return
+  if (!ctx.activeMemberIds.includes(ownerId)) fields.ownerId = 'INVALID_ID'
+}
+
+function text(value: unknown, max: number) {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  if (trimmed.length > max) return null
+  return trimmed
+}
+
+function nameOf(body: Record<string, unknown>, key: string, fields: Record<string, string>) {
+  const value = text(body[key], 200)
+  if (value === undefined || value === '') fields[key] = 'REQUIRED'
+  else if (value === null) fields[key] = 'TOO_LONG'
+  return typeof value === 'string' ? value : ''
+}
+
+function optionalId(body: Record<string, unknown>, key: string, fields: Record<string, string>) {
+  if (body[key] === undefined || body[key] === null || body[key] === '') return null
+  if (typeof body[key] !== 'string' || !ID.test(body[key])) {
+    fields[key] = 'INVALID_ID'
+    return null
+  }
+  return body[key]
+}
+
+function tagsOf(body: Record<string, unknown>, fields: Record<string, string>) {
+  if (body.tags === undefined) return []
+  if (
+    !Array.isArray(body.tags) ||
+    body.tags.length > 20 ||
+    body.tags.some((tag) => typeof tag !== 'string' || !TAG.test(tag))
+  ) {
+    fields.tags = 'INVALID'
+    return []
+  }
+  return body.tags as string[]
+}
+
+function moneyOf(body: Record<string, unknown>, fields: Record<string, string>) {
+  const minor = body.amountMinor
+  const currency = body.currency
+  if (
+    (minor === undefined || minor === null) &&
+    (currency === undefined || currency === null || currency === '')
+  ) {
+    return { amountMinor: null as number | null, currency: null as string | null }
+  }
+  if (!Number.isInteger(minor) || Number(minor) < 0 || Number(minor) > MAX_MINOR)
+    fields.amountMinor = 'INVALID_AMOUNT'
+  const code = typeof currency === 'string' ? currency.trim().toUpperCase() : ''
+  if (!CURRENCY.test(code)) fields.currency = 'INVALID_CURRENCY'
+  return {
+    amountMinor: fields.amountMinor ? null : Number(minor),
+    currency: fields.currency ? null : code,
+  }
+}
+
+function dateOf(value: unknown, fields: Record<string, string>, key: string) {
+  if (value === undefined || value === null || value === '') return null
+  if (typeof value !== 'string' || !validDate(value)) {
+    fields[key] = 'INVALID_DATE'
+    return null
+  }
+  return value
+}
+
+function validDate(value: string) {
+  const match = DATE.exec(value)
+  if (!match) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  )
+}
+
+function throwFields(fields: Record<string, string>): void {
+  if (Object.keys(fields).length > 0) fail('validation', 'VALIDATION_FAILED', fields)
+}
+
+function alive<T extends { deletedAt: string | null }>(rows: T[], deleted: boolean) {
+  return rows.filter((row) => (deleted ? row.deletedAt !== null : row.deletedAt === null))
+}
+
+function requireRow<T extends { id: string }>(rows: T[], id: string): T {
+  const row = rows.find((item) => item.id === id)
+  if (!row) fail('not_found', 'RECORD_NOT_FOUND')
+  return row
+}
+
+function sortsFor(object: NativeObject) {
+  if (object === 'contact') return ['displayName', '-displayName', 'updatedAt', '-updatedAt']
+  if (object === 'deal')
+    return [
+      'name',
+      '-name',
+      'amountMinor',
+      '-amountMinor',
+      'closeDate',
+      '-closeDate',
+      'updatedAt',
+      '-updatedAt',
+    ]
+  if (object === 'property') return ['label', '-label', 'key', '-key', 'updatedAt', '-updatedAt']
+  return ['name', '-name', 'updatedAt', '-updatedAt']
+}
+
+function applyView(
+  state: NativeRecordsState,
+  object: NativeObject,
+  query: NativeListQuery,
+  actorId: string,
+): NativeListQuery {
+  if (!query.viewId) return query
+  const view = state.views.find((item) => item.id === query.viewId && item.object === object)
+  if (!view || (view.visibility === 'personal' && view.ownerId !== actorId))
+    fail('not_found', 'RECORD_NOT_FOUND')
+  return {
+    ...query,
+    q: view.filters.q,
+    ownerId: view.filters.ownerId,
+    pipelineId: view.filters.pipelineId,
+    stageId: view.filters.stageId,
+    companyId: view.filters.companyId,
+    contactId: view.filters.contactId,
+    tag: view.filters.tag,
+    archived: view.filters.archived,
+    sort: view.sort,
+  }
+}
+
+function listObjects(
+  state: NativeRecordsState,
+  object: NativeObject,
+  query: NativeListQuery,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  const effective = applyView(state, object, query, ctx.actorId)
+  const sort = sortsFor(object).includes(effective.sort ?? '') ? effective.sort! : '-updatedAt'
+  const rows = filterRows(state, object, effective)
+  const paged = paginate(rows, sort, object, effective.cursor, effective.limit)
+  return {
+    kind: 'list',
+    status: 200,
+    body: {
+      object,
+      items: paged.items.map((row) => summary(state, object, row)),
+      page: { limit: effective.limit, nextCursor: paged.nextCursor },
+    },
+  }
+}
+
+function filterRows(
+  state: NativeRecordsState,
+  object: NativeObject,
+  query: NativeListQuery,
+): Array<{ id: string; updatedAt: string }> {
+  const q = query.q.trim().toLowerCase()
+  const match = (parts: Array<string | null | undefined>, tags: string[]) => {
+    if (!q) return true
+    return [...parts, ...tags].join(' ').toLowerCase().includes(q)
+  }
+  const owned = (ownerId: string | null) => !query.ownerId || ownerId === query.ownerId
+  const tagged = (tags: string[]) => !query.tag || tags.includes(query.tag)
+  const archived = (value: boolean) => query.archived === null || value === query.archived
+  if (object === 'contact') {
+    return alive(state.contacts, query.deleted).filter(
+      (row) =>
+        owned(row.ownerId) &&
+        tagged(row.tags) &&
+        archived(row.archived) &&
+        (!query.companyId || row.companyId === query.companyId) &&
+        match([row.displayName, row.email, row.phone], row.tags),
+    )
+  }
+  if (object === 'company') {
+    return alive(state.companies, query.deleted).filter(
+      (row) =>
+        owned(row.ownerId) &&
+        tagged(row.tags) &&
+        archived(row.archived) &&
+        match([row.name, row.domain], row.tags),
+    )
+  }
+  if (object === 'deal') {
+    return alive(state.deals, query.deleted).filter(
+      (row) =>
+        owned(row.ownerId) &&
+        tagged(row.tags) &&
+        archived(row.archived) &&
+        (!query.pipelineId || row.pipelineId === query.pipelineId) &&
+        (!query.stageId || row.stageId === query.stageId) &&
+        (!query.companyId || row.companyId === query.companyId) &&
+        (!query.contactId || row.contactId === query.contactId) &&
+        match([row.name], row.tags),
+    )
+  }
+  if (object === 'pipeline')
+    return alive(state.pipelines, query.deleted).filter(
+      (row) => archived(row.archived) && match([row.name], []),
+    )
+  return state.properties.filter((row) => archived(row.archived) && match([row.label, row.key], []))
+}
+
+function sortValue(_object: NativeObject, row: { id: string }, sort: string) {
+  const key = sort.replace(/^-/, '')
+  const record = row as Record<string, unknown>
+  if (key === 'amountMinor')
+    return record.amountMinor === null || record.amountMinor === undefined
+      ? ''
+      : String(record.amountMinor).padStart(16, '0')
+  const value = record[key]
+  return value === null || value === undefined ? '' : String(value)
+}
+
+function paginate(
+  rows: Array<{ id: string; updatedAt: string }>,
+  sort: string,
+  object: NativeObject,
+  cursor: string | null,
+  limit: number,
+) {
+  const desc = sort.startsWith('-')
+  const sorted = [...rows].sort((left, right) => {
+    const compared = sortValue(object, left, sort).localeCompare(sortValue(object, right, sort))
+    if (compared !== 0) return desc ? -compared : compared
+    return desc ? right.id.localeCompare(left.id) : left.id.localeCompare(right.id)
+  })
+  let start = 0
+  if (cursor) {
+    const parsed = decodeCursor(cursor)
+    if (!parsed || parsed.sort !== sort)
+      fail('validation', 'VALIDATION_FAILED', { cursor: 'INVALID' })
+    const index = sorted.findIndex((row) => row.id === parsed.id)
+    if (index < 0) fail('validation', 'VALIDATION_FAILED', { cursor: 'INVALID' })
+    start = index + 1
+  }
+  const items = sorted.slice(start, start + limit)
+  const last = items[items.length - 1]
+  const nextCursor = start + limit < sorted.length && last ? encodeCursor(sort, last.id) : null
+  return { items, nextCursor }
+}
+
+function encodeCursor(sort: string, id: string) {
+  return `${sort}~${id}`
+}
+
+function decodeCursor(cursor: string): { sort: string; id: string } | null {
+  const index = cursor.indexOf('~')
+  if (index <= 0) return null
+  const sort = cursor.slice(0, index)
+  const id = cursor.slice(index + 1)
+  if (!ID.test(id)) return null
+  return { sort, id }
+}
+
+function summary(state: NativeRecordsState, object: NativeObject, row: { id: string }) {
+  if (object === 'contact') return contactSummary(requireRow(state.contacts, row.id))
+  if (object === 'company') return companySummary(requireRow(state.companies, row.id))
+  if (object === 'deal') return dealSummary(requireRow(state.deals, row.id))
+  if (object === 'pipeline') return pipelineSummary(state, requireRow(state.pipelines, row.id))
+  return propertySummary(requireRow(state.properties, row.id))
+}
+
+function contactSummary(row: NativeContact) {
+  return {
+    object: 'contact' as const,
+    id: row.id,
+    version: row.version,
+    displayName: row.displayName,
+    email: row.email,
+    phone: row.phone,
+    ownerId: row.ownerId,
+    companyId: row.companyId,
+    tags: row.tags,
+    archived: row.archived,
+    deletedAt: row.deletedAt,
+    mergedIntoId: row.mergedIntoId,
+    updatedAt: row.updatedAt,
+  }
+}
+
+function companySummary(row: NativeCompany) {
+  return {
+    object: 'company' as const,
+    id: row.id,
+    version: row.version,
+    name: row.name,
+    domain: row.domain,
+    ownerId: row.ownerId,
+    tags: row.tags,
+    archived: row.archived,
+    deletedAt: row.deletedAt,
+    mergedIntoId: row.mergedIntoId,
+    updatedAt: row.updatedAt,
+  }
+}
+
+function dealSummary(row: NativeDeal) {
+  return {
+    object: 'deal' as const,
+    id: row.id,
+    version: row.version,
+    name: row.name,
+    amountMinor: row.amountMinor,
+    currency: row.currency,
+    ownerId: row.ownerId,
+    pipelineId: row.pipelineId,
+    stageId: row.stageId,
+    companyId: row.companyId,
+    contactId: row.contactId,
+    closeDate: row.closeDate,
+    tags: row.tags,
+    archived: row.archived,
+    deletedAt: row.deletedAt,
+    mergedIntoId: row.mergedIntoId,
+    updatedAt: row.updatedAt,
+  }
+}
+
+function pipelineSummary(state: NativeRecordsState, row: NativePipeline) {
+  return {
+    object: 'pipeline' as const,
+    id: row.id,
+    version: row.version,
+    name: row.name,
+    archived: row.archived,
+    deletedAt: row.deletedAt,
+    updatedAt: row.updatedAt,
+    stages: stagesOf(state, row.id),
+  }
+}
+
+function propertySummary(row: NativePropertyDefinition) {
+  return {
+    object: 'property' as const,
+    id: row.id,
+    version: row.version,
+    key: row.key,
+    label: row.label,
+    type: row.type,
+    appliesTo: row.appliesTo,
+    required: row.required,
+    options: row.options,
+    archived: row.archived,
+    updatedAt: row.updatedAt,
+  }
+}
+
+function stagesOf(state: NativeRecordsState, pipelineId: string) {
+  return state.stages
+    .filter((stage) => stage.pipelineId === pipelineId)
+    .sort((left, right) => left.position - right.position || left.id.localeCompare(right.id))
+    .map((stage) => ({
+      id: stage.id,
+      name: stage.name,
+      position: stage.position,
+      version: stage.version,
+    }))
+}
+
+function detail(state: NativeRecordsState, object: NativeObject, id: string) {
+  const base = summary(state, object, { id })
+  const related = object === 'contact' || object === 'company' || object === 'deal' ? object : null
+  return {
+    ...base,
+    properties: related ? valuesFor(state, related, id) : [],
+    associations: related
+      ? state.associations.filter(
+          (link) =>
+            (link.fromObject === related && link.fromId === id) ||
+            (link.toObject === related && link.toId === id),
+        )
+      : [],
+    audit: state.audit
+      .filter((event) => event.object === object && event.objectId === id)
+      .map(auditDto),
+    merges: related
+      ? state.merges.filter(
+          (item) => item.object === related && (item.targetId === id || item.sourceId === id),
+        )
+      : [],
+    ...(object === 'pipeline' ? { stages: stagesOf(state, id) } : {}),
+  }
+}
+
+function valuesFor(state: NativeRecordsState, object: NativeRelated, id: string) {
+  return state.values
+    .filter((value) => value.recordObject === object && value.recordId === id)
+    .map((value) => ({
+      definitionId: value.definitionId,
+      key: value.key,
+      type: value.type,
+      value: value.valueBoolean ?? value.valueNumber ?? value.valueText,
+      ...(value.type === 'money'
+        ? { amountMinor: value.amountMinor, currency: value.currency }
+        : {}),
+    }))
+}
+
+function auditDto(event: NativeAuditEvent) {
+  return {
+    id: event.id,
+    actorId: event.actorId,
+    at: event.at,
+    action: event.action,
+    object: event.object,
+    objectId: event.objectId,
+    before: event.before,
+    after: event.after,
+    origin: event.origin,
+    correlationId: event.correlationId,
+  }
+}
+
+function createObject(
+  state: NativeRecordsState,
+  object: NativeObject,
+  body: Record<string, unknown>,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  const now = stamp(ctx)
+  if (object === 'contact') {
+    const fields: Record<string, string> = {}
+    const displayName = nameOf(body, 'displayName', fields)
+    const email = optionalEmail(body, fields)
+    const phone = optionalPhone(body, fields)
+    const ownerId = optionalId(body, 'ownerId', fields)
+    const companyId = optionalId(body, 'companyId', fields)
+    member(ctx, ownerId, fields)
+    if (companyId && !state.companies.some((row) => row.id === companyId && !row.deletedAt))
+      fields.companyId = 'INVALID_ID'
+    const tags = tagsOf(body, fields)
+    const values = readValues(state, 'contact', body, fields, true, [])
+    throwFields(fields)
+    const row: NativeContact = {
+      id: allocate(ctx, 'cnt'),
+      version: 1,
+      displayName,
+      email,
+      phone,
+      ownerId,
+      companyId,
+      tags,
+      archived: false,
+      deletedAt: null,
+      mergedIntoId: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    state.contacts.push(row)
+    state.values.push(...values.map((value) => ({ ...value, recordId: row.id })))
+    audit(state, ctx, 'create', 'contact', row.id, null, contactSummary(row))
+    return { kind: 'entity', status: 201, body: detail(state, 'contact', row.id) }
+  }
+  if (object === 'company') {
+    const fields: Record<string, string> = {}
+    const name = nameOf(body, 'name', fields)
+    const domain = optionalDomain(body, fields)
+    const ownerId = optionalId(body, 'ownerId', fields)
+    member(ctx, ownerId, fields)
+    const tags = tagsOf(body, fields)
+    const values = readValues(state, 'company', body, fields, true, [])
+    throwFields(fields)
+    const row: NativeCompany = {
+      id: allocate(ctx, 'com'),
+      version: 1,
+      name,
+      domain,
+      ownerId,
+      tags,
+      archived: false,
+      deletedAt: null,
+      mergedIntoId: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    state.companies.push(row)
+    state.values.push(...values.map((value) => ({ ...value, recordId: row.id })))
+    audit(state, ctx, 'create', 'company', row.id, null, companySummary(row))
+    return { kind: 'entity', status: 201, body: detail(state, 'company', row.id) }
+  }
+  if (object === 'deal') {
+    const fields: Record<string, string> = {}
+    const name = nameOf(body, 'name', fields)
+    const money = moneyOf(body, fields)
+    const ownerId = optionalId(body, 'ownerId', fields)
+    const pipelineId = optionalId(body, 'pipelineId', fields)
+    const stageId = optionalId(body, 'stageId', fields)
+    const companyId = optionalId(body, 'companyId', fields)
+    const contactId = optionalId(body, 'contactId', fields)
+    const closeDate = dateOf(body.closeDate, fields, 'closeDate')
+    member(ctx, ownerId, fields)
+    if (!pipelineId || !state.pipelines.some((row) => row.id === pipelineId && !row.deletedAt))
+      fields.pipelineId = 'INVALID_ID'
+    const stage = state.stages.find((row) => row.id === stageId && row.pipelineId === pipelineId)
+    if (!stage) fields.stageId = 'INVALID_ID'
+    if (companyId && !state.companies.some((row) => row.id === companyId && !row.deletedAt))
+      fields.companyId = 'INVALID_ID'
+    if (contactId && !state.contacts.some((row) => row.id === contactId && !row.deletedAt))
+      fields.contactId = 'INVALID_ID'
+    const tags = tagsOf(body, fields)
+    const values = readValues(state, 'deal', body, fields, true, [])
+    throwFields(fields)
+    const row: NativeDeal = {
+      id: allocate(ctx, 'deal'),
+      version: 1,
+      name,
+      amountMinor: money.amountMinor,
+      currency: money.currency,
+      ownerId,
+      pipelineId: pipelineId!,
+      stageId: stageId!,
+      companyId,
+      contactId,
+      closeDate,
+      tags,
+      archived: false,
+      deletedAt: null,
+      mergedIntoId: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    state.deals.push(row)
+    state.values.push(...values.map((value) => ({ ...value, recordId: row.id })))
+    audit(state, ctx, 'create', 'deal', row.id, null, dealSummary(row))
+    return { kind: 'entity', status: 201, body: detail(state, 'deal', row.id) }
+  }
+  if (object === 'pipeline') return createPipeline(state, body, ctx)
+  return createProperty(state, body, ctx)
+}
+
+function createPipeline(
+  state: NativeRecordsState,
+  body: Record<string, unknown>,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  const fields: Record<string, string> = {}
+  const name = nameOf(body, 'name', fields)
+  const stageNames = Array.isArray(body.stages) ? body.stages : []
+  if (
+    stageNames.length > 30 ||
+    stageNames.some(
+      (stage) =>
+        !stage ||
+        typeof stage !== 'object' ||
+        typeof (stage as { name?: unknown }).name !== 'string',
+    )
+  )
+    fields.stages = 'INVALID'
+  throwFields(fields)
+  const now = stamp(ctx)
+  const row: NativePipeline = {
+    id: allocate(ctx, 'pipe'),
+    version: 1,
+    name,
+    archived: false,
+    deletedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  }
+  state.pipelines.push(row)
+  stageNames.forEach((stage, index) => {
+    const item = stage as { name: string; position?: unknown }
+    const position = Number.isInteger(item.position) ? Number(item.position) : index
+    state.stages.push({
+      id: allocate(ctx, 'stg'),
+      pipelineId: row.id,
+      version: 1,
+      name: item.name.trim(),
+      position,
+      createdAt: now,
+      updatedAt: now,
+    })
+  })
+  audit(state, ctx, 'create', 'pipeline', row.id, null, pipelineSummary(state, row))
+  return { kind: 'entity', status: 201, body: detail(state, 'pipeline', row.id) }
+}
+
+function createProperty(
+  state: NativeRecordsState,
+  body: Record<string, unknown>,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  const fields: Record<string, string> = {}
+  const label = nameOf(body, 'label', fields)
+  const key = typeof body.key === 'string' && KEY.test(body.key) ? body.key : ''
+  if (!key) fields.key = 'INVALID_KEY'
+  const type = (NATIVE_PROPERTY_TYPES as readonly string[]).includes(String(body.type))
+    ? (body.type as NativePropertyType)
+    : null
+  if (!type) fields.type = 'INVALID_TYPE'
+  const appliesTo = (NATIVE_RELATED as readonly string[]).includes(String(body.appliesTo))
+    ? (body.appliesTo as NativeRelated)
+    : null
+  if (!appliesTo) fields.appliesTo = 'INVALID'
+  const options =
+    Array.isArray(body.options) &&
+    body.options.every(
+      (option) => typeof option === 'string' && option.length > 0 && option.length <= 80,
+    )
+      ? body.options
+      : null
+  if (type === 'enum' && (!options || options.length === 0)) fields.options = 'REQUIRED'
+  if (type !== 'enum' && body.options !== undefined && options === null) fields.options = 'INVALID'
+  if (
+    key &&
+    appliesTo &&
+    state.properties.some((row) => row.key === key && row.appliesTo === appliesTo && !row.archived)
+  )
+    fields.key = 'INVALID_KEY'
+  throwFields(fields)
+  const now = stamp(ctx)
+  const row: NativePropertyDefinition = {
+    id: allocate(ctx, 'prop'),
+    version: 1,
+    key,
+    label,
+    type: type!,
+    appliesTo: appliesTo!,
+    required: body.required === true,
+    options: options ?? [],
+    archived: false,
+    createdAt: now,
+    updatedAt: now,
+  }
+  state.properties.push(row)
+  audit(state, ctx, 'create', 'property', row.id, null, propertySummary(row))
+  return { kind: 'entity', status: 201, body: detail(state, 'property', row.id) }
+}
+
+function optionalEmail(body: Record<string, unknown>, fields: Record<string, string>) {
+  if (body.email === undefined || body.email === null || body.email === '') return null
+  if (typeof body.email !== 'string' || !EMAIL.test(body.email) || body.email.length > 254) {
+    fields.email = 'INVALID_EMAIL'
+    return null
+  }
+  return body.email.trim().toLowerCase()
+}
+
+function optionalPhone(body: Record<string, unknown>, fields: Record<string, string>) {
+  if (body.phone === undefined || body.phone === null || body.phone === '') return null
+  if (typeof body.phone !== 'string' || !PHONE.test(body.phone)) {
+    fields.phone = 'INVALID'
+    return null
+  }
+  return body.phone.trim()
+}
+
+function optionalDomain(body: Record<string, unknown>, fields: Record<string, string>) {
+  if (body.domain === undefined || body.domain === null || body.domain === '') return null
+  const domain = typeof body.domain === 'string' ? body.domain.trim().toLowerCase() : ''
+  if (!DOMAIN.test(domain)) {
+    fields.domain = 'INVALID'
+    return null
+  }
+  return domain
+}
+
+function readValues(
+  state: NativeRecordsState,
+  object: NativeRelated,
+  body: Record<string, unknown>,
+  fields: Record<string, string>,
+  creating: boolean,
+  existing: NativePropertyValue[],
+) {
+  const incoming = body.properties
+  const sent = new Map<string, unknown>()
+  if (incoming !== undefined) {
+    if (!Array.isArray(incoming)) fields.properties = 'INVALID'
+    else {
+      for (const item of incoming) {
+        if (
+          !item ||
+          typeof item !== 'object' ||
+          typeof (item as { key?: unknown }).key !== 'string'
+        )
+          fields.properties = 'INVALID'
+        else sent.set((item as { key: string }).key, (item as { value?: unknown }).value ?? item)
+      }
+    }
+  }
+  const definitions = state.properties.filter((row) => row.appliesTo === object && !row.archived)
+  const next: NativePropertyValue[] = []
+  for (const definition of definitions) {
+    const raw = sent.has(definition.key) ? sent.get(definition.key) : undefined
+    const previous = existing.find((value) => value.definitionId === definition.id)
+    if (raw === undefined && !creating) {
+      if (previous) next.push(previous)
+      else if (definition.required && incoming !== undefined) fields[definition.key] = 'REQUIRED'
+      continue
+    }
+    if (raw === undefined && creating) {
+      if (definition.required) fields[definition.key] = 'REQUIRED'
+      continue
+    }
+    const parsed = parseProperty(definition, raw)
+    if (!parsed) fields[definition.key] = 'INVALID'
+    else next.push({ ...parsed, recordId: previous?.recordId ?? '' })
+  }
+  return next
+}
+
+function parseProperty(
+  definition: NativePropertyDefinition,
+  raw: unknown,
+): Omit<NativePropertyValue, 'recordId'> | null {
+  const base = {
+    definitionId: definition.id,
+    recordObject: definition.appliesTo,
+    key: definition.key,
+    type: definition.type,
+    valueText: null,
+    valueNumber: null,
+    valueBoolean: null,
+    amountMinor: null,
+    currency: null,
+  }
+  if (definition.type === 'string') {
+    if (typeof raw !== 'string' || raw.length > 2_000) return null
+    return { ...base, valueText: raw }
+  }
+  if (definition.type === 'number') {
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) return null
+    return { ...base, valueNumber: raw }
+  }
+  if (definition.type === 'boolean') {
+    if (typeof raw !== 'boolean') return null
+    return { ...base, valueBoolean: raw }
+  }
+  if (definition.type === 'date') {
+    if (typeof raw !== 'string' || !validDate(raw)) return null
+    return { ...base, valueText: raw }
+  }
+  if (definition.type === 'enum') {
+    if (typeof raw !== 'string' || !definition.options.includes(raw)) return null
+    return { ...base, valueText: raw }
+  }
+  if (!raw || typeof raw !== 'object') return null
+  const money = raw as { amountMinor?: unknown; currency?: unknown; value?: unknown }
+  const source =
+    money.amountMinor === undefined && money.value && typeof money.value === 'object'
+      ? (money.value as { amountMinor?: unknown; currency?: unknown })
+      : money
+  if (!Number.isInteger(source.amountMinor) || Number(source.amountMinor) < 0) return null
+  if (typeof source.currency !== 'string' || !CURRENCY.test(source.currency.toUpperCase()))
+    return null
+  return {
+    ...base,
+    amountMinor: Number(source.amountMinor),
+    currency: source.currency.toUpperCase(),
+  }
+}
+
+function updateObject(
+  state: NativeRecordsState,
+  object: NativeObject,
+  id: string,
+  body: Record<string, unknown>,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  const now = stamp(ctx)
+  if (object === 'contact') return updateContact(state, id, body, ctx, now)
+  if (object === 'company') return updateCompany(state, id, body, ctx, now)
+  if (object === 'deal') return updateDeal(state, id, body, ctx, now)
+  if (object === 'pipeline') return updatePipeline(state, id, body, ctx, now)
+  return updateProperty(state, id, body, ctx, now)
+}
+
+function versionOf(body: Record<string, unknown>, current: number, fields: Record<string, string>) {
+  if (!Number.isInteger(body.version) || Number(body.version) !== current)
+    fields.version = 'VERSION_CONFLICT'
+}
+
+function updateContact(
+  state: NativeRecordsState,
+  id: string,
+  body: Record<string, unknown>,
+  ctx: NativeCommandContext,
+  now: string,
+): NativeRecordsResult {
+  const row = requireRow(state.contacts, id)
+  if (row.deletedAt) fail('not_found', 'RECORD_NOT_FOUND')
+  const fields: Record<string, string> = {}
+  versionOf(body, row.version, fields)
+  if (fields.version) fail('conflict', 'VERSION_CONFLICT')
+  const before = contactSummary(row)
+  if (body.displayName !== undefined) row.displayName = nameOf(body, 'displayName', fields)
+  if (body.email !== undefined) row.email = optionalEmail(body, fields)
+  if (body.phone !== undefined) row.phone = optionalPhone(body, fields)
+  if (body.ownerId !== undefined) {
+    row.ownerId = optionalId(body, 'ownerId', fields)
+    member(ctx, row.ownerId, fields)
+  }
+  if (body.companyId !== undefined) {
+    row.companyId = optionalId(body, 'companyId', fields)
+    if (
+      row.companyId &&
+      !state.companies.some((company) => company.id === row.companyId && !company.deletedAt)
+    )
+      fields.companyId = 'INVALID_ID'
+  }
+  if (body.tags !== undefined) row.tags = tagsOf(body, fields)
+  if (body.archived !== undefined) {
+    if (typeof body.archived !== 'boolean') fields.archived = 'INVALID'
+    else row.archived = body.archived
+  }
+  const existing = state.values.filter(
+    (value) => value.recordObject === 'contact' && value.recordId === id,
+  )
+  const values = readValues(state, 'contact', body, fields, false, existing)
+  throwFields(fields)
+  if (body.properties !== undefined)
+    state.values = state.values
+      .filter((value) => !(value.recordObject === 'contact' && value.recordId === id))
+      .concat(values.map((value) => ({ ...value, recordId: id })))
+  row.version += 1
+  row.updatedAt = now
+  audit(state, ctx, 'update', 'contact', id, before, contactSummary(row))
+  return { kind: 'entity', status: 200, body: detail(state, 'contact', id) }
+}
+
+function updateCompany(
+  state: NativeRecordsState,
+  id: string,
+  body: Record<string, unknown>,
+  ctx: NativeCommandContext,
+  now: string,
+): NativeRecordsResult {
+  const row = requireRow(state.companies, id)
+  if (row.deletedAt) fail('not_found', 'RECORD_NOT_FOUND')
+  const fields: Record<string, string> = {}
+  versionOf(body, row.version, fields)
+  if (fields.version) fail('conflict', 'VERSION_CONFLICT')
+  const before = companySummary(row)
+  if (body.name !== undefined) row.name = nameOf(body, 'name', fields)
+  if (body.domain !== undefined) row.domain = optionalDomain(body, fields)
+  if (body.ownerId !== undefined) {
+    row.ownerId = optionalId(body, 'ownerId', fields)
+    member(ctx, row.ownerId, fields)
+  }
+  if (body.tags !== undefined) row.tags = tagsOf(body, fields)
+  if (body.archived !== undefined) row.archived = body.archived === true
+  const existing = state.values.filter(
+    (value) => value.recordObject === 'company' && value.recordId === id,
+  )
+  const values = readValues(state, 'company', body, fields, false, existing)
+  throwFields(fields)
+  if (body.properties !== undefined)
+    state.values = state.values
+      .filter((value) => !(value.recordObject === 'company' && value.recordId === id))
+      .concat(values.map((value) => ({ ...value, recordId: id })))
+  row.version += 1
+  row.updatedAt = now
+  audit(state, ctx, 'update', 'company', id, before, companySummary(row))
+  return { kind: 'entity', status: 200, body: detail(state, 'company', id) }
+}
+
+function updateDeal(
+  state: NativeRecordsState,
+  id: string,
+  body: Record<string, unknown>,
+  ctx: NativeCommandContext,
+  now: string,
+): NativeRecordsResult {
+  const row = requireRow(state.deals, id)
+  if (row.deletedAt) fail('not_found', 'RECORD_NOT_FOUND')
+  const fields: Record<string, string> = {}
+  versionOf(body, row.version, fields)
+  if (fields.version) fail('conflict', 'VERSION_CONFLICT')
+  const before = dealSummary(row)
+  if (body.name !== undefined) row.name = nameOf(body, 'name', fields)
+  if (body.amountMinor !== undefined || body.currency !== undefined) {
+    const money = moneyOf(body, fields)
+    if (!fields.amountMinor && !fields.currency) {
+      row.amountMinor = money.amountMinor
+      row.currency = money.currency
+    }
+  }
+  if (body.ownerId !== undefined) {
+    row.ownerId = optionalId(body, 'ownerId', fields)
+    member(ctx, row.ownerId, fields)
+  }
+  if (body.pipelineId !== undefined)
+    row.pipelineId = optionalId(body, 'pipelineId', fields) ?? row.pipelineId
+  if (body.stageId !== undefined) row.stageId = optionalId(body, 'stageId', fields) ?? row.stageId
+  if (!state.pipelines.some((pipeline) => pipeline.id === row.pipelineId && !pipeline.deletedAt))
+    fields.pipelineId = 'INVALID_ID'
+  if (
+    !state.stages.some((stage) => stage.id === row.stageId && stage.pipelineId === row.pipelineId)
+  )
+    fields.stageId = 'INVALID_ID'
+  if (body.companyId !== undefined) row.companyId = optionalId(body, 'companyId', fields)
+  if (body.contactId !== undefined) row.contactId = optionalId(body, 'contactId', fields)
+  if (
+    row.companyId &&
+    !state.companies.some((company) => company.id === row.companyId && !company.deletedAt)
+  )
+    fields.companyId = 'INVALID_ID'
+  if (
+    row.contactId &&
+    !state.contacts.some((contact) => contact.id === row.contactId && !contact.deletedAt)
+  )
+    fields.contactId = 'INVALID_ID'
+  if (body.closeDate !== undefined) row.closeDate = dateOf(body.closeDate, fields, 'closeDate')
+  if (body.tags !== undefined) row.tags = tagsOf(body, fields)
+  if (body.archived !== undefined) row.archived = body.archived === true
+  const existing = state.values.filter(
+    (value) => value.recordObject === 'deal' && value.recordId === id,
+  )
+  const values = readValues(state, 'deal', body, fields, false, existing)
+  throwFields(fields)
+  if (body.properties !== undefined)
+    state.values = state.values
+      .filter((value) => !(value.recordObject === 'deal' && value.recordId === id))
+      .concat(values.map((value) => ({ ...value, recordId: id })))
+  row.version += 1
+  row.updatedAt = now
+  const stageMoved = before.stageId !== row.stageId || before.pipelineId !== row.pipelineId
+  audit(state, ctx, stageMoved ? 'stage' : 'update', 'deal', id, before, dealSummary(row))
+  return { kind: 'entity', status: 200, body: detail(state, 'deal', id) }
+}
+
+function updatePipeline(
+  state: NativeRecordsState,
+  id: string,
+  body: Record<string, unknown>,
+  ctx: NativeCommandContext,
+  now: string,
+): NativeRecordsResult {
+  const row = requireRow(state.pipelines, id)
+  if (row.deletedAt) fail('not_found', 'RECORD_NOT_FOUND')
+  const fields: Record<string, string> = {}
+  versionOf(body, row.version, fields)
+  if (fields.version) fail('conflict', 'VERSION_CONFLICT')
+  const before = pipelineSummary(state, row)
+  if (body.name !== undefined) row.name = nameOf(body, 'name', fields)
+  if (body.archived !== undefined) row.archived = body.archived === true
+  throwFields(fields)
+  row.version += 1
+  row.updatedAt = now
+  audit(state, ctx, 'update', 'pipeline', id, before, pipelineSummary(state, row))
+  return { kind: 'entity', status: 200, body: detail(state, 'pipeline', id) }
+}
+
+function updateProperty(
+  state: NativeRecordsState,
+  id: string,
+  body: Record<string, unknown>,
+  ctx: NativeCommandContext,
+  now: string,
+): NativeRecordsResult {
+  const row = requireRow(state.properties, id)
+  const fields: Record<string, string> = {}
+  versionOf(body, row.version, fields)
+  if (fields.version) fail('conflict', 'VERSION_CONFLICT')
+  const before = propertySummary(row)
+  if (body.label !== undefined) row.label = nameOf(body, 'label', fields)
+  if (body.required !== undefined) row.required = body.required === true
+  if (body.archived !== undefined) row.archived = body.archived === true
+  if (body.options !== undefined && row.type === 'enum') {
+    if (!Array.isArray(body.options) || body.options.some((option) => typeof option !== 'string'))
+      fields.options = 'INVALID'
+    else row.options = body.options as string[]
+  }
+  throwFields(fields)
+  row.version += 1
+  row.updatedAt = now
+  audit(state, ctx, 'update', 'property', id, before, propertySummary(row))
+  return { kind: 'entity', status: 200, body: detail(state, 'property', id) }
+}
+
+type SoftRow = {
+  id: string
+  deletedAt: string | null
+  updatedAt: string
+  version: number
+  mergedIntoId?: string | null
+}
+
+function softRows(state: NativeRecordsState, object: NativeObject): SoftRow[] {
+  if (object === 'contact') return state.contacts
+  if (object === 'company') return state.companies
+  if (object === 'deal') return state.deals
+  if (object === 'pipeline') return state.pipelines
+  return []
+}
+
+function deleteObject(
+  state: NativeRecordsState,
+  object: NativeObject,
+  id: string,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  const now = stamp(ctx)
+  if (object === 'contact' || object === 'company' || object === 'deal' || object === 'pipeline') {
+    const rows = softRows(state, object)
+    const row = requireRow(rows, id)
+    if (row.deletedAt) fail('not_found', 'RECORD_NOT_FOUND')
+    const before = summary(state, object, row)
+    row.deletedAt = now
+    row.updatedAt = now
+    row.version += 1
+    audit(state, ctx, 'delete', object, id, before, summary(state, object, row))
+    return { kind: 'none', status: 204, body: null }
+  }
+  const row = requireRow(state.properties, id)
+  const before = propertySummary(row)
+  row.archived = true
+  row.updatedAt = now
+  row.version += 1
+  audit(state, ctx, 'delete', 'property', id, before, propertySummary(row))
+  return { kind: 'none', status: 204, body: null }
+}
+
+function restoreObject(
+  state: NativeRecordsState,
+  object: NativeObject,
+  id: string,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  if (object === 'property') fail('not_found', 'RECORD_NOT_FOUND')
+  const rows = softRows(state, object)
+  const row = requireRow(rows, id)
+  if (!row.deletedAt || row.mergedIntoId) fail('conflict', 'RECORD_NOT_RESTORABLE')
+  const before = summary(state, object, row)
+  row.deletedAt = null
+  row.updatedAt = stamp(ctx)
+  row.version += 1
+  audit(state, ctx, 'restore', object, id, before, summary(state, object, row))
+  return { kind: 'entity', status: 200, body: detail(state, object, id) }
+}
+
+function stageCommand(
+  state: NativeRecordsState,
+  command: Extract<NativeCommand, { type: 'stage' }>,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  const pipeline = requireRow(state.pipelines, command.pipelineId)
+  if (pipeline.deletedAt) fail('not_found', 'RECORD_NOT_FOUND')
+  const now = stamp(ctx)
+  if (command.op === 'create') {
+    const body = command.body ?? {}
+    const fields: Record<string, string> = {}
+    const name = nameOf(body, 'name', fields)
+    const position =
+      Number.isInteger(body.position) && Number(body.position) >= 0
+        ? Number(body.position)
+        : state.stages.filter((stage) => stage.pipelineId === pipeline.id).length
+    throwFields(fields)
+    const row: NativeStage = {
+      id: allocate(ctx, 'stg'),
+      pipelineId: pipeline.id,
+      version: 1,
+      name,
+      position,
+      createdAt: now,
+      updatedAt: now,
+    }
+    state.stages.push(row)
+    audit(state, ctx, 'create', 'stage', row.id, null, {
+      id: row.id,
+      name,
+      position,
+      pipelineId: pipeline.id,
+    })
+    return {
+      kind: 'entity',
+      status: 201,
+      body: {
+        id: row.id,
+        name: row.name,
+        position: row.position,
+        version: row.version,
+        pipelineId: pipeline.id,
+      },
+    }
+  }
+  const row = state.stages.find(
+    (stage) => stage.id === command.id && stage.pipelineId === pipeline.id,
+  )
+  if (!row) fail('not_found', 'RECORD_NOT_FOUND')
+  if (command.op === 'delete') {
+    if (state.deals.some((deal) => deal.stageId === row.id && !deal.deletedAt))
+      fail('conflict', 'STAGE_IN_USE')
+    const before = { id: row.id, name: row.name, position: row.position }
+    state.stages = state.stages.filter((stage) => stage.id !== row.id)
+    audit(state, ctx, 'delete', 'stage', row.id, before, null)
+    return { kind: 'none', status: 204, body: null }
+  }
+  const body = command.body ?? {}
+  const fields: Record<string, string> = {}
+  versionOf(body, row.version, fields)
+  if (fields.version) fail('conflict', 'VERSION_CONFLICT')
+  const before = { id: row.id, name: row.name, position: row.position }
+  if (body.name !== undefined) row.name = nameOf(body, 'name', fields)
+  if (body.position !== undefined) {
+    if (!Number.isInteger(body.position) || Number(body.position) < 0) fields.position = 'INVALID'
+    else row.position = Number(body.position)
+  }
+  throwFields(fields)
+  row.version += 1
+  row.updatedAt = now
+  audit(state, ctx, 'update', 'stage', row.id, before, {
+    id: row.id,
+    name: row.name,
+    position: row.position,
+  })
+  return {
+    kind: 'entity',
+    status: 200,
+    body: {
+      id: row.id,
+      name: row.name,
+      position: row.position,
+      version: row.version,
+      pipelineId: pipeline.id,
+    },
+  }
+}
+
+function associationCommand(
+  state: NativeRecordsState,
+  command: Extract<NativeCommand, { type: 'associate' }>,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  if (command.op === 'list') {
+    const query = command.query
+    const items = state.associations.filter((link) => {
+      if (!query) return true
+      if (query.companyId && link.fromId !== query.companyId && link.toId !== query.companyId)
+        return false
+      if (query.contactId && link.fromId !== query.contactId && link.toId !== query.contactId)
+        return false
+      return true
+    })
+    return {
+      kind: 'list',
+      status: 200,
+      body: { object: 'association', items, page: { limit: query?.limit ?? 50, nextCursor: null } },
+    }
+  }
+  if (command.op === 'delete') {
+    const row = state.associations.find((link) => link.id === command.id)
+    if (!row) fail('not_found', 'RECORD_NOT_FOUND')
+    state.associations = state.associations.filter((link) => link.id !== row.id)
+    audit(state, ctx, 'delete', 'association', row.id, row, null)
+    return { kind: 'none', status: 204, body: null }
+  }
+  const body = command.body ?? {}
+  const fields: Record<string, string> = {}
+  const type = (NATIVE_ASSOCIATION_TYPES as readonly string[]).includes(String(body.type))
+    ? (body.type as NativeAssociationType)
+    : null
+  if (!type) fields.type = 'INVALID_TYPE'
+  const fromObject = (NATIVE_RELATED as readonly string[]).includes(String(body.fromObject))
+    ? (body.fromObject as NativeRelated)
+    : null
+  const toObject = (NATIVE_RELATED as readonly string[]).includes(String(body.toObject))
+    ? (body.toObject as NativeRelated)
+    : null
+  const fromId = typeof body.fromId === 'string' && ID.test(body.fromId) ? body.fromId : ''
+  const toId = typeof body.toId === 'string' && ID.test(body.toId) ? body.toId : ''
+  if (!fromObject || !fromId) fields.fromId = 'INVALID_ID'
+  if (!toObject || !toId) fields.toId = 'INVALID_ID'
+  throwFields(fields)
+  if (!present(state, fromObject!, fromId) || !present(state, toObject!, toId))
+    fail('not_found', 'RECORD_NOT_FOUND')
+  if (fromObject === toObject && fromId === toId)
+    fail('validation', 'VALIDATION_FAILED', { toId: 'INVALID_ID' })
+  const pairOk =
+    (type === 'contact_company' &&
+      ((fromObject === 'contact' && toObject === 'company') ||
+        (fromObject === 'company' && toObject === 'contact'))) ||
+    (type === 'contact_deal' &&
+      ((fromObject === 'contact' && toObject === 'deal') ||
+        (fromObject === 'deal' && toObject === 'contact'))) ||
+    (type === 'company_deal' &&
+      ((fromObject === 'company' && toObject === 'deal') ||
+        (fromObject === 'deal' && toObject === 'company')))
+  if (!pairOk) fail('validation', 'VALIDATION_FAILED', { type: 'INVALID_TYPE' })
+  if (
+    state.associations.some(
+      (link) =>
+        link.type === type &&
+        ((link.fromId === fromId && link.toId === toId) ||
+          (link.fromId === toId && link.toId === fromId)),
+    )
+  ) {
+    fail('conflict', 'ASSOCIATION_EXISTS')
+  }
+  const row: NativeAssociation = {
+    id: allocate(ctx, 'asc'),
+    type: type!,
+    fromObject: fromObject!,
+    fromId,
+    toObject: toObject!,
+    toId,
+    createdAt: stamp(ctx),
+  }
+  state.associations.push(row)
+  audit(state, ctx, 'create', 'association', row.id, null, row)
+  return { kind: 'entity', status: 201, body: row }
+}
+
+function present(state: NativeRecordsState, object: NativeRelated, id: string) {
+  if (object === 'contact') return state.contacts.some((row) => row.id === id && !row.deletedAt)
+  if (object === 'company') return state.companies.some((row) => row.id === id && !row.deletedAt)
+  return state.deals.some((row) => row.id === id && !row.deletedAt)
+}
+
+export function duplicateGroups(state: NativeRecordsState, object: NativeRelated) {
+  const buckets = new Map<string, string[]>()
+  const add = (key: string | null, id: string) => {
+    if (!key) return
+    const list = buckets.get(key) ?? []
+    list.push(id)
+    buckets.set(key, list)
+  }
+  if (object === 'contact') {
+    for (const row of state.contacts) {
+      if (row.deletedAt) continue
+      add(row.email ? `email:${row.email}` : null, row.id)
+      add(phoneKey(row.phone), row.id)
+    }
+  } else if (object === 'company') {
+    for (const row of state.companies)
+      if (!row.deletedAt) add(row.domain ? `domain:${row.domain}` : null, row.id)
+  } else {
+    for (const row of state.deals) {
+      if (row.deletedAt) continue
+      add(`deal:${row.name.trim().toLowerCase()}|${row.pipelineId}|${row.companyId ?? ''}`, row.id)
+    }
+  }
+  return [...buckets.entries()]
+    .filter(([, ids]) => ids.length > 1)
+    .map(([key, ids]) => ({ match: key.split(':')[0] ?? key, key, ids: [...ids].sort() }))
+}
+
+function phoneKey(phone: string | null) {
+  if (!phone) return null
+  const digits = phone.replace(/\D/g, '')
+  return digits.length >= 6 ? `phone:${digits}` : null
+}
+
+export function deterministicMatch(
+  object: NativeRelated,
+  left: {
+    email?: string | null
+    phone?: string | null
+    domain?: string | null
+    name?: string
+    pipelineId?: string
+    companyId?: string | null
+  },
+  right: typeof left,
+) {
+  if (object === 'contact') {
+    if (left.email && right.email && left.email === right.email) return 'email'
+    const a = phoneKey(left.phone ?? null)
+    const b = phoneKey(right.phone ?? null)
+    if (a && a === b) return 'phone'
+    return null
+  }
+  if (object === 'company') return left.domain && left.domain === right.domain ? 'domain' : null
+  if (!left.name || !right.name || !left.pipelineId || left.pipelineId !== right.pipelineId)
+    return null
+  if ((left.companyId ?? '') !== (right.companyId ?? '')) return null
+  return left.name.trim().toLowerCase() === right.name.trim().toLowerCase() ? 'deal' : null
+}
+
+function mergeObjects(
+  state: NativeRecordsState,
+  object: NativeRelated,
+  targetId: string,
+  body: Record<string, unknown>,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  const sourceId = typeof body.sourceId === 'string' ? body.sourceId : ''
+  if (!ID.test(sourceId) || sourceId === targetId)
+    fail('validation', 'VALIDATION_FAILED', { sourceId: 'INVALID_ID' })
+  const target =
+    object === 'contact'
+      ? requireRow(state.contacts, targetId)
+      : object === 'company'
+        ? requireRow(state.companies, targetId)
+        : requireRow(state.deals, targetId)
+  const source =
+    object === 'contact'
+      ? requireRow(state.contacts, sourceId)
+      : object === 'company'
+        ? requireRow(state.companies, sourceId)
+        : requireRow(state.deals, sourceId)
+  if (target.deletedAt || source.deletedAt) fail('not_found', 'RECORD_NOT_FOUND')
+  const match = deterministicMatch(object, target, source)
+  if (!match) fail('conflict', 'MERGE_NOT_DETERMINISTIC')
+  const now = stamp(ctx)
+  const before = summary(state, object, target)
+  if (object === 'contact') mergeContact(state, target as NativeContact, source as NativeContact)
+  if (object === 'company') mergeCompany(state, target as NativeCompany, source as NativeCompany)
+  if (object === 'deal') mergeDeal(state, target as NativeDeal, source as NativeDeal)
+  retarget(state, object, sourceId, targetId)
+  source.deletedAt = now
+  source.mergedIntoId = targetId
+  source.updatedAt = now
+  source.version += 1
+  target.version += 1
+  target.updatedAt = now
+  state.merges.push({
+    id: allocate(ctx, 'mrg'),
+    object,
+    targetId,
+    sourceId,
+    match,
+    actorId: ctx.actorId,
+    at: now,
+  })
+  audit(state, ctx, 'merge', object, targetId, before, {
+    ...summary(state, object, target),
+    sourceId,
+    match,
+  })
+  audit(state, ctx, 'delete', object, sourceId, summary(state, object, source), {
+    mergedIntoId: targetId,
+  })
+  return { kind: 'entity', status: 200, body: detail(state, object, targetId) }
+}
+
+function mergeContact(state: NativeRecordsState, target: NativeContact, source: NativeContact) {
+  target.email ??= source.email
+  target.phone ??= source.phone
+  target.ownerId ??= source.ownerId
+  target.companyId ??= source.companyId
+  target.tags = [...new Set([...target.tags, ...source.tags])]
+  copyValues(state, 'contact', source.id, target.id)
+}
+
+function mergeCompany(state: NativeRecordsState, target: NativeCompany, source: NativeCompany) {
+  target.domain ??= source.domain
+  target.ownerId ??= source.ownerId
+  target.tags = [...new Set([...target.tags, ...source.tags])]
+  copyValues(state, 'company', source.id, target.id)
+  for (const contact of state.contacts)
+    if (contact.companyId === source.id) contact.companyId = target.id
+  for (const deal of state.deals) if (deal.companyId === source.id) deal.companyId = target.id
+}
+
+function mergeDeal(state: NativeRecordsState, target: NativeDeal, source: NativeDeal) {
+  if (target.amountMinor === null && source.amountMinor !== null) {
+    target.amountMinor = source.amountMinor
+    target.currency = source.currency
+  }
+  target.ownerId ??= source.ownerId
+  target.contactId ??= source.contactId
+  target.closeDate ??= source.closeDate
+  target.tags = [...new Set([...target.tags, ...source.tags])]
+  copyValues(state, 'deal', source.id, target.id)
+}
+
+function copyValues(
+  state: NativeRecordsState,
+  object: NativeRelated,
+  sourceId: string,
+  targetId: string,
+) {
+  for (const value of state.values.filter(
+    (item) => item.recordObject === object && item.recordId === sourceId,
+  )) {
+    if (
+      state.values.some(
+        (item) =>
+          item.recordObject === object &&
+          item.recordId === targetId &&
+          item.definitionId === value.definitionId,
+      )
+    )
+      continue
+    state.values.push({ ...value, recordId: targetId })
+  }
+}
+
+function retarget(
+  state: NativeRecordsState,
+  object: NativeRelated,
+  sourceId: string,
+  targetId: string,
+) {
+  state.associations = state.associations.flatMap((link) => {
+    const next = { ...link }
+    if (next.fromObject === object && next.fromId === sourceId) {
+      next.fromObject = object
+      next.fromId = targetId
+    }
+    if (next.toObject === object && next.toId === sourceId) {
+      next.toObject = object
+      next.toId = targetId
+    }
+    if (next.fromId === next.toId && next.fromObject === next.toObject) return []
+    const duplicate = state.associations.some(
+      (other) =>
+        other.id !== link.id &&
+        other.type === next.type &&
+        ((other.fromId === next.fromId && other.toId === next.toId) ||
+          (other.fromId === next.toId && other.toId === next.fromId)),
+    )
+    return duplicate ? [] : [next]
+  })
+}
+
+function viewCommand(
+  state: NativeRecordsState,
+  command: Extract<NativeCommand, { type: 'views' }>,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  if (command.op === 'list') {
+    const items = state.views.filter(
+      (view) =>
+        (command.object ? view.object === command.object : true) &&
+        (view.visibility === 'shared' || view.ownerId === ctx.actorId),
+    )
+    return { kind: 'entity', status: 200, body: { object: 'view', items: items.map(viewDto) } }
+  }
+  if (command.op === 'get') {
+    const view = visibleView(state, command.id ?? '', ctx.actorId)
+    return { kind: 'entity', status: 200, body: viewDto(view) }
+  }
+  if (command.op === 'delete') {
+    const view = visibleView(state, command.id ?? '', ctx.actorId)
+    if (view.visibility === 'personal' && view.ownerId !== ctx.actorId)
+      fail('not_found', 'RECORD_NOT_FOUND')
+    state.views = state.views.filter((item) => item.id !== view.id)
+    audit(state, ctx, 'delete', 'view', view.id, viewDto(view), null)
+    return { kind: 'none', status: 204, body: null }
+  }
+  const body = command.body ?? {}
+  if (command.op === 'create') {
+    const fields: Record<string, string> = {}
+    const name = nameOf(body, 'name', fields)
+    const object = (NATIVE_OBJECTS as readonly string[]).includes(String(body.object))
+      ? (body.object as NativeObject)
+      : null
+    if (!object) fields.object = 'INVALID'
+    const visibility =
+      body.visibility === 'shared' || body.visibility === 'personal' ? body.visibility : null
+    if (!visibility) fields.visibility = 'INVALID'
+    const filters = filtersOf(body.filters, fields)
+    const sort =
+      typeof body.sort === 'string' && object && sortsFor(object).includes(body.sort)
+        ? body.sort
+        : '-updatedAt'
+    const layout = (NATIVE_LAYOUTS as readonly string[]).includes(String(body.layout))
+      ? (body.layout as NativeLayout)
+      : 'list'
+    if (layout === 'board' && object !== 'deal') fields.layout = 'INVALID'
+    const columns =
+      Array.isArray(body.columns) &&
+      body.columns.every((column) => typeof column === 'string' && KEY.test(column))
+        ? (body.columns as string[])
+        : []
+    throwFields(fields)
+    const now = stamp(ctx)
+    const view: NativeSavedView = {
+      id: allocate(ctx, 'view'),
+      version: 1,
+      object: object!,
+      name,
+      ownerId: ctx.actorId,
+      visibility: visibility!,
+      filters,
+      sort,
+      layout,
+      columns,
+      createdAt: now,
+      updatedAt: now,
+    }
+    state.views.push(view)
+    audit(state, ctx, 'create', 'view', view.id, null, viewDto(view))
+    return { kind: 'entity', status: 201, body: viewDto(view) }
+  }
+  const view = visibleView(state, command.id ?? '', ctx.actorId)
+  if (view.visibility === 'personal' && view.ownerId !== ctx.actorId)
+    fail('not_found', 'RECORD_NOT_FOUND')
+  const fields: Record<string, string> = {}
+  versionOf(body, view.version, fields)
+  if (fields.version) fail('conflict', 'VERSION_CONFLICT')
+  const before = viewDto(view)
+  if (body.name !== undefined) view.name = nameOf(body, 'name', fields)
+  if (body.visibility !== undefined) {
+    if (body.visibility !== 'personal' && body.visibility !== 'shared')
+      fields.visibility = 'INVALID'
+    else view.visibility = body.visibility
+  }
+  if (body.filters !== undefined) view.filters = filtersOf(body.filters, fields)
+  if (typeof body.sort === 'string' && sortsFor(view.object).includes(body.sort))
+    view.sort = body.sort
+  if (
+    body.layout !== undefined &&
+    (NATIVE_LAYOUTS as readonly string[]).includes(String(body.layout))
+  ) {
+    const layout = body.layout as NativeLayout
+    if (layout === 'board' && view.object !== 'deal') fields.layout = 'INVALID'
+    else view.layout = layout
+  }
+  if (Array.isArray(body.columns))
+    view.columns = body.columns.filter(
+      (column) => typeof column === 'string' && KEY.test(column),
+    ) as string[]
+  throwFields(fields)
+  view.version += 1
+  view.updatedAt = stamp(ctx)
+  audit(state, ctx, 'update', 'view', view.id, before, viewDto(view))
+  return { kind: 'entity', status: 200, body: viewDto(view) }
+}
+
+function visibleView(state: NativeRecordsState, id: string, actorId: string) {
+  const view = state.views.find((item) => item.id === id)
+  if (!view || (view.visibility === 'personal' && view.ownerId !== actorId))
+    fail('not_found', 'RECORD_NOT_FOUND')
+  return view
+}
+
+function filtersOf(value: unknown, fields: Record<string, string>): NativeViewFilters {
+  const source = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+  if (value !== undefined && (typeof value !== 'object' || !value)) fields.filters = 'INVALID'
+  const idOrNull = (key: string) => {
+    const raw = source[key]
+    if (raw === undefined || raw === null || raw === '') return null
+    if (typeof raw !== 'string' || !ID.test(raw)) {
+      fields[key] = 'INVALID_ID'
+      return null
+    }
+    return raw
+  }
+  return {
+    q: typeof source.q === 'string' ? source.q.slice(0, 200) : '',
+    ownerId: idOrNull('ownerId'),
+    pipelineId: idOrNull('pipelineId'),
+    stageId: idOrNull('stageId'),
+    companyId: idOrNull('companyId'),
+    contactId: idOrNull('contactId'),
+    tag: typeof source.tag === 'string' && TAG.test(source.tag) ? source.tag : null,
+    archived: source.archived === true || source.archived === false ? source.archived : null,
+  }
+}
+
+function viewDto(view: NativeSavedView) {
+  return {
+    object: 'view' as const,
+    id: view.id,
+    version: view.version,
+    targetObject: view.object,
+    name: view.name,
+    ownerId: view.ownerId,
+    visibility: view.visibility,
+    filters: view.filters,
+    sort: view.sort,
+    layout: view.layout,
+    columns: view.columns,
+    updatedAt: view.updatedAt,
+  }
+}
+
+function listAudit(
+  state: NativeRecordsState,
+  object: NativeObject,
+  id: string,
+  query: NativeListQuery,
+): NativeRecordsResult {
+  const rows: Array<{ id: string }> =
+    object === 'contact'
+      ? state.contacts
+      : object === 'company'
+        ? state.companies
+        : object === 'deal'
+          ? state.deals
+          : object === 'pipeline'
+            ? state.pipelines
+            : state.properties
+  requireRow(rows, id)
+  const events = state.audit
+    .filter((event) => event.object === object && event.objectId === id)
+    .map(auditDto)
+  return {
+    kind: 'list',
+    status: 200,
+    body: { object: 'audit', items: events, page: { limit: query.limit, nextCursor: null } },
+  }
+}
+
+/** Deal amounts are never revenue. This helper exists so a caller cannot accidentally add them. */
+export function dealAmountIsRevenue(): false {
+  return false
+}

@@ -13,6 +13,8 @@ export class HttpError extends Error {
     readonly messageKey: string,
     /** Field-level problems, e.g. `{ baseUrl: 'EGRESS_BLOCKED' }`. Never contains secrets. */
     readonly fields?: Record<string, string>,
+    /** Machine permission the caller lacked. It does not grant access. */
+    readonly requiredPermission?: string,
   ) {
     super(code)
   }
