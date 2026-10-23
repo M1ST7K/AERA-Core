@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   amoAuthorizeUrl,
   amoClientFor,
@@ -57,6 +57,7 @@ import {
   type OAuthProviderId,
 } from '@aera/integration-runtime'
 import type { Context, Hono } from 'hono'
+import type { WorkspaceRepository } from '@aera/ingestion'
 import { createAmoSource, type AmoRouteDeps } from './amocrm'
 import { listGoogleAnalyticsProperties } from './google-analytics'
 import { HttpError, jsonObject, type Env } from './http'
@@ -68,6 +69,8 @@ import {
   oauthTokenEndpoint,
   oauthTokenResponseValues,
   oauthTokensFromPresetResponse,
+  oauthPkceChallenge,
+  oauthPkceVerifier,
 } from './oauth-generic'
 import { RateLimiter } from './rate-limit'
 import {
@@ -152,6 +155,8 @@ export type OAuthState = {
   n: string
   /** Expiry, unix milliseconds. */
   exp: number
+  /** Signed negotiation flag preserves in-flight non-PKCE consents during rollout. */
+  pkce?: true
 }
 
 const mac = (payload: string, secret: string) =>
@@ -190,6 +195,8 @@ export function verifyOAuthState(token: string, secret: string, now: Date): OAut
     typeof state.u !== 'string' ||
     typeof state.n !== 'string' ||
     typeof state.exp !== 'number' ||
+    !Number.isSafeInteger(state.exp) ||
+    (state.pkce !== undefined && state.pkce !== true) ||
     (state.c !== undefined && typeof state.c !== 'string') ||
     (state.vals !== undefined &&
       (typeof state.vals !== 'object' ||
@@ -203,19 +210,22 @@ export function verifyOAuthState(token: string, secret: string, now: Date): OAut
 }
 
 /**
- * Nonces already completed, remembered until their state expires. Kept in process memory:
- * enough for one API instance; with several instances a replayed callback could reach
- * another one, where the provider still refuses the already-used authorization code.
+ * Acceptance is atomic in the workspace repository and survives API restarts/replicas.
+ * Only a nonce hash and binding metadata are persisted, never the provider code or tokens.
  */
-export class UsedNonces {
-  private readonly used = new Map<string, number>()
-  consume(nonce: string, exp: number, now: Date): boolean {
-    const at = now.getTime()
-    for (const [n, until] of this.used) if (until <= at) this.used.delete(n)
-    if (this.used.has(nonce)) return false
-    this.used.set(nonce, exp)
-    return true
-  }
+async function consumeState(
+  repo: WorkspaceRepository,
+  state: OAuthState,
+  now: Date,
+): Promise<void> {
+  const accepted = await repo.consumeOAuthState({
+    nonceHash: createHash('sha256').update(state.n).digest('hex'),
+    userId: state.u,
+    provider: state.p,
+    expiresAt: new Date(state.exp).toISOString(),
+    consumedAt: now.toISOString(),
+  })
+  if (!accepted) throw invalidState()
 }
 
 type PendingGoogleAnalyticsSelection = {
@@ -448,7 +458,6 @@ function googleAnalyticsDisplayName(property: GoogleAnalyticsPropertyDto): strin
 
 export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const limiter = new RateLimiter(deps.now, 30, 60_000)
-  const used = new UsedNonces()
   const googleSelections = new PendingGoogleAnalyticsSelections()
   const googleDiscoveries = new PendingGoogleAnalyticsDiscoveries()
   const clientFor = (provider: OAuthProviderId) =>
@@ -572,6 +581,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         ...(reconnectId !== undefined ? { c: reconnectId } : {}),
         n: nonce,
         exp: deps.now().getTime() + OAUTH_STATE_TTL_MS,
+        ...(spec.pkce ? { pkce: true as const } : {}),
       },
       deps.oauth.stateSecret,
     )
@@ -580,7 +590,13 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         ? amoAuthorizeUrl(client.clientId, state, provider === 'kommo')
         : provider === 'bitrix24'
           ? bitrixAuthorizeUrl(portal!, client.clientId, state)
-          : genericAuthorizeUrl(provider, client, state, authorizeScope)
+          : genericAuthorizeUrl(
+              provider,
+              client,
+              state,
+              authorizeScope,
+              spec.pkce ? oauthPkceVerifier(state, deps.oauth.stateSecret) : undefined,
+            )
     return c.json<OAuthStartDto>({ authorizeUrl, nonce })
   })
 
@@ -603,7 +619,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       !safeEqual(state.n, nonce)
     )
       throw invalidState()
-    await authorizedWorkspace(deps, userId, state.w)
+    const stateRepo = await authorizedWorkspace(deps, userId, state.w)
 
     const discovery = await googleDiscoveries.run(
       state.n,
@@ -612,8 +628,15 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       async (stagedExchange, stageExchange) => {
         let exchange = stagedExchange
         if (!exchange) {
-          exchange = await exchangeGenericTokens(deps, client, code, preset.oauth)
-          if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
+          exchange = await exchangeGenericTokens(
+            deps,
+            client,
+            code,
+            preset.oauth,
+            {},
+            state.pkce ? oauthPkceVerifier(stateToken, deps.oauth!.stateSecret) : undefined,
+          )
+          await consumeState(stateRepo, state, deps.now())
           stageExchange(exchange)
         }
         let properties: GoogleAnalyticsPropertyDto[]
@@ -752,7 +775,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (state.p !== provider || !safeEqual(state.u, userId) || !safeEqual(state.n, nonce))
       throw invalidState()
     const repo = await authorizedWorkspace(deps, userId, state.w)
-    if (!used.consume(state.n, state.exp, deps.now())) throw invalidState()
+    await consumeState(repo, state, deps.now())
 
     const activated =
       provider === 'amocrm' || provider === 'kommo'
@@ -775,7 +798,17 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
               bodyString(body, 'domain', 255),
               userId,
             )
-          : await completeGeneric(repo, deps, provider, client, code, state, body, userId)
+          : await completeGeneric(
+              repo,
+              deps,
+              provider,
+              client,
+              code,
+              state,
+              body,
+              userId,
+              state.pkce ? oauthPkceVerifier(stateToken, deps.oauth.stateSecret) : undefined,
+            )
     return c.json<OAuthCompletedDto>(
       {
         workspaceId: state.w,
@@ -812,6 +845,7 @@ function genericAuthorizeUrl(
   client: OAuthClientConfig,
   state: string,
   scope?: string,
+  pkceVerifier?: string,
 ): string {
   const spec = oauthProviderSpec(provider)
   const url = new URL(spec.authorizeUrl!)
@@ -821,6 +855,10 @@ function genericAuthorizeUrl(
   url.searchParams.set('state', state)
   if (scope) url.searchParams.set('scope', scope)
   for (const [k, v] of Object.entries(spec.authorizeParams ?? {})) url.searchParams.set(k, v)
+  if (pkceVerifier) {
+    url.searchParams.set('code_challenge', oauthPkceChallenge(pkceVerifier))
+    url.searchParams.set('code_challenge_method', 'S256')
+  }
   return url.toString()
 }
 
@@ -830,6 +868,7 @@ async function exchangeGenericTokens(
   code: string,
   oauth?: OAuthPresetConfig,
   context: Readonly<Record<string, string>> = {},
+  pkceVerifier?: string,
 ): Promise<{ tokens: OAuthTokens; values: Record<string, string>; tokenUrl: string }> {
   let tokenUrl: string
   try {
@@ -837,7 +876,7 @@ async function exchangeGenericTokens(
   } catch {
     throw exchangeFailed()
   }
-  const exchange = buildAuthorizationCodeRequest(client, oauth, code)
+  const exchange = buildAuthorizationCodeRequest(client, oauth, code, pkceVerifier)
   const url = new URL(tokenUrl)
   const json = client.tokenRequest === 'json'
   const form = client.tokenRequest === 'form'
@@ -1004,6 +1043,7 @@ async function completeGeneric(
   state: OAuthState,
   callbackBody: Readonly<Record<string, unknown>>,
   actorId: string,
+  pkceVerifier?: string,
 ): Promise<ActivatedSourceDto> {
   const preset = oauthPreset(provider)
   if (!preset) throw exchangeFailed()
@@ -1013,7 +1053,14 @@ async function completeGeneric(
   } catch {
     throw invalidState()
   }
-  const exchange = await exchangeGenericTokens(deps, client, code, preset.oauth, callbackValues)
+  const exchange = await exchangeGenericTokens(
+    deps,
+    client,
+    code,
+    preset.oauth,
+    callbackValues,
+    pkceVerifier,
+  )
   const credentials = {
     ...oauthCredentials(exchange.tokens),
     ...(preset.oauth?.tokenEndpoint ? { [OAUTH_FIELDS.tokenUrl]: exchange.tokenUrl } : {}),

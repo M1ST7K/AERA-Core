@@ -537,7 +537,29 @@ export const metricFacts = pgTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.metricKey, t.dimensionsKey, t.dateBucket] })],
 )
 
+/** Only nonce hashes and binding metadata; OAuth secrets and PKCE verifiers never enter this table. */
+export const oauthStateConsumptions = pgTable(
+  'oauth_state_consumptions',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    nonceHash: text('nonce_hash').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    consumedAt: tstz('consumed_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.nonceHash] }),
+    index('oauth_state_consumptions_expiry_idx').on(t.workspaceId, t.expiresAt),
+  ],
+)
+
 export const TENANT_TABLES = [
+  oauthStateConsumptions,
   workspaceMemberships,
   workspaceInvites,
   dashboardLayouts,

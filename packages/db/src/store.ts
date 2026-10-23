@@ -25,6 +25,7 @@ import {
   assertConnectionUpdateAllowed,
   claimedSyncJob,
   ConnectionUpdateError,
+  validOAuthStateConsumption,
   PENDING_SYNC_STATES,
   type DataQualityInput,
   type StoredConnectorCredential,
@@ -622,6 +623,33 @@ export class DrizzleTenantStore implements TenantStore {
           .where(
             and(W(s.connectorCredentials), eq(s.connectorCredentials.connectionId, connectionId)),
           )
+      },
+
+      async consumeOAuthState(input) {
+        if (!validOAuthStateConsumption(input)) return false
+        return db.transaction(async (tx) => {
+          await tx
+            .delete(s.oauthStateConsumptions)
+            .where(
+              and(
+                eq(s.oauthStateConsumptions.workspaceId, workspaceId),
+                lte(s.oauthStateConsumptions.expiresAt, input.consumedAt),
+              ),
+            )
+          const accepted = await tx
+            .insert(s.oauthStateConsumptions)
+            .values({
+              workspaceId,
+              nonceHash: input.nonceHash,
+              userId: input.userId,
+              provider: input.provider,
+              expiresAt: input.expiresAt,
+              consumedAt: input.consumedAt,
+            })
+            .onConflictDoNothing()
+            .returning({ nonceHash: s.oauthStateConsumptions.nonceHash })
+          return accepted.length === 1
+        })
       },
 
       async getMapping(connectionId) {
