@@ -13,6 +13,8 @@ type SeedInput = {
   outboxUpdatedAt?: string
 }
 
+const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+
 async function seeded(input: SeedInput = {}) {
   const repository = new MemoryAutomationRepository()
   await repository.writeSettings({
@@ -93,14 +95,15 @@ async function seeded(input: SeedInput = {}) {
     startedAt: NOW,
     finishedAt: NOW,
   })
+  const payload = JSON.stringify({ subject: 'Welcome', delivered: false })
   await repository.insertOutbox({
     id: 'out_1',
     workspaceId: 'ws_1',
     kind: 'email',
     status: input.outboxStatus ?? 'pending',
     target: 'Welcome',
-    bodyHash: 'hash',
-    payload: JSON.stringify({ subject: 'Welcome', delivered: false }),
+    bodyHash: hash(payload),
+    payload,
     signed: false,
     attempts: [
       { at: NOW, outcome: 'not_sent', statusCode: null, error: 'MAILBOX_TRANSPORT_ABSENT' },
@@ -140,9 +143,7 @@ describe('automation email delivery', () => {
       delivered: true,
       acceptanceId: 'provider_1',
     })
-    expect(outbox?.bodyHash).toBe(
-      createHash('sha256').update(outbox?.payload ?? '').digest('hex'),
-    )
+    expect(outbox?.bodyHash).toBe(hash(outbox?.payload ?? ''))
     expect(outbox?.attempts.at(-1)?.outcome).toBe('accepted:provider_1')
     const step = (await repository.listSteps('run_1'))[0]
     expect(step?.status).toBe('succeeded')
@@ -186,6 +187,55 @@ describe('automation email delivery', () => {
       'AUTOMATION_EMAIL_PROVIDER_REJECTED',
     )
     expect(outbox?.attempts.at(-1)?.error).toContain('smtp rejected')
+  })
+
+  it('refuses a queued email after the workflow was edited', async () => {
+    const repository = await seeded()
+    const workflow = await repository.getWorkflow('ws_1', 'wf_1')
+    expect(workflow).toBeTruthy()
+    if (!workflow) return
+    await repository.updateWorkflow({
+      ...workflow,
+      definition: {
+        ...workflow.definition,
+        elseActions: [
+          { id: 'mail', type: 'send_email', subject: 'Changed', body: 'Changed after queue.' },
+        ],
+      },
+      updatedAt: '2026-10-24T00:00:10.000Z',
+    })
+    const mail = vi.fn(async () => ({ acceptanceId: 'must-not-send' }))
+    await runAutomationEmailSweep({
+      repository,
+      listWorkspaceIds: async () => ['ws_1'],
+      mail,
+      now: () => new Date('2026-10-24T00:01:00.000Z'),
+    })
+
+    expect(mail).not.toHaveBeenCalled()
+    expect((await repository.getRun('ws_1', 'run_1'))?.failureReason).toBe(
+      'AUTOMATION_EMAIL_ACTION_CHANGED',
+    )
+  })
+
+  it('rejects a corrupted queued payload before contacting the provider', async () => {
+    const repository = await seeded()
+    const outbox = await repository.getOutbox('ws_1', 'out_1')
+    expect(outbox).toBeTruthy()
+    if (!outbox) return
+    await repository.updateOutbox({ ...outbox, payload: '{"subject":"tampered","delivered":false}' })
+    const mail = vi.fn(async () => ({ acceptanceId: 'must-not-send' }))
+    await runAutomationEmailSweep({
+      repository,
+      listWorkspaceIds: async () => ['ws_1'],
+      mail,
+      now: () => new Date('2026-10-24T00:01:00.000Z'),
+    })
+
+    expect(mail).not.toHaveBeenCalled()
+    expect((await repository.getRun('ws_1', 'run_1'))?.failureReason).toBe(
+      'AUTOMATION_EMAIL_OUTBOX_INTEGRITY',
+    )
   })
 
   it('does not deliver while automation is disabled', async () => {
