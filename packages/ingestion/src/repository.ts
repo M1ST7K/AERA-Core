@@ -28,8 +28,13 @@ import {
   type SyncJob,
   type SyncJobKind,
   type SyncJobState,
+  commitWork,
+  emptyWorkState,
+  WorkEngine,
   type Workspace,
   type WorkspaceMembership,
+  type WorkGateway,
+  type WorkState,
   type WorkspaceMembershipInput,
   publicContentOf,
   type PublicContent,
@@ -321,6 +326,8 @@ export interface WorkspaceRepository extends PlatformRepository {
       audit: (entry: Omit<AuditEntry, 'workspaceId'>) => Promise<void>,
     ) => Promise<T>,
   ): Promise<T>
+  /** Tasks, notes, imports and the other Major 4 records for this workspace only. */
+  work(): WorkGateway
 }
 
 export interface TenantStore {
@@ -359,9 +366,11 @@ type WorkspaceData = {
   analyticsAnnotations: Map<string, AnalyticsAnnotation>
   lifecycle: LifecycleMemory
   platform: PlatformState
+  work: WorkState
 }
 
 const clone = <T>(value: T): T => structuredClone(value)
+const workContext = () => ({ now: new Date().toISOString(), id: () => `wrk_${randomUUID()}` })
 
 function clearAnalyticsViewDefaults(data: WorkspaceData, view: AnalyticsView): void {
   if (!view.isDefault) return
@@ -416,6 +425,7 @@ export class MemoryTenantStore implements TenantStore {
       analyticsAnnotations: new Map(),
       lifecycle: emptyLifecycleMemory(),
       platform: emptyPlatformState(),
+      work: emptyWorkState(),
     })
   }
 
@@ -775,6 +785,22 @@ export class MemoryTenantStore implements TenantStore {
         ),
       ...platformMemoryMethods(d.platform, workspaceId, this.data, (entry) => {
         d.audit.push(Object.freeze({ ...clone(entry), workspaceId }))
+      }),
+      work: () => ({
+        read: async (fn) => fn(new WorkEngine(d.work, workContext())),
+        commit: (idempotency, fn) =>
+          commitWork(
+            async () => d.work,
+            async (next, audits) => {
+              d.work = next
+              for (const entry of audits)
+                d.audit.push(Object.freeze({ ...clone(entry), workspaceId }))
+            },
+            workContext(),
+            idempotency,
+            fn,
+          ),
+      }),
     }
   }
 }

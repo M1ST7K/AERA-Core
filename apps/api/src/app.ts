@@ -80,6 +80,8 @@ import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
 import { registerCustomerLifecycleRoutes } from './customer-lifecycle'
+import { httpErrorFromWork, registerWorkRoutes } from './work-routes'
+import { WorkError } from '@aera/domain'
 
 export const API_BUILD_VERSION = '0.1.0'
 
@@ -285,6 +287,14 @@ const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['*', /^\/sales-operations$/],
   ['*', /^\/customer-lifecycle(\/.*)?$/],
   ['*', /^\/commerce(\/.*)?$/],
+  [
+    '*',
+    /^\/(tasks|notes|activities|search|imports|exports|duplicates|bulk|attachments|views)(\/.*)?$/,
+  ],
+  [
+    '*',
+    /^\/(custom-objects|permission-sets|datasets|dataset-exports|extensions|sso|automations|content)(\/.*)?$/,
+  ],
   ['GET', /^\/connections\/[^/]+$/],
   ['*', /^\/connections\/[^/]+\/(sync|recover|credentials|config|mapping|mapping\/preview)$/],
   [
@@ -359,15 +369,15 @@ export function createApp(options: ApiOptions) {
       crossOriginResourcePolicy: false,
     }),
   )
-  app.use(
-    '*',
-    bodyLimit({
+  app.use('*', async (c, next) => {
+    if (c.req.method === 'POST' && /\/(imports|attachments)$/.test(c.req.path)) return next()
+    return bodyLimit({
       maxSize: 256 * 1024,
       onError: () => {
         throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'errors.payloadTooLarge')
       },
-    }),
-  )
+    })(c, next)
+  })
   // The public tracking intake accepts any origin but never credentials.
   app.use(
     '/tracking/*',
@@ -386,6 +396,7 @@ export function createApp(options: ApiOptions) {
         'idempotency-key',
         'x-aera-record-origin',
         'x-aera-record-confirmed',
+        'x-aera-contract-version',
       ],
       exposeHeaders: ['x-request-id'],
       maxAge: 600,
@@ -394,7 +405,12 @@ export function createApp(options: ApiOptions) {
 
   app.onError((err, c) => {
     const requestId = c.get('requestId') ?? 'unknown'
-    const http = err instanceof AuthError ? httpErrorFromAuth(err) : err
+    const http =
+      err instanceof WorkError
+        ? httpErrorFromWork(err)
+        : err instanceof AuthError
+          ? httpErrorFromAuth(err)
+          : err
     if (http instanceof HttpError) {
       return c.json<ApiErrorDto>(
         {
@@ -977,6 +993,8 @@ export function createApp(options: ApiOptions) {
     ...(oauthClients ? { oauthClients } : {}),
     ...(oauthClients?.amocrm ? { amoOAuth: oauthClients.amocrm } : {}),
   }
+
+  registerWorkRoutes(app, { store, requireUser, now })
 
   registerSourceRoutes(app, {
     runtime: options.runtime,

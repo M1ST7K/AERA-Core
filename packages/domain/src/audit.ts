@@ -78,6 +78,23 @@ export const AUDIT_ACTIONS = [
   'platform_sso_changed',
   'platform_assertion_verified',
   'customer_commerce_changed',
+  'work_task_created',
+  'work_task_updated',
+  'work_task_completed',
+  'work_task_deleted',
+  'work_note_created',
+  'work_note_updated',
+  'work_note_deleted',
+  'work_activity_recorded',
+  'work_attachment_stored',
+  'work_import_finished',
+  'work_export_created',
+  'work_duplicate_merged',
+  'work_duplicate_rejected',
+  'work_bulk_applied',
+  'work_view_saved',
+  'work_view_deleted',
+  'work_record_updated',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 

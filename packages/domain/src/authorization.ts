@@ -28,6 +28,25 @@ export const WORKSPACE_PERMISSIONS = [
   /** The workspace's own customer documents. Distinct from `billing.manage` (AERA SaaS plan). */
   'commerce.read',
   'commerce.manage',
+  'tasks.read',
+  'tasks.write',
+  'tasks.delete',
+  'tasks.assign',
+  'notes.read',
+  'notes.write',
+  'notes.delete',
+  'activities.read',
+  'activities.write',
+  'search.read',
+  'imports.create',
+  'imports.read',
+  'exports.create',
+  'duplicates.read',
+  'duplicates.merge',
+  'bulk.apply',
+  'attachments.read',
+  'attachments.write',
+  'views.manage',
 ] as const
 export type WorkspacePermission = (typeof WORKSPACE_PERMISSIONS)[number]
 
@@ -59,6 +78,25 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'customerLifecycle.spend',
     'commerce.read',
     'commerce.manage',
+    'tasks.read',
+    'tasks.write',
+    'tasks.delete',
+    'tasks.assign',
+    'notes.read',
+    'notes.write',
+    'notes.delete',
+    'activities.read',
+    'activities.write',
+    'search.read',
+    'imports.create',
+    'imports.read',
+    'exports.create',
+    'duplicates.read',
+    'duplicates.merge',
+    'bulk.apply',
+    'attachments.read',
+    'attachments.write',
+    'views.manage',
   ],
   member: [
     'workspace.read',
@@ -71,6 +109,16 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'sales.send',
     'customerLifecycle.read',
     'commerce.read',
+    'tasks.read',
+    'tasks.write',
+    'notes.read',
+    'notes.write',
+    'activities.read',
+    'search.read',
+    'duplicates.read',
+    'attachments.read',
+    'attachments.write',
+    'views.manage',
   ],
 }
 
@@ -83,4 +131,11 @@ export function workspaceRoleHasPermission(
   permission: WorkspacePermission,
 ): boolean {
   return ROLE_PERMISSIONS[role].includes(permission)
+}
+
+/** Lowest role that may perform the action. Shown when a request is denied. */
+export function minimumRoleForPermission(permission: WorkspacePermission): WorkspaceRole {
+  if (workspaceRoleHasPermission('member', permission)) return 'member'
+  if (workspaceRoleHasPermission('admin', permission)) return 'admin'
+  return 'owner'
 }

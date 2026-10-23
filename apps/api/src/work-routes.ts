@@ -1,0 +1,572 @@
+import { createHash } from 'node:crypto'
+import {
+  minimumRoleForPermission,
+  workspaceRoleHasPermission,
+  WorkError,
+  type WorkEngine,
+  type ExportFormat,
+  type RecordType,
+  type TaskQuery,
+  type TaskSort,
+  type TaskStatus,
+  type TaskType,
+  type WorkspacePermission,
+} from '@aera/domain'
+import type { TenantStore } from '@aera/ingestion'
+import type { Context, Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { HttpError, type Env } from './http'
+import { encodeTable, isLegacyXls, mapRows, parseCsv, parseXlsx } from './work-bytes'
+
+type Deps = {
+  store: TenantStore
+  requireUser: (c: Context<Env>) => Promise<string>
+  now: () => Date
+}
+
+const IDEM = /^[A-Za-z0-9_-]{16,80}$/
+const RECORD: readonly RecordType[] = ['contact', 'company', 'deal', 'catalog']
+
+export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
+  const limited = bodyLimit({
+    maxSize: 8 * 1024 * 1024,
+    onError: () => {
+      throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'errors.payloadTooLarge')
+    },
+  })
+
+  const guard = async (c: Context<Env>, permission: WorkspacePermission) => {
+    const userId = await deps.requireUser(c)
+    const workspaceId = c.req.param('workspaceId')
+    if (!workspaceId) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    const membership = (await deps.store.listMemberships(userId)).find(
+      (item) => item.workspaceId === workspaceId,
+    )
+    if (!membership || membership.status !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!workspaceRoleHasPermission(membership.role, permission)) {
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', {
+        requiredPermission: permission,
+        requiredRole: minimumRoleForPermission(permission),
+      })
+    }
+    const repo = await deps.store.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    return { userId, repo, role: membership.role }
+  }
+
+  app.get('/workspaces/:workspaceId/tasks', async (c) => {
+    const { repo } = await guard(c, 'tasks.read')
+    const query = taskQuery(c.req.query())
+    const page = await repo.work().read((engine) => engine.listTasks(query))
+    return c.json(page)
+  })
+
+  app.get('/workspaces/:workspaceId/tasks/analytics', async (c) => {
+    const { repo } = await guard(c, 'tasks.read')
+    return c.json(await repo.work().read((engine) => engine.analytics()))
+  })
+
+  app.get('/workspaces/:workspaceId/tasks/calendar', async (c) => {
+    const { repo } = await guard(c, 'tasks.read')
+    const from = c.req.query('from') ?? ''
+    const to = c.req.query('to') ?? ''
+    const items = await repo.work().read((engine) => engine.calendar(from, to))
+    return c.json({ items })
+  })
+
+  app.post('/workspaces/:workspaceId/tasks', async (c) => {
+    const { userId, repo, role } = await guard(c, 'tasks.write')
+    const raw = await c.req.text()
+    const body = objectBody(raw)
+    if (
+      body.ownerId &&
+      body.ownerId !== userId &&
+      !workspaceRoleHasPermission(role, 'tasks.assign')
+    )
+      throw denied('tasks.assign')
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 201,
+      body: engine.createTask(body, userId),
+    }))
+    return c.json(outcome.body, outcome.status as 201)
+  })
+
+  app.get('/workspaces/:workspaceId/tasks/:taskId', async (c) => {
+    const { repo } = await guard(c, 'tasks.read')
+    const task = await repo.work().read((engine) => engine.getTask(c.req.param('taskId')))
+    if (!task) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    const links = await repo
+      .work()
+      .read((engine) =>
+        engine
+          .snapshot()
+          .links.filter((link) => link.fromType === 'task' && link.fromId === task.id),
+      )
+    return c.json({
+      task,
+      associations: links.map((link) => ({ entityType: link.toType, entityId: link.toId })),
+    })
+  })
+
+  app.patch('/workspaces/:workspaceId/tasks/:taskId', async (c) => {
+    const { userId, repo, role } = await guard(c, 'tasks.write')
+    const raw = await c.req.text()
+    const body = objectBody(raw)
+    if ('ownerId' in body && !workspaceRoleHasPermission(role, 'tasks.assign'))
+      throw denied('tasks.assign')
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 200,
+      body: engine.updateTask(c.req.param('taskId'), body, userId),
+    }))
+    return c.json(outcome.body, outcome.status as 200)
+  })
+
+  app.post('/workspaces/:workspaceId/tasks/:taskId/complete', async (c) => {
+    const { userId, repo } = await guard(c, 'tasks.write')
+    const raw = await c.req.text()
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 200,
+      body: engine.completeTask(c.req.param('taskId'), userId),
+    }))
+    return c.json(outcome.body, outcome.status as 200)
+  })
+
+  app.delete('/workspaces/:workspaceId/tasks/:taskId', async (c) => {
+    const { userId, repo } = await guard(c, 'tasks.delete')
+    const raw = await c.req.text()
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 200,
+      body: engine.deleteTask(c.req.param('taskId'), objectBody(raw), userId),
+    }))
+    return c.json(outcome.body, outcome.status as 200)
+  })
+
+  app.get('/workspaces/:workspaceId/notes', async (c) => {
+    const { repo } = await guard(c, 'notes.read')
+    const entityType = c.req.query('entityType') ?? ''
+    const entityId = c.req.query('entityId') ?? ''
+    const page = await repo
+      .work()
+      .read((engine) =>
+        engine.listNotes(
+          entityType,
+          entityId,
+          c.req.query('cursor'),
+          numberQuery(c.req.query('limit')),
+        ),
+      )
+    return c.json(page)
+  })
+
+  app.post('/workspaces/:workspaceId/notes', async (c) => {
+    const { userId, repo } = await guard(c, 'notes.write')
+    const raw = await c.req.text()
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 201,
+      body: engine.createNote(objectBody(raw), userId),
+    }))
+    return c.json(outcome.body, outcome.status as 201)
+  })
+
+  app.patch('/workspaces/:workspaceId/notes/:noteId', async (c) => {
+    const { userId, repo } = await guard(c, 'notes.write')
+    const raw = await c.req.text()
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 200,
+      body: engine.updateNote(c.req.param('noteId'), objectBody(raw), userId),
+    }))
+    return c.json(outcome.body, outcome.status as 200)
+  })
+
+  app.delete('/workspaces/:workspaceId/notes/:noteId', async (c) => {
+    const { userId, repo } = await guard(c, 'notes.delete')
+    const raw = await c.req.text()
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 200,
+      body: engine.deleteNote(c.req.param('noteId'), objectBody(raw), userId),
+    }))
+    return c.json(outcome.body, outcome.status as 200)
+  })
+
+  app.get('/workspaces/:workspaceId/activities', async (c) => {
+    const { repo } = await guard(c, 'activities.read')
+    const page = await repo
+      .work()
+      .read((engine) =>
+        engine.listActivities(
+          c.req.query('entityType') ?? '',
+          c.req.query('entityId') ?? '',
+          c.req.query('cursor'),
+          numberQuery(c.req.query('limit')),
+        ),
+      )
+    return c.json(page)
+  })
+
+  app.post('/workspaces/:workspaceId/activities', async (c) => {
+    const { userId, repo } = await guard(c, 'activities.write')
+    const raw = await c.req.text()
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 201,
+      body: engine.recordActivity(objectBody(raw), userId),
+    }))
+    return c.json(outcome.body, outcome.status as 201)
+  })
+
+  app.get('/workspaces/:workspaceId/search', async (c) => {
+    const { repo } = await guard(c, 'search.read')
+    const q = c.req.query('q') ?? ''
+    const types = c.req.query('types')?.split(',').filter(Boolean) ?? null
+    const groups = await repo.work().read((engine) => engine.search(q, types))
+    if (!types || types.includes('source')) {
+      const needle = q.trim().toLowerCase()
+      const connections = await repo.listConnections()
+      groups.push({
+        type: 'source',
+        items: connections
+          .filter((connection) => connection.displayName.toLowerCase().includes(needle))
+          .slice(0, 20)
+          .map((connection) => ({
+            id: connection.id,
+            type: 'source',
+            title: connection.displayName,
+            subtitle: connection.kind,
+            href: `/connect/${connection.id}`,
+          })),
+      })
+    }
+    return c.json({ groups })
+  })
+
+  app.get('/workspaces/:workspaceId/views', async (c) => {
+    const { userId, repo } = await guard(c, 'views.manage')
+    return c.json({ items: await repo.work().read((engine) => engine.listViews(userId)) })
+  })
+
+  app.post('/workspaces/:workspaceId/views', async (c) => {
+    const { userId, repo } = await guard(c, 'views.manage')
+    const raw = await c.req.text()
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 201,
+      body: engine.saveView(objectBody(raw), userId),
+    }))
+    return c.json(outcome.body, outcome.status as 201)
+  })
+
+  app.delete('/workspaces/:workspaceId/views/:viewId', async (c) => {
+    const { userId, repo } = await guard(c, 'views.manage')
+    const raw = await c.req.text()
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 200,
+      body: engine.deleteView(c.req.param('viewId'), userId, objectBody(raw)),
+    }))
+    return c.json(outcome.body, outcome.status as 200)
+  })
+
+  app.post('/workspaces/:workspaceId/imports', limited, async (c) => {
+    const { userId, repo } = await guard(c, 'imports.create')
+    const raw = await c.req.text()
+    const body = objectBody(raw)
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 201,
+      body: runImport(engine, body, userId),
+    }))
+    return c.json(outcome.body, outcome.status as 201)
+  })
+
+  app.get('/workspaces/:workspaceId/imports/:jobId', async (c) => {
+    const { repo } = await guard(c, 'imports.read')
+    const job = await repo.work().read((engine) => engine.getImport(c.req.param('jobId')))
+    if (!job) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    return c.json({ job })
+  })
+
+  app.post('/workspaces/:workspaceId/exports', async (c) => {
+    const { userId, repo } = await guard(c, 'exports.create')
+    const raw = await c.req.text()
+    const body = objectBody(raw)
+    const entityType = typeof body.entityType === 'string' ? body.entityType : ''
+    const format: ExportFormat =
+      body.format === 'xlsx' ? 'xlsx' : body.format === 'csv' ? 'csv' : 'csv'
+    if (body.format !== 'csv' && body.format !== 'xlsx')
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.invalidBody', { format: 'UNSUPPORTED' })
+    const filter = stringMap(body.filter)
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => {
+      const prepared = engine.prepareExport(entityType, filter)
+      const file = encodeTable(format, prepared.columns, prepared.rows)
+      return {
+        status: 201,
+        body: engine.saveExport({
+          entityType,
+          format,
+          filter,
+          contentBase64: file.bytes.toString('base64'),
+          contentType: file.contentType,
+          fileName: `aera-export.${file.extension}`,
+          actorId: userId,
+        }),
+      }
+    })
+    return c.json(outcome.body, outcome.status as 201)
+  })
+
+  app.get('/workspaces/:workspaceId/exports/:jobId', async (c) => {
+    const { repo } = await guard(c, 'exports.create')
+    const job = await repo.work().read((engine) => engine.readExport(c.req.param('jobId')))
+    const { contentBase64: _file, ...meta } = job
+    void _file
+    return c.json({ job: meta })
+  })
+
+  app.get('/workspaces/:workspaceId/exports/:jobId/file', async (c) => {
+    const { repo } = await guard(c, 'exports.create')
+    const job = await repo.work().read((engine) => engine.readExport(c.req.param('jobId')))
+    const bytes = Buffer.from(job.contentBase64, 'base64')
+    return c.body(bytes, 200, {
+      'content-type': job.contentType,
+      'content-disposition': `attachment; filename="${job.fileName}"`,
+    })
+  })
+
+  app.get('/workspaces/:workspaceId/duplicates', async (c) => {
+    const { repo } = await guard(c, 'duplicates.read')
+    const items = await repo
+      .work()
+      .read((engine) => engine.listDuplicates(c.req.query('entityType')))
+    return c.json({ items })
+  })
+
+  app.get('/workspaces/:workspaceId/duplicates/history', async (c) => {
+    const { repo } = await guard(c, 'duplicates.read')
+    const items = await repo
+      .work()
+      .read((engine) => engine.listDuplicateHistory(c.req.query('entityType')))
+    return c.json({ items })
+  })
+
+  app.post('/workspaces/:workspaceId/duplicates/:suggestionId/merge', async (c) => {
+    const { userId, repo } = await guard(c, 'duplicates.merge')
+    const raw = await c.req.text()
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 200,
+      body: engine.mergeDuplicate(c.req.param('suggestionId'), objectBody(raw), userId),
+    }))
+    return c.json(outcome.body, outcome.status as 200)
+  })
+
+  app.post('/workspaces/:workspaceId/duplicates/:suggestionId/reject', async (c) => {
+    const { userId, repo } = await guard(c, 'duplicates.merge')
+    const raw = await c.req.text()
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 200,
+      body: engine.rejectDuplicate(c.req.param('suggestionId'), objectBody(raw), userId),
+    }))
+    return c.json(outcome.body, outcome.status as 200)
+  })
+
+  app.post('/workspaces/:workspaceId/bulk', async (c) => {
+    const { userId, repo } = await guard(c, 'bulk.apply')
+    const raw = await c.req.text()
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 200,
+      body: engine.applyBulk(objectBody(raw), userId),
+    }))
+    return c.json(outcome.body, outcome.status as 200)
+  })
+
+  app.get('/workspaces/:workspaceId/attachments', async (c) => {
+    const { repo } = await guard(c, 'attachments.read')
+    const items = await repo
+      .work()
+      .read((engine) =>
+        engine.listAttachments(c.req.query('entityType') ?? '', c.req.query('entityId') ?? ''),
+      )
+    return c.json({ items })
+  })
+
+  app.post('/workspaces/:workspaceId/attachments', limited, async (c) => {
+    const { userId, repo } = await guard(c, 'attachments.write')
+    const raw = await c.req.text()
+    const body = objectBody(raw)
+    const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
+      status: 201,
+      body: engine.addAttachment({
+        fileName: String(body.fileName ?? ''),
+        contentType: String(body.contentType ?? ''),
+        contentBase64: String(body.contentBase64 ?? ''),
+        sha256: createHash('sha256')
+          .update(Buffer.from(String(body.contentBase64 ?? ''), 'base64'))
+          .digest('hex'),
+        entityType: String(body.entityType ?? ''),
+        entityId: String(body.entityId ?? ''),
+        actorId: userId,
+      }),
+    }))
+    return c.json(outcome.body, outcome.status as 201)
+  })
+
+  app.get('/workspaces/:workspaceId/attachments/:attachmentId/file', async (c) => {
+    const { repo } = await guard(c, 'attachments.read')
+    const file = await repo
+      .work()
+      .read((engine) => engine.readAttachment(c.req.param('attachmentId')))
+    return c.body(Buffer.from(file.contentBase64, 'base64'), 200, {
+      'content-type': file.contentType,
+      'content-disposition': `attachment; filename="${file.fileName.replaceAll('"', '')}"`,
+    })
+  })
+}
+
+export function httpErrorFromWork(err: WorkError) {
+  const status =
+    err.code === 'NOT_FOUND' || err.code === 'RECORD_NOT_FOUND'
+      ? 404
+      : err.code === 'CONFLICT' ||
+          err.code === 'IDEMPOTENCY_CONFLICT' ||
+          err.code === 'NOT_DETERMINISTIC'
+        ? 409
+        : 400
+  return new HttpError(
+    status,
+    err.code,
+    'errors.invalidBody',
+    err.field ? { [err.field]: err.code } : undefined,
+  )
+}
+
+function denied(permission: WorkspacePermission) {
+  return new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', {
+    requiredPermission: permission,
+    requiredRole: minimumRoleForPermission(permission),
+  })
+}
+
+function objectBody(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = raw.trim() ? JSON.parse(raw) : {}
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody')
+    return parsed as Record<string, unknown>
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(400, 'INVALID_BODY', 'errors.invalidBody')
+  }
+}
+
+function idem(
+  c: { req: { header: (name: string) => string | undefined; method: string; path: string } },
+  raw: string,
+) {
+  const key = c.req.header('idempotency-key')
+  if (!key || !IDEM.test(key))
+    throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'errors.invalidBody', {
+      'idempotency-key': 'REQUIRED',
+    })
+  return {
+    key,
+    hash: createHash('sha256').update(`${c.req.method} ${c.req.path} ${raw}`).digest('hex'),
+  }
+}
+
+function numberQuery(value: string | undefined) {
+  if (!value) return undefined
+  const parsed = Number(value)
+  return Number.isInteger(parsed) ? parsed : undefined
+}
+
+function taskQuery(query: Record<string, string>): TaskQuery {
+  const next: TaskQuery = {}
+  if (query.cursor) next.cursor = query.cursor
+  if (query.limit) {
+    const limit = numberQuery(query.limit)
+    if (limit) next.limit = limit
+  }
+  if (query.sort) next.sort = query.sort as TaskSort
+  if (query.direction === 'asc' || query.direction === 'desc') next.direction = query.direction
+  if (query.status) next.status = query.status as TaskStatus
+  if (query.type) next.type = query.type as TaskType
+  if (query.ownerId) next.ownerId = query.ownerId
+  if (query.entityType) next.entityType = query.entityType
+  if (query.entityId) next.entityId = query.entityId
+  if (query.dueBefore) next.dueBefore = query.dueBefore
+  if (query.dueAfter) next.dueAfter = query.dueAfter
+  if (query.q) next.q = query.q
+  return next
+}
+
+function stringMap(value: unknown) {
+  if (value == null) return {}
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.invalidBody', { filter: 'INVALID' })
+  const next: Record<string, string> = {}
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== 'string')
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.invalidBody', { filter: 'INVALID' })
+    next[key] = item
+  }
+  return next
+}
+
+function runImport(engine: WorkEngine, body: Record<string, unknown>, actorId: string) {
+  const format = typeof body.format === 'string' ? body.format : ''
+  const fileName = typeof body.fileName === 'string' ? body.fileName : 'import'
+  const mode = body.mode === 'contact_and_deal' ? 'contact_and_deal' : 'entity'
+  const entityType = mode === 'contact_and_deal' ? 'deal' : body.entityType
+  if (typeof entityType !== 'string' || !RECORD.includes(entityType as RecordType))
+    throw new WorkError('VALIDATION_FAILED', 'entityType')
+  const content = typeof body.contentBase64 === 'string' ? body.contentBase64 : ''
+  const bytes = Buffer.from(content, 'base64')
+  if (bytes.length < 1 || bytes.length > 5_000_000)
+    throw new WorkError('VALIDATION_FAILED', 'contentBase64')
+  if (format === 'xls' || isLegacyXls(bytes)) {
+    return engine.failedImport({
+      format: 'xls',
+      fileName,
+      entityType,
+      mode,
+      code: 'XLS_UNSUPPORTED',
+      actorId,
+    })
+  }
+  if (!body.mapping || typeof body.mapping !== 'object' || Array.isArray(body.mapping))
+    throw new WorkError('VALIDATION_FAILED', 'mapping')
+  const mapping: Record<string, string> = {}
+  for (const [field, header] of Object.entries(body.mapping)) {
+    if (typeof header !== 'string' || !header.trim()) continue
+    mapping[field] = header
+  }
+  let table
+  try {
+    table = format === 'xlsx' ? parseXlsx(bytes) : parseCsv(new TextDecoder().decode(bytes))
+  } catch {
+    return engine.failedImport({
+      format,
+      fileName,
+      entityType,
+      mode,
+      code: 'FILE_UNREADABLE',
+      actorId,
+    })
+  }
+  if (table.headers.length === 0 || table.headers.every((header) => !header)) {
+    return engine.failedImport({
+      format,
+      fileName,
+      entityType,
+      mode,
+      code: 'HEADER_MISSING',
+      actorId,
+    })
+  }
+  return engine.importRows({
+    format,
+    fileName,
+    entityType: entityType as RecordType,
+    mode,
+    rows: mapRows(table, mapping),
+    actorId,
+  })
+}

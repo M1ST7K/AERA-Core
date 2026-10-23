@@ -10,6 +10,7 @@ export default defineConfig({
     './src/onboarding-schema.ts',
     './src/billing-schema.ts',
     './src/automation-schema.ts',
+    './src/work-schema.ts',
   ],
   out: './migrations',
   strict: true,

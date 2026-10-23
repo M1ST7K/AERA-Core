@@ -10,6 +10,7 @@ import * as billingSchema from './billing-schema'
 import * as salesSchema from './sales-schema'
 import * as coreSchema from './schema'
 import * as automationSchema from './automation-schema'
+import * as workSchema from './work-schema'
 import * as notificationSchema from './notification-schema'
 import * as onboardingSchema from './onboarding-schema'
 import * as telegramSchema from './telegram-schema'
@@ -21,6 +22,7 @@ export * from './telegram-schema'
 export * from './onboarding-schema'
 export * from './billing-schema'
 export * from './automation-schema'
+export * from './work-schema'
 export * from './automation-repository'
 export * from './automation-service'
 export * from './notification-schema'
@@ -48,6 +50,7 @@ export const schema = {
   ...billingSchema,
   ...notificationSchema,
   ...automationSchema,
+  ...workSchema,
 }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))

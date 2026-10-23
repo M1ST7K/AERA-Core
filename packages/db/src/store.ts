@@ -41,6 +41,7 @@ import { drizzleLifecycle, findLifecyclePortal } from './customer-lifecycle-stor
 import { findPublishedContentSql, platformSqlMethods } from './platform-sql'
 import * as s from './schema'
 import { salesWriter } from './sales-store'
+import { drizzleWork } from './work-store'
 
 export type AeraDatabase = PgDatabase<PgQueryResultHKT, typeof s>
 
@@ -1209,6 +1210,7 @@ export class DrizzleTenantStore implements TenantStore {
         })
       },
       ...platformSqlMethods(db, workspaceId),
+      work: () => drizzleWork(db, workspaceId),
     }
     return repo
   }
