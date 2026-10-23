@@ -13,6 +13,25 @@ export const WORKSPACE_PERMISSIONS = [
   'analytics.read',
   'reports.read',
   'dashboard.layout.manage',
+  'tasks.read',
+  'tasks.write',
+  'tasks.delete',
+  'tasks.assign',
+  'notes.read',
+  'notes.write',
+  'notes.delete',
+  'activities.read',
+  'activities.write',
+  'search.read',
+  'imports.create',
+  'imports.read',
+  'exports.create',
+  'duplicates.read',
+  'duplicates.merge',
+  'bulk.apply',
+  'attachments.read',
+  'attachments.write',
+  'views.manage',
 ] as const
 export type WorkspacePermission = (typeof WORKSPACE_PERMISSIONS)[number]
 
@@ -30,8 +49,42 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'analytics.read',
     'reports.read',
     'dashboard.layout.manage',
+    'tasks.read',
+    'tasks.write',
+    'tasks.delete',
+    'tasks.assign',
+    'notes.read',
+    'notes.write',
+    'notes.delete',
+    'activities.read',
+    'activities.write',
+    'search.read',
+    'imports.create',
+    'imports.read',
+    'exports.create',
+    'duplicates.read',
+    'duplicates.merge',
+    'bulk.apply',
+    'attachments.read',
+    'attachments.write',
+    'views.manage',
   ],
-  member: ['workspace.read', 'analytics.read', 'reports.read', 'dashboard.layout.manage'],
+  member: [
+    'workspace.read',
+    'analytics.read',
+    'reports.read',
+    'dashboard.layout.manage',
+    'tasks.read',
+    'tasks.write',
+    'notes.read',
+    'notes.write',
+    'activities.read',
+    'search.read',
+    'duplicates.read',
+    'attachments.read',
+    'attachments.write',
+    'views.manage',
+  ],
 }
 
 export function workspacePermissionsForRole(role: WorkspaceRole): readonly WorkspacePermission[] {
@@ -43,4 +96,11 @@ export function workspaceRoleHasPermission(
   permission: WorkspacePermission,
 ): boolean {
   return ROLE_PERMISSIONS[role].includes(permission)
+}
+
+/** Lowest role that may perform the action. Shown when a request is denied. */
+export function minimumRoleForPermission(permission: WorkspacePermission): WorkspaceRole {
+  if (workspaceRoleHasPermission('member', permission)) return 'member'
+  if (workspaceRoleHasPermission('admin', permission)) return 'admin'
+  return 'owner'
 }

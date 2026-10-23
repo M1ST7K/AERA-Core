@@ -34,6 +34,7 @@ import {
 import { and, asc, count, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as s from './schema'
+import { drizzleWork } from './work-store'
 
 export type AeraDatabase = PgDatabase<PgQueryResultHKT, typeof s>
 
@@ -1021,6 +1022,7 @@ export class DrizzleTenantStore implements TenantStore {
             set: { cursor, updatedAt: sql`now()` },
           })
       },
+      work: () => drizzleWork(db, workspaceId),
     }
     return repo
   }

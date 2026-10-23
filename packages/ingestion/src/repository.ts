@@ -17,8 +17,13 @@ import {
   type SyncJob,
   type SyncJobKind,
   type SyncJobState,
+  commitWork,
+  emptyWorkState,
+  WorkEngine,
   type Workspace,
   type WorkspaceMembership,
+  type WorkGateway,
+  type WorkState,
   type WorkspaceMembershipInput,
   type WorkspaceIndustry,
   type WorkspaceReportingPeriod,
@@ -250,6 +255,8 @@ export interface WorkspaceRepository {
   updateLeasedSyncJob(job: SyncJob, leaseOwner: string): Promise<boolean>
   getCursor(connectionId: string, kind: SyncJobKind): Promise<string | null>
   setCursor(connectionId: string, kind: SyncJobKind, cursor: string | null): Promise<void>
+  /** Tasks, notes, imports and the other Major 4 records for this workspace only. */
+  work(): WorkGateway
 }
 
 export interface TenantStore {
@@ -277,9 +284,11 @@ type WorkspaceData = {
   jobs: SyncJob[]
   cursors: Map<string, string | null>
   dashboardLayouts: Map<string, DashboardLayout>
+  work: WorkState
 }
 
 const clone = <T>(value: T): T => structuredClone(value)
+const workContext = () => ({ now: new Date().toISOString(), id: () => `wrk_${randomUUID()}` })
 
 class SerialQueue {
   private chain = Promise.resolve()
@@ -316,6 +325,7 @@ export class MemoryTenantStore implements TenantStore {
       jobs: [],
       cursors: new Map(),
       dashboardLayouts: new Map(),
+      work: emptyWorkState(),
     })
   }
 
@@ -606,6 +616,21 @@ export class MemoryTenantStore implements TenantStore {
       setCursor: async (connectionId, kind, cursor) => {
         d.cursors.set(`${connectionId}:${kind}`, cursor)
       },
+      work: () => ({
+        read: async (fn) => fn(new WorkEngine(d.work, workContext())),
+        commit: (idempotency, fn) =>
+          commitWork(
+            async () => d.work,
+            async (next, audits) => {
+              d.work = next
+              for (const entry of audits)
+                d.audit.push(Object.freeze({ ...clone(entry), workspaceId }))
+            },
+            workContext(),
+            idempotency,
+            fn,
+          ),
+      }),
     }
   }
 }
