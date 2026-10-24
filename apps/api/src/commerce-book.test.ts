@@ -511,6 +511,62 @@ describe.each(['memory', 'postgres'] as const)('commerce on %s', (kind) => {
       expect(cancelled.json).toMatchObject({ status: 'cancelled', nextInvoiceDate: null })
     })
 
+    it('applies canonical payment validation, replay and audit to the cabinet alias', async () => {
+      const invoice = (
+        await call('POST', '/invoices', {
+          currency: 'RUB',
+          buyer,
+          lines: [{ name: 'Audit', quantityMilli: 1000, unitPriceMinor: 1000 }],
+        })
+      ).json
+      const body = { invoiceId: invoice.id, amountMinor: 400, currency: 'RUB' }
+      const extra = { 'idempotency-key': 'cabinet-payment-retry' }
+      const pay = (value: unknown, headers: Record<string, string> = extra) =>
+        call('POST', '/payments', value, owner, headers)
+      expect((await pay(body, {})).status).toBe(400)
+      expect((await pay(body)).status).toBe(409)
+      expect((await call('GET', `/invoices/${invoice.id}`)).json.status).toBe('draft')
+      await call('POST', `/invoices/${invoice.id}/issue`, { version: 1 })
+      expect((await pay({ ...body, currency: 'USD' })).status).toBe(409)
+      expect((await pay({ ...body, amountMinor: 1001 })).status).toBe(409)
+      const concurrentRetries = await Promise.all(Array.from({ length: 8 }, () => pay(body)))
+      const first = concurrentRetries[0]!
+      expect(first.status).toBe(201)
+      for (const reply of concurrentRetries) {
+        expect(reply.status).toBe(201)
+        expect(reply.json.id).toBe(first.json.id)
+      }
+      const retry = await pay(body)
+      expect(retry.status).toBe(201)
+      expect(retry.json.id).toBe(first.json.id)
+      expect((await pay({ ...body, amountMinor: 500 })).status).toBe(409)
+      const stored = (await call('GET', `/invoices/${invoice.id}`)).json
+      expect(stored.paidMinor).toBe(400)
+      expect(stored.payments).toHaveLength(1)
+      const history = (await call('GET', `/payments/${first.json.id}/history`)).json
+      expect(history.items.filter((row: Json) => row.action === 'payment_recorded')).toHaveLength(1)
+      const overview = (await call('GET', '?currency=RUB')).json
+      expect(overview.payments.items[0]).toMatchObject({
+        id: first.json.id,
+        manual: true,
+        trust: 'OBSERVED',
+        revenueType: null,
+        version: 1,
+      })
+      expect(overview.analytics.figures.verifiedPaid.amountMinor).toBeNull()
+      expect(overview.analytics.figures.verifiedPaid.recordIds).toEqual([])
+      expect(overview.analytics.recordedPayments).toMatchObject({
+        amountMinor: 400,
+        trust: 'OBSERVED',
+        recordIds: [first.json.id],
+      })
+      const partial = await pay(
+        { ...body, amountMinor: 601 },
+        { 'idempotency-key': 'cabinet-overpayment-after' },
+      )
+      expect(partial.status).toBe(409)
+    })
+
     it('marks manual payments as observed, not verified, and flags overdue balances', async () => {
       const lines = [{ name: 'x', quantityMilli: 1000, unitPriceMinor: 1000 }]
       const invoice = (

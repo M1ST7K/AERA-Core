@@ -576,6 +576,10 @@ export class DrizzleCommerceBookStore implements CommerceBookStore {
               ${event.after === null ? null : JSON.stringify(event.after)}::jsonb)`)
         },
         getIdempotent: async (actorId, key) => {
+          // Serialize even the first request, before an idempotency row exists. The lock must
+          // precede any document lock so a concurrent retry observes the committed response.
+          const lockKey = JSON.stringify(['commerce-idempotency', workspaceId, actorId, key])
+          await db.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
           const [row] = await db
             .select()
             .from(commerceObjectIdempotency)
