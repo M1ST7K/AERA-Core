@@ -1078,9 +1078,12 @@ export function registerCommerceBookRoutes(app: Hono<Env>, deps: CommerceRouteDe
     return { ...next, status: invoiceStatusForPayments(next) }
   }
 
-  app.post(`${PREFIX}/invoices/:id/payments`, (c) =>
+  const recordInvoicePayment = (c: Context<Env>, fromBody = false) =>
     mutate(c, 'commerce.manage', async (tx, actor, body, correlationId) => {
-      const invoice = await load(tx, 'invoice', c.req.param('id'))
+      if (fromBody && !c.req.header('idempotency-key')?.trim())
+        throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'errors.validation')
+      const invoiceId = fromBody ? text(body, 'invoiceId', { required: true })! : c.req.param('id')
+      const invoice = await load(tx, 'invoice', invoiceId)
       const kind =
         body['kind'] === undefined
           ? 'payment'
@@ -1158,9 +1161,14 @@ export function registerCommerceBookRoutes(app: Hono<Env>, deps: CommerceRouteDe
         saved,
         correlationId,
       )
-      return { status: 201, body: { payment, invoice: presentInvoice(saved, actor.today) } }
-    }),
-  )
+      return {
+        status: 201,
+        body: fromBody ? payment : { payment, invoice: presentInvoice(saved, actor.today) },
+      }
+    })
+
+  app.post(`${PREFIX}/invoices/:id/payments`, (c) => recordInvoicePayment(c))
+  app.post(`${PREFIX}/payments`, (c) => recordInvoicePayment(c, true))
 
   app.post(`${PREFIX}/payments/:id/void`, (c) =>
     mutate(c, 'commerce.manage', async (tx, actor, body, correlationId) => {
@@ -1487,21 +1495,20 @@ export function registerCommerceBookRoutes(app: Hono<Env>, deps: CommerceRouteDe
       currencies: [...rows.values()].sort((a, b) => a.currency.localeCompare(b.currency)),
       trust: {
         // Typed-in payments are observed, not bank-verified; never shown as VERIFIED.
-        payments: live === 0 ? 'UNAVAILABLE' : manual > 0 ? 'OBSERVED' : 'VERIFIED',
+        payments: live === 0 ? 'UNAVAILABLE' : 'OBSERVED',
         manualPayments: manual,
         limitations: ['MANUAL_PAYMENTS_NOT_RECONCILED', 'NO_CROSS_CURRENCY_TOTALS'],
       },
     })
   })
 
-  registerCabinetCommerce(app, deps, commerce, access, now)
+  registerCabinetCommerce(app, commerce, access, now)
 }
 
 const portalTokens = new Map<string, { hash: string; workspaceId: string }>()
 
 function registerCabinetCommerce(
   app: Hono<Env>,
-  deps: CommerceRouteDeps,
   commerce: CommerceBookStore,
   access: (c: Context<Env>, permission: WorkspacePermission) => Promise<Actor>,
   now: () => Date,
@@ -1559,7 +1566,8 @@ function registerCabinetCommerce(
       }))
     const expected = money(expectedRows)
     const committed = money(committedRows)
-    const verified = money(paidRows)
+    const observed = money(paidRows)
+    const verified = { amountMinor: null, ids: [] as string[], other: 0 }
     const refunded = money(refundRows)
     const figure = (revenueType: string, amountMinor: number | null, recordIds: string[]) => ({
       revenueType,
@@ -1611,6 +1619,7 @@ function registerCabinetCommerce(
         invoices.map((invoice) => ({
           id: invoice.id,
           quoteId: invoice.quoteId,
+          version: invoice.version,
           status: invoice.status,
           currency: invoice.currency,
           amountMinor: invoice.totals.totalMinor,
@@ -1634,8 +1643,10 @@ function registerCabinetCommerce(
           amountMinor: payment.amountMinor,
           currency: payment.currency,
           manual: payment.origin === 'manual',
+          trust: 'OBSERVED',
+          version: payment.version,
           origin: payment.origin,
-          revenueType: payment.kind === 'refund' ? 'REFUNDED_REVENUE' : 'VERIFIED_PAID_REVENUE',
+          revenueType: payment.kind === 'refund' ? 'REFUNDED_REVENUE' : null,
         })),
       ),
       subscriptions: pageOf(
@@ -1659,8 +1670,8 @@ function registerCabinetCommerce(
         period: { start: from ?? actor.today, end: to ?? actor.today },
         generatedAt: now().toISOString(),
         freshness: now().toISOString(),
-        partial: expected.other + committed.other + verified.other + refunded.other > 0,
-        excludedOtherCurrency: expected.other + committed.other + verified.other + refunded.other,
+        partial: expected.other + committed.other + observed.other + refunded.other > 0,
+        excludedOtherCurrency: expected.other + committed.other + observed.other + refunded.other,
         coverage: {
           quotesInPeriod: quotesInPeriod.length,
           quotesWithInvoice: quotesInPeriod.filter((quote) => quote.invoiceId).length,
@@ -1682,6 +1693,12 @@ function registerCabinetCommerce(
                 }
               : null,
         },
+        recordedPayments: {
+          amountMinor: observed.amountMinor,
+          recordIds: observed.ids,
+          trust: 'OBSERVED',
+          availability: observed.amountMinor === null ? 'unavailable' : 'derived',
+        },
         figures: {
           expected: figure('EXPECTED_REVENUE', expected.amountMinor, expected.ids),
           committed: figure('COMMITTED_REVENUE', committed.amountMinor, committed.ids),
@@ -1696,62 +1713,6 @@ function registerCabinetCommerce(
       },
     })
   })
-
-  app.post(`${PREFIX}/payments`, (c) =>
-    deps.commerce
-      .transact(c.req.param('workspaceId'), async (tx) => {
-        const actor = await access(c, 'commerce.manage')
-        const body = await jsonObject(c)
-        const invoiceId =
-          typeof body['invoiceId'] === 'string' ? body['invoiceId'] : invalid('invoiceId')
-        let invoice = (await tx.get('invoice', invoiceId)) ?? notFound()
-        if (invoice.status === 'draft') {
-          const issued: Invoice = {
-            ...invoice,
-            status: 'issued',
-            number: invoice.number ?? (await tx.nextNumber('invoice')),
-            issueDate: actor.today,
-            version: invoice.version + 1,
-            updatedAt: now().toISOString(),
-          }
-          await tx.update('invoice', issued, invoice.version)
-          invoice = issued
-        }
-        const amountMinor = integer(
-          body['amountMinor'],
-          'amountMinor',
-          1,
-          COMMERCE_LIMITS.unitPriceMinor,
-        )
-        const payment: CommercePayment = {
-          id: newId('payment'),
-          invoiceId: invoice.id,
-          kind: 'payment',
-          amountMinor,
-          currency: invoice.currency,
-          receivedAt: now().toISOString(),
-          method: 'bank_transfer',
-          reference: null,
-          origin: 'manual',
-          recordedBy: actor.userId,
-          voidedAt: null,
-          version: 1,
-          createdAt: now().toISOString(),
-          updatedAt: now().toISOString(),
-        }
-        await tx.insert('payment', payment)
-        const next = {
-          ...invoice,
-          paidMinor: invoice.paidMinor + amountMinor,
-          version: invoice.version + 1,
-          updatedAt: payment.createdAt,
-        }
-        const saved = { ...next, status: invoiceStatusForPayments(next) }
-        await tx.update('invoice', saved, invoice.version)
-        return { status: 201 as const, body: payment }
-      })
-      .then((result) => c.json(result.body as object, result.status)),
-  )
 
   app.post(`${PREFIX}/payment-links`, async (c) => {
     await access(c, 'commerce.manage')
