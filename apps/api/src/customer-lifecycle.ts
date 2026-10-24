@@ -116,7 +116,7 @@ export function registerCustomerLifecycleRoutes(
     const cursor = c.req.query('cursor') ?? null
     if (cursor && !/^[A-Za-z0-9_-]{1,80}$/.test(cursor))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
-    const rows = await listed(repo, area, at())
+    const rows = await listed(repo, area, at(), section)
     const filtered = section ? rows.filter((row) => row.kind === section) : rows
     const page = pageRows(filtered, { q, sort, cursor, limit })
     return c.json({
@@ -587,16 +587,19 @@ async function listed(
   repo: WorkspaceRepository,
   area: LifecycleArea,
   now: string,
+  section: string | null,
 ): Promise<ListedRow[]> {
   const life = repo.customerLifecycle
   const rows: ListedRow[] = []
-  if (area === 'marketing') {
+  if (area === 'marketing' && (!section || section === 'segment')) {
     const segments = await life.listSegments()
     const subjects = await life.listSubjects()
     for (const segment of segments) {
-      if (segment.mode === 'dynamic')
-        await life.replaceMembers(segment.id, dynamicMembers(segment, subjects, now))
-      const members = await life.listMembers(segment.id)
+      // A read projection evaluates current attributes without changing the stored audience.
+      const members =
+        segment.mode === 'dynamic'
+          ? dynamicMembers(segment, subjects, now)
+          : await life.listMembers(segment.id)
       rows.push({
         id: segment.id,
         kind: 'segment',

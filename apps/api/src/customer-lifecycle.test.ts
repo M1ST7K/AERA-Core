@@ -91,6 +91,65 @@ describe('customer lifecycle API', () => {
     expect(body.members).toHaveLength(1)
   })
 
+  it('evaluates dynamic segment counts without changing stored membership or audit on GET', async () => {
+    const { store, app } = await seed('member')
+    const repo = await store.forWorkspace('ws_1')
+    await repo.customerLifecycle.saveSubject({
+      id: 'subject_1',
+      displayName: 'Pro',
+      attributes: { plan: 'pro' },
+      updatedAt: NOW,
+    })
+    await repo.customerLifecycle.saveSegment({
+      id: 'segment_1',
+      name: 'Pro',
+      mode: 'dynamic',
+      rules: { op: 'eq', field: 'plan', value: 'pro' },
+      updatedAt: NOW,
+    })
+    const stored = await repo.customerLifecycle.listMembers('segment_1')
+    const audit = await repo.listAudit()
+    const response = await call(
+      app,
+      '/workspaces/ws_1/customer-lifecycle?area=marketing&section=segment',
+    )
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { records: Array<{ metrics: { matched: number } }> }
+    expect(body.records[0]?.metrics.matched).toBe(1)
+    expect(await repo.customerLifecycle.listMembers('segment_1')).toEqual(stored)
+    expect(await repo.listAudit()).toEqual(audit)
+    await repo.customerLifecycle.saveSubject({
+      id: 'subject_1',
+      displayName: 'Free',
+      attributes: { plan: 'free' },
+      updatedAt: NOW,
+    })
+    const refreshed = await call(
+      app,
+      '/workspaces/ws_1/customer-lifecycle?area=marketing&section=segment',
+    )
+    expect(
+      ((await refreshed.json()) as { records: Array<{ metrics: { matched: number } }> }).records[0]
+        ?.metrics.matched,
+    ).toBe(0)
+    expect(await repo.customerLifecycle.listMembers('segment_1')).toEqual(stored)
+  })
+
+  it('does not read subject attributes when a non-segment section is requested', async () => {
+    const { store, app } = await seed('member')
+    const original = store.forWorkspace.bind(store)
+    const repo = await original('ws_1')
+    repo.customerLifecycle.listSubjects = async () => {
+      throw new Error('Unexpected subject scan')
+    }
+    store.forWorkspace = async (id) => (id === 'ws_1' ? repo : original(id))
+    const response = await call(
+      app,
+      '/workspaces/ws_1/customer-lifecycle?area=marketing&section=campaign',
+    )
+    expect(response.status).toBe(200)
+  })
+
   it('queues a marketing email and does not call it sent', async () => {
     const { app } = await seed('owner', 'owner_1')
     const draft = await call(app, '/workspaces/ws_1/customer-lifecycle/resources', {
