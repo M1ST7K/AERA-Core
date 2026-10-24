@@ -40,7 +40,7 @@ async function scenario(repo: MemoryAutomationRepository | DrizzleAutomationRepo
         ],
         elseActions: [
           { id: 'task', type: 'create_task', title: 'Process lead' },
-          { id: 'mail', type: 'send_email', subject: 'Thanks' },
+          { id: 'mail', type: 'send_email', subject: 'Thanks', body: 'Thanks for contacting us.' },
           { id: 'hook', type: 'webhook', url: 'https://hooks.example.com/aera' },
         ],
       },
