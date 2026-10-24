@@ -1,3 +1,4 @@
+import type { CrmStore } from '@aera/db'
 import { randomUUID } from 'node:crypto'
 import {
   AuthError,
@@ -277,6 +278,7 @@ export type ApiOptions = {
    * Real outbound mail transport. When absent, sales messages stay queued and are not
    * reported as sent.
    */
+  marketingContacts?: Pick<CrmStore, 'getRecords'>
   salesMail?: SalesMail
   /**
    * Native CRM store. Imported contacts, companies and deals are projected here so tasks,
@@ -1150,6 +1152,7 @@ export function createApp(options: ApiOptions) {
     ...(options.salesMail ? { mail: options.salesMail } : {}),
   })
   registerCustomerLifecycleRoutes(app, {
+    ...(options.marketingContacts ? { contacts: options.marketingContacts } : {}),
     store,
     now,
     access: async (c, permission) => {

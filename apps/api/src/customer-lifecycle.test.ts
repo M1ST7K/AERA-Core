@@ -1,5 +1,6 @@
 import type { AuthService } from '@aera/auth'
-import { MVP_ENTITLEMENTS, type Workspace, type WorkspaceRole } from '@aera/domain'
+import { MemoryCrmStore, type CrmStore } from '@aera/db'
+import { MVP_ENTITLEMENTS, type Workspace, type WorkspaceRole, type CrmContact } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { describe, expect, it } from 'vitest'
@@ -22,7 +23,7 @@ function workspace(id: string): Workspace {
   }
 }
 
-function appFor(store: MemoryTenantStore, userId: string) {
+function appFor(store: MemoryTenantStore, userId: string, contacts?: Pick<CrmStore, 'getRecords'>) {
   const auth = {
     resolveAccess: async () => ({ userId, sessionId: 'session' }),
     store: { getUser: async () => undefined },
@@ -30,6 +31,7 @@ function appFor(store: MemoryTenantStore, userId: string) {
   return createApp({
     runtime: { store } as unknown as IntegrationRuntime,
     auth,
+    ...(contacts ? { marketingContacts: contacts } : {}),
     trackingSites: new Map(),
     corsOrigins: [],
     now: () => new Date(NOW),
@@ -48,7 +50,68 @@ async function seed(role: WorkspaceRole, userId = 'user_1') {
       joinedAt: NOW,
     })
   }
-  return { store, app: appFor(store, userId) }
+  const crm = new MemoryCrmStore()
+  await crm.insertRecord(contact('ct_1', 'ws_1', 'acceptance@example.invalid'), [])
+  await crm.insertRecord(contact('ct_2', 'ws_1', null), [])
+  return { store, crm, app: appFor(store, userId, crm) }
+}
+
+function contact(id: string, workspaceId: string, email: string | null): CrmContact {
+  return {
+    id,
+    workspaceId,
+    objectType: 'contact',
+    firstName: 'Synthetic',
+    lastName: null,
+    email,
+    phone: null,
+    jobTitle: null,
+    primaryCompanyId: null,
+    ownerUserId: null,
+    properties: {},
+    tagIds: [],
+    version: 1,
+    createdAt: NOW,
+    updatedAt: NOW,
+    createdBy: null,
+    updatedBy: null,
+    deletedAt: null,
+  }
+}
+
+async function audience(
+  app: ReturnType<typeof createApp>,
+  resourceId: string,
+  contactIds = ['ct_1'],
+) {
+  return call(app, `/workspaces/ws_1/customer-lifecycle/resources/${resourceId}/audience`, {
+    method: 'POST',
+    body: JSON.stringify({ type: 'crm_contacts', contactIds }),
+  })
+}
+async function draftEmail(app: ReturnType<typeof createApp>) {
+  const response = await call(app, '/workspaces/ws_1/customer-lifecycle/resources', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind: 'marketing_email',
+      name: 'Synthetic acceptance',
+      body: 'Disposable message',
+    }),
+  })
+  expect(response.status).toBe(201)
+  return (await response.json()) as { id: string }
+}
+async function send(
+  app: ReturnType<typeof createApp>,
+  resourceId: string,
+  key = KEY,
+  action = 'marketing_email.send',
+) {
+  return call(app, '/workspaces/ws_1/customer-lifecycle/actions', {
+    method: 'POST',
+    headers: { 'idempotency-key': key },
+    body: JSON.stringify({ action, resourceId, confirmation: 'SEND' }),
+  })
 }
 
 function call(app: ReturnType<typeof createApp>, path: string, init: RequestInit = {}) {
@@ -98,8 +161,7 @@ describe('customer lifecycle API', () => {
       body: JSON.stringify({
         kind: 'marketing_email',
         name: 'October',
-        body: 'Hello {{first_name}}',
-        tokens: ['first_name'],
+        body: 'Hello synthetic contact',
       }),
     })
     expect(draft.status).toBe(201)
@@ -109,6 +171,7 @@ describe('customer lifecycle API', () => {
     }
     expect(resource.metrics.sentCount).toBeNull()
     expect(resource.metrics.spentMinor).toBeNull()
+    expect((await audience(app, resource.id)).status).toBe(200)
     const sent = await call(app, '/workspaces/ws_1/customer-lifecycle/actions', {
       method: 'POST',
       headers: { 'idempotency-key': KEY },
@@ -140,6 +203,122 @@ describe('customer lifecycle API', () => {
     })
     const replay = (await again.json()) as { auditEvent: { id: string } }
     expect(replay.auditEvent.id).toBe(effect.auditEvent?.id)
+  })
+
+  it('requires explicit canonical audience and never infers it from parent or subject attributes', async () => {
+    const { app, store } = await seed('owner', 'owner_1')
+    const resource = await draftEmail(app)
+    expect((await send(app, resource.id)).status).toBe(400)
+    const repo = await store.forWorkspace('ws_1')
+    await repo.customerLifecycle.saveSubject({
+      id: 'sub_fake',
+      displayName: 'Synthetic',
+      attributes: { email: 'do-not-send@example.invalid' },
+      updatedAt: NOW,
+    })
+    expect((await audience(app, resource.id, ['sub_fake'])).status).toBe(400)
+    expect((await audience(app, resource.id, [])).status).toBe(400)
+    expect(await repo.customerLifecycle.listEffects()).toHaveLength(0)
+    await store.createOwnedWorkspace(workspace('ws_2'), 'owner_1')
+    const other = appFor(store, 'owner_1')
+    const cross = await call(
+      other,
+      `/workspaces/ws_2/customer-lifecycle/resources/${resource.id}/audience`,
+      { method: 'POST', body: JSON.stringify({ type: 'crm_contacts', contactIds: ['ct_1'] }) },
+    )
+    expect(cross.status).toBe(404)
+  })
+
+  it('freezes a multi-contact ledger and canonical content, including missing email failures', async () => {
+    const { app, store } = await seed('admin')
+    const resource = await draftEmail(app)
+    expect((await audience(app, resource.id, ['ct_2', 'ct_1', 'ct_1'])).status).toBe(200)
+    const response = await send(app, resource.id)
+    expect(response.status).toBe(202)
+    const result = (await response.json()) as {
+      effectId: string
+      sent: boolean
+      delivery: { intended: number; accepted: number; failed: number; queued: number }
+    }
+    expect(result.sent).toBe(false)
+    expect(result.delivery).toMatchObject({ intended: 2, accepted: 0, failed: 1, queued: 1 })
+    const repo = await store.forWorkspace('ws_1')
+    const rows = await repo.customerLifecycle.listEmailDeliveries(result.effectId)
+    expect(rows.find((row) => row.contactId === 'ct_1')).toMatchObject({
+      recipient: 'acceptance@example.invalid',
+      subject: 'Synthetic acceptance',
+      body: 'Disposable message',
+      status: 'queued',
+      providerAcceptanceId: null,
+    })
+    expect(rows.find((row) => row.contactId === 'ct_2')).toMatchObject({
+      recipient: null,
+      status: 'failed',
+      error: 'CANONICAL_CRM_EMAIL_MISSING',
+    })
+    await audience(app, resource.id, ['ct_1'])
+    const replay = await send(app, resource.id)
+    expect(((await replay.json()) as typeof result).delivery.intended).toBe(2)
+    expect(await repo.customerLifecycle.listEmailDeliveries(result.effectId)).toEqual(rows)
+    const detail = await call(
+      app,
+      `/workspaces/ws_1/customer-lifecycle/effects/${result.effectId}/recipients`,
+    )
+    expect(detail.status).toBe(200)
+    const member = appFor(store, 'member')
+    await store.addMembership({
+      workspaceId: 'ws_1',
+      userId: 'member',
+      role: 'member',
+      status: 'active',
+      joinedAt: NOW,
+    })
+    expect((await audience(member, resource.id)).status).toBe(403)
+    expect(
+      (
+        await call(
+          member,
+          `/workspaces/ws_1/customer-lifecycle/effects/${result.effectId}/recipients`,
+        )
+      ).status,
+    ).toBe(403)
+  })
+
+  it('rejects cross-workspace canonical contacts, unresolved tokens and action-kind mismatches', async () => {
+    const { app, crm } = await seed('owner', 'owner_1')
+    await crm.insertRecord(contact('ct_foreign', 'ws_2', 'foreign@example.invalid'), [])
+    const resource = await draftEmail(app)
+    expect((await audience(app, resource.id, ['ct_foreign'])).status).toBe(400)
+    await audience(app, resource.id)
+    expect((await send(app, resource.id, KEY, 'sms.send')).status).toBe(400)
+    const templated = await call(app, '/workspaces/ws_1/customer-lifecycle/resources', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'marketing_email',
+        name: 'Templated',
+        body: 'Hello {{email}}',
+        tokens: ['email'],
+      }),
+    })
+    const template = (await templated.json()) as { id: string }
+    await audience(app, template.id)
+    expect((await send(app, template.id)).status).toBe(400)
+  })
+
+  it('atomically deduplicates concurrent enqueues and rejects changed idempotency intent', async () => {
+    const { app, store } = await seed('owner', 'owner_1')
+    const a = await draftEmail(app)
+    const b = await draftEmail(app)
+    await audience(app, a.id)
+    await audience(app, b.id)
+    const responses = await Promise.all([send(app, a.id), send(app, a.id)])
+    expect(responses.map((r) => r.status)).toEqual([202, 202])
+    const results = await Promise.all(responses.map((r) => r.json()))
+    expect(results[0].effectId).toBe(results[1].effectId)
+    const repo = await store.forWorkspace('ws_1')
+    expect(await repo.customerLifecycle.listEffects()).toHaveLength(1)
+    expect(await repo.customerLifecycle.listEmailDeliveries(results[0].effectId)).toHaveLength(1)
+    expect((await send(app, b.id)).status).toBe(409)
   })
 
   it('refuses a member and a missing confirmation', async () => {

@@ -251,6 +251,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     auth,
     now,
     nativeRecords,
+    marketingContacts: crm,
     onLogin: (event) => void loginAlerts.notify(event),
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     trackingSites: new Map([
@@ -535,6 +536,7 @@ export async function bootstrapProductionApi(
     auth,
     now,
     nativeRecords,
+    marketingContacts: crm,
     ...(loginAlerts ? { onLogin: (event) => void loginAlerts.notify(event) } : {}),
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     trackingSites: new Map(),

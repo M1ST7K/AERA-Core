@@ -4,7 +4,7 @@
  * event and an audit id both exist.
  */
 
-export const LIFECYCLE_CONTRACT_VERSION = '2026-10-22'
+export const LIFECYCLE_CONTRACT_VERSION = '2026-10-24'
 
 export const RESOURCE_KINDS = [
   'form_automation',

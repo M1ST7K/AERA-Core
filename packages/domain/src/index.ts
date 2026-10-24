@@ -30,3 +30,5 @@ export * from './work'
 export * from './crm'
 export * from './record-access'
 export * from './service'
+
+export * from './marketing-delivery'

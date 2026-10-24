@@ -1,6 +1,10 @@
+import type { CrmStore } from '@aera/db'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
   ACTION_CONFIRMATION,
+  LIFECYCLE_CONTRACT_VERSION,
+  marketingDeliverySummary,
+  type LifecycleEffect,
   LifecycleValidationError,
   actionsForKind,
   budgetSpent,
@@ -27,6 +31,7 @@ import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Context } from 'hono'
 import type { Hono } from 'hono'
 import { HttpError, jsonObject, type Env } from './http'
+import { canonicalContacts, parseEmailAudience, snapshotEmailDeliveries } from './marketing-email'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const CURRENCY = /^[A-Z]{3}$/
@@ -95,7 +100,12 @@ async function audit(
 
 export function registerCustomerLifecycleRoutes(
   app: Hono<Env>,
-  deps: { store: TenantStore; now: () => Date; access: Access },
+  deps: {
+    store: TenantStore
+    now: () => Date
+    access: Access
+    contacts?: Pick<CrmStore, 'getRecords'>
+  },
 ) {
   const at = () => deps.now().toISOString()
 
@@ -120,7 +130,7 @@ export function registerCustomerLifecycleRoutes(
     const filtered = section ? rows.filter((row) => row.kind === section) : rows
     const page = pageRows(filtered, { q, sort, cursor, limit })
     return c.json({
-      contractVersion: '2026-10-22',
+      contractVersion: LIFECYCLE_CONTRACT_VERSION,
       area,
       asOf: at(),
       stale: false,
@@ -138,7 +148,7 @@ export function registerCustomerLifecycleRoutes(
       life.listHealth(),
     ])
     return c.json({
-      contractVersion: '2026-10-22',
+      contractVersion: LIFECYCLE_CONTRACT_VERSION,
       asOf: at(),
       stale: false,
       service: serviceAnalytics({ tickets, feedback, now: at() }),
@@ -248,6 +258,36 @@ export function registerCustomerLifecycleRoutes(
       kind,
     })
     return c.json(await presentResource(repo, resource!), 201)
+  })
+
+  app.post(
+    '/workspaces/:workspaceId/customer-lifecycle/resources/:resourceId/audience',
+    async (c) => {
+      const { repo } = await deps.access(c, 'customerLifecycle.message')
+      const resource = await repo.customerLifecycle.getResource(c.req.param('resourceId'))
+      if (!resource) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+      if (!['marketing_email', 'email_variant', 'campaign'].includes(resource.kind))
+        throw new HttpError(400, 'MARKETING_RESOURCE_KIND_MISMATCH', 'errors.validation')
+      const body = await jsonObject(c)
+      const contactIds = parseEmailAudience(body)
+      await canonicalContacts(deps.contacts, repo.workspaceId, contactIds)
+      const audience = { resourceId: resource.id, contactIds, updatedAt: at() }
+      await repo.customerLifecycle.saveEmailAudience(audience)
+      await audit(repo, c.get('userId'), 'lifecycle_changed', resource.id, audience.updatedAt, {
+        kind: 'crm_contact_audience',
+        contacts: contactIds.length,
+      })
+      return c.json({ type: 'crm_contacts', ...audience })
+    },
+  )
+
+  app.get('/workspaces/:workspaceId/customer-lifecycle/effects/:effectId/recipients', async (c) => {
+    const { repo } = await deps.access(c, 'customerLifecycle.message')
+    const effect = (await repo.customerLifecycle.listEffects()).find(
+      (row) => row.id === c.req.param('effectId'),
+    )
+    if (!effect) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    return c.json(await presentStoredEffect(repo, effect))
   })
 
   app.post('/workspaces/:workspaceId/customer-lifecycle/tickets', async (c) => {
@@ -385,12 +425,27 @@ export function registerCustomerLifecycleRoutes(
       throw new HttpError(400, 'CONFIRMATION_REQUIRED', 'errors.validation')
     const existing = await repo.customerLifecycle.findEffect(idempotencyKey)
     if (existing) {
-      const events = await repo.customerLifecycle.listProviderEvents(existing.resourceId)
-      return c.json(presentEffect(existing, events))
+      if (existing.resourceId !== resourceId || existing.action !== action)
+        throw new HttpError(409, 'IDEMPOTENCY_CONFLICT', 'errors.validation')
+      return c.json(await presentStoredEffect(repo, existing))
     }
     const resource = await repo.customerLifecycle.getResource(resourceId)
     if (!resource) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    if (!actionsForKind(resource.kind).includes(action))
+      throw new HttpError(400, 'MARKETING_RESOURCE_KIND_MISMATCH', 'errors.validation')
     const createdAt = at()
+    const effectId = `eff_${randomUUID()}`
+    const isEmail = action === 'marketing_email.send' || action === 'marketing_email.ab_start'
+    const deliveries = isEmail
+      ? await snapshotEmailDeliveries({
+          contacts: deps.contacts,
+          workspaceId: repo.workspaceId,
+          audience: await repo.customerLifecycle.getEmailAudience(resource.id),
+          resource,
+          effectId,
+          at: createdAt,
+        })
+      : []
     const auditId = await audit(
       repo,
       c.get('userId'),
@@ -405,7 +460,7 @@ export function registerCustomerLifecycleRoutes(
     )
     const status = action === 'ads.audience_sync' ? 'not_configured' : 'queued'
     const effect = {
-      id: `eff_${randomUUID()}`,
+      id: effectId,
       resourceId,
       action,
       idempotencyKey,
@@ -416,15 +471,18 @@ export function registerCustomerLifecycleRoutes(
       providerEventId: null,
       createdAt,
     } as const
-    await repo.customerLifecycle.saveEffect(effect)
-    if (status === 'queued') {
+    const stored = isEmail ? await repo.customerLifecycle.enqueueEmail(effect, deliveries) : effect
+    if (stored.action !== action || stored.resourceId !== resourceId)
+      throw new HttpError(409, 'IDEMPOTENCY_CONFLICT', 'errors.validation')
+    if (!isEmail) await repo.customerLifecycle.saveEffect(effect)
+    if (stored.id === effect.id && status === 'queued') {
       await repo.customerLifecycle.saveResource({
         ...resource,
         status: 'queued',
         updatedAt: createdAt,
       })
     }
-    return c.json(presentEffect(effect, []), 202)
+    return c.json(await presentStoredEffect(repo, stored), 202)
   })
 
   app.post('/workspaces/:workspaceId/customer-lifecycle/portal-grants', async (c) => {
@@ -466,6 +524,29 @@ export function registerCustomerLifecycleRoutes(
       })),
     })
   })
+}
+
+async function presentStoredEffect(repo: WorkspaceRepository, effect: LifecycleEffect) {
+  const events = await repo.customerLifecycle.listProviderEvents(effect.resourceId)
+  const base = presentEffect(effect, events)
+  if (effect.action !== 'marketing_email.send' && effect.action !== 'marketing_email.ab_start')
+    return base
+  const recipients = await repo.customerLifecycle.listEmailDeliveries(effect.id)
+  const delivery = marketingDeliverySummary(recipients)
+  return {
+    ...base,
+    effectId: effect.id,
+    status: delivery.status,
+    sent: base.ok && delivery.sent,
+    delivery,
+    recipients: recipients.map((row) => ({
+      contactId: row.contactId,
+      status: row.status,
+      providerAcceptanceId: row.providerAcceptanceId,
+      attempts: row.attempts,
+      error: row.error,
+    })),
+  }
 }
 
 function presentEffect(
@@ -571,12 +652,14 @@ function resourceFromBody(
 
 async function presentResource(repo: WorkspaceRepository, resource: LifecycleResource) {
   const events = await repo.customerLifecycle.listProviderEvents(resource.id)
+  const audience = await repo.customerLifecycle.getEmailAudience(resource.id)
   return {
     ...resource,
     spentMinor: budgetSpent(events, resource.currency),
     actions: actionsForKind(resource.kind),
     metrics: {
       spentMinor: budgetSpent(events, resource.currency),
+      intendedRecipients: audience?.contactIds.length ?? null,
       sentCount: null,
       score: null,
     },
@@ -616,6 +699,7 @@ async function listed(
         : resource.kind !== 'article' && resource.kind !== 'agent' && resource.kind !== 'sla_policy'
     if (!inArea) continue
     const events = await life.listProviderEvents(resource.id)
+    const audience = await life.getEmailAudience(resource.id)
     rows.push({
       id: resource.id,
       kind: resource.kind,
@@ -624,6 +708,7 @@ async function listed(
       updatedAt: resource.updatedAt,
       metrics: {
         spentMinor: budgetSpent(events, resource.currency),
+        intendedRecipients: audience?.contactIds.length ?? null,
         sentCount: null,
         coverageBps: resource.coverageBps,
       },

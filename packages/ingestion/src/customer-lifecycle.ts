@@ -1,4 +1,7 @@
 import {
+  assertMarketingEmailEnqueue,
+  type MarketingEmailAudience,
+  type MarketingEmailDelivery,
   type FeedbackResponse,
   type HealthFactor,
   type LifecycleEffect,
@@ -15,6 +18,14 @@ import {
 const clone = <T>(value: T): T => structuredClone(value)
 
 export interface CustomerLifecycleRepository {
+  getEmailAudience(resourceId: string): Promise<MarketingEmailAudience | undefined>
+  saveEmailAudience(row: MarketingEmailAudience): Promise<void>
+  /** Atomically records the effect and its frozen recipient set; concurrent replays return the winner. */
+  enqueueEmail(
+    effect: LifecycleEffect,
+    deliveries: MarketingEmailDelivery[],
+  ): Promise<LifecycleEffect>
+  listEmailDeliveries(effectId: string): Promise<MarketingEmailDelivery[]>
   listSubjects(): Promise<LifecycleSubject[]>
   saveSubject(row: LifecycleSubject): Promise<void>
   listSegments(): Promise<LifecycleSegment[]>
@@ -43,6 +54,8 @@ export interface CustomerLifecycleRepository {
 }
 
 export type LifecycleMemory = {
+  emailAudiences: Map<string, MarketingEmailAudience>
+  emailDeliveries: MarketingEmailDelivery[]
   subjects: Map<string, LifecycleSubject>
   segments: Map<string, LifecycleSegment>
   members: SegmentMember[]
@@ -58,6 +71,8 @@ export type LifecycleMemory = {
 
 export function emptyLifecycleMemory(): LifecycleMemory {
   return {
+    emailAudiences: new Map(),
+    emailDeliveries: [],
     subjects: new Map(),
     segments: new Map(),
     members: [],
@@ -74,6 +89,23 @@ export function emptyLifecycleMemory(): LifecycleMemory {
 
 export function memoryLifecycle(state: LifecycleMemory): CustomerLifecycleRepository {
   return {
+    getEmailAudience: async (resourceId) => {
+      const row = state.emailAudiences.get(resourceId)
+      return row ? clone(row) : undefined
+    },
+    saveEmailAudience: async (row) => {
+      state.emailAudiences.set(row.resourceId, clone(row))
+    },
+    enqueueEmail: async (effect, deliveries) => {
+      assertMarketingEmailEnqueue(effect, deliveries)
+      const existing = state.effects.find((row) => row.idempotencyKey === effect.idempotencyKey)
+      if (existing) return clone(existing)
+      state.effects.push(clone(effect))
+      state.emailDeliveries.push(...deliveries.map(clone))
+      return clone(effect)
+    },
+    listEmailDeliveries: async (effectId) =>
+      state.emailDeliveries.filter((row) => row.effectId === effectId).map(clone),
     listSubjects: async () => [...state.subjects.values()].map(clone),
     saveSubject: async (row) => {
       state.subjects.set(row.id, clone(row))

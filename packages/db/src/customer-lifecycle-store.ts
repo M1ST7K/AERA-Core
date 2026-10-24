@@ -1,4 +1,6 @@
+import { assertMarketingEmailEnqueue } from '@aera/domain'
 import type {
+  MarketingEmailDelivery,
   FeedbackResponse,
   HealthFactor,
   LifecycleEffect,
@@ -60,6 +62,78 @@ export function drizzleLifecycle(
 ): CustomerLifecycleRepository {
   const W = (table: { workspaceId: AnyColumn }) => eq(table.workspaceId, workspaceId)
   return {
+    async getEmailAudience(resourceId) {
+      const [row] = await db
+        .select()
+        .from(s.lifecycleEmailAudiences)
+        .where(
+          and(W(s.lifecycleEmailAudiences), eq(s.lifecycleEmailAudiences.resourceId, resourceId)),
+        )
+        .limit(1)
+      return row
+        ? { resourceId: row.resourceId, contactIds: row.contactIds, updatedAt: iso(row.updatedAt) }
+        : undefined
+    },
+    async saveEmailAudience(row) {
+      await db
+        .insert(s.lifecycleEmailAudiences)
+        .values({ ...row, workspaceId })
+        .onConflictDoUpdate({
+          target: [s.lifecycleEmailAudiences.workspaceId, s.lifecycleEmailAudiences.resourceId],
+          set: { contactIds: row.contactIds, updatedAt: row.updatedAt },
+        })
+    },
+    async enqueueEmail(effect, deliveries) {
+      assertMarketingEmailEnqueue(effect, deliveries)
+      return db.transaction(async (tx) => {
+        const inserted = await tx
+          .insert(s.lifecycleEffects)
+          .values({ ...effect, workspaceId })
+          .onConflictDoNothing({
+            target: [s.lifecycleEffects.workspaceId, s.lifecycleEffects.idempotencyKey],
+          })
+          .returning({ id: s.lifecycleEffects.id })
+        if (!inserted.length) {
+          const [row] = await tx
+            .select()
+            .from(s.lifecycleEffects)
+            .where(
+              and(
+                W(s.lifecycleEffects),
+                eq(s.lifecycleEffects.idempotencyKey, effect.idempotencyKey),
+              ),
+            )
+            .limit(1)
+          if (!row) throw new Error('Email enqueue conflict without effect')
+          return {
+            ...row,
+            status: row.status as LifecycleEffect['status'],
+            action: row.action as LifecycleEffect['action'],
+            confirmation: row.confirmation as LifecycleEffect['confirmation'],
+            createdAt: iso(row.createdAt),
+          }
+        }
+        if (deliveries.length)
+          await tx
+            .insert(s.lifecycleEmailDeliveries)
+            .values(deliveries.map((row) => ({ ...row, workspaceId })))
+        return effect
+      })
+    },
+    async listEmailDeliveries(effectId) {
+      const rows = await db
+        .select()
+        .from(s.lifecycleEmailDeliveries)
+        .where(
+          and(W(s.lifecycleEmailDeliveries), eq(s.lifecycleEmailDeliveries.effectId, effectId)),
+        )
+      return rows.map((row) => ({
+        ...row,
+        status: row.status as MarketingEmailDelivery['status'],
+        createdAt: iso(row.createdAt),
+        updatedAt: iso(row.updatedAt),
+      }))
+    },
     async listSubjects() {
       const rows = await db.select().from(s.lifecycleSubjects).where(W(s.lifecycleSubjects))
       return rows.map((row) => ({
