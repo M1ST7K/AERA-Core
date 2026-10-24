@@ -70,7 +70,7 @@ export type CommerceCrmLinks = {
 
 export type CommerceRouteDeps = {
   auth: AuthService
-  store: Pick<TenantStore, 'listMemberships' | 'forWorkspace'>
+  store: Pick<TenantStore, 'listMemberships' | 'forWorkspace' | 'findLifecyclePortal'>
   commerce: CommerceBookStore
   crm?: CommerceCrmLinks
   now?: () => Date
@@ -1502,13 +1502,15 @@ export function registerCommerceBookRoutes(app: Hono<Env>, deps: CommerceRouteDe
     })
   })
 
-  registerCabinetCommerce(app, commerce, access, now)
+  registerCabinetCommerce(app, deps, commerce, access, now)
 }
 
-const portalTokens = new Map<string, { hash: string; workspaceId: string }>()
+const portalHash = (token: string) =>
+  createHash('sha256').update(`commerce-portal-v1:${token}`).digest('hex')
 
 function registerCabinetCommerce(
   app: Hono<Env>,
+  deps: CommerceRouteDeps,
   commerce: CommerceBookStore,
   access: (c: Context<Env>, permission: WorkspacePermission) => Promise<Actor>,
   now: () => Date,
@@ -1725,25 +1727,104 @@ function registerCabinetCommerce(
 
   app.post(`${PREFIX}/buyer-tokens`, async (c) => {
     const actor = await access(c, 'commerce.manage')
+    const body = await jsonObject(c)
+    const customer = body['customerRef']
+    if (!customer || typeof customer !== 'object' || Array.isArray(customer))
+      invalid('customerRef', 'REQUIRED')
+    const ref = customer as Record<string, unknown>
+    const type = ref['type']
+    const id = ref['id']
+    if (
+      (type !== 'contact' && type !== 'company') ||
+      typeof id !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,64}$/.test(id)
+    )
+      invalid('customerRef')
+    if (
+      !deps.crm ||
+      !(await deps.crm.exists(actor.workspaceId, type as 'contact' | 'company', id as string))
+    )
+      invalid('customerRef', 'NOT_FOUND')
+    const repo = await deps.store.forWorkspace(actor.workspaceId)
     const token = randomBytes(24).toString('base64url')
-    const hash = createHash('sha256').update(token).digest('hex')
-    portalTokens.set(hash, { hash, workspaceId: actor.workspaceId })
-    return c.json({ token }, 201)
+    const grantId = `cportal_${randomUUID()}`
+    const expiresAt = new Date(now().getTime() + 24 * 60 * 60 * 1000).toISOString()
+    await repo.customerLifecycle.savePortalGrant({
+      id: grantId,
+      customerId: `${type}:${id}`,
+      tokenHash: portalHash(token),
+      expiresAt,
+    })
+    await repo.appendAudit({
+      id: `audit_${randomUUID()}`,
+      actorId: actor.userId,
+      action: 'lifecycle_changed',
+      targetType: 'commerce_portal_grant',
+      targetId: grantId,
+      at: now().toISOString(),
+      details: { customerType: type as string, customerId: id as string },
+    })
+    c.header('Cache-Control', 'no-store')
+    return c.json({ token, grantId, expiresAt, customerRef: { type, id } }, 201)
+  })
+
+  app.post(`${PREFIX}/buyer-tokens/:grantId/revoke`, async (c) => {
+    const actor = await access(c, 'commerce.manage')
+    const repo = await deps.store.forWorkspace(actor.workspaceId)
+    const grantId = c.req.param('grantId')
+    if (
+      !grantId.startsWith('cportal_') ||
+      !(await repo.customerLifecycle.revokePortalGrant(grantId))
+    )
+      notFound()
+    await repo.appendAudit({
+      id: `audit_${randomUUID()}`,
+      actorId: actor.userId,
+      action: 'lifecycle_changed',
+      targetType: 'commerce_portal_grant',
+      targetId: grantId,
+      at: now().toISOString(),
+      details: { revoked: true },
+    })
+    return c.json({ revoked: true })
   })
 
   app.get('/commerce/portal/:token', async (c) => {
-    const hash = createHash('sha256').update(c.req.param('token')).digest('hex')
-    const token = portalTokens.get(hash)
-    if (!token) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
-    const invoices = await commerce.all(token.workspaceId, 'invoice')
-    const quotes = await commerce.all(token.workspaceId, 'quote')
+    c.header('Cache-Control', 'no-store')
+    c.header('Referrer-Policy', 'no-referrer')
+    const token = c.req.param('token')
+    if (!/^[A-Za-z0-9_-]{32}$/.test(token)) notFound()
+    const grant = (await deps.store.findLifecyclePortal(portalHash(token))) ?? notFound()
+    if (
+      !Number.isFinite(Date.parse(grant.expiresAt)) ||
+      Date.parse(grant.expiresAt) <= now().getTime()
+    )
+      notFound()
+    const match = /^(contact|company):([A-Za-z0-9_-]{1,64})$/.exec(grant.customerId) ?? notFound()
+    const type = match[1] as 'contact' | 'company'
+    const id = match[2]!
+    const repo = await deps.store.forWorkspace(grant.workspaceId)
+    const workspace = await repo.getWorkspace()
+    if (
+      workspace.status !== 'active' ||
+      !deps.crm ||
+      !(await deps.crm.exists(grant.workspaceId, type, id))
+    )
+      notFound()
+    const belongs = (item: CrmLinks) =>
+      type === 'contact' ? item.contactId === id : item.companyId === id
+    const invoices = (await commerce.all(grant.workspaceId, 'invoice')).filter(
+      (item) => belongs(item) && item.status !== 'draft' && item.status !== 'void',
+    )
+    const quotes = (await commerce.all(grant.workspaceId, 'quote')).filter(
+      (item) => belongs(item) && (item.status === 'sent' || item.status === 'accepted'),
+    )
     return c.json({
-      workspaceId: token.workspaceId,
       invoices: invoices.map((invoice) => ({ id: invoice.id, currency: invoice.currency })),
       quotes: quotes.map((quote) => ({
         id: quote.id,
         currency: quote.currency,
-        status: quote.status,
+        status: effectiveQuoteStatus(quote, todayIn(workspace.timezone, now())),
       })),
     })
   })

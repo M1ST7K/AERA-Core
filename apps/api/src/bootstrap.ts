@@ -725,7 +725,10 @@ function commerceCrm(
   now: () => Date,
 ): CommerceCrmLinks {
   return {
-    exists: async (workspaceId, type, id) => Boolean(await crm.getRecord(workspaceId, type, id)),
+    exists: async (workspaceId, type, id) => {
+      const record = await crm.getRecord(workspaceId, type, id)
+      return Boolean(record && !record.deletedAt)
+    },
     setDealAmountFromQuote: async (input) => {
       await applyAcceptedQuoteToDeal({
         crm,

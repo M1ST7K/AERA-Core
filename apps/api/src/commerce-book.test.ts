@@ -567,6 +567,97 @@ describe.each(['memory', 'postgres'] as const)('commerce on %s', (kind) => {
       expect(partial.status).toBe(409)
     })
 
+    it('binds portal grants to canonical customers, expires and revokes them without exposing other buyers', async () => {
+      const contact = async (name: string) => {
+        const response = await ctx.app.request(
+          `/v1/workspaces/${DEMO_WORKSPACE_ID}/records/contacts`,
+          {
+            method: 'POST',
+            headers: headers(owner, { 'idempotency-key': `contact-portal-${name}` }),
+            body: JSON.stringify({ displayName: name }),
+          },
+        )
+        expect(response.status).toBe(201)
+        return (await response.json()) as Json
+      }
+      const a = await contact('BuyerA')
+      const b = await contact('BuyerB')
+      const foreignWorkspace = `ws_portal_other_${kind}`
+      const sourceWorkspace = await (
+        await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+      ).getWorkspace()
+      await ctx.runtime.store.createOwnedWorkspace(
+        { ...sourceWorkspace, id: foreignWorkspace, isDemo: false },
+        DEMO_USER_ID,
+      )
+      const foreignContactResponse = await ctx.app.request(
+        `/v1/workspaces/${foreignWorkspace}/records/contacts`,
+        {
+          method: 'POST',
+          headers: headers(owner, { 'idempotency-key': 'foreign-portal-contact' }),
+          body: JSON.stringify({ displayName: 'Other tenant' }),
+        },
+      )
+      expect(foreignContactResponse.status).toBe(201)
+      const foreignContact = (await foreignContactResponse.json()) as Json
+      const make = async (contactId: string) =>
+        (
+          await call('POST', '/invoices', {
+            currency: 'RUB',
+            buyer,
+            contactId,
+            lines: [{ name: 'Synthetic', quantityMilli: 1000, unitPriceMinor: 1000 }],
+          })
+        ).json
+      const issued = await make(a.id)
+      await call('POST', `/invoices/${issued.id}/issue`, { version: 1 })
+      await make(a.id) // A buyer's draft is still private.
+      const foreignBuyer = await make(b.id)
+      await call('POST', `/invoices/${foreignBuyer.id}/issue`, { version: 1 })
+      expect((await call('POST', '/buyer-tokens', {})).status).toBe(400)
+      expect(
+        (
+          await call('POST', '/buyer-tokens', {
+            customerRef: { type: 'contact', id: 'not_in_workspace' },
+          })
+        ).status,
+      ).toBe(400)
+      const created = await call('POST', '/buyer-tokens', {
+        customerRef: { type: 'contact', id: a.id },
+      })
+      expect(created.status).toBe(201)
+      expect(
+        (
+          await call('POST', '/buyer-tokens', {
+            customerRef: { type: 'contact', id: foreignContact.id },
+          })
+        ).status,
+      ).toBe(400)
+      const foreignRevoke = await ctx.app.request(
+        `/v1/workspaces/${foreignWorkspace}/commerce/buyer-tokens/${created.json.grantId}/revoke`,
+        { method: 'POST', headers: headers(owner), body: '{}' },
+      )
+      expect(foreignRevoke.status).toBe(404)
+      const read = () => ctx.app.request(`/v1/commerce/portal/${created.json.token}`)
+      const visible = await read()
+      expect(visible.status).toBe(200)
+      expect(visible.headers.get('cache-control')).toBe('no-store')
+      const result = (await visible.json()) as Json
+      expect(result.invoices.map((row: Json) => row.id)).toEqual([issued.id])
+      expect(result.workspaceId).toBeUndefined()
+      const sharedPortal = await ctx.app.request(`/v1/portal/${created.json.token}/articles`)
+      expect(sharedPortal.status).toBe(404)
+      expect((await call('POST', `/buyer-tokens/${created.json.grantId}/revoke`, {})).status).toBe(
+        200,
+      )
+      expect((await read()).status).toBe(404)
+      const expiring = await call('POST', '/buyer-tokens', {
+        customerRef: { type: 'contact', id: a.id },
+      })
+      await travel('2026-10-24T12:00:00.000Z')
+      expect((await ctx.app.request(`/v1/commerce/portal/${expiring.json.token}`)).status).toBe(404)
+    })
+
     it('marks manual payments as observed, not verified, and flags overdue balances', async () => {
       const lines = [{ name: 'x', quantityMilli: 1000, unitPriceMinor: 1000 }]
       const invoice = (

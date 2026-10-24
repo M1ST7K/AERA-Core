@@ -23,6 +23,26 @@ async function roundTrip(store: TenantStore) {
   await store.createOwnedWorkspace(workspace('ws_life'), 'owner')
   await store.createOwnedWorkspace(workspace('ws_other'), 'owner')
   const repo = await store.forWorkspace('ws_life')
+  const portalHash = 'synthetic-hash'
+  await repo.customerLifecycle.savePortalGrant({
+    id: 'cportal_synthetic',
+    customerId: 'contact:contact_1',
+    tokenHash: portalHash,
+    expiresAt: '2026-10-23T12:00:00.000Z',
+  })
+  const otherRepo = await store.forWorkspace('ws_other')
+  expect(await otherRepo.customerLifecycle.revokePortalGrant('cportal_synthetic')).toBe(false)
+  // A newly acquired repository/store reader sees the persisted grant; no API-process map.
+  expect(await store.findLifecyclePortal(portalHash)).toMatchObject({
+    workspaceId: 'ws_life',
+    customerId: 'contact:contact_1',
+  })
+  expect(
+    await (
+      await store.forWorkspace('ws_life')
+    ).customerLifecycle.revokePortalGrant('cportal_synthetic'),
+  ).toBe(true)
+  expect((await store.findLifecyclePortal(portalHash))?.expiresAt).toBe('1970-01-01T00:00:00.000Z')
   const other = await store.forWorkspace('ws_other')
   await repo.customerLifecycle.saveSubject({
     id: 'sub_1',
