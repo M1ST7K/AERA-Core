@@ -1640,7 +1640,63 @@ export const commerceIdempotency = pgTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.scope, t.idempotencyKey] })],
 )
 
+/** Typed audience binding; never inferred from parent_id or subject.attributes. */
+export const lifecycleEmailAudiences = pgTable(
+  'lifecycle_email_audiences',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    resourceId: text('resource_id').notNull(),
+    contactIds: jsonb('contact_ids').notNull().$type<string[]>(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.resourceId] }),
+    check(
+      'lifecycle_email_audience_ids',
+      sql`jsonb_typeof(${t.contactIds}) = 'array' and jsonb_array_length(${t.contactIds}) between 1 and 100`,
+    ),
+  ],
+)
+
+export const lifecycleEmailDeliveries = pgTable(
+  'lifecycle_email_deliveries',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    effectId: text('effect_id').notNull(),
+    resourceId: text('resource_id').notNull(),
+    contactId: text('contact_id').notNull(),
+    recipient: text('recipient'),
+    subject: text('subject').notNull(),
+    body: text('body').notNull(),
+    status: text('status').notNull(),
+    providerAcceptanceId: text('provider_acceptance_id'),
+    attempts: integer('attempts').notNull(),
+    error: text('error'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.effectId, t.contactId] }),
+    index('lifecycle_email_deliveries_workspace_status_idx').on(t.workspaceId, t.status),
+    check(
+      'lifecycle_email_delivery_status',
+      sql`${t.status} in ('queued', 'retrying', 'accepted', 'failed', 'uncertain')`,
+    ),
+    check('lifecycle_email_delivery_attempts', sql`${t.attempts} >= 0`),
+    check(
+      'lifecycle_email_delivery_acceptance',
+      sql`${t.status} <> 'accepted' or (${t.providerAcceptanceId} is not null and length(trim(${t.providerAcceptanceId})) > 0)`,
+    ),
+  ],
+)
+
 export const TENANT_TABLES = [
+  lifecycleEmailAudiences,
+  lifecycleEmailDeliveries,
   oauthStateConsumptions,
   workspaceMemberships,
   workspaceInvites,
@@ -1711,57 +1767,3 @@ export const TENANT_TABLES = [
   commerceProviderEvents,
   commerceIdempotency,
 ] as const
-
-/** Typed audience binding; never inferred from parent_id or subject.attributes. */
-export const lifecycleEmailAudiences = pgTable(
-  'lifecycle_email_audiences',
-  {
-    workspaceId: text('workspace_id')
-      .notNull()
-      .references(() => workspaces.id, { onDelete: 'cascade' }),
-    resourceId: text('resource_id').notNull(),
-    contactIds: jsonb('contact_ids').notNull().$type<string[]>(),
-    updatedAt: tstz('updated_at').notNull(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.workspaceId, t.resourceId] }),
-    check(
-      'lifecycle_email_audience_ids',
-      sql`jsonb_typeof(${t.contactIds}) = 'array' and jsonb_array_length(${t.contactIds}) between 1 and 100`,
-    ),
-  ],
-)
-
-export const lifecycleEmailDeliveries = pgTable(
-  'lifecycle_email_deliveries',
-  {
-    workspaceId: text('workspace_id')
-      .notNull()
-      .references(() => workspaces.id, { onDelete: 'cascade' }),
-    effectId: text('effect_id').notNull(),
-    resourceId: text('resource_id').notNull(),
-    contactId: text('contact_id').notNull(),
-    recipient: text('recipient'),
-    subject: text('subject').notNull(),
-    body: text('body').notNull(),
-    status: text('status').notNull(),
-    providerAcceptanceId: text('provider_acceptance_id'),
-    attempts: integer('attempts').notNull(),
-    error: text('error'),
-    createdAt: tstz('created_at').notNull(),
-    updatedAt: tstz('updated_at').notNull(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.workspaceId, t.effectId, t.contactId] }),
-    index('lifecycle_email_deliveries_workspace_status_idx').on(t.workspaceId, t.status),
-    check(
-      'lifecycle_email_delivery_status',
-      sql`${t.status} in ('queued', 'retrying', 'accepted', 'failed', 'uncertain')`,
-    ),
-    check('lifecycle_email_delivery_attempts', sql`${t.attempts} >= 0`),
-    check(
-      'lifecycle_email_delivery_acceptance',
-      sql`${t.status} <> 'accepted' or (${t.providerAcceptanceId} is not null and length(trim(${t.providerAcceptanceId})) > 0)`,
-    ),
-  ],
-)

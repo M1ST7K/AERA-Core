@@ -274,11 +274,12 @@ export type ApiOptions = {
   oauth?: OAuthRuntimeConfig
   /** Called after a successful password sign-in (sign-in alert email); must not throw. */
   onLogin?: (event: LoginEvent) => void
+  /** Read-only canonical CRM contact authority for explicit Marketing audiences. */
+  marketingContacts?: Pick<CrmStore, 'getRecords'>
   /**
    * Real outbound mail transport. When absent, sales messages stay queued and are not
    * reported as sent.
    */
-  marketingContacts?: Pick<CrmStore, 'getRecords'>
   salesMail?: SalesMail
   /**
    * Native CRM store. Imported contacts, companies and deals are projected here so tasks,

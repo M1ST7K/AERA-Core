@@ -1,3 +1,4 @@
+import { TENANT_TABLES, lifecycleEmailAudiences } from '@aera/db'
 import { createPgliteDb, DrizzleTenantStore, lifecycleEmailDeliveries } from '@aera/db'
 import {
   MVP_ENTITLEMENTS,
@@ -76,6 +77,10 @@ async function roundTrip(store: TenantStore) {
 }
 
 describe('marketing email storage and migration', () => {
+  it('includes both new tables in the shared tenant guard registry', () => {
+    expect(TENANT_TABLES).toContain(lifecycleEmailAudiences)
+    expect(TENANT_TABLES).toContain(lifecycleEmailDeliveries)
+  })
   it('fresh migrations, concurrency and tenant scoping agree with memory', async () => {
     const pg = await createPgliteDb()
     try {
