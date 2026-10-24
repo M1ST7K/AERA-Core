@@ -35,7 +35,7 @@ import {
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import { drizzleLifecycle, findLifecyclePortal } from './customer-lifecycle-store'
 import { findPublishedContentSql, platformSqlMethods } from './platform-sql'
@@ -579,7 +579,7 @@ export class DrizzleTenantStore implements TenantStore {
               if (!workspace) throw new Error('Workspace not found')
               const [slot] = await tx
                 .select({
-                  used: count(),
+                  used: sql<number>`count(*) filter (where ${s.connections.status} <> 'disconnected')`,
                   maxPosition: max(s.connections.position),
                 })
                 .from(s.connections)

@@ -264,6 +264,51 @@ describe('Google Analytics desktop OAuth browser bridge', () => {
     ).toBe(true)
   })
 
+  it('adds GA4 again after removal when all business slots had been occupied', async () => {
+    const { api, headers, workspaceId } = await setup()
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const selectNew = async () => {
+      const startResponse = await api.app.request(
+        `/v1/workspaces/${workspaceId}/sources/oauth/google-analytics/start`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ values: { currency: 'RUB', timezone: '+03:00' } }),
+        },
+      )
+      expect(startResponse.status).toBe(200)
+      const start = (await startResponse.json()) as OAuthStartDto
+      const state = new URL(start.authorizeUrl).searchParams.get('state')!
+      await api.app.request(
+        `/v1/oauth/callback/google-analytics?code=ga-browser-code&state=${encodeURIComponent(state)}`,
+      )
+      const status = await pollReady(api, headers, workspaceId, start.nonce)
+      if (status.status !== 'ready') throw new Error('Expected GA4 property discovery')
+      const response = await api.app.request('/v1/sources/oauth/google-analytics/select', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ selectionId: status.discovery.selectionId, propertyId: '111' }),
+      })
+      expect(response.status).toBe(201)
+      await api.syncIdle()
+      return (await response.json()) as GoogleAnalyticsSelectedDto
+    }
+    const max = (await repo.getWorkspace()).entitlements.maxBusinessConnections
+    const first = await selectNew()
+    for (let i = 1; i < max; i++) await selectNew()
+    const removed = await api.app.request(
+      `/v1/workspaces/${workspaceId}/connections/${first.source.id}`,
+      { method: 'DELETE', headers },
+    )
+    expect(removed.status).toBe(204)
+    const replacement = await selectNew()
+    expect(replacement.source.id).not.toBe(first.source.id)
+    expect((await repo.getConnection(first.source.id))?.health.status).toBe('disconnected')
+    expect(
+      (await repo.listConnections()).filter((row) => row.health.status !== 'disconnected'),
+    ).toHaveLength(max)
+  })
+
   it('rate-limits abusive polling without weakening nonce validation', async () => {
     const { api, headers, workspaceId } = await setup()
     const nonce = 'a'.repeat(24)

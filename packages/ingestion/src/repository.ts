@@ -71,7 +71,8 @@ export class ActiveSyncJobExistsError extends Error {
   }
 }
 
-export type ConnectionUpdateErrorCode = 'CONNECTION_NOT_FOUND' | 'IMMUTABLE_CONNECTION_FIELD'
+export type ConnectionUpdateErrorCode =
+  'CONNECTION_NOT_FOUND' | 'IMMUTABLE_CONNECTION_FIELD' | 'CONNECTION_DISCONNECTED'
 
 export class ConnectionUpdateError extends Error {
   constructor(
@@ -89,6 +90,14 @@ export class ConnectionUpdateError extends Error {
  * cannot be bypassed.
  */
 export function assertConnectionUpdateAllowed(existing: Connection, next: Connection): void {
+  // Removal releases the commercial slot. A stale sync must never reclaim it after another
+  // source has taken that slot; a fresh connection requires the atomic creation authority.
+  if (existing.health.status === 'disconnected' && next.health.status !== 'disconnected') {
+    throw new ConnectionUpdateError(
+      'CONNECTION_DISCONNECTED',
+      'Removed connection cannot be reactivated',
+    )
+  }
   const immutable: Array<
     keyof Pick<Connection, 'id' | 'workspaceId' | 'kind' | 'providerKey' | 'createdAt'>
   > = ['id', 'workspaceId', 'kind', 'providerKey', 'createdAt']
@@ -576,7 +585,7 @@ export class MemoryTenantStore implements TenantStore {
           if (connection.kind === 'business') {
             const business = [...d.connections.values()].filter((c) => c.kind === 'business')
             assertBusinessSourceSlotAvailable(
-              business.length,
+              business.filter((candidate) => candidate.health.status !== 'disconnected').length,
               d.workspace.entitlements.maxBusinessConnections,
             )
             committed = {
