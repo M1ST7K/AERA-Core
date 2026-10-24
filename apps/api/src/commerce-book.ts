@@ -1080,6 +1080,8 @@ export function registerCommerceBookRoutes(app: Hono<Env>, deps: CommerceRouteDe
 
   const recordInvoicePayment = (c: Context<Env>, fromBody = false) =>
     mutate(c, 'commerce.manage', async (tx, actor, body, correlationId) => {
+      if (fromBody && !c.req.header('idempotency-key')?.trim())
+        throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'errors.validation')
       const invoiceId = fromBody ? text(body, 'invoiceId', { required: true })! : c.req.param('id')
       const invoice = await load(tx, 'invoice', invoiceId)
       const kind =
@@ -1166,11 +1168,7 @@ export function registerCommerceBookRoutes(app: Hono<Env>, deps: CommerceRouteDe
     })
 
   app.post(`${PREFIX}/invoices/:id/payments`, (c) => recordInvoicePayment(c))
-  app.post(`${PREFIX}/payments`, (c) => {
-    if (!c.req.header('idempotency-key')?.trim())
-      throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'errors.validation')
-    return recordInvoicePayment(c, true)
-  })
+  app.post(`${PREFIX}/payments`, (c) => recordInvoicePayment(c, true))
 
   app.post(`${PREFIX}/payments/:id/void`, (c) =>
     mutate(c, 'commerce.manage', async (tx, actor, body, correlationId) => {
