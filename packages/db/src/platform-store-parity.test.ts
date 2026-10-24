@@ -110,6 +110,100 @@ describe.each(['memory', 'sql'] as const)('platform store parity: %s', (kind) =>
     ).rejects.toBeInstanceOf(PlatformRuleError)
   })
 
+  it('rejects unsupported execution and rolls back a field batch if a later target is invalid', async () => {
+    const repo = await store().forWorkspace('ws_a')
+    const definition = await repo.createCustomDefinition({
+      id: `botdef_${kind}`,
+      apiName: 'bottarget',
+      label: 'Target',
+      at: AT,
+      actorId: 'owner',
+    })
+    await repo.addCustomProperty({
+      id: `botprop_${kind}`,
+      definitionId: definition.id,
+      key: 'value',
+      label: 'Value',
+      valueType: 'string',
+      required: false,
+      at: AT,
+      actorId: 'owner',
+    })
+    const record = await repo.createCustomRecord({
+      id: `botrec_${kind}`,
+      definitionId: definition.id,
+      values: { value: 'before' },
+      at: AT,
+      actorId: 'owner',
+    })
+    const write = {
+      kind: 'field_write' as const,
+      recordId: record.id,
+      propertyKey: 'value',
+      value: 'after',
+    }
+    const blocked = await repo.saveBot({
+      id: `blocked_${kind}`,
+      name: 'Unsupported branch',
+      steps: [write, { kind: 'wait', seconds: 10 }],
+      at: AT,
+      actorId: 'owner',
+    })
+    const before = await repo.listAudit()
+    await expect(
+      repo.recordAutomationExecution({
+        id: `run_blocked_${kind}`,
+        botId: blocked.id,
+        at: AT,
+        actorId: 'owner',
+      }),
+    ).rejects.toMatchObject({ code: 'BOT_RUNTIME_UNAVAILABLE' })
+    expect(await repo.listAutomationOutbox(blocked.id)).toEqual([])
+    expect(await repo.listAudit()).toEqual(before)
+    const invalid = await repo.saveBot({
+      id: `invalid_${kind}`,
+      name: 'Invalid later target',
+      steps: [write, { ...write, recordId: 'missing' }],
+      at: AT,
+      actorId: 'owner',
+    })
+    const beforeFailure = await repo.listAudit()
+    await expect(
+      repo.recordAutomationExecution({
+        id: `run_invalid_${kind}`,
+        botId: invalid.id,
+        at: AT,
+        actorId: 'owner',
+      }),
+    ).rejects.toMatchObject({ code: 'RECORD_NOT_FOUND' })
+    expect(await repo.listAutomationOutbox(invalid.id)).toEqual([])
+    expect(await repo.listAudit()).toEqual(beforeFailure)
+    const query = {
+      definitionId: definition.id,
+      limit: 10,
+      cursor: null,
+      filterProperty: null,
+      filterEquals: null,
+    }
+    const rows = await repo.listCustomRecords(query)
+    expect(rows.records[0]?.values['value']).toBe('before')
+    const supported = await repo.saveBot({
+      id: `supported_${kind}`,
+      name: 'Local update',
+      steps: [write],
+      at: AT,
+      actorId: 'owner',
+    })
+    await repo.recordAutomationExecution({
+      id: `run_supported_${kind}`,
+      botId: supported.id,
+      at: AT,
+      actorId: 'owner',
+    })
+    expect((await repo.listCustomRecords(query)).records[0]?.values['value']).toBe('after')
+    expect(await repo.listAutomationOutbox(supported.id)).toHaveLength(1)
+  })
+
   it('revokes an extension only after confirmation and publishes only the published slug', async () => {
     const repo = await store().forWorkspace('ws_a')
     const extension = await repo.installExtension({
