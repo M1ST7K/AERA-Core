@@ -39,6 +39,7 @@ export interface CustomerLifecycleRepository {
   listProviderEvents(resourceId?: string): Promise<ProviderEvent[]>
   saveProviderEvent(row: ProviderEvent): Promise<void>
   savePortalGrant(row: PortalGrant): Promise<void>
+  revokePortalGrant(id: string): Promise<boolean>
   listPublishedArticles(): Promise<LifecycleResource[]>
 }
 
@@ -142,6 +143,12 @@ export function memoryLifecycle(state: LifecycleMemory): CustomerLifecycleReposi
     },
     savePortalGrant: async (row) => {
       state.portals.push(clone(row))
+    },
+    revokePortalGrant: async (id) => {
+      const grant = state.portals.find((row) => row.id === id)
+      if (!grant) return false
+      grant.expiresAt = '1970-01-01T00:00:00.000Z'
+      return true
     },
     listPublishedArticles: async () =>
       [...state.resources.values()]

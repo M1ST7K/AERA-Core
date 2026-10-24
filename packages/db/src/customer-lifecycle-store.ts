@@ -358,6 +358,14 @@ export function drizzleLifecycle(
     async savePortalGrant(row: PortalGrant) {
       await db.insert(s.lifecyclePortalGrants).values({ ...row, workspaceId })
     },
+    async revokePortalGrant(id: string) {
+      const rows = await db
+        .update(s.lifecyclePortalGrants)
+        .set({ expiresAt: '1970-01-01T00:00:00.000Z' })
+        .where(and(W(s.lifecyclePortalGrants), eq(s.lifecyclePortalGrants.id, id)))
+        .returning({ id: s.lifecyclePortalGrants.id })
+      return rows.length === 1
+    },
     async listPublishedArticles() {
       const rows = await db
         .select()
