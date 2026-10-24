@@ -313,6 +313,12 @@ export function botStepWrites(step: BotStep): boolean {
   return step.kind === 'message' || step.kind === 'field_write'
 }
 
+/** Until a durable scheduler and recipient contract exist, only local field writes execute. */
+export function assertBotExecutable(steps: readonly BotStep[]): void {
+  if (!steps.length || steps.some((step) => step.kind !== 'field_write'))
+    throw new PlatformRuleError('BOT_RUNTIME_UNAVAILABLE')
+}
+
 export function previewBot(
   steps: readonly BotStep[],
 ): Array<{ position: number; kind: BotStep['kind']; writes: false }> {

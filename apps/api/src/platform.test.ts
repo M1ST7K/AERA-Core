@@ -163,6 +163,15 @@ describe('platform routes', () => {
     expect(silent.status).toBe(409)
     const repo = await store.forWorkspace('ws_platform')
     expect(await repo.listAutomationOutbox(botId)).toEqual([])
+    const auditBefore = await repo.listAudit()
+    const confirmed = await call(owner, `/workspaces/ws_platform/automations/${botId}/execute`, {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true }),
+    })
+    expect(confirmed.status).toBe(409)
+    expect((await confirmed.json()).error.code).toBe('BOT_RUNTIME_UNAVAILABLE')
+    expect(await repo.listAutomationOutbox(botId)).toEqual([])
+    expect(await repo.listAudit()).toEqual(auditBefore)
 
     const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
     const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString()

@@ -26,7 +26,7 @@ function ruleToHttp(error: unknown): never {
   if (error instanceof PlatformRuleError) {
     const status = error.code.endsWith('NOT_FOUND')
       ? 404
-      : error.code === 'CONFIRMATION_REQUIRED'
+      : error.code === 'CONFIRMATION_REQUIRED' || error.code === 'BOT_RUNTIME_UNAVAILABLE'
         ? 409
         : 400
     throw new HttpError(status, error.code, 'errors.validation', { code: error.code })

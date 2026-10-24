@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   PlatformRuleError,
+  assertBotExecutable,
   PROPERTY_TYPES,
   assertApiName,
   assertAssociationKind,
@@ -934,6 +935,7 @@ export function platformSqlMethods(db: AeraDatabase, workspaceId: string) {
     }) {
       const bot = await loadBot(input.botId)
       if (!bot) throw new PlatformRuleError('BOT_NOT_FOUND')
+      assertBotExecutable(bot.steps)
       await db.transaction(async (tx) => {
         for (const step of bot.steps) {
           if (step.kind !== 'field_write') continue

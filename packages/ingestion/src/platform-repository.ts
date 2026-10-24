@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   PlatformRuleError,
+  assertBotExecutable,
   assertApiName,
   assertAssociationKind,
   assertExtensionConfig,
@@ -617,6 +618,12 @@ export function platformMemoryMethods(
     }) {
       const bot = state.bots.get(input.botId)
       if (!bot) throw new PlatformRuleError('BOT_NOT_FOUND')
+      assertBotExecutable(bot.steps)
+      const updates: Array<{
+        record: StoredRecord
+        propertyId: string
+        value: ReturnType<typeof coercePropertyValue>
+      }> = []
       for (const step of bot.steps) {
         if (step.kind !== 'field_write') continue
         const record = state.records.get(step.recordId)
@@ -625,8 +632,16 @@ export function platformMemoryMethods(
         )
         if (!record || !property || property.valueType !== 'string')
           throw new PlatformRuleError('RECORD_NOT_FOUND')
-        record.stored.set(property.id, coercePropertyValue('string', step.value))
-        record.updatedAt = input.at
+        updates.push({
+          record,
+          propertyId: property.id,
+          value: coercePropertyValue('string', step.value),
+        })
+      }
+      // Resolve every target before applying any change, matching SQL transaction rollback.
+      for (const update of updates) {
+        update.record.stored.set(update.propertyId, update.value)
+        update.record.updatedAt = input.at
       }
       const summary = bot.steps.map((step) => step.kind).join(',')
       state.outbox.push({
