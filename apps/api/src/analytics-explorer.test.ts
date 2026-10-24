@@ -185,10 +185,10 @@ describe('analytics explorer', () => {
     )
     expect(forbidden.status).toBe(403)
     const forbiddenBody = (await forbidden.json()) as {
-      error: { code: string; fields?: { permission?: string } }
+      error: { code: string; requiredPermission?: string }
     }
     expect(forbiddenBody.error.code).toBe('PERMISSION_DENIED')
-    expect(forbiddenBody.error.fields?.permission).toBe('analytics.export')
+    expect(forbiddenBody.error.requiredPermission).toBe('analytics.export')
 
     const created = await send('/workspaces', 'POST', {
       name: 'Export workspace',
