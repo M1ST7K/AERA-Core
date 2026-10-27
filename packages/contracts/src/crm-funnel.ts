@@ -18,15 +18,15 @@ export type CrmFunnelLimitation =
 export type CrmFunnelPipelineDto = {
   /** Stable selector key. Provider pipelines are qualified by connection, native pipelines by source. */
   id: string
-  /** Provider/native pipeline id before qualification. */
-  nativeId: string
+  /** Provider/native pipeline id before qualification. Older/native-only callers may omit metadata. */
+  nativeId?: string
   name: string
   position: number
   isDefault: boolean
-  source: 'native' | 'provider'
-  connectionId: string | null
-  providerKey: string | null
-  sourceLabel: string | null
+  source?: 'native' | 'provider'
+  connectionId?: string | null
+  providerKey?: string | null
+  sourceLabel?: string | null
 }
 
 export type CrmFunnelStageDto = {
@@ -75,7 +75,7 @@ export type CrmFunnelSignalDto = {
  */
 export type CrmFunnelDto = {
   generatedAt: string
-  /** Qualified selector id from `pipelines`. */
+  /** Qualified selector id from `pipelines` when the unified projection is used. */
   pipelineId: string | null
   pipelines: CrmFunnelPipelineDto[]
   currency: string | null
