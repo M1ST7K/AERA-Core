@@ -3,6 +3,8 @@ import {
   latestDueSlot,
   nextReportSlot,
   parseReportSubscriptionInput,
+  previousReportSlot,
+  reportAnalysisWindow,
   reportRetryDelayMs,
   type ReportSchedule,
 } from './report-subscriptions'
@@ -87,6 +89,93 @@ describe('report schedule', () => {
     ])
     const leap: ReportSchedule = { ...monthly, dayOfMonth: 29 }
     expect(slots(leap, '2028-02-01T00:00:00.000Z', 1)).toEqual(['2028-02-29T10:00:00.000Z'])
+  })
+
+  it('finds the prior scheduled slot across short months', () => {
+    const monthly: ReportSchedule = {
+      ...daily('10:00', 'UTC'),
+      frequency: 'monthly',
+      dayOfMonth: 31,
+    }
+    expect(previousReportSlot(monthly, new Date('2027-03-31T10:00:00.000Z')).toISOString()).toBe(
+      '2027-02-28T10:00:00.000Z',
+    )
+    expect(previousReportSlot(monthly, new Date('2027-02-28T10:00:00.000Z')).toISOString()).toBe(
+      '2027-01-31T10:00:00.000Z',
+    )
+  })
+
+  it('builds daily analysis windows by local calendar day across spring DST', () => {
+    const schedule = daily('09:00', 'Europe/Berlin')
+    const window = reportAnalysisWindow(
+      schedule,
+      new Date('2026-03-30T07:00:00.000Z'),
+      null,
+      90,
+    )
+    expect(window).toEqual({
+      period: {
+        from: '2026-03-29T07:00:00.000Z',
+        to: '2026-03-30T07:00:00.000Z',
+      },
+      comparison: {
+        from: '2026-03-28T08:00:00.000Z',
+        to: '2026-03-29T07:00:00.000Z',
+      },
+    })
+    expect(Date.parse(window.comparison.to) - Date.parse(window.comparison.from)).toBe(23 * 60 * 60_000)
+  })
+
+  it('uses adjacent monthly schedule slots instead of a hard-coded 30 days', () => {
+    const schedule: ReportSchedule = {
+      ...daily('10:00', 'UTC'),
+      frequency: 'monthly',
+      dayOfMonth: 31,
+    }
+    expect(
+      reportAnalysisWindow(schedule, new Date('2027-03-31T10:00:00.000Z'), null, 90),
+    ).toEqual({
+      period: {
+        from: '2027-02-28T10:00:00.000Z',
+        to: '2027-03-31T10:00:00.000Z',
+      },
+      comparison: {
+        from: '2027-01-31T10:00:00.000Z',
+        to: '2027-02-28T10:00:00.000Z',
+      },
+    })
+  })
+
+  it('treats explicit periodDays as local calendar days and respects history entitlement', () => {
+    const schedule = daily('09:00', 'Europe/Berlin')
+    const slot = new Date('2026-03-30T07:00:00.000Z')
+    expect(reportAnalysisWindow(schedule, slot, 2, 90)).toEqual({
+      period: {
+        from: '2026-03-28T08:00:00.000Z',
+        to: '2026-03-30T07:00:00.000Z',
+      },
+      comparison: {
+        from: '2026-03-26T08:00:00.000Z',
+        to: '2026-03-28T08:00:00.000Z',
+      },
+    })
+    const weekly: ReportSchedule = {
+      ...daily('09:00', 'UTC'),
+      frequency: 'weekly',
+      weekday: 1,
+    }
+    expect(
+      reportAnalysisWindow(weekly, new Date('2026-11-02T09:00:00.000Z'), null, 3),
+    ).toEqual({
+      period: {
+        from: '2026-10-30T09:00:00.000Z',
+        to: '2026-11-02T09:00:00.000Z',
+      },
+      comparison: {
+        from: '2026-10-27T09:00:00.000Z',
+        to: '2026-10-30T09:00:00.000Z',
+      },
+    })
   })
 
   it('a timezone change moves the next slot to the new zone', () => {
