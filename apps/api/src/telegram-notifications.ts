@@ -4,6 +4,7 @@ import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
 import {
   BUSINESS_SIGNALS,
+  signalAlertKey,
   composeDataProblemAlert,
   composeDigest,
   composeSignalAlert,
@@ -165,8 +166,9 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             const signals = analysis.insights.filter(
               (insight) => insight.severity === 'critical' && BUSINESS_SIGNALS.has(insight.type),
             )
-            const signalKey = (type: string) => `signal:${type}:${local.date}`
-            const current = [...dataKeys, ...signals.map((s) => signalKey(s.type))]
+            const signalKey = (insight: (typeof signals)[number]) =>
+              signalAlertKey(insight, local.date)
+            const current = [...dataKeys, ...signals.map(signalKey)]
             const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
             // Delivered keys are remembered after every successful send, so a failure of a
             // later message never makes an earlier one repeat.
@@ -181,7 +183,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 at.toISOString(),
               ).then(() => keys.forEach((key) => delivered.add(key)))
 
-            const fresh = signals.filter((s) => !known.has(signalKey(s.type)))
+            const fresh = signals.filter((s) => !known.has(signalKey(s)))
             if (fresh.length > 0) {
               await send(
                 options.config,
@@ -189,7 +191,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 composeSignalAlert(workspace.name, fresh, lang),
                 lang,
               )
-              await remember(fresh.map((s) => signalKey(s.type)))
+              await remember(fresh.map(signalKey))
             }
             const newData = dataKeys.filter((key) => !known.has(key))
             if (newData.length > 0) {

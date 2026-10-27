@@ -124,6 +124,7 @@ export const workspaces = pgTable(
     expectedBusinessSources: integer('expected_business_sources'),
     industry: text('industry'),
     reportingPeriod: text('reporting_period'),
+    reconciliationThresholdPercent: integer('reconciliation_threshold_percent'),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [
@@ -139,6 +140,10 @@ export const workspaces = pgTable(
     check(
       'workspaces_reporting_period_check',
       sql`${t.reportingPeriod} is null or ${t.reportingPeriod} in ('calendar_month', 'rolling_30', 'calendar_quarter')`,
+    ),
+    check(
+      'workspaces_reconciliation_threshold_range',
+      sql`${t.reconciliationThresholdPercent} is null or (${t.reconciliationThresholdPercent} >= 1 and ${t.reconciliationThresholdPercent} <= 100)`,
     ),
   ],
 )

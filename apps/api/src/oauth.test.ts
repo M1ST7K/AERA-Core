@@ -866,14 +866,26 @@ describe('api: generic oauth providers (ADR-018)', () => {
         id: 'yandex-direct',
         configured: true,
         needsPortal: false,
-        fields: ['clientLogin', 'currency', 'utmCampaign'],
+        fields: ['clientLogin', 'currency', 'utmCampaign', 'utmSource', 'utmMedium'],
       },
-      { id: 'vk-ads', configured: false, needsPortal: false, fields: ['currency', 'utmCampaign'] },
+      {
+        id: 'vk-ads',
+        configured: false,
+        needsPortal: false,
+        fields: ['currency', 'utmCampaign', 'utmSource', 'utmMedium'],
+      },
       {
         id: 'google-ads',
         configured: true,
         needsPortal: false,
-        fields: ['customerId', 'loginCustomerId', 'currency', 'utmCampaign'],
+        fields: [
+          'customerId',
+          'loginCustomerId',
+          'currency',
+          'utmCampaign',
+          'utmSource',
+          'utmMedium',
+        ],
       },
       {
         id: 'google-analytics',
@@ -897,7 +909,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
         id: 'meta-ads',
         configured: true,
         needsPortal: false,
-        fields: ['adAccountId', 'utmCampaign'],
+        fields: ['adAccountId', 'utmCampaign', 'utmSource', 'utmMedium'],
       },
       // No application: the store issues the key, so only its address is asked.
       { id: 'woocommerce', configured: false, needsPortal: false, fields: ['siteUrl'] },

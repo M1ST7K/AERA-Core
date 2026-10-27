@@ -11,7 +11,8 @@ import {
   timezoneField,
   trimUrl,
   utmCampaignField,
-  utmCampaignMap,
+  adChannelFields,
+  adUtmMap,
 } from './compile'
 import type { ApiPreset, Preset } from './types'
 
@@ -1646,6 +1647,7 @@ const googleAds: ApiPreset = {
     ),
     currencyField('USD'),
     utmCampaignField(),
+    ...adChannelFields(),
   ],
   oauth: { client: 'google-ads' },
   build: (v) => ({
@@ -1684,7 +1686,8 @@ const googleAds: ApiPreset = {
         campaignName: { path: 'campaign.name' },
         impressions: { path: 'metrics.impressions' },
         clicks: { path: 'metrics.clicks' },
-        ...utmCampaignMap(v['utmCampaign'], 'campaign.id'),
+        adAccountId: { fixed: digitsOf(v['customerId']) },
+        ...adUtmMap(v, 'campaign.id'),
       },
     },
   }),
@@ -1717,6 +1720,7 @@ const metaAds: ApiPreset = {
       { pattern: AD_ACCOUNT, placeholder: 'act_1234567890' },
     ),
     utmCampaignField(),
+    ...adChannelFields(),
     secret(
       'accessToken',
       'apiKey',
@@ -1773,7 +1777,8 @@ const metaAds: ApiPreset = {
         campaignName: { path: 'campaign_name' },
         impressions: { path: 'impressions' },
         clicks: { path: 'clicks' },
-        ...utmCampaignMap(v['utmCampaign'], 'campaign_id'),
+        adAccountId: { fixed: digitsOf(v['adAccountId']) },
+        ...adUtmMap(v, 'campaign_id'),
       },
     },
   }),

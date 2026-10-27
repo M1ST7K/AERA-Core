@@ -48,6 +48,7 @@ export function workspaceSummary(workspace: Workspace, role: WorkspaceRole): Wor
     maxBusinessSources: workspace.entitlements.maxBusinessConnections,
     industry: workspace.industry ?? null,
     reportingPeriod: workspace.reportingPeriod ?? null,
+    reconciliationThresholdPercent: workspace.reconciliationThresholdPercent ?? null,
   }
 }
 

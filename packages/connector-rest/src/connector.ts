@@ -913,6 +913,8 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
               'Marketing row has no campaign or a negative cost',
             )
           const name = typeof payload['campaign_name'] === 'string' ? payload['campaign_name'] : ''
+          const account =
+            typeof payload['ad_account_id'] === 'string' ? payload['ad_account_id'] : ''
           const utm = Object.fromEntries(
             (['source', 'medium', 'campaign'] as const)
               .filter((k) => typeof payload[`utm_${k}`] === 'string')
@@ -929,6 +931,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
                 periodEnd: envelope.occurredAt.slice(0, 10),
                 campaignId: campaign,
                 ...(name ? { campaignName: name } : {}),
+                ...(account ? { adAccountId: account } : {}),
                 ...(money ? { spend: money } : {}),
                 ...counter('impressions'),
                 ...counter('clicks'),

@@ -901,3 +901,203 @@ describe('MVP acceptance — ad spend (ADR-018)', () => {
     )
   })
 })
+
+describe('CAC per ad account, channel and campaign', () => {
+  const config = parseRestConfig({
+    baseUrl: 'https://ads.example.com',
+    auth: { kind: 'bearer' },
+    resources: [
+      {
+        key: 'spend',
+        entityType: 'marketing_performance',
+        path: '/report',
+        responseRoot: 'rows',
+        idPath: 'date',
+        idSuffixPaths: ['campaign'],
+        createdAtPath: 'date',
+      },
+    ],
+  })
+  type Row = { date: string; campaign: string; cost: string }
+
+  async function addCabinet(
+    s: Setup,
+    id: string,
+    rows: Row[],
+    options: { account?: string; utmCampaign?: boolean; source?: string; medium?: string } = {},
+  ) {
+    if (!config.ok) throw new Error('invalid ad config')
+    const utm = {
+      ...(options.utmCampaign ? { campaign: { path: 'campaign' } } : {}),
+      ...(options.source ? { source: { fixed: options.source } } : {}),
+      ...(options.medium ? { medium: { fixed: options.medium } } : {}),
+    }
+    const fieldMaps = {
+      spend: {
+        amount: { path: 'cost', unit: 'major' as const },
+        currency: { fixed: 'RUB' },
+        campaignId: { path: 'campaign' },
+        ...(options.account ? { adAccountId: { fixed: options.account } } : {}),
+        ...(Object.keys(utm).length ? { utm } : {}),
+      },
+    }
+    const capabilities = restCapabilities(config.value, fieldMaps)
+    await s.runtime.addConnection(s.repo, {
+      id,
+      connector: createRestConnector({
+        config: config.value,
+        capabilities,
+        transport: async () => ({
+          status: 200,
+          headers: {},
+          body: { rows },
+          bytes: 0,
+          durationMs: 1,
+        }),
+      }),
+      kind: connectionKindFor(capabilities),
+      // The same display name on purpose: it never identifies an account.
+      displayName: 'Реклама',
+      credentials: { token: 't' },
+      actorId: 'u',
+      config: config.value as unknown as Record<string, unknown>,
+      mapping: { statusMaps: {}, fieldMaps, requiredFields: [] },
+    })
+    await s.runtime.sync(s.repo, id)
+  }
+
+  async function paidCustomerFromCampaign(s: Setup, n: string, campaign: string, sum: number) {
+    await s.runtime.ingestTracking(s.repo, 'tracking', [
+      {
+        site_key: 'site',
+        aera_session_id: `S${n}_session`,
+        event_id: `ev-${n}`,
+        type: 'form_submit',
+        occurred_at: '2026-09-09T10:00:00.000Z',
+        utm: { source: 'yandex', medium: 'cpc', campaign },
+        aera_lead_id: `AL${n}`,
+      },
+    ])
+    s.providers.crm!.upsert('contact', `C${n}`, { label: `Клиент ${n}` }, { at: AT })
+    s.providers.crm!.upsert(
+      'lead',
+      `L${n}`,
+      { status: 'qualified', aera_lead_id: `AL${n}`, contact_id: `C${n}` },
+      { at: AT },
+    )
+    s.providers.crm!.upsert(
+      'deal',
+      `D${n}`,
+      { status: 'won', price: rub(sum), currency: 'RUB', lead_id: `L${n}`, contact_id: `C${n}` },
+      { at: AT },
+    )
+    s.providers.commerce!.upsert(
+      'order',
+      `O${n}`,
+      { state: 'DONE', sum: rub(sum), currency: 'RUB', external_code: `D${n}` },
+      { at: AT },
+    )
+    s.providers.commerce!.upsert(
+      'payment_in',
+      `P${n}`,
+      { sum: rub(sum), currency: 'RUB', order_id: `O${n}`, confirmed: true },
+      { at: AT },
+    )
+  }
+
+  it('divides each slice’s own spend by customers acquired through it', async () => {
+    const s = await setup(['crm', 'commerce', 'tracking'])
+    await paidCustomerFromCampaign(s, '1', '42', 50_000)
+    await paidCustomerFromCampaign(s, '2', '42', 30_000)
+    await syncAll(s)
+    await addCabinet(
+      s,
+      'ads',
+      [
+        { date: '2026-09-05', campaign: '42', cost: '10000.00' },
+        { date: '2026-09-05', campaign: '77', cost: '5000.00' },
+      ],
+      { account: 'acc-1', utmCampaign: true, source: 'yandex', medium: 'cpc' },
+    )
+    const { current } = await analysis(s.repo)
+    const row = (dimension: string, key: string) =>
+      current.cac.rows.find((r) => r.dimension === dimension && r.key === key)
+    expect(current.cac.formulaVersion).toBe(1)
+    expect(row('campaign', 'ads::42')).toMatchObject({
+      spend: rub(10_000),
+      acquired: 2,
+      cac: rub(5_000),
+      externalAccountId: 'acc-1',
+      channelKey: 'yandex / cpc',
+      availability: 'available',
+    })
+    expect(row('campaign', 'ads::77')).toMatchObject({
+      spend: rub(5_000),
+      acquired: 0,
+      cac: null,
+      unavailableReason: 'NO_ACQUISITIONS',
+    })
+    expect(row('account', 'ads::acc-1')).toMatchObject({
+      connectionId: 'ads',
+      externalAccountId: 'acc-1',
+      channelKey: 'yandex / cpc',
+      spend: rub(15_000),
+      acquired: 2,
+      cac: rub(7_500),
+    })
+    expect(row('channel', 'yandex / cpc')).toMatchObject({
+      spend: rub(15_000),
+      acquired: 2,
+      cac: rub(7_500),
+    })
+  })
+
+  it('never divides by a surrogate when acquisitions cannot be linked to the spend', async () => {
+    const s = await setup(['crm', 'commerce', 'tracking'])
+    await paidCustomerFromCampaign(s, '1', '42', 50_000)
+    await syncAll(s)
+    // No utm_campaign link and no declared channel.
+    await addCabinet(s, 'ads', [{ date: '2026-09-05', campaign: '42', cost: '10000.00' }])
+    // Same display name, other account: a separate row.
+    await addCabinet(s, 'ads2', [{ date: '2026-09-05', campaign: '9', cost: '100.00' }], {
+      account: 'acc-2',
+    })
+    const { current } = await analysis(s.repo)
+    const accounts = current.cac.rows.filter((r) => r.dimension === 'account')
+    expect(accounts.map((r) => r.key).sort()).toEqual(['ads2::acc-2', 'ads::'])
+    for (const r of accounts)
+      expect(r).toMatchObject({
+        acquired: null,
+        cac: null,
+        unavailableReason: 'ACQUISITION_NOT_LINKED',
+      })
+    expect(current.cac.rows.find((r) => r.key === 'ads::42')).toMatchObject({
+      unavailableReason: 'ACQUISITION_NOT_LINKED',
+    })
+    // The acquisition's channel has no declared spend: unknown, not free.
+    expect(
+      current.cac.rows.find((r) => r.dimension === 'channel' && r.key === 'yandex / cpc'),
+    ).toMatchObject({ spend: null, acquired: 1, cac: null, unavailableReason: 'SPEND_NOT_MAPPED' })
+  })
+
+  it('has no rows without a spend source, and none acquired without a payment source', async () => {
+    const none = await setup(['crm', 'commerce'])
+    await syncAll(none)
+    expect((await analysis(none.repo)).current.cac.rows).toEqual([])
+
+    const s = await setup(['crm'])
+    await syncAll(s)
+    await addCabinet(s, 'ads', [{ date: '2026-09-05', campaign: '42', cost: '100.00' }], {
+      utmCampaign: true,
+      source: 'yandex',
+    })
+    const rows = (await analysis(s.repo)).current.cac.rows
+    expect(rows.length).toBeGreaterThan(0)
+    for (const r of rows)
+      expect(r).toMatchObject({
+        acquired: null,
+        cac: null,
+        unavailableReason: 'PAYMENTS_NOT_CONNECTED',
+      })
+  })
+})

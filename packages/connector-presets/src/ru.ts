@@ -10,7 +10,8 @@ import {
   timezoneField,
   trimUrl,
   utmCampaignField,
-  utmCampaignMap,
+  adChannelFields,
+  adUtmMap,
   UUID,
 } from './compile'
 import type { ApiPreset, NativePreset, Preset } from './types'
@@ -1745,6 +1746,7 @@ const yandexDirect: ApiPreset = {
     ),
     currencyField(),
     utmCampaignField(),
+    ...adChannelFields(),
     secret(
       'token',
       'token',
@@ -1801,7 +1803,8 @@ const yandexDirect: ApiPreset = {
         campaignName: { path: 'CampaignName' },
         impressions: { path: 'Impressions' },
         clicks: { path: 'Clicks' },
-        ...utmCampaignMap(v['utmCampaign'], 'CampaignId'),
+        ...(v['clientLogin'] ? { adAccountId: { fixed: v['clientLogin'] } } : {}),
+        ...adUtmMap(v, 'CampaignId'),
       },
     },
   }),
@@ -1822,7 +1825,7 @@ const vkAds: ApiPreset = {
     'Только через OAuth: ключи API выдаются приложениям, а у одного приложения не больше 5 токенов на кабинет, поэтому вставлять ключ вручную нельзя. Статистика по дням доступна за последние 365 дней; названия кампаний API статистики не отдаёт (в отчёте — ID).',
     'OAuth only: API keys are issued to applications, with at most 5 tokens per account and app, so a key cannot be pasted. Daily statistics cover the last 365 days; the statistics API returns campaign IDs, not names.',
   ),
-  fields: [currencyField(), utmCampaignField()],
+  fields: [currencyField(), utmCampaignField(), ...adChannelFields()],
   oauth: { client: 'vk-ads' },
   build: (v) => ({
     baseUrl: 'https://ads.vk.com/api/v3',
@@ -1852,7 +1855,9 @@ const vkAds: ApiPreset = {
         campaignId: { path: 'id' },
         impressions: { path: 'total.base.shows' },
         clicks: { path: 'total.base.clicks' },
-        ...utmCampaignMap(v['utmCampaign'], 'id'),
+        // `user_id` in the statistics response is the ad account the campaign belongs to.
+        adAccountId: { path: 'user_id' },
+        ...adUtmMap(v, 'id'),
       },
     },
   }),

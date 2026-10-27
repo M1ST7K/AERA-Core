@@ -294,6 +294,8 @@ export function insightText(insight: Insight, lang: Lang = 'ru'): string {
       return `Прогноз месяца ниже прошлого периода на ${v('percent')}%`
     case 'PIPELINE_DROP':
       return `Взвешенный пайплайн снизился на ${v('percent')}%`
+    case 'SOURCE_RECONCILIATION_GAP':
+      return reconciliationGapText(insight, 'ru')
   }
 }
 
@@ -331,7 +333,56 @@ function insightTextEn(insight: Insight, v: (key: string) => string): string {
       return `Month forecast is ${v('percent')}% below the previous period`
     case 'PIPELINE_DROP':
       return `Weighted pipeline fell by ${v('percent')}%`
+    case 'SOURCE_RECONCILIATION_GAP':
+      return reconciliationGapText(insight, 'en')
   }
+}
+
+const RECONCILIATION_MEASURE_TEXT: Record<string, [string, string]> = {
+  leads: ['заявки', 'leads'],
+  deals: ['сделки', 'deals'],
+  completed: ['завершённые сделки', 'completed deals'],
+  expected_revenue: ['ожидаемая выручка', 'expected revenue'],
+  verified_revenue: ['подтверждённые оплаты', 'confirmed payments'],
+}
+const RECONCILIATION_GROUP_TEXT: Record<string, [string, string]> = {
+  advertising: ['реклама', 'advertising'],
+  crm: ['CRM', 'CRM'],
+  accounting: ['учётная система', 'accounting'],
+}
+
+/** What differs, between which sources, the values, the gap, the period and the data age. */
+function reconciliationGapText(insight: Insight, lang: Lang): string {
+  const p = insight.params
+  const word = (table: Record<string, [string, string]>, key: string) => {
+    const entry = table[String(p[key])]
+    return entry ? pick(lang, entry[0], entry[1]) : String(p[key])
+  }
+  const amount = (key: string) => {
+    const raw = Number(p[key] ?? 0)
+    if (p['unit'] !== 'money') return number(raw, 0, lang)
+    return new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'ru-RU', {
+      style: 'currency',
+      currency: String(p['currency']),
+      maximumFractionDigits: 0,
+    }).format(raw / 100)
+  }
+  const date = (key: string) => {
+    const [y, m, d] = String(p[key]).split('-')
+    return lang === 'en' ? `${d}/${m}/${y}` : `${d}.${m}.${y}`
+  }
+  const hours = Number(p['freshnessHours'] ?? -1)
+  const fresh =
+    hours < 0
+      ? ''
+      : pick(lang, ` Данные обновлены ${hours} ч назад.`, ` Data updated ${hours} h ago.`)
+  const incomplete =
+    p['incomplete'] === 1 ? pick(lang, ' Часть данных неполная.', ' Some data is incomplete.') : ''
+  return pick(
+    lang,
+    `Источники расходятся за ${date('periodFrom')}–${date('periodTo')}: ${word(RECONCILIATION_MEASURE_TEXT, 'measure')} — ${word(RECONCILIATION_GROUP_TEXT, 'from')} ${amount('fromValue')}, ${word(RECONCILIATION_GROUP_TEXT, 'to')} ${amount('toValue')} (${p['percent']}%, порог ${p['threshold']}%). Источники: ${p['sources']}.${fresh}${incomplete}`,
+    `Sources disagree for ${date('periodFrom')}–${date('periodTo')}: ${word(RECONCILIATION_MEASURE_TEXT, 'measure')} — ${word(RECONCILIATION_GROUP_TEXT, 'from')} ${amount('fromValue')}, ${word(RECONCILIATION_GROUP_TEXT, 'to')} ${amount('toValue')} (${p['percent']}%, threshold ${p['threshold']}%). Sources: ${p['sources']}.${fresh}${incomplete}`,
+  )
 }
 
 /** HTML-safe variant for Telegram messages. */
@@ -351,7 +402,17 @@ export const BUSINESS_SIGNALS: ReadonlySet<Insight['type']> = new Set([
   'DEAL_RISK_STALE',
   'FORECAST_GAP',
   'PIPELINE_DROP',
+  'SOURCE_RECONCILIATION_GAP',
 ])
+
+/**
+ * Alert dedupe key. A business change is reported once per local day while it lasts; a
+ * reconciliation gap belongs to one business period and is reported once for that period.
+ */
+export const signalAlertKey = (insight: Insight, localDate: string) =>
+  insight.type === 'SOURCE_RECONCILIATION_GAP'
+    ? `signal:${insight.id}`
+    : `signal:${insight.type}:${localDate}`
 
 export const isBusinessSignal = (insight: Insight) => BUSINESS_SIGNALS.has(insight.type)
 

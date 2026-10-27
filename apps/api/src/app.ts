@@ -25,6 +25,8 @@ import type {
   MeDto,
   RevenueDto,
   SourcesDto,
+  CacBreakdownDto,
+  SourceReconciliationDto,
   TrackingAcceptedDto,
   WorkspaceSummaryDto,
 } from '@aera/contracts'
@@ -47,8 +49,10 @@ import {
 } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
+import { RECONCILIATION_THRESHOLD_LIMITS } from '@aera/metrics'
 import {
   analyzeWorkspace,
+  reconcileWorkspace,
   resolveUserKpis,
   structurallyUnavailable,
   type WorkspaceAnalysis,
@@ -832,11 +836,27 @@ export function createApp(options: ApiOptions) {
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         reportingPeriod: 'INVALID',
       })
+    const threshold = body['reconciliationThresholdPercent']
+    if (
+      threshold !== undefined &&
+      threshold !== null &&
+      !(
+        Number.isInteger(threshold) &&
+        (threshold as number) >= RECONCILIATION_THRESHOLD_LIMITS.min &&
+        (threshold as number) <= RECONCILIATION_THRESHOLD_LIMITS.max
+      )
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        reconciliationThresholdPercent: 'OUT_OF_RANGE',
+      })
+    const thresholdPatch =
+      threshold !== undefined ? { reconciliationThresholdPercent: threshold as number | null } : {}
     const updated = await repo.updateWorkspace({
       ...(name !== undefined ? { name } : {}),
       ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
       ...(industry !== undefined ? { industry } : {}),
       ...(reportingPeriod !== undefined ? { reportingPeriod } : {}),
+      ...thresholdPatch,
     })
     await repo.appendAudit({
       id: randomUUID(),
@@ -850,6 +870,7 @@ export function createApp(options: ApiOptions) {
         ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
         ...(industry !== undefined ? { industry } : {}),
         ...(reportingPeriod !== undefined ? { reportingPeriod } : {}),
+        ...thresholdPatch,
       },
     })
     return c.json<WorkspaceSummaryDto>(workspaceSummary(updated, role))
@@ -993,6 +1014,26 @@ export function createApp(options: ApiOptions) {
       coverage: coverage!,
       ...(analysis.limitations.length > 0 ? { limitations: analysis.limitations } : {}),
     })
+  })
+
+  app.get('/workspaces/:workspaceId/analytics/cac', async (c) => {
+    const { repo } = await access(c, 'analytics.read')
+    const analysis = await analysisFor(c, repo)
+    return c.json<CacBreakdownDto>({
+      ...analysis.current.cac,
+      currency: analysis.workspace.baseCurrency,
+      metric: metricsDto(analysis, ['cac'])[0]!,
+      ...(analysis.limitations.length > 0 ? { limitations: analysis.limitations } : {}),
+    })
+  })
+
+  app.get('/workspaces/:workspaceId/reconciliation', async (c) => {
+    const { repo } = await access(c, 'analytics.read')
+    const raw = c.req.query('offset')
+    const offset = raw === undefined ? 1 : Number(raw)
+    if (!Number.isInteger(offset) || offset < 0 || offset > 12)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { offset: 'OUT_OF_RANGE' })
+    return c.json<SourceReconciliationDto>(await reconcileWorkspace(repo, { now: now(), offset }))
   })
 
   app.get('/workspaces/:workspaceId/revenue', async (c) => {

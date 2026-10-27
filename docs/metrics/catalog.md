@@ -64,6 +64,72 @@ campaign carries that value: then they are the verified paid revenue whose first
 touch (ADR-009) had that `utm_campaign` (and `utm_source`, when declared). Otherwise both are
 `null` (rendered «—»); the workspace total `romi` is still shown.
 
+### CAC breakdown (`Analysis.cac`, formula version 1)
+
+`GET /v1/workspaces/:id/analytics/cac` (permission `analytics.read`) returns rows per ad account,
+per acquisition channel and per campaign, plus the workspace `cac` metric for the same period.
+
+- **Formula.** `cac = round(spend ÷ acquired)` in base-currency minor units. `spend` is the
+  `marketing_performance` spend of the slice in the period. `acquired` is the number of customers
+  whose first counted verified payment over all synced history is in the period (the rule of the
+  `cac` metric) and whose first payment is deterministically attributed to the slice. Leads,
+  clicks or platform conversions never stand in for `acquired`.
+- **Identity.** Account: `connectionId::externalAccountId`. The account ID is the provider's
+  account ID from the preset (`customerId`, `adAccountId`, Direct `Client-Login`, the statistics
+  `user_id`); it is empty when the report has none. Campaign: `connectionId::campaignId`. Channel:
+  the attribution channel key. Display names are labels only.
+- **Linking.** A campaign is linked when it declares a `utm_campaign` that no other campaign
+  claims. An acquisition belongs to it when its first-touch session carries that `utm_campaign`
+  (and the declared `utm_source`). An account has `acquired` only when every campaign with spend
+  in it is linked. Otherwise `acquired` is `null`. The channel of spend is the `utm_source` /
+  `utm_medium` the customer declared for the ad account; undeclared spend has no channel.
+- **Unavailable** (`cac: null`, reason in `unavailableReason`):
+  - `SPEND_SOURCE_NOT_CONNECTED`: no rows at all.
+  - `PAYMENTS_NOT_CONNECTED`
+  - `SPEND_NOT_MAPPED`: the channel has acquisitions but no spend declared for it.
+  - `ACQUISITION_NOT_LINKED`
+  - `NO_ACQUISITIONS`: spend without acquisitions, so there is no division by zero.
+- **Degraded.** A row is `degraded` when spend in another currency was excluded or its
+  connection is unhealthy.
+
+## Source reconciliation (B4)
+
+`GET /v1/workspaces/:id/reconciliation?offset=N` (permission `analytics.read`, `offset` 0–12,
+default 1 = the last finished business period) compares the same business period across source
+groups: advertising (category `advertising`), CRM (`crm`, `sales`) and accounting (`erp`).
+
+- **Period.** The workspace reporting period (calendar month, quarter or rolling 30 days),
+  bounded at local midnight in the workspace timezone.
+- **Measures.**
+
+| Measure            | Compared                                  | Authority (denominator) |
+| ------------------ | ----------------------------------------- | ----------------------- |
+| `leads`            | ad platform conversions vs CRM leads      | CRM                     |
+| `deals`            | CRM deals vs accounting deals             | CRM                     |
+| `completed`        | CRM vs accounting completed deals         | CRM                     |
+| `expected_revenue` | CRM vs accounting expected revenue        | CRM                     |
+| `verified_revenue` | CRM vs accounting verified/posted revenue | accounting              |
+
+- **Gap.** `percent = |from − to| × 100 ÷ authority`, rounded to 0.1.
+- **Status of each comparison**, decided in this order:
+  1. `unavailable`: a side has no connected source or no data for the measure.
+  2. `immature`: the period ended less than the grace ago. Grace is advertising 7 days, CRM 2,
+     accounting 5.
+  3. `stale`: a source is degraded or has not synced since the period matured.
+  4. `small_denominator`: the authority is below 10 (counts) or 100 000 minor units (money). No
+     percent is shown.
+  5. `ok` or `mismatch`: `mismatch` when `percent ≥ threshold`.
+- **Threshold.** The default is 20 %. A workspace sets an integer 1–100 with
+  `PATCH /v1/workspaces/:id` `{ reconciliationThresholdPercent }`; `null` resets it to the
+  default. The value is stored in `workspaces.reconciliation_threshold_percent`.
+- **Alert.** The latest mature period (offsets 1–3) with a `mismatch` produces one
+  `SOURCE_RECONCILIATION_GAP` insight (critical, `DERIVED`, or `DEGRADED` when a source is
+  degraded). Its id is keyed by the period start. Telegram sends it through `composeSignalAlert`
+  under the key `signal:<insight id>`, so a persisting gap is sent once per period. Immature,
+  stale, small-denominator and unknown comparisons never alert.
+- **Known gap.** The ad-platform presets do not map platform conversions, so `leads` is usually
+  `unavailable`.
+
 ## Pinned KPIs
 
 The KPI strip of a user is stored in that user's overview layout,

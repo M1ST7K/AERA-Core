@@ -180,6 +180,8 @@ export type WorkspaceSettingsPatch = {
   industry?: WorkspaceIndustry | null
   /** null clears the choice. */
   reportingPeriod?: WorkspaceReportingPeriod | null
+  /** null restores the default. */
+  reconciliationThresholdPercent?: number | null
 }
 
 export type StoredConnectorCredential = {
@@ -524,9 +526,14 @@ export class MemoryTenantStore implements TenantStore {
             : {}),
           ...(patch.industry ? { industry: patch.industry } : {}),
           ...(patch.reportingPeriod ? { reportingPeriod: patch.reportingPeriod } : {}),
+          ...(typeof patch.reconciliationThresholdPercent === 'number'
+            ? { reconciliationThresholdPercent: patch.reconciliationThresholdPercent }
+            : {}),
         }
         if (patch.industry === null) delete d.workspace.industry
         if (patch.reportingPeriod === null) delete d.workspace.reportingPeriod
+        if (patch.reconciliationThresholdPercent === null)
+          delete d.workspace.reconciliationThresholdPercent
         return clone(d.workspace)
       },
       getDashboardLayout: async (userId, dashboardId) => {

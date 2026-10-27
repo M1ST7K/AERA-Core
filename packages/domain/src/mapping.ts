@@ -59,6 +59,7 @@ export type EntityFieldMap = {
   eventCount?: { path: FieldPath }
   campaignId?: { path: FieldPath } | { fixed: string }
   campaignName?: { path: FieldPath }
+  adAccountId?: { path: FieldPath } | { fixed: string }
   landingPage?: { path: FieldPath }
   audienceType?: { path: FieldPath }
   impressions?: { path: FieldPath }
@@ -74,7 +75,10 @@ export type EntityFieldMap = {
   conversionValue?: { path: FieldPath; unit: MoneyUnit }
   /** UTM/acquisition values associated with the reporting row. */
   utm?: Partial<
-    Record<'source' | 'medium' | 'campaign' | 'content' | 'term', { path: FieldPath } | { fixed: string }>
+    Record<
+      'source' | 'medium' | 'campaign' | 'content' | 'term',
+      { path: FieldPath } | { fixed: string }
+    >
   >
 }
 

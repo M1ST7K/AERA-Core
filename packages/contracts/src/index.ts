@@ -67,6 +67,8 @@ export type WorkspaceSummaryDto = {
   /** Company settings; null until the owner chooses. */
   industry: WorkspaceIndustry | null
   reportingPeriod: WorkspaceReportingPeriod | null
+  /** Cross-source reconciliation alert threshold, %. null = the default (20). */
+  reconciliationThresholdPercent: number | null
 }
 
 export type UserDto = { id: string; email: string | null; displayName: string }
@@ -148,6 +150,8 @@ export type UpdateWorkspaceDto = {
   expectedBusinessSources?: number
   industry?: WorkspaceIndustry | null
   reportingPeriod?: WorkspaceReportingPeriod | null
+  /** Integer 1–100; null restores the default (20). */
+  reconciliationThresholdPercent?: number | null
 }
 
 export type MetricDto = {
@@ -594,6 +598,93 @@ export type SourcesDto = PeriodsDto & {
   limitations?: DimensionLimitationDto[]
 }
 export type InsightsDto = PeriodsDto & { insights: InsightDto[] }
+
+/**
+ * CAC per ad account, channel and campaign. CAC = spend of the slice ÷ customers whose first
+ * verified payment in the period is attributed to the slice; `cac: null` with a reason otherwise.
+ */
+export type CacRowDto = {
+  dimension: 'account' | 'channel' | 'campaign'
+  /** Stable identity: account `connectionId::externalAccountId`, channel key, campaign `connectionId::campaignId`. */
+  key: string
+  connectionId: string | null
+  externalAccountId: string | null
+  channelKey: string | null
+  campaignId: string | null
+  /** Display only; never an identity. */
+  label: string | null
+  /** Base-currency minor units; null = unknown. */
+  spend: number | null
+  acquired: number | null
+  cac: number | null
+  availability: 'available' | 'degraded' | 'unavailable'
+  unavailableReason:
+    | 'SPEND_SOURCE_NOT_CONNECTED'
+    | 'PAYMENTS_NOT_CONNECTED'
+    | 'SPEND_NOT_MAPPED'
+    | 'ACQUISITION_NOT_LINKED'
+    | 'NO_ACQUISITIONS'
+    | null
+}
+export type CacBreakdownDto = {
+  formulaVersion: number
+  period: Period
+  currency: string
+  /** Workspace-wide `cac` metric for the same period. */
+  metric: MetricDto
+  spendCurrencyMismatch: boolean
+  rows: CacRowDto[]
+  limitations?: DimensionLimitationDto[]
+}
+
+export type ReconciliationSourceGroup = 'advertising' | 'crm' | 'accounting'
+export type ReconciliationMeasureKey =
+  'leads' | 'deals' | 'completed' | 'expected_revenue' | 'verified_revenue'
+export type ReconciliationRowDto = {
+  measure: ReconciliationMeasureKey
+  group: ReconciliationSourceGroup
+  unit: 'count' | 'money'
+  value: number | null
+  availability: 'available' | 'degraded' | 'unavailable'
+  reason: 'SOURCE_NOT_CONNECTED' | 'MEASURE_NOT_REPORTED' | 'AWAITING_FIRST_SYNC' | null
+  authority: boolean
+  sources: Array<{
+    connectionId: string
+    displayName: string
+    latestSyncAt: string | null
+    freshnessSeconds: number | null
+    degraded: boolean
+  }>
+  latestSyncAt: string | null
+  freshnessSeconds: number | null
+  matureAt: string
+}
+export type ReconciliationComparisonDto = {
+  measure: ReconciliationMeasureKey
+  unit: 'count' | 'money'
+  from: ReconciliationSourceGroup
+  to: ReconciliationSourceGroup
+  fromValue: number | null
+  toValue: number | null
+  difference: number | null
+  /** null with a small, zero or unknown denominator: never render as 0 %. */
+  percent: number | null
+  thresholdPercent: number
+  status: 'unavailable' | 'immature' | 'stale' | 'small_denominator' | 'ok' | 'mismatch'
+  matureAt: string
+}
+/** Advertising → CRM → accounting for one business period in the workspace zone. */
+export type SourceReconciliationDto = {
+  version: number
+  period: Period
+  reportingPeriod: WorkspaceReportingPeriod
+  timezone: string
+  currency: string
+  thresholdPercent: number
+  mature: boolean
+  rows: ReconciliationRowDto[]
+  comparisons: ReconciliationComparisonDto[]
+}
 
 export type TrackingBatchDto = { siteKey: string; events: unknown[] }
 export type TrackingAcceptedDto = { accepted: number; rejected: number }

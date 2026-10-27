@@ -180,6 +180,8 @@ export const ru = {
   'insight.newIntentsDrop': 'Новых обращений стало меньше на {percent}%',
   'insight.sourceQualityGap':
     'Канал «{channel}» конвертирует хуже среднего: {rate}% против {overall}%',
+  'insight.sourceReconciliationGap':
+    'Источники расходятся: {measure} — {fromValue} против {toValue} ({percent}%, порог {threshold}%)',
   'insight.attributionCoverageLow': 'Источник известен только для {percent}% выручки',
   'insight.connectionStale': 'Данные устарели: {connections}',
   'insight.schemaMappingBroken': 'Нарушено сопоставление данных ({count})',

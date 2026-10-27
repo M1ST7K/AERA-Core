@@ -36,6 +36,7 @@ export type CanonicalRecord = {
     periodEnd?: string
     campaignId?: string
     campaignName?: string
+    adAccountId?: string
     adGroupId?: string
     adId?: string
     audienceType?: 'new' | 'returning'
