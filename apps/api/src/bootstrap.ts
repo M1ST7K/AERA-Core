@@ -601,7 +601,10 @@ export async function bootstrapProductionApi(
     () => `auto_${randomUUID()}`,
     () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
     options.webhookTransport ?? createHttpsWebhookTransport(),
-    { isActiveMember: activeMember(runtime.store) },
+    {
+      isActiveMember: activeMember(runtime.store),
+      emailDelivery: Boolean(salesMail && config.email),
+    },
   )
   registerAutomationRoutes(app, {
     auth,

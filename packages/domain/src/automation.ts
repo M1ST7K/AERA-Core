@@ -858,15 +858,39 @@ export function unpersistedReason(action: WorkflowAction): string | null {
   return null
 }
 
+/** Delivery transports configured for this Core instance. */
+export type DeliveryCapabilities = { email: boolean }
+
+export const EMAIL_TRANSPORT_NOT_CONFIGURED = 'AUTOMATION_EMAIL_TRANSPORT_NOT_CONFIGURED'
+export const EMAIL_RECIPIENT_MISSING = 'AUTOMATION_EMAIL_RECIPIENT_MISSING'
+
+/** Null when `send_email` can be queued for delivery, otherwise the reason the step fails. */
+export function emailBlocker(
+  capabilities: DeliveryCapabilities,
+  recipient: SubjectValue | undefined,
+): string | null {
+  if (!capabilities.email) return EMAIL_TRANSPORT_NOT_CONFIGURED
+  if (typeof recipient !== 'string' || !recipient.trim()) return EMAIL_RECIPIENT_MISSING
+  return null
+}
+
 function effectFor(
   action: WorkflowAction,
   confirm: boolean,
+  subject: Subject,
+  capabilities: DeliveryCapabilities,
 ): { effect: PlannedEffect; reason: string | null } {
   const unsupported = unpersistedReason(action)
   if (unsupported) return { effect: 'unsupported', reason: unsupported }
   if (isDestructive(action) && !confirm) return { effect: 'blocked', reason: 'CONFIRM_REQUIRED' }
   if (action.type === 'delay') return { effect: 'wait', reason: null }
-  if (action.type === 'send_email' || action.type === 'send_message')
+  if (action.type === 'send_email') {
+    const blocker = emailBlocker(capabilities, subject['email'])
+    return blocker
+      ? { effect: 'unsupported', reason: blocker }
+      : { effect: 'outbox_pending', reason: null }
+  }
+  if (action.type === 'send_message')
     return { effect: 'outbox_pending', reason: 'MAILBOX_TRANSPORT_ABSENT' }
   return { effect: 'execute', reason: null }
 }
@@ -876,6 +900,7 @@ export function planWorkflow(
   subject: Subject,
   now: Date,
   confirm: boolean,
+  capabilities: DeliveryCapabilities = { email: false },
 ): WorkflowPlan {
   const resumeAt = definition.window ? nextWindowOpen(definition.window, now) : null
   if (!conditionsMatch(definition.conditions, subject)) {
@@ -889,7 +914,7 @@ export function planWorkflow(
     matched: true,
     branchId: branch?.id ?? null,
     steps: actions.map((action, position) => {
-      const effect = effectFor(action, confirm)
+      const effect = effectFor(action, confirm, subject, capabilities)
       return {
         position,
         actionId: action.id,

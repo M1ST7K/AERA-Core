@@ -16,6 +16,7 @@ function service(
     () => `id_${++n}`,
     () => 'signing-secret',
     async () => ({ status: transportStatus }),
+    { emailDelivery: true },
   )
 }
 
@@ -216,7 +217,11 @@ describe('automation store parity', () => {
       )
       expect(postgres).toEqual(memory)
       expect(memory.previewWrote).toBe(false)
-      expect(memory.preview.dryRun).toBe(true)
+      expect(memory.preview).toMatchObject({ dryRun: true, sideEffects: 'none' })
+      expect(memory.preview.steps.find((step) => step.type === 'send_email')).toMatchObject({
+        effect: 'outbox_pending',
+        reason: null,
+      })
       expect(memory.counts).toEqual({ new: 1, accepted: 0, rejected: 0, assigned: 0, total: 1 })
       expect(memory.publicBodies[1]).toMatchObject({ accepted: true, duplicate: true })
       expect(memory.outbox).toEqual([
@@ -225,7 +230,7 @@ describe('automation store parity', () => {
           status: 'pending',
           signed: false,
           delivered: false,
-          attempt: ['not_sent'],
+          attempt: [],
         },
         {
           kind: 'webhook',
