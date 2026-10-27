@@ -1,6 +1,6 @@
 import type { TelegramStore } from '@aera/db'
 import type { TenantStore } from '@aera/ingestion'
-import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
+import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
 import {
   BUSINESS_SIGNALS,
@@ -215,7 +215,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               composeDigest(
                 analysis,
                 {
-                  kpis: selectHomeKpis(analysis.connections),
+                  kpis: (await resolveUserKpis(repo, account.userId, analysis)).keys,
                   periodLabel: comparisonLabel(window.days, lang),
                 },
                 lang,
