@@ -48,10 +48,31 @@ describe('automation planning', () => {
     expect(other.branchId).toBeNull()
     expect(other.steps.map((step) => [step.type, step.effect, step.reason])).toEqual([
       ['create_task', 'execute', null],
-      ['send_email', 'outbox_pending', 'MAILBOX_TRANSPORT_ABSENT'],
+      ['send_email', 'unsupported', 'AUTOMATION_EMAIL_TRANSPORT_NOT_CONFIGURED'],
       ['delete_lead', 'blocked', 'CONFIRM_REQUIRED'],
       ['change_deal_stage', 'unsupported', 'RECORD_NOT_PERSISTED'],
     ])
+  })
+
+  it('plans send_email from delivery capability and recipient', () => {
+    const parsed = parseWorkflowDefinition(definition)
+    if (!parsed.ok) throw new Error('definition')
+    const at = new Date('2026-10-22T12:00:00.000Z')
+    const email = (subject: Record<string, string | null>) =>
+      planWorkflow(parsed.value, subject, at, false, { email: true }).steps.find(
+        (step) => step.type === 'send_email',
+      )
+    expect(email({ email: 'a@example.com' })).toMatchObject({
+      effect: 'outbox_pending',
+      reason: null,
+    })
+    expect(email({ email: ' ' })).toMatchObject({
+      effect: 'unsupported',
+      reason: 'AUTOMATION_EMAIL_RECIPIENT_MISSING',
+    })
+    expect(email({ email: null })).toMatchObject({
+      reason: 'AUTOMATION_EMAIL_RECIPIENT_MISSING',
+    })
   })
 
   it('requires a body for newly saved email actions', () => {

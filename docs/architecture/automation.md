@@ -70,3 +70,25 @@ and a restarted or redeployed process picks up every run the previous one schedu
   `0045_automation_resume_scheduler.sql` adds both columns (`default 0` / nullable) and the
   partial index; it is additive and safe for a rolling deploy.
 - Shutdown (`close()`) stops the timer and waits for the pass in flight.
+
+## Email and preview
+
+- `send_email` requires `subject` (≤200) and `body` (≤8000); a workflow without either is
+  rejected with `400 VALIDATION_FAILED` (`definition.…subject|body: REQUIRED`).
+- The instance has an email transport when `config.email` is set
+  (`AutomationServiceOptions.emailDelivery`). Without it `send_email` fails the run with
+  `AUTOMATION_EMAIL_TRANSPORT_NOT_CONFIGURED` and nothing is queued. A lead without an email
+  address fails with `AUTOMATION_EMAIL_RECIPIENT_MISSING`, also before queueing.
+- Otherwise the step becomes `outbox_pending` (no failure reason) with an `email` outbox row in
+  `pending` and no attempts. The email sweep sends it and marks it `succeeded` only after the
+  provider returns an acceptance id (attempt `accepted:<id>`); any other outcome is `failed` with
+  an `AUTOMATION_EMAIL_*` reason. Pending is never reported as delivered.
+- `POST /automation/outbox/:id/retry` on an email row works only for `failed` rows and only with a
+  configured transport (`409 OUTBOX_NOT_RETRYABLE` / `409 AUTOMATION_EMAIL_TRANSPORT_NOT_CONFIGURED`),
+  so an accepted email is never sent twice. The retry appends a `requeued` attempt.
+- `POST /automation/workflows/:id/preview` returns `dryRun: true` and `sideEffects: "none"`: no
+  run, step, outbox, lead, task or audit row is written and nothing is sent. Each planned step
+  carries `effect` (`execute`, `wait`, `outbox_pending`, `blocked`, `unsupported`) and the
+  `reason` the real run would fail with, using the same rules as the run (transport, recipient,
+  confirmation, unpersisted records).
+- `send_message` still queues with `MAILBOX_TRANSPORT_ABSENT`; see the action schema section.

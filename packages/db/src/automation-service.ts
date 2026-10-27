@@ -16,6 +16,8 @@ import {
   LEAD_SOURCE_TYPES,
   LEAD_STATUSES,
   delayResumeAt,
+  EMAIL_TRANSPORT_NOT_CONFIGURED,
+  emailBlocker,
   findAction,
   isDestructive,
   leadDedupKey,
@@ -112,6 +114,8 @@ export type UnattendedResume = {
 export type AutomationServiceOptions = {
   /** Task owners must be active members; anyone else leaves the task unassigned. */
   isActiveMember?: (workspaceId: string, userId: string) => Promise<boolean>
+  /** An email transport delivers the automation outbox. Without it `send_email` fails honestly. */
+  emailDelivery?: boolean
 }
 
 function hash(value: string) {
@@ -215,6 +219,10 @@ export class AutomationService {
     private readonly webhook?: WebhookTransport,
     private readonly options: AutomationServiceOptions = {},
   ) {}
+
+  private delivery() {
+    return { email: this.options.emailDelivery === true }
+  }
 
   private at() {
     return this.now().toISOString()
@@ -411,11 +419,11 @@ export class AutomationService {
     await this.enabled(workspaceId)
     const workflow = await this.repo.getWorkflow(workspaceId, workflowId)
     if (!workflow) throw new AutomationError(404, 'WORKFLOW_NOT_FOUND', { workspaceId })
-    const plan = planWorkflow(workflow.definition, subject, this.now(), confirm)
+    const plan = planWorkflow(workflow.definition, subject, this.now(), confirm, this.delivery())
     return {
       workspaceId,
       status: 200,
-      body: { workflowId, enabled: workflow.enabled, dryRun: true, ...plan },
+      body: { workflowId, enabled: workflow.enabled, dryRun: true, sideEffects: 'none', ...plan },
       audits: [],
       replayed: false,
     }
@@ -548,7 +556,13 @@ export class AutomationService {
     input: { origin: AutomationOrigin; confirm: boolean; correlationId?: string },
     at: string,
   ) {
-    const plan = planWorkflow(workflow.definition, subjectOf(lead), new Date(at), input.confirm)
+    const plan = planWorkflow(
+      workflow.definition,
+      subjectOf(lead),
+      new Date(at),
+      input.confirm,
+      this.delivery(),
+    )
     const run: RunRow = {
       id: this.ids(),
       workspaceId,
@@ -642,6 +656,12 @@ export class AutomationService {
       }
       await this.repo.updateStep({ ...started, status: 'succeeded', finishedAt: at })
       return { run, stop: false }
+    }
+    if (action.type === 'send_email') {
+      const lead =
+        run.subjectType === 'lead' ? await this.repo.getLead(run.workspaceId, run.subjectId) : null
+      const blocker = emailBlocker(this.delivery(), lead?.email ?? null)
+      if (blocker) return this.fail(run, started, blocker, at)
     }
     if (action.type === 'send_email' || action.type === 'send_message') {
       await this.queueMessage(run, started, action, at)
@@ -777,7 +797,10 @@ export class AutomationService {
       bodyHash: hash(payload),
       payload,
       signed: false,
-      attempts: [{ at, outcome: 'not_sent', statusCode: null, error: 'MAILBOX_TRANSPORT_ABSENT' }],
+      attempts:
+        action.type === 'send_email'
+          ? []
+          : [{ at, outcome: 'not_sent', statusCode: null, error: 'MAILBOX_TRANSPORT_ABSENT' }],
       runId: run.id,
       stepId: step.id,
       createdAt: at,
@@ -786,7 +809,7 @@ export class AutomationService {
     await this.repo.updateStep({
       ...step,
       status: 'outbox_pending',
-      failureReason: 'MAILBOX_TRANSPORT_ABSENT',
+      failureReason: action.type === 'send_email' ? null : 'MAILBOX_TRANSPORT_ABSENT',
       finishedAt: at,
     })
   }
@@ -1807,13 +1830,21 @@ export class AutomationService {
       const item = await this.repo.getOutbox(workspaceId, outboxId)
       if (!item) throw new AutomationError(404, 'OUTBOX_NOT_FOUND', { workspaceId })
       const at = this.at()
+      if (item.kind === 'email') {
+        if (item.status !== 'failed')
+          throw new AutomationError(409, 'OUTBOX_NOT_RETRYABLE', { workspaceId })
+        if (!this.delivery().email)
+          throw new AutomationError(409, EMAIL_TRANSPORT_NOT_CONFIGURED, { workspaceId })
+      }
       if (item.kind !== 'webhook') {
         const pending: OutboxRow = {
           ...item,
           status: 'pending',
           attempts: [
             ...item.attempts,
-            { at, outcome: 'not_sent', statusCode: null, error: 'MAILBOX_TRANSPORT_ABSENT' },
+            item.kind === 'email'
+              ? { at, outcome: 'requeued', statusCode: null, error: null }
+              : { at, outcome: 'not_sent', statusCode: null, error: 'MAILBOX_TRANSPORT_ABSENT' },
           ],
           updatedAt: at,
         }

@@ -85,15 +85,15 @@ describe('automation API', () => {
             branches: [],
             elseActions: [
               { id: 'task', type: 'create_task', title: 'Call the lead' },
+              { id: 'hook', type: 'webhook', url: 'https://hooks.example.com/aera' },
+              { id: 'drop', type: 'delete_lead' },
+              { id: 'deal', type: 'change_deal_stage', stage: 'won' },
               {
                 id: 'mail',
                 type: 'send_email',
                 subject: 'Thanks',
                 body: 'Thanks for contacting us.',
               },
-              { id: 'hook', type: 'webhook', url: 'https://hooks.example.com/aera' },
-              { id: 'drop', type: 'delete_lead' },
-              { id: 'deal', type: 'change_deal_stage', stage: 'won' },
             ],
           },
         }),
@@ -119,15 +119,16 @@ describe('automation API', () => {
     expect(preview.status).toBe(200)
     const plan = (await preview.json()) as {
       dryRun: boolean
-      steps: Array<{ type: string; effect: string }>
+      sideEffects: string
+      steps: Array<{ type: string; effect: string; reason: string | null }>
     }
-    expect(plan.dryRun).toBe(true)
-    expect(plan.steps.map((step) => step.effect)).toEqual([
-      'execute',
-      'outbox_pending',
-      'execute',
-      'blocked',
-      'unsupported',
+    expect(plan).toMatchObject({ dryRun: true, sideEffects: 'none' })
+    expect(plan.steps.map((step) => [step.effect, step.reason])).toEqual([
+      ['execute', null],
+      ['execute', null],
+      ['blocked', 'CONFIRM_REQUIRED'],
+      ['unsupported', 'RECORD_NOT_PERSISTED'],
+      ['unsupported', 'AUTOMATION_EMAIL_TRANSPORT_NOT_CONFIGURED'],
     ])
     const runsAfter = await ctx.app.request(
       `/v1/workspaces/${DEMO_WORKSPACE_ID}/automation/runs?workflowId=${workflow.id}`,
@@ -356,10 +357,7 @@ describe('automation API', () => {
     const messages = (await outbox.json()) as {
       items: Array<{ kind: string; status: string; delivered: boolean }>
     }
-    expect(messages.items.find((item) => item.kind === 'email')).toMatchObject({
-      status: 'pending',
-      delivered: false,
-    })
+    expect(messages.items.some((item) => item.kind === 'email')).toBe(false)
     expect(messages.items.find((item) => item.kind === 'webhook')).toMatchObject({
       status: 'succeeded',
       delivered: false,
@@ -489,5 +487,85 @@ describe('automation API', () => {
       headers: auth(),
       body: JSON.stringify({ automationEnabled: true }),
     })
+  })
+
+  it('previews without writing and never queues an email nobody can deliver', async () => {
+    const base = `/v1/workspaces/${DEMO_WORKSPACE_ID}`
+    const created = await ctx.app.request(`${base}/automation/workflows`, {
+      method: 'POST',
+      headers: auth(),
+      body: JSON.stringify({
+        name: 'Email only',
+        enabled: true,
+        definition: {
+          version: 1,
+          trigger: { type: 'manual' },
+          conditions: [],
+          branches: [],
+          elseActions: [
+            {
+              id: 'mail',
+              type: 'send_email',
+              subject: 'Здравствуйте',
+              body: 'Мы получили заявку.',
+            },
+          ],
+        },
+      }),
+    })
+    const workflow = (await created.json()) as { id: string }
+    const totals = async () =>
+      Promise.all(
+        ['automation/runs', 'automation/outbox', 'automation/leads', 'tasks'].map(
+          async (path) =>
+            (
+              (await (await ctx.app.request(`${base}/${path}`, { headers: auth() })).json()) as {
+                total: number
+              }
+            ).total,
+        ),
+      )
+    const before = await totals()
+    const preview = await ctx.app.request(`${base}/automation/workflows/${workflow.id}/preview`, {
+      method: 'POST',
+      headers: auth(),
+      body: JSON.stringify({ subject: { email: 'a@example.com' }, confirm: true }),
+    })
+    expect(await preview.json()).toMatchObject({
+      dryRun: true,
+      sideEffects: 'none',
+      steps: [
+        {
+          type: 'send_email',
+          effect: 'unsupported',
+          reason: 'AUTOMATION_EMAIL_TRANSPORT_NOT_CONFIGURED',
+        },
+      ],
+    })
+    expect(await totals()).toEqual(before)
+
+    const lead = await ctx.app.request(`${base}/automation/leads`, {
+      method: 'POST',
+      headers: auth(),
+      body: JSON.stringify({ sourceType: 'manual', sourceName: 'Desk', email: 'mail@example.com' }),
+    })
+    const leadId = ((await lead.json()) as { lead: { id: string } }).lead.id
+    const enrolled = await ctx.app.request(`${base}/automation/workflows/${workflow.id}/enroll`, {
+      method: 'POST',
+      headers: auth(),
+      body: JSON.stringify({ subjectId: leadId, origin: 'user', confirm: false }),
+    })
+    expect(enrolled.status).toBe(201)
+    const runId = ((await enrolled.json()) as { run: { id: string } }).run.id
+    const detail = await ctx.app.request(`${base}/automation/runs/${runId}`, { headers: auth() })
+    expect(await detail.json()).toMatchObject({
+      status: 'failed',
+      failureReason: 'AUTOMATION_EMAIL_TRANSPORT_NOT_CONFIGURED',
+      steps: [{ actionType: 'send_email', status: 'failed' }],
+    })
+    const outbox = (await (
+      await ctx.app.request(`${base}/automation/outbox`, { headers: auth() })
+    ).json()) as { items: Array<{ kind: string; runId: string | null }> }
+    expect(outbox.items.some((item) => item.runId === runId)).toBe(false)
   })
 })
