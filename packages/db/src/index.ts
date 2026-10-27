@@ -17,11 +17,13 @@ import * as serviceSchema from './service-schema'
 import * as notificationSchema from './notification-schema'
 import * as onboardingSchema from './onboarding-schema'
 import * as telegramSchema from './telegram-schema'
+import * as maxSchema from './max-schema'
 
 export * from './schema'
 export * from './sales-schema'
 export * from './auth-schema'
 export * from './telegram-schema'
+export * from './max-schema'
 export * from './onboarding-schema'
 export * from './billing-schema'
 export * from './automation-schema'
@@ -35,6 +37,7 @@ export * from './auth-store'
 export * from './team-store'
 export * from './telegram-store'
 export * from './telegram-delivery-store'
+export * from './max-store'
 export * from './onboarding-store'
 export * from './billing-store'
 export * from './billing-lifecycle-store'
@@ -60,6 +63,7 @@ export const schema = {
   ...salesSchema,
   ...authSchema,
   ...telegramSchema,
+  ...maxSchema,
   ...onboardingSchema,
   ...billingSchema,
   ...notificationSchema,
