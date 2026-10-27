@@ -78,6 +78,8 @@ async function seeded(input: SeedInput = {}) {
     confirm: false,
     correlationId: null,
     resumeAt: null,
+    resumeAttempts: 0,
+    lastResumeError: null,
     startedAt: NOW,
     finishedAt: NOW,
   })
@@ -224,7 +226,10 @@ describe('automation email delivery', () => {
     const outbox = await repository.getOutbox('ws_1', 'out_1')
     expect(outbox).toBeTruthy()
     if (!outbox) return
-    await repository.updateOutbox({ ...outbox, payload: '{"subject":"tampered","delivered":false}' })
+    await repository.updateOutbox({
+      ...outbox,
+      payload: '{"subject":"tampered","delivered":false}',
+    })
     const mail = vi.fn(async () => ({ acceptanceId: 'must-not-send' }))
     await runAutomationEmailSweep({
       repository,

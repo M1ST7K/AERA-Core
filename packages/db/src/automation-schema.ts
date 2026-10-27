@@ -245,12 +245,17 @@ export const automationRuns = pgTable(
     confirm: boolean('confirm').notNull(),
     correlationId: text('correlation_id'),
     resumeAt: tstz('resume_at'),
+    resumeAttempts: integer('resume_attempts').notNull().default(0),
+    lastResumeError: text('last_resume_error'),
     startedAt: tstz('started_at').notNull(),
     finishedAt: tstz('finished_at'),
   },
   (table) => [
     index('automation_runs_workspace_idx').on(table.workspaceId, table.startedAt),
     index('automation_runs_waiting_idx').on(table.workspaceId, table.status, table.resumeAt),
+    index('automation_runs_due_idx')
+      .on(table.resumeAt)
+      .where(sql`${table.status} = 'waiting'`),
     check(
       'automation_runs_status_check',
       sql`${table.status} in ('waiting', 'succeeded', 'failed')`,

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { and, asc, count, desc, eq, lte, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, lte, notInArray, or, sql, type SQL } from 'drizzle-orm'
 import type { AnyPgTable } from 'drizzle-orm/pg-core'
 import {
   commitWork,
@@ -135,6 +135,9 @@ export type RunRow = {
   confirm: boolean
   correlationId: string | null
   resumeAt: string | null
+  /** Unattended resumes that threw; bounded by the scheduler before the run fails. */
+  resumeAttempts: number
+  lastResumeError: string | null
   startedAt: string
   finishedAt: string | null
 }
@@ -206,6 +209,13 @@ function orderBy<T>(
 
 export interface AutomationRepository {
   lock<T>(workspaceId: string, fn: () => Promise<T>): Promise<T>
+  /** Runs `fn` under the workspace lock only if nobody holds it; never waits. */
+  tryLock<T>(
+    workspaceId: string,
+    fn: () => Promise<T>,
+  ): Promise<{ acquired: true; value: T } | { acquired: false }>
+  /** Workspaces with a due waiting run of an enabled workflow and enabled automation. */
+  listDueWorkspaces(now: string, limit: number, exclude: readonly string[]): Promise<string[]>
   readSettings(workspaceId: string): Promise<AutomationSettingsRow | null>
   writeSettings(row: AutomationSettingsRow): Promise<void>
   insertForm(row: FormRow): Promise<void>
@@ -325,6 +335,7 @@ export class MemoryAutomationRepository implements AutomationRepository {
   constructor(private readonly options: MemoryAutomationOptions = {}) {}
 
   private readonly tails = new Map<string, Promise<unknown>>()
+  private readonly held = new Map<string, number>()
   private readonly settings = new Map<string, AutomationSettingsRow>()
   private readonly forms: FormRow[] = []
   private readonly submissions: SubmissionRow[] = []
@@ -346,16 +357,41 @@ export class MemoryAutomationRepository implements AutomationRepository {
   private readonly idempotency: IdempotencyRow[] = []
 
   async lock<T>(workspaceId: string, fn: () => Promise<T>): Promise<T> {
+    this.held.set(workspaceId, (this.held.get(workspaceId) ?? 0) + 1)
     const previous = this.tails.get(workspaceId) ?? Promise.resolve()
     const run = previous.then(fn, fn)
-    this.tails.set(
-      workspaceId,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
     )
+    this.tails.set(workspaceId, settled)
+    void settled.then(() => {
+      const left = (this.held.get(workspaceId) ?? 1) - 1
+      if (left > 0) this.held.set(workspaceId, left)
+      else this.held.delete(workspaceId)
+    })
     return run
+  }
+  async tryLock<T>(workspaceId: string, fn: () => Promise<T>) {
+    if (this.held.has(workspaceId)) return { acquired: false as const }
+    return { acquired: true as const, value: await this.lock(workspaceId, fn) }
+  }
+  async listDueWorkspaces(now: string, limit: number, exclude: readonly string[]) {
+    const first = new Map<string, string>()
+    for (const run of this.runs) {
+      if (run.status !== 'waiting' || exclude.includes(run.workspaceId)) continue
+      if (run.resumeAt !== null && run.resumeAt > now) continue
+      if (!this.settings.get(run.workspaceId)?.enabled) continue
+      const workflow = this.workflows.find((item) => item.id === run.workflowId)
+      if (!workflow?.enabled) continue
+      const at = run.resumeAt ?? ''
+      const seen = first.get(run.workspaceId)
+      if (seen === undefined || at < seen) first.set(run.workspaceId, at)
+    }
+    return [...first.entries()]
+      .sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]))
+      .slice(0, limit)
+      .map(([workspaceId]) => workspaceId)
   }
 
   async readSettings(workspaceId: string) {
@@ -602,7 +638,8 @@ export class MemoryAutomationRepository implements AutomationRepository {
         (item) =>
           item.workspaceId === workspaceId &&
           item.status === 'waiting' &&
-          (item.resumeAt === null || item.resumeAt <= now),
+          (item.resumeAt === null || item.resumeAt <= now) &&
+          this.workflows.some((workflow) => workflow.id === item.workflowId && workflow.enabled),
       ),
       'asc',
       (item) => item.resumeAt ?? '',
@@ -699,6 +736,54 @@ export class DrizzleAutomationRepository implements AutomationRepository {
       await transaction.execute(sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`)
       return this.tx.run(transaction as unknown as AeraDatabase, fn)
     })
+  }
+  async tryLock<T>(workspaceId: string, fn: () => Promise<T>) {
+    return this.db.transaction(async (transaction) => {
+      const result = await transaction.execute(
+        sql`select pg_try_advisory_xact_lock(hashtext(${workspaceId})) as locked`,
+      )
+      const rows = (
+        Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])
+      ) as Array<{ locked: boolean }>
+      if (rows[0]?.locked !== true) return { acquired: false as const }
+      return {
+        acquired: true as const,
+        value: await this.tx.run(transaction as unknown as AeraDatabase, fn),
+      }
+    })
+  }
+  async listDueWorkspaces(now: string, limit: number, exclude: readonly string[]) {
+    const rows = await this.orm()
+      .select({ workspaceId: automationRuns.workspaceId })
+      .from(automationRuns)
+      .innerJoin(
+        automationWorkflows,
+        and(
+          eq(automationWorkflows.id, automationRuns.workflowId),
+          eq(automationWorkflows.enabled, true),
+        ),
+      )
+      .innerJoin(
+        automationSettings,
+        and(
+          eq(automationSettings.workspaceId, automationRuns.workspaceId),
+          eq(automationSettings.enabled, true),
+        ),
+      )
+      .where(
+        and(
+          eq(automationRuns.status, 'waiting'),
+          or(lte(automationRuns.resumeAt, now), sql`${automationRuns.resumeAt} is null`),
+          exclude.length > 0 ? notInArray(automationRuns.workspaceId, [...exclude]) : undefined,
+        ),
+      )
+      .groupBy(automationRuns.workspaceId)
+      .orderBy(
+        sql`min(${automationRuns.resumeAt}) asc nulls first`,
+        asc(automationRuns.workspaceId),
+      )
+      .limit(limit)
+    return rows.map((row) => row.workspaceId)
   }
 
   async readSettings(workspaceId: string) {
@@ -1090,6 +1175,13 @@ export class DrizzleAutomationRepository implements AutomationRepository {
     const rows = await this.orm()
       .select()
       .from(automationRuns)
+      .innerJoin(
+        automationWorkflows,
+        and(
+          eq(automationWorkflows.id, automationRuns.workflowId),
+          eq(automationWorkflows.enabled, true),
+        ),
+      )
       .where(
         and(
           eq(automationRuns.workspaceId, workspaceId),
@@ -1099,7 +1191,7 @@ export class DrizzleAutomationRepository implements AutomationRepository {
       )
       .orderBy(asc(automationRuns.resumeAt), asc(automationRuns.id))
       .limit(limit)
-    return rows.map((row) => this.run(row))
+    return rows.map((row) => this.run(row.automation_runs))
   }
   async insertStep(row: StepRow) {
     await this.orm().insert(automationRunSteps).values(row)

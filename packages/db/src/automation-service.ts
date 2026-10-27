@@ -90,6 +90,25 @@ export const AUTOMATION_ACTOR = 'system:automation'
 /** Marks tasks copied from the retired automation_tasks table by migration 0044. */
 export const LEGACY_TASK_LINK = 'legacy_automation_task'
 
+export const RESUME_MAX_ATTEMPTS = 5
+export const RESUME_BACKOFF_MS = 60_000
+
+export type UnattendedResume = {
+  workspaceId: string
+  /** Another replica holds the workspace; nothing was touched. */
+  busy: boolean
+  resumed: Array<Record<string, unknown>>
+  failed: Array<{
+    runId: string
+    status: string
+    attempts: number
+    error: string
+    nextResumeAt: string | null
+  }>
+  refused: string[]
+  audits: AutomationAudit[]
+}
+
 export type AutomationServiceOptions = {
   /** Task owners must be active members; anyone else leaves the task unassigned. */
   isActiveMember?: (workspaceId: string, userId: string) => Promise<boolean>
@@ -543,6 +562,8 @@ export class AutomationService {
       confirm: input.confirm,
       correlationId: input.correlationId ?? null,
       resumeAt: plan.outsideWindow ? plan.resumeAt : null,
+      resumeAttempts: 0,
+      lastResumeError: null,
       startedAt: at,
       finishedAt: null,
     }
@@ -945,6 +966,8 @@ export class AutomationService {
       confirm: run.confirm,
       correlationId: run.correlationId,
       resumeAt: run.resumeAt,
+      resumeAttempts: run.resumeAttempts,
+      lastResumeError: run.lastResumeError,
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
     }
@@ -1021,6 +1044,143 @@ export class AutomationService {
           audit('run_recorded', 'run', run.id, { status: run.status, resumed: true }),
         ),
         replayed: false,
+      }
+    })
+  }
+
+  /** Workspaces the unattended scheduler should visit, oldest due run first. */
+  async dueWorkspaces(limit: number, exclude: readonly string[] = []) {
+    return this.repo.listDueWorkspaces(this.at(), limit, exclude)
+  }
+
+  /**
+   * Unattended resume for one workspace. Each run executes in its own transaction under a
+   * non-blocking workspace lock: when another replica holds it, this pass leaves the workspace
+   * alone. A run whose execution throws is rolled back, retried with backoff and failed after
+   * `RESUME_MAX_ATTEMPTS`, so one poison run cannot stall the queue.
+   */
+  async resumeDueUnattended(workspaceId: string, limit: number): Promise<UnattendedResume> {
+    const report: UnattendedResume = {
+      workspaceId,
+      busy: false,
+      resumed: [],
+      failed: [],
+      refused: [],
+      audits: [],
+    }
+    const settings = await this.repo.readSettings(workspaceId)
+    if (!settings?.enabled) return report
+    const due = await this.repo.listDueRuns(workspaceId, this.at(), limit)
+    for (const candidate of due) {
+      let outcome: Awaited<ReturnType<AutomationService['resumeOne']>> | 'busy'
+      try {
+        const locked = await this.repo.tryLock(workspaceId, () =>
+          this.resumeOne(workspaceId, candidate.id),
+        )
+        outcome = locked.acquired ? locked.value : 'busy'
+      } catch (error) {
+        const failure = await this.recordResumeFailure(workspaceId, candidate.id, error)
+        if (failure) {
+          report.failed.push(failure)
+          report.audits.push(
+            audit('run_recorded', 'run', failure.runId, {
+              status: failure.status,
+              resumed: true,
+              failureReason: failure.error,
+              resumeAttempts: failure.attempts,
+            }),
+          )
+        }
+        continue
+      }
+      if (outcome === 'busy') {
+        report.busy = true
+        break
+      }
+      if (!outcome) continue
+      if (outcome.refused) {
+        report.refused.push(outcome.run.id)
+        report.audits.push(
+          audit('automation_origin_refused', 'run', outcome.run.id, {
+            origin: outcome.run.origin,
+            subjectId: outcome.run.subjectId,
+          }),
+        )
+        continue
+      }
+      report.resumed.push(this.runDto(outcome.run))
+      report.audits.push(
+        audit('run_recorded', 'run', outcome.run.id, {
+          status: outcome.run.status,
+          resumed: true,
+          unattended: true,
+        }),
+      )
+    }
+    return report
+  }
+
+  private async resumeOne(
+    workspaceId: string,
+    runId: string,
+  ): Promise<{ run: RunRow; refused: boolean } | null> {
+    const at = this.at()
+    const run = await this.repo.getRun(workspaceId, runId)
+    if (!run || run.status !== 'waiting' || (run.resumeAt !== null && run.resumeAt > at))
+      return null
+    const settings = await this.repo.readSettings(run.workspaceId)
+    if (!settings?.enabled) return null
+    const workflow = await this.repo.getWorkflow(run.workspaceId, run.workflowId)
+    if (!workflow?.enabled) return null
+    if (run.origin === 'ai') {
+      const refused: RunRow = {
+        ...run,
+        status: 'failed',
+        failureReason: 'UNATTENDED_ORIGIN_REFUSED',
+        resumeAt: null,
+        finishedAt: at,
+      }
+      await this.repo.updateRun(refused)
+      return { run: refused, refused: true }
+    }
+    return { run: await this.execute(run, workflow.definition, at), refused: false }
+  }
+
+  private async recordResumeFailure(workspaceId: string, runId: string, error: unknown) {
+    const message = (error instanceof Error ? error.message : 'unknown error')
+      .replace(/[\r\n\0]/g, ' ')
+      .slice(0, 300)
+    return this.repo.lock(workspaceId, async () => {
+      const run = await this.repo.getRun(workspaceId, runId)
+      if (!run || run.status !== 'waiting') return null
+      const at = this.at()
+      const attempts = run.resumeAttempts + 1
+      const exhausted = attempts >= RESUME_MAX_ATTEMPTS
+      const next: RunRow = exhausted
+        ? {
+            ...run,
+            status: 'failed',
+            failureReason: 'RESUME_RETRY_EXHAUSTED',
+            resumeAttempts: attempts,
+            lastResumeError: message,
+            resumeAt: null,
+            finishedAt: at,
+          }
+        : {
+            ...run,
+            resumeAttempts: attempts,
+            lastResumeError: message,
+            resumeAt: new Date(
+              Date.parse(at) + RESUME_BACKOFF_MS * 2 ** (attempts - 1),
+            ).toISOString(),
+          }
+      await this.repo.updateRun(next)
+      return {
+        runId,
+        status: next.status,
+        attempts,
+        error: exhausted ? 'RESUME_RETRY_EXHAUSTED' : 'RESUME_FAILED',
+        nextResumeAt: next.resumeAt,
       }
     })
   }

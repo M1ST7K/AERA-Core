@@ -69,8 +69,13 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
-import { registerAutomationRoutes } from './automation'
+import {
+  AUTOMATION_SCHEDULER_ACTOR,
+  registerAutomationRoutes,
+  writeAutomationAudits,
+} from './automation'
 import { startAutomationEmailScheduler } from './automation-email-delivery'
+import { startAutomationResumeScheduler } from './automation-scheduler'
 import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
@@ -590,19 +595,41 @@ export async function bootstrapProductionApi(
     now,
   )
   registerNotificationRoutes(app, { auth, center: notifications, now })
+  const automationService = new AutomationService(
+    automationRepo,
+    now,
+    () => `auto_${randomUUID()}`,
+    () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
+    options.webhookTransport ?? createHttpsWebhookTransport(),
+    { isActiveMember: activeMember(runtime.store) },
+  )
   registerAutomationRoutes(app, {
     auth,
     store: runtime.store,
     now,
     isFrozen,
-    service: new AutomationService(
-      automationRepo,
-      now,
-      () => `auto_${randomUUID()}`,
-      () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
-      options.webhookTransport ?? createHttpsWebhookTransport(),
-      { isActiveMember: activeMember(runtime.store) },
-    ),
+    service: automationService,
+  })
+  const automationResume = startAutomationResumeScheduler({
+    service: automationService,
+    isFrozen,
+    isWorkspaceActive: async (workspaceId) => {
+      try {
+        const workspace = await (await runtime.store.forWorkspace(workspaceId)).getWorkspace()
+        return (workspace.status ?? 'active') === 'active'
+      } catch {
+        return false
+      }
+    },
+    writeAudits: (workspaceId, audits) =>
+      writeAutomationAudits(
+        runtime.store,
+        workspaceId,
+        AUTOMATION_SCHEDULER_ACTOR,
+        audits,
+        now().toISOString(),
+      ),
+    now,
   })
   const stopAutomationEmail =
     salesMail && config.email
@@ -718,6 +745,7 @@ export async function bootstrapProductionApi(
       stopTelegramNotifications?.()
       stopAutomationEmail?.()
       stopAppNotifications()
+      await automationResume.stop()
       await pg.close()
     },
   }
