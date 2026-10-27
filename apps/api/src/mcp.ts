@@ -106,12 +106,12 @@ function complete(id: JsonRpcId, result: Record<string, unknown>) {
   }
 }
 
-function textResult(id: JsonRpcId, value: unknown) {
+function textResult(id: JsonRpcId, value: unknown, isError = false) {
   const structuredContent = value === undefined ? null : value
   return complete(id, {
     content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
     structuredContent,
-    isError: false,
+    isError,
   })
 }
 
@@ -254,8 +254,10 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     if (!tool || !scope) return c.json(rpcError(id, -32602, 'Unknown tool'), 400)
     if (c.req.header('mcp-name') !== name)
       return c.json(rpcError(id, -32600, 'Mcp-Name header mismatch'), 400)
-    if (!key.scopes.includes(scope))
+    if (!key.scopes.includes(scope)) {
+      await audit(repo, key, name, scope, 'error')
       return c.json(rpcError(id, -32004, 'Insufficient scope'), 403)
+    }
 
     let args: Record<string, unknown>
     try {
@@ -317,8 +319,9 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           aiRequests: deps.aiRequests,
           actorId: `api-key:${key.id}`,
         })
-        await audit(repo, key, name, scope, result.state === 'answered' ? 'ok' : 'error')
-        return c.json(textResult(id, result))
+        const answered = result.state === 'answered'
+        await audit(repo, key, name, scope, answered ? 'ok' : 'error')
+        return c.json(textResult(id, result, !answered))
       }
 
       return c.json(rpcError(id, -32601, 'Method not found'), 404)
