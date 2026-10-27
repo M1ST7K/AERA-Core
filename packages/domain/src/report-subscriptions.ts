@@ -226,6 +226,87 @@ export function nextReportSlot(schedule: ReportSchedule, after: Date): Date {
   throw new Error('REPORT_SCHEDULE_UNREACHABLE')
 }
 
+/** The closest scheduled slot strictly before `before`. */
+export function previousReportSlot(schedule: ReportSchedule, before: Date): Date {
+  const [hour, minute] = schedule.localTime.split(':').map(Number) as [number, number]
+  const start = zonedLocalParts(before.getTime(), schedule.timezone)
+  const cursor = new Date(Date.UTC(start.year, start.month - 1, start.day))
+  for (let i = 0; i < 64; i += 1) {
+    const year = cursor.getUTCFullYear()
+    const month = cursor.getUTCMonth() + 1
+    const day = cursor.getUTCDate()
+    if (scheduledOn(schedule, year, month, day)) {
+      const slot = zonedTimeToUtc({ year, month, day, hour, minute }, schedule.timezone)
+      if (slot < before.getTime()) return new Date(slot)
+    }
+    cursor.setUTCDate(cursor.getUTCDate() - 1)
+  }
+  throw new Error('REPORT_SCHEDULE_UNREACHABLE')
+}
+
+/** Shift a report boundary by local calendar days while preserving its local wall-clock time. */
+export function shiftReportLocalDays(at: Date, timeZone: string, days: number): Date {
+  const local = zonedLocalParts(at.getTime(), timeZone)
+  const cursor = new Date(Date.UTC(local.year, local.month - 1, local.day + days))
+  return new Date(
+    zonedTimeToUtc(
+      {
+        year: cursor.getUTCFullYear(),
+        month: cursor.getUTCMonth() + 1,
+        day: cursor.getUTCDate(),
+        hour: local.hour,
+        minute: local.minute,
+      },
+      timeZone,
+    ),
+  )
+}
+
+function localDayOrdinal(at: Date, timeZone: string): number {
+  const local = zonedLocalParts(at.getTime(), timeZone)
+  return Math.floor(Date.UTC(local.year, local.month - 1, local.day) / 86_400_000)
+}
+
+export type ReportAnalysisWindow = {
+  period: { from: string; to: string }
+  comparison: { from: string; to: string }
+}
+
+/**
+ * Calendar-correct analytics windows for a scheduled report. With an explicit saved-slice period,
+ * N means N local calendar days. Without one, the report covers the interval between adjacent
+ * scheduled slots, so a monthly report is a real scheduled month and DST days may be 23/25 hours.
+ * The workspace history entitlement caps either form without reverting to fixed 24-hour math.
+ */
+export function reportAnalysisWindow(
+  schedule: ReportSchedule,
+  slot: Date,
+  explicitPeriodDays: number | null,
+  historyDays: number,
+): ReportAnalysisWindow {
+  const allowedDays = Math.max(1, Math.floor(historyDays))
+  const fixedLocalDays = (days: number): ReportAnalysisWindow => {
+    const count = Math.max(1, Math.min(Math.floor(days), allowedDays))
+    const from = shiftReportLocalDays(slot, schedule.timezone, -count)
+    const comparisonFrom = shiftReportLocalDays(from, schedule.timezone, -count)
+    return {
+      period: { from: from.toISOString(), to: slot.toISOString() },
+      comparison: { from: comparisonFrom.toISOString(), to: from.toISOString() },
+    }
+  }
+
+  if (explicitPeriodDays !== null) return fixedLocalDays(explicitPeriodDays)
+
+  const from = previousReportSlot(schedule, slot)
+  const scheduledDays = localDayOrdinal(slot, schedule.timezone) - localDayOrdinal(from, schedule.timezone)
+  if (scheduledDays > allowedDays) return fixedLocalDays(allowedDays)
+  const comparisonFrom = previousReportSlot(schedule, from)
+  return {
+    period: { from: from.toISOString(), to: slot.toISOString() },
+    comparison: { from: comparisonFrom.toISOString(), to: from.toISOString() },
+  }
+}
+
 /** The latest slot at or before `now`, starting from a due `from` slot; older slots are skipped. */
 export function latestDueSlot(schedule: ReportSchedule, from: Date, now: Date): Date {
   let slot = from
