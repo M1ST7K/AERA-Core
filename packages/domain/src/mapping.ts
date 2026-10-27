@@ -31,30 +31,18 @@ export type RequiredFieldRule = {
   fields: string[]
 }
 
-/** A dot path into a provider record, e.g. `totals.amount` or `lines[0].sku`. */
 export type FieldPath = string
-
-/** `micro` is millionths of the major unit (some ad platforms report cost so). */
 export type MoneyUnit = 'major' | 'minor' | 'micro'
 
-/**
- * Deterministic field rules: every value is read from an explicit path. There are no
- * expressions, scripts or computed fields.
- */
 export type EntityFieldMap = {
   amount?: { path: FieldPath; unit: MoneyUnit }
   currency?: { path: FieldPath } | { fixed: string }
   status?: { path: FieldPath }
   label?: { path: FieldPath }
-  /** Same-connection relationships; `target` is the provider entity type of the referenced record. */
   relations?: Partial<Record<'customer' | 'lead' | 'outcome', { path: FieldPath; target: string }>>
-  /** Payments only: which records are provider-confirmed money movements. */
   confirmed?: { always: true } | { path: FieldPath; values: string[] }
-  /** Payments only: values that mark a refund instead of an incoming payment. */
   refund?: { path: FieldPath; values: string[] }
-  /** Values pointing into another connection, resolved by workspace link rules. */
   crossReferences?: Array<{ field: string; path: FieldPath }>
-  /** Marketing/analytics reporting fields. */
   eventType?: { path: FieldPath }
   eventCount?: { path: FieldPath }
   campaignId?: { path: FieldPath } | { fixed: string }
@@ -73,7 +61,6 @@ export type EntityFieldMap = {
   transactions?: { path: FieldPath }
   conversions?: { path: FieldPath }
   conversionValue?: { path: FieldPath; unit: MoneyUnit }
-  /** UTM/acquisition values associated with the reporting row. */
   utm?: Partial<
     Record<
       'source' | 'medium' | 'campaign' | 'content' | 'term',
@@ -82,7 +69,6 @@ export type EntityFieldMap = {
   >
 }
 
-/** Canonical states a native status of each type may be mapped to. */
 export const MAPPABLE_STATES: Partial<Record<CanonicalType, readonly OutcomeState[]>> = {
   lead: ['created', 'qualified', 'committed', 'completed', 'cancelled', 'lost'],
   opportunity: ['created', 'qualified', 'committed', 'completed', 'cancelled', 'lost'],
@@ -94,12 +80,23 @@ export type StatusResolution =
   | { kind: 'mapped'; state: OutcomeState; mappingVersion: number }
   | { kind: 'unmapped'; state: 'unknown'; nativeStatus: string; mappingVersion: number | null }
 
+const BITRIX_PIPELINE_STATUS = /^C[1-9]\d{0,9}:([A-Za-z0-9_]{1,64})$/
+
+/**
+ * The exact provider status is always preferred. Bitrix24 is the one explicit compatibility
+ * exception: non-default deal pipelines expose `C<pipeline>:<STATUS>`, while the preset mapping is
+ * intentionally keyed by `<STATUS>`. Keeping the native value intact preserves pipeline identity
+ * for funnel analytics without changing the semantic mapping chosen in B1.
+ */
 export function resolveStatus(
   profile: MappingProfile | undefined,
   type: CanonicalType,
   nativeStatus: string,
 ): StatusResolution {
-  const state = profile?.statusMaps[type]?.[nativeStatus]
+  const map = profile?.statusMaps[type]
+  const exact = map?.[nativeStatus]
+  const suffix = BITRIX_PIPELINE_STATUS.exec(nativeStatus)?.[1]
+  const state = exact ?? (suffix ? map?.[suffix] : undefined)
   if (profile && state) return { kind: 'mapped', state, mappingVersion: profile.version }
   return {
     kind: 'unmapped',
