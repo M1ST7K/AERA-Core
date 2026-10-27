@@ -1,5 +1,4 @@
 import type { AuthService } from '@aera/auth'
-import type { CrmFunnelDto } from '@aera/contracts/crm-funnel'
 import {
   CRM_SORT_KEYS,
   type AccessPolicyStore,
@@ -21,7 +20,6 @@ import {
   type WorkspaceRole,
 } from '@aera/domain'
 import type { Context, Hono } from 'hono'
-import { buildCrmFunnel } from './crm-funnel'
 import { CrmService } from './crm-service'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import { loadAccessActor } from './record-access'
@@ -163,26 +161,6 @@ export function registerCrmRoutes(app: Hono<Env>, deps: CrmRouteDeps): CrmServic
   }
 
   const base = '/workspaces/:workspaceId/crm'
-
-  app.get('/workspaces/:workspaceId/analytics/crm-funnel', async (c) => {
-    const { workspaceId } = await access(c, 'analytics.read')
-    const pipelineId = c.req.query('pipelineId')?.trim() || undefined
-    if (pipelineId && !/^[A-Za-z0-9_-]{1,128}$/.test(pipelineId))
-      throw invalid({ pipelineId: 'INVALID' })
-    const rawDays = c.req.query('days')
-    const days = rawDays === undefined ? 30 : Number(rawDays)
-    if (!Number.isInteger(days) || days < 1 || days > 365) throw invalid({ days: 'INVALID' })
-    const workspace = await (await deps.store.forWorkspace(workspaceId)).getWorkspace()
-    const result = await buildCrmFunnel(deps.crm, workspaceId, {
-      now: deps.now?.() ?? new Date(),
-      days,
-      baseCurrency: workspace.baseCurrency,
-      ...(pipelineId ? { pipelineId } : {}),
-    })
-    if (pipelineId && result.pipelineId !== pipelineId)
-      throw new HttpError(404, 'CRM_PIPELINE_NOT_FOUND', 'errors.notFound')
-    return c.json<CrmFunnelDto>(result)
-  })
 
   // --- Settings: pipelines, stages, properties, tags, owners --------------------------------
 
