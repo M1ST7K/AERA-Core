@@ -306,6 +306,25 @@ describe('automation API', () => {
       ]),
     )
 
+    const patched = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/tasks/${canonical.items[0]!.id}`,
+      {
+        method: 'PATCH',
+        headers: { ...auth(), 'idempotency-key': 'patch-provenance-0001' },
+        body: JSON.stringify({ version: 1, title: 'Call the lead today', associations: [] }),
+      },
+    )
+    expect(patched.status).toBe(200)
+    const afterPatch = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/tasks/${canonical.items[0]!.id}`,
+      { headers: auth() },
+    )
+    expect(
+      ((await afterPatch.json()) as { associations: Array<{ entityType: string }> }).associations
+        .map((link) => link.entityType)
+        .sort(),
+    ).toEqual(['lead', 'workflow', 'workflow_run'])
+
     const detail = await ctx.app.request(
       `/v1/workspaces/${DEMO_WORKSPACE_ID}/automation/runs/${runList.items[0]!.id}`,
       {
