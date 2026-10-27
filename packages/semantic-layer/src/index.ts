@@ -202,8 +202,6 @@ export async function analyzeWorkspace(
     repo.listLinkRules(),
     repo.listDataQualityIssues(),
   ])
-  // A deleted (disconnected) source is gone for the user: neither it nor the data it brought in
-  // may show up in numbers, insights or data-quality checks.
   const removed = new Set(
     allConnections.filter((c) => c.health.status === 'disconnected').map((c) => c.id),
   )
@@ -282,7 +280,6 @@ export async function analyzeWorkspace(
   }
 }
 
-/** A filter that cannot be answered must not surface zeros or the unfiltered company totals. */
 function concealAnalysis(analysis: Analysis): Analysis {
   const metrics = { ...analysis.metrics }
   for (const key of Object.keys(metrics) as MetricKey[]) {
@@ -399,12 +396,6 @@ function stageKey(connectionId: string, pipelineId: string, stageId: string) {
   return `${connectionId}\u0000${pipelineId}\u0000${stageId}`
 }
 
-/**
- * Provider-agnostic CRM funnel projection. It reads only canonical records plus non-secret
- * connection metadata. Stage durations come only from persisted transition evidence. Until a
- * connector imports provider-native history, AERA reports `historyMode=observed` and never
- * invents entered/exited timestamps before the first observation.
- */
 export async function crmFunnelWorkspace(
   repo: WorkspaceRepository,
   options: { now: Date },
@@ -472,6 +463,14 @@ export async function crmFunnelWorkspace(
   const reachedByStage = new Map<string, Set<string>>()
   const durationsByStage = new Map<string, number[]>()
   const channelsByPipeline = new Map<string, Map<string, CanonicalRecord[]>>()
+  const reachedSet = (key: string) => {
+    let set = reachedByStage.get(key)
+    if (!set) {
+      set = new Set<string>()
+      reachedByStage.set(key, set)
+    }
+    return set
+  }
   for (const record of records) {
     const current = record.attributes.funnelStage!
     const currentKey = stageKey(record.connectionId, current.pipelineId, current.stageId)
@@ -481,12 +480,11 @@ export async function crmFunnelWorkspace(
     for (const item of history) {
       const key = stageKey(record.connectionId, item.pipelineId, item.stageId)
       if (!seen.has(key)) {
-        ;(reachedByStage.get(key) ?? reachedByStage.set(key, new Set()).get(key)!).add(record.id)
+        reachedSet(key).add(record.id)
         seen.add(key)
       }
     }
-    if (!seen.has(currentKey))
-      ;(reachedByStage.get(currentKey) ?? reachedByStage.set(currentKey, new Set()).get(currentKey)!).add(record.id)
+    if (!seen.has(currentKey)) reachedSet(currentKey).add(record.id)
     for (let index = 0; index + 1 < history.length; index += 1) {
       const from = history[index]!
       const to = history[index + 1]!
