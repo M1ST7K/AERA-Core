@@ -863,6 +863,8 @@ export type DeliveryCapabilities = { email: boolean }
 
 export const EMAIL_TRANSPORT_NOT_CONFIGURED = 'AUTOMATION_EMAIL_TRANSPORT_NOT_CONFIGURED'
 export const EMAIL_RECIPIENT_MISSING = 'AUTOMATION_EMAIL_RECIPIENT_MISSING'
+/** No canonical delivery channel, verified recipient and transport exist for `send_message`. */
+export const MESSAGE_CHANNEL_UNAVAILABLE = 'MESSAGE_CHANNEL_UNAVAILABLE'
 
 /** Null when `send_email` can be queued for delivery, otherwise the reason the step fails. */
 export function emailBlocker(
@@ -891,7 +893,7 @@ function effectFor(
       : { effect: 'outbox_pending', reason: null }
   }
   if (action.type === 'send_message')
-    return { effect: 'outbox_pending', reason: 'MAILBOX_TRANSPORT_ABSENT' }
+    return { effect: 'unsupported', reason: MESSAGE_CHANNEL_UNAVAILABLE }
   return { effect: 'execute', reason: null }
 }
 

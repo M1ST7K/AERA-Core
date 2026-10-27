@@ -228,6 +228,10 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     })
   }
 
+  app.get('/workspaces/:workspaceId/automation/action-schema', async (c) => {
+    await access(c, 'workspace.read')
+    return c.json(deps.service.actionSchema())
+  })
   app.get('/workspaces/:workspaceId/automation/workflows', (c) =>
     run(c, 'workspace.read', () => {
       const sort = c.req.query('sort') === 'name' ? 'name' : 'createdAt'

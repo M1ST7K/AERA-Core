@@ -17,6 +17,8 @@ import {
   LEAD_STATUSES,
   delayResumeAt,
   EMAIL_TRANSPORT_NOT_CONFIGURED,
+  MESSAGE_CHANNEL_UNAVAILABLE,
+  automationSchema,
   emailBlocker,
   findAction,
   isDestructive,
@@ -434,6 +436,11 @@ export class AutomationService {
     return { workspaceId, status: 200, body: { ...page, items }, audits: [], replayed: false }
   }
 
+  /** Editor contract: fields, confirmation, support and requirements of every action. */
+  actionSchema() {
+    return automationSchema(this.delivery())
+  }
+
   async preview(workspaceId: string, workflowId: string, subject: Subject, confirm: boolean) {
     await this.enabled(workspaceId)
     const workflow = await this.repo.getWorkflow(workspaceId, workflowId)
@@ -682,8 +689,10 @@ export class AutomationService {
       const blocker = emailBlocker(this.delivery(), lead?.email ?? null)
       if (blocker) return this.fail(run, started, blocker, at)
     }
-    if (action.type === 'send_email' || action.type === 'send_message') {
-      await this.queueMessage(run, started, action, at)
+    if (action.type === 'send_message')
+      return this.fail(run, started, MESSAGE_CHANNEL_UNAVAILABLE, at)
+    if (action.type === 'send_email') {
+      await this.queueEmail(run, started, action, at)
       return { run, stop: false }
     }
     if (action.type === 'webhook') return this.deliverWebhook(run, started, action, at)
@@ -796,30 +805,24 @@ export class AutomationService {
     return null
   }
 
-  private async queueMessage(
+  private async queueEmail(
     run: RunRow,
     step: StepRow,
-    action: Extract<WorkflowAction, { type: 'send_email' | 'send_message' }>,
+    action: Extract<WorkflowAction, { type: 'send_email' }>,
     at: string,
   ) {
-    const payload = JSON.stringify(
-      action.type === 'send_email'
-        ? { subject: action.subject, delivered: false }
-        : { body: action.body, delivered: false },
-    )
+    const payload = JSON.stringify({ subject: action.subject, delivered: false })
+    const id = this.ids()
     await this.repo.insertOutbox({
-      id: this.ids(),
+      id,
       workspaceId: run.workspaceId,
-      kind: action.type === 'send_email' ? 'email' : 'message',
+      kind: 'email',
       status: 'pending',
-      target: action.type === 'send_email' ? action.subject : 'message',
+      target: action.subject,
       bodyHash: hash(payload),
       payload,
       signed: false,
-      attempts:
-        action.type === 'send_email'
-          ? []
-          : [{ at, outcome: 'not_sent', statusCode: null, error: 'MAILBOX_TRANSPORT_ABSENT' }],
+      attempts: [],
       runId: run.id,
       stepId: step.id,
       createdAt: at,
@@ -828,7 +831,8 @@ export class AutomationService {
     await this.repo.updateStep({
       ...step,
       status: 'outbox_pending',
-      failureReason: action.type === 'send_email' ? null : 'MAILBOX_TRANSPORT_ABSENT',
+      failureReason: null,
+      outputRef: `outbox:${id}`,
       finishedAt: at,
     })
   }
@@ -1927,7 +1931,7 @@ export class AutomationService {
   }
 
   private outboxRetryBlocker(item: OutboxRow): string | null {
-    if (item.kind === 'message') return 'MESSAGE_CHANNEL_UNAVAILABLE'
+    if (item.kind === 'message') return MESSAGE_CHANNEL_UNAVAILABLE
     if (item.kind === 'email') {
       if (item.status !== 'failed') return 'OUTBOX_NOT_RETRYABLE'
       return this.delivery().email ? null : EMAIL_TRANSPORT_NOT_CONFIGURED
