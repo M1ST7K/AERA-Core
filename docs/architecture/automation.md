@@ -45,6 +45,8 @@ and a restarted or redeployed process picks up every run the previous one schedu
 - Every 30 s (first pass 2 s after start) the scheduler asks for at most 50 workspaces with a due
   run of an enabled workflow and enabled automation settings (partial index
   `automation_runs_due_idx`), oldest due run first.
+- Runs of a disabled workflow are not due for the scheduler or for `POST /automation/resume`;
+  they stay `waiting` and continue once the workflow is enabled again.
 - Inactive and frozen workspaces are skipped and not re-checked for 5 minutes; their runs stay
   `waiting` and resume once the workspace is active again. A workspace that throws is logged and
   does not stop the pass.

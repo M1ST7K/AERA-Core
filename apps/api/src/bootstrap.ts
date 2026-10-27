@@ -614,12 +614,8 @@ export async function bootstrapProductionApi(
     service: automationService,
     isFrozen,
     isWorkspaceActive: async (workspaceId) => {
-      try {
-        const workspace = await (await runtime.store.forWorkspace(workspaceId)).getWorkspace()
-        return (workspace.status ?? 'active') === 'active'
-      } catch {
-        return false
-      }
+      const workspace = await (await runtime.store.forWorkspace(workspaceId)).getWorkspace()
+      return (workspace.status ?? 'active') === 'active'
     },
     writeAudits: (workspaceId, audits) =>
       writeAutomationAudits(
