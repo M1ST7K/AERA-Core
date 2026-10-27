@@ -163,6 +163,62 @@ function contract(name: string, harness: () => Harness) {
       ])
     })
 
+    it('a client association replace cannot erase or forge workflow provenance', async () => {
+      const h = harness()
+      const ws = await h.newWorkspace()
+      const automation = service(h.repo)
+      const { workflowId, leadId } = await leadWorkflow(automation, ws, [
+        { id: 'task', type: 'create_task', title: 'Keep provenance' },
+      ])
+      const { run } = await enroll(automation, ws, workflowId, leadId)
+      const work = await h.tenantWork(ws)
+      const task = (await workTasks(work)).page.items[0]!
+      const targets = async () =>
+        (await workTasks(await h.tenantWork(ws))).links
+          .filter((link) => link.fromType === 'task' && link.fromId === task.id)
+          .map((link) => `${link.toType}:${link.toId}`)
+          .sort()
+      const provenance = [
+        `lead:${leadId}`,
+        `workflow:${workflowId}`,
+        `workflow_run:${run!.id}`,
+      ].sort()
+
+      await work.commit(null, (engine) => ({
+        status: 200,
+        body: engine.updateTask(task.id, { version: 1, associations: [] }, 'usr_owner'),
+      }))
+      expect(await targets()).toEqual(provenance)
+
+      await work.commit(null, (engine) => ({
+        status: 200,
+        body: engine.updateTask(
+          task.id,
+          { version: 2, associations: [{ entityType: 'deal', entityId: 'deal_1' }] },
+          'usr_owner',
+        ),
+      }))
+      expect(await targets()).toEqual([...provenance, 'deal:deal_1'].sort())
+
+      await work.commit(null, (engine) => ({
+        status: 200,
+        body: engine.updateTask(task.id, { version: 3, associations: [] }, 'usr_owner'),
+      }))
+      expect(await targets()).toEqual(provenance)
+
+      await expect(
+        work.commit(null, (engine) => ({
+          status: 200,
+          body: engine.updateTask(
+            task.id,
+            { version: 4, associations: [{ entityType: 'workflow_run', entityId: 'forged' }] },
+            'usr_owner',
+          ),
+        })),
+      ).rejects.toMatchObject({ code: 'VALIDATION_FAILED', field: 'associations' })
+      expect(await targets()).toEqual(provenance)
+    })
+
     it('an interrupted step replays the same task instead of creating a second one', async () => {
       const h = harness()
       const ws = await h.newWorkspace()

@@ -29,3 +29,8 @@ Migration `0044_automation_tasks_work.sql` copied every `automation_tasks` row i
 with the same id, `origin = workflow`, `created_by = system:automation-legacy` and a
 `legacy_automation_task` link. Lead and run links are copied when recorded; the workflow link is
 added only when the run still exists. `automation_tasks` is kept and no longer written.
+
+- Provenance links (`lead`, `workflow`, `workflow_run`, `legacy_automation_task`) are system
+  links. `PATCH /tasks/:id` with `associations` replaces only client associations
+  (`contact`, `company`, `deal`, `catalog`, `source`, `task`, `note`); system links are kept, and a
+  client that sends a system link type gets `400 VALIDATION_FAILED` (`field: associations`).

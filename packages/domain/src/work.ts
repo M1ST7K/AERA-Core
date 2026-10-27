@@ -209,6 +209,14 @@ export type WorkflowProvenance = {
 
 export const WORKFLOW_LINK_TYPES = { workflow: 'workflow', run: 'workflow_run' } as const
 
+/** Links written by the system, never by a client; a client association replace keeps them. */
+export const SYSTEM_LINK_TYPES: readonly string[] = [
+  'lead',
+  WORKFLOW_LINK_TYPES.workflow,
+  WORKFLOW_LINK_TYPES.run,
+  'legacy_automation_task',
+]
+
 export type WorkContext = { now: string; id: () => string }
 
 export type WorkGateway = {
@@ -654,16 +662,18 @@ export class WorkEngine {
       task.ownerId =
         input.ownerId == null || input.ownerId === '' ? null : stable(input.ownerId, 'ownerId')
     if ('associations' in input) {
-      replaceLinks(
-        this.state,
-        'task',
-        task.id,
-        parseAssociations(input.associations).map((link) => ({
+      // Clients replace only the associations they can set; provenance links are kept.
+      const system = linksFor(this.state, 'task', task.id).filter((link) =>
+        SYSTEM_LINK_TYPES.includes(link.toType),
+      )
+      replaceLinks(this.state, 'task', task.id, [
+        ...system,
+        ...parseAssociations(input.associations).map((link) => ({
           ...link,
           fromType: 'task',
           fromId: task.id,
         })),
-      )
+      ])
     }
     task.version += 1
     task.updatedAt = this.ctx.now
