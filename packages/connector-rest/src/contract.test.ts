@@ -156,7 +156,7 @@ describe('provider stage identity', () => {
   it('keeps the Bitrix pipeline prefix in the native status payload', () => {
     const parsed = parseRestConfig({
       baseUrl: 'https://example.invalid/rest',
-      auth: { kind: 'none' },
+      auth: { kind: 'bearer' },
       resources: [
         {
           key: 'deals',
