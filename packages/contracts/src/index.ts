@@ -25,6 +25,11 @@ import type {
   AnalyticsAnnotation,
   AnalyticsView,
   ExplainedRecord,
+  ReportDelivery,
+  ReportDeliveryChannel,
+  ReportSliceType,
+  ReportSubscription,
+  ReportSubscriptionInput,
 } from '@aera/domain'
 
 /**
@@ -728,3 +733,46 @@ export type AnalyticsRecordsDto = {
   reason: 'METRIC_NOT_RECORD_BACKED' | 'ROW_CAP' | null
   limitations: DimensionLimitationDto[]
 }
+
+/**
+ * A regular report on a saved slice. The recipient is a workspace member; the channel resolves
+ * to that member's own linked destination (never a raw chat id). `status: 'invalid'` with
+ * `invalidReason` means the slice is gone or no longer visible: nothing is sent until edited.
+ */
+export type ReportSubscriptionDto = Omit<ReportSubscription, 'workspaceId'> & {
+  /** Current name of the slice; null when it cannot be resolved. */
+  sliceName: string | null
+  /** The recipient has a linked destination for the channel right now. */
+  recipientReady: boolean
+}
+
+export type ReportSubscriptionsDto = {
+  items: ReportSubscriptionDto[]
+  limits: { perWorkspace: number; perOwner: number; deliveriesPerWorkspacePerDay: number }
+  channels: Array<{ channel: ReportDeliveryChannel; available: boolean }>
+}
+
+export type ReportDeliveryDto = Pick<
+  ReportDelivery,
+  'id' | 'slot' | 'status' | 'attempts' | 'errorCode' | 'nextAttemptAt' | 'sentAt'
+>
+
+export type ReportSubscriptionDetailDto = ReportSubscriptionDto & {
+  /** Latest 20 deliveries, newest slot first. */
+  deliveries: ReportDeliveryDto[]
+}
+
+/** `weekday` (1–7, ISO) only for weekly, `dayOfMonth` (1–31) only for monthly. */
+export type CreateReportSubscriptionDto = Omit<ReportSubscriptionInput, 'enabled'> & {
+  enabled?: boolean
+}
+export type UpdateReportSubscriptionDto = Partial<ReportSubscriptionInput>
+
+export type ReportSliceOptionDto = {
+  sliceType: ReportSliceType
+  sliceId: string
+  name: string
+  /** false for slices a report cannot be built from (custom-object datasets). */
+  supported: boolean
+}
+export type ReportSlicesDto = { items: ReportSliceOptionDto[] }

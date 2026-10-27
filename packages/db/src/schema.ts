@@ -1074,7 +1074,6 @@ export const lifecyclePortalGrants = pgTable(
   ],
 )
 
-
 export const customObjectDefinitions = pgTable(
   'custom_object_definitions',
   {
@@ -1399,7 +1398,6 @@ export const contentEntries = pgTable(
   ],
 )
 
-
 export const commerceCatalogFields = pgTable(
   'commerce_catalog_fields',
   {
@@ -1642,8 +1640,89 @@ export const commerceIdempotency = pgTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.scope, t.idempotencyKey] })],
 )
 
+/** Regular report on a saved slice; the only authority for what is sent, when and to whom. */
+export const reportSubscriptions = pgTable(
+  'report_subscriptions',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    ownerUserId: text('owner_user_id').notNull(),
+    name: text('name').notNull(),
+    sliceType: text('slice_type').notNull(),
+    sliceId: text('slice_id').notNull(),
+    frequency: text('frequency').notNull(),
+    localTime: text('local_time').notNull(),
+    timezone: text('timezone').notNull(),
+    weekday: integer('weekday'),
+    dayOfMonth: integer('day_of_month'),
+    deliveryChannel: text('delivery_channel').notNull(),
+    recipientUserId: text('recipient_user_id').notNull(),
+    enabled: boolean('enabled').notNull(),
+    status: text('status').notNull(),
+    invalidReason: text('invalid_reason'),
+    nextRunAt: tstz('next_run_at'),
+    lastScheduledSlot: tstz('last_scheduled_slot'),
+    lastSuccessfulDeliveryAt: tstz('last_successful_delivery_at'),
+    lastFailureAt: tstz('last_failure_at'),
+    lastError: text('last_error'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    index('report_subscriptions_workspace_idx').on(t.workspaceId, t.ownerUserId),
+    index('report_subscriptions_due_idx')
+      .on(t.nextRunAt)
+      .where(sql`${t.enabled} = true and ${t.status} = 'active'`),
+    check(
+      'report_subscriptions_slice_type',
+      sql`${t.sliceType} in ('analytics_view', 'saved_dataset', 'native_saved_view')`,
+    ),
+    check('report_subscriptions_frequency', sql`${t.frequency} in ('daily', 'weekly', 'monthly')`),
+    check('report_subscriptions_status', sql`${t.status} in ('active', 'invalid')`),
+  ],
+)
+
+/** One row per scheduled slot: the unique key makes a slot deliverable at most once. */
+export const reportDeliveries = pgTable(
+  'report_deliveries',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    subscriptionId: text('subscription_id')
+      .notNull()
+      .references(() => reportSubscriptions.id, { onDelete: 'cascade' }),
+    slot: tstz('slot').notNull(),
+    status: text('status').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: tstz('next_attempt_at').notNull(),
+    leaseOwner: text('lease_owner'),
+    leaseExpiresAt: tstz('lease_expires_at'),
+    providerMessageId: text('provider_message_id'),
+    errorCode: text('error_code'),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+    sentAt: tstz('sent_at'),
+  },
+  (t) => [
+    uniqueIndex('report_deliveries_slot_uq').on(t.subscriptionId, t.slot),
+    index('report_deliveries_open_idx')
+      .on(t.workspaceId, t.nextAttemptAt)
+      .where(sql`${t.status} in ('pending', 'claimed', 'sending')`),
+    index('report_deliveries_sent_idx').on(t.workspaceId, t.sentAt),
+    check(
+      'report_deliveries_status',
+      sql`${t.status} in ('pending', 'claimed', 'sending', 'sent', 'failed', 'skipped')`,
+    ),
+  ],
+)
 
 export const TENANT_TABLES = [
+  reportSubscriptions,
+  reportDeliveries,
   oauthStateConsumptions,
   workspaceMemberships,
   workspaceInvites,
