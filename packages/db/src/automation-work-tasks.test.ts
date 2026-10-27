@@ -249,11 +249,15 @@ function contract(name: string, harness: () => Harness) {
       await automation.resumeDue(ws)
       const { page } = await workTasks(await h.tenantWork(ws))
       expect(page.items.map((task) => task.title)).toEqual(['Exactly once'])
-      const runs = await automation.listRuns(ws, workflowId, {
-        limit: 10,
-        offset: 0,
-        direction: 'asc',
-      })
+      const runs = await automation.listRuns(
+        ws,
+        { workflowId },
+        {
+          limit: 10,
+          offset: 0,
+          direction: 'asc',
+        },
+      )
       expect(runs.body.items.map((item) => item.status)).toEqual(['succeeded'])
     })
 

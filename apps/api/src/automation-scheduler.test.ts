@@ -323,7 +323,7 @@ describe.skipIf(!DATABASE_URL)('automation resume scheduler (real PostgreSQL)', 
     const titles = (await taskTitles(await work(ws))).sort()
     expect(titles).toEqual(['Task 0', 'Task 1', 'Task 2', 'Task 3', 'Task 4'])
     expect(reports.reduce((sum, report) => sum + report.failed + report.errors, 0)).toBe(0)
-    const runs = await left.listRuns(ws, null, { limit: 10, offset: 0, direction: 'asc' })
+    const runs = await left.listRuns(ws, {}, { limit: 10, offset: 0, direction: 'asc' })
     expect(runs.body.items.every((run) => run.status === 'succeeded')).toBe(true)
   })
 

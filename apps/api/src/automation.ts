@@ -1,6 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
-import { AutomationError, pageQuery, type AutomationAudit, type AutomationService } from '@aera/db'
+import {
+  AutomationError,
+  pageQuery,
+  type AutomationAudit,
+  type AutomationService,
+  type OutboxFilter,
+  type RunFilter,
+} from '@aera/db'
 import { formInstall, workspaceRoleHasPermission, type WorkspacePermission } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
@@ -54,6 +61,50 @@ export async function writeAutomationAudits(
       at,
       details: item.details,
     })
+  }
+}
+
+const RUN_STATUSES = ['waiting', 'succeeded', 'failed'] as const
+const RUN_ORIGINS = ['user', 'workflow', 'integration', 'system', 'ai'] as const
+const OUTBOX_STATUSES = ['pending', 'retrying', 'succeeded', 'failed'] as const
+const OUTBOX_KINDS = ['webhook', 'email', 'message'] as const
+const ID = /^[A-Za-z0-9_:.-]{1,120}$/
+
+function queryValue<T extends string>(
+  c: Context<Env>,
+  name: string,
+  allowed: readonly T[] | RegExp,
+): T | undefined {
+  const value = c.req.query(name)
+  if (value === undefined || value === '') return undefined
+  const ok = Array.isArray(allowed)
+    ? (allowed as readonly string[]).includes(value)
+    : (allowed as RegExp).test(value)
+  if (!ok) throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [name]: 'INVALID' })
+  return value as T
+}
+
+function runFilter(c: Context<Env>): RunFilter {
+  const workflowId = queryValue(c, 'workflowId', ID)
+  const status = queryValue(c, 'status', RUN_STATUSES)
+  const origin = queryValue(c, 'origin', RUN_ORIGINS)
+  const subjectId = queryValue(c, 'subjectId', ID)
+  return {
+    ...(workflowId ? { workflowId } : {}),
+    ...(status ? { status } : {}),
+    ...(origin ? { origin } : {}),
+    ...(subjectId ? { subjectId } : {}),
+  }
+}
+
+function outboxFilter(c: Context<Env>): OutboxFilter {
+  const status = queryValue(c, 'status', OUTBOX_STATUSES)
+  const kind = queryValue(c, 'kind', OUTBOX_KINDS)
+  const runId = queryValue(c, 'runId', ID)
+  return {
+    ...(status ? { status } : {}),
+    ...(kind ? { kind } : {}),
+    ...(runId ? { runId } : {}),
   }
 }
 
@@ -225,7 +276,7 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
         throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { subject: 'INVALID' })
       const before = await deps.service.listRuns(
         c.req.param('workspaceId'),
-        c.req.param('workflowId'),
+        { workflowId: c.req.param('workflowId') },
         {
           limit: 1,
           offset: 0,
@@ -240,7 +291,7 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
       )
       const after = await deps.service.listRuns(
         c.req.param('workspaceId'),
-        c.req.param('workflowId'),
+        { workflowId: c.req.param('workflowId') },
         {
           limit: 1,
           offset: 0,
@@ -313,7 +364,7 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
   )
   app.get('/workspaces/:workspaceId/automation/runs', (c) =>
     run(c, 'workspace.read', () =>
-      deps.service.listRuns(c.req.param('workspaceId'), c.req.query('workflowId') ?? null, list(c)),
+      deps.service.listRuns(c.req.param('workspaceId'), runFilter(c), list(c)),
     ),
   )
   app.get('/workspaces/:workspaceId/automation/runs/:runId', (c) =>
@@ -471,7 +522,9 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     run(c, 'workspace.read', () => deps.service.listTasks(c.req.param('workspaceId'), list(c))),
   )
   app.get('/workspaces/:workspaceId/automation/outbox', (c) =>
-    run(c, 'workspace.read', () => deps.service.listOutbox(c.req.param('workspaceId'), list(c))),
+    run(c, 'workspace.read', () =>
+      deps.service.listOutbox(c.req.param('workspaceId'), list(c), outboxFilter(c)),
+    ),
   )
   app.post('/workspaces/:workspaceId/automation/outbox/:outboxId/retry', (c) =>
     run(c, 'workspace.update', () =>

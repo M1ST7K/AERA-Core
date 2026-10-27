@@ -256,6 +256,7 @@ export const automationRuns = pgTable(
     index('automation_runs_due_idx')
       .on(table.resumeAt)
       .where(sql`${table.status} = 'waiting'`),
+    index('automation_runs_subject_idx').on(table.workspaceId, table.subjectId, table.startedAt),
     check(
       'automation_runs_status_check',
       sql`${table.status} in ('waiting', 'succeeded', 'failed')`,
@@ -335,6 +336,7 @@ export const automationOutbox = pgTable(
   },
   (table) => [
     index('automation_outbox_workspace_idx').on(table.workspaceId, table.createdAt),
+    index('automation_outbox_run_idx').on(table.runId),
     check('automation_outbox_kind_check', sql`${table.kind} in ('webhook', 'email', 'message')`),
     check(
       'automation_outbox_status_check',

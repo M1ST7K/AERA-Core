@@ -92,3 +92,33 @@ and a restarted or redeployed process picks up every run the previous one schedu
   `reason` the real run would fail with, using the same rules as the run (transport, recipient,
   confirmation, unpersisted records).
 - `send_message` still queues with `MAILBOX_TRANSPORT_ABSENT`; see the action schema section.
+
+## Runtime API
+
+- `GET /automation/runs` filters: `workflowId`, `status` (`waiting|succeeded|failed`), `origin`
+  (`user|workflow|integration|system|ai`), `subjectId`; an invalid value is
+  `400 VALIDATION_FAILED`. Items add `workflowName` (null when the workflow is gone) and
+  `subject {type, id, name, email, state}` where `state` is `active`, `deleted` or `missing`.
+  Names and leads are read in one query each per page.
+- `GET /automation/runs/:id` adds `steps`, `deliveries` (outbox rows of the run) and
+  `controls {retry, retryBlockedBy, resumeDue, workflowEnabled}`. `retry` is `available`,
+  `confirm_required` (destructive step, or `AUTOMATION_EMAIL_DELIVERY_UNCERTAIN` where the provider
+  may already have accepted the email) or `unavailable` with `retryBlockedBy` (`RUN_NOT_FAILED`,
+  `UNATTENDED_ORIGIN_REFUSED`, `WORKFLOW_NOT_FOUND`, `RETRY_EXHAUSTED`). `POST /runs/:id/retry`
+  enforces the same rules: a confirm-required retry without `confirm: true` is
+  `409 CONFIRM_REQUIRED`. `resumeDue` means `POST /automation/resume` would execute it now; the
+  scheduler does so on its own.
+- `GET /automation/outbox` filters: `status`, `kind`, `runId`. Each item has `stepId`, `subject`
+  (email), `recipient` (webhook URL, or the address once an email was accepted), `acceptanceId`
+  and `acceptedAt` (from the provider), `providerError` (last error of a failed row),
+  `lastStatusCode`, `lastAttemptAt`, `attemptCount`, `nextAttemptAt` (always null: there is no
+  automatic retry) and `retryable`. `delivered` stays false: Core never observes delivery to a
+  person, only provider acceptance.
+- `POST /automation/outbox/:id/retry` is refused with `409` and the same reason `retryable`
+  reflects: `OUTBOX_NOT_RETRYABLE` (already succeeded, or an email not in `failed`),
+  `AUTOMATION_EMAIL_TRANSPORT_NOT_CONFIGURED`, `RETRY_EXHAUSTED` (webhook, 5 attempts),
+  `MESSAGE_CHANNEL_UNAVAILABLE`. Requeueing a failed email reopens its step as `outbox_pending` and
+  the run as `succeeded` when the email was the only reason it failed; when other steps did not
+  finish it is `409 RUN_RETRY_REQUIRED` and the run must be retried instead.
+- Migration `0046_automation_runtime_indexes.sql` adds `automation_runs_subject_idx` and
+  `automation_outbox_run_idx` (additive).
