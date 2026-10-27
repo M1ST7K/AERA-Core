@@ -234,16 +234,25 @@ export function syncWindow(resource: RestResource, since: string | undefined, no
 export function providerNextUrl(baseUrl: string, raw: unknown): URL | null {
   if (raw === undefined || raw === null || raw === '') return null
   if (typeof raw !== 'string' || raw.length > MAX_PROVIDER_NEXT_URL)
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Provider returned an invalid next-page URL')
+    throw new ConnectorError(
+      'PROVIDER_SCHEMA_CHANGED',
+      'Provider returned an invalid next-page URL',
+    )
   const base = new URL(baseUrl)
   let url: URL
   try {
     url = new URL(raw, base)
   } catch {
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Provider returned an invalid next-page URL')
+    throw new ConnectorError(
+      'PROVIDER_SCHEMA_CHANGED',
+      'Provider returned an invalid next-page URL',
+    )
   }
   if (url.origin !== base.origin || url.username || url.password || url.hash)
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Provider next-page URL left its API origin')
+    throw new ConnectorError(
+      'PROVIDER_SCHEMA_CHANGED',
+      'Provider next-page URL left its API origin',
+    )
   return url
 }
 
@@ -409,7 +418,8 @@ export function createRestClient(options: RestConnectorOptions) {
       rendered.now = formatInstant(at, format)
     }
     const p = resource.pagination
-    const nextPage = p.kind === 'next_url' && page?.nextUrl ? providerNextUrl(config.baseUrl, page.nextUrl) : null
+    const nextPage =
+      p.kind === 'next_url' && page?.nextUrl ? providerNextUrl(config.baseUrl, page.nextUrl) : null
     const followingProviderLink = nextPage !== null
     const url =
       nextPage ??
@@ -423,7 +433,10 @@ export function createRestClient(options: RestConnectorOptions) {
     else if (p.kind === 'offset') paging['offset'] = page?.offset ?? p.firstOffset ?? 0
     else if (p.kind === 'cursor') paging['cursor'] = page?.cursor ?? p.firstCursor
     const inQuery =
-      !followingProviderLink && p.kind !== 'none' && p.kind !== 'next_url' && !('in' in p && p.in === 'body')
+      !followingProviderLink &&
+      p.kind !== 'none' &&
+      p.kind !== 'next_url' &&
+      !('in' in p && p.in === 'body')
     // Initial request gets the sync window. Provider next-links already contain their complete query.
     if (
       !followingProviderLink &&
@@ -597,7 +610,43 @@ export function createRestClient(options: RestConnectorOptions) {
     )
   }
 
-  return { request, pageFrom, fetchPage, headersFor }
+  /** `true` when the account has the resource; errors and unexpected answers are thrown. */
+  async function isAvailable(
+    resource: RestResource,
+    credentials: Readonly<Record<string, string>>,
+    now?: Date,
+    oauth?: RestOAuthContext,
+  ): Promise<boolean> {
+    const rule = resource.availability
+    if (!rule) return true
+    const response = await request(
+      {
+        key: resource.key,
+        entityType: resource.entityType,
+        path: rule.path,
+        query: {},
+        responseRoot: '',
+        pagination: { kind: 'none' },
+        pageSize: resource.pageSize,
+        timeoutMs: resource.timeoutMs,
+        idPath: resource.idPath,
+      },
+      credentials,
+      null,
+      undefined,
+      now,
+      oauth,
+    )
+    const value = scalarString(readPath(response.body, rule.valuePath))
+    if (value !== undefined && rule.available.includes(value)) return true
+    if (value !== undefined && rule.unavailable.includes(value)) return false
+    throw new ConnectorError(
+      'PROVIDER_SCHEMA_CHANGED',
+      `Unexpected availability answer for resource "${resource.key}"`,
+    )
+  }
+
+  return { request, pageFrom, fetchPage, headersFor, isAvailable }
 }
 
 /**
@@ -618,16 +667,29 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
     const state = decodeCursor(cursor)
     const events: RawConnectorEvent[] = []
     const warnings = new Set<string>()
+    const unavailable: NonNullable<SyncBatch['unavailable']> = []
+    const result = (nextCursor: string, hasMore: boolean): SyncBatch => ({
+      events,
+      nextCursor,
+      hasMore,
+      warnings: [...warnings],
+      ...(unavailable.length ? { unavailable } : {}),
+    })
     const mappingVersion = ctx.mapping?.version ?? 0
     for (let pages = 0; pages < MAX_PAGES_PER_BATCH; pages += 1) {
       const resource = config.resources[state.r]
-      if (!resource) {
-        return {
-          events,
-          nextCursor: JSON.stringify(fresh(state.hw)),
-          hasMore: false,
-          warnings: [...warnings],
-        }
+      if (!resource) return result(JSON.stringify(fresh(state.hw)), false)
+      if (
+        state.page === null &&
+        !(await client.isAvailable(resource, ctx.credentials, ctx.now(), oauthContextOf(ctx)))
+      ) {
+        // Switched off in the account: nothing is read, and its last watermark is kept.
+        warnings.add('RESOURCE_UNAVAILABLE')
+        unavailable.push({ providerEntityType: resource.key, canonicalType: resource.entityType })
+        delete state.pending[resource.key]
+        state.r += 1
+        state.seen = 0
+        continue
       }
       const watermark = useWatermarks ? state.hw[resource.key] : undefined
       const since = watermark?.at ?? ctx.historyFrom
@@ -698,14 +760,9 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
         state.seen = 0
       }
       if (events.length > 0 && state.r < config.resources.length)
-        return { events, nextCursor: JSON.stringify(state), hasMore: true, warnings: [...warnings] }
+        return result(JSON.stringify(state), true)
     }
-    return {
-      events,
-      nextCursor: JSON.stringify(state),
-      hasMore: state.r < config.resources.length,
-      warnings: [...warnings],
-    }
+    return result(JSON.stringify(state), state.r < config.resources.length)
   }
 
   const ref = (type: unknown, id: unknown): EntityRef | undefined =>

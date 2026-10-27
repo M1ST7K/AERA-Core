@@ -103,8 +103,21 @@ const bitrix24: ApiPreset = {
       baseUrl: `https://${hostOf(v['portal'])}/rest`,
       auth: { kind: 'path_secret' },
       resources: [
-        list('deals', 'opportunity', '/crm.deal.list.json'),
-        list('leads', 'lead', '/crm.lead.list.json'),
+        // Deals of funnel N > 0 have STAGE_ID `C<N>:<STATUS>` (crm.deal.list: CATEGORY_ID 1,
+        // STAGE_ID `C1:NEW`), the default funnel a plain `<STATUS>`.
+        { ...list('deals', 'opportunity', '/crm.deal.list.json'), statusFormat: 'pipeline_prefix' },
+        // Leads have no funnels: STATUS_ID is used as is. In the simple CRM mode (without
+        // leads) crm.settings.mode.get returns 2, classic mode 1; no error code of crm.lead.list
+        // is documented for that mode, so errors are never read as "leads switched off".
+        {
+          ...list('leads', 'lead', '/crm.lead.list.json'),
+          availability: {
+            path: '/crm.settings.mode.get.json',
+            valuePath: 'result',
+            available: ['1'],
+            unavailable: ['2'],
+          },
+        },
         list('contacts', 'customer', '/crm.contact.list.json'),
       ],
       fieldMaps: {

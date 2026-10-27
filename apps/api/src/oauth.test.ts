@@ -301,6 +301,7 @@ async function bitrix(request: SafeRequest): Promise<JsonResponse> {
   }
   if (request.url.host !== 'acme.bitrix24.ru' || q.get('auth') !== 'bx-access')
     return reply(401, { error: 'expired_token' })
+  if (request.url.pathname === '/rest/crm.settings.mode.get.json') return reply(200, { result: 1 })
   const at = '2026-09-01T10:00:00+03:00'
   const rows: Record<string, unknown[]> = {
     '/rest/crm.deal.list.json': [

@@ -257,10 +257,11 @@ export async function validateRestDraft(
   const client = createRestClient(clientOptions(config, options))
   const samples: Record<string, unknown[]> = {}
   for (const resource of config.resources) {
+    const credentials = options.credentials ?? secretsRecord(secrets)
     try {
-      samples[resource.key] = (
-        await client.fetchPage(resource, options.credentials ?? secretsRecord(secrets), null)
-      ).records
+      samples[resource.key] = (await client.isAvailable(resource, credentials, options.now?.()))
+        ? (await client.fetchPage(resource, credentials, null)).records
+        : []
     } catch (error) {
       const e = connectorErrorFromHttp(error)
       throw new DraftError({

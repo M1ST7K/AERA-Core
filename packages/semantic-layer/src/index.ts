@@ -2,6 +2,7 @@ import { attribute } from '@aera/attribution'
 import {
   buildDataQualityReport,
   degradedMetricKeys,
+  withAvailableCapabilities,
   type DataQualityReport,
 } from '@aera/data-quality'
 import {
@@ -138,7 +139,10 @@ export async function analyzeWorkspace(
   const removed = new Set(
     allConnections.filter((c) => c.health.status === 'disconnected').map((c) => c.id),
   )
-  const activeConnections = allConnections.filter((c) => !removed.has(c.id))
+  const activeConnections = withAvailableCapabilities(
+    allConnections.filter((c) => !removed.has(c.id)),
+    persistedIssues,
+  )
   const activeRecords = allRecords.filter((r) => !removed.has(r.connectionId))
   const filtered =
     options.filters && dimensionFilterActive(options.filters)

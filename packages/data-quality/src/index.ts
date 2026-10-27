@@ -18,6 +18,33 @@ export function degradedMetricKeys(issues: readonly DataQualityIssue[]): Set<str
   )
 }
 
+/**
+ * Connections as the metrics may use them: a capability whose resource the account has switched
+ * off (open RESOURCE_UNAVAILABLE issue) is not offered, so its metrics are unknown, not zero.
+ */
+export function withAvailableCapabilities(
+  connections: readonly Connection[],
+  issues: readonly DataQualityIssue[],
+): Connection[] {
+  const off = new Map<string, Set<string>>()
+  for (const issue of issues) {
+    const capability = issue.messageParams['capability']
+    if (issue.code !== 'RESOURCE_UNAVAILABLE' || !issue.connectionId) continue
+    if (typeof capability !== 'string') continue
+    const set = off.get(issue.connectionId) ?? new Set<string>()
+    set.add(capability)
+    off.set(issue.connectionId, set)
+  }
+  return connections.map((c) => {
+    const disabled = off.get(c.id)
+    if (!disabled) return c
+    const capabilities: Record<string, unknown> = { ...c.capabilities }
+    for (const key of disabled)
+      if (typeof capabilities[key] === 'boolean') capabilities[key] = false
+    return { ...c, capabilities: capabilities as Connection['capabilities'] }
+  })
+}
+
 export type DataQualityReport = {
   issues: DataQualityIssue[]
   bySeverity: Record<DataQualitySeverity, number>

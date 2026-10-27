@@ -9,9 +9,23 @@ import {
   type ConnectorLogger,
   type WebhookRequest,
 } from '@aera/connector-sdk'
-import type { Connection, ConnectionHealth, SyncJob, SyncJobKind, SyncJobState } from '@aera/domain'
+import {
+  CAPABILITY_FOR_TYPE,
+  type CanonicalType,
+  type Connection,
+  type ConnectionHealth,
+  type SyncJob,
+  type SyncJobKind,
+  type SyncJobState,
+} from '@aera/domain'
 import { emptyStats, ingestEvents, type IngestStats } from './pipeline'
 import { ActiveSyncJobExistsError, type WorkspaceRepository } from './repository'
+
+/** Metrics counted from a canonical type alone; they become unknown when its resource is off. */
+const UNAVAILABLE_METRICS: Partial<Record<CanonicalType, string[]>> = {
+  lead: ['leads', 'qualified_leads'],
+  customer: ['customers'],
+}
 
 /**
  * Durable retry policy for sync jobs. While a job executes, its lease is renewed after every
@@ -332,6 +346,7 @@ async function executeLeasedSync(
 
   let cursor = kind === 'reconciliation' ? null : job.cursor
   let pages = 0
+  const unavailable = new Map<string, CanonicalType>()
   try {
     if (kind === 'initial') cursor = (await connector.startInitialSync(ctx)).cursor
     while (pages < maxPages) {
@@ -346,6 +361,8 @@ async function executeLeasedSync(
       job.recordsFetched += batch.events.length
       for (const warning of batch.warnings ?? [])
         if (!job.warnings.includes(warning)) job.warnings.push(warning)
+      for (const item of batch.unavailable ?? [])
+        unavailable.set(item.providerEntityType, item.canonicalType)
       const pageStats = await ingestEvents(
         { repo, connection, connector, now, newId: deps.newId },
         batch.events,
@@ -370,6 +387,25 @@ async function executeLeasedSync(
     await repo.clearDataQualityIssues(
       (i) => i.connectionId === connectionId && i.section === 'connection_health',
     )
+    // Re-raised by every successful pass while the account keeps the resource switched off.
+    for (const [resource, canonicalType] of unavailable)
+      await repo.upsertDataQualityIssue(
+        {
+          section: 'connection_health',
+          code: 'RESOURCE_UNAVAILABLE',
+          severity: 'medium',
+          connectionId,
+          affectedMetrics: UNAVAILABLE_METRICS[canonicalType] ?? [],
+          messageKey: 'dq.connection.RESOURCE_UNAVAILABLE',
+          messageParams: {
+            connection: connection.displayName,
+            resource,
+            capability: CAPABILITY_FOR_TYPE[canonicalType],
+          },
+          recommendedActionKey: 'dq.action.checkSourceSettings',
+        },
+        now().toISOString(),
+      )
   } catch (error) {
     if (error instanceof SyncLeaseLostError) throw error
     // The new holder owns the job's outcome and the connection's health from here on.

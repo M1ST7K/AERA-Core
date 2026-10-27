@@ -56,6 +56,13 @@ export function parseTimestamp(
   return at(trimmed.replace(/ ?([+-]\d{2})(\d{2})$/, '$1:$2').replace(' ', 'T'))
 }
 
+const PIPELINE_PREFIXED = /^C[1-9]\d{0,9}:([A-Za-z0-9_]{1,64})$/
+
+/** `C12:WON` → `WON`; the default pipeline's `WON` and anything not of that form stay as they are. */
+export function withoutPipelinePrefix(status: string): string {
+  return PIPELINE_PREFIXED.exec(status)?.[1] ?? status
+}
+
 function matches(value: unknown, values: readonly string[]): boolean {
   const s = scalarString(value)
   return s !== undefined && values.some((v) => v.toLowerCase() === s.toLowerCase())
@@ -120,7 +127,9 @@ export function extractRecord(
 
   if (map.status) {
     const status = scalarString(readPath(record, map.status.path))
-    if (status !== undefined) payload['status'] = status
+    if (status !== undefined)
+      payload['status'] =
+        resource.statusFormat === 'pipeline_prefix' ? withoutPipelinePrefix(status) : status
   }
   if (map.label) {
     const label = scalarString(readPath(record, map.label.path))
