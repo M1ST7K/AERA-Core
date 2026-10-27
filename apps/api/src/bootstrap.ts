@@ -305,11 +305,14 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     store: runtime.store,
     now,
     service: new AutomationService(
-      new MemoryAutomationRepository(),
+      new MemoryAutomationRepository({
+        work: async (workspaceId) => (await runtime.store.forWorkspace(workspaceId)).work(),
+      }),
       now,
       () => `auto_${randomUUID()}`,
       () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
       options.webhookTransport ?? createHttpsWebhookTransport(),
+      { isActiveMember: activeMember(runtime.store) },
     ),
     ...(options.billingReader && options.onboardingReader
       ? {
@@ -598,6 +601,7 @@ export async function bootstrapProductionApi(
       () => `auto_${randomUUID()}`,
       () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
       options.webhookTransport ?? createHttpsWebhookTransport(),
+      { isActiveMember: activeMember(runtime.store) },
     ),
   })
   const stopAutomationEmail =
@@ -717,6 +721,13 @@ export async function bootstrapProductionApi(
       await pg.close()
     },
   }
+}
+
+function activeMember(store: Pick<IntegrationRuntime['store'], 'listMemberships'>) {
+  return async (workspaceId: string, userId: string) =>
+    (await store.listMemberships(userId)).some(
+      (item) => item.workspaceId === workspaceId && item.status === 'active',
+    )
 }
 
 function commerceCrm(

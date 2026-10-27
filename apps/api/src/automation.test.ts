@@ -279,6 +279,33 @@ describe('automation API', () => {
       items: Array<{ id: string; status: string; failureReason: string | null }>
     }
     expect(runList.items.length).toBeGreaterThan(0)
+
+    const workTasks = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/tasks?entityType=lead&entityId=${queue.items[0]!.id}`,
+      { headers: auth() },
+    )
+    expect(workTasks.status).toBe(200)
+    const canonical = (await workTasks.json()) as {
+      items: Array<{ id: string; title: string; origin: string; status: string }>
+    }
+    expect(canonical.items).toEqual([
+      expect.objectContaining({ title: 'Call the lead', origin: 'workflow', status: 'open' }),
+    ])
+    const taskDetail = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/tasks/${canonical.items[0]!.id}`,
+      { headers: auth() },
+    )
+    const associations = (
+      (await taskDetail.json()) as { associations: Array<{ entityType: string; entityId: string }> }
+    ).associations
+    expect(associations).toEqual(
+      expect.arrayContaining([
+        { entityType: 'lead', entityId: queue.items[0]!.id },
+        { entityType: 'workflow', entityId: workflow.id },
+        { entityType: 'workflow_run', entityId: runList.items.at(-1)!.id },
+      ]),
+    )
+
     const detail = await ctx.app.request(
       `/v1/workspaces/${DEMO_WORKSPACE_ID}/automation/runs/${runList.items[0]!.id}`,
       {

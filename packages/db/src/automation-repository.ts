@@ -1,7 +1,17 @@
+import { randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { and, asc, count, desc, eq, lte, or, sql, type SQL } from 'drizzle-orm'
 import type { AnyPgTable } from 'drizzle-orm/pg-core'
-import type { Attribution, FormField, FormLayoutItem, WorkflowDefinition } from '@aera/domain'
+import {
+  commitWork,
+  emptyWorkState,
+  WorkEngine,
+  type Attribution,
+  type FormField,
+  type FormLayoutItem,
+  type WorkGateway,
+  type WorkflowDefinition,
+} from '@aera/domain'
 import {
   automationEnrollmentEvents,
   automationEnrollments,
@@ -14,12 +24,12 @@ import {
   automationRunSteps,
   automationRuns,
   automationSettings,
-  automationTasks,
   automationWebhookSecrets,
   automationWorkflows,
   type OutboxAttempt,
 } from './automation-schema'
 import type { AeraDatabase } from './store'
+import { drizzleWork } from './work-store'
 
 export type LeadStatus = 'new' | 'accepted' | 'rejected' | 'assigned'
 export type Direction = 'asc' | 'desc'
@@ -139,19 +149,10 @@ export type StepRow = {
   failureReason: string | null
   retryCount: number
   branchId: string | null
+  /** What the step produced, e.g. `task:<work task id>` or `outbox:<id>`. */
+  outputRef: string | null
   startedAt: string | null
   finishedAt: string | null
-}
-export type TaskRow = {
-  id: string
-  workspaceId: string
-  title: string
-  assigneeId: string | null
-  leadId: string | null
-  status: 'open' | 'done'
-  runId: string | null
-  createdAt: string
-  updatedAt: string
 }
 export type OutboxRow = {
   id: string
@@ -273,10 +274,8 @@ export interface AutomationRepository {
   insertStep(row: StepRow): Promise<void>
   updateStep(row: StepRow): Promise<void>
   listSteps(runId: string): Promise<StepRow[]>
-  insertTask(row: TaskRow): Promise<void>
-  updateTask(row: TaskRow): Promise<void>
-  getTask(workspaceId: string, id: string): Promise<TaskRow | null>
-  listTasks(workspaceId: string, query: PageQuery): Promise<Page<TaskRow>>
+  /** The canonical task authority, bound to the current lock transaction when there is one. */
+  work(workspaceId: string): Promise<WorkGateway>
   insertOutbox(row: OutboxRow): Promise<void>
   updateOutbox(row: OutboxRow): Promise<void>
   getOutbox(workspaceId: string, id: string): Promise<OutboxRow | null>
@@ -293,7 +292,38 @@ const emptyCounts = (): Record<LeadStatus, number> & { total: number } => ({
   total: 0,
 })
 
+export type MemoryAutomationOptions = {
+  /** Shares tasks with the tenant store so /work/tasks sees what workflows created. */
+  work?: (workspaceId: string) => Promise<WorkGateway>
+}
+
+function memoryWorkGateway(): WorkGateway {
+  let state = emptyWorkState()
+  const ctx = () => ({ now: new Date().toISOString(), id: () => `wrk_${randomUUID()}` })
+  let tail: Promise<unknown> = Promise.resolve()
+  return {
+    read: async (fn) => fn(new WorkEngine(state, ctx())),
+    commit: (idempotency, fn) => {
+      const run = tail.then(() =>
+        commitWork(
+          async () => state,
+          async (next) => {
+            state = next
+          },
+          ctx(),
+          idempotency,
+          fn,
+        ),
+      )
+      tail = run.catch(() => undefined)
+      return run
+    },
+  }
+}
+
 export class MemoryAutomationRepository implements AutomationRepository {
+  constructor(private readonly options: MemoryAutomationOptions = {}) {}
+
   private readonly tails = new Map<string, Promise<unknown>>()
   private readonly settings = new Map<string, AutomationSettingsRow>()
   private readonly forms: FormRow[] = []
@@ -311,7 +341,7 @@ export class MemoryAutomationRepository implements AutomationRepository {
   private readonly events: EnrollmentEventRow[] = []
   private readonly runs: RunRow[] = []
   private readonly steps: StepRow[] = []
-  private readonly tasks: TaskRow[] = []
+  private readonly workGateways = new Map<string, WorkGateway>()
   private readonly outbox: OutboxRow[] = []
   private readonly idempotency: IdempotencyRow[] = []
 
@@ -589,24 +619,14 @@ export class MemoryAutomationRepository implements AutomationRepository {
   async listSteps(runId: string) {
     return this.steps.filter((item) => item.runId === runId).sort((a, b) => a.position - b.position)
   }
-  async insertTask(row: TaskRow) {
-    this.tasks.push(row)
-  }
-  async updateTask(row: TaskRow) {
-    const index = this.tasks.findIndex((item) => item.id === row.id)
-    if (index >= 0) this.tasks[index] = row
-  }
-  async getTask(workspaceId: string, id: string) {
-    return this.tasks.find((item) => item.workspaceId === workspaceId && item.id === id) ?? null
-  }
-  async listTasks(workspaceId: string, query: PageQuery) {
-    const rows = orderBy(
-      this.tasks.filter((item) => item.workspaceId === workspaceId),
-      query.direction,
-      (item) => item.createdAt,
-      (item) => item.id,
-    )
-    return pageOf(rows, query)
+  async work(workspaceId: string) {
+    if (this.options.work) return this.options.work(workspaceId)
+    let gateway = this.workGateways.get(workspaceId)
+    if (!gateway) {
+      gateway = memoryWorkGateway()
+      this.workGateways.set(workspaceId, gateway)
+    }
+    return gateway
   }
   async insertOutbox(row: OutboxRow) {
     this.outbox.push(row)
@@ -1100,51 +1120,8 @@ export class DrizzleAutomationRepository implements AutomationRepository {
       finishedAt: isoOrNull(row.finishedAt),
     }))
   }
-  async insertTask(row: TaskRow) {
-    await this.orm().insert(automationTasks).values(row)
-  }
-  async updateTask(row: TaskRow) {
-    await this.orm().update(automationTasks).set(row).where(eq(automationTasks.id, row.id))
-  }
-  async getTask(workspaceId: string, id: string) {
-    const rows = await this.orm()
-      .select()
-      .from(automationTasks)
-      .where(and(eq(automationTasks.workspaceId, workspaceId), eq(automationTasks.id, id)))
-      .limit(1)
-    const row = rows[0]
-    return row
-      ? {
-          ...row,
-          status: row.status as TaskRow['status'],
-          createdAt: iso(row.createdAt),
-          updatedAt: iso(row.updatedAt),
-        }
-      : null
-  }
-  async listTasks(workspaceId: string, query: PageQuery) {
-    const where = eq(automationTasks.workspaceId, workspaceId)
-    const rows = await this.orm()
-      .select()
-      .from(automationTasks)
-      .where(where)
-      .orderBy(
-        query.direction === 'asc'
-          ? asc(automationTasks.createdAt)
-          : desc(automationTasks.createdAt),
-        asc(automationTasks.id),
-      )
-      .limit(query.limit)
-      .offset(query.offset)
-    return {
-      total: await this.total(automationTasks, where),
-      items: rows.map((row) => ({
-        ...row,
-        status: row.status as TaskRow['status'],
-        createdAt: iso(row.createdAt),
-        updatedAt: iso(row.updatedAt),
-      })),
-    }
+  async work(workspaceId: string) {
+    return drizzleWork(this.orm() as unknown as Parameters<typeof drizzleWork>[0], workspaceId)
   }
   async insertOutbox(row: OutboxRow) {
     await this.orm().insert(automationOutbox).values(row)
