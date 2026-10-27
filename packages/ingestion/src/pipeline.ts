@@ -172,11 +172,10 @@ function stageEvidence(
   const native = envelope.nativeStatus?.trim()
   if (!native) return undefined
 
-  // amoCRM preserves `<pipelineId>:<statusId>` as its native status. Other connectors that do not
-  // yet expose a pipeline id are kept in one explicit `default` pipeline rather than guessed.
   const amo = connection.providerKey === 'amocrm' ? /^(\d+):(\d+)$/.exec(native) : null
-  const pipelineId = amo?.[1] ?? 'default'
-  const stageId = amo?.[2] ?? native
+  const bitrix = connection.providerKey === 'bitrix24' ? /^C([1-9]\d{0,9}):([A-Za-z0-9_]{1,64})$/.exec(native) : null
+  const pipelineId = amo?.[1] ?? bitrix?.[1] ?? 'default'
+  const stageId = amo?.[2] ?? bitrix?.[2] ?? native
   return {
     pipelineId,
     stageId,
