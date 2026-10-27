@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { and, asc, count, desc, eq, lte, notInArray, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, lte, notInArray, or, sql, type SQL } from 'drizzle-orm'
 import type { AnyPgTable } from 'drizzle-orm/pg-core'
 import {
   commitWork,
@@ -182,6 +182,19 @@ export type IdempotencyRow = {
   createdAt: string
 }
 export type Page<T> = { items: T[]; total: number }
+export type RunFilter = {
+  workflowId?: string
+  status?: RunRow['status']
+  origin?: string
+  subjectId?: string
+}
+export type OutboxFilter = {
+  status?: OutboxRow['status']
+  kind?: OutboxRow['kind']
+  runId?: string
+}
+/** Display data for a run subject; `null` fields stay unknown, never invented. */
+export type LeadLabel = { name: string | null; email: string | null; deleted: boolean }
 export type PageQuery = { limit: number; offset: number; direction: Direction }
 
 const iso = (value: string) => new Date(value).toISOString()
@@ -279,7 +292,11 @@ export interface AutomationRepository {
   insertRun(row: RunRow): Promise<void>
   updateRun(row: RunRow): Promise<void>
   getRun(workspaceId: string, id: string): Promise<RunRow | null>
-  listRuns(workspaceId: string, workflowId: string | null, query: PageQuery): Promise<Page<RunRow>>
+  listRuns(workspaceId: string, filter: RunFilter, query: PageQuery): Promise<Page<RunRow>>
+  /** Names of the given workflows in one read; missing ids are absent from the map. */
+  workflowNames(workspaceId: string, ids: readonly string[]): Promise<Map<string, string>>
+  /** Labels of the given leads in one read; missing ids are absent from the map. */
+  leadLabels(workspaceId: string, ids: readonly string[]): Promise<Map<string, LeadLabel>>
   listDueRuns(workspaceId: string, now: string, limit: number): Promise<RunRow[]>
   insertStep(row: StepRow): Promise<void>
   updateStep(row: StepRow): Promise<void>
@@ -289,7 +306,7 @@ export interface AutomationRepository {
   insertOutbox(row: OutboxRow): Promise<void>
   updateOutbox(row: OutboxRow): Promise<void>
   getOutbox(workspaceId: string, id: string): Promise<OutboxRow | null>
-  listOutbox(workspaceId: string, query: PageQuery): Promise<Page<OutboxRow>>
+  listOutbox(workspaceId: string, query: PageQuery, filter?: OutboxFilter): Promise<Page<OutboxRow>>
   readIdempotency(workspaceId: string, scope: string, key: string): Promise<IdempotencyRow | null>
   insertIdempotency(row: IdempotencyRow): Promise<void>
 }
@@ -619,12 +636,15 @@ export class MemoryAutomationRepository implements AutomationRepository {
   async getRun(workspaceId: string, id: string) {
     return this.runs.find((item) => item.workspaceId === workspaceId && item.id === id) ?? null
   }
-  async listRuns(workspaceId: string, workflowId: string | null, query: PageQuery) {
+  async listRuns(workspaceId: string, filter: RunFilter, query: PageQuery) {
     const rows = orderBy(
       this.runs.filter(
         (item) =>
           item.workspaceId === workspaceId &&
-          (workflowId === null || item.workflowId === workflowId),
+          (filter.workflowId === undefined || item.workflowId === filter.workflowId) &&
+          (filter.status === undefined || item.status === filter.status) &&
+          (filter.origin === undefined || item.origin === filter.origin) &&
+          (filter.subjectId === undefined || item.subjectId === filter.subjectId),
       ),
       query.direction,
       (item) => item.startedAt,
@@ -675,9 +695,32 @@ export class MemoryAutomationRepository implements AutomationRepository {
   async getOutbox(workspaceId: string, id: string) {
     return this.outbox.find((item) => item.workspaceId === workspaceId && item.id === id) ?? null
   }
-  async listOutbox(workspaceId: string, query: PageQuery) {
+  async workflowNames(workspaceId: string, ids: readonly string[]) {
+    return new Map(
+      this.workflows
+        .filter((item) => item.workspaceId === workspaceId && ids.includes(item.id))
+        .map((item) => [item.id, item.name]),
+    )
+  }
+  async leadLabels(workspaceId: string, ids: readonly string[]) {
+    return new Map(
+      this.leads
+        .filter((item) => item.workspaceId === workspaceId && ids.includes(item.id))
+        .map((item) => [
+          item.id,
+          { name: item.name, email: item.email, deleted: item.deletedAt !== null },
+        ]),
+    )
+  }
+  async listOutbox(workspaceId: string, query: PageQuery, filter: OutboxFilter = {}) {
     const rows = orderBy(
-      this.outbox.filter((item) => item.workspaceId === workspaceId),
+      this.outbox.filter(
+        (item) =>
+          item.workspaceId === workspaceId &&
+          (filter.status === undefined || item.status === filter.status) &&
+          (filter.kind === undefined || item.kind === filter.kind) &&
+          (filter.runId === undefined || item.runId === filter.runId),
+      ),
       query.direction,
       (item) => item.createdAt,
       (item) => item.id,
@@ -1152,9 +1195,12 @@ export class DrizzleAutomationRepository implements AutomationRepository {
       .limit(1)
     return rows[0] ? this.run(rows[0]) : null
   }
-  async listRuns(workspaceId: string, workflowId: string | null, query: PageQuery) {
+  async listRuns(workspaceId: string, filter: RunFilter, query: PageQuery) {
     const filters = [eq(automationRuns.workspaceId, workspaceId)]
-    if (workflowId) filters.push(eq(automationRuns.workflowId, workflowId))
+    if (filter.workflowId) filters.push(eq(automationRuns.workflowId, filter.workflowId))
+    if (filter.status) filters.push(eq(automationRuns.status, filter.status))
+    if (filter.origin) filters.push(eq(automationRuns.origin, filter.origin))
+    if (filter.subjectId) filters.push(eq(automationRuns.subjectId, filter.subjectId))
     const where = and(...filters)
     const rows = await this.orm()
       .select()
@@ -1229,8 +1275,45 @@ export class DrizzleAutomationRepository implements AutomationRepository {
       .limit(1)
     return rows[0] ? this.outboxRow(rows[0]) : null
   }
-  async listOutbox(workspaceId: string, query: PageQuery) {
-    const where = eq(automationOutbox.workspaceId, workspaceId)
+  async workflowNames(workspaceId: string, ids: readonly string[]) {
+    if (ids.length === 0) return new Map<string, string>()
+    const rows = await this.orm()
+      .select({ id: automationWorkflows.id, name: automationWorkflows.name })
+      .from(automationWorkflows)
+      .where(
+        and(
+          eq(automationWorkflows.workspaceId, workspaceId),
+          inArray(automationWorkflows.id, [...ids]),
+        ),
+      )
+    return new Map(rows.map((row) => [row.id, row.name]))
+  }
+  async leadLabels(workspaceId: string, ids: readonly string[]) {
+    if (ids.length === 0) return new Map<string, LeadLabel>()
+    const rows = await this.orm()
+      .select({
+        id: automationLeads.id,
+        name: automationLeads.name,
+        email: automationLeads.email,
+        deletedAt: automationLeads.deletedAt,
+      })
+      .from(automationLeads)
+      .where(
+        and(eq(automationLeads.workspaceId, workspaceId), inArray(automationLeads.id, [...ids])),
+      )
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        { name: row.name, email: row.email, deleted: row.deletedAt !== null },
+      ]),
+    )
+  }
+  async listOutbox(workspaceId: string, query: PageQuery, filter: OutboxFilter = {}) {
+    const filters = [eq(automationOutbox.workspaceId, workspaceId)]
+    if (filter.status) filters.push(eq(automationOutbox.status, filter.status))
+    if (filter.kind) filters.push(eq(automationOutbox.kind, filter.kind))
+    if (filter.runId) filters.push(eq(automationOutbox.runId, filter.runId))
+    const where = and(...filters)
     const rows = await this.orm()
       .select()
       .from(automationOutbox)

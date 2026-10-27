@@ -54,11 +54,15 @@ async function scenario(repo: MemoryAutomationRepository | DrizzleAutomationRepo
     { email: 'a@example.com' },
     false,
   )
-  const runsBefore = await automation.listRuns('ws_auto', null, {
-    limit: 50,
-    offset: 0,
-    direction: 'desc',
-  })
+  const runsBefore = await automation.listRuns(
+    'ws_auto',
+    {},
+    {
+      limit: 50,
+      offset: 0,
+      direction: 'desc',
+    },
+  )
   const form = await automation.saveForm(
     'ws_auto',
     {
@@ -109,11 +113,15 @@ async function scenario(repo: MemoryAutomationRepository | DrizzleAutomationRepo
   const accepted = await automation.decideLead('ws_auto', leads.body.items[0]!.id, 'accept', null)
   const tasks = await automation.listTasks('ws_auto', { limit: 20, offset: 0, direction: 'asc' })
   const outbox = await automation.listOutbox('ws_auto', { limit: 20, offset: 0, direction: 'asc' })
-  const runs = await automation.listRuns('ws_auto', workflow.body.id, {
-    limit: 20,
-    offset: 0,
-    direction: 'asc',
-  })
+  const runs = await automation.listRuns(
+    'ws_auto',
+    { workflowId: workflow.body.id },
+    {
+      limit: 20,
+      offset: 0,
+      direction: 'asc',
+    },
+  )
   return {
     settings: settings.body,
     previewWrote: runsBefore.body.total !== 0,

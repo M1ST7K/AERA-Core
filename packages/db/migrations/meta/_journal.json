@@ -323,6 +323,13 @@
       "when": 1792858800000,
       "tag": "0045_automation_resume_scheduler",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1792862400000,
+      "tag": "0046_automation_runtime_indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -35,9 +35,11 @@ import type {
   FormRow,
   LeadRow,
   LeadStatus,
+  OutboxFilter,
   OutboxRow,
   PageQuery,
   RuleRow,
+  RunFilter,
   RunRow,
   StepRow,
   WorkflowRow,
@@ -94,6 +96,12 @@ export const LEGACY_TASK_LINK = 'legacy_automation_task'
 
 export const RESUME_MAX_ATTEMPTS = 5
 export const RESUME_BACKOFF_MS = 60_000
+export const RUN_RETRY_LIMIT = 5
+/**
+ * Retrying these steps needs an explicit `confirm`: a destructive action, or an email the
+ * provider may already have accepted before the delivery was interrupted.
+ */
+const CONFIRM_RETRY_REASONS = new Set(['CONFIRM_REQUIRED', 'AUTOMATION_EMAIL_DELIVERY_UNCERTAIN'])
 
 export type UnattendedResume = {
   workspaceId: string
@@ -116,6 +124,17 @@ export type AutomationServiceOptions = {
   isActiveMember?: (workspaceId: string, userId: string) => Promise<boolean>
   /** An email transport delivers the automation outbox. Without it `send_email` fails honestly. */
   emailDelivery?: boolean
+}
+
+function emailSubject(payload: string): string | null {
+  try {
+    const value: unknown = JSON.parse(payload)
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+    const subject = (value as Record<string, unknown>)['subject']
+    return typeof subject === 'string' ? subject : null
+  } catch {
+    return null
+  }
 }
 
 function hash(value: string) {
@@ -956,10 +975,11 @@ export class AutomationService {
     return { workspaceId, status: 200, body: page, audits: [], replayed: false }
   }
 
-  async listRuns(workspaceId: string, workflowId: string | null, query: PageQuery) {
+  async listRuns(workspaceId: string, filter: RunFilter, query: PageQuery) {
     await this.enabled(workspaceId)
-    const page = await this.repo.listRuns(workspaceId, workflowId, query)
-    return { workspaceId, status: 200, body: page, audits: [], replayed: false }
+    const page = await this.repo.listRuns(workspaceId, filter, query)
+    const items = await this.runViews(workspaceId, page.items)
+    return { workspaceId, status: 200, body: { ...page, items }, audits: [], replayed: false }
   }
 
   async getRun(workspaceId: string, runId: string) {
@@ -967,12 +987,73 @@ export class AutomationService {
     const run = await this.repo.getRun(workspaceId, runId)
     if (!run) throw new AutomationError(404, 'RUN_NOT_FOUND', { workspaceId })
     const steps = await this.repo.listSteps(run.id)
+    const [view] = await this.runViews(workspaceId, [run])
+    const deliveries = await this.repo.listOutbox(
+      workspaceId,
+      { limit: 100, offset: 0, direction: 'asc' },
+      { runId: run.id },
+    )
+    const workflow = await this.repo.getWorkflow(workspaceId, run.workflowId)
     return {
       workspaceId,
       status: 200,
-      body: { ...this.runDto(run), steps },
+      body: {
+        ...view!,
+        steps,
+        deliveries: deliveries.items.map((item) => this.outboxDto(item)),
+        controls: this.runControls(run, steps, workflow),
+      },
       audits: [],
       replayed: false,
+    }
+  }
+
+  private async runViews(workspaceId: string, runs: readonly RunRow[]) {
+    const workflowIds = [...new Set(runs.map((run) => run.workflowId))]
+    const leadIds = [
+      ...new Set(runs.filter((run) => run.subjectType === 'lead').map((run) => run.subjectId)),
+    ]
+    const [names, leads] = await Promise.all([
+      this.repo.workflowNames(workspaceId, workflowIds),
+      this.repo.leadLabels(workspaceId, leadIds),
+    ])
+    return runs.map((run) => {
+      const lead = run.subjectType === 'lead' ? leads.get(run.subjectId) : undefined
+      return {
+        ...this.runDto(run),
+        workflowName: names.get(run.workflowId) ?? null,
+        subject: {
+          type: run.subjectType,
+          id: run.subjectId,
+          name: lead?.name ?? null,
+          email: lead?.email ?? null,
+          state: lead === undefined ? 'missing' : lead.deleted ? 'deleted' : 'active',
+        },
+      }
+    })
+  }
+
+  /** What a client may offer for this run; the matching endpoint enforces the same rules. */
+  private runControls(run: RunRow, steps: readonly StepRow[], workflow: WorkflowRow | null) {
+    const failed = steps.find((step) => step.status === 'failed')
+    let retry: 'available' | 'confirm_required' | 'unavailable' = 'unavailable'
+    let retryBlockedBy: string | null = null
+    if (run.status !== 'failed' || !failed) retryBlockedBy = 'RUN_NOT_FAILED'
+    else if (run.origin === 'ai') retryBlockedBy = 'UNATTENDED_ORIGIN_REFUSED'
+    else if (!workflow) retryBlockedBy = 'WORKFLOW_NOT_FOUND'
+    else if (failed.retryCount >= RUN_RETRY_LIMIT) retryBlockedBy = 'RETRY_EXHAUSTED'
+    else if (failed.failureReason && CONFIRM_RETRY_REASONS.has(failed.failureReason))
+      retry = 'confirm_required'
+    else retry = 'available'
+    const at = this.at()
+    return {
+      retry,
+      retryBlockedBy,
+      resumeDue:
+        run.status === 'waiting' &&
+        workflow?.enabled === true &&
+        (run.resumeAt === null || run.resumeAt <= at),
+      workflowEnabled: workflow?.enabled ?? false,
     }
   }
 
@@ -1009,7 +1090,9 @@ export class AutomationService {
       const failed = steps.find((step) => step.status === 'failed')
       if (!failed)
         return { workspaceId, status: 200, body: this.runDto(run), audits: [], replayed: false }
-      if (failed.retryCount >= 5) {
+      if (failed.failureReason && CONFIRM_RETRY_REASONS.has(failed.failureReason) && !confirm)
+        throw new AutomationError(409, 'CONFIRM_REQUIRED', { workspaceId })
+      if (failed.retryCount >= RUN_RETRY_LIMIT) {
         const outcome = await this.fail(run, failed, 'RETRY_EXHAUSTED', this.at())
         return {
           workspaceId,
@@ -1794,9 +1877,9 @@ export class AutomationService {
     return { workspaceId, status: 200, body, audits: [], replayed: false }
   }
 
-  async listOutbox(workspaceId: string, query: PageQuery) {
+  async listOutbox(workspaceId: string, query: PageQuery, filter: OutboxFilter = {}) {
     await this.enabled(workspaceId)
-    const page = await this.repo.listOutbox(workspaceId, query)
+    const page = await this.repo.listOutbox(workspaceId, query, filter)
     return {
       workspaceId,
       status: 200,
@@ -1810,18 +1893,72 @@ export class AutomationService {
   }
 
   private outboxDto(item: OutboxRow) {
+    const last = item.attempts.at(-1) ?? null
+    const accepted = item.attempts.findLast((attempt) => attempt.outcome.startsWith('accepted:'))
     return {
       id: item.id,
       kind: item.kind,
       status: item.status,
-      target: item.kind === 'webhook' ? item.target : item.target,
+      target: item.target,
       signed: item.signed,
       attempts: item.attempts,
+      /** Core never observes final delivery to a person; see `status` and `acceptanceId`. */
       delivered: false,
       runId: item.runId,
+      stepId: item.stepId,
+      subject: item.kind === 'email' ? emailSubject(item.payload) : null,
+      recipient:
+        item.kind === 'webhook'
+          ? item.target
+          : item.kind === 'email' && item.status === 'succeeded'
+            ? item.target
+            : null,
+      acceptanceId: accepted ? accepted.outcome.slice('accepted:'.length) : null,
+      acceptedAt: accepted?.at ?? null,
+      providerError: item.status === 'failed' ? (last?.error ?? null) : null,
+      lastStatusCode: last?.statusCode ?? null,
+      lastAttemptAt: last?.at ?? null,
+      attemptCount: item.attempts.length,
+      nextAttemptAt: null,
+      retryable: this.outboxRetryBlocker(item) === null,
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     }
+  }
+
+  private outboxRetryBlocker(item: OutboxRow): string | null {
+    if (item.kind === 'message') return 'MESSAGE_CHANNEL_UNAVAILABLE'
+    if (item.kind === 'email') {
+      if (item.status !== 'failed') return 'OUTBOX_NOT_RETRYABLE'
+      return this.delivery().email ? null : EMAIL_TRANSPORT_NOT_CONFIGURED
+    }
+    if (item.status === 'succeeded') return 'OUTBOX_NOT_RETRYABLE'
+    if (item.attempts.length >= RUN_RETRY_LIMIT) return 'RETRY_EXHAUSTED'
+    return null
+  }
+
+  /**
+   * A failed email failed its step and run after the run had moved on. Requeueing restores the
+   * state the run had when the email was queued. A run that stopped elsewhere too must be retried
+   * as a run instead, so its other steps are not silently skipped.
+   */
+  private async reopenEmailStep(item: OutboxRow, at: string) {
+    const run = item.runId ? await this.repo.getRun(item.workspaceId, item.runId) : null
+    if (!run || !item.stepId) return
+    const steps = await this.repo.listSteps(run.id)
+    const step = steps.find((candidate) => candidate.id === item.stepId)
+    if (!step || step.status !== 'failed') return
+    const others = steps.filter((candidate) => candidate.id !== step.id)
+    if (others.some((candidate) => !['succeeded', 'outbox_pending'].includes(candidate.status)))
+      throw new AutomationError(409, 'RUN_RETRY_REQUIRED', { workspaceId: item.workspaceId })
+    await this.repo.updateStep({
+      ...step,
+      status: 'outbox_pending',
+      failureReason: null,
+      finishedAt: at,
+    })
+    if (run.status === 'failed' && run.failureReason === step.failureReason)
+      await this.repo.updateRun({ ...run, status: 'succeeded', failureReason: null })
   }
 
   async retryOutbox(workspaceId: string, outboxId: string) {
@@ -1830,22 +1967,14 @@ export class AutomationService {
       const item = await this.repo.getOutbox(workspaceId, outboxId)
       if (!item) throw new AutomationError(404, 'OUTBOX_NOT_FOUND', { workspaceId })
       const at = this.at()
+      const blocker = this.outboxRetryBlocker(item)
+      if (blocker) throw new AutomationError(409, blocker, { workspaceId })
       if (item.kind === 'email') {
-        if (item.status !== 'failed')
-          throw new AutomationError(409, 'OUTBOX_NOT_RETRYABLE', { workspaceId })
-        if (!this.delivery().email)
-          throw new AutomationError(409, EMAIL_TRANSPORT_NOT_CONFIGURED, { workspaceId })
-      }
-      if (item.kind !== 'webhook') {
+        await this.reopenEmailStep(item, at)
         const pending: OutboxRow = {
           ...item,
           status: 'pending',
-          attempts: [
-            ...item.attempts,
-            item.kind === 'email'
-              ? { at, outcome: 'requeued', statusCode: null, error: null }
-              : { at, outcome: 'not_sent', statusCode: null, error: 'MAILBOX_TRANSPORT_ABSENT' },
-          ],
+          attempts: [...item.attempts, { at, outcome: 'requeued', statusCode: null, error: null }],
           updatedAt: at,
         }
         await this.repo.updateOutbox(pending)
@@ -1863,8 +1992,6 @@ export class AutomationService {
           replayed: false,
         }
       }
-      if (item.attempts.length >= 5)
-        throw new AutomationError(409, 'RETRY_EXHAUSTED', { workspaceId })
       let attempt = {
         at,
         outcome: 'failed',
