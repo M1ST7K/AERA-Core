@@ -139,6 +139,8 @@ export type MarketingPerformanceEntity = EntityBase & {
   periodEnd?: string
   campaignId?: string
   campaignName?: string
+  /** Provider ID of the ad account (cabinet) the row belongs to, when the report carries it. */
+  adAccountId?: string
   adGroupId?: string
   adId?: string
   landingPage?: string

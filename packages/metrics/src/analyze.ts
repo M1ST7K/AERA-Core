@@ -22,6 +22,7 @@ import {
   type Workspace,
 } from '@aera/domain'
 import type { IdentityGraph } from '@aera/identity'
+import { acquisitionsIn, buildCacBreakdown, type CacBreakdown } from './cac'
 import { projectedMonth, weightedPipeline } from './forecast'
 import { projectReconciliation, type ReconciliationProjection } from './reconciliation'
 import { resolve, type Resolution, type ResolvedOutcome } from './resolve'
@@ -144,6 +145,8 @@ export type Analysis = {
   sources: SourceRow[]
   revenue: RevenueBreakdown
   campaigns: CampaignRow[]
+  /** CAC per ad account, channel and campaign ({@link buildCacBreakdown}). */
+  cac: CacBreakdown
   resolution: Resolution
   unmappedOutcomeShare: number
   unmatchedPaymentCount: number
@@ -363,7 +366,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   }
 
   const spend = adSpendIn(input, period)
-  const newPayingCustomers = countNewPayingCustomers(resolution, period)
+  const newPayingCustomers = acquisitionsIn(resolution, period).length
   const verifiedTotal = verifiedPaid
   const metrics: Record<MetricKey, MetricResult> = {
     sessions: metric('sessions', 'count', [tracking], 'OBSERVED', () => sessions.length),
@@ -628,6 +631,15 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     sources,
     revenue,
     campaigns,
+    cac: buildCacBreakdown({
+      period,
+      connections,
+      graph,
+      resolution,
+      spend,
+      paidSourceConnected: paidSources.connections.length > 0,
+      spendSourceConnected: spendSources.connections.length > 0,
+    }),
     resolution,
     unmappedOutcomeShare,
     unmatchedPaymentCount: payments.filter((p) => p.clusterId === null).length,
@@ -808,29 +820,6 @@ export function adSpendIn(input: AnalysisInput, period: Period) {
     records.push(r)
   }
   return { total, records, mismatched }
-}
-
-/**
- * Customers whose first counted verified payment (over all synced history) falls in the period.
- * A payment counts for a customer only through a deterministic link: its outcome cluster's
- * customers, or the payment's own customer reference. Payments without one are not guessed.
- */
-function countNewPayingCustomers(resolution: Resolution, period: Period): number {
-  const customersOf = new Map(resolution.outcomes.map((o) => [o.cluster.id, o.cluster.customerIds]))
-  const first = new Map<string, string>()
-  for (const p of resolution.payments) {
-    const ref = p.record.relations.customer
-    const ids = p.clusterId
-      ? (customersOf.get(p.clusterId) ?? [])
-      : ref
-        ? [`${p.record.connectionId}::${ref.providerEntityType}::${ref.providerEntityId}`]
-        : []
-    for (const id of ids) {
-      const at = first.get(id)
-      if (!at || p.record.occurredAt < at) first.set(id, p.record.occurredAt)
-    }
-  }
-  return [...first.values()].filter((at) => isInPeriod(at, period)).length
 }
 
 const utmKey = (value: string | undefined) => value?.trim().toLowerCase() || null

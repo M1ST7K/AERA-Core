@@ -8,7 +8,12 @@ import {
   type Period,
   type TrustClass,
 } from '@aera/domain'
-import { STALE_AFTER_SECONDS, type Analysis, type MetricKey } from '@aera/metrics'
+import {
+  STALE_AFTER_SECONDS,
+  type Analysis,
+  type MetricKey,
+  type SourceReconciliation,
+} from '@aera/metrics'
 
 export const INSIGHT_TYPES = [
   'LEAD_TO_OUTCOME_DROP',
@@ -27,6 +32,7 @@ export const INSIGHT_TYPES = [
   'DEAL_RISK_STALE',
   'FORECAST_GAP',
   'PIPELINE_DROP',
+  'SOURCE_RECONCILIATION_GAP',
 ] as const
 export type InsightType = (typeof INSIGHT_TYPES)[number]
 
@@ -65,6 +71,8 @@ export type InsightContext = {
   connections: Connection[]
   issues: DataQualityIssue[]
   now: Date
+  /** Latest mature business-period reconciliation; absent or null when there is none. */
+  reconciliation?: SourceReconciliation | null
 }
 
 /** Blueprint §75. Rules operate on metrics only — never on provider raw data. */
@@ -134,7 +142,82 @@ function comparisonRule(
   }
 }
 
+/**
+ * Mature cross-source reconciliation whose gap reaches the workspace threshold. One insight per
+ * business period (the id carries the period), so a persisting gap is reported once; immature,
+ * stale, small and unknown comparisons never raise it.
+ */
+export const reconciliationGapRule: InsightRule = {
+  key: 'SOURCE_RECONCILIATION_GAP',
+  requiredMetrics: [],
+  evaluate({ reconciliation, connections, now }) {
+    if (!reconciliation) return null
+    const gaps = reconciliation.comparisons
+      .filter((c) => c.status === 'mismatch')
+      .sort((a, b) => (b.percent ?? 0) - (a.percent ?? 0) || a.measure.localeCompare(b.measure))
+    const worst = gaps[0]
+    if (!worst) return null
+    const rows = reconciliation.rows.filter(
+      (r) => r.measure === worst.measure && (r.group === worst.from || r.group === worst.to),
+    )
+    const sources = rows.flatMap((r) => r.sources)
+    const names = [...new Set(sources.map((s) => s.displayName))].sort((a, b) => a.localeCompare(b))
+    const synced = sources
+      .map((s) => s.latestSyncAt)
+      .filter((t): t is string => t !== null)
+      .sort()[0]
+    const incomplete =
+      rows.some((r) => r.availability === 'degraded') ||
+      reconciliation.comparisons.some((c) => c.status === 'stale')
+    const lastDay = new Date(Date.parse(reconciliation.period.to) - 1)
+    const localDate = (at: Date) =>
+      new Intl.DateTimeFormat('en-CA', { timeZone: reconciliation.timezone }).format(at)
+    return {
+      id: `SOURCE_RECONCILIATION_GAP:${reconciliation.period.from}`,
+      type: 'SOURCE_RECONCILIATION_GAP',
+      severity: 'critical',
+      trust: rows.some((r) => r.availability === 'degraded') ? 'DEGRADED' : 'DERIVED',
+      titleKey: 'insight.sourceReconciliationGap',
+      params: {
+        measure: worst.measure,
+        from: worst.from,
+        to: worst.to,
+        fromValue: worst.fromValue ?? 0,
+        toValue: worst.toValue ?? 0,
+        unit: worst.unit,
+        currency: reconciliation.currency,
+        percent: Math.round(worst.percent ?? 0),
+        threshold: worst.thresholdPercent,
+        periodFrom: localDate(new Date(reconciliation.period.from)),
+        periodTo: localDate(lastDay),
+        sources: names.join(', '),
+        freshnessHours: synced
+          ? Math.max(0, Math.round((now.getTime() - Date.parse(synced)) / 3_600_000))
+          : -1,
+        incomplete: incomplete ? 1 : 0,
+        gaps: gaps.length,
+      },
+      magnitude: (worst.percent ?? 0) / 100,
+      evidence: gaps.map((g) => ({
+        metricKey: `reconciliation.${g.measure}`,
+        current: g.toValue,
+        comparison: g.fromValue,
+        unit: g.unit,
+        note: `${g.from}→${g.to}`,
+      })),
+      period: reconciliation.period,
+      comparisonPeriod: reconciliation.period,
+      affected: connections
+        .filter((c) => sources.some((s) => s.connectionId === c.id))
+        .map((c) => ({ kind: 'connection' as const, id: c.id })),
+      nextView: 'data-quality',
+      calculationVersion: RULES_VERSION,
+    }
+  },
+}
+
 export const INSIGHT_RULES: InsightRule[] = [
+  reconciliationGapRule,
   comparisonRule('REVENUE_DROP', 'verified_paid_revenue', {
     direction: 'drop',
     threshold: RELATIVE_DROP,

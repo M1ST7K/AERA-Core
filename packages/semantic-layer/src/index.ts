@@ -6,6 +6,7 @@ import {
   type DataQualityReport,
 } from '@aera/data-quality'
 import {
+  isTimeZone,
   policyFromSuggestions,
   suggestAuthority,
   type Connection,
@@ -20,7 +21,17 @@ import {
 import { buildIdentityGraph } from '@aera/identity'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { evaluateInsights, type Insight } from '@aera/insights'
-import { analyze, type Analysis, type AnalysisInput, type MetricKey } from '@aera/metrics'
+import {
+  analyze,
+  businessPeriod,
+  DEFAULT_RECONCILIATION_THRESHOLD_PERCENT,
+  latestMatureReconciliation,
+  reconcileSources,
+  type Analysis,
+  type AnalysisInput,
+  type MetricKey,
+  type SourceReconciliation,
+} from '@aera/metrics'
 import {
   dimensionFilterActive,
   restrictForDimensions,
@@ -65,6 +76,53 @@ export type WorkspaceAnalysis = {
   scopedRecords: CanonicalRecord[]
   /** The inputs both periods were analysed from, so an additive metric can be checked against its rows. */
   input: AnalysisInput
+  /** Latest mature business-period reconciliation behind the reconciliation insight; null if filtered or none. */
+  reconciliation: SourceReconciliation | null
+}
+
+function reconciliationInput(
+  workspace: Workspace,
+  connections: Connection[],
+  records: CanonicalRecord[],
+  now: Date,
+) {
+  return {
+    reportingPeriod: workspace.reportingPeriod ?? 'calendar_month',
+    timezone: isTimeZone(workspace.timezone) ? workspace.timezone : 'UTC',
+    baseCurrency: workspace.baseCurrency,
+    connections,
+    records,
+    thresholdPercent:
+      workspace.reconciliationThresholdPercent ?? DEFAULT_RECONCILIATION_THRESHOLD_PERCENT,
+    now,
+  }
+}
+
+/**
+ * Cross-source reconciliation of one business period (`offset` periods before the current one,
+ * in the workspace zone and reporting period). Disconnected sources take no part.
+ */
+export async function reconcileWorkspace(
+  repo: WorkspaceRepository,
+  options: { now: Date; offset: number },
+): Promise<SourceReconciliation> {
+  const [workspace, connections, records] = await Promise.all([
+    repo.getWorkspace(),
+    repo.listConnections(),
+    repo.listRecords(),
+  ])
+  const active = connections.filter((c) => c.health.status !== 'disconnected')
+  const ids = new Set(active.map((c) => c.id))
+  const input = reconciliationInput(
+    workspace,
+    active,
+    records.filter((r) => ids.has(r.connectionId)),
+    options.now,
+  )
+  return reconcileSources({
+    ...input,
+    period: businessPeriod(input.reportingPeriod, input.timezone, options.now, options.offset),
+  })
 }
 
 const DAY_MS = 86_400_000
@@ -191,12 +249,18 @@ export async function analyzeWorkspace(
     now: options.now,
   })
   const revenueTruth = calculateRevenueTruth({ analysis: current, dataQuality })
+  const reconciliation = filtered
+    ? null
+    : latestMatureReconciliation(
+        reconciliationInput(workspace, activeConnections, activeRecords, options.now),
+      )
   const insights = evaluateInsights({
     current,
     comparison,
     connections,
     issues: persistedIssues,
     now: options.now,
+    reconciliation,
   })
   const insightEvidence = projectInsightEvidenceMap({ insights, analysis: current, dataQuality })
   return {
@@ -212,6 +276,7 @@ export async function analyzeWorkspace(
     limitations,
     scopedRecords: records,
     input,
+    reconciliation,
   }
 }
 
@@ -234,6 +299,7 @@ function concealAnalysis(analysis: Analysis): Analysis {
     sources: [],
     revenue: { daily: [], byConnection: [], byProduct: [] },
     campaigns: [],
+    cac: { ...analysis.cac, rows: [] },
   }
 }
 

@@ -33,6 +33,7 @@ const FIELD_KEYS = new Set([
   'eventCount',
   'campaignId',
   'campaignName',
+  'adAccountId',
   'landingPage',
   'audienceType',
   'impressions',
@@ -159,6 +160,11 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
     const value = pathOrFixed(raw['campaignId'])
     if (!value) errors[`${prefix}.campaignId`] = 'INVALID'
     else map.campaignId = value
+  }
+  if (raw['adAccountId'] !== undefined) {
+    const value = pathOrFixed(raw['adAccountId'])
+    if (!value) errors[`${prefix}.adAccountId`] = 'INVALID'
+    else map.adAccountId = value
   }
   if (raw['utm'] !== undefined) {
     const utm = raw['utm']

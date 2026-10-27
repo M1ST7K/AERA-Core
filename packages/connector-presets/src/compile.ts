@@ -470,6 +470,40 @@ export const utmCampaignField = (): PresetField =>
     },
   )
 
-/** The `utm` rule of an ad spend field map for {@link utmCampaignField}. */
-export const utmCampaignMap = (value: string | undefined, campaignIdPath: string) =>
-  value === 'id' ? { utm: { campaign: { path: campaignIdPath } } } : {}
+const UTM_VALUE = /^[A-Za-z0-9._-]{1,64}$/
+
+/**
+ * Ad platforms: the `utm_source` / `utm_medium` the account's ad links carry. They make the
+ * account's spend belong to that acquisition channel, so CAC per channel divides the channel's
+ * own spend. Empty means the channel of this spend is unknown, never guessed.
+ */
+export const adChannelFields = (): PresetField[] => [
+  text(
+    'utmSource',
+    L('utm_source в ссылках объявлений', 'utm_source in ad links'),
+    L(
+      'Значение utm_source, которое передают все объявления этого кабинета, например yandex. Пусто — канал расходов неизвестен, CAC по каналу не считается.',
+      'The utm_source every ad of this account passes, e.g. yandex. Empty means the spend channel is unknown and CAC per channel is not computed.',
+    ),
+    { optional: true, pattern: UTM_VALUE },
+  ),
+  text(
+    'utmMedium',
+    L('utm_medium в ссылках объявлений', 'utm_medium in ad links'),
+    L(
+      'Значение utm_medium этих объявлений, например cpc. Используется вместе с utm_source.',
+      'The utm_medium of these ads, e.g. cpc. Used together with utm_source.',
+    ),
+    { optional: true, pattern: UTM_VALUE },
+  ),
+]
+
+/** The full `utm` rule of an ad spend field map: campaign id plus the declared channel. */
+export const adUtmMap = (v: Record<string, string | undefined>, campaignIdPath: string) => {
+  const utm = {
+    ...(v['utmCampaign'] === 'id' ? { campaign: { path: campaignIdPath } } : {}),
+    ...(v['utmSource'] ? { source: { fixed: v['utmSource'] } } : {}),
+    ...(v['utmSource'] && v['utmMedium'] ? { medium: { fixed: v['utmMedium'] } } : {}),
+  }
+  return Object.keys(utm).length ? { utm } : {}
+}

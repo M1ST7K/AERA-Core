@@ -53,6 +53,7 @@ const MONEY_TYPES: readonly CanonicalType[] = [
 const MARKETING_FIELDS = [
   'campaignId',
   'campaignName',
+  'adAccountId',
   'landingPage',
   'impressions',
   'clicks',
@@ -128,6 +129,10 @@ export function validateMapping(
       ['status', map.status?.path],
       ['campaignId', map.campaignId && 'path' in map.campaignId ? map.campaignId.path : undefined],
       ['campaignName', map.campaignName?.path],
+      [
+        'adAccountId',
+        map.adAccountId && 'path' in map.adAccountId ? map.adAccountId.path : undefined,
+      ],
       ['landingPage', map.landingPage?.path],
       ['impressions', map.impressions?.path],
       ['clicks', map.clicks?.path],
@@ -139,14 +144,15 @@ export function validateMapping(
       ['checkouts', map.checkouts?.path],
       ['conversions', map.conversions?.path],
       ['conversionValue', map.conversionValue?.path],
-      ...Object.entries(map.utm ?? {}).map(([name, rule]) => [
-        `utm.${name}`,
-        'path' in rule ? rule.path : undefined,
-      ] as [string, string | undefined]),
+      ...Object.entries(map.utm ?? {}).map(
+        ([name, rule]) =>
+          [`utm.${name}`, 'path' in rule ? rule.path : undefined] as [string, string | undefined],
+      ),
     ]
-    const presentPaths = paths.filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-    for (const [field, path] of presentPaths)
-      if (!isValidPath(path)) add(k, field, 'INVALID_PATH')
+    const presentPaths = paths.filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    )
+    for (const [field, path] of presentPaths) if (!isValidPath(path)) add(k, field, 'INVALID_PATH')
     const seenPaths = new Map<string, string>()
     for (const [field, path] of presentPaths) {
       const critical = ['idPath', 'amount', 'currency', 'status'].includes(field)

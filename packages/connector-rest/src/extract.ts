@@ -165,6 +165,10 @@ export function extractRecord(
     const campaign = read(map.campaignId)
     if (campaign !== undefined) payload['campaign_id'] = campaign.slice(0, 128)
   }
+  if (map.adAccountId) {
+    const account = read(map.adAccountId)
+    if (account !== undefined) payload['ad_account_id'] = account.slice(0, 128)
+  }
   if (map.campaignName) {
     const name = scalarString(readPath(record, map.campaignName.path))
     if (name !== undefined) payload['campaign_name'] = name.slice(0, 120)

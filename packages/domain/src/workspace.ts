@@ -43,6 +43,8 @@ export type Workspace = {
   industry?: WorkspaceIndustry
   /** How the owner reads their reports (company settings); absent until chosen. */
   reportingPeriod?: WorkspaceReportingPeriod
+  /** Cross-source reconciliation alert threshold, 1–100 %; absent means the default (20 %). */
+  reconciliationThresholdPercent?: number
 }
 
 export const WORKSPACE_INDUSTRIES = [

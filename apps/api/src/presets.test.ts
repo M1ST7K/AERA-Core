@@ -143,6 +143,8 @@ describe('api: connector presets', () => {
       fields: [
         expect.objectContaining({ key: 'currency' }),
         expect.objectContaining({ key: 'utmCampaign' }),
+        expect.objectContaining({ key: 'utmSource', optional: true }),
+        expect.objectContaining({ key: 'utmMedium', optional: true }),
       ],
     })
     expect(ru.body.presets.find((p) => p.id === 'yandex-direct')).toMatchObject({ oauth: true })
