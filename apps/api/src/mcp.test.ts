@@ -3,7 +3,7 @@ import { MemoryWorkspaceApiKeyStore } from '@aera/db'
 import type { TenantStore } from '@aera/ingestion'
 import { Hono } from 'hono'
 import { WorkspaceApiKeyService } from './api-keys'
-import type { Env } from './http'
+import { HttpError, type Env } from './http'
 import { registerMcpRoutes } from './mcp'
 
 const workspace = {
@@ -46,9 +46,15 @@ function fakeStore(audits: unknown[] = []): TenantStore {
   } as unknown as TenantStore
 }
 
+type Scope = 'metrics.read' | 'funnel.read' | 'signals.read' | 'ask.read'
+
 async function createHarness(
-  scopes: Array<'metrics.read' | 'funnel.read' | 'signals.read' | 'ask.read'>,
-  options: { audits?: unknown[]; aiRequests?: { consume: () => Promise<unknown> } } = {},
+  scopes: Scope[],
+  options: {
+    audits?: unknown[]
+    aiRequests?: { consume: () => Promise<unknown> }
+    requireWriteAccess?: (workspaceId: string) => Promise<void>
+  } = {},
 ) {
   const keys = new WorkspaceApiKeyService(new MemoryWorkspaceApiKeyStore())
   const created = await keys.create({ workspaceId: 'w1', name: 'test', scopes, createdBy: 'u1' })
@@ -58,6 +64,11 @@ async function createHarness(
     store: fakeStore(audits),
     keys,
     ...(options.aiRequests ? { aiRequests: options.aiRequests as never } : {}),
+    ...(options.requireWriteAccess
+      ? { requireWriteAccess: options.requireWriteAccess }
+      : options.aiRequests
+        ? { requireWriteAccess: async () => {} }
+        : {}),
   })
   const request = (method: string, body: Record<string, unknown>, extra: Record<string, string> = {}) =>
     app.request('/v1/mcp', {
@@ -140,6 +151,45 @@ describe('read-only MCP', () => {
     const body = (await response.json()) as any
     expect(body.result.isError).toBe(true)
     expect(body.result.structuredContent.state).toBe('limit')
+    expect(audits.at(-1)).toMatchObject({
+      details: { tool: 'ask_aera', scope: 'ask.read', outcome: 'error' },
+    })
+  })
+
+  it('denies Ask AERA before quota consumption when product access is read-only', async () => {
+    let consumed = 0
+    const { request, audits } = await createHarness(['ask.read', 'metrics.read'], {
+      aiRequests: {
+        consume: async () => {
+          consumed += 1
+          return {
+            allowed: true,
+            usage: { used: 1, limit: 10, remaining: 9, resetAt: '2026-11-01T00:00:00.000Z' },
+          }
+        },
+      },
+      requireWriteAccess: async () => {
+        throw new HttpError(403, 'PRODUCT_ACCESS_READ_ONLY', 'errors.productAccessReadOnly')
+      },
+    })
+    const listed = await request('tools/list', {})
+    expect(listed.status).toBe(200)
+    const listedBody = (await listed.json()) as any
+    expect(listedBody.result.tools.map((tool: { name: string }) => tool.name)).toContain('get_metrics')
+
+    const response = await request(
+      'tools/call',
+      { params: { name: 'ask_aera', arguments: { message: 'Что изменилось?', locale: 'ru' } } },
+      { 'mcp-name': 'ask_aera' },
+    )
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as any
+    expect(body.result.isError).toBe(true)
+    expect(body.result.structuredContent).toEqual({
+      state: 'access-denied',
+      code: 'PRODUCT_ACCESS_READ_ONLY',
+    })
+    expect(consumed).toBe(0)
     expect(audits.at(-1)).toMatchObject({
       details: { tool: 'ask_aera', scope: 'ask.read', outcome: 'error' },
     })
