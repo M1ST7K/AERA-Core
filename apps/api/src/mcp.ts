@@ -192,8 +192,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
   app.post('/mcp', async (c) => {
     const version = c.req.header('mcp-protocol-version')
     const secret = bearerSecret(c.req.header('authorization'))
-    if (!secret)
-      return c.json(rpcError(null, -32001, 'Unauthorized'), 401)
+    if (!secret) return c.json(rpcError(null, -32001, 'Unauthorized'), 401)
     const key = await deps.keys.authenticate(secret)
     if (!key) return c.json(rpcError(null, -32001, 'Unauthorized'), 401)
     if (!limiter.allow(key.id)) return c.json(rpcError(null, -32002, 'Rate limit exceeded'), 429)
@@ -208,7 +207,10 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     if (request.jsonrpc !== '2.0' || typeof request.method !== 'string')
       return c.json(rpcError(id, -32600, 'Invalid Request'), 400)
     if (version !== MCP_VERSION)
-      return c.json(rpcError(id, -32020, 'Unsupported protocol version', { supportedVersions: [MCP_VERSION] }), 400)
+      return c.json(
+        rpcError(id, -32020, 'Unsupported protocol version', { supportedVersions: [MCP_VERSION] }),
+        400,
+      )
     if (c.req.header('mcp-method') !== request.method)
       return c.json(rpcError(id, -32600, 'Mcp-Method header mismatch'), 400)
 
@@ -224,7 +226,8 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
         complete(id, {
           supportedVersions: [MCP_VERSION],
           capabilities: { tools: {} },
-          instructions: 'Read-only AERA business facts. Unknown values remain unknown; no mutation tools exist.',
+          instructions:
+            'Read-only AERA business facts. Unknown values remain unknown; no mutation tools exist.',
           ttlMs: 300_000,
           cacheScope: 'private',
         }),
@@ -251,14 +254,18 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     if (!tool || !scope) return c.json(rpcError(id, -32602, 'Unknown tool'), 400)
     if (c.req.header('mcp-name') !== name)
       return c.json(rpcError(id, -32600, 'Mcp-Name header mismatch'), 400)
-    if (!key.scopes.includes(scope)) return c.json(rpcError(id, -32004, 'Insufficient scope'), 403)
+    if (!key.scopes.includes(scope))
+      return c.json(rpcError(id, -32004, 'Insufficient scope'), 403)
 
     let args: Record<string, unknown>
     try {
       args = assertToolArgs(name, params['arguments'])
     } catch (error) {
       await audit(repo, key, name, scope, 'error')
-      return c.json(rpcError(id, -32602, error instanceof Error ? error.message : 'Invalid arguments'), 400)
+      return c.json(
+        rpcError(id, -32602, error instanceof Error ? error.message : 'Invalid arguments'),
+        400,
+      )
     }
 
     try {
@@ -274,7 +281,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           periods = parsePeriods(
             { days: String(args['days'] ?? 30) },
             now(),
-            workspace.entitlements.analyticsHistoryDays,
+            workspace.entitlements.historyDays,
           )
         } catch (error) {
           if (error instanceof PeriodError) throw new Error('PERIOD_OUTSIDE_ENTITLEMENT')
@@ -305,12 +312,12 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
         const result = await answerWorkspaceQuestion({
           repo,
           message: String(args['message']).trim(),
-          locale: (args['locale'] === 'en' ? 'en' : 'ru'),
+          locale: args['locale'] === 'en' ? 'en' : 'ru',
           at: now(),
           aiRequests: deps.aiRequests,
           actorId: `api-key:${key.id}`,
         })
-        await audit(repo, key, name, scope, result.state === 'answer' || result.state === 'open-question' ? 'ok' : 'error')
+        await audit(repo, key, name, scope, result.state === 'answered' ? 'ok' : 'error')
         return c.json(textResult(id, result))
       }
 
