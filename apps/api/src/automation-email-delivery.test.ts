@@ -92,6 +92,7 @@ async function seeded(input: SeedInput = {}) {
     failureReason: 'MAILBOX_TRANSPORT_ABSENT',
     retryCount: 0,
     branchId: null,
+    outputRef: null,
     startedAt: NOW,
     finishedAt: NOW,
   })

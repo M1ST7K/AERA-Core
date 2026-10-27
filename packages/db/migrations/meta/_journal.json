@@ -309,6 +309,13 @@
       "when": 1792851600000,
       "tag": "0043_commerce_objects",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1792855200000,
+      "tag": "0044_automation_tasks_work",
+      "breakpoints": true
     }
   ]
 }

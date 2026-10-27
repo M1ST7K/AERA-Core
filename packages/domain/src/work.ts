@@ -197,6 +197,18 @@ export type WorkState = {
   idempotency: WorkIdempotency[]
 }
 
+/** Who created a task on behalf of a workflow run. Stored as links, activity and audit. */
+export type WorkflowProvenance = {
+  workflowId: string
+  runId: string
+  actionId: string
+  subjectType: string
+  subjectId: string
+  correlationId: string | null
+}
+
+export const WORKFLOW_LINK_TYPES = { workflow: 'workflow', run: 'workflow_run' } as const
+
 export type WorkContext = { now: string; id: () => string }
 
 export type WorkGateway = {
@@ -534,15 +546,17 @@ export class WorkEngine {
     return this.state.tasks.find((task) => task.id === id) ?? null
   }
 
-  createTask(input: Record<string, unknown>, actorId: string) {
+  createTask(input: Record<string, unknown>, actorId: string, provenance?: WorkflowProvenance) {
     const title = text(input.title, 200)
     if (!title) throw new WorkError('VALIDATION_FAILED', 'title')
     const type = oneOf(input.type ?? 'todo', TASK_TYPES)
     if (!type) throw new WorkError('VALIDATION_FAILED', 'type')
     const status = oneOf(input.status ?? 'open', TASK_STATUSES)
     if (!status) throw new WorkError('VALIDATION_FAILED', 'status')
-    const origin = oneOf(input.origin ?? 'user', WORK_ORIGINS)
-    if (!origin) throw new WorkError('VALIDATION_FAILED', 'origin')
+    const origin = provenance ? 'workflow' : oneOf(input.origin ?? 'user', WORK_ORIGINS)
+    // A workflow task without a run is a forged provenance claim.
+    if (!origin || (origin === 'workflow' && !provenance))
+      throw new WorkError('VALIDATION_FAILED', 'origin')
     const ownerId =
       input.ownerId == null || input.ownerId === '' ? null : stable(input.ownerId, 'ownerId')
     const task: WorkTask = {
@@ -568,6 +582,16 @@ export class WorkEngine {
       fromType: 'task',
       fromId: task.id,
     }))
+    if (provenance) {
+      for (const [toType, toId] of [
+        [provenance.subjectType, provenance.subjectId],
+        [WORKFLOW_LINK_TYPES.workflow, provenance.workflowId],
+        [WORKFLOW_LINK_TYPES.run, provenance.runId],
+      ] as const) {
+        if (!associations.some((link) => link.toType === toType && link.toId === toId))
+          associations.push({ fromType: 'task', fromId: task.id, toType, toId })
+      }
+    }
     this.state.links.push(...associations)
     activity(this.state, this.ctx, {
       type: 'task',
@@ -575,7 +599,7 @@ export class WorkEngine {
       summary: 'created',
       actorId,
       origin,
-      correlationId: null,
+      correlationId: provenance ? (provenance.correlationId ?? provenance.runId) : null,
     })
     const last = this.state.activities.at(-1)
     if (last)
@@ -589,6 +613,16 @@ export class WorkEngine {
       audit(this.ctx, 'work_task_created', 'task', task.id, actorId, {
         origin,
         type: task.type,
+        ...(provenance
+          ? {
+              workflowId: provenance.workflowId,
+              runId: provenance.runId,
+              actionId: provenance.actionId,
+              subjectType: provenance.subjectType,
+              subjectId: provenance.subjectId,
+              correlationId: provenance.correlationId,
+            }
+          : {}),
       }),
     )
     return { task, associations: publicLinks(associations), audit: this.audits.at(-1) ?? null }
@@ -639,8 +673,9 @@ export class WorkEngine {
     return { task, audit: this.audits.at(-1) ?? null }
   }
 
-  completeTask(id: string, actorId: string) {
+  completeTask(id: string, actorId: string, provenance?: WorkflowProvenance) {
     const task = this.requireTask(id)
+    if (provenance && task.status === 'completed') return { task, audit: null }
     task.status = 'completed'
     task.version += 1
     task.updatedAt = this.ctx.now
@@ -649,11 +684,21 @@ export class WorkEngine {
       title: task.title,
       summary: 'completed',
       actorId,
-      origin: 'user',
-      correlationId: null,
+      origin: provenance ? 'workflow' : 'user',
+      correlationId: provenance ? (provenance.correlationId ?? provenance.runId) : null,
     })
     this.audits.push(
-      audit(this.ctx, 'work_task_completed', 'task', task.id, actorId, { version: task.version }),
+      audit(this.ctx, 'work_task_completed', 'task', task.id, actorId, {
+        version: task.version,
+        ...(provenance
+          ? {
+              origin: 'workflow',
+              workflowId: provenance.workflowId,
+              runId: provenance.runId,
+              actionId: provenance.actionId,
+            }
+          : {}),
+      }),
     )
     return { task, audit: this.audits.at(-1) ?? null }
   }

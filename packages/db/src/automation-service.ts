@@ -7,9 +7,12 @@ import type {
   Subject,
   WorkflowAction,
   WorkflowDefinition,
+  WorkflowProvenance,
 } from '@aera/domain'
 import {
   INGESTED_LEAD_SOURCES,
+  WORKFLOW_LINK_TYPES,
+  WorkError,
   LEAD_SOURCE_TYPES,
   LEAD_STATUSES,
   delayResumeAt,
@@ -81,6 +84,16 @@ export type WebhookTransport = (input: {
 type Page = PageQuery & { sort?: string; status?: string; sourceType?: string }
 
 const PAGE: PageQuery = { limit: 50, offset: 0, direction: 'desc' }
+
+/** Actor recorded on Work tasks and audit rows that a workflow run created or completed. */
+export const AUTOMATION_ACTOR = 'system:automation'
+/** Marks tasks copied from the retired automation_tasks table by migration 0044. */
+export const LEGACY_TASK_LINK = 'legacy_automation_task'
+
+export type AutomationServiceOptions = {
+  /** Task owners must be active members; anyone else leaves the task unassigned. */
+  isActiveMember?: (workspaceId: string, userId: string) => Promise<boolean>
+}
 
 function hash(value: string) {
   return createHash('sha256').update(value).digest('hex')
@@ -181,6 +194,7 @@ export class AutomationService {
     private readonly ids: () => string,
     private readonly secrets: () => string,
     private readonly webhook?: WebhookTransport,
+    private readonly options: AutomationServiceOptions = {},
   ) {}
 
   private at() {
@@ -545,6 +559,7 @@ export class AutomationService {
         failureReason: null,
         retryCount: 0,
         branchId: step.branchId,
+        outputRef: null,
         startedAt: null,
         finishedAt: null,
       }
@@ -612,29 +627,8 @@ export class AutomationService {
       return { run, stop: false }
     }
     if (action.type === 'webhook') return this.deliverWebhook(run, started, action, at)
-    if (action.type === 'create_task') {
-      const lead = await this.repo.getLead(run.workspaceId, run.subjectId)
-      await this.repo.insertTask({
-        id: this.ids(),
-        workspaceId: run.workspaceId,
-        title: action.title,
-        assigneeId: action.assigneeId ?? lead?.assigneeId ?? null,
-        leadId: lead?.id ?? null,
-        status: 'open',
-        runId: run.id,
-        createdAt: at,
-        updatedAt: at,
-      })
-      await this.repo.updateStep({ ...started, status: 'succeeded', finishedAt: at })
-      return { run, stop: false }
-    }
-    if (action.type === 'complete_task') {
-      const task = await this.repo.getTask(run.workspaceId, action.taskId)
-      if (!task) return this.fail(run, started, 'TASK_NOT_FOUND', at)
-      await this.repo.updateTask({ ...task, status: 'done', updatedAt: at })
-      await this.repo.updateStep({ ...started, status: 'succeeded', finishedAt: at })
-      return { run, stop: false }
-    }
+    if (action.type === 'create_task' || action.type === 'complete_task')
+      return this.applyWorkTask(run, started, action, at)
     const lead = await this.repo.getLead(run.workspaceId, run.subjectId)
     if (!lead) return this.fail(run, started, 'LEAD_NOT_FOUND', at)
     const next = await this.mutateLead(lead, action, at)
@@ -643,6 +637,73 @@ export class AutomationService {
     await this.repo.updateStep({ ...started, status: 'succeeded', finishedAt: at })
     void definition
     return { run, stop: false }
+  }
+
+  /**
+   * Tasks live only in the Work subsystem. The Work idempotency key is derived from run and
+   * action, so a scheduler, enroll or API retry replays the original task instead of adding one.
+   */
+  private async applyWorkTask(
+    run: RunRow,
+    step: StepRow,
+    action: Extract<WorkflowAction, { type: 'create_task' | 'complete_task' }>,
+    at: string,
+  ): Promise<{ run: RunRow; stop: boolean }> {
+    const provenance: WorkflowProvenance = {
+      workflowId: run.workflowId,
+      runId: run.id,
+      actionId: action.id,
+      subjectType: run.subjectType,
+      subjectId: run.subjectId,
+      correlationId: run.correlationId,
+    }
+    const key = `automation:${action.type}:${run.id}:${action.id}`
+    const work = await this.repo.work(run.workspaceId)
+    let taskId: string
+    try {
+      if (action.type === 'create_task') {
+        const lead = await this.repo.getLead(run.workspaceId, run.subjectId)
+        const requested = action.assigneeId ?? lead?.assigneeId ?? null
+        const ownerId =
+          requested && (await this.isActiveMember(run.workspaceId, requested)) ? requested : null
+        const outcome = await work.commit({ key, hash: key }, (engine) => ({
+          status: 201,
+          body: engine.createTask(
+            { title: action.title, type: 'todo', ownerId },
+            AUTOMATION_ACTOR,
+            provenance,
+          ),
+        }))
+        taskId = outcome.body.task.id
+      } else {
+        const outcome = await work.commit({ key, hash: key }, (engine) => ({
+          status: 200,
+          body: engine.completeTask(action.taskId, AUTOMATION_ACTOR, provenance),
+        }))
+        taskId = outcome.body.task.id
+      }
+    } catch (error) {
+      if (error instanceof WorkError)
+        return this.fail(
+          run,
+          step,
+          error.code === 'NOT_FOUND' ? 'TASK_NOT_FOUND' : `WORK_TASK_${error.code}`,
+          at,
+        )
+      throw error
+    }
+    await this.repo.updateStep({
+      ...step,
+      status: 'succeeded',
+      outputRef: `task:${taskId}`,
+      finishedAt: at,
+    })
+    return { run, stop: false }
+  }
+
+  private async isActiveMember(workspaceId: string, userId: string) {
+    if (!this.options.isActiveMember) return false
+    return this.options.isActiveMember(workspaceId, userId)
   }
 
   private async mutateLead(
@@ -1509,10 +1570,45 @@ export class AutomationService {
     )
   }
 
+  /**
+   * Compatibility view over canonical Work tasks that workflows created. The Work API
+   * (`/workspaces/:id/tasks`) is the authority; this keeps the older automation shape.
+   */
   async listTasks(workspaceId: string, query: PageQuery) {
     await this.enabled(workspaceId)
-    const page = await this.repo.listTasks(workspaceId, query)
-    return { workspaceId, status: 200, body: page, audits: [], replayed: false }
+    const work = await this.repo.work(workspaceId)
+    const body = await work.read((engine) => {
+      const state = engine.snapshot()
+      const linked = (taskId: string, type: string) =>
+        state.links.find(
+          (link) => link.fromType === 'task' && link.fromId === taskId && link.toType === type,
+        )?.toId ?? null
+      const rows = state.tasks
+        .filter((task) => task.origin === 'workflow')
+        .sort((a, b) => {
+          const order = a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)
+          return query.direction === 'asc' ? order : -order
+        })
+        .map((task) => ({
+          id: task.id,
+          workTaskId: task.id,
+          workspaceId,
+          title: task.title,
+          assigneeId: task.ownerId,
+          leadId: linked(task.id, 'lead'),
+          workflowId: linked(task.id, WORKFLOW_LINK_TYPES.workflow),
+          runId: linked(task.id, WORKFLOW_LINK_TYPES.run),
+          status: task.status === 'completed' ? 'done' : task.status,
+          legacy: linked(task.id, LEGACY_TASK_LINK) !== null,
+          createdAt: task.createdAt,
+          updatedAt: task.updatedAt,
+        }))
+      return {
+        total: rows.length,
+        items: rows.slice(query.offset, query.offset + query.limit),
+      }
+    })
+    return { workspaceId, status: 200, body, audits: [], replayed: false }
   }
 
   async listOutbox(workspaceId: string, query: PageQuery) {

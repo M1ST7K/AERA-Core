@@ -275,6 +275,7 @@ export const automationRunSteps = pgTable(
     failureReason: text('failure_reason'),
     retryCount: integer('retry_count').notNull(),
     branchId: text('branch_id'),
+    outputRef: text('output_ref'),
     startedAt: tstz('started_at'),
     finishedAt: tstz('finished_at'),
   },
