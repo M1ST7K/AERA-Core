@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./ask-aera": "./src/ask-aera.ts",
     "./bootstrap": "./src/bootstrap.ts",
+    "./crm-funnel": "./src/crm-funnel.ts",
     "./entitlements": "./src/entitlements.ts",
     "./google-analytics": "./src/google-analytics.ts",
     "./revenue-control": "./src/revenue-control.ts",
