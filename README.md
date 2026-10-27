@@ -93,6 +93,23 @@ Set it from the commit being deployed, for example `AERA_BUILD_SHA=$(git rev-par
 the production Compose build/up flow. `/v1/health` and the worker health endpoint expose that SHA so
 an operator can verify which code is actually running.
 
+## Native CRM funnel authority (B5)
+
+The existing analytics funnel (`sessions → intents → committed → completed → paid`) remains the
+provider-neutral KPI funnel. A real CRM-stage funnel is a separate read model and never replaces or
+reinterprets it.
+
+- `crm_pipelines`, `crm_pipeline_stages` and `crm_deals` are the only pipeline/stage/deal authority.
+- Provider pipeline/stage identifiers are mapped to stable Core identifiers; labels are display
+  metadata, not identity.
+- Stage history is append-only evidence. A first sync establishes the observed baseline and never
+  fabricates a transition. Later incremental changes may be recorded as `sync_observation`; an
+  upstream historical event is `provider_history` only when the provider supplied its timestamp.
+- Time-in-stage and conversion evidence are nullable when history is incomplete. Unknown is never
+  converted to zero or inferred from the current snapshot.
+- The read model is exposed separately from the legacy semantic funnel, is tenant-scoped, and does
+  not return provider payloads or client PII.
+
 ## Windows installer and releases
 
 - `.github/workflows/desktop-windows-build.yml` is a manual fallback that builds the unsigned
