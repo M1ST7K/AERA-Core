@@ -8,6 +8,7 @@ export type CrmFunnelHistoryOrigin =
 export type CrmFunnelLimitation =
   | 'NO_PIPELINES'
   | 'NO_STAGES'
+  | 'STAGE_ORDER_UNAVAILABLE'
   | 'OBSERVED_HISTORY_INCOMPLETE'
   | 'PROVIDER_HISTORY_UNAVAILABLE'
   | 'CHANNEL_UNAVAILABLE'
@@ -15,10 +16,17 @@ export type CrmFunnelLimitation =
   | 'BASELINE_UNAVAILABLE'
 
 export type CrmFunnelPipelineDto = {
+  /** Stable selector key. Provider pipelines are qualified by connection, native pipelines by source. */
   id: string
+  /** Provider/native pipeline id before qualification. */
+  nativeId: string
   name: string
   position: number
   isDefault: boolean
+  source: 'native' | 'provider'
+  connectionId: string | null
+  providerKey: string | null
+  sourceLabel: string | null
 }
 
 export type CrmFunnelStageDto = {
@@ -61,9 +69,13 @@ export type CrmFunnelSignalDto = {
   baselineSample: number
 }
 
-/** Read-only native CRM funnel. It never replaces the provider-neutral dashboard funnel. */
+/**
+ * Read-only CRM funnel over either the native CRM authority or canonical provider evidence.
+ * It never replaces the provider-neutral dashboard funnel.
+ */
 export type CrmFunnelDto = {
   generatedAt: string
+  /** Qualified selector id from `pipelines`. */
   pipelineId: string | null
   pipelines: CrmFunnelPipelineDto[]
   currency: string | null
