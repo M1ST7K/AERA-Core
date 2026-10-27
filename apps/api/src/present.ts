@@ -4,6 +4,7 @@ import type {
   DataQualityDto,
   DataQualityIssueDto,
   InsightDto,
+  KpiDto,
   MetricDto,
   RestResourceDto,
   SourceRowDto,
@@ -83,6 +84,33 @@ export function metricsDto(analysis: WorkspaceAnalysis, keys: readonly string[])
   return keys.flatMap((key) => {
     const metric = current[key]
     return metric ? [metricDto(metric, comparison[key])] : []
+  })
+}
+
+const FLAT_EPSILON = 1e-9
+
+export function kpiDto(current: MetricResult, comparison: MetricResult | undefined): KpiDto {
+  const base = metricDto(current, comparison)
+  const comparisonValue = base.comparisonValue
+  const raw = base.value === null || comparisonValue === null ? null : base.value - comparisonValue
+  const delta = raw !== null && Math.abs(raw) < FLAT_EPSILON ? 0 : raw
+  return {
+    ...base,
+    delta,
+    direction: delta === null ? null : delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat',
+    comparisonAvailability:
+      comparison === undefined || comparisonValue === null
+        ? 'unavailable'
+        : comparison.availability,
+  }
+}
+
+export function kpisDto(analysis: WorkspaceAnalysis, keys: readonly string[]): KpiDto[] {
+  const current = analysis.current.metrics as Record<string, MetricResult>
+  const comparison = analysis.comparison.metrics as Record<string, MetricResult>
+  return keys.flatMap((key) => {
+    const metric = current[key]
+    return metric ? [kpiDto(metric, comparison[key])] : []
   })
 }
 

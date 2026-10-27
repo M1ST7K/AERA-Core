@@ -3,7 +3,7 @@ import type { AuthService } from '@aera/auth'
 import type { TelegramAccount, TelegramLanguage, TelegramStore } from '@aera/db'
 import { workspaceRoleHasPermission, type AiRequestMeter, type WorkspaceRole } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
-import { analyzeWorkspace, selectHomeKpis } from '@aera/semantic-layer'
+import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { connectionDto, latestJobs } from './present'
 import type { ApiApp } from './app'
@@ -264,6 +264,7 @@ const APP_WINDOWS = [7, 30, 90] as const
 
 async function dashboardPayload(
   repo: WorkspaceRepository,
+  userId: string,
   role: WorkspaceRole,
   now: Date,
   requestedDays: number,
@@ -300,8 +301,8 @@ async function dashboardPayload(
     },
     period: { days: analysed, requested, label: periodLabel(analysed, lang) },
     windows: offered,
-    kpis: [...selectHomeKpis(analysis.connections), ...adKpis(analysis)].map((key) =>
-      presentMetric(key, analysis, lang),
+    kpis: [...(await resolveUserKpis(repo, userId, analysis)).keys, ...adKpis(analysis)].map(
+      (key) => presentMetric(key, analysis, lang),
     ),
     insights,
     dataState: dataState(analysis.connections, analysis.insights, openIssues, lang),
@@ -479,6 +480,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           ? null
           : await dashboardPayload(
               repo,
+              resolved.account.userId,
               resolved.membership.role,
               now(),
               Number(c.req.query('days') ?? 7),
@@ -832,7 +834,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           reply = workspaceFrozen(lang)
         else if (query.data === 'summary') {
           const { analysis, days } = await windowAnalysis(repo, now(), 7)
-          reply = composeSummary(analysis, days, lang)
+          const kpis = await resolveUserKpis(repo, resolved.account.userId, analysis)
+          reply = composeSummary(analysis, days, lang, kpis.keys)
         } else if (query.data === 'insights')
           reply = composeInsightList((await windowAnalysis(repo, now(), 7)).analysis, lang)
         else if (query.data === 'sources')
@@ -968,9 +971,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       } else if ((command === '/summary' || isSummaryButton(text)) && resolved) {
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         const { analysis, days } = await windowAnalysis(repo, now(), 7)
+        const kpis = await resolveUserKpis(repo, resolved.account.userId, analysis)
         await bot.sendMessage(
           message.chat.id,
-          composeSummary(analysis, days, lang),
+          composeSummary(analysis, days, lang, kpis.keys),
           mainKeyboard(options.config, lang),
         )
       } else if (isChangesButton(text) && resolved) {

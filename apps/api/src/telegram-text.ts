@@ -657,15 +657,17 @@ export function composeDigest(
   return parts.join('\n')
 }
 
+/** `kpis` is the linked user's resolved preference; without it the automatic selection is used. */
 export function composeSummary(
   analysis: WorkspaceAnalysis,
   days: number,
   lang: Lang = 'ru',
+  kpis: readonly MetricKey[] = selectHomeKpis(analysis.connections),
 ): string {
   return [
     `<b>${escapeHtml(analysis.workspace.name)} · ${escapeHtml(periodLabel(days, lang))}</b>`,
     '',
-    ...selectHomeKpis(analysis.connections).map((key) => metricLine(key, analysis, lang)),
+    ...kpis.map((key) => metricLine(key, analysis, lang)),
     '',
     dataStateLine(analysis.connections, analysis.insights, lang),
   ].join('\n')

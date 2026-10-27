@@ -34,6 +34,14 @@ export { projectInsightEvidence, projectInsightEvidenceMap } from './evidence'
 export { calculateRevenueTruth } from './revenue-truth'
 export { explainMetric, type MetricExplanation } from './explain'
 export {
+  pinnedKpiKeys,
+  resolveKpis,
+  resolveUserKpis,
+  structurallyUnavailable,
+  type KpiDropReason,
+  type ResolvedKpis,
+} from './kpi-preference'
+export {
   dimensionFilterActive,
   restrictForDimensions,
   type AnalyticsDimensionFilter,

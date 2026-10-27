@@ -21,6 +21,7 @@ import type {
   FunnelDto,
   HealthDto,
   InsightsDto,
+  KpiPreferenceDto,
   MeDto,
   RevenueDto,
   SourcesDto,
@@ -33,6 +34,8 @@ import {
   isWorkspaceIndustry,
   isWorkspaceReportingPeriod,
   MVP_ENTITLEMENTS,
+  PINNABLE_KPI_METRIC_KEYS,
+  PINNED_KPI_LIMITS,
   resolveWorkspaceFreeze,
   workspacePermissionsForRole,
   workspaceRoleHasPermission,
@@ -44,7 +47,12 @@ import {
 } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
-import { analyzeWorkspace, selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
+import {
+  analyzeWorkspace,
+  resolveUserKpis,
+  structurallyUnavailable,
+  type WorkspaceAnalysis,
+} from '@aera/semantic-layer'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
@@ -58,7 +66,11 @@ import {
   stringField,
   type Env,
 } from './http'
-import { parseOverviewDashboardLayout } from './dashboard-layout'
+import {
+  parseOverviewDashboardLayout,
+  parsePinnedKpiKeys,
+  withPinnedKpis,
+} from './dashboard-layout'
 import { registerAnalyticsExplorerRoutes, parseDimensionFilter } from './analytics-explorer'
 import type { LoginEvent } from './login-alerts'
 import { parsePeriods, PeriodError } from './period'
@@ -67,6 +79,7 @@ import {
   connectionDto,
   dataQualityDto,
   insightDtos,
+  kpisDto,
   latestJobs,
   metricsDto,
   sourceRowDto,
@@ -860,6 +873,67 @@ export function createApp(options: ApiOptions) {
     return c.json<DashboardLayoutResponseDto>({ layout })
   })
 
+  const kpiPreference = async (
+    c: Context<Env>,
+    repo: WorkspaceRepository,
+  ): Promise<KpiPreferenceDto> => {
+    const analysis = await analysisFor(c, repo)
+    const resolved = await resolveUserKpis(repo, c.get('userId'), analysis)
+    const pinned = new Set(resolved.pinned)
+    return {
+      period: analysis.current.period,
+      comparison: analysis.comparison.period,
+      mode: resolved.mode,
+      pinned: resolved.pinned,
+      keys: resolved.keys,
+      filled: resolved.filled,
+      dropped: resolved.dropped,
+      options: PINNABLE_KPI_METRIC_KEYS.map((key) => {
+        const metric = analysis.current.metrics[key]
+        const available = !structurallyUnavailable(metric)
+        return {
+          key,
+          unit: metric.unit,
+          available,
+          ...(!available && metric.unavailableReason
+            ? { unavailableReason: metric.unavailableReason }
+            : {}),
+          pinned: pinned.has(key),
+        }
+      }),
+      limits: { min: PINNED_KPI_LIMITS.min, max: PINNED_KPI_LIMITS.max },
+      kpis: kpisDto(analysis, resolved.keys),
+    }
+  }
+
+  app.get('/workspaces/:workspaceId/kpi-preference', async (c) => {
+    const { repo } = await access(c, 'analytics.read')
+    return c.json<KpiPreferenceDto>(await kpiPreference(c, repo))
+  })
+
+  app.put('/workspaces/:workspaceId/kpi-preference', async (c) => {
+    const { repo } = await access(c, 'dashboard.layout.manage')
+    const body: unknown = await c.req.json().catch(() => undefined)
+    const metricKeys = parsePinnedKpiKeys(body)
+    const userId = c.get('userId')
+    const layout = await repo.getDashboardLayout(userId, 'overview')
+    await repo.saveDashboardLayout(userId, {
+      ...withPinnedKpis(layout, metricKeys),
+      updatedAt: null,
+    })
+    return c.json<KpiPreferenceDto>(await kpiPreference(c, repo))
+  })
+
+  app.delete('/workspaces/:workspaceId/kpi-preference', async (c) => {
+    const { repo } = await access(c, 'dashboard.layout.manage')
+    const userId = c.get('userId')
+    const layout = await repo.getDashboardLayout(userId, 'overview')
+    if (layout) {
+      await repo.saveDashboardLayout(userId, { ...withPinnedKpis(layout, null), updatedAt: null })
+    }
+    return c.json<KpiPreferenceDto>(await kpiPreference(c, repo))
+  })
+
   app.get('/workspaces/:workspaceId/dashboard', async (c) => {
     const { repo, role } = await access(c, 'analytics.read')
     const analysis = await analysisFor(c, repo)
@@ -870,7 +944,7 @@ export function createApp(options: ApiOptions) {
       period: analysis.current.period,
       comparison: analysis.comparison.period,
       workspace: workspaceSummary(analysis.workspace, role),
-      kpis: metricsDto(analysis, selectHomeKpis(analysis.connections)),
+      kpis: kpisDto(analysis, (await resolveUserKpis(repo, c.get('userId'), analysis)).keys),
       summary: analysis.connections.some(
         (conn) => conn.kind === 'business' && conn.health.status !== 'disconnected',
       )

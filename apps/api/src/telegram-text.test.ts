@@ -17,6 +17,7 @@ import {
   formatChange,
   formatValue,
   interpretQuestion,
+  metricLabel,
   comparisonLabel,
   dataProblems,
   dataState,
@@ -472,6 +473,15 @@ describe('telegram: English answers, digests and alerts', () => {
     expect(text).toContain('You can ask in a plain message')
     expect(text).not.toMatch(RAW_KEYS)
     expect(withoutNames(text)).not.toMatch(CYRILLIC)
+  })
+
+  it('summary shows the linked user pinned KPIs in order, otherwise the automatic ones', () => {
+    const pinned = ['customers', 'repeat_customer_rate', 'completed_outcomes'] as const
+    const lines = composeSummary(analysis, 7, 'en', pinned).split('\n').slice(2, 5)
+    pinned.forEach((key, index) => expect(lines[index]).toContain(metricLabel(key, 'en')))
+    expect(composeSummary(analysis, 7, 'en')).toBe(
+      composeSummary(analysis, 7, 'en', selectHomeKpis(analysis.connections)),
+    )
   })
 
   it('has no Cyrillic in English summaries, lists and Mini App texts', () => {

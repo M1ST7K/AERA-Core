@@ -195,6 +195,20 @@ export const OVERVIEW_KPI_METRIC_KEYS = [
   'repeat_customer_rate',
 ] as const
 
+/**
+ * Metrics a user may pin to the KPI strip: the overview set plus the KPIs the automatic
+ * selection can choose for workspaces without a payments source.
+ */
+export const PINNABLE_KPI_METRIC_KEYS = [
+  ...OVERVIEW_KPI_METRIC_KEYS,
+  'expected_revenue',
+  'new_intents',
+  'cancellation_rate',
+] as const
+export type PinnableKpiMetricKey = (typeof PINNABLE_KPI_METRIC_KEYS)[number]
+
+export const PINNED_KPI_LIMITS = { min: 3, max: 4 } as const
+
 export const OVERVIEW_WIDGET_DEFAULT_CONFIG: Record<OverviewWidgetType, Record<string, unknown>> = {
   kpi_strip: { metricKeys: OVERVIEW_KPI_METRIC_KEYS.slice(0, 4) },
   business_pulse: {},

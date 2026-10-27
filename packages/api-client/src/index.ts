@@ -24,6 +24,7 @@ import type {
   AnalyticsViewDto,
   AnalyticsViewResponseDto,
   AnalyticsViewsDto,
+  KpiPreferenceDto,
   LoginDto,
   MappingImpactDto,
   MappingUpdatedDto,
@@ -44,6 +45,7 @@ import type {
   RotateRestCredentialsDto,
   SourcesDto,
   UpdateDashboardLayoutDto,
+  UpdateKpiPreferenceDto,
   UpdateMappingDto,
   UpdateRestSourceDto,
   UpdateWorkspaceDto,
@@ -203,6 +205,15 @@ export function createApiClient(options: ApiClientOptions) {
         method: 'PUT',
         body: JSON.stringify(body),
       }),
+    kpiPreference: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<KpiPreferenceDto>(`${ws(workspaceId)}/kpi-preference${query(p)}`),
+    updateKpiPreference: (workspaceId: string, body: UpdateKpiPreferenceDto) =>
+      request<KpiPreferenceDto>(`${ws(workspaceId)}/kpi-preference`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+    resetKpiPreference: (workspaceId: string) =>
+      request<KpiPreferenceDto>(`${ws(workspaceId)}/kpi-preference`, { method: 'DELETE' }),
     dashboard: (workspaceId: string, p: PeriodQuery = {}) =>
       request<DashboardDto>(`${ws(workspaceId)}/dashboard${query(p)}`),
     funnel: (workspaceId: string, p: PeriodQuery = {}) =>

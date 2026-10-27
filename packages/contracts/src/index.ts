@@ -165,6 +165,48 @@ export type MetricDto = {
   calculationVersion: number
 }
 
+/**
+ * A KPI card. `delta` is current − comparison in the metric's unit (percentage points as a ratio
+ * difference for ratios); it and `direction` are null whenever either side is unknown, so a
+ * missing comparison is never shown as 0%.
+ */
+export type KpiDto = MetricDto & {
+  delta: number | null
+  direction: 'up' | 'down' | 'flat' | null
+  comparisonAvailability: MetricAvailability
+}
+
+export type KpiDropReason = 'NOT_PINNABLE' | 'DUPLICATE' | 'UNAVAILABLE' | 'OVER_LIMIT'
+
+export type KpiOptionDto = {
+  key: string
+  unit: MetricUnit
+  /** false when the connected sources cannot produce the metric at all. */
+  available: boolean
+  unavailableReason?: MetricUnavailableReason
+  pinned: boolean
+}
+
+/**
+ * The resolved KPI preference of the calling user. The same resolution feeds the dashboard and
+ * the Telegram digest and mini-app of the user's linked account.
+ */
+export type KpiPreferenceDto = PeriodsDto & {
+  mode: 'auto' | 'pinned'
+  /** Keys stored in the user's overview layout (`kpi_strip.config.metricKeys`); empty in auto. */
+  pinned: string[]
+  /** Keys rendered, in order. */
+  keys: string[]
+  /** Keys added from the automatic selection to reach the minimum. */
+  filled: string[]
+  dropped: Array<{ key: string; reason: KpiDropReason }>
+  options: KpiOptionDto[]
+  limits: { min: number; max: number }
+  kpis: KpiDto[]
+}
+
+export type UpdateKpiPreferenceDto = { metricKeys: string[] }
+
 /** What the desktop shows for a source's synchronization; never an endless spinner. */
 export type SyncUiState =
   | 'queued'
@@ -517,8 +559,11 @@ export type PeriodsDto = { period: Period; comparison: Period }
 
 export type DashboardDto = PeriodsDto & {
   workspace: WorkspaceSummaryDto
-  /** Up to four KPIs selected from what the connected sources can actually support. */
-  kpis: MetricDto[]
+  /**
+   * Up to four KPIs: the calling user's resolved pinned preference, or — without one — the
+   * automatic selection from what the connected sources can actually support.
+   */
+  kpis: KpiDto[]
   /**
    * Business summary from normalized data only. Expected and verified revenue are always
    * separate entries; a metric the sources cannot support is present with value null.

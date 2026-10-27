@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
+import { defaultOverviewDashboardLayout, withPinnedKpis } from './dashboard-layout'
 import type { TelegramRuntimeConfig } from './telegram'
 import {
   billingText,
@@ -12,6 +13,7 @@ import {
   SHORT_DESCRIPTION,
   SHORT_DESCRIPTION_EN,
 } from './telegram-experience'
+import { metricLabel } from './telegram-text'
 
 /**
  * Design contract for the bot and Mini App: no raw keys or English statuses reach users, the
@@ -64,6 +66,7 @@ const aiRequests = {
 }
 let api: Awaited<ReturnType<typeof bootstrapDemoApi>>
 let sent: Sent[] = []
+let linkedUserId = ''
 
 beforeAll(async () => {
   vi.stubGlobal(
@@ -93,6 +96,7 @@ beforeAll(async () => {
     }),
   })
   const user = ((await reg.json()) as { user: { id: string } }).user
+  linkedUserId = user.id
   // Only a verified email can link a Telegram account.
   const verified = await api.app.request('/v1/auth/email-verification/verify', {
     method: 'POST',
@@ -247,6 +251,25 @@ describe('Mini App state', () => {
       expect(k.formatted).not.toMatch(/\d\.\d/)
       expect(['positive', 'negative', 'neutral']).toContain(k.tone)
     }
+  })
+
+  it('shows the pinned KPIs of the linked user, and the automatic ones after reset', async () => {
+    const repo = await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const autoLabels = (await state()).dashboard.kpis.map((k) => k.label)
+    const pinned = ['customers', 'repeat_customer_rate', 'completed_outcomes'] as const
+    const layout = defaultOverviewDashboardLayout()
+    await repo.saveDashboardLayout(linkedUserId, {
+      ...withPinnedKpis({ ...layout, updatedAt: null }, [...pinned]),
+      updatedAt: null,
+    })
+    const labels = (await state()).dashboard.kpis.map((k) => k.label)
+    expect(labels.slice(0, 3)).toEqual(pinned.map((key) => metricLabel(key)))
+    const current = await repo.getDashboardLayout(linkedUserId, 'overview')
+    await repo.saveDashboardLayout(linkedUserId, {
+      ...withPinnedKpis(current, null),
+      updatedAt: null,
+    })
+    expect((await state()).dashboard.kpis.map((k) => k.label)).toEqual(autoLabels)
   })
 
   it('uses the same 7-day window as the chat by default and accepts 30 and 90', async () => {

@@ -49,10 +49,10 @@ has no `RevenueType` and is never added to or netted into a revenue metric.
 
 ## Forecast (P1)
 
-| Key                          | Unit  | Trust when healthy | Definition                                                                                          | Unavailable when                                      |
-| ---------------------------- | ----- | ------------------ | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `weighted_pipeline_revenue`  | money | ESTIMATED          | Open outcomes weighted by stage (`created` 0.2, `qualified` 0.5, `committed` 0.8). Unknown ≠ 0.     | No expected-value source; every open deal has no value. |
-| `projected_month_revenue`    | money | ESTIMATED          | Verified paid in the period plus weighted pipeline. Plan/gap live on the Revenue Control DTO.       | Paid and pipeline both unknown.                       |
+| Key                         | Unit  | Trust when healthy | Definition                                                                                      | Unavailable when                                        |
+| --------------------------- | ----- | ------------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `weighted_pipeline_revenue` | money | ESTIMATED          | Open outcomes weighted by stage (`created` 0.2, `qualified` 0.5, `committed` 0.8). Unknown ≠ 0. | No expected-value source; every open deal has no value. |
+| `projected_month_revenue`   | money | ESTIMATED          | Verified paid in the period plus weighted pipeline. Plan/gap live on the Revenue Control DTO.   | Paid and pipeline both unknown.                         |
 
 Spend in another currency is excluded, never converted, and makes the spend metrics DEGRADED;
 payments in another currency also degrade `romi`.
@@ -63,3 +63,26 @@ values of its links (e.g. `utm_campaign` = the platform's campaign-id macro) and
 campaign carries that value: then they are the verified paid revenue whose first deterministic
 touch (ADR-009) had that `utm_campaign` (and `utm_source`, when declared). Otherwise both are
 `null` (rendered «—»); the workspace total `romi` is still shown.
+
+## Pinned KPIs
+
+The KPI strip of a user is stored in that user's overview layout,
+`kpi_strip.config.metricKeys` (`dashboard_layouts`, one row per user and workspace). There is no
+separate preference table.
+
+- Pinnable keys: `PINNABLE_KPI_METRIC_KEYS` in `@aera/domain` — the overview set plus
+  `expected_revenue`, `new_intents` and `cancellation_rate`. A user pins 3–4 of them
+  (`PUT /v1/workspaces/:id/kpi-preference`, permission `dashboard.layout.manage`); `DELETE`
+  resets to automatic. `GET` (permission `analytics.read`) returns the resolved preference,
+  every option with its availability and the KPI values.
+- Resolution (`resolveKpis` in `@aera/semantic-layer`), deterministic for the same layout and
+  data: no stored keys → automatic (`selectHomeKpis`); unknown, duplicate and structurally
+  unavailable keys (`SOURCE_NOT_CONNECTED`, `CAPABILITY_MISSING`, `SPEND_SOURCE_NOT_CONNECTED`)
+  are dropped; more than 4 keeps the first 4; fewer than 3 is filled from `selectHomeKpis`. A
+  key that is only temporarily unknown (first sync, too little data) keeps its slot as `null`.
+- Every KPI carries `value`, `comparisonValue`, `change`, `delta` (current − comparison in the
+  metric unit), `direction` (`up`/`down`/`flat`) and `comparisonAvailability`. Without a
+  comparison value, `change`, `delta` and `direction` are `null` — never 0%.
+- Consumers of the same resolution: `GET /dashboard` (`kpis`), the Telegram summary, Mini App and
+  daily digest of the linked user (`telegram_accounts.user_id`). The cabinet notification digest is
+  sent to all members of a workspace and keeps the automatic selection.

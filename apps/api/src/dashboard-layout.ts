@@ -1,9 +1,11 @@
 import {
   DASHBOARD_LAYOUT_SCHEMA_VERSION,
-  OVERVIEW_KPI_METRIC_KEYS,
+  OVERVIEW_WIDGET_DEFAULT_CONFIG,
   OVERVIEW_WIDGET_INSTANCE_IDS,
   OVERVIEW_WIDGET_LAYOUT_CONTRACTS,
   OVERVIEW_WIDGET_TYPES,
+  PINNABLE_KPI_METRIC_KEYS,
+  PINNED_KPI_LIMITS,
   type DashboardLayout,
   type DashboardWidgetLayout,
   type OverviewWidgetType,
@@ -11,7 +13,7 @@ import {
 import { HttpError } from './http'
 
 const widgetTypes = new Set<string>(OVERVIEW_WIDGET_TYPES)
-const kpiMetricKeys = new Set<string>(OVERVIEW_KPI_METRIC_KEYS)
+const kpiMetricKeys = new Set<string>(PINNABLE_KPI_METRIC_KEYS)
 const MAX_WIDGETS = OVERVIEW_WIDGET_TYPES.length
 const MAX_Y = 200
 
@@ -141,4 +143,65 @@ export function parseOverviewDashboardLayout(value: unknown): Omit<DashboardLayo
     schemaVersion: DASHBOARD_LAYOUT_SCHEMA_VERSION,
     widgets,
   }
+}
+
+export function defaultOverviewDashboardLayout(): Omit<DashboardLayout, 'updatedAt'> {
+  return {
+    dashboardId: 'overview',
+    schemaVersion: DASHBOARD_LAYOUT_SCHEMA_VERSION,
+    widgets: OVERVIEW_WIDGET_TYPES.map((type) => {
+      const contract = OVERVIEW_WIDGET_LAYOUT_CONTRACTS[type]
+      return {
+        id: OVERVIEW_WIDGET_INSTANCE_IDS[type],
+        type,
+        x: contract.defaultX,
+        y: contract.defaultY,
+        w: contract.defaultW,
+        h: contract.defaultH,
+        visible: true,
+        config: { ...OVERVIEW_WIDGET_DEFAULT_CONFIG[type] },
+        widgetVersion: contract.version,
+      }
+    }),
+  }
+}
+
+/** Accepts exactly the 3–4 unique pinnable keys a user may choose for the KPI strip. */
+export function parsePinnedKpiKeys(value: unknown): string[] {
+  const body = record(value, 'body')
+  onlyKeys(body, ['metricKeys'], 'body')
+  const keys = body['metricKeys']
+  if (
+    !Array.isArray(keys) ||
+    keys.length < PINNED_KPI_LIMITS.min ||
+    keys.length > PINNED_KPI_LIMITS.max
+  ) {
+    invalid('metricKeys', 'COUNT')
+  }
+  const normalized = keys.map((key) => {
+    if (typeof key !== 'string' || !kpiMetricKeys.has(key)) invalid('metricKeys', 'UNSUPPORTED')
+    return key
+  })
+  if (new Set(normalized).size !== normalized.length) invalid('metricKeys', 'DUPLICATE')
+  return normalized
+}
+
+/**
+ * The user's layout with the KPI strip choice replaced; `null` resets the strip to automatic.
+ * Every other widget keeps the user's placement. A user without a layout gets the default one.
+ */
+export function withPinnedKpis(
+  layout: DashboardLayout | undefined,
+  metricKeys: string[] | null,
+): Omit<DashboardLayout, 'updatedAt'> {
+  const base = layout ?? defaultOverviewDashboardLayout()
+  return parseOverviewDashboardLayout({
+    dashboardId: base.dashboardId,
+    schemaVersion: base.schemaVersion,
+    widgets: base.widgets.map((widget) =>
+      widget.type === 'kpi_strip'
+        ? { ...widget, config: metricKeys === null ? {} : { metricKeys } }
+        : widget,
+    ),
+  })
 }

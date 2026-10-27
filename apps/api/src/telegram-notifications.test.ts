@@ -1,9 +1,17 @@
 import type { TelegramAccount, TelegramStore } from '@aera/db'
-import type { WorkspaceMembershipInput } from '@aera/domain'
+import {
+  OVERVIEW_WIDGET_INSTANCE_IDS,
+  OVERVIEW_WIDGET_LAYOUT_CONTRACTS,
+  type WorkspaceMembershipInput,
+} from '@aera/domain'
+import type { WorkspaceRepository } from '@aera/ingestion'
+import type { MetricKey } from '@aera/metrics'
+import { selectHomeKpis } from '@aera/semantic-layer'
 import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
+import { metricLabel } from './telegram-text'
 
 const config = {
   botToken: '123:TEST',
@@ -55,10 +63,12 @@ async function run(
   accounts: TelegramAccount[],
   fetchImpl: typeof fetch,
   extraMemberships: WorkspaceMembershipInput[] = [],
+  prepare?: (repo: WorkspaceRepository) => Promise<void>,
 ) {
   const api = await bootstrapDemoApi()
   for (const membership of extraMemberships) await api.runtime.store.addMembership(membership)
   const repo = await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+  await prepare?.(repo)
   const at = nineAm((await repo.getWorkspace()).timezone)
   vi.useFakeTimers({ now: at, toFake: ['setTimeout', 'setInterval', 'Date'] })
   vi.stubGlobal('fetch', fetchImpl)
@@ -114,18 +124,14 @@ describe('telegram notification scheduler', () => {
   it('does not send workspace data to a suspended member', async () => {
     const sent: string[] = []
     const suspendedUserId = 'usr_suspended_telegram'
-    const s = await run(
-      [account({ userId: suspendedUserId })],
-      okFetch(sent),
-      [
-        {
-          workspaceId: DEMO_WORKSPACE_ID,
-          userId: suspendedUserId,
-          role: 'member',
-          status: 'suspended',
-        },
-      ],
-    )
+    const s = await run([account({ userId: suspendedUserId })], okFetch(sent), [
+      {
+        workspaceId: DEMO_WORKSPACE_ID,
+        userId: suspendedUserId,
+        role: 'member',
+        status: 'suspended',
+      },
+    ])
     await s.first()
     await s.sweep()
     s.stop()
@@ -189,5 +195,60 @@ describe('telegram notification language', () => {
     s.stop()
     expect(sent.some((t) => t.includes('<b>Сводка ·'))).toBe(true)
     expect(sent.some((t) => t.includes('Summary'))).toBe(false)
+  }, 30_000)
+})
+
+describe('telegram digest KPIs', () => {
+  const numbers = (text: string) =>
+    text.split('<b>Показатели</b>\n')[1]!.split('\n\n')[0]!.split('\n')
+
+  it('uses the pinned KPIs of each linked user and auto for a user without a choice', async () => {
+    const pinnedUser = 'user_tg_pinned'
+    const pinned = ['customers', 'repeat_customer_rate', 'completed_outcomes'] as const
+    const sent: Array<{ chat: string; text: string }> = []
+    const capture = vi.fn(async (_url: unknown, init?: { body?: unknown }) => {
+      const body = JSON.parse(String(init?.body)) as { chat_id: string | number; text: string }
+      sent.push({ chat: String(body.chat_id), text: body.text })
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }) as unknown as typeof fetch
+    let auto: MetricKey[] = []
+    const strip = OVERVIEW_WIDGET_LAYOUT_CONTRACTS.kpi_strip
+    const s = await run(
+      [
+        account({ criticalAlertsEnabled: false }),
+        account({ criticalAlertsEnabled: false, telegramUserId: '43', userId: pinnedUser }),
+      ],
+      capture,
+      [{ workspaceId: DEMO_WORKSPACE_ID, userId: pinnedUser, role: 'member' }],
+      async (repo) => {
+        auto = selectHomeKpis(await repo.listConnections())
+        await repo.saveDashboardLayout(pinnedUser, {
+          dashboardId: 'overview',
+          schemaVersion: 1,
+          updatedAt: null,
+          widgets: [
+            {
+              id: OVERVIEW_WIDGET_INSTANCE_IDS.kpi_strip,
+              type: 'kpi_strip',
+              x: 0,
+              y: 0,
+              w: strip.defaultW,
+              h: strip.defaultH,
+              visible: true,
+              config: { metricKeys: [...pinned] },
+              widgetVersion: strip.version,
+            },
+          ],
+        })
+      },
+    )
+    await s.first()
+    s.stop()
+    const digestFor = (chat: string) =>
+      sent.find((m) => m.chat === chat && m.text.includes('<b>Сводка ·'))!.text
+    const pinnedLines = numbers(digestFor('43'))
+    pinned.forEach((key, index) => expect(pinnedLines[index]).toContain(metricLabel(key)))
+    const autoLines = numbers(digestFor('42'))
+    auto.forEach((key, index) => expect(autoLines[index]).toContain(metricLabel(key)))
   }, 30_000)
 })
