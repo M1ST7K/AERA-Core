@@ -22,6 +22,7 @@ import {
   SmtpPasswordResetMailer,
 } from './password-reset-email'
 import { registerPasswordResetRoutes } from './password-reset'
+import { requireProductAccess } from './product-access'
 import { loadRevenueControlPaymentProviderConfig } from './revenue-control-payment-config'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
@@ -40,6 +41,7 @@ let passwordResetMailer: PasswordResetMailer | undefined
 let machineKeys: WorkspaceApiKeyService
 let machineAiRequests: AiRequestMeter | undefined
 let machineIsFrozen: ((workspaceId: string) => Promise<boolean>) | undefined
+let machineRequireWriteAccess: ((workspaceId: string) => Promise<void>) | undefined
 
 if (config.mode === 'production') {
   const yookassa = loadYooKassaConfig(process.env)
@@ -77,6 +79,12 @@ if (config.mode === 'production') {
         now: new Date(),
       })
     ).frozen
+  machineRequireWriteAccess = async (workspaceId: string) => {
+    await requireProductAccess(workspaceId, 'write', {
+      billing: machineBilling,
+      now: () => new Date(),
+    })
+  }
 
   const email = config.production.email
   passwordResetMailer =
@@ -122,6 +130,7 @@ registerMcpRoutes(app, {
   keys: machineKeys,
   ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}),
   ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
+  ...(machineRequireWriteAccess ? { requireWriteAccess: machineRequireWriteAccess } : {}),
 })
 registerPasswordResetRoutes(app, {
   auth,
