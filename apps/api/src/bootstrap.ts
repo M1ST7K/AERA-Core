@@ -21,6 +21,7 @@ import {
   DrizzleInsightStateStore,
   DrizzleAskAeraHistoryStore,
   DrizzleCommerceBookStore,
+  DrizzleMaxStore,
   MemoryCommerceBookStore,
   type CommerceBookStore,
   MemoryForecastSnapshotStore,
@@ -95,6 +96,8 @@ import {
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerPlatformRoutes } from './platform'
+import { MaxClient } from './max'
+import type { MaxRuntimeConfig } from './max-config'
 import {
   NotificationCenter,
   registerNotificationRoutes,
@@ -154,32 +157,20 @@ export type BootstrapOptions = {
   restEgress?: EgressPolicy
   telegram?: TelegramRuntimeConfig
   amoTransport?: AmoTransport
-  /** Test seam for REST providers (catalog probes and in-process demo syncs). */
   restTransport?: RestTransport
-  /** Read-only server onboarding authority; production uses PostgreSQL. */
   onboardingReader?: OnboardingReader
-  /** Read-only commercial access authority; production uses PostgreSQL. */
   billingReader?: BillingReader
-  /** Test/local seam for AI request quota; production meters in PostgreSQL. */
   aiRequests?: AiRequestMeter
-  /** Historical YooKassa test seam only. */
   billing?: BillingPaymentService
-  /** New Revenue Control payment test seam. */
   revenuePayments?: RevenueControlPaymentService
-  /** Authoritative Revenue Control checkout projection/resolver; omitted means fail closed. */
   checkout?: RevenueControlCheckoutSource
-  /** Test/local seam. Production always constructs lifecycle authority from PostgreSQL. */
   billingLifecycle?: BillingLifecycleStore
   verificationMailer?: VerificationMailer
-  /** Test seam for sign-in alert emails; the demo only logs that one would be sent. */
   loginAlertTransport?: LoginAlertTransport
-  /** Test seam for workspace invite emails; the demo prints the link instead. */
   inviteTransport?: InviteTransport
   localVerificationUrl?: string
   oauth?: OAuthRuntimeConfig
-  /** Outbound signed webhooks. Production resolves public HTTPS; tests can stub the response. */
   webhookTransport?: WebhookTransport
-  /** Claude commerce book. Tests pass a PostgreSQL store; the demo uses memory. */
   commerceStore?: CommerceBookStore
 }
 
@@ -197,109 +188,32 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...(options.oauth ? { oauthClients: options.oauth.clients } : {}),
   })
-
   const authStore = options.authStore ?? new MemoryAuthStore()
   if (options.authStore && !options.profiles) {
     const mutable = authStore as AuthStore & { updateDisplayName?: unknown }
-    if (typeof mutable.updateDisplayName !== 'function') {
-      throw new Error(
-        'Custom authStore requires a ProfileDirectory with display-name mutation support',
-      )
-    }
+    if (typeof mutable.updateDisplayName !== 'function')
+      throw new Error('Custom authStore requires a ProfileDirectory with display-name mutation support')
   }
   const profiles = options.profiles ?? new MemoryProfileDirectory(authStore)
   const store = options.store ?? new TeamMemoryTenantStore(profiles)
   const runtime = new IntegrationRuntime({ store, vault, resolver: registry.resolve, now })
   const { dataset } = await provisionDemoWorkspace(runtime, { now: now() })
-
   const seededAt = now().toISOString()
-  await authStore.ensureUser({
-    id: DEMO_USER_ID,
-    email: 'demo-owner@aera.invalid',
-    displayName: 'Демо-владелец',
-    createdAt: seededAt,
-    emailVerifiedAt: seededAt,
-  })
-  const verificationMailer =
-    options.verificationMailer ??
-    new ConsoleVerificationMailer({
-      from: 'AERA local <noreply@localhost>',
-      verifyUrl: options.localVerificationUrl ?? 'http://localhost:3000/verify-email',
-    })
-  const twoFactor = new TwoFactorService(
-    new MemoryTwoFactorStore(),
-    authStore,
-    options.credentialsKeyBase64,
-    now,
-  )
-  const auth = new AuthService(
-    new PasswordIdentityProvider(authStore, {
-      now,
-      ...(options.scrypt ? { scrypt: options.scrypt } : {}),
-    }),
-    authStore,
-    { now, registrationOpen: true, verificationMailer, secondFactor: twoFactor },
-  )
+  await authStore.ensureUser({ id: DEMO_USER_ID, email: 'demo-owner@aera.invalid', displayName: 'Демо-владелец', createdAt: seededAt, emailVerifiedAt: seededAt })
+  const verificationMailer = options.verificationMailer ?? new ConsoleVerificationMailer({ from: 'AERA local <noreply@localhost>', verifyUrl: options.localVerificationUrl ?? 'http://localhost:3000/verify-email' })
+  const twoFactor = new TwoFactorService(new MemoryTwoFactorStore(), authStore, options.credentialsKeyBase64, now)
+  const auth = new AuthService(new PasswordIdentityProvider(authStore, { now, ...(options.scrypt ? { scrypt: options.scrypt } : {}) }), authStore, { now, registrationOpen: true, verificationMailer, secondFactor: twoFactor })
   let drain: Promise<unknown> = Promise.resolve()
   const onSyncEnqueued = (workspaceId: string) => {
-    drain = drain
-      .then(async () => {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0))
-        return runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), {
-          limit: 4,
-          now,
-        })
-      })
-      .catch((error: unknown) =>
-        console.error('[api] demo sync failed:', error instanceof Error ? error.message : error),
-      )
+    drain = drain.then(async () => { await new Promise<void>((resolve) => setTimeout(resolve, 0)); return runDueSyncJobs(runtime, await runtime.store.forWorkspace(workspaceId), { limit: 4, now }) }).catch((error: unknown) => console.error('[api] demo sync failed:', error instanceof Error ? error.message : error))
   }
   const securitySettings = new MemorySecuritySettingsStore()
-  const loginAlerts = new LoginAlerts(
-    securitySettings,
-    options.loginAlertTransport ?? consoleLoginAlertTransport,
-    options.localVerificationUrl ?? 'http://localhost:3000/verify-email',
-  )
+  const loginAlerts = new LoginAlerts(securitySettings, options.loginAlertTransport ?? consoleLoginAlertTransport, options.localVerificationUrl ?? 'http://localhost:3000/verify-email')
   const crm = new MemoryCrmStore()
   const nativeRecords = new CrmNativeRecordsStore(crm, new MemoryCabinetOverlay())
   const recordAccess = new MemoryAccessPolicyStore()
-  const app = createApp({
-    runtime,
-    auth,
-    now,
-    nativeRecords,
-    onLogin: (event) => void loginAlerts.notify(event),
-    ...(options.buildSha ? { buildSha: options.buildSha } : {}),
-    trackingSites: new Map([
-      [
-        dataset.siteKey,
-        {
-          workspaceId: DEMO_WORKSPACE_ID,
-          connectionId: DEMO_CONNECTIONS.tracking,
-          allowedOrigins: ['https://client-site.example'],
-        },
-      ],
-    ]),
-    corsOrigins: options.corsOrigins ?? [],
-    demoUserId: DEMO_USER_ID,
-    onSyncEnqueued,
-    restEgress,
-    ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
-    ...(options.billingReader ? { billing: options.billingReader } : {}),
-    ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
-    ...(options.restTransport ? { restTransport: options.restTransport } : {}),
-    ...(options.oauth ? { oauth: options.oauth } : {}),
-  })
-  registerTeamRoutes(app, {
-    auth,
-    store,
-    profiles,
-    now,
-    invites: {
-      send: options.inviteTransport ?? consoleInviteTransport(),
-      baseUrl: options.localVerificationUrl ?? 'http://localhost:3000',
-    },
-  })
+  const app = createApp({ runtime, auth, now, nativeRecords, onLogin: (event) => void loginAlerts.notify(event), ...(options.buildSha ? { buildSha: options.buildSha } : {}), trackingSites: new Map([[dataset.siteKey, { workspaceId: DEMO_WORKSPACE_ID, connectionId: DEMO_CONNECTIONS.tracking, allowedOrigins: ['https://client-site.example'] }]]), corsOrigins: options.corsOrigins ?? [], demoUserId: DEMO_USER_ID, onSyncEnqueued, restEgress, ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}), ...(options.billingReader ? { billing: options.billingReader } : {}), ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}), ...(options.restTransport ? { restTransport: options.restTransport } : {}), ...(options.oauth ? { oauth: options.oauth } : {}) })
+  registerTeamRoutes(app, { auth, store, profiles, now, invites: { send: options.inviteTransport ?? consoleInviteTransport(), baseUrl: options.localVerificationUrl ?? 'http://localhost:3000' } })
   registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
@@ -308,133 +222,21 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
-  registerNotificationRoutes(app, {
-    auth,
-    center: new NotificationCenter(
-      new MemoryNotificationStore(),
-      options.credentialsKeyBase64,
-      now,
-    ),
-    now,
-  })
-  registerAutomationRoutes(app, {
-    auth,
-    store: runtime.store,
-    now,
-    service: new AutomationService(
-      new MemoryAutomationRepository({
-        work: async (workspaceId) => (await runtime.store.forWorkspace(workspaceId)).work(),
-      }),
-      now,
-      () => `auto_${randomUUID()}`,
-      () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
-      options.webhookTransport ?? createHttpsWebhookTransport(),
-      { isActiveMember: activeMember(runtime.store) },
-    ),
-    ...(options.billingReader && options.onboardingReader
-      ? {
-          isFrozen: async (workspaceId: string) =>
-            (
-              await resolveWorkspaceFreeze(workspaceId, {
-                billing: options.billingReader!,
-                onboarding: options.onboardingReader!,
-                now: now(),
-              })
-            ).frozen,
-        }
-      : {}),
-  })
-  const checkout =
-    options.checkout ??
-    (options.revenuePayments
-      ? (workspace: { baseCurrency: string }) =>
-          options.revenuePayments!.checkoutAuthority(workspace.baseCurrency)
-      : null)
-  registerEffectiveEntitlementRoutes(app, {
-    auth,
-    store: runtime.store,
-    now,
-    ...(options.billingReader ? { billing: options.billingReader } : {}),
-    ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}),
-    ...(options.aiRequests ? { aiRequests: options.aiRequests } : {}),
-    freeAccess: new MemoryFreeAccessStore(),
-    insightStates: new MemoryInsightStateStore(),
-    forecastSnapshots: new MemoryForecastSnapshotStore(),
-    askHistory: new MemoryAskAeraHistoryStore(),
-    checkout,
-    paymentsEnabled: options.billing !== undefined,
-  })
-  registerBillingRoutes(app, {
-    auth,
-    store: runtime.store,
-    now,
-    ...(options.billing ? { billing: options.billing } : {}),
-    ...(options.billingLifecycle ? { lifecycle: options.billingLifecycle } : {}),
-  })
-  registerCommerceBookRoutes(app, {
-    auth,
-    store,
-    commerce: options.commerceStore ?? new MemoryCommerceBookStore(),
-    now,
-    crm: commerceCrm(crm, nativeRecords, now),
-  })
-  registerRevenueControlPaymentRoutes(app, {
-    auth,
-    store: runtime.store,
-    ...(options.revenuePayments ? { payments: options.revenuePayments } : {}),
-  })
-  const demoFreeze =
-    options.billingReader && options.onboardingReader
-      ? async (workspaceId: string) =>
-          (
-            await resolveWorkspaceFreeze(workspaceId, {
-              billing: options.billingReader!,
-              onboarding: options.onboardingReader!,
-              now: now(),
-            })
-          ).frozen
-      : undefined
+  registerNotificationRoutes(app, { auth, center: new NotificationCenter(new MemoryNotificationStore(), options.credentialsKeyBase64, now), now })
+  registerAutomationRoutes(app, { auth, store: runtime.store, now, service: new AutomationService(new MemoryAutomationRepository({ work: async (workspaceId) => (await runtime.store.forWorkspace(workspaceId)).work() }), now, () => `auto_${randomUUID()}`, () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''), options.webhookTransport ?? createHttpsWebhookTransport(), { isActiveMember: activeMember(runtime.store) }), ...(options.billingReader && options.onboardingReader ? { isFrozen: async (workspaceId: string) => (await resolveWorkspaceFreeze(workspaceId, { billing: options.billingReader!, onboarding: options.onboardingReader!, now: now() })).frozen } : {}) })
+  const checkout = options.checkout ?? (options.revenuePayments ? (workspace: { baseCurrency: string }) => options.revenuePayments!.checkoutAuthority(workspace.baseCurrency) : null)
+  registerEffectiveEntitlementRoutes(app, { auth, store: runtime.store, now, ...(options.billingReader ? { billing: options.billingReader } : {}), ...(options.onboardingReader ? { onboarding: options.onboardingReader } : {}), ...(options.aiRequests ? { aiRequests: options.aiRequests } : {}), freeAccess: new MemoryFreeAccessStore(), insightStates: new MemoryInsightStateStore(), forecastSnapshots: new MemoryForecastSnapshotStore(), askHistory: new MemoryAskAeraHistoryStore(), checkout, paymentsEnabled: options.billing !== undefined })
+  registerBillingRoutes(app, { auth, store: runtime.store, now, ...(options.billing ? { billing: options.billing } : {}), ...(options.billingLifecycle ? { lifecycle: options.billingLifecycle } : {}) })
+  registerCommerceBookRoutes(app, { auth, store, commerce: options.commerceStore ?? new MemoryCommerceBookStore(), now, crm: commerceCrm(crm, nativeRecords, now) })
+  registerRevenueControlPaymentRoutes(app, { auth, store: runtime.store, ...(options.revenuePayments ? { payments: options.revenuePayments } : {}) })
+  const demoFreeze = options.billingReader && options.onboardingReader ? async (workspaceId: string) => (await resolveWorkspaceFreeze(workspaceId, { billing: options.billingReader!, onboarding: options.onboardingReader!, now: now() })).frozen : undefined
   const telegramStore = options.telegram ? new MemoryTelegramStore() : undefined
-  const reportDeps: ReportDeps = {
-    store: new MemoryReportSubscriptionStore(),
-    tenants: store,
-    nativeRecords,
-    now,
-    ...(demoFreeze ? { isFrozen: demoFreeze } : {}),
-    ...(telegramStore && options.telegram
-      ? {
-          telegram: {
-            accounts: telegramStore,
-            send: options.reportSender ?? telegramReportSender(options.telegram.botToken),
-          },
-        }
-      : {}),
-  }
+  const reportDeps: ReportDeps = { store: new MemoryReportSubscriptionStore(), tenants: store, nativeRecords, now, ...(demoFreeze ? { isFrozen: demoFreeze } : {}), ...(telegramStore && options.telegram ? { telegram: { accounts: telegramStore, send: options.reportSender ?? telegramReportSender(options.telegram.botToken) } } : {}) }
   registerReportSubscriptionRoutes(app, { ...reportDeps, auth })
   const reports = { store: reportDeps.store, sweep: createReportSweep(reportDeps) }
   if (options.telegram && telegramStore) {
     registerTelegramExperience(app, options.telegram, telegramStore)
-    registerTelegramRoutes(app, {
-      runtime,
-      auth,
-      telegramStore,
-      config: options.telegram,
-      now,
-      onSyncEnqueued,
-      ...(options.aiRequests ? { aiRequests: options.aiRequests } : {}),
-      ...(options.billingReader && options.onboardingReader
-        ? {
-            isFrozen: async (workspaceId: string) =>
-              (
-                await resolveWorkspaceFreeze(workspaceId, {
-                  billing: options.billingReader!,
-                  onboarding: options.onboardingReader!,
-                  now: now(),
-                })
-              ).frozen,
-          }
-        : {}),
-    })
+    registerTelegramRoutes(app, { runtime, auth, telegramStore, config: options.telegram, now, onSyncEnqueued, ...(options.aiRequests ? { aiRequests: options.aiRequests } : {}), ...(options.billingReader && options.onboardingReader ? { isFrozen: async (workspaceId: string) => (await resolveWorkspaceFreeze(workspaceId, { billing: options.billingReader!, onboarding: options.onboardingReader!, now: now() })).frozen } : {}) })
   }
   return { app, runtime, auth, registry, dataset, reports, telegramStore, syncIdle: () => drain }
 }
@@ -444,17 +246,7 @@ export type ProductionApiConfig = {
   credentialsKeyBase64: string
   corsOrigins: readonly string[]
   auth: { provider: 'password'; registrationOpen: boolean }
-  email?:
-    | { provider: 'resend'; apiKey: string; from: string; verifyUrl: string }
-    | {
-        provider: 'smtp'
-        host: string
-        port: number
-        username: string
-        password: string
-        from: string
-        verifyUrl: string
-      }
+  email?: { provider: 'resend'; apiKey: string; from: string; verifyUrl: string } | { provider: 'smtp'; host: string; port: number; username: string; password: string; from: string; verifyUrl: string }
   restEgress: EgressPolicy
 }
 
@@ -465,12 +257,10 @@ export async function bootstrapProductionApi(
     buildSha?: string
     scrypt?: ScryptParams
     telegram?: TelegramRuntimeConfig
+    max?: MaxRuntimeConfig
     oauth?: OAuthRuntimeConfig
-    /** Historical provider config; never enables new checkout. */
     yookassa?: YooKassaConfig
-    /** New RU checkout config; only present after explicit environment enablement. */
     tbank?: TBankConfig
-    /** New global checkout config; only present after explicit environment enablement. */
     cloudPayments?: CloudPaymentsConfig
     checkout?: RevenueControlCheckoutSource
     verificationMailer?: VerificationMailer
@@ -482,295 +272,69 @@ export async function bootstrapProductionApi(
     webhookTransport?: WebhookTransport
   } = {},
 ) {
-  if (
-    config.auth.registrationOpen &&
-    !options.database &&
-    !options.verificationMailer &&
-    !config.email
-  )
-    throw new Error('Production email verification transport is required')
-
+  if (config.auth.registrationOpen && !options.database && !options.verificationMailer && !config.email) throw new Error('Production email verification transport is required')
   const now = options.now ?? (() => new Date())
   const pg = options.database ?? createPostgresDb(config.databaseUrl)
   const store = new TeamDrizzleTenantStore(pg.db)
   const authStore = new DrizzleAuthStore(pg.db)
-  const registry = createBuiltinConnectorRegistry({
-    restEgress: config.restEgress,
-    ...(options.oauth ? { oauthClients: options.oauth.clients } : {}),
-  })
-  const runtime = new IntegrationRuntime({
-    store,
-    vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
-    resolver: registry.resolve,
-    now,
-  })
-  const verificationMailer =
-    options.verificationMailer ??
-    (config.email?.provider === 'resend'
-      ? new ResendVerificationMailer({
-          apiKey: config.email.apiKey,
-          from: config.email.from,
-          verifyUrl: config.email.verifyUrl,
-        })
-      : config.email?.provider === 'smtp'
-        ? new SmtpVerificationMailer({
-            host: config.email.host,
-            port: config.email.port,
-            username: config.email.username,
-            password: config.email.password,
-            from: config.email.from,
-            verifyUrl: config.email.verifyUrl,
-          })
-        : undefined)
-  const twoFactor = new TwoFactorService(
-    new DrizzleTwoFactorStore(pg.db),
-    authStore,
-    config.credentialsKeyBase64,
-    now,
-  )
-  const auth = new AuthService(
-    new PasswordIdentityProvider(authStore, {
-      now,
-      ...(options.scrypt ? { scrypt: options.scrypt } : {}),
-    }),
-    authStore,
-    {
-      now,
-      registrationOpen: config.auth.registrationOpen,
-      secondFactor: twoFactor,
-      ...(verificationMailer ? { verificationMailer } : {}),
-    },
-  )
+  const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress, ...(options.oauth ? { oauthClients: options.oauth.clients } : {}) })
+  const runtime = new IntegrationRuntime({ store, vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }), resolver: registry.resolve, now })
+  const verificationMailer = options.verificationMailer ?? (config.email?.provider === 'resend' ? new ResendVerificationMailer({ apiKey: config.email.apiKey, from: config.email.from, verifyUrl: config.email.verifyUrl }) : config.email?.provider === 'smtp' ? new SmtpVerificationMailer({ host: config.email.host, port: config.email.port, username: config.email.username, password: config.email.password, from: config.email.from, verifyUrl: config.email.verifyUrl }) : undefined)
+  const twoFactor = new TwoFactorService(new DrizzleTwoFactorStore(pg.db), authStore, config.credentialsKeyBase64, now)
+  const auth = new AuthService(new PasswordIdentityProvider(authStore, { now, ...(options.scrypt ? { scrypt: options.scrypt } : {}) }), authStore, { now, registrationOpen: config.auth.registrationOpen, secondFactor: twoFactor, ...(verificationMailer ? { verificationMailer } : {}) })
   const onboardingReader = options.onboardingReader ?? new DrizzleOnboardingReader(pg.db)
   const billingReader = options.billingReader ?? new DrizzleBillingReader(pg.db)
   const aiRequests = new DrizzleAiRequestMeter(pg.db)
-  const isFrozen = async (workspaceId: string) =>
-    (
-      await resolveWorkspaceFreeze(workspaceId, {
-        billing: billingReader,
-        onboarding: onboardingReader,
-        now: now(),
-      })
-    ).frozen
+  const isFrozen = async (workspaceId: string) => (await resolveWorkspaceFreeze(workspaceId, { billing: billingReader, onboarding: onboardingReader, now: now() })).frozen
   const securitySettings = new DrizzleSecuritySettingsStore(pg.db)
-  const loginAlertTransport =
-    options.loginAlertTransport ??
-    (config.email?.provider === 'resend'
-      ? resendLoginAlertTransport({ apiKey: config.email.apiKey, from: config.email.from })
-      : config.email?.provider === 'smtp'
-        ? smtpLoginAlertTransport({
-            host: config.email.host,
-            port: config.email.port,
-            username: config.email.username,
-            password: config.email.password,
-            from: config.email.from,
-          })
-        : undefined)
-  const loginAlerts = loginAlertTransport
-    ? new LoginAlerts(
-        securitySettings,
-        loginAlertTransport,
-        config.email?.verifyUrl ?? 'https://aera-platform.ru/',
-      )
-    : undefined
+  const loginAlertTransport = options.loginAlertTransport ?? (config.email?.provider === 'resend' ? resendLoginAlertTransport({ apiKey: config.email.apiKey, from: config.email.from }) : config.email?.provider === 'smtp' ? smtpLoginAlertTransport({ host: config.email.host, port: config.email.port, username: config.email.username, password: config.email.password, from: config.email.from }) : undefined)
+  const loginAlerts = loginAlertTransport ? new LoginAlerts(securitySettings, loginAlertTransport, config.email?.verifyUrl ?? 'https://aera-platform.ru/') : undefined
   const crm = new DrizzleCrmStore(pg.db)
   const nativeRecords = new CrmNativeRecordsStore(crm, new DrizzleCabinetOverlay(pg.db))
   const recordAccess = new DrizzleAccessPolicyStore(pg.db)
   const salesMail = config.email ? createSalesMail(config.email) : undefined
   const automationRepo = new DrizzleAutomationRepository(pg.db)
-  const app = createApp({
-    runtime,
-    auth,
-    now,
-    nativeRecords,
-    ...(loginAlerts ? { onLogin: (event) => void loginAlerts.notify(event) } : {}),
-    ...(options.buildSha ? { buildSha: options.buildSha } : {}),
-    trackingSites: new Map(),
-    corsOrigins: config.corsOrigins,
-    restEgress: config.restEgress,
-    onboarding: onboardingReader,
-    billing: billingReader,
-    ...(salesMail ? { salesMail } : {}),
-    ...(options.oauth ? { oauth: options.oauth } : {}),
-  })
-  // Invites go out through the same mailbox as sign-in alerts; without one, no invites.
+  const app = createApp({ runtime, auth, now, nativeRecords, ...(loginAlerts ? { onLogin: (event) => void loginAlerts.notify(event) } : {}), ...(options.buildSha ? { buildSha: options.buildSha } : {}), trackingSites: new Map(), corsOrigins: config.corsOrigins, restEgress: config.restEgress, onboarding: onboardingReader, billing: billingReader, ...(salesMail ? { salesMail } : {}), ...(options.oauth ? { oauth: options.oauth } : {}) })
   const inviteTransport = options.inviteTransport ?? loginAlertTransport
   const profiles = new DrizzleProfileDirectory(pg.db)
-  registerNativeRecordRoutes(app, {
-    auth,
-    store,
-    records: nativeRecords,
-    now,
-  })
-  registerTeamRoutes(app, {
-    auth,
-    store,
-    profiles,
-    now,
-    ...(inviteTransport
-      ? {
-          invites: {
-            send: inviteTransport,
-            baseUrl: config.email?.verifyUrl ?? 'https://aera-platform.ru/',
-          },
-        }
-      : {}),
-  })
+  registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
+  registerTeamRoutes(app, { auth, store, profiles, now, ...(inviteTransport ? { invites: { send: inviteTransport, baseUrl: config.email?.verifyUrl ?? 'https://aera-platform.ru/' } } : {}) })
   registerPlatformRoutes(app, { auth, store, profiles, now })
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
-  registerServiceDeskRoutes(app, {
-    auth,
-    store,
-    profiles,
-    desk: new DrizzleServiceDeskStore(pg.db),
-    now,
-  })
+  registerServiceDeskRoutes(app, { auth, store, profiles, desk: new DrizzleServiceDeskStore(pg.db), now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
-  const notifications = new NotificationCenter(
-    new DrizzleNotificationStore(pg.db),
-    config.credentialsKeyBase64,
-    now,
-  )
+  const notifications = new NotificationCenter(new DrizzleNotificationStore(pg.db), config.credentialsKeyBase64, now)
   registerNotificationRoutes(app, { auth, center: notifications, now })
-  const automationService = new AutomationService(
-    automationRepo,
-    now,
-    () => `auto_${randomUUID()}`,
-    () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
-    options.webhookTransport ?? createHttpsWebhookTransport(),
-    {
-      isActiveMember: activeMember(runtime.store),
-      emailDelivery: Boolean(salesMail && config.email),
-    },
-  )
-  registerAutomationRoutes(app, {
-    auth,
-    store: runtime.store,
-    now,
-    isFrozen,
-    service: automationService,
-  })
-  const automationResume = startAutomationResumeScheduler({
-    service: automationService,
-    isFrozen,
-    isWorkspaceActive: async (workspaceId) => {
-      const workspace = await (await runtime.store.forWorkspace(workspaceId)).getWorkspace()
-      return (workspace.status ?? 'active') === 'active'
-    },
-    writeAudits: (workspaceId, audits) =>
-      writeAutomationAudits(
-        runtime.store,
-        workspaceId,
-        AUTOMATION_SCHEDULER_ACTOR,
-        audits,
-        now().toISOString(),
-      ),
-    now,
-  })
-  const stopAutomationEmail =
-    salesMail && config.email
-      ? startAutomationEmailScheduler({
-          repository: automationRepo,
-          listWorkspaceIds: () => runtime.store.listWorkspaceIds(),
-          mail: ({ workspaceId, to, subject, text }) =>
-            salesMail({ workspaceId, from: config.email!.from, to, subject, text }),
-          now,
-        })
-      : undefined
-  const stopAppNotifications = startAppNotificationScheduler({
-    tenantStore: runtime.store,
-    center: notifications,
-    billing: billingReader,
-    onboarding: onboardingReader,
-    now,
-  })
-
+  const automationService = new AutomationService(automationRepo, now, () => `auto_${randomUUID()}`, () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''), options.webhookTransport ?? createHttpsWebhookTransport(), { isActiveMember: activeMember(runtime.store), emailDelivery: Boolean(salesMail && config.email) })
+  registerAutomationRoutes(app, { auth, store: runtime.store, now, isFrozen, service: automationService })
+  const automationResume = startAutomationResumeScheduler({ service: automationService, isFrozen, isWorkspaceActive: async (workspaceId) => { const workspace = await (await runtime.store.forWorkspace(workspaceId)).getWorkspace(); return (workspace.status ?? 'active') === 'active' }, writeAudits: (workspaceId, audits) => writeAutomationAudits(runtime.store, workspaceId, AUTOMATION_SCHEDULER_ACTOR, audits, now().toISOString()), now })
+  const stopAutomationEmail = salesMail && config.email ? startAutomationEmailScheduler({ repository: automationRepo, listWorkspaceIds: () => runtime.store.listWorkspaceIds(), mail: ({ workspaceId, to, subject, text }) => salesMail({ workspaceId, from: config.email!.from, to, subject, text }), now }) : undefined
+  const stopAppNotifications = startAppNotificationScheduler({ tenantStore: runtime.store, center: notifications, billing: billingReader, onboarding: onboardingReader, now })
   const billingStore = new DrizzleBillingStore(pg.db)
   const lifecycle = new DrizzleBillingLifecycleStore(pg.db)
-  const historicalBilling = options.yookassa
-    ? new BillingPaymentService(billingStore, new YooKassaClient(options.yookassa), now, lifecycle)
-    : undefined
-  const revenuePayments =
-    options.tbank || options.cloudPayments
-      ? new RevenueControlPaymentService({
-          store: billingStore,
-          db: pg.db,
-          lifecycle,
-          now,
-          onValueEvent: async (event) => {
-            const repo = await runtime.store.forWorkspace(event.workspaceId)
-            await recordValueEvent(repo, { actorId: 'system', ...event })
-          },
-          ...(options.tbank ? { tbank: new TBankClient(options.tbank) } : {}),
-          ...(options.cloudPayments
-            ? { cloudPayments: new CloudPaymentsClient(options.cloudPayments) }
-            : {}),
-        })
-      : undefined
-  const checkout =
-    options.checkout ??
-    (revenuePayments
-      ? (workspace: { baseCurrency: string }) =>
-          revenuePayments.checkoutAuthority(workspace.baseCurrency)
-      : null)
-
-  registerEffectiveEntitlementRoutes(app, {
-    auth,
-    store: runtime.store,
-    billing: billingReader,
-    onboarding: onboardingReader,
-    aiRequests,
-    freeAccess: new DrizzleFreeAccessStore(pg.db),
-    insightStates: new DrizzleInsightStateStore(pg.db),
-    forecastSnapshots: new DrizzleForecastSnapshotStore(pg.db),
-    askHistory: new DrizzleAskAeraHistoryStore(pg.db),
-    checkout,
-    paymentsEnabled: options.yookassa !== undefined,
-    now,
-  })
-  registerBillingRoutes(app, {
-    auth,
-    store: runtime.store,
-    lifecycle,
-    allowLegacyCheckout: false,
-    now,
-    ...(historicalBilling ? { billing: historicalBilling } : {}),
-  })
-  registerCommerceBookRoutes(app, {
-    auth,
-    store: runtime.store,
-    commerce: new DrizzleCommerceBookStore(pg.db),
-    now,
-    crm: commerceCrm(crm, nativeRecords, now),
-  })
-  registerRevenueControlPaymentRoutes(app, {
-    auth,
-    store: runtime.store,
-    ...(revenuePayments ? { payments: revenuePayments } : {}),
-  })
+  const historicalBilling = options.yookassa ? new BillingPaymentService(billingStore, new YooKassaClient(options.yookassa), now, lifecycle) : undefined
+  const revenuePayments = options.tbank || options.cloudPayments ? new RevenueControlPaymentService({ store: billingStore, db: pg.db, lifecycle, now, onValueEvent: async (event) => { const repo = await runtime.store.forWorkspace(event.workspaceId); await recordValueEvent(repo, { actorId: 'system', ...event }) }, ...(options.tbank ? { tbank: new TBankClient(options.tbank) } : {}), ...(options.cloudPayments ? { cloudPayments: new CloudPaymentsClient(options.cloudPayments) } : {}) }) : undefined
+  const checkout = options.checkout ?? (revenuePayments ? (workspace: { baseCurrency: string }) => revenuePayments.checkoutAuthority(workspace.baseCurrency) : null)
+  registerEffectiveEntitlementRoutes(app, { auth, store: runtime.store, billing: billingReader, onboarding: onboardingReader, aiRequests, freeAccess: new DrizzleFreeAccessStore(pg.db), insightStates: new DrizzleInsightStateStore(pg.db), forecastSnapshots: new DrizzleForecastSnapshotStore(pg.db), askHistory: new DrizzleAskAeraHistoryStore(pg.db), checkout, paymentsEnabled: options.yookassa !== undefined, now })
+  registerBillingRoutes(app, { auth, store: runtime.store, lifecycle, allowLegacyCheckout: false, now, ...(historicalBilling ? { billing: historicalBilling } : {}) })
+  registerCommerceBookRoutes(app, { auth, store: runtime.store, commerce: new DrizzleCommerceBookStore(pg.db), now, crm: commerceCrm(crm, nativeRecords, now) })
+  registerRevenueControlPaymentRoutes(app, { auth, store: runtime.store, ...(revenuePayments ? { payments: revenuePayments } : {}) })
 
   const prodTelegramStore = options.telegram ? new DrizzleTelegramStore(pg.db) : undefined
+  const prodMaxStore = options.max ? new DrizzleMaxStore(pg.db) : undefined
+  const maxClient = options.max ? new MaxClient(options.max) : undefined
   const reportDeps: ReportDeps = {
     store: new DrizzleReportSubscriptionStore(pg.db),
     tenants: runtime.store,
     nativeRecords,
     now,
     isFrozen,
-    isUserActive: async (userId) => {
-      const user = await authStore.getUser(userId)
-      return Boolean(user && !user.disabledAt)
-    },
-    ...(prodTelegramStore && options.telegram
-      ? {
-          telegram: {
-            accounts: prodTelegramStore,
-            send: telegramReportSender(options.telegram.botToken),
-          },
-        }
-      : {}),
+    isUserActive: async (userId) => { const user = await authStore.getUser(userId); return Boolean(user && !user.disabledAt) },
+    ...(prodTelegramStore && options.telegram ? { telegram: { accounts: prodTelegramStore, send: telegramReportSender(options.telegram.botToken) } } : {}),
+    ...(prodMaxStore && maxClient ? { max: { accounts: prodMaxStore, send: ({ chatId, text }) => maxClient.sendText(chatId, text) } } : {}),
   }
   registerReportSubscriptionRoutes(app, { ...reportDeps, auth })
   const reportScheduler = startReportScheduler(reportDeps)
@@ -779,70 +343,20 @@ export async function bootstrapProductionApi(
   if (options.telegram && prodTelegramStore) {
     const telegramStore = prodTelegramStore
     registerTelegramExperience(app, options.telegram, telegramStore)
-    registerTelegramRoutes(app, {
-      runtime,
-      auth,
-      telegramStore,
-      config: options.telegram,
-      now,
-      aiRequests,
-      isFrozen,
-    })
-    stopTelegramNotifications = startTelegramNotificationScheduler({
-      tenantStore: runtime.store,
-      telegramStore,
-      deliveryStore: new DrizzleTelegramDeliveryStore(pg.db),
-      config: options.telegram,
-      now,
-      isFrozen,
-    })
+    registerTelegramRoutes(app, { runtime, auth, telegramStore, config: options.telegram, now, aiRequests, isFrozen })
+    stopTelegramNotifications = startTelegramNotificationScheduler({ tenantStore: runtime.store, telegramStore, deliveryStore: new DrizzleTelegramDeliveryStore(pg.db), config: options.telegram, now, isFrozen })
   }
 
-  return {
-    app,
-    runtime,
-    auth,
-    registry,
-    close: async () => {
-      stopTelegramNotifications?.()
-      stopAutomationEmail?.()
-      stopAppNotifications()
-      await reportScheduler.stop()
-      await automationResume.stop()
-      await pg.close()
-    },
-  }
+  return { app, runtime, auth, registry, close: async () => { stopTelegramNotifications?.(); stopAutomationEmail?.(); stopAppNotifications(); await reportScheduler.stop(); await automationResume.stop(); await pg.close() } }
 }
 
 function activeMember(store: Pick<IntegrationRuntime['store'], 'listMemberships'>) {
-  return async (workspaceId: string, userId: string) =>
-    (await store.listMemberships(userId)).some(
-      (item) => item.workspaceId === workspaceId && item.status === 'active',
-    )
+  return async (workspaceId: string, userId: string) => (await store.listMemberships(userId)).some((item) => item.workspaceId === workspaceId && item.status === 'active')
 }
 
-function commerceCrm(
-  crm: CrmStore,
-  records: NativeRecordsStore,
-  now: () => Date,
-): CommerceCrmLinks {
+function commerceCrm(crm: CrmStore, records: NativeRecordsStore, now: () => Date): CommerceCrmLinks {
   return {
-    exists: async (workspaceId, type, id) => {
-      const record = await crm.getRecord(workspaceId, type, id)
-      return Boolean(record && !record.deletedAt)
-    },
-    setDealAmountFromQuote: async (input) => {
-      await applyAcceptedQuoteToDeal({
-        crm,
-        records,
-        workspaceId: input.workspaceId,
-        actorId: 'system',
-        now: now().toISOString(),
-        quoteId: input.quoteId,
-        dealRef: { type: 'deal', id: input.dealId },
-        expectedAmountMinor: input.amountMinor,
-        currency: input.currency,
-      })
-    },
+    exists: async (workspaceId, type, id) => { const record = await crm.getRecord(workspaceId, type, id); return Boolean(record && !record.deletedAt) },
+    setDealAmountFromQuote: async (input) => { await applyAcceptedQuoteToDeal({ crm, records, workspaceId: input.workspaceId, actorId: 'system', now: now().toISOString(), quoteId: input.quoteId, dealRef: { type: 'deal', id: input.dealId }, expectedAmountMinor: input.amountMinor, currency: input.currency }) },
   }
 }

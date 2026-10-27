@@ -40,65 +40,29 @@ const sender: TelegramReportSender = async (message) => {
   return reply
 }
 
-const at = (iso: string) => {
-  clock = new Date(iso)
-}
+const at = (iso: string) => { clock = new Date(iso) }
 
-async function token(userId: string) {
-  return (await ctx.auth.issueSession(userId, 'test')).accessToken
-}
+async function token(userId: string) { return (await ctx.auth.issueSession(userId, 'test')).accessToken }
 
 async function call(userId: string, method: string, path: string, body?: unknown) {
   return ctx.app.request(`/v1${base}${path}`, {
     method,
-    headers: {
-      authorization: `Bearer ${await token(userId)}`,
-      'idempotency-key': `idem_${Math.random().toString(36).slice(2, 12)}`,
-      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-    },
+    headers: { authorization: `Bearer ${await token(userId)}`, 'idempotency-key': `idem_${Math.random().toString(36).slice(2, 12)}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
 }
 
 async function link(userId: string, telegramUserId: string) {
-  await ctx.telegramStore!.upsertAccount({
-    telegramUserId,
-    workspaceId: DEMO_WORKSPACE_ID,
-    userId,
-    username: null,
-    firstName: null,
-    lastName: null,
-    isPlatformAdmin: false,
-    lastSeenAt: clock.toISOString(),
-    notificationsEnabled: true,
-    digestEnabled: true,
-    criticalAlertsEnabled: true,
-    language: 'ru',
-  })
+  await ctx.telegramStore!.upsertAccount({ telegramUserId, workspaceId: DEMO_WORKSPACE_ID, userId, username: null, firstName: null, lastName: null, isPlatformAdmin: false, lastSeenAt: clock.toISOString(), notificationsEnabled: true, digestEnabled: true, criticalAlertsEnabled: true, language: 'ru' })
 }
 
 async function createView(name = 'Сводка недели', visibility = 'shared') {
-  const res = await call(DEMO_USER_ID, 'POST', '/analytics/views', {
-    name,
-    visibility,
-    isDefault: false,
-    state: emptyAnalyticsViewState(7),
-  })
+  const res = await call(DEMO_USER_ID, 'POST', '/analytics/views', { name, visibility, isDefault: false, state: emptyAnalyticsViewState(7) })
   expect(res.status).toBe(201)
   return (await res.json()) as AnalyticsViewDto
 }
 
-const daily = (sliceId: string, extra: Record<string, unknown> = {}) => ({
-  name: 'Утренний отчёт',
-  sliceType: 'analytics_view',
-  sliceId,
-  frequency: 'daily',
-  localTime: '09:00',
-  timezone: 'Europe/Moscow',
-  deliveryChannel: 'telegram',
-  recipientUserId: DEMO_USER_ID,
-  ...extra,
-})
+const daily = (sliceId: string, extra: Record<string, unknown> = {}) => ({ name: 'Утренний отчёт', sliceType: 'analytics_view', sliceId, frequency: 'daily', localTime: '09:00', timezone: 'Europe/Moscow', deliveryChannel: 'telegram', recipientUserId: DEMO_USER_ID, ...extra })
 
 async function subscribe(userId: string, body: unknown) {
   const res = await call(userId, 'POST', '/report-subscriptions', body)
@@ -106,33 +70,18 @@ async function subscribe(userId: string, body: unknown) {
   return (await res.json()) as ReportSubscriptionDto
 }
 
-async function errorCode(res: Response) {
-  return ((await res.json()) as ApiErrorDto).error.code
-}
+async function errorCode(res: Response) { return ((await res.json()) as ApiErrorDto).error.code }
 
-function deps(
-  extra: Partial<ReportDeps> & { leaseOwner?: string } = {},
-): ReportDeps & { leaseOwner?: string } {
-  return {
-    store: ctx.reports.store,
-    tenants: ctx.runtime.store,
-    now: () => clock,
-    telegram: { accounts: ctx.telegramStore!, send: sender },
-    ...extra,
-  }
+function deps(extra: Partial<ReportDeps> & { leaseOwner?: string } = {}): ReportDeps & { leaseOwner?: string } {
+  return { store: ctx.reports.store, tenants: ctx.runtime.store, now: () => clock, telegram: { accounts: ctx.telegramStore!, send: sender }, ...extra }
 }
 
 beforeEach(async () => {
   outbox = []
   replies = []
-  // Monday 26 Oct 2026, 08:00 in Moscow.
   at('2026-10-26T05:00:00.000Z')
   ctx = await bootstrapDemoApi({ telegram: config, reportSender: sender, now: () => clock })
-  await ctx.runtime.store.addMembership({
-    workspaceId: DEMO_WORKSPACE_ID,
-    userId: MEMBER,
-    role: 'member',
-  })
+  await ctx.runtime.store.addMembership({ workspaceId: DEMO_WORKSPACE_ID, userId: MEMBER, role: 'member' })
   await link(DEMO_USER_ID, '9001')
 })
 
@@ -145,64 +94,37 @@ describe('report subscriptions: API', () => {
     expect(sub.sliceName).toBe(view.name)
     expect(sub.recipientReady).toBe(true)
     expect(sub).not.toHaveProperty('workspaceId')
-
-    const list = (await (
-      await call(DEMO_USER_ID, 'GET', '/report-subscriptions')
-    ).json()) as ReportSubscriptionsDto
+    const list = (await (await call(DEMO_USER_ID, 'GET', '/report-subscriptions')).json()) as ReportSubscriptionsDto
     expect(list.items.map((i) => i.id)).toEqual([sub.id])
-    expect(list.channels).toEqual([{ channel: 'telegram', available: true }])
+    expect(list.channels).toEqual([
+      { channel: 'telegram', available: true },
+      { channel: 'max', available: false },
+    ])
     expect(list.limits.perWorkspace).toBe(20)
-
-    const slices = (await (
-      await call(DEMO_USER_ID, 'GET', '/report-slices')
-    ).json()) as ReportSlicesDto
-    expect(slices.items).toContainEqual({
-      sliceType: 'analytics_view',
-      sliceId: view.id,
-      name: view.name,
-      supported: true,
-    })
-
+    const slices = (await (await call(DEMO_USER_ID, 'GET', '/report-slices')).json()) as ReportSlicesDto
+    expect(slices.items).toContainEqual({ sliceType: 'analytics_view', sliceId: view.id, name: view.name, supported: true })
     const audit = await (await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)).listAudit()
     expect(audit.some((e) => e.action === 'report_subscription_created')).toBe(true)
   })
 
   it('accepts only a linked recipient who is a member, never a raw chat id', async () => {
     const view = await createView()
-    const notLinked = await call(MEMBER, 'POST', '/report-subscriptions', {
-      ...daily(view.id),
-      recipientUserId: MEMBER,
-    })
+    const notLinked = await call(MEMBER, 'POST', '/report-subscriptions', { ...daily(view.id), recipientUserId: MEMBER })
     expect(notLinked.status).toBe(422)
     expect(await errorCode(notLinked)).toBe('RECIPIENT_NOT_LINKED')
-
     const foreign = await call(MEMBER, 'POST', '/report-subscriptions', daily(view.id))
     expect(foreign.status).toBe(403)
-
-    const outsider = await call(DEMO_USER_ID, 'POST', '/report-subscriptions', {
-      ...daily(view.id),
-      recipientUserId: 'user_not_in_workspace',
-    })
+    const outsider = await call(DEMO_USER_ID, 'POST', '/report-subscriptions', { ...daily(view.id), recipientUserId: 'user_not_in_workspace' })
     expect(outsider.status).toBe(422)
     expect(await errorCode(outsider)).toBe('RECIPIENT_NOT_MEMBER')
-
-    const rawChat = await call(DEMO_USER_ID, 'POST', '/report-subscriptions', {
-      ...daily(view.id),
-      chatId: '123',
-      deliveryChannel: 'email',
-    })
+    const rawChat = await call(DEMO_USER_ID, 'POST', '/report-subscriptions', { ...daily(view.id), chatId: '123', deliveryChannel: 'email' })
     expect(rawChat.status).toBe(400)
-
     const missing = await call(DEMO_USER_ID, 'POST', '/report-subscriptions', daily('view_gone'))
     expect(missing.status).toBe(404)
     expect(await errorCode(missing)).toBe('SLICE_DELETED')
-
     const personal = await createView('Личный', 'personal')
     await link(MEMBER, '9002')
-    const forbidden = await call(MEMBER, 'POST', '/report-subscriptions', {
-      ...daily(personal.id),
-      recipientUserId: MEMBER,
-    })
+    const forbidden = await call(MEMBER, 'POST', '/report-subscriptions', { ...daily(personal.id), recipientUserId: MEMBER })
     expect(forbidden.status).toBe(404)
     expect(await errorCode(forbidden)).toBe('SLICE_FORBIDDEN')
   })
@@ -220,9 +142,7 @@ describe('report subscriptions: API', () => {
     const sub = await subscribe(DEMO_USER_ID, daily(view.id))
     const res = await call(MEMBER, 'GET', `/report-subscriptions/${sub.id}`)
     expect(res.status).toBe(404)
-    const list = (await (
-      await call(MEMBER, 'GET', '/report-subscriptions')
-    ).json()) as ReportSubscriptionsDto
+    const list = (await (await call(MEMBER, 'GET', '/report-subscriptions')).json()) as ReportSubscriptionsDto
     expect(list.items).toEqual([])
     expect((await call(MEMBER, 'DELETE', `/report-subscriptions/${sub.id}`)).status).toBe(404)
   })
@@ -230,12 +150,9 @@ describe('report subscriptions: API', () => {
   it('recomputes the next slot when the timezone changes', async () => {
     const view = await createView()
     const sub = await subscribe(DEMO_USER_ID, daily(view.id))
-    const res = await call(DEMO_USER_ID, 'PATCH', `/report-subscriptions/${sub.id}`, {
-      timezone: 'Asia/Vladivostok',
-    })
+    const res = await call(DEMO_USER_ID, 'PATCH', `/report-subscriptions/${sub.id}`, { timezone: 'Asia/Vladivostok' })
     expect(res.status).toBe(200)
     const updated = (await res.json()) as ReportSubscriptionDto
-    // 09:00 in Vladivostok (UTC+10) on the 26th has passed at 05:00Z, so the 27th.
     expect(updated.nextRunAt).toBe('2026-10-26T23:00:00.000Z')
     expect(updated.timezone).toBe('Asia/Vladivostok')
   })
@@ -269,15 +186,10 @@ describe('report subscriptions: delivery', () => {
     expect(text).toMatch(/Источники: /)
     expect(text).toMatch(/Данные обновлены|Свежесть данных неизвестна/)
     expect(text.length).toBeLessThanOrEqual(3500)
-
-    // Restart (a fresh sweep instance) and a second replica in the same minute send nothing.
     expect(await createReportSweep(deps())()).toMatchObject({ scheduled: 0, sent: 0 })
     expect(await ctx.reports.sweep()).toMatchObject({ scheduled: 0, sent: 0 })
     expect(outbox).toHaveLength(1)
-
-    const detail = (await (
-      await call(DEMO_USER_ID, 'GET', `/report-subscriptions/${sub.id}`)
-    ).json()) as ReportSubscriptionDetailDto
+    const detail = (await (await call(DEMO_USER_ID, 'GET', `/report-subscriptions/${sub.id}`)).json()) as ReportSubscriptionDetailDto
     expect(detail.nextRunAt).toBe('2026-10-27T06:00:00.000Z')
     expect(detail.lastScheduledSlot).toBe('2026-10-26T06:00:00.000Z')
     expect(detail.lastSuccessfulDeliveryAt).toBe('2026-10-26T06:01:00.000Z')
@@ -288,10 +200,7 @@ describe('report subscriptions: delivery', () => {
     const view = await createView()
     const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
     const stored = (await repo.getAnalyticsView(view.id))!
-    await repo.replaceAnalyticsView(
-      { ...stored, state: { ...stored.state, teamId: 'team_missing' } },
-      stored.version,
-    )
+    await repo.replaceAnalyticsView({ ...stored, state: { ...stored.state, teamId: 'team_missing' } }, stored.version)
     await subscribe(DEMO_USER_ID, daily(view.id))
     at('2026-10-26T06:01:00.000Z')
     await ctx.reports.sweep()
@@ -305,11 +214,7 @@ describe('report subscriptions: delivery', () => {
     const view = await createView()
     for (let i = 0; i < 3; i += 1) await subscribe(DEMO_USER_ID, daily(view.id))
     at('2026-10-26T06:01:00.000Z')
-    const reports = await Promise.all([
-      createReportSweep(deps({ leaseOwner: 'a' }))(),
-      createReportSweep(deps({ leaseOwner: 'b' }))(),
-      createReportSweep(deps({ leaseOwner: 'c' }))(),
-    ])
+    const reports = await Promise.all([createReportSweep(deps({ leaseOwner: 'a' }))(), createReportSweep(deps({ leaseOwner: 'b' }))(), createReportSweep(deps({ leaseOwner: 'c' }))()])
     expect(reports.reduce((n, r) => n + r.scheduled, 0)).toBe(3)
     expect(reports.reduce((n, r) => n + r.sent, 0)).toBe(3)
     expect(outbox).toHaveLength(3)
@@ -344,10 +249,7 @@ describe('report subscriptions: delivery', () => {
     const sub = await subscribe(DEMO_USER_ID, daily(view.id))
     replies = Array.from({ length: 10 }, () => ({ ok: false, kind: 'retryable' }) as const)
     at('2026-10-26T06:01:00.000Z')
-    for (let i = 0; i < 8; i += 1) {
-      await ctx.reports.sweep()
-      at(new Date(clock.getTime() + 61 * 60_000).toISOString())
-    }
+    for (let i = 0; i < 8; i += 1) { await ctx.reports.sweep(); at(new Date(clock.getTime() + 61 * 60_000).toISOString()) }
     const deliveries = await ctx.reports.store.listDeliveries(DEMO_WORKSPACE_ID, sub.id, 10)
     const first = deliveries.find((d) => d.slot === '2026-10-26T06:00:00.000Z')
     expect(first).toMatchObject({ status: 'failed', attempts: 5, errorCode: 'RETRY_EXHAUSTED' })
@@ -387,28 +289,16 @@ describe('report subscriptions: delivery', () => {
     const view = await createView()
     await link(MEMBER, '9002')
     const sub = await subscribe(DEMO_USER_ID, daily(view.id, { recipientUserId: MEMBER }))
-    await ctx.runtime.store.addMembership({
-      workspaceId: DEMO_WORKSPACE_ID,
-      userId: MEMBER,
-      role: 'member',
-      status: 'suspended',
-    })
+    await ctx.runtime.store.addMembership({ workspaceId: DEMO_WORKSPACE_ID, userId: MEMBER, role: 'member', status: 'suspended' })
     at('2026-10-26T06:01:00.000Z')
     await ctx.reports.sweep()
     let [delivery] = await ctx.reports.store.listDeliveries(DEMO_WORKSPACE_ID, sub.id, 10)
     expect(delivery).toMatchObject({ status: 'skipped', errorCode: 'RECIPIENT_INACTIVE' })
-
-    await ctx.runtime.store.addMembership({
-      workspaceId: DEMO_WORKSPACE_ID,
-      userId: MEMBER,
-      role: 'member',
-      status: 'active',
-    })
+    await ctx.runtime.store.addMembership({ workspaceId: DEMO_WORKSPACE_ID, userId: MEMBER, role: 'member', status: 'active' })
     at('2026-10-27T06:01:00.000Z')
     await createReportSweep(deps({ isUserActive: async (id) => id !== MEMBER }))()
     ;[delivery] = await ctx.reports.store.listDeliveries(DEMO_WORKSPACE_ID, sub.id, 1)
     expect(delivery).toMatchObject({ status: 'skipped', errorCode: 'RECIPIENT_INACTIVE' })
-
     at('2026-10-28T06:01:00.000Z')
     await createReportSweep(deps({ isFrozen: async () => true }))()
     ;[delivery] = await ctx.reports.store.listDeliveries(DEMO_WORKSPACE_ID, sub.id, 1)
@@ -429,13 +319,7 @@ describe('report subscriptions: delivery', () => {
 
   it('reports a saved metrics dataset and refuses an unsupported one', async () => {
     const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
-    const dataset = await repo.saveDataset({
-      id: 'dst_report',
-      name: 'Деньги',
-      source: { kind: 'metrics', keys: ['verified_paid_revenue', 'refunded_revenue'] },
-      at: clock.toISOString(),
-      actorId: DEMO_USER_ID,
-    })
+    const dataset = await repo.saveDataset({ id: 'dst_report', name: 'Деньги', source: { kind: 'metrics', keys: ['verified_paid_revenue', 'refunded_revenue'] }, at: clock.toISOString(), actorId: DEMO_USER_ID })
     await subscribe(DEMO_USER_ID, daily(dataset.id, { sliceType: 'saved_dataset' }))
     at('2026-10-26T06:01:00.000Z')
     await ctx.reports.sweep()
@@ -444,15 +328,7 @@ describe('report subscriptions: delivery', () => {
   })
 
   it('reports the size of a saved CRM list without a made-up comparison', async () => {
-    const created = await call(DEMO_USER_ID, 'POST', '/records/views', {
-      name: 'Открытые сделки',
-      object: 'deal',
-      visibility: 'shared',
-      filters: {},
-      sort: '-updatedAt',
-      layout: 'board',
-      columns: ['name'],
-    })
+    const created = await call(DEMO_USER_ID, 'POST', '/records/views', { name: 'Открытые сделки', object: 'deal', visibility: 'shared', filters: {}, sort: '-updatedAt', layout: 'board', columns: ['name'] })
     expect(created.status).toBe(201)
     const viewId = ((await created.json()) as { id: string }).id
     await subscribe(DEMO_USER_ID, daily(viewId, { sliceType: 'native_saved_view' }))
