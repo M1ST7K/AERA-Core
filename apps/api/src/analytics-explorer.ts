@@ -22,6 +22,7 @@ import { isMetricKey } from '@aera/metrics'
 import {
   explainMetric,
   analyzeWorkspace,
+  crmFunnelWorkspace,
   type AnalyticsDimensionFilter,
   type WorkspaceAnalysis,
 } from '@aera/semantic-layer'
@@ -150,6 +151,11 @@ export function registerAnalyticsExplorerRoutes(
       team: { available: false, reason: 'TEAM_DIMENSION_ABSENT' },
     }
     return c.json(body)
+  })
+
+  app.get('/workspaces/:workspaceId/analytics/crm-funnel', async (c) => {
+    const { repo } = await access(c, 'analytics.read')
+    return c.json(await crmFunnelWorkspace(repo, { now: now() }))
   })
 
   app.get('/workspaces/:workspaceId/analytics/views', async (c) => {

@@ -58,7 +58,7 @@ export function parseTimestamp(
 
 const PIPELINE_PREFIXED = /^C[1-9]\d{0,9}:([A-Za-z0-9_]{1,64})$/
 
-/** `C12:WON` → `WON`; the default pipeline's `WON` and anything not of that form stay as they are. */
+/** `C12:WON` → `WON`; kept for configuration/tests. Canonical ingest preserves the raw status. */
 export function withoutPipelinePrefix(status: string): string {
   return PIPELINE_PREFIXED.exec(status)?.[1] ?? status
 }
@@ -127,9 +127,10 @@ export function extractRecord(
 
   if (map.status) {
     const status = scalarString(readPath(record, map.status.path))
-    if (status !== undefined)
-      payload['status'] =
-        resource.statusFormat === 'pipeline_prefix' ? withoutPipelinePrefix(status) : status
+    // Preserve the provider-native status, including Bitrix24 `C<pipeline>:<STATUS>`. The domain
+    // mapping layer understands that prefix for semantic state while funnel analytics needs the
+    // original value to retain stable pipeline identity.
+    if (status !== undefined) payload['status'] = status
   }
   if (map.label) {
     const label = scalarString(readPath(record, map.label.path))

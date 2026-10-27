@@ -7,10 +7,12 @@ import {
 } from '@aera/data-quality'
 import {
   isTimeZone,
+  isOutcomeBearing,
   policyFromSuggestions,
   suggestAuthority,
   type Connection,
   type CanonicalRecord,
+  type FunnelStageEvidence,
   type InsightEvidenceProjection,
   type MetricResult,
   type Period,
@@ -200,8 +202,6 @@ export async function analyzeWorkspace(
     repo.listLinkRules(),
     repo.listDataQualityIssues(),
   ])
-  // A deleted (disconnected) source is gone for the user: neither it nor the data it brought in
-  // may show up in numbers, insights or data-quality checks.
   const removed = new Set(
     allConnections.filter((c) => c.health.status === 'disconnected').map((c) => c.id),
   )
@@ -280,7 +280,6 @@ export async function analyzeWorkspace(
   }
 }
 
-/** A filter that cannot be answered must not surface zeros or the unfiltered company totals. */
 function concealAnalysis(analysis: Analysis): Analysis {
   const metrics = { ...analysis.metrics }
   for (const key of Object.keys(metrics) as MetricKey[]) {
@@ -319,4 +318,296 @@ function concealMetric(metric: MetricResult): MetricResult {
   if (metric.currency !== undefined) next.currency = metric.currency
   if (metric.revenueType !== undefined) next.revenueType = metric.revenueType
   return next
+}
+
+export type CrmFunnelLimitation =
+  | 'OBSERVED_HISTORY_ONLY'
+  | 'STAGE_ORDER_UNAVAILABLE'
+  | 'CHANNEL_ATTRIBUTION_UNAVAILABLE'
+  | 'CURRENCY_MISMATCH'
+
+export type CrmFunnelStage = {
+  stageId: string
+  name: string
+  order: number | null
+  state: CanonicalRecord['state'] | null
+  currentCount: number
+  currentValueMinor: number | null
+  reachedCount: number
+  conversionFromPrevious: number | null
+  averageTimeSeconds: number | null
+  medianTimeSeconds: number | null
+}
+
+export type CrmFunnelChannel = {
+  key: string
+  currentCount: number
+  currentValueMinor: number | null
+}
+
+export type CrmFunnelPipeline = {
+  connectionId: string
+  connectionName: string
+  pipelineId: string
+  name: string
+  stages: CrmFunnelStage[]
+  channels: CrmFunnelChannel[]
+}
+
+export type CrmFunnelSignal = {
+  type: 'STAGE_DROP'
+  connectionId: string
+  pipelineId: string
+  fromStageId: string
+  toStageId: string
+  fromReached: number
+  toReached: number
+  conversionPercent: number
+}
+
+export type CrmFunnelProjection = {
+  version: 1
+  currency: string
+  historyMode: 'observed'
+  pipelines: CrmFunnelPipeline[]
+  signals: CrmFunnelSignal[]
+  limitations: CrmFunnelLimitation[]
+  calculatedAt: string
+}
+
+type PipelineCatalog = Array<{
+  id: string
+  name?: string
+  order?: number
+  stages?: Array<{ id: string; name?: string; order?: number; state?: CanonicalRecord['state'] }>
+}>
+
+const median = (values: number[]): number | null => {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[middle]! : Math.round((sorted[middle - 1]! + sorted[middle]!) / 2)
+}
+
+const mean = (values: number[]): number | null =>
+  values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null
+
+function stageKey(connectionId: string, pipelineId: string, stageId: string) {
+  return `${connectionId}\u0000${pipelineId}\u0000${stageId}`
+}
+
+export async function crmFunnelWorkspace(
+  repo: WorkspaceRepository,
+  options: { now: Date },
+): Promise<CrmFunnelProjection> {
+  const [workspace, allConnections, allRecords] = await Promise.all([
+    repo.getWorkspace(),
+    repo.listConnections(),
+    repo.listRecords(),
+  ])
+  const connections = allConnections.filter(
+    (connection) =>
+      connection.health.status !== 'disconnected' &&
+      (connection.capabilities.opportunities || connection.category === 'crm' || connection.category === 'sales'),
+  )
+  const byConnection = new Map(connections.map((connection) => [connection.id, connection]))
+  const records = allRecords.filter(
+    (record) =>
+      !record.deleted &&
+      byConnection.has(record.connectionId) &&
+      isOutcomeBearing(record.canonicalType) &&
+      Boolean(record.attributes.funnelStage),
+  )
+  const limitations = new Set<CrmFunnelLimitation>(['OBSERVED_HISTORY_ONLY'])
+
+  type StageMeta = FunnelStageEvidence & { state: CanonicalRecord['state'] | null }
+  const stages = new Map<string, StageMeta>()
+  const pipelineNames = new Map<string, string>()
+  for (const connection of connections) {
+    const catalog = connection.config?.['pipelineCatalog']
+    if (!Array.isArray(catalog)) continue
+    for (const pipeline of catalog as PipelineCatalog) {
+      if (!pipeline?.id) continue
+      pipelineNames.set(`${connection.id}\u0000${pipeline.id}`, pipeline.name ?? pipeline.id)
+      for (const stage of pipeline.stages ?? []) {
+        if (!stage?.id) continue
+        const key = stageKey(connection.id, pipeline.id, stage.id)
+        stages.set(key, {
+          pipelineId: pipeline.id,
+          stageId: stage.id,
+          observedAt: '',
+          ...(pipeline.name ? { pipelineName: pipeline.name } : {}),
+          ...(stage.name ? { stageName: stage.name } : {}),
+          ...(typeof stage.order === 'number' ? { order: stage.order } : {}),
+          state: stage.state ?? null,
+        })
+      }
+    }
+  }
+  for (const record of records) {
+    const current = record.attributes.funnelStage!
+    const key = stageKey(record.connectionId, current.pipelineId, current.stageId)
+    const known = stages.get(key)
+    stages.set(key, {
+      ...current,
+      ...(known?.pipelineName && !current.pipelineName ? { pipelineName: known.pipelineName } : {}),
+      ...(known?.stageName && !current.stageName ? { stageName: known.stageName } : {}),
+      ...(known?.order !== undefined && current.order === undefined ? { order: known.order } : {}),
+      state: record.state ?? known?.state ?? null,
+    })
+    if (current.pipelineName)
+      pipelineNames.set(`${record.connectionId}\u0000${current.pipelineId}`, current.pipelineName)
+  }
+
+  const currentByStage = new Map<string, CanonicalRecord[]>()
+  const reachedByStage = new Map<string, Set<string>>()
+  const durationsByStage = new Map<string, number[]>()
+  const channelsByPipeline = new Map<string, Map<string, CanonicalRecord[]>>()
+  const reachedSet = (key: string) => {
+    let set = reachedByStage.get(key)
+    if (!set) {
+      set = new Set<string>()
+      reachedByStage.set(key, set)
+    }
+    return set
+  }
+  for (const record of records) {
+    const current = record.attributes.funnelStage!
+    const currentKey = stageKey(record.connectionId, current.pipelineId, current.stageId)
+    currentByStage.set(currentKey, [...(currentByStage.get(currentKey) ?? []), record])
+    const history = record.attributes.stageHistory ?? []
+    const seen = new Set<string>()
+    for (const item of history) {
+      const key = stageKey(record.connectionId, item.pipelineId, item.stageId)
+      if (!seen.has(key)) {
+        reachedSet(key).add(record.id)
+        seen.add(key)
+      }
+    }
+    if (!seen.has(currentKey)) reachedSet(currentKey).add(record.id)
+    for (let index = 0; index + 1 < history.length; index += 1) {
+      const from = history[index]!
+      const to = history[index + 1]!
+      const ms = Date.parse(to.observedAt) - Date.parse(from.observedAt)
+      if (ms < 0 || !Number.isFinite(ms)) continue
+      const key = stageKey(record.connectionId, from.pipelineId, from.stageId)
+      durationsByStage.set(key, [...(durationsByStage.get(key) ?? []), Math.round(ms / 1000)])
+    }
+    const channel = record.attributes.utm?.source?.trim().toLowerCase()
+    if (channel) {
+      const pipelineKey = `${record.connectionId}\u0000${current.pipelineId}`
+      const group = channelsByPipeline.get(pipelineKey) ?? new Map<string, CanonicalRecord[]>()
+      group.set(channel, [...(group.get(channel) ?? []), record])
+      channelsByPipeline.set(pipelineKey, group)
+    }
+  }
+
+  const pipelineKeys = new Set<string>()
+  for (const [key, stage] of stages) {
+    const [connectionId] = key.split('\u0000')
+    pipelineKeys.add(`${connectionId}\u0000${stage.pipelineId}`)
+  }
+  const pipelines: CrmFunnelPipeline[] = []
+  const signals: CrmFunnelSignal[] = []
+  for (const pipelineKey of pipelineKeys) {
+    const [connectionId, pipelineId] = pipelineKey.split('\u0000') as [string, string]
+    const connection = byConnection.get(connectionId)
+    if (!connection) continue
+    const stageRows = [...stages.entries()]
+      .filter(([key, stage]) => key.startsWith(`${connectionId}\u0000`) && stage.pipelineId === pipelineId)
+      .map(([key, stage]) => ({ key, stage }))
+    if (stageRows.some(({ stage }) => stage.order === undefined)) limitations.add('STAGE_ORDER_UNAVAILABLE')
+    stageRows.sort(
+      (a, b) =>
+        (a.stage.order ?? Number.MAX_SAFE_INTEGER) - (b.stage.order ?? Number.MAX_SAFE_INTEGER) ||
+        a.stage.stageId.localeCompare(b.stage.stageId),
+    )
+    const funnelStages: CrmFunnelStage[] = stageRows.map(({ key, stage }, index) => {
+      const current = currentByStage.get(key) ?? []
+      const reached = reachedByStage.get(key)?.size ?? current.length
+      const previousReached = index > 0 ? reachedByStage.get(stageRows[index - 1]!.key)?.size ?? 0 : null
+      const values = current.map((record) => record.attributes.expectedValue).filter(Boolean)
+      const mismatched = values.some((value) => value!.currency !== workspace.baseCurrency)
+      if (mismatched) limitations.add('CURRENCY_MISMATCH')
+      const matching = values.filter((value) => value!.currency === workspace.baseCurrency)
+      const durations = durationsByStage.get(key) ?? []
+      return {
+        stageId: stage.stageId,
+        name: stage.stageName ?? stage.stageId,
+        order: stage.order ?? null,
+        state: stage.state,
+        currentCount: current.length,
+        currentValueMinor:
+          matching.length === 0
+            ? null
+            : matching.reduce((sum, value) => sum + value!.amountMinor, 0),
+        reachedCount: reached,
+        conversionFromPrevious:
+          previousReached === null || previousReached === 0
+            ? null
+            : Math.round((reached * 1000) / previousReached) / 10,
+        averageTimeSeconds: mean(durations),
+        medianTimeSeconds: median(durations),
+      }
+    })
+    for (let index = 1; index < funnelStages.length; index += 1) {
+      const from = funnelStages[index - 1]!
+      const to = funnelStages[index]!
+      if (
+        from.order === null ||
+        to.order === null ||
+        from.reachedCount < 10 ||
+        to.conversionFromPrevious === null ||
+        to.conversionFromPrevious >= 50
+      )
+        continue
+      signals.push({
+        type: 'STAGE_DROP',
+        connectionId,
+        pipelineId,
+        fromStageId: from.stageId,
+        toStageId: to.stageId,
+        fromReached: from.reachedCount,
+        toReached: to.reachedCount,
+        conversionPercent: to.conversionFromPrevious,
+      })
+    }
+    const channelGroups = channelsByPipeline.get(pipelineKey)
+    if (!channelGroups || channelGroups.size === 0) limitations.add('CHANNEL_ATTRIBUTION_UNAVAILABLE')
+    const channels = [...(channelGroups?.entries() ?? [])]
+      .map(([key, rows]): CrmFunnelChannel => {
+        const values = rows.map((record) => record.attributes.expectedValue).filter(Boolean)
+        const matching = values.filter((value) => value!.currency === workspace.baseCurrency)
+        return {
+          key,
+          currentCount: rows.length,
+          currentValueMinor:
+            matching.length === 0
+              ? null
+              : matching.reduce((sum, value) => sum + value!.amountMinor, 0),
+        }
+      })
+      .sort((a, b) => b.currentCount - a.currentCount || a.key.localeCompare(b.key))
+    pipelines.push({
+      connectionId,
+      connectionName: connection.displayName,
+      pipelineId,
+      name: pipelineNames.get(pipelineKey) ?? pipelineId,
+      stages: funnelStages,
+      channels,
+    })
+  }
+  pipelines.sort(
+    (a, b) =>
+      a.connectionName.localeCompare(b.connectionName) || a.name.localeCompare(b.name) || a.pipelineId.localeCompare(b.pipelineId),
+  )
+  return {
+    version: 1,
+    currency: workspace.baseCurrency,
+    historyMode: 'observed',
+    pipelines,
+    signals,
+    limitations: [...limitations],
+    calculatedAt: options.now.toISOString(),
+  }
 }

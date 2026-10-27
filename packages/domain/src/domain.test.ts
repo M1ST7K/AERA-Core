@@ -90,6 +90,18 @@ describe('mapping', () => {
     })
   })
 
+  it('maps a Bitrix pipeline-prefixed status by suffix without discarding its raw identity', () => {
+    expect(resolveStatus(profile, 'order', 'C12:DONE')).toEqual({
+      kind: 'mapped',
+      state: 'completed',
+      mappingVersion: 3,
+    })
+    expect(resolveStatus(profile, 'order', 'C12:UNKNOWN')).toMatchObject({
+      kind: 'unmapped',
+      nativeStatus: 'C12:UNKNOWN',
+    })
+  })
+
   it('never guesses unmapped statuses', () => {
     expect(resolveStatus(profile, 'order', 'SOMETHING_NEW').state).toBe('unknown')
     expect(resolveStatus(undefined, 'order', 'DONE').kind).toBe('unmapped')
