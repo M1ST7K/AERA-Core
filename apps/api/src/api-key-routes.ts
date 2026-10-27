@@ -67,7 +67,7 @@ export function registerApiKeyRoutes(app: Hono<Env>, deps: ApiKeyRouteDeps): voi
       targetType: 'api_key',
       targetId: created.id,
       at: now().toISOString(),
-      details: { prefix: created.prefix, scopes: created.scopes },
+      details: { prefix: created.prefix, scopes: created.scopes.join(',') },
     })
     return c.json(created, 201)
   })
