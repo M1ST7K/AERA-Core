@@ -101,6 +101,9 @@ export const AUDIT_ACTIONS = [
   'report_subscription_created',
   'report_subscription_updated',
   'report_subscription_deleted',
+  'api_key.created',
+  'api_key.revoked',
+  'api_key.mcp_call',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 
