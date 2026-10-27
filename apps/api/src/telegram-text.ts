@@ -394,7 +394,7 @@ export function insightLines(insights: readonly Insight[], lang: Lang = 'ru'): s
   })
 }
 
-function metricLine(
+export function metricLine(
   key: MetricKey,
   analysis: Pick<WorkspaceAnalysis, 'current' | 'comparison'>,
   lang: Lang = 'ru',

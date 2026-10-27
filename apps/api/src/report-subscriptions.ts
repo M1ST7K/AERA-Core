@@ -1,0 +1,990 @@
+import { randomUUID } from 'node:crypto'
+import type { AuthService } from '@aera/auth'
+import type { NativeRecordsStore, ReportSubscriptionStore, TelegramAccount } from '@aera/db'
+import type {
+  ReportDeliveryDto,
+  ReportSliceOptionDto,
+  ReportSlicesDto,
+  ReportSubscriptionDetailDto,
+  ReportSubscriptionDto,
+  ReportSubscriptionsDto,
+} from '@aera/contracts'
+import {
+  latestDueSlot,
+  NativeRecordFailure,
+  nextReportSlot,
+  parseReportSubscriptionInput,
+  REPORT_DELIVERY_CHANNELS,
+  REPORT_LIMITS,
+  reportRetryDelayMs,
+  workspaceRoleHasPermission,
+  type AuditAction,
+  type MetricResult,
+  type NativeObject,
+  type ReportDelivery,
+  type ReportDeliveryError,
+  type ReportInvalidReason,
+  type ReportSliceType,
+  type ReportSubscription,
+  type ReportSubscriptionInput,
+  type WorkspacePermission,
+} from '@aera/domain'
+import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
+import { METRIC_KEYS, type MetricKey } from '@aera/metrics'
+import { analyzeWorkspace, type WorkspaceAnalysis } from '@aera/semantic-layer'
+import type { Context, Hono } from 'hono'
+import { bearer, HttpError, type Env, type HttpStatus } from './http'
+import { escapeHtml, metricLine, type Lang } from './telegram-text'
+
+/** Metrics of a report on an analytics view: the business summary, revenue types kept apart. */
+export const REPORT_VIEW_METRICS = [
+  'new_intents',
+  'completed_outcomes',
+  'lead_to_completed_rate',
+  'expected_revenue',
+  'verified_paid_revenue',
+  'revenue_attribution_coverage',
+] as const satisfies readonly MetricKey[]
+
+const FREQUENCY_DAYS = { daily: 1, weekly: 7, monthly: 30 } as const
+const DAY_MS = 86_400_000
+
+export type ResolvedSlice =
+  | {
+      ok: true
+      type: ReportSliceType
+      id: string
+      name: string
+      periodDays: number | null
+      metricKeys: MetricKey[]
+      filters: WorkspaceAnalysisFilters | null
+      nativeObject: NativeObject | null
+    }
+  | { ok: false; reason: ReportInvalidReason }
+
+type WorkspaceAnalysisFilters = NonNullable<Parameters<typeof analyzeWorkspace>[1]['filters']>
+
+export type TelegramReportSender = (input: {
+  chatId: string
+  text: string
+}) => Promise<TelegramSendResult>
+
+export type TelegramSendResult =
+  { ok: true; messageId: string } | { ok: false; kind: 'retryable' | 'rejected' | 'unknown' }
+
+export type ReportDeps = {
+  store: ReportSubscriptionStore
+  tenants: TenantStore
+  nativeRecords?: NativeRecordsStore
+  /** Present only when the Telegram bot is configured. */
+  telegram?: {
+    accounts: { getAccountByUserId(userId: string): Promise<TelegramAccount | undefined> }
+    send: TelegramReportSender
+  }
+  isFrozen?: (workspaceId: string) => Promise<boolean>
+  /** False for a disabled AERA user. */
+  isUserActive?: (userId: string) => Promise<boolean>
+  now?: () => Date
+  newId?: () => string
+}
+
+const SLICE_PERMISSION: Record<ReportSliceType, WorkspacePermission> = {
+  analytics_view: 'analytics.read',
+  saved_dataset: 'analytics.read',
+  native_saved_view: 'records.read',
+}
+
+/**
+ * The only resolver from a subscription to the canonical saved slice. A slice that no longer
+ * exists or is no longer visible to the subscription owner is reported as such and is never
+ * replaced by another slice.
+ */
+export async function resolveReportSlice(
+  deps: Pick<ReportDeps, 'nativeRecords' | 'now'>,
+  repo: WorkspaceRepository,
+  sliceType: ReportSliceType,
+  sliceId: string,
+  viewerUserId: string,
+): Promise<ResolvedSlice> {
+  if (sliceType === 'analytics_view') {
+    const view = await repo.getAnalyticsView(sliceId)
+    if (!view) return { ok: false, reason: 'SLICE_DELETED' }
+    if (view.visibility === 'personal' && view.ownerUserId !== viewerUserId)
+      return { ok: false, reason: 'SLICE_FORBIDDEN' }
+    const { connectionId, channel, funnelKey, ownerId, teamId } = view.state
+    const active = Boolean(connectionId || channel || funnelKey || ownerId || teamId)
+    return {
+      ok: true,
+      type: sliceType,
+      id: view.id,
+      name: view.name,
+      periodDays: view.state.periodDays,
+      metricKeys: [...REPORT_VIEW_METRICS],
+      filters: active ? { connectionId, channel, funnelKey, ownerId, teamId } : null,
+      nativeObject: null,
+    }
+  }
+  if (sliceType === 'saved_dataset') {
+    const dataset = await repo.getDataset(sliceId)
+    if (!dataset) return { ok: false, reason: 'SLICE_DELETED' }
+    if (dataset.source.kind !== 'metrics') return { ok: false, reason: 'SLICE_UNSUPPORTED' }
+    const known = new Set<string>(METRIC_KEYS)
+    return {
+      ok: true,
+      type: sliceType,
+      id: dataset.id,
+      name: dataset.name,
+      periodDays: null,
+      metricKeys: dataset.source.keys.filter((key): key is MetricKey => known.has(key)),
+      filters: null,
+      nativeObject: null,
+    }
+  }
+  if (!deps.nativeRecords) return { ok: false, reason: 'SLICE_UNSUPPORTED' }
+  try {
+    const result = await deps.nativeRecords.run(
+      repo.workspaceId,
+      { type: 'views', op: 'get', id: sliceId },
+      nativeContext(deps, viewerUserId),
+    )
+    const body = result.body as { id?: string; name?: string; targetObject?: NativeObject }
+    if (result.status !== 200 || !body.id || !body.targetObject)
+      return { ok: false, reason: 'SLICE_DELETED' }
+    return {
+      ok: true,
+      type: sliceType,
+      id: body.id,
+      name: body.name ?? body.id,
+      periodDays: null,
+      metricKeys: [],
+      filters: null,
+      nativeObject: body.targetObject,
+    }
+  } catch (error) {
+    if (error instanceof NativeRecordFailure && error.kind === 'not_found')
+      return { ok: false, reason: 'SLICE_DELETED' }
+    throw error
+  }
+}
+
+function nativeContext(deps: Pick<ReportDeps, 'now'>, actorId: string) {
+  return {
+    now: (deps.now ?? (() => new Date()))().toISOString(),
+    actorId,
+    origin: 'system' as const,
+    confirmed: false,
+    correlationId: null,
+    idempotencyKey: null,
+    route: 'report-subscriptions',
+    bodyHash: '',
+    activeMemberIds: [],
+    allocateId: (prefix: string) => `${prefix}_${randomUUID()}`,
+  }
+}
+
+async function countNativeView(
+  deps: Pick<ReportDeps, 'nativeRecords' | 'now'>,
+  workspaceId: string,
+  slice: Extract<ResolvedSlice, { ok: true }>,
+  actorId: string,
+): Promise<number | null> {
+  if (!deps.nativeRecords || !slice.nativeObject) return null
+  let cursor: string | null = null
+  let count = 0
+  do {
+    const result = await deps.nativeRecords.run(
+      workspaceId,
+      {
+        type: 'list',
+        object: slice.nativeObject,
+        query: {
+          limit: 100,
+          cursor,
+          sort: null,
+          q: '',
+          ownerId: null,
+          pipelineId: null,
+          stageId: null,
+          companyId: null,
+          contactId: null,
+          tag: null,
+          archived: null,
+          deleted: false,
+          viewId: slice.id,
+        },
+      },
+      nativeContext(deps, actorId),
+    )
+    if (result.kind !== 'list') return null
+    count += result.body.items.length
+    cursor = result.body.page.nextCursor
+    if (count > REPORT_LIMITS.nativeCountLimit) return null
+  } while (cursor)
+  return count
+}
+
+const pick = (lang: Lang, ru: string, en: string) => (lang === 'en' ? en : ru)
+
+function formatDate(iso: string, timeZone: string, lang: Lang) {
+  return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ru-RU', {
+    timeZone,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(iso))
+}
+
+function truncate(text: string): string {
+  if (text.length <= REPORT_LIMITS.payloadChars) return text
+  const lines = text.split('\n')
+  const out: string[] = []
+  let length = 0
+  for (const line of lines) {
+    if (length + line.length + 1 > REPORT_LIMITS.payloadChars - 40) break
+    out.push(line)
+    length += line.length + 1
+  }
+  return [...out, '…'].join('\n')
+}
+
+export type RenderedReport = { text: string }
+
+/**
+ * Report text: subscription and slice names, period and comparison in the subscription zone,
+ * the numbers with their change, data freshness, the sources behind them and any limitation.
+ * An unknown number is shown as «—» with its reason, never as 0.
+ */
+export async function renderReport(
+  deps: Pick<ReportDeps, 'nativeRecords' | 'now'>,
+  repo: WorkspaceRepository,
+  subscription: ReportSubscription,
+  slice: Extract<ResolvedSlice, { ok: true }>,
+  slot: string,
+  lang: Lang,
+): Promise<RenderedReport> {
+  const workspace = await repo.getWorkspace()
+  const zone = subscription.timezone
+  const header = [
+    `<b>${escapeHtml(subscription.name)}</b>`,
+    `<i>${escapeHtml(workspace.name)} · ${escapeHtml(slice.name)}</i>`,
+  ]
+  if (slice.type === 'native_saved_view') {
+    const count = await countNativeView(deps, repo.workspaceId, slice, subscription.ownerUserId)
+    const value =
+      count === null
+        ? `— <i>${escapeHtml(
+            pick(
+              lang,
+              `больше ${REPORT_LIMITS.nativeCountLimit} записей, точное число в AERA`,
+              `more than ${REPORT_LIMITS.nativeCountLimit} records, see AERA for the exact number`,
+            ),
+          )}</i>`
+        : `<b>${count}</b>`
+    return {
+      text: truncate(
+        [
+          ...header,
+          `${escapeHtml(pick(lang, 'На', 'As of'))} ${escapeHtml(formatDate(slot, zone, lang))} (${escapeHtml(zone)})`,
+          '',
+          `${escapeHtml(pick(lang, 'Записей в списке', 'Records in the list'))}: ${value}`,
+          `<i>${escapeHtml(pick(lang, 'Сравнение с прошлым периодом для списка CRM недоступно.', 'No comparison is available for a CRM list.'))}</i>`,
+        ].join('\n'),
+      ),
+    }
+  }
+
+  const days = Math.max(
+    1,
+    Math.min(
+      slice.periodDays ?? FREQUENCY_DAYS[subscription.frequency],
+      workspace.entitlements.historyDays,
+    ),
+  )
+  const to = Date.parse(slot)
+  const period = {
+    from: new Date(to - days * DAY_MS).toISOString(),
+    to: new Date(to).toISOString(),
+  }
+  const comparison = {
+    from: new Date(to - 2 * days * DAY_MS).toISOString(),
+    to: period.from,
+  }
+  const analysis = await analyzeWorkspace(repo, {
+    period,
+    comparison,
+    now: (deps.now ?? (() => new Date()))(),
+    ...(slice.filters ? { filters: slice.filters } : {}),
+  })
+  const keys = slice.metricKeys
+  const metrics = keys.map((key) => analysis.current.metrics[key] as MetricResult)
+  const lines = keys.length
+    ? keys.map((key) => metricLine(key, analysis, lang))
+    : [`<i>${escapeHtml(pick(lang, 'В срезе нет показателей.', 'The slice has no metrics.'))}</i>`]
+  return {
+    text: truncate(
+      [
+        ...header,
+        `${escapeHtml(pick(lang, 'Период', 'Period'))}: ${escapeHtml(formatDate(period.from, zone, lang))} – ${escapeHtml(formatDate(period.to, zone, lang))} (${escapeHtml(zone)})`,
+        `${escapeHtml(pick(lang, 'Сравнение', 'Compared with'))}: ${escapeHtml(formatDate(comparison.from, zone, lang))} – ${escapeHtml(formatDate(comparison.to, zone, lang))}`,
+        '',
+        ...lines,
+        '',
+        freshnessLine(metrics, lang),
+        sourcesLine(analysis, metrics, lang),
+        ...limitationLines(analysis, lang),
+      ]
+        .filter((line) => line !== null)
+        .join('\n'),
+    ),
+  }
+}
+
+function freshnessLine(metrics: MetricResult[], lang: Lang): string {
+  const ages = metrics
+    .map((m) => m.dataFreshnessSeconds)
+    .filter((age): age is number => age !== null)
+  if (ages.length === 0)
+    return `<i>${escapeHtml(pick(lang, 'Свежесть данных неизвестна.', 'Data freshness is unknown.'))}</i>`
+  const minutes = Math.round(Math.max(...ages) / 60)
+  const age =
+    minutes < 60
+      ? pick(lang, `${minutes} мин`, `${minutes} min`)
+      : minutes < 48 * 60
+        ? pick(lang, `${Math.round(minutes / 60)} ч`, `${Math.round(minutes / 60)} h`)
+        : pick(lang, `${Math.round(minutes / 1440)} дн`, `${Math.round(minutes / 1440)} d`)
+  return `<i>${escapeHtml(pick(lang, `Данные обновлены не позже чем ${age} назад.`, `Data is at most ${age} old.`))}</i>`
+}
+
+function sourcesLine(
+  analysis: Pick<WorkspaceAnalysis, 'connections'>,
+  metrics: MetricResult[],
+  lang: Lang,
+): string {
+  const ids = new Set(metrics.flatMap((m) => m.provenance.map((p) => p.connectionId)))
+  const names = analysis.connections
+    .filter((c) => ids.has(c.id))
+    .map((c) => c.displayName)
+    .sort((a, b) => a.localeCompare(b))
+  return `<i>${escapeHtml(pick(lang, 'Источники', 'Sources'))}: ${
+    names.length ? escapeHtml(names.join(', ')) : '—'
+  }</i>`
+}
+
+function limitationLines(analysis: Pick<WorkspaceAnalysis, 'limitations'>, lang: Lang): string[] {
+  if (analysis.limitations.length === 0) return []
+  const text: Record<string, [string, string]> = {
+    TEAM_DIMENSION_ABSENT: [
+      'фильтр по команде не применим к данным источников',
+      'the team filter does not apply to source data',
+    ],
+    UNKNOWN_CONNECTION: [
+      'источник из среза больше не подключён',
+      'the slice source is no longer connected',
+    ],
+    FILTER_APPLIED: ['показаны данные с фильтром среза', 'numbers are filtered by the slice'],
+  }
+  return [
+    `<i>${escapeHtml(pick(lang, 'Ограничения', 'Limitations'))}: ${escapeHtml(
+      [
+        ...new Set(
+          analysis.limitations.map((l) => {
+            const entry = text[l.code]
+            return entry ? pick(lang, entry[0], entry[1]) : l.code
+          }),
+        ),
+      ].join('; '),
+    )}</i>`,
+  ]
+}
+
+/** Sends a report through the Bot API and classifies the outcome without leaking the token. */
+export function telegramReportSender(botToken: string): TelegramReportSender {
+  return async ({ chatId, text }) => {
+    let response: Response
+    try {
+      response = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      })
+    } catch (error) {
+      // A timeout may fire after Telegram accepted the message: the outcome is unknown and the
+      // slot is not resent. A failure to connect never reached Telegram and is retried.
+      const name = error instanceof Error ? error.name : ''
+      return {
+        ok: false,
+        kind: name === 'TimeoutError' || name === 'AbortError' ? 'unknown' : 'retryable',
+      }
+    }
+    if (response.status === 429 || response.status >= 500) return { ok: false, kind: 'retryable' }
+    if (!response.ok) return { ok: false, kind: 'rejected' }
+    const body = (await response.json().catch(() => null)) as {
+      ok?: boolean
+      result?: { message_id?: number }
+    } | null
+    if (!body?.ok) return { ok: false, kind: 'rejected' }
+    return { ok: true, messageId: String(body.result?.message_id ?? '') }
+  }
+}
+
+export type ReportSweepReport = {
+  workspaces: number
+  scheduled: number
+  sent: number
+  retried: number
+  failed: number
+  skipped: number
+  unknown: number
+  errors: number
+}
+
+const LEASE_MS = 5 * 60_000
+
+function memberHas(
+  memberships: Awaited<ReturnType<TenantStore['listMemberships']>>,
+  workspaceId: string,
+  permission: WorkspacePermission,
+) {
+  const membership = memberships.find((m) => m.workspaceId === workspaceId)
+  return Boolean(
+    membership &&
+    membership.status === 'active' &&
+    workspaceRoleHasPermission(membership.role, permission),
+  )
+}
+
+/**
+ * One scheduler pass. Safe with several API replicas and restarts: a slot exists once (unique
+ * key), a delivery is claimed under a lease with `FOR UPDATE SKIP LOCKED`, and a delivery whose
+ * sender died mid-send is closed as `DELIVERY_OUTCOME_UNKNOWN` instead of being sent twice.
+ */
+export function createReportSweep(
+  deps: ReportDeps & { workspaceLimit?: number; leaseOwner?: string },
+) {
+  const now = deps.now ?? (() => new Date())
+  const newId = deps.newId ?? (() => `rd_${randomUUID()}`)
+  const leaseOwner = deps.leaseOwner ?? `reports:${randomUUID()}`
+
+  const touch = async (
+    workspaceId: string,
+    id: string,
+    patch: Parameters<ReportSubscriptionStore['patch']>[2],
+  ) => deps.store.patch(workspaceId, id, patch)
+
+  return async function sweep(): Promise<ReportSweepReport> {
+    const report: ReportSweepReport = {
+      workspaces: 0,
+      scheduled: 0,
+      sent: 0,
+      retried: 0,
+      failed: 0,
+      skipped: 0,
+      unknown: 0,
+      errors: 0,
+    }
+    const at = now()
+    const nowIso = at.toISOString()
+    let budget: number = REPORT_LIMITS.deliveriesPerSweep
+    for (const workspaceId of await deps.store.dueWorkspaces(nowIso, deps.workspaceLimit ?? 50)) {
+      report.workspaces += 1
+      try {
+        for (const sub of await deps.store.dueSubscriptions(workspaceId, nowIso, 50)) {
+          const slot = latestDueSlot(sub, new Date(sub.nextRunAt!), at)
+          const next = nextReportSlot(sub, slot)
+          const result = await deps.store.scheduleSlot({
+            workspaceId,
+            subscriptionId: sub.id,
+            expectedNextRunAt: sub.nextRunAt!,
+            nextRunAt: next.toISOString(),
+            delivery: {
+              id: newId(),
+              workspaceId,
+              subscriptionId: sub.id,
+              slot: slot.toISOString(),
+              status: 'pending',
+              attempts: 0,
+              nextAttemptAt: nowIso,
+              leaseOwner: null,
+              leaseExpiresAt: null,
+              providerMessageId: null,
+              errorCode: null,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              sentAt: null,
+            },
+          })
+          if (result === 'scheduled') report.scheduled += 1
+        }
+        for (const lost of await deps.store.abandonUnknown(workspaceId, nowIso)) {
+          report.unknown += 1
+          await touch(workspaceId, lost.subscriptionId, {
+            lastError: 'DELIVERY_OUTCOME_UNKNOWN',
+            lastFailureAt: nowIso,
+          })
+        }
+        if (budget <= 0) continue
+        const claimed = await deps.store.claimDeliveries(workspaceId, {
+          now: nowIso,
+          leaseOwner,
+          leaseUntil: new Date(at.getTime() + LEASE_MS).toISOString(),
+          limit: budget,
+        })
+        budget -= claimed.length
+        for (const delivery of claimed) {
+          const outcome = await deliver(workspaceId, delivery)
+          report[outcome] += 1
+        }
+      } catch (error) {
+        report.errors += 1
+        log({
+          event: 'reports.workspace_error',
+          workspaceId,
+          error: error instanceof Error ? error.message.slice(0, 200) : 'unknown',
+        })
+      }
+    }
+    return report
+  }
+
+  async function deliver(
+    workspaceId: string,
+    delivery: ReportDelivery,
+  ): Promise<'sent' | 'retried' | 'failed' | 'skipped'> {
+    const at = now().toISOString()
+    const finish = (
+      status: 'pending' | 'sent' | 'failed' | 'skipped',
+      errorCode: ReportDeliveryError | null,
+      extra: { providerMessageId?: string; nextAttemptAt?: string } = {},
+    ) =>
+      deps.store.finishDelivery(workspaceId, delivery.id, leaseOwner, {
+        status,
+        errorCode,
+        providerMessageId: extra.providerMessageId ?? null,
+        nextAttemptAt: extra.nextAttemptAt ?? at,
+        at,
+      })
+    const fail = async (code: ReportDeliveryError) => {
+      await finish('failed', code)
+      await touch(workspaceId, delivery.subscriptionId, { lastError: code, lastFailureAt: at })
+      return 'failed' as const
+    }
+    const skip = async (code: ReportDeliveryError) => {
+      await finish('skipped', code)
+      await touch(workspaceId, delivery.subscriptionId, { lastError: code, lastFailureAt: at })
+      return 'skipped' as const
+    }
+    const retry = async (code: ReportDeliveryError) => {
+      if (delivery.attempts >= REPORT_LIMITS.maxAttempts) return fail('RETRY_EXHAUSTED')
+      await finish('pending', code, {
+        nextAttemptAt: new Date(
+          Date.parse(at) + reportRetryDelayMs(delivery.attempts),
+        ).toISOString(),
+      })
+      await touch(workspaceId, delivery.subscriptionId, { lastError: code, lastFailureAt: at })
+      return 'retried' as const
+    }
+
+    const sub = await deps.store.get(workspaceId, delivery.subscriptionId)
+    if (!sub || !sub.enabled || sub.status !== 'active') {
+      await finish('skipped', 'SUBSCRIPTION_DISABLED')
+      return 'skipped'
+    }
+    const repo = await deps.tenants.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active') return skip('WORKSPACE_INACTIVE')
+    if (deps.isFrozen && (await deps.isFrozen(workspaceId))) return skip('WORKSPACE_FROZEN')
+    const permission = SLICE_PERMISSION[sub.sliceType]
+    if (!memberHas(await deps.tenants.listMemberships(sub.ownerUserId), workspaceId, permission))
+      return skip('OWNER_INACTIVE')
+    if (
+      !memberHas(
+        await deps.tenants.listMemberships(sub.recipientUserId),
+        workspaceId,
+        permission,
+      ) ||
+      (deps.isUserActive && !(await deps.isUserActive(sub.recipientUserId)))
+    )
+      return skip('RECIPIENT_INACTIVE')
+
+    const slice = await resolveReportSlice(deps, repo, sub.sliceType, sub.sliceId, sub.ownerUserId)
+    if (!slice.ok) {
+      await finish('skipped', slice.reason)
+      await touch(workspaceId, sub.id, {
+        status: 'invalid',
+        invalidReason: slice.reason,
+        nextRunAt: null,
+        lastError: slice.reason,
+        lastFailureAt: at,
+      })
+      return 'skipped'
+    }
+    const account = deps.telegram
+      ? await deps.telegram.accounts.getAccountByUserId(sub.recipientUserId)
+      : undefined
+    if (!deps.telegram || !account) return fail('RECIPIENT_NOT_LINKED')
+    const since = new Date(Date.parse(at) - DAY_MS).toISOString()
+    if (
+      (await deps.store.countSentSince(workspaceId, since)) >=
+      REPORT_LIMITS.deliveriesPerWorkspacePerDay
+    )
+      return fail('DAILY_LIMIT_REACHED')
+
+    let rendered: RenderedReport
+    try {
+      rendered = await renderReport(deps, repo, sub, slice, delivery.slot, account.language)
+    } catch {
+      return retry('RENDER_FAILED')
+    }
+    if (!(await deps.store.markSending(workspaceId, delivery.id, leaseOwner, at))) return 'skipped'
+    const result = await deps.telegram.send({ chatId: account.telegramUserId, text: rendered.text })
+    if (result.ok) {
+      await finish('sent', null, { providerMessageId: result.messageId })
+      await touch(workspaceId, sub.id, { lastSuccessfulDeliveryAt: at, lastError: null })
+      return 'sent'
+    }
+    if (result.kind === 'retryable') return retry('PROVIDER_UNAVAILABLE')
+    if (result.kind === 'unknown') return fail('DELIVERY_OUTCOME_UNKNOWN')
+    return fail('PROVIDER_REJECTED')
+  }
+}
+
+function log(entry: Record<string, unknown>) {
+  process.stdout.write(`${JSON.stringify(entry)}\n`)
+}
+
+export function startReportScheduler(deps: ReportDeps & { intervalMs?: number }): {
+  stop: () => Promise<void>
+} {
+  const sweep = createReportSweep(deps)
+  let inFlight: Promise<unknown> | null = null
+  let stopped = false
+  const tick = () => {
+    if (stopped || inFlight) return
+    inFlight = sweep()
+      .then((report) => {
+        if (report.workspaces > 0) log({ event: 'reports.sweep', ...report })
+      })
+      .catch((error: unknown) =>
+        log({
+          event: 'reports.sweep_error',
+          error: error instanceof Error ? error.message.slice(0, 200) : 'unknown',
+        }),
+      )
+      .finally(() => {
+        inFlight = null
+      })
+  }
+  const first = setTimeout(tick, 5_000)
+  first.unref()
+  const timer = setInterval(tick, deps.intervalMs ?? 60_000)
+  timer.unref()
+  return {
+    stop: async () => {
+      stopped = true
+      clearTimeout(first)
+      clearInterval(timer)
+      if (inFlight) await inFlight
+    },
+  }
+}
+
+function subscriptionDto(
+  sub: ReportSubscription,
+  extra: { sliceName: string | null; recipientReady: boolean },
+): ReportSubscriptionDto {
+  const { workspaceId: _ws, ...rest } = sub
+  return { ...rest, ...extra }
+}
+
+function deliveryDto(delivery: ReportDelivery): ReportDeliveryDto {
+  return {
+    id: delivery.id,
+    slot: delivery.slot,
+    status: delivery.status,
+    attempts: delivery.attempts,
+    errorCode: delivery.errorCode,
+    nextAttemptAt: delivery.nextAttemptAt,
+    sentAt: delivery.sentAt,
+  }
+}
+
+const SLICE_ERROR_STATUS: Record<ReportInvalidReason, HttpStatus> = {
+  SLICE_DELETED: 404,
+  SLICE_FORBIDDEN: 404,
+  SLICE_UNSUPPORTED: 422,
+}
+
+export function registerReportSubscriptionRoutes(
+  app: Hono<Env>,
+  deps: ReportDeps & { auth: AuthService },
+) {
+  const now = deps.now ?? (() => new Date())
+  const newId = () => `rs_${randomUUID()}`
+
+  const access = async (c: Context<Env>, permission: WorkspacePermission) => {
+    const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
+    const workspaceId = c.req.param('workspaceId')
+    const memberships = await deps.tenants.listMemberships(userId)
+    const membership = memberships.find((item) => item.workspaceId === workspaceId)
+    if (!membership || !workspaceId || membership.status !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!workspaceRoleHasPermission(membership.role, permission))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const repo = await deps.tenants.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (deps.isFrozen && c.req.method !== 'GET' && (await deps.isFrozen(workspaceId)))
+      throw new HttpError(403, 'PRODUCT_ACCESS_READ_ONLY', 'errors.productAccessReadOnly')
+    const manager = workspaceRoleHasPermission(membership.role, 'members.manage')
+    return { workspaceId, userId, repo, manager }
+  }
+
+  const visible = (sub: ReportSubscription, userId: string, manager: boolean) =>
+    manager || sub.ownerUserId === userId || sub.recipientUserId === userId
+  const editable = (sub: ReportSubscription, userId: string, manager: boolean) =>
+    manager || sub.ownerUserId === userId
+
+  const recipientReady = async (sub: Pick<ReportSubscription, 'recipientUserId'>) =>
+    Boolean(deps.telegram && (await deps.telegram.accounts.getAccountByUserId(sub.recipientUserId)))
+
+  const present = async (repo: WorkspaceRepository, sub: ReportSubscription) => {
+    const slice =
+      sub.status === 'active'
+        ? await resolveReportSlice(deps, repo, sub.sliceType, sub.sliceId, sub.ownerUserId).catch(
+            () => null,
+          )
+        : null
+    return subscriptionDto(sub, {
+      sliceName: slice && slice.ok ? slice.name : null,
+      recipientReady: await recipientReady(sub),
+    })
+  }
+
+  const audit = (
+    repo: WorkspaceRepository,
+    actorId: string,
+    action: AuditAction,
+    sub: ReportSubscription,
+  ) =>
+    repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId,
+      action,
+      targetType: 'report_subscription',
+      targetId: sub.id,
+      at: now().toISOString(),
+      details: {
+        sliceType: sub.sliceType,
+        sliceId: sub.sliceId,
+        frequency: sub.frequency,
+        deliveryChannel: sub.deliveryChannel,
+        recipientUserId: sub.recipientUserId,
+        enabled: sub.enabled,
+      },
+    })
+
+  const validate = async (
+    ctx: Awaited<ReturnType<typeof access>>,
+    input: ReportSubscriptionInput,
+    ownerUserId: string,
+  ) => {
+    if (input.recipientUserId !== ctx.userId && !ctx.manager)
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', {
+        recipientUserId: 'FORBIDDEN',
+      })
+    const permission = SLICE_PERMISSION[input.sliceType]
+    if (
+      !memberHas(
+        await deps.tenants.listMemberships(input.recipientUserId),
+        ctx.workspaceId,
+        permission,
+      )
+    )
+      throw new HttpError(422, 'RECIPIENT_NOT_MEMBER', 'errors.validation', {
+        recipientUserId: 'NOT_MEMBER',
+      })
+    if (
+      !(REPORT_DELIVERY_CHANNELS as readonly string[]).includes(input.deliveryChannel) ||
+      !deps.telegram
+    )
+      throw new HttpError(422, 'CHANNEL_UNAVAILABLE', 'errors.validation', {
+        deliveryChannel: 'UNAVAILABLE',
+      })
+    if (!(await deps.telegram.accounts.getAccountByUserId(input.recipientUserId)))
+      throw new HttpError(422, 'RECIPIENT_NOT_LINKED', 'errors.validation', {
+        recipientUserId: 'NOT_LINKED',
+      })
+    const slice = await resolveReportSlice(
+      deps,
+      ctx.repo,
+      input.sliceType,
+      input.sliceId,
+      ownerUserId,
+    )
+    if (!slice.ok)
+      throw new HttpError(SLICE_ERROR_STATUS[slice.reason], slice.reason, 'errors.validation', {
+        sliceId: slice.reason,
+      })
+  }
+
+  const parse = (body: unknown, base: ReportSubscriptionInput | null) => {
+    const parsed = parseReportSubscriptionInput(body, base)
+    if ('fields' in parsed)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', parsed.fields)
+    return parsed.input
+  }
+
+  const nextRun = (input: ReportSubscriptionInput) =>
+    input.enabled ? nextReportSlot(input, now()).toISOString() : null
+
+  app.get('/workspaces/:workspaceId/report-subscriptions', async (c) => {
+    const ctx = await access(c, 'reports.read')
+    const all = await deps.store.list(ctx.workspaceId)
+    const items = await Promise.all(
+      all
+        .filter((sub) => visible(sub, ctx.userId, ctx.manager))
+        .map((sub) => present(ctx.repo, sub)),
+    )
+    return c.json<ReportSubscriptionsDto>({
+      items,
+      limits: {
+        perWorkspace: REPORT_LIMITS.subscriptionsPerWorkspace,
+        perOwner: REPORT_LIMITS.subscriptionsPerOwner,
+        deliveriesPerWorkspacePerDay: REPORT_LIMITS.deliveriesPerWorkspacePerDay,
+      },
+      channels: REPORT_DELIVERY_CHANNELS.map((channel) => ({
+        channel,
+        available: Boolean(deps.telegram),
+      })),
+    })
+  })
+
+  app.get('/workspaces/:workspaceId/report-slices', async (c) => {
+    const ctx = await access(c, 'reports.read')
+    const items: ReportSliceOptionDto[] = []
+    for (const view of await ctx.repo.listAnalyticsViews())
+      if (view.visibility === 'shared' || view.ownerUserId === ctx.userId)
+        items.push({
+          sliceType: 'analytics_view',
+          sliceId: view.id,
+          name: view.name,
+          supported: true,
+        })
+    for (const dataset of await ctx.repo.listDatasets())
+      items.push({
+        sliceType: 'saved_dataset',
+        sliceId: dataset.id,
+        name: dataset.name,
+        supported: dataset.source.kind === 'metrics',
+      })
+    if (deps.nativeRecords) {
+      const result = await deps.nativeRecords.run(
+        ctx.workspaceId,
+        { type: 'views', op: 'list', object: null },
+        nativeContext(deps, ctx.userId),
+      )
+      const body = result.body as { items?: Array<{ id: string; name: string }> }
+      for (const view of body.items ?? [])
+        items.push({
+          sliceType: 'native_saved_view',
+          sliceId: view.id,
+          name: view.name,
+          supported: true,
+        })
+    }
+    return c.json<ReportSlicesDto>({ items })
+  })
+
+  app.post('/workspaces/:workspaceId/report-subscriptions', async (c) => {
+    const ctx = await access(c, 'reports.subscriptions.manage')
+    const input = parse(await c.req.json().catch(() => undefined), null)
+    const existing = await deps.store.list(ctx.workspaceId)
+    if (existing.length >= REPORT_LIMITS.subscriptionsPerWorkspace)
+      throw new HttpError(409, 'REPORT_SUBSCRIPTION_LIMIT', 'errors.limitReached', {
+        workspace: String(REPORT_LIMITS.subscriptionsPerWorkspace),
+      })
+    if (
+      existing.filter((s) => s.ownerUserId === ctx.userId).length >=
+      REPORT_LIMITS.subscriptionsPerOwner
+    )
+      throw new HttpError(409, 'REPORT_SUBSCRIPTION_LIMIT', 'errors.limitReached', {
+        owner: String(REPORT_LIMITS.subscriptionsPerOwner),
+      })
+    await validate(ctx, input, ctx.userId)
+    const at = now().toISOString()
+    const sub: ReportSubscription = {
+      ...input,
+      id: newId(),
+      workspaceId: ctx.workspaceId,
+      ownerUserId: ctx.userId,
+      status: 'active',
+      invalidReason: null,
+      nextRunAt: nextRun(input),
+      lastScheduledSlot: null,
+      lastSuccessfulDeliveryAt: null,
+      lastFailureAt: null,
+      lastError: null,
+      createdAt: at,
+      updatedAt: at,
+    }
+    await deps.store.insert(sub)
+    await audit(ctx.repo, ctx.userId, 'report_subscription_created', sub)
+    return c.json<ReportSubscriptionDto>(await present(ctx.repo, sub), 201)
+  })
+
+  const load = async (ctx: Awaited<ReturnType<typeof access>>, id: string) => {
+    const sub = await deps.store.get(ctx.workspaceId, id)
+    if (!sub || !visible(sub, ctx.userId, ctx.manager))
+      throw new HttpError(404, 'REPORT_SUBSCRIPTION_NOT_FOUND', 'errors.notFound')
+    return sub
+  }
+
+  app.get('/workspaces/:workspaceId/report-subscriptions/:id', async (c) => {
+    const ctx = await access(c, 'reports.read')
+    const sub = await load(ctx, c.req.param('id'))
+    const deliveries = await deps.store.listDeliveries(ctx.workspaceId, sub.id, 20)
+    return c.json<ReportSubscriptionDetailDto>({
+      ...(await present(ctx.repo, sub)),
+      deliveries: deliveries.map(deliveryDto),
+    })
+  })
+
+  app.patch('/workspaces/:workspaceId/report-subscriptions/:id', async (c) => {
+    const ctx = await access(c, 'reports.subscriptions.manage')
+    const sub = await load(ctx, c.req.param('id'))
+    if (!editable(sub, ctx.userId, ctx.manager))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const input = parse(await c.req.json().catch(() => undefined), sub)
+    await validate(ctx, input, sub.ownerUserId)
+    const updated: ReportSubscription = {
+      ...sub,
+      ...input,
+      status: 'active',
+      invalidReason: null,
+      nextRunAt: nextRun(input),
+      updatedAt: now().toISOString(),
+    }
+    await deps.store.update(updated)
+    await audit(ctx.repo, ctx.userId, 'report_subscription_updated', updated)
+    return c.json<ReportSubscriptionDto>(await present(ctx.repo, updated))
+  })
+
+  app.delete('/workspaces/:workspaceId/report-subscriptions/:id', async (c) => {
+    const ctx = await access(c, 'reports.subscriptions.manage')
+    const sub = await load(ctx, c.req.param('id'))
+    if (!editable(sub, ctx.userId, ctx.manager))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    await deps.store.delete(ctx.workspaceId, sub.id)
+    await audit(ctx.repo, ctx.userId, 'report_subscription_deleted', sub)
+    return c.body(null, 204)
+  })
+}

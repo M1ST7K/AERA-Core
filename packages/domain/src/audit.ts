@@ -98,6 +98,9 @@ export const AUDIT_ACTIONS = [
   'access_team_changed',
   'permission_set_changed',
   'access_assignment_changed',
+  'report_subscription_created',
+  'report_subscription_updated',
+  'report_subscription_deleted',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 

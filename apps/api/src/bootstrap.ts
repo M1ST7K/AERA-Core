@@ -35,6 +35,8 @@ import {
   DrizzleTwoFactorStore,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
+  DrizzleReportSubscriptionStore,
+  MemoryReportSubscriptionStore,
   TeamDrizzleTenantStore,
   AutomationService,
   MemoryAutomationRepository,
@@ -117,6 +119,14 @@ import { registerTelegramExperience } from './telegram-experience'
 import { registerTwoFactorRoutes, TwoFactorService } from './two-factor'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
 import {
+  createReportSweep,
+  registerReportSubscriptionRoutes,
+  startReportScheduler,
+  telegramReportSender,
+  type ReportDeps,
+  type TelegramReportSender,
+} from './report-subscriptions'
+import {
   MemoryProfileDirectory,
   registerTeamRoutes,
   type ProfileDirectory,
@@ -132,6 +142,8 @@ import { YooKassaClient, type YooKassaConfig } from './yookassa'
 
 export type BootstrapOptions = {
   now?: () => Date
+  /** Replaces the Bot API call for report deliveries (tests). */
+  reportSender?: TelegramReportSender
   buildSha?: string
   corsOrigins?: readonly string[]
   credentialsKeyBase64?: string
@@ -371,8 +383,36 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     store: runtime.store,
     ...(options.revenuePayments ? { payments: options.revenuePayments } : {}),
   })
-  if (options.telegram) {
-    const telegramStore = new MemoryTelegramStore()
+  const demoFreeze =
+    options.billingReader && options.onboardingReader
+      ? async (workspaceId: string) =>
+          (
+            await resolveWorkspaceFreeze(workspaceId, {
+              billing: options.billingReader!,
+              onboarding: options.onboardingReader!,
+              now: now(),
+            })
+          ).frozen
+      : undefined
+  const telegramStore = options.telegram ? new MemoryTelegramStore() : undefined
+  const reportDeps: ReportDeps = {
+    store: new MemoryReportSubscriptionStore(),
+    tenants: store,
+    nativeRecords,
+    now,
+    ...(demoFreeze ? { isFrozen: demoFreeze } : {}),
+    ...(telegramStore && options.telegram
+      ? {
+          telegram: {
+            accounts: telegramStore,
+            send: options.reportSender ?? telegramReportSender(options.telegram.botToken),
+          },
+        }
+      : {}),
+  }
+  registerReportSubscriptionRoutes(app, { ...reportDeps, auth })
+  const reports = { store: reportDeps.store, sweep: createReportSweep(reportDeps) }
+  if (options.telegram && telegramStore) {
     registerTelegramExperience(app, options.telegram, telegramStore)
     registerTelegramRoutes(app, {
       runtime,
@@ -396,7 +436,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
         : {}),
     })
   }
-  return { app, runtime, auth, registry, dataset, syncIdle: () => drain }
+  return { app, runtime, auth, registry, dataset, reports, telegramStore, syncIdle: () => drain }
 }
 
 export type ProductionApiConfig = {
@@ -712,9 +752,32 @@ export async function bootstrapProductionApi(
     ...(revenuePayments ? { payments: revenuePayments } : {}),
   })
 
+  const prodTelegramStore = options.telegram ? new DrizzleTelegramStore(pg.db) : undefined
+  const reportDeps: ReportDeps = {
+    store: new DrizzleReportSubscriptionStore(pg.db),
+    tenants: runtime.store,
+    nativeRecords,
+    now,
+    isFrozen,
+    isUserActive: async (userId) => {
+      const user = await authStore.getUser(userId)
+      return Boolean(user && !user.disabledAt)
+    },
+    ...(prodTelegramStore && options.telegram
+      ? {
+          telegram: {
+            accounts: prodTelegramStore,
+            send: telegramReportSender(options.telegram.botToken),
+          },
+        }
+      : {}),
+  }
+  registerReportSubscriptionRoutes(app, { ...reportDeps, auth })
+  const reportScheduler = startReportScheduler(reportDeps)
+
   let stopTelegramNotifications: (() => void) | undefined
-  if (options.telegram) {
-    const telegramStore = new DrizzleTelegramStore(pg.db)
+  if (options.telegram && prodTelegramStore) {
+    const telegramStore = prodTelegramStore
     registerTelegramExperience(app, options.telegram, telegramStore)
     registerTelegramRoutes(app, {
       runtime,
@@ -744,6 +807,7 @@ export async function bootstrapProductionApi(
       stopTelegramNotifications?.()
       stopAutomationEmail?.()
       stopAppNotifications()
+      await reportScheduler.stop()
       await automationResume.stop()
       await pg.close()
     },

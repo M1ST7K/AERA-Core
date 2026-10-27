@@ -344,6 +344,13 @@
       "when": 1792869600000,
       "tag": "0048_bitrix24_stage_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1792873200000,
+      "tag": "0049_report_subscriptions",
+      "breakpoints": true
     }
   ]
 }

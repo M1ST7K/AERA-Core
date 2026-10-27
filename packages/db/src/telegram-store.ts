@@ -47,6 +47,8 @@ export interface TelegramStore {
     input: Omit<TelegramAccount, 'linkedAt'> & { linkedAt?: string },
   ): Promise<TelegramAccount>
   listAccounts(): Promise<TelegramAccount[]>
+  /** The Telegram account linked to an AERA user; at most one (`telegram_accounts_user_uq`). */
+  getAccountByUserId(userId: string): Promise<TelegramAccount | undefined>
   setWorkspace(telegramUserId: string, workspaceId: string, at: string): Promise<void>
   setPreferences(
     telegramUserId: string,
@@ -95,6 +97,15 @@ export class DrizzleTelegramStore implements TelegramStore {
       .select()
       .from(telegramAccounts)
       .where(eq(telegramAccounts.telegramUserId, telegramUserId))
+      .limit(1)
+    return row ? account(row) : undefined
+  }
+
+  async getAccountByUserId(userId: string) {
+    const [row] = await this.db
+      .select()
+      .from(telegramAccounts)
+      .where(eq(telegramAccounts.userId, userId))
       .limit(1)
     return row ? account(row) : undefined
   }
@@ -231,6 +242,10 @@ export class MemoryTelegramStore implements TelegramStore {
   }
   async listAccounts() {
     return [...this.accounts.values()].map((x) => structuredClone(x))
+  }
+  async getAccountByUserId(userId: string) {
+    const found = [...this.accounts.values()].find((x) => x.userId === userId)
+    return found ? structuredClone(found) : undefined
   }
   async setWorkspace(id: string, workspaceId: string, at: string) {
     const value = this.accounts.get(id)
