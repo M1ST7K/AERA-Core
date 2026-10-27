@@ -24,6 +24,8 @@ type Transition = {
   origin: Exclude<CrmFunnelHistoryOrigin, 'none' | 'mixed'>
 }
 
+type SignalResult = { signal: CrmFunnelSignalDto | null; comparable: boolean }
+
 export async function buildCrmFunnel(
   store: CrmStore,
   workspaceId: string,
@@ -61,14 +63,19 @@ export async function buildCrmFunnel(
 
   const deals = await listDeals(store, workspaceId, selected.id)
   const audits = await listDealAudits(store, workspaceId, deals)
-  const transitions = audits.flatMap(stageTransition).filter((item) => item.after.pipelineId === selected.id || item.before.pipelineId === selected.id)
+  const transitions = audits
+    .flatMap(stageTransition)
+    .filter(
+      (item) => item.after.pipelineId === selected.id || item.before.pipelineId === selected.id,
+    )
   const byDeal = new Map<string, Transition[]>()
   for (const transition of transitions) {
     const list = byDeal.get(transition.dealId) ?? []
     list.push(transition)
     byDeal.set(transition.dealId, list)
   }
-  for (const list of byDeal.values()) list.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
+  for (const list of byDeal.values())
+    list.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
 
   const dealsWithHistory = deals.filter((deal) => (byDeal.get(deal.id)?.length ?? 0) > 0).length
   const historyCoverage = deals.length === 0 ? 0 : dealsWithHistory / deals.length
@@ -77,14 +84,25 @@ export async function buildCrmFunnel(
   const origins = new Set(transitions.map((transition) => transition.origin))
   const historyOrigin: CrmFunnelHistoryOrigin =
     origins.size === 0 ? 'none' : origins.size === 1 ? [...origins][0]! : 'mixed'
-  const hasIntegrationObservation = transitions.some((transition) => transition.origin === 'sync_observation')
-  if (hasIntegrationObservation && !transitions.some((transition) => transition.origin === 'provider_history'))
+  const hasIntegrationObservation = transitions.some(
+    (transition) => transition.origin === 'sync_observation',
+  )
+  if (
+    hasIntegrationObservation &&
+    !transitions.some((transition) => transition.origin === 'provider_history')
+  )
     limitations.add('PROVIDER_HISTORY_UNAVAILABLE')
 
-  const currencies = new Set(deals.filter((deal) => deal.amountMinor !== null).map((deal) => deal.currency))
+  const currencies = new Set(
+    deals.filter((deal) => deal.amountMinor !== null).map((deal) => deal.currency),
+  )
   const mixedCurrency = currencies.size > 1
   if (mixedCurrency) limitations.add('MIXED_CURRENCY')
-  const currency = currencies.size === 1 ? [...currencies][0]! : options.baseCurrency
+  const currency = mixedCurrency
+    ? null
+    : currencies.size === 1
+      ? [...currencies][0]!
+      : options.baseCurrency
 
   const durations = durationSamples(byDeal, selected.id)
   const stageDtos = stages.map((stage, index) => {
@@ -113,10 +131,17 @@ export async function buildCrmFunnel(
   })
 
   const channels = channelRows(deals, mixedCurrency)
-  if (deals.length > 0 && channels.every((channel) => channel.key === null)) limitations.add('CHANNEL_UNAVAILABLE')
+  if (deals.length > 0 && channels.every((channel) => channel.key === null))
+    limitations.add('CHANNEL_UNAVAILABLE')
 
-  const signal = conversionDropSignal(transitions, stages, selected.id, options.now, options.days)
-  if (stages.length > 1 && signal === null) limitations.add('BASELINE_UNAVAILABLE')
+  const signalResult = conversionDropSignal(
+    transitions,
+    stages,
+    selected.id,
+    options.now,
+    options.days,
+  )
+  if (stages.length > 1 && !signalResult.comparable) limitations.add('BASELINE_UNAVAILABLE')
 
   return {
     generatedAt,
@@ -133,7 +158,7 @@ export async function buildCrmFunnel(
     historyCoverage,
     historyOrigin,
     limitations: [...limitations],
-    signal,
+    signal: signalResult.signal,
   }
 }
 
@@ -162,7 +187,9 @@ async function listDealAudits(
 ): Promise<CrmAuditEvent[]> {
   const events = new Map<string, CrmAuditEvent>()
   for (let offset = 0; offset < deals.length; offset += AUDIT_REF_CHUNK) {
-    const refs = deals.slice(offset, offset + AUDIT_REF_CHUNK).map((deal) => ({ objectType: 'deal', objectId: deal.id }))
+    const refs = deals
+      .slice(offset, offset + AUDIT_REF_CHUNK)
+      .map((deal) => ({ objectType: 'deal', objectId: deal.id }))
     let cursor: string | undefined
     do {
       const page = await store.listAudit(workspaceId, {
@@ -182,26 +209,36 @@ function stageTransition(event: CrmAuditEvent): Transition[] {
   if (event.action !== 'stage_changed' && event.action !== 'records.stage') return []
   const before = stageRef(event.before)
   const after = stageRef(event.after)
-  if (!before || !after || (before.stageId === after.stageId && before.pipelineId === after.pipelineId)) return []
-  return [{
-    id: event.id,
-    dealId: event.objectId,
-    at: event.at,
-    before,
-    after,
-    origin: historyOrigin(event),
-  }]
+  if (
+    !before ||
+    !after ||
+    (before.stageId === after.stageId && before.pipelineId === after.pipelineId)
+  )
+    return []
+  return [
+    {
+      id: event.id,
+      dealId: event.objectId,
+      at: event.at,
+      before,
+      after,
+      origin: historyOrigin(event),
+    },
+  ]
 }
 
 function stageRef(value: Record<string, CrmJsonValue> | null): StageRef | null {
   if (!value) return null
   const pipelineId = value.pipelineId
   const stageId = value.stageId
-  return typeof pipelineId === 'string' && typeof stageId === 'string' ? { pipelineId, stageId } : null
+  return typeof pipelineId === 'string' && typeof stageId === 'string'
+    ? { pipelineId, stageId }
+    : null
 }
 
 function historyOrigin(event: CrmAuditEvent): Transition['origin'] {
-  if (event.correlationId && /^provider[-_]history:/i.test(event.correlationId)) return 'provider_history'
+  if (event.correlationId && /^provider[-_]history:/i.test(event.correlationId))
+    return 'provider_history'
   return event.origin === 'integration' ? 'sync_observation' : 'native_change'
 }
 
@@ -215,7 +252,8 @@ function durationSamples(byDeal: ReadonlyMap<string, Transition[]>, pipelineId: 
         entered.after.pipelineId !== pipelineId ||
         exited.before.pipelineId !== pipelineId ||
         entered.after.stageId !== exited.before.stageId
-      ) continue
+      )
+        continue
       const elapsed = Date.parse(exited.at) - Date.parse(entered.at)
       if (!Number.isFinite(elapsed) || elapsed <= 0) continue
       const list = result.get(exited.before.stageId) ?? []
@@ -238,9 +276,16 @@ function pairRate(
   for (const transition of transitions) {
     const at = Date.parse(transition.at)
     if (window && (at < window.from || at >= window.to)) continue
-    if (transition.before.pipelineId !== pipelineId || transition.before.stageId !== fromStageId) continue
+    if (
+      transition.before.pipelineId !== pipelineId ||
+      transition.before.stageId !== fromStageId
+    )
+      continue
     exited.add(transition.dealId)
-    if (transition.after.pipelineId === pipelineId && transition.after.stageId === toStageId)
+    if (
+      transition.after.pipelineId === pipelineId &&
+      transition.after.stageId === toStageId
+    )
       advanced.add(transition.dealId)
   }
   return exited.size === 0 ? null : { rate: advanced.size / exited.size, sample: exited.size }
@@ -252,17 +297,28 @@ function conversionDropSignal(
   pipelineId: string,
   now: Date,
   days: number,
-): CrmFunnelSignalDto | null {
+): SignalResult {
   const to = now.getTime()
   const from = to - days * DAY_MS
   const baselineFrom = from - days * DAY_MS
   const candidates: CrmFunnelSignalDto[] = []
+  let comparable = false
   for (let index = 1; index < stages.length; index += 1) {
     const previous = stages[index - 1]!
     const current = stages[index]!
     const active = pairRate(transitions, pipelineId, previous.id, current.id, { from, to })
-    const baseline = pairRate(transitions, pipelineId, previous.id, current.id, { from: baselineFrom, to: from })
-    if (!active || !baseline || active.sample < SIGNAL_MIN_SAMPLE || baseline.sample < SIGNAL_MIN_SAMPLE) continue
+    const baseline = pairRate(transitions, pipelineId, previous.id, current.id, {
+      from: baselineFrom,
+      to: from,
+    })
+    if (
+      !active ||
+      !baseline ||
+      active.sample < SIGNAL_MIN_SAMPLE ||
+      baseline.sample < SIGNAL_MIN_SAMPLE
+    )
+      continue
+    comparable = true
     const delta = active.rate - baseline.rate
     if (delta > -SIGNAL_DROP) continue
     candidates.push({
@@ -277,7 +333,10 @@ function conversionDropSignal(
       baselineSample: baseline.sample,
     })
   }
-  return candidates.sort((left, right) => left.delta - right.delta)[0] ?? null
+  return {
+    signal: candidates.sort((left, right) => left.delta - right.delta)[0] ?? null,
+    comparable,
+  }
 }
 
 function channelRows(deals: readonly CrmDeal[], mixedCurrency: boolean) {
@@ -291,7 +350,9 @@ function channelRows(deals: readonly CrmDeal[], mixedCurrency: boolean) {
   }
   return [...groups.values()]
     .map((group) => {
-      const amounts = group.deals.flatMap((deal) => (deal.amountMinor === null ? [] : [deal.amountMinor]))
+      const amounts = group.deals.flatMap((deal) =>
+        deal.amountMinor === null ? [] : [deal.amountMinor],
+      )
       return {
         key: group.key,
         label: group.label,
@@ -303,7 +364,9 @@ function channelRows(deals: readonly CrmDeal[], mixedCurrency: boolean) {
         amountKnown: amounts.length,
       }
     })
-    .sort((left, right) => right.count - left.count || (left.key ?? '').localeCompare(right.key ?? ''))
+    .sort(
+      (left, right) => right.count - left.count || (left.key ?? '').localeCompare(right.key ?? ''),
+    )
 }
 
 function channelOf(deal: CrmDeal): string | null {
@@ -317,7 +380,8 @@ function channelOf(deal: CrmDeal): string | null {
   return null
 }
 
-const average = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length
+const average = (values: readonly number[]) =>
+  values.reduce((sum, value) => sum + value, 0) / values.length
 
 function median(values: readonly number[]) {
   const sorted = [...values].sort((left, right) => left - right)
