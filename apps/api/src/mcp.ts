@@ -1,0 +1,326 @@
+import { randomUUID } from 'node:crypto'
+import type { AiRequestMeter } from '@aera/domain'
+import type { WorkspaceApiKey, WorkspaceApiKeyScope } from '@aera/db'
+import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
+import { analyzeWorkspace, crmFunnelWorkspace } from '@aera/semantic-layer'
+import type { Hono } from 'hono'
+import { answerWorkspaceQuestion } from './ask-aera'
+import { WorkspaceApiKeyService } from './api-keys'
+import { type Env } from './http'
+import { parsePeriods, PeriodError } from './period'
+import { insightDtos, metricsDto } from './present'
+import { RateLimiter } from './rate-limit'
+
+const MCP_VERSION = '2026-07-28'
+const TOOL_SCOPE: Readonly<Record<string, WorkspaceApiKeyScope>> = {
+  get_metrics: 'metrics.read',
+  get_funnel: 'funnel.read',
+  get_signals: 'signals.read',
+  ask_aera: 'ask.read',
+}
+
+type JsonRpcId = string | number | null
+
+type McpRequest = {
+  jsonrpc?: unknown
+  id?: unknown
+  method?: unknown
+  params?: unknown
+}
+
+export type McpDeps = {
+  store: TenantStore
+  keys: WorkspaceApiKeyService
+  aiRequests?: AiRequestMeter
+  isFrozen?: (workspaceId: string) => Promise<boolean>
+  now?: () => Date
+}
+
+const toolDefinitions = [
+  {
+    name: 'get_metrics',
+    title: 'AERA metrics',
+    description: 'Read canonical AERA metrics with trust, freshness, provenance and comparison values.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        days: { type: 'integer', enum: [7, 14, 30, 90], default: 30 },
+        metricKeys: {
+          type: 'array',
+          maxItems: 20,
+          items: { type: 'string', pattern: '^[a-z0-9_]{1,64}$' },
+        },
+      },
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'get_funnel',
+    title: 'AERA CRM funnel',
+    description: 'Read the observed provider-native CRM stage funnel with explicit limitations.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'get_signals',
+    title: 'AERA signals',
+    description: 'Read explainable Core insights plus CRM stage-drop signals; no raw customer records.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: { days: { type: 'integer', enum: [7, 14, 30, 90], default: 30 } },
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'ask_aera',
+    title: 'Ask AERA',
+    description: 'Ask a bounded read-only question over canonical AERA facts. It cannot mutate business data.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        message: { type: 'string', minLength: 1, maxLength: 500 },
+        locale: { type: 'string', enum: ['ru', 'en'], default: 'ru' },
+      },
+      required: ['message'],
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
+  },
+] as const
+
+function rpcError(id: JsonRpcId, code: number, message: string, data?: unknown) {
+  return { jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } }
+}
+
+function complete(id: JsonRpcId, result: Record<string, unknown>) {
+  return {
+    jsonrpc: '2.0',
+    id,
+    result: {
+      resultType: 'complete',
+      ...result,
+      _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'aera-core', version: '0.1.0' } },
+    },
+  }
+}
+
+function textResult(id: JsonRpcId, value: unknown) {
+  const structuredContent = value === undefined ? null : value
+  return complete(id, {
+    content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
+    structuredContent,
+    isError: false,
+  })
+}
+
+function asObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function idOf(request: McpRequest): JsonRpcId {
+  return typeof request.id === 'string' || typeof request.id === 'number' || request.id === null
+    ? request.id
+    : null
+}
+
+function bearerSecret(header: string | undefined): string | null {
+  if (!header) return null
+  const match = /^Bearer\s+([^\s]+)$/i.exec(header.trim())
+  return match?.[1] ?? null
+}
+
+function toolFor(name: string) {
+  return toolDefinitions.find((tool) => tool.name === name)
+}
+
+function assertToolArgs(name: string, raw: unknown): Record<string, unknown> {
+  const args = asObject(raw)
+  if (name === 'get_metrics' || name === 'get_signals') {
+    const days = args['days']
+    if (days !== undefined && ![7, 14, 30, 90].includes(Number(days)))
+      throw new Error('INVALID_DAYS')
+  }
+  if (name === 'get_metrics' && args['metricKeys'] !== undefined) {
+    const keys = args['metricKeys']
+    if (
+      !Array.isArray(keys) ||
+      keys.length > 20 ||
+      keys.some((key) => typeof key !== 'string' || !/^[a-z0-9_]{1,64}$/.test(key))
+    )
+      throw new Error('INVALID_METRIC_KEYS')
+  }
+  if (name === 'ask_aera') {
+    const message = args['message']
+    const locale = args['locale'] ?? 'ru'
+    if (typeof message !== 'string' || message.trim().length < 1 || message.length > 500)
+      throw new Error('INVALID_MESSAGE')
+    if (locale !== 'ru' && locale !== 'en') throw new Error('INVALID_LOCALE')
+  }
+  return args
+}
+
+function toolsFor(key: WorkspaceApiKey) {
+  return toolDefinitions.filter((tool) => key.scopes.includes(TOOL_SCOPE[tool.name]!))
+}
+
+export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
+  const now = deps.now ?? (() => new Date())
+  const limiter = new RateLimiter(now, 60, 60_000)
+
+  const audit = async (
+    repo: WorkspaceRepository,
+    key: WorkspaceApiKey,
+    tool: string,
+    scope: WorkspaceApiKeyScope,
+    outcome: 'ok' | 'error',
+  ) => {
+    await repo.appendAudit({
+      id: `audit_${randomUUID()}`,
+      actorId: `api-key:${key.id}`,
+      action: 'api_key.mcp_call',
+      targetType: 'api_key',
+      targetId: key.id,
+      at: now().toISOString(),
+      details: { tool, scope, outcome, prefix: key.prefix },
+    })
+  }
+
+  app.post('/mcp', async (c) => {
+    const version = c.req.header('mcp-protocol-version')
+    const secret = bearerSecret(c.req.header('authorization'))
+    if (!secret)
+      return c.json(rpcError(null, -32001, 'Unauthorized'), 401)
+    const key = await deps.keys.authenticate(secret)
+    if (!key) return c.json(rpcError(null, -32001, 'Unauthorized'), 401)
+    if (!limiter.allow(key.id)) return c.json(rpcError(null, -32002, 'Rate limit exceeded'), 429)
+
+    let request: McpRequest
+    try {
+      request = (await c.req.json()) as McpRequest
+    } catch {
+      return c.json(rpcError(null, -32700, 'Parse error'), 400)
+    }
+    const id = idOf(request)
+    if (request.jsonrpc !== '2.0' || typeof request.method !== 'string')
+      return c.json(rpcError(id, -32600, 'Invalid Request'), 400)
+    if (version !== MCP_VERSION)
+      return c.json(rpcError(id, -32020, 'Unsupported protocol version', { supportedVersions: [MCP_VERSION] }), 400)
+    if (c.req.header('mcp-method') !== request.method)
+      return c.json(rpcError(id, -32600, 'Mcp-Method header mismatch'), 400)
+
+    const repo = await deps.store.forWorkspace(key.workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      return c.json(rpcError(id, -32001, 'Workspace unavailable'), 404)
+    if (deps.isFrozen && (await deps.isFrozen(key.workspaceId)))
+      return c.json(rpcError(id, -32003, 'Workspace is read-only or frozen'), 403)
+
+    if (request.method === 'server/discover') {
+      return c.json(
+        complete(id, {
+          supportedVersions: [MCP_VERSION],
+          capabilities: { tools: {} },
+          instructions: 'Read-only AERA business facts. Unknown values remain unknown; no mutation tools exist.',
+          ttlMs: 300_000,
+          cacheScope: 'private',
+        }),
+      )
+    }
+
+    if (request.method === 'tools/list') {
+      return c.json(
+        complete(id, {
+          tools: toolsFor(key),
+          ttlMs: 300_000,
+          cacheScope: 'private',
+        }),
+      )
+    }
+
+    if (request.method !== 'tools/call')
+      return c.json(rpcError(id, -32601, 'Method not found'), 404)
+
+    const params = asObject(request.params)
+    const name = typeof params['name'] === 'string' ? params['name'] : ''
+    const tool = toolFor(name)
+    const scope = TOOL_SCOPE[name]
+    if (!tool || !scope) return c.json(rpcError(id, -32602, 'Unknown tool'), 400)
+    if (c.req.header('mcp-name') !== name)
+      return c.json(rpcError(id, -32600, 'Mcp-Name header mismatch'), 400)
+    if (!key.scopes.includes(scope)) return c.json(rpcError(id, -32004, 'Insufficient scope'), 403)
+
+    let args: Record<string, unknown>
+    try {
+      args = assertToolArgs(name, params['arguments'])
+    } catch (error) {
+      await audit(repo, key, name, scope, 'error')
+      return c.json(rpcError(id, -32602, error instanceof Error ? error.message : 'Invalid arguments'), 400)
+    }
+
+    try {
+      if (name === 'get_funnel') {
+        const result = await crmFunnelWorkspace(repo, { now: now() })
+        await audit(repo, key, name, scope, 'ok')
+        return c.json(textResult(id, result))
+      }
+
+      if (name === 'get_metrics' || name === 'get_signals') {
+        let periods
+        try {
+          periods = parsePeriods(
+            { days: String(args['days'] ?? 30) },
+            now(),
+            workspace.entitlements.analyticsHistoryDays,
+          )
+        } catch (error) {
+          if (error instanceof PeriodError) throw new Error('PERIOD_OUTSIDE_ENTITLEMENT')
+          throw error
+        }
+        const analysis = await analyzeWorkspace(repo, { ...periods, now: now() })
+        if (name === 'get_metrics') {
+          const requested = Array.isArray(args['metricKeys'])
+            ? (args['metricKeys'] as string[])
+            : Object.keys(analysis.current.metrics)
+          const result = { workspaceId: key.workspaceId, metrics: metricsDto(analysis, requested) }
+          await audit(repo, key, name, scope, 'ok')
+          return c.json(textResult(id, result))
+        }
+        const crm = await crmFunnelWorkspace(repo, { now: now() })
+        const result = {
+          workspaceId: key.workspaceId,
+          insights: insightDtos(analysis),
+          crmSignals: crm.signals,
+          limitations: [...analysis.limitations, ...crm.limitations],
+        }
+        await audit(repo, key, name, scope, 'ok')
+        return c.json(textResult(id, result))
+      }
+
+      if (name === 'ask_aera') {
+        if (!deps.aiRequests) throw new Error('ASK_AERA_UNAVAILABLE')
+        const result = await answerWorkspaceQuestion({
+          repo,
+          message: String(args['message']).trim(),
+          locale: (args['locale'] === 'en' ? 'en' : 'ru'),
+          at: now(),
+          aiRequests: deps.aiRequests,
+          actorId: `api-key:${key.id}`,
+        })
+        await audit(repo, key, name, scope, result.state === 'answer' || result.state === 'open-question' ? 'ok' : 'error')
+        return c.json(textResult(id, result))
+      }
+
+      return c.json(rpcError(id, -32601, 'Method not found'), 404)
+    } catch (error) {
+      await audit(repo, key, name, scope, 'error')
+      return c.json(
+        rpcError(id, -32603, error instanceof Error ? error.message : 'Internal error'),
+        500,
+      )
+    }
+  })
+}
