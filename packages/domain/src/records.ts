@@ -1,15 +1,100 @@
-import type { CanonicalType, Money, OutcomeState, PaymentDirection } from './entities'
-import type { IdentityMethod } from './identity'
+export type CanonicalType =
+  | 'customer'
+  | 'lead'
+  | 'opportunity'
+  | 'booking'
+  | 'order'
+  | 'payment'
+  | 'product_or_service'
+  | 'staff_member'
+  | 'location'
+  | 'web_session'
+  | 'marketing_performance'
+  | 'marketing_event'
 
-export type ProviderRef = { providerEntityType: string; providerEntityId: string }
+export type OutcomeState =
+  | 'created'
+  | 'qualified'
+  | 'committed'
+  | 'completed'
+  | 'lost'
+  | 'cancelled'
 
-export type RecordRelationRole = 'customer' | 'lead' | 'outcome' | 'product' | 'staff' | 'location'
+export type Money = {
+  amountMinor: number
+  currency: string
+}
+
+export type ProviderRef = {
+  providerEntityType: string
+  providerEntityId: string
+}
+
+export type IdentityIdentifier = {
+  method: 'email' | 'phone' | 'provider_customer_id' | 'tracking_id'
+  value: string
+  confidence: 'high' | 'medium' | 'low'
+}
 
 /**
- * The stored canonical form of one provider record. Each provider record becomes exactly one
- * canonical record per connection; records from several sources that describe the same
- * real-world thing are joined by the identity graph, never by overwriting each other.
+ * Provider funnel evidence attached to the canonical deal/order row. `observedAt` is the
+ * provider's change time where available, not AERA's receive time. Names/order are labels only;
+ * pipelineId/stageId are the stable source identity.
  */
+export type FunnelStageEvidence = {
+  pipelineId: string
+  stageId: string
+  observedAt: string
+  pipelineName?: string
+  stageName?: string
+  order?: number
+}
+
+/**
+ * An observed stage change. This history is deliberately honest: unless a connector imports
+ * provider-native history, it starts with the first status AERA actually observed and never
+ * fabricates earlier entered/exited timestamps.
+ */
+export type FunnelStageTransition = FunnelStageEvidence & {
+  evidence: 'provider' | 'observed'
+}
+
+export type CanonicalAttributes = {
+  displayLabel?: string
+  expectedValue?: Money
+  amount?: Money
+  confirmed?: boolean
+  direction?: 'incoming' | 'refund'
+  eventType?: string
+  eventCount?: number
+  spend?: Money
+  impressions?: number
+  clicks?: number
+  conversions?: number
+  conversionValue?: Money
+  sessions?: number
+  activeUsers?: number
+  engagedSessions?: number
+  views?: number
+  addToCarts?: number
+  checkouts?: number
+  transactions?: number
+  audienceType?: 'new' | 'returning'
+  landingPage?: string
+  adAccountId?: string
+  campaignId?: string
+  campaignName?: string
+  funnelStage?: FunnelStageEvidence
+  stageHistory?: FunnelStageTransition[]
+  utm?: {
+    source?: string
+    medium?: string
+    campaign?: string
+    content?: string
+    term?: string
+  }
+}
+
 export type CanonicalRecord = {
   id: string
   workspaceId: string
@@ -19,63 +104,37 @@ export type CanonicalRecord = {
   state?: OutcomeState
   nativeStatus?: string
   mappingVersion: number | null
-  attributes: {
-    displayLabel?: string
-    expectedValue?: Money
-    direction?: PaymentDirection
-    amount?: Money
-    confirmed?: boolean
-    utm?: Partial<Record<'source' | 'medium' | 'campaign' | 'content' | 'term', string>>
-    clickIds?: Partial<Record<'gclid' | 'yclid' | 'fbclid', string>>
-    landingPage?: string
-    referrer?: string
-    analyticsClientId?: string
-    eventType?: string
-    eventCount?: number
-    periodStart?: string
-    periodEnd?: string
-    campaignId?: string
-    campaignName?: string
-    adAccountId?: string
-    adGroupId?: string
-    adId?: string
-    audienceType?: 'new' | 'returning'
-    impressions?: number
-    clicks?: number
-    sessions?: number
-    activeUsers?: number
-    engagedSessions?: number
-    views?: number
-    addToCarts?: number
-    checkouts?: number
-    transactions?: number
-    /** Marketing facts: advertising cost (never revenue; ADR-018). */
-    spend?: Money
-    conversions?: number
-    conversionValue?: Money
-  }
-  relations: Partial<Record<RecordRelationRole, ProviderRef>>
-  identifiers: Array<{ method: IdentityMethod; value: string }>
-  crossReferences: Array<{ field: string; value: string }>
+  attributes: CanonicalAttributes
+  relations: Partial<Record<'customer' | 'lead' | 'outcome' | 'staff', ProviderRef>>
+  identifiers: IdentityIdentifier[]
+  crossReferences: { field: string; value: string }[]
+  /** Fields actually present in the provider payload; absence must never be read as zero. */
   presentFields: string[]
-  /** Business time the record first appeared. */
   occurredAt: string
-  /** Business time of the latest applied provider change (used for out-of-order protection). */
   updatedAt: string
   deleted: boolean
-  provenance: { provider: string; connectorVersion: string }
+  provenance: {
+    provider: string
+    connectorVersion: string
+  }
 }
 
-/**
- * Workspace rule for joining records across connections (blueprint §104), e.g.
- * "order.external_code in connection B references a deal id in connection A".
- */
-export type CrossConnectionLinkRule = {
-  id: string
-  workspaceId: string
-  fromConnectionId: string
-  field: string
-  toConnectionId: string
-  toProviderEntityType: string
-  method: 'exact_external_id' | 'verified_form_mapping' | 'manual_resolution'
+export function isOutcomeBearing(type: CanonicalType): boolean {
+  return type === 'opportunity' || type === 'booking' || type === 'order'
+}
+
+export function isFinancial(type: CanonicalType): boolean {
+  return type === 'payment'
+}
+
+export function externalReferenceKey(connectionId: string, source: ProviderRef): string {
+  return `${connectionId}:${source.providerEntityType}:${source.providerEntityId}`
+}
+
+export function recordReferenceKey(record: CanonicalRecord): string {
+  return externalReferenceKey(record.connectionId, record.source)
+}
+
+export function assertRecordBelongsToWorkspace(record: CanonicalRecord, workspaceId: string): void {
+  if (record.workspaceId !== workspaceId) throw new Error('Cross-workspace record rejected')
 }
