@@ -69,11 +69,20 @@ export type ResolvedSlice =
 
 type WorkspaceAnalysisFilters = NonNullable<Parameters<typeof analyzeWorkspace>[1]['filters']>
 
+export type TelegramSendResult =
+  | { ok: true; messageId: string }
+  | { ok: false; kind: 'retryable' | 'rejected' | 'unknown' }
+
+export type TelegramReportSender = (input: {
+  chatId: string
+  text: string
+}) => Promise<TelegramSendResult>
+
 type ReportSender = (input: { chatId: string; text: string }) => Promise<DeliveryResult>
 
 type TelegramReportChannel = {
   accounts: { getAccountByUserId(userId: string): Promise<TelegramAccount | undefined> }
-  send: ReportSender
+  send: TelegramReportSender
 }
 
 type MaxReportChannel = {
@@ -369,7 +378,7 @@ function limitationLines(analysis: Pick<WorkspaceAnalysis, 'limitations'>, lang:
   ]
 }
 
-export function telegramReportSender(botToken: string): ReportSender {
+export function telegramReportSender(botToken: string): TelegramReportSender {
   return async ({ chatId, text }) => {
     let response: Response
     try {
@@ -386,19 +395,19 @@ export function telegramReportSender(botToken: string): ReportSender {
       })
     } catch (error) {
       const name = error instanceof Error ? error.name : ''
-      return name === 'TimeoutError' || name === 'AbortError'
-        ? unknownDelivery('NETWORK_OUTCOME_UNKNOWN')
-        : retryableDelivery('NETWORK_UNAVAILABLE')
+      return {
+        ok: false,
+        kind: name === 'TimeoutError' || name === 'AbortError' ? 'unknown' : 'retryable',
+      }
     }
-    if (response.status === 429 || response.status >= 500)
-      return retryableDelivery(`HTTP_${response.status}`)
-    if (!response.ok) return rejectedDelivery(`HTTP_${response.status}`)
+    if (response.status === 429 || response.status >= 500) return { ok: false, kind: 'retryable' }
+    if (!response.ok) return { ok: false, kind: 'rejected' }
     const body = (await response.json().catch(() => null)) as {
       ok?: boolean
       result?: { message_id?: number }
     } | null
-    if (!body?.ok) return rejectedDelivery('PROVIDER_REJECTED')
-    return acceptedDelivery(String(body.result?.message_id ?? ''))
+    if (!body?.ok) return { ok: false, kind: 'rejected' }
+    return { ok: true, messageId: String(body.result?.message_id ?? '') }
   }
 }
 
@@ -434,10 +443,20 @@ async function reportDestination(
   userId: string,
 ): Promise<{ chatId: string; language: Lang; send: ReportSender } | null> {
   if (channel === 'telegram') {
-    const account = deps.telegram ? await deps.telegram.accounts.getAccountByUserId(userId) : undefined
-    return deps.telegram && account
-      ? { chatId: account.telegramUserId, language: account.language, send: deps.telegram.send }
-      : null
+    const telegram = deps.telegram
+    const account = telegram ? await telegram.accounts.getAccountByUserId(userId) : undefined
+    if (!telegram || !account) return null
+    return {
+      chatId: account.telegramUserId,
+      language: account.language,
+      send: async (message) => {
+        const result = await telegram.send(message)
+        if (result.ok) return acceptedDelivery(result.messageId)
+        if (result.kind === 'retryable') return retryableDelivery('PROVIDER_UNAVAILABLE')
+        if (result.kind === 'unknown') return unknownDelivery('DELIVERY_OUTCOME_UNKNOWN')
+        return rejectedDelivery('PROVIDER_REJECTED')
+      },
+    }
   }
   const account = deps.max ? await deps.max.accounts.getAccountByUserId(userId) : null
   return deps.max && account && !account.stoppedAt
