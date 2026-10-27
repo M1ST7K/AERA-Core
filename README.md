@@ -110,6 +110,26 @@ reinterprets it.
 - The read model is exposed separately from the legacy semantic funnel, is tenant-scoped, and does
   not return provider payloads or client PII.
 
+## Workspace API key / MCP authority (B6)
+
+Machine access is a read-only adapter over existing Core authorities; it is not a second analytics
+or AI data model.
+
+- API-key secrets are generated once with CSPRNG, returned only on creation and persisted only as a
+  SHA-256 digest plus a non-secret display prefix. Revocation is immediate.
+- Keys are workspace-scoped and grant only explicit read scopes: `metrics.read`, `funnel.read`,
+  `signals.read`, `ask.read`. There are no mutation, SQL, connector-payload or credential scopes.
+- Session-authenticated owners/admins create, list and revoke keys. Machine calls authenticate only
+  with `Authorization: Bearer aera_live_*`; a workspace path never overrides the key's workspace.
+- MCP exposes only `get_metrics`, `get_funnel`, `get_signals` and `ask_aera`, backed by the same
+  canonical Core read models as the product. Tool responses exclude connector secrets and raw client
+  PII by default.
+- Every machine call is rate-limited per key and writes a metadata-only audit event containing key
+  id, tool/scope and request outcome; prompts and returned business payloads are not copied into the
+  audit log.
+- The HTTP MCP endpoint is stateless and follows the current Streamable HTTP request model. Unsupported
+  protocol versions or methods fail closed; API keys are not treated as browser sessions.
+
 ## Windows installer and releases
 
 - `.github/workflows/desktop-windows-build.yml` is a manual fallback that builds the unsigned

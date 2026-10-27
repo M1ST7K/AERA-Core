@@ -52,6 +52,7 @@ export * from './crm-store'
 export * from './crm-records-bridge'
 export * from './access-schema'
 export * from './access-store'
+export * from './api-key-store'
 export * from './service-schema'
 export * from './service-store'
 export const schema = {

@@ -1,15 +1,28 @@
 import { serve } from '@hono/node-server'
 import type { AuthService, PasswordResetMailer } from '@aera/auth'
+import {
+  createPostgresDb,
+  DrizzleAiRequestMeter,
+  DrizzleBillingReader,
+  DrizzleOnboardingReader,
+  MemoryWorkspaceApiKeyStore,
+  PostgresWorkspaceApiKeyStore,
+} from '@aera/db'
+import { resolveWorkspaceFreeze, type AiRequestMeter } from '@aera/domain'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
+import { registerApiKeyRoutes } from './api-key-routes'
+import { WorkspaceApiKeyService } from './api-keys'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import { loadApiConfig } from './config'
 import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
+import { registerMcpRoutes } from './mcp'
 import {
   ConsolePasswordResetMailer,
   ResendPasswordResetMailer,
   SmtpPasswordResetMailer,
 } from './password-reset-email'
 import { registerPasswordResetRoutes } from './password-reset'
+import { requireProductAccess } from './product-access'
 import { loadRevenueControlPaymentProviderConfig } from './revenue-control-payment-config'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
@@ -19,11 +32,16 @@ import { loadYooKassaConfig } from './yookassa-config'
 const config = loadApiConfig(process.env)
 
 let close: (() => Promise<void>) | undefined
+let closeMachineDb: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
 let app
 let auth: AuthService
 let runtime: IntegrationRuntime
 let passwordResetMailer: PasswordResetMailer | undefined
+let machineKeys: WorkspaceApiKeyService
+let machineAiRequests: AiRequestMeter | undefined
+let machineIsFrozen: ((workspaceId: string) => Promise<boolean>) | undefined
+let machineRequireWriteAccess: ((workspaceId: string) => Promise<void>) | undefined
 
 if (config.mode === 'production') {
   const yookassa = loadYooKassaConfig(process.env)
@@ -44,6 +62,30 @@ if (config.mode === 'production') {
   auth = ctx.auth
   runtime = ctx.runtime
   close = ctx.close
+
+  // Machine access shares PostgreSQL authority but has its own short-lived pool because bootstrap
+  // intentionally does not expose the application's database handle outside composition.
+  const machineDb = createPostgresDb(config.production.databaseUrl)
+  closeMachineDb = machineDb.close
+  machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
+  machineAiRequests = new DrizzleAiRequestMeter(machineDb.db)
+  const machineBilling = new DrizzleBillingReader(machineDb.db)
+  const machineOnboarding = new DrizzleOnboardingReader(machineDb.db)
+  machineIsFrozen = async (workspaceId: string) =>
+    (
+      await resolveWorkspaceFreeze(workspaceId, {
+        billing: machineBilling,
+        onboarding: machineOnboarding,
+        now: new Date(),
+      })
+    ).frozen
+  machineRequireWriteAccess = async (workspaceId: string) => {
+    await requireProductAccess(workspaceId, 'write', {
+      billing: machineBilling,
+      now: () => new Date(),
+    })
+  }
+
   const email = config.production.email
   passwordResetMailer =
     email?.provider === 'resend'
@@ -74,9 +116,22 @@ if (config.mode === 'production') {
   app = ctx.app
   auth = ctx.auth
   runtime = ctx.runtime
+  machineKeys = new WorkspaceApiKeyService(new MemoryWorkspaceApiKeyStore())
   passwordResetMailer = new ConsolePasswordResetMailer('http://localhost:3000')
 }
 
+registerApiKeyRoutes(app, {
+  auth,
+  store: runtime.store,
+  keys: machineKeys,
+})
+registerMcpRoutes(app, {
+  store: runtime.store,
+  keys: machineKeys,
+  ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}),
+  ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
+  ...(machineRequireWriteAccess ? { requireWriteAccess: machineRequireWriteAccess } : {}),
+})
 registerPasswordResetRoutes(app, {
   auth,
   ...(passwordResetMailer ? { mailer: passwordResetMailer } : {}),
@@ -160,6 +215,7 @@ async function shutdown() {
   server.close()
   if (stopPolling) await stopPolling()
   if (close) await close()
+  if (closeMachineDb) await closeMachineDb()
 }
 
 process.once('SIGTERM', () => void shutdown())
