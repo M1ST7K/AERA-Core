@@ -91,7 +91,7 @@ and a restarted or redeployed process picks up every run the previous one schedu
   carries `effect` (`execute`, `wait`, `outbox_pending`, `blocked`, `unsupported`) and the
   `reason` the real run would fail with, using the same rules as the run (transport, recipient,
   confirmation, unpersisted records).
-- `send_message` still queues with `MAILBOX_TRANSPORT_ABSENT`; see the action schema section.
+- `send_message` is not deliverable yet; see the action schema section.
 
 ## Runtime API
 
@@ -122,3 +122,29 @@ and a restarted or redeployed process picks up every run the previous one schedu
   finish it is `409 RUN_RETRY_REQUIRED` and the run must be retried instead.
 - Migration `0046_automation_runtime_indexes.sql` adds `automation_runs_subject_idx` and
   `automation_outbox_run_idx` (additive).
+
+## Action schema
+
+`GET /automation/action-schema` (`workspace.read`) is the editor contract, built in
+`packages/domain/src/automation-schema.ts` next to the parser; a test keeps both in agreement.
+
+- `actions[]`: `type`, `fields[]` (`name`, `kind`, `required`, `maxLength`, `min`, `max`,
+  `values`, `supportedValues`, `whenMode` for `delay`), `destructive`, `confirm` (run must be
+  started with `confirm: true`), `supported`, `unsupportedReason`, `maturity`
+  (`production|unavailable`), `requires` (`email_transport`, `lead_email`,
+  `public_https_endpoint`, `message_channel`, `persisted_record`) and `effect`
+  (`execute|wait|queue_delivery|call_webhook`).
+- `supported` is the same decision the preview and the run make. Unsupported actions still save
+  (existing workflows keep loading) but the step fails with `unsupportedReason`:
+  `RECORD_NOT_PERSISTED` for deal actions, `AUTOMATION_EMAIL_TRANSPORT_NOT_CONFIGURED` for
+  `send_email` without a transport, `MESSAGE_CHANNEL_UNAVAILABLE` for `send_message`.
+  `edit_record_field`, `edit_tags` and `change_owner` work only with `record: "lead"`
+  (`supportedValues`).
+- `triggers[]`: `startsBy: "form"` for `form_submitted` and `inbound_received` (a form bound to
+  the workflow starts it); every other trigger type starts only through the enroll API or a
+  routing rule. `recurring` is not scheduled.
+- `send_message` has no canonical channel, verified recipient or transport, so a run fails the
+  step with `MESSAGE_CHANNEL_UNAVAILABLE` and queues nothing. Migration
+  `0047_automation_message_unavailable.sql` marks old `pending`/`retrying` message rows `failed`
+  with an appended `channel_unavailable` attempt, and fails the step and run of finished runs;
+  waiting runs are left to continue.

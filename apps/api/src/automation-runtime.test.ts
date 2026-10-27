@@ -253,17 +253,41 @@ describe('automation runtime API (service)', () => {
 
   it('a delivered webhook and a channel-less message are not retryable', async () => {
     const clock = { now: T0 }
-    const automation = service(new MemoryAutomationRepository(), clock)
-    await flow(automation, 'ws_h', [
+    const repo = new MemoryAutomationRepository()
+    const automation = service(repo, clock)
+    const { runId } = await flow(automation, 'ws_h', [
       { id: 'hook', type: 'webhook', url: 'https://hooks.example.com/aera' },
       { id: 'msg', type: 'send_message', body: 'Привет' },
     ])
-    const items = (await automation.listOutbox('ws_h', page)).body.items
-    const hook = items.find((item) => item.kind === 'webhook')!
-    const message = items.find((item) => item.kind === 'message')!
-    expect(hook).toMatchObject({ status: 'succeeded', retryable: false, lastStatusCode: 204 })
+    expect((await automation.getRun('ws_h', runId)).body).toMatchObject({
+      status: 'failed',
+      failureReason: 'MESSAGE_CHANNEL_UNAVAILABLE',
+    })
+    const [hook] = (await automation.listOutbox('ws_h', page)).body.items
+    expect(hook).toMatchObject({
+      kind: 'webhook',
+      status: 'succeeded',
+      retryable: false,
+      lastStatusCode: 204,
+    })
+    await repo.insertOutbox({
+      id: 'legacy_message',
+      workspaceId: 'ws_h',
+      kind: 'message',
+      status: 'pending',
+      target: 'message',
+      bodyHash: 'x',
+      payload: '{}',
+      signed: false,
+      attempts: [],
+      runId: null,
+      stepId: null,
+      createdAt: T0.toISOString(),
+      updatedAt: T0.toISOString(),
+    })
+    const message = (await automation.listOutbox('ws_h', page, { kind: 'message' })).body.items[0]!
     expect(message).toMatchObject({ retryable: false })
-    expect(await code(automation.retryOutbox('ws_h', hook.id))).toBe('409 OUTBOX_NOT_RETRYABLE')
+    expect(await code(automation.retryOutbox('ws_h', hook!.id))).toBe('409 OUTBOX_NOT_RETRYABLE')
     expect(await code(automation.retryOutbox('ws_h', message.id))).toBe(
       '409 MESSAGE_CHANNEL_UNAVAILABLE',
     )
@@ -277,6 +301,23 @@ describe('automation runtime API (HTTP)', () => {
     ctx = await bootstrapDemoApi({ webhookTransport: async () => ({ status: 204 }) })
     const session = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
     token = ((await session.json()) as AuthSessionDto).accessToken
+  })
+
+  it('serves the action schema with this instance capabilities', async () => {
+    const url = `/v1/workspaces/${DEMO_WORKSPACE_ID}/automation/action-schema`
+    expect((await ctx.app.request(url)).status).toBe(401)
+    const response = await ctx.app.request(url, { headers: { authorization: `Bearer ${token}` } })
+    expect(response.status).toBe(200)
+    const schema = (await response.json()) as {
+      version: number
+      actions: Array<{ type: string; supported: boolean; unsupportedReason: string | null }>
+    }
+    expect(schema.version).toBe(1)
+    expect(schema.actions.find((action) => action.type === 'send_email')).toMatchObject({
+      supported: false,
+      unsupportedReason: 'AUTOMATION_EMAIL_TRANSPORT_NOT_CONFIGURED',
+    })
+    expect(schema.actions.find((action) => action.type === 'create_task')?.supported).toBe(true)
   })
 
   it('validates filters and returns labelled runs', async () => {
