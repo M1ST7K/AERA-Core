@@ -164,6 +164,17 @@ export type RestResource = {
    * page may hold, instead of twice `pageSize`.
    */
   fixedPageSize?: number
+  /**
+   * `pipeline_prefix`: statuses of non-default pipelines are written `C<pipeline>:<STATUS>`
+   * (pipeline a positive integer); they are mapped as `<STATUS>`. Any other value is kept as is.
+   */
+  statusFormat?: 'pipeline_prefix'
+  /**
+   * Accounts may have this resource switched off. Before reading it, `path` (GET, same auth) is
+   * asked: a value at `valuePath` in `available` reads the resource, in `unavailable` skips it as
+   * unavailable for the account; anything else, and any request failure, fails the sync.
+   */
+  availability?: { path: string; valuePath: string; available: string[]; unavailable: string[] }
 }
 
 export type RestConfig = {
@@ -674,6 +685,39 @@ export function parseResource(
         ...(typeof header === 'string' ? { header: header.toLowerCase() } : {}),
       }
   }
+  const statusFormat = raw['statusFormat']
+  if (statusFormat !== undefined && statusFormat !== 'pipeline_prefix')
+    errors[`${prefix}.statusFormat`] = 'UNSUPPORTED'
+  let availability: RestResource['availability']
+  if (raw['availability'] !== undefined) {
+    const a = raw['availability']
+    const probePath = isRecord(a) ? str(a['path'], 256) : undefined
+    const valuePath = isRecord(a) ? str(a['valuePath'], 256) : undefined
+    const list = (v: unknown) =>
+      Array.isArray(v) &&
+      v.length > 0 &&
+      v.length <= 10 &&
+      v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 64)
+        ? (v as string[])
+        : null
+    const available = isRecord(a) ? list(a['available']) : null
+    const unavailable = isRecord(a) ? list(a['unavailable']) : null
+    if (
+      !probePath ||
+      !probePath.startsWith('/') ||
+      probePath.startsWith('//') ||
+      probePath.includes('..') ||
+      /[?#\\\s]/.test(probePath) ||
+      !SAFE_VALUE.test(probePath) ||
+      !valuePath ||
+      !isValidPath(valuePath) ||
+      !available ||
+      !unavailable ||
+      available.some((v) => unavailable.includes(v))
+    )
+      errors[`${prefix}.availability`] = 'INVALID'
+    else availability = { path: probePath, valuePath, available, unavailable }
+  }
   const window = raw['window']
   if (window !== undefined && window !== 'daily') errors[`${prefix}.window`] = 'UNSUPPORTED'
   if (window === 'daily' && !(typeof lookback === 'number' && lookback <= 400))
@@ -705,6 +749,8 @@ export function parseResource(
     ...(responseFormat === 'tsv' ? { responseFormat: 'tsv' as const } : {}),
     ...(retryOn ? { retryOn } : {}),
     ...(window === 'daily' ? { window: 'daily' as const } : {}),
+    ...(statusFormat === 'pipeline_prefix' ? { statusFormat: 'pipeline_prefix' as const } : {}),
+    ...(availability ? { availability } : {}),
   }
   return resource
 }

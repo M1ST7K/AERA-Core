@@ -10,6 +10,8 @@ const RU_FIXTURES: Record<string, Fixture> = {
   bitrix24: {
     values: { portal: 'https://acme.bitrix24.ru/', webhook: '1/k3y9secret' },
     envelope: { total: 2, time: {} },
+    // Classic CRM mode (with leads), crm.settings.mode.get.
+    responses: { '/crm.settings.mode.get.json': { result: 1, time: {} } },
     records: {
       deals: [
         {

@@ -57,6 +57,8 @@ export type Fixture = {
   /** Extra response fields around the record array (meta, success flags). */
   envelope?: Record<string, unknown>
   expected: Expected[]
+  /** Bodies of non-list requests (e.g. availability checks), keyed by path suffix. */
+  responses?: Record<string, unknown>
   /** Proves where the secret travelled in the first data request. */
   auth: (request: Seen) => void
 }
@@ -127,6 +129,8 @@ function emulator(config: RestConfig, fixture: Fixture) {
       return ok(response)
     }
     const path = decodeURIComponent(request.url.pathname)
+    const fixed = Object.entries(fixture.responses ?? {}).find(([suffix]) => path.endsWith(suffix))
+    if (fixed) return ok(fixed[1])
     const resource = config.resources.find(
       (r) =>
         path.endsWith(decodeURIComponent(r.path)) &&
