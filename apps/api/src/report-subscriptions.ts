@@ -14,6 +14,7 @@ import {
   NativeRecordFailure,
   nextReportSlot,
   parseReportSubscriptionInput,
+  reportAnalysisWindow,
   REPORT_DELIVERY_CHANNELS,
   REPORT_LIMITS,
   reportRetryDelayMs,
@@ -46,7 +47,6 @@ export const REPORT_VIEW_METRICS = [
   'revenue_attribution_coverage',
 ] as const satisfies readonly MetricKey[]
 
-const FREQUENCY_DAYS = { daily: 1, weekly: 7, monthly: 30 } as const
 const DAY_MS = 86_400_000
 
 export type ResolvedSlice =
@@ -295,22 +295,12 @@ export async function renderReport(
     }
   }
 
-  const days = Math.max(
-    1,
-    Math.min(
-      slice.periodDays ?? FREQUENCY_DAYS[subscription.frequency],
-      workspace.entitlements.historyDays,
-    ),
+  const { period, comparison } = reportAnalysisWindow(
+    subscription,
+    new Date(slot),
+    slice.periodDays,
+    workspace.entitlements.historyDays,
   )
-  const to = Date.parse(slot)
-  const period = {
-    from: new Date(to - days * DAY_MS).toISOString(),
-    to: new Date(to).toISOString(),
-  }
-  const comparison = {
-    from: new Date(to - 2 * days * DAY_MS).toISOString(),
-    to: period.from,
-  }
   const analysis = await analyzeWorkspace(repo, {
     period,
     comparison,
