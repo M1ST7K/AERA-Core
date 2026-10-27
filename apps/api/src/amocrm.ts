@@ -47,15 +47,10 @@ function sourceError(error: unknown): never {
   throw error
 }
 
-/**
- * amoCRM onboarding: the user pastes the account address and a long-lived token of a private
- * integration. Every amoCRM call runs here, server-side; the token goes straight to the vault.
- */
 export function registerAmoRoutes(app: Hono<Env>, deps: AmoRouteDeps) {
   const { now, access } = deps
   const transport = deps.amoTransport ?? fetchTransport
   const limiter = new RateLimiter(now, 30, 60_000)
-
   const probe = (body: Record<string, unknown>) => probeAmo(body, transport, now)
 
   async function guarded(c: Context<Env>) {
@@ -102,10 +97,6 @@ export function registerAmoRoutes(app: Hono<Env>, deps: AmoRouteDeps) {
   })
 }
 
-/**
- * Probes the account with the pasted token, derives stage meanings and creates the connection.
- * Shared by the amoCRM route and the integration catalog.
- */
 export async function activateAmoSource(
   repo: WorkspaceRepository,
   deps: AmoRouteDeps,
@@ -126,10 +117,6 @@ export async function activateAmoSource(
   })
 }
 
-/**
- * Creates the amoCRM connection from a probed account: starting stage mapping (with optional
- * overrides), vault credentials, initial sync. Shared by the token form and OAuth consent.
- */
 export async function createAmoSource(
   repo: WorkspaceRepository,
   deps: AmoRouteDeps,
@@ -166,6 +153,17 @@ export async function createAmoSource(
     zone: draft.zone,
     currency: account.currency,
   }
+  const pipelineCatalog = pipelines.map((pipeline, pipelineOrder) => ({
+    id: pipeline.id,
+    name: pipeline.name.slice(0, 120),
+    order: pipelineOrder,
+    stages: pipeline.statuses.map((stage, stageOrder) => ({
+      id: stage.id,
+      name: stage.name.slice(0, 120),
+      order: stageOrder,
+      state: statusMap[`${pipeline.id}:${stage.id}`] ?? 'qualified',
+    })),
+  }))
   let connection
   try {
     connection = await deps.runtime.addConnection(repo, {
@@ -179,7 +177,9 @@ export async function createAmoSource(
       category: 'crm',
       credentials: input.credentials,
       actorId,
-      config,
+      // Non-secret provider metadata is persisted with the connection. IDs, not names, identify
+      // pipelines/stages; the catalog is used only for labels/order in the funnel projection.
+      config: { ...config, pipelineCatalog },
       mapping: {
         statusMaps: { opportunity: statusMap },
         requiredFields: [

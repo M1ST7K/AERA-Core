@@ -12,6 +12,7 @@ import {
   resolveStatus,
   type CanonicalRecord,
   type Connection,
+  type FunnelStageEvidence,
   type MappingProfile,
 } from '@aera/domain'
 import type { WorkspaceRepository } from './repository'
@@ -43,6 +44,7 @@ export function canonicalIdFor(
 }
 
 const MAX_NORMALIZATION_ATTEMPTS = 3
+const MAX_STAGE_HISTORY = 100
 
 type IngestOptions = {
   repo: WorkspaceRepository
@@ -140,6 +142,68 @@ function markFailed(raw: RawIngestionEnvelope, error: unknown): RawIngestionEnve
   }
 }
 
+type PipelineCatalog = Array<{
+  id: string
+  name?: string
+  order?: number
+  stages?: Array<{ id: string; name?: string; order?: number }>
+}>
+
+function catalogStage(connection: Connection, pipelineId: string, stageId: string) {
+  const raw = connection.config?.['pipelineCatalog']
+  if (!Array.isArray(raw)) return {}
+  const pipeline = (raw as PipelineCatalog).find((item) => item?.id === pipelineId)
+  const stage = pipeline?.stages?.find((item) => item?.id === stageId)
+  return {
+    ...(typeof pipeline?.name === 'string' ? { pipelineName: pipeline.name } : {}),
+    ...(typeof stage?.name === 'string' ? { stageName: stage.name } : {}),
+    ...(typeof stage?.order === 'number' ? { order: stage.order } : {}),
+  }
+}
+
+function stageEvidence(
+  connection: Connection,
+  envelope: NormalizedEnvelope,
+  observedAt: string,
+): FunnelStageEvidence | undefined {
+  if (!isOutcomeBearing(envelope.canonicalType)) return undefined
+  const attributes = envelope.attributes as CanonicalRecord['attributes']
+  if (attributes.funnelStage) return attributes.funnelStage
+  const native = envelope.nativeStatus?.trim()
+  if (!native) return undefined
+
+  const amo = connection.providerKey === 'amocrm' ? /^(\d+):(\d+)$/.exec(native) : null
+  // Catalog presets compiled through the provider-neutral REST connector persist their preset
+  // identity as `config.template`; providerKey remains `rest`. Keep the direct provider-key
+  // fallback for old/custom fixtures, but never infer Bitrix from a display name or hostname.
+  const bitrixSource =
+    connection.providerKey === 'bitrix24' || connection.config?.['template'] === 'bitrix24'
+  const bitrix = bitrixSource ? /^C([1-9]\d{0,9}):([A-Za-z0-9_]{1,64})$/.exec(native) : null
+  const pipelineId = amo?.[1] ?? bitrix?.[1] ?? 'default'
+  const stageId = amo?.[2] ?? bitrix?.[2] ?? native
+  return {
+    pipelineId,
+    stageId,
+    observedAt,
+    ...catalogStage(connection, pipelineId, stageId),
+  }
+}
+
+function attributesWithStageHistory(
+  existing: CanonicalRecord | undefined,
+  incoming: CanonicalRecord['attributes'],
+  stage: FunnelStageEvidence | undefined,
+): CanonicalRecord['attributes'] {
+  if (!stage) return incoming
+  const previous = existing?.attributes.stageHistory ?? []
+  const last = previous.at(-1)
+  const changed = !last || last.pipelineId !== stage.pipelineId || last.stageId !== stage.stageId
+  const nextHistory = changed
+    ? [...previous, { ...stage, evidence: 'observed' as const }].slice(-MAX_STAGE_HISTORY)
+    : previous
+  return { ...incoming, funnelStage: stage, stageHistory: nextHistory }
+}
+
 async function applyEnvelope(
   repo: WorkspaceRepository,
   connection: Connection,
@@ -153,8 +217,6 @@ async function applyEnvelope(
   }
   const existing = await repo.getRecordByRef(connection.id, envelope.source)
 
-  // Out-of-order protection: an older provider change never overwrites a newer one.
-  // Identifiers are immutable facts, so they are still merged.
   if (existing && existing.updatedAt > envelope.occurredAt) {
     const merged = mergeIdentifiers(existing.identifiers, envelope.identifiers)
     if (merged.length !== existing.identifiers.length)
@@ -172,6 +234,11 @@ async function applyEnvelope(
     unmapped = resolution.kind === 'unmapped'
   }
 
+  const observedAt = now().toISOString()
+  const incomingAttributes = envelope.attributes as CanonicalRecord['attributes']
+  const stage = stageEvidence(connection, envelope, observedAt)
+  const attributes = attributesWithStageHistory(existing, incomingAttributes, stage)
+
   const record: CanonicalRecord = {
     id:
       existing?.id ??
@@ -187,10 +254,7 @@ async function applyEnvelope(
     ...(state !== undefined ? { state } : {}),
     ...(envelope.nativeStatus !== undefined ? { nativeStatus: envelope.nativeStatus } : {}),
     mappingVersion,
-    attributes:
-      envelope.operation === 'deleted' && existing
-        ? existing.attributes
-        : (envelope.attributes as CanonicalRecord['attributes']),
+    attributes: envelope.operation === 'deleted' && existing ? existing.attributes : attributes,
     relations:
       envelope.operation === 'deleted' && existing ? existing.relations : envelope.relations,
     identifiers: mergeIdentifiers(existing?.identifiers ?? [], envelope.identifiers),
@@ -200,7 +264,6 @@ async function applyEnvelope(
     presentFields: envelope.presentFields,
     occurredAt: existing ? minIso(existing.occurredAt, envelope.occurredAt) : envelope.occurredAt,
     updatedAt: envelope.occurredAt,
-    // Blueprint §106: deletion tombstones the link; financial history is decided by metrics.
     deleted: envelope.operation === 'deleted',
     provenance: {
       provider: envelope.provenance.provider,
@@ -232,7 +295,6 @@ async function applyEnvelope(
   return unmapped ? 'unmapped' : 'applied'
 }
 
-/** Blueprint §27: a mapped field disappearing is a high issue; affected metrics degrade, never zero. */
 async function detectSchemaDrift(
   repo: WorkspaceRepository,
   connection: Connection,

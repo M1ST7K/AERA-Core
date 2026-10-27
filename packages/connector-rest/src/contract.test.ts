@@ -2,9 +2,10 @@ import type { ConnectorContext, RawConnectorEvent } from '@aera/connector-sdk'
 import { describeConnectorContract } from '@aera/connector-testkit'
 import { startRestFixture, type RestFixture } from '@aera/connector-testkit/rest-fixture'
 import type { MappingProfile } from '@aera/domain'
-import { afterAll } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { parseRestConfig, type RestConfig } from './config'
 import { createRestConnector, restCapabilities } from './connector'
+import { extractRecord } from './extract'
 
 const now = new Date('2026-09-24T10:00:00.000Z')
 const fixtures: RestFixture[] = []
@@ -149,4 +150,30 @@ describeConnectorContract('universal REST', async () => {
       withMoney: sample({ amount_minor: 27_000_00, currency: 'RUB', status: 'paid' }),
     },
   }
+})
+
+describe('provider stage identity', () => {
+  it('keeps the Bitrix pipeline prefix in the native status payload', () => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://example.invalid/rest',
+      auth: { kind: 'bearer' },
+      resources: [
+        {
+          key: 'deals',
+          entityType: 'opportunity',
+          path: '/deals',
+          pagination: { kind: 'offset', offsetParam: 'start' },
+          pageSize: 50,
+          idPath: 'ID',
+        },
+      ],
+    })
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors))
+    const record = extractRecord(
+      { ID: '42', STAGE_ID: 'C12:WON' },
+      parsed.value.resources[0]!,
+      { status: { path: 'STAGE_ID' } },
+    )
+    expect(record.payload['status']).toBe('C12:WON')
+  })
 })

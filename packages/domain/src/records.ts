@@ -6,6 +6,24 @@ export type ProviderRef = { providerEntityType: string; providerEntityId: string
 export type RecordRelationRole = 'customer' | 'lead' | 'outcome' | 'product' | 'staff' | 'location'
 
 /**
+ * Provider funnel evidence attached to the canonical deal/order row. `observedAt` is the moment
+ * AERA actually observed this stage unless `stageHistory[].evidence === 'provider'` explicitly
+ * says the connector imported native history. IDs, not names, are the stable source identity.
+ */
+export type FunnelStageEvidence = {
+  pipelineId: string
+  stageId: string
+  observedAt: string
+  pipelineName?: string
+  stageName?: string
+  order?: number
+}
+
+export type FunnelStageTransition = FunnelStageEvidence & {
+  evidence: 'provider' | 'observed'
+}
+
+/**
  * The stored canonical form of one provider record. Each provider record becomes exactly one
  * canonical record per connection; records from several sources that describe the same
  * real-world thing are joined by the identity graph, never by overwriting each other.
@@ -53,6 +71,10 @@ export type CanonicalRecord = {
     spend?: Money
     conversions?: number
     conversionValue?: Money
+    /** Current provider funnel position, only when the connector exposes a stable native stage. */
+    funnelStage?: FunnelStageEvidence
+    /** Bounded native/observed transitions. Missing entries are unknown history, never implied. */
+    stageHistory?: FunnelStageTransition[]
   }
   relations: Partial<Record<RecordRelationRole, ProviderRef>>
   identifiers: Array<{ method: IdentityMethod; value: string }>
