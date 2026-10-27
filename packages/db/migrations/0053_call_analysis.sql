@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS "call_analysis_jobs" (
   "lease_expires_at" timestamptz,
   "transcript" text,
   "transcript_language" text,
+  "transcript_segments" jsonb,
   "analysis" jsonb,
   "error_code" text,
   "legal_basis" text NOT NULL,
