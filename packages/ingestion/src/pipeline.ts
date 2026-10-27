@@ -173,7 +173,12 @@ function stageEvidence(
   if (!native) return undefined
 
   const amo = connection.providerKey === 'amocrm' ? /^(\d+):(\d+)$/.exec(native) : null
-  const bitrix = connection.providerKey === 'bitrix24' ? /^C([1-9]\d{0,9}):([A-Za-z0-9_]{1,64})$/.exec(native) : null
+  // Catalog presets compiled through the provider-neutral REST connector persist their preset
+  // identity as `config.template`; providerKey remains `rest`. Keep the direct provider-key
+  // fallback for old/custom fixtures, but never infer Bitrix from a display name or hostname.
+  const bitrixSource =
+    connection.providerKey === 'bitrix24' || connection.config?.['template'] === 'bitrix24'
+  const bitrix = bitrixSource ? /^C([1-9]\d{0,9}):([A-Za-z0-9_]{1,64})$/.exec(native) : null
   const pipelineId = amo?.[1] ?? bitrix?.[1] ?? 'default'
   const stageId = amo?.[2] ?? bitrix?.[2] ?? native
   return {
