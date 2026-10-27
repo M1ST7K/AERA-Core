@@ -6,7 +6,7 @@ import { analyzeWorkspace, crmFunnelWorkspace } from '@aera/semantic-layer'
 import type { Hono } from 'hono'
 import { answerWorkspaceQuestion } from './ask-aera'
 import { WorkspaceApiKeyService } from './api-keys'
-import { type Env } from './http'
+import { HttpError, type Env } from './http'
 import { parsePeriods, PeriodError } from './period'
 import { insightDtos, metricsDto } from './present'
 import { RateLimiter } from './rate-limit'
@@ -33,6 +33,8 @@ export type McpDeps = {
   keys: WorkspaceApiKeyService
   aiRequests?: AiRequestMeter
   isFrozen?: (workspaceId: string) => Promise<boolean>
+  /** Ask AERA consumes quota, so it follows the product write-access authority. */
+  requireWriteAccess?: (workspaceId: string) => Promise<void>
   now?: () => Date
 }
 
@@ -310,7 +312,16 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       }
 
       if (name === 'ask_aera') {
-        if (!deps.aiRequests) throw new Error('ASK_AERA_UNAVAILABLE')
+        if (!deps.requireWriteAccess || !deps.aiRequests) throw new Error('ASK_AERA_UNAVAILABLE')
+        try {
+          await deps.requireWriteAccess(key.workspaceId)
+        } catch (error) {
+          await audit(repo, key, name, scope, 'error')
+          if (error instanceof HttpError) {
+            return c.json(textResult(id, { state: 'access-denied', code: error.code }, true))
+          }
+          throw error
+        }
         const result = await answerWorkspaceQuestion({
           repo,
           message: String(args['message']).trim(),
