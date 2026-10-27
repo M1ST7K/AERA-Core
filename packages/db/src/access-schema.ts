@@ -95,3 +95,30 @@ export const accessAssignments = pgTable(
     index('access_assignments_set_idx').on(t.permissionSetId),
   ],
 )
+
+export type WorkspaceApiKeyScope = 'metrics.read' | 'funnel.read' | 'signals.read' | 'ask.read'
+
+/** Workspace machine credential. `secretDigest` is irreversible; plaintext is never persisted. */
+export const workspaceApiKeys = pgTable(
+  'workspace_api_keys',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    prefix: text('prefix').notNull(),
+    digestVersion: text('digest_version').notNull(),
+    secretDigest: text('secret_digest').notNull(),
+    scopes: jsonb('scopes').$type<WorkspaceApiKeyScope[]>().notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    lastUsedAt: tstz('last_used_at'),
+    revokedAt: tstz('revoked_at'),
+  },
+  (t) => [
+    uniqueIndex('workspace_api_keys_digest_unique').on(t.secretDigest),
+    index('workspace_api_keys_workspace_active_idx').on(t.workspaceId, t.revokedAt),
+    index('workspace_api_keys_prefix_idx').on(t.prefix),
+  ],
+)
