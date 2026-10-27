@@ -1,4 +1,9 @@
-export type CrmFunnelHistoryOrigin = 'none' | 'sync_observation' | 'provider_history' | 'mixed'
+export type CrmFunnelHistoryOrigin =
+  | 'none'
+  | 'native_change'
+  | 'sync_observation'
+  | 'provider_history'
+  | 'mixed'
 
 export type CrmFunnelLimitation =
   | 'NO_PIPELINES'
