@@ -110,6 +110,25 @@ reinterprets it.
 - The read model is exposed separately from the legacy semantic funnel, is tenant-scoped, and does
   not return provider payloads or client PII.
 
+## Workspace API keys and read-only MCP authority (B6)
+
+B6 introduces machine access without creating a second analytics authority.
+
+- API keys are workspace-scoped credentials. The secret is generated with a CSPRNG, returned once,
+  and never persisted or logged in plaintext. Persistence stores only a versioned cryptographic
+  digest plus a non-secret display prefix.
+- First-release scopes are read-only: `metrics.read`, `funnel.read`, `signals.read`, `ask.read`.
+  There are no mutation scopes. Creation and revocation remain session-authenticated owner/admin
+  operations and are audit logged.
+- Authentication resolves one active key to exactly one workspace before any analytics handler is
+  called. Revoked keys fail immediately. Per-key rate limits are independent from browser sessions.
+- MCP is an adapter over the same Core read authorities, not a database gateway. The only initial
+  tools are `get_metrics`, `get_funnel`, `get_signals`, and `ask_aera`; no arbitrary SQL, provider
+  credentials, raw connector payloads, or client PII are exposed by default.
+- MCP output preserves Core provenance, trust/freshness/limitations and entitlement checks. Ask AERA
+  remains presentation over deterministic Core facts; the model cannot invent or recompute money.
+- API-key audit events contain key id/prefix and action metadata only, never the secret or digest.
+
 ## Windows installer and releases
 
 - `.github/workflows/desktop-windows-build.yml` is a manual fallback that builds the unsigned
