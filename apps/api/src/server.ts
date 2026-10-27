@@ -4,9 +4,12 @@ import {
   createPostgresDb,
   DrizzleAiRequestMeter,
   DrizzleBillingReader,
+  DrizzleMaxStore,
   DrizzleOnboardingReader,
+  MemoryMaxStore,
   MemoryWorkspaceApiKeyStore,
   PostgresWorkspaceApiKeyStore,
+  type MaxStore,
 } from '@aera/db'
 import { resolveWorkspaceFreeze, type AiRequestMeter } from '@aera/domain'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
@@ -15,6 +18,8 @@ import { WorkspaceApiKeyService } from './api-keys'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import { loadApiConfig } from './config'
 import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
+import { configureMaxWebhook, registerMaxRoutes } from './max'
+import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
 import {
   ConsolePasswordResetMailer,
@@ -30,6 +35,7 @@ import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
 
 const config = loadApiConfig(process.env)
+const maxConfig = loadMaxRuntimeConfig(process.env, config.mode === 'production')
 
 let close: (() => Promise<void>) | undefined
 let closeMachineDb: (() => Promise<void>) | undefined
@@ -42,6 +48,7 @@ let machineKeys: WorkspaceApiKeyService
 let machineAiRequests: AiRequestMeter | undefined
 let machineIsFrozen: ((workspaceId: string) => Promise<boolean>) | undefined
 let machineRequireWriteAccess: ((workspaceId: string) => Promise<void>) | undefined
+let maxStore: MaxStore
 
 if (config.mode === 'production') {
   const yookassa = loadYooKassaConfig(process.env)
@@ -68,6 +75,7 @@ if (config.mode === 'production') {
   const machineDb = createPostgresDb(config.production.databaseUrl)
   closeMachineDb = machineDb.close
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
+  maxStore = new DrizzleMaxStore(machineDb.db)
   machineAiRequests = new DrizzleAiRequestMeter(machineDb.db)
   const machineBilling = new DrizzleBillingReader(machineDb.db)
   const machineOnboarding = new DrizzleOnboardingReader(machineDb.db)
@@ -117,6 +125,7 @@ if (config.mode === 'production') {
   auth = ctx.auth
   runtime = ctx.runtime
   machineKeys = new WorkspaceApiKeyService(new MemoryWorkspaceApiKeyStore())
+  maxStore = new MemoryMaxStore()
   passwordResetMailer = new ConsolePasswordResetMailer('http://localhost:3000')
 }
 
@@ -132,6 +141,13 @@ registerMcpRoutes(app, {
   ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
   ...(machineRequireWriteAccess ? { requireWriteAccess: machineRequireWriteAccess } : {}),
 })
+registerMaxRoutes(app, {
+  auth,
+  tenants: runtime.store,
+  store: maxStore,
+  ...(maxConfig ? { config: maxConfig } : {}),
+  ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
+})
 registerPasswordResetRoutes(app, {
   auth,
   ...(passwordResetMailer ? { mailer: passwordResetMailer } : {}),
@@ -143,7 +159,8 @@ registerGoogleAnalyticsBrowserRoutes(app, {
   trace: (event) => console.warn('[ga4-oauth]', JSON.stringify(event)),
 })
 
-async function retryTelegramSetup(
+async function retrySetup(
+  provider: string,
   label: string,
   task: () => Promise<unknown>,
   attempts = 5,
@@ -152,7 +169,7 @@ async function retryTelegramSetup(
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       await task()
-      if (attempt > 1) console.warn(`[telegram] ${label} setup recovered on attempt ${attempt}`)
+      if (attempt > 1) console.warn(`[${provider}] ${label} setup recovered on attempt ${attempt}`)
       return
     } catch (error) {
       lastError = error
@@ -169,11 +186,16 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
       config.mode === 'production' ? 'production, no demo session' : 'local demo workspace'
     })`,
   )
+  if (maxConfig) {
+    void retrySetup('max', 'webhook', () => configureMaxWebhook(maxConfig)).catch((error: unknown) =>
+      console.error('[max] webhook configuration failed after retries:', error instanceof Error ? error.message : error),
+    )
+  }
   if (config.telegram) {
     const telegram = config.telegram
     void (async () => {
       try {
-        await retryTelegramSetup('base', () => configureTelegramBot(telegram))
+        await retrySetup('telegram', 'base', () => configureTelegramBot(telegram))
       } catch (error) {
         console.error(
           '[telegram] base configuration failed after retries:',
@@ -182,7 +204,7 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
       }
 
       try {
-        await retryTelegramSetup('experience', () => configureTelegramExperience(telegram))
+        await retrySetup('telegram', 'experience', () => configureTelegramExperience(telegram))
       } catch (error) {
         console.error(
           '[telegram] experience configuration failed after retries:',
