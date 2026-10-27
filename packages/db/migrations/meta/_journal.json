@@ -316,6 +316,13 @@
       "when": 1792855200000,
       "tag": "0044_automation_tasks_work",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1792858800000,
+      "tag": "0045_automation_resume_scheduler",
+      "breakpoints": true
     }
   ]
 }

@@ -32,7 +32,10 @@ function idempotency(c: Context<Env>, body: unknown) {
   return { key, hash: hashBody(body) }
 }
 
-async function writeAudits(
+/** Audit actor for runs the unattended resume scheduler executed. */
+export const AUTOMATION_SCHEDULER_ACTOR = 'system:automation-scheduler'
+
+export async function writeAutomationAudits(
   store: TenantStore,
   workspaceId: string,
   actorId: string,
@@ -100,7 +103,13 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     actorId: string,
     result: { status: number; body: unknown; audits: AutomationAudit[] },
   ) => {
-    await writeAudits(deps.store, workspaceId, actorId, result.audits, now().toISOString())
+    await writeAutomationAudits(
+      deps.store,
+      workspaceId,
+      actorId,
+      result.audits,
+      now().toISOString(),
+    )
     return result
   }
 
@@ -130,7 +139,7 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     } catch (error) {
       if (error instanceof AutomationError) {
         if (error.workspaceId && error.audits.length > 0)
-          await writeAudits(
+          await writeAutomationAudits(
             deps.store,
             error.workspaceId,
             gate.actorId,
@@ -486,7 +495,7 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     const body = await jsonObject(c)
     try {
       const result = await deps.service.submitPublic(publicId, body, idempotency(c, body))
-      await writeAudits(
+      await writeAutomationAudits(
         deps.store,
         result.workspaceId,
         'system:public-form',
@@ -497,7 +506,7 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     } catch (error) {
       if (error instanceof AutomationError) {
         if (error.workspaceId)
-          await writeAudits(
+          await writeAutomationAudits(
             deps.store,
             error.workspaceId,
             'system:public-form',
