@@ -29,6 +29,11 @@ function fakeStore(audits: unknown[] = []): TenantStore {
   const repo = {
     workspaceId: workspace.id,
     getWorkspace: async () => workspace,
+    listConnections: async () => [],
+    listRecords: async () => [],
+    listLinkRules: async () => [],
+    listDataQualityIssues: async () => [],
+    getAuthority: async () => undefined,
     appendAudit: async (event: unknown) => {
       audits.push(event)
     },
@@ -41,11 +46,19 @@ function fakeStore(audits: unknown[] = []): TenantStore {
   } as unknown as TenantStore
 }
 
-async function createHarness(scopes: Array<'metrics.read' | 'funnel.read' | 'signals.read' | 'ask.read'>) {
+async function createHarness(
+  scopes: Array<'metrics.read' | 'funnel.read' | 'signals.read' | 'ask.read'>,
+  options: { audits?: unknown[]; aiRequests?: { consume: () => Promise<unknown> } } = {},
+) {
   const keys = new WorkspaceApiKeyService(new MemoryWorkspaceApiKeyStore())
   const created = await keys.create({ workspaceId: 'w1', name: 'test', scopes, createdBy: 'u1' })
   const app = new Hono<Env>().basePath('/v1')
-  registerMcpRoutes(app, { store: fakeStore(), keys })
+  const audits = options.audits ?? []
+  registerMcpRoutes(app, {
+    store: fakeStore(audits),
+    keys,
+    ...(options.aiRequests ? { aiRequests: options.aiRequests as never } : {}),
+  })
   const request = (method: string, body: Record<string, unknown>, extra: Record<string, string> = {}) =>
     app.request('/v1/mcp', {
       method: 'POST',
@@ -58,7 +71,7 @@ async function createHarness(scopes: Array<'metrics.read' | 'funnel.read' | 'sig
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...body }),
     })
-  return { request }
+  return { request, audits }
 }
 
 describe('read-only MCP', () => {
@@ -89,5 +102,46 @@ describe('read-only MCP', () => {
     expect(mismatch.status).toBe(400)
     const body = (await mismatch.json()) as any
     expect(body.error.code).toBe(-32600)
+  })
+
+  it('audits a valid key that attempts a tool outside its scopes', async () => {
+    const audits: unknown[] = []
+    const { request } = await createHarness(['metrics.read'], { audits })
+    const response = await request(
+      'tools/call',
+      { params: { name: 'get_funnel', arguments: {} } },
+      { 'mcp-name': 'get_funnel' },
+    )
+    expect(response.status).toBe(403)
+    const body = (await response.json()) as any
+    expect(body.error.code).toBe(-32004)
+    expect(audits).toHaveLength(1)
+    expect(audits[0]).toMatchObject({
+      action: 'api_key.mcp_call',
+      details: { tool: 'get_funnel', scope: 'funnel.read', outcome: 'error' },
+    })
+  })
+
+  it('marks Ask AERA quota outcomes as MCP tool errors', async () => {
+    const { request, audits } = await createHarness(['ask.read'], {
+      aiRequests: {
+        consume: async () => ({
+          allowed: false,
+          usage: { used: 10, limit: 10, remaining: 0, resetAt: '2026-11-01T00:00:00.000Z' },
+        }),
+      },
+    })
+    const response = await request(
+      'tools/call',
+      { params: { name: 'ask_aera', arguments: { message: 'Как изменилась выручка?', locale: 'ru' } } },
+      { 'mcp-name': 'ask_aera' },
+    )
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as any
+    expect(body.result.isError).toBe(true)
+    expect(body.result.structuredContent.state).toBe('limit')
+    expect(audits.at(-1)).toMatchObject({
+      details: { tool: 'ask_aera', scope: 'ask.read', outcome: 'error' },
+    })
   })
 })
