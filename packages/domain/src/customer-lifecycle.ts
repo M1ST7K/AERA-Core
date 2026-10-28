@@ -370,9 +370,11 @@ export function serviceAnalytics(input: {
   }
   const npsRows = ofKind('nps')
   return {
-    openTickets: { value: input.tickets.open },
+    openTickets: { value: input.tickets.open, availability: 'available' as const },
     // Without an SLA policy no ticket has a deadline, so a breach count would be a false zero.
-    breachedSla: { value: input.tickets.slaConfigured ? input.tickets.breached : null },
+    breachedSla: input.tickets.slaConfigured
+      ? { value: input.tickets.breached, availability: 'available' as const }
+      : { value: null, availability: 'unavailable' as const, reason: 'no_sla_policy' as const },
     nps: { value: npsIndex(npsRows.map((row) => row.score)), ids: npsRows.map((row) => row.id) },
     csat: aggregate('csat'),
     ces: aggregate('ces'),

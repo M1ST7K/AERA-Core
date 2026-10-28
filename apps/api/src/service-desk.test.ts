@@ -437,8 +437,14 @@ describe('service desk API', () => {
     const analytics = await lifecycle('/analytics')
     expect(analytics.status).toBe(200)
     const counts = (await desk('owner', '/summary')).body
-    expect(analytics.body.service.openTickets).toEqual({ value: counts.open })
-    expect(analytics.body.service.breachedSla).toEqual({ value: counts.breached })
+    expect(analytics.body.service.openTickets).toEqual({
+      value: counts.open,
+      availability: 'available',
+    })
+    expect(analytics.body.service.breachedSla).toEqual({
+      value: counts.breached,
+      availability: 'available',
+    })
 
     expect(
       (

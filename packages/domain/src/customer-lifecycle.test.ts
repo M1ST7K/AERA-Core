@@ -103,7 +103,11 @@ describe('customer lifecycle figures', () => {
       tickets: { open: 2, breached: 0, slaConfigured: false },
       feedback: [],
     })
-    expect(none.breachedSla.value).toBeNull()
+    expect(none.breachedSla).toEqual({
+      value: null,
+      availability: 'unavailable',
+      reason: 'no_sla_policy',
+    })
     expect(none.openTickets.value).toBe(2)
     expect(none.nps.value).toBeNull()
     expect(
