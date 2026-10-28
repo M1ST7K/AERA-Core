@@ -318,7 +318,8 @@ function contract(name: string, harness: () => Harness) {
     it('a failed downstream step keeps the task and the failure, retry does not duplicate', async () => {
       const h = harness()
       const ws = await h.newWorkspace()
-      let status = 500
+      // 400 is permanent; a 5xx would be re-sent on its own and leave the run waiting.
+      let status = 400
       const automation = new AutomationService(
         h.repo,
         () => NOW,

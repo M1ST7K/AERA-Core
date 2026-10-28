@@ -60,6 +60,13 @@ export const WORKSPACE_PERMISSIONS = [
   'service.manage',
   /** Teams and record scopes. Owner only: an admin who edits teams could widen their own access. */
   'access.manage',
+  /** Work the lead inbox: read, create, accept, reject, assign. */
+  'leads.read',
+  'leads.manage',
+  'forms.manage',
+  'automation.read',
+  /** Create, change, switch on/off, enroll and retry workflows; automation settings. */
+  'automation.manage',
 ] as const
 export type WorkspacePermission = (typeof WORKSPACE_PERMISSIONS)[number]
 
@@ -121,6 +128,11 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'service.read',
     'service.work',
     'service.manage',
+    'leads.read',
+    'leads.manage',
+    'forms.manage',
+    'automation.read',
+    'automation.manage',
   ],
   member: [
     'workspace.read',
@@ -149,6 +161,9 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, readonly WorkspacePermiss
     'crm.write',
     'service.read',
     'service.work',
+    'leads.read',
+    'leads.manage',
+    'automation.read',
   ],
 }
 

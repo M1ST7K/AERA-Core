@@ -37,6 +37,7 @@ CREATE INDEX IF NOT EXISTS "max_link_grants_user_idx"
   ON "max_link_grants" ("workspace_id", "user_id", "expires_at");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "max_link_grants_expiry_idx" ON "max_link_grants" ("expires_at");
+--> statement-breakpoint
 
 -- Rollback (manual, after code rollback):
 -- DROP TABLE IF EXISTS "max_link_grants";

@@ -50,11 +50,15 @@ describe('automation API', () => {
     expect(settings.status).toBe(200)
     expect(await settings.json()).toEqual({ automationEnabled: true })
 
-    const denied = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/automation/leads`, {
-      method: 'POST',
-      headers: auth(memberToken),
-      body: JSON.stringify({ sourceType: 'manual', sourceName: 'Desk' }),
-    })
+    // A member works the inbox but cannot change automations.
+    const denied = await ctx.app.request(
+      `/v1/workspaces/${DEMO_WORKSPACE_ID}/automation/workflows`,
+      {
+        method: 'POST',
+        headers: auth(memberToken),
+        body: JSON.stringify({ name: 'Member flow' }),
+      },
+    )
     expect(denied.status).toBe(403)
     expect(((await denied.json()) as { error: { code: string } }).error.code).toBe(
       'PERMISSION_DENIED',

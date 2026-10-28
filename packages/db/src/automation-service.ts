@@ -139,6 +139,14 @@ function emailSubject(payload: string): string | null {
   }
 }
 
+/** Automatic re-sends of a webhook after a transient failure: 1 min, 5 min, 30 min. */
+const WEBHOOK_RETRY_BACKOFF_SECONDS = [60, 300, 1800] as const
+
+/** Network errors, rate limits and server errors may pass on a later try; the rest will not. */
+function transientWebhookError(code: string): boolean {
+  return code === 'TRANSPORT_FAILED' || code === 'HTTP_429' || /^HTTP_5\d\d$/.test(code)
+}
+
 function hash(value: string) {
   return createHash('sha256').update(value).digest('hex')
 }
@@ -411,12 +419,25 @@ export class AutomationService {
       if (!workflow) throw new AutomationError(404, 'WORKFLOW_NOT_FOUND', { workspaceId })
       const updated = { ...workflow, enabled, updatedAt: this.at() }
       await this.repo.updateWorkflow(updated)
+      // Waiting runs of a switched-off workflow end now, with the reason in their history,
+      // instead of sitting in the queue or resuming if the workflow is switched on again.
+      const cancelled = enabled
+        ? []
+        : await this.cancelWaiting(workspaceId, { workflowId }, 'WORKFLOW_DISABLED')
       const secrets = (await this.repo.listSecrets(workflow.id)).map((item) => item.actionId)
       return {
         workspaceId,
         status: 200,
         body: workflowDto(updated, secrets),
-        audits: [audit('workflow_toggled', 'workflow', workflow.id, { enabled })],
+        audits: [
+          audit('workflow_toggled', 'workflow', workflow.id, { enabled }),
+          ...cancelled.map((run) =>
+            audit('run_recorded', 'run', run.id, {
+              status: 'cancelled',
+              failureReason: 'WORKFLOW_DISABLED',
+            }),
+          ),
+        ],
         replayed: false,
       }
     })
@@ -604,6 +625,7 @@ export class AutomationService {
       resumeAt: plan.outsideWindow ? plan.resumeAt : null,
       resumeAttempts: 0,
       lastResumeError: null,
+      definition: workflow.definition,
       startedAt: at,
       finishedAt: null,
     }
@@ -901,10 +923,64 @@ export class AutomationService {
       createdAt: at,
       updatedAt: at,
     })
-    if (attempt.outcome !== 'succeeded')
-      return this.fail(run, step, attempt.error ?? 'WEBHOOK_FAILED', at)
+    if (attempt.outcome !== 'succeeded') {
+      const reason = attempt.error ?? 'WEBHOOK_FAILED'
+      const backoff = WEBHOOK_RETRY_BACKOFF_SECONDS[step.retryCount]
+      if (transientWebhookError(reason) && backoff !== undefined) {
+        // The receiver may be briefly down: the same step runs again later on its own, and
+        // every attempt stays in the outbox history with its status code.
+        await this.repo.updateStep({
+          ...step,
+          status: 'queued',
+          failureReason: reason,
+          retryCount: step.retryCount + 1,
+        })
+        const waiting: RunRow = {
+          ...run,
+          status: 'waiting',
+          failureReason: reason,
+          resumeAt: new Date(Date.parse(at) + backoff * 1000).toISOString(),
+          finishedAt: null,
+        }
+        await this.repo.updateRun(waiting)
+        return { run: waiting, stop: true }
+      }
+      return this.fail(run, step, reason, at)
+    }
     await this.repo.updateStep({ ...step, status: 'succeeded', finishedAt: at })
-    return { run, stop: false }
+    return { run: { ...run, failureReason: null }, stop: false }
+  }
+
+  private async cancelRun(run: RunRow, reason: string): Promise<RunRow> {
+    const at = this.at()
+    for (const step of await this.repo.listSteps(run.id))
+      if (step.status === 'queued' || step.status === 'waiting')
+        await this.repo.updateStep({
+          ...step,
+          status: 'skipped',
+          failureReason: reason,
+          finishedAt: at,
+        })
+    const cancelled: RunRow = {
+      ...run,
+      status: 'cancelled',
+      failureReason: reason,
+      resumeAt: null,
+      finishedAt: at,
+    }
+    await this.repo.updateRun(cancelled)
+    return cancelled
+  }
+
+  private async cancelWaiting(
+    workspaceId: string,
+    filter: { workflowId?: string; enrollmentId?: string },
+    reason: string,
+  ) {
+    const cancelled: RunRow[] = []
+    for (const run of await this.repo.listWaitingRuns(workspaceId, filter))
+      cancelled.push(await this.cancelRun(run, reason))
+    return cancelled
   }
 
   private async fail(run: RunRow, step: StepRow, reason: string, at: string) {
@@ -951,6 +1027,11 @@ export class AutomationService {
         updatedAt: at,
       }
       await this.repo.updateEnrollment(ended)
+      const cancelled = await this.cancelWaiting(
+        workspaceId,
+        { enrollmentId: enrollment.id },
+        'UNENROLLED',
+      )
       await this.repo.insertEnrollmentEvent({
         id: this.ids(),
         workspaceId,
@@ -967,7 +1048,15 @@ export class AutomationService {
           enrollment: ended,
           events: await this.repo.listEnrollmentEvents(workspaceId, enrollment.id),
         },
-        audits: [audit('enrollment_ended', 'enrollment', enrollment.id, { reason })],
+        audits: [
+          audit('enrollment_ended', 'enrollment', enrollment.id, { reason }),
+          ...cancelled.map((run) =>
+            audit('run_recorded', 'run', run.id, {
+              status: 'cancelled',
+              failureReason: 'UNENROLLED',
+            }),
+          ),
+        ],
         replayed: false,
       }
     })
@@ -1088,6 +1177,8 @@ export class AutomationService {
       if (!run) throw new AutomationError(404, 'RUN_NOT_FOUND', { workspaceId })
       if (run.origin === 'ai')
         throw new AutomationError(403, 'UNATTENDED_ORIGIN_REFUSED', { workspaceId })
+      if (run.status === 'cancelled')
+        throw new AutomationError(409, 'RUN_CANCELLED', { workspaceId })
       const workflow = await this.repo.getWorkflow(workspaceId, run.workflowId)
       if (!workflow) throw new AutomationError(404, 'WORKFLOW_NOT_FOUND', { workspaceId })
       const steps = await this.repo.listSteps(run.id)
@@ -1125,7 +1216,7 @@ export class AutomationService {
           }
         : { ...run, status: 'waiting' as const, failureReason: null, finishedAt: null }
       await this.repo.updateRun(confirmed)
-      const finished = await this.execute(confirmed, workflow.definition, at)
+      const finished = await this.execute(confirmed, run.definition ?? workflow.definition, at)
       return {
         workspaceId,
         status: 200,
@@ -1241,7 +1332,11 @@ export class AutomationService {
     const settings = await this.repo.readSettings(run.workspaceId)
     if (!settings?.enabled) return null
     const workflow = await this.repo.getWorkflow(run.workspaceId, run.workflowId)
-    if (!workflow?.enabled) return null
+    if (!workflow?.enabled)
+      return { run: await this.cancelRun(run, 'WORKFLOW_DISABLED'), refused: false }
+    const enrollment = await this.repo.getEnrollment(run.workspaceId, run.enrollmentId)
+    if (enrollment?.state === 'unenrolled')
+      return { run: await this.cancelRun(run, 'UNENROLLED'), refused: false }
     if (run.origin === 'ai') {
       const refused: RunRow = {
         ...run,
@@ -1253,7 +1348,10 @@ export class AutomationService {
       await this.repo.updateRun(refused)
       return { run: refused, refused: true }
     }
-    return { run: await this.execute(run, workflow.definition, at), refused: false }
+    return {
+      run: await this.execute(run, run.definition ?? workflow.definition, at),
+      refused: false,
+    }
   }
 
   private async recordResumeFailure(workspaceId: string, runId: string, error: unknown) {
@@ -1300,8 +1398,11 @@ export class AutomationService {
     const resumed: RunRow[] = []
     for (const run of due) {
       const workflow = await this.repo.getWorkflow(workspaceId, run.workflowId)
-      if (!workflow) continue
-      resumed.push(await this.execute(run, workflow.definition, this.at()))
+      const enrollment = await this.repo.getEnrollment(workspaceId, run.enrollmentId)
+      if (!workflow?.enabled) resumed.push(await this.cancelRun(run, 'WORKFLOW_DISABLED'))
+      else if (enrollment?.state === 'unenrolled')
+        resumed.push(await this.cancelRun(run, 'UNENROLLED'))
+      else resumed.push(await this.execute(run, run.definition ?? workflow.definition, this.at()))
     }
     return resumed.map((run) => this.runDto(run))
   }
