@@ -97,7 +97,7 @@ import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
 import { registerCustomerLifecycleRoutes } from './customer-lifecycle'
-import type { NativeRecordsStore } from '@aera/db'
+import type { NativeRecordsStore, ServiceDeskStore } from '@aera/db'
 import { httpErrorFromWork, registerWorkRoutes } from './work-routes'
 import { WorkError } from '@aera/domain'
 
@@ -288,6 +288,8 @@ export type ApiOptions = {
   restTransport?: RestTransport
   /** OAuth consent connect (ADR-017); absent when no OAuth application is configured. */
   oauth?: OAuthRuntimeConfig
+  /** Help desk tickets and SLA; customer-lifecycle analytics reads ticket counts from it. */
+  serviceDesk?: ServiceDeskStore
   /** Called after a successful password sign-in (sign-in alert email); must not throw. */
   onLogin?: (event: LoginEvent) => void
   /**
@@ -1267,6 +1269,7 @@ export function createApp(options: ApiOptions) {
   registerCustomerLifecycleRoutes(app, {
     store,
     now,
+    ...(options.serviceDesk ? { desk: options.serviceDesk } : {}),
     access: async (c, permission) => {
       const result = await access(c, permission)
       return { repo: result.repo }

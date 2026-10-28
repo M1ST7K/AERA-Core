@@ -4,7 +4,6 @@ import {
   LifecycleValidationError,
   actionsForKind,
   budgetSpent,
-  chooseAssignee,
   defaultResourceStatus,
   dynamicMembers,
   effectResult,
@@ -23,6 +22,7 @@ import {
   type ListedRow,
   type WorkspacePermission,
 } from '@aera/domain'
+import type { ServiceDeskStore } from '@aera/db'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Context } from 'hono'
 import type { Hono } from 'hono'
@@ -95,7 +95,13 @@ async function audit(
 
 export function registerCustomerLifecycleRoutes(
   app: Hono<Env>,
-  deps: { store: TenantStore; now: () => Date; access: Access },
+  deps: {
+    store: TenantStore
+    now: () => Date
+    access: Access
+    /** Tickets and SLA live in the help desk; absent only in tests that do not use them. */
+    desk?: ServiceDeskStore
+  },
 ) {
   const at = () => deps.now().toISOString()
 
@@ -132,16 +138,22 @@ export function registerCustomerLifecycleRoutes(
   app.get('/workspaces/:workspaceId/customer-lifecycle/analytics', async (c) => {
     const { repo } = await deps.access(c, 'customerLifecycle.read')
     const life = repo.customerLifecycle
-    const [tickets, feedback, health] = await Promise.all([
-      life.listTickets(),
+    const [counts, policies, feedback, health] = await Promise.all([
+      deps.desk ? deps.desk.countTickets(repo.workspaceId, at()) : null,
+      deps.desk ? deps.desk.listPolicies(repo.workspaceId) : [],
       life.listFeedback(),
       life.listHealth(),
     ])
+    const tickets = {
+      open: counts?.open ?? 0,
+      breached: counts?.breached ?? 0,
+      slaConfigured: policies.some((policy) => policy.isDefault),
+    }
     return c.json({
       contractVersion: '2026-10-22',
       asOf: at(),
       stale: false,
-      service: serviceAnalytics({ tickets, feedback, now: at() }),
+      service: serviceAnalytics({ tickets, feedback }),
       health: { value: healthFromFactors(health), ids: health.map((factor) => factor.id) },
     })
   })
@@ -250,69 +262,6 @@ export function registerCustomerLifecycleRoutes(
     return c.json(await presentResource(repo, resource!), 201)
   })
 
-  app.post('/workspaces/:workspaceId/customer-lifecycle/tickets', async (c) => {
-    const { repo } = await deps.access(c, 'customerLifecycle.message')
-    const body = await jsonObject(c)
-    const subject = text(body['subject'], 200)
-    const channel = text(body['channel'], 40)
-    const customerId = text(body['customerId'], 80)
-    if (!subject || !channel || !customerId)
-      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
-    const skill = text(body['skill'], 80)
-    const dueAt = text(body['dueAt'], 40)
-    if (dueAt && Number.isNaN(Date.parse(dueAt)))
-      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
-    const life = repo.customerLifecycle
-    const agents = (await life.listResources()).filter((row) => row.kind === 'agent')
-    const tickets = await life.listTickets()
-    const openByAgent = new Map<string, number>()
-    for (const ticket of tickets) {
-      if (ticket.assigneeId && ticket.status !== 'closed')
-        openByAgent.set(ticket.assigneeId, (openByAgent.get(ticket.assigneeId) ?? 0) + 1)
-    }
-    const assigneeId = chooseAssignee({ skill, agents, openByAgent })
-    const row = {
-      id: `tkt_${randomUUID()}`,
-      subject,
-      status: 'open',
-      channel,
-      customerId,
-      assigneeId,
-      skill,
-      openedAt: at(),
-      dueAt,
-      closedAt: null,
-    }
-    await life.saveTicket(row)
-    await audit(repo, c.get('userId'), 'lifecycle_changed', row.id, row.openedAt, {
-      kind: 'ticket',
-      channel,
-      assigneeId,
-    })
-    return c.json(row, 201)
-  })
-
-  app.post('/workspaces/:workspaceId/customer-lifecycle/messages', async (c) => {
-    const { repo } = await deps.access(c, 'customerLifecycle.message')
-    const body = await jsonObject(c)
-    const ticketId = text(body['ticketId'], 80)
-    const channel = text(body['channel'], 40)
-    const message = text(body['body'], 4000)
-    if (!ticketId || !channel || !message)
-      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
-    const tickets = await repo.customerLifecycle.listTickets()
-    if (!tickets.some((ticket) => ticket.id === ticketId))
-      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
-    const row = { id: `msg_${randomUUID()}`, ticketId, channel, body: message, at: at() }
-    await repo.customerLifecycle.saveMessage(row)
-    await audit(repo, c.get('userId'), 'lifecycle_changed', row.id, row.at, {
-      kind: 'ticket_message',
-      ticketId,
-      channel,
-    })
-    return c.json(row, 201)
-  })
-
   app.post('/workspaces/:workspaceId/customer-lifecycle/feedback', async (c) => {
     const { repo } = await deps.access(c, 'customerLifecycle.message')
     const body = await jsonObject(c)
@@ -325,11 +274,15 @@ export function registerCustomerLifecycleRoutes(
     } catch (error) {
       guard(error)
     }
+    const ticketId = text(body['ticketId'], 80)
+    // A score tied to a ticket must point at a real ticket of this workspace.
+    if (ticketId && !(deps.desk && (await deps.desk.getTicket(repo.workspaceId, ticketId))))
+      throw new HttpError(404, 'TICKET_NOT_FOUND', 'errors.notFound')
     const row = {
       id: `fb_${randomUUID()}`,
       kind: kind as FeedbackKind,
       score: score!,
-      ticketId: text(body['ticketId'], 80),
+      ticketId,
       subjectId: text(body['subjectId'], 80),
       respondedAt: at(),
     }
@@ -555,8 +508,6 @@ function resourceFromBody(
     budgetMinor,
     currency,
     channel: text(body['channel'], 40),
-    skill: text(body['skill'], 80),
-    capacity: optionalInteger(body['capacity'], 0, 10_000),
     durationSeconds: optionalInteger(body['durationSeconds'], 1, 31_536_000),
     body: text(body['body'], 8000),
     tokens: stringList(body['tokens']),
@@ -613,10 +564,7 @@ async function listed(
   }
   const resources = await life.listResources()
   for (const resource of resources) {
-    const inArea =
-      area === 'service'
-        ? resource.kind === 'article' || resource.kind === 'agent' || resource.kind === 'sla_policy'
-        : resource.kind !== 'article' && resource.kind !== 'agent' && resource.kind !== 'sla_policy'
+    const inArea = area === 'service' ? resource.kind === 'article' : resource.kind !== 'article'
     if (!inArea) continue
     const events = await life.listProviderEvents(resource.id)
     rows.push({
@@ -634,20 +582,6 @@ async function listed(
     })
   }
   if (area === 'service') {
-    for (const ticket of await life.listTickets()) {
-      const breached = ticket.dueAt
-        ? Date.parse(now) > Date.parse(ticket.dueAt) && !ticket.closedAt
-        : null
-      rows.push({
-        id: ticket.id,
-        kind: 'ticket',
-        name: ticket.subject,
-        status: ticket.status,
-        updatedAt: ticket.openedAt,
-        metrics: { breached: breached === null ? null : breached ? 1 : 0 },
-        actions: [],
-      })
-    }
     for (const item of await life.listFeedback()) {
       rows.push({
         id: item.id,

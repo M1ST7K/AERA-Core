@@ -11,10 +11,13 @@ CREATE TABLE IF NOT EXISTS "workspace_api_keys" (
   "last_used_at" timestamptz,
   "revoked_at" timestamptz
 );
+--> statement-breakpoint
 
 CREATE UNIQUE INDEX IF NOT EXISTS "workspace_api_keys_digest_unique"
   ON "workspace_api_keys" ("secret_digest");
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "workspace_api_keys_workspace_active_idx"
   ON "workspace_api_keys" ("workspace_id", "revoked_at");
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "workspace_api_keys_prefix_idx"
   ON "workspace_api_keys" ("prefix");
