@@ -27,7 +27,15 @@ async function call(method: string, path: string, body?: unknown) {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const text = await response.text()
-  return { status: response.status, body: (text ? JSON.parse(text) : {}) as Record<string, any> }
+  return { status: response.status, body: (text ? JSON.parse(text) : {}) as Reply }
+}
+
+type Reply = {
+  task: { id: string; origin: string }
+  note: { id: string }
+  activity: { origin: string; correlationId: string | null }
+  items: { type: string; summary: string }[]
+  error: { fields: Record<string, string> }
 }
 
 const deal = [{ entityType: 'deal', entityId: 'deal_history_1' }]
