@@ -181,6 +181,12 @@ export type ExplainedRecord = {
   currency: string | null
   contribution: 'included' | 'excluded'
   exclusionReason: string | null
+  /** -1 when the row lowers the metric (a refund inside net revenue). */
+  sign: 1 | -1
+  /** Attribution channel key, `unattributed`, or null where channels do not apply. */
+  channel: string | null
+  /** Resolved outcome or lead state, when the record has one. */
+  state: string | null
   source: { provider: string; providerEntityType: string; providerEntityId: string }
 }
 

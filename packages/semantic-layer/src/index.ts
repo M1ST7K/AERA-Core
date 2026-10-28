@@ -45,7 +45,7 @@ import { calculateRevenueTruth } from './revenue-truth'
 
 export { projectInsightEvidence, projectInsightEvidenceMap } from './evidence'
 export { calculateRevenueTruth } from './revenue-truth'
-export { explainMetric, type MetricExplanation } from './explain'
+export { explainedRecord, explainMetric, type MetricExplanation } from './explain'
 export {
   pinnedKpiKeys,
   resolveKpis,
