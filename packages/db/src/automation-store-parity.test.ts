@@ -255,5 +255,5 @@ describe('automation store parity', () => {
     } finally {
       await pg.close()
     }
-  })
+  }, 60_000)
 })

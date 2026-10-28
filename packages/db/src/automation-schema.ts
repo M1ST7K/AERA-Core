@@ -247,6 +247,8 @@ export const automationRuns = pgTable(
     resumeAt: tstz('resume_at'),
     resumeAttempts: integer('resume_attempts').notNull().default(0),
     lastResumeError: text('last_resume_error'),
+    /** The workflow definition the run started with; later edits do not change a running run. */
+    definition: jsonb('definition').$type<WorkflowDefinition>(),
     startedAt: tstz('started_at').notNull(),
     finishedAt: tstz('finished_at'),
   },
@@ -259,7 +261,7 @@ export const automationRuns = pgTable(
     index('automation_runs_subject_idx').on(table.workspaceId, table.subjectId, table.startedAt),
     check(
       'automation_runs_status_check',
-      sql`${table.status} in ('waiting', 'succeeded', 'failed')`,
+      sql`${table.status} in ('waiting', 'succeeded', 'failed', 'cancelled')`,
     ),
   ],
 )
@@ -289,7 +291,7 @@ export const automationRunSteps = pgTable(
     uniqueIndex('automation_run_steps_position_uq').on(table.runId, table.position),
     check(
       'automation_run_steps_status_check',
-      sql`${table.status} in ('queued', 'succeeded', 'failed', 'waiting', 'outbox_pending')`,
+      sql`${table.status} in ('queued', 'succeeded', 'failed', 'waiting', 'outbox_pending', 'skipped')`,
     ),
   ],
 )
