@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS "call_analysis_jobs" (
   CONSTRAINT "call_analysis_jobs_retention_check" CHECK ("retention_days" BETWEEN 1 AND 90),
   CONSTRAINT "call_analysis_jobs_recording_size_check" CHECK ("recording_size" BETWEEN 1 AND 26214400)
 );
+--> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "call_analysis_workspace_external_unique" ON "call_analysis_jobs" ("workspace_id", "external_call_id");
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "call_analysis_due_idx" ON "call_analysis_jobs" ("state", "next_attempt_at") WHERE "state" IN ('recording_available','transcribing','analyzing');
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "call_analysis_workspace_created_idx" ON "call_analysis_jobs" ("workspace_id", "created_at" DESC);
