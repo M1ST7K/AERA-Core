@@ -129,7 +129,7 @@ export type RunRow = {
   enrollmentId: string
   subjectType: string
   subjectId: string
-  status: 'waiting' | 'succeeded' | 'failed'
+  status: 'waiting' | 'succeeded' | 'failed' | 'cancelled'
   failureReason: string | null
   origin: string
   confirm: boolean
@@ -138,6 +138,8 @@ export type RunRow = {
   /** Unattended resumes that threw; bounded by the scheduler before the run fails. */
   resumeAttempts: number
   lastResumeError: string | null
+  /** Snapshot of the workflow at start; null for runs recorded before snapshots existed. */
+  definition: WorkflowDefinition | null
   startedAt: string
   finishedAt: string | null
 }
@@ -148,7 +150,7 @@ export type StepRow = {
   position: number
   actionId: string
   actionType: string
-  status: 'queued' | 'succeeded' | 'failed' | 'waiting' | 'outbox_pending'
+  status: 'queued' | 'succeeded' | 'failed' | 'waiting' | 'outbox_pending' | 'skipped'
   failureReason: string | null
   retryCount: number
   branchId: string | null
@@ -298,6 +300,10 @@ export interface AutomationRepository {
   /** Labels of the given leads in one read; missing ids are absent from the map. */
   leadLabels(workspaceId: string, ids: readonly string[]): Promise<Map<string, LeadLabel>>
   listDueRuns(workspaceId: string, now: string, limit: number): Promise<RunRow[]>
+  listWaitingRuns(
+    workspaceId: string,
+    filter: { workflowId?: string; enrollmentId?: string },
+  ): Promise<RunRow[]>
   insertStep(row: StepRow): Promise<void>
   updateStep(row: StepRow): Promise<void>
   listSteps(runId: string): Promise<StepRow[]>
@@ -651,6 +657,18 @@ export class MemoryAutomationRepository implements AutomationRepository {
       (item) => item.id,
     )
     return pageOf(rows, query)
+  }
+  async listWaitingRuns(
+    workspaceId: string,
+    filter: { workflowId?: string; enrollmentId?: string },
+  ) {
+    return this.runs.filter(
+      (item) =>
+        item.workspaceId === workspaceId &&
+        item.status === 'waiting' &&
+        (filter.workflowId === undefined || item.workflowId === filter.workflowId) &&
+        (filter.enrollmentId === undefined || item.enrollmentId === filter.enrollmentId),
+    )
   }
   async listDueRuns(workspaceId: string, now: string, limit: number) {
     return orderBy(
@@ -1216,6 +1234,24 @@ export class DrizzleAutomationRepository implements AutomationRepository {
       total: await this.total(automationRuns, where),
       items: rows.map((row) => this.run(row)),
     }
+  }
+  async listWaitingRuns(
+    workspaceId: string,
+    filter: { workflowId?: string; enrollmentId?: string },
+  ) {
+    const filters = [
+      eq(automationRuns.workspaceId, workspaceId),
+      eq(automationRuns.status, 'waiting'),
+    ]
+    if (filter.workflowId !== undefined)
+      filters.push(eq(automationRuns.workflowId, filter.workflowId))
+    if (filter.enrollmentId !== undefined)
+      filters.push(eq(automationRuns.enrollmentId, filter.enrollmentId))
+    const rows = await this.orm()
+      .select()
+      .from(automationRuns)
+      .where(and(...filters))
+    return rows.map((row) => this.run(row))
   }
   async listDueRuns(workspaceId: string, now: string, limit: number) {
     const rows = await this.orm()

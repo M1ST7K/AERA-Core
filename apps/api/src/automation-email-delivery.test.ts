@@ -80,6 +80,7 @@ async function seeded(input: SeedInput = {}) {
     resumeAt: null,
     resumeAttempts: 0,
     lastResumeError: null,
+    definition: null,
     startedAt: NOW,
     finishedAt: NOW,
   })

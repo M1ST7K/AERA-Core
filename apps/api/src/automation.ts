@@ -64,7 +64,7 @@ export async function writeAutomationAudits(
   }
 }
 
-const RUN_STATUSES = ['waiting', 'succeeded', 'failed'] as const
+const RUN_STATUSES = ['waiting', 'succeeded', 'failed', 'cancelled'] as const
 const RUN_ORIGINS = ['user', 'workflow', 'integration', 'system', 'ai'] as const
 const OUTBOX_STATUSES = ['pending', 'retrying', 'succeeded', 'failed'] as const
 const OUTBOX_KINDS = ['webhook', 'email', 'message'] as const
@@ -204,10 +204,10 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
   }
 
   app.get('/workspaces/:workspaceId/automation/settings', (c) =>
-    run(c, 'workspace.read', () => deps.service.getSettings(c.req.param('workspaceId'))),
+    run(c, 'automation.read', () => deps.service.getSettings(c.req.param('workspaceId'))),
   )
   app.put('/workspaces/:workspaceId/automation/settings', (c) =>
-    run(c, 'workspace.update', async () => {
+    run(c, 'automation.manage', async () => {
       const body = await jsonObject(c)
       if (typeof body['automationEnabled'] !== 'boolean')
         throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
@@ -229,17 +229,17 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
   }
 
   app.get('/workspaces/:workspaceId/automation/action-schema', async (c) => {
-    await access(c, 'workspace.read')
+    await access(c, 'automation.read')
     return c.json(deps.service.actionSchema())
   })
   app.get('/workspaces/:workspaceId/automation/workflows', (c) =>
-    run(c, 'workspace.read', () => {
+    run(c, 'automation.read', () => {
       const sort = c.req.query('sort') === 'name' ? 'name' : 'createdAt'
       return deps.service.listWorkflows(c.req.param('workspaceId'), { ...list(c), sort })
     }),
   )
   app.post('/workspaces/:workspaceId/automation/workflows', (c) =>
-    run(c, 'workspace.update', async () => {
+    run(c, 'automation.manage', async () => {
       const body = await jsonObject(c)
       const name = typeof body['name'] === 'string' ? body['name'] : ''
       const enabled = body['enabled'] === true
@@ -251,7 +251,7 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     }),
   )
   app.put('/workspaces/:workspaceId/automation/workflows/:workflowId', (c) =>
-    run(c, 'workspace.update', async () => {
+    run(c, 'automation.manage', async () => {
       const body = await jsonObject(c)
       const name = typeof body['name'] === 'string' ? body['name'] : ''
       const enabled = body['enabled'] === true
@@ -263,17 +263,17 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     }),
   )
   app.post('/workspaces/:workspaceId/automation/workflows/:workflowId/enable', (c) =>
-    run(c, 'workspace.update', () =>
+    run(c, 'automation.manage', () =>
       deps.service.setWorkflowEnabled(c.req.param('workspaceId'), c.req.param('workflowId'), true),
     ),
   )
   app.post('/workspaces/:workspaceId/automation/workflows/:workflowId/disable', (c) =>
-    run(c, 'workspace.update', () =>
+    run(c, 'automation.manage', () =>
       deps.service.setWorkflowEnabled(c.req.param('workspaceId'), c.req.param('workflowId'), false),
     ),
   )
   app.post('/workspaces/:workspaceId/automation/workflows/:workflowId/preview', (c) =>
-    run(c, 'workspace.read', async () => {
+    run(c, 'automation.read', async () => {
       const body = await jsonObject(c)
       const subject = body['subject']
       if (!subject || typeof subject !== 'object' || Array.isArray(subject))
@@ -308,8 +308,8 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     }),
   )
   app.post('/workspaces/:workspaceId/automation/workflows/:workflowId/enroll', (c) =>
-    run(c, 'workspace.update', async () => {
-      const gate = await access(c, 'workspace.update')
+    run(c, 'automation.manage', async () => {
+      const gate = await access(c, 'automation.manage')
       const body = await jsonObject(c)
       const origin = body['origin']
       if (
@@ -342,7 +342,7 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     }),
   )
   app.get('/workspaces/:workspaceId/automation/enrollments', (c) =>
-    run(c, 'workspace.read', () =>
+    run(c, 'automation.read', () =>
       deps.service.listEnrollments(
         c.req.param('workspaceId'),
         c.req.query('workflowId') ?? null,
@@ -351,8 +351,8 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     ),
   )
   app.post('/workspaces/:workspaceId/automation/enrollments/:enrollmentId/unenroll', (c) =>
-    run(c, 'workspace.update', async () => {
-      const gate = await access(c, 'workspace.update')
+    run(c, 'automation.manage', async () => {
+      const gate = await access(c, 'automation.manage')
       const body = await jsonObject(c)
       const reason =
         typeof body['reason'] === 'string' && body['reason'].trim()
@@ -367,17 +367,17 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     }),
   )
   app.get('/workspaces/:workspaceId/automation/runs', (c) =>
-    run(c, 'workspace.read', () =>
+    run(c, 'automation.read', () =>
       deps.service.listRuns(c.req.param('workspaceId'), runFilter(c), list(c)),
     ),
   )
   app.get('/workspaces/:workspaceId/automation/runs/:runId', (c) =>
-    run(c, 'workspace.read', () =>
+    run(c, 'automation.read', () =>
       deps.service.getRun(c.req.param('workspaceId'), c.req.param('runId')),
     ),
   )
   app.post('/workspaces/:workspaceId/automation/runs/:runId/retry', (c) =>
-    run(c, 'workspace.update', async () => {
+    run(c, 'automation.manage', async () => {
       const body = await jsonObject(c)
       return deps.service.retryRun(
         c.req.param('workspaceId'),
@@ -387,20 +387,20 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     }),
   )
   app.post('/workspaces/:workspaceId/automation/resume', (c) =>
-    run(c, 'workspace.update', () => deps.service.resumeDue(c.req.param('workspaceId'))),
+    run(c, 'automation.manage', () => deps.service.resumeDue(c.req.param('workspaceId'))),
   )
 
   app.get('/workspaces/:workspaceId/automation/routing-rules', (c) =>
-    run(c, 'workspace.read', () => deps.service.listRules(c.req.param('workspaceId'))),
+    run(c, 'automation.read', () => deps.service.listRules(c.req.param('workspaceId'))),
   )
   app.post('/workspaces/:workspaceId/automation/routing-rules', (c) =>
-    run(c, 'workspace.update', async () => {
+    run(c, 'automation.manage', async () => {
       const body = await jsonObject(c)
       return deps.service.saveRule(c.req.param('workspaceId'), ruleInput(body))
     }),
   )
   app.put('/workspaces/:workspaceId/automation/routing-rules/:ruleId', (c) =>
-    run(c, 'workspace.update', async () => {
+    run(c, 'automation.manage', async () => {
       const body = await jsonObject(c)
       return deps.service.saveRule(c.req.param('workspaceId'), {
         ...ruleInput(body),
@@ -410,10 +410,10 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
   )
 
   app.get('/workspaces/:workspaceId/automation/leads/counts', (c) =>
-    run(c, 'workspace.read', () => deps.service.countLeads(c.req.param('workspaceId'))),
+    run(c, 'leads.read', () => deps.service.countLeads(c.req.param('workspaceId'))),
   )
   app.get('/workspaces/:workspaceId/automation/leads', (c) =>
-    run(c, 'workspace.read', () => {
+    run(c, 'leads.read', () => {
       const sort = c.req.query('sort') === 'status' ? 'status' : 'createdAt'
       const status = c.req.query('status')
       const sourceType = c.req.query('sourceType')
@@ -426,8 +426,8 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     }),
   )
   app.post('/workspaces/:workspaceId/automation/leads', (c) =>
-    run(c, 'workspace.update', async () => {
-      const gate = await access(c, 'workspace.update')
+    run(c, 'leads.manage', async () => {
+      const gate = await access(c, 'leads.manage')
       const body = await jsonObject(c)
       return deps.service.createLead(
         gate.workspaceId,
@@ -449,17 +449,17 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     }),
   )
   app.post('/workspaces/:workspaceId/automation/leads/:leadId/accept', (c) =>
-    run(c, 'workspace.update', () =>
+    run(c, 'leads.manage', () =>
       deps.service.decideLead(c.req.param('workspaceId'), c.req.param('leadId'), 'accept', null),
     ),
   )
   app.post('/workspaces/:workspaceId/automation/leads/:leadId/reject', (c) =>
-    run(c, 'workspace.update', () =>
+    run(c, 'leads.manage', () =>
       deps.service.decideLead(c.req.param('workspaceId'), c.req.param('leadId'), 'reject', null),
     ),
   )
   app.post('/workspaces/:workspaceId/automation/leads/:leadId/assign', (c) =>
-    run(c, 'workspace.update', async () => {
+    run(c, 'leads.manage', async () => {
       const body = await jsonObject(c)
       const assigneeId = typeof body['assigneeId'] === 'string' ? body['assigneeId'] : null
       return deps.service.decideLead(
@@ -474,7 +474,7 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
   app.get('/workspaces/:workspaceId/automation/forms', (c) =>
     run(
       c,
-      'workspace.read',
+      'leads.read',
       () => {
         const sort = c.req.query('sort') === 'name' ? 'name' : 'createdAt'
         return deps.service.listForms(c.req.param('workspaceId'), { ...list(c), sort })
@@ -485,7 +485,7 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
   app.post('/workspaces/:workspaceId/automation/forms', (c) =>
     run(
       c,
-      'workspace.update',
+      'forms.manage',
       async () => {
         const body = await jsonObject(c)
         return deps.service.saveForm(
@@ -500,7 +500,7 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
   app.put('/workspaces/:workspaceId/automation/forms/:formId', (c) =>
     run(
       c,
-      'workspace.update',
+      'forms.manage',
       async () => {
         const body = await jsonObject(c)
         return deps.service.saveForm(
@@ -517,21 +517,21 @@ export function registerAutomationRoutes(app: Hono<Env>, deps: AutomationRouteDe
     ),
   )
   app.get('/workspaces/:workspaceId/automation/forms/:formId/submissions', (c) =>
-    run(c, 'workspace.read', () =>
+    run(c, 'leads.read', () =>
       deps.service.listSubmissions(c.req.param('workspaceId'), c.req.param('formId'), list(c)),
     ),
   )
 
   app.get('/workspaces/:workspaceId/automation/tasks', (c) =>
-    run(c, 'workspace.read', () => deps.service.listTasks(c.req.param('workspaceId'), list(c))),
+    run(c, 'leads.read', () => deps.service.listTasks(c.req.param('workspaceId'), list(c))),
   )
   app.get('/workspaces/:workspaceId/automation/outbox', (c) =>
-    run(c, 'workspace.read', () =>
+    run(c, 'automation.read', () =>
       deps.service.listOutbox(c.req.param('workspaceId'), list(c), outboxFilter(c)),
     ),
   )
   app.post('/workspaces/:workspaceId/automation/outbox/:outboxId/retry', (c) =>
-    run(c, 'workspace.update', () =>
+    run(c, 'automation.manage', () =>
       deps.service.retryOutbox(c.req.param('workspaceId'), c.req.param('outboxId')),
     ),
   )

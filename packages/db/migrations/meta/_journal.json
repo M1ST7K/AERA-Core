@@ -55,6 +55,7 @@
     {"idx":50,"version":"7","when":1792876800000,"tag":"0050_reconciliation_threshold","breakpoints":true},
     {"idx":51,"version":"7","when":1793118000000,"tag":"0051_workspace_api_keys","breakpoints":true},
     {"idx":52,"version":"7","when":1793121600000,"tag":"0052_max_delivery","breakpoints":true},
-    {"idx":53,"version":"7","when":1793125200000,"tag":"0053_call_analysis","breakpoints":true}
+    {"idx":53,"version":"7","when":1793125200000,"tag":"0053_call_analysis","breakpoints":true},
+    {"idx":54,"version":"7","when":1793128800000,"tag":"0054_automation_run_lifecycle","breakpoints":true}
   ]
 }
