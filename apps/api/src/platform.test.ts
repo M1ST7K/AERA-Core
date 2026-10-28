@@ -109,6 +109,26 @@ describe('platform routes', () => {
     expect(billing.status).toBe(400)
   })
 
+  it('keeps permission sets owner-written so an admin cannot grant itself owner-only rights', async () => {
+    const store = new MemoryTenantStore()
+    await store.createOwnedWorkspace(workspace('ws_platform'), 'owner')
+    await store.addMembership({
+      workspaceId: 'ws_platform',
+      userId: 'admin',
+      role: 'admin',
+      status: 'active',
+    })
+    const admin = appFor(store, 'admin')
+    const created = await call(admin, '/workspaces/ws_platform/permission-sets', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Me', permissions: ['platform.sso.manage'] }),
+    })
+    expect(created.status).toBe(403)
+    expect(await created.json()).toMatchObject({
+      error: { fields: { requiredPermission: 'access.manage' } },
+    })
+  })
+
   it('rejects a dataset join, an unconfirmed bot send, and a pasted SAML blob', async () => {
     const store = new MemoryTenantStore()
     await store.createOwnedWorkspace(workspace('ws_platform'), 'owner')
