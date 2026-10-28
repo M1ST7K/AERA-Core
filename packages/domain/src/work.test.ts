@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { emptyWorkState, WorkEngine, WorkError, taskAnalytics } from './work'
+import { emptyWorkState, nextLocalMidnight, WorkEngine, WorkError, taskAnalytics } from './work'
 
 const ctx = {
   now: '2026-10-22T12:00:00.000Z',
@@ -153,5 +153,43 @@ describe('work system of record', () => {
         .records.some((record) => record.entityType === 'deal' && record.fields.title === 'Pilot'),
     ).toBe(true)
     expect(book.snapshot().links.some((link) => link.toType === 'contact')).toBe(true)
+  })
+})
+
+describe('task analytics calendar', () => {
+  const task = (id: string, dueAt: string) => ({
+    id,
+    title: id,
+    body: null,
+    type: 'todo' as const,
+    status: 'open' as const,
+    dueAt,
+    reminderMinutes: null,
+    ownerId: null,
+    origin: 'user' as const,
+    version: 1,
+    createdAt: '2026-10-22T00:00:00.000Z',
+    updatedAt: '2026-10-22T00:00:00.000Z',
+    createdBy: 'u',
+  })
+
+  it('counts "today" in the workspace calendar, not in UTC', () => {
+    // 15:00 in Moscow; 22:30 UTC is already the next day there, 20:00 UTC is still today.
+    const now = '2026-10-22T12:00:00.000Z'
+    const tasks = [
+      task('evening', '2026-10-22T20:00:00.000Z'),
+      task('night', '2026-10-22T22:30:00.000Z'),
+    ]
+    expect(taskAnalytics(tasks, now, 'Europe/Moscow').byDue).toMatchObject({ today: 1, later: 1 })
+    expect(taskAnalytics(tasks, now, 'UTC').byDue).toMatchObject({ today: 2, later: 0 })
+  })
+
+  it('finds the next local midnight across a daylight-saving change', () => {
+    expect(nextLocalMidnight('2026-10-24T12:00:00.000Z', 'Europe/Berlin')).toBe(
+      '2026-10-24T22:00:00.000Z',
+    )
+    expect(nextLocalMidnight('2026-10-25T12:00:00.000Z', 'Europe/Berlin')).toBe(
+      '2026-10-25T23:00:00.000Z',
+    )
   })
 })

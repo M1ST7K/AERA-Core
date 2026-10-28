@@ -21,7 +21,7 @@ import {
   type WorkTask,
   type WorkView,
 } from '@aera/domain'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, sql, type SQL } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import * as core from './schema'
 import * as w from './work-schema'
@@ -38,7 +38,7 @@ export function drizzleWork(db: Db, workspaceId: string): WorkGateway {
         await tx.execute(sql`select id from workspaces where id = ${workspaceId} for update`)
         return commitWork(
           () => load(tx, workspaceId),
-          (next, audits) => save(tx, workspaceId, next, audits),
+          (next, audits, previous) => save(tx, workspaceId, previous, next, audits),
           ctx(),
           idempotency,
           fn,
@@ -100,93 +100,106 @@ async function load(db: Db, workspaceId: string): Promise<WorkState> {
   }
 }
 
-async function save(db: Db, workspaceId: string, state: WorkState, audits: AuditDraft[]) {
-  await replace(
-    db,
-    w.workTasks,
-    workspaceId,
-    state.tasks.map((task) => ({ ...task, workspaceId })),
+/** One table of the work state: how a row is keyed and stored. */
+type Collection<T> = {
+  table: { workspaceId: unknown }
+  key: (row: T) => string
+  /** Deletes one stored row by its key columns. */
+  where: (row: T) => SQL
+  toRow: (row: T) => Record<string, unknown>
+  /** History never changes once written: a commit may only add rows. */
+  appendOnly?: boolean
+}
+
+const byId = <T extends { id: string }>(
+  table: { workspaceId: unknown; id: unknown },
+  toRow: (row: T) => Record<string, unknown> = (row) => ({ ...row }),
+  appendOnly = false,
+): Collection<T> => ({
+  table,
+  key: (row) => row.id,
+  where: (row) => eq(table.id as typeof w.workTasks.id, row.id),
+  toRow,
+  appendOnly,
+})
+
+/**
+ * Writes only what the commit changed: new rows are inserted, removed rows deleted and changed
+ * rows replaced. Activities and the audit trail are append-only; untouched rows are not written.
+ */
+async function save(
+  db: Db,
+  workspaceId: string,
+  previous: WorkState,
+  state: WorkState,
+  audits: AuditDraft[],
+) {
+  const sync = async <T>(collection: Collection<T>, before: readonly T[], after: readonly T[]) => {
+    const old = new Map(before.map((row) => [collection.key(row), row]))
+    const next = new Map(after.map((row) => [collection.key(row), row]))
+    const removed = [...old.entries()].filter(([key]) => !next.has(key)).map(([, row]) => row)
+    const changed = [...next.entries()]
+      .filter(([key, row]) => old.has(key) && JSON.stringify(old.get(key)) !== JSON.stringify(row))
+      .map(([, row]) => row)
+    const added = [...next.entries()].filter(([key]) => !old.has(key)).map(([, row]) => row)
+    if (collection.appendOnly && (removed.length || changed.length))
+      throw new Error('append-only work history was rewritten')
+    const scoped = collection.table as unknown as { workspaceId: typeof w.workTasks.workspaceId }
+    for (const row of [...removed, ...changed])
+      await db
+        .delete(collection.table as never)
+        .where(and(eq(scoped.workspaceId, workspaceId), collection.where(row)))
+    const rows = [...changed, ...added].map((row) => ({ ...collection.toRow(row), workspaceId }))
+    if (rows.length) await db.insert(collection.table as never).values(rows as never)
+  }
+  await sync(byId<WorkTask>(w.workTasks), previous.tasks, state.tasks)
+  await sync(byId<WorkNote>(w.workNotes), previous.notes, state.notes)
+  await sync(
+    byId<WorkActivity>(w.workActivities, undefined, true),
+    previous.activities,
+    state.activities,
   )
-  await replace(
-    db,
-    w.workNotes,
-    workspaceId,
-    state.notes.map((note) => ({ ...note, workspaceId })),
+  await sync<WorkLink>(
+    {
+      table: w.workLinks,
+      key: (link) => `${link.fromType}\u0000${link.fromId}\u0000${link.toType}\u0000${link.toId}`,
+      where: (link) =>
+        and(
+          eq(w.workLinks.fromType, link.fromType),
+          eq(w.workLinks.fromId, link.fromId),
+          eq(w.workLinks.toType, link.toType),
+          eq(w.workLinks.toId, link.toId),
+        )!,
+      toRow: (link) => ({ ...link }),
+    },
+    previous.links,
+    state.links,
   )
-  await replace(
-    db,
-    w.workActivities,
-    workspaceId,
-    state.activities.map((row) => ({ ...row, workspaceId })),
+  await sync(byId<WorkRecord>(w.workRecords), previous.records, state.records)
+  await sync(byId<WorkAttachment>(w.workAttachments), previous.attachments, state.attachments)
+  await sync(byId<WorkImport>(w.workImports), previous.imports, state.imports)
+  await sync(byId<WorkExport>(w.workExports), previous.exports, state.exports)
+  await sync(byId<WorkDuplicate>(w.workDuplicates), previous.duplicates, state.duplicates)
+  await sync(
+    byId<WorkDuplicateEvent>(w.workDuplicateEvents, undefined, true),
+    previous.duplicateEvents,
+    state.duplicateEvents,
   )
-  await replace(
-    db,
-    w.workLinks,
-    workspaceId,
-    state.links.map((link) => ({ ...link, workspaceId })),
-  )
-  await replace(
-    db,
-    w.workRecords,
-    workspaceId,
-    state.records.map((row) => ({ ...row, workspaceId, fields: row.fields, tags: row.tags })),
-  )
-  await replace(
-    db,
-    w.workAttachments,
-    workspaceId,
-    state.attachments.map((row) => ({ ...row, workspaceId })),
-  )
-  await replace(
-    db,
-    w.workImports,
-    workspaceId,
-    state.imports.map((row) => ({ ...row, workspaceId })),
-  )
-  await replace(
-    db,
-    w.workExports,
-    workspaceId,
-    state.exports.map((row) => ({ ...row, workspaceId, filter: row.filter })),
-  )
-  await replace(
-    db,
-    w.workDuplicates,
-    workspaceId,
-    state.duplicates.map((row) => ({ ...row, workspaceId, fields: row.fields })),
-  )
-  await replace(
-    db,
-    w.workDuplicateEvents,
-    workspaceId,
-    state.duplicateEvents.map((row) => ({ ...row, workspaceId })),
-  )
-  await replace(
-    db,
-    w.workViews,
-    workspaceId,
-    state.views.map((row) => ({ ...row, workspaceId, query: row.query })),
-  )
-  await replace(
-    db,
-    w.workIdempotency,
-    workspaceId,
-    state.idempotency.map((row) => ({ ...row, workspaceId, body: row.body })),
+  await sync(byId<WorkView>(w.workViews), previous.views, state.views)
+  await sync<WorkState['idempotency'][number]>(
+    {
+      table: w.workIdempotency,
+      key: (row) => row.key,
+      where: (row) => eq(w.workIdempotency.key, row.key),
+      toRow: (row) => ({ ...row }),
+      appendOnly: true,
+    },
+    previous.idempotency,
+    state.idempotency,
   )
   if (audits.length) {
     await db.insert(core.auditLog).values(audits.map((entry) => ({ ...entry, workspaceId })))
   }
-}
-
-async function replace(
-  db: Db,
-  table: { workspaceId: unknown },
-  workspaceId: string,
-  rows: unknown[],
-) {
-  const typed = table as unknown as { workspaceId: typeof w.workTasks.workspaceId }
-  await db.delete(table as never).where(eq(typed.workspaceId, workspaceId))
-  if (rows.length) await db.insert(table as never).values(rows as never)
 }
 
 function toTask(row: typeof w.workTasks.$inferSelect): WorkTask {

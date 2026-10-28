@@ -229,7 +229,8 @@ export type WorkGateway = {
 
 export async function commitWork<T>(
   load: () => Promise<WorkState>,
-  save: (state: WorkState, audits: AuditDraft[]) => Promise<void>,
+  /** `previous` is the state as loaded, so a store can write only the rows that changed. */
+  save: (state: WorkState, audits: AuditDraft[], previous: WorkState) => Promise<void>,
   ctx: WorkContext,
   idempotency: { key: string; hash: string } | null,
   fn: (engine: WorkEngine) => { status: number; body: T },
@@ -255,7 +256,7 @@ export async function commitWork<T>(
       createdAt: ctx.now,
     })
   }
-  await save(next, engine.audits)
+  await save(next, engine.audits, loaded)
   return outcome
 }
 
@@ -454,12 +455,54 @@ export type TaskAnalytics = {
   byDue: { overdue: number; today: number; later: number; none: number }
 }
 
-export function taskAnalytics(tasks: readonly WorkTask[], now: string): TaskAnalytics {
+/** Offset of `timeZone` from UTC at `instant`, in milliseconds. */
+function zoneOffset(instant: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(new Date(instant))
+  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value)
+  const local = Date.UTC(
+    get('year'),
+    get('month') - 1,
+    get('day'),
+    get('hour'),
+    get('minute'),
+    get('second'),
+  )
+  return local - Math.floor(instant / 1000) * 1000
+}
+
+/** The UTC instant at which the next calendar day of `timeZone` begins. */
+export function nextLocalMidnight(now: string, timeZone: string): string {
+  const day = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(now))
+  const midnight = Date.parse(`${day}T00:00:00.000Z`) + 24 * 60 * 60_000
+  // Two passes settle the offset across a daylight-saving change.
+  const first = midnight - zoneOffset(midnight, timeZone)
+  return new Date(midnight - zoneOffset(first, timeZone)).toISOString()
+}
+
+/** "Today" is the workspace's calendar day, not the UTC one. */
+export function taskAnalytics(
+  tasks: readonly WorkTask[],
+  now: string,
+  timeZone = 'UTC',
+): TaskAnalytics {
   const byStatus: Record<TaskStatus, number> = { open: 0, completed: 0, cancelled: 0 }
   const owners = new Map<string, number>()
   const byDue = { overdue: 0, today: 0, later: 0, none: 0 }
-  const day = now.slice(0, 10)
-  const end = `${day}T23:59:59.999Z`
+  const tomorrow = nextLocalMidnight(now, timeZone)
   for (const task of tasks) {
     byStatus[task.status] += 1
     const key = task.ownerId ?? ''
@@ -467,7 +510,7 @@ export function taskAnalytics(tasks: readonly WorkTask[], now: string): TaskAnal
     if (task.status !== 'open') continue
     if (!task.dueAt) byDue.none += 1
     else if (task.dueAt < now) byDue.overdue += 1
-    else if (task.dueAt <= end) byDue.today += 1
+    else if (task.dueAt < tomorrow) byDue.today += 1
     else byDue.later += 1
   }
   return {
@@ -494,12 +537,17 @@ function audit(
   return { id: ctx.id(), actorId, action, targetType, targetId, at: ctx.now, details }
 }
 
+/**
+ * Appends one history entry. It is pinned to its subject and to every record the subject belongs
+ * to right now, so the record's timeline keeps it even after the task or note is deleted.
+ */
 function activity(
   state: WorkState,
   ctx: WorkContext,
   input: Omit<WorkActivity, 'id' | 'occurredAt' | 'recognised'> & { type: string },
+  subject?: { type: string; id: string },
 ) {
-  state.activities.push({
+  const row: WorkActivity = {
     id: ctx.id(),
     type: input.type,
     recognised: (KNOWN_ACTIVITY as readonly string[]).includes(input.type),
@@ -509,7 +557,27 @@ function activity(
     actorId: input.actorId,
     origin: input.origin,
     correlationId: input.correlationId,
-  })
+  }
+  state.activities.push(row)
+  if (!subject) return row
+  const targets = [
+    { toType: subject.type, toId: subject.id },
+    ...linksFor(state, subject.type, subject.id)
+      .filter((link) => link.toType !== 'task' && link.toType !== 'note')
+      .map((link) => ({ toType: link.toType, toId: link.toId })),
+  ]
+  for (const target of targets)
+    if (
+      !state.links.some(
+        (link) =>
+          link.fromType === 'activity' &&
+          link.fromId === row.id &&
+          link.toType === target.toType &&
+          link.toId === target.toId,
+      )
+    )
+      state.links.push({ fromType: 'activity', fromId: row.id, ...target })
+  return row
 }
 
 export class WorkEngine {
@@ -537,8 +605,8 @@ export class WorkEngine {
     )
   }
 
-  analytics(): TaskAnalytics {
-    return taskAnalytics(this.state.tasks, this.ctx.now)
+  analytics(timeZone?: string): TaskAnalytics {
+    return taskAnalytics(this.state.tasks, this.ctx.now, timeZone)
   }
 
   calendar(from: string, to: string): WorkTask[] {
@@ -601,22 +669,19 @@ export class WorkEngine {
       }
     }
     this.state.links.push(...associations)
-    activity(this.state, this.ctx, {
-      type: 'task',
-      title: task.title,
-      summary: 'created',
-      actorId,
-      origin,
-      correlationId: provenance ? (provenance.correlationId ?? provenance.runId) : null,
-    })
-    const last = this.state.activities.at(-1)
-    if (last)
-      this.state.links.push({
-        fromType: 'activity',
-        fromId: last.id,
-        toType: 'task',
-        toId: task.id,
-      })
+    activity(
+      this.state,
+      this.ctx,
+      {
+        type: 'task',
+        title: task.title,
+        summary: 'created',
+        actorId,
+        origin,
+        correlationId: provenance ? (provenance.correlationId ?? provenance.runId) : null,
+      },
+      { type: 'task', id: task.id },
+    )
     this.audits.push(
       audit(this.ctx, 'work_task_created', 'task', task.id, actorId, {
         origin,
@@ -639,6 +704,8 @@ export class WorkEngine {
   updateTask(id: string, input: Record<string, unknown>, actorId: string) {
     const task = this.requireTask(id)
     if (input.version !== task.version) throw new WorkError('CONFLICT', 'version')
+    const before = { ...task }
+    const linksBefore = JSON.stringify(linksFor(this.state, 'task', task.id))
     if ('title' in input) {
       const title = text(input.title, 200)
       if (!title) throw new WorkError('VALIDATION_FAILED', 'title')
@@ -677,8 +744,36 @@ export class WorkEngine {
     }
     task.version += 1
     task.updatedAt = this.ctx.now
+    const fields = (
+      ['title', 'body', 'type', 'status', 'dueAt', 'reminderMinutes', 'ownerId'] as const
+    )
+      .filter((field) => before[field] !== task[field])
+      .map(String)
+    if (JSON.stringify(linksFor(this.state, 'task', task.id)) !== linksBefore)
+      fields.push('associations')
+    // A status change reads as completed / reopened on the timeline, anything else as updated.
+    const summary =
+      before.status !== task.status && task.status === 'completed'
+        ? 'completed'
+        : before.status !== task.status && task.status === 'open'
+          ? 'reopened'
+          : before.status !== task.status && task.status === 'cancelled'
+            ? 'cancelled'
+            : fields.length
+              ? `updated: ${fields.join(', ')}`
+              : null
+    if (summary)
+      activity(
+        this.state,
+        this.ctx,
+        { type: 'task', title: task.title, summary, actorId, origin: 'user', correlationId: null },
+        { type: 'task', id: task.id },
+      )
     this.audits.push(
-      audit(this.ctx, 'work_task_updated', 'task', task.id, actorId, { version: task.version }),
+      audit(this.ctx, 'work_task_updated', 'task', task.id, actorId, {
+        version: task.version,
+        fields: fields.join(','),
+      }),
     )
     return { task, audit: this.audits.at(-1) ?? null }
   }
@@ -689,14 +784,19 @@ export class WorkEngine {
     task.status = 'completed'
     task.version += 1
     task.updatedAt = this.ctx.now
-    activity(this.state, this.ctx, {
-      type: 'task',
-      title: task.title,
-      summary: 'completed',
-      actorId,
-      origin: provenance ? 'workflow' : 'user',
-      correlationId: provenance ? (provenance.correlationId ?? provenance.runId) : null,
-    })
+    activity(
+      this.state,
+      this.ctx,
+      {
+        type: 'task',
+        title: task.title,
+        summary: 'completed',
+        actorId,
+        origin: provenance ? 'workflow' : 'user',
+        correlationId: provenance ? (provenance.correlationId ?? provenance.runId) : null,
+      },
+      { type: 'task', id: task.id },
+    )
     this.audits.push(
       audit(this.ctx, 'work_task_completed', 'task', task.id, actorId, {
         version: task.version,
@@ -716,18 +816,23 @@ export class WorkEngine {
   deleteTask(id: string, input: Record<string, unknown>, actorId: string) {
     confirm(input.confirmation)
     const task = this.requireTask(id)
+    activity(
+      this.state,
+      this.ctx,
+      {
+        type: 'task',
+        title: task.title,
+        summary: 'deleted',
+        actorId,
+        origin: 'user',
+        correlationId: null,
+      },
+      { type: 'task', id },
+    )
     this.state.tasks = this.state.tasks.filter((item) => item.id !== id)
     this.state.links = this.state.links.filter(
       (link) => !(link.fromType === 'task' && link.fromId === id),
     )
-    activity(this.state, this.ctx, {
-      type: 'task',
-      title: task.title,
-      summary: 'deleted',
-      actorId,
-      origin: 'user',
-      correlationId: null,
-    })
     this.audits.push(
       audit(this.ctx, 'work_task_deleted', 'task', id, actorId, { title: task.title }),
     )
@@ -772,14 +877,19 @@ export class WorkEngine {
     this.state.notes.push(note)
     const stored = associations.map((link) => ({ ...link, fromType: 'note', fromId: note.id }))
     this.state.links.push(...stored)
-    activity(this.state, this.ctx, {
-      type: 'note',
-      title: null,
-      summary: body.slice(0, 180),
-      actorId,
-      origin: 'user',
-      correlationId: null,
-    })
+    activity(
+      this.state,
+      this.ctx,
+      {
+        type: 'note',
+        title: null,
+        summary: body.slice(0, 180),
+        actorId,
+        origin: 'user',
+        correlationId: null,
+      },
+      { type: 'note', id: note.id },
+    )
     this.audits.push(audit(this.ctx, 'work_note_created', 'note', note.id, actorId, { format }))
     return { note, audit: this.audits.at(-1) ?? null }
   }
@@ -792,10 +902,25 @@ export class WorkEngine {
     if (!body) throw new WorkError('VALIDATION_FAILED', 'body')
     const format = input.format === 'rich' ? 'rich' : note.format
     if (format === 'rich' && /<[^>]+>/.test(body)) throw new WorkError('VALIDATION_FAILED', 'body')
+    const edited = note.body !== body
     note.body = body
     note.format = format
     note.version += 1
     note.updatedAt = this.ctx.now
+    if (edited)
+      activity(
+        this.state,
+        this.ctx,
+        {
+          type: 'note',
+          title: null,
+          summary: 'edited',
+          actorId,
+          origin: 'user',
+          correlationId: null,
+        },
+        { type: 'note', id: note.id },
+      )
     this.audits.push(
       audit(this.ctx, 'work_note_updated', 'note', note.id, actorId, { version: note.version }),
     )
@@ -806,6 +931,19 @@ export class WorkEngine {
     confirm(input.confirmation)
     const note = this.state.notes.find((item) => item.id === id)
     if (!note) throw new WorkError('NOT_FOUND', 'noteId')
+    activity(
+      this.state,
+      this.ctx,
+      {
+        type: 'note',
+        title: null,
+        summary: 'deleted',
+        actorId,
+        origin: 'user',
+        correlationId: null,
+      },
+      { type: 'note', id },
+    )
     this.state.notes = this.state.notes.filter((item) => item.id !== id)
     this.state.links = this.state.links.filter(
       (link) => !(link.fromType === 'note' && link.fromId === id),
@@ -937,14 +1075,19 @@ export class WorkEngine {
       toType: entityType,
       toId: entityId,
     })
-    activity(this.state, this.ctx, {
-      type: 'system',
-      title: fileName,
-      summary: 'attachment',
-      actorId: input.actorId,
-      origin: 'user',
-      correlationId: null,
-    })
+    activity(
+      this.state,
+      this.ctx,
+      {
+        type: 'system',
+        title: fileName,
+        summary: 'attachment',
+        actorId: input.actorId,
+        origin: 'user',
+        correlationId: null,
+      },
+      { type: 'attachment', id: attachment.id },
+    )
     this.audits.push(
       audit(this.ctx, 'work_attachment_stored', 'attachment', attachment.id, input.actorId, {
         fileName,

@@ -74,6 +74,21 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
     return { userId, repo, role: membership.role }
   }
 
+  /** A task may only be assigned to an active member of the same workspace. */
+  const assertMember = async (c: Context<Env>, ownerId: unknown, actorId: string) => {
+    if (ownerId == null || ownerId === '' || ownerId === actorId) return
+    const membership =
+      typeof ownerId === 'string'
+        ? (await deps.store.listMemberships(ownerId)).find(
+            (item) => item.workspaceId === c.req.param('workspaceId'),
+          )
+        : undefined
+    if (!membership || membership.status !== 'active')
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', {
+        ownerId: 'NOT_A_MEMBER',
+      })
+  }
+
   app.get('/workspaces/:workspaceId/tasks', async (c) => {
     const { repo } = await guard(c, 'tasks.read')
     const query = taskQuery(c.req.query())
@@ -83,7 +98,8 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
 
   app.get('/workspaces/:workspaceId/tasks/analytics', async (c) => {
     const { repo } = await guard(c, 'tasks.read')
-    return c.json(await repo.work().read((engine) => engine.analytics()))
+    const { timezone } = await repo.getWorkspace()
+    return c.json(await repo.work().read((engine) => engine.analytics(timezone)))
   })
 
   app.get('/workspaces/:workspaceId/tasks/calendar', async (c) => {
@@ -97,13 +113,14 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
   app.post('/workspaces/:workspaceId/tasks', async (c) => {
     const { userId, repo, role } = await guard(c, 'tasks.write')
     const raw = await c.req.text()
-    const body = objectBody(raw)
+    const body = fromUser(objectBody(raw))
     if (
       body.ownerId &&
       body.ownerId !== userId &&
       !workspaceRoleHasPermission(role, 'tasks.assign')
     )
       throw denied('tasks.assign')
+    await assertMember(c, body.ownerId, userId)
     const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
       status: 201,
       body: engine.createTask(body, userId),
@@ -131,9 +148,10 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
   app.patch('/workspaces/:workspaceId/tasks/:taskId', async (c) => {
     const { userId, repo, role } = await guard(c, 'tasks.write')
     const raw = await c.req.text()
-    const body = objectBody(raw)
+    const body = fromUser(objectBody(raw))
     if ('ownerId' in body && !workspaceRoleHasPermission(role, 'tasks.assign'))
       throw denied('tasks.assign')
+    await assertMember(c, body.ownerId, userId)
     const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
       status: 200,
       body: engine.updateTask(c.req.param('taskId'), body, userId),
@@ -228,7 +246,7 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
     const raw = await c.req.text()
     const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
       status: 201,
-      body: engine.recordActivity(objectBody(raw), userId),
+      body: engine.recordActivity(fromUser(objectBody(raw)), userId),
     }))
     return c.json(outcome.body, outcome.status as 201)
   })
@@ -462,6 +480,15 @@ export function httpErrorFromWork(err: WorkError) {
     'errors.invalidBody',
     err.field ? { [err.field]: err.code } : undefined,
   )
+}
+
+/**
+ * What a person writes through the API is their own action. Only server-side callers (workflows,
+ * integrations, AI) set another origin or a correlation id; a request body cannot claim one.
+ */
+function fromUser(body: Record<string, unknown>): Record<string, unknown> {
+  const { origin: _origin, correlationId: _correlationId, ...rest } = body
+  return { ...rest, origin: 'user' }
 }
 
 function denied(permission: WorkspacePermission) {
