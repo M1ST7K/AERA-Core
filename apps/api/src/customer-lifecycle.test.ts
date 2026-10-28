@@ -317,8 +317,6 @@ describe('customer lifecycle API', () => {
       budgetMinor: null,
       currency: null,
       channel: null,
-      skill: null,
-      capacity: null,
       durationSeconds: null,
       body: 'other workspace',
       tokens: null,

@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  serviceAnalytics,
   averageScore,
-  breachState,
   budgetSpent,
-  chooseAssignee,
   dynamicMembers,
   effectResult,
   feedbackScore,
@@ -99,38 +98,22 @@ describe('customer lifecycle figures', () => {
     expect(members.map((member) => member.subjectId)).toEqual(['a'])
   })
 
-  it('does not invent an SLA breach when no due time is stored', () => {
-    expect(breachState({ dueAt: null, closedAt: null }, '2026-10-22T00:00:00.000Z')).toBeNull()
+  it('does not invent an SLA breach count when no SLA policy exists', () => {
+    const none = serviceAnalytics({
+      tickets: { open: 2, breached: 0, slaConfigured: false },
+      feedback: [],
+    })
+    expect(none.breachedSla).toEqual({
+      value: null,
+      availability: 'unavailable',
+      reason: 'no_sla_policy',
+    })
+    expect(none.openTickets.value).toBe(2)
+    expect(none.nps.value).toBeNull()
     expect(
-      breachState(
-        { dueAt: '2026-10-21T00:00:00.000Z', closedAt: null },
-        '2026-10-22T00:00:00.000Z',
-      ),
-    ).toBe(true)
-  })
-
-  it('routes only to an agent with the skill and remaining capacity', () => {
-    expect(
-      chooseAssignee({
-        skill: 'billing',
-        agents: [
-          { id: 'full', skill: 'billing', capacity: 1 },
-          { id: 'open', skill: 'billing', capacity: 2 },
-          { id: 'other', skill: 'general', capacity: 5 },
-        ],
-        openByAgent: new Map([
-          ['full', 1],
-          ['open', 1],
-        ]),
-      }),
-    ).toBe('open')
-    expect(
-      chooseAssignee({
-        skill: 'billing',
-        agents: [{ id: 'unknown', skill: 'billing', capacity: null }],
-        openByAgent: new Map(),
-      }),
-    ).toBeNull()
+      serviceAnalytics({ tickets: { open: 2, breached: 1, slaConfigured: true }, feedback: [] })
+        .breachedSla.value,
+    ).toBe(1)
   })
 
   it('does not report a send from a queue row that has no provider acceptance', () => {

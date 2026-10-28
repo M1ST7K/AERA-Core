@@ -5,12 +5,10 @@ import type {
   LifecycleResource,
   LifecycleSegment,
   LifecycleSubject,
-  LifecycleTicket,
   PortalGrant,
   ProviderEvent,
   SegmentMember,
   SegmentRule,
-  TicketMessage,
 } from '@aera/domain'
 import type { CustomerLifecycleRepository } from '@aera/ingestion'
 import { type AnyColumn, and, eq } from 'drizzle-orm'
@@ -40,8 +38,6 @@ function resourceFrom(row: typeof s.lifecycleResources.$inferSelect): LifecycleR
     budgetMinor: row.budgetMinor,
     currency: row.currency,
     channel: row.channel,
-    skill: row.skill,
-    capacity: row.capacity,
     durationSeconds: row.durationSeconds,
     body: row.body,
     tokens: strings(row.tokens),
@@ -191,8 +187,6 @@ export function drizzleLifecycle(
         budgetMinor: row.budgetMinor,
         currency: row.currency,
         channel: row.channel,
-        skill: row.skill,
-        capacity: row.capacity,
         durationSeconds: row.durationSeconds,
         body: row.body,
         tokens: row.tokens,
@@ -207,44 +201,6 @@ export function drizzleLifecycle(
         target: s.lifecycleResources.id,
         set: values,
       })
-    },
-    async listTickets() {
-      const rows = await db.select().from(s.lifecycleTickets).where(W(s.lifecycleTickets))
-      return rows.map((row) => ({
-        id: row.id,
-        subject: row.subject,
-        status: row.status,
-        channel: row.channel,
-        customerId: row.customerId,
-        assigneeId: row.assigneeId,
-        skill: row.skill,
-        openedAt: iso(row.openedAt),
-        dueAt: isoOrNull(row.dueAt),
-        closedAt: isoOrNull(row.closedAt),
-      }))
-    },
-    async saveTicket(row: LifecycleTicket) {
-      const values = { ...row, workspaceId }
-      await db.insert(s.lifecycleTickets).values(values).onConflictDoUpdate({
-        target: s.lifecycleTickets.id,
-        set: values,
-      })
-    },
-    async listMessages(ticketId) {
-      const rows = await db
-        .select()
-        .from(s.lifecycleTicketMessages)
-        .where(and(W(s.lifecycleTicketMessages), eq(s.lifecycleTicketMessages.ticketId, ticketId)))
-      return rows.map((row) => ({
-        id: row.id,
-        ticketId: row.ticketId,
-        channel: row.channel,
-        body: row.body,
-        at: iso(row.at),
-      }))
-    },
-    async saveMessage(row: TicketMessage) {
-      await db.insert(s.lifecycleTicketMessages).values({ ...row, workspaceId })
     },
     async listFeedback() {
       const rows = await db.select().from(s.lifecycleFeedback).where(W(s.lifecycleFeedback))

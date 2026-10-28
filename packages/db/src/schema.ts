@@ -913,8 +913,6 @@ export const lifecycleResources = pgTable(
     budgetMinor: integer('budget_minor'),
     currency: text('currency'),
     channel: text('channel'),
-    skill: text('skill'),
-    capacity: integer('capacity'),
     durationSeconds: integer('duration_seconds'),
     body: text('body'),
     tokens: jsonb('tokens'),
@@ -981,41 +979,6 @@ export const lifecycleProviderEvents = pgTable(
       sql`${t.kind} in ('acceptance', 'ad_spend', 'payment') and ((${t.kind} = 'acceptance' and ${t.amountMinor} is null) or (${t.kind} <> 'acceptance' and ${t.amountMinor} is not null and ${t.amountMinor} >= 0 and ${t.currency} ~ '^[A-Z]{3}$'))`,
     ),
   ],
-)
-
-export const lifecycleTickets = pgTable(
-  'lifecycle_tickets',
-  {
-    id: text('id').primaryKey(),
-    workspaceId: text('workspace_id')
-      .notNull()
-      .references(() => workspaces.id, { onDelete: 'cascade' }),
-    subject: text('subject').notNull(),
-    status: text('status').notNull(),
-    channel: text('channel').notNull(),
-    customerId: text('customer_id').notNull(),
-    assigneeId: text('assignee_id'),
-    skill: text('skill'),
-    openedAt: tstz('opened_at').notNull(),
-    dueAt: tstz('due_at'),
-    closedAt: tstz('closed_at'),
-  },
-  (t) => [index('lifecycle_tickets_workspace_idx').on(t.workspaceId, t.openedAt)],
-)
-
-export const lifecycleTicketMessages = pgTable(
-  'lifecycle_ticket_messages',
-  {
-    id: text('id').primaryKey(),
-    workspaceId: text('workspace_id')
-      .notNull()
-      .references(() => workspaces.id, { onDelete: 'cascade' }),
-    ticketId: text('ticket_id').notNull(),
-    channel: text('channel').notNull(),
-    body: text('body').notNull(),
-    at: tstz('at').notNull(),
-  },
-  (t) => [index('lifecycle_ticket_messages_ticket_idx').on(t.workspaceId, t.ticketId, t.at)],
 )
 
 export const lifecycleFeedback = pgTable(
@@ -1764,8 +1727,6 @@ export const TENANT_TABLES = [
   lifecycleResources,
   lifecycleEffects,
   lifecycleProviderEvents,
-  lifecycleTickets,
-  lifecycleTicketMessages,
   lifecycleFeedback,
   lifecycleHealthFactors,
   lifecyclePortalGrants,

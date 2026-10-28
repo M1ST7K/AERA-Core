@@ -5,11 +5,9 @@ import {
   type LifecycleResource,
   type LifecycleSegment,
   type LifecycleSubject,
-  type LifecycleTicket,
   type PortalGrant,
   type ProviderEvent,
   type SegmentMember,
-  type TicketMessage,
 } from '@aera/domain'
 
 const clone = <T>(value: T): T => structuredClone(value)
@@ -25,10 +23,6 @@ export interface CustomerLifecycleRepository {
   listResources(): Promise<LifecycleResource[]>
   getResource(id: string): Promise<LifecycleResource | undefined>
   saveResource(row: LifecycleResource): Promise<void>
-  listTickets(): Promise<LifecycleTicket[]>
-  saveTicket(row: LifecycleTicket): Promise<void>
-  listMessages(ticketId: string): Promise<TicketMessage[]>
-  saveMessage(row: TicketMessage): Promise<void>
   listFeedback(): Promise<FeedbackResponse[]>
   saveFeedback(row: FeedbackResponse): Promise<void>
   listHealth(subjectId?: string): Promise<HealthFactor[]>
@@ -48,8 +42,6 @@ export type LifecycleMemory = {
   segments: Map<string, LifecycleSegment>
   members: SegmentMember[]
   resources: Map<string, LifecycleResource>
-  tickets: Map<string, LifecycleTicket>
-  messages: TicketMessage[]
   feedback: Map<string, FeedbackResponse>
   health: HealthFactor[]
   effects: LifecycleEffect[]
@@ -63,8 +55,6 @@ export function emptyLifecycleMemory(): LifecycleMemory {
     segments: new Map(),
     members: [],
     resources: new Map(),
-    tickets: new Map(),
-    messages: [],
     feedback: new Map(),
     health: [],
     effects: [],
@@ -106,15 +96,6 @@ export function memoryLifecycle(state: LifecycleMemory): CustomerLifecycleReposi
     },
     saveResource: async (row) => {
       state.resources.set(row.id, clone(row))
-    },
-    listTickets: async () => [...state.tickets.values()].map(clone),
-    saveTicket: async (row) => {
-      state.tickets.set(row.id, clone(row))
-    },
-    listMessages: async (ticketId) =>
-      state.messages.filter((message) => message.ticketId === ticketId).map(clone),
-    saveMessage: async (row) => {
-      state.messages.push(clone(row))
     },
     listFeedback: async () => [...state.feedback.values()].map(clone),
     saveFeedback: async (row) => {

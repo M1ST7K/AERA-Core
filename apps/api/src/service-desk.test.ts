@@ -430,4 +430,44 @@ describe('service desk API', () => {
       (await desk('owner', '/tickets', { method: 'GET', headers: { authorization: '' } })).status,
     ).toBe(401)
   })
+
+  it('is the only ticket model: lifecycle analytics and feedback read the help desk', async () => {
+    const lifecycle = (path: string, init?: Parameters<typeof call>[2]) =>
+      call('owner', `/workspaces/${WS}/customer-lifecycle${path}`, init)
+    const analytics = await lifecycle('/analytics')
+    expect(analytics.status).toBe(200)
+    const counts = (await desk('owner', '/summary')).body
+    expect(analytics.body.service.openTickets).toEqual({
+      value: counts.open,
+      availability: 'available',
+    })
+    expect(analytics.body.service.breachedSla).toEqual({
+      value: counts.breached,
+      availability: 'available',
+    })
+
+    expect(
+      (
+        await lifecycle('/tickets', {
+          method: 'POST',
+          body: { subject: 'Старый путь', channel: 'email', customerId: 'customer' },
+        })
+      ).status,
+    ).toBe(404)
+    expect(
+      (
+        await lifecycle('/feedback', {
+          method: 'POST',
+          body: { kind: 'csat', score: 5, ticketId: 'tkt_missing' },
+        })
+      ).status,
+    ).toBe(404)
+    const ticket = (await desk('owner', '/tickets?limit=1')).body.items[0]
+    const scored = await lifecycle('/feedback', {
+      method: 'POST',
+      body: { kind: 'csat', score: 5, ticketId: ticket.id },
+    })
+    expect(scored.status).toBe(201)
+    expect(scored.body.ticketId).toBe(ticket.id)
+  })
 })

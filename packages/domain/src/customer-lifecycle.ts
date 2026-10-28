@@ -20,8 +20,6 @@ export const RESOURCE_KINDS = [
   'marketing_event',
   'intent_signal',
   'article',
-  'agent',
-  'sla_policy',
   'attribution',
 ] as const
 export type ResourceKind = (typeof RESOURCE_KINDS)[number]
@@ -43,14 +41,8 @@ export const MARKETING_KINDS = [
   'attribution',
 ] as const
 
-export const SERVICE_KINDS = [
-  'ticket',
-  'agent',
-  'sla_policy',
-  'article',
-  'feedback',
-  'health_factor',
-] as const
+/** Tickets and SLA goals are the help desk (service.ts), not lifecycle resources. */
+export const SERVICE_KINDS = ['article', 'feedback', 'health_factor'] as const
 
 export type LifecycleArea = 'marketing' | 'service'
 export type FeedbackKind = 'nps' | 'csat' | 'ces'
@@ -144,8 +136,6 @@ export type LifecycleResource = {
   budgetMinor: number | null
   currency: string | null
   channel: string | null
-  skill: string | null
-  capacity: number | null
   durationSeconds: number | null
   body: string | null
   tokens: string[] | null
@@ -155,27 +145,6 @@ export type LifecycleResource = {
   coverageBps: number | null
   source: string | null
   publishState: 'draft' | 'published' | null
-}
-
-export type LifecycleTicket = {
-  id: string
-  subject: string
-  status: string
-  channel: string
-  customerId: string
-  assigneeId: string | null
-  skill: string | null
-  openedAt: string
-  dueAt: string | null
-  closedAt: string | null
-}
-
-export type TicketMessage = {
-  id: string
-  ticketId: string
-  channel: string
-  body: string
-  at: string
 }
 
 export type FeedbackResponse = {
@@ -285,36 +254,6 @@ export function dynamicMembers(
     }))
 }
 
-export function breachState(
-  ticket: Pick<LifecycleTicket, 'dueAt' | 'closedAt'>,
-  now: string,
-): boolean | null {
-  if (!ticket.dueAt) return null
-  const due = Date.parse(ticket.dueAt)
-  if (Number.isNaN(due)) return null
-  if (ticket.closedAt) {
-    const closed = Date.parse(ticket.closedAt)
-    if (Number.isNaN(closed)) return null
-    return closed > due
-  }
-  const at = Date.parse(now)
-  if (Number.isNaN(at)) return null
-  return at > due
-}
-
-export function chooseAssignee(input: {
-  skill: string | null
-  agents: Array<Pick<LifecycleResource, 'id' | 'skill' | 'capacity'>>
-  openByAgent: ReadonlyMap<string, number>
-}): string | null {
-  const candidates = input.agents.filter((agent) => {
-    if (agent.capacity === null) return false
-    if (input.skill && agent.skill !== input.skill) return false
-    return (input.openByAgent.get(agent.id) ?? 0) < agent.capacity
-  })
-  return candidates[0]?.id ?? null
-}
-
 export function averageScore(scores: number[]): number | null {
   if (scores.length === 0) return null
   const total = scores.reduce((sum, score) => sum + score, 0)
@@ -419,14 +358,11 @@ export function pageRows(
   return { rows: page, nextCursor: more && last ? last.id : null }
 }
 
+/** Ticket counts come from the help desk; feedback scores from stored answers only. */
 export function serviceAnalytics(input: {
-  tickets: LifecycleTicket[]
+  tickets: { open: number; breached: number; slaConfigured: boolean }
   feedback: FeedbackResponse[]
-  now: string
 }) {
-  const open = input.tickets.filter((ticket) => ticket.status !== 'closed')
-  const breached = input.tickets.filter((ticket) => breachState(ticket, input.now) === true)
-  const unscheduled = input.tickets.filter((ticket) => breachState(ticket, input.now) === null)
   const ofKind = (kind: FeedbackKind) => input.feedback.filter((item) => item.kind === kind)
   const aggregate = (kind: FeedbackKind) => {
     const rows = ofKind(kind)
@@ -434,12 +370,11 @@ export function serviceAnalytics(input: {
   }
   const npsRows = ofKind('nps')
   return {
-    openTickets: { value: open.length, ids: open.map((ticket) => ticket.id) },
-    breachedSla: {
-      value: breached.length,
-      ids: breached.map((ticket) => ticket.id),
-      unscheduledIds: unscheduled.map((ticket) => ticket.id),
-    },
+    openTickets: { value: input.tickets.open, availability: 'available' as const },
+    // Without an SLA policy no ticket has a deadline, so a breach count would be a false zero.
+    breachedSla: input.tickets.slaConfigured
+      ? { value: input.tickets.breached, availability: 'available' as const }
+      : { value: null, availability: 'unavailable' as const, reason: 'no_sla_policy' as const },
     nps: { value: npsIndex(npsRows.map((row) => row.score)), ids: npsRows.map((row) => row.id) },
     csat: aggregate('csat'),
     ces: aggregate('ces'),
