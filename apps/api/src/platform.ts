@@ -197,8 +197,18 @@ export function registerPlatformRoutes(
     return c.json({ sets: await repo.listPermissionSets() })
   })
 
+  // Sets grant platform permissions on top of the role. Only the owner writes them: an admin
+  // could otherwise hand itself the owner-only ones (SSO, automation execution).
+  const ownerOnly = (role: WorkspaceRole) => {
+    if (role !== 'owner')
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', {
+        requiredPermission: 'access.manage',
+      })
+  }
+
   app.post('/workspaces/:workspaceId/permission-sets', async (c) => {
-    const { repo, userId } = await authorize(c, 'platform.objects.manage')
+    const { repo, userId, role } = await authorize(c, 'platform.objects.manage')
+    ownerOnly(role)
     const body = await jsonObject(c)
     const permissions = body['permissions']
     if (!Array.isArray(permissions) || permissions.some((item) => typeof item !== 'string')) {
@@ -219,7 +229,8 @@ export function registerPlatformRoutes(
   })
 
   app.post('/workspaces/:workspaceId/permission-sets/:setId/members', async (c) => {
-    const { repo, userId } = await authorize(c, 'platform.objects.manage')
+    const { repo, userId, role } = await authorize(c, 'platform.objects.manage')
+    ownerOnly(role)
     const body = await jsonObject(c)
     try {
       await repo.assignPermissionSet({

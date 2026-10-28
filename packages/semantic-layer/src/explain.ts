@@ -1,219 +1,128 @@
-import { isAttributed } from '@aera/attribution'
+import { isInPeriod, type ExplainedRecord } from '@aera/domain'
 import {
-  EXPLAIN_RECORD_CAP,
-  isInPeriod,
-  isOutcomeBearing,
-  type CanonicalRecord,
-  type ExplainedRecord,
-} from '@aera/domain'
-import type { Analysis, ResolvedOutcome } from '@aera/metrics'
+  aggregateFacts,
+  factAggregation,
+  METRIC_COMPONENTS,
+  metricFacts,
+  type Analysis,
+  type AnalysisInput,
+  type FactAggregation,
+  type MetricFact,
+  type MetricKey,
+} from '@aera/metrics'
 
 export type MetricExplanation = {
+  /** Included rows first (they make the number), then rows left out with a reason. */
   records: ExplainedRecord[]
-  truncated: boolean
-  /** Machine reason when this metric has no record path, or the row cap hid the rest. */
-  reason: 'METRIC_NOT_RECORD_BACKED' | 'ROW_CAP' | null
+  /** The rows that make the number, for paging, sorting and breakdowns. */
+  facts: MetricFact[]
+  aggregation: FactAggregation | null
+  /** What the included rows add up to; equals the metric value for an additive metric. */
+  total: number | null
+  /** Additive metrics a ratio or estimate is calculated from. */
+  components: MetricKey[]
+  /** Machine reason when this metric has no record path of its own. */
+  reason: 'METRIC_NOT_RECORD_BACKED' | null
+}
+
+const PAYMENT_METRICS: ReadonlySet<string> = new Set([
+  'verified_paid_revenue',
+  'net_verified_revenue',
+  'attributed_verified_revenue',
+])
+
+export function explainedRecord(
+  fact: MetricFact,
+  revenueType: string | null,
+  currency: string,
+): ExplainedRecord {
+  return {
+    id: fact.id,
+    connectionId: fact.connectionId,
+    canonicalType: fact.canonicalType,
+    occurredAt: fact.occurredAt,
+    label: fact.label,
+    // Net revenue is never a row type: its rows are paid and refunded records.
+    revenueType:
+      fact.kind === 'refund'
+        ? 'REFUNDED_REVENUE'
+        : revenueType === 'NET_VERIFIED_REVENUE'
+          ? 'VERIFIED_PAID_REVENUE'
+          : revenueType,
+    amountMinor: fact.amountMinor,
+    currency: fact.amountMinor === null ? null : currency,
+    contribution: 'included',
+    exclusionReason: fact.amountMinor === null && revenueType ? 'AMOUNT_UNKNOWN' : null,
+    sign: fact.sign,
+    channel: fact.channel,
+    state: fact.state,
+    source: {
+      provider: fact.provider,
+      providerEntityType: fact.providerEntityType,
+      providerEntityId: fact.providerEntityId,
+    },
+  }
 }
 
 /**
- * Records that explain one aggregate. Paid and refunded stay on their own revenue types.
- * `net_verified_revenue` lists both sets and does not emit a blended amount.
+ * Records that explain one aggregate. Rows come from the same resolution the metric used, so the
+ * included rows of an additive metric add up to exactly its value (the "do not trust the chart"
+ * rule). Paid and refunded rows keep their own revenue types; a refund lowers net revenue through
+ * `sign: -1`, never through a blended amount. Ratios and estimates name their components.
  */
 export function explainMetric(
-  metricKey: string,
+  metricKey: MetricKey,
   analysis: Analysis,
-  records: readonly CanonicalRecord[],
+  input: AnalysisInput,
 ): MetricExplanation {
-  const rows: ExplainedRecord[] = []
-  const period = analysis.period
-  const inPeriod = (iso: string) => isInPeriod(iso, period)
-  const scoped = records.filter((record) => !record.deleted && inPeriod(record.occurredAt))
-  const outcomes = analysis.resolution.outcomes.filter((outcome) =>
-    inPeriod(outcome.cluster.occurredAt),
-  )
-
-  const push = (
-    record: CanonicalRecord,
-    contribution: ExplainedRecord['contribution'],
-    revenueType: string | null,
-    amountMinor: number | null,
-    exclusionReason: string | null,
-  ) => {
-    const amount = record.attributes.amount ?? record.attributes.expectedValue
-    rows.push({
-      id: record.id,
-      connectionId: record.connectionId,
-      canonicalType: record.canonicalType,
-      occurredAt: record.occurredAt,
-      label: record.attributes.displayLabel ?? null,
-      revenueType,
-      amountMinor,
-      currency: amount?.currency ?? null,
-      contribution,
-      exclusionReason,
-      source: {
-        provider: record.provenance.provider,
-        providerEntityType: record.source.providerEntityType,
-        providerEntityId: record.source.providerEntityId,
-      },
-    })
-  }
-
-  const pushRecords = (records: CanonicalRecord[], revenueType: string | null) => {
-    for (const record of records) {
-      if (!inPeriod(record.occurredAt)) continue
-      push(record, 'included', revenueType, null, null)
+  const aggregation = factAggregation(metricKey)
+  const facts = metricFacts(input, analysis, metricKey)
+  const components = METRIC_COMPONENTS[metricKey] ?? []
+  if (!aggregation || !facts)
+    return {
+      records: [],
+      facts: [],
+      aggregation: null,
+      total: null,
+      components,
+      reason: 'METRIC_NOT_RECORD_BACKED',
     }
-  }
-
-  switch (metricKey) {
-    case 'verified_paid_revenue':
-      for (const payment of analysis.resolution.payments) {
-        push(payment.record, 'included', 'VERIFIED_PAID_REVENUE', payment.amountBase, null)
-      }
-      for (const mismatch of analysis.resolution.currencyMismatches) {
-        if (mismatch.attributes.direction === 'refund') continue
-        push(mismatch, 'excluded', 'VERIFIED_PAID_REVENUE', null, 'CURRENCY_MISMATCH')
-      }
-      break
-    case 'refunded_revenue':
-      for (const refund of analysis.resolution.refunds) {
-        push(refund.record, 'included', 'REFUNDED_REVENUE', refund.amountBase, null)
-      }
-      break
-    case 'net_verified_revenue':
-      for (const payment of analysis.resolution.payments) {
-        push(payment.record, 'included', 'VERIFIED_PAID_REVENUE', payment.amountBase, null)
-      }
-      for (const refund of analysis.resolution.refunds) {
-        push(refund.record, 'included', 'REFUNDED_REVENUE', refund.amountBase, null)
-      }
-      break
-    case 'attributed_verified_revenue':
-      for (const payment of analysis.resolution.payments) {
-        if (isAttributed(payment.attribution)) {
-          push(payment.record, 'included', 'ATTRIBUTED_VERIFIED_REVENUE', payment.amountBase, null)
-        } else {
-          push(
-            payment.record,
-            'excluded',
-            'ATTRIBUTED_VERIFIED_REVENUE',
-            payment.amountBase,
-            'UNATTRIBUTED',
-          )
-        }
-      }
-      break
-    case 'expected_revenue':
-      for (const outcome of outcomes) pushOutcome(outcome, 'EXPECTED_REVENUE', push)
-      break
-    case 'committed_revenue':
-      for (const outcome of outcomes.filter((item) => item.state === 'committed')) {
-        pushOutcome(outcome, 'COMMITTED_REVENUE', push)
-      }
-      break
-    case 'committed_outcomes':
-      pushRecords(
-        outcomes
-          .filter((item) => item.state === 'committed')
-          .flatMap((item) =>
-            item.cluster.members.filter((member) => isOutcomeBearing(member.canonicalType)),
-          ),
-        null,
-      )
-      break
-    case 'completed_outcomes':
-      pushRecords(
-        outcomes
-          .filter((item) => item.state === 'completed')
-          .flatMap((item) =>
-            item.cluster.members.filter((member) => isOutcomeBearing(member.canonicalType)),
-          ),
-        null,
-      )
-      break
-    case 'cancelled_outcomes':
-      pushRecords(
-        outcomes
-          .filter((item) => item.state === 'cancelled')
-          .flatMap((item) =>
-            item.cluster.members.filter((member) => isOutcomeBearing(member.canonicalType)),
-          ),
-        null,
-      )
-      break
-    case 'lost_outcomes':
-      pushRecords(
-        outcomes
-          .filter((item) => item.state === 'lost')
-          .flatMap((item) =>
-            item.cluster.members.filter((member) => isOutcomeBearing(member.canonicalType)),
-          ),
-        null,
-      )
-      break
-    case 'sessions':
-      pushRecords(
-        scoped.filter((record) => record.canonicalType === 'web_session'),
-        null,
-      )
-      break
-    case 'new_intents':
-    case 'leads':
-    case 'qualified_leads':
-      pushRecords(
-        scoped.filter((record) => {
-          if (record.canonicalType !== 'lead') return false
-          if (metricKey === 'qualified_leads') return record.state === 'qualified'
-          return true
-        }),
-        null,
-      )
-      break
-    case 'lead_to_completed_rate':
-    case 'lead_to_committed_rate':
-    case 'committed_to_completed_rate':
-    case 'cancellation_rate':
-      return explainMetric(numeratorKey(metricKey), analysis, records)
-    default:
-      return { records: [], truncated: false, reason: 'METRIC_NOT_RECORD_BACKED' }
-  }
-
-  const truncated = rows.length > EXPLAIN_RECORD_CAP
+  const metric = analysis.metrics[metricKey]
+  const currency = input.workspace.baseCurrency
+  const revenueType = metric.revenueType ?? null
+  const records = facts.map((f) => explainedRecord(f, revenueType, currency))
+  // Payments in another currency are not converted, so they are shown as left out, not hidden.
+  if (PAYMENT_METRICS.has(metricKey))
+    for (const r of analysis.resolution.currencyMismatches) {
+      if (r.attributes.direction === 'refund' || !isInPeriod(r.occurredAt, analysis.period))
+        continue
+      records.push({
+        id: r.id,
+        connectionId: r.connectionId,
+        canonicalType: r.canonicalType,
+        occurredAt: r.occurredAt,
+        label: r.attributes.displayLabel ?? null,
+        revenueType,
+        amountMinor: r.attributes.amount?.amountMinor ?? null,
+        currency: r.attributes.amount?.currency ?? null,
+        contribution: 'excluded',
+        exclusionReason: 'CURRENCY_MISMATCH',
+        sign: 1,
+        channel: null,
+        state: null,
+        source: {
+          provider: r.provenance.provider,
+          providerEntityType: r.source.providerEntityType,
+          providerEntityId: r.source.providerEntityId,
+        },
+      })
+    }
   return {
-    records: rows.slice(0, EXPLAIN_RECORD_CAP),
-    truncated,
-    reason: truncated ? 'ROW_CAP' : null,
+    records,
+    facts,
+    aggregation,
+    total: metric.value === null ? null : aggregateFacts(facts, aggregation),
+    components,
+    reason: null,
   }
-}
-
-function numeratorKey(metricKey: string): string {
-  if (metricKey === 'committed_to_completed_rate' || metricKey === 'cancellation_rate')
-    return 'completed_outcomes'
-  if (metricKey === 'lead_to_committed_rate') return 'committed_outcomes'
-  return 'completed_outcomes'
-}
-
-function pushOutcome(
-  outcome: ResolvedOutcome,
-  revenueType: string,
-  push: (
-    record: CanonicalRecord,
-    contribution: ExplainedRecord['contribution'],
-    revenueType: string | null,
-    amountMinor: number | null,
-    exclusionReason: string | null,
-  ) => void,
-): void {
-  const member =
-    outcome.cluster.members.find(
-      (item) =>
-        item.connectionId === outcome.expectedValueConnectionId && item.attributes.expectedValue,
-    ) ?? outcome.cluster.members.find((item) => isOutcomeBearing(item.canonicalType))
-  if (!member) return
-  if (outcome.expectedValueBase === null) {
-    push(member, 'excluded', revenueType, null, 'CURRENCY_OR_VALUE_UNAVAILABLE')
-    return
-  }
-  push(member, 'included', revenueType, outcome.expectedValueBase, null)
 }

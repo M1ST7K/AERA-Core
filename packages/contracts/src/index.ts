@@ -816,13 +816,44 @@ export type AnalyticsDimensionsDto = {
   team: { available: false; reason: 'TEAM_DIMENSION_ABSENT' }
 }
 
+export type AnalyticsRecordsGroupBy = 'day' | 'week' | 'month' | 'channel' | 'connection'
+export type AnalyticsRecordsSort = '-occurredAt' | 'occurredAt' | '-amount' | 'amount'
+
+export type AnalyticsRecordsBucketDto = {
+  key: string
+  value: number
+  /** Same bucket in the comparison period; null for time buckets (they do not align by key). */
+  comparisonValue: number | null
+  rows: number
+}
+
+/**
+ * GET /workspaces/:id/analytics/metrics/:metricKey/records — the records behind one metric.
+ * For an additive metric `total.value` equals `metric.value`: the included rows add up to the
+ * number on screen. Rows are paged with an opaque `cursor`; `records` is one page.
+ */
 export type AnalyticsRecordsDto = {
   metric: MetricDto
   calculationVersion: number
   records: ExplainedRecord[]
+  /** True when more pages exist (kept for older clients; prefer `nextCursor`). */
   truncated: boolean
   reason: 'METRIC_NOT_RECORD_BACKED' | 'ROW_CAP' | null
   limitations: DimensionLimitationDto[]
+  aggregation: 'sum' | 'count' | null
+  /** Additive metrics a ratio or estimate is calculated from. */
+  components: string[]
+  total: {
+    value: number
+    comparisonValue: number | null
+    rows: number
+    unknownAmountRows: number
+    excludedRows: number
+  } | null
+  groupBy: AnalyticsRecordsGroupBy
+  sort: AnalyticsRecordsSort
+  breakdown: AnalyticsRecordsBucketDto[]
+  nextCursor: string | null
 }
 
 /**
