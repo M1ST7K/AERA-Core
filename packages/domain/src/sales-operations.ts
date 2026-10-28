@@ -1,3 +1,4 @@
+import { salesGoalPace } from './sales-pace'
 import type { AuditAction, AuditEntry } from './audit'
 import type { WorkspacePermission } from './authorization'
 import {
@@ -34,6 +35,7 @@ export {
   type CallDocument,
   type ForecastCommitDocument,
   type ForecastItemDocument,
+  type GoalDocument,
   type SalesDocument,
   type SalesKind,
 } from './sales-documents'
@@ -427,6 +429,7 @@ export function rollupForecast(
     categories,
     manualCommits: commits.map((row) => ({
       id: row.id,
+      ownerId: row.ownerId,
       amountMinor: row.amountMinor,
       currency: row.currency,
       periodStart: row.periodStart,
@@ -439,6 +442,27 @@ export function rollupForecast(
     blendedTotal: null,
   }
 }
+
+export const SALES_GOAL_METRICS: readonly string[] = [
+  'closed_forecast',
+  'calls_logged',
+  'meetings_held',
+  'verified_paid_revenue',
+]
+
+/**
+ * Canonical verified paid revenue for a window, from connected payment sources. Supplied by the
+ * API so goals measure real money, not typed-in forecast rows.
+ */
+export type VerifiedPaidResolver = (
+  periodStart: string,
+  periodEnd: string,
+) => Promise<{
+  valueMinor: number | null
+  currency: string | null
+  freshness: string | null
+  reason: string | null
+}>
 
 export async function readSalesSection(
   writer: SalesWriter,
@@ -454,6 +478,7 @@ export async function readSalesSection(
     limit: number
   },
   now: string,
+  resolvers: { verifiedPaid?: VerifiedPaidResolver } = {},
 ) {
   const sections: Record<string, SalesDocument['kind'][]> = {
     communications: ['mailbox', 'template', 'exclusion', 'message'],
@@ -546,7 +571,9 @@ export async function readSalesSection(
       }),
       'goal',
     )
-    goals = await Promise.all(goalRows.map((goal) => goalProgress(writer, goal)))
+    goals = await Promise.all(
+      goalRows.map(async (goal) => withPace(await goalProgress(writer, goal, resolvers), now)),
+    )
   }
 
   const itemCount = Object.values(lists).reduce((sum, page) => sum + page.items.length, 0)
@@ -566,10 +593,82 @@ export async function readSalesSection(
   }
 }
 
-async function goalProgress(writer: SalesWriter, goal: GoalDocument) {
+type GoalProgress = {
+  goal: GoalDocument
+  progress: {
+    target: number | null
+    actual: number | null
+    unit: 'count' | 'minor'
+    currency: string | null
+    availability: 'available' | 'unavailable'
+    reason: string | null
+    recordIds: string[]
+    freshness?: string | null
+  }
+}
+
+/** Places the actual against a linear target for the goal period; unknown stays unknown. */
+function withPace(entry: GoalProgress, now: string) {
+  const { goal, progress } = entry
+  if (progress.target === null || !goal.periodStart || !goal.periodEnd)
+    return {
+      ...entry,
+      progress: { ...progress, expectedByNow: null, attainment: null, pace: null },
+    }
+  const pace = salesGoalPace({
+    target: progress.target,
+    actual: progress.availability === 'available' ? progress.actual : null,
+    from: goal.periodStart,
+    to: goal.periodEnd,
+    now: new Date(now),
+  })
+  return { ...entry, progress: { ...progress, ...pace } }
+}
+
+async function goalProgress(
+  writer: SalesWriter,
+  goal: GoalDocument,
+  resolvers: { verifiedPaid?: VerifiedPaidResolver },
+): Promise<GoalProgress> {
   const periodStart = goal.periodStart
   const periodEnd = goal.periodEnd
   const ownerId = goal.ownerId
+  if (goal.metric === 'verified_paid_revenue') {
+    const unknown = (reason: string, freshness: string | null = null): GoalProgress => ({
+      goal,
+      progress: {
+        target: goal.amountMinor,
+        actual: null,
+        unit: 'minor',
+        currency: goal.currency,
+        availability: 'unavailable',
+        reason,
+        recordIds: [],
+        freshness,
+      },
+    })
+    // Payments from connected sources carry no AERA user, so a person's share is not computable.
+    if (goal.scope === 'user') return unknown('owner_not_mapped')
+    if (!resolvers.verifiedPaid || !periodStart || !periodEnd) return unknown('source_unavailable')
+    const paid = await resolvers.verifiedPaid(periodStart, periodEnd)
+    if (paid.valueMinor === null)
+      return unknown(paid.reason ?? 'source_unavailable', paid.freshness)
+    if (goal.currency && paid.currency && goal.currency !== paid.currency)
+      return unknown('currency_mismatch', paid.freshness)
+    return {
+      goal,
+      progress: {
+        target: goal.amountMinor,
+        actual: paid.valueMinor,
+        unit: 'minor',
+        currency: paid.currency ?? goal.currency,
+        availability: 'available',
+        reason: goal.amountMinor === null ? 'target_unknown' : null,
+        recordIds: [],
+        freshness: paid.freshness,
+      },
+    }
+  }
   if (goal.metric === 'calls_logged' || goal.metric === 'meetings_held') {
     const kind = goal.metric === 'calls_logged' ? 'call' : 'meeting'
     const rows = await listAll(writer, {
@@ -1839,7 +1938,7 @@ async function saveGoal(ctx: CommandCtx, input: Record<string, unknown>): Promis
   const scope = text(input['scope'], 20)
   if (scope !== 'user' && scope !== 'team') throw new SalesCommandError(400, 'INVALID_BODY')
   const metric = text(input['metric'], 40)
-  if (!['closed_forecast', 'calls_logged', 'meetings_held'].includes(metric)) {
+  if (!SALES_GOAL_METRICS.includes(metric)) {
     throw new SalesCommandError(400, 'INVALID_BODY')
   }
   const periodStart = iso(input['periodStart'])

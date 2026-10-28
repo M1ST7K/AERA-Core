@@ -13,6 +13,12 @@ import {
 import type { WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { HttpError, jsonObject, type Env } from './http'
+import {
+  dealScores,
+  parsePipelineMonth,
+  salesPipeline,
+  verifiedPaidResolver,
+} from './sales-pipeline'
 
 const CLIENT_ACTIONS = new Set([
   'save_mailbox',
@@ -172,6 +178,7 @@ export function registerSalesRoutes(
             limit,
           },
           deps.now().toISOString(),
+          { verifiedPaid: verifiedPaidResolver(repo, deps.now()) },
         ),
       )
       return c.json({
@@ -181,6 +188,24 @@ export function registerSalesRoutes(
     } catch (error) {
       mapSalesError(error)
     }
+  })
+
+  app.get('/workspaces/:workspaceId/sales-operations/pipeline', async (c) => {
+    const { repo } = await deps.access(c, 'sales.read')
+    const now = deps.now()
+    const { month, bounds } = parsePipelineMonth(c.req.query('month'), now)
+    return c.json(await salesPipeline(repo, { month, bounds, now }))
+  })
+
+  app.get('/workspaces/:workspaceId/sales-operations/deal-scores', async (c) => {
+    const { repo } = await deps.access(c, 'sales.read')
+    return c.json(
+      await dealScores(repo, {
+        limit: c.req.query('limit'),
+        cursor: c.req.query('cursor'),
+        now: deps.now(),
+      }),
+    )
   })
 
   app.post('/workspaces/:workspaceId/sales-operations', async (c) => {
