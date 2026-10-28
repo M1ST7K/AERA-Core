@@ -21,6 +21,7 @@ import type { WorkspaceRepository } from '@aera/ingestion'
 import { isMetricKey } from '@aera/metrics'
 import {
   explainMetric,
+  explainedRecord,
   analyzeWorkspace,
   crmFunnelWorkspace,
   type AnalyticsDimensionFilter,
@@ -28,6 +29,14 @@ import {
 } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
 import { analyticsCsv } from './analytics-export'
+import {
+  breakdown,
+  encodeCursor,
+  EXPORT_MAX_ROWS,
+  metricRecordsCsv,
+  parseRecordsQuery,
+  sortFacts,
+} from './analytics-records'
 import { HttpError, jsonObject, type Env } from './http'
 import { parsePeriods, PeriodError } from './period'
 import { metricsDto } from './present'
@@ -321,36 +330,119 @@ export function registerAnalyticsExplorerRoutes(
     const metricKey = c.req.param('metricKey')
     if (!isMetricKey(metricKey))
       throw new HttpError(400, 'INVALID_METRIC', 'errors.invalidMetric', { metricKey: 'UNKNOWN' })
+    const q = parseRecordsQuery(c.req.query())
     const analysis = await analysisFor(c, repo)
-    const explanation = explainMetric(metricKey, analysis.current, analysis.scopedRecords)
     const [metric] = metricsDto(analysis, [metricKey])
     if (!metric) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    const explanation = explainMetric(metricKey, analysis.current, analysis.input)
+    const previous = explainMetric(metricKey, analysis.comparison, analysis.input)
+    const currency = analysis.workspace.baseCurrency
+    const revenueType = metric.revenueType ?? null
+    const included = sortFacts(explanation.facts, q.sort)
+    const excluded = explanation.records.filter((r) => r.contribution === 'excluded')
+    const page = included.slice(q.offset, q.offset + q.limit)
+    const more = q.offset + q.limit < included.length
+    const records = [
+      ...page.map((f) => explainedRecord(f, revenueType, currency)),
+      // Rows left out are shown once, on the first page, after the rows that count.
+      ...(q.offset === 0 ? excluded : []),
+    ]
     const body: AnalyticsRecordsDto = {
       metric,
       calculationVersion: metric.calculationVersion,
-      records: explanation.records,
-      truncated: explanation.truncated,
-      reason: explanation.reason,
+      records,
+      truncated: more,
+      reason: explanation.reason ?? (more ? 'ROW_CAP' : null),
       limitations: analysis.limitations,
+      aggregation: explanation.aggregation,
+      components: explanation.components,
+      total:
+        explanation.aggregation && explanation.total !== null
+          ? {
+              value: explanation.total,
+              comparisonValue: previous.total,
+              rows: explanation.facts.length,
+              unknownAmountRows:
+                metric.unit === 'money'
+                  ? explanation.facts.filter((f) => f.amountMinor === null).length
+                  : 0,
+              excludedRows: excluded.length,
+            }
+          : null,
+      groupBy: q.groupBy,
+      sort: q.sort,
+      breakdown:
+        explanation.aggregation && explanation.total !== null
+          ? breakdown({
+              period: analysis.current.period,
+              current: explanation.facts,
+              comparison: previous.facts,
+              aggregation: explanation.aggregation,
+              groupBy: q.groupBy,
+              timeZone: q.timeZone,
+            })
+          : [],
+      nextCursor: more ? encodeCursor(q.offset + q.limit) : null,
     }
+    c.header('Cache-Control', 'no-store')
     return c.json(body)
   })
 
+  // Plan gating is not applied here: no plan sets `exportEnabled`, so the gate refused every
+  // workspace. The permission and the audit entry are the controls.
   app.get('/workspaces/:workspaceId/analytics/export', async (c) => {
     const { repo } = await access(c, 'analytics.export')
-    const workspace = await repo.getWorkspace()
-    if (!workspace.entitlements.exportEnabled) {
-      throw new HttpError(403, 'EXPORT_NOT_IN_PLAN', 'errors.exportNotInPlan', {
-        permission: 'analytics.export',
+    const analysis = await analysisFor(c, repo)
+    const metricKey = c.req.query('metric')
+    const at = now().toISOString()
+    if (metricKey !== undefined && metricKey !== '') {
+      // The current view: one metric's records with the same filters as the screen.
+      if (!isMetricKey(metricKey))
+        throw new HttpError(400, 'INVALID_METRIC', 'errors.invalidMetric', { metricKey: 'UNKNOWN' })
+      const explanation = explainMetric(metricKey, analysis.current, analysis.input)
+      if (!explanation.aggregation)
+        throw new HttpError(422, 'METRIC_NOT_RECORD_BACKED', 'errors.metricNotRecordBacked')
+      if (explanation.records.length > EXPORT_MAX_ROWS)
+        throw new HttpError(413, 'EXPORT_TOO_LARGE', 'errors.exportTooLarge')
+      const filters = parseDimensionFilter(c.req.query())
+      const csv = metricRecordsCsv({
+        metricKey,
+        period: analysis.current.period,
+        filters: { ...(filters ?? {}) },
+        total: explanation.total,
+        records: explanation.records,
+        connectionNames: new Map(analysis.connections.map((conn) => [conn.id, conn.displayName])),
+        locale: c.req.query('locale') === 'en' ? 'en' : 'ru',
+      })
+      await repo.appendAudit({
+        id: randomUUID(),
+        actorId: c.get('userId'),
+        action: 'analytics_exported',
+        targetType: 'workspace',
+        targetId: repo.workspaceId,
+        at,
+        details: {
+          metric: metricKey,
+          from: analysis.current.period.from,
+          to: analysis.current.period.to,
+          rows: explanation.records.length,
+          filters: JSON.stringify(filters ?? {}),
+        },
+      })
+      return c.body(csv, 200, {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': `attachment; filename="aera-${metricKey}-${analysis.current.period.to.slice(0, 10)}.csv"`,
+        'cache-control': 'no-store',
       })
     }
-    const analysis = await analysisFor(c, repo)
-    const records = [
-      'verified_paid_revenue',
-      'refunded_revenue',
-      'expected_revenue',
-      'committed_revenue',
-    ].flatMap((key) => explainMetric(key, analysis.current, analysis.scopedRecords).records)
+    const records = (
+      [
+        'verified_paid_revenue',
+        'refunded_revenue',
+        'expected_revenue',
+        'committed_revenue',
+      ] as const
+    ).flatMap((key) => explainMetric(key, analysis.current, analysis.input).records)
     const csv = analyticsCsv({
       analysis: analysis.current,
       comparison: analysis.comparison,
@@ -363,7 +455,7 @@ export function registerAnalyticsExplorerRoutes(
       action: 'analytics_exported',
       targetType: 'workspace',
       targetId: repo.workspaceId,
-      at: now().toISOString(),
+      at,
       details: {
         rows: records.length,
         limitations: analysis.limitations.map((item) => item.code).join(',') || null,
@@ -372,6 +464,7 @@ export function registerAnalyticsExplorerRoutes(
     return c.body(csv, 200, {
       'content-type': 'text/csv; charset=utf-8',
       'content-disposition': 'attachment; filename="aera-analytics.csv"',
+      'cache-control': 'no-store',
     })
   })
 }

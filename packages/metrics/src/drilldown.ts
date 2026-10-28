@@ -12,6 +12,9 @@ export type MetricFact = {
   /** Canonical record id (stable across syncs). */
   id: string
   kind: 'payment' | 'refund' | 'outcome' | 'lead' | 'web_session' | 'customer' | 'spend'
+  /** Canonical type of the record shown (an outcome is shown through one member). */
+  canonicalType: CanonicalRecord['canonicalType']
+  provider: string
   occurredAt: string
   connectionId: string
   providerEntityType: string
@@ -45,6 +48,8 @@ type Context = {
 
 const base = (r: CanonicalRecord) => ({
   id: r.id,
+  canonicalType: r.canonicalType,
+  provider: r.provenance.provider,
   occurredAt: r.occurredAt,
   connectionId: r.connectionId,
   providerEntityType: r.source.providerEntityType,

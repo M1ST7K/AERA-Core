@@ -143,7 +143,7 @@ describe('analytics explorer', () => {
     expect(outside.annotations).toEqual([])
   })
 
-  it('explains paid and refunded as separate records and gates export', async () => {
+  it('explains paid and refunded as separate records and gates export by permission', async () => {
     const records = await get(
       `/workspaces/${DEMO_WORKSPACE_ID}/analytics/metrics/net_verified_revenue/records`,
     )
@@ -156,13 +156,9 @@ describe('analytics explorer', () => {
       false,
     )
 
-    const denied = await get(`/workspaces/${DEMO_WORKSPACE_ID}/analytics/export`)
-    expect(denied.status).toBe(403)
-    const error = (await denied.json()) as {
-      error: { code: string; fields?: { permission?: string } }
-    }
-    expect(error.error.code).toBe('EXPORT_NOT_IN_PLAN')
-    expect(error.error.fields?.permission).toBe('analytics.export')
+    // No plan sets exportEnabled, so the permission (owner, admin) is the gate, not the plan.
+    const owned = await get(`/workspaces/${DEMO_WORKSPACE_ID}/analytics/export`)
+    expect(owned.status).toBe(200)
 
     const at = new Date().toISOString()
     await ctx.auth.store.ensureUser({
