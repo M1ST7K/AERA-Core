@@ -239,7 +239,12 @@ export async function listGoogleAnalyticsProperties(options: {
     const url = new URL(ACCOUNT_SUMMARIES_URL)
     url.searchParams.set('pageSize', String(PAGE_SIZE))
     if (pageToken) url.searchParams.set('pageToken', pageToken)
-    const response = await getPage({ transport, url, accessToken: options.accessToken, policy: options.policy })
+    const response = await getPage({
+      transport,
+      url,
+      accessToken: options.accessToken,
+      policy: options.policy,
+    })
     const parsed = parseSummaryPage(response.body)
     for (const account of parsed.accounts) {
       if (!accounts.has(account.accountId)) accounts.set(account.accountId, account)

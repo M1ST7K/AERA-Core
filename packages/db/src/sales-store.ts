@@ -504,39 +504,33 @@ async function loadAll(db: AeraDatabase, workspaceId: string): Promise<SalesDocu
 
 async function writeChildren(db: AeraDatabase, workspaceId: string, record: SalesDocument) {
   if (record.kind === 'mailbox' && record.memberUserIds.length > 0) {
-    await db
-      .insert(salesMailboxMembers)
-      .values(
-        record.memberUserIds.map((userId, position) => ({
-          workspaceId,
-          mailboxId: record.id,
-          position,
-          userId,
-        })),
-      )
+    await db.insert(salesMailboxMembers).values(
+      record.memberUserIds.map((userId, position) => ({
+        workspaceId,
+        mailboxId: record.id,
+        position,
+        userId,
+      })),
+    )
   } else if (record.kind === 'template' && record.variables.length > 0) {
-    await db
-      .insert(salesTemplateVariables)
-      .values(
-        record.variables.map((name, position) => ({
+    await db.insert(salesTemplateVariables).values(
+      record.variables.map((name, position) => ({
+        workspaceId,
+        templateId: record.id,
+        position,
+        name,
+      })),
+    )
+  } else if (record.kind === 'message') {
+    if (record.unresolved.length > 0) {
+      await db.insert(salesMessageUnresolved).values(
+        record.unresolved.map((name, position) => ({
           workspaceId,
-          templateId: record.id,
+          messageId: record.id,
           position,
           name,
         })),
       )
-  } else if (record.kind === 'message') {
-    if (record.unresolved.length > 0) {
-      await db
-        .insert(salesMessageUnresolved)
-        .values(
-          record.unresolved.map((name, position) => ({
-            workspaceId,
-            messageId: record.id,
-            position,
-            name,
-          })),
-        )
     }
     if (record.attachments.length > 0) {
       await db.insert(salesMessageAttachments).values(
@@ -580,16 +574,14 @@ async function writeChildren(db: AeraDatabase, workspaceId: string, record: Sale
       })),
     )
   } else if (record.kind === 'forecast_commit' && record.itemIds.length > 0) {
-    await db
-      .insert(salesForecastCommitItems)
-      .values(
-        record.itemIds.map((itemId, position) => ({
-          workspaceId,
-          commitId: record.id,
-          position,
-          itemId,
-        })),
-      )
+    await db.insert(salesForecastCommitItems).values(
+      record.itemIds.map((itemId, position) => ({
+        workspaceId,
+        commitId: record.id,
+        position,
+        itemId,
+      })),
+    )
   }
 }
 

@@ -122,7 +122,15 @@ describe('api: amoCRM onboarding', () => {
     expect(deals.filter((d) => d.state === 'completed')).toHaveLength(1)
     expect(records.filter((r) => r.canonicalType === 'staff_member')).toHaveLength(1)
     const [connection] = await repo.listConnections()
-    expect(connection?.config).toEqual({ subdomain: 'demo', zone: 'amocrm.ru', currency: 'RUB' })
+    // The connection also keeps the account's pipeline catalog for funnel analytics.
+    expect(connection?.config).toMatchObject({
+      subdomain: 'demo',
+      zone: 'amocrm.ru',
+      currency: 'RUB',
+    })
+    expect(connection?.config['pipelineCatalog']).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: '1', name: 'Продажи' })]),
+    )
   })
 
   it('refuses status overrides for stages the account does not have', async () => {

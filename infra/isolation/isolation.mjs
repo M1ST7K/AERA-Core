@@ -199,7 +199,10 @@ export function validateInventory(containers, networks, volumes) {
     ),
     'non-AERA Docker network',
   )
-  requireSafe(volumes.every((v) => allowedVolumes.has(v)), 'non-AERA Docker volume')
+  requireSafe(
+    volumes.every((v) => allowedVolumes.has(v)),
+    'non-AERA Docker volume',
+  )
 }
 export async function preflight(root) {
   // This file is provisioned only AFTER provider-console verification of a separate VM.

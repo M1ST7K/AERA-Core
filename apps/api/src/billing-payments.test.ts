@@ -182,7 +182,10 @@ describe('BillingPaymentService', () => {
     const lifecycle: BillingCheckoutLifecycle = { reconcilePeriodEnd }
     const service = new BillingPaymentService(
       db,
-      { createPayment: vi.fn(async () => providerPayment()), getPayment: vi.fn(async () => providerPayment()) },
+      {
+        createPayment: vi.fn(async () => providerPayment()),
+        getPayment: vi.fn(async () => providerPayment()),
+      },
       () => NOW,
       lifecycle,
     )
@@ -215,7 +218,10 @@ describe('BillingPaymentService', () => {
     }
     const service = new BillingPaymentService(
       db,
-      { createPayment: vi.fn(async () => providerPayment()), getPayment: vi.fn(async () => providerPayment()) },
+      {
+        createPayment: vi.fn(async () => providerPayment()),
+        getPayment: vi.fn(async () => providerPayment()),
+      },
       () => NOW,
       lifecycle,
     )
@@ -300,7 +306,11 @@ describe('BillingPaymentService', () => {
     expect(sequence).toEqual(['journal', 'get', 'apply', 'processed'])
     expect(result.providerState).toBe('succeeded')
     expect(db.applyVerifiedProviderPayment).toHaveBeenCalledWith(
-      expect.objectContaining({ provider: 'YOOKASSA', providerState: 'succeeded', amountMinor: 299_000 }),
+      expect.objectContaining({
+        provider: 'YOOKASSA',
+        providerState: 'succeeded',
+        amountMinor: 299_000,
+      }),
       NOW,
     )
   })

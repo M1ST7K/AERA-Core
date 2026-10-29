@@ -35,17 +35,18 @@ describe('MAX verified binding', () => {
     const payload = new URL(body.deepLink).searchParams.get('start')
     expect(payload).toMatch(/^aera_[A-Za-z0-9_-]+$/)
 
-    const webhook = (secret = config.webhookSecret) => ctx.app.request('/v1/max/webhook', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-max-bot-api-secret': secret },
-      body: JSON.stringify({
-        update_type: 'bot_started',
-        chat_id: 7001,
-        user: { user_id: 9001, username: 'owner' },
-        payload,
-        user_locale: 'ru',
-      }),
-    })
+    const webhook = (secret = config.webhookSecret) =>
+      ctx.app.request('/v1/max/webhook', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-max-bot-api-secret': secret },
+        body: JSON.stringify({
+          update_type: 'bot_started',
+          chat_id: 7001,
+          user: { user_id: 9001, username: 'owner' },
+          payload,
+          user_locale: 'ru',
+        }),
+      })
     expect((await webhook('wrong')).status).toBe(401)
     expect((await webhook()).status).toBe(200)
     expect((await webhook()).status).toBe(409)

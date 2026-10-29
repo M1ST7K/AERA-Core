@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
-import type { MaxAccount, NativeRecordsStore, ReportSubscriptionStore, TelegramAccount } from '@aera/db'
+import type {
+  MaxAccount,
+  NativeRecordsStore,
+  ReportSubscriptionStore,
+  TelegramAccount,
+} from '@aera/db'
 import type {
   ReportDeliveryDto,
   ReportSliceOptionDto,
@@ -70,8 +75,7 @@ export type ResolvedSlice =
 type WorkspaceAnalysisFilters = NonNullable<Parameters<typeof analyzeWorkspace>[1]['filters']>
 
 export type TelegramSendResult =
-  | { ok: true; messageId: string }
-  | { ok: false; kind: 'retryable' | 'rejected' | 'unknown' }
+  { ok: true; messageId: string } | { ok: false; kind: 'retryable' | 'rejected' | 'unknown' }
 
 export type TelegramReportSender = (input: {
   chatId: string
@@ -336,15 +340,18 @@ export async function renderReport(
 }
 
 function freshnessLine(metrics: MetricResult[], lang: Lang): string {
-  const ages = metrics.map((m) => m.dataFreshnessSeconds).filter((age): age is number => age !== null)
+  const ages = metrics
+    .map((m) => m.dataFreshnessSeconds)
+    .filter((age): age is number => age !== null)
   if (ages.length === 0)
     return `<i>${escapeHtml(pick(lang, 'Свежесть данных неизвестна.', 'Data freshness is unknown.'))}</i>`
   const minutes = Math.round(Math.max(...ages) / 60)
-  const age = minutes < 60
-    ? pick(lang, `${minutes} мин`, `${minutes} min`)
-    : minutes < 48 * 60
-      ? pick(lang, `${Math.round(minutes / 60)} ч`, `${Math.round(minutes / 60)} h`)
-      : pick(lang, `${Math.round(minutes / 1440)} дн`, `${Math.round(minutes / 1440)} d`)
+  const age =
+    minutes < 60
+      ? pick(lang, `${minutes} мин`, `${minutes} min`)
+      : minutes < 48 * 60
+        ? pick(lang, `${Math.round(minutes / 60)} ч`, `${Math.round(minutes / 60)} h`)
+        : pick(lang, `${Math.round(minutes / 1440)} дн`, `${Math.round(minutes / 1440)} d`)
   return `<i>${escapeHtml(pick(lang, `Данные обновлены не позже чем ${age} назад.`, `Data is at most ${age} old.`))}</i>`
 }
 
@@ -364,16 +371,26 @@ function sourcesLine(
 function limitationLines(analysis: Pick<WorkspaceAnalysis, 'limitations'>, lang: Lang): string[] {
   if (analysis.limitations.length === 0) return []
   const text: Record<string, [string, string]> = {
-    TEAM_DIMENSION_ABSENT: ['фильтр по команде не применим к данным источников', 'the team filter does not apply to source data'],
-    UNKNOWN_CONNECTION: ['источник из среза больше не подключён', 'the slice source is no longer connected'],
+    TEAM_DIMENSION_ABSENT: [
+      'фильтр по команде не применим к данным источников',
+      'the team filter does not apply to source data',
+    ],
+    UNKNOWN_CONNECTION: [
+      'источник из среза больше не подключён',
+      'the slice source is no longer connected',
+    ],
     FILTER_APPLIED: ['показаны данные с фильтром среза', 'numbers are filtered by the slice'],
   }
   return [
     `<i>${escapeHtml(pick(lang, 'Ограничения', 'Limitations'))}: ${escapeHtml(
-      [...new Set(analysis.limitations.map((l) => {
-        const entry = text[l.code]
-        return entry ? pick(lang, entry[0], entry[1]) : l.code
-      }))].join('; '),
+      [
+        ...new Set(
+          analysis.limitations.map((l) => {
+            const entry = text[l.code]
+            return entry ? pick(lang, entry[0], entry[1]) : l.code
+          }),
+        ),
+      ].join('; '),
     )}</i>`,
   ]
 }
@@ -430,10 +447,17 @@ function memberHas(
   permission: WorkspacePermission,
 ) {
   const membership = memberships.find((m) => m.workspaceId === workspaceId)
-  return Boolean(membership && membership.status === 'active' && workspaceRoleHasPermission(membership.role, permission))
+  return Boolean(
+    membership &&
+    membership.status === 'active' &&
+    workspaceRoleHasPermission(membership.role, permission),
+  )
 }
 
-function configuredChannel(deps: ReportDeps, channel: ReportDeliveryChannel): TelegramReportChannel | MaxReportChannel | undefined {
+function configuredChannel(
+  deps: ReportDeps,
+  channel: ReportDeliveryChannel,
+): TelegramReportChannel | MaxReportChannel | undefined {
   return channel === 'telegram' ? deps.telegram : deps.max
 }
 
@@ -464,7 +488,9 @@ async function reportDestination(
     : null
 }
 
-export function createReportSweep(deps: ReportDeps & { workspaceLimit?: number; leaseOwner?: string }) {
+export function createReportSweep(
+  deps: ReportDeps & { workspaceLimit?: number; leaseOwner?: string },
+) {
   const now = deps.now ?? (() => new Date())
   const newId = deps.newId ?? (() => `rd_${randomUUID()}`)
   const leaseOwner = deps.leaseOwner ?? `reports:${randomUUID()}`
@@ -558,13 +584,14 @@ export function createReportSweep(deps: ReportDeps & { workspaceLimit?: number; 
       status: 'pending' | 'sent' | 'failed' | 'skipped',
       errorCode: ReportDeliveryError | null,
       extra: { providerMessageId?: string; nextAttemptAt?: string } = {},
-    ) => deps.store.finishDelivery(workspaceId, delivery.id, leaseOwner, {
-      status,
-      errorCode,
-      providerMessageId: extra.providerMessageId ?? null,
-      nextAttemptAt: extra.nextAttemptAt ?? at,
-      at,
-    })
+    ) =>
+      deps.store.finishDelivery(workspaceId, delivery.id, leaseOwner, {
+        status,
+        errorCode,
+        providerMessageId: extra.providerMessageId ?? null,
+        nextAttemptAt: extra.nextAttemptAt ?? at,
+        at,
+      })
     const fail = async (code: ReportDeliveryError) => {
       await finish('failed', code)
       await touch(workspaceId, delivery.subscriptionId, { lastError: code, lastFailureAt: at })
@@ -578,7 +605,9 @@ export function createReportSweep(deps: ReportDeps & { workspaceLimit?: number; 
     const retry = async (code: ReportDeliveryError) => {
       if (delivery.attempts >= REPORT_LIMITS.maxAttempts) return fail('RETRY_EXHAUSTED')
       await finish('pending', code, {
-        nextAttemptAt: new Date(Date.parse(at) + reportRetryDelayMs(delivery.attempts)).toISOString(),
+        nextAttemptAt: new Date(
+          Date.parse(at) + reportRetryDelayMs(delivery.attempts),
+        ).toISOString(),
       })
       await touch(workspaceId, delivery.subscriptionId, { lastError: code, lastFailureAt: at })
       return 'retried' as const
@@ -597,9 +626,14 @@ export function createReportSweep(deps: ReportDeps & { workspaceLimit?: number; 
     if (!memberHas(await deps.tenants.listMemberships(sub.ownerUserId), workspaceId, permission))
       return skip('OWNER_INACTIVE')
     if (
-      !memberHas(await deps.tenants.listMemberships(sub.recipientUserId), workspaceId, permission) ||
+      !memberHas(
+        await deps.tenants.listMemberships(sub.recipientUserId),
+        workspaceId,
+        permission,
+      ) ||
       (deps.isUserActive && !(await deps.isUserActive(sub.recipientUserId)))
-    ) return skip('RECIPIENT_INACTIVE')
+    )
+      return skip('RECIPIENT_INACTIVE')
 
     const slice = await resolveReportSlice(deps, repo, sub.sliceType, sub.sliceId, sub.ownerUserId)
     if (!slice.ok) {
@@ -616,7 +650,10 @@ export function createReportSweep(deps: ReportDeps & { workspaceLimit?: number; 
     const destination = await reportDestination(deps, sub.deliveryChannel, sub.recipientUserId)
     if (!destination) return fail('RECIPIENT_NOT_LINKED')
     const since = new Date(Date.parse(at) - DAY_MS).toISOString()
-    if ((await deps.store.countSentSince(workspaceId, since)) >= REPORT_LIMITS.deliveriesPerWorkspacePerDay)
+    if (
+      (await deps.store.countSentSince(workspaceId, since)) >=
+      REPORT_LIMITS.deliveriesPerWorkspacePerDay
+    )
       return fail('DAILY_LIMIT_REACHED')
 
     let rendered: RenderedReport
@@ -642,7 +679,9 @@ function log(entry: Record<string, unknown>) {
   process.stdout.write(`${JSON.stringify(entry)}\n`)
 }
 
-export function startReportScheduler(deps: ReportDeps & { intervalMs?: number }): { stop: () => Promise<void> } {
+export function startReportScheduler(deps: ReportDeps & { intervalMs?: number }): {
+  stop: () => Promise<void>
+} {
   const sweep = createReportSweep(deps)
   let inFlight: Promise<unknown> | null = null
   let stopped = false
@@ -652,11 +691,15 @@ export function startReportScheduler(deps: ReportDeps & { intervalMs?: number })
       .then((report) => {
         if (report.workspaces > 0) log({ event: 'reports.sweep', ...report })
       })
-      .catch((error: unknown) => log({
-        event: 'reports.sweep_error',
-        error: error instanceof Error ? error.message.slice(0, 200) : 'unknown',
-      }))
-      .finally(() => { inFlight = null })
+      .catch((error: unknown) =>
+        log({
+          event: 'reports.sweep_error',
+          error: error instanceof Error ? error.message.slice(0, 200) : 'unknown',
+        }),
+      )
+      .finally(() => {
+        inFlight = null
+      })
   }
   const first = setTimeout(tick, 5_000)
   first.unref()
@@ -728,13 +771,17 @@ export function registerReportSubscriptionRoutes(
   const editable = (sub: ReportSubscription, userId: string, manager: boolean) =>
     manager || sub.ownerUserId === userId
 
-  const recipientReady = async (sub: Pick<ReportSubscription, 'recipientUserId' | 'deliveryChannel'>) =>
-    Boolean(await reportDestination(deps, sub.deliveryChannel, sub.recipientUserId))
+  const recipientReady = async (
+    sub: Pick<ReportSubscription, 'recipientUserId' | 'deliveryChannel'>,
+  ) => Boolean(await reportDestination(deps, sub.deliveryChannel, sub.recipientUserId))
 
   const present = async (repo: WorkspaceRepository, sub: ReportSubscription) => {
-    const slice = sub.status === 'active'
-      ? await resolveReportSlice(deps, repo, sub.sliceType, sub.sliceId, sub.ownerUserId).catch(() => null)
-      : null
+    const slice =
+      sub.status === 'active'
+        ? await resolveReportSlice(deps, repo, sub.sliceType, sub.sliceId, sub.ownerUserId).catch(
+            () => null,
+          )
+        : null
     return subscriptionDto(sub, {
       sliceName: slice && slice.ok ? slice.name : null,
       recipientReady: await recipientReady(sub),
@@ -746,22 +793,23 @@ export function registerReportSubscriptionRoutes(
     actorId: string,
     action: AuditAction,
     sub: ReportSubscription,
-  ) => repo.appendAudit({
-    id: `aud_${randomUUID()}`,
-    actorId,
-    action,
-    targetType: 'report_subscription',
-    targetId: sub.id,
-    at: now().toISOString(),
-    details: {
-      sliceType: sub.sliceType,
-      sliceId: sub.sliceId,
-      frequency: sub.frequency,
-      deliveryChannel: sub.deliveryChannel,
-      recipientUserId: sub.recipientUserId,
-      enabled: sub.enabled,
-    },
-  })
+  ) =>
+    repo.appendAudit({
+      id: `aud_${randomUUID()}`,
+      actorId,
+      action,
+      targetType: 'report_subscription',
+      targetId: sub.id,
+      at: now().toISOString(),
+      details: {
+        sliceType: sub.sliceType,
+        sliceId: sub.sliceId,
+        frequency: sub.frequency,
+        deliveryChannel: sub.deliveryChannel,
+        recipientUserId: sub.recipientUserId,
+        enabled: sub.enabled,
+      },
+    })
 
   const validate = async (
     ctx: Awaited<ReturnType<typeof access>>,
@@ -769,17 +817,42 @@ export function registerReportSubscriptionRoutes(
     ownerUserId: string,
   ) => {
     if (input.recipientUserId !== ctx.userId && !ctx.manager)
-      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', { recipientUserId: 'FORBIDDEN' })
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', {
+        recipientUserId: 'FORBIDDEN',
+      })
     const permission = SLICE_PERMISSION[input.sliceType]
-    if (!memberHas(await deps.tenants.listMemberships(input.recipientUserId), ctx.workspaceId, permission))
-      throw new HttpError(422, 'RECIPIENT_NOT_MEMBER', 'errors.validation', { recipientUserId: 'NOT_MEMBER' })
-    if (!(REPORT_DELIVERY_CHANNELS as readonly string[]).includes(input.deliveryChannel) || !configuredChannel(deps, input.deliveryChannel))
-      throw new HttpError(422, 'CHANNEL_UNAVAILABLE', 'errors.validation', { deliveryChannel: 'UNAVAILABLE' })
+    if (
+      !memberHas(
+        await deps.tenants.listMemberships(input.recipientUserId),
+        ctx.workspaceId,
+        permission,
+      )
+    )
+      throw new HttpError(422, 'RECIPIENT_NOT_MEMBER', 'errors.validation', {
+        recipientUserId: 'NOT_MEMBER',
+      })
+    if (
+      !(REPORT_DELIVERY_CHANNELS as readonly string[]).includes(input.deliveryChannel) ||
+      !configuredChannel(deps, input.deliveryChannel)
+    )
+      throw new HttpError(422, 'CHANNEL_UNAVAILABLE', 'errors.validation', {
+        deliveryChannel: 'UNAVAILABLE',
+      })
     if (!(await reportDestination(deps, input.deliveryChannel, input.recipientUserId)))
-      throw new HttpError(422, 'RECIPIENT_NOT_LINKED', 'errors.validation', { recipientUserId: 'NOT_LINKED' })
-    const slice = await resolveReportSlice(deps, ctx.repo, input.sliceType, input.sliceId, ownerUserId)
+      throw new HttpError(422, 'RECIPIENT_NOT_LINKED', 'errors.validation', {
+        recipientUserId: 'NOT_LINKED',
+      })
+    const slice = await resolveReportSlice(
+      deps,
+      ctx.repo,
+      input.sliceType,
+      input.sliceId,
+      ownerUserId,
+    )
     if (!slice.ok)
-      throw new HttpError(SLICE_ERROR_STATUS[slice.reason], slice.reason, 'errors.validation', { sliceId: slice.reason })
+      throw new HttpError(SLICE_ERROR_STATUS[slice.reason], slice.reason, 'errors.validation', {
+        sliceId: slice.reason,
+      })
   }
 
   const parse = (body: unknown, base: ReportSubscriptionInput | null) => {
@@ -788,12 +861,17 @@ export function registerReportSubscriptionRoutes(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', parsed.fields)
     return parsed.input
   }
-  const nextRun = (input: ReportSubscriptionInput) => input.enabled ? nextReportSlot(input, now()).toISOString() : null
+  const nextRun = (input: ReportSubscriptionInput) =>
+    input.enabled ? nextReportSlot(input, now()).toISOString() : null
 
   app.get('/workspaces/:workspaceId/report-subscriptions', async (c) => {
     const ctx = await access(c, 'reports.read')
     const all = await deps.store.list(ctx.workspaceId)
-    const items = await Promise.all(all.filter((sub) => visible(sub, ctx.userId, ctx.manager)).map((sub) => present(ctx.repo, sub)))
+    const items = await Promise.all(
+      all
+        .filter((sub) => visible(sub, ctx.userId, ctx.manager))
+        .map((sub) => present(ctx.repo, sub)),
+    )
     return c.json<ReportSubscriptionsDto>({
       items,
       limits: {
@@ -813,9 +891,19 @@ export function registerReportSubscriptionRoutes(
     const items: ReportSliceOptionDto[] = []
     for (const view of await ctx.repo.listAnalyticsViews())
       if (view.visibility === 'shared' || view.ownerUserId === ctx.userId)
-        items.push({ sliceType: 'analytics_view', sliceId: view.id, name: view.name, supported: true })
+        items.push({
+          sliceType: 'analytics_view',
+          sliceId: view.id,
+          name: view.name,
+          supported: true,
+        })
     for (const dataset of await ctx.repo.listDatasets())
-      items.push({ sliceType: 'saved_dataset', sliceId: dataset.id, name: dataset.name, supported: dataset.source.kind === 'metrics' })
+      items.push({
+        sliceType: 'saved_dataset',
+        sliceId: dataset.id,
+        name: dataset.name,
+        supported: dataset.source.kind === 'metrics',
+      })
     if (deps.nativeRecords) {
       const result = await deps.nativeRecords.run(
         ctx.workspaceId,
@@ -824,7 +912,12 @@ export function registerReportSubscriptionRoutes(
       )
       const body = result.body as { items?: Array<{ id: string; name: string }> }
       for (const view of body.items ?? [])
-        items.push({ sliceType: 'native_saved_view', sliceId: view.id, name: view.name, supported: true })
+        items.push({
+          sliceType: 'native_saved_view',
+          sliceId: view.id,
+          name: view.name,
+          supported: true,
+        })
     }
     return c.json<ReportSlicesDto>({ items })
   })
@@ -834,9 +927,16 @@ export function registerReportSubscriptionRoutes(
     const input = parse(await c.req.json().catch(() => undefined), null)
     const existing = await deps.store.list(ctx.workspaceId)
     if (existing.length >= REPORT_LIMITS.subscriptionsPerWorkspace)
-      throw new HttpError(409, 'REPORT_SUBSCRIPTION_LIMIT', 'errors.limitReached', { workspace: String(REPORT_LIMITS.subscriptionsPerWorkspace) })
-    if (existing.filter((s) => s.ownerUserId === ctx.userId).length >= REPORT_LIMITS.subscriptionsPerOwner)
-      throw new HttpError(409, 'REPORT_SUBSCRIPTION_LIMIT', 'errors.limitReached', { owner: String(REPORT_LIMITS.subscriptionsPerOwner) })
+      throw new HttpError(409, 'REPORT_SUBSCRIPTION_LIMIT', 'errors.limitReached', {
+        workspace: String(REPORT_LIMITS.subscriptionsPerWorkspace),
+      })
+    if (
+      existing.filter((s) => s.ownerUserId === ctx.userId).length >=
+      REPORT_LIMITS.subscriptionsPerOwner
+    )
+      throw new HttpError(409, 'REPORT_SUBSCRIPTION_LIMIT', 'errors.limitReached', {
+        owner: String(REPORT_LIMITS.subscriptionsPerOwner),
+      })
     await validate(ctx, input, ctx.userId)
     const at = now().toISOString()
     const sub: ReportSubscription = {

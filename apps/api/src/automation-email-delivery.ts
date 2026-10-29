@@ -309,7 +309,7 @@ export async function runAutomationEmailSweep(
     const settings = await options.repository.readSettings(workspaceId)
     if (!settings?.enabled) continue
     let offset = 0
-    let total = 0
+    let total: number
     do {
       const page = await options.repository.listOutbox(workspaceId, {
         limit: BATCH,
@@ -334,9 +334,7 @@ export async function runAutomationEmailSweep(
   }
 }
 
-export function startAutomationEmailScheduler(
-  options: AutomationEmailDeliveryOptions,
-): () => void {
+export function startAutomationEmailScheduler(options: AutomationEmailDeliveryOptions): () => void {
   let running = false
   const sweep = async () => {
     if (running) return

@@ -26,7 +26,10 @@ export interface WorkspaceApiKeyStore {
   revoke(workspaceId: string, id: string, revokedAt: string): Promise<boolean>
 }
 
-const publicKey = ({ secretDigest: _secretDigest, ...key }: WorkspaceApiKey): WorkspaceApiKeyPublic => key
+const publicKey = ({
+  secretDigest: _secretDigest,
+  ...key
+}: WorkspaceApiKey): WorkspaceApiKeyPublic => key
 
 export class MemoryWorkspaceApiKeyStore implements WorkspaceApiKeyStore {
   private readonly keys = new Map<string, WorkspaceApiKey>()
@@ -84,7 +87,9 @@ export class PostgresWorkspaceApiKeyStore implements WorkspaceApiKeyStore {
     const [row] = await this.db
       .select()
       .from(workspaceApiKeys)
-      .where(and(eq(workspaceApiKeys.secretDigest, secretDigest), isNull(workspaceApiKeys.revokedAt)))
+      .where(
+        and(eq(workspaceApiKeys.secretDigest, secretDigest), isNull(workspaceApiKeys.revokedAt)),
+      )
       .limit(1)
     return row ? (row as WorkspaceApiKey) : null
   }

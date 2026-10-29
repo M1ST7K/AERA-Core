@@ -120,9 +120,7 @@ describe('CloudPayments provider boundary', () => {
       { publicId: 'pk_test_123', apiSecret: 'secret-456' },
       async () =>
         new Response(
-          JSON.stringify(
-            transactionResponse({ Status: 'Declined', ConfirmDateIso: null }),
-          ),
+          JSON.stringify(transactionResponse({ Status: 'Declined', ConfirmDateIso: null })),
           { status: 200 },
         ),
     )
@@ -170,8 +168,7 @@ describe('CloudPayments provider boundary', () => {
   it('fails closed on wrong currency, amount or unsafe URL', async () => {
     const wrongCurrency = new CloudPaymentsClient(
       { publicId: 'pk_test_123', apiSecret: 'secret-456' },
-      async () =>
-        new Response(JSON.stringify(orderResponse({ Currency: 'RUB' })), { status: 200 }),
+      async () => new Response(JSON.stringify(orderResponse({ Currency: 'RUB' })), { status: 200 }),
     )
     await expect(
       wrongCurrency.createOrder({

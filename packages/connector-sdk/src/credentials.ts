@@ -84,10 +84,7 @@ export type OAuthClients = Readonly<Record<string, OAuthClientConfig>>
  * Returns an exact server-allowlisted HTTPS token endpoint. A stored per-connection endpoint can
  * select another DC, but can never introduce a host that was not present in server configuration.
  */
-export function allowedOAuthTokenUrl(
-  client: OAuthClientConfig,
-  candidate?: string,
-): string | null {
+export function allowedOAuthTokenUrl(client: OAuthClientConfig, candidate?: string): string | null {
   const selected = candidate ?? client.tokenUrl
   if (!selected) return null
   const allowed = new Set(
@@ -96,13 +93,7 @@ export function allowedOAuthTokenUrl(
   if (!allowed.has(selected)) return null
   try {
     const url = new URL(selected)
-    if (
-      url.protocol !== 'https:' ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash
-    )
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
       return null
   } catch {
     return null
@@ -161,7 +152,10 @@ export function readOAuthTokens(credentials: ConnectorCredentials): OAuthTokens 
   const expiresAt = credentials[OAUTH_FIELDS.expiresAt]
   const accessOnly = credentials[OAUTH_FIELDS.lifecycle] === ACCESS_ONLY
   if (!isSafeToken(accessToken)) return null
-  if (!accessOnly && (!isSafeToken(refreshToken) || !expiresAt || Number.isNaN(Date.parse(expiresAt))))
+  if (
+    !accessOnly &&
+    (!isSafeToken(refreshToken) || !expiresAt || Number.isNaN(Date.parse(expiresAt)))
+  )
     return null
   if (refreshToken !== undefined && !isSafeToken(refreshToken)) return null
   if (
@@ -210,7 +204,8 @@ export function tokensFromResponse(
   mapping: OAuthTokenResponseMapping = {},
 ): OAuthTokens {
   const accessToken = responsePath(body, mapping.accessTokenPath ?? 'access_token')
-  const refreshPath = mapping.refreshTokenPath === undefined ? 'refresh_token' : mapping.refreshTokenPath
+  const refreshPath =
+    mapping.refreshTokenPath === undefined ? 'refresh_token' : mapping.refreshTokenPath
   let refreshToken: string | undefined
 
   if (!isSafeToken(accessToken))
@@ -218,7 +213,10 @@ export function tokensFromResponse(
   if (refreshPath !== false) {
     const candidate = responsePath(body, refreshPath) ?? previousRefreshToken
     if (!isSafeToken(candidate))
-      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token response has no usable refresh token')
+      throw new ConnectorError(
+        'PROVIDER_SCHEMA_CHANGED',
+        'Token response has no usable refresh token',
+      )
     refreshToken = candidate
   }
 

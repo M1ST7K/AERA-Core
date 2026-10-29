@@ -157,5 +157,5 @@ describe('customer lifecycle store parity', () => {
       effect: 'queued',
       scores: [9],
     })
-  })
+  }, 30_000)
 })

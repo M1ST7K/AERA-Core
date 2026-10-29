@@ -386,7 +386,9 @@ const median = (values: number[]): number | null => {
   if (values.length === 0) return null
   const sorted = [...values].sort((a, b) => a - b)
   const middle = Math.floor(sorted.length / 2)
-  return sorted.length % 2 ? sorted[middle]! : Math.round((sorted[middle - 1]! + sorted[middle]!) / 2)
+  return sorted.length % 2
+    ? sorted[middle]!
+    : Math.round((sorted[middle - 1]! + sorted[middle]!) / 2)
 }
 
 const mean = (values: number[]): number | null =>
@@ -408,7 +410,9 @@ export async function crmFunnelWorkspace(
   const connections = allConnections.filter(
     (connection) =>
       connection.health.status !== 'disconnected' &&
-      (connection.capabilities.opportunities || connection.category === 'crm' || connection.category === 'sales'),
+      (connection.capabilities.opportunities ||
+        connection.category === 'crm' ||
+        connection.category === 'sales'),
   )
   const byConnection = new Map(connections.map((connection) => [connection.id, connection]))
   const records = allRecords.filter(
@@ -514,9 +518,13 @@ export async function crmFunnelWorkspace(
     const connection = byConnection.get(connectionId)
     if (!connection) continue
     const stageRows = [...stages.entries()]
-      .filter(([key, stage]) => key.startsWith(`${connectionId}\u0000`) && stage.pipelineId === pipelineId)
+      .filter(
+        ([key, stage]) =>
+          key.startsWith(`${connectionId}\u0000`) && stage.pipelineId === pipelineId,
+      )
       .map(([key, stage]) => ({ key, stage }))
-    if (stageRows.some(({ stage }) => stage.order === undefined)) limitations.add('STAGE_ORDER_UNAVAILABLE')
+    if (stageRows.some(({ stage }) => stage.order === undefined))
+      limitations.add('STAGE_ORDER_UNAVAILABLE')
     stageRows.sort(
       (a, b) =>
         (a.stage.order ?? Number.MAX_SAFE_INTEGER) - (b.stage.order ?? Number.MAX_SAFE_INTEGER) ||
@@ -525,7 +533,8 @@ export async function crmFunnelWorkspace(
     const funnelStages: CrmFunnelStage[] = stageRows.map(({ key, stage }, index) => {
       const current = currentByStage.get(key) ?? []
       const reached = reachedByStage.get(key)?.size ?? current.length
-      const previousReached = index > 0 ? reachedByStage.get(stageRows[index - 1]!.key)?.size ?? 0 : null
+      const previousReached =
+        index > 0 ? (reachedByStage.get(stageRows[index - 1]!.key)?.size ?? 0) : null
       const values = current.map((record) => record.attributes.expectedValue).filter(Boolean)
       const mismatched = values.some((value) => value!.currency !== workspace.baseCurrency)
       if (mismatched) limitations.add('CURRENCY_MISMATCH')
@@ -573,7 +582,8 @@ export async function crmFunnelWorkspace(
       })
     }
     const channelGroups = channelsByPipeline.get(pipelineKey)
-    if (!channelGroups || channelGroups.size === 0) limitations.add('CHANNEL_ATTRIBUTION_UNAVAILABLE')
+    if (!channelGroups || channelGroups.size === 0)
+      limitations.add('CHANNEL_ATTRIBUTION_UNAVAILABLE')
     const channels = [...(channelGroups?.entries() ?? [])]
       .map(([key, rows]): CrmFunnelChannel => {
         const values = rows.map((record) => record.attributes.expectedValue).filter(Boolean)
@@ -599,7 +609,9 @@ export async function crmFunnelWorkspace(
   }
   pipelines.sort(
     (a, b) =>
-      a.connectionName.localeCompare(b.connectionName) || a.name.localeCompare(b.name) || a.pipelineId.localeCompare(b.pipelineId),
+      a.connectionName.localeCompare(b.connectionName) ||
+      a.name.localeCompare(b.name) ||
+      a.pipelineId.localeCompare(b.pipelineId),
   )
   return {
     version: 1,

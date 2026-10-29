@@ -69,9 +69,9 @@ export class MaxClient {
       if (response.status >= 500) return unknownDelivery(`HTTP_${response.status}`)
       return rejectedDelivery(`HTTP_${response.status}`)
     }
-    const body = (await response.json().catch(() => null)) as
-      | { message?: { body?: { mid?: unknown } | null } }
-      | null
+    const body = (await response.json().catch(() => null)) as {
+      message?: { body?: { mid?: unknown } | null }
+    } | null
     const mid = body?.message?.body?.mid
     return typeof mid === 'string' && mid.trim()
       ? acceptedDelivery(mid)
@@ -92,7 +92,10 @@ export class MaxClient {
       }),
       signal: AbortSignal.timeout(10_000),
     })
-    const body = (await response.json().catch(() => null)) as { success?: boolean; message?: string } | null
+    const body = (await response.json().catch(() => null)) as {
+      success?: boolean
+      message?: string
+    } | null
     if (!response.ok || body?.success !== true)
       throw new Error(`MAX webhook setup failed: ${body?.message ?? response.status}`)
   }
@@ -123,7 +126,11 @@ export type MaxRouteDeps = {
   isFrozen?: (workspaceId: string) => Promise<boolean>
 }
 
-async function activeAccess(deps: MaxRouteDeps, authorization: string | undefined, workspaceId: string) {
+async function activeAccess(
+  deps: MaxRouteDeps,
+  authorization: string | undefined,
+  workspaceId: string,
+) {
   const { userId } = await deps.auth.resolveAccess(bearer(authorization))
   const membership = (await deps.tenants.listMemberships(userId)).find(
     (item) => item.workspaceId === workspaceId && item.status === 'active',
@@ -146,15 +153,16 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
     return c.json({
       configured: Boolean(deps.config),
       linked,
-      account: linked && account
-        ? {
-            username: account.username,
-            firstName: account.firstName,
-            lastName: account.lastName,
-            linkedAt: account.linkedAt,
-            lastSeenAt: account.lastSeenAt,
-          }
-        : null,
+      account:
+        linked && account
+          ? {
+              username: account.username,
+              firstName: account.firstName,
+              lastName: account.lastName,
+              linkedAt: account.linkedAt,
+              lastSeenAt: account.lastSeenAt,
+            }
+          : null,
     })
   })
 
@@ -162,7 +170,9 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
     const workspaceId = c.req.param('workspaceId')
     const { userId } = await activeAccess(deps, c.req.header('authorization'), workspaceId)
     if (!deps.config)
-      throw new HttpError(422, 'CHANNEL_UNAVAILABLE', 'errors.validation', { channel: 'MAX_NOT_CONFIGURED' })
+      throw new HttpError(422, 'CHANNEL_UNAVAILABLE', 'errors.validation', {
+        channel: 'MAX_NOT_CONFIGURED',
+      })
     if (deps.isFrozen && (await deps.isFrozen(workspaceId)))
       throw new HttpError(403, 'PRODUCT_ACCESS_READ_ONLY', 'errors.productAccessReadOnly')
     const token = randomBytes(24).toString('base64url')
@@ -176,10 +186,13 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
       consumedAt: null,
     })
     const payload = `${PAYLOAD_PREFIX}${token}`
-    return c.json({
-      expiresAt: new Date(at.getTime() + LINK_TTL_MS).toISOString(),
-      deepLink: `https://max.ru/${encodeURIComponent(deps.config.botUsername)}?start=${encodeURIComponent(payload)}`,
-    }, 201)
+    return c.json(
+      {
+        expiresAt: new Date(at.getTime() + LINK_TTL_MS).toISOString(),
+        deepLink: `https://max.ru/${encodeURIComponent(deps.config.botUsername)}?start=${encodeURIComponent(payload)}`,
+      },
+      201,
+    )
   })
 
   app.delete('/workspaces/:workspaceId/max', async (c) => {
@@ -216,9 +229,14 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
           workspaceId: grant.workspaceId,
           userId: grant.userId,
           chatId,
-          username: typeof update.user?.username === 'string' ? update.user.username.slice(0, 100) : null,
-          firstName: typeof update.user?.first_name === 'string' ? update.user.first_name.slice(0, 200) : null,
-          lastName: typeof update.user?.last_name === 'string' ? update.user.last_name.slice(0, 200) : null,
+          username:
+            typeof update.user?.username === 'string' ? update.user.username.slice(0, 100) : null,
+          firstName:
+            typeof update.user?.first_name === 'string'
+              ? update.user.first_name.slice(0, 200)
+              : null,
+          lastName:
+            typeof update.user?.last_name === 'string' ? update.user.last_name.slice(0, 200) : null,
           language: language(update.user_locale),
           notificationsEnabled: true,
           digestEnabled: true,
@@ -238,9 +256,18 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
       const refreshed: MaxAccount = {
         ...existing,
         chatId,
-        username: typeof update.user?.username === 'string' ? update.user.username.slice(0, 100) : existing.username,
-        firstName: typeof update.user?.first_name === 'string' ? update.user.first_name.slice(0, 200) : existing.firstName,
-        lastName: typeof update.user?.last_name === 'string' ? update.user.last_name.slice(0, 200) : existing.lastName,
+        username:
+          typeof update.user?.username === 'string'
+            ? update.user.username.slice(0, 100)
+            : existing.username,
+        firstName:
+          typeof update.user?.first_name === 'string'
+            ? update.user.first_name.slice(0, 200)
+            : existing.firstName,
+        lastName:
+          typeof update.user?.last_name === 'string'
+            ? update.user.last_name.slice(0, 200)
+            : existing.lastName,
         language: language(update.user_locale),
         lastSeenAt: at,
         stoppedAt: null,
@@ -258,6 +285,9 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
   })
 }
 
-export async function configureMaxWebhook(config: MaxRuntimeConfig, doFetch?: typeof fetch): Promise<void> {
+export async function configureMaxWebhook(
+  config: MaxRuntimeConfig,
+  doFetch?: typeof fetch,
+): Promise<void> {
   await new MaxClient(config, doFetch).configureWebhook()
 }

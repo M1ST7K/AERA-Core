@@ -6,6 +6,8 @@ import { WorkspaceApiKeyService } from './api-keys'
 import { HttpError, type Env } from './http'
 import { registerMcpRoutes } from './mcp'
 
+type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+
 const workspace = {
   id: 'w1',
   name: 'Workspace',
@@ -70,7 +72,11 @@ async function createHarness(
         ? { requireWriteAccess: async () => {} }
         : {}),
   })
-  const request = (method: string, body: Record<string, unknown>, extra: Record<string, string> = {}) =>
+  const request = (
+    method: string,
+    body: Record<string, unknown>,
+    extra: Record<string, string> = {},
+  ) =>
     app.request('/v1/mcp', {
       method: 'POST',
       headers: {
@@ -90,7 +96,7 @@ describe('read-only MCP', () => {
     const { request } = await createHarness(['metrics.read'])
     const response = await request('server/discover', {})
     expect(response.status).toBe(200)
-    const body = (await response.json()) as any
+    const body = (await response.json()) as Json
     expect(body.result.resultType).toBe('complete')
     expect(body.result.supportedVersions).toEqual(['2026-07-28'])
     expect(body.result.capabilities).toEqual({ tools: {} })
@@ -100,7 +106,7 @@ describe('read-only MCP', () => {
     const { request } = await createHarness(['metrics.read', 'funnel.read'])
     const response = await request('tools/list', {})
     expect(response.status).toBe(200)
-    const body = (await response.json()) as any
+    const body = (await response.json()) as Json
     expect(body.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
       'get_metrics',
       'get_funnel',
@@ -111,7 +117,7 @@ describe('read-only MCP', () => {
     const { request } = await createHarness(['metrics.read'])
     const mismatch = await request('tools/list', {}, { 'mcp-method': 'server/discover' })
     expect(mismatch.status).toBe(400)
-    const body = (await mismatch.json()) as any
+    const body = (await mismatch.json()) as Json
     expect(body.error.code).toBe(-32600)
   })
 
@@ -124,7 +130,7 @@ describe('read-only MCP', () => {
       { 'mcp-name': 'get_funnel' },
     )
     expect(response.status).toBe(403)
-    const body = (await response.json()) as any
+    const body = (await response.json()) as Json
     expect(body.error.code).toBe(-32004)
     expect(audits).toHaveLength(1)
     expect(audits[0]).toMatchObject({
@@ -144,11 +150,16 @@ describe('read-only MCP', () => {
     })
     const response = await request(
       'tools/call',
-      { params: { name: 'ask_aera', arguments: { message: 'Как изменилась выручка?', locale: 'ru' } } },
+      {
+        params: {
+          name: 'ask_aera',
+          arguments: { message: 'Как изменилась выручка?', locale: 'ru' },
+        },
+      },
       { 'mcp-name': 'ask_aera' },
     )
     expect(response.status).toBe(200)
-    const body = (await response.json()) as any
+    const body = (await response.json()) as Json
     expect(body.result.isError).toBe(true)
     expect(body.result.structuredContent.state).toBe('limit')
     expect(audits.at(-1)).toMatchObject({
@@ -174,8 +185,10 @@ describe('read-only MCP', () => {
     })
     const listed = await request('tools/list', {})
     expect(listed.status).toBe(200)
-    const listedBody = (await listed.json()) as any
-    expect(listedBody.result.tools.map((tool: { name: string }) => tool.name)).toContain('get_metrics')
+    const listedBody = (await listed.json()) as Json
+    expect(listedBody.result.tools.map((tool: { name: string }) => tool.name)).toContain(
+      'get_metrics',
+    )
 
     const response = await request(
       'tools/call',
@@ -183,7 +196,7 @@ describe('read-only MCP', () => {
       { 'mcp-name': 'ask_aera' },
     )
     expect(response.status).toBe(200)
-    const body = (await response.json()) as any
+    const body = (await response.json()) as Json
     expect(body.result.isError).toBe(true)
     expect(body.result.structuredContent).toEqual({
       state: 'access-denied',

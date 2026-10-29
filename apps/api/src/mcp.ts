@@ -5,7 +5,7 @@ import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, crmFunnelWorkspace } from '@aera/semantic-layer'
 import type { Hono } from 'hono'
 import { answerWorkspaceQuestion } from './ask-aera'
-import { WorkspaceApiKeyService } from './api-keys'
+import type { WorkspaceApiKeyService } from './api-keys'
 import { HttpError, type Env } from './http'
 import { parsePeriods, PeriodError } from './period'
 import { insightDtos, metricsDto } from './present'
@@ -42,7 +42,8 @@ const toolDefinitions = [
   {
     name: 'get_metrics',
     title: 'AERA metrics',
-    description: 'Read canonical AERA metrics with trust, freshness, provenance and comparison values.',
+    description:
+      'Read canonical AERA metrics with trust, freshness, provenance and comparison values.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -67,7 +68,8 @@ const toolDefinitions = [
   {
     name: 'get_signals',
     title: 'AERA signals',
-    description: 'Read explainable Core insights plus CRM stage-drop signals; no raw customer records.',
+    description:
+      'Read explainable Core insights plus CRM stage-drop signals; no raw customer records.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -78,7 +80,8 @@ const toolDefinitions = [
   {
     name: 'ask_aera',
     title: 'Ask AERA',
-    description: 'Ask a bounded read-only question over canonical AERA facts. It cannot mutate business data.',
+    description:
+      'Ask a bounded read-only question over canonical AERA facts. It cannot mutate business data.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -288,7 +291,8 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
             workspace.entitlements.historyDays,
           )
         } catch (error) {
-          if (error instanceof PeriodError) throw new Error('PERIOD_OUTSIDE_ENTITLEMENT')
+          if (error instanceof PeriodError)
+            throw new Error('PERIOD_OUTSIDE_ENTITLEMENT', { cause: error })
           throw error
         }
         const analysis = await analyzeWorkspace(repo, { ...periods, now: now() })

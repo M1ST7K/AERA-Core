@@ -37,5 +37,10 @@ export function loadMaxRuntimeConfig(env: Env, production: boolean): MaxRuntimeC
     throw new Error('AERA_MAX_BOT_USERNAME must be a valid MAX public bot name')
   if (!SECRET.test(webhookSecret))
     throw new Error('AERA_MAX_WEBHOOK_SECRET must be 5-256 letters, digits, underscores or hyphens')
-  return { botToken, botUsername, webhookSecret, publicBaseUrl: exactOrigin(publicBaseUrl, production) }
+  return {
+    botToken,
+    botUsername,
+    webhookSecret,
+    publicBaseUrl: exactOrigin(publicBaseUrl, production),
+  }
 }

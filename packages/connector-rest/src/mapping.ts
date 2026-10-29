@@ -1,6 +1,7 @@
 import {
   isOutcomeBearing,
   MAPPABLE_STATES,
+  mappedState,
   type CanonicalType,
   type EntityFieldMap,
   type MappingProfile,
@@ -253,7 +254,10 @@ export function validateMapping(
             typeof item.payload['amount_minor'] === 'number' ? item.payload['amount_minor'] : null,
           currency: typeof item.payload['currency'] === 'string' ? item.payload['currency'] : null,
           nativeStatus,
-          state: nativeStatus !== null ? (statusMaps[type]?.[nativeStatus] ?? 'unknown') : null,
+          state:
+            nativeStatus !== null
+              ? (mappedState(statusMaps[type], nativeStatus) ?? 'unknown')
+              : null,
           occurredAt: item.createdAt ?? item.updatedAt ?? null,
           confirmed:
             typeof item.payload['confirmed'] === 'boolean' ? item.payload['confirmed'] : null,

@@ -60,21 +60,19 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
     const base = await super.forWorkspace(workspaceId)
     const queue = this.memberQueues.get(workspaceId) ?? new Queue()
     this.memberQueues.set(workspaceId, queue)
-    const store = this
-
     const list = async () => {
-      const users = [...(store.workspaceUsers.get(workspaceId) ?? [])]
-      const memberships = await Promise.all(users.map((userId) => store.listMemberships(userId)))
+      const users = [...(this.workspaceUsers.get(workspaceId) ?? [])]
+      const memberships = await Promise.all(users.map((userId) => this.listMemberships(userId)))
       return memberships.flat().filter((item) => item.workspaceId === workspaceId)
     }
 
     const activeSeatUsage = async () => {
       const active = (await list()).filter((item) => item.status === 'active')
-      const users = await Promise.all(active.map((item) => store.profiles.getUser(item.userId)))
+      const users = await Promise.all(active.map((item) => this.profiles.getUser(item.userId)))
       return users.filter((user) => user && !user.disabled).length
     }
     const ownInvites = () =>
-      [...store.invites.values()].filter((item) => item.invite.workspaceId === workspaceId)
+      [...this.invites.values()].filter((item) => item.invite.workspaceId === workspaceId)
     const pendingSeats = (at: string, exceptId?: string) =>
       ownInvites().filter(
         (item) => item.invite.id !== exceptId && isInvitePending(item.invite, new Date(at)),
@@ -129,14 +127,14 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
           acceptedAt: null,
           revokedAt: null,
         }
-        store.invites.set(invite.id, { invite, tokenHash: input.tokenHash })
+        this.invites.set(invite.id, { invite, tokenHash: input.tokenHash })
         return { kind: 'ok', invite: structuredClone(invite), resent: false }
       })
 
     const revokeInvite = (input: { inviteId: string; actorId: string; at: string }) =>
       queue.run(async () => {
         if (!(await canManage(input.actorId))) return { kind: 'forbidden' as const }
-        const found = store.invites.get(input.inviteId)
+        const found = this.invites.get(input.inviteId)
         if (!found || found.invite.workspaceId !== workspaceId) return { kind: 'missing' as const }
         if (found.invite.acceptedAt || found.invite.revokedAt) return { kind: 'missing' as const }
         found.invite = { ...found.invite, revokedAt: input.at }
@@ -149,7 +147,7 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
       at: string
     }): Promise<TeamMutationResult> =>
       queue.run(async () => {
-        const found = store.invites.get(input.inviteId)
+        const found = this.invites.get(input.inviteId)
         if (
           !found ||
           found.invite.workspaceId !== workspaceId ||
@@ -164,7 +162,7 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
             workspace.entitlements.maxUsers
           )
             return { kind: 'seat-limit' }
-          await store.addMembership({
+          await this.addMembership({
             ...(current ?? {}),
             workspaceId,
             userId: input.userId,
@@ -176,7 +174,7 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
           })
         }
         found.invite = { ...found.invite, acceptedAt: input.at }
-        const membership = (await store.listMemberships(input.userId)).find(
+        const membership = (await this.listMemberships(input.userId)).find(
           (item) => item.workspaceId === workspaceId,
         )
         if (!membership) throw new Error('Team membership write failed')
@@ -208,7 +206,7 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
         const workspace = await base.getWorkspace()
         // An invite to this person's own address is the seat a direct add takes; the add closes it.
         const email =
-          operation === 'add' ? (await store.profiles.getUser(input.userId))?.email : undefined
+          operation === 'add' ? (await this.profiles.getUser(input.userId))?.email : undefined
         const ownInvites = ownPendingFor(email, input.at)
         if (
           operation === 'add' &&
@@ -221,7 +219,7 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
         const role = input.role ?? (current?.role as Exclude<WorkspaceRole, 'owner'>)
         const status =
           operation === 'suspend' ? 'suspended' : operation === 'role' ? current!.status : 'active'
-        await store.addMembership({
+        await this.addMembership({
           ...(current ?? { workspaceId, userId: input.userId, role }),
           workspaceId,
           userId: input.userId,
@@ -243,7 +241,7 @@ export class TeamMemoryTenantStore extends MemoryTenantStore {
                 ? { operation: 'suspended', role }
                 : { operation: current ? 'reactivated' : 'added', role },
         })
-        const membership = (await store.listMemberships(input.userId)).find(
+        const membership = (await this.listMemberships(input.userId)).find(
           (item) => item.workspaceId === workspaceId,
         )
         if (!membership) throw new Error('Team membership write failed')

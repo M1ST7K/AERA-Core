@@ -43,7 +43,11 @@ export class WorkspaceApiKeyService {
     const name = input.name.trim()
     if (name.length < 1 || name.length > 80) throw new Error('INVALID_API_KEY_NAME')
     const scopes = [...new Set(input.scopes)]
-    if (scopes.length < 1 || scopes.length > API_KEY_SCOPES.length || scopes.some((scope) => !ALLOWED.has(scope)))
+    if (
+      scopes.length < 1 ||
+      scopes.length > API_KEY_SCOPES.length ||
+      scopes.some((scope) => !ALLOWED.has(scope))
+    )
       throw new Error('INVALID_API_KEY_SCOPE')
 
     const secret = `${PREFIX}${randomBytes(32).toString('base64url')}`

@@ -1,18 +1,37 @@
 import { serve } from '@hono/node-server'
 import type { AuthService, PasswordResetMailer } from '@aera/auth'
-import { createPostgresDb, DrizzleAiRequestMeter, DrizzleBillingReader, DrizzleMaxStore, DrizzleOnboardingReader, MemoryMaxStore, MemoryWorkspaceApiKeyStore, PostgresWorkspaceApiKeyStore, type MaxStore } from '@aera/db'
+import {
+  createPostgresDb,
+  DrizzleAiRequestMeter,
+  DrizzleBillingReader,
+  DrizzleMaxStore,
+  DrizzleOnboardingReader,
+  MemoryMaxStore,
+  MemoryWorkspaceApiKeyStore,
+  PostgresWorkspaceApiKeyStore,
+  type MaxStore,
+} from '@aera/db'
 import { resolveWorkspaceFreeze, type AiRequestMeter } from '@aera/domain'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { registerApiKeyRoutes } from './api-key-routes'
 import { WorkspaceApiKeyService } from './api-keys'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
-import { CallAnalysisStore, CloudRuCallAi, registerCallAnalysisRoutes, startCallAnalysisScheduler } from './call-analysis'
+import {
+  CallAnalysisStore,
+  CloudRuCallAi,
+  registerCallAnalysisRoutes,
+  startCallAnalysisScheduler,
+} from './call-analysis'
 import { loadApiConfig } from './config'
 import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
 import { configureMaxWebhook, registerMaxRoutes } from './max'
 import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
-import { ConsolePasswordResetMailer, ResendPasswordResetMailer, SmtpPasswordResetMailer } from './password-reset-email'
+import {
+  ConsolePasswordResetMailer,
+  ResendPasswordResetMailer,
+  SmtpPasswordResetMailer,
+} from './password-reset-email'
 import { registerPasswordResetRoutes } from './password-reset'
 import { requireProductAccess } from './product-access'
 import { loadRevenueControlPaymentProviderConfig } from './revenue-control-payment-config'
@@ -40,8 +59,19 @@ let maxStore: MaxStore
 if (config.mode === 'production') {
   const yookassa = loadYooKassaConfig(process.env)
   const revenuePayments = loadRevenueControlPaymentProviderConfig(process.env)
-  const ctx = await bootstrapProductionApi(config.production, { ...(config.buildSha ? { buildSha: config.buildSha } : {}), ...(config.telegram ? { telegram: config.telegram } : {}), ...(maxConfig ? { max: maxConfig } : {}), ...(config.oauth ? { oauth: config.oauth } : {}), ...(yookassa ? { yookassa } : {}), ...(revenuePayments.tbank ? { tbank: revenuePayments.tbank } : {}), ...(revenuePayments.cloudPayments ? { cloudPayments: revenuePayments.cloudPayments } : {}) })
-  app = ctx.app; auth = ctx.auth; runtime = ctx.runtime; close = ctx.close
+  const ctx = await bootstrapProductionApi(config.production, {
+    ...(config.buildSha ? { buildSha: config.buildSha } : {}),
+    ...(config.telegram ? { telegram: config.telegram } : {}),
+    ...(maxConfig ? { max: maxConfig } : {}),
+    ...(config.oauth ? { oauth: config.oauth } : {}),
+    ...(yookassa ? { yookassa } : {}),
+    ...(revenuePayments.tbank ? { tbank: revenuePayments.tbank } : {}),
+    ...(revenuePayments.cloudPayments ? { cloudPayments: revenuePayments.cloudPayments } : {}),
+  })
+  app = ctx.app
+  auth = ctx.auth
+  runtime = ctx.runtime
+  close = ctx.close
   const machineDb = createPostgresDb(config.production.databaseUrl)
   closeMachineDb = machineDb.close
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
@@ -49,33 +79,171 @@ if (config.mode === 'production') {
   machineAiRequests = new DrizzleAiRequestMeter(machineDb.db)
   const machineBilling = new DrizzleBillingReader(machineDb.db)
   const machineOnboarding = new DrizzleOnboardingReader(machineDb.db)
-  machineIsFrozen = async (workspaceId: string) => (await resolveWorkspaceFreeze(workspaceId, { billing: machineBilling, onboarding: machineOnboarding, now: new Date() })).frozen
-  machineRequireWriteAccess = async (workspaceId: string) => { await requireProductAccess(workspaceId, 'write', { billing: machineBilling, now: () => new Date() }) }
+  machineIsFrozen = async (workspaceId: string) =>
+    (
+      await resolveWorkspaceFreeze(workspaceId, {
+        billing: machineBilling,
+        onboarding: machineOnboarding,
+        now: new Date(),
+      })
+    ).frozen
+  machineRequireWriteAccess = async (workspaceId: string) => {
+    await requireProductAccess(workspaceId, 'write', {
+      billing: machineBilling,
+      now: () => new Date(),
+    })
+  }
   const callStore = new CallAnalysisStore(machineDb.db)
   const cloudKey = process.env['CLOUDRU_API_KEY']?.trim()
-  registerCallAnalysisRoutes(app, { auth, tenants: runtime.store, store: callStore, enabled: Boolean(cloudKey) })
-  const callScheduler = startCallAnalysisScheduler({ store: callStore, ...(cloudKey ? { ai: new CloudRuCallAi(cloudKey) } : {}) })
+  registerCallAnalysisRoutes(app, {
+    auth,
+    tenants: runtime.store,
+    store: callStore,
+    enabled: Boolean(cloudKey),
+  })
+  const callScheduler = startCallAnalysisScheduler({
+    store: callStore,
+    ...(cloudKey ? { ai: new CloudRuCallAi(cloudKey) } : {}),
+  })
   stopCallAnalysis = callScheduler.stop
   const email = config.production.email
-  passwordResetMailer = email?.provider === 'resend' ? new ResendPasswordResetMailer({ apiKey: email.apiKey, from: email.from, baseUrl: email.verifyUrl }) : email?.provider === 'smtp' ? new SmtpPasswordResetMailer({ host: email.host, port: email.port, username: email.username, password: email.password, from: email.from, baseUrl: email.verifyUrl }) : undefined
+  passwordResetMailer =
+    email?.provider === 'resend'
+      ? new ResendPasswordResetMailer({
+          apiKey: email.apiKey,
+          from: email.from,
+          baseUrl: email.verifyUrl,
+        })
+      : email?.provider === 'smtp'
+        ? new SmtpPasswordResetMailer({
+            host: email.host,
+            port: email.port,
+            username: email.username,
+            password: email.password,
+            from: email.from,
+            baseUrl: email.verifyUrl,
+          })
+        : undefined
 } else {
-  const ctx = await bootstrapDemoApi({ ...(config.buildSha ? { buildSha: config.buildSha } : {}), corsOrigins: config.corsOrigins, restEgress: config.restEgress, ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}), ...(config.telegram ? { telegram: config.telegram } : {}), ...(config.oauth ? { oauth: config.oauth } : {}) })
-  app = ctx.app; auth = ctx.auth; runtime = ctx.runtime
-  machineKeys = new WorkspaceApiKeyService(new MemoryWorkspaceApiKeyStore()); maxStore = new MemoryMaxStore(); passwordResetMailer = new ConsolePasswordResetMailer('http://localhost:3000')
+  const ctx = await bootstrapDemoApi({
+    ...(config.buildSha ? { buildSha: config.buildSha } : {}),
+    corsOrigins: config.corsOrigins,
+    restEgress: config.restEgress,
+    ...(config.credentialsKeyBase64 ? { credentialsKeyBase64: config.credentialsKeyBase64 } : {}),
+    ...(config.telegram ? { telegram: config.telegram } : {}),
+    ...(config.oauth ? { oauth: config.oauth } : {}),
+  })
+  app = ctx.app
+  auth = ctx.auth
+  runtime = ctx.runtime
+  machineKeys = new WorkspaceApiKeyService(new MemoryWorkspaceApiKeyStore())
+  maxStore = new MemoryMaxStore()
+  passwordResetMailer = new ConsolePasswordResetMailer('http://localhost:3000')
 }
 
 registerApiKeyRoutes(app, { auth, store: runtime.store, keys: machineKeys })
-registerMcpRoutes(app, { store: runtime.store, keys: machineKeys, ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}), ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}), ...(machineRequireWriteAccess ? { requireWriteAccess: machineRequireWriteAccess } : {}) })
-registerMaxRoutes(app, { auth, tenants: runtime.store, store: maxStore, ...(maxConfig ? { config: maxConfig } : {}), ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}) })
-registerPasswordResetRoutes(app, { auth, ...(passwordResetMailer ? { mailer: passwordResetMailer } : {}) })
-registerGoogleAnalyticsBrowserRoutes(app, { auth, runtime, ...(config.oauth ? { oauth: config.oauth } : {}), trace: (event) => console.warn('[ga4-oauth]', JSON.stringify(event)) })
-
-async function retrySetup(provider: string, label: string, task: () => Promise<unknown>, attempts = 5): Promise<void> { let lastError: unknown; for (let attempt = 1; attempt <= attempts; attempt += 1) { try { await task(); if (attempt > 1) console.warn(`[${provider}] ${label} setup recovered on attempt ${attempt}`); return } catch (error) { lastError = error; if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, Math.min(attempt * 1_500, 6_000))) } } throw lastError }
-const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
-  console.warn(`[api] AERA API listening on http://${info.address}:${info.port}/v1 (${config.mode === 'production' ? 'production, no demo session' : 'local demo workspace'})`)
-  if (maxConfig) void retrySetup('max', 'webhook', () => configureMaxWebhook(maxConfig)).catch((error: unknown) => console.error('[max] webhook configuration failed after retries:', error instanceof Error ? error.message : error))
-  if (config.telegram) { const telegram = config.telegram; void (async () => { try { await retrySetup('telegram', 'base', () => configureTelegramBot(telegram)) } catch (error) { console.error('[telegram] base configuration failed after retries:', error instanceof Error ? error.message : error) } try { await retrySetup('telegram', 'experience', () => configureTelegramExperience(telegram)) } catch (error) { console.error('[telegram] experience configuration failed after retries:', error instanceof Error ? error.message : error) } if (telegram.updateMode !== 'polling' || !app) return; const api = app; stopPolling = startTelegramPolling({ config: telegram, dispatch: async (update, secret) => { await api.request('/v1/telegram/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret }, body: JSON.stringify(update) }) } }) })().catch((error: unknown) => console.error('[telegram] startup failed:', error instanceof Error ? error.message : error)) }
+registerMcpRoutes(app, {
+  store: runtime.store,
+  keys: machineKeys,
+  ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}),
+  ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
+  ...(machineRequireWriteAccess ? { requireWriteAccess: machineRequireWriteAccess } : {}),
 })
-async function shutdown() { server.close(); if (stopPolling) await stopPolling(); if (stopCallAnalysis) await stopCallAnalysis(); if (close) await close(); if (closeMachineDb) await closeMachineDb() }
+registerMaxRoutes(app, {
+  auth,
+  tenants: runtime.store,
+  store: maxStore,
+  ...(maxConfig ? { config: maxConfig } : {}),
+  ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
+})
+registerPasswordResetRoutes(app, {
+  auth,
+  ...(passwordResetMailer ? { mailer: passwordResetMailer } : {}),
+})
+registerGoogleAnalyticsBrowserRoutes(app, {
+  auth,
+  runtime,
+  ...(config.oauth ? { oauth: config.oauth } : {}),
+  trace: (event) => console.warn('[ga4-oauth]', JSON.stringify(event)),
+})
+
+async function retrySetup(
+  provider: string,
+  label: string,
+  task: () => Promise<unknown>,
+  attempts = 5,
+): Promise<void> {
+  let lastError: unknown
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await task()
+      if (attempt > 1) console.warn(`[${provider}] ${label} setup recovered on attempt ${attempt}`)
+      return
+    } catch (error) {
+      lastError = error
+      if (attempt < attempts)
+        await new Promise((resolve) => setTimeout(resolve, Math.min(attempt * 1_500, 6_000)))
+    }
+  }
+  throw lastError
+}
+const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
+  console.warn(
+    `[api] AERA API listening on http://${info.address}:${info.port}/v1 (${config.mode === 'production' ? 'production, no demo session' : 'local demo workspace'})`,
+  )
+  if (maxConfig)
+    void retrySetup('max', 'webhook', () => configureMaxWebhook(maxConfig)).catch(
+      (error: unknown) =>
+        console.error(
+          '[max] webhook configuration failed after retries:',
+          error instanceof Error ? error.message : error,
+        ),
+    )
+  if (config.telegram) {
+    const telegram = config.telegram
+    void (async () => {
+      try {
+        await retrySetup('telegram', 'base', () => configureTelegramBot(telegram))
+      } catch (error) {
+        console.error(
+          '[telegram] base configuration failed after retries:',
+          error instanceof Error ? error.message : error,
+        )
+      }
+      try {
+        await retrySetup('telegram', 'experience', () => configureTelegramExperience(telegram))
+      } catch (error) {
+        console.error(
+          '[telegram] experience configuration failed after retries:',
+          error instanceof Error ? error.message : error,
+        )
+      }
+      if (telegram.updateMode !== 'polling' || !app) return
+      const api = app
+      stopPolling = startTelegramPolling({
+        config: telegram,
+        dispatch: async (update, secret) => {
+          await api.request('/v1/telegram/webhook', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-telegram-bot-api-secret-token': secret,
+            },
+            body: JSON.stringify(update),
+          })
+        },
+      })
+    })().catch((error: unknown) =>
+      console.error('[telegram] startup failed:', error instanceof Error ? error.message : error),
+    )
+  }
+})
+async function shutdown() {
+  server.close()
+  if (stopPolling) await stopPolling()
+  if (stopCallAnalysis) await stopCallAnalysis()
+  if (close) await close()
+  if (closeMachineDb) await closeMachineDb()
+}
 process.once('SIGTERM', () => void shutdown())
 process.once('SIGINT', () => void shutdown())

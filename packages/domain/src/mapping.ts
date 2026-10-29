@@ -82,6 +82,16 @@ export type StatusResolution =
 
 const BITRIX_PIPELINE_STATUS = /^C[1-9]\d{0,9}:([A-Za-z0-9_]{1,64})$/
 
+/** The state a status map gives a native status, with the Bitrix24 pipeline prefix rule below. */
+export function mappedState(
+  map: Partial<Record<string, OutcomeState>> | undefined,
+  nativeStatus: string,
+): OutcomeState | undefined {
+  const exact = map?.[nativeStatus]
+  const suffix = BITRIX_PIPELINE_STATUS.exec(nativeStatus)?.[1]
+  return exact ?? (suffix ? map?.[suffix] : undefined)
+}
+
 /**
  * The exact provider status is always preferred. Bitrix24 is the one explicit compatibility
  * exception: non-default deal pipelines expose `C<pipeline>:<STATUS>`, while the preset mapping is
@@ -93,10 +103,7 @@ export function resolveStatus(
   type: CanonicalType,
   nativeStatus: string,
 ): StatusResolution {
-  const map = profile?.statusMaps[type]
-  const exact = map?.[nativeStatus]
-  const suffix = BITRIX_PIPELINE_STATUS.exec(nativeStatus)?.[1]
-  const state = exact ?? (suffix ? map?.[suffix] : undefined)
+  const state = mappedState(profile?.statusMaps[type], nativeStatus)
   if (profile && state) return { kind: 'mapped', state, mappingVersion: profile.version }
   return {
     kind: 'unmapped',

@@ -21,7 +21,11 @@ async function seedUser(id: string, email: string, displayName = id) {
   await ctx.auth.store.ensureUser({ id, email, displayName, createdAt: at, emailVerifiedAt: at })
 }
 
-async function add(email: string, role: 'admin' | 'member' = 'member', workspaceId = DEMO_WORKSPACE_ID) {
+async function add(
+  email: string,
+  role: 'admin' | 'member' = 'member',
+  workspaceId = DEMO_WORKSPACE_ID,
+) {
   return ctx.app.request(`/v1/workspaces/${workspaceId}/members`, {
     method: 'POST',
     headers: auth(),
@@ -66,7 +70,12 @@ describe('profile and team API', () => {
     const added = await add('team1@example.com')
     expect(added.status).toBe(201)
     expect(await added.json()).toMatchObject({
-      member: { userId: 'usr_team_1', email: 'team1@example.com', role: 'member', status: 'active' },
+      member: {
+        userId: 'usr_team_1',
+        email: 'team1@example.com',
+        role: 'member',
+        status: 'active',
+      },
     })
     expect((await ctx.runtime.store.listMemberships('usr_team_1'))[0]).toMatchObject({
       workspaceId: DEMO_WORKSPACE_ID,
@@ -124,7 +133,11 @@ describe('profile and team API', () => {
     const memberSession = await ctx.auth.issueSession('usr_team_2', 'test')
     const memberHeaders = { authorization: `Bearer ${memberSession.accessToken}` }
     expect(
-      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, { headers: memberHeaders })).status,
+      (
+        await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, {
+          headers: memberHeaders,
+        })
+      ).status,
     ).toBe(403)
 
     const promoted = await ctx.app.request(
@@ -134,7 +147,11 @@ describe('profile and team API', () => {
     expect(promoted.status).toBe(200)
     expect(await promoted.json()).toMatchObject({ member: { role: 'admin' } })
     expect(
-      (await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, { headers: memberHeaders })).status,
+      (
+        await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/members`, {
+          headers: memberHeaders,
+        })
+      ).status,
     ).toBe(200)
   })
 
