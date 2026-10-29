@@ -118,6 +118,7 @@ import {
 } from './revenue-control-payments'
 import { recordValueEvent } from './value-events'
 import { createSalesMail } from './sales-mail'
+import { registerPaymentReminderRoutes, type ReminderMail } from './payment-reminders'
 import { registerTelegramExperience } from './telegram-experience'
 import { registerTwoFactorRoutes, TwoFactorService } from './two-factor'
 import { startTelegramNotificationScheduler } from './telegram-notifications'
@@ -173,6 +174,8 @@ export type BootstrapOptions = {
   oauth?: OAuthRuntimeConfig
   webhookTransport?: WebhookTransport
   commerceStore?: CommerceBookStore
+  /** Demo/test transport for «Напоминания об оплате»; without it sending answers 503. */
+  reminderMail?: ReminderMail
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
@@ -363,12 +366,20 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.billing ? { billing: options.billing } : {}),
     ...(options.billingLifecycle ? { lifecycle: options.billingLifecycle } : {}),
   })
+  const commerceBook = options.commerceStore ?? new MemoryCommerceBookStore()
   registerCommerceBookRoutes(app, {
     auth,
     store,
-    commerce: options.commerceStore ?? new MemoryCommerceBookStore(),
+    commerce: commerceBook,
     now,
     crm: commerceCrm(crm, nativeRecords, now),
+  })
+  registerPaymentReminderRoutes(app, {
+    auth,
+    store,
+    commerce: commerceBook,
+    now,
+    ...(options.reminderMail ? { mail: options.reminderMail } : {}),
   })
   registerRevenueControlPaymentRoutes(app, {
     auth,
@@ -717,12 +728,25 @@ export async function bootstrapProductionApi(
     now,
     ...(historicalBilling ? { billing: historicalBilling } : {}),
   })
+  const commerceBook = new DrizzleCommerceBookStore(pg.db)
   registerCommerceBookRoutes(app, {
     auth,
     store: runtime.store,
-    commerce: new DrizzleCommerceBookStore(pg.db),
+    commerce: commerceBook,
     now,
     crm: commerceCrm(crm, nativeRecords, now),
+  })
+  registerPaymentReminderRoutes(app, {
+    auth,
+    store: runtime.store,
+    commerce: commerceBook,
+    now,
+    ...(salesMail && config.email
+      ? {
+          mail: ({ workspaceId, to, subject, text }) =>
+            salesMail({ workspaceId, from: config.email!.from, to, subject, text }),
+        }
+      : {}),
   })
   registerRevenueControlPaymentRoutes(app, {
     auth,
