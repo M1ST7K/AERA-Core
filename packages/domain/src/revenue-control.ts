@@ -31,6 +31,8 @@ export type RevenueTruth = {
 
 export type InsightEvidenceProjection = {
   metric: string
+  /** The rule's own unit; needed for evidence keys outside the metric registry (reconciliation.*). */
+  unit: 'money' | 'count' | 'ratio' | null
   current: number | null
   comparison: number | null
   delta: number | null

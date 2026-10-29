@@ -56,11 +56,11 @@ export function projectInsightEvidence(input: {
         ? null
         : evidence.current - evidence.comparison
     const coverage =
-      metric?.coverage ??
-      (evidence.metricKey.endsWith('_coverage') ? evidence.current : null)
+      metric?.coverage ?? (evidence.metricKey.endsWith('_coverage') ? evidence.current : null)
 
     return {
       metric: evidence.metricKey,
+      unit: evidence.unit === 'text' ? null : evidence.unit,
       current: evidence.current,
       comparison: evidence.comparison,
       delta,
