@@ -99,6 +99,17 @@ describe('payment reminders', () => {
     expect(sent).toHaveLength(2)
   })
 
+  it('sends one letter when two approvals for the same invoice overlap', async () => {
+    const overdue = await issued('oleg@sever.example', '2026-10-21')
+    await travel('2026-10-29T09:00:00.000Z')
+    const [first, second] = await Promise.all([
+      call('POST', `/payment-reminders/${overdue.id}`, letter),
+      call('POST', `/payment-reminders/${overdue.id}`, letter),
+    ])
+    expect([first.status, second.status].sort()).toEqual([200, 409])
+    expect(sent).toHaveLength(1)
+  })
+
   it('refuses a reminder for an invoice that is not overdue or an empty letter', async () => {
     const future = await issued('later@sever.example', '2026-11-30')
     expect((await call('POST', `/payment-reminders/${future.id}`, letter)).json.error.code).toBe(

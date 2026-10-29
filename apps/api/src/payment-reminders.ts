@@ -88,6 +88,9 @@ function field(body: Record<string, unknown>, key: string, max: number): string 
  */
 export function registerPaymentReminderRoutes(app: Hono<Env>, deps: PaymentRemindersDeps): void {
   const now = deps.now ?? (() => new Date())
+  // One send per invoice at a time: a double click or two approvers cannot both pass the cooldown
+  // check before the first send is audited. The API runs as one process, so memory is enough.
+  const sending = new Set<string>()
 
   const access = async (c: Context<Env>, permission: WorkspacePermission) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
@@ -165,35 +168,43 @@ export function registerPaymentReminderRoutes(app: Hono<Env>, deps: PaymentRemin
     if (!invoice) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     if (!isInvoiceOverdue(invoice, actor.today))
       throw new HttpError(409, 'NOT_OVERDUE', 'errors.reminderNotOverdue')
-    const last =
-      (await sentLog(actor.repo)).find((entry) => entry.targetId === invoice.id)?.at ?? null
-    const current = item(invoice, actor.today, last)
-    if (current.blockedBy === 'no_email')
-      throw new HttpError(409, 'NO_EMAIL', 'errors.reminderNoEmail')
-    if (current.blockedBy === 'recently_reminded')
+    const claim = `${actor.workspaceId}:${invoice.id}`
+    if (sending.has(claim))
       throw new HttpError(409, 'RECENTLY_REMINDED', 'errors.reminderRecentlySent')
+    sending.add(claim)
+    try {
+      const last =
+        (await sentLog(actor.repo)).find((entry) => entry.targetId === invoice.id)?.at ?? null
+      const current = item(invoice, actor.today, last)
+      if (current.blockedBy === 'no_email')
+        throw new HttpError(409, 'NO_EMAIL', 'errors.reminderNoEmail')
+      if (current.blockedBy === 'recently_reminded')
+        throw new HttpError(409, 'RECENTLY_REMINDED', 'errors.reminderRecentlySent')
 
-    await deps.mail({
-      workspaceId: actor.workspaceId,
-      to: invoice.buyer.email as string,
-      subject,
-      text,
-    })
-    const at = now().toISOString()
-    await actor.repo.appendAudit({
-      id: `payment_reminder:${randomUUID()}`,
-      actorId: actor.userId,
-      action: 'payment_reminder_sent',
-      targetType: 'invoice',
-      targetId: invoice.id,
-      at,
-      details: {
-        number: invoice.number,
-        balanceMinor: current.balanceMinor,
-        currency: invoice.currency,
-        daysOverdue: current.daysOverdue,
-      },
-    })
-    return c.json({ sent: true, invoiceId: invoice.id, at })
+      await deps.mail({
+        workspaceId: actor.workspaceId,
+        to: invoice.buyer.email as string,
+        subject,
+        text,
+      })
+      const at = now().toISOString()
+      await actor.repo.appendAudit({
+        id: `payment_reminder:${randomUUID()}`,
+        actorId: actor.userId,
+        action: 'payment_reminder_sent',
+        targetType: 'invoice',
+        targetId: invoice.id,
+        at,
+        details: {
+          number: invoice.number,
+          balanceMinor: current.balanceMinor,
+          currency: invoice.currency,
+          daysOverdue: current.daysOverdue,
+        },
+      })
+      return c.json({ sent: true, invoiceId: invoice.id, at })
+    } finally {
+      sending.delete(claim)
+    }
   })
 }
