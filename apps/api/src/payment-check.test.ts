@@ -67,7 +67,7 @@ describe('payment check', () => {
       control.reconciliation.items.find((row) => row.paymentId === item.paymentId),
     ).toMatchObject({ outcomeId: target, decision: 'linked' })
 
-    expect((await call(`/payment-check/${item.paymentId}`, { method: 'DELETE' })).status).toBe(204)
+    expect((await call(`/payment-check/${item.paymentId}`, { method: 'DELETE' })).status).toBe(200)
     expect((await check()).open.map((open) => open.paymentId)).toContain(item.paymentId)
     expect((await call(`/payment-check/${item.paymentId}`, { method: 'DELETE' })).status).toBe(404)
   })

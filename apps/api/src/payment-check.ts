@@ -284,6 +284,6 @@ export function registerPaymentCheckRoutes(app: Hono<Env>, deps: PaymentCheckRou
       at: now().toISOString(),
       details: {},
     })
-    return c.body(null, 204)
+    return c.json({ undone: true, paymentId })
   })
 }
