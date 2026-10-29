@@ -104,6 +104,7 @@ describe('Revenue Control Evidence projection', () => {
     expect(result).toEqual([
       {
         metric: 'verified_paid_revenue',
+        unit: 'money',
         current: 800_000,
         comparison: 1_000_000,
         delta: -200_000,
@@ -179,5 +180,26 @@ describe('Revenue Control Evidence projection', () => {
 
     expect(result?.coverage).toBe(0.62)
     expect(result?.delta).toBeCloseTo(-0.18)
+  })
+
+  it('keeps the rule unit for evidence keys outside the metric registry', () => {
+    // Cross-source reconciliation reports `reconciliation.<measure>`; without its unit the cabinet shows «—».
+    const result = projectInsightEvidence({
+      insight: insight({
+        evidence: [
+          {
+            metricKey: 'reconciliation.expected_revenue',
+            current: 78_820_000,
+            comparison: 251_200_000,
+            unit: 'money',
+          },
+        ],
+      }),
+      analysis: analysis({}),
+      dataQuality: dq(),
+    })[0]
+
+    expect(result?.metric).toBe('reconciliation.expected_revenue')
+    expect(result?.unit).toBe('money')
   })
 })

@@ -132,11 +132,11 @@ function evidenceDto(
   projected: NonNullable<WorkspaceAnalysis['insightEvidence'][string]>[number],
 ): RevenueControlEvidenceDto {
   const metric = (analysis.current.metrics as Record<string, MetricResult>)[projected.metric]
+  const unit = metric?.unit ?? projected.unit
   return {
     metricKey: projected.metric,
-    unit: metric?.unit ?? null,
-    currency:
-      metric?.unit === 'money' ? (metric.currency ?? analysis.workspace.baseCurrency) : null,
+    unit,
+    currency: unit === 'money' ? (metric?.currency ?? analysis.workspace.baseCurrency) : null,
     current: projected.current,
     comparison: projected.comparison,
     delta: projected.delta,
