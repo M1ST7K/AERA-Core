@@ -367,6 +367,32 @@ export const crossConnectionLinkRules = pgTable('cross_connection_link_rules', {
   method: text('method').notNull(),
 })
 
+/** A person's answer on the payment check; one row per payment (see PaymentDecision). */
+export const paymentDecisions = pgTable(
+  'payment_decisions',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    paymentId: text('payment_id').notNull(),
+    kind: text('kind').notNull(),
+    outcomeRecordId: text('outcome_record_id'),
+    decidedBy: text('decided_by').notNull(),
+    decidedAt: tstz('decided_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.paymentId] }),
+    check(
+      'payment_decisions_kind_check',
+      sql`${t.kind} in ('confirmed', 'linked', 'not_customer')`,
+    ),
+    check(
+      'payment_decisions_outcome_check',
+      sql`(${t.kind} = 'linked') = (${t.outcomeRecordId} is not null)`,
+    ),
+  ],
+)
+
 /** Blueprint §22. Payload bodies are stored separately (encrypted object storage). */
 export const rawIngestionEnvelopes = pgTable(
   'raw_ingestion_envelopes',

@@ -1,4 +1,4 @@
-import type { ReconciliationMatchStatus } from '@aera/domain'
+import type { PaymentDecisionKind, ReconciliationMatchStatus } from '@aera/domain'
 import type { IdentityGraph } from '@aera/identity'
 import type { Resolution } from './resolve'
 
@@ -9,6 +9,8 @@ export type ReconciliationItem = {
   paymentMinor: number | null
   expectedMinor: number | null
   refund: boolean
+  /** A person's answer on the payment check; null while nobody has looked at it. */
+  decision: Exclude<PaymentDecisionKind, 'not_customer'> | null
 }
 
 export type ReconciliationProjection = {
@@ -16,6 +18,8 @@ export type ReconciliationProjection = {
   partial: number
   unmatched: number
   ambiguous: number
+  /** Payments a person marked as not from a customer; not in items and not paid revenue. */
+  excluded: number
   items: ReconciliationItem[]
 }
 
@@ -39,8 +43,9 @@ export function projectReconciliation(
   const refundIds = new Set(resolution.refunds.map((item) => item.record.id))
   const items: ReconciliationItem[] = []
 
+  const excluded = new Set(graph.excludedPaymentIds)
   for (const payment of graph.records.values()) {
-    if (payment.canonicalType !== 'payment' || payment.deleted) continue
+    if (payment.canonicalType !== 'payment' || payment.deleted || excluded.has(payment.id)) continue
     const refund = refundIds.has(payment.id)
     const linked = outcomeByPayment.get(payment.id)
     const cluster = linked
@@ -64,6 +69,8 @@ export function projectReconciliation(
       paymentMinor,
       expectedMinor: linked?.expectedMinor ?? null,
       refund,
+      decision: (graph.paymentDecisions.get(payment.id)?.kind ??
+        null) as ReconciliationItem['decision'],
     })
   }
 
@@ -73,6 +80,7 @@ export function projectReconciliation(
     partial: items.filter((item) => item.status === 'partial').length,
     unmatched: items.filter((item) => item.status === 'unmatched').length,
     ambiguous: items.filter((item) => item.status === 'ambiguous').length,
+    excluded: excluded.size,
     items,
   }
 }

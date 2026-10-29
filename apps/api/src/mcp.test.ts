@@ -34,6 +34,7 @@ function fakeStore(audits: unknown[] = []): TenantStore {
     listConnections: async () => [],
     listRecords: async () => [],
     listLinkRules: async () => [],
+    listPaymentDecisions: async () => [],
     listDataQualityIssues: async () => [],
     getAuthority: async () => undefined,
     appendAudit: async (event: unknown) => {

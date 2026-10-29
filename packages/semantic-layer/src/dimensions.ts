@@ -5,6 +5,7 @@ import {
   type CanonicalRecord,
   type Connection,
   type CrossConnectionLinkRule,
+  type PaymentDecision,
   type FunnelFilterKey,
 } from '@aera/domain'
 import { buildIdentityGraph, type IdentityGraph } from '@aera/identity'
@@ -35,6 +36,7 @@ export function restrictForDimensions(input: {
   connections: Connection[]
   records: CanonicalRecord[]
   linkRules: CrossConnectionLinkRule[]
+  decisions?: PaymentDecision[]
   now: string
   filter: AnalyticsDimensionFilter
 }): {
@@ -76,7 +78,7 @@ export function restrictForDimensions(input: {
   }
 
   if (filter.channel || filter.ownerId || filter.funnelKey) {
-    const graph = buildIdentityGraph(records, input.linkRules, input.now)
+    const graph = buildIdentityGraph(records, input.linkRules, input.now, input.decisions)
     const attribution = attribute(graph)
     const kept = new Set<string>()
     for (const record of records) {

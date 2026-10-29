@@ -10,6 +10,7 @@ import {
   type CanonicalRecord,
   type Connection,
   type CrossConnectionLinkRule,
+  type PaymentDecision,
   type DashboardLayout,
   type DataQualityIssue,
   type MappingProfile,
@@ -796,6 +797,33 @@ export class DrizzleTenantStore implements TenantStore {
           .insert(s.crossConnectionLinkRules)
           .values(rule)
           .onConflictDoUpdate({ target: s.crossConnectionLinkRules.id, set: update })
+      },
+
+      async listPaymentDecisions() {
+        const rows = await db.select().from(s.paymentDecisions).where(W(s.paymentDecisions))
+        return rows.map((r) => ({
+          ...r,
+          kind: r.kind as PaymentDecision['kind'],
+          decidedAt: iso(r.decidedAt),
+        }))
+      },
+      async savePaymentDecision(decision) {
+        rejectCrossWorkspace(workspaceId, decision.workspaceId)
+        const { workspaceId: _w, paymentId: _p, ...update } = decision
+        await db
+          .insert(s.paymentDecisions)
+          .values(decision)
+          .onConflictDoUpdate({
+            target: [s.paymentDecisions.workspaceId, s.paymentDecisions.paymentId],
+            set: update,
+          })
+      },
+      async deletePaymentDecision(paymentId) {
+        const rows = await db
+          .delete(s.paymentDecisions)
+          .where(and(W(s.paymentDecisions), eq(s.paymentDecisions.paymentId, paymentId)))
+          .returning({ paymentId: s.paymentDecisions.paymentId })
+        return rows.length > 0
       },
 
       async hasRawEnvelope(key) {

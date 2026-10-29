@@ -4,6 +4,7 @@ import {
   type CrossConnectionLinkRule,
   type IdentityLink,
   type IdentityMethod,
+  type PaymentDecision,
   type ProviderRef,
 } from '@aera/domain'
 
@@ -28,6 +29,10 @@ export type IdentityGraph = {
   /** Leads that are not part of any outcome cluster, with their own session links. */
   leadSessionLinks: Map<string, Array<{ sessionId: string; method: IdentityMethod }>>
   unmatchedPaymentIds: string[]
+  /** Payments a person marked as not from a customer: in no outcome and never paid revenue. */
+  excludedPaymentIds: string[]
+  /** People's answers on the payment check, by payment id (only decisions that still apply). */
+  paymentDecisions: Map<string, PaymentDecision>
   links: IdentityLink[]
 }
 
@@ -67,6 +72,7 @@ export function buildIdentityGraph(
   allRecords: readonly CanonicalRecord[],
   linkRules: readonly CrossConnectionLinkRule[],
   createdAt: string,
+  decisions: readonly PaymentDecision[] = [],
 ): IdentityGraph {
   const records = new Map(allRecords.map((r) => [r.id, r]))
   const byRef = new Map(allRecords.map((r) => [refKey(r.connectionId, r.source), r]))
@@ -215,19 +221,36 @@ export function buildIdentityGraph(
 
   const clusterById = new Map(clusters.map((c) => [c.id, c]))
   const unmatchedPaymentIds: string[] = []
+  const excludedPaymentIds: string[] = []
+  const paymentDecisions = new Map<string, PaymentDecision>()
+  const decisionByPayment = new Map(decisions.map((d) => [d.paymentId, d]))
   for (const payment of allRecords.filter((r) => r.canonicalType === 'payment')) {
-    const sameConnection = resolveRelation(payment, 'outcome')
-    const crossConnection = sameConnection ? undefined : crossConnectionOutcome(payment)
-    const outcome = sameConnection ?? crossConnection?.record
+    const decision = payment.deleted ? undefined : decisionByPayment.get(payment.id)
+    if (decision?.kind === 'not_customer') {
+      paymentDecisions.set(payment.id, decision)
+      excludedPaymentIds.push(payment.id)
+      continue
+    }
+    // A person's link wins over automatic matching while the chosen outcome still exists.
+    const chosen =
+      decision?.kind === 'linked' && decision.outcomeRecordId
+        ? records.get(decision.outcomeRecordId)
+        : undefined
+    const manual = chosen && !chosen.deleted && clusterOfRecord.has(chosen.id) ? chosen : undefined
+    const sameConnection = manual ? undefined : resolveRelation(payment, 'outcome')
+    const crossConnection = manual || sameConnection ? undefined : crossConnectionOutcome(payment)
+    const outcome = manual ?? sameConnection ?? crossConnection?.record
     const clusterId = outcome ? clusterOfRecord.get(outcome.id) : undefined
+    if (decision && (decision.kind === 'confirmed' ? clusterId : manual))
+      paymentDecisions.set(payment.id, decision)
     if (clusterId) {
       clusterById.get(clusterId)!.paymentIds.push(payment.id)
       clusterOfRecord.set(payment.id, clusterId)
       link(
         payment,
         outcome!,
-        crossConnection?.method ?? 'provider_relationship',
-        payment.connectionId,
+        manual ? 'manual_resolution' : (crossConnection?.method ?? 'provider_relationship'),
+        manual ? null : payment.connectionId,
       )
     } else if (!payment.deleted) {
       unmatchedPaymentIds.push(payment.id)
@@ -245,7 +268,16 @@ export function buildIdentityGraph(
     }
   }
 
-  return { records, clusters, clusterOfRecord, leadSessionLinks, unmatchedPaymentIds, links }
+  return {
+    records,
+    clusters,
+    clusterOfRecord,
+    leadSessionLinks,
+    unmatchedPaymentIds,
+    excludedPaymentIds,
+    paymentDecisions,
+    links,
+  }
 }
 
 function dedupeSessionLinks(links: OutcomeCluster['sessionLinks']) {

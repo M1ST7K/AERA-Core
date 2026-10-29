@@ -195,13 +195,15 @@ export async function analyzeWorkspace(
     filters?: AnalyticsDimensionFilter
   },
 ): Promise<WorkspaceAnalysis> {
-  const [workspace, allConnections, allRecords, linkRules, persistedIssues] = await Promise.all([
-    repo.getWorkspace(),
-    repo.listConnections(),
-    repo.listRecords(),
-    repo.listLinkRules(),
-    repo.listDataQualityIssues(),
-  ])
+  const [workspace, allConnections, allRecords, linkRules, persistedIssues, decisions] =
+    await Promise.all([
+      repo.getWorkspace(),
+      repo.listConnections(),
+      repo.listRecords(),
+      repo.listLinkRules(),
+      repo.listDataQualityIssues(),
+      repo.listPaymentDecisions(),
+    ])
   const removed = new Set(
     allConnections.filter((c) => c.health.status === 'disconnected').map((c) => c.id),
   )
@@ -216,6 +218,7 @@ export async function analyzeWorkspace(
           connections: activeConnections,
           records: activeRecords,
           linkRules,
+          decisions,
           now: options.now.toISOString(),
           filter: options.filters,
         })
@@ -224,7 +227,7 @@ export async function analyzeWorkspace(
   const records = filtered?.records ?? activeRecords
   const limitations = filtered?.limitations ?? []
   const policy = await resolvePolicy(repo, connections)
-  const graph = buildIdentityGraph(records, linkRules, options.now.toISOString())
+  const graph = buildIdentityGraph(records, linkRules, options.now.toISOString(), decisions)
   const attribution = attribute(graph)
   const input: AnalysisInput = {
     workspace,

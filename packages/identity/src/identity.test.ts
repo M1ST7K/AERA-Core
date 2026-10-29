@@ -1,4 +1,4 @@
-import type { CanonicalRecord, CrossConnectionLinkRule } from '@aera/domain'
+import type { CanonicalRecord, CrossConnectionLinkRule, PaymentDecision } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
 import { buildIdentityGraph } from './index'
 
@@ -78,5 +78,77 @@ describe('cross-connection payment linking', () => {
       AT,
     )
     expect(graph.unmatchedPaymentIds).toEqual(['p4'])
+  })
+})
+
+describe('payment check decisions', () => {
+  const order = record('o1', 'conn_a', 'order', 'orders', 'ORD-1')
+  const other = record('o2', 'conn_a', 'order', 'orders', 'ORD-2')
+  const linkedPayment = record('p1', 'conn_a', 'payment', 'payments', 'PAY-1', {
+    relations: { outcome: { providerEntityType: 'orders', providerEntityId: 'ORD-1' } },
+  })
+  const loosePayment = record('p2', 'conn_b', 'payment', 'payments', 'PAY-2')
+  const decision = (
+    paymentId: string,
+    kind: PaymentDecision['kind'],
+    outcomeRecordId: string | null = null,
+  ): PaymentDecision => ({
+    workspaceId: 'ws',
+    paymentId,
+    kind,
+    outcomeRecordId,
+    decidedBy: 'user_1',
+    decidedAt: AT,
+  })
+  const clusterOf = (graph: ReturnType<typeof buildIdentityGraph>, recordId: string) =>
+    graph.clusters.find((c) => c.members.some((m) => m.id === recordId))
+
+  it('a person can link an unmatched payment, and the link is marked as manual', () => {
+    const graph = buildIdentityGraph([order, other, loosePayment], [], AT, [
+      decision('p2', 'linked', 'o2'),
+    ])
+    expect(clusterOf(graph, 'o2')?.paymentIds).toEqual(['p2'])
+    expect(graph.unmatchedPaymentIds).toEqual([])
+    expect(graph.paymentDecisions.get('p2')?.kind).toBe('linked')
+    expect(graph.links).toContainEqual(
+      expect.objectContaining({ leftId: 'p2', rightId: 'o2', method: 'manual_resolution' }),
+    )
+  })
+
+  it("a person's link overrides the automatic one", () => {
+    const graph = buildIdentityGraph([order, other, linkedPayment], [], AT, [
+      decision('p1', 'linked', 'o2'),
+    ])
+    expect(clusterOf(graph, 'o1')?.paymentIds).toEqual([])
+    expect(clusterOf(graph, 'o2')?.paymentIds).toEqual(['p1'])
+  })
+
+  it('a link to an outcome that no longer exists falls back to automatic matching', () => {
+    const graph = buildIdentityGraph([order, linkedPayment], [], AT, [
+      decision('p1', 'linked', 'gone'),
+    ])
+    expect(clusterOf(graph, 'o1')?.paymentIds).toEqual(['p1'])
+    expect(graph.paymentDecisions.has('p1')).toBe(false)
+  })
+
+  it('"not from a customer" takes the payment out of every outcome and out of unmatched', () => {
+    const graph = buildIdentityGraph([order, linkedPayment, loosePayment], [], AT, [
+      decision('p1', 'not_customer'),
+      decision('p2', 'not_customer'),
+    ])
+    expect(clusterOf(graph, 'o1')?.paymentIds).toEqual([])
+    expect(graph.unmatchedPaymentIds).toEqual([])
+    expect(graph.excludedPaymentIds.sort()).toEqual(['p1', 'p2'])
+  })
+
+  it('confirming keeps the automatic match and only applies while there is one', () => {
+    const graph = buildIdentityGraph([order, linkedPayment, loosePayment], [], AT, [
+      decision('p1', 'confirmed'),
+      decision('p2', 'confirmed'),
+    ])
+    expect(clusterOf(graph, 'o1')?.paymentIds).toEqual(['p1'])
+    expect(graph.paymentDecisions.has('p1')).toBe(true)
+    expect(graph.paymentDecisions.has('p2')).toBe(false)
+    expect(graph.unmatchedPaymentIds).toEqual(['p2'])
   })
 })

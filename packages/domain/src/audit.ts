@@ -16,6 +16,8 @@ export const AUDIT_ACTIONS = [
   'first_revenue_brief_viewed',
   'insight_feedback_recorded',
   'insight_lifecycle_changed',
+  'payment_decision_recorded',
+  'payment_decision_undone',
   'value_event_recorded',
   'forecast_snapshot_recorded',
   'executive_brief_generated',
