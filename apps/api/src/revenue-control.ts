@@ -346,6 +346,7 @@ export function projectRevenueControl(input: {
       partial: 0,
       unmatched: 0,
       ambiguous: 0,
+      excluded: 0,
       items: [],
     },
     sourcesHealth: analysis.connections.map((connection) =>

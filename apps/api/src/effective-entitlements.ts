@@ -31,6 +31,7 @@ import {
   improveWithCloudRu,
   type CloudRuFoundationModelsConfig,
 } from './gigachat'
+import { registerPaymentCheckRoutes } from './payment-check'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 import { requireProductAccess } from './product-access'
 import {
@@ -142,6 +143,7 @@ export function registerEffectiveEntitlementRoutes(
     checkout: deps.checkout ?? null,
     now,
   })
+  registerPaymentCheckRoutes(app, { auth: deps.auth, store: deps.store, now })
 
   const requireWorkspaceRead = async (c: Context<Env>) => {
     const { userId, sessionId } = await deps.auth.resolveAccess(

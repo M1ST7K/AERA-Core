@@ -16,6 +16,7 @@ import {
   type CanonicalRecord,
   type Connection,
   type CrossConnectionLinkRule,
+  type PaymentDecision,
   type AnalyticsAnnotation,
   type AnalyticsView,
   type DashboardLayout,
@@ -267,6 +268,12 @@ export interface WorkspaceRepository extends PlatformRepository {
   listLinkRules(): Promise<CrossConnectionLinkRule[]>
   saveLinkRule(rule: CrossConnectionLinkRule): Promise<void>
 
+  /** People's answers on the payment check; one per payment, replaced on a new answer. */
+  listPaymentDecisions(): Promise<PaymentDecision[]>
+  savePaymentDecision(decision: PaymentDecision): Promise<void>
+  /** Returns false when the payment had no decision. */
+  deletePaymentDecision(paymentId: string): Promise<boolean>
+
   hasRawEnvelope(deduplicationKey: string): Promise<boolean>
   saveRawEnvelope(envelope: RawIngestionEnvelope): Promise<void>
   listDeadLetters(): Promise<RawIngestionEnvelope[]>
@@ -364,6 +371,7 @@ type WorkspaceData = {
   mappings: Map<string, MappingProfile[]>
   authority: SourceAuthorityPolicy | undefined
   linkRules: Map<string, CrossConnectionLinkRule>
+  paymentDecisions: Map<string, PaymentDecision>
   raw: Map<string, RawIngestionEnvelope>
   records: Map<string, CanonicalRecord>
   issues: Map<string, DataQualityIssue>
@@ -423,6 +431,7 @@ export class MemoryTenantStore implements TenantStore {
       mappings: new Map(),
       authority: undefined,
       linkRules: new Map(),
+      paymentDecisions: new Map(),
       raw: new Map(),
       records: new Map(),
       issues: new Map(),
@@ -660,6 +669,13 @@ export class MemoryTenantStore implements TenantStore {
         if (rule.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
         d.linkRules.set(rule.id, clone(rule))
       },
+
+      listPaymentDecisions: async () => [...d.paymentDecisions.values()].map(clone),
+      savePaymentDecision: async (decision) => {
+        if (decision.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        d.paymentDecisions.set(decision.paymentId, clone(decision))
+      },
+      deletePaymentDecision: async (paymentId) => d.paymentDecisions.delete(paymentId),
 
       hasRawEnvelope: async (key) => d.raw.has(key),
       saveRawEnvelope: async (envelope) => {

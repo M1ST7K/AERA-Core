@@ -101,3 +101,22 @@ export type CrossConnectionLinkRule = {
   toProviderEntityType: string
   method: 'exact_external_id' | 'verified_form_mapping' | 'manual_resolution'
 }
+
+/**
+ * A person's answer to "whose payment is this?" on the payment check. It overrides automatic
+ * matching for that one payment: `linked` ties it to an outcome, `confirmed` accepts the
+ * automatic match as reviewed, and `not_customer` (own transfer, loan, refund from a supplier)
+ * takes it out of paid revenue and out of the check.
+ */
+export const PAYMENT_DECISION_KINDS = ['confirmed', 'linked', 'not_customer'] as const
+export type PaymentDecisionKind = (typeof PAYMENT_DECISION_KINDS)[number]
+
+export type PaymentDecision = {
+  workspaceId: string
+  paymentId: string
+  kind: PaymentDecisionKind
+  /** An outcome-bearing record of the chosen outcome; only for `linked`. */
+  outcomeRecordId: string | null
+  decidedBy: string
+  decidedAt: string
+}

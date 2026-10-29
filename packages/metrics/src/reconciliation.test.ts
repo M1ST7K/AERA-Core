@@ -47,6 +47,8 @@ describe('payment reconciliation projection', () => {
       clusterOfRecord: new Map(),
       leadSessionLinks: new Map(),
       unmatchedPaymentIds: [unmatched.id],
+      excludedPaymentIds: [],
+      paymentDecisions: new Map(),
       links: [],
     } as IdentityGraph
     const resolution = {

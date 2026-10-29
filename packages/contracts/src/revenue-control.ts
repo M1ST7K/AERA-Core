@@ -164,6 +164,8 @@ export type RevenueControlProjectionDto = {
     partial: number
     unmatched: number
     ambiguous: number
+    /** Payments a person marked as not from a customer; left out of items and paid revenue. */
+    excluded: number
     items: Array<{
       paymentId: string
       outcomeId: string | null
@@ -171,6 +173,8 @@ export type RevenueControlProjectionDto = {
       paymentMinor: number | null
       expectedMinor: number | null
       refund: boolean
+      /** A person's answer on the payment check; null until someone looked at it. */
+      decision: 'confirmed' | 'linked' | null
     }>
   }
   sourcesHealth: Array<{
@@ -239,4 +243,57 @@ export function revenueControlCheckoutDto(input: {
     provider: input.provider,
     ready: supported && input.providerReady,
   }
+}
+
+/** One outcome a payment can belong to, as the payment check shows it. */
+export type PaymentCheckOutcomeDto = {
+  outcomeId: string
+  title: string | null
+  client: string | null
+  expectedMinor: number | null
+  /** Already paid on this outcome, without this payment; null when a prior amount is unknown. */
+  paidMinor: number | null
+}
+
+export type PaymentCheckReason = 'amount_equal' | 'same_client'
+
+/** A payment AERA could not settle on its own and asks a person about. */
+export type PaymentCheckItemDto = {
+  paymentId: string
+  status: 'partial' | 'unmatched' | 'ambiguous'
+  amountMinor: number | null
+  refund: boolean
+  occurredAt: string
+  payer: string | null
+  label: string | null
+  /** The outcome AERA thinks it is: the current link, or the only close candidate. */
+  suggestion: PaymentCheckOutcomeDto | null
+  reasons: PaymentCheckReason[]
+  /** Other outcomes to pick from, closest amount first (at most 20). */
+  candidates: PaymentCheckOutcomeDto[]
+}
+
+export type PaymentCheckDecisionDto = {
+  paymentId: string
+  kind: 'confirmed' | 'linked' | 'not_customer'
+  outcomeId: string | null
+  amountMinor: number | null
+  decidedBy: string
+  decidedAt: string
+}
+
+export type PaymentCheckDto = {
+  currency: string
+  /** Open questions, oldest payment first. */
+  open: PaymentCheckItemDto[]
+  openMinor: number | null
+  checked: number
+  /** Latest answers, newest first (at most 50), so a person can review or undo them. */
+  decisions: PaymentCheckDecisionDto[]
+}
+
+export type PaymentCheckDecisionRequestDto = {
+  kind: 'confirmed' | 'linked' | 'not_customer'
+  /** Required for `linked`. */
+  outcomeId?: string
 }
