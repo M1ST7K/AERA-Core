@@ -251,8 +251,8 @@ export type PaymentCheckOutcomeDto = {
   title: string | null
   client: string | null
   expectedMinor: number | null
-  /** Already paid on this outcome, without this payment. */
-  paidMinor: number
+  /** Already paid on this outcome, without this payment; null when a prior amount is unknown. */
+  paidMinor: number | null
 }
 
 export type PaymentCheckReason = 'amount_equal' | 'same_client'

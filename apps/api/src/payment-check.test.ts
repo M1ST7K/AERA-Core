@@ -95,6 +95,10 @@ describe('payment check', () => {
     expect((await decide(id, { kind: 'not_customer', outcomeId: 'x' })).status).toBe(400)
     expect((await decide(id, { kind: 'linked', outcomeId: 'oc_missing' })).status).toBe(404)
     expect((await decide('missing', { kind: 'not_customer' })).status).toBe(404)
+    const linked = open.find((candidate) => candidate.candidates.length > 0)!
+    await decide(linked.paymentId, { kind: 'linked', outcomeId: linked.candidates[0]!.outcomeId })
+    // A manual link is not an automatic match; confirming it would silently drop the link.
+    expect((await decide(linked.paymentId, { kind: 'confirmed' })).status).toBe(400)
     expect((await call('/payment-check', {}, null)).status).toBe(401)
   })
 })

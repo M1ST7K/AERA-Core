@@ -34,6 +34,15 @@ const CLOSED_STATES = new Set(['lost', 'cancelled'])
 
 type Outcome = Resolution['outcomes'][number]
 
+function total(payments: Outcome['payments']): number | null {
+  let sum = 0
+  for (const payment of payments) {
+    if (payment.amountBase === null) return null
+    sum += payment.amountBase
+  }
+  return sum
+}
+
 /**
  * The payment check: every payment AERA could not settle on its own (no outcome, an amount that
  * differs from the outcome, or an ambiguous outcome), one question each, with the outcome AERA
@@ -48,7 +57,6 @@ export function projectPaymentCheck(
   const graph = analysis.input.graph
   const resolution = analysis.current.resolution
   const reconciliation = analysis.current.reconciliation
-  const paidSources = new Set(analysis.policy.order.paid_revenue)
   const outcomes = new Map(resolution.outcomes.map((outcome) => [outcome.cluster.id, outcome]))
   const byRef = new Map<string, CanonicalRecord>()
   for (const record of graph.records.values())
@@ -75,22 +83,27 @@ export function projectPaymentCheck(
       title: titled?.attributes.displayLabel ?? null,
       client: customer?.attributes.displayLabel ?? null,
       expectedMinor: outcome.expectedValueBase,
-      paidMinor: outcome.payments
-        .filter((payment) => payment.record.id !== paymentId)
-        .reduce((sum, payment) => sum + (payment.amountBase ?? 0), 0),
+      paidMinor: total(outcome.payments.filter((payment) => payment.record.id !== paymentId)),
     }
   }
+  // Unknown stays unknown: one prior payment without an amount makes the balance unknown too.
   const remaining = (outcome: PaymentCheckOutcomeDto) =>
-    outcome.expectedMinor === null ? null : outcome.expectedMinor - outcome.paidMinor
+    outcome.expectedMinor === null || outcome.paidMinor === null
+      ? null
+      : outcome.expectedMinor - outcome.paidMinor
+  // Payments that count as paid after source precedence; a suppressed duplicate is not asked about.
+  const counted = new Set(
+    [...resolution.payments, ...resolution.refunds].map((payment) => payment.record.id),
+  )
 
   const open: PaymentCheckItemDto[] = []
   for (const item of reconciliation.items) {
     if (item.status === 'matched' || item.decision !== null) continue
     const payment = graph.records.get(item.paymentId)
-    // Only money that counts as paid is worth a question: a pending payment or one from a
-    // source that is not the paid-revenue authority changes no number on any screen.
-    if (!payment || payment.attributes.confirmed !== true || !paidSources.has(payment.connectionId))
-      continue
+    // Only money that counts as paid is worth a question: a pending payment, one from a source
+    // that is not the paid-revenue authority, or a duplicate another source already counts
+    // changes no number on any screen.
+    if (!payment || !counted.has(payment.id)) continue
     const amountMinor = amountOf(payment)
     // Another currency without a rate is not counted as paid either; matching cannot fix that.
     if (amountMinor === null) continue
@@ -98,11 +111,11 @@ export function projectPaymentCheck(
     const choices = resolution.outcomes
       .filter((outcome) => !CLOSED_STATES.has(outcome.state))
       .map((outcome) => describe(outcome, payment.id))
-    const exact =
-      amountMinor === null ? [] : choices.filter((choice) => remaining(choice) === amountMinor)
+    // A refund is not an outstanding balance, so amounts suggest nothing for it.
+    const exact = item.refund ? [] : choices.filter((choice) => remaining(choice) === amountMinor)
     const suggestion = linked ? describe(linked, payment.id) : exact.length === 1 ? exact[0]! : null
     const reasons: PaymentCheckReason[] = []
-    if (suggestion && amountMinor !== null && remaining(suggestion) === amountMinor)
+    if (suggestion && !item.refund && remaining(suggestion) === amountMinor)
       reasons.push('amount_equal')
     const payer = customerOf(payment)
     if (
@@ -113,9 +126,7 @@ export function projectPaymentCheck(
       reasons.push('same_client')
     const distance = (choice: PaymentCheckOutcomeDto) => {
       const left = remaining(choice)
-      return left === null || amountMinor === null
-        ? Number.POSITIVE_INFINITY
-        : Math.abs(left - amountMinor)
+      return left === null || item.refund ? Number.POSITIVE_INFINITY : Math.abs(left - amountMinor)
     }
     open.push({
       paymentId: payment.id,
@@ -236,7 +247,12 @@ export function registerPaymentCheckRoutes(app: Hono<Env>, deps: PaymentCheckRou
       outcomeRecordId = cluster.members[0]!.id
     }
     // Confirming means "the automatic match is right"; a payment with no match has nothing to confirm.
-    if (kind === 'confirmed' && !graph.clusterOfRecord.has(paymentId))
+    // A manual link is not an automatic match: undo it before confirming what AERA found.
+    if (
+      kind === 'confirmed' &&
+      (!graph.clusterOfRecord.has(paymentId) ||
+        graph.paymentDecisions.get(paymentId)?.kind === 'linked')
+    )
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
 
     const decision: PaymentDecision = {
