@@ -139,12 +139,20 @@ export class DrizzleMaxStore implements MaxStore {
   }
 
   async getAccount(maxUserId: string): Promise<MaxAccount | null> {
-    const [row] = await this.db.select().from(maxAccounts).where(eq(maxAccounts.maxUserId, maxUserId)).limit(1)
+    const [row] = await this.db
+      .select()
+      .from(maxAccounts)
+      .where(eq(maxAccounts.maxUserId, maxUserId))
+      .limit(1)
     return row ? (row as MaxAccount) : null
   }
 
   async getAccountByUserId(userId: string): Promise<MaxAccount | null> {
-    const [row] = await this.db.select().from(maxAccounts).where(eq(maxAccounts.userId, userId)).limit(1)
+    const [row] = await this.db
+      .select()
+      .from(maxAccounts)
+      .where(eq(maxAccounts.userId, userId))
+      .limit(1)
     return row ? (row as MaxAccount) : null
   }
 
@@ -188,6 +196,9 @@ export class DrizzleMaxStore implements MaxStore {
     patch: Partial<Pick<MaxAccount, 'lastAlertFingerprint' | 'lastDigestDate'>>,
     at: string,
   ): Promise<void> {
-    await this.db.update(maxAccounts).set({ ...patch, lastSeenAt: at }).where(eq(maxAccounts.maxUserId, maxUserId))
+    await this.db
+      .update(maxAccounts)
+      .set({ ...patch, lastSeenAt: at })
+      .where(eq(maxAccounts.maxUserId, maxUserId))
   }
 }

@@ -158,18 +158,19 @@ describe('Bitrix24 deal stages', () => {
     expect(state('deals', '1')).toBe('completed')
     expect(state('deals', '2')).toBe('lost')
     expect(state('deals', '3')).toBe('created')
-    expect(statusOf('deals', '4')).toBe('WON')
+    // The native stage keeps its funnel prefix (funnel analytics needs it); the mapping reads it.
+    expect(statusOf('deals', '4')).toBe('C1:WON')
     expect(state('deals', '4')).toBe('completed')
-    expect(statusOf('deals', '5')).toBe('LOSE')
+    expect(statusOf('deals', '5')).toBe('C12:LOSE')
     expect(state('deals', '5')).toBe('lost')
-    expect(statusOf('deals', '6')).toBe('NEW')
+    expect(statusOf('deals', '6')).toBe('C3:NEW')
     expect(state('deals', '6')).toBe('created')
   })
 
   it('keeps an unknown custom stage unknown: never won or lost', async () => {
     const { statusOf } = await syncAll(classic)
-    expect(statusOf('deals', '7')).toBe('UC_K4Z1QX')
-    expect(resolveStatus(mapping, 'opportunity', 'UC_K4Z1QX').state).toBe('unknown')
+    expect(statusOf('deals', '7')).toBe('C3:UC_K4Z1QX')
+    expect(resolveStatus(mapping, 'opportunity', 'C3:UC_K4Z1QX').state).toBe('unknown')
     expect(statusOf('deals', '8')).toBe('PREPARATION')
     expect(resolveStatus(mapping, 'opportunity', 'PREPARATION').state).toBe('unknown')
   })
@@ -184,7 +185,7 @@ describe('Bitrix24 deal stages', () => {
     expect(resolveStatus(mapping, 'lead', 'IN_PROCESS').state).toBe('unknown')
   })
 
-  it('only strips the documented prefix form', () => {
+  it('only reads the documented prefix form as a known stage', () => {
     const preview = validateMapping(compiled.config, compiled.fieldMaps, compiled.statusMaps, {
       deals: [
         deal('1', 'C1:WON'),
@@ -196,11 +197,12 @@ describe('Bitrix24 deal stages', () => {
       leads: [],
       contacts: [],
     })
+    // Statuses stay provider-native; only `C<N>:<STATUS>` resolves through the mapping.
     expect(preview.statuses.opportunity).toEqual([
       'C0:WON',
+      'C1:WON',
       'C1:WON:EXTRA',
       'C:WON',
-      'WON',
       'X1:WON',
     ])
     const states = preview.preview.map((row) => [row.externalId, row.state])

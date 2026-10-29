@@ -142,7 +142,10 @@ export function parseAndVerifyCloudPaymentsNotification(input: {
   }
 }
 
-function parseOrder(value: unknown, expected: { invoiceId: string; accountId: string }): CloudPaymentsOrder {
+function parseOrder(
+  value: unknown,
+  expected: { invoiceId: string; accountId: string },
+): CloudPaymentsOrder {
   const root = asRecord(value)
   if (root['Success'] !== true) {
     throw new Error(
@@ -182,7 +185,8 @@ function parseTransaction(value: unknown, expectedInvoiceId: string): CloudPayme
   const providerStatus = requiredString(model, 'Status')
   const state = normalizeCloudPaymentsStatus(providerStatus)
   const paidAtRaw = model['ConfirmDateIso'] ?? model['AuthDateIso'] ?? null
-  const paidAt = typeof paidAtRaw === 'string' && paidAtRaw.length > 0 ? new Date(paidAtRaw).toISOString() : null
+  const paidAt =
+    typeof paidAtRaw === 'string' && paidAtRaw.length > 0 ? new Date(paidAtRaw).toISOString() : null
   return {
     transactionId: requiredString(model, 'TransactionId'),
     invoiceId,
@@ -221,8 +225,10 @@ export class CloudPaymentsClient {
     description: string
     idempotencyKey: string
   }): Promise<CloudPaymentsOrder> {
-    if (!input.invoiceId || input.invoiceId.length > 50) throw new Error('Invalid CloudPayments InvoiceId')
-    if (!input.accountId || input.accountId.length > 255) throw new Error('Invalid CloudPayments AccountId')
+    if (!input.invoiceId || input.invoiceId.length > 50)
+      throw new Error('Invalid CloudPayments InvoiceId')
+    if (!input.accountId || input.accountId.length > 255)
+      throw new Error('Invalid CloudPayments AccountId')
     if (!input.description || input.description.length > 255)
       throw new Error('CloudPayments description must be 1-255 characters')
     if (!input.idempotencyKey || input.idempotencyKey.length > 128)
@@ -279,7 +285,8 @@ export class CloudPaymentsClient {
     })
     const payload: unknown = await response.json().catch(() => null)
     if (!response.ok) {
-      const object = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+      const object =
+        payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
       throw new CloudPaymentsApiError(
         response.status,
         typeof object['Message'] === 'string' ? object['Message'] : 'CloudPayments request failed',

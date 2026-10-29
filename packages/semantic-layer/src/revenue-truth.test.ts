@@ -23,10 +23,7 @@ function metric(
   }
 }
 
-function analysis(input: {
-  revenue: MetricResult
-  coverage?: MetricResult
-}): Analysis {
+function analysis(input: { revenue: MetricResult; coverage?: MetricResult }): Analysis {
   return {
     metrics: {
       verified_paid_revenue: input.revenue,

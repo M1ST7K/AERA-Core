@@ -20,7 +20,10 @@ type SalesMailOptions = {
   acceptanceId?: () => string
 }
 
-function authorisedSender(requested: string, configured: string): {
+function authorisedSender(
+  requested: string,
+  configured: string,
+): {
   requested: string
   configured: string
 } {
@@ -32,12 +35,7 @@ function authorisedSender(requested: string, configured: string): {
   return { requested: requestedMailbox, configured: configuredMailbox }
 }
 
-function smtpMessage(input: {
-  from: string
-  to: string
-  subject: string
-  text: string
-}): string {
+function smtpMessage(input: { from: string; to: string; subject: string; text: string }): string {
   const from = headerValue(input.from, 'from')
   const recipient = mailbox(input.to, 'recipient')
   const subject = headerValue(input.subject, 'subject')

@@ -84,11 +84,18 @@ export function withGoogleAnalyticsInsights(preset: Preset): Preset {
     build: (values) => {
       const base = api.build(values)
       const resources = base.resources.map((resource) => {
-        if (resource['key'] !== 'purchases' || !resource['body'] || typeof resource['body'] !== 'object')
+        if (
+          resource['key'] !== 'purchases' ||
+          !resource['body'] ||
+          typeof resource['body'] !== 'object'
+        )
           return resource
         return {
           ...resource,
-          body: { ...(resource['body'] as Record<string, unknown>), currencyCode: values['currency'] },
+          body: {
+            ...(resource['body'] as Record<string, unknown>),
+            currencyCode: values['currency'],
+          },
         }
       })
       return {

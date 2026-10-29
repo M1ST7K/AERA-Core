@@ -83,6 +83,7 @@ export function emptyAnalyticsViewState(periodDays: 7 | 14 | 30 | 90 = 30): Anal
 }
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/
+// eslint-disable-next-line no-control-regex
 const NAME = /^[^\u0000-\u001f]{1,80}$/
 
 export function parseExplorerModules(value: unknown): ExplorerModuleOrder[] | null {
@@ -121,6 +122,7 @@ export function parseAnalyticsViewState(value: unknown): AnalyticsViewState | nu
       typeof field !== 'string' ||
       field.length < 1 ||
       field.length > 120 ||
+      // eslint-disable-next-line no-control-regex
       /[\u0000-\u001f]/.test(field)
     )
       return undefined

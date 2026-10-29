@@ -169,11 +169,9 @@ describe('provider stage identity', () => {
       ],
     })
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors))
-    const record = extractRecord(
-      { ID: '42', STAGE_ID: 'C12:WON' },
-      parsed.value.resources[0]!,
-      { status: { path: 'STAGE_ID' } },
-    )
+    const record = extractRecord({ ID: '42', STAGE_ID: 'C12:WON' }, parsed.value.resources[0]!, {
+      status: { path: 'STAGE_ID' },
+    })
     expect(record.payload['status']).toBe('C12:WON')
   })
 })

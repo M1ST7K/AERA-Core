@@ -107,12 +107,7 @@ describe('report schedule', () => {
 
   it('builds daily analysis windows by local calendar day across spring DST', () => {
     const schedule = daily('09:00', 'Europe/Berlin')
-    const window = reportAnalysisWindow(
-      schedule,
-      new Date('2026-03-30T07:00:00.000Z'),
-      null,
-      90,
-    )
+    const window = reportAnalysisWindow(schedule, new Date('2026-03-30T07:00:00.000Z'), null, 90)
     expect(window).toEqual({
       period: {
         from: '2026-03-29T07:00:00.000Z',
@@ -123,7 +118,9 @@ describe('report schedule', () => {
         to: '2026-03-29T07:00:00.000Z',
       },
     })
-    expect(Date.parse(window.comparison.to) - Date.parse(window.comparison.from)).toBe(23 * 60 * 60_000)
+    expect(Date.parse(window.comparison.to) - Date.parse(window.comparison.from)).toBe(
+      23 * 60 * 60_000,
+    )
   })
 
   it('uses adjacent monthly schedule slots instead of a hard-coded 30 days', () => {
@@ -132,9 +129,7 @@ describe('report schedule', () => {
       frequency: 'monthly',
       dayOfMonth: 31,
     }
-    expect(
-      reportAnalysisWindow(schedule, new Date('2027-03-31T10:00:00.000Z'), null, 90),
-    ).toEqual({
+    expect(reportAnalysisWindow(schedule, new Date('2027-03-31T10:00:00.000Z'), null, 90)).toEqual({
       period: {
         from: '2027-02-28T10:00:00.000Z',
         to: '2027-03-31T10:00:00.000Z',
@@ -164,9 +159,7 @@ describe('report schedule', () => {
       frequency: 'weekly',
       weekday: 1,
     }
-    expect(
-      reportAnalysisWindow(weekly, new Date('2026-11-02T09:00:00.000Z'), null, 3),
-    ).toEqual({
+    expect(reportAnalysisWindow(weekly, new Date('2026-11-02T09:00:00.000Z'), null, 3)).toEqual({
       period: {
         from: '2026-10-30T09:00:00.000Z',
         to: '2026-11-02T09:00:00.000Z',

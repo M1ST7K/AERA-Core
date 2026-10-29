@@ -213,7 +213,11 @@ describe('crmFunnelWorkspace', () => {
     }
     const connection: Connection = { ...conn('crm', crm), providerKey: 'bitrix24', category: 'crm' }
     const record = funnelRecord(99, false)
-    record.attributes.funnelStage = { pipelineId: '12', stageId: 'NEW', observedAt: '2026-10-01T10:00:00.000Z' }
+    record.attributes.funnelStage = {
+      pipelineId: '12',
+      stageId: 'NEW',
+      observedAt: '2026-10-01T10:00:00.000Z',
+    }
     record.attributes.stageHistory = [{ ...record.attributes.funnelStage, evidence: 'observed' }]
     delete record.attributes.utm
     const repo = {

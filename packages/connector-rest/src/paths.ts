@@ -13,7 +13,7 @@ export function parsePath(path: string): PathSegment[] | null {
   if (path.length === 0 || path.length > 256) return null
   const segments: PathSegment[] = []
   for (const part of path.split('.')) {
-    const match = /^([^\[\]]+)((?:\[\d{1,4}\])*)$/.exec(part)
+    const match = /^([^[\]]+)((?:\[\d{1,4}\])*)$/.exec(part)
     if (!match || !SEGMENT.test(match[1]!) || FORBIDDEN.has(match[1]!)) return null
     segments.push(match[1]!)
     for (const index of match[2]!.matchAll(/\[(\d{1,4})\]/g)) segments.push(Number(index[1]))

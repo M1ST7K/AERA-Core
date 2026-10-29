@@ -110,9 +110,9 @@ describe('access policy store parity', () => {
   it('refuses at the schema level a member row or assignment pointing into another workspace', async () => {
     const store = both.find(([name]) => name === 'postgres')![1]
     expect(await store.forWorkspace('ws_b').saveTeam(team('team_b', 'ws_b', 'B', []))).toBe('ok')
-    expect(await store.forWorkspace('ws_b').saveRecordPermissionSet(set('pset_b', 'ws_b', 'B'))).toBe(
-      'ok',
-    )
+    expect(
+      await store.forWorkspace('ws_b').saveRecordPermissionSet(set('pset_b', 'ws_b', 'B')),
+    ).toBe('ok')
     await expect(
       pgDb!
         .insert(a.accessTeamMembers)

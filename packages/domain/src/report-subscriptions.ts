@@ -131,7 +131,13 @@ function formatter(timeZone: string): Intl.DateTimeFormat {
   if (!f) {
     f = new Intl.DateTimeFormat('en-US', {
       timeZone,
-      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
     })
     formatters.set(timeZone, f)
   }
@@ -141,7 +147,14 @@ function formatter(timeZone: string): Intl.DateTimeFormat {
 export function zonedLocalParts(at: number, timeZone: string): LocalParts & { second: number } {
   const parts = formatter(timeZone).formatToParts(new Date(at))
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? NaN)
-  return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute'), second: get('second') }
+  return {
+    year: get('year'),
+    month: get('month'),
+    day: get('day'),
+    hour: get('hour'),
+    minute: get('minute'),
+    second: get('second'),
+  }
 }
 
 function offsetAt(at: number, timeZone: string): number {
@@ -180,7 +193,9 @@ export function nextReportSlot(schedule: ReportSchedule, after: Date): Date {
   const start = zonedLocalParts(after.getTime(), schedule.timezone)
   const cursor = new Date(Date.UTC(start.year, start.month - 1, start.day))
   for (let i = 0; i < 64; i += 1) {
-    const year = cursor.getUTCFullYear(), month = cursor.getUTCMonth() + 1, day = cursor.getUTCDate()
+    const year = cursor.getUTCFullYear(),
+      month = cursor.getUTCMonth() + 1,
+      day = cursor.getUTCDate()
     if (scheduledOn(schedule, year, month, day)) {
       const slot = zonedTimeToUtc({ year, month, day, hour, minute }, schedule.timezone)
       if (slot > after.getTime()) return new Date(slot)
@@ -195,7 +210,9 @@ export function previousReportSlot(schedule: ReportSchedule, before: Date): Date
   const start = zonedLocalParts(before.getTime(), schedule.timezone)
   const cursor = new Date(Date.UTC(start.year, start.month - 1, start.day))
   for (let i = 0; i < 64; i += 1) {
-    const year = cursor.getUTCFullYear(), month = cursor.getUTCMonth() + 1, day = cursor.getUTCDate()
+    const year = cursor.getUTCFullYear(),
+      month = cursor.getUTCMonth() + 1,
+      day = cursor.getUTCDate()
     if (scheduledOn(schedule, year, month, day)) {
       const slot = zonedTimeToUtc({ year, month, day, hour, minute }, schedule.timezone)
       if (slot < before.getTime()) return new Date(slot)
@@ -208,28 +225,54 @@ export function previousReportSlot(schedule: ReportSchedule, before: Date): Date
 export function shiftReportLocalDays(at: Date, timeZone: string, days: number): Date {
   const local = zonedLocalParts(at.getTime(), timeZone)
   const cursor = new Date(Date.UTC(local.year, local.month - 1, local.day + days))
-  return new Date(zonedTimeToUtc({ year: cursor.getUTCFullYear(), month: cursor.getUTCMonth()+1, day: cursor.getUTCDate(), hour: local.hour, minute: local.minute }, timeZone))
+  return new Date(
+    zonedTimeToUtc(
+      {
+        year: cursor.getUTCFullYear(),
+        month: cursor.getUTCMonth() + 1,
+        day: cursor.getUTCDate(),
+        hour: local.hour,
+        minute: local.minute,
+      },
+      timeZone,
+    ),
+  )
 }
 function localDayOrdinal(at: Date, timeZone: string): number {
   const local = zonedLocalParts(at.getTime(), timeZone)
   return Math.floor(Date.UTC(local.year, local.month - 1, local.day) / 86_400_000)
 }
-export type ReportAnalysisWindow = { period: { from: string; to: string }; comparison: { from: string; to: string } }
+export type ReportAnalysisWindow = {
+  period: { from: string; to: string }
+  comparison: { from: string; to: string }
+}
 
-export function reportAnalysisWindow(schedule: ReportSchedule, slot: Date, explicitPeriodDays: number | null, historyDays: number): ReportAnalysisWindow {
+export function reportAnalysisWindow(
+  schedule: ReportSchedule,
+  slot: Date,
+  explicitPeriodDays: number | null,
+  historyDays: number,
+): ReportAnalysisWindow {
   const allowedDays = Math.max(1, Math.floor(historyDays))
   const fixedLocalDays = (days: number): ReportAnalysisWindow => {
     const count = Math.max(1, Math.min(Math.floor(days), allowedDays))
     const from = shiftReportLocalDays(slot, schedule.timezone, -count)
     const comparisonFrom = shiftReportLocalDays(from, schedule.timezone, -count)
-    return { period: { from: from.toISOString(), to: slot.toISOString() }, comparison: { from: comparisonFrom.toISOString(), to: from.toISOString() } }
+    return {
+      period: { from: from.toISOString(), to: slot.toISOString() },
+      comparison: { from: comparisonFrom.toISOString(), to: from.toISOString() },
+    }
   }
   if (explicitPeriodDays !== null) return fixedLocalDays(explicitPeriodDays)
   const from = previousReportSlot(schedule, slot)
-  const scheduledDays = localDayOrdinal(slot, schedule.timezone) - localDayOrdinal(from, schedule.timezone)
+  const scheduledDays =
+    localDayOrdinal(slot, schedule.timezone) - localDayOrdinal(from, schedule.timezone)
   if (scheduledDays > allowedDays) return fixedLocalDays(allowedDays)
   const comparisonFrom = previousReportSlot(schedule, from)
-  return { period: { from: from.toISOString(), to: slot.toISOString() }, comparison: { from: comparisonFrom.toISOString(), to: from.toISOString() } }
+  return {
+    period: { from: from.toISOString(), to: slot.toISOString() },
+    comparison: { from: comparisonFrom.toISOString(), to: from.toISOString() },
+  }
 }
 
 export function latestDueSlot(schedule: ReportSchedule, from: Date, now: Date): Date {
@@ -257,35 +300,102 @@ export type ReportSubscriptionInput = {
 }
 
 const ID = /^[A-Za-z0-9_.:-]{1,120}$/
-function isRecord(value: unknown): value is Record<string, unknown> { return Boolean(value) && typeof value === 'object' && !Array.isArray(value) }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
 
-export function parseReportSubscriptionInput(value: unknown, base: ReportSubscriptionInput | null): { input: ReportSubscriptionInput } | { fields: Record<string, string> } {
+export function parseReportSubscriptionInput(
+  value: unknown,
+  base: ReportSubscriptionInput | null,
+): { input: ReportSubscriptionInput } | { fields: Record<string, string> } {
   const fields: Record<string, string> = {}
   if (!isRecord(value)) return { fields: { body: 'INVALID' } }
-  const allowed = new Set(['name','sliceType','sliceId','frequency','localTime','timezone','weekday','dayOfMonth','deliveryChannel','recipientUserId','enabled'])
+  const allowed = new Set([
+    'name',
+    'sliceType',
+    'sliceId',
+    'frequency',
+    'localTime',
+    'timezone',
+    'weekday',
+    'dayOfMonth',
+    'deliveryChannel',
+    'recipientUserId',
+    'enabled',
+  ])
   for (const key of Object.keys(value)) if (!allowed.has(key)) fields[key] = 'UNSUPPORTED'
-  const pick = <K extends keyof ReportSubscriptionInput>(key: K): unknown => key in value ? value[key] : base?.[key]
+  const pick = <K extends keyof ReportSubscriptionInput>(key: K): unknown =>
+    key in value ? value[key] : base?.[key]
   const name = pick('name')
-  if (typeof name !== 'string' || name.trim().length === 0 || name.length > REPORT_LIMITS.nameChars || [...name].some((char) => char.charCodeAt(0) < 0x20)) fields['name']='INVALID'
+  if (
+    typeof name !== 'string' ||
+    name.trim().length === 0 ||
+    name.length > REPORT_LIMITS.nameChars ||
+    [...name].some((char) => char.charCodeAt(0) < 0x20)
+  )
+    fields['name'] = 'INVALID'
   const sliceType = pick('sliceType')
-  if (typeof sliceType !== 'string' || !(REPORT_SLICE_TYPES as readonly string[]).includes(sliceType)) fields['sliceType']='INVALID'
-  const sliceId = pick('sliceId'); if (typeof sliceId !== 'string' || !ID.test(sliceId)) fields['sliceId']='INVALID'
-  const frequency = pick('frequency'); if (typeof frequency !== 'string' || !(REPORT_FREQUENCIES as readonly string[]).includes(frequency)) fields['frequency']='INVALID'
-  const localTime = pick('localTime'); if (typeof localTime !== 'string' || !HHMM.test(localTime)) fields['localTime']='INVALID'
-  const timezone = pick('timezone'); if (typeof timezone !== 'string' || !isTimeZone(timezone)) fields['timezone']='INVALID'
-  const rawWeekday=pick('weekday')??null, rawDay=pick('dayOfMonth')??null
-  const weekday=frequency==='weekly'?rawWeekday:null, dayOfMonth=frequency==='monthly'?rawDay:null
-  if (frequency==='weekly' && !(Number.isInteger(weekday)&&(weekday as number)>=1&&(weekday as number)<=7)) fields['weekday']='INVALID'
-  if (frequency==='monthly' && !(Number.isInteger(dayOfMonth)&&(dayOfMonth as number)>=1&&(dayOfMonth as number)<=31)) fields['dayOfMonth']='INVALID'
-  const deliveryChannel=pick('deliveryChannel')
-  if (typeof deliveryChannel!=='string' || !(REPORT_DELIVERY_CHANNELS as readonly string[]).includes(deliveryChannel)) fields['deliveryChannel']='UNSUPPORTED'
-  const recipientUserId=pick('recipientUserId'); if (typeof recipientUserId!=='string'||!ID.test(recipientUserId)) fields['recipientUserId']='INVALID'
-  const enabled=pick('enabled')??true; if (typeof enabled!=='boolean') fields['enabled']='INVALID'
-  if (Object.keys(fields).length>0) return {fields}
-  return {input:{name:(name as string).trim(),sliceType:sliceType as ReportSliceType,sliceId:sliceId as string,frequency:frequency as ReportFrequency,localTime:localTime as string,timezone:timezone as string,weekday:weekday as number|null,dayOfMonth:dayOfMonth as number|null,deliveryChannel:deliveryChannel as ReportDeliveryChannel,recipientUserId:recipientUserId as string,enabled:enabled as boolean}}
+  if (
+    typeof sliceType !== 'string' ||
+    !(REPORT_SLICE_TYPES as readonly string[]).includes(sliceType)
+  )
+    fields['sliceType'] = 'INVALID'
+  const sliceId = pick('sliceId')
+  if (typeof sliceId !== 'string' || !ID.test(sliceId)) fields['sliceId'] = 'INVALID'
+  const frequency = pick('frequency')
+  if (
+    typeof frequency !== 'string' ||
+    !(REPORT_FREQUENCIES as readonly string[]).includes(frequency)
+  )
+    fields['frequency'] = 'INVALID'
+  const localTime = pick('localTime')
+  if (typeof localTime !== 'string' || !HHMM.test(localTime)) fields['localTime'] = 'INVALID'
+  const timezone = pick('timezone')
+  if (typeof timezone !== 'string' || !isTimeZone(timezone)) fields['timezone'] = 'INVALID'
+  const rawWeekday = pick('weekday') ?? null,
+    rawDay = pick('dayOfMonth') ?? null
+  const weekday = frequency === 'weekly' ? rawWeekday : null,
+    dayOfMonth = frequency === 'monthly' ? rawDay : null
+  if (
+    frequency === 'weekly' &&
+    !(Number.isInteger(weekday) && (weekday as number) >= 1 && (weekday as number) <= 7)
+  )
+    fields['weekday'] = 'INVALID'
+  if (
+    frequency === 'monthly' &&
+    !(Number.isInteger(dayOfMonth) && (dayOfMonth as number) >= 1 && (dayOfMonth as number) <= 31)
+  )
+    fields['dayOfMonth'] = 'INVALID'
+  const deliveryChannel = pick('deliveryChannel')
+  if (
+    typeof deliveryChannel !== 'string' ||
+    !(REPORT_DELIVERY_CHANNELS as readonly string[]).includes(deliveryChannel)
+  )
+    fields['deliveryChannel'] = 'UNSUPPORTED'
+  const recipientUserId = pick('recipientUserId')
+  if (typeof recipientUserId !== 'string' || !ID.test(recipientUserId))
+    fields['recipientUserId'] = 'INVALID'
+  const enabled = pick('enabled') ?? true
+  if (typeof enabled !== 'boolean') fields['enabled'] = 'INVALID'
+  if (Object.keys(fields).length > 0) return { fields }
+  return {
+    input: {
+      name: (name as string).trim(),
+      sliceType: sliceType as ReportSliceType,
+      sliceId: sliceId as string,
+      frequency: frequency as ReportFrequency,
+      localTime: localTime as string,
+      timezone: timezone as string,
+      weekday: weekday as number | null,
+      dayOfMonth: dayOfMonth as number | null,
+      deliveryChannel: deliveryChannel as ReportDeliveryChannel,
+      recipientUserId: recipientUserId as string,
+      enabled: enabled as boolean,
+    },
+  }
 }
 
 export function reportRetryDelayMs(attempts: number): number {
-  const minutes=[1,5,15,60][Math.min(Math.max(attempts,1),4)-1]!
-  return minutes*60_000
+  const minutes = [1, 5, 15, 60][Math.min(Math.max(attempts, 1), 4) - 1]!
+  return minutes * 60_000
 }

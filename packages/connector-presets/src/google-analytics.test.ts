@@ -138,12 +138,15 @@ it('falls back to accounts.list before properties.list when account summaries ar
   const requests: SafeRequest[] = []
   const transport = async (request: SafeRequest) => {
     requests.push(request)
-    if (request.url.pathname === '/v1beta/accountSummaries') return response({ accountSummaries: [] })
+    if (request.url.pathname === '/v1beta/accountSummaries')
+      return response({ accountSummaries: [] })
     if (request.url.pathname === '/v1beta/accounts') {
       return response({ accounts: [{ name: 'accounts/42', displayName: 'Fallback account' }] })
     }
     if (request.url.pathname === '/v1beta/properties') {
-      return response({ properties: [{ name: 'properties/777', displayName: 'Fallback property' }] })
+      return response({
+        properties: [{ name: 'properties/777', displayName: 'Fallback property' }],
+      })
     }
     throw new Error(`unexpected request ${request.url}`)
   }

@@ -48,7 +48,7 @@ describe('provider next-link pagination', () => {
           key: 'opportunities',
           entityType: 'opportunity',
           path: '/api/data/v9.2/opportunities',
-          query: { '$select': 'opportunityid,name', '$filter': 'modifiedon ge {{since}}' },
+          query: { $select: 'opportunityid,name', $filter: 'modifiedon ge {{since}}' },
           responseRoot: 'value',
           pagination: { kind: 'next_url', nextUrlPath: '@odata.nextLink' },
           pageSize: 200,

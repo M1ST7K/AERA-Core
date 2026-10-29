@@ -19,12 +19,7 @@ export {
   providerNextUrl,
   createRestClient,
 } from './connector'
-export type {
-  RestTransport,
-  RestConnectorOptions,
-  RestOAuthContext,
-  PageResult,
-} from './connector'
+export type { RestTransport, RestConnectorOptions, RestOAuthContext, PageResult } from './connector'
 export { createRestConnector } from './analytics-connector'
 export * from './mapping'
 export * from './mapping-input'

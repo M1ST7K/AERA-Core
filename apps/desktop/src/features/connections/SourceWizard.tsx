@@ -409,6 +409,7 @@ export function SourceWizardPage() {
 
       {step === 'catalog' && (
         <PresetPicker
+          key={workspace.id}
           onActivated={(result) => {
             setActivated(result)
             setStep('progress')

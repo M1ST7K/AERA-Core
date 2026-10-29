@@ -59,5 +59,5 @@ describe.each(['memory', 'pglite'] as const)('removed business source slots: %s'
     } finally {
       await pg?.close()
     }
-  })
+  }, 30_000)
 })

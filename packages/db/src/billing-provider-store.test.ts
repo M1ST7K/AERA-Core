@@ -57,9 +57,7 @@ describe('provider-aware billing store', () => {
       at: now,
     })
 
-    expect(
-      await store.findPaymentByProviderId('YOOKASSA', 'shared-provider-id'),
-    ).toBeUndefined()
+    expect(await store.findPaymentByProviderId('YOOKASSA', 'shared-provider-id')).toBeUndefined()
     expect(
       await store.findPaymentByProviderId('CLOUDPAYMENTS', 'shared-provider-id'),
     ).toMatchObject({ provider: 'CLOUDPAYMENTS', currency: 'USD', amountMinor: 4_900 })

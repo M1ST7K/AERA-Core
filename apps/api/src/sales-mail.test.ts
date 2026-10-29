@@ -80,11 +80,12 @@ describe('Sales mail transport', () => {
     const accepted = createSalesMail(
       { provider: 'resend', apiKey: 'secret', from: 'sales@aera-platform.ru' },
       {
-        fetch: vi.fn(async () =>
-          new Response(JSON.stringify({ id: 'email_1' }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          }),
+        fetch: vi.fn(
+          async () =>
+            new Response(JSON.stringify({ id: 'email_1' }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }),
         ),
       },
     )
@@ -93,8 +94,9 @@ describe('Sales mail transport', () => {
     const missing = createSalesMail(
       { provider: 'resend', apiKey: 'secret', from: 'sales@aera-platform.ru' },
       {
-        fetch: vi.fn(async () =>
-          new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
+        fetch: vi.fn(
+          async () =>
+            new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
         ),
       },
     )

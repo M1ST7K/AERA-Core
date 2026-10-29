@@ -70,10 +70,12 @@ export function parseDimensionFilter(
   }
   const label = (value: string | null, field: string) => {
     if (value === null) return null
+    // eslint-disable-next-line no-control-regex
     if (value.length > 120 || /[\u0000-\u001f]/.test(value))
       throw new HttpError(400, 'INVALID_FILTER', 'errors.invalidFilter', { field })
     return value
   }
+  // eslint-disable-next-line no-control-regex
   if (channel && (channel.length > 120 || /[\u0000-\u001f]/.test(channel)))
     throw new HttpError(400, 'INVALID_FILTER', 'errors.invalidFilter', { field: 'channel' })
   if (funnelKey && !(FUNNEL as readonly string[]).includes(funnelKey))

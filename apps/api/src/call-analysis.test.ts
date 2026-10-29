@@ -1,18 +1,36 @@
 import { describe, expect, it } from 'vitest'
 import { CloudRuCallAi } from './call-analysis'
 
-function json(status: number, body: unknown) { return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }) }
-const row = { recording_bytes: new Uint8Array([1, 2, 3]), mime_type: 'audio/mpeg', file_name: 'call.mp3' }
+function json(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+const row = {
+  recording_bytes: new Uint8Array([1, 2, 3]),
+  mime_type: 'audio/mpeg',
+  file_name: 'call.mp3',
+}
 
 describe('CloudRuCallAi', () => {
   it('uses internal Whisper and keeps timestamped evidence source', async () => {
     let url = ''
     let auth = ''
     const ai = new CloudRuCallAi('secret', undefined, async (input, init) => {
-      url = String(input); auth = new Headers(init?.headers).get('authorization') ?? ''
-      return json(200, { text: 'Hello', language: 'en', segments: [{ start: 1.2, end: 2.4, text: 'Hello' }] })
+      url = String(input)
+      auth = new Headers(init?.headers).get('authorization') ?? ''
+      return json(200, {
+        text: 'Hello',
+        language: 'en',
+        segments: [{ start: 1.2, end: 2.4, text: 'Hello' }],
+      })
     })
-    await expect(ai.transcribe(row as never)).resolves.toEqual({ text: 'Hello', language: 'en', segments: [{ start: 1.2, end: 2.4, text: 'Hello' }] })
+    await expect(ai.transcribe(row as never)).resolves.toEqual({
+      text: 'Hello',
+      language: 'en',
+      segments: [{ start: 1.2, end: 2.4, text: 'Hello' }],
+    })
     expect(url).toBe('https://foundation-models.api.cloud.ru/v1/audio/transcriptions')
     expect(auth).toBe('Bearer secret')
   })
@@ -26,16 +44,36 @@ describe('CloudRuCallAi', () => {
     let body: Record<string, unknown> = {}
     const ai = new CloudRuCallAi('secret', undefined, async (_input, init) => {
       body = JSON.parse(String(init?.body)) as Record<string, unknown>
-      return json(200, { choices: [{ message: { content: JSON.stringify({ summary: 'Customer needs follow-up.', outcome: 'follow_up', objections: [{ text: 'Price', evidence: { start: 10, end: 12, quote: 'too expensive' } }], nextStep: { text: 'Send proposal', evidence: null }, risks: [] }) } }] })
+      return json(200, {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: 'Customer needs follow-up.',
+                outcome: 'follow_up',
+                objections: [
+                  { text: 'Price', evidence: { start: 10, end: 12, quote: 'too expensive' } },
+                ],
+                nextStep: { text: 'Send proposal', evidence: null },
+                risks: [],
+              }),
+            },
+          },
+        ],
+      })
     })
-    const result = await ai.analyze('too expensive', [{ start: 10, end: 12, text: 'too expensive' }])
+    const result = await ai.analyze('too expensive', [
+      { start: 10, end: 12, text: 'too expensive' },
+    ])
     expect(result.outcome).toBe('follow_up')
     expect(body.model).toBe('GigaChat/GigaChat-3-Pro')
     expect(body.response_format).toEqual({ type: 'json_object' })
   })
 
   it('fails closed on malformed model output', async () => {
-    const ai = new CloudRuCallAi('secret', undefined, async () => json(200, { choices: [{ message: { content: '{"summary":"x"}' } }] }))
+    const ai = new CloudRuCallAi('secret', undefined, async () =>
+      json(200, { choices: [{ message: { content: '{"summary":"x"}' } }] }),
+    )
     await expect(ai.analyze('x', [])).rejects.toThrow('LLM_INVALID')
   })
 })

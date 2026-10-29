@@ -33,7 +33,9 @@ describe('Google Analytics Data API empty report normalization', () => {
 
     expect(normalizeProviderJson(url, inconsistent)).toBe(inconsistent)
     expect(normalizeProviderJson(url, wrongKind)).toBe(wrongKind)
-    expect(normalizeProviderJson(otherUrl, { rowCount: 0, kind: 'analyticsData#runReport' })).toEqual({
+    expect(
+      normalizeProviderJson(otherUrl, { rowCount: 0, kind: 'analyticsData#runReport' }),
+    ).toEqual({
       rowCount: 0,
       kind: 'analyticsData#runReport',
     })

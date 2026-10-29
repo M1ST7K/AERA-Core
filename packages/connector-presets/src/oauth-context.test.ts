@@ -32,9 +32,13 @@ const preset: ApiPreset = {
 
 describe('OAuth preset server context', () => {
   it('feeds a token-response value into the ordinary validated preset build', () => {
-    const compiled = compileOAuthPresetWithContext(preset, {}, {
-      apiBaseUrl: 'https://tenant.example.com/api',
-    })
+    const compiled = compileOAuthPresetWithContext(
+      preset,
+      {},
+      {
+        apiBaseUrl: 'https://tenant.example.com/api',
+      },
+    )
     expect(compiled.config.baseUrl).toBe('https://tenant.example.com/api')
     expect(compiled.config.auth).toEqual({ kind: 'oauth2', client: 'dynamic-oauth-test' })
   })

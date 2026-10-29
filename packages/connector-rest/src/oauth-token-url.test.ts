@@ -52,7 +52,11 @@ describe('OAuth per-connection refresh endpoint', () => {
         return {
           status: 200,
           headers: {},
-          body: { access_token: 'rotated-access', refresh_token: 'rotated-refresh', expires_in: 3600 },
+          body: {
+            access_token: 'rotated-access',
+            refresh_token: 'rotated-refresh',
+            expires_in: 3600,
+          },
           bytes: 0,
           durationMs: 0,
         }
@@ -78,14 +82,10 @@ describe('OAuth per-connection refresh endpoint', () => {
       },
     })
 
-    await client.fetchPage(
-      config.resources[0]!,
-      expiredCredentials(),
-      null,
-      undefined,
-      NOW,
-      { key: 'workspace:connection', store },
-    )
+    await client.fetchPage(config.resources[0]!, expiredCredentials(), null, undefined, NOW, {
+      key: 'workspace:connection',
+      store,
+    })
 
     expect(requests[0]).toBe(EU_TOKEN_URL)
     expect(requests).not.toContain(US_TOKEN_URL)

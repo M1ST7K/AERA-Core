@@ -3,7 +3,7 @@ import type { AuthService } from '@aera/auth'
 import type { WorkspaceApiKeyScope } from '@aera/db'
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
-import { API_KEY_SCOPES, WorkspaceApiKeyService } from './api-keys'
+import { API_KEY_SCOPES, type WorkspaceApiKeyService } from './api-keys'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 
 const SCOPE_SET = new Set<string>(API_KEY_SCOPES)
@@ -48,7 +48,11 @@ export function registerApiKeyRoutes(app: Hono<Env>, deps: ApiKeyRouteDeps): voi
     const rawScopes = body['scopes']
     if (!name)
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { name: 'REQUIRED' })
-    if (!Array.isArray(rawScopes) || rawScopes.length < 1 || rawScopes.length > API_KEY_SCOPES.length)
+    if (
+      !Array.isArray(rawScopes) ||
+      rawScopes.length < 1 ||
+      rawScopes.length > API_KEY_SCOPES.length
+    )
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { scopes: 'INVALID' })
     const scopes = [...new Set(rawScopes)]
     if (scopes.some((scope) => typeof scope !== 'string' || !SCOPE_SET.has(scope)))
