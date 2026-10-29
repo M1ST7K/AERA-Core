@@ -136,6 +136,7 @@ import {
   type TeamTenantStore,
 } from './team'
 import { registerNativeRecordRoutes } from './native-records'
+import { registerSyncedRecordRoutes } from './synced-records'
 import { TeamMemoryTenantStore } from './team-memory-store'
 import { consoleInviteTransport, type InviteTransport } from './invite-email'
 import { TBankClient, type TBankConfig } from './tbank'
@@ -290,6 +291,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       baseUrl: options.localVerificationUrl ?? 'http://localhost:3000',
     },
   })
+  registerSyncedRecordRoutes(app, { auth, store })
   registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
@@ -584,6 +586,7 @@ export async function bootstrapProductionApi(
   })
   const inviteTransport = options.inviteTransport ?? loginAlertTransport
   const profiles = new DrizzleProfileDirectory(pg.db)
+  registerSyncedRecordRoutes(app, { auth, store })
   registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
   registerTeamRoutes(app, {
     auth,

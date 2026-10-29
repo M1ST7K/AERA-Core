@@ -128,7 +128,7 @@ describe('api: amoCRM onboarding', () => {
       zone: 'amocrm.ru',
       currency: 'RUB',
     })
-    expect(connection?.config['pipelineCatalog']).toEqual(
+    expect(connection?.config?.['pipelineCatalog']).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: '1', name: 'Продажи' })]),
     )
   })

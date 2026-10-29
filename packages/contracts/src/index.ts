@@ -493,6 +493,34 @@ export type ConnectionsDto = {
   connections: ConnectionDto[]
 }
 
+/**
+ * Read-only rows synced from connected sources, shown next to native records. No contact
+ * details are stored for these rows, so the DTO carries only the stored label, stage, outcome,
+ * expected value and source. Expected value is never paid revenue.
+ */
+export type SyncedRecordObject = 'deal' | 'contact'
+
+export type SyncedRecordDto = {
+  id: string
+  object: SyncedRecordObject
+  sourceRecordId: string
+  label: string | null
+  pipeline: string | null
+  stage: string | null
+  state: string | null
+  expectedValue: { amountMinor: number; currency: string } | null
+  connection: { id: string; name: string }
+  occurredAt: string
+  updatedAt: string
+}
+
+export type SyncedRecordsDto = {
+  object: SyncedRecordObject
+  total: number
+  items: SyncedRecordDto[]
+  page: { limit: number; nextCursor: string | null }
+}
+
 export type FunnelStageDto = {
   key: 'sessions' | 'intents' | 'committed' | 'completed' | 'paid'
   value: number | null
