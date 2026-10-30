@@ -156,6 +156,7 @@ describe('analytics explorer', () => {
       false,
     )
 
+    // No plan sets exportEnabled, so the permission (owner, admin) is the gate, not the plan.
     const owned = await get(`/workspaces/${DEMO_WORKSPACE_ID}/analytics/export`)
     expect(owned.status).toBe(200)
 

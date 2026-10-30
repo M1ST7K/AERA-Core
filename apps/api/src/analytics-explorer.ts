@@ -416,6 +416,7 @@ export function registerAnalyticsExplorerRoutes(
     const more = q.offset + q.limit < included.length
     const records = [
       ...page.map((f) => explainedRecord(f, revenueType, currency)),
+      // Rows left out are shown once, on the first page, after the rows that count.
       ...(q.offset === 0 ? excluded : []),
     ]
     const body: AnalyticsRecordsDto = {
@@ -467,6 +468,7 @@ export function registerAnalyticsExplorerRoutes(
     const metricKey = c.req.query('metric')
     const at = now().toISOString()
     if (metricKey !== undefined && metricKey !== '') {
+      // The current view: one metric's records with the same filters as the screen.
       if (!isMetricKey(metricKey))
         throw new HttpError(400, 'INVALID_METRIC', 'errors.invalidMetric', { metricKey: 'UNKNOWN' })
       const explanation = explainMetric(metricKey, analysis.current, analysis.input)
