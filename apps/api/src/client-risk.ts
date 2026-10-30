@@ -14,6 +14,8 @@ import {
   type ClientRiskInput,
   type ClientRiskRules,
   type CrmRecord,
+  type HealthFactor,
+  type LifecycleSubject,
   type Workspace,
   type WorkspaceRole,
 } from '@aera/domain'
@@ -35,6 +37,8 @@ export type ClientRiskResult = { rules: ClientRiskRules; items: ClientAssessment
 const OPEN_TICKETS = ['new', 'open', 'pending', 'on_hold'] as const
 const refKey = (ref: ClientRef) => `${ref.type}:${ref.id}`
 type ClientLinks = { companyId: string | null; contactId: string | null }
+const LIFECYCLE_CRM_COMPANY = 'crmCompanyId'
+const LIFECYCLE_CRM_CONTACT = 'crmContactId'
 
 function clientResolver(crm: CrmStore, workspaceId: string) {
   const companyOf = new Map<string, string | null>()
@@ -52,7 +56,8 @@ function clientResolver(crm: CrmStore, workspaceId: string) {
         const records = await crm.getRecords(workspaceId, 'contact', chunk)
         for (const id of chunk) companyOf.set(id, null)
         for (const record of records)
-          if (record.objectType === 'contact') companyOf.set(record.id, record.primaryCompanyId)
+          if (record.objectType === 'contact' && !record.deletedAt)
+            companyOf.set(record.id, record.primaryCompanyId)
       }
     },
     clientOf(links: ClientLinks): ClientRef | null {
@@ -71,30 +76,53 @@ function nameOf(record: CrmRecord | undefined): string | null {
   return record.name
 }
 
+function lifecycleLinks(subject: LifecycleSubject): ClientLinks | null {
+  const companyId = subject.attributes[LIFECYCLE_CRM_COMPANY]?.trim() || null
+  const contactId = subject.attributes[LIFECYCLE_CRM_CONTACT]?.trim() || null
+  // The relationship must be explicit and unambiguous. Old subjects without a link stay ignored.
+  if ((companyId === null) === (contactId === null)) return null
+  return { companyId, contactId }
+}
+
 async function lifecycleSubjectRefs(
   crm: CrmStore,
   workspaceId: string,
+  subjects: readonly LifecycleSubject[],
   subjectIds: readonly string[],
 ): Promise<Map<string, ClientRef>> {
-  const ids = [...new Set(subjectIds.filter(Boolean))]
-  const result = new Map<string, ClientRef>()
-  for (let i = 0; i < ids.length; i += 500) {
-    const chunk = ids.slice(i, i + 500)
-    for (const record of await crm.getRecords(workspaceId, 'company', chunk))
-      if (!record.deletedAt) result.set(record.id, { type: 'company', id: record.id })
-    const remaining = chunk.filter((id) => !result.has(id))
-    if (!remaining.length) continue
-    for (const record of await crm.getRecords(workspaceId, 'contact', remaining)) {
-      if (record.deletedAt || record.objectType !== 'contact') continue
-      result.set(
-        record.id,
-        record.primaryCompanyId
-          ? { type: 'company', id: record.primaryCompanyId }
-          : { type: 'contact', id: record.id },
-      )
+  const wanted = new Set(subjectIds.filter(Boolean))
+  const linksBySubject = new Map<string, ClientLinks>()
+  for (const subject of subjects) {
+    if (!wanted.has(subject.id)) continue
+    const links = lifecycleLinks(subject)
+    if (links) linksBySubject.set(subject.id, links)
+  }
+  if (!linksBySubject.size) return new Map()
+
+  const resolver = clientResolver(crm, workspaceId)
+  await resolver.learn([...linksBySubject.values()])
+  const candidates = new Map<string, ClientRef>()
+  for (const [subjectId, links] of linksBySubject) {
+    const ref = resolver.clientOf(links)
+    if (ref) candidates.set(subjectId, ref)
+  }
+
+  // Explicit links still have to resolve to a live CRM record. This prevents orphan/fabricated IDs
+  // in lifecycle attributes from creating a churn-risk client that cannot be opened in CRM.
+  const valid = new Set<string>()
+  for (const type of ['company', 'contact'] as const) {
+    const ids = [
+      ...new Set(
+        [...candidates.values()].filter((ref) => ref.type === type).map((ref) => ref.id),
+      ),
+    ]
+    for (let i = 0; i < ids.length; i += 500) {
+      for (const record of await crm.getRecords(workspaceId, type, ids.slice(i, i + 500)))
+        if (!record.deletedAt) valid.add(refKey({ type, id: record.id }))
     }
   }
-  return result
+
+  return new Map([...candidates].filter(([, ref]) => valid.has(refKey(ref))))
 }
 
 export async function loadClientRisk(
@@ -104,10 +132,11 @@ export async function loadClientRisk(
   now: Date,
 ): Promise<ClientRiskResult> {
   const rules = resolveClientRiskRules(workspace.clientRiskRules)
-  const [subscriptions, invoices, payments, feedback, health] = await Promise.all([
+  const [subscriptions, invoices, payments, subjects, feedback, health] = await Promise.all([
     deps.commerce.all(workspace.id, 'subscription'),
     deps.commerce.all(workspace.id, 'invoice'),
     deps.commerce.all(workspace.id, 'payment'),
+    repo.customerLifecycle.listSubjects(),
     repo.customerLifecycle.listFeedback(),
     repo.customerLifecycle.listHealth(),
   ])
@@ -198,7 +227,8 @@ export async function loadClientRisk(
     ...feedback.flatMap((item) => (item.subjectId ? [item.subjectId] : [])),
     ...health.map((item) => item.subjectId),
   ]
-  const subjectRefs = await lifecycleSubjectRefs(deps.crm, workspace.id, lifecycleIds)
+  const subjectRefs = await lifecycleSubjectRefs(deps.crm, workspace.id, subjects, lifecycleIds)
+  const healthByClient = new Map<string, HealthFactor[]>()
   for (const [subjectId, ref] of subjectRefs) {
     const input = inputOf(ref)
     ;(input.nps as ClientRiskInput['nps'][number][]).push(
@@ -206,7 +236,14 @@ export async function loadClientRisk(
         .filter((item) => item.kind === 'nps' && item.subjectId === subjectId)
         .map((item) => ({ id: item.id, score: item.score, respondedAt: item.respondedAt })),
     )
-    input.health = healthFromFactors(health.filter((factor) => factor.subjectId === subjectId))
+    const key = refKey(ref)
+    const factors = healthByClient.get(key) ?? []
+    factors.push(...health.filter((factor) => factor.subjectId === subjectId))
+    healthByClient.set(key, factors)
+  }
+  for (const [key, factors] of healthByClient) {
+    const input = inputs.get(key)
+    if (input) input.health = healthFromFactors(factors)
   }
 
   for (const type of ['company', 'contact'] as const) {
