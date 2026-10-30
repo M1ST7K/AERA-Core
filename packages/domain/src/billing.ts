@@ -608,5 +608,13 @@ export function aiRequestUsage(input: {
 /** Server-side AI request quota. `consume` is atomic: it never lets `used` exceed `limit`. */
 export interface AiRequestMeter {
   getUsage(workspaceId: string, at: Date): Promise<AiRequestUsage>
-  consume(workspaceId: string, at: Date): Promise<{ allowed: boolean; usage: AiRequestUsage }>
+  /**
+   * With `key`, the request is taken once per key: a repeat (a retried job) is allowed without
+   * spending again.
+   */
+  consume(
+    workspaceId: string,
+    at: Date,
+    options?: { key?: string },
+  ): Promise<{ allowed: boolean; usage: AiRequestUsage }>
 }

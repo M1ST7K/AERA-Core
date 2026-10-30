@@ -1,6 +1,7 @@
 import { createPgliteDb, DrizzleAiSpendStore, type PgliteDb } from '@aera/db'
 import {
   aiRequestUsage,
+  FREE_AI_USAGE_PERIOD,
   type AiRequestMeter,
   type AiRequestUsage,
   type Workspace,
@@ -84,8 +85,10 @@ describe('AI spend ledger', () => {
       {
         kind: 'ask',
         count: 2,
-        promptTokens: 1200,
-        completionTokens: 600,
+        subjects: 0,
+        // One answer without reported tokens: the sum is unknown, not a partial total.
+        promptTokens: null,
+        completionTokens: null,
         audioMs: 0,
         unmeasured: 1,
       },
@@ -126,12 +129,10 @@ describe('call analysis inside the plan limit', () => {
   })
   let analyses = 0
   const ai = {
-    transcribe: async () => ({
-      text: 'Хотим купить',
-      language: 'ru',
-      segments: [],
-      durationMs: 95_000,
-    }),
+    transcribe: async (_r: unknown, onUsage?: (durationMs: number | null) => void) => {
+      onUsage?.(95_000)
+      return { text: 'Хотим купить', language: 'ru', segments: [], durationMs: 95_000 }
+    },
     analyze: async (_t: string, _s: unknown, onUsage?: (u: unknown) => void) => {
       analyses += 1
       onUsage?.({ promptTokens: 800, completionTokens: 200 })
@@ -197,6 +198,45 @@ describe('call analysis inside the plan limit', () => {
     })
   })
 
+  it('records every paid recognition attempt but counts the call once', async () => {
+    let attempts = 0
+    const flaky = {
+      ...ai,
+      transcribe: async (_r: unknown, onUsage?: (durationMs: number | null) => void) => {
+        attempts += 1
+        onUsage?.(attempts === 1 ? 60_000 : null)
+        if (attempts === 1) throw new Error('STT_RETRYABLE')
+        return { text: 'Хотим купить', language: 'ru', segments: [], durationMs: null }
+      },
+    } as unknown as CloudRuCallAi
+    const { quota, state } = meter(10)
+    await queue()
+    const worker = startCallAnalysisScheduler({
+      store: calls,
+      ai: flaky,
+      download: audio,
+      quota,
+      spend,
+      now: () => NOW,
+      intervalMs: 1e9,
+    })
+    await worker.stop()
+    await worker.sweep()
+    await worker.sweep()
+    await pg.db.execute(sql`update call_analysis_jobs set next_attempt_at = ${NOW.toISOString()}`)
+    await worker.sweep()
+    expect(attempts).toBe(2)
+    expect(state.used).toBe(1)
+    const totals = await spend.totals('ws_ai', new Date('2026-10-01'), new Date('2026-11-01'))
+    // Two paid attempts, one call; one attempt without a duration makes the audio unknown.
+    expect(totals.find((item) => item.kind === 'call_transcription')).toMatchObject({
+      count: 2,
+      subjects: 1,
+      audioMs: null,
+      unmeasured: 1,
+    })
+  })
+
   it('stops before recognition when the plan has no requests left', async () => {
     const { quota } = meter(5, 5)
     await queue()
@@ -219,7 +259,7 @@ describe('AI quota warning', () => {
     )
     const [near] = await aiQuotaSignals(meter(500, 410).quota)({ workspace, lang: 'ru', at: NOW })
     expect(near).toMatchObject({
-      key: 'ai-quota:2026-10-01T00:00:00.000Z:near',
+      key: 'ai-quota:ws_ai:2026-10-01T00:00:00.000Z:near',
       title: 'ИИ-запросы почти закончились',
       link: '/account/billing',
       permission: 'billing.manage',
@@ -230,15 +270,36 @@ describe('AI quota warning', () => {
       lang: 'en',
       at: NOW,
     })
-    expect(reached!.key).toBe('ai-quota:2026-10-01T00:00:00.000Z:reached')
+    expect(reached!.key).toBe('ai-quota:ws_ai:2026-10-01T00:00:00.000Z:reached')
     expect(reached!.body).toContain('call analysis are paused')
+  })
+
+  it('keeps warnings of different workspaces apart and never promises a free reset', async () => {
+    const free = (used: number): AiRequestMeter => {
+      const usage = aiRequestUsage({
+        limit: 15,
+        used,
+        periodStart: FREE_AI_USAGE_PERIOD.start,
+        periodEnd: FREE_AI_USAGE_PERIOD.end,
+      })
+      return { getUsage: async () => usage, consume: async () => ({ allowed: false, usage }) }
+    }
+    const other = { id: 'ws_other', name: 'Лютик' } as Workspace
+    const [a] = await aiQuotaSignals(free(15))({ workspace, lang: 'ru', at: NOW })
+    const [b] = await aiQuotaSignals(free(15))({ workspace: other, lang: 'ru', at: NOW })
+    expect(a!.key).not.toBe(b!.key)
+    expect(a!.body).toContain('не обновляются')
+    expect(a!.body).not.toMatch(/декабр|до \d/)
+    const [near] = await aiQuotaSignals(free(13))({ workspace, lang: 'en', at: NOW })
+    expect(near!.body).toContain('do not renew')
+    expect(near!.body).not.toContain('December')
   })
 
   it('sends the Telegram warning only to plan managers, with the name escaped', async () => {
     const alerts = aiQuotaTelegramAlerts(meter(500, 500).quota)
     expect(await alerts({ workspace, role: 'member', lang: 'ru', at: NOW })).toEqual([])
     const [alert] = await alerts({ workspace, role: 'owner', lang: 'ru', at: NOW })
-    expect(alert!.keys).toEqual(['ai-quota:2026-10-01T00:00:00.000Z:reached'])
+    expect(alert!.keys).toEqual(['ai-quota:ws_ai:2026-10-01T00:00:00.000Z:reached'])
     expect(alert!.compose(new Set(alert!.keys))).toContain('Ромашка &lt;ООО&gt;')
   })
 })

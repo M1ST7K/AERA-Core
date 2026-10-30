@@ -220,7 +220,9 @@ export class CallAnalysisStore {
       queued: string | number
     }>(
       await this.db.execute(
-        sql`SELECT count(*) AS created, count(*) FILTER (WHERE state='succeeded') AS succeeded, count(*) FILTER (WHERE state='failed') AS failed, count(*) FILTER (WHERE state IN ('recording_pending','recording_available','transcribing','analyzing')) AS queued FROM call_analysis_jobs WHERE workspace_id=${w} AND created_at>=${iso(from)!} AND created_at<${iso(to)!}`,
+        // Received and queued count by arrival; analyzed and failed count by completion, the
+        // same population as the breakdown below, so its counts never exceed `analyzed`.
+        sql`SELECT count(*) FILTER (WHERE created_at>=${iso(from)!} AND created_at<${iso(to)!}) AS created, count(*) FILTER (WHERE state='succeeded' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!}) AS succeeded, count(*) FILTER (WHERE state='failed' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!}) AS failed, count(*) FILTER (WHERE created_at>=${iso(from)!} AND created_at<${iso(to)!} AND state IN ('recording_pending','recording_available','transcribing','analyzing')) AS queued FROM call_analysis_jobs WHERE workspace_id=${w} AND (created_at>=${iso(from)!} AND created_at<${iso(to)!} OR completed_at>=${iso(from)!} AND completed_at<${iso(to)!})`,
       ),
     )
     const groups = rows<{
@@ -348,7 +350,8 @@ export class CloudRuCallAi {
     private model = MODEL,
     private fetcher: typeof fetch = fetch,
   ) {}
-  async transcribe(r: Row) {
+  /** `onUsage` gets the billed audio length as soon as the provider answers, even an empty one. */
+  async transcribe(r: Row, onUsage?: (durationMs: number | null) => void) {
     if (!r.recording_bytes) throw new Error('RECORDING_MISSING')
     const f = new FormData()
     f.set('model', STT)
@@ -374,7 +377,6 @@ export class CloudRuCallAi {
       duration?: unknown
       segments?: Array<{ start?: unknown; end?: unknown; text?: unknown }>
     }
-    if (typeof b.text !== 'string' || !b.text.trim()) throw new Error('STT_EMPTY')
     const segments = Array.isArray(b.segments)
       ? b.segments.flatMap((s) =>
           typeof s.start === 'number' && typeof s.end === 'number' && typeof s.text === 'string'
@@ -389,11 +391,14 @@ export class CloudRuCallAi {
         : segments.length
           ? Math.max(...segments.map((item) => item.end))
           : null
+    const durationMs = seconds === null ? null : Math.round(seconds * 1000)
+    onUsage?.(durationMs)
+    if (typeof b.text !== 'string' || !b.text.trim()) throw new Error('STT_EMPTY')
     return {
       text: b.text.trim(),
       language: typeof b.language === 'string' ? b.language : null,
       segments,
-      durationMs: seconds === null ? null : Math.round(seconds * 1000),
+      durationMs,
     }
   }
   async analyze(t: string, s: Segment[], onUsage?: (usage: LlmUsage) => void): Promise<Analysis> {
@@ -491,23 +496,35 @@ export function startCallAnalysisScheduler(i: {
         return
       }
       if (r.state === 'recording_available' || r.state === 'transcribing') {
-        // A retry resumes from `transcribing`, so the request is taken once per call.
+        // Keyed by the job: a retry after a crash between here and `startTranscribing` does not
+        // take a second request for the same call.
         if (r.state === 'recording_available' && i.quota) {
-          const quota = await i.quota.consume(r.workspace_id, now())
+          const quota = await i.quota.consume(r.workspace_id, now(), { key: `call:${r.id}` })
           if (!quota.allowed) return i.store.fail(r.id, o, now(), 'AI_REQUEST_LIMIT_REACHED')
         }
         await i.store.startTranscribing(r.id, o, now())
-        const t = await i.ai.transcribe(r)
-        await spent({
-          id: `call_transcription:${r.id}`,
-          workspaceId: r.workspace_id,
-          kind: 'call_transcription',
-          subjectId: r.id,
-          promptTokens: null,
-          completionTokens: null,
-          audioMs: t.durationMs,
-          at: now().toISOString(),
-        })
+        // Every provider answer is paid work, an empty transcript included, and each attempt is
+        // its own charge; the number of calls is counted by distinct job.
+        let billed: { durationMs: number | null } | null = null
+        let t: Awaited<ReturnType<CloudRuCallAi['transcribe']>>
+        try {
+          t = await i.ai.transcribe(r, (durationMs) => {
+            billed = { durationMs }
+          })
+        } finally {
+          const b = billed as { durationMs: number | null } | null
+          if (b)
+            await spent({
+              id: `call_transcription:${r.id}:${r.attempts}`,
+              workspaceId: r.workspace_id,
+              kind: 'call_transcription',
+              subjectId: r.id,
+              promptTokens: null,
+              completionTokens: null,
+              audioMs: b.durationMs,
+              at: now().toISOString(),
+            })
+        }
         await i.store.transcript(r.id, o, now(), t.text, t.language, t.segments)
         return
       }

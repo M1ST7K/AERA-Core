@@ -85,7 +85,8 @@ const HOUR = 3_600_000
 export function findCallsWithoutDeal(input: CallFollowupInput): CallWithoutDeal[] {
   const hours = clampHours(input.hours)
   const now = input.now.getTime()
-  const from = now - CALL_FOLLOWUP_LIMITS.lookbackHours * HOUR
+  // A call stays reportable for the lookback window after its deadline, whatever the hours.
+  const from = now - (hours + CALL_FOLLOWUP_LIMITS.lookbackHours) * HOUR
   const excluded = new Set(
     (input.excludedPhones ?? []).map(normalizePhone).filter((key): key is string => key !== null),
   )

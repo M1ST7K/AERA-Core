@@ -212,6 +212,8 @@ function hasActivePaidPeriod(input: {
  * window of 15 interactions. Historical AI packs stay readable for valid paid subscriptions but
  * are never granted to lapsed/free workspaces.
  */
+class AlreadyTaken extends Error {}
+
 export class DrizzleAiRequestMeter implements AiRequestMeter {
   constructor(private readonly db: AeraDatabase) {}
 
@@ -233,35 +235,62 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
   async consume(
     workspaceId: string,
     at: Date,
+    options: { key?: string } = {},
   ): Promise<{ allowed: boolean; usage: AiRequestUsage }> {
     const terms = await this.terms(workspaceId, at)
-    const rows = await this.db
-      .insert(aiRequestUsage)
-      .values({
-        workspaceId,
-        periodStart: terms.periodStart,
-        periodEnd: terms.periodEnd,
-        used: 1,
-        updatedAt: at.toISOString(),
+    const keyedId = options.key ? `ai_usage:${workspaceId}:${options.key}` : null
+    if (keyedId && (await this.taken(keyedId)))
+      return { allowed: true, usage: await this.getUsage(workspaceId, at) }
+    try {
+      // Nothing outside `tx` is read inside it: a single-connection database would wait forever.
+      const result = await this.db.transaction(async (tx) => {
+        const rows = await tx
+          .insert(aiRequestUsage)
+          .values({
+            workspaceId,
+            periodStart: terms.periodStart,
+            periodEnd: terms.periodEnd,
+            used: 1,
+            updatedAt: at.toISOString(),
+          })
+          .onConflictDoUpdate({
+            target: [aiRequestUsage.workspaceId, aiRequestUsage.periodStart],
+            set: { used: sql`${aiRequestUsage.used} + 1`, updatedAt: at.toISOString() },
+            setWhere: sql`${aiRequestUsage.used} < ${terms.limit}`,
+          })
+          .returning({ used: aiRequestUsage.used })
+        const consumed = rows[0]
+        if (!consumed || consumed.used > terms.limit) return null
+        const usage = this.usageFrom(terms, consumed.used)
+        const event = await tx
+          .insert(aiUsageEvents)
+          .values({
+            id: keyedId ?? `ai_usage:${workspaceId}:${terms.periodStart}:${consumed.used}`,
+            workspaceId,
+            bucket: usage.bucket ?? 'FREE_ALLOWANCE',
+            at: at.toISOString(),
+          })
+          .onConflictDoNothing({ target: aiUsageEvents.id })
+          .returning({ id: aiUsageEvents.id })
+        // A concurrent consume with the same key won: undo this increment.
+        if (keyedId && !event.length) throw new AlreadyTaken()
+        return { allowed: true, usage }
       })
-      .onConflictDoUpdate({
-        target: [aiRequestUsage.workspaceId, aiRequestUsage.periodStart],
-        set: { used: sql`${aiRequestUsage.used} + 1`, updatedAt: at.toISOString() },
-        setWhere: sql`${aiRequestUsage.used} < ${terms.limit}`,
-      })
-      .returning({ used: aiRequestUsage.used })
-    const consumed = rows[0]
-    if (consumed && consumed.used <= terms.limit) {
-      const usage = this.usageFrom(terms, consumed.used)
-      await this.db.insert(aiUsageEvents).values({
-        id: `ai_usage:${workspaceId}:${terms.periodStart}:${consumed.used}`,
-        workspaceId,
-        bucket: usage.bucket ?? 'FREE_ALLOWANCE',
-        at: at.toISOString(),
-      })
-      return { allowed: true, usage }
+      return result ?? { allowed: false, usage: await this.getUsage(workspaceId, at) }
+    } catch (error) {
+      if (error instanceof AlreadyTaken)
+        return { allowed: true, usage: await this.getUsage(workspaceId, at) }
+      throw error
     }
-    return { allowed: false, usage: await this.getUsage(workspaceId, at) }
+  }
+
+  private async taken(id: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: aiUsageEvents.id })
+      .from(aiUsageEvents)
+      .where(eq(aiUsageEvents.id, id))
+      .limit(1)
+    return Boolean(row)
   }
 
   private usageFrom(terms: MeteringTerms, used: number): AiRequestUsage {

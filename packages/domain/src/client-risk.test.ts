@@ -52,6 +52,9 @@ describe('rules', () => {
 
   it('rejects unknown, out-of-range and required-null fields', () => {
     expect(parseClientRiskRules({ foo: 1 })).toEqual({ field: 'foo' })
+    expect(parseClientRiskRules({ constructor: 1 })).toEqual({ field: 'constructor' })
+    expect(parseClientRiskRules(JSON.parse('{"__proto__": 1}'))).toEqual({ field: '__proto__' })
+    expect(parseClientRiskRules({ toString: 1 })).toEqual({ field: 'toString' })
     expect(parseClientRiskRules({ declinePercent: 0 })).toEqual({ field: 'declinePercent' })
     expect(parseClientRiskRules({ silenceDays: 2.5 })).toEqual({ field: 'silenceDays' })
     expect(parseClientRiskRules({ onboardingDays: null })).toEqual({ field: 'onboardingDays' })
@@ -119,6 +122,12 @@ describe('assessClient', () => {
       NOW,
     )
     expect(mixed).toMatchObject({ paid: null, declinePercent: null, state: 'active' })
+  })
+
+  it('ignores a payment in another currency outside the compared windows', () => {
+    const payments = [pay(120, 10_000), pay(10, 1_000), pay(365, 500, 'USD')]
+    const result = assessClient(client({ subscriptions: [sub()], payments }), rules, NOW)
+    expect(result).toMatchObject({ state: 'declining', declinePercent: 90 })
   })
 
   it('collects every risk reason with its evidence', () => {

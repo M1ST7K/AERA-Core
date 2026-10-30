@@ -150,6 +150,19 @@ describe('DrizzleAiRequestMeter', () => {
     expect(JSON.stringify(events)).not.toMatch(/prompt|question|message/i)
   })
 
+  it('takes a keyed request once, even when it is repeated or raced', async () => {
+    const first = await meter.consume('ws_meter', at, { key: 'call:job_1' })
+    expect(first).toMatchObject({ allowed: true, usage: { used: 1 } })
+    const again = await Promise.all(
+      Array.from({ length: 4 }, () => meter.consume('ws_meter', at, { key: 'call:job_1' })),
+    )
+    expect(again.every((result) => result.allowed)).toBe(true)
+    expect((await meter.getUsage('ws_meter', at)).used).toBe(1)
+    await meter.consume('ws_meter', at, { key: 'call:job_2' })
+    expect((await meter.getUsage('ws_meter', at)).used).toBe(2)
+    expect(await db.select().from(aiUsageEvents)).toHaveLength(2)
+  })
+
   it('gives an unpaid workspace exactly 15 lifetime Ask AERA interactions', async () => {
     expect(await meter.getUsage('ws_meter', at)).toEqual(freeUsage)
 

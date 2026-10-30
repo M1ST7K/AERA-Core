@@ -37,8 +37,13 @@ describe('CloudRuCallAi', () => {
   })
 
   it('rejects empty transcription instead of inventing text', async () => {
-    const ai = new CloudRuCallAi('secret', undefined, async () => json(200, { text: '' }))
-    await expect(ai.transcribe(row as never)).rejects.toThrow('STT_EMPTY')
+    const ai = new CloudRuCallAi('secret', undefined, async () =>
+      json(200, { text: '', duration: 7.5 }),
+    )
+    const billed: Array<number | null> = []
+    await expect(ai.transcribe(row as never, (ms) => billed.push(ms))).rejects.toThrow('STT_EMPTY')
+    // A silent recording is still paid recognition.
+    expect(billed).toEqual([7500])
   })
 
   it('requests structured GigaChat analysis and accepts only valid shape', async () => {

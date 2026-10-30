@@ -149,9 +149,10 @@ export async function improveWithCloudRu(input: {
   })
   if (!response.ok) throw new Error(`Cloud.ru completion failed with HTTP ${response.status}`)
   const body = (await response.json()) as ChatResponse
+  // The answer is paid for even when it turns out empty.
+  input.onUsage?.(llmUsageOf(body))
   const answer = body.choices?.[0]?.message?.content?.trim()
   if (!answer) throw new Error('Cloud.ru completion response is empty')
-  input.onUsage?.(llmUsageOf(body))
   return guardOrigin(answer)
 }
 
@@ -194,8 +195,9 @@ export async function answerOpenWithCloudRu(input: {
   })
   if (!response.ok) throw new Error(`Cloud.ru completion failed with HTTP ${response.status}`)
   const body = (await response.json()) as ChatResponse
+  // The answer is paid for even when it turns out empty.
+  input.onUsage?.(llmUsageOf(body))
   const answer = body.choices?.[0]?.message?.content?.trim()
   if (!answer) throw new Error('Cloud.ru completion response is empty')
-  input.onUsage?.(llmUsageOf(body))
   return guardOrigin(answer)
 }

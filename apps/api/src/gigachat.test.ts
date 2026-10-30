@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  answerOpenWithCloudRu,
   cloudRuFoundationModelsConfigFromEnv,
   improveWithCloudRu,
   listCloudRuModels,
@@ -87,6 +88,48 @@ describe('Cloud.ru Foundation Models', () => {
     }
     expect(body.messages[1]?.content).toContain('current=1000')
     expect(body.messages[0]?.content).toMatch(/do not estimate/i)
+  })
+})
+
+describe('paid but empty answers', () => {
+  it('records token usage before rejecting an empty completion on both Ask paths', async () => {
+    const empty = () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '  ' } }],
+          usage: { prompt_tokens: 50, completion_tokens: 2 },
+        }),
+        { status: 200 },
+      )
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => empty()),
+    )
+    const seen: unknown[] = []
+    await expect(
+      improveWithCloudRu({
+        question: 'Почему?',
+        factualAnswer: 'Выручка 10 ₽.',
+        locale: 'ru',
+        tier: 'fast',
+        config,
+        onUsage: (usage) => seen.push(usage),
+      }),
+    ).rejects.toThrow('empty')
+    await expect(
+      answerOpenWithCloudRu({
+        question: 'Что с продажами?',
+        facts: '',
+        history: [],
+        locale: 'ru',
+        config,
+        onUsage: (usage) => seen.push(usage),
+      }),
+    ).rejects.toThrow('empty')
+    expect(seen).toEqual([
+      { promptTokens: 50, completionTokens: 2 },
+      { promptTokens: 50, completionTokens: 2 },
+    ])
   })
 })
 

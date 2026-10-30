@@ -25,15 +25,21 @@ export type AiSpendEvent = {
 export type AiSpendTotals = {
   kind: AiSpendKind
   count: number
-  promptTokens: number
-  completionTokens: number
-  audioMs: number
+  /** Distinct jobs behind the events: a retried call is one call. */
+  subjects: number
+  /**
+   * The volume this kind is priced by is null when any event lacks it: a partial sum would read
+   * as the whole. A volume the kind never uses (tokens for recognition, audio for text) is 0.
+   */
+  promptTokens: number | null
+  completionTokens: number | null
+  audioMs: number | null
   /** Events whose provider did not report the volume this kind is priced by. */
   unmeasured: number
 }
 
 export interface AiSpendLedger {
-  /** Idempotent by event id: a retried job is recorded once. */
+  /** Idempotent by event id: the same paid attempt is recorded once. */
   record(event: AiSpendEvent): Promise<void>
   totals(workspaceId: string, from: Date, to: Date): Promise<AiSpendTotals[]>
 }
@@ -69,10 +75,15 @@ export function aiSpendCostMinor(totals: AiSpendTotals, prices: AiUnitPrices): n
   if (totals.count === 0) return 0
   if (totals.unmeasured > 0) return null
   if (totals.kind === 'call_transcription') {
-    if (prices.sttPerMinuteMinor === null) return null
+    if (prices.sttPerMinuteMinor === null || totals.audioMs === null) return null
     return Math.round((totals.audioMs / 60_000) * prices.sttPerMinuteMinor)
   }
-  if (prices.llmInputPer1kTokensMinor === null || prices.llmOutputPer1kTokensMinor === null)
+  if (
+    prices.llmInputPer1kTokensMinor === null ||
+    prices.llmOutputPer1kTokensMinor === null ||
+    totals.promptTokens === null ||
+    totals.completionTokens === null
+  )
     return null
   return Math.round(
     (totals.promptTokens / 1000) * prices.llmInputPer1kTokensMinor +
@@ -86,7 +97,7 @@ export type AiSpendSummary = {
   kinds: Array<AiSpendTotals & { costMinor: number | null }>
   /** Null if any kind's cost is unknown: a partial sum would read as the whole. */
   totalCostMinor: number | null
-  /** One call = its transcription plus its analysis attempts, averaged over transcribed calls. */
+  /** One call = its recognition and analysis attempts, averaged over distinct recognised calls. */
   callAnalysis: { calls: number; averageCostMinor: number | null }
 }
 
@@ -99,6 +110,7 @@ export function summarizeAiSpend(
     const item = byKind.get(kind) ?? {
       kind,
       count: 0,
+      subjects: 0,
       promptTokens: 0,
       completionTokens: 0,
       audioMs: 0,
@@ -112,9 +124,9 @@ export function summarizeAiSpend(
     : null
   const stt = kinds.find((item) => item.kind === 'call_transcription')!
   const llm = kinds.find((item) => item.kind === 'call_analysis')!
-  // Every analysed call is transcribed once; an analysis retried after a paid failure adds cost
-  // but not a call.
-  const calls = stt.count
+  // A call is one job; a recognition or analysis retried after a paid failure adds cost but not
+  // a call.
+  const calls = stt.subjects
   const callCost =
     stt.costMinor === null || llm.costMinor === null ? null : stt.costMinor + llm.costMinor
   return {

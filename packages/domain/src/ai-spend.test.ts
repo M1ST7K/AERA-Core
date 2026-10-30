@@ -18,6 +18,7 @@ const prices: AiUnitPrices = {
 }
 const totals = (patch: Partial<AiSpendTotals> & Pick<AiSpendTotals, 'kind'>): AiSpendTotals => ({
   count: 1,
+  subjects: 1,
   promptTokens: 0,
   completionTokens: 0,
   audioMs: 0,
@@ -52,11 +53,11 @@ describe('AI spend cost', () => {
     expect(aiSpendCostMinor(totals({ kind: 'ask', count: 0 }), NO_AI_UNIT_PRICES)).toBe(0)
   })
 
-  it('sums kinds and averages a call over transcribed calls, including retried analyses', () => {
+  it('sums kinds and averages a call over distinct calls, including retried attempts', () => {
     const summary = summarizeAiSpend(
       [
         totals({ kind: 'ask', count: 3, promptTokens: 1000, completionTokens: 1000 }),
-        totals({ kind: 'call_transcription', count: 2, audioMs: 120_000 }),
+        totals({ kind: 'call_transcription', count: 3, subjects: 2, audioMs: 120_000 }),
         totals({ kind: 'call_analysis', count: 3, promptTokens: 3000, completionTokens: 1000 }),
       ],
       prices,
