@@ -42,6 +42,7 @@ import {
 } from './password-reset-email'
 import { registerPasswordResetRoutes } from './password-reset'
 import { requireProductAccess } from './product-access'
+import { configureCallAnalysisReportStats } from './report-subscriptions'
 import { loadRevenueControlPaymentProviderConfig } from './revenue-control-payment-config'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
@@ -103,6 +104,7 @@ if (config.mode === 'production') {
   }
 
   const callStore = new CallAnalysisStore(machineDb.db)
+  configureCallAnalysisReportStats((workspaceId, from, to) => callStore.stats(workspaceId, from, to))
   const cloudKey = process.env['CLOUDRU_API_KEY']?.trim()
   registerCallAnalysisRoutes(app, {
     auth,
