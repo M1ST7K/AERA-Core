@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  MANGO_BALANCE_ENDPOINT,
   MangoOfficeError,
   downloadMangoRecording,
   mangoRecordingRef,
   mangoSign,
   parseMangoRecordAdded,
   parseMangoRecordingRef,
+  probeMangoCredentials,
 } from './mango-office'
 
 const credentials = { apiKey: 'api-key', apiSalt: 'api-salt' }
@@ -44,13 +46,36 @@ describe('MANGO OFFICE call-analysis adapter', () => {
     )
   })
 
-  it('persists only an opaque recording reference, never credentials', () => {
-    const ref = mangoRecordingRef('conn_mango', 'recording:1')
+  it('persists only a tenant-bound opaque recording reference, never credentials', () => {
+    const ref = mangoRecordingRef('ws_1', 'conn_mango', 'recording:1')
     expect(ref).not.toContain(credentials.apiKey)
     expect(ref).not.toContain(credentials.apiSalt)
     expect(parseMangoRecordingRef(ref)).toEqual({
+      workspaceId: 'ws_1',
       connectionId: 'conn_mango',
       recordingId: 'recording:1',
+    })
+  })
+
+  it('probes credentials with the signed read-only account balance method', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      expect(String(input)).toBe(MANGO_BALANCE_ENDPOINT)
+      expect(init?.method).toBe('POST')
+      const form = new URLSearchParams(String(init?.body ?? ''))
+      const json = form.get('json') ?? ''
+      expect(json).toBe('{}')
+      expect(form.get('vpbx_api_key')).toBe(credentials.apiKey)
+      expect(form.get('sign')).toBe(mangoSign(credentials.apiKey, json, credentials.apiSalt))
+      return new Response('{"balance":0}', { status: 200 })
+    })
+    await expect(probeMangoCredentials(credentials, fetcher)).resolves.toBeUndefined()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails the credentials probe on provider authentication errors', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 401 }))
+    await expect(probeMangoCredentials(credentials, fetcher)).rejects.toMatchObject({
+      code: 'MANGO_PROBE_HTTP_401',
     })
   })
 
