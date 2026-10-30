@@ -255,7 +255,8 @@ export async function safeGetJson(input: SafeRequest): Promise<JsonResponse> {
 /** Binary downloads (call recordings) may be larger than API documents. */
 export const MAX_BINARY_BYTES = 25 * 1024 * 1024
 
-export type BinaryResponse = { status: number; contentType: string | null; bytes: Buffer }
+/** `url` is where the file was finally served from, after any redirects. */
+export type BinaryResponse = { status: number; contentType: string | null; bytes: Buffer; url: URL }
 
 /**
  * GET a self-contained file link (a signed recording URL). No credentials are sent, so redirects
@@ -290,6 +291,7 @@ export async function safeGetBytes(
       status: response.status,
       contentType: typeof type === 'string' ? type.split(';')[0]!.trim().toLowerCase() : null,
       bytes: response.raw,
+      url,
     }
   }
 }

@@ -291,7 +291,7 @@ const CALL_SLICE_NAME = { ru: 'Разбор звонков', en: 'Call analysis'
  */
 function callReportLines(stats: CallAnalysisStats, lang: Lang): string[] {
   const t = (ru: string, en: string) => escapeHtml(pick(lang, ru, en))
-  if (stats.received === 0 && stats.analyzed === 0)
+  if (stats.received === 0 && stats.analyzed === 0 && stats.failed === 0)
     return [
       `<i>${t('За период звонков на разбор не было.', 'No calls were sent for analysis in the period.')}</i>`,
     ]
