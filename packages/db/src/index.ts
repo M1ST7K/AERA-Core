@@ -35,7 +35,11 @@ export * from './notification-schema'
 export * from './notification-store'
 export * from './store'
 export * from './auth-store'
-export * from './team-store'
+export { DrizzleProfileDirectory, type DrizzleProfileUser } from './team-store'
+export {
+  ClientRiskTeamDrizzleTenantStore,
+  ClientRiskTeamDrizzleTenantStore as TeamDrizzleTenantStore,
+} from './client-risk-tenant-store'
 export * from './telegram-store'
 export * from './telegram-delivery-store'
 export * from './max-store'
