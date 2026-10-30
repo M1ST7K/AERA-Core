@@ -1,6 +1,7 @@
 import type { AuthService } from '@aera/auth'
 import {
   aiQuotaWarning,
+  FREE_AI_USAGE_PERIOD,
   parseAiUnitPrice,
   summarizeAiSpend,
   workspaceRoleHasPermission,
@@ -156,19 +157,32 @@ const TEXT = {
     near: 'ИИ-запросы почти закончились',
     reached: 'ИИ-запросы закончились',
     body: (u: AiRequestUsage, w: AiQuotaWarning) =>
-      w === 'reached'
-        ? `Использовано ${u.used} из ${u.limit}. Ответы AERA и разбор звонков остановлены до ${day(u.periodEnd, 'ru')}. Добавьте пакет запросов в разделе «Тариф».`
-        : `Использовано ${u.used} из ${u.limit}, осталось ${u.remaining}. Новые запросы начнутся ${day(u.periodEnd, 'ru')}.`,
+      lifetime(u)
+        ? w === 'reached'
+          ? `Использовано ${u.used} из ${u.limit} бесплатных запросов. Ответы AERA и разбор звонков остановлены. Бесплатные запросы не обновляются: чтобы продолжить, подключите тариф в разделе «Тариф».`
+          : `Использовано ${u.used} из ${u.limit} бесплатных запросов, осталось ${u.remaining}. Бесплатные запросы не обновляются: после них понадобится тариф.`
+        : w === 'reached'
+          ? `Использовано ${u.used} из ${u.limit}. Ответы AERA и разбор звонков остановлены до ${day(u.periodEnd, 'ru')}. Добавьте пакет запросов в разделе «Тариф».`
+          : `Использовано ${u.used} из ${u.limit}, осталось ${u.remaining}. Новые запросы начнутся ${day(u.periodEnd, 'ru')}.`,
   },
   en: {
     near: 'AI requests are running out',
     reached: 'AI requests have run out',
     body: (u: AiRequestUsage, w: AiQuotaWarning) =>
-      w === 'reached'
-        ? `${u.used} of ${u.limit} used. AERA answers and call analysis are paused until ${day(u.periodEnd, 'en')}. Add a request pack on the Plan page.`
-        : `${u.used} of ${u.limit} used, ${u.remaining} left. New requests start on ${day(u.periodEnd, 'en')}.`,
+      lifetime(u)
+        ? w === 'reached'
+          ? `${u.used} of ${u.limit} free requests used. AERA answers and call analysis are paused. Free requests do not renew: choose a plan on the Plan page to continue.`
+          : `${u.used} of ${u.limit} free requests used, ${u.remaining} left. Free requests do not renew: after them you will need a plan.`
+        : w === 'reached'
+          ? `${u.used} of ${u.limit} used. AERA answers and call analysis are paused until ${day(u.periodEnd, 'en')}. Add a request pack on the Plan page.`
+          : `${u.used} of ${u.limit} used, ${u.remaining} left. New requests start on ${day(u.periodEnd, 'en')}.`,
   },
 } as const
+
+/** The free allowance is one lifetime window: it never resets, so no date is promised. */
+function lifetime(usage: AiRequestUsage): boolean {
+  return usage.periodEnd === FREE_AI_USAGE_PERIOD.end
+}
 
 function day(iso: string, lang: Lang): string {
   return new Intl.DateTimeFormat(lang === 'ru' ? 'ru-RU' : 'en-GB', {
@@ -178,9 +192,12 @@ function day(iso: string, lang: Lang): string {
   }).format(new Date(iso))
 }
 
-/** Each warning level is sent once per metering period. */
-function warningKey(usage: AiRequestUsage, warning: AiQuotaWarning): string {
-  return `ai-quota:${usage.periodStart}:${warning}`
+/**
+ * Each warning level is sent once per workspace and metering period. The workspace is part of the
+ * key because Telegram remembers delivered keys per user, across the workspaces they switch between.
+ */
+function warningKey(workspaceId: string, usage: AiRequestUsage, warning: AiQuotaWarning): string {
+  return `ai-quota:${workspaceId}:${usage.periodStart}:${warning}`
 }
 
 /** Cabinet signal to whoever manages the plan when the period's requests near or hit the limit. */
@@ -192,7 +209,7 @@ export function aiQuotaSignals(meter: AiRequestMeter) {
     const t = TEXT[input.lang]
     return [
       {
-        key: warningKey(usage, warning),
+        key: warningKey(input.workspace.id, usage, warning),
         title: t[warning],
         body: t.body(usage, warning),
         link: '/account/billing',
@@ -217,7 +234,7 @@ export function aiQuotaTelegramAlerts(meter: AiRequestMeter) {
     const t = TEXT[input.lang]
     return [
       {
-        keys: [warningKey(usage, warning)],
+        keys: [warningKey(input.workspace.id, usage, warning)],
         compose: () =>
           `<b>⚠️ ${t[warning]} · ${escapeHtml(input.workspace.name)}</b>\n\n${escapeHtml(t.body(usage, warning))}`,
       },

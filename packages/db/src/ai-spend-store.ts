@@ -9,7 +9,7 @@ import { and, eq, gte, lt, sql } from 'drizzle-orm'
 import { aiSpendEvents } from './billing-schema'
 import type { AeraDatabase } from './store'
 
-/** Volume-only AI spend ledger. A repeated id (a retried job) is recorded once. */
+/** Volume-only AI spend ledger. A repeated event id is recorded once. */
 export class DrizzleAiSpendStore implements AiSpendLedger {
   constructor(private readonly db: AeraDatabase) {}
 
@@ -34,6 +34,7 @@ export class DrizzleAiSpendStore implements AiSpendLedger {
       .select({
         kind: aiSpendEvents.kind,
         count: sql<number>`count(*)::int`,
+        subjects: sql<number>`count(distinct ${aiSpendEvents.subjectId})::int`,
         promptTokens: sql<number>`coalesce(sum(${aiSpendEvents.promptTokens}), 0)::int`,
         completionTokens: sql<number>`coalesce(sum(${aiSpendEvents.completionTokens}), 0)::int`,
         audioMs: sql<number>`coalesce(sum(${aiSpendEvents.audioMs}), 0)::bigint`,
@@ -52,16 +53,19 @@ export class DrizzleAiSpendStore implements AiSpendLedger {
     return rows.flatMap((row) => {
       if (!AI_SPEND_KINDS.includes(row.kind as AiSpendKind)) return []
       const kind = row.kind as AiSpendKind
+      const audio = kind === 'call_transcription'
+      const unmeasured = Number(audio ? row.unmeasuredAudio : row.unmeasuredTokens)
+      // The priced volume is unknown, not a partial sum, once any event lacks it.
+      const known = (value: number) => (unmeasured > 0 ? null : value)
       return [
         {
           kind,
           count: Number(row.count),
-          promptTokens: Number(row.promptTokens),
-          completionTokens: Number(row.completionTokens),
-          audioMs: Number(row.audioMs),
-          unmeasured: Number(
-            kind === 'call_transcription' ? row.unmeasuredAudio : row.unmeasuredTokens,
-          ),
+          subjects: Number(row.subjects),
+          promptTokens: audio ? 0 : known(Number(row.promptTokens)),
+          completionTokens: audio ? 0 : known(Number(row.completionTokens)),
+          audioMs: audio ? known(Number(row.audioMs)) : 0,
+          unmeasured,
         },
       ]
     })

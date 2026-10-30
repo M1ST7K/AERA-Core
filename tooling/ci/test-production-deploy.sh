@@ -208,6 +208,23 @@ for key in WOOCOMMERCE_CALLBACK_URL WOOCOMMERCE_RETURN_URL; do
   grep -q "^${key}=" "$CAPTURE.shared" && fail "$key reached the worker"
 done
 
+# AI unit prices and operator ids reach the API only, and only when set.
+write_runtime_env 'AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS=50' 'AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS=150' \
+  'AI_PRICE_STT_PER_MINUTE_KOPECKS=120' 'AERA_OPERATOR_USER_IDS=user_op' 'AI_PRICE_UNKNOWN=1'
+: >"$LOG"
+: >"$CAPTURE"
+ai="$(run_runtime_deploy 2>&1)" || {
+  printf '%s\n' "$ai" >&2
+  fail "AI spend runtime env deploy failed"
+}
+[[ "$ai" == *"AI spend settings: 4"* ]] || fail "AI spend settings were not reported"
+for key in AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS \
+  AI_PRICE_STT_PER_MINUTE_KOPECKS AERA_OPERATOR_USER_IDS; do
+  grep -q "^${key}=" "$CAPTURE" || fail "$key did not reach the API"
+  grep -q "^${key}=" "$CAPTURE.shared" && fail "$key reached the worker"
+done
+grep -q '^AI_PRICE_UNKNOWN=' "$CAPTURE" && fail "an unlisted AI key reached the services"
+
 expect_runtime_rejection() {
   local expected="$1"
   shift
@@ -238,6 +255,8 @@ expect_runtime_rejection 'GOOGLE_ADS_DEVELOPER_TOKEN requires the GOOGLE_ADS OAu
 expect_runtime_rejection 'must set WOOCOMMERCE_CALLBACK_URL and WOOCOMMERCE_RETURN_URL together' \
   'WOOCOMMERCE_CALLBACK_URL=https://api.aera.test/v1/sources/oauth/woocommerce/keys' \
   'WOOCOMMERCE_RETURN_URL= '
+expect_runtime_rejection 'at most one AI_PRICE_STT_PER_MINUTE_KOPECKS' \
+  'AI_PRICE_STT_PER_MINUTE_KOPECKS=1' 'AI_PRICE_STT_PER_MINUTE_KOPECKS=2'
 expect_runtime_rejection 'at most one WOOCOMMERCE_RETURN_URL' \
   'WOOCOMMERCE_CALLBACK_URL=https://api.aera.test/v1/sources/oauth/woocommerce/keys' \
   'WOOCOMMERCE_RETURN_URL=https://a.test/cb' 'WOOCOMMERCE_RETURN_URL=https://b.test/cb'
