@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
-import type { AccessPolicyStore, CommerceBookStore, CrmStore, ServiceDeskStore } from '@aera/db'
+import type {
+  AccessPolicyStore,
+  ClientRiskEpisodeStore,
+  CommerceBookStore,
+  CrmStore,
+  ServiceDeskStore,
+} from '@aera/db'
 import {
   assessClient,
   clientRiskReasonText,
@@ -325,9 +331,9 @@ export function registerClientRiskRoutes(
   })
 }
 
-export function clientRiskEpisodeKey(item: ClientAssessment): string {
+export function clientRiskEpisodeKey(workspaceId: string, ref: ClientRef, episode: number): string {
   const digest = createHash('sha256')
-    .update(`${refKey(item.ref)}|${item.riskKey ?? ''}`)
+    .update(`${workspaceId}|${refKey(ref)}|${episode}`)
     .digest('hex')
     .slice(0, 24)
   return `client-risk:${digest}`
@@ -355,56 +361,76 @@ export type ClientRiskSignal = {
   body: string
   link: string
   permission: 'commerce.read'
+  item: ClientAssessment
 }
 
-/** Typical automation action: one manager call-task per stable risk episode. */
+/** Typical automation action: one manager call-task per persistent risk episode. */
 export async function runClientRiskActions(
-  deps: ClientRiskDeps & { isActiveMember: (userId: string) => Promise<boolean> },
+  deps: ClientRiskDeps & {
+    episodes: ClientRiskEpisodeStore
+    isActiveMember: (userId: string) => Promise<boolean>
+  },
   repo: Pick<WorkspaceRepository, 'customerLifecycle' | 'work'>,
   workspace: Workspace,
   lang: Lang,
   at: Date,
 ): Promise<ClientRiskSignal[]> {
   const { items } = await loadClientRisk(deps, repo, workspace, at)
-  const risky = items.filter((item) => item.state === 'churn_risk')
-  if (!risky.length) return []
+  const seen = items.map((item) => item.ref)
+  const atIso = at.toISOString()
   const t = TASK_TEXT[lang]
   const known = new Set(
     await repo.work().read((engine) => engine.snapshot().idempotency.map((row) => row.key)),
   )
   const signals: ClientRiskSignal[] = []
-  for (const item of risky) {
-    const key = clientRiskEpisodeKey(item)
-    const reasons = item.reasons.map((reason) => clientRiskReasonText(reason, lang))
-    if (!known.has(key)) {
-      const ownerId = item.ownerId && (await deps.isActiveMember(item.ownerId)) ? item.ownerId : null
-      await repo.work().commit({ key, hash: key }, (engine) => ({
-        status: 201,
-        body: engine.createTask(
-          {
-            title: t.signal,
-            body: boundedBody(t.body(reasons)),
-            type: 'call',
-            ownerId,
-            origin: 'system',
-            associations: [{ entityType: item.ref.type, entityId: item.ref.id }],
-          },
-          'system',
-        ),
-      }))
+  try {
+    for (const item of items) {
+      const transition = await deps.episodes.transition(
+        workspace.id,
+        item.ref,
+        item.state === 'churn_risk',
+        atIso,
+      )
+      if (!transition.active) continue
+      const key = clientRiskEpisodeKey(workspace.id, item.ref, transition.episode)
+      const reasons = item.reasons.map((reason) => clientRiskReasonText(reason, lang))
+      if (!known.has(key)) {
+        const ownerId = item.ownerId && (await deps.isActiveMember(item.ownerId)) ? item.ownerId : null
+        await repo.work().commit({ key, hash: key }, (engine) => ({
+          status: 201,
+          body: engine.createTask(
+            {
+              title: t.signal,
+              body: boundedBody(t.body(reasons)),
+              type: 'call',
+              ownerId,
+              origin: 'system',
+              associations: [{ entityType: item.ref.type, entityId: item.ref.id }],
+            },
+            'system',
+          ),
+        }))
+        known.add(key)
+      }
+      signals.push({
+        key,
+        title: t.signal,
+        body: reasons.join('; '),
+        link: `/records/${item.ref.type === 'company' ? 'organizations' : 'people'}/${item.ref.id}`,
+        permission: 'commerce.read',
+        item,
+      })
     }
-    signals.push({
-      key,
-      title: t.signal,
-      body: reasons.join('; '),
-      link: `/records/${item.ref.type === 'company' ? 'organizations' : 'people'}/${item.ref.id}`,
-      permission: 'commerce.read',
-    })
+  } finally {
+    await deps.episodes.finishSweep(workspace.id, seen, atIso)
   }
   return signals
 }
 
-export function clientRiskTelegramAlerts(deps: ClientRiskDeps, now: () => Date = () => new Date()) {
+export function clientRiskTelegramAlerts(
+  deps: ClientRiskDeps & { episodes: ClientRiskEpisodeStore },
+  now: () => Date = () => new Date(),
+) {
   return async (input: {
     repo: WorkspaceRepository
     workspace: Workspace
@@ -413,16 +439,28 @@ export function clientRiskTelegramAlerts(deps: ClientRiskDeps, now: () => Date =
     lang: Lang
   }): Promise<ExtraAlert[]> => {
     if (!workspaceRoleHasPermission(input.role, 'commerce.read')) return []
-    const { items } = await loadClientRisk(deps, input.repo, input.workspace, now())
+    const at = now()
+    const { items } = await loadClientRisk(deps, input.repo, input.workspace, at)
     const visible = await crmIdentityAccess(
       deps.policies,
       input.workspace.id,
       input.userId,
       input.role,
     )
-    const keyed = items
-      .filter((item) => item.state === 'churn_risk' && visible(item))
-      .map((item) => ({ key: clientRiskEpisodeKey(item), item }))
+    const keyed: Array<{ key: string; item: ClientAssessment }> = []
+    for (const item of items) {
+      if (item.state !== 'churn_risk' || !visible(item)) continue
+      const transition = await deps.episodes.transition(
+        input.workspace.id,
+        item.ref,
+        true,
+        at.toISOString(),
+      )
+      keyed.push({
+        key: clientRiskEpisodeKey(input.workspace.id, item.ref, transition.episode),
+        item,
+      })
+    }
     if (!keyed.length) return []
     return [
       {
