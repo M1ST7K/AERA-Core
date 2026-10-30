@@ -9,6 +9,14 @@ import { registerMangoCallAnalysisRoutes } from './mango-call-analysis'
 import { mangoSign, parseMangoRecordingRef } from './mango-office'
 
 const credentials = { apiKey: 'mango-api-key', apiSalt: 'mango-api-salt' }
+type PendingJob = {
+  id: string
+  externalCallId: string
+  recordingUrl: string
+  dealId: string | null
+  legalBasis: string
+  retentionDays: number
+}
 
 function signedBody(recordingId = 'recording-secret-id') {
   const json = JSON.stringify({
@@ -54,7 +62,8 @@ function register(input?: {
       })),
       appendAudit,
     } as const)
-  const insertPending = input?.callAnalysis?.insertPending ?? vi.fn(async (job) => ({ id: job.id }))
+  const insertPending =
+    input?.callAnalysis?.insertPending ?? vi.fn(async (job: PendingJob) => ({ id: job.id }))
   const db = {
     execute: vi.fn(async () => ({
       rows: [
@@ -104,13 +113,7 @@ describe('MANGO OFFICE call-analysis route boundary', () => {
     expect(response.status).toBe(202)
     expect(await response.json()).toEqual({ accepted: true, queued: true, duplicate: false })
     expect(insertPending).toHaveBeenCalledTimes(1)
-    const job = insertPending.mock.calls[0]?.[0] as {
-      externalCallId: string
-      recordingUrl: string
-      dealId: string | null
-      legalBasis: string
-      retentionDays: number
-    }
+    const job = insertPending.mock.calls[0]?.[0] as PendingJob
     expect(job.externalCallId).toMatch(/^mango:[a-f0-9]{64}$/)
     expect(job.externalCallId).not.toContain(recordingId)
     expect(job.recordingUrl).not.toContain(credentials.apiKey)
