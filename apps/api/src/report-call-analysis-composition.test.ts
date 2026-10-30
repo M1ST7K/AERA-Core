@@ -48,7 +48,9 @@ afterEach(() => configureCallAnalysisReportStats(undefined))
 
 describe('call-analysis report production composition', () => {
   it('exposes and renders the slice after server composition even when scheduler deps were created earlier', async () => {
-    const stats = vi.fn(async () => ({
+    const stats = vi.fn(async (_workspaceId: string, from: Date, to: Date) => ({
+      from: from.toISOString(),
+      to: to.toISOString(),
       received: 5,
       analyzed: 4,
       queued: 1,
