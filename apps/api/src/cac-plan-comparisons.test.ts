@@ -13,12 +13,12 @@ const comparison: CacPlanComparison = {
 }
 
 describe('gateCacPlanComparisons', () => {
-  it('preserves definitive comparisons only when aggregate CAC is available', () => {
-    expect(gateCacPlanComparisons([comparison], 'available')).toEqual([comparison])
+  it('preserves definitive comparisons only when CAC and attribution are available', () => {
+    expect(gateCacPlanComparisons([comparison], 'available', 'available')).toEqual([comparison])
   })
 
   it('suppresses a definitive verdict when aggregate CAC is degraded', () => {
-    expect(gateCacPlanComparisons([comparison], 'degraded')).toEqual([
+    expect(gateCacPlanComparisons([comparison], 'degraded', 'available')).toEqual([
       {
         ...comparison,
         excessPercent: null,
@@ -29,12 +29,34 @@ describe('gateCacPlanComparisons', () => {
   })
 
   it('suppresses a definitive verdict when aggregate CAC is unavailable', () => {
-    expect(gateCacPlanComparisons([comparison], 'unavailable')).toEqual([
+    expect(gateCacPlanComparisons([comparison], 'unavailable', 'available')).toEqual([
       {
         ...comparison,
         excessPercent: null,
         status: 'unavailable',
         unavailableReason: 'CAC_UNAVAILABLE',
+      },
+    ])
+  })
+
+  it('suppresses a definitive verdict when session attribution is degraded', () => {
+    expect(gateCacPlanComparisons([comparison], 'available', 'degraded')).toEqual([
+      {
+        ...comparison,
+        excessPercent: null,
+        status: 'unavailable',
+        unavailableReason: 'CAC_DEGRADED',
+      },
+    ])
+  })
+
+  it('suppresses a definitive verdict when session attribution is unavailable', () => {
+    expect(gateCacPlanComparisons([comparison], 'available', 'unavailable')).toEqual([
+      {
+        ...comparison,
+        excessPercent: null,
+        status: 'unavailable',
+        unavailableReason: 'CAC_DEGRADED',
       },
     ])
   })

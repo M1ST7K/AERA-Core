@@ -3,16 +3,18 @@ import type { CacPlanComparison } from '@aera/metrics'
 export type CacAggregateAvailability = 'available' | 'degraded' | 'unavailable'
 
 /**
- * Channel rows can still be numerically computable when the aggregate CAC is degraded because
- * payment-source health/freshness is evaluated at the aggregate metric boundary. Never expose a
- * definitive ok/exceeded verdict when that authoritative aggregate verdict is not trustworthy.
+ * Channel rows can still be numerically computable when aggregate CAC or attribution inputs are
+ * untrustworthy. Never expose a definitive ok/exceeded verdict unless both the aggregate CAC and
+ * session-attribution inputs are available.
  */
 export function gateCacPlanComparisons(
   comparisons: CacPlanComparison[],
-  availability: CacAggregateAvailability,
+  cacAvailability: CacAggregateAvailability,
+  attributionAvailability: CacAggregateAvailability = 'available',
 ): CacPlanComparison[] {
-  if (availability === 'available') return comparisons
-  const unavailableReason = availability === 'degraded' ? 'CAC_DEGRADED' : 'CAC_UNAVAILABLE'
+  if (cacAvailability === 'available' && attributionAvailability === 'available') return comparisons
+  const unavailableReason =
+    cacAvailability === 'unavailable' ? 'CAC_UNAVAILABLE' : 'CAC_DEGRADED'
   return comparisons.map((comparison) => ({
     ...comparison,
     excessPercent: null,
