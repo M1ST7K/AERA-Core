@@ -4,6 +4,7 @@ import type { WorkspaceApiKey, WorkspaceApiKeyScope } from '@aera/db'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, crmFunnelWorkspace } from '@aera/semantic-layer'
 import type { Hono } from 'hono'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { answerWorkspaceQuestion } from './ask-aera'
 import type { WorkspaceApiKeyService } from './api-keys'
 import { HttpError, type Env } from './http'
@@ -18,6 +19,9 @@ const MCP_VERSION = '2026-07-28'
  * revisions allow.
  */
 const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const
+/** The one revision whose clients may send JSON-RPC batches. */
+const BATCH_VERSION = '2025-03-26'
+const MAX_BATCH = 20
 const SERVER_INFO = { name: 'aera', title: 'AERA', version: '0.1.0' }
 const INSTRUCTIONS =
   'Read-only AERA business facts. Unknown values remain unknown; no mutation tools exist.'
@@ -216,42 +220,89 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     if (!key) return c.json(rpcError(null, -32001, 'Unauthorized'), 401)
     if (!limiter.allow(key.id)) return c.json(rpcError(null, -32002, 'Rate limit exceeded'), 429)
 
-    let request: McpRequest
+    const handle = mcpHandler(deps, c, key, version, now, audit)
+    let raw: unknown
     try {
-      request = (await c.req.json()) as McpRequest
+      raw = await c.req.json()
     } catch {
       return c.json(rpcError(null, -32700, 'Parse error'), 400)
     }
+    // 2025-03-26 (also assumed without a version header) lets a client send a JSON-RPC batch;
+    // later revisions removed it.
+    if (Array.isArray(raw)) {
+      if (version !== undefined && version !== BATCH_VERSION)
+        return c.json(rpcError(null, -32600, 'Batches are not supported in this version'), 400)
+      if (!raw.length || raw.length > MAX_BATCH)
+        return c.json(rpcError(null, -32600, 'Invalid Request'), 400)
+      const responses: unknown[] = []
+      for (const [index, item] of raw.entries()) {
+        const request = asObject(item) as McpRequest
+        // The handshake is never part of a batch; every further item counts against the limit.
+        const reply =
+          request.method === 'initialize'
+            ? { body: rpcError(idOf(request), -32600, 'initialize cannot be batched'), status: 400 }
+            : index > 0 && !limiter.allow(key.id)
+              ? { body: rpcError(idOf(request), -32002, 'Rate limit exceeded'), status: 429 }
+              : await handle(request)
+        if (reply.body !== null) responses.push(reply.body)
+      }
+      return responses.length ? c.json(responses) : c.body(null, 202)
+    }
+    const single = await handle(asObject(raw) as McpRequest)
+    return single.body === null
+      ? c.body(null, 202)
+      : c.json(single.body, single.status as ContentfulStatusCode)
+  })
+}
+
+type McpReply = { body: unknown; status: number }
+
+function mcpHandler(
+  deps: McpDeps,
+  c: { req: { header(name: string): string | undefined } },
+  key: WorkspaceApiKey,
+  version: string | undefined,
+  now: () => Date,
+  audit: (
+    repo: WorkspaceRepository,
+    key: WorkspaceApiKey,
+    tool: string,
+    scope: WorkspaceApiKeyScope,
+    outcome: 'ok' | 'error',
+  ) => Promise<void>,
+) {
+  const reply = (body: unknown, status = 200): McpReply => ({ body, status })
+  return async (request: McpRequest): Promise<McpReply> => {
     const id = idOf(request)
     if (request.jsonrpc !== '2.0' || typeof request.method !== 'string')
-      return c.json(rpcError(id, -32600, 'Invalid Request'), 400)
+      return reply(rpcError(id, -32600, 'Invalid Request'), 400)
     // Without a version header a client speaks 2025-03-26 (as that revision defines).
     const legacy =
       request.method === 'initialize' ||
       version === undefined ||
       (LEGACY_VERSIONS as readonly string[]).includes(version)
     if (!legacy && version !== MCP_VERSION)
-      return c.json(
+      return reply(
         rpcError(id, -32020, 'Unsupported protocol version', {
           supportedVersions: [MCP_VERSION, ...LEGACY_VERSIONS],
         }),
         400,
       )
     if (!legacy && c.req.header('mcp-method') !== request.method)
-      return c.json(rpcError(id, -32600, 'Mcp-Method header mismatch'), 400)
+      return reply(rpcError(id, -32600, 'Mcp-Method header mismatch'), 400)
     // A notification (no id) needs no answer; this server keeps no session to update.
     if (request.id === undefined && request.method.startsWith('notifications/'))
-      return c.body(null, 202)
+      return reply(null, 202)
 
     const repo = await deps.store.forWorkspace(key.workspaceId)
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
-      return c.json(rpcError(id, -32001, 'Workspace unavailable'), 404)
+      return reply(rpcError(id, -32001, 'Workspace unavailable'), 404)
     if (deps.isFrozen && (await deps.isFrozen(key.workspaceId)))
-      return c.json(rpcError(id, -32003, 'Workspace is read-only or frozen'), 403)
+      return reply(rpcError(id, -32003, 'Workspace is read-only or frozen'), 403)
 
     if (request.method === 'server/discover') {
-      return c.json(
+      return reply(
         complete(id, {
           supportedVersions: [MCP_VERSION, ...LEGACY_VERSIONS],
           capabilities: { tools: {} },
@@ -267,7 +318,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       const protocolVersion = (LEGACY_VERSIONS as readonly unknown[]).includes(requested)
         ? (requested as string)
         : LEGACY_VERSIONS[0]
-      return c.json({
+      return reply({
         jsonrpc: '2.0',
         id,
         result: {
@@ -279,10 +330,10 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       })
     }
 
-    if (request.method === 'ping') return c.json({ jsonrpc: '2.0', id, result: {} })
+    if (request.method === 'ping') return reply({ jsonrpc: '2.0', id, result: {} })
 
     if (request.method === 'tools/list') {
-      return c.json(
+      return reply(
         complete(id, {
           tools: toolsFor(key),
           ttlMs: 300_000,
@@ -291,19 +342,18 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       )
     }
 
-    if (request.method !== 'tools/call')
-      return c.json(rpcError(id, -32601, 'Method not found'), 404)
+    if (request.method !== 'tools/call') return reply(rpcError(id, -32601, 'Method not found'), 404)
 
     const params = asObject(request.params)
     const name = typeof params['name'] === 'string' ? params['name'] : ''
     const tool = toolFor(name)
     const scope = TOOL_SCOPE[name]
-    if (!tool || !scope) return c.json(rpcError(id, -32602, 'Unknown tool'), 400)
+    if (!tool || !scope) return reply(rpcError(id, -32602, 'Unknown tool'), 400)
     if (!legacy && c.req.header('mcp-name') !== name)
-      return c.json(rpcError(id, -32600, 'Mcp-Name header mismatch'), 400)
+      return reply(rpcError(id, -32600, 'Mcp-Name header mismatch'), 400)
     if (!key.scopes.includes(scope)) {
       await audit(repo, key, name, scope, 'error')
-      return c.json(rpcError(id, -32004, 'Insufficient scope'), 403)
+      return reply(rpcError(id, -32004, 'Insufficient scope'), 403)
     }
 
     let args: Record<string, unknown>
@@ -311,7 +361,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       args = assertToolArgs(name, params['arguments'])
     } catch (error) {
       await audit(repo, key, name, scope, 'error')
-      return c.json(
+      return reply(
         rpcError(id, -32602, error instanceof Error ? error.message : 'Invalid arguments'),
         400,
       )
@@ -321,7 +371,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       if (name === 'get_funnel') {
         const result = await crmFunnelWorkspace(repo, { now: now() })
         await audit(repo, key, name, scope, 'ok')
-        return c.json(textResult(id, result))
+        return reply(textResult(id, result))
       }
 
       if (name === 'get_metrics' || name === 'get_signals') {
@@ -344,7 +394,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
             : Object.keys(analysis.current.metrics)
           const result = { workspaceId: key.workspaceId, metrics: metricsDto(analysis, requested) }
           await audit(repo, key, name, scope, 'ok')
-          return c.json(textResult(id, result))
+          return reply(textResult(id, result))
         }
         const crm = await crmFunnelWorkspace(repo, { now: now() })
         const result = {
@@ -354,7 +404,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           limitations: [...analysis.limitations, ...crm.limitations],
         }
         await audit(repo, key, name, scope, 'ok')
-        return c.json(textResult(id, result))
+        return reply(textResult(id, result))
       }
 
       if (name === 'ask_aera') {
@@ -364,7 +414,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
         } catch (error) {
           await audit(repo, key, name, scope, 'error')
           if (error instanceof HttpError) {
-            return c.json(textResult(id, { state: 'access-denied', code: error.code }, true))
+            return reply(textResult(id, { state: 'access-denied', code: error.code }, true))
           }
           throw error
         }
@@ -378,16 +428,16 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
         })
         const answered = result.state === 'answered'
         await audit(repo, key, name, scope, answered ? 'ok' : 'error')
-        return c.json(textResult(id, result, !answered))
+        return reply(textResult(id, result, !answered))
       }
 
-      return c.json(rpcError(id, -32601, 'Method not found'), 404)
+      return reply(rpcError(id, -32601, 'Method not found'), 404)
     } catch (error) {
       await audit(repo, key, name, scope, 'error')
-      return c.json(
+      return reply(
         rpcError(id, -32603, error instanceof Error ? error.message : 'Internal error'),
         500,
       )
     }
-  })
+  }
 }

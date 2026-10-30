@@ -101,7 +101,18 @@ async function createHarness(
       },
       body: JSON.stringify({ jsonrpc: '2.0', ...body }),
     })
-  return { request, audits, legacy, app }
+  /** Any JSON body, as a batch-capable client would send it. */
+  const raw = (body: unknown, version?: string) =>
+    app.request('/v1/mcp', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${created.secret}`,
+        'content-type': 'application/json',
+        ...(version ? { 'mcp-protocol-version': version } : {}),
+      },
+      body: JSON.stringify(body),
+    })
+  return { request, audits, legacy, raw, app }
 }
 
 describe('read-only MCP', () => {
@@ -272,6 +283,38 @@ describe('read-only MCP', () => {
     })
     expect(call.status).toBe(200)
     expect(((await call.json()) as Json).result.content[0].type).toBe('text')
+  })
+
+  it('answers a JSON-RPC batch from a 2025-03-26 client, and only from one', async () => {
+    const { raw } = await createHarness(['metrics.read', 'funnel.read'])
+    const batch = [
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 1, method: 'ping' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      { jsonrpc: '2.0', id: 3, method: 'nope' },
+    ]
+    for (const version of [undefined, '2025-03-26']) {
+      const res = await raw(batch, version)
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as Json[]
+      // The notification gets no answer; every request gets its own.
+      expect(body.map((item) => item.id)).toEqual([1, 2, 3])
+      expect(body[0].result).toEqual({})
+      expect(body[1].result.tools).toHaveLength(2)
+      expect(body[2].error.code).toBe(-32601)
+    }
+    expect((await raw([{ jsonrpc: '2.0', method: 'notifications/initialized' }])).status).toBe(202)
+    const init = (await (
+      await raw([{ jsonrpc: '2.0', id: 9, method: 'initialize', params: {} }])
+    ).json()) as Json[]
+    expect(init[0].error.code).toBe(-32600)
+    for (const version of ['2025-06-18', '2025-11-25', '2026-07-28']) {
+      const res = await raw(batch, version)
+      expect(res.status).toBe(400)
+      expect(((await res.json()) as Json).error.code).toBe(-32600)
+    }
+    expect((await raw([])).status).toBe(400)
+    expect((await raw(Array.from({ length: 21 }, () => batch[1]))).status).toBe(400)
   })
 
   it('still rejects unknown revisions and keeps the strict headers on the current one', async () => {
