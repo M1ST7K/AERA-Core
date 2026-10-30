@@ -103,6 +103,8 @@ describe('cabinet notifications and web push', () => {
       signals: true,
       dataProblems: true,
       trial: true,
+      channelMax: true,
+      channelEmail: false,
     })
     expect((await request('/me/notifications', { auth: false })).status).toBe(401)
 

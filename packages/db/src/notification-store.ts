@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { and, count, desc, eq, inArray, isNull } from 'drizzle-orm'
+import type { NoticeCopyChannel, NoticeDeliveryStatus } from '@aera/domain'
+import { and, asc, count, desc, eq, inArray, isNull, lte } from 'drizzle-orm'
 import {
+  notificationDeliveries,
   userNotificationSettings,
   userNotifications,
   webPushKeys,
@@ -26,12 +28,30 @@ export type NotificationSettings = {
   signals: boolean
   dataProblems: boolean
   trial: boolean
+  /** Copy notices to the linked MAX chat. */
+  channelMax: boolean
+  /** Copy notices to the account email. */
+  channelEmail: boolean
 }
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   digest: true,
   signals: true,
   dataProblems: true,
   trial: true,
+  channelMax: true,
+  channelEmail: false,
+}
+
+/** One copy of a notice to another channel and what its send proved. */
+export type NotificationDelivery = {
+  notificationId: string
+  channel: NoticeCopyChannel
+  status: NoticeDeliveryStatus
+  attempts: number
+  code: string | null
+  providerMessageId: string | null
+  nextAttemptAt: string | null
+  updatedAt: string
 }
 export type StoredPushSubscription = {
   endpoint: string
@@ -65,6 +85,16 @@ export interface NotificationStore {
   getVapidKeys(): Promise<SealedVapidKeys | undefined>
   /** Stores the first key pair; a concurrent writer wins and its keys are returned. */
   initVapidKeys(keys: SealedVapidKeys, at: string): Promise<SealedVapidKeys>
+  saveDelivery(delivery: NotificationDelivery): Promise<void>
+  /** Copies waiting for another attempt, with their notice, oldest first. */
+  dueDeliveries(
+    at: string,
+    limit: number,
+  ): Promise<Array<{ delivery: NotificationDelivery; notification: AppNotification }>>
+  listDeliveries(
+    userId: string,
+    notificationIds: readonly string[],
+  ): Promise<NotificationDelivery[]>
 }
 
 const iso = (value: string) => new Date(value).toISOString()
@@ -81,6 +111,19 @@ function dto(row: typeof userNotifications.$inferSelect): AppNotification {
     dedupKey: row.dedupKey,
     createdAt: iso(row.createdAt),
     readAt: row.readAt ? iso(row.readAt) : null,
+  }
+}
+
+function deliveryDto(row: typeof notificationDeliveries.$inferSelect): NotificationDelivery {
+  return {
+    notificationId: row.notificationId,
+    channel: row.channel as NoticeCopyChannel,
+    status: row.status as NoticeDeliveryStatus,
+    attempts: row.attempts,
+    code: row.code,
+    providerMessageId: row.providerMessageId,
+    nextAttemptAt: row.nextAttemptAt ? iso(row.nextAttemptAt) : null,
+    updatedAt: iso(row.updatedAt),
   }
 }
 
@@ -130,6 +173,8 @@ export class DrizzleNotificationStore implements NotificationStore {
           signals: row.signals,
           dataProblems: row.dataProblems,
           trial: row.trial,
+          channelMax: row.channelMax,
+          channelEmail: row.channelEmail,
         }
       : { ...DEFAULT_NOTIFICATION_SETTINGS }
   }
@@ -223,6 +268,58 @@ export class DrizzleNotificationStore implements NotificationStore {
       .onConflictDoNothing({ target: webPushKeys.id })
     return (await this.getVapidKeys())!
   }
+
+  async saveDelivery(delivery: NotificationDelivery) {
+    const row = { ...delivery }
+    await this.db
+      .insert(notificationDeliveries)
+      .values(row)
+      .onConflictDoUpdate({
+        target: [notificationDeliveries.notificationId, notificationDeliveries.channel],
+        set: {
+          status: row.status,
+          attempts: row.attempts,
+          code: row.code,
+          providerMessageId: row.providerMessageId,
+          nextAttemptAt: row.nextAttemptAt,
+          updatedAt: row.updatedAt,
+        },
+      })
+  }
+
+  async dueDeliveries(at: string, limit: number) {
+    const rows = await this.db
+      .select({ delivery: notificationDeliveries, notification: userNotifications })
+      .from(notificationDeliveries)
+      .innerJoin(userNotifications, eq(userNotifications.id, notificationDeliveries.notificationId))
+      .where(
+        and(
+          eq(notificationDeliveries.status, 'retrying'),
+          lte(notificationDeliveries.nextAttemptAt, at),
+        ),
+      )
+      .orderBy(asc(notificationDeliveries.nextAttemptAt))
+      .limit(limit)
+    return rows.map((row) => ({
+      delivery: deliveryDto(row.delivery),
+      notification: dto(row.notification),
+    }))
+  }
+
+  async listDeliveries(userId: string, notificationIds: readonly string[]) {
+    if (!notificationIds.length) return []
+    const rows = await this.db
+      .select({ delivery: notificationDeliveries })
+      .from(notificationDeliveries)
+      .innerJoin(userNotifications, eq(userNotifications.id, notificationDeliveries.notificationId))
+      .where(
+        and(
+          eq(userNotifications.userId, userId),
+          inArray(notificationDeliveries.notificationId, [...notificationIds]),
+        ),
+      )
+    return rows.map((row) => deliveryDto(row.delivery))
+  }
 }
 
 /** In-memory notification state for the local demo and tests. */
@@ -231,6 +328,7 @@ export class MemoryNotificationStore implements NotificationStore {
   private readonly settings = new Map<string, NotificationSettings>()
   private readonly subscriptions = new Map<string, StoredPushSubscription & { userId: string }>()
   private vapid: SealedVapidKeys | undefined
+  private readonly deliveries = new Map<string, NotificationDelivery>()
 
   async insertNotification(notification: AppNotification) {
     if (
@@ -293,5 +391,32 @@ export class MemoryNotificationStore implements NotificationStore {
   async initVapidKeys(keys: SealedVapidKeys) {
     this.vapid ??= keys
     return this.vapid
+  }
+
+  async saveDelivery(delivery: NotificationDelivery) {
+    this.deliveries.set(`${delivery.notificationId}:${delivery.channel}`, { ...delivery })
+  }
+
+  async dueDeliveries(at: string, limit: number) {
+    return [...this.deliveries.values()]
+      .filter((item) => item.status === 'retrying' && (item.nextAttemptAt ?? '') <= at)
+      .sort((a, b) => (a.nextAttemptAt ?? '').localeCompare(b.nextAttemptAt ?? ''))
+      .slice(0, limit)
+      .flatMap((delivery) => {
+        const notification = this.notifications.find((item) => item.id === delivery.notificationId)
+        return notification
+          ? [{ delivery: { ...delivery }, notification: { ...notification } }]
+          : []
+      })
+  }
+
+  async listDeliveries(userId: string, notificationIds: readonly string[]) {
+    return [...this.deliveries.values()]
+      .filter(
+        (item) =>
+          notificationIds.includes(item.notificationId) &&
+          this.notifications.some((n) => n.id === item.notificationId && n.userId === userId),
+      )
+      .map((item) => ({ ...item }))
   }
 }

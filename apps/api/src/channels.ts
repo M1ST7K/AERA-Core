@@ -1,0 +1,97 @@
+import {
+  formatNotice,
+  rejectedDelivery,
+  retryableDelivery,
+  acceptedDelivery,
+  type ChannelNotice,
+  type DeliveryResult,
+  type NoticeCopyChannel,
+} from '@aera/domain'
+import type { SalesMail } from './sales-routes'
+
+/**
+ * A channel a cabinet notice is copied to. The adapter finds the user's destination, formats the
+ * notice for its channel and sends it. `null` means the user has no destination there (MAX not
+ * linked, email not confirmed): nothing was attempted and nothing is recorded.
+ */
+export type NoticeChannelAdapter = {
+  channel: NoticeCopyChannel
+  send(userId: string, workspaceId: string, notice: ChannelNotice): Promise<DeliveryResult | null>
+}
+
+export function maxNoticeChannel(deps: {
+  accounts: {
+    getAccountByUserId(
+      userId: string,
+    ): Promise<{ chatId: string; language: 'ru' | 'en'; stoppedAt: string | null } | null>
+  }
+  sendText(chatId: string, text: string): Promise<DeliveryResult>
+  baseUrl: string
+}): NoticeChannelAdapter {
+  return {
+    channel: 'max',
+    send: async (userId, _workspaceId, notice) => {
+      const account = await deps.accounts.getAccountByUserId(userId)
+      if (!account || account.stoppedAt) return null
+      const message = formatNotice('max', notice, {
+        baseUrl: deps.baseUrl,
+        lang: account.language,
+      })
+      return deps.sendText(account.chatId, message.text)
+    },
+  }
+}
+
+/** Sends one plain-text email and reports what the provider proved. */
+export type EmailSend = (input: {
+  workspaceId: string
+  to: string
+  subject: string
+  text: string
+}) => Promise<DeliveryResult>
+
+/** The mail transport as a channel send: an accepted message carries the provider's id. */
+export function emailSend(mail: SalesMail, from: string): EmailSend {
+  return async (input) => {
+    try {
+      const { acceptanceId } = await mail({ ...input, from })
+      return acceptedDelivery(acceptanceId)
+    } catch (error) {
+      // A malformed address never succeeds; anything else (provider down) may on a retry.
+      const message = error instanceof Error ? error.message : ''
+      return /recipient|mailbox|address/i.test(message)
+        ? rejectedDelivery('INVALID_RECIPIENT')
+        : retryableDelivery('PROVIDER_UNAVAILABLE')
+    }
+  }
+}
+
+type EmailUsers = {
+  getUser(
+    userId: string,
+  ): Promise<
+    { email: string; emailVerifiedAt?: string | null; disabledAt?: string | null } | undefined
+  >
+}
+
+/** The account email, once the user has proved they own it. */
+export async function confirmedEmail(users: EmailUsers, userId: string): Promise<string | null> {
+  const user = await users.getUser(userId)
+  return user && user.emailVerifiedAt && !user.disabledAt ? user.email : null
+}
+
+export function emailNoticeChannel(deps: {
+  users: EmailUsers
+  send: EmailSend
+  baseUrl: string
+}): NoticeChannelAdapter {
+  return {
+    channel: 'email',
+    send: async (userId, workspaceId, notice) => {
+      const to = await confirmedEmail(deps.users, userId)
+      if (!to) return null
+      const message = formatNotice('email', notice, { baseUrl: deps.baseUrl, lang: 'ru' })
+      return deps.send({ workspaceId, to, subject: message.subject!, text: message.text })
+    },
+  }
+}

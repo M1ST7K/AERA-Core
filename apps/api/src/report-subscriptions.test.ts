@@ -6,7 +6,7 @@ import type {
   ReportSubscriptionDto,
   ReportSubscriptionsDto,
 } from '@aera/contracts'
-import { emptyAnalyticsViewState } from '@aera/domain'
+import { acceptedDelivery, emptyAnalyticsViewState } from '@aera/domain'
 import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
@@ -151,6 +151,7 @@ describe('report subscriptions: API', () => {
     expect(list.channels).toEqual([
       { channel: 'telegram', available: true },
       { channel: 'max', available: false },
+      { channel: 'email', available: false },
     ])
     expect(list.limits.perWorkspace).toBe(20)
     const slices = (await (
@@ -246,6 +247,80 @@ describe('report subscriptions: API', () => {
 })
 
 describe('report subscriptions: delivery', () => {
+  it('sends the same report to MAX and email as plain text, never as tags', async () => {
+    const view = await createView()
+    const sub = await subscribe(DEMO_USER_ID, daily(view.id))
+    const maxOut: Array<{ chatId: string; text: string }> = []
+    const mailOut: Array<{ to: string; subject: string; text: string; workspaceId: string }> = []
+    const channels: Partial<ReportDeps> = {
+      max: {
+        accounts: {
+          getAccountByUserId: async () =>
+            ({ chatId: '777', language: 'ru', stoppedAt: null }) as never,
+        },
+        send: async (message) => {
+          maxOut.push(message)
+          return acceptedDelivery('mid-1')
+        },
+      },
+      email: {
+        users: {
+          getUser: async () => ({
+            email: 'owner@aera.invalid',
+            emailVerifiedAt: '2026-01-01T00:00:00.000Z',
+          }),
+        },
+        send: async (message) => {
+          mailOut.push(message)
+          return acceptedDelivery('smtp-1')
+        },
+      },
+    }
+    await ctx.reports.store.patch(DEMO_WORKSPACE_ID, sub.id, { deliveryChannel: 'max' } as never)
+    at('2026-10-26T06:01:00.000Z')
+    expect(await createReportSweep(deps(channels))()).toMatchObject({ sent: 1 })
+    expect(maxOut[0]!.chatId).toBe('777')
+    expect(maxOut[0]!.text).toContain('Утренний отчёт')
+    expect(maxOut[0]!.text).not.toMatch(/<\/?[bi]>|&amp;|&lt;/)
+
+    await ctx.reports.store.patch(DEMO_WORKSPACE_ID, sub.id, {
+      deliveryChannel: 'email',
+    } as never)
+    at('2026-10-27T06:01:00.000Z')
+    expect(await createReportSweep(deps(channels))()).toMatchObject({ sent: 1 })
+    expect(mailOut[0]).toMatchObject({
+      to: 'owner@aera.invalid',
+      subject: 'Утренний отчёт',
+      workspaceId: DEMO_WORKSPACE_ID,
+    })
+    expect(mailOut[0]!.text).not.toMatch(/<\/?[bi]>/)
+  })
+
+  it('sends no email report to an address nobody confirmed', async () => {
+    const view = await createView()
+    const sub = await subscribe(DEMO_USER_ID, daily(view.id))
+    await ctx.reports.store.patch(DEMO_WORKSPACE_ID, sub.id, {
+      deliveryChannel: 'email',
+    } as never)
+    const sent: unknown[] = []
+    at('2026-10-26T06:01:00.000Z')
+    await createReportSweep(
+      deps({
+        email: {
+          users: { getUser: async () => ({ email: 'x@aera.invalid', emailVerifiedAt: null }) },
+          send: async (message) => {
+            sent.push(message)
+            return acceptedDelivery('smtp-1')
+          },
+        },
+      }),
+    )()
+    expect(sent).toEqual([])
+    expect(await ctx.reports.store.listDeliveries(DEMO_WORKSPACE_ID, sub.id, 10)).toMatchObject([
+      { status: 'failed', errorCode: 'RECIPIENT_NOT_LINKED' },
+    ])
+  })
+
   it('sends the slot once with period, comparison, freshness and sources', async () => {
     const view = await createView()
     const sub = await subscribe(DEMO_USER_ID, daily(view.id))

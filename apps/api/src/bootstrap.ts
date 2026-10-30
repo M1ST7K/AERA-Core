@@ -139,6 +139,7 @@ import {
   aiUnitPricesFromEnv,
   registerAiUsageRoutes,
 } from './ai-spend'
+import { emailNoticeChannel, emailSend, maxNoticeChannel } from './channels'
 import { combineAlerts, startTelegramNotificationScheduler } from './telegram-notifications'
 import {
   createReportSweep,
@@ -818,6 +819,27 @@ export async function bootstrapProductionApi(
   const prodTelegramStore = options.telegram ? new DrizzleTelegramStore(pg.db) : undefined
   const prodMaxStore = options.max ? new DrizzleMaxStore(pg.db) : undefined
   const maxClient = options.max ? new MaxClient(options.max) : undefined
+  // Email copies and email reports go only through the SMTP mailbox hosted in Russia (152-ФЗ):
+  // a foreign mail API never receives customer business data.
+  const channelEmail =
+    salesMail && config.email?.provider === 'smtp'
+      ? emailSend(salesMail, config.email.from)
+      : undefined
+  const cabinetBaseUrl = new URL(config.email?.verifyUrl ?? 'https://aera-platform.ru/').origin
+  notifications.useChannels([
+    ...(prodMaxStore && maxClient
+      ? [
+          maxNoticeChannel({
+            accounts: prodMaxStore,
+            sendText: (chatId, text) => maxClient.sendText(chatId, text),
+            baseUrl: cabinetBaseUrl,
+          }),
+        ]
+      : []),
+    ...(channelEmail
+      ? [emailNoticeChannel({ users: authStore, send: channelEmail, baseUrl: cabinetBaseUrl })]
+      : []),
+  ])
   const reportDeps: ReportDeps = {
     store: new DrizzleReportSubscriptionStore(pg.db),
     tenants: runtime.store,
@@ -845,6 +867,7 @@ export async function bootstrapProductionApi(
           },
         }
       : {}),
+    ...(channelEmail ? { email: { users: authStore, send: channelEmail } } : {}),
   }
   registerReportSubscriptionRoutes(app, { ...reportDeps, auth })
   const reportScheduler = startReportScheduler(reportDeps)

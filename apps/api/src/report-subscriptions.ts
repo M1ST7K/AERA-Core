@@ -41,12 +41,14 @@ import {
   type ReportSubscription,
   type ReportSubscriptionInput,
   type WorkspacePermission,
+  formatReport,
 } from '@aera/domain'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { METRIC_KEYS, type MetricKey } from '@aera/metrics'
 import { analyzeWorkspace, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
 import type { CallAnalysisStats } from './call-analysis'
+import { confirmedEmail, type EmailSend } from './channels'
 import { bearer, HttpError, type Env, type HttpStatus } from './http'
 import { escapeHtml, metricLine, type Lang } from './telegram-text'
 
@@ -84,7 +86,13 @@ export type TelegramReportSender = (input: {
   text: string
 }) => Promise<TelegramSendResult>
 
-type ReportSender = (input: { chatId: string; text: string }) => Promise<DeliveryResult>
+/** Sends a report written as AERA rich text; each channel formats it for itself. */
+type ReportSender = (input: {
+  workspaceId: string
+  chatId: string
+  text: string
+  subject: string
+}) => Promise<DeliveryResult>
 
 type TelegramReportChannel = {
   accounts: { getAccountByUserId(userId: string): Promise<TelegramAccount | undefined> }
@@ -93,7 +101,12 @@ type TelegramReportChannel = {
 
 type MaxReportChannel = {
   accounts: { getAccountByUserId(userId: string): Promise<MaxAccount | null> }
-  send: ReportSender
+  send: (input: { chatId: string; text: string }) => Promise<DeliveryResult>
+}
+
+type EmailReportChannel = {
+  users: Parameters<typeof confirmedEmail>[0]
+  send: EmailSend
 }
 
 export type ReportDeps = {
@@ -104,6 +117,8 @@ export type ReportDeps = {
   callStats?: (workspaceId: string, from: Date, to: Date) => Promise<CallAnalysisStats>
   telegram?: TelegramReportChannel
   max?: MaxReportChannel
+  /** Reports by email to the recipient's confirmed account address. */
+  email?: EmailReportChannel
   isFrozen?: (workspaceId: string) => Promise<boolean>
   isUserActive?: (userId: string) => Promise<boolean>
   now?: () => Date
@@ -530,8 +545,8 @@ function memberHas(
 function configuredChannel(
   deps: ReportDeps,
   channel: ReportDeliveryChannel,
-): TelegramReportChannel | MaxReportChannel | undefined {
-  return channel === 'telegram' ? deps.telegram : deps.max
+): TelegramReportChannel | MaxReportChannel | EmailReportChannel | undefined {
+  return channel === 'telegram' ? deps.telegram : channel === 'max' ? deps.max : deps.email
 }
 
 async function reportDestination(
@@ -547,7 +562,10 @@ async function reportDestination(
       chatId: account.telegramUserId,
       language: account.language,
       send: async (message) => {
-        const result = await telegram.send(message)
+        const result = await telegram.send({
+          chatId: message.chatId,
+          text: formatReport('telegram', message.text, message.subject).text,
+        })
         if (result.ok) return acceptedDelivery(result.messageId)
         if (result.kind === 'retryable') return retryableDelivery('PROVIDER_UNAVAILABLE')
         if (result.kind === 'unknown') return unknownDelivery('DELIVERY_OUTCOME_UNKNOWN')
@@ -555,9 +573,37 @@ async function reportDestination(
       },
     }
   }
-  const account = deps.max ? await deps.max.accounts.getAccountByUserId(userId) : null
-  return deps.max && account && !account.stoppedAt
-    ? { chatId: account.chatId, language: account.language, send: deps.max.send }
+  if (channel === 'email') {
+    const email = deps.email
+    const to = email ? await confirmedEmail(email.users, userId) : null
+    if (!email || !to) return null
+    return {
+      chatId: to,
+      language: 'ru',
+      send: async (message) => {
+        const formatted = formatReport('email', message.text, message.subject)
+        return email.send({
+          workspaceId: message.workspaceId,
+          to,
+          subject: formatted.subject!,
+          text: formatted.text,
+        })
+      },
+    }
+  }
+  const max = deps.max
+  const account = max ? await max.accounts.getAccountByUserId(userId) : null
+  return max && account && !account.stoppedAt
+    ? {
+        chatId: account.chatId,
+        language: account.language,
+        // MAX shows text as typed, so the report goes as plain text, not as tags.
+        send: (message) =>
+          max.send({
+            chatId: message.chatId,
+            text: formatReport('max', message.text, message.subject).text,
+          }),
+      }
     : null
 }
 
@@ -736,7 +782,12 @@ export function createReportSweep(
       return retry('RENDER_FAILED')
     }
     if (!(await deps.store.markSending(workspaceId, delivery.id, leaseOwner, at))) return 'skipped'
-    const result = await destination.send({ chatId: destination.chatId, text: rendered.text })
+    const result = await destination.send({
+      workspaceId,
+      chatId: destination.chatId,
+      text: rendered.text,
+      subject: sub.name,
+    })
     if (result.kind === 'accepted') {
       await finish('sent', null, { providerMessageId: result.providerMessageId })
       await touch(workspaceId, sub.id, { lastSuccessfulDeliveryAt: at, lastError: null })

@@ -2,13 +2,19 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import type { AuthService } from '@aera/auth'
 import type {
   AppNotification,
+  NotificationDelivery,
   NotificationKind,
   NotificationSettings,
   NotificationStore,
   SealedVapidKeys,
 } from '@aera/db'
 import {
+  noticeDeliveryOutcome,
   resolveWorkspaceFreeze,
+  richTextToPlain,
+  unknownDelivery,
+  type DeliveryResult,
+  type NoticeCopyChannel,
   workspaceRoleHasPermission,
   type BillingReader,
   type OnboardingReader,
@@ -19,6 +25,7 @@ import {
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, isMaterialTrustedActionable, selectHomeKpis } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
+import type { NoticeChannelAdapter } from './channels'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import {
   BUSINESS_SIGNALS,
@@ -44,6 +51,11 @@ const SETTING_FOR: Record<NotificationKind, keyof NotificationSettings> = {
   trial: 'trial',
 }
 
+const CHANNEL_SETTING: Record<NoticeCopyChannel, keyof NotificationSettings> = {
+  max: 'channelMax',
+  email: 'channelEmail',
+}
+
 export type NotifyInput = {
   userId: string
   workspaceId: string
@@ -57,11 +69,13 @@ export type NotifyInput = {
 
 /**
  * Records a notification in the cabinet feed (once per user and event) and, for a new one,
- * sends it to the user's browsers. Each kind can be switched off per user.
+ * sends it to the user's browsers and copies it to the user's other channels (MAX, email).
+ * Each kind and each channel can be switched off per user.
  */
 export class NotificationCenter {
   private readonly key: Buffer
   private vapid: Promise<VapidKeys> | null = null
+  private channels: readonly NoticeChannelAdapter[] = []
 
   constructor(
     readonly store: NotificationStore,
@@ -144,7 +158,72 @@ export class NotificationCenter {
       },
       input.urgent ? 'high' : 'normal',
     )
+    for (const adapter of this.channels)
+      if (settings[CHANNEL_SETTING[adapter.channel]]) await this.copy(adapter, notification, 0)
     return true
+  }
+
+  /** Channels new notices are copied to; set once the channel clients exist. */
+  useChannels(adapters: readonly NoticeChannelAdapter[]) {
+    this.channels = adapters
+  }
+
+  /** One send of a notice to a channel; its outcome is kept. A failing adapter never throws. */
+  private async copy(
+    adapter: NoticeChannelAdapter,
+    notification: AppNotification,
+    attempts: number,
+  ) {
+    let result: DeliveryResult | null
+    try {
+      result = await adapter.send(notification.userId, notification.workspaceId, {
+        title: notification.title,
+        body: notification.body,
+        link: notification.link,
+      })
+    } catch (error) {
+      console.error(
+        `[notifications] ${adapter.channel} copy failed:`,
+        error instanceof Error ? error.message : 'unknown',
+      )
+      // The message may have left; never send it twice.
+      result = unknownDelivery('ADAPTER_ERROR')
+    }
+    if (!result) return
+    const at = this.now()
+    const outcome = noticeDeliveryOutcome(result, attempts + 1, at)
+    await this.store.saveDelivery({
+      notificationId: notification.id,
+      channel: adapter.channel,
+      attempts: attempts + 1,
+      ...outcome,
+      updatedAt: at.toISOString(),
+    })
+  }
+
+  /** Sends copies whose retry is due; a channel the user has since switched off is dropped. */
+  async retryDeliveries(limit = 50): Promise<number> {
+    const due = await this.store.dueDeliveries(this.now().toISOString(), limit)
+    for (const { delivery, notification } of due) {
+      const adapter = this.channels.find((item) => item.channel === delivery.channel)
+      const settings = await this.store.getSettings(notification.userId)
+      if (!adapter || !settings[CHANNEL_SETTING[delivery.channel]]) {
+        await this.store.saveDelivery(this.closed(delivery, 'CHANNEL_OFF'))
+        continue
+      }
+      await this.copy(adapter, notification, delivery.attempts)
+    }
+    return due.length
+  }
+
+  private closed(delivery: NotificationDelivery, code: string): NotificationDelivery {
+    return {
+      ...delivery,
+      status: 'failed',
+      code,
+      nextAttemptAt: null,
+      updatedAt: this.now().toISOString(),
+    }
   }
 
   /** Sends to every browser of the user; dropped subscriptions are removed. */
@@ -175,20 +254,7 @@ export class NotificationCenter {
 }
 
 /** Telegram digest HTML as plain text for the feed and push. */
-export function plainText(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, '')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line, index, lines) => line || (index > 0 && lines[index - 1]))
-    .join('\n')
-    .trim()
-}
+export const plainText = richTextToPlain
 
 function localDateHour(date: Date, timeZone: string) {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -498,9 +564,24 @@ export function startAppNotificationScheduler(
   timer.unref()
   const first = setTimeout(() => void sweep(), 30_000)
   first.unref()
+  // Copies to MAX and email that failed for a moment are retried every minute.
+  const retries = setInterval(
+    () =>
+      void options.center
+        .retryDeliveries()
+        .catch((error: unknown) =>
+          console.error(
+            '[notifications] delivery retry failed:',
+            error instanceof Error ? error.message : 'unknown',
+          ),
+        ),
+    60_000,
+  )
+  retries.unref()
   return () => {
     clearInterval(timer)
     clearTimeout(first)
+    clearInterval(retries)
   }
 }
 
@@ -517,9 +598,19 @@ export function registerNotificationRoutes(
     const userId = await user(c)
     const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') ?? 50) || 50))
     const { items, unread } = await store.listNotifications(userId, limit)
+    const deliveries = await store.listDeliveries(
+      userId,
+      items.map((item) => item.id),
+    )
     return c.json({
       unread,
-      items: items.map(({ userId: _user, dedupKey: _key, ...item }) => item),
+      items: items.map(({ userId: _user, dedupKey: _key, ...item }) => ({
+        ...item,
+        // Where the notice was also sent and how it went; codes stay on the server.
+        deliveries: deliveries
+          .filter((delivery) => delivery.notificationId === item.id)
+          .map((delivery) => ({ channel: delivery.channel, status: delivery.status })),
+      })),
     })
   })
 
@@ -541,7 +632,14 @@ export function registerNotificationRoutes(
     const userId = await user(c)
     const body = await jsonObject(c)
     const patch: Partial<NotificationSettings> = {}
-    for (const key of ['digest', 'signals', 'dataProblems', 'trial'] as const) {
+    for (const key of [
+      'digest',
+      'signals',
+      'dataProblems',
+      'trial',
+      'channelMax',
+      'channelEmail',
+    ] as const) {
       if (body[key] === undefined) continue
       if (typeof body[key] !== 'boolean')
         throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [key]: 'INVALID' })
