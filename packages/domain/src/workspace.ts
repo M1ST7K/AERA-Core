@@ -1,5 +1,6 @@
 import type { WorkspaceRole } from './authorization'
 import type { ConnectionCategory, ConnectorCapabilities } from './capabilities'
+import type { ClientRiskRules } from './client-risk'
 
 export type WorkspaceStatus = 'active' | 'suspended' | 'deleted'
 
@@ -47,6 +48,8 @@ export type Workspace = {
   reconciliationThresholdPercent?: number
   /** CAC targets by deterministic attribution channel, in base-currency minor units. */
   cacChannelPlans?: Readonly<Record<string, number>>
+  /** Configurable thresholds that deterministically move clients between lifecycle risk states. */
+  clientRiskRules?: Partial<ClientRiskRules>
 }
 
 export const CAC_CHANNEL_PLAN_LIMITS = { maxChannels: 100, maxKeyLength: 120 } as const
