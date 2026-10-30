@@ -147,6 +147,22 @@ describe('notice copies to other channels', () => {
     ])
   })
 
+  it('drops a retry for a kind of notice the user switched off', async () => {
+    clock = new Date('2026-10-30T12:00:00.000Z')
+    const c = center()
+    const max = fakeChannel('max', [retryableDelivery()])
+    c.useChannels([max])
+    await c.notify(event)
+    await c.store.updateSettings('user_1', { signals: false }, '')
+    clock = new Date('2026-10-30T12:05:00.000Z')
+    await c.retryDeliveries()
+    const id = await idOf(c, 'risk:1')
+    expect(await c.store.listDeliveries('user_1', [id])).toMatchObject([
+      { status: 'failed', code: 'KIND_OFF' },
+    ])
+    expect(max.sent).toHaveLength(1)
+  })
+
   it('closes a pending retry once the destination or the access is gone', async () => {
     clock = new Date('2026-10-30T12:00:00.000Z')
     const c = center()

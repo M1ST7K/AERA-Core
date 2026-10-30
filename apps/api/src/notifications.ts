@@ -236,8 +236,8 @@ export class NotificationCenter {
 
   /**
    * Sends copies whose retry is due. Each is claimed first, so overlapping sweeps never send it
-   * twice. A channel the user has since switched off, or a workspace they no longer belong to,
-   * closes the copy instead.
+   * twice. A channel or a kind of notice the user has since switched off, or a workspace they no
+   * longer belong to, closes the copy instead.
    */
   async retryDeliveries(limit = 50): Promise<number> {
     const now = this.now()
@@ -258,6 +258,11 @@ export class NotificationCenter {
       const settings = await this.store.getSettings(notification.userId)
       if (!adapter || !settings[CHANNEL_SETTING[delivery.channel]]) {
         await this.store.saveDelivery(this.closed(delivery, 'CHANNEL_OFF'))
+        continue
+      }
+      // The kind of notice switched off since the first attempt stops its queued copies too.
+      if (!settings[SETTING_FOR[notification.kind]]) {
+        await this.store.saveDelivery(this.closed(delivery, 'KIND_OFF'))
         continue
       }
       await this.copy(adapter, notification, delivery.attempts)
