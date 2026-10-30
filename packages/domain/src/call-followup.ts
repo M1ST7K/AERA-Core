@@ -49,13 +49,20 @@ export type FollowupCall = {
   occurredAt: string | null
 }
 
-/** A CRM contact or company with its normalized phone. */
-export type FollowupParty = { type: 'contact' | 'company'; id: string; phoneKey: string }
+/**
+ * A party with its normalized phone. `external` is an opaque provider-local CRM reference; it is
+ * used only for matching and is never exposed as a cabinet record id.
+ */
+export type FollowupParty = {
+  type: 'contact' | 'company' | 'external'
+  id: string
+  phoneKey: string
+}
 
 export type FollowupDeal = {
   id: string
   createdAt: string
-  parties: ReadonlyArray<{ type: 'contact' | 'company'; id: string }>
+  parties: ReadonlyArray<{ type: 'contact' | 'company' | 'external'; id: string }>
 }
 
 export type CallWithoutDeal = {
@@ -66,8 +73,8 @@ export type CallWithoutDeal = {
   missed: number
   firstAt: string
   lastAt: string
-  /** The CRM contact or company with this number, if there is one. */
-  party: { type: 'contact' | 'company'; id: string } | null
+  /** The CRM party with this number, if there is one. External refs are kept server-side only. */
+  party: { type: 'contact' | 'company' | 'external'; id: string } | null
 }
 
 export type CallFollowupInput = {
