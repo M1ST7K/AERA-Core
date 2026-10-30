@@ -7,6 +7,7 @@ import {
   resolveProductAccess,
   workspaceRoleHasPermission,
   type AiRequestMeter,
+  type AiSpendLedger,
   type AskAeraHistoryStore,
   type BillingReader,
   type ForecastSnapshotStore,
@@ -30,6 +31,7 @@ import {
   cloudRuFoundationModelsConfigFromEnv,
   improveWithCloudRu,
   type CloudRuFoundationModelsConfig,
+  type LlmUsage,
 } from './gigachat'
 import { registerPaymentCheckRoutes } from './payment-check'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
@@ -40,6 +42,12 @@ import {
   type RevenueControlCheckoutSource,
 } from './revenue-control'
 
+/** Production server binding; explicit test/bootstrap dependency remains authoritative when supplied. */
+let configuredAiSpend: AiSpendLedger | undefined
+export function configureEffectiveEntitlementAiSpend(spend: AiSpendLedger | undefined): void {
+  configuredAiSpend = spend
+}
+
 export type EffectiveEntitlementRouteDeps = {
   auth: AuthService
   store: TenantStore
@@ -47,6 +55,8 @@ export type EffectiveEntitlementRouteDeps = {
   /** Historical compatibility only; TrialGrant no longer participates in access decisions. */
   onboarding?: OnboardingReader
   aiRequests?: AiRequestMeter
+  /** Volume of model work (tokens) per workspace; never prompts or answers. */
+  aiSpend?: AiSpendLedger
   freeAccess?: FreeAccessLifecycle
   insightStates?: InsightStateStore
   forecastSnapshots?: ForecastSnapshotStore
@@ -144,6 +154,29 @@ export function registerEffectiveEntitlementRoutes(
     now,
   })
   registerPaymentCheckRoutes(app, { auth: deps.auth, store: deps.store, now })
+
+  /** A ledger failure is logged and never fails the customer's answer. */
+  const recordAskSpend = (workspaceId: string, at: Date) => (usage: LlmUsage) => {
+    const spend = deps.aiSpend ?? configuredAiSpend
+    if (!spend) return
+    void spend
+      .record({
+        id: `ask:${randomUUID()}`,
+        workspaceId,
+        kind: 'ask',
+        subjectId: null,
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
+        audioMs: null,
+        at: at.toISOString(),
+      })
+      .catch((error: unknown) =>
+        console.error(
+          '[ai-spend] ask record failed:',
+          error instanceof Error ? error.message : 'unknown',
+        ),
+      )
+  }
 
   const requireWorkspaceRead = async (c: Context<Env>) => {
     const { userId, sessionId } = await deps.auth.resolveAccess(
@@ -352,6 +385,7 @@ export function registerEffectiveEntitlementRoutes(
           history: history.map((turn) => ({ role: turn.role, text: turn.text })),
           locale,
           config: cloudRu,
+          onUsage: recordAskSpend(workspace.id, at),
         })
         const quota = await deps.aiRequests.consume(workspace.id, at)
         return c.json<AskAeraResponseDto>(
@@ -392,6 +426,7 @@ export function registerEffectiveEntitlementRoutes(
         tier,
         config: cloudRu,
         ...(boundFacts ? { boundFacts } : {}),
+        onUsage: recordAskSpend(workspace.id, now()),
       })
       return c.json<AskAeraResponseDto>(await remember({ ...result.response, answer }))
     } catch (error) {

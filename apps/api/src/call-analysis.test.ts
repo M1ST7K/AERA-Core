@@ -30,14 +30,21 @@ describe('CloudRuCallAi', () => {
       text: 'Hello',
       language: 'en',
       segments: [{ start: 1.2, end: 2.4, text: 'Hello' }],
+      // Without a reported duration the billed length is unknown: speech can end before the file.
+      durationMs: null,
     })
     expect(url).toBe('https://foundation-models.api.cloud.ru/v1/audio/transcriptions')
     expect(auth).toBe('Bearer secret')
   })
 
   it('rejects empty transcription instead of inventing text', async () => {
-    const ai = new CloudRuCallAi('secret', undefined, async () => json(200, { text: '' }))
-    await expect(ai.transcribe(row as never)).rejects.toThrow('STT_EMPTY')
+    const ai = new CloudRuCallAi('secret', undefined, async () =>
+      json(200, { text: '', duration: 7.5 }),
+    )
+    const billed: Array<number | null> = []
+    await expect(ai.transcribe(row as never, (ms) => billed.push(ms))).rejects.toThrow('STT_EMPTY')
+    // A silent recording is still paid recognition.
+    expect(billed).toEqual([7500])
   })
 
   it('requests structured GigaChat analysis and accepts only valid shape', async () => {
@@ -93,6 +100,27 @@ describe('lead class', () => {
     await expect(reply({ ...base, leadClass: 'lukewarm' }).analyze('x', [])).rejects.toThrow(
       'LLM_INVALID',
     )
+  })
+})
+
+describe('spend volume', () => {
+  it('takes the reported audio duration, else unknown', async () => {
+    const stt = (body: unknown) =>
+      new CloudRuCallAi('secret', undefined, async () => json(200, body)).transcribe(row as never)
+    await expect(stt({ text: 'x', duration: 61.5 })).resolves.toMatchObject({ durationMs: 61_500 })
+    await expect(stt({ text: 'x' })).resolves.toMatchObject({ durationMs: null })
+  })
+
+  it('reports tokens even when the analysis is then rejected', async () => {
+    const seen: unknown[] = []
+    const ai = new CloudRuCallAi('secret', undefined, async () =>
+      json(200, {
+        choices: [{ message: { content: '{"summary":"x"}' } }],
+        usage: { prompt_tokens: 900, completion_tokens: 40 },
+      }),
+    )
+    await expect(ai.analyze('x', [], (usage) => seen.push(usage))).rejects.toThrow('LLM_INVALID')
+    expect(seen).toEqual([{ promptTokens: 900, completionTokens: 40 }])
   })
 })
 

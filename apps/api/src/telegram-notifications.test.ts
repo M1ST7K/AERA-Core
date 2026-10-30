@@ -10,7 +10,7 @@ import { selectHomeKpis } from '@aera/semantic-layer'
 import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
-import { startTelegramNotificationScheduler } from './telegram-notifications'
+import { splitFingerprint, startTelegramNotificationScheduler } from './telegram-notifications'
 import { metricLabel } from './telegram-text'
 
 const config = {
@@ -155,6 +155,19 @@ describe('telegram notification scheduler', () => {
     s.stop()
     // Every distinct alert text is delivered at most once.
     expect(new Set(sent).size).toBe(sent.length)
+  })
+})
+
+describe('alert fingerprint', () => {
+  it('keeps what was sent for another workspace while this one is current', () => {
+    const stored = 'ws_a#ai-quota:ws_a:p:near|ws_b#issue:1|legacy:key'
+    expect(splitFingerprint(stored, 'ws_a')).toEqual({
+      mine: new Set(['ai-quota:ws_a:p:near', 'legacy:key']),
+      others: ['ws_b#issue:1'],
+    })
+    // Back from B to A: A's warning is still known, so it is not sent again.
+    expect(splitFingerprint(stored, 'ws_b').others).toEqual(['ws_a#ai-quota:ws_a:p:near'])
+    expect(splitFingerprint(null, 'ws_a')).toEqual({ mine: new Set(), others: [] })
   })
 })
 

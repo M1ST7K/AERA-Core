@@ -16,6 +16,7 @@ import {
 
 /** Daily digest and alert window: the last 7 days against the 7 days before. */
 const WINDOW_DAYS = 7
+const WORKSPACE_TAG = '#'
 
 export type TelegramDeliveryState = {
   lastAlertFingerprint: string | null
@@ -33,6 +34,24 @@ export type ExtraAlert = {
   compose: (freshKeys: ReadonlySet<string>) => string
 }
 
+type ExtraAlertInput = {
+  repo: WorkspaceRepository
+  workspace: Workspace
+  role: WorkspaceRole
+  lang: Lang
+  at: Date
+}
+export type ExtraAlertProvider = (input: ExtraAlertInput) => Promise<ReadonlyArray<ExtraAlert>>
+
+/**
+ * Production composition can add one global source without starting another Telegram scheduler.
+ * The normal per-scheduler source (calls/risk) remains intact and both share the same fingerprint.
+ */
+let configuredExtraAlerts: ExtraAlertProvider | undefined
+export function configureTelegramExtraAlerts(provider: ExtraAlertProvider | undefined): void {
+  configuredExtraAlerts = provider
+}
+
 type SchedulerOptions = {
   /** True for a workspace frozen after its trial: it receives no digests or alerts. */
   isFrozen?: (workspaceId: string) => Promise<boolean>
@@ -42,13 +61,7 @@ type SchedulerOptions = {
   config: TelegramRuntimeConfig
   now?: () => Date
   intervalMs?: number
-  extraAlerts?: (input: {
-    repo: WorkspaceRepository
-    workspace: Workspace
-    role: WorkspaceRole
-    lang: Lang
-    at: Date
-  }) => Promise<ReadonlyArray<ExtraAlert>>
+  extraAlerts?: ExtraAlertProvider
 }
 
 function localDateHour(date: Date, timeZone: string) {
@@ -103,6 +116,26 @@ async function send(
   } | null
   if (!response.ok || !body?.ok)
     throw new Error(`Telegram notification failed: ${body?.description ?? response.status}`)
+}
+
+/**
+ * Separate delivered keys by workspace. Legacy untagged keys belong to the current workspace so
+ * an upgrade never immediately repeats everything. Keys for other workspaces are preserved.
+ */
+export function splitFingerprint(
+  fingerprint: string | null | undefined,
+  workspaceId: string,
+): { mine: Set<string>; others: string[] } {
+  const mine = new Set<string>()
+  const others: string[] = []
+  for (const entry of fingerprint?.split('|') ?? []) {
+    if (!entry) continue
+    const tag = entry.indexOf(WORKSPACE_TAG)
+    if (tag < 0) mine.add(entry)
+    else if (entry.slice(0, tag) === workspaceId) mine.add(entry.slice(tag + 1))
+    else others.push(entry)
+  }
+  return { mine, others }
 }
 
 export function startTelegramNotificationScheduler(options: SchedulerOptions): () => void {
@@ -182,16 +215,20 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             )
             const signalKey = (insight: (typeof signals)[number]) =>
               signalAlertKey(insight, local.date)
-            const extras =
-              (await options.extraAlerts?.({
-                repo,
-                workspace,
-                role: membership.role,
-                lang,
-                at,
-              })) ?? []
+            const input = {
+              repo,
+              workspace,
+              role: membership.role,
+              lang,
+              at,
+            }
+            const extras = [
+              ...((await options.extraAlerts?.(input)) ?? []),
+              ...((await configuredExtraAlerts?.(input)) ?? []),
+            ]
             const extraKeys = extras.flatMap((extra) => extra.keys)
-            const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
+            const stored = splitFingerprint(state.lastAlertFingerprint, workspace.id)
+            const known = stored.mine
             // Keep a delivered CAC key while the same mature business period remains current,
             // even if a late correction temporarily removes the breach. If it returns in that
             // period, "once per period" still means once. A newer mature period prunes the key.
@@ -212,7 +249,14 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 account.telegramUserId,
                 {
                   lastAlertFingerprint:
-                    [...new Set([...delivered, ...keys])].sort().join('|') || null,
+                    [
+                      ...stored.others,
+                      ...[...new Set([...delivered, ...keys])].map(
+                        (key) => `${workspace.id}${WORKSPACE_TAG}${key}`,
+                      ),
+                    ]
+                      .sort()
+                      .join('|') || null,
                 },
                 at.toISOString(),
               ).then(() => keys.forEach((key) => delivered.add(key)))
