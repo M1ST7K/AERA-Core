@@ -264,6 +264,16 @@ export async function validateRestDraft(
         : []
     } catch (error) {
       const e = connectorErrorFromHttp(error)
+      // Same rule as the sync: a skippable resource refused for missing read rights is sampled
+      // as empty, so the source still connects and its other resources sync.
+      if (
+        resource.availability?.onDenied === 'skip' &&
+        e instanceof ConnectorError &&
+        e.code === 'AUTH_SCOPE_MISSING'
+      ) {
+        samples[resource.key] = []
+        continue
+      }
       throw new DraftError({
         [`resources.${resource.key}`]: e instanceof ConnectorError ? e.code : 'SYNC_FAILED',
       })

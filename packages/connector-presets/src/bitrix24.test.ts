@@ -1,8 +1,11 @@
 import {
   createRestConnector,
+  DEFAULT_EGRESS_POLICY,
+  DraftError,
   RestHttpError,
   restCapabilities,
   validateMapping,
+  validateRestDraft,
   type JsonResponse,
   type SafeRequest,
 } from '@aera/connector-rest'
@@ -76,9 +79,8 @@ const list = (records: unknown[]) => json(200, { result: records, total: records
 
 type Routes = Partial<Record<'mode' | 'deals' | 'leads' | 'contacts', () => JsonResponse>>
 
-function connectorFor(routes: Routes) {
-  const seen: string[] = []
-  const transport = async (request: SafeRequest): Promise<JsonResponse> => {
+function transportFor(routes: Routes, seen: string[] = []) {
+  return async (request: SafeRequest): Promise<JsonResponse> => {
     const path = request.url.pathname
     seen.push(path)
     const route = path.endsWith('/crm.settings.mode.get.json')
@@ -93,6 +95,11 @@ function connectorFor(routes: Routes) {
     if (!route) return json(404, { error: 'ERROR_METHOD_NOT_FOUND' })
     return route()
   }
+}
+
+function connectorFor(routes: Routes) {
+  const seen: string[] = []
+  const transport = transportFor(routes, seen)
   const connector = createRestConnector({
     config: compiled.config,
     capabilities: restCapabilities(compiled.config, compiled.fieldMaps),
@@ -273,6 +280,41 @@ describe('Bitrix24 leads without read rights', () => {
       expect(warnings).toContain('RESOURCE_ACCESS_DENIED')
       expect(warnings).not.toContain('RESOURCE_UNAVAILABLE')
     })
+})
+
+describe('Bitrix24 connect check (draft validation)', () => {
+  const validate = (routes: Routes) =>
+    validateRestDraft(
+      {
+        connection: {
+          baseUrl: compiled.config.baseUrl,
+          auth: compiled.config.auth,
+          staticHeaders: compiled.config.staticHeaders,
+          template: 'bitrix24',
+        },
+        resources: compiled.config.resources,
+        secrets: compiled.secrets,
+        fieldMaps: compiled.fieldMaps,
+        statusMaps: compiled.statusMaps,
+      },
+      { policy: DEFAULT_EGRESS_POLICY, transport: transportFor(routes) },
+    )
+  const denied = () => json(403, { error: '', error_description: 'Access denied.' })
+
+  it('connects a portal whose user cannot read leads', async () => {
+    for (const routes of [
+      { ...classic, leads: denied },
+      { ...classic, mode: denied },
+    ]) {
+      const result = await validate(routes)
+      expect(result.valid).toBe(true)
+      expect(result.preview.some((row) => row.externalId === '4')).toBe(true)
+    }
+  })
+
+  it('still refuses a portal whose user cannot read deals', async () => {
+    await expect(validate({ ...classic, deals: denied })).rejects.toBeInstanceOf(DraftError)
+  })
 })
 
 describe('Bitrix24 errors are never read as "leads switched off"', () => {
