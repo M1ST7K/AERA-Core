@@ -4,6 +4,7 @@ import {
   createPostgresDb,
   DrizzleAiRequestMeter,
   DrizzleBillingReader,
+  DrizzleCrmStore,
   DrizzleMaxStore,
   DrizzleOnboardingReader,
   MemoryMaxStore,
@@ -24,7 +25,8 @@ import {
 } from './call-analysis'
 import { loadApiConfig } from './config'
 import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
-import { configureMaxWebhook, registerMaxRoutes } from './max'
+import { MaxClient, configureMaxWebhook, registerMaxRoutes } from './max'
+import { startMaxCallFollowupScheduler } from './max-call-followup'
 import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
 import {
@@ -46,6 +48,7 @@ let close: (() => Promise<void>) | undefined
 let closeMachineDb: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
 let stopCallAnalysis: (() => Promise<void>) | undefined
+let stopMaxCallFollowup: (() => void) | undefined
 let app
 let auth: AuthService
 let runtime: IntegrationRuntime
@@ -91,6 +94,15 @@ if (config.mode === 'production') {
     await requireProductAccess(workspaceId, 'write', {
       billing: machineBilling,
       now: () => new Date(),
+    })
+  }
+  if (maxConfig) {
+    stopMaxCallFollowup = startMaxCallFollowupScheduler({
+      tenantStore: runtime.store,
+      maxStore,
+      crm: new DrizzleCrmStore(machineDb.db),
+      client: new MaxClient(maxConfig),
+      isFrozen: machineIsFrozen,
     })
   }
   const callStore = new CallAnalysisStore(machineDb.db)
@@ -240,6 +252,7 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
 })
 async function shutdown() {
   server.close()
+  stopMaxCallFollowup?.()
   if (stopPolling) await stopPolling()
   if (stopCallAnalysis) await stopCallAnalysis()
   if (close) await close()
