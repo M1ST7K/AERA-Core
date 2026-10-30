@@ -54,7 +54,10 @@ const runtime = new IntegrationRuntime({
     config.credentialsKeyBase64 ? { keyBase64: config.credentialsKeyBase64 } : {},
   ),
   resolver: registry.resolve,
-  afterSuccessfulSync: createFunnelEnrichmentHook({ restEgress: config.restEgress }),
+  afterSuccessfulSync: createFunnelEnrichmentHook({
+    restEgress: config.restEgress,
+    oauthClients: config.oauthClients,
+  }),
 })
 
 if (!production) {
