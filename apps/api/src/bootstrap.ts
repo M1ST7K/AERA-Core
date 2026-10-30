@@ -87,6 +87,9 @@ import {
   registerCallFollowupRoutes,
   startMaxCallFollowupScheduler,
 } from './call-followup'
+import { clientRiskTelegramAlerts, registerClientRiskRoutes } from './client-risk'
+import { startClientRiskScheduler } from './client-risk-scheduler'
+import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
 import { registerRecordAccessRoutes } from './record-access'
@@ -380,6 +383,14 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     crm: commerceCrm(crm, nativeRecords, now),
   })
+  const clientRiskDeps = {
+    commerce: commerceBook,
+    crm,
+    desk: serviceDesk,
+    policies: recordAccess,
+  }
+  registerClientRiskRoutes(app, { auth, store, ...clientRiskDeps, now })
+  registerClientRiskSettingsRoutes(app, { auth, store, now })
   registerPaymentReminderRoutes(app, {
     auth,
     store,
@@ -743,6 +754,21 @@ export async function bootstrapProductionApi(
     now,
     crm: commerceCrm(crm, nativeRecords, now),
   })
+  const clientRiskDeps = {
+    commerce: commerceBook,
+    crm,
+    desk: serviceDesk,
+    policies: recordAccess,
+  }
+  registerClientRiskRoutes(app, { auth, store: runtime.store, ...clientRiskDeps, now })
+  registerClientRiskSettingsRoutes(app, { auth, store: runtime.store, now })
+  const stopClientRisk = startClientRiskScheduler({
+    tenantStore: runtime.store,
+    center: notifications,
+    ...clientRiskDeps,
+    isFrozen,
+    now,
+  })
   registerPaymentReminderRoutes(app, {
     auth,
     store: runtime.store,
@@ -817,6 +843,8 @@ export async function bootstrapProductionApi(
   let stopTelegramNotifications: (() => void) | undefined
   if (options.telegram && prodTelegramStore) {
     const telegramStore = prodTelegramStore
+    const callAlerts = callFollowupTelegramAlerts(crm, now)
+    const churnRiskAlerts = clientRiskTelegramAlerts(clientRiskDeps, now)
     registerTelegramExperience(app, options.telegram, telegramStore)
     registerTelegramRoutes(app, {
       runtime,
@@ -834,7 +862,10 @@ export async function bootstrapProductionApi(
       config: options.telegram,
       now,
       isFrozen,
-      extraAlerts: callFollowupTelegramAlerts(crm, now),
+      extraAlerts: async (input) => [
+        ...(await callAlerts(input)),
+        ...(await churnRiskAlerts(input)),
+      ],
     })
   }
 
@@ -846,6 +877,7 @@ export async function bootstrapProductionApi(
     close: async () => {
       stopTelegramNotifications?.()
       stopMaxCallFollowup?.()
+      stopClientRisk()
       stopAutomationEmail?.()
       stopAppNotifications()
       await reportScheduler.stop()
