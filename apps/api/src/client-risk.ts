@@ -428,7 +428,7 @@ export async function runClientRiskActions(
 }
 
 export function clientRiskTelegramAlerts(
-  deps: ClientRiskDeps & { episodes: ClientRiskEpisodeStore },
+  deps: ClientRiskDeps & { episodes?: ClientRiskEpisodeStore },
   now: () => Date = () => new Date(),
 ) {
   return async (input: {
@@ -439,6 +439,11 @@ export function clientRiskTelegramAlerts(
     lang: Lang
   }): Promise<ExtraAlert[]> => {
     if (!workspaceRoleHasPermission(input.role, 'commerce.read')) return []
+    const episodes =
+      deps.episodes ??
+      (input.repo as WorkspaceRepository & { clientRiskEpisodes?: ClientRiskEpisodeStore })
+        .clientRiskEpisodes
+    if (!episodes) return []
     const at = now()
     const { items } = await loadClientRisk(deps, input.repo, input.workspace, at)
     const visible = await crmIdentityAccess(
@@ -450,7 +455,7 @@ export function clientRiskTelegramAlerts(
     const keyed: Array<{ key: string; item: ClientAssessment }> = []
     for (const item of items) {
       if (item.state !== 'churn_risk' || !visible(item)) continue
-      const transition = await deps.episodes.transition(
+      const transition = await episodes.transition(
         input.workspace.id,
         item.ref,
         true,
