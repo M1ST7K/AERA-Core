@@ -30,6 +30,7 @@ import {
   explainedRecord,
   analyzeWorkspace,
   crmFunnelWorkspace,
+  dealForecastWorkspace,
   type AnalyticsDimensionFilter,
   type WorkspaceAnalysis,
 } from '@aera/semantic-layer'
@@ -183,6 +184,11 @@ export function registerAnalyticsExplorerRoutes(
       throw err
     }
     return c.json(await crmFunnelWorkspace(repo, { ...periods, now: now() }))
+  })
+
+  app.get('/workspaces/:workspaceId/analytics/deal-forecast', async (c) => {
+    const { repo } = await access(c, 'analytics.read')
+    return c.json(await dealForecastWorkspace(repo, { now: now() }))
   })
 
   const cacPlanResponse = async (c: Context<Env>, repo: WorkspaceRepository) => {
@@ -410,7 +416,6 @@ export function registerAnalyticsExplorerRoutes(
     const more = q.offset + q.limit < included.length
     const records = [
       ...page.map((f) => explainedRecord(f, revenueType, currency)),
-      // Rows left out are shown once, on the first page, after the rows that count.
       ...(q.offset === 0 ? excluded : []),
     ]
     const body: AnalyticsRecordsDto = {
@@ -462,7 +467,6 @@ export function registerAnalyticsExplorerRoutes(
     const metricKey = c.req.query('metric')
     const at = now().toISOString()
     if (metricKey !== undefined && metricKey !== '') {
-      // The current view: one metric's records with the same filters as the screen.
       if (!isMetricKey(metricKey))
         throw new HttpError(400, 'INVALID_METRIC', 'errors.invalidMetric', { metricKey: 'UNKNOWN' })
       const explanation = explainMetric(metricKey, analysis.current, analysis.input)

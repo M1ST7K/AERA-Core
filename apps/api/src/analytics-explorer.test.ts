@@ -156,7 +156,6 @@ describe('analytics explorer', () => {
       false,
     )
 
-    // No plan sets exportEnabled, so the permission (owner, admin) is the gate, not the plan.
     const owned = await get(`/workspaces/${DEMO_WORKSPACE_ID}/analytics/export`)
     expect(owned.status).toBe(200)
 
@@ -207,5 +206,15 @@ describe('analytics explorer', () => {
     expect(csv).toContain('verified_paid_revenue')
     expect(csv).toContain('refunded_revenue')
     expect(csv).not.toContain('verified_paid_revenue,refunded_revenue')
+  })
+
+  it('serves the deal forecast as expected revenue with its sources', async () => {
+    const response = await get(`/workspaces/${DEMO_WORKSPACE_ID}/analytics/deal-forecast`)
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as Record<string, unknown>
+    expect(body).toMatchObject({ version: 1, revenueType: 'EXPECTED_REVENUE' })
+    expect(body).toHaveProperty('totals.byCategory.commit')
+    expect(Array.isArray(body['items'])).toBe(true)
+    expect((await get(`/workspaces/ws_other/analytics/deal-forecast`)).status).toBe(404)
   })
 })
