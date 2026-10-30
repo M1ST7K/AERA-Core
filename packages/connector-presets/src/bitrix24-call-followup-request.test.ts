@@ -28,7 +28,8 @@ describe('Bitrix24 call-followup request fields', () => {
     const requested: URL[] = []
     const transport = async (request: SafeRequest): Promise<JsonResponse> => {
       requested.push(new URL(request.url))
-      if (request.url.pathname.endsWith('/crm.settings.mode.get.json')) return response({ result: 1 })
+      if (request.url.pathname.endsWith('/crm.settings.mode.get.json'))
+        return response({ result: 1 })
       return response({ result: [] })
     }
     const connector = createRestConnector({
@@ -69,7 +70,14 @@ describe('Bitrix24 call-followup request fields', () => {
     }
 
     expect(selected('/crm.lead.list.json')).toEqual(
-      expect.arrayContaining(['ID', 'DATE_CREATE', 'DATE_MODIFY', 'STATUS_ID', 'CONTACT_ID', 'PHONE']),
+      expect.arrayContaining([
+        'ID',
+        'DATE_CREATE',
+        'DATE_MODIFY',
+        'STATUS_ID',
+        'CONTACT_ID',
+        'PHONE',
+      ]),
     )
     expect(selected('/crm.contact.list.json')).toEqual(
       expect.arrayContaining(['ID', 'DATE_CREATE', 'DATE_MODIFY', 'NAME', 'PHONE']),
