@@ -240,7 +240,12 @@ describe('channel adapters', () => {
 
   it('sends MAX copies as plain text to a linked, active chat only', async () => {
     const texts: Array<[string, string]> = []
-    const account = { chatId: '42', language: 'ru' as const, stoppedAt: null as string | null }
+    const account = {
+      workspaceId: 'ws',
+      chatId: '42',
+      language: 'ru' as const,
+      stoppedAt: null as string | null,
+    }
     const max = maxNoticeChannel({
       accounts: { getAccountByUserId: async (id) => (id === 'linked' ? account : null) },
       sendText: async (chatId, text) => {
