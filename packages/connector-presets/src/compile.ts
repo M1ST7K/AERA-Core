@@ -91,10 +91,7 @@ export async function discoverPresetValues(
   raw: unknown,
   options: Omit<RestConnectorOptions, 'config' | 'capabilities'>,
 ): Promise<Record<string, unknown>> {
-  const input = { ...((raw && typeof raw === 'object' ? raw : {}) as Record<
-    string,
-    unknown
-  >) }
+  const input = { ...((raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>) }
   if (preset.method !== 'api' || !preset.discover) return input
   const { secrets } = readPresetValues(preset, input, { beforeDiscovery: true })
   const config = parseRestConfig({
