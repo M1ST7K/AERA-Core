@@ -69,6 +69,10 @@ export type WorkspaceSummaryDto = {
   reportingPeriod: WorkspaceReportingPeriod | null
   /** Cross-source reconciliation alert threshold, %. null = the default (20). */
   reconciliationThresholdPercent: number | null
+  /** Hours an inbound call has to become a deal before it is reported. null = the default (24). */
+  callFollowupHours: number | null
+  /** Own and service numbers excluded from «calls without a deal», normalized. */
+  callFollowupExcludedPhones: string[]
 }
 
 export type UserDto = { id: string; email: string | null; displayName: string }
@@ -152,6 +156,10 @@ export type UpdateWorkspaceDto = {
   reportingPeriod?: WorkspaceReportingPeriod | null
   /** Integer 1–100; null restores the default (20). */
   reconciliationThresholdPercent?: number | null
+  /** Integer 1–168; null restores the default (24). */
+  callFollowupHours?: number | null
+  /** Up to 50 phone numbers in any common format; an empty list clears them. */
+  callFollowupExcludedPhones?: string[]
 }
 
 export type MetricDto = {

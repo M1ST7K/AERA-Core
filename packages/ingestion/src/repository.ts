@@ -183,6 +183,10 @@ export type WorkspaceSettingsPatch = {
   reportingPeriod?: WorkspaceReportingPeriod | null
   /** null restores the default. */
   reconciliationThresholdPercent?: number | null
+  /** null restores the default (24 h). */
+  callFollowupHours?: number | null
+  /** Normalized phone keys; an empty list clears them. */
+  callFollowupExcludedPhones?: string[]
 }
 
 export type StoredConnectorCredential = {
@@ -538,11 +542,20 @@ export class MemoryTenantStore implements TenantStore {
           ...(typeof patch.reconciliationThresholdPercent === 'number'
             ? { reconciliationThresholdPercent: patch.reconciliationThresholdPercent }
             : {}),
+          ...(typeof patch.callFollowupHours === 'number'
+            ? { callFollowupHours: patch.callFollowupHours }
+            : {}),
+          ...(patch.callFollowupExcludedPhones?.length
+            ? { callFollowupExcludedPhones: [...patch.callFollowupExcludedPhones] }
+            : {}),
         }
         if (patch.industry === null) delete d.workspace.industry
         if (patch.reportingPeriod === null) delete d.workspace.reportingPeriod
         if (patch.reconciliationThresholdPercent === null)
           delete d.workspace.reconciliationThresholdPercent
+        if (patch.callFollowupHours === null) delete d.workspace.callFollowupHours
+        if (patch.callFollowupExcludedPhones?.length === 0)
+          delete d.workspace.callFollowupExcludedPhones
         return clone(d.workspace)
       },
       getDashboardLayout: async (userId, dashboardId) => {

@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto'
 import type { TelegramStore } from '@aera/db'
-import type { TenantStore } from '@aera/ingestion'
+import type { Workspace, WorkspaceRole } from '@aera/domain'
+import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
 import {
@@ -35,6 +37,28 @@ type SchedulerOptions = {
   config: TelegramRuntimeConfig
   now?: () => Date
   intervalMs?: number
+  /**
+   * More critical alerts of the workspace, each item with a stable key. An item is sent once
+   * while its key persists. Only called for accounts with critical alerts on.
+   */
+  extraAlerts?: (input: {
+    repo: WorkspaceRepository
+    workspace: Workspace
+    role: WorkspaceRole
+    lang: Lang
+    at: Date
+  }) => Promise<ReadonlyArray<ExtraAlert>>
+}
+
+/** A group of alert keys sent as one message; `compose` gets only the fresh keys. */
+export type ExtraAlert = {
+  keys: readonly string[]
+  compose: (freshKeys: ReadonlySet<string>) => string
+}
+
+/** Alert keys must not keep personal data (phone numbers) in the delivery state. */
+export function alertKeyHash(prefix: string, value: string): string {
+  return `${prefix}:${createHash('sha256').update(value).digest('hex').slice(0, 16)}`
 }
 
 function localDateHour(date: Date, timeZone: string) {
@@ -168,7 +192,16 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             )
             const signalKey = (insight: (typeof signals)[number]) =>
               signalAlertKey(insight, local.date)
-            const current = [...dataKeys, ...signals.map(signalKey)]
+            const extras =
+              (await options.extraAlerts?.({
+                repo,
+                workspace,
+                role: membership.role,
+                lang,
+                at,
+              })) ?? []
+            const extraKeys = extras.flatMap((extra) => extra.keys)
+            const current = [...dataKeys, ...signals.map(signalKey), ...extraKeys]
             const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
             // Delivered keys are remembered after every successful send, so a failure of a
             // later message never makes an earlier one repeat.
@@ -205,9 +238,18 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               )
               await remember(newData)
             }
+            let sentExtra = false
+            for (const extra of extras) {
+              const freshKeys = new Set(extra.keys.filter((key) => !known.has(key)))
+              if (freshKeys.size === 0) continue
+              await send(options.config, account.telegramUserId, extra.compose(freshKeys), lang)
+              await remember([...freshKeys])
+              sentExtra = true
+            }
             // Resolved problems are forgotten, so a recurrence is reported again.
             const stale = [...known].some((key) => !current.includes(key))
-            if (stale && fresh.length === 0 && newData.length === 0) await remember([])
+            if (stale && fresh.length === 0 && newData.length === 0 && !sentExtra)
+              await remember([])
           }
 
           if (digestDue) {

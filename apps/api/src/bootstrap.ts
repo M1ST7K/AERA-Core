@@ -84,6 +84,7 @@ import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
+import { callFollowupTelegramAlerts, registerCallFollowupRoutes } from './call-followup'
 import { registerRecordAccessRoutes } from './record-access'
 import { registerServiceDeskRoutes } from './service-desk'
 import { applyAcceptedQuoteToDeal } from './quote-deal'
@@ -297,6 +298,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerSyncedRecordRoutes(app, { auth, store })
   registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
+  registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
   registerServiceDeskRoutes(app, { auth, store, profiles, desk: serviceDesk, now })
   registerPlatformRoutes(app, { auth, store, profiles, now })
@@ -615,6 +617,7 @@ export async function bootstrapProductionApi(
   })
   registerPlatformRoutes(app, { auth, store, profiles, now })
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
+  registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
   registerServiceDeskRoutes(app, { auth, store, profiles, desk: serviceDesk, now })
   registerEmailVerificationRoutes(app, { auth, now })
@@ -807,6 +810,7 @@ export async function bootstrapProductionApi(
       config: options.telegram,
       now,
       isFrozen,
+      extraAlerts: callFollowupTelegramAlerts(crm, now),
     })
   }
 

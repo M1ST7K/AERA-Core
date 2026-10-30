@@ -32,10 +32,12 @@ import type {
 } from '@aera/contracts'
 import type { BootstrapWithOnboardingDto } from '@aera/contracts/bootstrap'
 import {
+  CALL_FOLLOWUP_LIMITS,
   isValidExpectedBusinessSources,
   isWorkspaceIndustry,
   isWorkspaceReportingPeriod,
   MVP_ENTITLEMENTS,
+  normalizePhone,
   PINNABLE_KPI_METRIC_KEYS,
   PINNED_KPI_LIMITS,
   resolveWorkspaceFreeze,
@@ -853,12 +855,37 @@ export function createApp(options: ApiOptions) {
       })
     const thresholdPatch =
       threshold !== undefined ? { reconciliationThresholdPercent: threshold as number | null } : {}
+    const followupHours = body['callFollowupHours']
+    if (
+      followupHours !== undefined &&
+      followupHours !== null &&
+      !(
+        Number.isInteger(followupHours) &&
+        (followupHours as number) >= CALL_FOLLOWUP_LIMITS.minHours &&
+        (followupHours as number) <= CALL_FOLLOWUP_LIMITS.maxHours
+      )
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        callFollowupHours: 'OUT_OF_RANGE',
+      })
+    const excludedRaw = body['callFollowupExcludedPhones']
+    let excludedPhones: string[] | undefined
+    if (excludedRaw !== undefined) {
+      const keys = Array.isArray(excludedRaw) ? excludedRaw.map(normalizePhone) : [null]
+      if (keys.length > CALL_FOLLOWUP_LIMITS.maxExcludedPhones || keys.some((key) => key === null))
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          callFollowupExcludedPhones: 'INVALID',
+        })
+      excludedPhones = [...new Set(keys as string[])]
+    }
     const updated = await repo.updateWorkspace({
       ...(name !== undefined ? { name } : {}),
       ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
       ...(industry !== undefined ? { industry } : {}),
       ...(reportingPeriod !== undefined ? { reportingPeriod } : {}),
       ...thresholdPatch,
+      ...(followupHours !== undefined ? { callFollowupHours: followupHours as number | null } : {}),
+      ...(excludedPhones !== undefined ? { callFollowupExcludedPhones: excludedPhones } : {}),
     })
     await repo.appendAudit({
       id: randomUUID(),

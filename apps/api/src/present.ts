@@ -49,6 +49,8 @@ export function workspaceSummary(workspace: Workspace, role: WorkspaceRole): Wor
     industry: workspace.industry ?? null,
     reportingPeriod: workspace.reportingPeriod ?? null,
     reconciliationThresholdPercent: workspace.reconciliationThresholdPercent ?? null,
+    callFollowupHours: workspace.callFollowupHours ?? null,
+    callFollowupExcludedPhones: [...(workspace.callFollowupExcludedPhones ?? [])],
   }
 }
 

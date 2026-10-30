@@ -125,6 +125,8 @@ export const workspaces = pgTable(
     industry: text('industry'),
     reportingPeriod: text('reporting_period'),
     reconciliationThresholdPercent: integer('reconciliation_threshold_percent'),
+    callFollowupHours: integer('call_followup_hours'),
+    callFollowupExcludedPhones: jsonb('call_followup_excluded_phones').$type<string[]>(),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [
@@ -144,6 +146,10 @@ export const workspaces = pgTable(
     check(
       'workspaces_reconciliation_threshold_range',
       sql`${t.reconciliationThresholdPercent} is null or (${t.reconciliationThresholdPercent} >= 1 and ${t.reconciliationThresholdPercent} <= 100)`,
+    ),
+    check(
+      'workspaces_call_followup_hours_range',
+      sql`${t.callFollowupHours} is null or (${t.callFollowupHours} >= 1 and ${t.callFollowupHours} <= 168)`,
     ),
   ],
 )

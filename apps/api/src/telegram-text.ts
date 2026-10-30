@@ -1087,3 +1087,26 @@ export function answerChanges(
     dataStateLine(analysis.connections, analysis.insights, lang),
   ].join('\n')
 }
+
+/** «Звонок есть, сделки нет»: numbers are masked, a messenger never gets a full client number. */
+export function composeCallsWithoutDealAlert(
+  workspaceName: string,
+  items: ReadonlyArray<{ masked: string; calls: number; missed: number }>,
+  hours: number,
+  lang: Lang = 'ru',
+): string {
+  const shown = items.slice(0, 10)
+  const more = items.length - shown.length
+  if (lang === 'en') {
+    const lines = shown.map(
+      (item) =>
+        `• ${item.masked}: ${item.calls} ${item.calls === 1 ? 'call' : 'calls'}${item.missed ? `, ${item.missed} missed` : ''}`,
+    )
+    return `<b>📞 Calls without a deal · ${escapeHtml(workspaceName)}</b>\n\nThese numbers called, and no deal appeared within ${hours} h:\n${lines.join('\n')}${more > 0 ? `\n…and ${more} more` : ''}\n\nCheck whether anyone called them back.`
+  }
+  const lines = shown.map(
+    (item) =>
+      `• ${item.masked}: звонков ${item.calls}${item.missed ? `, пропущено ${item.missed}` : ''}`,
+  )
+  return `<b>📞 Звонок есть, сделки нет · ${escapeHtml(workspaceName)}</b>\n\nС этих номеров звонили, а сделка за ${hours} ч не появилась:\n${lines.join('\n')}${more > 0 ? `\n…и ещё ${more}` : ''}\n\nПроверьте, перезвонили ли им.`
+}

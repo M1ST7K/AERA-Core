@@ -45,6 +45,10 @@ export type Workspace = {
   reportingPeriod?: WorkspaceReportingPeriod
   /** Cross-source reconciliation alert threshold, 1–100 %; absent means the default (20 %). */
   reconciliationThresholdPercent?: number
+  /** Hours an inbound call has to become a deal before it is reported; absent = 24. */
+  callFollowupHours?: number
+  /** Own and service numbers never reported as calls without a deal (normalized keys). */
+  callFollowupExcludedPhones?: string[]
 }
 
 export const WORKSPACE_INDUSTRIES = [

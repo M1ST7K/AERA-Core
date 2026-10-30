@@ -449,6 +449,11 @@ export class DrizzleTenantStore implements TenantStore {
         if (patch.reportingPeriod !== undefined) set.reportingPeriod = patch.reportingPeriod
         if (patch.reconciliationThresholdPercent !== undefined)
           set.reconciliationThresholdPercent = patch.reconciliationThresholdPercent
+        if (patch.callFollowupHours !== undefined) set.callFollowupHours = patch.callFollowupHours
+        if (patch.callFollowupExcludedPhones !== undefined)
+          set.callFollowupExcludedPhones = patch.callFollowupExcludedPhones.length
+            ? [...patch.callFollowupExcludedPhones]
+            : null
         if (Object.keys(set).length === 0) return repo.getWorkspace()
         const [row] = await db
           .update(s.workspaces)
@@ -1293,6 +1298,10 @@ function workspaceRow(workspace: Workspace): typeof s.workspaces.$inferInsert {
     industry: workspace.industry ?? null,
     reportingPeriod: workspace.reportingPeriod ?? null,
     reconciliationThresholdPercent: workspace.reconciliationThresholdPercent ?? null,
+    callFollowupHours: workspace.callFollowupHours ?? null,
+    callFollowupExcludedPhones: workspace.callFollowupExcludedPhones?.length
+      ? [...workspace.callFollowupExcludedPhones]
+      : null,
   }
 }
 
@@ -1320,5 +1329,9 @@ function toWorkspace(row: typeof s.workspaces.$inferSelect): Workspace {
       ? { reportingPeriod: row.reportingPeriod }
       : {}),
     ...optional('reconciliationThresholdPercent', row.reconciliationThresholdPercent),
+    ...optional('callFollowupHours', row.callFollowupHours),
+    ...(Array.isArray(row.callFollowupExcludedPhones) && row.callFollowupExcludedPhones.length
+      ? { callFollowupExcludedPhones: row.callFollowupExcludedPhones.map(String) }
+      : {}),
   }
 }
