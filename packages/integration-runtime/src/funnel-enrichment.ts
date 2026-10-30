@@ -91,6 +91,7 @@ export function createFunnelEnrichmentHook(options: {
 } = {}): SuccessfulSyncHook {
   const providerFactory = options.providerFactory ?? createRestFunnelProvider
   return async ({ repo, connection, credentials, credentialStore, kind, job, ensureLease }) => {
+    if (!connection.config) return
     const config = connection.config as unknown as RestConfig
     const provider = providerFactory(config, {
       ...(options.restEgress ? { restEgress: options.restEgress } : {}),
@@ -104,8 +105,8 @@ export function createFunnelEnrichmentHook(options: {
         ? { key: `${repo.workspaceId}:${connection.id}`, store: credentialStore }
         : undefined
 
-    let catalog = Array.isArray(connection.config?.['pipelineCatalog'])
-      ? (connection.config!['pipelineCatalog'] as RestCrmPipelineCatalog)
+    let catalog = Array.isArray(connection.config['pipelineCatalog'])
+      ? (connection.config['pipelineCatalog'] as RestCrmPipelineCatalog)
       : []
     let catalogFetchedAt: string | undefined
     if (catalogRefreshDue(connection, kind, job.startedAt)) {
@@ -120,7 +121,7 @@ export function createFunnelEnrichmentHook(options: {
       }
     }
 
-    const historyMarker = connection.config?.['funnelStageHistoryBackfilledAt']
+    const historyMarker = connection.config['funnelStageHistoryBackfilledAt']
     const needsHistory = kind !== 'incremental' || typeof historyMarker !== 'string'
     let providerHistory: Map<string, FunnelStageTransition[]> | null = null
     if (needsHistory) {
