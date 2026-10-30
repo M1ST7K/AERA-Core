@@ -12,11 +12,12 @@ import {
   type AiSpendSummary,
   type AiUnitPrices,
   type Workspace,
+  type WorkspaceMembership,
 } from '@aera/domain'
-import type { TenantStore } from '@aera/ingestion'
+import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Hono } from 'hono'
 import { bearer, HttpError, type Env } from './http'
-import type { ExtraSignal } from './notifications'
+import type { NotificationCenter } from './notifications'
 import type { ExtraAlert } from './telegram-notifications'
 import { escapeHtml, type Lang } from './telegram-text'
 
@@ -202,15 +203,23 @@ function day(iso: string, lang: Lang): string {
 
 /**
  * Each warning level is sent once per workspace and metering period. The workspace is part of the
- * key because Telegram remembers delivered keys per user, across the workspaces they switch between.
+ * key because Telegram delivery state is shared by a user across workspaces.
  */
 function warningKey(workspaceId: string, usage: AiRequestUsage, warning: AiQuotaWarning): string {
   return `ai-quota:${workspaceId}:${usage.periodStart}:${warning}`
 }
 
-/** Cabinet signal to whoever manages the plan when the period's requests near or hit the limit. */
+export type AiQuotaSignal = {
+  key: string
+  title: string
+  body: string
+  link: string
+  permission: 'billing.manage'
+}
+
+/** Pure warning projection used by both the cabinet scheduler and tests. */
 export function aiQuotaSignals(meter: AiRequestMeter) {
-  return async (input: { workspace: Workspace; lang: Lang; at: Date }): Promise<ExtraSignal[]> => {
+  return async (input: { workspace: Workspace; lang: Lang; at: Date }): Promise<AiQuotaSignal[]> => {
     const usage = await meter.getUsage(input.workspace.id, input.at)
     const warning = aiQuotaWarning(usage)
     if (!warning) return []
@@ -224,6 +233,77 @@ export function aiQuotaSignals(meter: AiRequestMeter) {
         permission: 'billing.manage',
       },
     ]
+  }
+}
+
+type TeamRepository = WorkspaceRepository & {
+  listTeamMemberships?: () => Promise<WorkspaceMembership[]>
+}
+
+/**
+ * Current cabinet notifications no longer expose the old generic extra-signal hook. Keep quota
+ * delivery isolated instead: one durable NotificationCenter record per member, level and period.
+ */
+export function startAiQuotaNotificationScheduler(options: {
+  tenantStore: TenantStore
+  center: NotificationCenter
+  meter: AiRequestMeter
+  isFrozen?: (workspaceId: string) => Promise<boolean>
+  now?: () => Date
+  intervalMs?: number
+}): () => void {
+  const now = options.now ?? (() => new Date())
+  const project = aiQuotaSignals(options.meter)
+  let running = false
+  const sweep = async () => {
+    if (running) return
+    running = true
+    try {
+      const at = now()
+      for (const workspaceId of await options.tenantStore.listWorkspaceIds()) {
+        try {
+          if (await options.isFrozen?.(workspaceId)) continue
+          const repo = (await options.tenantStore.forWorkspace(workspaceId)) as TeamRepository
+          const workspace = await repo.getWorkspace()
+          if ((workspace.status ?? 'active') !== 'active' || !repo.listTeamMemberships) continue
+          const lang: Lang = workspace.locale?.toLowerCase().startsWith('en') ? 'en' : 'ru'
+          const [signal] = await project({ workspace, lang, at })
+          if (!signal) continue
+          for (const member of await repo.listTeamMemberships()) {
+            if (
+              member.status !== 'active' ||
+              !workspaceRoleHasPermission(member.role, signal.permission)
+            )
+              continue
+            await options.center.notify({
+              userId: member.userId,
+              workspaceId,
+              kind: 'signal',
+              title: signal.title,
+              body: signal.body,
+              link: signal.link,
+              dedupKey: signal.key,
+              urgent: true,
+            })
+          }
+        } catch (error) {
+          console.error(
+            '[ai-quota] notification workspace failed:',
+            error instanceof Error ? error.message : 'unknown',
+          )
+        }
+      }
+    } finally {
+      running = false
+    }
+  }
+  const timer = setInterval(() => void sweep(), options.intervalMs ?? 10 * 60_000)
+  timer.unref()
+  const first = setTimeout(() => void sweep(), 30_000)
+  first.unref()
+  return () => {
+    clearInterval(timer)
+    clearTimeout(first)
   }
 }
 
