@@ -190,6 +190,7 @@ export const ru = {
   'insight.dealRiskStale': 'Открытые сделки без оплаты дольше 14 дней: {count}',
   'insight.forecastGap': 'Прогноз месяца ниже прошлого периода на {percent}%',
   'insight.pipelineDrop': 'Взвешенный пайплайн снизился на {percent}%',
+  'insight.cacPlanExceeded': 'CAC канала «{channel}» выше плана на {percent}% (порог {threshold}%)',
   'severity.critical': 'Критично',
   'severity.warning': 'Внимание',
   'severity.high': 'Высокая',
