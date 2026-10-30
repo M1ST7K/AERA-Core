@@ -422,7 +422,7 @@ export function createAmoConnector(options: AmoConnectorOptions): ConnectorDefin
             ],
             statuses: pipelines.flatMap((p) => p.statuses.map((s) => `${p.id}:${s.id}`)),
           },
-          { providerEntityType: AMO_ENTITY.contact, fields: [] },
+          { providerEntityType: AMO_ENTITY.contact, fields: [{ name: 'phone_hash', type: 'string' }] },
           { providerEntityType: AMO_ENTITY.user, fields: [{ name: 'label', type: 'string' }] },
         ],
       }
