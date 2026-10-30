@@ -18,6 +18,7 @@ import { bootstrapDemoApi } from './bootstrap'
 import {
   clientRiskTelegramAlerts,
   composeClientRiskAlert,
+  crmIdentityAccess,
   loadClientRisk,
   runClientRiskActions,
 } from './client-risk'
@@ -200,6 +201,72 @@ describe('client risk', () => {
     ])
   })
 
+  it('takes the owner from the CRM only, not from who created the subscription', async () => {
+    const nobody = await company('Без ответственного')
+    const commerce = commerceOf({
+      subscription: [subscription({ companyId: nobody })],
+      invoice: [invoice({ id: 'inv_1', companyId: nobody })],
+    })
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const workspace = await repo.getWorkspace()
+    const { items } = await loadClientRisk({ commerce, crm }, repo, workspace, NOW)
+    expect(items[0]).toMatchObject({ name: 'Без ответственного', ownerId: null })
+    const deps = { commerce, crm, isActiveMember: async () => true }
+    await runClientRiskActions(deps, repo, workspace, 'ru', NOW)
+    const tasks = await repo.work().read((engine) => engine.snapshot().tasks)
+    // Unassigned, so seen by others: the task names no CRM record either.
+    expect(tasks[0]).toMatchObject({
+      ownerId: null,
+      title: 'Клиент в риске оттока: клиент без имени',
+    })
+  })
+
+  it('names a CRM client only to members who may read that record', async () => {
+    const mine = await company('Своя', 'user_member')
+    const other = await company('Чужая', 'user_manager')
+    const commerce = commerceOf({
+      invoice: [
+        invoice({ id: 'inv_1', companyId: mine }),
+        invoice({ id: 'inv_2', companyId: other }),
+      ],
+    })
+    // The member may read only the companies they own.
+    const own = { read: 'own', create: 'own', update: 'own', delete: 'none', export: 'none' }
+    const policies = {
+      forWorkspace: () => ({
+        listTeams: async () => [],
+        listRecordPermissionSets: async () => [
+          { id: 'ps_own', workspaceId: DEMO_WORKSPACE_ID, name: 'Свои', grants: { company: own } },
+        ],
+        listAssignments: async () => [
+          { workspaceId: DEMO_WORKSPACE_ID, userId: 'user_member', permissionSetId: 'ps_own' },
+        ],
+      }),
+    } as never
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const workspace = await repo.getWorkspace()
+    const visible = await crmIdentityAccess(policies, DEMO_WORKSPACE_ID, 'user_member', 'member')
+    const { items } = await loadClientRisk({ commerce, crm }, repo, workspace, NOW)
+    expect(items.filter(visible).map((item) => item.name)).toEqual(['Своя'])
+    const ownerSees = await crmIdentityAccess(policies, DEMO_WORKSPACE_ID, DEMO_USER_ID, 'owner')
+    expect(items.filter(ownerSees)).toHaveLength(2)
+
+    const [alert] = await clientRiskTelegramAlerts(
+      { commerce, crm, policies },
+      () => NOW,
+    )({
+      repo,
+      workspace,
+      userId: 'user_member',
+      role: 'member',
+      lang: 'ru',
+    })
+    const text = alert!.compose(new Set(alert!.keys))
+    expect(text).toContain('<b>Своя</b>')
+    expect(text).not.toContain('Чужая')
+    expect(text).toContain('<b>Клиент</b>')
+  })
+
   it('keeps a deleted CRM company unnamed and unowned', async () => {
     const gone = await company('Удалённая', 'user_manager', daysAgo(1))
     const commerce = commerceOf({ invoice: [invoice({ id: 'inv_1', companyId: gone })] })
@@ -297,7 +364,8 @@ describe('client risk', () => {
     expect(first).toEqual([
       {
         key: expect.stringMatching(/^client-risk:[0-9a-f]{24}$/),
-        title: 'Клиент в риске оттока: Ромашка',
+        // Every member with commerce.read gets the notice, so it names no CRM record.
+        title: 'Клиент в риске оттока',
         body: 'счёт просрочен на 30 дн.',
         link: `/records/organizations/${romashka}`,
         permission: 'commerce.read',
@@ -365,6 +433,7 @@ describe('client risk', () => {
     )({
       repo,
       workspace,
+      userId: 'user_member',
       role: 'member',
       lang: 'ru',
     })
