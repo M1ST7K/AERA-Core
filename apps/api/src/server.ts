@@ -33,6 +33,7 @@ import {
   startCallAnalysisScheduler,
 } from './call-analysis'
 import { loadApiConfig } from './config'
+import { configureEffectiveEntitlementAiSpend } from './effective-entitlements'
 import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
 import { registerMangoCallAnalysisRoutes } from './mango-call-analysis'
 import {
@@ -100,6 +101,7 @@ if (config.mode === 'production') {
   const aiRequests = new DrizzleAiRequestMeter(machineDb.db)
   const aiSpend = new DrizzleAiSpendStore(machineDb.db)
   machineAiRequests = aiRequests
+  configureEffectiveEntitlementAiSpend(aiSpend)
   const machineBilling = new DrizzleBillingReader(machineDb.db)
   const machineOnboarding = new DrizzleOnboardingReader(machineDb.db)
   machineIsFrozen = async (workspaceId: string) =>
@@ -322,6 +324,7 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
 async function shutdown() {
   server.close()
   configureTelegramExtraAlerts(undefined)
+  configureEffectiveEntitlementAiSpend(undefined)
   stopAiQuotaNotifications?.()
   if (stopPolling) await stopPolling()
   if (stopCallAnalysis) await stopCallAnalysis()
