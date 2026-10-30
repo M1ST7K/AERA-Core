@@ -383,6 +383,30 @@ describe('GET /ai-usage', () => {
     })
   })
 
+  it('averages a call over the calls first recognised in the window, with all their stages', async () => {
+    const event = (id: string, subjectId: string, stage: 'stt' | 'llm', at: string) =>
+      spend.record({
+        id,
+        workspaceId: 'ws_ai',
+        kind: stage === 'stt' ? 'call_transcription' : 'call_analysis',
+        subjectId,
+        promptTokens: stage === 'llm' ? 2000 : null,
+        completionTokens: stage === 'llm' ? 1000 : null,
+        audioMs: stage === 'stt' ? 60_000 : null,
+        at,
+      })
+    const before = new Date(NOW.getTime() - 10 * 86_400_000).toISOString()
+    // Call A was recognised before the window and analysed in it; call B is wholly in it.
+    await event('stt:a', 'a', 'stt', before)
+    await event('llm:a', 'a', 'llm', earlier)
+    await event('stt:b', 'b', 'stt', earlier)
+    await event('llm:b', 'b', 'llm', earlier)
+    const operator = await app('member', 'operator_1').request('/operator/ai-spend?days=7')
+    const [row] = ((await operator.json()) as { workspaces: Array<{ spend: unknown }> }).workspaces
+    // Each call costs 120 + 250 = 370; the window holds one recognised call, B.
+    expect(row!.spend).toMatchObject({ callAnalysis: { calls: 1, averageCostMinor: 370 } })
+  })
+
   it('is closed to members without the plan permission and checks the window', async () => {
     expect((await app('member').request('/workspaces/ws_ai/ai-usage')).status).toBe(403)
     expect((await app('owner').request('/workspaces/ws_ai/ai-usage?days=0')).status).toBe(400)

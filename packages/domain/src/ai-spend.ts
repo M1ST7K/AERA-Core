@@ -42,6 +42,8 @@ export interface AiSpendLedger {
   /** Idempotent by event id: the same paid attempt is recorded once. */
   record(event: AiSpendEvent): Promise<void>
   totals(workspaceId: string, from: Date, to: Date): Promise<AiSpendTotals[]>
+  /** All recognition and analysis events of the calls first recognised in the window. */
+  callCohort(workspaceId: string, from: Date, to: Date): Promise<AiSpendTotals[]>
 }
 
 /**
@@ -97,16 +99,16 @@ export type AiSpendSummary = {
   kinds: Array<AiSpendTotals & { costMinor: number | null }>
   /** Null if any kind's cost is unknown: a partial sum would read as the whole. */
   totalCostMinor: number | null
-  /** One call = its recognition and analysis attempts, averaged over distinct recognised calls. */
+  /**
+   * Calls first recognised in the window, with all their recognition and analysis attempts,
+   * whenever those happened: the average is over one cohort of calls.
+   */
   callAnalysis: { calls: number; averageCostMinor: number | null }
 }
 
-export function summarizeAiSpend(
-  totals: readonly AiSpendTotals[],
-  prices: AiUnitPrices,
-): AiSpendSummary {
+function priced(totals: readonly AiSpendTotals[], prices: AiUnitPrices) {
   const byKind = new Map(totals.map((item) => [item.kind, item]))
-  const kinds = AI_SPEND_KINDS.map((kind) => {
+  return AI_SPEND_KINDS.map((kind) => {
     const item = byKind.get(kind) ?? {
       kind,
       count: 0,
@@ -118,12 +120,21 @@ export function summarizeAiSpend(
     }
     return { ...item, costMinor: aiSpendCostMinor(item, prices) }
   })
+}
+
+export function summarizeAiSpend(
+  totals: readonly AiSpendTotals[],
+  prices: AiUnitPrices,
+  callCohort: readonly AiSpendTotals[] = [],
+): AiSpendSummary {
+  const kinds = priced(totals, prices)
   const costs = kinds.map((item) => item.costMinor)
   const totalCostMinor = costs.every((cost) => cost !== null)
     ? costs.reduce<number>((sum, cost) => sum + cost!, 0)
     : null
-  const stt = kinds.find((item) => item.kind === 'call_transcription')!
-  const llm = kinds.find((item) => item.kind === 'call_analysis')!
+  const cohort = priced(callCohort, prices)
+  const stt = cohort.find((item) => item.kind === 'call_transcription')!
+  const llm = cohort.find((item) => item.kind === 'call_analysis')!
   // A call is one job; a recognition or analysis retried after a paid failure adds cost but not
   // a call.
   const calls = stt.subjects

@@ -182,8 +182,12 @@ export function assessClient(
   const decline =
     paid && paid.previousMinor > 0 ? Math.max(0, 1 - paid.recentMinor / paid.previousMinor) : null
   const declinePercent = decline === null ? null : Math.round(decline * 100)
+  // In whole minor units, so a decline exactly at the threshold is not lost to rounding.
   const declining =
-    rules.declinePercent !== null && decline !== null && decline * 100 >= rules.declinePercent
+    rules.declinePercent !== null &&
+    paid !== null &&
+    paid.previousMinor > 0 &&
+    (paid.previousMinor - paid.recentMinor) * 100 >= rules.declinePercent * paid.previousMinor
 
   const renewals = active
     .filter((sub) => sub.interval !== 'month' && sub.nextInvoiceDate)

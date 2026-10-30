@@ -131,6 +131,16 @@ describe('assessClient', () => {
     expect(result.state).not.toBe('at_risk')
   })
 
+  it('meets the threshold exactly, without a floating-point shortfall', () => {
+    // 10 000 → 8 000 is exactly 20 %; 1 − 0.8 is 19.999…% in floating point.
+    const result = assessClient(
+      client({ subscriptions: [sub()], payments: [pay(30, 8_000), pay(120, 10_000)] }),
+      { ...rules, declinePercent: 20 },
+      NOW,
+    )
+    expect(result).toMatchObject({ state: 'declining', declinePercent: 20 })
+  })
+
   it('counts payment silence from no earlier than the subscription start', () => {
     const result = assessClient(
       client({ subscriptions: [sub({ startDate: daysAgo(1) })], payments: [pay(200)] }),

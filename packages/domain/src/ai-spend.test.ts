@@ -54,13 +54,14 @@ describe('AI spend cost', () => {
   })
 
   it('sums kinds and averages a call over distinct calls, including retried attempts', () => {
+    const calls = [
+      totals({ kind: 'call_transcription', count: 3, subjects: 2, audioMs: 120_000 }),
+      totals({ kind: 'call_analysis', count: 3, promptTokens: 3000, completionTokens: 1000 }),
+    ]
     const summary = summarizeAiSpend(
-      [
-        totals({ kind: 'ask', count: 3, promptTokens: 1000, completionTokens: 1000 }),
-        totals({ kind: 'call_transcription', count: 3, subjects: 2, audioMs: 120_000 }),
-        totals({ kind: 'call_analysis', count: 3, promptTokens: 3000, completionTokens: 1000 }),
-      ],
+      [totals({ kind: 'ask', count: 3, promptTokens: 1000, completionTokens: 1000 }), ...calls],
       prices,
+      calls,
     )
     expect(summary.pricesConfigured).toBe(true)
     expect(summary.kinds.map((item) => item.costMinor)).toEqual([200, 240, 300])
@@ -69,10 +70,8 @@ describe('AI spend cost', () => {
   })
 
   it('reports no total when one kind is unknown and lists every kind', () => {
-    const summary = summarizeAiSpend([totals({ kind: 'call_transcription', audioMs: 60_000 })], {
-      ...prices,
-      sttPerMinuteMinor: null,
-    })
+    const recognised = [totals({ kind: 'call_transcription', audioMs: 60_000 })]
+    const summary = summarizeAiSpend(recognised, { ...prices, sttPerMinuteMinor: null }, recognised)
     expect(summary.kinds.map((item) => item.kind)).toEqual([
       'ask',
       'call_transcription',
