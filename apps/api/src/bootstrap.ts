@@ -391,6 +391,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     commerce: commerceBook,
     crm,
     desk: serviceDesk,
+    policies: recordAccess,
     now,
   })
   registerPaymentReminderRoutes(app, {
@@ -773,6 +774,7 @@ export async function bootstrapProductionApi(
     commerce: commerceBook,
     crm,
     desk: serviceDesk,
+    policies: recordAccess,
     now,
   })
   registerPaymentReminderRoutes(app, {
@@ -848,7 +850,10 @@ export async function bootstrapProductionApi(
       isFrozen,
       extraAlerts: combineAlerts(
         callFollowupTelegramAlerts(crm, now),
-        clientRiskTelegramAlerts({ commerce: commerceBook, crm, desk: serviceDesk }, now),
+        clientRiskTelegramAlerts(
+          { commerce: commerceBook, crm, desk: serviceDesk, policies: recordAccess },
+          now,
+        ),
       ),
     })
   }

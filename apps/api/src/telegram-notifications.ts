@@ -44,6 +44,7 @@ type SchedulerOptions = {
   extraAlerts?: (input: {
     repo: WorkspaceRepository
     workspace: Workspace
+    userId: string
     role: WorkspaceRole
     lang: Lang
     at: Date
@@ -216,6 +217,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               (await options.extraAlerts?.({
                 repo,
                 workspace,
+                userId: account.userId,
                 role: membership.role,
                 lang,
                 at,
