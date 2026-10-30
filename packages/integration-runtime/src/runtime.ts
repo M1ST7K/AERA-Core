@@ -23,6 +23,8 @@ import {
   ingestEvents,
   processWebhook,
   runSync,
+  type SuccessfulSyncExtension,
+  type SuccessfulSyncExtensionInput,
   type SyncPolicy,
   type TenantStore,
   type WorkspaceRepository,
@@ -30,6 +32,8 @@ import {
 import { CredentialVault } from './vault'
 
 export type ConnectorResolver = (connection: Connection) => ConnectorDefinition | undefined
+export type SuccessfulSyncHookInput = SuccessfulSyncExtensionInput
+export type SuccessfulSyncHook = SuccessfulSyncExtension
 
 export const noopLogger: ConnectorLogger = { info() {}, warn() {}, error() {} }
 
@@ -44,6 +48,7 @@ export class IntegrationRuntime {
   private readonly resolver: ConnectorResolver | undefined
   private readonly now: () => Date
   private readonly logger: ConnectorLogger
+  private readonly afterSuccessfulSync: SuccessfulSyncHook | undefined
   readonly syncPolicy: Partial<SyncPolicy>
 
   constructor(options: {
@@ -53,6 +58,8 @@ export class IntegrationRuntime {
     now?: () => Date
     logger?: ConnectorLogger
     syncPolicy?: Partial<SyncPolicy>
+    /** Optional non-critical enrichment executed before a successful sync releases its lease. */
+    afterSuccessfulSync?: SuccessfulSyncHook
   }) {
     this.store = options.store
     this.vault = options.vault ?? new CredentialVault()
@@ -60,6 +67,7 @@ export class IntegrationRuntime {
     this.now = options.now ?? (() => new Date())
     this.logger = options.logger ?? noopLogger
     this.syncPolicy = options.syncPolicy ?? {}
+    this.afterSuccessfulSync = options.afterSuccessfulSync
   }
 
   /** Connectors are bound per connection (the same provider may be connected several times). */
@@ -249,11 +257,14 @@ export class IntegrationRuntime {
   private async depsFor(repo: WorkspaceRepository, connectionId: string) {
     const connection = await repo.getConnection(connectionId)
     if (!connection) throw new Error('Connection not found in workspace')
+    const ref = { workspaceId: repo.workspaceId, connectionId }
     return {
       repo,
       connector: this.connectorFor(connection),
-      credentials: await this.vault.get(repo, { workspaceId: repo.workspaceId, connectionId }),
+      credentials: await this.vault.get(repo, ref),
       credentialStore: this.credentialStore(repo, connection),
+      reloadCredentials: () => this.vault.get(repo, ref),
+      ...(this.afterSuccessfulSync ? { afterSuccessfulSync: this.afterSuccessfulSync } : {}),
       now: this.now,
       newId: randomUUID,
       logger: this.logger,

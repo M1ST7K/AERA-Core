@@ -173,7 +173,16 @@ export function registerAnalyticsExplorerRoutes(
 
   app.get('/workspaces/:workspaceId/analytics/crm-funnel', async (c) => {
     const { repo } = await access(c, 'analytics.read')
-    return c.json(await crmFunnelWorkspace(repo, { now: now() }))
+    const workspace = await repo.getWorkspace()
+    let periods: { period: { from: string; to: string }; comparison: { from: string; to: string } }
+    try {
+      periods = parsePeriods(c.req.query(), now(), workspace.entitlements.historyDays)
+    } catch (err) {
+      if (err instanceof PeriodError)
+        throw new HttpError(400, 'INVALID_PERIOD', 'errors.invalidPeriod')
+      throw err
+    }
+    return c.json(await crmFunnelWorkspace(repo, { ...periods, now: now() }))
   })
 
   const cacPlanResponse = async (c: Context<Env>, repo: WorkspaceRepository) => {

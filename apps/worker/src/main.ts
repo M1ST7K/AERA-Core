@@ -10,6 +10,7 @@ import { resolveWorkspaceFreeze } from '@aera/domain'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
+  createFunnelEnrichmentHook,
   CredentialVault,
   IntegrationRuntime,
 } from '@aera/integration-runtime'
@@ -35,7 +36,6 @@ if (production) {
   const pg = createPostgresDb(config.databaseUrl!)
   closeDb = pg.close
   store = new DrizzleTenantStore(pg.db)
-  // A workspace frozen after its trial (no payment) neither schedules nor runs syncs.
   const billing = new DrizzleBillingReader(pg.db)
   const onboarding = new DrizzleOnboardingReader(pg.db)
   allowed = async (workspaceId) =>
@@ -54,6 +54,10 @@ const runtime = new IntegrationRuntime({
     config.credentialsKeyBase64 ? { keyBase64: config.credentialsKeyBase64 } : {},
   ),
   resolver: registry.resolve,
+  afterSuccessfulSync: createFunnelEnrichmentHook({
+    restEgress: config.restEgress,
+    oauthClients: config.oauthClients,
+  }),
 })
 
 if (!production) {
