@@ -90,7 +90,7 @@ export function compareCacPlans(
         actualMinor: row.cac,
         excessPercent,
         thresholdPercent,
-        status: rawExcessPercent >= thresholdPercent ? ('exceeded' as const) : ('ok' as const),
+        status: rawExcessPercent > thresholdPercent ? ('exceeded' as const) : ('ok' as const),
         unavailableReason: null,
       }
     })
