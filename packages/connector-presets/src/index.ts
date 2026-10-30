@@ -14,7 +14,6 @@ export * from './google-analytics'
 export * from './google-analytics-insights'
 export * from './required-integrations'
 export * from './required-runtime'
-export * from './bitrix24-funnel'
 
 const globalPresets = GLOBAL_PRESETS.map((preset) =>
   preset.id === 'google-analytics'
