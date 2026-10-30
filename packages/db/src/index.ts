@@ -34,11 +34,7 @@ export * from './notification-schema'
 export * from './notification-store'
 export * from './store'
 export * from './auth-store'
-export { DrizzleProfileDirectory, type DrizzleProfileUser } from './team-store'
-export {
-  CacPlanTeamDrizzleTenantStore,
-  CacPlanTeamDrizzleTenantStore as TeamDrizzleTenantStore,
-} from './cac-plan-store'
+export * from './team-store'
 export * from './telegram-store'
 export * from './telegram-delivery-store'
 export * from './max-store'
