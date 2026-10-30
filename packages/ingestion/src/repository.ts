@@ -183,6 +183,8 @@ export type WorkspaceSettingsPatch = {
   reportingPeriod?: WorkspaceReportingPeriod | null
   /** null restores the default. */
   reconciliationThresholdPercent?: number | null
+  /** Full replacement of CAC targets keyed by deterministic attribution channel. */
+  cacChannelPlans?: Record<string, number>
 }
 
 export type StoredConnectorCredential = {
@@ -537,6 +539,9 @@ export class MemoryTenantStore implements TenantStore {
           ...(patch.reportingPeriod ? { reportingPeriod: patch.reportingPeriod } : {}),
           ...(typeof patch.reconciliationThresholdPercent === 'number'
             ? { reconciliationThresholdPercent: patch.reconciliationThresholdPercent }
+            : {}),
+          ...(patch.cacChannelPlans !== undefined
+            ? { cacChannelPlans: clone(patch.cacChannelPlans) }
             : {}),
         }
         if (patch.industry === null) delete d.workspace.industry
