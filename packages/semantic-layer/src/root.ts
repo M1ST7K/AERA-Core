@@ -9,3 +9,15 @@ export {
   type CrmFunnelStage,
   type CrmFunnelStageChannel,
 } from './crm-funnel'
+export {
+  DEAL_FORECAST_LIMITS,
+  DEAL_FORECAST_METRICS,
+  FORECAST_CATEGORIES,
+  dealForecastWorkspace,
+  forecastDeals,
+  type DealForecast,
+  type DealForecastFactor,
+  type DealForecastLimitation,
+  type ForecastCategory,
+  type ScoredDeal,
+} from './deal-forecast'
