@@ -7,11 +7,13 @@ import {
   workspacePermissionsForRole,
   type CommandBody,
   type SalesDocument,
+  type TelephonyConfigDocument,
   type WorkspacePermission,
   type WorkspaceRole,
 } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
+import type { CallRecordingQueue, QueueRecordingResult } from './call-analysis'
 import { HttpError, jsonObject, type Env } from './http'
 
 const CLIENT_ACTIONS = new Set([
@@ -27,6 +29,7 @@ const CLIENT_ACTIONS = new Set([
   'record_chat_message',
   'close_due_conversations',
   'save_telephony',
+  'save_recording_analysis',
   'log_call',
   'save_sequence',
   'preview_sequence',
@@ -139,6 +142,35 @@ async function remember(
   })
 }
 
+/**
+ * A call event may carry a recording link. It is analysed only when the owner switched recording
+ * analysis on in the telephony settings; the call itself is logged either way.
+ */
+async function queueRecording(
+  deps: { recordings?: CallRecordingQueue; now: () => Date },
+  workspaceId: string,
+  telephony: TelephonyConfigDocument | null,
+  body: Record<string, unknown>,
+): Promise<QueueRecordingResult | 'off' | null> {
+  const url = body['recordingUrl']
+  if (body['type'] !== 'call' || typeof url !== 'string' || !url.trim()) return null
+  if (!deps.recordings || !telephony?.recordingAnalysis || !telephony.ownerId) return 'off'
+  const external = body['externalCallId']
+  const deal = body['dealId']
+  return deps.recordings.queue({
+    workspaceId,
+    ownerUserId: telephony.ownerId,
+    externalCallId:
+      typeof external === 'string' && external.trim()
+        ? external.trim()
+        : `url:${createHash('sha256').update(url.trim()).digest('hex').slice(0, 40)}`,
+    recordingUrl: url.trim(),
+    dealId: typeof deal === 'string' && deal.trim() ? deal.trim() : null,
+    analysis: telephony.recordingAnalysis,
+    now: deps.now(),
+  })
+}
+
 export function registerSalesRoutes(
   app: Hono<Env>,
   deps: {
@@ -150,6 +182,7 @@ export function registerSalesRoutes(
     now: () => Date
     mail?: SalesMail
     isFrozen?: (workspaceId: string) => Promise<boolean>
+    recordings?: CallRecordingQueue
   },
 ) {
   app.get('/workspaces/:workspaceId/sales-operations', async (c) => {
@@ -322,6 +355,7 @@ export function registerSalesRoutes(
     }
     const body = await jsonObject(c)
     const token = c.req.header('x-aera-sales-token') ?? ''
+    let telephony = null as TelephonyConfigDocument | null
     try {
       const result = await repo.runSales(async (writer, audit) => {
         const config = await writer.get('telephony')
@@ -332,6 +366,7 @@ export function registerSalesRoutes(
         ) {
           throw new HttpError(401, 'WEBHOOK_SIGNATURE_INVALID', 'errors.webhookSignature')
         }
+        telephony = config
         return applyProviderEvent(
           {
             writer,
@@ -344,7 +379,8 @@ export function registerSalesRoutes(
           body,
         )
       })
-      return c.json(publicBody(result.body))
+      const recording = await queueRecording(deps, workspaceId, telephony, body)
+      return c.json({ ...publicBody(result.body), ...(recording ? { recording } : {}) })
     } catch (error) {
       if (error instanceof HttpError) throw error
       mapSalesError(error)

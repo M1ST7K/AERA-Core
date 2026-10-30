@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import type { AeraDatabase } from '@aera/db'
-import { workspaceRoleHasPermission } from '@aera/domain'
+import { workspaceRoleHasPermission, type TelephonyRecordingAnalysis } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import { sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
@@ -22,12 +22,25 @@ const LEGAL = new Set(['consent', 'contract', 'legitimate_interest']),
     'audio/webm',
     'video/mp4',
   ])
-type State = 'recording_available' | 'transcribing' | 'analyzing' | 'succeeded' | 'failed'
+type State =
+  | 'recording_pending'
+  | 'recording_available'
+  | 'transcribing'
+  | 'analyzing'
+  | 'succeeded'
+  | 'failed'
+const LEAD_CLASSES = ['hot', 'warm', 'cold', 'not_a_lead', 'unknown'] as const
+type LeadClass = (typeof LEAD_CLASSES)[number]
+const OUTCOMES = ['won', 'lost', 'follow_up', 'unknown'] as const
+/** Deal ids are CRM or provider ids: letters, digits, `_`, `-`, `:` and `.`. */
+const DEAL_ID = /^[A-Za-z0-9_.:-]{1,120}$/
 type Segment = { start: number; end: number; text: string }
 type Evidence = { start: number; end: number; quote: string } | null
 type Analysis = {
   summary: string
   outcome: 'won' | 'lost' | 'follow_up' | 'unknown'
+  /** Missing in analyses made before lead classes existed. */
+  leadClass?: LeadClass
   objections: Array<{ text: string; evidence: Evidence }>
   nextStep: { text: string; evidence: Evidence } | null
   risks: string[]
@@ -38,11 +51,13 @@ type Row = {
   owner_user_id: string
   external_call_id: string
   connection_id: string | null
+  deal_id: string | null
+  recording_url: string | null
   file_name: string
   mime_type: string
   recording_bytes: Uint8Array | null
-  recording_sha256: string
-  recording_size: number
+  recording_sha256: string | null
+  recording_size: number | null
   state: State
   attempts: number
   next_attempt_at: Date
@@ -68,19 +83,22 @@ const rows = <T>(r: unknown): T[] =>
       ? (r as { rows: T[] }).rows
       : []
 const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString() : null)
-const dto = (r: Row, d = false) => ({
+const dto = (r: Row, d: boolean | 'analysis' = false) => ({
   id: r.id,
   externalCallId: r.external_call_id,
   connectionId: r.connection_id,
+  dealId: r.deal_id,
   fileName: r.file_name,
   recordingSha256: r.recording_sha256,
   recordingSize: r.recording_size,
   state: r.state,
   attempts: r.attempts,
   transcriptLanguage: r.transcript_language,
-  ...(d
+  ...(d === true
     ? { transcript: r.transcript, transcriptSegments: r.transcript_segments, analysis: r.analysis }
-    : {}),
+    : d === 'analysis'
+      ? { analysis: r.analysis }
+      : {}),
   errorCode: r.error_code,
   legalBasis: r.legal_basis,
   retentionDays: r.retention_days,
@@ -89,6 +107,59 @@ const dto = (r: Row, d = false) => ({
   updatedAt: iso(r.updated_at),
   completedAt: iso(r.completed_at),
 })
+export type CallAnalysisStats = {
+  from: string
+  to: string
+  received: number
+  analyzed: number
+  failed: number
+  queued: number
+  outcomes: Record<(typeof OUTCOMES)[number], number>
+  leadClasses: Record<LeadClass, number>
+  withNextStep: number
+}
+
+/**
+ * Downloads a recording link; production uses the egress-guarded client. `url` is the address
+ * the file finally came from, after redirects, when the client reports it.
+ */
+export type RecordingDownloader = (
+  url: URL,
+) => Promise<{ status: number; contentType: string | null; bytes: Uint8Array; url?: URL }>
+
+/** The file's name from its address; a name that is not valid UTF-8 is kept as it was sent. */
+function fileNameOf(url: URL): string {
+  const raw = url.pathname.split('/').pop() ?? ''
+  let name: string
+  try {
+    name = decodeURIComponent(raw)
+  } catch {
+    name = raw
+  }
+  return name.slice(0, 180) || 'recording'
+}
+
+const EXTENSION_TYPES: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  mp4: 'audio/mp4',
+  wav: 'audio/wav',
+  webm: 'audio/webm',
+}
+
+/** The audio type of a downloaded file, from its header or, for generic binaries, its name. */
+export function recordingType(url: URL, contentType: string | null): string | null {
+  if (contentType && AUDIO.has(contentType)) return contentType
+  if (
+    contentType &&
+    contentType !== 'application/octet-stream' &&
+    contentType !== 'binary/octet-stream'
+  )
+    return null
+  const extension = url.pathname.split('.').pop()?.toLowerCase() ?? ''
+  return EXTENSION_TYPES[extension] ?? null
+}
+
 export class CallAnalysisStore {
   constructor(private db: AeraDatabase) {}
   async insert(i: {
@@ -97,6 +168,7 @@ export class CallAnalysisStore {
     ownerUserId: string
     externalCallId: string
     connectionId: string | null
+    dealId?: string | null
     fileName: string
     mimeType: string
     bytes: Uint8Array
@@ -109,17 +181,97 @@ export class CallAnalysisStore {
     return (
       rows<Row>(
         await this.db.execute(
-          sql`INSERT INTO call_analysis_jobs (id,workspace_id,owner_user_id,external_call_id,connection_id,file_name,mime_type,recording_bytes,recording_sha256,recording_size,state,next_attempt_at,legal_basis,notice_confirmed_at,retention_days,delete_after,created_at,updated_at) VALUES (${i.id},${i.workspaceId},${i.ownerUserId},${i.externalCallId},${i.connectionId},${i.fileName},${i.mimeType},${Buffer.from(i.bytes)},${i.sha256},${i.bytes.byteLength},'recording_available',${iso(i.now)!},${i.legalBasis},${iso(i.now)!},${i.retentionDays},${iso(del)!},${iso(i.now)!},${iso(i.now)!}) ON CONFLICT (workspace_id,external_call_id) DO NOTHING RETURNING *`,
+          sql`INSERT INTO call_analysis_jobs (id,workspace_id,owner_user_id,external_call_id,connection_id,deal_id,file_name,mime_type,recording_bytes,recording_sha256,recording_size,state,next_attempt_at,legal_basis,notice_confirmed_at,retention_days,delete_after,created_at,updated_at) VALUES (${i.id},${i.workspaceId},${i.ownerUserId},${i.externalCallId},${i.connectionId},${i.dealId ?? null},${i.fileName},${i.mimeType},${Buffer.from(i.bytes)},${i.sha256},${i.bytes.byteLength},'recording_available',${iso(i.now)!},${i.legalBasis},${iso(i.now)!},${i.retentionDays},${iso(del)!},${iso(i.now)!},${iso(i.now)!}) ON CONFLICT (workspace_id,external_call_id) DO NOTHING RETURNING *`,
         ),
       )[0] ?? null
     )
   }
-  async list(w: string) {
+  /**
+   * A recording that telephony will send by link: it is downloaded by the worker. The legal basis
+   * and retention are the owner's telephony decision.
+   */
+  async insertPending(i: {
+    id: string
+    workspaceId: string
+    ownerUserId: string
+    externalCallId: string
+    recordingUrl: string
+    dealId: string | null
+    legalBasis: string
+    noticeConfirmedAt: string
+    retentionDays: number
+    now: Date
+  }) {
+    const del = new Date(i.now.getTime() + i.retentionDays * 86400000)
+    return (
+      rows<Row>(
+        await this.db.execute(
+          sql`INSERT INTO call_analysis_jobs (id,workspace_id,owner_user_id,external_call_id,connection_id,deal_id,recording_url,file_name,mime_type,state,next_attempt_at,legal_basis,notice_confirmed_at,retention_days,delete_after,created_at,updated_at) VALUES (${i.id},${i.workspaceId},${i.ownerUserId},${i.externalCallId},${null},${i.dealId},${i.recordingUrl},'recording','application/octet-stream','recording_pending',${iso(i.now)!},${i.legalBasis},${i.noticeConfirmedAt},${i.retentionDays},${iso(del)!},${iso(i.now)!},${iso(i.now)!}) ON CONFLICT (workspace_id,external_call_id) DO NOTHING RETURNING *`,
+        ),
+      )[0] ?? null
+    )
+  }
+  async list(w: string, filter: { dealId?: string } = {}) {
     return rows<Row>(
       await this.db.execute(
-        sql`SELECT * FROM call_analysis_jobs WHERE workspace_id=${w} ORDER BY created_at DESC LIMIT 100`,
+        filter.dealId
+          ? sql`SELECT * FROM call_analysis_jobs WHERE workspace_id=${w} AND deal_id=${filter.dealId} ORDER BY created_at DESC LIMIT 100`
+          : sql`SELECT * FROM call_analysis_jobs WHERE workspace_id=${w} ORDER BY created_at DESC LIMIT 100`,
       ),
     )
+  }
+  /** Counts for reports; no transcript text leaves the database. */
+  async stats(w: string, from: Date, to: Date): Promise<CallAnalysisStats> {
+    const [counts] = rows<{
+      created: string | number
+      succeeded: string | number
+      failed: string | number
+      queued: string | number
+    }>(
+      await this.db.execute(
+        // Received and queued count by arrival; analyzed and failed count by completion, the
+        // same population as the breakdown below, so its counts never exceed `analyzed`.
+        sql`SELECT count(*) FILTER (WHERE created_at>=${iso(from)!} AND created_at<${iso(to)!}) AS created, count(*) FILTER (WHERE state='succeeded' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!}) AS succeeded, count(*) FILTER (WHERE state='failed' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!}) AS failed, count(*) FILTER (WHERE created_at>=${iso(from)!} AND created_at<${iso(to)!} AND state IN ('recording_pending','recording_available','transcribing','analyzing')) AS queued FROM call_analysis_jobs WHERE workspace_id=${w} AND (created_at>=${iso(from)!} AND created_at<${iso(to)!} OR completed_at>=${iso(from)!} AND completed_at<${iso(to)!})`,
+      ),
+    )
+    const groups = rows<{
+      outcome: string | null
+      lead_class: string | null
+      next_step: boolean
+      n: string | number
+    }>(
+      await this.db.execute(
+        sql`SELECT analysis->>'outcome' AS outcome, analysis->>'leadClass' AS lead_class, (analysis->'nextStep') IS NOT NULL AND jsonb_typeof(analysis->'nextStep')='object' AS next_step, count(*) AS n FROM call_analysis_jobs WHERE workspace_id=${w} AND state='succeeded' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!} GROUP BY 1,2,3`,
+      ),
+    )
+    const outcomes = Object.fromEntries(OUTCOMES.map((k) => [k, 0])) as Record<
+      (typeof OUTCOMES)[number],
+      number
+    >
+    const leadClasses = Object.fromEntries(LEAD_CLASSES.map((k) => [k, 0])) as Record<
+      LeadClass,
+      number
+    >
+    let withNextStep = 0
+    for (const g of groups) {
+      const n = Number(g.n)
+      const outcome = OUTCOMES.find((k) => k === g.outcome) ?? 'unknown'
+      const lead = LEAD_CLASSES.find((k) => k === g.lead_class) ?? 'unknown'
+      outcomes[outcome] += n
+      leadClasses[lead] += n
+      if (g.next_step) withNextStep += n
+    }
+    return {
+      from: iso(from)!,
+      to: iso(to)!,
+      received: Number(counts?.created ?? 0),
+      analyzed: Number(counts?.succeeded ?? 0),
+      failed: Number(counts?.failed ?? 0),
+      queued: Number(counts?.queued ?? 0),
+      outcomes,
+      leadClasses,
+      withNextStep,
+    }
   }
   async get(w: string, id: string) {
     return (
@@ -151,9 +303,19 @@ export class CallAnalysisStore {
     return (
       rows<Row>(
         await this.db.execute(
-          sql`WITH candidate AS (SELECT id FROM call_analysis_jobs WHERE state IN ('recording_available','transcribing','analyzing') AND next_attempt_at<=${iso(n)!} AND (lease_expires_at IS NULL OR lease_expires_at<=${iso(n)!}) ORDER BY next_attempt_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE call_analysis_jobs j SET lease_owner=${o},lease_expires_at=${iso(u)!},attempts=j.attempts+1,updated_at=${iso(n)!} FROM candidate c WHERE j.id=c.id RETURNING j.*`,
+          sql`WITH candidate AS (SELECT id FROM call_analysis_jobs WHERE state IN ('recording_pending','recording_available','transcribing','analyzing') AND next_attempt_at<=${iso(n)!} AND (lease_expires_at IS NULL OR lease_expires_at<=${iso(n)!}) ORDER BY next_attempt_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE call_analysis_jobs j SET lease_owner=${o},lease_expires_at=${iso(u)!},attempts=j.attempts+1,updated_at=${iso(n)!} FROM candidate c WHERE j.id=c.id RETURNING j.*`,
         ),
       )[0] ?? null
+    )
+  }
+  async recordingDownloaded(
+    id: string,
+    o: string,
+    n: Date,
+    r: { bytes: Uint8Array; mimeType: string; fileName: string },
+  ) {
+    await this.db.execute(
+      sql`UPDATE call_analysis_jobs SET state='recording_available',recording_url=NULL,recording_bytes=${Buffer.from(r.bytes)},recording_sha256=${createHash('sha256').update(r.bytes).digest('hex')},recording_size=${r.bytes.byteLength},mime_type=${r.mimeType},file_name=${r.fileName},error_code=NULL,next_attempt_at=${iso(n)!},lease_owner=NULL,lease_expires_at=NULL,updated_at=${iso(n)!} WHERE id=${id} AND lease_owner=${o}`,
     )
   }
   async startTranscribing(id: string, o: string, n: Date) {
@@ -187,7 +349,7 @@ export class CallAnalysisStore {
   }
   async fail(id: string, o: string, n: Date, code: string) {
     await this.db.execute(
-      sql`UPDATE call_analysis_jobs SET state='failed',error_code=${code},recording_bytes=NULL,lease_owner=NULL,lease_expires_at=NULL,updated_at=${iso(n)!},completed_at=${iso(n)!} WHERE id=${id} AND lease_owner=${o}`,
+      sql`UPDATE call_analysis_jobs SET state='failed',error_code=${code},recording_bytes=NULL,recording_url=NULL,lease_owner=NULL,lease_expires_at=NULL,updated_at=${iso(n)!},completed_at=${iso(n)!} WHERE id=${id} AND lease_owner=${o}`,
     )
   }
 }
@@ -248,7 +410,7 @@ export class CloudRuCallAi {
           {
             role: 'system',
             content:
-              'Analyze a sales call. Return only JSON with summary, outcome (won|lost|follow_up|unknown), objections [{text,evidence:{start,end,quote}|null}], nextStep {text,evidence}|null, risks [string]. Never invent evidence; evidence must be supported by transcript timestamps, otherwise null.',
+              'Analyze a sales call. Return only JSON with summary, outcome (won|lost|follow_up|unknown), leadClass (hot|warm|cold|not_a_lead|unknown: how ready the caller is to buy), objections [{text,evidence:{start,end,quote}|null}], nextStep {text,evidence}|null, risks [string]. Write every text in the language of the transcript. Never invent evidence; evidence must be supported by transcript timestamps, otherwise null. Use unknown when the call does not show it.',
           },
           { role: 'user', content: JSON.stringify({ transcript: t, segments: s }) },
         ],
@@ -262,9 +424,11 @@ export class CloudRuCallAi {
       c = b.choices?.[0]?.message?.content
     if (typeof c !== 'string') throw new Error('LLM_EMPTY')
     const v = JSON.parse(c) as Partial<Analysis>
+    if (v.leadClass === undefined || v.leadClass === null) v.leadClass = 'unknown'
     if (
       typeof v.summary !== 'string' ||
-      !['won', 'lost', 'follow_up', 'unknown'].includes(String(v.outcome)) ||
+      !OUTCOMES.includes(v.outcome as (typeof OUTCOMES)[number]) ||
+      !LEAD_CLASSES.includes(v.leadClass) ||
       !Array.isArray(v.objections) ||
       !Array.isArray(v.risks)
     )
@@ -275,6 +439,7 @@ export class CloudRuCallAi {
 export function startCallAnalysisScheduler(i: {
   store: CallAnalysisStore
   ai?: CloudRuCallAi
+  download?: RecordingDownloader
   now?: () => Date
   intervalMs?: number
 }) {
@@ -288,6 +453,26 @@ export function startCallAnalysisScheduler(i: {
     const r = await i.store.claim(now(), o)
     if (!r) return
     try {
+      if (r.state === 'recording_pending') {
+        if (!r.recording_url || !i.download)
+          return i.store.fail(r.id, o, now(), 'RECORDING_DOWNLOAD_UNAVAILABLE')
+        const url = new URL(r.recording_url)
+        const got = await i.download(url)
+        if (got.status === 429 || got.status >= 500) throw new Error('DOWNLOAD_RETRYABLE')
+        if (got.status < 200 || got.status >= 300) throw new Error(`DOWNLOAD_HTTP_${got.status}`)
+        // After a redirect the final address names the file (`/download` → `/call.mp3`).
+        const served = got.url ?? url
+        const type = recordingType(served, got.contentType) ?? recordingType(url, got.contentType)
+        if (!type) throw new Error('DOWNLOAD_NOT_AUDIO')
+        if (got.bytes.byteLength < 1 || got.bytes.byteLength > MAX_BYTES)
+          throw new Error('DOWNLOAD_SIZE')
+        await i.store.recordingDownloaded(r.id, o, now(), {
+          bytes: got.bytes,
+          mimeType: type,
+          fileName: fileNameOf(served),
+        })
+        return
+      }
       if (r.state === 'recording_available' || r.state === 'transcribing') {
         await i.store.startTranscribing(r.id, o, now())
         const t = await i.ai.transcribe(r)
@@ -306,8 +491,9 @@ export function startCallAnalysisScheduler(i: {
     } catch (e) {
       const c = e instanceof Error ? e.message : 'UNKNOWN',
         p =
-          /^(RECORDING_MISSING|STT_HTTP_4|STT_EMPTY|LLM_HTTP_4|LLM_INVALID|LLM_EMPTY)/.test(c) &&
-          !c.includes('429')
+          /^(RECORDING_MISSING|STT_HTTP_4|STT_EMPTY|LLM_HTTP_4|LLM_INVALID|LLM_EMPTY|DOWNLOAD_HTTP_4|DOWNLOAD_NOT_AUDIO|DOWNLOAD_SIZE|EGRESS_BLOCKED|TOO_LARGE|REDIRECT_BLOCKED|Invalid URL)/.test(
+            c,
+          ) && !c.includes('429')
       if (p) await i.store.fail(r.id, o, now(), c)
       else await i.store.retry(r.id, o, now(), r.attempts, c)
     }
@@ -360,10 +546,24 @@ export function registerCallAnalysisRoutes(
   }
   app.get('/workspaces/:workspaceId/call-analysis', async (c) => {
     const x = await access(c, 'records.read')
+    const dealId = c.req.query('dealId')
+    if (dealId !== undefined && !DEAL_ID.test(dealId))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+    // The deal card shows each call's analysis; the full list stays light.
     return c.json({
       enabled: d.enabled,
-      items: (await d.store.list(x.workspaceId)).map((r) => dto(r)),
+      items: (await d.store.list(x.workspaceId, dealId ? { dealId } : {})).map((r) =>
+        dto(r, dealId ? 'analysis' : false),
+      ),
     })
+  })
+  app.get('/workspaces/:workspaceId/call-analysis/stats', async (c) => {
+    const x = await access(c, 'records.read')
+    const days = Number(c.req.query('days') ?? 7)
+    if (!Number.isInteger(days) || days < 1 || days > 90)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+    const to = now()
+    return c.json(await d.store.stats(x.workspaceId, new Date(to.getTime() - days * 86400000), to))
   })
   app.get('/workspaces/:workspaceId/call-analysis/:id', async (c) => {
     const x = await access(c, 'records.read'),
@@ -379,6 +579,7 @@ export function registerCallAnalysisRoutes(
       file = f?.get('recording'),
       external = String(f?.get('externalCallId') ?? '').trim(),
       connection = String(f?.get('connectionId') ?? '').trim() || null,
+      dealId = String(f?.get('dealId') ?? '').trim() || null,
       legal = String(f?.get('legalBasis') ?? '').trim(),
       retention = Number(f?.get('retentionDays') ?? 30),
       notice = String(f?.get('noticeConfirmed') ?? '') === 'true'
@@ -393,7 +594,8 @@ export function registerCallAnalysisRoutes(
       !Number.isInteger(retention) ||
       retention < 1 ||
       retention > 90 ||
-      !notice
+      !notice ||
+      (dealId !== null && !DEAL_ID.test(dealId))
     )
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
     const bytes = new Uint8Array(await file.arrayBuffer()),
@@ -403,6 +605,7 @@ export function registerCallAnalysisRoutes(
         ownerUserId: x.userId,
         externalCallId: external,
         connectionId: connection,
+        dealId,
         fileName: file.name.slice(0, 180) || 'recording',
         mimeType: file.type,
         bytes,
@@ -439,4 +642,53 @@ export function registerCallAnalysisRoutes(
     })
     return c.body(null, 204)
   })
+}
+
+export type QueueRecordingResult = 'queued' | 'duplicate' | 'invalid'
+
+/** Telephony hands a recording link to analysis; the owner's telephony decision applies. */
+export type CallRecordingQueue = {
+  queue(input: {
+    workspaceId: string
+    ownerUserId: string
+    externalCallId: string
+    recordingUrl: string
+    dealId: string | null
+    analysis: TelephonyRecordingAnalysis
+    now: Date
+  }): Promise<QueueRecordingResult>
+}
+
+export function callRecordingQueue(store: CallAnalysisStore): CallRecordingQueue {
+  return {
+    async queue(i) {
+      let url: URL
+      try {
+        url = new URL(i.recordingUrl)
+      } catch {
+        return 'invalid'
+      }
+      if (
+        (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+        i.recordingUrl.length > 2000 ||
+        !i.externalCallId ||
+        i.externalCallId.length > 160 ||
+        (i.dealId !== null && !DEAL_ID.test(i.dealId))
+      )
+        return 'invalid'
+      const row = await store.insertPending({
+        id: `call_${randomUUID()}`,
+        workspaceId: i.workspaceId,
+        ownerUserId: i.ownerUserId,
+        externalCallId: i.externalCallId,
+        recordingUrl: url.toString(),
+        dealId: i.dealId,
+        legalBasis: i.analysis.legalBasis,
+        noticeConfirmedAt: i.analysis.noticeConfirmedAt,
+        retentionDays: i.analysis.retentionDays,
+        now: i.now,
+      })
+      return row ? 'queued' : 'duplicate'
+    },
+  }
 }

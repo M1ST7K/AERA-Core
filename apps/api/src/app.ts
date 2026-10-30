@@ -32,10 +32,12 @@ import type {
 } from '@aera/contracts'
 import type { BootstrapWithOnboardingDto } from '@aera/contracts/bootstrap'
 import {
+  CALL_FOLLOWUP_LIMITS,
   isValidExpectedBusinessSources,
   isWorkspaceIndustry,
   isWorkspaceReportingPeriod,
   MVP_ENTITLEMENTS,
+  normalizePhone,
   PINNABLE_KPI_METRIC_KEYS,
   PINNED_KPI_LIMITS,
   resolveWorkspaceFreeze,
@@ -46,6 +48,9 @@ import {
   type Workspace,
   type WorkspacePermission,
   type WorkspaceRole,
+  parseClientRiskRules,
+  resolveClientRiskRules,
+  type ClientRiskRules,
 } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
@@ -95,6 +100,7 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import type { CallRecordingQueue } from './call-analysis'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
 import { registerCustomerLifecycleRoutes } from './customer-lifecycle'
 import type { NativeRecordsStore, ServiceDeskStore } from '@aera/db'
@@ -297,6 +303,8 @@ export type ApiOptions = {
    * reported as sent.
    */
   salesMail?: SalesMail
+  /** Recording links from telephony go to call analysis (production only). */
+  callRecordings?: CallRecordingQueue
   /**
    * Native CRM store. Imported contacts, companies and deals are projected here so tasks,
    * notes and search share one record with the records cabinet.
@@ -853,12 +861,50 @@ export function createApp(options: ApiOptions) {
       })
     const thresholdPatch =
       threshold !== undefined ? { reconciliationThresholdPercent: threshold as number | null } : {}
+    const followupHours = body['callFollowupHours']
+    if (
+      followupHours !== undefined &&
+      followupHours !== null &&
+      !(
+        Number.isInteger(followupHours) &&
+        (followupHours as number) >= CALL_FOLLOWUP_LIMITS.minHours &&
+        (followupHours as number) <= CALL_FOLLOWUP_LIMITS.maxHours
+      )
+    )
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        callFollowupHours: 'OUT_OF_RANGE',
+      })
+    const excludedRaw = body['callFollowupExcludedPhones']
+    let excludedPhones: string[] | undefined
+    if (excludedRaw !== undefined) {
+      const keys = Array.isArray(excludedRaw) ? excludedRaw.map(normalizePhone) : [null]
+      if (keys.length > CALL_FOLLOWUP_LIMITS.maxExcludedPhones || keys.some((key) => key === null))
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          callFollowupExcludedPhones: 'INVALID',
+        })
+      excludedPhones = [...new Set(keys as string[])]
+    }
+    const rulesRaw = body['clientRiskRules']
+    let clientRiskRules: ClientRiskRules | null | undefined
+    if (rulesRaw === null) clientRiskRules = null
+    else if (rulesRaw !== undefined) {
+      const current = await repo.getWorkspace()
+      const parsed = parseClientRiskRules(rulesRaw, resolveClientRiskRules(current.clientRiskRules))
+      if ('field' in parsed)
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          [`clientRiskRules.${parsed.field}`]: 'INVALID',
+        })
+      clientRiskRules = parsed.rules
+    }
     const updated = await repo.updateWorkspace({
       ...(name !== undefined ? { name } : {}),
       ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
       ...(industry !== undefined ? { industry } : {}),
       ...(reportingPeriod !== undefined ? { reportingPeriod } : {}),
       ...thresholdPatch,
+      ...(followupHours !== undefined ? { callFollowupHours: followupHours as number | null } : {}),
+      ...(excludedPhones !== undefined ? { callFollowupExcludedPhones: excludedPhones } : {}),
+      ...(clientRiskRules !== undefined ? { clientRiskRules } : {}),
     })
     await repo.appendAudit({
       id: randomUUID(),
@@ -1265,6 +1311,7 @@ export function createApp(options: ApiOptions) {
     now,
     isFrozen: async (workspaceId) => Boolean((await frozen(workspaceId))?.frozen),
     ...(options.salesMail ? { mail: options.salesMail } : {}),
+    ...(options.callRecordings ? { recordings: options.callRecordings } : {}),
   })
   registerCustomerLifecycleRoutes(app, {
     store,
