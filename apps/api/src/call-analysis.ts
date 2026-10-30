@@ -214,7 +214,9 @@ export class CallAnalysisStore {
       queued: string | number
     }>(
       await this.db.execute(
-        sql`SELECT count(*) AS created, count(*) FILTER (WHERE state='succeeded') AS succeeded, count(*) FILTER (WHERE state='failed') AS failed, count(*) FILTER (WHERE state IN ('recording_pending','recording_available','transcribing','analyzing')) AS queued FROM call_analysis_jobs WHERE workspace_id=${w} AND created_at>=${iso(from)!} AND created_at<${iso(to)!}`,
+        // Received and queued count by arrival; analyzed and failed count by completion, the
+        // same population as the breakdown below, so its counts never exceed `analyzed`.
+        sql`SELECT count(*) FILTER (WHERE created_at>=${iso(from)!} AND created_at<${iso(to)!}) AS created, count(*) FILTER (WHERE state='succeeded' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!}) AS succeeded, count(*) FILTER (WHERE state='failed' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!}) AS failed, count(*) FILTER (WHERE created_at>=${iso(from)!} AND created_at<${iso(to)!} AND state IN ('recording_pending','recording_available','transcribing','analyzing')) AS queued FROM call_analysis_jobs WHERE workspace_id=${w} AND (created_at>=${iso(from)!} AND created_at<${iso(to)!} OR completed_at>=${iso(from)!} AND completed_at<${iso(to)!})`,
       ),
     )
     const groups = rows<{
