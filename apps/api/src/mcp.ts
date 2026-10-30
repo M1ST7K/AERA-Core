@@ -12,6 +12,15 @@ import { insightDtos, metricsDto } from './present'
 import { RateLimiter } from './rate-limit'
 
 const MCP_VERSION = '2026-07-28'
+/**
+ * Earlier revisions that ChatGPT, Claude and other clients still speak. They open with an
+ * `initialize` handshake; this server stays stateless for them too (no Mcp-Session-Id), which those
+ * revisions allow.
+ */
+const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const
+const SERVER_INFO = { name: 'aera', title: 'AERA', version: '0.1.0' }
+const INSTRUCTIONS =
+  'Read-only AERA business facts. Unknown values remain unknown; no mutation tools exist.'
 const TOOL_SCOPE: Readonly<Record<string, WorkspaceApiKeyScope>> = {
   get_metrics: 'metrics.read',
   get_funnel: 'funnel.read',
@@ -194,6 +203,11 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     })
   }
 
+  // No server-initiated stream and no session to close: JSON responses to POST only.
+  app.on(['GET', 'DELETE'], '/mcp', (c) =>
+    c.json(rpcError(null, -32000, 'Method not allowed'), 405, { allow: 'POST' }),
+  )
+
   app.post('/mcp', async (c) => {
     const version = c.req.header('mcp-protocol-version')
     const secret = bearerSecret(c.req.header('authorization'))
@@ -211,13 +225,23 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     const id = idOf(request)
     if (request.jsonrpc !== '2.0' || typeof request.method !== 'string')
       return c.json(rpcError(id, -32600, 'Invalid Request'), 400)
-    if (version !== MCP_VERSION)
+    // Without a version header a client speaks 2025-03-26 (as that revision defines).
+    const legacy =
+      request.method === 'initialize' ||
+      version === undefined ||
+      (LEGACY_VERSIONS as readonly string[]).includes(version)
+    if (!legacy && version !== MCP_VERSION)
       return c.json(
-        rpcError(id, -32020, 'Unsupported protocol version', { supportedVersions: [MCP_VERSION] }),
+        rpcError(id, -32020, 'Unsupported protocol version', {
+          supportedVersions: [MCP_VERSION, ...LEGACY_VERSIONS],
+        }),
         400,
       )
-    if (c.req.header('mcp-method') !== request.method)
+    if (!legacy && c.req.header('mcp-method') !== request.method)
       return c.json(rpcError(id, -32600, 'Mcp-Method header mismatch'), 400)
+    // A notification (no id) needs no answer; this server keeps no session to update.
+    if (request.id === undefined && request.method.startsWith('notifications/'))
+      return c.body(null, 202)
 
     const repo = await deps.store.forWorkspace(key.workspaceId)
     const workspace = await repo.getWorkspace()
@@ -229,15 +253,33 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     if (request.method === 'server/discover') {
       return c.json(
         complete(id, {
-          supportedVersions: [MCP_VERSION],
+          supportedVersions: [MCP_VERSION, ...LEGACY_VERSIONS],
           capabilities: { tools: {} },
-          instructions:
-            'Read-only AERA business facts. Unknown values remain unknown; no mutation tools exist.',
+          instructions: INSTRUCTIONS,
           ttlMs: 300_000,
           cacheScope: 'private',
         }),
       )
     }
+
+    if (request.method === 'initialize') {
+      const requested = asObject(request.params)['protocolVersion']
+      const protocolVersion = (LEGACY_VERSIONS as readonly unknown[]).includes(requested)
+        ? (requested as string)
+        : LEGACY_VERSIONS[0]
+      return c.json({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion,
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: SERVER_INFO,
+          instructions: INSTRUCTIONS,
+        },
+      })
+    }
+
+    if (request.method === 'ping') return c.json({ jsonrpc: '2.0', id, result: {} })
 
     if (request.method === 'tools/list') {
       return c.json(
@@ -257,7 +299,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     const tool = toolFor(name)
     const scope = TOOL_SCOPE[name]
     if (!tool || !scope) return c.json(rpcError(id, -32602, 'Unknown tool'), 400)
-    if (c.req.header('mcp-name') !== name)
+    if (!legacy && c.req.header('mcp-name') !== name)
       return c.json(rpcError(id, -32600, 'Mcp-Name header mismatch'), 400)
     if (!key.scopes.includes(scope)) {
       await audit(repo, key, name, scope, 'error')

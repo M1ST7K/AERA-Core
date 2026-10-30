@@ -89,7 +89,19 @@ async function createHarness(
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...body }),
     })
-  return { request, audits }
+  /** A client on an earlier revision: no Mcp-Method / Mcp-Name headers, optional version. */
+  const legacy = (body: Record<string, unknown>, version?: string) =>
+    app.request('/v1/mcp', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${created.secret}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        ...(version ? { 'mcp-protocol-version': version } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', ...body }),
+    })
+  return { request, audits, legacy, app }
 }
 
 describe('read-only MCP', () => {
@@ -99,7 +111,12 @@ describe('read-only MCP', () => {
     expect(response.status).toBe(200)
     const body = (await response.json()) as Json
     expect(body.result.resultType).toBe('complete')
-    expect(body.result.supportedVersions).toEqual(['2026-07-28'])
+    expect(body.result.supportedVersions).toEqual([
+      '2026-07-28',
+      '2025-11-25',
+      '2025-06-18',
+      '2025-03-26',
+    ])
     expect(body.result.capabilities).toEqual({ tools: {} })
   })
 
@@ -207,5 +224,65 @@ describe('read-only MCP', () => {
     expect(audits.at(-1)).toMatchObject({
       details: { tool: 'ask_aera', scope: 'ask.read', outcome: 'error' },
     })
+  })
+
+  it('serves clients on earlier revisions through the initialize handshake, statelessly', async () => {
+    const { legacy } = await createHarness(['metrics.read', 'funnel.read'])
+    const init = await legacy({
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'client', version: '1' },
+      },
+    })
+    expect(init.status).toBe(200)
+    expect(init.headers.get('mcp-session-id')).toBeNull()
+    const body = (await init.json()) as Json
+    expect(body.result).toMatchObject({
+      protocolVersion: '2025-06-18',
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: { name: 'aera' },
+    })
+    expect(JSON.stringify(body)).not.toMatch(/gigachat|cloud\.ru/i)
+
+    const unknown = (await (
+      await legacy({ id: 2, method: 'initialize', params: { protocolVersion: '2024-11-05' } })
+    ).json()) as Json
+    expect(unknown.result.protocolVersion).toBe('2025-11-25')
+
+    expect((await legacy({ method: 'notifications/initialized' }, '2025-06-18')).status).toBe(202)
+    expect(
+      ((await (await legacy({ id: 3, method: 'ping' }, '2025-06-18')).json()) as Json).result,
+    ).toEqual({})
+
+    const tools = (await (
+      await legacy({ id: 4, method: 'tools/list' }, '2025-11-25')
+    ).json()) as Json
+    expect(tools.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
+      'get_metrics',
+      'get_funnel',
+    ])
+    // No version header means the oldest streamable revision, still served.
+    const call = await legacy({
+      id: 5,
+      method: 'tools/call',
+      params: { name: 'get_funnel', arguments: {} },
+    })
+    expect(call.status).toBe(200)
+    expect(((await call.json()) as Json).result.content[0].type).toBe('text')
+  })
+
+  it('still rejects unknown revisions and keeps the strict headers on the current one', async () => {
+    const { request, legacy, app } = await createHarness(['metrics.read'])
+    const old = await legacy({ id: 1, method: 'tools/list' }, '2024-11-05')
+    expect(old.status).toBe(400)
+    expect(((await old.json()) as Json).error.code).toBe(-32020)
+    const missingName = await request('tools/call', {
+      params: { name: 'get_metrics', arguments: {} },
+    })
+    expect(missingName.status).toBe(400)
+    expect((await app.request('/v1/mcp', { method: 'GET' })).status).toBe(405)
   })
 })
