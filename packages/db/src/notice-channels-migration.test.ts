@@ -58,6 +58,20 @@ describe.skipIf(!DATABASE_URL)('0062 notice channels (real PostgreSQL)', () => {
     await db.execute(
       sql`insert into notification_deliveries (notification_id, workspace_id, channel, status, attempts, updated_at) values (${notice}, ${ws}, 'max', 'sent', 1, now())`,
     )
+    // The retry queue persists the irreversible in-flight boundary before calling the provider.
+    await db.execute(
+      sql`update notification_deliveries set status = 'sending', next_attempt_at = now() where notification_id = ${notice} and channel = 'max'`,
+    )
+    const [sending] = rowsOf<{ status: string }>(
+      await db.execute(
+        sql`select status from notification_deliveries where notification_id = ${notice} and channel = 'max'`,
+      ),
+    )
+    expect(sending?.status).toBe('sending')
+    await db.execute(
+      sql`update notification_deliveries set status = 'sent', next_attempt_at = null where notification_id = ${notice} and channel = 'max'`,
+    )
+
     await expect(
       db.execute(
         sql`insert into notification_deliveries (notification_id, workspace_id, channel, status, updated_at) values (${notice}, ${ws}, 'sms', 'sent', now())`,
