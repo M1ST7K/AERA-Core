@@ -82,15 +82,15 @@ export function compareCacPlans(
           unavailableReason: 'CAC_DEGRADED' as const,
         }
       }
-      const excessPercent =
-        Math.round((((row.cac - targetMinor) * 100) / targetMinor) * 10) / 10
+      const rawExcessPercent = ((row.cac - targetMinor) * 100) / targetMinor
+      const excessPercent = Math.round(rawExcessPercent * 10) / 10
       return {
         channelKey,
         targetMinor,
         actualMinor: row.cac,
         excessPercent,
         thresholdPercent,
-        status: excessPercent > thresholdPercent ? ('exceeded' as const) : ('ok' as const),
+        status: rawExcessPercent >= thresholdPercent ? ('exceeded' as const) : ('ok' as const),
         unavailableReason: null,
       }
     })
