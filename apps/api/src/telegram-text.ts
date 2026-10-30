@@ -511,6 +511,7 @@ export function dataProblems(
     ['degraded', 'action_required', 'rate_limited'].includes(c.health.status),
   )
   const brokenNames = new Set(brokenConnections.map((c) => c.displayName))
+  // A stale-data insight about a connection already listed as broken repeats the same problem.
   const covered = (insight: Insight) =>
     insight.type === 'CONNECTION_STALE' &&
     String(insight.params['connections'] ?? '')
@@ -572,6 +573,7 @@ export function dataState(
       }
 }
 
+/** Short data line for chat messages; the full list lives in the app. */
 export function dataStateLine(
   connections: readonly Connection[],
   insights: readonly Insight[] = [],
@@ -589,6 +591,12 @@ export function dataStateLine(
   }. Цифры могут быть неполными, подробности в AERA.</i>`
 }
 
+// ---------------------------------------------------------------------------------------------
+// Mini App presentation: the app renders these strings as they are, so wording and number
+// formatting have one owner (this module) for the chat and the app.
+// ---------------------------------------------------------------------------------------------
+
+/** Metrics where a smaller value is the better outcome. */
 const LOWER_IS_BETTER: ReadonlySet<MetricKey> = new Set([
   'cancellation_rate',
   'cancelled_outcomes',
@@ -679,6 +687,10 @@ export function presentInsight(
   }
 }
 
+/**
+ * One line about advertising when a spend source delivers spend: spend and cost per request,
+ * each with its change. Nothing at all when spend is unknown (no ad cabinet connected).
+ */
 export function adSpendLine(
   analysis: Pick<WorkspaceAnalysis, 'current' | 'comparison'>,
   lang: Lang = 'ru',
@@ -696,12 +708,17 @@ export function adSpendLine(
   ].join(' · ')
 }
 
+/** Ad metrics added to the Mini App numbers when spend is known; none otherwise. */
 export function adKpis(analysis: Pick<WorkspaceAnalysis, 'current'>): MetricKey[] {
   return analysis.current.metrics.ad_spend.value === null ? [] : ['ad_spend', 'cost_per_lead']
 }
 
 export type DigestOptions = { kpis: readonly MetricKey[]; periodLabel: string }
 
+/**
+ * The daily digest: what changed first, then the key numbers with their change, then whether
+ * the data behind them can be trusted.
+ */
 export function composeDigest(
   analysis: WorkspaceAnalysis,
   options: DigestOptions,
@@ -732,6 +749,7 @@ export function composeDigest(
   return parts.join('\n')
 }
 
+/** `kpis` is the linked user's resolved preference; without it the automatic selection is used. */
 export function composeSummary(
   analysis: WorkspaceAnalysis,
   days: number,
@@ -801,6 +819,7 @@ export function composeSignalAlert(
   ].join('\n')
 }
 
+/** Alert about broken data: how many serious errors and broken connections there are. */
 export function composeDataProblemAlert(
   workspaceName: string,
   issueCount: number,
@@ -812,6 +831,11 @@ export function composeDataProblemAlert(
   return `<b>⚠️ Проблема с данными · ${escapeHtml(workspaceName)}</b>\n\nСерьёзных ошибок в данных: <b>${issueCount}</b>\nПодключений с ошибками: <b>${brokenCount}</b>\n\nПока это не исправлено, часть цифр может быть неполной.`
 }
 
+// ---------------------------------------------------------------------------------------------
+// Questions. The interpreter only chooses a metric and a period; numbers always come from the
+// semantic layer. An AI interpreter can replace `interpretQuestion` behind the same type later.
+// ---------------------------------------------------------------------------------------------
+
 export type QuestionIntent =
   | { kind: 'metric'; metric: MetricKey | 'revenue'; days: number }
   | { kind: 'changes'; days: number }
@@ -819,6 +843,10 @@ export type QuestionIntent =
 
 const DAY_MS = 86_400_000
 
+/**
+ * The single place the bot turns "N days" into periods. A request longer than the workspace
+ * history is shortened, and callers must label the answer with the returned `days`.
+ */
 export function windowFor(now: Date, requestedDays: number, historyDays: number) {
   const days = Math.max(1, Math.min(requestedDays, historyDays))
   const to = now.getTime()
@@ -841,6 +869,7 @@ function plural(n: number, one: string, few: string, many: string) {
   return many
 }
 
+/** "За 7 дней в сравнении с предыдущими 7 днями". */
 export function comparisonLabel(days: number, lang: Lang = 'ru'): string {
   if (lang === 'en')
     return days === 1
@@ -856,13 +885,19 @@ export function periodLabel(days: number, lang: Lang = 'ru'): string {
   return `за ${days} ${plural(days, 'день', 'дня', 'дней')}`
 }
 
+/** "Доступная история — 30 дней." when the history is shorter than the question asked. */
 function historyNote(days: number, lang: Lang): string {
   if (lang === 'en') return `Available history: ${days === 1 ? '24 hours' : `${days} days`}.`
   return `Доступная история — ${periodLabel(days).slice(3)}.`
 }
 
+/** Matches at the start of a word: JavaScript's \b does not understand Cyrillic. */
 const at = (stem: string) => new RegExp(`(?<![а-яa-z])(?:${stem})`)
 
+/**
+ * Russian stems first, then English words, in one pattern per topic. The order of topics is the
+ * priority: "what changed" wins over a metric, revenue wins over deals ("sales revenue").
+ */
 const TOPICS: Array<[RegExp, MetricKey | 'changes' | 'sources' | 'revenue']> = [
   [
     at(
@@ -966,6 +1001,7 @@ export const QUESTION_HELP_EN = [
 
 export const questionHelp = (lang: Lang = 'ru') => pick(lang, QUESTION_HELP, QUESTION_HELP_EN)
 
+/** Reply instead of business data while the workspace is frozen after its trial. */
 export function workspaceFrozen(lang: Lang = 'ru'): string {
   return pick(
     lang,
@@ -977,11 +1013,12 @@ export function workspaceFrozen(lang: Lang = 'ru'): string {
     [
       '<b>Your trial has ended</b>',
       '',
-      'Data and CRM sync are paused. Choose a plan in your AERA account: Account → Plan and payment — and everything continues where it stopped.',
+      'Data and CRM sync are paused. Choose a plan in the AERA account: Account → Plan and payment — and everything continues where it stopped.',
     ].join('\n'),
   )
 }
 
+/** Reply when the workspace has spent its AI requests for the current period. */
 export function aiLimitReached(usage: AiRequestUsage, lang: Lang = 'ru'): string {
   const locale = lang === 'en' ? 'en-US' : 'ru-RU'
   const count = (value: number) => value.toLocaleString(locale)
@@ -1018,12 +1055,18 @@ function valueLine(analysis: WorkspaceAnalysis, key: MetricKey, lang: Lang): str
   }`
 }
 
+/**
+ * Answers with the number, its change, how it is calculated and how far it can be trusted.
+ * `days` is the window actually analysed, which may be shorter than the one asked for.
+ */
 export function answerMetric(
   analysis: WorkspaceAnalysis,
   intent: Extract<QuestionIntent, { kind: 'metric' }>,
   days: number,
   lang: Lang = 'ru',
 ): string {
+  // "Revenue" always means paid revenue. CRM deal value is shown separately and labelled,
+  // never substituted for it.
   const key: MetricKey = intent.metric === 'revenue' ? 'verified_paid_revenue' : intent.metric
   const metric = analysis.current.metrics[key]
   const lines = [
