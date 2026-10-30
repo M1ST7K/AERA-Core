@@ -73,7 +73,11 @@ function syncedActivities(records: readonly CanonicalRecord[]): FollowupCrmActiv
   }
 
   for (const record of records) {
-    if (record.deleted || !['opportunity', 'booking', 'order'].includes(record.canonicalType)) continue
+    if (
+      record.deleted ||
+      !['opportunity', 'booking', 'order'].includes(record.canonicalType)
+    )
+      continue
     const customer = record.relations.customer
     const lead = record.relations.lead
     const hash =
@@ -271,7 +275,9 @@ export type MaxCallFollowupSchedulerOptions = {
   tenantStore: TenantStore
   crm: CrmStore
   maxStore: MaxStore
-  send: (chatId: string, text: string) => Promise<{ kind: 'accepted' | 'retryable' | 'rejected' | 'unknown' }>
+  send: (chatId: string, text: string) => Promise<{
+    kind: 'accepted' | 'retryable' | 'rejected' | 'unknown'
+  }>
   isFrozen?: (workspaceId: string) => Promise<boolean>
   now?: () => Date
   intervalMs?: number
