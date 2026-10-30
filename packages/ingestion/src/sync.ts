@@ -98,6 +98,25 @@ function startLeaseHeartbeat(
   }
 }
 
+/**
+ * Optional source-specific enrichment that must observe/write the records produced by this sync.
+ * It executes fail-soft while the same durable lease is still held, so a second sync cannot race
+ * a full-record enrichment write. `credentials` are reloaded after the connector had a chance to
+ * rotate OAuth tokens; `credentialStore` lets enrichment rotate them again if its own request
+ * encounters expiry. Call `ensureLease` immediately before the write phase after provider I/O.
+ */
+export type SuccessfulSyncExtensionInput = {
+  repo: WorkspaceRepository
+  connection: Connection
+  credentials: ConnectorCredentials
+  credentialStore?: CredentialStore
+  kind: Exclude<SyncJobKind, 'webhook'>
+  job: SyncJob
+  ensureLease: () => Promise<void>
+}
+
+export type SuccessfulSyncExtension = (input: SuccessfulSyncExtensionInput) => Promise<void>
+
 export type SyncDeps = {
   repo: WorkspaceRepository
   connector: ConnectorDefinition
@@ -105,6 +124,10 @@ export type SyncDeps = {
   credentials: ConnectorCredentials
   /** Persists rotated credentials (OAuth refresh) back to the encrypted store. */
   credentialStore?: CredentialStore
+  /** Reloads credentials after connector requests may have rotated OAuth tokens. */
+  reloadCredentials?: () => Promise<ConnectorCredentials>
+  /** Non-critical provider enrichment executed before this job releases its durable lease. */
+  afterSuccessfulSync?: SuccessfulSyncExtension
   now: () => Date
   newId: () => string
   logger: ConnectorLogger
@@ -227,12 +250,13 @@ function classifyFailure(
  * Runs one sync job (initial, incremental or reconciliation). Never silently stops: every exit
  * path records job state, cursor and connection health (blueprint §26).
  *
- * The job is held under a lease for the whole run. Without `queuedJob` a new job is created
- * under a fresh lease; with it, the job must already be claimed. The lease is renewed by a
- * heartbeat while the run executes and after every provider page, and every renewal and job
- * write is fenced on the lease owner. If this run still loses the lease (event loop blocked,
- * database unreachable) and another worker reclaims the job, it stops with SyncLeaseLostError
- * at the next page, cursor or outcome boundary instead of overwriting the new holder's state.
+ * The job is held under a lease for the whole run, including a configured successful-sync
+ * enrichment. Without `queuedJob` a new job is created under a fresh lease; with it, the job must
+ * already be claimed. The lease is renewed by a heartbeat while the run executes and after every
+ * provider page, and every renewal and job write is fenced on the lease owner. If this run still
+ * loses the lease (event loop blocked, database unreachable) and another worker reclaims the job,
+ * it stops with SyncLeaseLostError at the next page, enrichment-write, cursor or outcome boundary
+ * instead of overwriting the new holder's state.
  */
 export async function runSync(
   deps: SyncDeps,
@@ -419,6 +443,32 @@ async function executeLeasedSync(
         },
         now().toISOString(),
       )
+
+    if (deps.afterSuccessfulSync) {
+      try {
+        const latestConnection = (await repo.getConnection(connectionId)) ?? connection
+        const freshCredentials = deps.reloadCredentials
+          ? await deps.reloadCredentials()
+          : deps.credentials
+        await deps.afterSuccessfulSync({
+          repo,
+          connection: latestConnection,
+          credentials: freshCredentials,
+          ...(deps.credentialStore ? { credentialStore: deps.credentialStore } : {}),
+          kind,
+          job,
+          ensureLease: renewLease,
+        })
+        await renewLease()
+      } catch (error) {
+        if (error instanceof SyncLeaseLostError) throw error
+        deps.logger.warn('post-sync enrichment failed', {
+          connectionId,
+          jobId: job.id,
+          error: error instanceof Error ? error.name : 'unknown',
+        })
+      }
+    }
   } catch (error) {
     if (error instanceof SyncLeaseLostError) throw error
     // The new holder owns the job's outcome and the connection's health from here on.
