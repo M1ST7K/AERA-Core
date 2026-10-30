@@ -82,6 +82,7 @@ import { startAutomationResumeScheduler } from './automation-scheduler'
 import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
+import { CallAnalysisStore } from './call-analysis'
 import {
   callFollowupTelegramAlerts,
   registerCallFollowupRoutes,
@@ -596,6 +597,7 @@ export async function bootstrapProductionApi(
   const salesMail = config.email ? createSalesMail(config.email) : undefined
   const automationRepo = new DrizzleAutomationRepository(pg.db)
   const serviceDesk = new DrizzleServiceDeskStore(pg.db)
+  const callAnalysis = new CallAnalysisStore(pg.db)
   const app = createApp({
     runtime,
     auth,
@@ -794,6 +796,7 @@ export async function bootstrapProductionApi(
     store: new DrizzleReportSubscriptionStore(pg.db),
     tenants: runtime.store,
     nativeRecords,
+    callStats: (workspaceId, from, to) => callAnalysis.stats(workspaceId, from, to),
     now,
     isFrozen,
     isUserActive: async (userId) => {

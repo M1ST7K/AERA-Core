@@ -1,0 +1,301 @@
+import { createHash, randomUUID } from 'node:crypto'
+import type { AuthService } from '@aera/auth'
+import type { AeraDatabase } from '@aera/db'
+import {
+  CALL_RECORDING_LEGAL_BASES,
+  defineCapabilities,
+  workspaceRoleHasPermission,
+  type Connection,
+  type TelephonyRecordingAnalysis,
+} from '@aera/domain'
+import type { IntegrationRuntime } from '@aera/integration-runtime'
+import { sql } from 'drizzle-orm'
+import type { Context, Hono } from 'hono'
+import { CallAnalysisStore } from './call-analysis'
+import { bearer, HttpError, type Env } from './http'
+import {
+  MANGO_OFFICE_PROVIDER_KEY,
+  MangoOfficeError,
+  mangoCredentials,
+  mangoRecordingRef,
+  parseMangoRecordAdded,
+  probeMangoCredentials,
+} from './mango-office'
+
+const MAX_SECRET_LENGTH = 512
+const MAX_DISPLAY_NAME = 200
+const MAX_WEBHOOK_BODY = 64 * 1024
+const MANGO_CAPABILITIES = defineCapabilities({ webhooks: true })
+
+type TelephonyPolicyRow = {
+  owner_user_id: string | null
+  recording_analysis: unknown
+}
+
+const rows = <T>(result: unknown): T[] =>
+  Array.isArray(result)
+    ? (result as T[])
+    : Array.isArray((result as { rows?: T[] })?.rows)
+      ? (result as { rows: T[] }).rows
+      : []
+
+function secret(value: unknown): string {
+  if (typeof value !== 'string') throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > MAX_SECRET_LENGTH || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+  }
+  return trimmed
+}
+
+function displayName(value: unknown): string {
+  if (typeof value !== 'string') throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > MAX_DISPLAY_NAME) {
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+  }
+  return trimmed
+}
+
+function recordingPolicy(value: unknown): TelephonyRecordingAnalysis | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const raw = value as Record<string, unknown>
+  const legalBasis = raw['legalBasis']
+  const retentionDays = raw['retentionDays']
+  const noticeConfirmedAt = raw['noticeConfirmedAt']
+  if (
+    !CALL_RECORDING_LEGAL_BASES.includes(legalBasis as TelephonyRecordingAnalysis['legalBasis']) ||
+    typeof retentionDays !== 'number' ||
+    !Number.isInteger(retentionDays) ||
+    retentionDays < 1 ||
+    retentionDays > 90 ||
+    typeof noticeConfirmedAt !== 'string' ||
+    !Number.isFinite(Date.parse(noticeConfirmedAt))
+  ) {
+    return null
+  }
+  return {
+    legalBasis: legalBasis as TelephonyRecordingAnalysis['legalBasis'],
+    retentionDays,
+    noticeConfirmedAt,
+  }
+}
+
+async function manageAccess(c: Context<Env>, auth: AuthService, runtime: IntegrationRuntime) {
+  const { userId } = await auth.resolveAccess(bearer(c.req.header('authorization')))
+  const workspaceId = c.req.param('workspaceId') ?? ''
+  const membership = (await runtime.store.listMemberships(userId)).find(
+    (item) => item.workspaceId === workspaceId && item.status === 'active',
+  )
+  if (!membership || !workspaceRoleHasPermission(membership.role, 'sales.manage')) {
+    throw new HttpError(
+      membership ? 403 : 404,
+      membership ? 'PERMISSION_DENIED' : 'WORKSPACE_NOT_FOUND',
+      membership ? 'errors.forbidden' : 'errors.workspaceNotFound',
+    )
+  }
+  return { userId, workspaceId, repo: await runtime.store.forWorkspace(workspaceId) }
+}
+
+async function upsertMangoConnection(input: {
+  runtime: IntegrationRuntime
+  workspaceId: string
+  actorId: string
+  name: string
+  apiKey: string
+  apiSalt: string
+  now: Date
+}): Promise<Connection> {
+  const repo = await input.runtime.store.forWorkspace(input.workspaceId)
+  const existing = (await repo.listConnections()).find(
+    (item) => item.providerKey === MANGO_OFFICE_PROVIDER_KEY && item.health.status !== 'disconnected',
+  )
+  const at = input.now.toISOString()
+  const credentials = { apiKey: input.apiKey, apiSalt: input.apiSalt }
+  if (existing) {
+    await input.runtime.vault.put(
+      repo,
+      {
+        workspaceId: input.workspaceId,
+        connectionId: existing.id,
+        providerKey: MANGO_OFFICE_PROVIDER_KEY,
+      },
+      credentials,
+      at,
+    )
+    const updated: Connection = {
+      ...existing,
+      displayName: input.name,
+      accountDescriptor: input.name,
+      capabilities: MANGO_CAPABILITIES,
+      health: { ...existing.health, status: 'healthy', errorCount: 0, lastApiSuccessAt: at },
+    }
+    await repo.saveConnection(updated)
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: input.actorId,
+      action: 'credential_changed',
+      targetType: 'connection',
+      targetId: existing.id,
+      at,
+      details: { providerKey: MANGO_OFFICE_PROVIDER_KEY },
+    })
+    return updated
+  }
+
+  const connections = await repo.listConnections()
+  const connection: Connection = {
+    id: `conn_${randomUUID()}`,
+    workspaceId: input.workspaceId,
+    kind: 'auxiliary',
+    position: 100 + connections.length,
+    providerKey: MANGO_OFFICE_PROVIDER_KEY,
+    providerVersion: '1.0.0',
+    displayName: input.name,
+    accountDescriptor: input.name,
+    category: 'sales',
+    capabilities: MANGO_CAPABILITIES,
+    health: { status: 'healthy', errorCount: 0, lastApiSuccessAt: at },
+    createdAt: at,
+  }
+  const credential = input.runtime.vault.seal(
+    {
+      workspaceId: input.workspaceId,
+      connectionId: connection.id,
+      providerKey: MANGO_OFFICE_PROVIDER_KEY,
+    },
+    credentials,
+    at,
+  )
+  return repo.createConnectionBundle({
+    connection,
+    credential,
+    audit: {
+      id: randomUUID(),
+      actorId: input.actorId,
+      action: 'connection_created',
+      targetType: 'connection',
+      targetId: connection.id,
+      at,
+      details: { providerKey: MANGO_OFFICE_PROVIDER_KEY, kind: 'auxiliary' },
+    },
+  })
+}
+
+export function registerMangoCallAnalysisRoutes(
+  app: Hono<Env>,
+  deps: {
+    auth: AuthService
+    runtime: IntegrationRuntime
+    db: AeraDatabase
+    callAnalysis: CallAnalysisStore
+    now?: () => Date
+    fetcher?: typeof fetch
+  },
+) {
+  const now = deps.now ?? (() => new Date())
+  const fetcher = deps.fetcher ?? fetch
+
+  app.put('/workspaces/:workspaceId/telephony/mango', async (c) => {
+    const access = await manageAccess(c, deps.auth, deps.runtime)
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!raw || Array.isArray(raw)) {
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+    }
+    const apiKey = secret(raw['apiKey'])
+    const apiSalt = secret(raw['apiSalt'])
+    const name = displayName(raw['displayName'] ?? 'MANGO OFFICE')
+    const credentials = { apiKey, apiSalt }
+    try {
+      await probeMangoCredentials(credentials, fetcher)
+    } catch (error) {
+      const code = error instanceof MangoOfficeError ? error.code : 'MANGO_PROBE_FAILED'
+      throw new HttpError(422, code, 'errors.validation')
+    }
+    const connection = await upsertMangoConnection({
+      runtime: deps.runtime,
+      workspaceId: access.workspaceId,
+      actorId: access.userId,
+      name,
+      apiKey,
+      apiSalt,
+      now: now(),
+    })
+    return c.json({
+      provider: MANGO_OFFICE_PROVIDER_KEY,
+      connectionId: connection.id,
+      displayName: connection.displayName,
+      status: connection.health.status,
+      webhookPath: `/v1/webhooks/mango/${encodeURIComponent(access.workspaceId)}/${encodeURIComponent(connection.id)}`,
+    })
+  })
+
+  app.post('/webhooks/mango/:workspaceId/:connectionId', async (c) => {
+    const workspaceId = c.req.param('workspaceId') ?? ''
+    const connectionId = c.req.param('connectionId') ?? ''
+    if (!workspaceId || !connectionId) return c.json({ accepted: false }, 404)
+    const repo = await deps.runtime.store.forWorkspace(workspaceId)
+    const connection = await repo.getConnection(connectionId)
+    if (
+      !connection ||
+      connection.providerKey !== MANGO_OFFICE_PROVIDER_KEY ||
+      connection.health.status === 'disconnected'
+    ) {
+      return c.json({ accepted: false }, 404)
+    }
+    const body = await c.req.text()
+    if (Buffer.byteLength(body, 'utf8') > MAX_WEBHOOK_BODY) {
+      return c.json({ accepted: false }, 413)
+    }
+    let event
+    try {
+      const credentials = mangoCredentials(
+        await deps.runtime.vault.get(repo, { workspaceId, connectionId }),
+      )
+      event = parseMangoRecordAdded(body, credentials)
+    } catch (error) {
+      const code = error instanceof MangoOfficeError ? error.code : 'MANGO_WEBHOOK_INVALID'
+      return c.json({ accepted: false, code }, 401)
+    }
+
+    const [telephony] = rows<TelephonyPolicyRow>(
+      await deps.db.execute(
+        sql`SELECT owner_user_id, recording_analysis FROM sales_telephony_configs WHERE workspace_id=${workspaceId} AND id='telephony' LIMIT 1`,
+      ),
+    )
+    const policy = recordingPolicy(telephony?.recording_analysis)
+    if (!telephony?.owner_user_id || !policy) {
+      return c.json({ accepted: true, queued: false, reason: 'recording_analysis_disabled' }, 202)
+    }
+
+    const externalCallId = `mango:${createHash('sha256').update(event.recordingId).digest('hex')}`
+    const queued = await deps.callAnalysis.insertPending({
+      id: `call_${randomUUID()}`,
+      workspaceId,
+      ownerUserId: telephony.owner_user_id,
+      externalCallId,
+      recordingUrl: mangoRecordingRef(workspaceId, connectionId, event.recordingId),
+      dealId: null,
+      legalBasis: policy.legalBasis,
+      noticeConfirmedAt: policy.noticeConfirmedAt,
+      retentionDays: policy.retentionDays,
+      now: now(),
+    })
+    if (queued) {
+      await repo.appendAudit({
+        id: `aud_${randomUUID()}`,
+        actorId: 'integration:mango-office',
+        action: 'call_analysis_created',
+        targetType: 'call_analysis',
+        targetId: queued.id,
+        at: now().toISOString(),
+        details: {
+          providerKey: MANGO_OFFICE_PROVIDER_KEY,
+          connectionId,
+          entryId: event.entryId.slice(0, 200),
+        },
+      })
+    }
+    return c.json({ accepted: true, queued: Boolean(queued), duplicate: !queued }, 202)
+  })
+}

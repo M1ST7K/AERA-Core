@@ -2,9 +2,11 @@ import { normalizePhone } from './call-followup'
 import type { AuditAction, AuditEntry } from './audit'
 import type { WorkspacePermission } from './authorization'
 import {
+  CALL_RECORDING_LEGAL_BASES,
   ofKind,
   salesMeta,
   type CallDocument,
+  type CallRecordingLegalBasis,
   type ChatMessageDocument,
   type ConversationDocument,
   type EnrollmentDocument,
@@ -25,10 +27,12 @@ import {
   type SequenceStepDocument,
   type TaskItemDocument,
   type TelephonyConfigDocument,
+  type TelephonyRecordingAnalysis,
   type TemplateDocument,
 } from './sales-documents'
 
 export {
+  CALL_RECORDING_LEGAL_BASES,
   SALES_KINDS,
   ofKind,
   salesMeta,
@@ -37,6 +41,9 @@ export {
   type ForecastItemDocument,
   type SalesDocument,
   type SalesKind,
+  type CallRecordingLegalBasis,
+  type TelephonyConfigDocument,
+  type TelephonyRecordingAnalysis,
 } from './sales-documents'
 
 export const SALES_CONTRACT = '2026-10-22.sales-operations.v1'
@@ -676,6 +683,8 @@ async function runAction(
       return closeDue(ctx, input)
     case 'save_telephony':
       return saveTelephony(ctx, input)
+    case 'save_recording_analysis':
+      return saveRecordingAnalysis(ctx, input)
     case 'log_call':
       return logCall(ctx, input, 'user')
     case 'save_sequence':
@@ -1192,6 +1201,65 @@ async function closeDue(ctx: CommandCtx, input: Record<string, unknown>): Promis
   })
 }
 
+/**
+ * Analysing telephony recordings needs a legal basis, a retention of 1–90 days and the owner's
+ * confirmation that callers are told. Omitted keeps the previous decision; null switches it off.
+ */
+function recordingAnalysisOf(
+  value: unknown,
+  previous: TelephonyRecordingAnalysis | null,
+  now: string,
+): TelephonyRecordingAnalysis | null {
+  if (value === undefined) return previous
+  if (value === null) return null
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new SalesCommandError(400, 'INVALID_BODY')
+  const raw = value as Record<string, unknown>
+  const legalBasis = raw['legalBasis']
+  const retentionDays = raw['retentionDays']
+  if (
+    !CALL_RECORDING_LEGAL_BASES.includes(legalBasis as CallRecordingLegalBasis) ||
+    typeof retentionDays !== 'number' ||
+    !Number.isInteger(retentionDays) ||
+    retentionDays < 1 ||
+    retentionDays > 90 ||
+    raw['noticeConfirmed'] !== true
+  )
+    throw new SalesCommandError(400, 'INVALID_BODY')
+  return {
+    legalBasis: legalBasis as CallRecordingLegalBasis,
+    retentionDays,
+    noticeConfirmedAt: previous?.noticeConfirmedAt ?? now,
+  }
+}
+
+/** Switches analysis of telephony recordings on or off without rotating the webhook token. */
+async function saveRecordingAnalysis(
+  ctx: CommandCtx,
+  input: Record<string, unknown>,
+): Promise<CommandBody> {
+  deny('sales.manage', ctx)
+  const previous = await ctx.writer.get('telephony')
+  if (!previous || previous.kind !== 'telephony_config')
+    throw new SalesCommandError(404, 'NOT_FOUND')
+  const value = input['recordingAnalysis']
+  if (value === undefined) throw new SalesCommandError(400, 'INVALID_BODY')
+  const recordingAnalysis = recordingAnalysisOf(value, previous.recordingAnalysis, ctx.now)
+  const record: TelephonyConfigDocument = { ...previous, recordingAnalysis, updatedAt: ctx.now }
+  await saveRecord(ctx, record, previous)
+  const auditEventId = await writeAudit(
+    ctx,
+    'sales_provider_event',
+    'telephony_config',
+    'telephony',
+    {
+      recordingAnalysis: recordingAnalysis ? recordingAnalysis.legalBasis : 'off',
+      retentionDays: recordingAnalysis?.retentionDays ?? null,
+    },
+  )
+  return body('save_recording_analysis', { applied: true, auditEventId, record })
+}
+
 async function saveTelephony(
   ctx: CommandCtx,
   input: Record<string, unknown>,
@@ -1200,6 +1268,11 @@ async function saveTelephony(
   const tokenHash = text(input['tokenHash'], 128)
   const previous = await ctx.writer.get('telephony')
   const displayName = text(input['displayName'], 200)
+  const recordingAnalysis = recordingAnalysisOf(
+    input['recordingAnalysis'],
+    previous && previous.kind === 'telephony_config' ? previous.recordingAnalysis : null,
+    ctx.now,
+  )
   const record: TelephonyConfigDocument = {
     ...salesMeta(ctx.now, {
       id: 'telephony',
@@ -1212,6 +1285,7 @@ async function saveTelephony(
     displayName,
     tokenHash,
     channel: 'telephony',
+    recordingAnalysis,
   }
   await saveRecord(ctx, record, previous && previous.kind === 'telephony_config' ? previous : null)
   const auditEventId = await writeAudit(
