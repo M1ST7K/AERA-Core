@@ -1,0 +1,304 @@
+import { createPgliteDb, DrizzleAiSpendStore, type PgliteDb } from '@aera/db'
+import {
+  aiRequestUsage,
+  type AiRequestMeter,
+  type AiRequestUsage,
+  type Workspace,
+} from '@aera/domain'
+import { sql } from 'drizzle-orm'
+import { Hono } from 'hono'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  aiQuotaSignals,
+  aiQuotaTelegramAlerts,
+  aiUnitPricesFromEnv,
+  registerAiUsageRoutes,
+} from './ai-spend'
+import {
+  CallAnalysisStore,
+  startCallAnalysisScheduler,
+  type CloudRuCallAi,
+  type RecordingDownloader,
+} from './call-analysis'
+import { HttpError, type Env } from './http'
+
+const NOW = new Date('2026-10-30T12:00:00.000Z')
+const PERIOD = { periodStart: '2026-10-01T00:00:00.000Z', periodEnd: '2026-11-01T00:00:00.000Z' }
+let pg: { db: PgliteDb; close: () => Promise<void> }
+let spend: DrizzleAiSpendStore
+let calls: CallAnalysisStore
+
+/** A quota with a fixed limit that counts what was taken. */
+function meter(limit: number, used = 0) {
+  const state = { used }
+  const usage = (): AiRequestUsage => aiRequestUsage({ limit, used: state.used, ...PERIOD })
+  const quota: AiRequestMeter = {
+    getUsage: async () => usage(),
+    consume: async () => {
+      if (state.used >= limit) return { allowed: false, usage: usage() }
+      state.used += 1
+      return { allowed: true, usage: usage() }
+    },
+  }
+  return { quota, state }
+}
+
+beforeAll(async () => {
+  pg = await createPgliteDb()
+  spend = new DrizzleAiSpendStore(pg.db)
+  calls = new CallAnalysisStore(pg.db)
+  await pg.db.execute(
+    sql`insert into workspaces (id, name, base_currency, timezone, locale) values ('ws_ai', 'Ромашка', 'RUB', 'UTC', 'ru-RU')`,
+  )
+  await pg.db.execute(
+    sql`insert into users (id, email, display_name, created_at) values ('user_ai', 'ai@aera.invalid', 'A', ${NOW.toISOString()})`,
+  )
+})
+afterAll(async () => {
+  await pg.close()
+})
+beforeEach(async () => {
+  await pg.db.execute(sql`delete from ai_spend_events`)
+  await pg.db.execute(sql`delete from call_analysis_jobs`)
+})
+
+describe('AI spend ledger', () => {
+  it('records each event once and totals volumes by kind inside the window', async () => {
+    const event = {
+      id: 'ask:1',
+      workspaceId: 'ws_ai',
+      kind: 'ask' as const,
+      subjectId: null,
+      promptTokens: 1200,
+      completionTokens: 300,
+      audioMs: null,
+      at: NOW.toISOString(),
+    }
+    await spend.record(event)
+    await spend.record(event)
+    await spend.record({ ...event, id: 'ask:2', promptTokens: null })
+    await spend.record({ ...event, id: 'ask:old', at: '2026-01-01T00:00:00.000Z' })
+    const totals = await spend.totals('ws_ai', new Date('2026-10-01'), new Date('2026-11-01'))
+    expect(totals).toEqual([
+      {
+        kind: 'ask',
+        count: 2,
+        promptTokens: 1200,
+        completionTokens: 600,
+        audioMs: 0,
+        unmeasured: 1,
+      },
+    ])
+  })
+
+  it('reads operator prices from the environment and rejects malformed ones', () => {
+    expect(aiUnitPricesFromEnv({})).toEqual({
+      currency: 'RUB',
+      llmInputPer1kTokensMinor: null,
+      llmOutputPer1kTokensMinor: null,
+      sttPerMinuteMinor: null,
+    })
+    expect(aiUnitPricesFromEnv({ AI_PRICE_STT_PER_MINUTE_KOPECKS: '120' }).sttPerMinuteMinor).toBe(
+      120,
+    )
+    expect(() => aiUnitPricesFromEnv({ AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS: 'abc' })).toThrow(
+      'AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS',
+    )
+  })
+})
+
+describe('call analysis inside the plan limit', () => {
+  const audio: RecordingDownloader = async () => ({
+    status: 200,
+    contentType: 'audio/mpeg',
+    bytes: new Uint8Array([1, 2, 3]),
+  })
+  let analyses = 0
+  const ai = {
+    transcribe: async () => ({
+      text: 'Хотим купить',
+      language: 'ru',
+      segments: [],
+      durationMs: 95_000,
+    }),
+    analyze: async (_t: string, _s: unknown, onUsage?: (u: unknown) => void) => {
+      analyses += 1
+      onUsage?.({ promptTokens: 800, completionTokens: 200 })
+      if (analyses === 1) throw new Error('LLM_RETRYABLE')
+      return {
+        summary: 'Клиент готов купить',
+        outcome: 'follow_up',
+        leadClass: 'hot',
+        objections: [],
+        nextStep: null,
+        risks: [],
+      }
+    },
+  } as unknown as CloudRuCallAi
+
+  async function run(quota: AiRequestMeter, times: number) {
+    const worker = startCallAnalysisScheduler({
+      store: calls,
+      ai,
+      download: audio,
+      quota,
+      spend,
+      now: () => NOW,
+      intervalMs: 1e9,
+    })
+    await worker.stop()
+    for (let i = 0; i < times; i += 1) await worker.sweep()
+  }
+  const queue = () =>
+    calls.insertPending({
+      id: 'call_ai_1',
+      workspaceId: 'ws_ai',
+      ownerUserId: 'user_ai',
+      externalCallId: 'pbx-ai-1',
+      dealId: null,
+      recordingUrl: 'https://pbx.example/rec/1.mp3',
+      legalBasis: 'consent',
+      noticeConfirmedAt: NOW.toISOString(),
+      retentionDays: 30,
+      now: NOW,
+    })
+
+  it('takes one request per call and records audio and every paid analysis attempt', async () => {
+    analyses = 0
+    const { quota, state } = meter(10)
+    await queue()
+    await run(quota, 4)
+    // The failed analysis is retried later; push the clock past its backoff.
+    await pg.db.execute(sql`update call_analysis_jobs set next_attempt_at = ${NOW.toISOString()}`)
+    await run(quota, 1)
+    const [job] = await calls.list('ws_ai')
+    expect(job).toMatchObject({ state: 'succeeded' })
+    expect(state.used).toBe(1)
+    const totals = await spend.totals('ws_ai', new Date('2026-10-01'), new Date('2026-11-01'))
+    expect(totals.find((item) => item.kind === 'call_transcription')).toMatchObject({
+      count: 1,
+      audioMs: 95_000,
+    })
+    expect(totals.find((item) => item.kind === 'call_analysis')).toMatchObject({
+      count: 2,
+      promptTokens: 1600,
+      completionTokens: 400,
+    })
+  })
+
+  it('stops before recognition when the plan has no requests left', async () => {
+    const { quota } = meter(5, 5)
+    await queue()
+    await run(quota, 3)
+    const [job] = await calls.list('ws_ai')
+    expect(job).toMatchObject({
+      state: 'failed',
+      error_code: 'AI_REQUEST_LIMIT_REACHED',
+    })
+    expect(await spend.totals('ws_ai', new Date('2026-10-01'), new Date('2026-11-01'))).toEqual([])
+  })
+})
+
+describe('AI quota warning', () => {
+  const workspace = { id: 'ws_ai', name: 'Ромашка <ООО>' } as Workspace
+
+  it('signals plan managers once per level and period', async () => {
+    expect(await aiQuotaSignals(meter(500, 100).quota)({ workspace, lang: 'ru', at: NOW })).toEqual(
+      [],
+    )
+    const [near] = await aiQuotaSignals(meter(500, 410).quota)({ workspace, lang: 'ru', at: NOW })
+    expect(near).toMatchObject({
+      key: 'ai-quota:2026-10-01T00:00:00.000Z:near',
+      title: 'ИИ-запросы почти закончились',
+      link: '/account/billing',
+      permission: 'billing.manage',
+    })
+    expect(near!.body).toContain('410 из 500, осталось 90')
+    const [reached] = await aiQuotaSignals(meter(500, 500).quota)({
+      workspace,
+      lang: 'en',
+      at: NOW,
+    })
+    expect(reached!.key).toBe('ai-quota:2026-10-01T00:00:00.000Z:reached')
+    expect(reached!.body).toContain('call analysis are paused')
+  })
+
+  it('sends the Telegram warning only to plan managers, with the name escaped', async () => {
+    const alerts = aiQuotaTelegramAlerts(meter(500, 500).quota)
+    expect(await alerts({ workspace, role: 'member', lang: 'ru', at: NOW })).toEqual([])
+    const [alert] = await alerts({ workspace, role: 'owner', lang: 'ru', at: NOW })
+    expect(alert!.keys).toEqual(['ai-quota:2026-10-01T00:00:00.000Z:reached'])
+    expect(alert!.compose(new Set(alert!.keys))).toContain('Ромашка &lt;ООО&gt;')
+  })
+})
+
+describe('GET /ai-usage', () => {
+  const earlier = new Date(NOW.getTime() - 3_600_000).toISOString()
+  function app(role: 'owner' | 'member') {
+    const hono = new Hono<Env>()
+    hono.onError((error, c) =>
+      error instanceof HttpError
+        ? c.json({ code: error.code, fields: error.fields ?? null }, error.status)
+        : c.json({ code: 'INTERNAL' }, 500),
+    )
+    registerAiUsageRoutes(hono, {
+      auth: { resolveAccess: async () => ({ userId: 'user_ai' }) } as never,
+      store: {
+        listMemberships: async () => [{ workspaceId: 'ws_ai', role, status: 'active' }],
+        forWorkspace: async () => ({
+          getWorkspace: async () => ({ id: 'ws_ai', status: 'active' }),
+        }),
+      } as never,
+      aiRequests: meter(500, 450).quota,
+      spend,
+      prices: aiUnitPricesFromEnv({
+        AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS: '50',
+        AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS: '150',
+        AI_PRICE_STT_PER_MINUTE_KOPECKS: '120',
+      }),
+      now: () => NOW,
+    })
+    return hono
+  }
+
+  it('shows the plan manager requests, warning and what the model work cost', async () => {
+    await spend.record({
+      id: 'call_transcription:x',
+      workspaceId: 'ws_ai',
+      kind: 'call_transcription',
+      subjectId: 'x',
+      promptTokens: null,
+      completionTokens: null,
+      audioMs: 60_000,
+      at: earlier,
+    })
+    await spend.record({
+      id: 'call_analysis:x:1',
+      workspaceId: 'ws_ai',
+      kind: 'call_analysis',
+      subjectId: 'x',
+      promptTokens: 2000,
+      completionTokens: 1000,
+      audioMs: null,
+      at: earlier,
+    })
+    const response = await app('owner').request('/workspaces/ws_ai/ai-usage?days=7')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as Record<string, unknown>
+    expect(body).toMatchObject({
+      requests: { used: 450, limit: 500, remaining: 50 },
+      warning: 'near',
+      spend: {
+        pricesConfigured: true,
+        totalCostMinor: 370,
+        callAnalysis: { calls: 1, averageCostMinor: 370 },
+      },
+    })
+    expect(JSON.stringify(body)).not.toMatch(/gigachat|whisper|cloud\.ru/i)
+  })
+
+  it('is closed to members without the plan permission and checks the window', async () => {
+    expect((await app('member').request('/workspaces/ws_ai/ai-usage')).status).toBe(403)
+    expect((await app('owner').request('/workspaces/ws_ai/ai-usage?days=0')).status).toBe(400)
+  })
+})

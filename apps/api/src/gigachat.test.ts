@@ -3,6 +3,7 @@ import {
   cloudRuFoundationModelsConfigFromEnv,
   improveWithCloudRu,
   listCloudRuModels,
+  llmUsageOf,
 } from './gigachat'
 
 const config = {
@@ -86,5 +87,19 @@ describe('Cloud.ru Foundation Models', () => {
     }
     expect(body.messages[1]?.content).toContain('current=1000')
     expect(body.messages[0]?.content).toMatch(/do not estimate/i)
+  })
+})
+
+describe('llmUsageOf', () => {
+  it('keeps reported token counts and leaves missing or malformed ones unknown', () => {
+    expect(llmUsageOf({ usage: { prompt_tokens: 120, completion_tokens: 30 } })).toEqual({
+      promptTokens: 120,
+      completionTokens: 30,
+    })
+    expect(llmUsageOf({})).toEqual({ promptTokens: null, completionTokens: null })
+    expect(llmUsageOf({ usage: { prompt_tokens: -1, completion_tokens: '3' } })).toEqual({
+      promptTokens: null,
+      completionTokens: null,
+    })
   })
 })

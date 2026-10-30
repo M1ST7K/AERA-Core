@@ -1,0 +1,169 @@
+import type { AuthService } from '@aera/auth'
+import {
+  aiQuotaWarning,
+  parseAiUnitPrice,
+  summarizeAiSpend,
+  workspaceRoleHasPermission,
+  type AiQuotaWarning,
+  type AiRequestMeter,
+  type AiRequestUsage,
+  type AiSpendLedger,
+  type AiUnitPrices,
+  type Workspace,
+} from '@aera/domain'
+import type { TenantStore } from '@aera/ingestion'
+import type { Hono } from 'hono'
+import { bearer, HttpError, type Env } from './http'
+import type { ExtraSignal } from './notifications'
+import type { ExtraAlert } from './telegram-notifications'
+import { escapeHtml, type Lang } from './telegram-text'
+
+const DAY_MS = 86_400_000
+const MAX_DAYS = 365
+
+/**
+ * The operator's prices for model work, from the provider's price list, in kopecks:
+ * AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS, AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS,
+ * AI_PRICE_STT_PER_MINUTE_KOPECKS. Unset prices leave the cost unknown («—»), never zero.
+ */
+export function aiUnitPricesFromEnv(env: Record<string, string | undefined>): AiUnitPrices {
+  return {
+    currency: 'RUB',
+    llmInputPer1kTokensMinor: parseAiUnitPrice(
+      'AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS',
+      env['AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS'],
+    ),
+    llmOutputPer1kTokensMinor: parseAiUnitPrice(
+      'AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS',
+      env['AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS'],
+    ),
+    sttPerMinuteMinor: parseAiUnitPrice(
+      'AI_PRICE_STT_PER_MINUTE_KOPECKS',
+      env['AI_PRICE_STT_PER_MINUTE_KOPECKS'],
+    ),
+  }
+}
+
+/**
+ * GET /workspaces/:id/ai-usage?days=30 for whoever manages the plan: the period's AI requests and
+ * warning, plus the model work behind them by kind and what it cost the platform.
+ */
+export function registerAiUsageRoutes(
+  app: Hono<Env>,
+  deps: {
+    auth: AuthService
+    store: TenantStore
+    aiRequests?: AiRequestMeter
+    spend: AiSpendLedger
+    prices: AiUnitPrices
+    now?: () => Date
+  },
+) {
+  const now = deps.now ?? (() => new Date())
+  app.get('/workspaces/:workspaceId/ai-usage', async (c) => {
+    const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
+    c.set('userId', userId)
+    const workspaceId = c.req.param('workspaceId')
+    const membership = (await deps.store.listMemberships(userId)).find(
+      (item) => item.workspaceId === workspaceId,
+    )
+    if (!workspaceId || !membership || membership.status !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!workspaceRoleHasPermission(membership.role, 'billing.manage'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', {
+        required: 'billing.manage',
+      })
+    const workspace = await (await deps.store.forWorkspace(workspaceId)).getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    const rawDays = c.req.query('days')
+    const days = rawDays === undefined ? 30 : Number(rawDays)
+    if (!Number.isInteger(days) || days < 1 || days > MAX_DAYS)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { days: 'INVALID' })
+    const to = now()
+    const from = new Date(to.getTime() - days * DAY_MS)
+    const quota = deps.aiRequests ? await deps.aiRequests.getUsage(workspaceId, to) : null
+    return c.json({
+      workspaceId,
+      from: from.toISOString(),
+      to: to.toISOString(),
+      requests: quota,
+      warning: quota ? aiQuotaWarning(quota) : null,
+      spend: summarizeAiSpend(await deps.spend.totals(workspaceId, from, to), deps.prices),
+    })
+  })
+}
+
+const TEXT = {
+  ru: {
+    near: 'ИИ-запросы почти закончились',
+    reached: 'ИИ-запросы закончились',
+    body: (u: AiRequestUsage, w: AiQuotaWarning) =>
+      w === 'reached'
+        ? `Использовано ${u.used} из ${u.limit}. Ответы AERA и разбор звонков остановлены до ${day(u.periodEnd, 'ru')}. Добавьте пакет запросов в разделе «Тариф».`
+        : `Использовано ${u.used} из ${u.limit}, осталось ${u.remaining}. Новые запросы начнутся ${day(u.periodEnd, 'ru')}.`,
+  },
+  en: {
+    near: 'AI requests are running out',
+    reached: 'AI requests have run out',
+    body: (u: AiRequestUsage, w: AiQuotaWarning) =>
+      w === 'reached'
+        ? `${u.used} of ${u.limit} used. AERA answers and call analysis are paused until ${day(u.periodEnd, 'en')}. Add a request pack on the Plan page.`
+        : `${u.used} of ${u.limit} used, ${u.remaining} left. New requests start on ${day(u.periodEnd, 'en')}.`,
+  },
+} as const
+
+function day(iso: string, lang: Lang): string {
+  return new Intl.DateTimeFormat(lang === 'ru' ? 'ru-RU' : 'en-GB', {
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'UTC',
+  }).format(new Date(iso))
+}
+
+/** Each warning level is sent once per metering period. */
+function warningKey(usage: AiRequestUsage, warning: AiQuotaWarning): string {
+  return `ai-quota:${usage.periodStart}:${warning}`
+}
+
+/** Cabinet signal to whoever manages the plan when the period's requests near or hit the limit. */
+export function aiQuotaSignals(meter: AiRequestMeter) {
+  return async (input: { workspace: Workspace; lang: Lang; at: Date }): Promise<ExtraSignal[]> => {
+    const usage = await meter.getUsage(input.workspace.id, input.at)
+    const warning = aiQuotaWarning(usage)
+    if (!warning) return []
+    const t = TEXT[input.lang]
+    return [
+      {
+        key: warningKey(usage, warning),
+        title: t[warning],
+        body: t.body(usage, warning),
+        link: '/account/billing',
+        permission: 'billing.manage',
+      },
+    ]
+  }
+}
+
+/** The same warning in Telegram, to members who manage the plan. Only counts, nothing else. */
+export function aiQuotaTelegramAlerts(meter: AiRequestMeter) {
+  return async (input: {
+    workspace: Workspace
+    role: Parameters<typeof workspaceRoleHasPermission>[0]
+    lang: Lang
+    at: Date
+  }): Promise<ExtraAlert[]> => {
+    if (!workspaceRoleHasPermission(input.role, 'billing.manage')) return []
+    const usage = await meter.getUsage(input.workspace.id, input.at)
+    const warning = aiQuotaWarning(usage)
+    if (!warning) return []
+    const t = TEXT[input.lang]
+    return [
+      {
+        keys: [warningKey(usage, warning)],
+        compose: () =>
+          `<b>⚠️ ${t[warning]} · ${escapeHtml(input.workspace.name)}</b>\n\n${escapeHtml(t.body(usage, warning))}`,
+      },
+    ]
+  }
+}

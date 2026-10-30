@@ -1,10 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import type { AeraDatabase } from '@aera/db'
-import { workspaceRoleHasPermission, type TelephonyRecordingAnalysis } from '@aera/domain'
+import {
+  workspaceRoleHasPermission,
+  type AiRequestMeter,
+  type AiSpendLedger,
+  type TelephonyRecordingAnalysis,
+} from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import { sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
+import { llmUsageOf, type LlmUsage } from './gigachat'
 import { bearer, HttpError, type Env } from './http'
 const MAX_BYTES = 25 * 1024 * 1024,
   MAX_ATTEMPTS = 5,
@@ -365,22 +371,32 @@ export class CloudRuCallAi {
     const b = (await x.json()) as {
       text?: unknown
       language?: unknown
+      duration?: unknown
       segments?: Array<{ start?: unknown; end?: unknown; text?: unknown }>
     }
     if (typeof b.text !== 'string' || !b.text.trim()) throw new Error('STT_EMPTY')
+    const segments = Array.isArray(b.segments)
+      ? b.segments.flatMap((s) =>
+          typeof s.start === 'number' && typeof s.end === 'number' && typeof s.text === 'string'
+            ? [{ start: s.start, end: s.end, text: s.text }]
+            : [],
+        )
+      : []
+    // Billed audio length: the reported duration, else the last segment's end, else unknown.
+    const seconds =
+      typeof b.duration === 'number' && Number.isFinite(b.duration) && b.duration >= 0
+        ? b.duration
+        : segments.length
+          ? Math.max(...segments.map((item) => item.end))
+          : null
     return {
       text: b.text.trim(),
       language: typeof b.language === 'string' ? b.language : null,
-      segments: Array.isArray(b.segments)
-        ? b.segments.flatMap((s) =>
-            typeof s.start === 'number' && typeof s.end === 'number' && typeof s.text === 'string'
-              ? [{ start: s.start, end: s.end, text: s.text }]
-              : [],
-          )
-        : [],
+      segments,
+      durationMs: seconds === null ? null : Math.round(seconds * 1000),
     }
   }
-  async analyze(t: string, s: Segment[]): Promise<Analysis> {
+  async analyze(t: string, s: Segment[], onUsage?: (usage: LlmUsage) => void): Promise<Analysis> {
     const x = await this.fetcher(`${BASE}/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.key}`, 'content-type': 'application/json' },
@@ -403,8 +419,13 @@ export class CloudRuCallAi {
       throw new Error(
         x.status === 429 || x.status >= 500 ? 'LLM_RETRYABLE' : `LLM_HTTP_${x.status}`,
       )
-    const b = (await x.json()) as { choices?: Array<{ message?: { content?: unknown } }> },
+    const b = (await x.json()) as {
+        choices?: Array<{ message?: { content?: unknown } }>
+        usage?: { prompt_tokens?: unknown; completion_tokens?: unknown }
+      },
       c = b.choices?.[0]?.message?.content
+    // The completion is paid for even when its content is then rejected.
+    onUsage?.(llmUsageOf(b))
     if (typeof c !== 'string') throw new Error('LLM_EMPTY')
     const v = JSON.parse(c) as Partial<Analysis>
     if (v.leadClass === undefined || v.leadClass === null) v.leadClass = 'unknown'
@@ -423,6 +444,10 @@ export function startCallAnalysisScheduler(i: {
   store: CallAnalysisStore
   ai?: CloudRuCallAi
   download?: RecordingDownloader
+  /** One analysed call spends one AI request of the workspace's plan, taken before recognition. */
+  quota?: AiRequestMeter
+  /** Volume of model work per call (audio length, tokens). */
+  spend?: AiSpendLedger
   now?: () => Date
   intervalMs?: number
 }) {
@@ -430,6 +455,16 @@ export function startCallAnalysisScheduler(i: {
     o = `call-worker-${randomUUID()}`
   let stopped = false,
     run: Promise<void> | null = null
+  // A ledger failure is logged and never fails or repeats the call's analysis.
+  const spent = async (event: Parameters<AiSpendLedger['record']>[0]) => {
+    if (!i.spend) return
+    await i.spend.record(event).catch((error: unknown) => {
+      console.error(
+        '[call-analysis] spend record failed:',
+        error instanceof Error ? error.message : 'unknown',
+      )
+    })
+  }
   const sweep = async () => {
     await i.store.purgeExpired(now())
     if (!i.ai) return
@@ -456,19 +491,49 @@ export function startCallAnalysisScheduler(i: {
         return
       }
       if (r.state === 'recording_available' || r.state === 'transcribing') {
+        // A retry resumes from `transcribing`, so the request is taken once per call.
+        if (r.state === 'recording_available' && i.quota) {
+          const quota = await i.quota.consume(r.workspace_id, now())
+          if (!quota.allowed) return i.store.fail(r.id, o, now(), 'AI_REQUEST_LIMIT_REACHED')
+        }
         await i.store.startTranscribing(r.id, o, now())
         const t = await i.ai.transcribe(r)
+        await spent({
+          id: `call_transcription:${r.id}`,
+          workspaceId: r.workspace_id,
+          kind: 'call_transcription',
+          subjectId: r.id,
+          promptTokens: null,
+          completionTokens: null,
+          audioMs: t.durationMs,
+          at: now().toISOString(),
+        })
         await i.store.transcript(r.id, o, now(), t.text, t.language, t.segments)
         return
       }
       if (r.state === 'analyzing') {
         if (!r.transcript) return i.store.fail(r.id, o, now(), 'TRANSCRIPT_MISSING')
-        await i.store.complete(
-          r.id,
-          o,
-          now(),
-          await i.ai.analyze(r.transcript, r.transcript_segments ?? []),
-        )
+        let usage: LlmUsage | null = null
+        let analysis: Analysis
+        try {
+          analysis = await i.ai.analyze(r.transcript, r.transcript_segments ?? [], (u) => {
+            usage = u
+          })
+        } finally {
+          const u = usage as LlmUsage | null
+          if (u)
+            await spent({
+              id: `call_analysis:${r.id}:${r.attempts}`,
+              workspaceId: r.workspace_id,
+              kind: 'call_analysis',
+              subjectId: r.id,
+              promptTokens: u.promptTokens,
+              completionTokens: u.completionTokens,
+              audioMs: null,
+              at: now().toISOString(),
+            })
+        }
+        await i.store.complete(r.id, o, now(), analysis)
       }
     } catch (e) {
       const c = e instanceof Error ? e.message : 'UNKNOWN',

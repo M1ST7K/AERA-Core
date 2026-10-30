@@ -104,6 +104,8 @@ if (config.mode === 'production') {
   const callScheduler = startCallAnalysisScheduler({
     store: callStore,
     ...(cloudKey ? { ai: new CloudRuCallAi(cloudKey) } : {}),
+    quota: ctx.aiRequests,
+    spend: ctx.aiSpend,
     download: (url) =>
       safeGetBytes({ url, policy: config.production.restEgress, timeoutMs: 120_000 }),
   })

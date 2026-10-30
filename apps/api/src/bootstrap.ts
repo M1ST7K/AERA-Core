@@ -14,6 +14,7 @@ import {
   DrizzleAuthStore,
   DrizzleBillingLifecycleStore,
   DrizzleAiRequestMeter,
+  DrizzleAiSpendStore,
   DrizzleBillingReader,
   DrizzleBillingStore,
   DrizzleForecastSnapshotStore,
@@ -132,6 +133,12 @@ import { registerPaymentReminderRoutes, type ReminderMail } from './payment-remi
 import { registerTelegramExperience } from './telegram-experience'
 import { registerTwoFactorRoutes, TwoFactorService } from './two-factor'
 import { CallAnalysisStore, callRecordingQueue } from './call-analysis'
+import {
+  aiQuotaSignals,
+  aiQuotaTelegramAlerts,
+  aiUnitPricesFromEnv,
+  registerAiUsageRoutes,
+} from './ai-spend'
 import { combineAlerts, startTelegramNotificationScheduler } from './telegram-notifications'
 import {
   createReportSweep,
@@ -564,6 +571,7 @@ export async function bootstrapProductionApi(
   const onboardingReader = options.onboardingReader ?? new DrizzleOnboardingReader(pg.db)
   const billingReader = options.billingReader ?? new DrizzleBillingReader(pg.db)
   const aiRequests = new DrizzleAiRequestMeter(pg.db)
+  const aiSpend = new DrizzleAiSpendStore(pg.db)
   const isFrozen = async (workspaceId: string) =>
     (
       await resolveWorkspaceFreeze(workspaceId, {
@@ -696,6 +704,7 @@ export async function bootstrapProductionApi(
       : undefined
   const commerceBook = new DrizzleCommerceBookStore(pg.db)
   const followupSignals = callFollowupSignals(crm)
+  const quotaSignals = aiQuotaSignals(aiRequests)
   const stopAppNotifications = startAppNotificationScheduler({
     tenantStore: runtime.store,
     center: notifications,
@@ -703,6 +712,7 @@ export async function bootstrapProductionApi(
     onboarding: onboardingReader,
     now,
     extraSignals: async (input) => [
+      ...(await quotaSignals(input)),
       ...(await followupSignals(input)),
       ...(await runClientRiskActions(
         { commerce: commerceBook, crm, desk: serviceDesk, isActiveMember: input.isActiveMember },
@@ -747,12 +757,21 @@ export async function bootstrapProductionApi(
     billing: billingReader,
     onboarding: onboardingReader,
     aiRequests,
+    aiSpend,
     freeAccess: new DrizzleFreeAccessStore(pg.db),
     insightStates: new DrizzleInsightStateStore(pg.db),
     forecastSnapshots: new DrizzleForecastSnapshotStore(pg.db),
     askHistory: new DrizzleAskAeraHistoryStore(pg.db),
     checkout,
     paymentsEnabled: options.yookassa !== undefined,
+    now,
+  })
+  registerAiUsageRoutes(app, {
+    auth,
+    store: runtime.store,
+    aiRequests,
+    spend: aiSpend,
+    prices: aiUnitPricesFromEnv(process.env),
     now,
   })
   registerBillingRoutes(app, {
@@ -851,6 +870,7 @@ export async function bootstrapProductionApi(
       now,
       isFrozen,
       extraAlerts: combineAlerts(
+        aiQuotaTelegramAlerts(aiRequests),
         callFollowupTelegramAlerts(crm, now),
         clientRiskTelegramAlerts({ commerce: commerceBook, crm, desk: serviceDesk }, now),
       ),
@@ -863,6 +883,8 @@ export async function bootstrapProductionApi(
     auth,
     registry,
     callAnalysis,
+    aiRequests,
+    aiSpend,
     close: async () => {
       stopTelegramNotifications?.()
       stopAutomationEmail?.()

@@ -7,7 +7,23 @@ export type CloudRuFoundationModelsConfig = {
 export type AskAeraModelTier = 'fast' | 'quality'
 
 type ModelsResponse = { data?: Array<{ id?: string }> }
-type ChatResponse = { choices?: Array<{ message?: { content?: string } }> }
+type ChatResponse = {
+  choices?: Array<{ message?: { content?: string } }>
+  usage?: { prompt_tokens?: unknown; completion_tokens?: unknown }
+}
+
+/** Token counts the provider reported for one completion; null when it did not report one. */
+export type LlmUsage = { promptTokens: number | null; completionTokens: number | null }
+
+const tokenCount = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null
+
+export function llmUsageOf(body: Pick<ChatResponse, 'usage'>): LlmUsage {
+  return {
+    promptTokens: tokenCount(body.usage?.prompt_tokens),
+    completionTokens: tokenCount(body.usage?.completion_tokens),
+  }
+}
 
 const API_BASE = 'https://foundation-models.api.cloud.ru/v1'
 /**
@@ -100,6 +116,7 @@ export async function improveWithCloudRu(input: {
   tier: AskAeraModelTier
   config: CloudRuFoundationModelsConfig
   boundFacts?: string
+  onUsage?: (usage: LlmUsage) => void
 }): Promise<string> {
   const language = input.locale === 'ru' ? 'Russian' : 'English'
   const model = input.tier === 'quality' ? input.config.qualityModel : input.config.fastModel
@@ -134,6 +151,7 @@ export async function improveWithCloudRu(input: {
   const body = (await response.json()) as ChatResponse
   const answer = body.choices?.[0]?.message?.content?.trim()
   if (!answer) throw new Error('Cloud.ru completion response is empty')
+  input.onUsage?.(llmUsageOf(body))
   return guardOrigin(answer)
 }
 
@@ -149,6 +167,7 @@ export async function answerOpenWithCloudRu(input: {
   history: readonly AskAeraHistoryTurn[]
   locale: 'ru' | 'en'
   config: CloudRuFoundationModelsConfig
+  onUsage?: (usage: LlmUsage) => void
 }): Promise<string> {
   const language = input.locale === 'ru' ? 'Russian' : 'English'
   const response = await fetch(`${API_BASE}/chat/completions`, {
@@ -177,5 +196,6 @@ export async function answerOpenWithCloudRu(input: {
   const body = (await response.json()) as ChatResponse
   const answer = body.choices?.[0]?.message?.content?.trim()
   if (!answer) throw new Error('Cloud.ru completion response is empty')
+  input.onUsage?.(llmUsageOf(body))
   return guardOrigin(answer)
 }
