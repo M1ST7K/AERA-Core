@@ -91,7 +91,10 @@ export async function discoverPresetValues(
   raw: unknown,
   options: Omit<RestConnectorOptions, 'config' | 'capabilities'>,
 ): Promise<Record<string, unknown>> {
-  const input = { ...((raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>) }
+  const input = { ...((raw && typeof raw === 'object' ? raw : {}) as Record<
+    string,
+    unknown
+  >) }
   if (preset.method !== 'api' || !preset.discover) return input
   const { secrets } = readPresetValues(preset, input, { beforeDiscovery: true })
   const config = parseRestConfig({
@@ -334,7 +337,7 @@ export function integratorSteps(preset: IntegratorPreset, locale: 'ru' | 'en'): 
       : actions.length > 0 && triggers.length === 0
         ? `Create a scheduled automation and add the ${preset.name} action: ${actions.join('; ')}.`
         : actions.length > 0
-          ? `Create a scenario with the ${preset.name} trigger: ${triggers.join('; ')}. For report data, also run the ${preset.name} action on a schedule.`
+          ? `Create a scenario with the ${preset.name} trigger: ${triggers.join('; ')}. For report data, also run the ${preset.name} action on a schedule: ${actions.join('; ')}.`
           : `Create a scenario with the ${preset.name} trigger: ${triggers.join('; ')}.`
   return locale === 'ru'
     ? [
