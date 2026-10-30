@@ -1,0 +1,1324 @@
+import { randomUUID } from 'node:crypto'
+import type { RawIngestionEnvelope } from '@aera/connector-sdk'
+import {
+  dataQualityIssueKey,
+  assertBusinessSourceSlotAvailable,
+  nextBusinessConnectionPosition,
+  type AuditEntry,
+  type AnalyticsAnnotation,
+  type AnalyticsView,
+  type CanonicalRecord,
+  type Connection,
+  type CrossConnectionLinkRule,
+  type PaymentDecision,
+  type DashboardLayout,
+  type DataQualityIssue,
+  type MappingProfile,
+  type SourceAuthorityPolicy,
+  type SyncJob,
+  type Workspace,
+  type WorkspaceMembership,
+  type WorkspaceMembershipInput,
+  isWorkspaceIndustry,
+  isWorkspaceReportingPeriod,
+  parseAnalyticsViewState,
+} from '@aera/domain'
+import {
+  ActiveSyncJobExistsError,
+  assertBundleExtras,
+  assertConnectionUpdateAllowed,
+  claimedSyncJob,
+  ConnectionUpdateError,
+  validOAuthStateConsumption,
+  PENDING_SYNC_STATES,
+  type DataQualityInput,
+  type StoredConnectorCredential,
+  type TenantStore,
+  type WorkspaceRepository,
+} from '@aera/ingestion'
+import { and, asc, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
+import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
+import { drizzleLifecycle, findLifecyclePortal } from './customer-lifecycle-store'
+import { findPublishedContentSql, platformSqlMethods } from './platform-sql'
+import * as s from './schema'
+import { salesWriter } from './sales-store'
+import { drizzleWork } from './work-store'
+
+export type AeraDatabase = PgDatabase<PgQueryResultHKT, typeof s>
+
+/** Postgres returns `YYYY-MM-DD HH:MM:SS+00`; the domain compares ISO-8601 strings. */
+const iso = (value: string): string => new Date(value).toISOString()
+const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
+const optional = <K extends string, V>(
+  key: K,
+  value: V | null | undefined,
+): Partial<Record<K, V>> =>
+  value === null || value === undefined ? {} : ({ [key]: value } as Record<K, V>)
+
+function rejectCrossWorkspace(expected: string, actual: string) {
+  if (expected !== actual) throw new Error('Cross-workspace write rejected')
+}
+
+function toAnalyticsView(row: typeof s.analyticsViews.$inferSelect): AnalyticsView {
+  const state = parseAnalyticsViewState(row.state)
+  if (!state) throw new Error('Stored analytics view state is invalid')
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    ownerUserId: row.ownerUserId,
+    name: row.name,
+    visibility: row.visibility,
+    isDefault: row.isDefault,
+    version: row.version,
+    state,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }
+}
+
+function toAnalyticsAnnotation(
+  row: typeof s.analyticsAnnotations.$inferSelect,
+): AnalyticsAnnotation {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    authorUserId: row.authorUserId,
+    metricKey: row.metricKey,
+    periodFrom: iso(row.periodFrom),
+    periodTo: iso(row.periodTo),
+    body: row.body,
+    createdAt: iso(row.createdAt),
+  }
+}
+
+async function clearAnalyticsViewDefaults(db: AeraDatabase, view: AnalyticsView): Promise<void> {
+  if (!view.isDefault) return
+  const scope =
+    view.visibility === 'personal'
+      ? and(
+          eq(s.analyticsViews.visibility, 'personal'),
+          eq(s.analyticsViews.ownerUserId, view.ownerUserId),
+        )
+      : eq(s.analyticsViews.visibility, 'shared')
+  await db
+    .update(s.analyticsViews)
+    .set({ isDefault: false })
+    .where(
+      and(
+        eq(s.analyticsViews.workspaceId, view.workspaceId),
+        eq(s.analyticsViews.isDefault, true),
+        sql`${s.analyticsViews.id} <> ${view.id}`,
+        scope,
+      ),
+    )
+}
+
+type RecordRow = typeof s.canonicalRecords.$inferSelect
+type ConnectionRow = typeof s.connections.$inferSelect
+type IssueRow = typeof s.dataQualityIssues.$inferSelect
+
+function toConnection(row: ConnectionRow): Connection {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    kind: row.kind,
+    position: row.position,
+    providerKey: row.providerKey,
+    providerVersion: row.providerVersion,
+    displayName: row.displayName,
+    accountDescriptor: row.accountDescriptor,
+    category: row.category as Connection['category'],
+    capabilities: row.capabilities as Connection['capabilities'],
+    ...(Object.keys(row.config as object).length > 0
+      ? { config: row.config as Record<string, unknown> }
+      : {}),
+    health: {
+      status: row.status,
+      errorCount: row.errorCount,
+      ...optional('lastApiSuccessAt', isoOrNull(row.lastApiSuccessAt)),
+      ...optional('lastWebhookAt', isoOrNull(row.lastWebhookAt)),
+      ...optional('lastIncrementalSyncAt', isoOrNull(row.lastIncrementalSyncAt)),
+      ...optional('lastReconciliationAt', isoOrNull(row.lastReconciliationAt)),
+      ...optional('tokenExpiresAt', isoOrNull(row.tokenExpiresAt)),
+      ...optional('lastErrorCode', row.lastErrorCode),
+    },
+    createdAt: iso(row.createdAt),
+  }
+}
+
+function connectionRow(c: Connection): typeof s.connections.$inferInsert {
+  return {
+    id: c.id,
+    workspaceId: c.workspaceId,
+    kind: c.kind,
+    position: c.position,
+    providerKey: c.providerKey,
+    providerVersion: c.providerVersion,
+    displayName: c.displayName,
+    accountDescriptor: c.accountDescriptor,
+    category: c.category,
+    capabilities: c.capabilities,
+    config: c.config ?? {},
+    status: c.health.status,
+    lastApiSuccessAt: c.health.lastApiSuccessAt ?? null,
+    lastWebhookAt: c.health.lastWebhookAt ?? null,
+    lastIncrementalSyncAt: c.health.lastIncrementalSyncAt ?? null,
+    lastReconciliationAt: c.health.lastReconciliationAt ?? null,
+    tokenExpiresAt: c.health.tokenExpiresAt ?? null,
+    errorCount: c.health.errorCount,
+    lastErrorCode: c.health.lastErrorCode ?? null,
+    createdAt: c.createdAt,
+  }
+}
+
+type StoredAttributes = Omit<
+  CanonicalRecord['attributes'],
+  'expectedValue' | 'amount' | 'direction' | 'confirmed'
+>
+
+function recordRow(r: CanonicalRecord): typeof s.canonicalRecords.$inferInsert {
+  const { expectedValue, amount, direction, confirmed, ...rest } = r.attributes
+  return {
+    id: r.id,
+    workspaceId: r.workspaceId,
+    connectionId: r.connectionId,
+    canonicalType: r.canonicalType,
+    providerEntityType: r.source.providerEntityType,
+    providerEntityId: r.source.providerEntityId,
+    state: r.state ?? null,
+    nativeStatus: r.nativeStatus ?? null,
+    mappingVersion: r.mappingVersion,
+    expectedValueMinor: expectedValue?.amountMinor ?? null,
+    expectedValueCurrency: expectedValue?.currency ?? null,
+    amountMinor: amount?.amountMinor ?? null,
+    amountCurrency: amount?.currency ?? null,
+    paymentDirection: direction ?? null,
+    paymentConfirmed: confirmed ?? null,
+    attributes: rest satisfies StoredAttributes,
+    relations: r.relations,
+    crossReferences: r.crossReferences,
+    presentFields: r.presentFields,
+    occurredAt: r.occurredAt,
+    updatedAt: r.updatedAt,
+    deleted: r.deleted,
+    provider: r.provenance.provider,
+    connectorVersion: r.provenance.connectorVersion,
+  }
+}
+
+function toRecord(row: RecordRow, identifiers: CanonicalRecord['identifiers']): CanonicalRecord {
+  const attributes: CanonicalRecord['attributes'] = { ...(row.attributes as StoredAttributes) }
+  if (row.expectedValueMinor !== null && row.expectedValueCurrency !== null) {
+    attributes.expectedValue = {
+      amountMinor: row.expectedValueMinor,
+      currency: row.expectedValueCurrency,
+    }
+  }
+  if (row.amountMinor !== null && row.amountCurrency !== null) {
+    attributes.amount = { amountMinor: row.amountMinor, currency: row.amountCurrency }
+  }
+  if (row.paymentDirection !== null)
+    attributes.direction = row.paymentDirection as NonNullable<
+      CanonicalRecord['attributes']['direction']
+    >
+  if (row.paymentConfirmed !== null) attributes.confirmed = row.paymentConfirmed
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    connectionId: row.connectionId,
+    canonicalType: row.canonicalType as CanonicalRecord['canonicalType'],
+    source: { providerEntityType: row.providerEntityType, providerEntityId: row.providerEntityId },
+    ...optional('state', row.state as CanonicalRecord['state'] | null),
+    ...optional('nativeStatus', row.nativeStatus),
+    mappingVersion: row.mappingVersion,
+    attributes,
+    relations: row.relations as CanonicalRecord['relations'],
+    identifiers,
+    crossReferences: row.crossReferences as CanonicalRecord['crossReferences'],
+    presentFields: row.presentFields as string[],
+    occurredAt: iso(row.occurredAt),
+    updatedAt: iso(row.updatedAt),
+    deleted: row.deleted,
+    provenance: { provider: row.provider, connectorVersion: row.connectorVersion },
+  }
+}
+
+function toIssue(row: IssueRow): DataQualityIssue {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    section: row.section as DataQualityIssue['section'],
+    code: row.code as DataQualityIssue['code'],
+    severity: row.severity,
+    ...optional('connectionId', row.connectionId),
+    affectedMetrics: row.affectedMetrics as string[],
+    messageKey: row.messageKey,
+    messageParams: row.messageParams as DataQualityIssue['messageParams'],
+    recommendedActionKey: row.recommendedActionKey,
+    firstSeenAt: iso(row.firstSeenAt),
+    lastSeenAt: iso(row.lastSeenAt),
+    occurrences: row.occurrences,
+  }
+}
+
+function toRaw(row: typeof s.rawIngestionEnvelopes.$inferSelect): RawIngestionEnvelope {
+  return {
+    ...row,
+    eventType: row.eventType as RawIngestionEnvelope['eventType'],
+    occurredAt: iso(row.occurredAt),
+    receivedAt: iso(row.receivedAt),
+    createdAt: iso(row.createdAt),
+    processedAt: isoOrNull(row.processedAt),
+  }
+}
+
+function toSyncJob(row: typeof s.syncJobs.$inferSelect): SyncJob {
+  return {
+    ...row,
+    kind: row.kind as SyncJob['kind'],
+    warnings: row.warnings as string[],
+    nextRetryAt: isoOrNull(row.nextRetryAt),
+    startedAt: iso(row.startedAt),
+    finishedAt: isoOrNull(row.finishedAt),
+    leaseExpiresAt: isoOrNull(row.leaseExpiresAt),
+  }
+}
+
+const UNIQUE_VIOLATION = '23505'
+
+/** Drivers surface the SQLSTATE directly or on the wrapped cause. */
+function pgErrorCode(error: unknown): string | undefined {
+  for (let e: unknown = error; e && typeof e === 'object'; e = (e as { cause?: unknown }).cause) {
+    const code = (e as { code?: unknown }).code
+    if (typeof code === 'string') return code
+  }
+  return undefined
+}
+
+/**
+ * PostgreSQL tenant store (blueprint §57). Every statement is scoped by workspace_id taken from
+ * the bound repository, never from the payload being written.
+ */
+export class DrizzleTenantStore implements TenantStore {
+  constructor(private readonly db: AeraDatabase) {}
+
+  async createWorkspace(workspace: Workspace): Promise<void> {
+    await this.db.insert(s.workspaces).values(workspaceRow(workspace))
+  }
+
+  async createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx.insert(s.workspaces).values(workspaceRow(workspace))
+      await tx.insert(s.workspaceMemberships).values({
+        id: `mem_${randomUUID()}`,
+        workspaceId: workspace.id,
+        userId: ownerUserId,
+        role: 'owner',
+        status: 'active',
+        invitedAt: null,
+        joinedAt: new Date().toISOString(),
+      })
+    })
+  }
+
+  async addMembership(membership: WorkspaceMembershipInput): Promise<void> {
+    const createdAt = membership.createdAt ?? new Date().toISOString()
+    const status = membership.status ?? 'active'
+    const values: typeof s.workspaceMemberships.$inferInsert = {
+      id: membership.id ?? `mem_${randomUUID()}`,
+      workspaceId: membership.workspaceId,
+      userId: membership.userId,
+      role: membership.role,
+      status,
+      invitedAt: membership.invitedAt ?? (status === 'invited' ? createdAt : null),
+      joinedAt: membership.joinedAt ?? (status === 'active' ? createdAt : null),
+      createdAt,
+    }
+    const lifecycleSpecified = membership.status !== undefined
+    const joinedAt = !lifecycleSpecified
+      ? s.workspaceMemberships.joinedAt
+      : status === 'active'
+        ? sql`coalesce(${s.workspaceMemberships.joinedAt}, excluded.joined_at)`
+        : s.workspaceMemberships.joinedAt
+    const invitedAt = !lifecycleSpecified
+      ? s.workspaceMemberships.invitedAt
+      : status === 'invited'
+        ? sql`coalesce(${s.workspaceMemberships.invitedAt}, excluded.invited_at)`
+        : s.workspaceMemberships.invitedAt
+    await this.db
+      .insert(s.workspaceMemberships)
+      .values(values)
+      .onConflictDoUpdate({
+        target: [s.workspaceMemberships.workspaceId, s.workspaceMemberships.userId],
+        set: {
+          role: values.role,
+          status: lifecycleSpecified ? values.status : s.workspaceMemberships.status,
+          invitedAt,
+          joinedAt,
+        },
+      })
+  }
+
+  async listMemberships(userId: string): Promise<WorkspaceMembership[]> {
+    const rows = await this.db
+      .select()
+      .from(s.workspaceMemberships)
+      .where(eq(s.workspaceMemberships.userId, userId))
+    return rows.map((r) => ({
+      id: r.id,
+      workspaceId: r.workspaceId,
+      userId: r.userId,
+      role: r.role,
+      status: r.status,
+      invitedAt: isoOrNull(r.invitedAt),
+      joinedAt: isoOrNull(r.joinedAt),
+      createdAt: iso(r.createdAt),
+    }))
+  }
+
+  async listWorkspaceIds(): Promise<string[]> {
+    const rows = await this.db.select({ id: s.workspaces.id }).from(s.workspaces)
+    return rows.map((r) => r.id).sort()
+  }
+
+  async findLifecyclePortal(tokenHash: string) {
+    return findLifecyclePortal(this.db, tokenHash)
+  }
+
+  async findPublishedContent(slug: string) {
+    return findPublishedContentSql(this.db, slug)
+  }
+
+  async forWorkspace(workspaceId: string): Promise<WorkspaceRepository> {
+    const db = this.db
+    const [ws] = await db
+      .select({ id: s.workspaces.id })
+      .from(s.workspaces)
+      .where(eq(s.workspaces.id, workspaceId))
+    if (!ws) throw new Error('Workspace not found')
+    const W = <T extends { workspaceId: unknown }>(table: T) =>
+      eq(table.workspaceId as never, workspaceId)
+
+    const activeSyncJob = async (job: Pick<SyncJob, 'connectionId' | 'kind'>) => {
+      const [row] = await db
+        .select()
+        .from(s.syncJobs)
+        .where(
+          and(
+            W(s.syncJobs),
+            eq(s.syncJobs.connectionId, job.connectionId),
+            eq(s.syncJobs.kind, job.kind),
+            inArray(s.syncJobs.state, [...PENDING_SYNC_STATES]),
+          ),
+        )
+        .limit(1)
+      return row
+    }
+
+    const identifiersFor = async (recordIds?: string[]) => {
+      const where = recordIds
+        ? and(W(s.recordIdentifiers), inArray(s.recordIdentifiers.recordId, recordIds))
+        : W(s.recordIdentifiers)
+      const rows = await db.select().from(s.recordIdentifiers).where(where)
+      const map = new Map<string, CanonicalRecord['identifiers']>()
+      for (const row of rows) {
+        const list = map.get(row.recordId) ?? []
+        list.push({
+          method: row.method as CanonicalRecord['identifiers'][number]['method'],
+          value: row.value,
+        })
+        map.set(row.recordId, list)
+      }
+      return map
+    }
+
+    const repo: WorkspaceRepository = {
+      workspaceId,
+
+      async getWorkspace() {
+        const [row] = await db.select().from(s.workspaces).where(eq(s.workspaces.id, workspaceId))
+        if (!row) throw new Error('Workspace not found')
+        return toWorkspace(row)
+      },
+      async updateWorkspace(patch) {
+        const set: Partial<typeof s.workspaces.$inferInsert> = {}
+        if (patch.name !== undefined) set.name = patch.name
+        if (patch.expectedBusinessSources !== undefined)
+          set.expectedBusinessSources = patch.expectedBusinessSources
+        if (patch.industry !== undefined) set.industry = patch.industry
+        if (patch.reportingPeriod !== undefined) set.reportingPeriod = patch.reportingPeriod
+        if (patch.reconciliationThresholdPercent !== undefined)
+          set.reconciliationThresholdPercent = patch.reconciliationThresholdPercent
+        if (Object.keys(set).length === 0) return repo.getWorkspace()
+        const [row] = await db
+          .update(s.workspaces)
+          .set(set)
+          .where(eq(s.workspaces.id, workspaceId))
+          .returning()
+        if (!row) throw new Error('Workspace not found')
+        return toWorkspace(row)
+      },
+      async getDashboardLayout(userId, dashboardId) {
+        const [row] = await db
+          .select()
+          .from(s.dashboardLayouts)
+          .where(
+            and(
+              W(s.dashboardLayouts),
+              eq(s.dashboardLayouts.userId, userId),
+              eq(s.dashboardLayouts.dashboardId, dashboardId),
+            ),
+          )
+          .limit(1)
+        if (!row) return undefined
+        const payload = row.layout as Pick<DashboardLayout, 'widgets'>
+        return {
+          dashboardId: row.dashboardId as DashboardLayout['dashboardId'],
+          schemaVersion: row.schemaVersion,
+          widgets: payload.widgets,
+          updatedAt: iso(row.updatedAt),
+        }
+      },
+      async saveDashboardLayout(userId, layout) {
+        const now = new Date().toISOString()
+        const [row] = await db
+          .insert(s.dashboardLayouts)
+          .values({
+            workspaceId,
+            userId,
+            dashboardId: layout.dashboardId,
+            schemaVersion: layout.schemaVersion,
+            layout: { widgets: layout.widgets },
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: [
+              s.dashboardLayouts.workspaceId,
+              s.dashboardLayouts.userId,
+              s.dashboardLayouts.dashboardId,
+            ],
+            set: {
+              schemaVersion: layout.schemaVersion,
+              layout: { widgets: layout.widgets },
+              updatedAt: now,
+            },
+          })
+          .returning()
+        if (!row) throw new Error('Dashboard layout save failed')
+        return {
+          dashboardId: row.dashboardId as DashboardLayout['dashboardId'],
+          schemaVersion: row.schemaVersion,
+          widgets: (row.layout as Pick<DashboardLayout, 'widgets'>).widgets,
+          updatedAt: iso(row.updatedAt),
+        }
+      },
+      customerLifecycle: drizzleLifecycle(db, workspaceId),
+
+      async listConnections() {
+        const rows = await db
+          .select()
+          .from(s.connections)
+          .where(W(s.connections))
+          .orderBy(asc(s.connections.position))
+        return rows.map(toConnection)
+      },
+      async getConnection(id) {
+        const [row] = await db
+          .select()
+          .from(s.connections)
+          .where(and(W(s.connections), eq(s.connections.id, id)))
+        return row ? toConnection(row) : undefined
+      },
+      async saveConnection(connection) {
+        rejectCrossWorkspace(workspaceId, connection.workspaceId)
+        await db.transaction(async (tx) => {
+          const [row] = await tx
+            .select()
+            .from(s.connections)
+            .where(and(W(s.connections), eq(s.connections.id, connection.id)))
+            .limit(1)
+            .for('update')
+          if (!row)
+            throw new ConnectionUpdateError(
+              'CONNECTION_NOT_FOUND',
+              'Connection does not exist; create new connections with createConnectionBundle',
+            )
+          assertConnectionUpdateAllowed(toConnection(row), connection)
+          const values = connectionRow(connection)
+          const {
+            id: _id,
+            workspaceId: _workspaceId,
+            kind: _kind,
+            providerKey: _providerKey,
+            createdAt: _createdAt,
+            ...update
+          } = values
+          const updated = await tx
+            .update(s.connections)
+            .set(update)
+            .where(and(W(s.connections), eq(s.connections.id, connection.id)))
+            .returning({ id: s.connections.id })
+          if (updated.length !== 1)
+            throw new ConnectionUpdateError('CONNECTION_NOT_FOUND', 'Connection disappeared')
+        })
+      },
+      async createConnectionBundle({ connection, credential, audit, mapping, linkRules = [] }) {
+        rejectCrossWorkspace(workspaceId, connection.workspaceId)
+        rejectCrossWorkspace(workspaceId, credential.workspaceId)
+        if (connection.providerKey !== credential.providerKey)
+          throw new Error('Credential providerKey does not match the connection')
+        assertBundleExtras(workspaceId, connection, mapping, linkRules)
+        try {
+          return await db.transaction(async (tx) => {
+            let committed = connection
+            if (connection.kind === 'business') {
+              const lockKey = `aera:business-source-slots:${workspaceId}`
+              await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+              const [workspace] = await tx
+                .select({ maxBusinessConnections: s.workspaces.maxBusinessConnections })
+                .from(s.workspaces)
+                .where(eq(s.workspaces.id, workspaceId))
+              if (!workspace) throw new Error('Workspace not found')
+              const [slot] = await tx
+                .select({
+                  used: sql<number>`count(*) filter (where ${s.connections.status} <> 'disconnected')`,
+                  maxPosition: max(s.connections.position),
+                })
+                .from(s.connections)
+                .where(and(W(s.connections), eq(s.connections.kind, 'business')))
+              const used = Number(slot?.used ?? 0)
+              assertBusinessSourceSlotAvailable(used, workspace.maxBusinessConnections)
+              committed = {
+                ...connection,
+                position: nextBusinessConnectionPosition(
+                  slot?.maxPosition === null || slot?.maxPosition === undefined
+                    ? []
+                    : [slot.maxPosition],
+                ),
+              }
+            }
+            if (committed.id !== credential.connectionId)
+              throw new Error('Credential does not belong to the connection')
+            await tx.insert(s.connections).values(connectionRow(committed))
+            await tx.insert(s.connectorCredentials).values({
+              connectionId: credential.connectionId,
+              workspaceId,
+              providerKey: credential.providerKey,
+              keyVersion: credential.keyVersion,
+              iv: credential.iv,
+              authTag: credential.tag,
+              ciphertext: credential.ciphertext,
+              createdAt: credential.createdAt,
+              rotatedAt: credential.rotatedAt,
+              expiresAt: credential.expiresAt,
+            })
+            if (mapping) await tx.insert(s.mappingProfiles).values(mappingRow(workspaceId, mapping))
+            for (const rule of linkRules) {
+              const [target] = await tx
+                .select({ id: s.connections.id })
+                .from(s.connections)
+                .where(and(W(s.connections), eq(s.connections.id, rule.toConnectionId)))
+              if (!target) throw new Error('Link rule target connection does not exist')
+              await tx.insert(s.crossConnectionLinkRules).values(rule)
+            }
+            await tx.insert(s.auditLog).values({ ...audit, workspaceId })
+            return committed
+          })
+        } catch (error) {
+          if (pgErrorCode(error) === UNIQUE_VIOLATION)
+            throw new Error('Connection already exists', { cause: error })
+          throw error
+        }
+      },
+      async removeConnection(id) {
+        await db.transaction(async (tx) => {
+          await tx.execute(sql`SET LOCAL aera.tenant_purge = 'on'`)
+          await tx.delete(s.connections).where(and(W(s.connections), eq(s.connections.id, id)))
+        })
+      },
+
+      async getCredential(connectionId) {
+        const [row] = await db
+          .select()
+          .from(s.connectorCredentials)
+          .where(
+            and(W(s.connectorCredentials), eq(s.connectorCredentials.connectionId, connectionId)),
+          )
+          .limit(1)
+        if (!row) return undefined
+        const credential: StoredConnectorCredential = {
+          workspaceId: row.workspaceId,
+          connectionId: row.connectionId,
+          providerKey: row.providerKey,
+          iv: row.iv,
+          tag: row.authTag,
+          ciphertext: row.ciphertext,
+          keyVersion: row.keyVersion,
+          createdAt: iso(row.createdAt),
+          rotatedAt: isoOrNull(row.rotatedAt),
+          expiresAt: isoOrNull(row.expiresAt),
+        }
+        return credential
+      },
+      async saveCredential(credential) {
+        rejectCrossWorkspace(workspaceId, credential.workspaceId)
+        await db
+          .insert(s.connectorCredentials)
+          .values({
+            connectionId: credential.connectionId,
+            workspaceId,
+            providerKey: credential.providerKey,
+            keyVersion: credential.keyVersion,
+            iv: credential.iv,
+            authTag: credential.tag,
+            ciphertext: credential.ciphertext,
+            createdAt: credential.createdAt,
+            rotatedAt: credential.rotatedAt,
+            expiresAt: credential.expiresAt,
+          })
+          .onConflictDoUpdate({
+            target: s.connectorCredentials.connectionId,
+            set: {
+              providerKey: credential.providerKey,
+              keyVersion: credential.keyVersion,
+              iv: credential.iv,
+              authTag: credential.tag,
+              ciphertext: credential.ciphertext,
+              rotatedAt: credential.rotatedAt,
+              expiresAt: credential.expiresAt,
+            },
+          })
+      },
+      async deleteCredential(connectionId) {
+        await db
+          .delete(s.connectorCredentials)
+          .where(
+            and(W(s.connectorCredentials), eq(s.connectorCredentials.connectionId, connectionId)),
+          )
+      },
+
+      async consumeOAuthState(input) {
+        if (!validOAuthStateConsumption(input)) return false
+        return db.transaction(async (tx) => {
+          await tx
+            .delete(s.oauthStateConsumptions)
+            .where(
+              and(
+                eq(s.oauthStateConsumptions.workspaceId, workspaceId),
+                lte(s.oauthStateConsumptions.expiresAt, input.consumedAt),
+              ),
+            )
+          const accepted = await tx
+            .insert(s.oauthStateConsumptions)
+            .values({
+              workspaceId,
+              nonceHash: input.nonceHash,
+              userId: input.userId,
+              provider: input.provider,
+              expiresAt: input.expiresAt,
+              consumedAt: input.consumedAt,
+            })
+            .onConflictDoNothing()
+            .returning({ nonceHash: s.oauthStateConsumptions.nonceHash })
+          return accepted.length === 1
+        })
+      },
+
+      async getMapping(connectionId) {
+        const [row] = await db
+          .select()
+          .from(s.mappingProfiles)
+          .where(and(W(s.mappingProfiles), eq(s.mappingProfiles.connectionId, connectionId)))
+          .orderBy(desc(s.mappingProfiles.version))
+          .limit(1)
+        return row ? toMapping(row) : undefined
+      },
+      async listMappingVersions(connectionId) {
+        const rows = await db
+          .select()
+          .from(s.mappingProfiles)
+          .where(and(W(s.mappingProfiles), eq(s.mappingProfiles.connectionId, connectionId)))
+          .orderBy(asc(s.mappingProfiles.version))
+        return rows.map(toMapping)
+      },
+      async saveMapping(profile) {
+        rejectCrossWorkspace(workspaceId, profile.workspaceId)
+        const latest = await repo.getMapping(profile.connectionId)
+        if (latest && profile.version <= latest.version)
+          throw new Error('Mapping versions are append-only')
+        await db.insert(s.mappingProfiles).values(mappingRow(workspaceId, profile))
+      },
+
+      async getAuthority() {
+        const [row] = await db
+          .select()
+          .from(s.authorityPolicies)
+          .where(W(s.authorityPolicies))
+          .orderBy(desc(s.authorityPolicies.version))
+          .limit(1)
+        return row
+          ? {
+              workspaceId,
+              version: row.version,
+              order: row.orderByConcept as SourceAuthorityPolicy['order'],
+              confirmed: row.confirmed,
+            }
+          : undefined
+      },
+      async saveAuthority(policy) {
+        rejectCrossWorkspace(workspaceId, policy.workspaceId)
+        await db
+          .insert(s.authorityPolicies)
+          .values({
+            workspaceId,
+            version: policy.version,
+            orderByConcept: policy.order,
+            confirmed: policy.confirmed,
+            createdBy: 'system',
+          })
+          .onConflictDoUpdate({
+            target: [s.authorityPolicies.workspaceId, s.authorityPolicies.version],
+            set: { orderByConcept: policy.order, confirmed: policy.confirmed },
+          })
+      },
+
+      async listLinkRules() {
+        const rows = await db
+          .select()
+          .from(s.crossConnectionLinkRules)
+          .where(W(s.crossConnectionLinkRules))
+        return rows.map((r) => ({ ...r, method: r.method as CrossConnectionLinkRule['method'] }))
+      },
+      async saveLinkRule(rule) {
+        rejectCrossWorkspace(workspaceId, rule.workspaceId)
+        const { id: _id, ...update } = rule
+        await db
+          .insert(s.crossConnectionLinkRules)
+          .values(rule)
+          .onConflictDoUpdate({ target: s.crossConnectionLinkRules.id, set: update })
+      },
+
+      async listPaymentDecisions() {
+        const rows = await db.select().from(s.paymentDecisions).where(W(s.paymentDecisions))
+        return rows.map((r) => ({
+          ...r,
+          kind: r.kind as PaymentDecision['kind'],
+          decidedAt: iso(r.decidedAt),
+        }))
+      },
+      async savePaymentDecision(decision) {
+        rejectCrossWorkspace(workspaceId, decision.workspaceId)
+        const { workspaceId: _w, paymentId: _p, ...update } = decision
+        await db
+          .insert(s.paymentDecisions)
+          .values(decision)
+          .onConflictDoUpdate({
+            target: [s.paymentDecisions.workspaceId, s.paymentDecisions.paymentId],
+            set: update,
+          })
+      },
+      async deletePaymentDecision(paymentId) {
+        const rows = await db
+          .delete(s.paymentDecisions)
+          .where(and(W(s.paymentDecisions), eq(s.paymentDecisions.paymentId, paymentId)))
+          .returning({ paymentId: s.paymentDecisions.paymentId })
+        return rows.length > 0
+      },
+
+      async hasRawEnvelope(key) {
+        const [row] = await db
+          .select({ id: s.rawIngestionEnvelopes.id })
+          .from(s.rawIngestionEnvelopes)
+          .where(and(W(s.rawIngestionEnvelopes), eq(s.rawIngestionEnvelopes.deduplicationKey, key)))
+          .limit(1)
+        return row !== undefined
+      },
+      async saveRawEnvelope(envelope) {
+        rejectCrossWorkspace(workspaceId, envelope.workspaceId)
+        const { id: _id, workspaceId: _ws, deduplicationKey: _k, ...update } = envelope
+        await db
+          .insert(s.rawIngestionEnvelopes)
+          .values(envelope)
+          .onConflictDoUpdate({
+            target: [s.rawIngestionEnvelopes.workspaceId, s.rawIngestionEnvelopes.deduplicationKey],
+            set: update,
+          })
+      },
+      async listDeadLetters() {
+        const rows = await db
+          .select()
+          .from(s.rawIngestionEnvelopes)
+          .where(
+            and(
+              W(s.rawIngestionEnvelopes),
+              eq(s.rawIngestionEnvelopes.processingStatus, 'dead_lettered'),
+            ),
+          )
+        return rows.map(toRaw)
+      },
+
+      async getRecordByRef(connectionId, ref) {
+        const [row] = await db
+          .select()
+          .from(s.canonicalRecords)
+          .where(
+            and(
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.connectionId, connectionId),
+              eq(s.canonicalRecords.providerEntityType, ref.providerEntityType),
+              eq(s.canonicalRecords.providerEntityId, ref.providerEntityId),
+            ),
+          )
+        if (!row) return undefined
+        return toRecord(row, (await identifiersFor([row.id])).get(row.id) ?? [])
+      },
+      async saveRecord(record) {
+        rejectCrossWorkspace(workspaceId, record.workspaceId)
+        const values = recordRow(record)
+        const {
+          id: _id,
+          workspaceId: _ws,
+          connectionId: _c,
+          providerEntityType: _t,
+          providerEntityId: _e,
+          ...update
+        } = values
+        await db.transaction(async (tx) => {
+          await tx
+            .insert(s.canonicalRecords)
+            .values(values)
+            .onConflictDoUpdate({
+              target: [
+                s.canonicalRecords.connectionId,
+                s.canonicalRecords.providerEntityType,
+                s.canonicalRecords.providerEntityId,
+              ],
+              set: update,
+            })
+          await tx
+            .delete(s.recordIdentifiers)
+            .where(and(W(s.recordIdentifiers), eq(s.recordIdentifiers.recordId, record.id)))
+          if (record.identifiers.length > 0) {
+            await tx
+              .insert(s.recordIdentifiers)
+              .values(
+                record.identifiers.map((i) => ({
+                  workspaceId,
+                  recordId: record.id,
+                  method: i.method,
+                  value: i.value,
+                })),
+              )
+              .onConflictDoNothing()
+          }
+        })
+      },
+      async listRecords() {
+        const [rows, identifiers] = await Promise.all([
+          db.select().from(s.canonicalRecords).where(W(s.canonicalRecords)),
+          identifiersFor(),
+        ])
+        return rows.map((row) => toRecord(row, identifiers.get(row.id) ?? []))
+      },
+
+      async upsertDataQualityIssue(input: DataQualityInput, at: string) {
+        const issueKey = dataQualityIssueKey({ ...input, workspaceId })
+        const [row] = await db
+          .insert(s.dataQualityIssues)
+          .values({
+            id: `dq_${randomUUID()}`,
+            workspaceId,
+            issueKey,
+            section: input.section,
+            code: input.code,
+            severity: input.severity,
+            connectionId: input.connectionId ?? null,
+            affectedMetrics: input.affectedMetrics,
+            messageKey: input.messageKey,
+            messageParams: input.messageParams,
+            recommendedActionKey: input.recommendedActionKey,
+            firstSeenAt: at,
+            lastSeenAt: at,
+          })
+          .onConflictDoUpdate({
+            target: [s.dataQualityIssues.workspaceId, s.dataQualityIssues.issueKey],
+            set: {
+              severity: input.severity,
+              affectedMetrics: input.affectedMetrics,
+              messageParams: input.messageParams,
+              recommendedActionKey: input.recommendedActionKey,
+              lastSeenAt: at,
+              occurrences: sql`${s.dataQualityIssues.occurrences} + 1`,
+            },
+          })
+          .returning()
+        return toIssue(row!)
+      },
+      async listDataQualityIssues() {
+        const rows = await db.select().from(s.dataQualityIssues).where(W(s.dataQualityIssues))
+        return rows.map(toIssue)
+      },
+      async clearDataQualityIssues(predicate) {
+        const ids = (await repo.listDataQualityIssues()).filter(predicate).map((i) => i.id)
+        if (ids.length)
+          await db
+            .delete(s.dataQualityIssues)
+            .where(and(W(s.dataQualityIssues), inArray(s.dataQualityIssues.id, ids)))
+      },
+
+      async listAnalyticsViews() {
+        const rows = await db.select().from(s.analyticsViews).where(W(s.analyticsViews))
+        return rows.map(toAnalyticsView)
+      },
+      async getAnalyticsView(id) {
+        const [row] = await db
+          .select()
+          .from(s.analyticsViews)
+          .where(and(W(s.analyticsViews), eq(s.analyticsViews.id, id)))
+          .limit(1)
+        return row ? toAnalyticsView(row) : undefined
+      },
+      async insertAnalyticsView(view) {
+        rejectCrossWorkspace(workspaceId, view.workspaceId)
+        return db.transaction(async (tx) => {
+          await clearAnalyticsViewDefaults(tx, view)
+          const [row] = await tx.insert(s.analyticsViews).values(view).returning()
+          if (!row) throw new Error('Analytics view insert failed')
+          return toAnalyticsView(row)
+        })
+      },
+      async replaceAnalyticsView(view, expectedVersion) {
+        rejectCrossWorkspace(workspaceId, view.workspaceId)
+        return db.transaction(async (tx) => {
+          const [existing] = await tx
+            .select()
+            .from(s.analyticsViews)
+            .where(and(W(s.analyticsViews), eq(s.analyticsViews.id, view.id)))
+            .limit(1)
+          if (!existing) return 'missing' as const
+          if (existing.version !== expectedVersion) return 'conflict' as const
+          await clearAnalyticsViewDefaults(tx, view)
+          const now = new Date().toISOString()
+          const [row] = await tx
+            .update(s.analyticsViews)
+            .set({
+              name: view.name,
+              visibility: view.visibility,
+              isDefault: view.isDefault,
+              version: existing.version + 1,
+              state: view.state,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                W(s.analyticsViews),
+                eq(s.analyticsViews.id, view.id),
+                eq(s.analyticsViews.version, expectedVersion),
+              ),
+            )
+            .returning()
+          if (!row) return 'conflict' as const
+          return toAnalyticsView(row)
+        })
+      },
+      async deleteAnalyticsView(id) {
+        const deleted = await db
+          .delete(s.analyticsViews)
+          .where(and(W(s.analyticsViews), eq(s.analyticsViews.id, id)))
+          .returning({ id: s.analyticsViews.id })
+        return deleted.length > 0
+      },
+      async listAnalyticsAnnotations() {
+        const rows = await db
+          .select()
+          .from(s.analyticsAnnotations)
+          .where(W(s.analyticsAnnotations))
+          .orderBy(asc(s.analyticsAnnotations.periodFrom), asc(s.analyticsAnnotations.id))
+        return rows.map(toAnalyticsAnnotation)
+      },
+      async insertAnalyticsAnnotation(annotation) {
+        rejectCrossWorkspace(workspaceId, annotation.workspaceId)
+        await db.insert(s.analyticsAnnotations).values(annotation)
+      },
+      async deleteAnalyticsAnnotation(id) {
+        const deleted = await db
+          .delete(s.analyticsAnnotations)
+          .where(and(W(s.analyticsAnnotations), eq(s.analyticsAnnotations.id, id)))
+          .returning({ id: s.analyticsAnnotations.id })
+        return deleted.length > 0
+      },
+
+      async appendAudit(entry: Omit<AuditEntry, 'workspaceId'>) {
+        await db.insert(s.auditLog).values({ ...entry, workspaceId })
+      },
+      async listAudit() {
+        const rows = await db
+          .select()
+          .from(s.auditLog)
+          .where(W(s.auditLog))
+          .orderBy(asc(s.auditLog.at))
+        return rows.map((r) => ({
+          ...r,
+          action: r.action as AuditEntry['action'],
+          at: iso(r.at),
+          details: r.details as AuditEntry['details'],
+        }))
+      },
+
+      async saveSyncJob(job) {
+        rejectCrossWorkspace(workspaceId, job.workspaceId)
+        const { id: _id, workspaceId: _ws, ...update } = job
+        try {
+          await db
+            .insert(s.syncJobs)
+            .values(job)
+            .onConflictDoUpdate({ target: s.syncJobs.id, set: update, setWhere: W(s.syncJobs) })
+        } catch (error) {
+          if (pgErrorCode(error) !== UNIQUE_VIOLATION) throw error
+          const active = await activeSyncJob(job)
+          throw new ActiveSyncJobExistsError(active?.id ?? 'unknown')
+        }
+      },
+      async insertSyncJobUnlessPending(job) {
+        rejectCrossWorkspace(workspaceId, job.workspaceId)
+        // Enqueues for one connection+kind are serialised by an advisory lock; the unique index
+        // sync_jobs_one_active_idx is the backstop for any writer that bypasses it. If the
+        // conflicting job finishes before it can be read, the insert is simply retried.
+        const lockKey = `sync_jobs:${workspaceId}:${job.connectionId}:${job.kind}`
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          const result = await db.transaction(async (tx) => {
+            await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+            const inserted = await tx
+              .insert(s.syncJobs)
+              .values(job)
+              .onConflictDoNothing()
+              .returning({ id: s.syncJobs.id })
+            if (inserted.length > 0) return { job, created: true }
+            const [sameId] = await tx
+              .select()
+              .from(s.syncJobs)
+              .where(and(W(s.syncJobs), eq(s.syncJobs.id, job.id)))
+              .limit(1)
+            const [active] = sameId
+              ? []
+              : await tx
+                  .select()
+                  .from(s.syncJobs)
+                  .where(
+                    and(
+                      W(s.syncJobs),
+                      eq(s.syncJobs.connectionId, job.connectionId),
+                      eq(s.syncJobs.kind, job.kind),
+                      inArray(s.syncJobs.state, [...PENDING_SYNC_STATES]),
+                    ),
+                  )
+                  .limit(1)
+            const existing = sameId ?? active
+            return existing ? { job: toSyncJob(existing), created: false } : undefined
+          })
+          if (result) return result
+        }
+        throw new Error('Sync job enqueue did not settle under contention')
+      },
+      async getSyncJob(jobId) {
+        const [row] = await db
+          .select()
+          .from(s.syncJobs)
+          .where(and(W(s.syncJobs), eq(s.syncJobs.id, jobId)))
+          .limit(1)
+        return row ? toSyncJob(row) : undefined
+      },
+      async listSyncJobs(connectionId) {
+        const where = connectionId
+          ? and(W(s.syncJobs), eq(s.syncJobs.connectionId, connectionId))
+          : W(s.syncJobs)
+        const rows = await db
+          .select()
+          .from(s.syncJobs)
+          .where(where)
+          .orderBy(asc(s.syncJobs.startedAt))
+        return rows.map(toSyncJob)
+      },
+      async claimSyncJobs(claim) {
+        if (claim.limit <= 0) return []
+        const due = and(
+          inArray(s.syncJobs.state, ['queued', 'rate_limited']),
+          or(isNull(s.syncJobs.nextRetryAt), lte(s.syncJobs.nextRetryAt, claim.at)),
+        )
+        const abandoned = and(
+          eq(s.syncJobs.state, 'running'),
+          or(isNull(s.syncJobs.leaseExpiresAt), lte(s.syncJobs.leaseExpiresAt, claim.at)),
+        )
+        return db.transaction(async (tx) => {
+          const rows = await tx
+            .select()
+            .from(s.syncJobs)
+            .where(and(W(s.syncJobs), or(due, abandoned)))
+            .orderBy(asc(s.syncJobs.startedAt))
+            .limit(claim.limit)
+            .for('update', { skipLocked: true })
+          if (rows.length === 0) return []
+          const ids = rows.map((row) => row.id)
+          await tx
+            .update(s.syncJobs)
+            .set({
+              state: 'running',
+              startedAt: claim.at,
+              finishedAt: null,
+              durationMs: null,
+              errorCode: null,
+              nextRetryAt: null,
+              retryCount: sql`case when ${s.syncJobs.state} = 'running' then ${s.syncJobs.retryCount} + 1 else ${s.syncJobs.retryCount} end`,
+              leaseExpiresAt: claim.leaseUntil,
+              leaseOwner: claim.leaseOwner,
+            })
+            .where(and(W(s.syncJobs), inArray(s.syncJobs.id, ids)))
+          return rows.map((row) => claimedSyncJob(toSyncJob(row), claim))
+        })
+      },
+      async renewSyncJobLease(jobId, leaseOwner, leaseUntil) {
+        const rows = await db
+          .update(s.syncJobs)
+          .set({ leaseExpiresAt: leaseUntil })
+          .where(
+            and(
+              W(s.syncJobs),
+              eq(s.syncJobs.id, jobId),
+              eq(s.syncJobs.state, 'running'),
+              eq(s.syncJobs.leaseOwner, leaseOwner),
+            ),
+          )
+          .returning({ id: s.syncJobs.id })
+        return rows.length > 0
+      },
+      async updateLeasedSyncJob(job, leaseOwner) {
+        rejectCrossWorkspace(workspaceId, job.workspaceId)
+        const { id: _id, workspaceId: _ws, ...update } = job
+        const rows = await db
+          .update(s.syncJobs)
+          .set(update)
+          .where(
+            and(
+              W(s.syncJobs),
+              eq(s.syncJobs.id, job.id),
+              eq(s.syncJobs.state, 'running'),
+              eq(s.syncJobs.leaseOwner, leaseOwner),
+            ),
+          )
+          .returning({ id: s.syncJobs.id })
+        return rows.length > 0
+      },
+      async getCursor(connectionId, kind) {
+        const [row] = await db
+          .select()
+          .from(s.syncCursors)
+          .where(
+            and(
+              W(s.syncCursors),
+              eq(s.syncCursors.connectionId, connectionId),
+              eq(s.syncCursors.kind, kind),
+            ),
+          )
+        return row?.cursor ?? null
+      },
+      async setCursor(connectionId, kind, cursor) {
+        await db
+          .insert(s.syncCursors)
+          .values({ workspaceId, connectionId, kind, cursor })
+          .onConflictDoUpdate({
+            target: [s.syncCursors.connectionId, s.syncCursors.kind],
+            set: { cursor, updatedAt: sql`now()` },
+          })
+      },
+      async runSales(fn) {
+        return db.transaction(async (tx) => {
+          const writer = salesWriter(tx as unknown as AeraDatabase, workspaceId)
+          return fn(writer, async (entry) => {
+            await tx.insert(s.auditLog).values({ ...entry, workspaceId })
+          })
+        })
+      },
+      ...platformSqlMethods(db, workspaceId),
+      work: () => drizzleWork(db, workspaceId),
+    }
+    return repo
+  }
+}
+
+function toMapping(row: typeof s.mappingProfiles.$inferSelect): MappingProfile {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    connectionId: row.connectionId,
+    version: row.version,
+    createdAt: iso(row.createdAt),
+    createdBy: row.createdBy,
+    statusMaps: row.statusMaps as MappingProfile['statusMaps'],
+    requiredFields: row.requiredFields as MappingProfile['requiredFields'],
+    ...(Object.keys(row.fieldMaps as object).length > 0
+      ? { fieldMaps: row.fieldMaps as NonNullable<MappingProfile['fieldMaps']> }
+      : {}),
+  }
+}
+
+function mappingRow(
+  workspaceId: string,
+  profile: MappingProfile,
+): typeof s.mappingProfiles.$inferInsert {
+  return {
+    id: profile.id,
+    workspaceId,
+    connectionId: profile.connectionId,
+    version: profile.version,
+    statusMaps: profile.statusMaps,
+    requiredFields: profile.requiredFields,
+    fieldMaps: profile.fieldMaps ?? {},
+    createdBy: profile.createdBy,
+    createdAt: profile.createdAt,
+  }
+}
+
+function workspaceRow(workspace: Workspace): typeof s.workspaces.$inferInsert {
+  return {
+    id: workspace.id,
+    name: workspace.name,
+    status: workspace.status ?? 'active',
+    baseCurrency: workspace.baseCurrency,
+    timezone: workspace.timezone,
+    locale: workspace.locale,
+    isDemo: workspace.isDemo,
+    ...workspace.entitlements,
+    expectedBusinessSources: workspace.expectedBusinessSources ?? null,
+    industry: workspace.industry ?? null,
+    reportingPeriod: workspace.reportingPeriod ?? null,
+    reconciliationThresholdPercent: workspace.reconciliationThresholdPercent ?? null,
+  }
+}
+
+function toWorkspace(row: typeof s.workspaces.$inferSelect): Workspace {
+  return {
+    id: row.id,
+    name: row.name,
+    status: row.status,
+    baseCurrency: row.baseCurrency,
+    timezone: row.timezone,
+    locale: row.locale,
+    isDemo: row.isDemo,
+    entitlements: {
+      maxBusinessConnections: row.maxBusinessConnections,
+      maxUsers: row.maxUsers,
+      maxLocations: row.maxLocations,
+      historyDays: row.historyDays,
+      aiEnabled: row.aiEnabled,
+      advancedInsights: row.advancedInsights,
+      exportEnabled: row.exportEnabled,
+    },
+    ...optional('expectedBusinessSources', row.expectedBusinessSources),
+    ...(isWorkspaceIndustry(row.industry) ? { industry: row.industry } : {}),
+    ...(isWorkspaceReportingPeriod(row.reportingPeriod)
+      ? { reportingPeriod: row.reportingPeriod }
+      : {}),
+    ...optional('reconciliationThresholdPercent', row.reconciliationThresholdPercent),
+  }
+}
