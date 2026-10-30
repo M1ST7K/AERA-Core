@@ -8,6 +8,7 @@ import {
   type AiRequestMeter,
   type AiRequestUsage,
   type AiSpendLedger,
+  type AiSpendSummary,
   type AiUnitPrices,
   type Workspace,
 } from '@aera/domain'
@@ -45,8 +46,39 @@ export function aiUnitPricesFromEnv(env: Record<string, string | undefined>): Ai
 }
 
 /**
+ * Users who run AERA itself (AERA_OPERATOR_USER_IDS, comma-separated). Only they see what model
+ * work cost the platform: that is AERA's own purchase price, not something a customer pays.
+ */
+export function operatorUserIdsFromEnv(env: Record<string, string | undefined>): Set<string> {
+  return new Set(
+    (env['AERA_OPERATOR_USER_IDS'] ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
+  )
+}
+
+/** The spend summary with every cost removed, for customers. */
+function volumesOnly(summary: AiSpendSummary) {
+  return {
+    kinds: summary.kinds.map(({ costMinor: _cost, ...item }) => item),
+    callAnalysis: { calls: summary.callAnalysis.calls },
+  }
+}
+
+function windowOf(raw: string | undefined, to: Date) {
+  const days = raw === undefined ? 30 : Number(raw)
+  if (!Number.isInteger(days) || days < 1 || days > MAX_DAYS)
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { days: 'INVALID' })
+  return { from: new Date(to.getTime() - days * DAY_MS), to }
+}
+
+/**
  * GET /workspaces/:id/ai-usage?days=30 for whoever manages the plan: the period's AI requests and
- * warning, plus the model work behind them by kind and what it cost the platform.
+ * warning, plus the model work behind them by kind (volumes only).
+ *
+ * GET /operator/ai-spend?days=30 for AERA operators: every workspace's model work and what it
+ * cost the platform, including the average cost of one analysed call.
  */
 export function registerAiUsageRoutes(
   app: Hono<Env>,
@@ -56,9 +88,11 @@ export function registerAiUsageRoutes(
     aiRequests?: AiRequestMeter
     spend: AiSpendLedger
     prices: AiUnitPrices
+    operators?: ReadonlySet<string>
     now?: () => Date
   },
 ) {
+  const operators = deps.operators ?? new Set<string>()
   const now = deps.now ?? (() => new Date())
   app.get('/workspaces/:workspaceId/ai-usage', async (c) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
@@ -76,12 +110,7 @@ export function registerAiUsageRoutes(
     const workspace = await (await deps.store.forWorkspace(workspaceId)).getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    const rawDays = c.req.query('days')
-    const days = rawDays === undefined ? 30 : Number(rawDays)
-    if (!Number.isInteger(days) || days < 1 || days > MAX_DAYS)
-      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { days: 'INVALID' })
-    const to = now()
-    const from = new Date(to.getTime() - days * DAY_MS)
+    const { from, to } = windowOf(c.req.query('days'), now())
     const quota = deps.aiRequests ? await deps.aiRequests.getUsage(workspaceId, to) : null
     return c.json({
       workspaceId,
@@ -89,7 +118,35 @@ export function registerAiUsageRoutes(
       to: to.toISOString(),
       requests: quota,
       warning: quota ? aiQuotaWarning(quota) : null,
-      spend: summarizeAiSpend(await deps.spend.totals(workspaceId, from, to), deps.prices),
+      spend: volumesOnly(
+        summarizeAiSpend(await deps.spend.totals(workspaceId, from, to), deps.prices),
+      ),
+    })
+  })
+
+  app.get('/operator/ai-spend', async (c) => {
+    const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
+    c.set('userId', userId)
+    // Not found rather than forbidden: the route does not exist for anyone else.
+    if (!operators.has(userId)) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    const { from, to } = windowOf(c.req.query('days'), now())
+    const workspaces = []
+    for (const workspaceId of await deps.store.listWorkspaceIds()) {
+      const totals = await deps.spend.totals(workspaceId, from, to)
+      if (!totals.length) continue
+      const workspace = await (await deps.store.forWorkspace(workspaceId)).getWorkspace()
+      workspaces.push({
+        workspaceId,
+        name: workspace.name,
+        spend: summarizeAiSpend(totals, deps.prices),
+      })
+    }
+    workspaces.sort((a, b) => (b.spend.totalCostMinor ?? -1) - (a.spend.totalCostMinor ?? -1))
+    return c.json({
+      from: from.toISOString(),
+      to: to.toISOString(),
+      pricesConfigured: summarizeAiSpend([], deps.prices).pricesConfigured,
+      workspaces,
     })
   })
 }
