@@ -2,7 +2,9 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import type { ConnectorCredentials } from '@aera/connector-sdk'
 
 export const MANGO_OFFICE_PROVIDER_KEY = 'mango-office'
-export const MANGO_RECORDING_ENDPOINT = 'https://app.mango-office.ru/vpbx/queries/recording/post/'
+export const MANGO_API_BASE_URL = 'https://app.mango-office.ru'
+export const MANGO_RECORDING_ENDPOINT = `${MANGO_API_BASE_URL}/vpbx/queries/recording/post/`
+export const MANGO_BALANCE_ENDPOINT = `${MANGO_API_BASE_URL}/vpbx/account/balance`
 const MANGO_FILE_HOST = 'files.mango-office.ru'
 const MAX_RECORDING_BYTES = 25 * 1024 * 1024
 
@@ -89,28 +91,78 @@ export function parseMangoRecordAdded(
   return { entryId, productId, userId, timestamp, recordingId }
 }
 
-/** Opaque queue reference: it contains identifiers only; API key, salt and per-request sign never persist. */
-export function mangoRecordingRef(connectionId: string, recordingId: string): string {
+/** Opaque queue reference: identifiers only; API key, salt, signatures and temporary URLs never persist. */
+export function mangoRecordingRef(
+  workspaceId: string,
+  connectionId: string,
+  recordingId: string,
+): string {
   const url = new URL('mango-recording://recording')
+  url.searchParams.set('workspaceId', workspaceId)
   url.searchParams.set('connectionId', connectionId)
   url.searchParams.set('recordingId', recordingId)
   return url.toString()
 }
 
 export function parseMangoRecordingRef(value: string): {
+  workspaceId: string
   connectionId: string
   recordingId: string
 } | null {
   try {
     const url = new URL(value)
     if (url.protocol !== 'mango-recording:' || url.hostname !== 'recording') return null
+    const workspaceId = url.searchParams.get('workspaceId')?.trim() ?? ''
     const connectionId = url.searchParams.get('connectionId')?.trim() ?? ''
     const recordingId = url.searchParams.get('recordingId')?.trim() ?? ''
-    if (!connectionId || !recordingId || connectionId.length > 160 || recordingId.length > 512)
+    if (
+      !workspaceId ||
+      !connectionId ||
+      !recordingId ||
+      workspaceId.length > 160 ||
+      connectionId.length > 160 ||
+      recordingId.length > 512
+    )
       return null
-    return { connectionId, recordingId }
+    return { workspaceId, connectionId, recordingId }
   } catch {
     return null
+  }
+}
+
+async function signedMangoPost(
+  endpoint: string,
+  credentials: MangoOfficeCredentials,
+  payload: Record<string, unknown>,
+  fetcher: typeof fetch,
+): Promise<Response> {
+  const json = JSON.stringify(payload)
+  const form = new URLSearchParams({
+    vpbx_api_key: credentials.apiKey,
+    sign: mangoSign(credentials.apiKey, json, credentials.apiSalt),
+    json,
+  })
+  return fetcher(endpoint, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: form.toString(),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(30_000),
+  })
+}
+
+/** Read-only credentials check. No call/customer data is changed. */
+export async function probeMangoCredentials(
+  credentials: MangoOfficeCredentials,
+  fetcher: typeof fetch = fetch,
+): Promise<void> {
+  const response = await signedMangoPost(MANGO_BALANCE_ENDPOINT, credentials, {}, fetcher)
+  if (!response.ok) {
+    throw new MangoOfficeError(
+      response.status === 429 || response.status >= 500
+        ? 'MANGO_PROBE_RETRYABLE'
+        : `MANGO_PROBE_HTTP_${response.status}`,
+    )
   }
 }
 
@@ -128,19 +180,12 @@ export async function downloadMangoRecording(
   recordingId: string,
   fetcher: typeof fetch = fetch,
 ): Promise<MangoRecording> {
-  const json = JSON.stringify({ recording_id: recordingId, action: 'download' })
-  const form = new URLSearchParams({
-    vpbx_api_key: credentials.apiKey,
-    sign: mangoSign(credentials.apiKey, json, credentials.apiSalt),
-    json,
-  })
-  const first = await fetcher(MANGO_RECORDING_ENDPOINT, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: form.toString(),
-    redirect: 'manual',
-    signal: AbortSignal.timeout(30_000),
-  })
+  const first = await signedMangoPost(
+    MANGO_RECORDING_ENDPOINT,
+    credentials,
+    { recording_id: recordingId, action: 'download' },
+    fetcher,
+  )
   if (first.status === 429 || first.status >= 500) throw new MangoOfficeError('MANGO_DOWNLOAD_RETRYABLE')
   if (first.status !== 302) throw new MangoOfficeError(`MANGO_DOWNLOAD_HTTP_${first.status}`)
   const location = first.headers.get('location')
