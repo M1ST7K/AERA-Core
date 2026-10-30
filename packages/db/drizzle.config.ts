@@ -15,6 +15,7 @@ export default defineConfig({
     './src/access-schema.ts',
     './src/service-schema.ts',
     './src/commerce-book-schema.ts',
+    './src/client-risk-schema.ts',
   ],
   out: './migrations',
   strict: true,
