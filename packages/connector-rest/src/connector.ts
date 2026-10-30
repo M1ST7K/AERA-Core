@@ -884,6 +884,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
             buildEnvelope(envelope, {
               canonicalType: 'customer',
               attributes: { displayLabel: label ?? envelope.providerEntityId },
+              crossReferences,
               presentFields,
             }),
           ]
