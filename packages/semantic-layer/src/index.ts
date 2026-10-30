@@ -31,6 +31,7 @@ import {
   reconcileSources,
   type Analysis,
   type AnalysisInput,
+  type MatureCacPlan,
   type MetricKey,
   type SourceReconciliation,
 } from '@aera/metrics'
@@ -42,9 +43,11 @@ import {
 } from './dimensions'
 import { projectInsightEvidenceMap } from './evidence'
 import { calculateRevenueTruth } from './revenue-truth'
+import { latestMatureCacPlan } from './cac-plan'
 
 export { projectInsightEvidence, projectInsightEvidenceMap } from './evidence'
 export { calculateRevenueTruth } from './revenue-truth'
+export { latestMatureCacPlan } from './cac-plan'
 export { explainedRecord, explainMetric, type MetricExplanation } from './explain'
 export {
   pinnedKpiKeys,
@@ -80,6 +83,8 @@ export type WorkspaceAnalysis = {
   input: AnalysisInput
   /** Latest mature business-period reconciliation behind the reconciliation insight; null if filtered or none. */
   reconciliation: SourceReconciliation | null
+  /** Latest mature business-period CAC-plan evaluation; null for filtered analysis or without plans. */
+  cacPlan: MatureCacPlan | null
 }
 
 function reconciliationInput(
@@ -257,6 +262,7 @@ export async function analyzeWorkspace(
     : latestMatureReconciliation(
         reconciliationInput(workspace, activeConnections, activeRecords, options.now),
       )
+  const cacPlan = filtered ? null : latestMatureCacPlan(input)
   const insights = evaluateInsights({
     current,
     comparison,
@@ -264,6 +270,7 @@ export async function analyzeWorkspace(
     issues: persistedIssues,
     now: options.now,
     reconciliation,
+    cacPlan,
   })
   const insightEvidence = projectInsightEvidenceMap({ insights, analysis: current, dataQuality })
   return {
@@ -280,6 +287,7 @@ export async function analyzeWorkspace(
     scopedRecords: records,
     input,
     reconciliation,
+    cacPlan,
   }
 }
 
