@@ -18,6 +18,7 @@ import * as notificationSchema from './notification-schema'
 import * as onboardingSchema from './onboarding-schema'
 import * as telegramSchema from './telegram-schema'
 import * as maxSchema from './max-schema'
+import * as clientRiskSchema from './client-risk-schema'
 
 export * from './schema'
 export * from './sales-schema'
@@ -34,7 +35,11 @@ export * from './notification-schema'
 export * from './notification-store'
 export * from './store'
 export * from './auth-store'
-export * from './team-store'
+export { DrizzleProfileDirectory, type DrizzleProfileUser } from './team-store'
+export {
+  ClientRiskTeamDrizzleTenantStore,
+  ClientRiskTeamDrizzleTenantStore as TeamDrizzleTenantStore,
+} from './client-risk-tenant-store'
 export * from './telegram-store'
 export * from './telegram-delivery-store'
 export * from './max-store'
@@ -58,6 +63,9 @@ export * from './access-store'
 export * from './api-key-store'
 export * from './service-schema'
 export * from './service-store'
+export * from './client-risk-schema'
+export * from './client-risk-settings-store'
+export * from './client-risk-episode-store'
 export const schema = {
   ...coreSchema,
   ...salesSchema,
@@ -72,6 +80,7 @@ export const schema = {
   ...crmSchema,
   ...accessSchema,
   ...serviceSchema,
+  ...clientRiskSchema,
 }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))
