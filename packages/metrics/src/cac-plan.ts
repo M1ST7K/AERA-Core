@@ -1,3 +1,4 @@
+import type { Period } from '@aera/domain'
 import type { CacBreakdown } from './cac'
 
 export const CAC_PLAN_VERSION = 1
@@ -19,6 +20,18 @@ export type CacPlanComparison = {
     | 'CAC_DEGRADED'
     | 'INVALID_TARGET'
     | null
+}
+
+/** Workspace-level CAC plan evaluation for a completed business period after its grace window. */
+export type MatureCacPlan = {
+  version: number
+  period: Period
+  matureAt: string
+  currency: string
+  thresholdPercent: number
+  /** False when current source health/freshness makes the historical CAC unsafe to alert on. */
+  trustworthy: boolean
+  comparisons: CacPlanComparison[]
 }
 
 /**
