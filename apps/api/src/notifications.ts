@@ -235,12 +235,13 @@ export class NotificationCenter {
   }
 
   /**
-   * Sends copies whose retry is due. Each is claimed first, so overlapping sweeps never send it
-   * twice. A channel or a kind of notice the user has since switched off, or a workspace they no
-   * longer belong to, closes the copy instead.
+   * Sends copies whose retry is due. Expired `sending` leases are closed as unknown first: a
+   * previous process may have delivered them before it stopped, so they must never be resent.
+   * Each actual retry is persisted as `sending` immediately before the adapter can transmit it.
    */
   async retryDeliveries(limit = 50): Promise<number> {
     const now = this.now()
+    await this.store.abandonUnknownDeliveries(now.toISOString())
     const due = await this.store.claimDeliveries(
       now.toISOString(),
       new Date(now.getTime() + DELIVERY_LEASE_MS).toISOString(),
@@ -265,6 +266,13 @@ export class NotificationCenter {
         await this.store.saveDelivery(this.closed(delivery, 'KIND_OFF'))
         continue
       }
+      const marked = await this.store.markDeliverySending(
+        delivery.notificationId,
+        delivery.workspaceId,
+        delivery.channel,
+        this.now().toISOString(),
+      )
+      if (!marked) continue
       await this.copy(adapter, notification, delivery.attempts)
     }
     return due.length
