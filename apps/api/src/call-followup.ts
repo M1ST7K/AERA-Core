@@ -1,0 +1,340 @@
+import { createHash } from 'node:crypto'
+import type { AuthService } from '@aera/auth'
+import type { CrmStore, MaxStore } from '@aera/db'
+import {
+  CALL_FOLLOWUP_LIMITS,
+  findCallsWithoutDeal,
+  listAll,
+  normalizePhone,
+  workspaceRoleHasPermission,
+  type CallDocument,
+  type CallWithoutDeal,
+  type CanonicalRecord,
+  type CrmObjectType,
+  type FollowupCrmActivity,
+  type Workspace,
+  type WorkspaceRole,
+} from '@aera/domain'
+import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
+import type { Hono } from 'hono'
+import { bearer, HttpError, type Env } from './http'
+import type { ExtraAlert } from './telegram-notifications'
+import type { Lang } from './telegram-text'
+
+const HOUR = 3_600_000
+const MAX_NATIVE_PAGES = 50
+
+export const callPhoneHash = (phoneKey: string): string =>
+  createHash('sha256').update(phoneKey, 'utf8').digest('hex')
+
+async function* nativeRecords(crm: CrmStore, workspaceId: string, type: CrmObjectType) {
+  let cursor: string | undefined
+  for (let page = 0; page < MAX_NATIVE_PAGES; page += 1) {
+    const result = await crm.listRecords(workspaceId, type, {
+      sort: 'createdAt',
+      direction: 'desc',
+      limit: 100,
+      deleted: 'exclude',
+      ...(cursor ? { cursor } : {}),
+    })
+    yield* result.items
+    if (!result.nextCursor) return
+    cursor = result.nextCursor
+  }
+}
+
+const refKey = (connectionId: string, type: string, id: string) => `${connectionId}|${type}|${id}`
+
+function phoneHash(record: CanonicalRecord): string | null {
+  return record.crossReferences.find((xref) => xref.field === 'phone_hash')?.value ?? null
+}
+
+function syncedActivities(records: readonly CanonicalRecord[]): FollowupCrmActivity[] {
+  const hashes = new Map<string, string>()
+  const activities: FollowupCrmActivity[] = []
+
+  for (const record of records) {
+    if (record.deleted || (record.canonicalType !== 'customer' && record.canonicalType !== 'lead'))
+      continue
+    const hash = phoneHash(record)
+    if (!hash) continue
+    hashes.set(
+      refKey(record.connectionId, record.source.providerEntityType, record.source.providerEntityId),
+      hash,
+    )
+    if (record.canonicalType === 'lead') {
+      activities.push({
+        id: record.id,
+        kind: 'lead',
+        createdAt: record.occurredAt,
+        phoneHash: hash,
+      })
+    }
+  }
+
+  for (const record of records) {
+    if (
+      record.deleted ||
+      !['opportunity', 'booking', 'order'].includes(record.canonicalType)
+    )
+      continue
+    const customer = record.relations.customer
+    const lead = record.relations.lead
+    const hash =
+      (customer
+        ? hashes.get(refKey(record.connectionId, customer.providerEntityType, customer.providerEntityId))
+        : undefined) ??
+      (lead
+        ? hashes.get(refKey(record.connectionId, lead.providerEntityType, lead.providerEntityId))
+        : undefined)
+    if (!hash) continue
+    activities.push({
+      id: record.id,
+      kind: 'deal',
+      createdAt: record.occurredAt,
+      phoneHash: hash,
+    })
+  }
+
+  return activities
+}
+
+async function nativeActivities(
+  crm: CrmStore,
+  workspaceId: string,
+  wantedPhones: ReadonlySet<string>,
+): Promise<FollowupCrmActivity[]> {
+  const parties: Array<{ type: 'contact' | 'company'; id: string; phoneKey: string }> = []
+  for (const type of ['contact', 'company'] as const) {
+    for await (const record of nativeRecords(crm, workspaceId, type)) {
+      if (record.objectType !== 'contact' && record.objectType !== 'company') continue
+      const phoneKey = normalizePhone(record.phone)
+      if (!phoneKey || !wantedPhones.has(phoneKey)) continue
+      parties.push({ type, id: record.id, phoneKey })
+    }
+  }
+
+  const activities = new Map<string, FollowupCrmActivity>()
+  for (const party of parties) {
+    const page = await crm.listRecords(workspaceId, 'deal', {
+      associatedWith: { type: party.type, id: party.id },
+      sort: 'createdAt',
+      direction: 'desc',
+      limit: 100,
+      deleted: 'exclude',
+    })
+    for (const record of page.items) {
+      if (record.objectType !== 'deal') continue
+      activities.set(`${record.id}|${party.phoneKey}`, {
+        id: record.id,
+        kind: 'deal',
+        createdAt: record.createdAt,
+        phoneKey: party.phoneKey,
+      })
+    }
+  }
+  return [...activities.values()]
+}
+
+export async function loadCallsWithoutDeal(
+  repo: WorkspaceRepository,
+  crm: CrmStore,
+  now: Date,
+  hours = CALL_FOLLOWUP_LIMITS.defaultHours,
+): Promise<CallWithoutDeal[]> {
+  const from = new Date(
+    now.getTime() - (hours + CALL_FOLLOWUP_LIMITS.lookbackHours) * HOUR,
+  ).toISOString()
+  const documents = await repo.runSales((writer) =>
+    listAll(writer, {
+      kind: 'call',
+      status: null,
+      ownerId: null,
+      subjectType: null,
+      subjectId: null,
+      q: null,
+      periodStart: from,
+      periodEnd: null,
+      cursor: null,
+      limit: 50,
+    }),
+  )
+  const calls = documents
+    .filter((doc): doc is CallDocument => doc.kind === 'call')
+    .map((doc) => ({
+      id: doc.id,
+      phoneKey: doc.phoneKey,
+      direction: doc.direction,
+      outcome: doc.outcome,
+      occurredAt: doc.occurredAt,
+    }))
+  const wanted = new Set(
+    calls
+      .filter((call) => call.direction === 'inbound' && call.phoneKey)
+      .map((call) => call.phoneKey as string),
+  )
+  if (wanted.size === 0) return []
+
+  const [native, synced] = await Promise.all([
+    nativeActivities(crm, repo.workspaceId, wanted),
+    repo.listRecords().then(syncedActivities),
+  ])
+  return findCallsWithoutDeal({
+    calls,
+    activities: [...native, ...synced],
+    now,
+    hours,
+    phoneHash: callPhoneHash,
+  })
+}
+
+function alertText(workspaceName: string, items: readonly CallWithoutDeal[], hours: number, lang: Lang) {
+  const title = lang === 'en' ? 'Call without a CRM follow-up' : 'Звонок без продолжения в CRM'
+  const rule =
+    lang === 'en'
+      ? `No lead or deal appeared within ${hours} h.`
+      : `За ${hours} ч не появился лид или сделка.`
+  const rows = items.slice(0, 20).map((item) => {
+    const missed = item.missed > 0 ? (lang === 'en' ? `, missed: ${item.missed}` : `, пропущено: ${item.missed}`) : ''
+    return `• ${item.masked} — ${item.calls}${lang === 'en' ? ' call(s)' : ' звонк.'}${missed}`
+  })
+  return [title, workspaceName, rule, '', ...rows].join('\n')
+}
+
+const callAlertKey = (phoneKey: string) => `call:${callPhoneHash(phoneKey).slice(0, 16)}`
+
+/** Telegram plugs this into its existing alert scheduler so all alert keys share one fingerprint. */
+export function callFollowupTelegramAlerts(crm: CrmStore, now: () => Date = () => new Date()) {
+  return async (input: {
+    repo: WorkspaceRepository
+    workspace: Workspace
+    role: WorkspaceRole
+    lang: Lang
+    at: Date
+  }): Promise<ReadonlyArray<ExtraAlert>> => {
+    if (!workspaceRoleHasPermission(input.role, 'sales.read')) return []
+    const items = await loadCallsWithoutDeal(input.repo, crm, now())
+    if (items.length === 0) return []
+    const keyed = items.map((item) => ({ key: callAlertKey(item.phoneKey), item }))
+    return [
+      {
+        keys: keyed.map(({ key }) => key),
+        compose: (fresh) =>
+          alertText(
+            input.workspace.name,
+            keyed.filter(({ key }) => fresh.has(key)).map(({ item }) => item),
+            CALL_FOLLOWUP_LIMITS.defaultHours,
+            input.lang,
+          ),
+      },
+    ]
+  }
+}
+
+export function registerCallFollowupRoutes(
+  app: Hono<Env>,
+  deps: { auth: AuthService; store: TenantStore; crm: CrmStore; now?: () => Date },
+) {
+  const now = deps.now ?? (() => new Date())
+  app.get('/workspaces/:workspaceId/calls-without-deal', async (c) => {
+    const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
+    c.set('userId', userId)
+    const workspaceId = c.req.param('workspaceId')
+    const membership = (await deps.store.listMemberships(userId)).find(
+      (item) => item.workspaceId === workspaceId && item.status === 'active',
+    )
+    if (!membership)
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!workspaceRoleHasPermission(membership.role, 'sales.read'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', { required: 'sales.read' })
+    const repo = await deps.store.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    const items = await loadCallsWithoutDeal(repo, deps.crm, now())
+    return c.json({
+      hours: CALL_FOLLOWUP_LIMITS.defaultHours,
+      items: items.map(({ phoneKey: _private, ...item }) => item),
+    })
+  })
+}
+
+export type MaxCallFollowupSchedulerOptions = {
+  tenantStore: TenantStore
+  crm: CrmStore
+  maxStore: MaxStore
+  send: (chatId: string, text: string) => Promise<{ kind: 'accepted' | 'retryable' | 'rejected' | 'unknown' }>
+  isFrozen?: (workspaceId: string) => Promise<boolean>
+  now?: () => Date
+  intervalMs?: number
+}
+
+/** MAX equivalent until TZ 12 folds every notification into the common delivery abstraction. */
+export function startMaxCallFollowupScheduler(options: MaxCallFollowupSchedulerOptions): () => void {
+  const now = options.now ?? (() => new Date())
+  let running = false
+  const sweep = async () => {
+    if (running) return
+    running = true
+    try {
+      const at = now()
+      for (const account of await options.maxStore.listAccounts()) {
+        if (
+          account.stoppedAt ||
+          !account.notificationsEnabled ||
+          !account.criticalAlertsEnabled ||
+          (await options.isFrozen?.(account.workspaceId))
+        )
+          continue
+        try {
+          const membership = (await options.tenantStore.listMemberships(account.userId)).find(
+            (item) => item.workspaceId === account.workspaceId && item.status === 'active',
+          )
+          if (!membership || !workspaceRoleHasPermission(membership.role, 'sales.read')) continue
+          const repo = await options.tenantStore.forWorkspace(account.workspaceId)
+          const workspace = await repo.getWorkspace()
+          if ((workspace.status ?? 'active') !== 'active') continue
+          const items = await loadCallsWithoutDeal(repo, options.crm, at)
+          const current = items.map((item) => callAlertKey(item.phoneKey))
+          const known = new Set(account.lastAlertFingerprint?.split('|').filter(Boolean) ?? [])
+          const freshKeys = new Set(current.filter((key) => !known.has(key)))
+          const freshItems = items.filter((item) => freshKeys.has(callAlertKey(item.phoneKey)))
+          if (freshItems.length > 0) {
+            const result = await options.send(
+              account.chatId,
+              alertText(
+                workspace.name,
+                freshItems,
+                CALL_FOLLOWUP_LIMITS.defaultHours,
+                account.language,
+              ),
+            )
+            if (result.kind !== 'accepted') continue
+          }
+          const otherKeys = [...known].filter((key) => !key.startsWith('call:'))
+          await options.maxStore.updateDeliveryState(
+            account.maxUserId,
+            { lastAlertFingerprint: [...new Set([...otherKeys, ...current])].sort().join('|') || null },
+            at.toISOString(),
+          )
+        } catch (error) {
+          console.error(
+            '[max] call follow-up account failed:',
+            error instanceof Error ? error.message : 'unknown',
+          )
+        }
+      }
+    } finally {
+      running = false
+    }
+  }
+
+  const timer = setInterval(() => void sweep(), options.intervalMs ?? 5 * 60_000)
+  timer.unref()
+  const initial = setTimeout(() => void sweep(), 20_000)
+  initial.unref()
+  return () => {
+    clearInterval(timer)
+    clearTimeout(initial)
+  }
+}

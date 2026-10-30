@@ -82,6 +82,11 @@ import { startAutomationResumeScheduler } from './automation-scheduler'
 import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
+import {
+  callFollowupTelegramAlerts,
+  registerCallFollowupRoutes,
+  startMaxCallFollowupScheduler,
+} from './call-followup'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
 import { registerRecordAccessRoutes } from './record-access'
@@ -297,6 +302,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerSyncedRecordRoutes(app, { auth, store })
   registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
+  registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
   registerServiceDeskRoutes(app, { auth, store, profiles, desk: serviceDesk, now })
   registerPlatformRoutes(app, { auth, store, profiles, now })
@@ -615,6 +621,7 @@ export async function bootstrapProductionApi(
   })
   registerPlatformRoutes(app, { auth, store, profiles, now })
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
+  registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
   registerServiceDeskRoutes(app, { auth, store, profiles, desk: serviceDesk, now })
   registerEmailVerificationRoutes(app, { auth, now })
@@ -795,6 +802,17 @@ export async function bootstrapProductionApi(
   }
   registerReportSubscriptionRoutes(app, { ...reportDeps, auth })
   const reportScheduler = startReportScheduler(reportDeps)
+  const stopMaxCallFollowup =
+    prodMaxStore && maxClient
+      ? startMaxCallFollowupScheduler({
+          tenantStore: runtime.store,
+          crm,
+          maxStore: prodMaxStore,
+          send: (chatId, text) => maxClient.sendText(chatId, text),
+          now,
+          isFrozen,
+        })
+      : undefined
 
   let stopTelegramNotifications: (() => void) | undefined
   if (options.telegram && prodTelegramStore) {
@@ -816,6 +834,7 @@ export async function bootstrapProductionApi(
       config: options.telegram,
       now,
       isFrozen,
+      extraAlerts: callFollowupTelegramAlerts(crm, now),
     })
   }
 
@@ -826,6 +845,7 @@ export async function bootstrapProductionApi(
     registry,
     close: async () => {
       stopTelegramNotifications?.()
+      stopMaxCallFollowup?.()
       stopAutomationEmail?.()
       stopAppNotifications()
       await reportScheduler.stop()

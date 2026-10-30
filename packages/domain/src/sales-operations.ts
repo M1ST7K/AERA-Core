@@ -1,3 +1,4 @@
+import { normalizePhone } from './call-followup'
 import type { AuditAction, AuditEntry } from './audit'
 import type { WorkspacePermission } from './authorization'
 import {
@@ -1264,6 +1265,7 @@ async function logCall(
     durationSeconds,
     source,
     occurredAt,
+    phoneKey: normalizePhone(input['phone']),
   }
   await ctx.writer.insert(record)
   const auditEventId = await writeAudit(ctx, 'sales_call_logged', 'call', id, {

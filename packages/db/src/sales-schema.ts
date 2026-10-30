@@ -171,6 +171,7 @@ export const salesCalls = pgTable(
     durationSeconds: integer('duration_seconds'),
     source: text('source'),
     occurredAt: text('occurred_at'),
+    phoneKey: text('phone_key'),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.id] })],
 )

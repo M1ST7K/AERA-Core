@@ -14,7 +14,7 @@ import {
   type RawConnectorEvent,
   type SyncBatch,
 } from '@aera/connector-sdk'
-import { defineCapabilities, type OutcomeState } from '@aera/domain'
+import { defineCapabilities, normalizePhone, type OutcomeState } from '@aera/domain'
 import { AMOCRM_CONNECTOR_KEY, parseAmoConfig, type AmoConfig } from './config'
 import { createAmoClient, fetchTransport, type AmoClient, type AmoTransport } from './transport'
 
@@ -101,6 +101,23 @@ function listOf(body: unknown, key: AmoResource): Array<Record<string, unknown>>
 const hasNextPage = (body: unknown) =>
   Boolean((body as { _links?: { next?: { href?: unknown } } } | null)?._links?.next?.href)
 
+/** One-way contact key for call matching. Raw phone values never enter RawConnectorEvent. */
+function phoneHashOf(record: Record<string, unknown>): string | undefined {
+  const fields = record['custom_fields_values']
+  if (!Array.isArray(fields)) return undefined
+  for (const field of fields) {
+    if (!field || typeof field !== 'object') continue
+    const typed = field as { field_code?: unknown; values?: unknown }
+    if (typed.field_code !== 'PHONE' || !Array.isArray(typed.values)) continue
+    for (const item of typed.values) {
+      const value = (item as { value?: unknown } | null)?.value
+      const phone = normalizePhone(value)
+      if (phone) return sha256(phone)
+    }
+  }
+  return undefined
+}
+
 /** Minimized payloads: no names, phones, e-mails, notes or custom field values of clients. */
 function toEvent(
   resource: AmoResource,
@@ -129,6 +146,7 @@ function toEvent(
   const eventType = createdAt === updatedAt ? 'created' : 'updated'
   const responsible = idOf(record['responsible_user_id'])
   if (resource === 'contacts') {
+    const phoneHash = phoneHashOf(record)
     return {
       providerEntityType: AMO_ENTITY.contact,
       providerEntityId: id,
@@ -140,6 +158,7 @@ function toEvent(
         created_at: createdAt,
         updated_at: updatedAt,
         ...(responsible ? { responsible_user_id: responsible } : {}),
+        ...(phoneHash ? { phone_hash: phoneHash } : {}),
       },
     }
   }
@@ -395,7 +414,7 @@ export function createAmoConnector(options: AmoConnectorOptions): ConnectorDefin
             ],
             statuses: pipelines.flatMap((p) => p.statuses.map((s) => `${p.id}:${s.id}`)),
           },
-          { providerEntityType: AMO_ENTITY.contact, fields: [] },
+          { providerEntityType: AMO_ENTITY.contact, fields: [{ name: 'phone_hash', type: 'string' }] },
           { providerEntityType: AMO_ENTITY.user, fields: [{ name: 'label', type: 'string' }] },
         ],
       }
@@ -420,11 +439,13 @@ export function createAmoConnector(options: AmoConnectorOptions): ConnectorDefin
           ]
         case AMO_ENTITY.contact: {
           const staff = ref(AMO_ENTITY.user, 'responsible_user_id')
+          const phoneHash = readString(payload, 'phone_hash')
           return [
             buildEnvelope(envelope, {
               canonicalType: 'customer',
               attributes: { displayLabel: `amoCRM #${envelope.providerEntityId}` },
               relations: staff ? { staff } : {},
+              crossReferences: phoneHash ? [{ field: 'phone_hash', value: phoneHash }] : [],
               presentFields,
             }),
           ]

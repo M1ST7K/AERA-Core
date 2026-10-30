@@ -1,5 +1,5 @@
-import { ConnectorError } from '@aera/connector-sdk'
-import type { EntityFieldMap, MappingProfile } from '@aera/domain'
+import { ConnectorError, sha256 } from '@aera/connector-sdk'
+import { normalizePhone, type EntityFieldMap, type MappingProfile } from '@aera/domain'
 import type { RestResource } from './config'
 import { normalizeCurrency, toMinorUnits } from './money'
 import { readPath, scalarString } from './paths'
@@ -213,7 +213,15 @@ export function extractRecord(
   }
   for (const xref of map.crossReferences ?? []) {
     const value = scalarString(readPath(record, xref.path))
-    if (value !== undefined) payload[`xref.${xref.field}`] = value
+    if (value === undefined) continue
+    // `phone_hash` is deliberately one-way before RawConnectorEvent is built: raw ingestion
+    // envelopes must never become a second store of customer phone numbers.
+    if (xref.field === 'phone_hash') {
+      const phone = normalizePhone(value)
+      if (phone) payload['xref.phone_hash'] = sha256(phone)
+      continue
+    }
+    payload[`xref.${xref.field}`] = value
   }
   if (invalid.length > 0) payload['invalid'] = invalid
   return {
