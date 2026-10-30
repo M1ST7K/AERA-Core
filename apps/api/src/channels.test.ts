@@ -1,6 +1,7 @@
 import { createPgliteDb, DrizzleNotificationStore, MemoryNotificationStore } from '@aera/db'
 import {
   acceptedDelivery,
+  rejectedDelivery,
   retryableDelivery,
   unknownDelivery,
   type ChannelNotice,
@@ -14,7 +15,7 @@ import {
   maxNoticeChannel,
   type NoticeChannelAdapter,
 } from './channels'
-import { SmtpUnconfirmedDeliveryError } from './email'
+import { MailAddressError, SmtpReplyError, SmtpUnconfirmedDeliveryError } from './email'
 import { NotificationCenter } from './notifications'
 
 const KEY = Buffer.alloc(32, 7).toString('base64')
@@ -245,7 +246,16 @@ describe('channel adapters', () => {
     const mails: unknown[] = []
     const send = emailSend(async (input) => {
       if (input.to === 'down@aera.invalid') throw new Error('sales email provider returned 503')
-      if (input.to === 'bad') throw new Error('SMTP recipient mailbox is invalid')
+      if (input.to === 'bad')
+        throw new MailAddressError('recipient', 'SMTP recipient mailbox is invalid')
+      // Keywords in a transient reply must not make it final.
+      if (input.to === 'busy@aera.invalid')
+        throw new SmtpReplyError(450, 'RCPT TO', '450 4.2.1 mailbox busy, try again')
+      if (input.to === 'gone@aera.invalid')
+        throw new SmtpReplyError(550, 'RCPT TO', '550 5.1.1 no such user')
+      if (input.to === 'spam@aera.invalid')
+        throw new SmtpReplyError(554, 'message delivery', '554 5.7.1 message refused')
+      if (input.to === 'text@aera.invalid') throw new Error('address lookup failed, try later')
       mails.push(input)
       return { acceptanceId: 'smtp-1' }
     }, 'AERA <info@aera-platform.ru>')
@@ -277,6 +287,11 @@ describe('channel adapters', () => {
       kind: 'rejected',
       code: 'INVALID_RECIPIENT',
     })
+    const outcome = (to: string) => send({ workspaceId: 'ws', to, subject: 's', text: 't' })
+    expect(await outcome('busy@aera.invalid')).toEqual(retryableDelivery('PROVIDER_UNAVAILABLE'))
+    expect(await outcome('gone@aera.invalid')).toEqual(rejectedDelivery('INVALID_RECIPIENT'))
+    expect(await outcome('spam@aera.invalid')).toEqual(rejectedDelivery('SMTP_REJECTED'))
+    expect(await outcome('text@aera.invalid')).toEqual(retryableDelivery('PROVIDER_UNAVAILABLE'))
     // Sent but never acknowledged: it may have arrived, so it is not retried.
     const unconfirmed = emailSend(async () => {
       throw new SmtpUnconfirmedDeliveryError(new Error('SMTP reply timed out'))

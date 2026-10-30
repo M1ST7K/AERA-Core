@@ -8,7 +8,7 @@ import {
   type DeliveryResult,
   type NoticeCopyChannel,
 } from '@aera/domain'
-import { SmtpUnconfirmedDeliveryError } from './email'
+import { MailAddressError, SmtpReplyError, SmtpUnconfirmedDeliveryError } from './email'
 import type { SalesMail } from './sales-routes'
 
 /**
@@ -61,11 +61,16 @@ export function emailSend(mail: SalesMail, from: string): EmailSend {
     } catch (error) {
       // Sent but never confirmed: it may have arrived, so it is not retried.
       if (error instanceof SmtpUnconfirmedDeliveryError) return unknownDelivery('SMTP_UNCONFIRMED')
-      // A malformed address never succeeds; anything else (provider down) may on a retry.
-      const message = error instanceof Error ? error.message : ''
-      return /recipient|mailbox|address/i.test(message)
-        ? rejectedDelivery('INVALID_RECIPIENT')
-        : retryableDelivery('PROVIDER_UNAVAILABLE')
+      // A malformed address never succeeds.
+      if (error instanceof MailAddressError)
+        return error.label === 'recipient'
+          ? rejectedDelivery('INVALID_RECIPIENT')
+          : rejectedDelivery('INVALID_MESSAGE')
+      // The reply code decides: 5xx is final (a refused recipient or message), 4xx is transient.
+      if (error instanceof SmtpReplyError && error.permanent)
+        return rejectedDelivery(error.stage === 'RCPT TO' ? 'INVALID_RECIPIENT' : 'SMTP_REJECTED')
+      // Anything else (provider down, timeout before sending, 4xx) may succeed on a retry.
+      return retryableDelivery('PROVIDER_UNAVAILABLE')
     }
   }
 }

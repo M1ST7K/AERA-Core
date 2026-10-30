@@ -137,8 +137,20 @@ function message(input: VerificationEmail, config: VerificationEmailConfig) {
   return { code, url, text, html }
 }
 
+/** A header or address is malformed; sending it again never helps. */
+export class MailAddressError extends Error {
+  constructor(
+    readonly label: string,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'MailAddressError'
+  }
+}
+
 export function headerValue(value: string, label: string): string {
-  if (!value || /[\r\n]/.test(value)) throw new Error(`SMTP ${label} header is invalid`)
+  if (!value || /[\r\n]/.test(value))
+    throw new MailAddressError(label, `SMTP ${label} header is invalid`)
   return value
 }
 
@@ -147,7 +159,7 @@ export function mailbox(value: string, label: string): string {
   const angle = safe.match(/<\s*([^<>]+)\s*>$/)
   const address = (angle?.[1] ?? safe).trim()
   if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(address))
-    throw new Error(`SMTP ${label} mailbox is invalid`)
+    throw new MailAddressError(label, `SMTP ${label} mailbox is invalid`)
   return address
 }
 
@@ -259,9 +271,27 @@ async function readSmtpReply(
   }
 }
 
+/**
+ * The server answered with an unexpected reply code. Per RFC 5321 a 4xx reply is transient and a
+ * 5xx reply is permanent; `stage` tells a refused recipient from a refused message.
+ */
+export class SmtpReplyError extends Error {
+  constructor(
+    readonly code: number,
+    readonly stage: string,
+    text: string,
+  ) {
+    super(`SMTP ${stage} failed with status ${code}: ${text}`)
+    this.name = 'SmtpReplyError'
+  }
+
+  get permanent(): boolean {
+    return this.code >= 500
+  }
+}
+
 function assertReply(reply: SmtpReply, expected: readonly number[], stage: string): void {
-  if (!expected.includes(reply.code))
-    throw new Error(`SMTP ${stage} failed with status ${reply.code}: ${reply.text}`)
+  if (!expected.includes(reply.code)) throw new SmtpReplyError(reply.code, stage, reply.text)
 }
 
 /**
