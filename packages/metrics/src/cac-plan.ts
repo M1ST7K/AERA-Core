@@ -26,6 +26,8 @@ export type CacPlanComparison = {
 export type MatureCacPlan = {
   version: number
   period: Period
+  /** Workspace timezone used to build the business-period boundaries and display their dates. */
+  timezone: string
   matureAt: string
   currency: string
   thresholdPercent: number
