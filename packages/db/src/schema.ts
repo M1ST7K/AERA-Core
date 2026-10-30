@@ -125,6 +125,10 @@ export const workspaces = pgTable(
     industry: text('industry'),
     reportingPeriod: text('reporting_period'),
     reconciliationThresholdPercent: integer('reconciliation_threshold_percent'),
+    cacChannelPlans: jsonb('cac_channel_plans')
+      .$type<Record<string, number>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [
@@ -145,6 +149,7 @@ export const workspaces = pgTable(
       'workspaces_reconciliation_threshold_range',
       sql`${t.reconciliationThresholdPercent} is null or (${t.reconciliationThresholdPercent} >= 1 and ${t.reconciliationThresholdPercent} <= 100)`,
     ),
+    check('workspaces_cac_channel_plans_object', sql`jsonb_typeof(${t.cacChannelPlans}) = 'object'`),
   ],
 )
 
