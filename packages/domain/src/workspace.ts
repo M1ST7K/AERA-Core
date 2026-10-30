@@ -45,17 +45,8 @@ export type Workspace = {
   reportingPeriod?: WorkspaceReportingPeriod
   /** Cross-source reconciliation alert threshold, 1–100 %; absent means the default (20 %). */
   reconciliationThresholdPercent?: number
-}
-
-/**
- * Target acquisition cost for one deterministic attribution channel. Money is stored in the
- * workspace base currency in minor units, exactly like the calculated CAC rows.
- */
-export type CacChannelPlan = {
-  workspaceId: string
-  channelKey: string
-  targetMinor: number
-  updatedAt: string
+  /** CAC targets by deterministic attribution channel, in base-currency minor units. */
+  cacChannelPlans?: Readonly<Record<string, number>>
 }
 
 export const WORKSPACE_INDUSTRIES = [
