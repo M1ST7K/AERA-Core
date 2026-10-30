@@ -1,6 +1,7 @@
 import { and, eq, gt, isNull } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import { maxAccounts, maxLinkGrants } from './max-schema'
+import { users } from './schema'
 
 export type MaxLanguage = 'ru' | 'en'
 
@@ -148,6 +149,14 @@ export class DrizzleMaxStore implements MaxStore {
   }
 
   async getAccountByUserId(userId: string): Promise<MaxAccount | null> {
+    // A disabled identity can retain its workspace membership and MAX link for audit/history.
+    // Delivery must nevertheless stop immediately, including retries already queued before disable.
+    const [user] = await this.db
+      .select({ disabledAt: users.disabledAt })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)
+    if (!user || user.disabledAt) return null
     const [row] = await this.db
       .select()
       .from(maxAccounts)
