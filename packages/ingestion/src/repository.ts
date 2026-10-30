@@ -41,6 +41,7 @@ import {
   type PublicContent,
   type WorkspaceIndustry,
   type WorkspaceReportingPeriod,
+  type ClientRiskRules,
 } from '@aera/domain'
 import {
   emptyPlatformState,
@@ -187,6 +188,8 @@ export type WorkspaceSettingsPatch = {
   callFollowupHours?: number | null
   /** Normalized phone keys; an empty list clears them. */
   callFollowupExcludedPhones?: string[]
+  /** The full rule set; null restores the defaults. */
+  clientRiskRules?: ClientRiskRules | null
 }
 
 export type StoredConnectorCredential = {
@@ -548,6 +551,7 @@ export class MemoryTenantStore implements TenantStore {
           ...(patch.callFollowupExcludedPhones?.length
             ? { callFollowupExcludedPhones: [...patch.callFollowupExcludedPhones] }
             : {}),
+          ...(patch.clientRiskRules ? { clientRiskRules: { ...patch.clientRiskRules } } : {}),
         }
         if (patch.industry === null) delete d.workspace.industry
         if (patch.reportingPeriod === null) delete d.workspace.reportingPeriod
@@ -556,6 +560,7 @@ export class MemoryTenantStore implements TenantStore {
         if (patch.callFollowupHours === null) delete d.workspace.callFollowupHours
         if (patch.callFollowupExcludedPhones?.length === 0)
           delete d.workspace.callFollowupExcludedPhones
+        if (patch.clientRiskRules === null) delete d.workspace.clientRiskRules
         return clone(d.workspace)
       },
       getDashboardLayout: async (userId, dashboardId) => {

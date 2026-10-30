@@ -56,6 +56,26 @@ export type ExtraAlert = {
   compose: (freshKeys: ReadonlySet<string>) => string
 }
 
+type ExtraAlertsHook = NonNullable<SchedulerOptions['extraAlerts']>
+
+/** Runs several alert sources; a failing source is logged and the others are still sent. */
+export function combineAlerts(...hooks: ExtraAlertsHook[]): ExtraAlertsHook {
+  return async (input) => {
+    const all: ExtraAlert[] = []
+    for (const hook of hooks) {
+      try {
+        all.push(...(await hook(input)))
+      } catch (error) {
+        console.error(
+          '[telegram] extra alert failed:',
+          error instanceof Error ? error.message : 'unknown',
+        )
+      }
+    }
+    return all
+  }
+}
+
 /** Alert keys must not keep personal data (phone numbers) in the delivery state. */
 export function alertKeyHash(prefix: string, value: string): string {
   return `${prefix}:${createHash('sha256').update(value).digest('hex').slice(0, 16)}`

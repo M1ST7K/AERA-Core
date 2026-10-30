@@ -22,6 +22,7 @@ import {
   type SyncJob,
   type Workspace,
   type WorkspaceRole,
+  resolveClientRiskRules,
 } from '@aera/domain'
 import { isOAuthOnly, presetById } from '@aera/connector-presets'
 import { REST_CONNECTOR_KEY } from '@aera/connector-rest'
@@ -51,6 +52,7 @@ export function workspaceSummary(workspace: Workspace, role: WorkspaceRole): Wor
     reconciliationThresholdPercent: workspace.reconciliationThresholdPercent ?? null,
     callFollowupHours: workspace.callFollowupHours ?? null,
     callFollowupExcludedPhones: [...(workspace.callFollowupExcludedPhones ?? [])],
+    clientRiskRules: resolveClientRiskRules(workspace.clientRiskRules),
   }
 }
 

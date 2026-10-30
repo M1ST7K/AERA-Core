@@ -9,9 +9,12 @@ import type {
 } from '@aera/db'
 import {
   resolveWorkspaceFreeze,
+  workspaceRoleHasPermission,
   type BillingReader,
   type OnboardingReader,
+  type Workspace,
   type WorkspaceMembership,
+  type WorkspacePermission,
 } from '@aera/domain'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, isMaterialTrustedActionable, selectHomeKpis } from '@aera/semantic-layer'
@@ -266,6 +269,25 @@ type SweepOptions = {
   center: NotificationCenter
   billing: BillingReader
   onboarding: OnboardingReader
+  /**
+   * More signals of an active, unfrozen workspace (calls without a deal, clients at risk). Each is
+   * recorded once per member and key, for members whose role has the signal's permission.
+   */
+  extraSignals?: (input: {
+    repo: WorkspaceRepository
+    workspace: Workspace
+    lang: Lang
+    at: Date
+    isActiveMember: (userId: string) => Promise<boolean>
+  }) => Promise<ReadonlyArray<ExtraSignal>>
+}
+
+export type ExtraSignal = {
+  key: string
+  title: string
+  body: string
+  link: string
+  permission?: WorkspacePermission
 }
 
 /** One pass over all workspaces; a failing workspace is logged and the pass continues. */
@@ -320,6 +342,40 @@ export async function runNotificationSweep(options: SweepOptions, at: Date): Pro
         dedupKey: `signal:${insight.type}:${local.date}`,
         urgent: true,
       })
+    }
+
+    if (options.extraSignals) {
+      const active = new Set(members.map((member) => member.userId))
+      // A failing extra source must not stop the data-problem notice and the digest below.
+      const signals = await options
+        .extraSignals({
+          repo,
+          workspace,
+          lang,
+          at,
+          isActiveMember: async (userId) => active.has(userId),
+        })
+        .catch((error: unknown) => {
+          console.error(
+            '[notifications] extra signals failed:',
+            error instanceof Error ? error.message : 'unknown',
+          )
+          return []
+        })
+      for (const signal of signals)
+        for (const member of members) {
+          if (signal.permission && !workspaceRoleHasPermission(member.role, signal.permission))
+            continue
+          await options.center.notify({
+            kind: 'signal',
+            title: signal.title,
+            body: signal.body,
+            link: signal.link,
+            dedupKey: signal.key,
+            userId: member.userId,
+            workspaceId,
+          })
+        }
     }
 
     const issues = (await repo.listDataQualityIssues()).filter(

@@ -73,6 +73,17 @@ export type WorkspaceSummaryDto = {
   callFollowupHours: number | null
   /** Own and service numbers excluded from «calls without a deal», normalized. */
   callFollowupExcludedPhones: string[]
+  /** Client state and churn-risk rules in effect (defaults when not set). A null rule is off. */
+  clientRiskRules: {
+    onboardingDays: number
+    renewalDays: number
+    declinePercent: number | null
+    silenceDays: number | null
+    overdueDays: number | null
+    breachedTickets: number | null
+    npsAtMost: number | null
+    healthBelow: number | null
+  }
 }
 
 export type UserDto = { id: string; email: string | null; displayName: string }
@@ -160,6 +171,8 @@ export type UpdateWorkspaceDto = {
   callFollowupHours?: number | null
   /** Up to 50 phone numbers in any common format; an empty list clears them. */
   callFollowupExcludedPhones?: string[]
+  /** Changed rules only, merged over the current ones; null restores all defaults. */
+  clientRiskRules?: Partial<WorkspaceSummaryDto['clientRiskRules']> | null
 }
 
 export type MetricDto = {

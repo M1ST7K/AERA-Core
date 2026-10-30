@@ -127,6 +127,7 @@ export const workspaces = pgTable(
     reconciliationThresholdPercent: integer('reconciliation_threshold_percent'),
     callFollowupHours: integer('call_followup_hours'),
     callFollowupExcludedPhones: jsonb('call_followup_excluded_phones').$type<string[]>(),
+    clientRiskRules: jsonb('client_risk_rules').$type<Record<string, number | null>>(),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [

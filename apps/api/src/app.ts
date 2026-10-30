@@ -48,6 +48,9 @@ import {
   type Workspace,
   type WorkspacePermission,
   type WorkspaceRole,
+  parseClientRiskRules,
+  resolveClientRiskRules,
+  type ClientRiskRules,
 } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
@@ -878,6 +881,18 @@ export function createApp(options: ApiOptions) {
         })
       excludedPhones = [...new Set(keys as string[])]
     }
+    const rulesRaw = body['clientRiskRules']
+    let clientRiskRules: ClientRiskRules | null | undefined
+    if (rulesRaw === null) clientRiskRules = null
+    else if (rulesRaw !== undefined) {
+      const current = await repo.getWorkspace()
+      const parsed = parseClientRiskRules(rulesRaw, resolveClientRiskRules(current.clientRiskRules))
+      if ('field' in parsed)
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          [`clientRiskRules.${parsed.field}`]: 'INVALID',
+        })
+      clientRiskRules = parsed.rules
+    }
     const updated = await repo.updateWorkspace({
       ...(name !== undefined ? { name } : {}),
       ...(expected !== undefined ? { expectedBusinessSources: expected as number } : {}),
@@ -886,6 +901,7 @@ export function createApp(options: ApiOptions) {
       ...thresholdPatch,
       ...(followupHours !== undefined ? { callFollowupHours: followupHours as number | null } : {}),
       ...(excludedPhones !== undefined ? { callFollowupExcludedPhones: excludedPhones } : {}),
+      ...(clientRiskRules !== undefined ? { clientRiskRules } : {}),
     })
     await repo.appendAudit({
       id: randomUUID(),

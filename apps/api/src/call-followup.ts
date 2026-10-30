@@ -18,6 +18,7 @@ import {
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Hono } from 'hono'
 import { bearer, HttpError, type Env } from './http'
+import type { ExtraSignal } from './notifications'
 import { alertKeyHash, type ExtraAlert } from './telegram-notifications'
 import { composeCallsWithoutDealAlert, type Lang } from './telegram-text'
 
@@ -189,5 +190,38 @@ export function callFollowupTelegramAlerts(crm: CrmStore, now: () => Date = () =
           ),
       },
     ]
+  }
+}
+
+const SIGNAL_TEXT = {
+  ru: {
+    title: (count: number) => `Звонок есть, сделки нет: ${count}`,
+    line: (item: CallWithoutDeal) => `${item.masked}, звонков ${item.calls}`,
+  },
+  en: {
+    title: (count: number) => `Calls without a deal: ${count}`,
+    line: (item: CallWithoutDeal) => `${item.masked}, ${item.calls} calls`,
+  },
+} as const
+
+/**
+ * The cabinet signal: one per number, with a masked number, since it may be pushed to a browser.
+ */
+export function callFollowupSignals(crm: CrmStore) {
+  return async (input: {
+    repo: WorkspaceRepository
+    workspace: Workspace
+    lang: Lang
+    at: Date
+  }): Promise<ExtraSignal[]> => {
+    const { items } = await loadCallsWithoutDeal(input.repo, crm, input.workspace, input.at)
+    const t = SIGNAL_TEXT[input.lang]
+    return items.map((item) => ({
+      key: alertKeyHash('call', item.phoneKey),
+      title: t.title(1),
+      body: t.line(item),
+      link: '/sales',
+      permission: 'sales.read' as const,
+    }))
   }
 }

@@ -1,4 +1,5 @@
 import type { WorkspaceRole } from './authorization'
+import type { ClientRiskRules } from './client-risk'
 import type { ConnectionCategory, ConnectorCapabilities } from './capabilities'
 
 export type WorkspaceStatus = 'active' | 'suspended' | 'deleted'
@@ -49,6 +50,8 @@ export type Workspace = {
   callFollowupHours?: number
   /** Own and service numbers never reported as calls without a deal (normalized keys). */
   callFollowupExcludedPhones?: string[]
+  /** Client state and churn-risk rules (client-risk.ts); absent = the defaults. */
+  clientRiskRules?: ClientRiskRules
 }
 
 export const WORKSPACE_INDUSTRIES = [

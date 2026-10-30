@@ -22,6 +22,7 @@ import {
   isWorkspaceIndustry,
   isWorkspaceReportingPeriod,
   parseAnalyticsViewState,
+  resolveClientRiskRules,
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
@@ -454,6 +455,8 @@ export class DrizzleTenantStore implements TenantStore {
           set.callFollowupExcludedPhones = patch.callFollowupExcludedPhones.length
             ? [...patch.callFollowupExcludedPhones]
             : null
+        if (patch.clientRiskRules !== undefined)
+          set.clientRiskRules = patch.clientRiskRules ? { ...patch.clientRiskRules } : null
         if (Object.keys(set).length === 0) return repo.getWorkspace()
         const [row] = await db
           .update(s.workspaces)
@@ -1302,6 +1305,7 @@ function workspaceRow(workspace: Workspace): typeof s.workspaces.$inferInsert {
     callFollowupExcludedPhones: workspace.callFollowupExcludedPhones?.length
       ? [...workspace.callFollowupExcludedPhones]
       : null,
+    clientRiskRules: workspace.clientRiskRules ? { ...workspace.clientRiskRules } : null,
   }
 }
 
@@ -1332,6 +1336,9 @@ function toWorkspace(row: typeof s.workspaces.$inferSelect): Workspace {
     ...optional('callFollowupHours', row.callFollowupHours),
     ...(Array.isArray(row.callFollowupExcludedPhones) && row.callFollowupExcludedPhones.length
       ? { callFollowupExcludedPhones: row.callFollowupExcludedPhones.map(String) }
+      : {}),
+    ...(row.clientRiskRules
+      ? { clientRiskRules: resolveClientRiskRules(row.clientRiskRules) }
       : {}),
   }
 }

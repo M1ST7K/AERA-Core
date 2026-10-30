@@ -84,7 +84,16 @@ import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
-import { callFollowupTelegramAlerts, registerCallFollowupRoutes } from './call-followup'
+import {
+  callFollowupSignals,
+  callFollowupTelegramAlerts,
+  registerCallFollowupRoutes,
+} from './call-followup'
+import {
+  clientRiskTelegramAlerts,
+  registerClientRiskRoutes,
+  runClientRiskActions,
+} from './client-risk'
 import { registerRecordAccessRoutes } from './record-access'
 import { registerServiceDeskRoutes } from './service-desk'
 import { applyAcceptedQuoteToDeal } from './quote-deal'
@@ -122,7 +131,7 @@ import { createSalesMail } from './sales-mail'
 import { registerPaymentReminderRoutes, type ReminderMail } from './payment-reminders'
 import { registerTelegramExperience } from './telegram-experience'
 import { registerTwoFactorRoutes, TwoFactorService } from './two-factor'
-import { startTelegramNotificationScheduler } from './telegram-notifications'
+import { combineAlerts, startTelegramNotificationScheduler } from './telegram-notifications'
 import {
   createReportSweep,
   registerReportSubscriptionRoutes,
@@ -375,6 +384,14 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     commerce: commerceBook,
     now,
     crm: commerceCrm(crm, nativeRecords, now),
+  })
+  registerClientRiskRoutes(app, {
+    auth,
+    store,
+    commerce: commerceBook,
+    crm,
+    desk: serviceDesk,
+    now,
   })
   registerPaymentReminderRoutes(app, {
     auth,
@@ -674,12 +691,24 @@ export async function bootstrapProductionApi(
           now,
         })
       : undefined
+  const commerceBook = new DrizzleCommerceBookStore(pg.db)
+  const followupSignals = callFollowupSignals(crm)
   const stopAppNotifications = startAppNotificationScheduler({
     tenantStore: runtime.store,
     center: notifications,
     billing: billingReader,
     onboarding: onboardingReader,
     now,
+    extraSignals: async (input) => [
+      ...(await followupSignals(input)),
+      ...(await runClientRiskActions(
+        { commerce: commerceBook, crm, desk: serviceDesk, isActiveMember: input.isActiveMember },
+        input.repo,
+        input.workspace,
+        input.lang,
+        input.at,
+      )),
+    ],
   })
   const billingStore = new DrizzleBillingStore(pg.db)
   const lifecycle = new DrizzleBillingLifecycleStore(pg.db)
@@ -731,13 +760,20 @@ export async function bootstrapProductionApi(
     now,
     ...(historicalBilling ? { billing: historicalBilling } : {}),
   })
-  const commerceBook = new DrizzleCommerceBookStore(pg.db)
   registerCommerceBookRoutes(app, {
     auth,
     store: runtime.store,
     commerce: commerceBook,
     now,
     crm: commerceCrm(crm, nativeRecords, now),
+  })
+  registerClientRiskRoutes(app, {
+    auth,
+    store: runtime.store,
+    commerce: commerceBook,
+    crm,
+    desk: serviceDesk,
+    now,
   })
   registerPaymentReminderRoutes(app, {
     auth,
@@ -810,7 +846,10 @@ export async function bootstrapProductionApi(
       config: options.telegram,
       now,
       isFrozen,
-      extraAlerts: callFollowupTelegramAlerts(crm, now),
+      extraAlerts: combineAlerts(
+        callFollowupTelegramAlerts(crm, now),
+        clientRiskTelegramAlerts({ commerce: commerceBook, crm, desk: serviceDesk }, now),
+      ),
     })
   }
 
