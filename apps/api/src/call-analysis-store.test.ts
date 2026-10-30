@@ -122,6 +122,30 @@ describe('recordings from telephony', () => {
     expect(stats.leadClasses.hot).toBe(1)
   })
 
+  it('names and types the file by the address it was finally served from', async () => {
+    await queue({ recordingUrl: 'https://pbx.example/download?id=7' })
+    await drain(async () => ({
+      status: 200,
+      contentType: 'application/octet-stream',
+      bytes: new Uint8Array([1]),
+      url: new URL('https://cdn.example/calls/7.mp3'),
+    }))
+    expect((await store.list('ws_calls'))[0]).toMatchObject({
+      state: 'succeeded',
+      mime_type: 'audio/mpeg',
+      file_name: '7.mp3',
+    })
+
+    // A name that is not UTF-8 (a Windows-1251 PBX) is kept as sent instead of failing the job.
+    await pg.db.execute(sql`delete from call_analysis_jobs`)
+    await queue({ externalCallId: 'cp1251', recordingUrl: 'https://pbx.example/%C0%E1.mp3' })
+    await drain(audio)
+    expect((await store.list('ws_calls'))[0]).toMatchObject({
+      state: 'succeeded',
+      file_name: '%C0%E1.mp3',
+    })
+  })
+
   it('rejects unsafe or malformed input before it is stored', async () => {
     expect(await queue({ recordingUrl: 'javascript:alert(1)' })).toBe('invalid')
     expect(await queue({ recordingUrl: 'not a url' })).toBe('invalid')

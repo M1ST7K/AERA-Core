@@ -200,7 +200,8 @@ export async function loadClientRisk(
     if (!ids.length) continue
     for (const record of await deps.crm.getRecords(workspace.id, type, ids)) {
       const input = inputs.get(refKey({ type, id: record.id }))
-      if (!input) continue
+      // A deleted contact or company keeps its commerce history but lends it no name or owner.
+      if (!input || record.deletedAt) continue
       input.name = nameOf(record)
       input.ownerId = record.ownerUserId
     }
@@ -372,21 +373,37 @@ export function clientRiskTelegramAlerts(deps: ClientRiskDeps, now: () => Date =
   }
 }
 
+/** Telegram's limit is 4096 characters; the raw HTML is longer than what it counts. */
+const ALERT_MAX = 3900
+const REASONS_MAX = 280
+
 export function composeClientRiskAlert(
   workspaceName: string,
   items: readonly ClientAssessment[],
   lang: Lang = 'ru',
 ): string {
-  const shown = items.slice(0, 10)
-  const more = items.length - shown.length
   const privateName = lang === 'en' ? 'Private client' : 'Клиент — физлицо'
-  const lines = shown.map((item) => {
+  const head =
+    lang === 'en'
+      ? `<b>⚠️ Clients at risk of churn · ${escapeHtml(workspaceName)}</b>\n\n`
+      : `<b>⚠️ Клиенты в риске оттока · ${escapeHtml(workspaceName)}</b>\n\n`
+  const foot =
+    lang === 'en'
+      ? '\n\nA task to contact each client is in AERA.'
+      : '\n\nЗадача связаться с каждым клиентом уже в AERA.'
+  const tail = (more: number) =>
+    more > 0 ? (lang === 'en' ? `\n…and ${more} more` : `\n…и ещё ${more}`) : ''
+  // One client's many overdue invoices must not push the message past Telegram's limit: each
+  // client's reasons are cut short, and clients that no longer fit are counted instead.
+  const lines: string[] = []
+  for (const item of items.slice(0, 10)) {
     const name = item.ref.type === 'company' ? (item.name ?? '—') : privateName
-    const why = item.reasons.map((reason) => clientRiskReasonText(reason, lang)).join('; ')
-    return `• <b>${escapeHtml(name)}</b>: ${escapeHtml(why)}`
-  })
-  const tail = more > 0 ? (lang === 'en' ? `\n…and ${more} more` : `\n…и ещё ${more}`) : ''
-  if (lang === 'en')
-    return `<b>⚠️ Clients at risk of churn · ${escapeHtml(workspaceName)}</b>\n\n${lines.join('\n')}${tail}\n\nA task to contact each client is in AERA.`
-  return `<b>⚠️ Клиенты в риске оттока · ${escapeHtml(workspaceName)}</b>\n\n${lines.join('\n')}${tail}\n\nЗадача связаться с каждым клиентом уже в AERA.`
+    const reasons = item.reasons.map((reason) => clientRiskReasonText(reason, lang)).join('; ')
+    const why = reasons.length > REASONS_MAX ? `${reasons.slice(0, REASONS_MAX - 1)}…` : reasons
+    const line = `• <b>${escapeHtml(name)}</b>: ${escapeHtml(why)}`
+    const size = [...lines, line].join('\n').length + tail(items.length - lines.length - 1).length
+    if (head.length + size + foot.length > ALERT_MAX) break
+    lines.push(line)
+  }
+  return `${head}${lines.join('\n')}${tail(items.length - lines.length)}${foot}`
 }
