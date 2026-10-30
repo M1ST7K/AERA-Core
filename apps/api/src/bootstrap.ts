@@ -137,6 +137,7 @@ import {
   aiQuotaSignals,
   aiQuotaTelegramAlerts,
   aiUnitPricesFromEnv,
+  operatorUserIdsFromEnv,
   registerAiUsageRoutes,
 } from './ai-spend'
 import { combineAlerts, startTelegramNotificationScheduler } from './telegram-notifications'
@@ -772,6 +773,7 @@ export async function bootstrapProductionApi(
     aiRequests,
     spend: aiSpend,
     prices: aiUnitPricesFromEnv(process.env),
+    operators: operatorUserIdsFromEnv(process.env),
     now,
   })
   registerBillingRoutes(app, {

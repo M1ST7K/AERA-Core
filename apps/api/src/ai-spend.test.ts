@@ -12,6 +12,7 @@ import {
   aiQuotaSignals,
   aiQuotaTelegramAlerts,
   aiUnitPricesFromEnv,
+  operatorUserIdsFromEnv,
   registerAiUsageRoutes,
 } from './ai-spend'
 import {
@@ -104,6 +105,16 @@ describe('AI spend ledger', () => {
     expect(() => aiUnitPricesFromEnv({ AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS: 'abc' })).toThrow(
       'AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS',
     )
+  })
+})
+
+describe('operators', () => {
+  it('reads operator user ids from the environment', () => {
+    expect([...operatorUserIdsFromEnv({ AERA_OPERATOR_USER_IDS: ' u1, ,u2 ' })]).toEqual([
+      'u1',
+      'u2',
+    ])
+    expect(operatorUserIdsFromEnv({}).size).toBe(0)
   })
 })
 
@@ -234,7 +245,7 @@ describe('AI quota warning', () => {
 
 describe('GET /ai-usage', () => {
   const earlier = new Date(NOW.getTime() - 3_600_000).toISOString()
-  function app(role: 'owner' | 'member') {
+  function app(role: 'owner' | 'member', userId = 'user_ai') {
     const hono = new Hono<Env>()
     hono.onError((error, c) =>
       error instanceof HttpError
@@ -242,13 +253,15 @@ describe('GET /ai-usage', () => {
         : c.json({ code: 'INTERNAL' }, 500),
     )
     registerAiUsageRoutes(hono, {
-      auth: { resolveAccess: async () => ({ userId: 'user_ai' }) } as never,
+      auth: { resolveAccess: async () => ({ userId }) } as never,
       store: {
         listMemberships: async () => [{ workspaceId: 'ws_ai', role, status: 'active' }],
+        listWorkspaceIds: async () => ['ws_ai', 'ws_quiet'],
         forWorkspace: async () => ({
-          getWorkspace: async () => ({ id: 'ws_ai', status: 'active' }),
+          getWorkspace: async () => ({ id: 'ws_ai', name: 'Ромашка', status: 'active' }),
         }),
       } as never,
+      operators: new Set(['operator_1']),
       aiRequests: meter(500, 450).quota,
       spend,
       prices: aiUnitPricesFromEnv({
@@ -261,7 +274,7 @@ describe('GET /ai-usage', () => {
     return hono
   }
 
-  it('shows the plan manager requests, warning and what the model work cost', async () => {
+  it('shows the plan manager requests, warning and volumes, and the operator what they cost', async () => {
     await spend.record({
       id: 'call_transcription:x',
       workspaceId: 'ws_ai',
@@ -288,13 +301,25 @@ describe('GET /ai-usage', () => {
     expect(body).toMatchObject({
       requests: { used: 450, limit: 500, remaining: 50 },
       warning: 'near',
-      spend: {
-        pricesConfigured: true,
-        totalCostMinor: 370,
-        callAnalysis: { calls: 1, averageCostMinor: 370 },
-      },
+      spend: { callAnalysis: { calls: 1 } },
     })
+    // The platform's purchase price is not the customer's business.
+    expect(JSON.stringify(body)).not.toMatch(/cost|price/i)
     expect(JSON.stringify(body)).not.toMatch(/gigachat|whisper|cloud\.ru/i)
+
+    expect((await app('owner').request('/operator/ai-spend')).status).toBe(404)
+    const operator = await app('member', 'operator_1').request('/operator/ai-spend?days=7')
+    expect(operator.status).toBe(200)
+    expect(await operator.json()).toMatchObject({
+      pricesConfigured: true,
+      workspaces: [
+        {
+          workspaceId: 'ws_ai',
+          name: 'Ромашка',
+          spend: { totalCostMinor: 370, callAnalysis: { calls: 1, averageCostMinor: 370 } },
+        },
+      ],
+    })
   })
 
   it('is closed to members without the plan permission and checks the window', async () => {
