@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { NoticeCopyChannel, NoticeDeliveryStatus } from '@aera/domain'
-import { and, asc, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm'
 import {
   notificationDeliveries,
   userNotificationSettings,
@@ -51,6 +51,7 @@ export type NotificationDelivery = {
   attempts: number
   code: string | null
   providerMessageId: string | null
+  /** Retry due time while retrying; lease expiry while sending. */
   nextAttemptAt: string | null
   updatedAt: string
 }
@@ -96,6 +97,15 @@ export interface NotificationStore {
     leaseUntil: string,
     limit: number,
   ): Promise<Array<{ delivery: NotificationDelivery; notification: AppNotification }>>
+  /** Persist the irreversible boundary immediately before the adapter can send the retry. */
+  markDeliverySending(
+    notificationId: string,
+    workspaceId: string,
+    channel: NoticeCopyChannel,
+    at: string,
+  ): Promise<boolean>
+  /** Sending leases that expired have an unknown outcome and must never be retried blindly. */
+  abandonUnknownDeliveries(at: string): Promise<number>
   listDeliveries(
     userId: string,
     notificationIds: readonly string[],
@@ -339,6 +349,47 @@ export class DrizzleNotificationStore implements NotificationStore {
     }))
   }
 
+  async markDeliverySending(
+    notificationId: string,
+    workspaceId: string,
+    channel: NoticeCopyChannel,
+    at: string,
+  ) {
+    const rows = await this.db
+      .update(notificationDeliveries)
+      .set({ status: 'sending', updatedAt: at })
+      .where(
+        and(
+          eq(notificationDeliveries.notificationId, notificationId),
+          eq(notificationDeliveries.workspaceId, workspaceId),
+          eq(notificationDeliveries.channel, channel),
+          eq(notificationDeliveries.status, 'retrying'),
+        ),
+      )
+      .returning({ notificationId: notificationDeliveries.notificationId })
+    return rows.length > 0
+  }
+
+  async abandonUnknownDeliveries(at: string) {
+    const rows = await this.db
+      .update(notificationDeliveries)
+      .set({
+        status: 'unknown',
+        code: 'DELIVERY_OUTCOME_UNKNOWN',
+        providerMessageId: null,
+        nextAttemptAt: null,
+        updatedAt: at,
+      })
+      .where(
+        and(
+          eq(notificationDeliveries.status, 'sending'),
+          lte(notificationDeliveries.nextAttemptAt, at),
+        ),
+      )
+      .returning({ notificationId: notificationDeliveries.notificationId })
+    return rows.length
+  }
+
   async listDeliveries(userId: string, notificationIds: readonly string[]) {
     if (!notificationIds.length) return []
     const found = await this.db
@@ -450,6 +501,39 @@ export class MemoryNotificationStore implements NotificationStore {
         delivery.nextAttemptAt = leaseUntil
         return [{ delivery: { ...delivery }, notification: { ...notification } }]
       })
+  }
+
+  async markDeliverySending(
+    notificationId: string,
+    workspaceId: string,
+    channel: NoticeCopyChannel,
+    at: string,
+  ) {
+    const delivery = this.deliveries.get(`${notificationId}:${channel}`)
+    if (!delivery || delivery.workspaceId !== workspaceId || delivery.status !== 'retrying')
+      return false
+    delivery.status = 'sending'
+    delivery.updatedAt = at
+    return true
+  }
+
+  async abandonUnknownDeliveries(at: string) {
+    let changed = 0
+    for (const delivery of this.deliveries.values()) {
+      if (
+        delivery.status !== 'sending' ||
+        delivery.nextAttemptAt === null ||
+        delivery.nextAttemptAt > at
+      )
+        continue
+      delivery.status = 'unknown'
+      delivery.code = 'DELIVERY_OUTCOME_UNKNOWN'
+      delivery.providerMessageId = null
+      delivery.nextAttemptAt = null
+      delivery.updatedAt = at
+      changed += 1
+    }
+    return changed
   }
 
   async listDeliveries(userId: string, notificationIds: readonly string[]) {
