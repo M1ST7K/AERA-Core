@@ -146,6 +146,11 @@ function privacyAwareFieldMaps(
   }
 }
 
+const BITRIX_PHONE_SELECT: Record<string, readonly string[]> = {
+  leads: ['ID', 'DATE_CREATE', 'DATE_MODIFY', 'STATUS_ID', 'CONTACT_ID', 'PHONE'],
+  contacts: ['ID', 'DATE_CREATE', 'DATE_MODIFY', 'NAME', 'PHONE'],
+}
+
 /** Builds and validates the REST configuration, mapping and vault secrets of an API preset. */
 export function compilePreset(preset: Preset, raw: unknown): CompiledApiPreset {
   if (preset.method !== 'api') throw new PresetError({ preset: 'NOT_AN_API_PRESET' })
@@ -153,7 +158,26 @@ export function compilePreset(preset: Preset, raw: unknown): CompiledApiPreset {
   const template = preset.build(values as FieldValues)
   const { fieldMaps: builtMaps, statusMaps: rawStatus, ...connection } = template
   const rawMaps = privacyAwareFieldMaps(preset.id, builtMaps)
-  const config = parseRestConfig({ ...connection, template: preset.id })
+  const configuredConnection =
+    preset.id === 'bitrix24'
+      ? {
+          ...connection,
+          resources: connection.resources.map((resource) => {
+            const selected = BITRIX_PHONE_SELECT[resource.key]
+            if (!selected) return resource
+            return {
+              ...resource,
+              query: {
+                ...(resource.query ?? {}),
+                ...Object.fromEntries(
+                  selected.map((field, index) => [`select[${index}]`, field]),
+                ),
+              },
+            }
+          }),
+        }
+      : connection
+  const config = parseRestConfig({ ...configuredConnection, template: preset.id })
   if (!config.ok) throw new PresetError(prefixed('config', config.errors))
   const parsedSecrets = parseRestSecrets(config.value.auth, secrets)
   if (!parsedSecrets.ok) throw new PresetError(secretErrors(preset, parsedSecrets.errors))

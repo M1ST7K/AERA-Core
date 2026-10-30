@@ -19,6 +19,12 @@ import { AMOCRM_CONNECTOR_KEY, parseAmoConfig, type AmoConfig } from './config'
 import { createAmoClient, fetchTransport, type AmoClient, type AmoTransport } from './transport'
 
 export const AMOCRM_CONNECTOR_VERSION = '1.0.0'
+/**
+ * Bump when the minimized contact payload changes in a way that must re-normalize contacts whose
+ * amoCRM `updated_at` did not move. The revision is part of providerVersion, so the next full
+ * reconcile bypasses the old raw-envelope dedupe exactly once and backfills `phone_hash`.
+ */
+export const AMO_CONTACT_NORMALIZATION_REVISION = 'phone-hash-v1'
 
 /** amoCRM API maximum page size. */
 export const AMO_MAX_PAGE_SIZE = 250
@@ -152,7 +158,9 @@ function toEvent(
       providerEntityId: id,
       eventType,
       occurredAt: isoOf(createdAt),
-      providerVersion: String(updatedAt),
+      // Legacy contacts were keyed only by updated_at. Including this stable revision forces one
+      // full-reconcile backfill after adding phone_hash, then dedupes normally on later scans.
+      providerVersion: `${AMO_CONTACT_NORMALIZATION_REVISION}:${updatedAt}:${phoneHash ?? '-'}`,
       payload: {
         id,
         created_at: createdAt,
