@@ -1,5 +1,5 @@
-import type { JsonResponse } from '@aera/connector-rest'
-import type { CanonicalRecord, Connection, SyncJob } from '@aera/domain'
+import type { RestTransport } from '@aera/connector-rest'
+import { defineCapabilities, type CanonicalRecord, type Connection, type SyncJob } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { describe, expect, it } from 'vitest'
 import { createFunnelEnrichmentHook } from './funnel-enrichment'
@@ -14,22 +14,15 @@ const connection = (marker?: string): Connection => ({
   displayName: 'Bitrix24',
   accountDescriptor: 'example.bitrix24.ru',
   category: 'crm',
-  capabilities: {
+  capabilities: defineCapabilities({
     leads: true,
     opportunities: true,
-    payments: false,
-    bookings: false,
-    orders: false,
-    webSessions: false,
-    adSpend: false,
-    verifiedRevenue: false,
     expectedValue: true,
     customStatuses: true,
     historicalSync: true,
     incrementalSync: true,
-    webhooks: false,
     polling: true,
-  },
+  }),
   health: { status: 'healthy', errorCount: 0 },
   createdAt: '2026-01-01T00:00:00.000Z',
   config: {
@@ -80,30 +73,13 @@ const record = (): CanonicalRecord => ({
 
 function job(): SyncJob {
   return {
-    id: 'job',
-    workspaceId: 'ws',
-    connectionId: 'conn-bitrix',
-    kind: 'incremental',
-    state: 'succeeded',
-    cursor: null,
-    retryCount: 0,
-    recordsFetched: 1,
-    recordsNormalized: 1,
-    duplicates: 0,
-    warnings: [],
-    errorCode: null,
-    createdAt: '2026-10-30T10:00:00.000Z',
     startedAt: '2026-10-30T10:00:01.000Z',
     finishedAt: '2026-10-30T10:00:02.000Z',
-    nextRetryAt: null,
-    leaseExpiresAt: null,
-    leaseOwner: null,
-    durationMs: 1000,
-  }
+  } as SyncJob
 }
 
-function providerTransport(calls: string[]) {
-  return async (request: { url: URL }): Promise<JsonResponse> => {
+function providerTransport(calls: string[]): RestTransport {
+  return async (request) => {
     calls.push(request.url.pathname)
     if (request.url.pathname.endsWith('/crm.category.list.json'))
       return {
@@ -229,7 +205,8 @@ describe('Bitrix24 post-sync funnel enrichment', () => {
       kind: 'incremental',
       job: job(),
     })
-    expect(calls).toEqual([])
+    expect(calls.some((path) => path.endsWith('/crm.stagehistory.list.json'))).toBe(false)
+    expect(calls.some((path) => path.endsWith('/crm.category.list.json'))).toBe(true)
   })
 
   it('is fail-soft when optional metadata endpoints are unavailable', async () => {
