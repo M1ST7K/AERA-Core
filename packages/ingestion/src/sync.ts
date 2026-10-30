@@ -346,7 +346,10 @@ async function executeLeasedSync(
 
   let cursor = kind === 'reconciliation' ? null : job.cursor
   let pages = 0
-  const unavailable = new Map<string, CanonicalType>()
+  const unavailable = new Map<
+    string,
+    { canonicalType: CanonicalType; reason: 'switched_off' | 'access_denied' }
+  >()
   try {
     if (kind === 'initial') cursor = (await connector.startInitialSync(ctx)).cursor
     while (pages < maxPages) {
@@ -362,7 +365,10 @@ async function executeLeasedSync(
       for (const warning of batch.warnings ?? [])
         if (!job.warnings.includes(warning)) job.warnings.push(warning)
       for (const item of batch.unavailable ?? [])
-        unavailable.set(item.providerEntityType, item.canonicalType)
+        unavailable.set(item.providerEntityType, {
+          canonicalType: item.canonicalType,
+          reason: item.reason ?? 'switched_off',
+        })
       const pageStats = await ingestEvents(
         { repo, connection, connector, now, newId: deps.newId },
         batch.events,
@@ -387,8 +393,9 @@ async function executeLeasedSync(
     await repo.clearDataQualityIssues(
       (i) => i.connectionId === connectionId && i.section === 'connection_health',
     )
-    // Re-raised by every successful pass while the account keeps the resource switched off.
-    for (const [resource, canonicalType] of unavailable)
+    // Re-raised by every successful pass while the account keeps the resource switched off or
+    // the connected user still lacks read rights on it.
+    for (const [resource, { canonicalType, reason }] of unavailable)
       await repo.upsertDataQualityIssue(
         {
           section: 'connection_health',
@@ -396,13 +403,19 @@ async function executeLeasedSync(
           severity: 'medium',
           connectionId,
           affectedMetrics: UNAVAILABLE_METRICS[canonicalType] ?? [],
-          messageKey: 'dq.connection.RESOURCE_UNAVAILABLE',
+          messageKey:
+            reason === 'access_denied'
+              ? 'dq.connection.RESOURCE_ACCESS_DENIED'
+              : 'dq.connection.RESOURCE_UNAVAILABLE',
           messageParams: {
             connection: connection.displayName,
             resource,
             capability: CAPABILITY_FOR_TYPE[canonicalType],
           },
-          recommendedActionKey: 'dq.action.checkSourceSettings',
+          recommendedActionKey:
+            reason === 'access_denied'
+              ? 'dq.action.grantReadAccess'
+              : 'dq.action.checkSourceSettings',
         },
         now().toISOString(),
       )

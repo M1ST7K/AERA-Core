@@ -89,4 +89,50 @@ describe.each(STORES)('a resource switched off in the account: %s', (_, makeStor
       await close()
     }
   }, 60_000)
+
+  it('a resource refused for missing read rights says so and is unknown, not zero', async () => {
+    const { store, close } = await makeStore()
+    try {
+      const runtime = new IntegrationRuntime({ store, now: () => NOW })
+      await provisionDemoWorkspace(runtime, { now: NOW })
+      const repo = await store.forWorkspace(DEMO_WORKSPACE_ID)
+      const base = runtime.connectorFor((await repo.getConnection(CRM))!)
+      runtime.bindConnector(CRM, {
+        ...base,
+        runIncrementalSync: async () => ({
+          events: [],
+          nextCursor: 'c',
+          hasMore: false,
+          warnings: ['RESOURCE_ACCESS_DENIED'],
+          unavailable: [
+            { providerEntityType: 'leads', canonicalType: 'lead', reason: 'access_denied' },
+          ],
+        }),
+      })
+      await enqueueSyncJob(repo, {
+        id: 'job-denied',
+        connectionId: CRM,
+        kind: 'incremental',
+        at: NOW.toISOString(),
+      })
+      await runDueSyncJobs(runtime, repo, { limit: 10, now: () => NOW, workerId: 'w1' })
+      const job = await repo.getSyncJob('job-denied')
+      expect(job?.state).toBe('succeeded')
+      expect(job?.warnings).toContain('RESOURCE_ACCESS_DENIED')
+      const issues = (await repo.listDataQualityIssues()).filter(
+        (i) => i.code === 'RESOURCE_UNAVAILABLE',
+      )
+      expect(issues).toHaveLength(1)
+      expect(issues[0]).toMatchObject({
+        messageKey: 'dq.connection.RESOURCE_ACCESS_DENIED',
+        recommendedActionKey: 'dq.action.grantReadAccess',
+        affectedMetrics: ['leads', 'qualified_leads'],
+      })
+      const metric = (await analyzeWorkspace(repo, { ...defaultPeriods(NOW, 30), now: NOW }))
+        .current.metrics.leads
+      expect(metric.value).toBeNull()
+    } finally {
+      await close()
+    }
+  }, 60_000)
 })

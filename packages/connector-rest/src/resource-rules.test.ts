@@ -28,6 +28,10 @@ describe('resource status format and availability rules', () => {
     const plain = config({})
     expect(plain.ok && plain.value.resources[0]).not.toHaveProperty('statusFormat')
     expect(plain.ok && plain.value.resources[0]).not.toHaveProperty('availability')
+    const skippable = config({ availability: { ...availability, onDenied: 'skip' } })
+    expect(skippable.ok && skippable.value.resources[0]?.availability?.onDenied).toBe('skip')
+    const strict = config({ availability })
+    expect(strict.ok && strict.value.resources[0]?.availability).not.toHaveProperty('onDenied')
   })
 
   it('rejects anything else', () => {
@@ -40,6 +44,8 @@ describe('resource status format and availability rules', () => {
       { ...availability, available: [] },
       { ...availability, unavailable: ['1'] },
       { ...availability, available: [1] },
+      { ...availability, onDenied: 'ignore' },
+      { ...availability, onDenied: true },
       'yes',
     ])
       expect(config({ availability: bad }).ok, JSON.stringify(bad)).toBe(false)

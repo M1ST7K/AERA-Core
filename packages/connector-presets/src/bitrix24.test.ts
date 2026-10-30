@@ -1,8 +1,11 @@
 import {
   createRestConnector,
+  DEFAULT_EGRESS_POLICY,
+  DraftError,
   RestHttpError,
   restCapabilities,
   validateMapping,
+  validateRestDraft,
   type JsonResponse,
   type SafeRequest,
 } from '@aera/connector-rest'
@@ -76,9 +79,8 @@ const list = (records: unknown[]) => json(200, { result: records, total: records
 
 type Routes = Partial<Record<'mode' | 'deals' | 'leads' | 'contacts', () => JsonResponse>>
 
-function connectorFor(routes: Routes) {
-  const seen: string[] = []
-  const transport = async (request: SafeRequest): Promise<JsonResponse> => {
+function transportFor(routes: Routes, seen: string[] = []) {
+  return async (request: SafeRequest): Promise<JsonResponse> => {
     const path = request.url.pathname
     seen.push(path)
     const route = path.endsWith('/crm.settings.mode.get.json')
@@ -93,6 +95,11 @@ function connectorFor(routes: Routes) {
     if (!route) return json(404, { error: 'ERROR_METHOD_NOT_FOUND' })
     return route()
   }
+}
+
+function connectorFor(routes: Routes) {
+  const seen: string[] = []
+  const transport = transportFor(routes, seen)
   const connector = createRestConnector({
     config: compiled.config,
     capabilities: restCapabilities(compiled.config, compiled.fieldMaps),
@@ -175,6 +182,11 @@ describe('Bitrix24 deal stages', () => {
     expect(resolveStatus(mapping, 'opportunity', 'PREPARATION').state).toBe('unknown')
   })
 
+  it('reads the built-in failure stage APOLOGY as lost in every funnel', () => {
+    expect(resolveStatus(mapping, 'opportunity', 'APOLOGY').state).toBe('lost')
+    expect(resolveStatus(mapping, 'opportunity', 'C2:APOLOGY').state).toBe('lost')
+  })
+
   it('reads lead statuses without assuming a funnel prefix', async () => {
     const { statusOf } = await syncAll({ ...classic, leads: () => list([lead('31', 'C1:WON')]) })
     expect(statusOf('leads', '31')).toBe('C1:WON')
@@ -249,19 +261,72 @@ describe('Bitrix24 deals-only portal', () => {
   })
 })
 
+describe('Bitrix24 leads without read rights', () => {
+  const denied = () => json(403, { error: '', error_description: 'Access denied.' })
+
+  for (const [name, routes] of [
+    ['crm.lead.list', { ...classic, leads: denied }],
+    ['crm.settings.mode.get', { ...classic, mode: denied }],
+  ] as const)
+    it(`"Access denied." on ${name} skips leads as unknown and keeps deals`, async () => {
+      const { batches, events } = await syncAll(routes)
+      expect(events.filter((e) => e.providerEntityType === 'deals')).toHaveLength(DEALS.length)
+      expect(events.filter((e) => e.providerEntityType === 'contacts')).toHaveLength(1)
+      expect(events.some((e) => e.providerEntityType === 'leads')).toBe(false)
+      expect(batches.flatMap((b) => b.unavailable ?? [])).toEqual([
+        { providerEntityType: 'leads', canonicalType: 'lead', reason: 'access_denied' },
+      ])
+      const warnings = batches.flatMap((b) => b.warnings ?? [])
+      expect(warnings).toContain('RESOURCE_ACCESS_DENIED')
+      expect(warnings).not.toContain('RESOURCE_UNAVAILABLE')
+    })
+})
+
+describe('Bitrix24 connect check (draft validation)', () => {
+  const validate = (routes: Routes) =>
+    validateRestDraft(
+      {
+        connection: {
+          baseUrl: compiled.config.baseUrl,
+          auth: compiled.config.auth,
+          staticHeaders: compiled.config.staticHeaders,
+          template: 'bitrix24',
+        },
+        resources: compiled.config.resources,
+        secrets: compiled.secrets,
+        fieldMaps: compiled.fieldMaps,
+        statusMaps: compiled.statusMaps,
+      },
+      { policy: DEFAULT_EGRESS_POLICY, transport: transportFor(routes) },
+    )
+  const denied = () => json(403, { error: '', error_description: 'Access denied.' })
+
+  it('connects a portal whose user cannot read leads', async () => {
+    for (const routes of [
+      { ...classic, leads: denied },
+      { ...classic, mode: denied },
+    ]) {
+      const result = await validate(routes)
+      expect(result.valid).toBe(true)
+      expect(result.preview.some((row) => row.externalId === '4')).toBe(true)
+    }
+  })
+
+  it('still refuses a portal whose user cannot read deals', async () => {
+    await expect(validate({ ...classic, deals: denied })).rejects.toBeInstanceOf(DraftError)
+  })
+})
+
 describe('Bitrix24 errors are never read as "leads switched off"', () => {
   const code = async (routes: Routes) => {
     const error = await failure(routes)
     return isConnectorError(error) ? error.code : error
   }
 
-  it('permission: "Access denied." on leads fails the sync', async () => {
-    expect(
-      await code({
-        ...classic,
-        leads: () => json(403, { error: '', error_description: 'Access denied.' }),
-      }),
-    ).toBe('AUTH_SCOPE_MISSING')
+  it('permission: "Access denied." on deals or contacts still fails the sync', async () => {
+    const denied = () => json(403, { error: '', error_description: 'Access denied.' })
+    expect(await code({ ...classic, deals: denied })).toBe('AUTH_SCOPE_MISSING')
+    expect(await code({ ...classic, contacts: denied })).toBe('AUTH_SCOPE_MISSING')
   })
 
   it('auth: an invalid webhook or an expired token fails, also on the mode check', async () => {

@@ -249,7 +249,11 @@ export const ru = {
   'dq.connection.MAPPING_INVALID': '«{connection}»: сопоставление некорректно',
   'dq.connection.RESOURCE_UNAVAILABLE':
     '«{connection}»: раздел «{resource}» отключён в аккаунте, его данные неизвестны',
+  'dq.connection.RESOURCE_ACCESS_DENIED':
+    '«{connection}»: нет прав на чтение раздела «{resource}», его данные неизвестны',
   'dq.action.checkSourceSettings': 'Проверьте режим работы в настройках системы',
+  'dq.action.grantReadAccess':
+    'Дайте пользователю, через которого подключена система, права на чтение этого раздела',
   'dq.action.configureCurrency': 'Укажите курс или исключите записи в другой валюте',
   'dq.action.configureLinkRule': 'Настройте правило связи заказов и сделок',
   'dq.action.contactSupport': 'Напишите в поддержку в Telegram-боте @aera_platform_bot',
@@ -790,6 +794,7 @@ export const ru = {
   'warning.RECORD_LIMIT_REACHED': 'достигнут предел записей за прогон',
   'warning.UNMAPPED_STATUSES': 'есть несопоставленные статусы',
   'warning.RESOURCE_UNAVAILABLE': 'часть разделов отключена в аккаунте источника',
+  'warning.RESOURCE_ACCESS_DENIED': 'нет прав на чтение части разделов, они пропущены',
 
   'job.fetched': 'Загружено',
   'job.normalized': 'Нормализовано',

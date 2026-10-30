@@ -173,8 +173,17 @@ export type RestResource = {
    * Accounts may have this resource switched off. Before reading it, `path` (GET, same auth) is
    * asked: a value at `valuePath` in `available` reads the resource, in `unavailable` skips it as
    * unavailable for the account; anything else, and any request failure, fails the sync.
+   * `onDenied: 'skip'`: a refusal for missing read rights (HTTP 403) on the probe or the first
+   * page skips the resource as unknown (`access_denied`) instead of failing the whole sync, so
+   * the other resources are still read. Any other failure still fails the sync.
    */
-  availability?: { path: string; valuePath: string; available: string[]; unavailable: string[] }
+  availability?: {
+    path: string
+    valuePath: string
+    available: string[]
+    unavailable: string[]
+    onDenied?: 'skip'
+  }
 }
 
 export type RestConfig = {
@@ -702,6 +711,7 @@ export function parseResource(
         : null
     const available = isRecord(a) ? list(a['available']) : null
     const unavailable = isRecord(a) ? list(a['unavailable']) : null
+    const onDenied = isRecord(a) ? a['onDenied'] : undefined
     if (
       !probePath ||
       !probePath.startsWith('/') ||
@@ -713,10 +723,18 @@ export function parseResource(
       !isValidPath(valuePath) ||
       !available ||
       !unavailable ||
-      available.some((v) => unavailable.includes(v))
+      available.some((v) => unavailable.includes(v)) ||
+      (onDenied !== undefined && onDenied !== 'skip')
     )
       errors[`${prefix}.availability`] = 'INVALID'
-    else availability = { path: probePath, valuePath, available, unavailable }
+    else
+      availability = {
+        path: probePath,
+        valuePath,
+        available,
+        unavailable,
+        ...(onDenied === 'skip' ? { onDenied: 'skip' as const } : {}),
+      }
   }
   const window = raw['window']
   if (window !== undefined && window !== 'daily') errors[`${prefix}.window`] = 'UNSUPPORTED'
