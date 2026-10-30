@@ -4,7 +4,14 @@
  * idempotent across restarts and API replicas.
  */
 
-export const REPORT_SLICE_TYPES = ['analytics_view', 'saved_dataset', 'native_saved_view'] as const
+export const REPORT_SLICE_TYPES = [
+  'analytics_view',
+  'saved_dataset',
+  'native_saved_view',
+  'call_analysis',
+] as const
+/** The one call-analysis slice: all analysed calls of the workspace in the report's period. */
+export const CALL_ANALYSIS_SLICE_ID = 'calls'
 export type ReportSliceType = (typeof REPORT_SLICE_TYPES)[number]
 
 export const REPORT_FREQUENCIES = ['daily', 'weekly', 'monthly'] as const
