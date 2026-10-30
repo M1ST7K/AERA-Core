@@ -209,6 +209,42 @@ describe('real CRM funnel corrective projection', () => {
     expect(projection.signals).toEqual([])
   })
 
+  it('keeps a deal in its first-entry cohort when it returns to the same stage later', async () => {
+    const rows = cohortRecords(8, 4)
+    const reopened = rows.map((record) => {
+      if (!record.id.startsWith('baseline-')) return record
+      const history = [...(record.attributes.stageHistory ?? []), point('a', '2026-09-20T10:00:00.000Z')]
+      return {
+        ...record,
+        state: 'created' as const,
+        nativeStatus: 'a',
+        attributes: {
+          ...record.attributes,
+          funnelStage: {
+            pipelineId: 'sales',
+            stageId: 'a',
+            observedAt: '2026-09-20T10:00:00.000Z',
+          },
+          stageHistory: history,
+        },
+        updatedAt: '2026-09-20T10:00:00.000Z',
+      }
+    })
+
+    const projection = await crmFunnelWorkspace(repo(reopened), {
+      now: NOW,
+      period: PERIOD,
+      comparison: COMPARISON,
+    })
+
+    expect(projection.signals[0]).toMatchObject({
+      fromReached: 10,
+      toReached: 4,
+      baselineFromReached: 10,
+      baselineToReached: 8,
+    })
+  })
+
   it('counts repeated stages once and does not invent a skipped intermediate stage', async () => {
     const repeated = deal({
       id: 'repeated',
