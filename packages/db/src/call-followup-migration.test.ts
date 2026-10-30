@@ -6,7 +6,7 @@ import { createPostgresDb, migrateDatabaseUrl } from './index'
 
 const DATABASE_URL = process.env['AERA_TEST_DATABASE_URL']
 const MIGRATION = readFileSync(
-  new URL('../migrations/0058_call_followup.sql', import.meta.url),
+  new URL('../migrations/0059_call_followup.sql', import.meta.url),
   'utf8',
 )
 /** The rollback written in the migration's header comment. */
@@ -20,7 +20,7 @@ function rowsOf<T>(result: unknown): T[] {
   return (Array.isArray(result) ? result : ((result as { rows?: T[] }).rows ?? [])) as T[]
 }
 
-describe.skipIf(!DATABASE_URL)('0058 call follow-up (real PostgreSQL)', () => {
+describe.skipIf(!DATABASE_URL)('0059 call follow-up (real PostgreSQL)', () => {
   let pg: ReturnType<typeof createPostgresDb>
   beforeAll(async () => {
     await migrateDatabaseUrl(DATABASE_URL!)
@@ -32,7 +32,7 @@ describe.skipIf(!DATABASE_URL)('0058 call follow-up (real PostgreSQL)', () => {
 
   it('adds nullable columns, checks the hours, and rolls back and reapplies cleanly', async () => {
     const db = pg.db
-    const ws = `ws_m58_${randomUUID().slice(0, 8)}`
+    const ws = `ws_m59_${randomUUID().slice(0, 8)}`
     await db.execute(
       sql`insert into workspaces (id, name, base_currency, timezone, locale) values (${ws}, 'm', 'RUB', 'UTC', 'ru-RU')`,
     )
