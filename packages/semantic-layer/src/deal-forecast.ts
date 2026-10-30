@@ -1,3 +1,4 @@
+import { attribute } from '@aera/attribution'
 import {
   OPEN_OUTCOME_STATES,
   isConnectionDegrading,
@@ -133,6 +134,13 @@ export type DealForecast = {
   calculatedAt: string
 }
 
+type ResolvedForecastValue =
+  | {
+      value: NonNullable<CanonicalRecord['attributes']['expectedValue']>
+      degrading: boolean
+    }
+  | null
+
 const DAY = 86_400_000
 const WON = new Set<CanonicalRecord['state']>(['completed'])
 const LOST = new Set<CanonicalRecord['state']>(['lost', 'cancelled'])
@@ -221,6 +229,10 @@ export function forecastDeals(input: {
   now: Date
   /** Linked copies of a deal forecast elsewhere: still history, never a forecast contribution. */
   duplicates?: ReadonlySet<string>
+  /** Workspace resolution of expected value, by outcome record. */
+  resolvedValues?: ReadonlyMap<string, ResolvedForecastValue>
+  /** Deterministic first-touch source from the workspace identity graph, by outcome record. */
+  resolvedChannels?: ReadonlyMap<string, string>
 }): DealForecast {
   const now = input.now.getTime()
   const connections = new Map(input.connections.map((connection) => [connection.id, connection]))
@@ -231,6 +243,8 @@ export function forecastDeals(input: {
       isOutcomeBearing(record.canonicalType) &&
       record.attributes.funnelStage,
   )
+  const resolvedChannel = (record: CanonicalRecord) =>
+    input.resolvedChannels?.get(record.id) ?? channelOf(record)
   // A closed deal without a closure date stays in the history: there is no evidence it is old.
   const closed = deals.filter((record) => {
     if (!WON.has(record.state) && !LOST.has(record.state)) return false
@@ -261,7 +275,7 @@ export function forecastDeals(input: {
     if (hasTransitions(record, stage.pipelineId))
       for (const reached of stagesReached(record, stage.pipelineId))
         tally(byStage, key(record.connectionId, reached), won)
-    const channel = channelOf(record)
+    const channel = resolvedChannel(record)
     if (channel) tally(byChannel, key(pipeline, channel), won)
     const closedTime = won ? closedAt(record) : null
     if (closedTime !== null) {
@@ -349,7 +363,7 @@ export function forecastDeals(input: {
       }
     }
 
-    const channel = channelOf(record)
+    const channel = resolvedChannel(record)
     const channelTally = channel ? byChannel.get(key(pipeline, channel)) : undefined
     const pipelineTally = byPipeline.get(pipeline)
     if (
@@ -380,7 +394,9 @@ export function forecastDeals(input: {
     }
 
     if (probability !== null) probability = round2(Math.min(0.99, Math.max(0.01, probability)))
-    const value = record.attributes.expectedValue
+    const hasResolvedValue = input.resolvedValues?.has(record.id) ?? false
+    const resolvedValue = input.resolvedValues?.get(record.id)
+    const value = hasResolvedValue ? resolvedValue?.value : record.attributes.expectedValue
     if (value && value.currency !== input.baseCurrency) limitations.add('CURRENCY_MISMATCH')
     const amountMinor = value && value.currency === input.baseCurrency ? value.amountMinor : null
     const expectedMinor =
@@ -389,7 +405,7 @@ export function forecastDeals(input: {
     const trust: ForecastTrust =
       expectedMinor === null
         ? 'UNAVAILABLE'
-        : isConnectionDegrading(source.health.status)
+        : isConnectionDegrading(source.health.status) || resolvedValue?.degrading
           ? 'DEGRADED'
           : 'ESTIMATED'
     return {
@@ -478,10 +494,14 @@ export function forecastDeals(input: {
 }
 
 /**
- * One deal mirrored in several linked sources is forecast once: the copy whose source is
- * authoritative for the outcome state decides, so a stale open copy of a closed deal drops out.
+ * One deal mirrored in several linked sources is forecast once. The authoritative outcome state
+ * decides whether it is open at all; when it is open, scoring is handed to an eligible funnel copy.
  */
-export function linkedDuplicates(graph: IdentityGraph, policy: SourceAuthorityPolicy): Set<string> {
+export function linkedDuplicates(
+  graph: IdentityGraph,
+  policy: SourceAuthorityPolicy,
+  eligibleConnectionIds?: ReadonlySet<string>,
+): Set<string> {
   const dropped = new Set<string>()
   for (const cluster of graph.clusters) {
     if (cluster.members.length < 2) continue
@@ -489,13 +509,19 @@ export function linkedDuplicates(graph: IdentityGraph, policy: SourceAuthorityPo
     const authoritative =
       pickAuthoritative(policy, 'outcome_state', known) ??
       [...cluster.members].sort((a, b) => a.id.localeCompare(b.id))[0]!
-    // An open authoritative copy without funnel data hands the deal to an open copy that has it.
-    const kept =
-      OPEN.has(authoritative.state) && !authoritative.attributes.funnelStage
-        ? (cluster.members.find(
-            (member) => OPEN.has(member.state) && member.attributes.funnelStage,
-          ) ?? authoritative)
-        : authoritative
+    let kept = authoritative
+    if (OPEN.has(authoritative.state)) {
+      const eligible = cluster.members.filter(
+        (member) =>
+          OPEN.has(member.state) &&
+          member.attributes.funnelStage &&
+          (!eligibleConnectionIds || eligibleConnectionIds.has(member.connectionId)),
+      )
+      kept =
+        pickAuthoritative(policy, 'outcome_state', eligible) ??
+        [...eligible].sort((a, b) => a.id.localeCompare(b.id))[0] ??
+        authoritative
+    }
     for (const member of cluster.members) if (member.id !== kept.id) dropped.add(member.id)
   }
   return dropped
@@ -530,11 +556,36 @@ export async function dealForecastWorkspace(
   const forecastIds = new Set(forecastConnections.map((connection) => connection.id))
   const records = identityRecords.filter((record) => forecastIds.has(record.connectionId))
   const graph = buildIdentityGraph(identityRecords, linkRules, options.now.toISOString(), decisions)
+  const attribution = attribute(graph)
+  const connectionById = new Map(identityConnections.map((connection) => [connection.id, connection]))
+  const resolvedValues = new Map<string, ResolvedForecastValue>()
+  const resolvedChannels = new Map<string, string>()
+  for (const cluster of graph.clusters) {
+    const valued = cluster.members.filter((member) => member.attributes.expectedValue)
+    const valueWinner = pickAuthoritative(policy, 'expected_value', valued)
+    const valueResolution: ResolvedForecastValue = valueWinner
+      ? {
+          value: valueWinner.attributes.expectedValue!,
+          degrading: isConnectionDegrading(connectionById.get(valueWinner.connectionId)!.health.status),
+        }
+      : null
+    const attributed = attribution.byCluster.get(cluster.id)
+    const attributedSource =
+      attributed && attributed.attributionClass !== 'UNATTRIBUTED'
+        ? attributed.channel.source.trim().toLowerCase()
+        : ''
+    for (const member of cluster.members) {
+      resolvedValues.set(member.id, valueResolution)
+      if (attributedSource) resolvedChannels.set(member.id, attributedSource)
+    }
+  }
   return forecastDeals({
     records,
     connections: forecastConnections,
     baseCurrency: workspace.baseCurrency,
     now: options.now,
-    duplicates: linkedDuplicates(graph, policy),
+    duplicates: linkedDuplicates(graph, policy, forecastIds),
+    resolvedValues,
+    resolvedChannels,
   })
 }
