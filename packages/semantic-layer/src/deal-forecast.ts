@@ -32,6 +32,39 @@ export const DEAL_FORECAST_LIMITS = {
   maxItems: 200,
 } as const
 
+/**
+ * Catalog entries of the forecast metrics (docs/metrics/catalog.md, «Deal forecast»). They live on
+ * the deal-forecast DTO, not on `Analysis`, and are separate from the fixed-weight
+ * `weighted_pipeline_revenue`.
+ */
+export const DEAL_FORECAST_METRICS = [
+  {
+    key: 'deal_win_probability',
+    unit: 'ratio',
+    trustWhenHealthy: 'ESTIMATED',
+    unavailableWhen: [
+      'NOT_ENOUGH_HISTORY: fewer than 10 closed deals in the stage and in its pipeline',
+    ],
+  },
+  {
+    key: 'deal_expected_revenue',
+    unit: 'money',
+    trustWhenHealthy: 'ESTIMATED',
+    unavailableWhen: ['no probability', 'AMOUNT_UNKNOWN', 'CURRENCY_MISMATCH'],
+  },
+  {
+    key: 'historical_weighted_pipeline',
+    unit: 'money',
+    trustWhenHealthy: 'ESTIMATED',
+    unavailableWhen: ['no open deal has both a probability and an amount'],
+  },
+] as const satisfies ReadonlyArray<{
+  key: string
+  unit: 'ratio' | 'money'
+  trustWhenHealthy: TrustClass
+  unavailableWhen: readonly string[]
+}>
+
 export const FORECAST_CATEGORIES = ['commit', 'best_case', 'pipeline'] as const
 export type ForecastCategory = (typeof FORECAST_CATEGORIES)[number]
 
@@ -132,6 +165,13 @@ function stagesReached(record: CanonicalRecord, pipelineId: string): Set<string>
   return stages
 }
 
+function hasTransitions(record: CanonicalRecord, pipelineId: string): boolean {
+  return (
+    (record.attributes.stageHistory ?? []).filter((item) => item.pipelineId === pipelineId).length >
+    1
+  )
+}
+
 /**
  * When the deal closed, from evidence only: the provider's own transition into its final stage,
  * or a modification time later than creation. Connectors that report the creation time as the
@@ -179,6 +219,8 @@ export function forecastDeals(input: {
   connections: readonly Connection[]
   baseCurrency: string
   now: Date
+  /** Linked copies of a deal forecast elsewhere: still history, never a forecast contribution. */
+  duplicates?: ReadonlySet<string>
 }): DealForecast {
   const now = input.now.getTime()
   const connections = new Map(input.connections.map((connection) => [connection.id, connection]))
@@ -195,7 +237,7 @@ export function forecastDeals(input: {
     const at = closedAt(record)
     return at === null || (at <= now && at > now - DEAL_FORECAST_LIMITS.historyDays * DAY)
   })
-  const open = deals.filter((record) => OPEN.has(record.state))
+  const open = deals.filter((record) => OPEN.has(record.state) && !input.duplicates?.has(record.id))
   const limitations = new Set<DealForecastLimitation>()
 
   type Tally = { won: number; closed: number }
@@ -214,8 +256,11 @@ export function forecastDeals(input: {
     const stage = record.attributes.funnelStage!
     const pipeline = key(record.connectionId, stage.pipelineId)
     tally(byPipeline, pipeline, won)
-    for (const reached of stagesReached(record, stage.pipelineId))
-      tally(byStage, key(record.connectionId, reached), won)
+    // An imported snapshot shows only the final stage, not the stages the deal went through:
+    // only deals with known transitions in this pipeline make a stage's cohort.
+    if (hasTransitions(record, stage.pipelineId))
+      for (const reached of stagesReached(record, stage.pipelineId))
+        tally(byStage, key(record.connectionId, reached), won)
     const channel = channelOf(record)
     if (channel) tally(byChannel, key(pipeline, channel), won)
     const closedTime = won ? closedAt(record) : null
@@ -456,19 +501,22 @@ export async function dealForecastWorkspace(
     repo.getAuthority(),
   ])
   const policy = stored ?? policyFromSuggestions(repo.workspaceId, suggestAuthority(connections))
-  const graph = buildIdentityGraph(allRecords, linkRules, options.now.toISOString(), decisions)
-  const dropped = linkedDuplicates(graph, policy)
-  const records = allRecords.filter((record) => !dropped.has(record.id))
+  const active = connections.filter(
+    (connection) =>
+      connection.health.status !== 'disconnected' &&
+      (connection.capabilities.opportunities ||
+        connection.category === 'crm' ||
+        connection.category === 'sales'),
+  )
+  // A disconnected source neither forecasts nor decides which linked copy does.
+  const activeIds = new Set(active.map((connection) => connection.id))
+  const records = allRecords.filter((record) => activeIds.has(record.connectionId))
+  const graph = buildIdentityGraph(records, linkRules, options.now.toISOString(), decisions)
   return forecastDeals({
     records,
-    connections: connections.filter(
-      (connection) =>
-        connection.health.status !== 'disconnected' &&
-        (connection.capabilities.opportunities ||
-          connection.category === 'crm' ||
-          connection.category === 'sales'),
-    ),
+    connections: active,
     baseCurrency: workspace.baseCurrency,
     now: options.now,
+    duplicates: linkedDuplicates(graph, policy),
   })
 }

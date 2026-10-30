@@ -1,7 +1,14 @@
 import { defineCapabilities, type CanonicalRecord, type Connection } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
 import type { IdentityGraph } from '@aera/identity'
-import { DEAL_FORECAST_LIMITS, forecastDeals, linkedDuplicates } from './deal-forecast'
+import { readFileSync } from 'node:fs'
+import {
+  DEAL_FORECAST_LIMITS,
+  DEAL_FORECAST_METRICS,
+  dealForecastWorkspace,
+  forecastDeals,
+  linkedDuplicates,
+} from './deal-forecast'
 
 const NOW = new Date('2026-10-30T12:00:00.000Z')
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000).toISOString()
@@ -328,6 +335,94 @@ describe('forecastDeals', () => {
     const none = run([open])
     expect(none.items[0]!.trust).toBe('UNAVAILABLE')
     expect(none.totals).toMatchObject({ weightedMinor: null, weightedTrust: 'UNAVAILABLE' })
+  })
+})
+
+describe('history without transitions and linked copies', () => {
+  it('uses a stage rate only when transitions are known, else the pipeline rate', () => {
+    // An initial import: wins sit at their final stage, losses at an ordinary one.
+    const wins = Array.from({ length: 90 }, () => deal({ stage: 'contract', state: 'completed' }))
+    const losses = Array.from({ length: 10 }, () => deal({ stage: 'offer', state: 'lost' }))
+    const open = deal({ stage: 'offer', state: 'qualified', createdDaysAgo: 5 })
+    const result = run([...wins, ...losses, open])
+    expect(result.limitations).toContain('STAGE_HISTORY_UNAVAILABLE')
+    // (90 + 1) / (100 + 2) ≈ 0.89, not the 8 % of the ten losses at «offer».
+    expect(result.items[0]).toMatchObject({ probability: 0.89 })
+    expect(result.items[0]!.factors[0]!.code).toBe('pipeline_win_rate')
+  })
+
+  it('keeps linked copies as history but forecasts each deal once', () => {
+    const past = history(8, 2)
+    const mirroredOpen = deal({ stage: 'offer', state: 'qualified', path: ['new', 'offer'] })
+    const own = deal({
+      stage: 'offer',
+      state: 'qualified',
+      path: ['new', 'offer'],
+      createdDaysAgo: 5,
+    })
+    // Every closed deal and one open deal are mirrored in an authoritative system.
+    const duplicates = new Set([...past, mirroredOpen].map((record) => record.id))
+    const result = forecastDeals({
+      records: [...past, mirroredOpen, own],
+      connections: [connection],
+      baseCurrency: 'RUB',
+      now: NOW,
+      duplicates,
+    })
+    expect(result.items.map((item) => item.recordId)).toEqual([own.id])
+    expect(result.items[0]).toMatchObject({ probability: 0.75 })
+  })
+
+  it('lets neither a disconnected source forecast nor decide the linked copy', async () => {
+    const erp = {
+      ...connection,
+      id: 'erp',
+      displayName: 'ERP',
+      health: { status: 'disconnected' },
+    } as unknown as Connection
+    const crmCopy = {
+      ...deal({ stage: 'offer', state: 'qualified', path: ['new', 'offer'] }),
+      crossReferences: [{ field: 'erp_ref', value: 'E-1' }],
+    }
+    const erpCopy = {
+      ...deal({ stage: 'contract', state: 'completed' }),
+      connectionId: 'erp',
+      source: { providerEntityType: 'deal', providerEntityId: 'E-1' },
+    }
+    const repo = {
+      workspaceId: 'ws',
+      getWorkspace: async () => ({ baseCurrency: 'RUB' }),
+      listConnections: async () => [connection, erp],
+      listRecords: async () => [...history(8, 2), crmCopy, erpCopy],
+      listLinkRules: async () => [
+        {
+          id: 'link',
+          workspaceId: 'ws',
+          fromConnectionId: 'crm',
+          field: 'erp_ref',
+          toConnectionId: 'erp',
+          toProviderEntityType: 'deal',
+          method: 'exact_external_id',
+        },
+      ],
+      listPaymentDecisions: async () => [],
+      getAuthority: async () => ({
+        workspaceId: 'ws',
+        version: 1,
+        order: { outcome_state: ['erp', 'crm'] },
+        confirmed: true,
+      }),
+    }
+    const result = await dealForecastWorkspace(repo as never, { now: NOW })
+    expect(result.items.map((item) => item.recordId)).toEqual([crmCopy.id])
+  })
+
+  it('registers every forecast metric in the documented catalog', () => {
+    const catalog = readFileSync(
+      new URL('../../../docs/metrics/catalog.md', import.meta.url),
+      'utf8',
+    )
+    for (const metric of DEAL_FORECAST_METRICS) expect(catalog).toContain(`\`${metric.key}\``)
   })
 })
 

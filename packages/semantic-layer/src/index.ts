@@ -47,6 +47,7 @@ export { projectInsightEvidence, projectInsightEvidenceMap } from './evidence'
 export { calculateRevenueTruth } from './revenue-truth'
 export {
   DEAL_FORECAST_LIMITS,
+  DEAL_FORECAST_METRICS,
   FORECAST_CATEGORIES,
   dealForecastWorkspace,
   forecastDeals,

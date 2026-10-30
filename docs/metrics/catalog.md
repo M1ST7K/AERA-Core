@@ -54,6 +54,22 @@ has no `RevenueType` and is never added to or netted into a revenue metric.
 | `weighted_pipeline_revenue` | money | ESTIMATED          | Open outcomes weighted by stage (`created` 0.2, `qualified` 0.5, `committed` 0.8). Unknown ≠ 0. | No expected-value source; every open deal has no value. |
 | `projected_month_revenue`   | money | ESTIMATED          | Verified paid in the period plus weighted pipeline. Plan/gap live on the Revenue Control DTO.   | Paid and pipeline both unknown.                         |
 
+### Deal forecast (market TZ item 9)
+
+Served by `GET /v1/workspaces/:id/analytics/deal-forecast` (`DealForecast`, version 1) and listed in
+code as `DEAL_FORECAST_METRICS`. Unlike `weighted_pipeline_revenue`, which uses fixed state
+weights, these rest on the workspace's own closed deals of the last 365 days. They are expected
+revenue and never mix with paid. Details: [docs/product/deal-forecast.md](../product/deal-forecast.md).
+
+| Key                            | Unit  | Trust when healthy | Definition                                                                                                                                                                      | Unavailable when                                                                    |
+| ------------------------------ | ----- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `deal_win_probability`         | ratio | ESTIMATED          | Smoothed win rate of closed deals of the same pipeline that reached the deal's stage (needs known transitions), else of its pipeline; adjusted for age, channel and moves back. | Fewer than 10 closed deals in the stage and in the pipeline (`NOT_ENOUGH_HISTORY`). |
+| `deal_expected_revenue`        | money | ESTIMATED          | Deal amount × `deal_win_probability`, base currency.                                                                                                                            | No probability; amount unknown (`AMOUNT_UNKNOWN`) or in another currency.           |
+| `historical_weighted_pipeline` | money | ESTIMATED          | Σ `deal_expected_revenue` over open deals, one per linked identity cluster; disconnected sources excluded.                                                                      | No open deal has both a probability and an amount.                                  |
+
+A deal's trust is **DEGRADED** when its source connection is degrading. The total is
+**DEGRADED** when any open deal could not be weighted or any weighted deal is degraded.
+
 Spend in another currency is excluded, never converted, and makes the spend metrics DEGRADED;
 payments in another currency also degrade `romi`.
 
