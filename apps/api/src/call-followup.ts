@@ -19,7 +19,7 @@ import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Hono } from 'hono'
 import { bearer, HttpError, type Env } from './http'
 import type { ExtraAlert } from './telegram-notifications'
-import type { Lang } from './telegram-text'
+import { escapeHtml, type Lang } from './telegram-text'
 
 const HOUR = 3_600_000
 const MAX_NATIVE_PAGES = 50
@@ -73,11 +73,7 @@ function syncedActivities(records: readonly CanonicalRecord[]): FollowupCrmActiv
   }
 
   for (const record of records) {
-    if (
-      record.deleted ||
-      !['opportunity', 'booking', 'order'].includes(record.canonicalType)
-    )
-      continue
+    if (record.deleted || !['opportunity', 'booking', 'order'].includes(record.canonicalType)) continue
     const customer = record.relations.customer
     const lead = record.relations.lead
     const hash =
@@ -188,17 +184,28 @@ export async function loadCallsWithoutDeal(
   })
 }
 
-function alertText(workspaceName: string, items: readonly CallWithoutDeal[], hours: number, lang: Lang) {
+function alertText(
+  workspaceName: string,
+  items: readonly CallWithoutDeal[],
+  hours: number,
+  lang: Lang,
+  html = false,
+) {
   const title = lang === 'en' ? 'Call without a CRM follow-up' : 'Звонок без продолжения в CRM'
   const rule =
     lang === 'en'
       ? `No lead or deal appeared within ${hours} h.`
       : `За ${hours} ч не появился лид или сделка.`
-  const rows = items.slice(0, 20).map((item) => {
-    const missed = item.missed > 0 ? (lang === 'en' ? `, missed: ${item.missed}` : `, пропущено: ${item.missed}`) : ''
+  const rows = items.map((item) => {
+    const missed =
+      item.missed > 0
+        ? lang === 'en'
+          ? `, missed: ${item.missed}`
+          : `, пропущено: ${item.missed}`
+        : ''
     return `• ${item.masked} — ${item.calls}${lang === 'en' ? ' call(s)' : ' звонк.'}${missed}`
   })
-  return [title, workspaceName, rule, '', ...rows].join('\n')
+  return [title, html ? escapeHtml(workspaceName) : workspaceName, rule, '', ...rows].join('\n')
 }
 
 const callAlertKey = (phoneKey: string) => `call:${callPhoneHash(phoneKey).slice(0, 16)}`
@@ -225,6 +232,7 @@ export function callFollowupTelegramAlerts(crm: CrmStore, now: () => Date = () =
             keyed.filter(({ key }) => fresh.has(key)).map(({ item }) => item),
             CALL_FOLLOWUP_LIMITS.defaultHours,
             input.lang,
+            true,
           ),
       },
     ]
@@ -279,14 +287,10 @@ export function startMaxCallFollowupScheduler(options: MaxCallFollowupSchedulerO
     try {
       const at = now()
       for (const account of await options.maxStore.listAccounts()) {
-        if (
-          account.stoppedAt ||
-          !account.notificationsEnabled ||
-          !account.criticalAlertsEnabled ||
-          (await options.isFrozen?.(account.workspaceId))
-        )
+        if (account.stoppedAt || !account.notificationsEnabled || !account.criticalAlertsEnabled)
           continue
         try {
+          if (await options.isFrozen?.(account.workspaceId)) continue
           const membership = (await options.tenantStore.listMemberships(account.userId)).find(
             (item) => item.workspaceId === account.workspaceId && item.status === 'active',
           )
@@ -324,6 +328,11 @@ export function startMaxCallFollowupScheduler(options: MaxCallFollowupSchedulerO
           )
         }
       }
+    } catch (error) {
+      console.error(
+        '[max] call follow-up sweep failed:',
+        error instanceof Error ? error.message : 'unknown',
+      )
     } finally {
       running = false
     }
