@@ -496,6 +496,7 @@ export function forecastDeals(input: {
 /**
  * One deal mirrored in several linked sources is forecast once. The authoritative outcome state
  * decides whether it is open at all; when it is open, scoring is handed to an eligible funnel copy.
+ * If no member is allowed to provide outcome state, the whole cluster is unavailable for forecast.
  */
 export function linkedDuplicates(
   graph: IdentityGraph,
@@ -504,11 +505,14 @@ export function linkedDuplicates(
 ): Set<string> {
   const dropped = new Set<string>()
   for (const cluster of graph.clusters) {
-    if (cluster.members.length < 2) continue
     const known = cluster.members.filter((member) => member.state && member.state !== 'unknown')
-    const authoritative =
-      pickAuthoritative(policy, 'outcome_state', known) ??
-      [...cluster.members].sort((a, b) => a.id.localeCompare(b.id))[0]!
+    const authoritative = pickAuthoritative(policy, 'outcome_state', known)
+    if (!authoritative) {
+      for (const member of cluster.members) dropped.add(member.id)
+      continue
+    }
+    if (cluster.members.length < 2) continue
+
     let kept = authoritative
     if (OPEN.has(authoritative.state)) {
       const eligible = cluster.members.filter(
