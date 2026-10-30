@@ -30,7 +30,8 @@ describe('CloudRuCallAi', () => {
       text: 'Hello',
       language: 'en',
       segments: [{ start: 1.2, end: 2.4, text: 'Hello' }],
-      durationMs: 2400,
+      // Without a reported duration the billed length is unknown: speech can end before the file.
+      durationMs: null,
     })
     expect(url).toBe('https://foundation-models.api.cloud.ru/v1/audio/transcriptions')
     expect(auth).toBe('Bearer secret')

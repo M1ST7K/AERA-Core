@@ -125,10 +125,25 @@ export type CallAnalysisStats = {
   withNextStep: number
 }
 
-/** Downloads a recording link; production uses the egress-guarded client. */
+/**
+ * Downloads a recording link; production uses the egress-guarded client. `url` is the address
+ * the file finally came from, after redirects, when the client reports it.
+ */
 export type RecordingDownloader = (
   url: URL,
-) => Promise<{ status: number; contentType: string | null; bytes: Uint8Array }>
+) => Promise<{ status: number; contentType: string | null; bytes: Uint8Array; url?: URL }>
+
+/** The file's name from its address; a name that is not valid UTF-8 is kept as it was sent. */
+function fileNameOf(url: URL): string {
+  const raw = url.pathname.split('/').pop() ?? ''
+  let name: string
+  try {
+    name = decodeURIComponent(raw)
+  } catch {
+    name = raw
+  }
+  return name.slice(0, 180) || 'recording'
+}
 
 const EXTENSION_TYPES: Record<string, string> = {
   mp3: 'audio/mpeg',
@@ -384,13 +399,11 @@ export class CloudRuCallAi {
             : [],
         )
       : []
-    // Billed audio length: the reported duration, else the last segment's end, else unknown.
+    // Billed audio length only as reported: the last segment can end before trailing silence.
     const seconds =
       typeof b.duration === 'number' && Number.isFinite(b.duration) && b.duration >= 0
         ? b.duration
-        : segments.length
-          ? Math.max(...segments.map((item) => item.end))
-          : null
+        : null
     const durationMs = seconds === null ? null : Math.round(seconds * 1000)
     onUsage?.(durationMs)
     if (typeof b.text !== 'string' || !b.text.trim()) throw new Error('STT_EMPTY')
@@ -483,15 +496,16 @@ export function startCallAnalysisScheduler(i: {
         const got = await i.download(url)
         if (got.status === 429 || got.status >= 500) throw new Error('DOWNLOAD_RETRYABLE')
         if (got.status < 200 || got.status >= 300) throw new Error(`DOWNLOAD_HTTP_${got.status}`)
-        const type = recordingType(url, got.contentType)
+        // After a redirect the final address names the file (`/download` → `/call.mp3`).
+        const served = got.url ?? url
+        const type = recordingType(served, got.contentType) ?? recordingType(url, got.contentType)
         if (!type) throw new Error('DOWNLOAD_NOT_AUDIO')
         if (got.bytes.byteLength < 1 || got.bytes.byteLength > MAX_BYTES)
           throw new Error('DOWNLOAD_SIZE')
-        const name = decodeURIComponent(url.pathname.split('/').pop() ?? '').slice(0, 180)
         await i.store.recordingDownloaded(r.id, o, now(), {
           bytes: got.bytes,
           mimeType: type,
-          fileName: name || 'recording',
+          fileName: fileNameOf(served),
         })
         return
       }

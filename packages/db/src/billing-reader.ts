@@ -276,7 +276,11 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
         if (keyedId && !event.length) throw new AlreadyTaken()
         return { allowed: true, usage }
       })
-      return result ?? { allowed: false, usage: await this.getUsage(workspaceId, at) }
+      if (result) return result
+      // A concurrent consume with the same key may have taken the last request first.
+      if (keyedId && (await this.taken(keyedId)))
+        return { allowed: true, usage: await this.getUsage(workspaceId, at) }
+      return { allowed: false, usage: await this.getUsage(workspaceId, at) }
     } catch (error) {
       if (error instanceof AlreadyTaken)
         return { allowed: true, usage: await this.getUsage(workspaceId, at) }

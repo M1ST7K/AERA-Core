@@ -43,9 +43,16 @@ afterAll(async () => {
 describe('safeGetBytes', () => {
   it('downloads a file and follows a redirect', async () => {
     const direct = await safeGetBytes({ url: new URL(`${base}/rec.mp3`), policy, timeoutMs: 5000 })
-    expect(direct).toEqual({ status: 200, contentType: 'audio/mpeg', bytes: audio })
+    expect(direct).toEqual({
+      status: 200,
+      contentType: 'audio/mpeg',
+      bytes: audio,
+      url: new URL(`${base}/rec.mp3`),
+    })
     const moved = await safeGetBytes({ url: new URL(`${base}/redirect`), policy, timeoutMs: 5000 })
     expect(moved.bytes).toEqual(audio)
+    // The final address, not the link, names the file.
+    expect(moved.url.pathname).not.toBe('/redirect')
   })
 
   it('refuses private addresses, redirect loops and oversized files', async () => {

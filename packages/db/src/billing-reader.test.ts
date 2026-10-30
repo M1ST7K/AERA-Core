@@ -163,6 +163,17 @@ describe('DrizzleAiRequestMeter', () => {
     expect(await db.select().from(aiUsageEvents)).toHaveLength(2)
   })
 
+  it('does not deny a keyed request that a concurrent call took as the last one', async () => {
+    for (let i = 0; i < 14; i += 1) await meter.consume('ws_meter', at)
+    const raced = await Promise.all([
+      meter.consume('ws_meter', at, { key: 'call:job_last' }),
+      meter.consume('ws_meter', at, { key: 'call:job_last' }),
+    ])
+    expect(raced.map((result) => result.allowed)).toEqual([true, true])
+    expect((await meter.getUsage('ws_meter', at)).used).toBe(15)
+    expect((await meter.consume('ws_meter', at, { key: 'call:job_other' })).allowed).toBe(false)
+  })
+
   it('gives an unpaid workspace exactly 15 lifetime Ask AERA interactions', async () => {
     expect(await meter.getUsage('ws_meter', at)).toEqual(freeUsage)
 

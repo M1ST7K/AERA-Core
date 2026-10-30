@@ -115,6 +115,31 @@ describe('assessClient', () => {
     ])
   })
 
+  it('compares the exact decline with the rule and rounds only the shown percentage', () => {
+    // 10 000 → 5 050 is a 49.5% fall: below the default 50% rule although it shows as 50%.
+    const payments = [pay(30, 5_050), pay(120, 10_000)]
+    const result = assessClient(
+      client({
+        subscriptions: [sub({ interval: 'year', nextInvoiceDate: daysAhead(15) })],
+        payments,
+      }),
+      rules,
+      NOW,
+    )
+    expect(result.declinePercent).toBe(50)
+    expect(result.reasons).toEqual([])
+    expect(result.state).not.toBe('at_risk')
+  })
+
+  it('counts payment silence from no earlier than the subscription start', () => {
+    const result = assessClient(
+      client({ subscriptions: [sub({ startDate: daysAgo(1) })], payments: [pay(200)] }),
+      rules,
+      NOW,
+    )
+    expect(result.reasons.find((reason) => reason.code === 'no_payments')).toBeUndefined()
+  })
+
   it('does not compare money in different currencies', () => {
     const mixed = assessClient(
       client({ subscriptions: [sub()], payments: [pay(30, 1, 'RUB'), pay(120, 100, 'USD')] }),

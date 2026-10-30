@@ -185,5 +185,26 @@ describe('telephony recordings', () => {
     expect(text).toContain('горячие 2')
     expect(text).toContain('Со следующим шагом: 3')
     expect(text).toContain('Не удалось разобрать: 1')
+
+    // A period where every finished analysis failed is not an empty period.
+    const failedOnly = {
+      ...deps,
+      callStats: async () => ({
+        ...(await deps.callStats()),
+        received: 0,
+        analyzed: 0,
+        failed: 2,
+      }),
+    }
+    const { text: failedText } = await renderReport(
+      failedOnly,
+      repo,
+      subscription,
+      slice as never,
+      NOW.toISOString(),
+      'ru',
+    )
+    expect(failedText).not.toContain('звонков на разбор не было')
+    expect(failedText).toContain('Не удалось разобрать: 2')
   })
 })

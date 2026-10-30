@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createPostgresDb, migrateDatabaseUrl } from './index'
+import { createPostgresDb, DrizzleAiSpendStore, migrateDatabaseUrl } from './index'
 
 const DATABASE_URL = process.env['AERA_TEST_DATABASE_URL']
 const MIGRATION = readFileSync(
@@ -72,5 +72,30 @@ describe.skipIf(!DATABASE_URL)('0061 AI spend events (real PostgreSQL)', () => {
       await db.execute(sql.raw(statement))
     for (const statement of MIGRATION.split('--> statement-breakpoint'))
       await db.execute(sql.raw(statement))
+  })
+
+  it('sums token volumes past the 32-bit range', async () => {
+    const db = pg.db
+    const ws = `ws_m61_${randomUUID().slice(0, 8)}`
+    await db.execute(
+      sql`insert into workspaces (id, name, base_currency, timezone, locale) values (${ws}, 'm', 'RUB', 'UTC', 'ru-RU')`,
+    )
+    for (const n of [1, 2])
+      await db.execute(
+        sql`insert into ai_spend_events (id, workspace_id, kind, prompt_tokens, completion_tokens, at) values (${`${ws}:${n}`}, ${ws}, 'ask', 2000000000, 1500000000, now())`,
+      )
+    const totals = await new DrizzleAiSpendStore(db).totals(
+      ws,
+      new Date(Date.now() - 86_400_000),
+      new Date(Date.now() + 86_400_000),
+    )
+    expect(totals).toEqual([
+      expect.objectContaining({
+        kind: 'ask',
+        promptTokens: 4_000_000_000,
+        completionTokens: 3_000_000_000,
+      }),
+    ])
+    await db.execute(sql`delete from workspaces where id = ${ws}`)
   })
 })
