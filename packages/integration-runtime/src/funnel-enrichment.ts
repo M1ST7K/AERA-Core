@@ -1,4 +1,4 @@
-import { ConnectorError } from '@aera/connector-sdk'
+import { ConnectorError, type OAuthClients } from '@aera/connector-sdk'
 import {
   createRestClient,
   DEFAULT_EGRESS_POLICY,
@@ -7,6 +7,7 @@ import {
   scalarString,
   type EgressPolicy,
   type RestConfig,
+  type RestOAuthContext,
   type RestResource,
   type RestTransport,
 } from '@aera/connector-rest'
@@ -24,13 +25,20 @@ export type CrmPipelineCatalog = Array<{
   stages: Array<{ id: string; name: string; order: number; state?: OutcomeState }>
 }>
 
-type FetchOptions = { policy: EgressPolicy; transport?: RestTransport }
+type FetchOptions = {
+  policy: EgressPolicy
+  transport?: RestTransport
+  oauthClients?: OAuthClients
+  oauth?: RestOAuthContext
+}
 
 const MAX_CATEGORIES = 50
 const MAX_STAGES_PER_PIPELINE = 200
 const MAX_HISTORY_ROWS = 50_000
 const HISTORY_PAGE_SIZE = 50
 const MAX_STAGE_HISTORY = 100
+/** Metadata is refreshed during ordinary incremental operation instead of becoming permanent cache. */
+export const PIPELINE_CATALOG_REFRESH_MS = 24 * 60 * 60 * 1_000
 
 const resource = (
   key: string,
@@ -84,20 +92,37 @@ function stageIdOf(value: unknown, pipelineId: string): string | null {
   return raw.startsWith(prefix) && raw.length > prefix.length ? raw.slice(prefix.length) : raw
 }
 
+function restClient(config: RestConfig, options: FetchOptions) {
+  return createRestClient({
+    config,
+    policy: options.policy,
+    ...(options.transport ? { transport: options.transport } : {}),
+    ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
+  })
+}
+
+async function request(
+  client: ReturnType<typeof createRestClient>,
+  resource: RestResource,
+  credentials: Readonly<Record<string, string>>,
+  page: { offset?: number } | null,
+  options: FetchOptions,
+) {
+  return client.request(resource, credentials, page, undefined, undefined, options.oauth)
+}
+
 async function fetchCatalog(
   config: RestConfig,
   credentials: Readonly<Record<string, string>>,
   options: FetchOptions,
 ): Promise<CrmPipelineCatalog> {
-  const client = createRestClient({
-    config,
-    policy: options.policy,
-    ...(options.transport ? { transport: options.transport } : {}),
-  })
-  const categoriesResponse = await client.request(
+  const client = restClient(config, options)
+  const categoriesResponse = await request(
+    client,
     resource('deal_categories', '/crm.category.list.json', { entityTypeId: '2' }),
     credentials,
     null,
+    options,
   )
   const rawCategories = readPath(categoriesResponse.body, 'result.categories')
   if (!Array.isArray(rawCategories)) schema('Bitrix24 category response has no categories')
@@ -115,13 +140,15 @@ async function fetchCatalog(
   const result: CrmPipelineCatalog = []
   for (const category of categories) {
     const entityId = category.id === 'default' ? 'DEAL_STAGE' : `DEAL_STAGE_${category.id}`
-    const response = await client.request(
+    const response = await request(
+      client,
       resource('deal_stages', '/crm.status.list.json', {
         'order[SORT]': 'ASC',
         'filter[ENTITY_ID]': entityId,
       }),
       credentials,
       null,
+      options,
     )
     const rows = readPath(response.body, 'result')
     if (!Array.isArray(rows)) schema(`Bitrix24 status response has no result for ${entityId}`)
@@ -163,11 +190,7 @@ async function fetchHistory(
   catalog: CrmPipelineCatalog,
   options: FetchOptions,
 ): Promise<Map<string, FunnelStageTransition[]>> {
-  const client = createRestClient({
-    config,
-    policy: options.policy,
-    ...(options.transport ? { transport: options.transport } : {}),
-  })
+  const client = restClient(config, options)
   const historyResource = resource(
     'deal_stage_history',
     '/crm.stagehistory.list.json',
@@ -187,7 +210,7 @@ async function fetchHistory(
   let offset = 0
   let seen = 0
   for (;;) {
-    const response = await client.request(historyResource, credentials, { offset })
+    const response = await request(client, historyResource, credentials, { offset }, options)
     const totalRaw = scalarString(readPath(response.body, 'total'))
     const total = totalRaw === undefined ? Number.NaN : Number(totalRaw)
     if (Number.isFinite(total) && total > MAX_HISTORY_ROWS)
@@ -273,27 +296,46 @@ function enrichCurrentStage(record: CanonicalRecord, catalog: CrmPipelineCatalog
   }
 }
 
+function catalogRefreshDue(connection: Parameters<SuccessfulSyncHook>[0]['connection'], kind: Parameters<SuccessfulSyncHook>[0]['kind'], at: string) {
+  const catalog = connection.config?.['pipelineCatalog']
+  if (!Array.isArray(catalog) || catalog.length === 0 || kind !== 'incremental') return true
+  const marker = connection.config?.['bitrixPipelineCatalogFetchedAt']
+  if (typeof marker !== 'string') return true
+  const fetchedAt = Date.parse(marker)
+  const now = Date.parse(at)
+  return !Number.isFinite(fetchedAt) || !Number.isFinite(now) || now - fetchedAt >= PIPELINE_CATALOG_REFRESH_MS
+}
+
 /** Bitrix24 funnel metadata/history enrichment for the production durable sync worker. */
 export function createFunnelEnrichmentHook(options: {
   restEgress?: EgressPolicy
   restTransport?: RestTransport
+  oauthClients?: OAuthClients
 } = {}): SuccessfulSyncHook {
   const policy = options.restEgress ?? DEFAULT_EGRESS_POLICY
-  return async ({ repo, connection, credentials, kind, job }) => {
+  return async ({ repo, connection, credentials, credentialStore, kind, job, ensureLease }) => {
     if (connection.config?.['template'] !== 'bitrix24') return
     const config = connection.config as unknown as RestConfig
     const fetchOptions: FetchOptions = {
       policy,
       ...(options.restTransport ? { transport: options.restTransport } : {}),
+      ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
+      ...(config.auth.kind === 'oauth2'
+        ? { oauth: { key: `${repo.workspaceId}:${connection.id}`, store: credentialStore } }
+        : {}),
     }
 
     let catalog = Array.isArray(connection.config?.['pipelineCatalog'])
       ? (connection.config!['pipelineCatalog'] as CrmPipelineCatalog)
       : []
-    if (catalog.length === 0 || kind !== 'incremental') {
+    let catalogFetchedAt: string | undefined
+    if (catalogRefreshDue(connection, kind, job.startedAt)) {
       try {
         const fresh = await fetchCatalog(config, credentials, fetchOptions)
-        if (fresh.length) catalog = fresh
+        if (fresh.length) {
+          catalog = fresh
+          catalogFetchedAt = job.startedAt
+        }
       } catch {
         // Optional provider metadata is fail-soft; raw stage ids and observed history remain valid.
       }
@@ -310,10 +352,14 @@ export function createFunnelEnrichmentHook(options: {
       }
     }
 
+    // Provider calls above may take time. Fence immediately before mutating canonical rows.
+    await ensureLease()
     const records = (await repo.listRecords()).filter(
       (record) => record.connectionId === connection.id && !record.deleted && record.attributes.funnelStage,
     )
-    for (const original of records) {
+    for (const snapshot of records) {
+      // Merge enrichment onto the newest row visible at write time rather than restoring a stale snapshot.
+      const original = (await repo.getRecordByRef(connection.id, snapshot.source)) ?? snapshot
       let record = catalog.length ? enrichCurrentStage(original, catalog) : original
       const native = providerHistory?.get(record.source.providerEntityId)
       if (native) {
@@ -328,16 +374,16 @@ export function createFunnelEnrichmentHook(options: {
       if (record !== original) await repo.saveRecord(record)
     }
 
-    if (catalog.length || providerHistory) {
+    if (catalog.length || providerHistory || catalogFetchedAt) {
+      await ensureLease()
       const latest = (await repo.getConnection(connection.id)) ?? connection
       await repo.saveConnection({
         ...latest,
         config: {
           ...(latest.config ?? {}),
           ...(catalog.length ? { pipelineCatalog: catalog } : {}),
-          ...(providerHistory
-            ? { bitrixStageHistoryBackfilledAt: job.finishedAt ?? job.startedAt }
-            : {}),
+          ...(catalogFetchedAt ? { bitrixPipelineCatalogFetchedAt: catalogFetchedAt } : {}),
+          ...(providerHistory ? { bitrixStageHistoryBackfilledAt: job.startedAt } : {}),
         },
       })
     }
