@@ -1,16 +1,7 @@
-import {
-  clientRiskReasonText,
-  workspaceRoleHasPermission,
-  type WorkspaceMembership,
-} from '@aera/domain'
+import type { ClientRiskEpisodeStore } from '@aera/db'
+import { workspaceRoleHasPermission, type WorkspaceMembership } from '@aera/domain'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
-import {
-  clientRiskEpisodeKey,
-  crmIdentityAccess,
-  loadClientRisk,
-  runClientRiskActions,
-  type ClientRiskDeps,
-} from './client-risk'
+import { crmIdentityAccess, runClientRiskActions, type ClientRiskDeps } from './client-risk'
 import type { NotificationCenter } from './notifications'
 import type { Lang } from './telegram-text'
 
@@ -21,6 +12,7 @@ type TeamRepository = WorkspaceRepository & {
 export type ClientRiskSchedulerOptions = ClientRiskDeps & {
   tenantStore: TenantStore
   center: NotificationCenter
+  episodes: ClientRiskEpisodeStore
   isFrozen?: (workspaceId: string) => Promise<boolean>
   now?: () => Date
   intervalMs?: number
@@ -42,12 +34,13 @@ export async function runClientRiskSweep(
       const lang: Lang = workspace.locale?.toLowerCase().startsWith('en') ? 'en' : 'ru'
       const activeUsers = new Set(members.map((item) => item.userId))
 
-      await runClientRiskActions(
+      const signals = await runClientRiskActions(
         {
           commerce: options.commerce,
           crm: options.crm,
           ...(options.desk ? { desk: options.desk } : {}),
           ...(options.policies ? { policies: options.policies } : {}),
+          episodes: options.episodes,
           isActiveMember: async (userId) => activeUsers.has(userId),
         },
         repo,
@@ -55,10 +48,7 @@ export async function runClientRiskSweep(
         lang,
         at,
       )
-
-      const { items } = await loadClientRisk(options, repo, workspace, at)
-      const risky = items.filter((item) => item.state === 'churn_risk')
-      if (!risky.length) continue
+      if (!signals.length) continue
 
       for (const member of members) {
         if (!workspaceRoleHasPermission(member.role, 'commerce.read')) continue
@@ -68,16 +58,15 @@ export async function runClientRiskSweep(
           member.userId,
           member.role,
         )
-        for (const item of risky.filter(visible)) {
-          const reasons = item.reasons.map((reason) => clientRiskReasonText(reason, lang)).join('; ')
+        for (const signal of signals.filter(({ item }) => visible(item))) {
           await options.center.notify({
             userId: member.userId,
             workspaceId,
             kind: 'signal',
-            title: lang === 'en' ? 'Client at risk of churn' : 'Клиент в риске оттока',
-            body: reasons,
-            link: `/records/${item.ref.type === 'company' ? 'organizations' : 'people'}/${item.ref.id}`,
-            dedupKey: clientRiskEpisodeKey(item),
+            title: signal.title,
+            body: signal.body,
+            link: signal.link,
+            dedupKey: signal.key,
             urgent: true,
           })
         }
