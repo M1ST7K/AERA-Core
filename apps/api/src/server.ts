@@ -18,12 +18,20 @@ import { registerApiKeyRoutes } from './api-key-routes'
 import { WorkspaceApiKeyService } from './api-keys'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import {
+  CallAnalysisStore,
   CloudRuCallAi,
   registerCallAnalysisRoutes,
   startCallAnalysisScheduler,
 } from './call-analysis'
 import { loadApiConfig } from './config'
 import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
+import { registerMangoCallAnalysisRoutes } from './mango-call-analysis'
+import {
+  MANGO_OFFICE_PROVIDER_KEY,
+  downloadMangoRecording,
+  mangoCredentials,
+  parseMangoRecordingRef,
+} from './mango-office'
 import { configureMaxWebhook, registerMaxRoutes } from './max'
 import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
@@ -93,7 +101,8 @@ if (config.mode === 'production') {
       now: () => new Date(),
     })
   }
-  const callStore = ctx.callAnalysis
+
+  const callStore = new CallAnalysisStore(machineDb.db)
   const cloudKey = process.env['CLOUDRU_API_KEY']?.trim()
   registerCallAnalysisRoutes(app, {
     auth,
@@ -101,13 +110,46 @@ if (config.mode === 'production') {
     store: callStore,
     enabled: Boolean(cloudKey),
   })
+  registerMangoCallAnalysisRoutes(app, {
+    auth,
+    runtime,
+    db: machineDb.db,
+    callAnalysis: callStore,
+  })
   const callScheduler = startCallAnalysisScheduler({
     store: callStore,
     ...(cloudKey ? { ai: new CloudRuCallAi(cloudKey) } : {}),
-    download: (url) =>
-      safeGetBytes({ url, policy: config.production.restEgress, timeoutMs: 120_000 }),
+    download: async (url) => {
+      const mango = parseMangoRecordingRef(url.toString())
+      if (!mango) {
+        return safeGetBytes({ url, policy: config.production.restEgress, timeoutMs: 120_000 })
+      }
+      const repo = await runtime.store.forWorkspace(mango.workspaceId)
+      const connection = await repo.getConnection(mango.connectionId)
+      if (
+        !connection ||
+        connection.providerKey !== MANGO_OFFICE_PROVIDER_KEY ||
+        connection.health.status === 'disconnected'
+      ) {
+        throw new Error('MANGO_CONNECTION_INVALID')
+      }
+      const credentials = mangoCredentials(
+        await runtime.vault.get(repo, {
+          workspaceId: mango.workspaceId,
+          connectionId: mango.connectionId,
+        }),
+      )
+      const recording = await downloadMangoRecording(credentials, mango.recordingId)
+      return {
+        status: 200,
+        contentType: recording.contentType,
+        bytes: recording.bytes,
+        url: recording.url,
+      }
+    },
   })
   stopCallAnalysis = callScheduler.stop
+
   const email = config.production.email
   passwordResetMailer =
     email?.provider === 'resend'
