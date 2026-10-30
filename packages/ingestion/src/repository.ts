@@ -14,6 +14,7 @@ import {
   nextBusinessConnectionPosition,
   type AuditEntry,
   type CanonicalRecord,
+  type ClientRiskRules,
   type Connection,
   type CrossConnectionLinkRule,
   type PaymentDecision,
@@ -185,6 +186,8 @@ export type WorkspaceSettingsPatch = {
   reconciliationThresholdPercent?: number | null
   /** Full replacement of CAC targets keyed by deterministic attribution channel. */
   cacChannelPlans?: Record<string, number>
+  /** null restores default churn-risk rules; an object stores the resolved workspace rules. */
+  clientRiskRules?: Partial<ClientRiskRules> | null
 }
 
 export type StoredConnectorCredential = {
@@ -543,11 +546,15 @@ export class MemoryTenantStore implements TenantStore {
           ...(patch.cacChannelPlans !== undefined
             ? { cacChannelPlans: clone(patch.cacChannelPlans) }
             : {}),
+          ...(patch.clientRiskRules !== undefined && patch.clientRiskRules !== null
+            ? { clientRiskRules: clone(patch.clientRiskRules) }
+            : {}),
         }
         if (patch.industry === null) delete d.workspace.industry
         if (patch.reportingPeriod === null) delete d.workspace.reportingPeriod
         if (patch.reconciliationThresholdPercent === null)
           delete d.workspace.reconciliationThresholdPercent
+        if (patch.clientRiskRules === null) delete d.workspace.clientRiskRules
         return clone(d.workspace)
       },
       getDashboardLayout: async (userId, dashboardId) => {
