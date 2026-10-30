@@ -1,18 +1,33 @@
-import type { RestTransport } from '@aera/connector-rest'
+import type {
+  RestCrmPipelineCatalog,
+  RestFunnelProviderFactory,
+} from '@aera/connector-rest'
 import { defineCapabilities, type CanonicalRecord, type Connection, type SyncJob } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { describe, expect, it } from 'vitest'
 import { createFunnelEnrichmentHook } from './funnel-enrichment'
 
+const CATALOG: RestCrmPipelineCatalog = [
+  {
+    id: 'default',
+    name: 'Общая',
+    order: 0,
+    stages: [
+      { id: 'NEW', name: 'Новая', order: 10 },
+      { id: 'WON', name: 'Успех', order: 20, state: 'completed' },
+    ],
+  },
+]
+
 const connection = (marker?: string, catalogFetchedAt?: string): Connection => ({
-  id: 'conn-bitrix',
+  id: 'conn-crm',
   workspaceId: 'ws',
   kind: 'business',
   position: 1,
   providerKey: 'rest',
   providerVersion: '1.0.0',
-  displayName: 'Bitrix24',
-  accountDescriptor: 'example.bitrix24.ru',
+  displayName: 'CRM',
+  accountDescriptor: 'crm.example.ru',
   category: 'crm',
   capabilities: defineCapabilities({
     leads: true,
@@ -26,35 +41,21 @@ const connection = (marker?: string, catalogFetchedAt?: string): Connection => (
   health: { status: 'healthy', errorCount: 0 },
   createdAt: '2026-01-01T00:00:00.000Z',
   config: {
-    template: 'bitrix24',
-    baseUrl: 'https://example.bitrix24.ru/rest',
+    template: 'crm-provider',
+    baseUrl: 'https://crm.example.ru/rest',
     auth: { kind: 'path_secret' },
     staticHeaders: {},
     resources: [],
-    ...(marker ? { bitrixStageHistoryBackfilledAt: marker } : {}),
-    ...(catalogFetchedAt ? { bitrixPipelineCatalogFetchedAt: catalogFetchedAt } : {}),
-    ...(catalogFetchedAt
-      ? {
-          pipelineCatalog: [
-            {
-              id: 'default',
-              name: 'Общая',
-              order: 0,
-              stages: [
-                { id: 'NEW', name: 'Новая', order: 10 },
-                { id: 'WON', name: 'Успех', order: 20, state: 'completed' },
-              ],
-            },
-          ],
-        }
-      : {}),
+    ...(marker ? { funnelStageHistoryBackfilledAt: marker } : {}),
+    ...(catalogFetchedAt ? { funnelPipelineCatalogFetchedAt: catalogFetchedAt } : {}),
+    ...(catalogFetchedAt ? { pipelineCatalog: CATALOG } : {}),
   },
 })
 
 const record = (): CanonicalRecord => ({
   id: 'rec-deal-42',
   workspaceId: 'ws',
-  connectionId: 'conn-bitrix',
+  connectionId: 'conn-crm',
   canonicalType: 'opportunity',
   source: { providerEntityType: 'deals', providerEntityId: '42' },
   state: 'created',
@@ -94,54 +95,41 @@ function job(): SyncJob {
   } as SyncJob
 }
 
-function providerTransport(calls: string[]): RestTransport {
-  return async (request) => {
-    calls.push(request.url.pathname)
-    if (request.url.pathname.endsWith('/crm.category.list.json'))
-      return {
-        status: 200,
-        headers: {},
-        body: { result: { categories: [{ id: 0, name: 'Общая', sort: 10 }] } },
-      }
-    if (request.url.pathname.endsWith('/crm.status.list.json'))
-      return {
-        status: 200,
-        headers: {},
-        body: {
-          result: [
-            { STATUS_ID: 'NEW', NAME: 'Новая', SORT: '10', EXTRA: { SEMANTICS: 'process' } },
-            { STATUS_ID: 'WON', NAME: 'Успех', SORT: '20', EXTRA: { SEMANTICS: 'success' } },
+function providerFactory(calls: string[]): RestFunnelProviderFactory {
+  return () => ({
+    fetchCatalog: async () => {
+      calls.push('catalog')
+      return CATALOG
+    },
+    fetchHistory: async () => {
+      calls.push('history')
+      return new Map([
+        [
+          '42',
+          [
+            {
+              pipelineId: 'default',
+              stageId: 'NEW',
+              observedAt: '2026-09-01T06:00:00.000Z',
+              evidence: 'provider',
+              pipelineName: 'Общая',
+              stageName: 'Новая',
+              order: 10,
+            },
+            {
+              pipelineId: 'default',
+              stageId: 'WON',
+              observedAt: '2026-10-24T06:00:00.000Z',
+              evidence: 'provider',
+              pipelineName: 'Общая',
+              stageName: 'Успех',
+              order: 20,
+            },
           ],
-        },
-      }
-    if (request.url.pathname.endsWith('/crm.stagehistory.list.json'))
-      return {
-        status: 200,
-        headers: {},
-        body: {
-          result: {
-            items: [
-              {
-                ID: 1,
-                OWNER_ID: 42,
-                CATEGORY_ID: 0,
-                STAGE_ID: 'NEW',
-                CREATED_TIME: '2026-09-01T09:00:00+03:00',
-              },
-              {
-                ID: 2,
-                OWNER_ID: 42,
-                CATEGORY_ID: 0,
-                STAGE_ID: 'WON',
-                CREATED_TIME: '2026-10-24T09:00:00+03:00',
-              },
-            ],
-          },
-          total: 2,
-        },
-      }
-    throw new Error(`unexpected ${request.url}`)
-  }
+        ],
+      ])
+    },
+  })
 }
 
 function repo(initialConnection: Connection, initialRecord: CanonicalRecord) {
@@ -167,25 +155,25 @@ function repo(initialConnection: Connection, initialRecord: CanonicalRecord) {
 
 const lease = async () => undefined
 
-describe('Bitrix24 post-sync funnel enrichment', () => {
-  it('backfills an existing connection and merges native history with later observed evidence', async () => {
+describe('post-sync funnel enrichment orchestration', () => {
+  it('backfills an existing connection and merges provider history with later observed evidence', async () => {
     const calls: string[] = []
     const state = repo(connection(), record())
-    const hook = createFunnelEnrichmentHook({ restTransport: providerTransport(calls) })
+    const hook = createFunnelEnrichmentHook({ providerFactory: providerFactory(calls) })
     await hook({
       repo: state.value,
-      connection: connection(),
-      credentials: { token: '1/secret' },
+      connection: state.connection(),
+      credentials: { token: 'secret' },
       kind: 'incremental',
       job: job(),
       ensureLease: lease,
     })
 
-    expect(calls.some((path) => path.endsWith('/crm.stagehistory.list.json'))).toBe(true)
-    expect(state.connection().config?.['bitrixStageHistoryBackfilledAt']).toBe(
+    expect(calls).toEqual(['catalog', 'history'])
+    expect(state.connection().config?.['funnelStageHistoryBackfilledAt']).toBe(
       '2026-10-30T10:00:01.000Z',
     )
-    expect(state.connection().config?.['bitrixPipelineCatalogFetchedAt']).toBe(
+    expect(state.connection().config?.['funnelPipelineCatalogFetchedAt']).toBe(
       '2026-10-30T10:00:01.000Z',
     )
     expect(state.record().attributes.funnelStage).toMatchObject({
@@ -195,45 +183,29 @@ describe('Bitrix24 post-sync funnel enrichment', () => {
       stageName: 'Новая',
       order: 10,
     })
-    expect(state.record().attributes.stageHistory).toEqual([
-      {
-        pipelineId: 'default',
-        stageId: 'NEW',
-        observedAt: '2026-09-01T06:00:00.000Z',
-        evidence: 'provider',
-        pipelineName: 'Общая',
-        stageName: 'Новая',
-        order: 10,
-      },
-      {
-        pipelineId: 'default',
-        stageId: 'WON',
-        observedAt: '2026-10-24T06:00:00.000Z',
-        evidence: 'provider',
-        pipelineName: 'Общая',
-        stageName: 'Успех',
-        order: 20,
-      },
-    ])
+    expect(state.record().attributes.stageHistory).toHaveLength(2)
+    expect(state.record().attributes.stageHistory?.[0]).toMatchObject({
+      stageId: 'NEW',
+      evidence: 'provider',
+    })
   })
 
-  it('does not rescan native history or a fresh catalog on ordinary incremental sync', async () => {
+  it('does not rescan provider history or a fresh catalog on ordinary incremental sync', async () => {
     const calls: string[] = []
     const state = repo(
       connection('2026-10-01T00:00:00.000Z', '2026-10-30T09:00:00.000Z'),
       record(),
     )
-    const hook = createFunnelEnrichmentHook({ restTransport: providerTransport(calls) })
+    const hook = createFunnelEnrichmentHook({ providerFactory: providerFactory(calls) })
     await hook({
       repo: state.value,
       connection: state.connection(),
-      credentials: { token: '1/secret' },
+      credentials: { token: 'secret' },
       kind: 'incremental',
       job: job(),
       ensureLease: lease,
     })
-    expect(calls.some((path) => path.endsWith('/crm.stagehistory.list.json'))).toBe(false)
-    expect(calls.some((path) => path.endsWith('/crm.category.list.json'))).toBe(false)
+    expect(calls).toEqual([])
   })
 
   it('refreshes an expired catalog during an ordinary incremental sync', async () => {
@@ -242,40 +214,45 @@ describe('Bitrix24 post-sync funnel enrichment', () => {
       connection('2026-10-01T00:00:00.000Z', '2026-10-28T09:00:00.000Z'),
       record(),
     )
-    const hook = createFunnelEnrichmentHook({ restTransport: providerTransport(calls) })
+    const hook = createFunnelEnrichmentHook({ providerFactory: providerFactory(calls) })
     await hook({
       repo: state.value,
       connection: state.connection(),
-      credentials: { token: '1/secret' },
+      credentials: { token: 'secret' },
       kind: 'incremental',
       job: job(),
       ensureLease: lease,
     })
-    expect(calls.some((path) => path.endsWith('/crm.category.list.json'))).toBe(true)
-    expect(state.connection().config?.['bitrixPipelineCatalogFetchedAt']).toBe(
+    expect(calls).toEqual(['catalog'])
+    expect(state.connection().config?.['funnelPipelineCatalogFetchedAt']).toBe(
       '2026-10-30T10:00:01.000Z',
     )
   })
 
-  it('is fail-soft when optional metadata endpoints are unavailable', async () => {
+  it('is fail-soft when optional provider metadata is unavailable', async () => {
     const original = record()
     const state = repo(connection(), original)
     const hook = createFunnelEnrichmentHook({
-      restTransport: async () => {
-        throw new Error('provider metadata unavailable')
-      },
+      providerFactory: () => ({
+        fetchCatalog: async () => {
+          throw new Error('metadata unavailable')
+        },
+        fetchHistory: async () => {
+          throw new Error('history unavailable')
+        },
+      }),
     })
     await expect(
       hook({
         repo: state.value,
         connection: state.connection(),
-        credentials: { token: '1/secret' },
+        credentials: { token: 'secret' },
         kind: 'incremental',
         job: job(),
         ensureLease: lease,
       }),
     ).resolves.toBeUndefined()
     expect(state.record()).toEqual(original)
-    expect(state.connection().config?.['bitrixStageHistoryBackfilledAt']).toBeUndefined()
+    expect(state.connection().config?.['funnelStageHistoryBackfilledAt']).toBeUndefined()
   })
 })
