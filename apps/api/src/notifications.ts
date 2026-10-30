@@ -22,6 +22,7 @@ import {
   composeDigest,
   comparisonLabel,
   insightText,
+  signalAlertKey,
   windowFor,
   type Lang,
 } from './telegram-text'
@@ -317,7 +318,7 @@ export async function runNotificationSweep(options: SweepOptions, at: Date): Pro
         title: t.signal,
         body: insightText(insight, lang),
         link: '/analytics',
-        dedupKey: `signal:${insight.type}:${local.date}`,
+        dedupKey: signalAlertKey(insight, local.date),
         urgent: true,
       })
     }

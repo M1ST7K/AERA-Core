@@ -9,6 +9,7 @@ import type {
 } from '@aera/contracts'
 import {
   emptyAnalyticsViewState,
+  isValidCacChannelPlans,
   parseAnalyticsViewName,
   parseAnalyticsViewState,
   workspaceRoleHasPermission,
@@ -18,7 +19,12 @@ import {
   type WorkspaceRole,
 } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
-import { isMetricKey } from '@aera/metrics'
+import {
+  CAC_PLAN_VERSION,
+  compareCacPlans,
+  DEFAULT_RECONCILIATION_THRESHOLD_PERCENT,
+  isMetricKey,
+} from '@aera/metrics'
 import {
   explainMetric,
   explainedRecord,
@@ -29,6 +35,7 @@ import {
 } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
 import { analyticsCsv } from './analytics-export'
+import { gateCacPlanComparisons } from './cac-plan-comparisons'
 import {
   breakdown,
   encodeCursor,
@@ -46,7 +53,7 @@ const FUNNEL = ['sessions', 'intents', 'committed', 'completed', 'paid'] as cons
 
 type Access = (
   c: Context<Env>,
-  permission?: 'analytics.read' | 'analytics.export' | 'analytics.views.manage',
+  permission?: 'analytics.read' | 'analytics.export' | 'analytics.views.manage' | 'workspace.update',
 ) => Promise<{ repo: WorkspaceRepository; role: WorkspaceRole }>
 
 export function parseDimensionFilter(
@@ -167,6 +174,54 @@ export function registerAnalyticsExplorerRoutes(
   app.get('/workspaces/:workspaceId/analytics/crm-funnel', async (c) => {
     const { repo } = await access(c, 'analytics.read')
     return c.json(await crmFunnelWorkspace(repo, { now: now() }))
+  })
+
+  const cacPlanResponse = async (c: Context<Env>, repo: WorkspaceRepository) => {
+    const analysis = await analysisFor(c, repo)
+    const plans = Object.fromEntries(
+      Object.entries(analysis.workspace.cacChannelPlans ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    )
+    const thresholdPercent =
+      analysis.workspace.reconciliationThresholdPercent ?? DEFAULT_RECONCILIATION_THRESHOLD_PERCENT
+    const comparisons = gateCacPlanComparisons(
+      compareCacPlans(analysis.current.cac, plans, thresholdPercent),
+      analysis.current.metrics.cac.availability,
+      analysis.current.metrics.sessions.availability,
+    )
+    return {
+      version: CAC_PLAN_VERSION,
+      period: analysis.current.period,
+      currency: analysis.workspace.baseCurrency,
+      thresholdPercent,
+      plans,
+      comparisons,
+      ...(analysis.limitations.length > 0 ? { limitations: analysis.limitations } : {}),
+    }
+  }
+
+  app.get('/workspaces/:workspaceId/analytics/cac-plan', async (c) => {
+    const { repo } = await access(c, 'analytics.read')
+    return c.json(await cacPlanResponse(c, repo))
+  })
+
+  app.put('/workspaces/:workspaceId/analytics/cac-plan', async (c) => {
+    const { repo } = await access(c, 'workspace.update')
+    const body = await jsonObject(c)
+    const plans = body['plans']
+    if (!isValidCacChannelPlans(plans))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { plans: 'INVALID' })
+    const sorted = Object.fromEntries(Object.entries(plans).sort(([a], [b]) => a.localeCompare(b)))
+    await repo.updateWorkspace({ cacChannelPlans: sorted })
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: c.get('userId'),
+      action: 'workspace_changed',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at: now().toISOString(),
+      details: { cacPlanChannels: Object.keys(sorted).length },
+    })
+    return c.json(await cacPlanResponse(c, repo))
   })
 
   app.get('/workspaces/:workspaceId/analytics/views', async (c) => {

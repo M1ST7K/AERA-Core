@@ -161,15 +161,25 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 )
                 .map((connection) => `connection:${connection.id}:${connection.health.status}`),
             ]
-            // Business signals are keyed by type and local day: a persisting change is reported
-            // once a day. Data and integration problems are reported once until they change.
+            // Rolling-window signals are keyed by local day; mature-period reconciliation and
+            // CAC-plan signals use stable period-scoped ids through signalAlertKey().
             const signals = analysis.insights.filter(
               (insight) => insight.severity === 'critical' && BUSINESS_SIGNALS.has(insight.type),
             )
             const signalKey = (insight: (typeof signals)[number]) =>
               signalAlertKey(insight, local.date)
-            const current = [...dataKeys, ...signals.map(signalKey)]
             const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
+            // Keep a delivered CAC key while the same mature business period remains current,
+            // even if a late correction temporarily removes the breach. If it returns in that
+            // period, "once per period" still means once. A newer mature period prunes the key.
+            const activeCacPeriodKey = analysis.cacPlan
+              ? `signal:CAC_PLAN_EXCEEDED:${analysis.cacPlan.period.from}`
+              : null
+            const current = [
+              ...dataKeys,
+              ...signals.map(signalKey),
+              ...(activeCacPeriodKey ? [activeCacPeriodKey] : []),
+            ]
             // Delivered keys are remembered after every successful send, so a failure of a
             // later message never makes an earlier one repeat.
             const delivered = new Set(current.filter((key) => known.has(key)))
@@ -205,7 +215,8 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               )
               await remember(newData)
             }
-            // Resolved problems are forgotten, so a recurrence is reported again.
+            // Resolved problems are forgotten, so a recurrence is reported again. The active
+            // mature CAC-period key above is deliberately retained until a newer period takes over.
             const stale = [...known].some((key) => !current.includes(key))
             if (stale && fresh.length === 0 && newData.length === 0) await remember([])
           }

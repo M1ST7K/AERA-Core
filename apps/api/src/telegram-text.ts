@@ -296,6 +296,8 @@ export function insightText(insight: Insight, lang: Lang = 'ru'): string {
       return `Взвешенный пайплайн снизился на ${v('percent')}%`
     case 'SOURCE_RECONCILIATION_GAP':
       return reconciliationGapText(insight, 'ru')
+    case 'CAC_PLAN_EXCEEDED':
+      return cacPlanExceededText(insight, 'ru')
   }
 }
 
@@ -335,6 +337,8 @@ function insightTextEn(insight: Insight, v: (key: string) => string): string {
       return `Weighted pipeline fell by ${v('percent')}%`
     case 'SOURCE_RECONCILIATION_GAP':
       return reconciliationGapText(insight, 'en')
+    case 'CAC_PLAN_EXCEEDED':
+      return cacPlanExceededText(insight, 'en')
   }
 }
 
@@ -385,6 +389,32 @@ function reconciliationGapText(insight: Insight, lang: Lang): string {
   )
 }
 
+function cacPlanExceededText(insight: Insight, lang: Lang): string {
+  const p = insight.params
+  const date = (key: string) => {
+    const [y, m, d] = String(p[key] ?? '').split('-')
+    return lang === 'en' ? `${d}/${m}/${y}` : `${d}.${m}.${y}`
+  }
+  const money = (key: 'actualMinor' | 'targetMinor') =>
+    new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'ru-RU', {
+      style: 'currency',
+      currency: String(p['currency']),
+      maximumFractionDigits: 0,
+    }).format(Number(p[key] ?? 0) / 100)
+  const exceededCount = Number(p['exceededCount'] ?? 1)
+  const countNote =
+    exceededCount > 1
+      ? pick(lang, ` Каналов выше плана: ${exceededCount}.`, ` Channels over plan: ${exceededCount}.`)
+      : ''
+  return (
+    pick(
+      lang,
+      `Стоимость привлечения клиента в канале «${String(p['channel'] ?? '')}» выше плана за ${date('periodFrom')}–${date('periodTo')}: ${money('actualMinor')} при плане ${money('targetMinor')} (+${p['percent']}%, порог ${p['threshold']}%).`,
+      `Customer acquisition cost for “${String(p['channel'] ?? '')}” is above plan for ${date('periodFrom')}–${date('periodTo')}: ${money('actualMinor')} vs ${money('targetMinor')} planned (+${p['percent']}%, threshold ${p['threshold']}%).`,
+    ) + countNote
+  )
+}
+
 /** HTML-safe variant for Telegram messages. */
 export const describeInsight = (insight: Insight, lang: Lang = 'ru') =>
   escapeHtml(insightText(insight, lang))
@@ -403,14 +433,15 @@ export const BUSINESS_SIGNALS: ReadonlySet<Insight['type']> = new Set([
   'FORECAST_GAP',
   'PIPELINE_DROP',
   'SOURCE_RECONCILIATION_GAP',
+  'CAC_PLAN_EXCEEDED',
 ])
 
 /**
- * Alert dedupe key. A business change is reported once per local day while it lasts; a
- * reconciliation gap belongs to one business period and is reported once for that period.
+ * Alert dedupe key. Rolling-window signals are reported once per local day; mature-period
+ * reconciliation and CAC-plan signals are reported once for their stable period-scoped id.
  */
 export const signalAlertKey = (insight: Insight, localDate: string) =>
-  insight.type === 'SOURCE_RECONCILIATION_GAP'
+  insight.type === 'SOURCE_RECONCILIATION_GAP' || insight.type === 'CAC_PLAN_EXCEEDED'
     ? `signal:${insight.id}`
     : `signal:${insight.type}:${localDate}`
 
