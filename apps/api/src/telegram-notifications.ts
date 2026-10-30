@@ -34,6 +34,24 @@ export type ExtraAlert = {
   compose: (freshKeys: ReadonlySet<string>) => string
 }
 
+type ExtraAlertInput = {
+  repo: WorkspaceRepository
+  workspace: Workspace
+  role: WorkspaceRole
+  lang: Lang
+  at: Date
+}
+export type ExtraAlertProvider = (input: ExtraAlertInput) => Promise<ReadonlyArray<ExtraAlert>>
+
+/**
+ * Production composition can add one global source without starting another Telegram scheduler.
+ * The normal per-scheduler source (calls/risk) remains intact and both share the same fingerprint.
+ */
+let configuredExtraAlerts: ExtraAlertProvider | undefined
+export function configureTelegramExtraAlerts(provider: ExtraAlertProvider | undefined): void {
+  configuredExtraAlerts = provider
+}
+
 type SchedulerOptions = {
   /** True for a workspace frozen after its trial: it receives no digests or alerts. */
   isFrozen?: (workspaceId: string) => Promise<boolean>
@@ -43,13 +61,7 @@ type SchedulerOptions = {
   config: TelegramRuntimeConfig
   now?: () => Date
   intervalMs?: number
-  extraAlerts?: (input: {
-    repo: WorkspaceRepository
-    workspace: Workspace
-    role: WorkspaceRole
-    lang: Lang
-    at: Date
-  }) => Promise<ReadonlyArray<ExtraAlert>>
+  extraAlerts?: ExtraAlertProvider
 }
 
 function localDateHour(date: Date, timeZone: string) {
@@ -203,14 +215,17 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             )
             const signalKey = (insight: (typeof signals)[number]) =>
               signalAlertKey(insight, local.date)
-            const extras =
-              (await options.extraAlerts?.({
-                repo,
-                workspace,
-                role: membership.role,
-                lang,
-                at,
-              })) ?? []
+            const input = {
+              repo,
+              workspace,
+              role: membership.role,
+              lang,
+              at,
+            }
+            const extras = [
+              ...((await options.extraAlerts?.(input)) ?? []),
+              ...((await configuredExtraAlerts?.(input)) ?? []),
+            ]
             const extraKeys = extras.flatMap((extra) => extra.keys)
             const stored = splitFingerprint(state.lastAlertFingerprint, workspace.id)
             const known = stored.mine
