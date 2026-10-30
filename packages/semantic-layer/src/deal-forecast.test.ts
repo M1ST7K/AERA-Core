@@ -1,6 +1,7 @@
 import { defineCapabilities, type CanonicalRecord, type Connection } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
-import { DEAL_FORECAST_LIMITS, forecastDeals } from './deal-forecast'
+import type { IdentityGraph } from '@aera/identity'
+import { DEAL_FORECAST_LIMITS, forecastDeals, linkedDuplicates } from './deal-forecast'
 
 const NOW = new Date('2026-10-30T12:00:00.000Z')
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000).toISOString()
@@ -215,6 +216,7 @@ describe('forecastDeals', () => {
         stage: 'offer',
         state: 'lost',
         path: ['new', 'offer'],
+        createdDaysAgo: DEAL_FORECAST_LIMITS.historyDays + 30,
         closedDaysAgo: DEAL_FORECAST_LIMITS.historyDays + 1,
       }),
     )
@@ -224,5 +226,134 @@ describe('forecastDeals', () => {
     const result = run([...old, removed, foreign, open])
     expect(result.items.map((item) => item.recordId)).toEqual([open.id])
     expect(result.items[0]!.probability).toBeNull()
+  })
+
+  it('dates closure by evidence, not by a creation time reported as the update time', () => {
+    // Created long ago, closed yesterday by the provider's own stage history: still history.
+    const lateWins = Array.from({ length: 10 }, () => {
+      const record = deal({
+        stage: 'contract',
+        state: 'completed',
+        path: ['new', 'offer', 'contract'],
+        createdDaysAgo: 400,
+        closedDaysAgo: 400,
+      })
+      const history = record.attributes.stageHistory!.map((item, index, all) =>
+        index === all.length - 1
+          ? { ...item, evidence: 'provider' as const, observedAt: daysAgo(1) }
+          : item,
+      )
+      return {
+        ...record,
+        attributes: { ...record.attributes, stageHistory: history, funnelStage: history.at(-1)! },
+      }
+    })
+    // Imported wins whose update time equals creation: no cycle length, so no age penalty.
+    const imported = Array.from({ length: 5 }, () =>
+      deal({
+        stage: 'contract',
+        state: 'completed',
+        path: ['new', 'offer', 'contract'],
+        createdDaysAgo: 3,
+        closedDaysAgo: 3,
+      }),
+    )
+    const open = deal({
+      stage: 'offer',
+      state: 'qualified',
+      path: ['new', 'offer'],
+      createdDaysAgo: 30,
+    })
+    const result = run([...lateWins, ...imported, open])
+    const item = result.items[0]!
+    expect(item.factors.map((factor) => factor.code)).toEqual(['stage_win_rate'])
+    expect(item.factors[0]).toMatchObject({ closed: 15, won: 15 })
+  })
+
+  it('credits a closed deal only to the stages of the pipeline it closed in', () => {
+    const moved = Array.from({ length: 10 }, () => {
+      const record = deal({
+        stage: 'contract',
+        state: 'completed',
+        path: ['new', 'offer', 'contract'],
+      })
+      const history = record.attributes.stageHistory!.map((item, index) =>
+        index < 2 ? { ...item, pipelineId: 'a' } : { ...item, pipelineId: 'b' },
+      )
+      return {
+        ...record,
+        attributes: { ...record.attributes, stageHistory: history, funnelStage: history.at(-1)! },
+      }
+    })
+    const open = deal({ stage: 'offer', state: 'qualified', path: ['new', 'offer'] })
+    const inA = {
+      ...open,
+      attributes: {
+        ...open.attributes,
+        funnelStage: { ...open.attributes.funnelStage!, pipelineId: 'a' },
+        stageHistory: open.attributes.stageHistory!.map((item) => ({ ...item, pipelineId: 'a' })),
+      },
+    }
+    const result = run([...moved, inA])
+    expect(result.items[0]).toMatchObject({ probability: null, category: 'pipeline' })
+  })
+
+  it('classifies the forecast: estimated, degraded by its source, unavailable without history', () => {
+    const open = deal({
+      stage: 'offer',
+      state: 'qualified',
+      path: ['new', 'offer'],
+      createdDaysAgo: 5,
+    })
+    const healthy = run([...history(8, 2), open])
+    expect(healthy.items[0]!.trust).toBe('ESTIMATED')
+    expect(healthy.totals.weightedTrust).toBe('ESTIMATED')
+
+    const degraded = forecastDeals({
+      records: [...history(8, 2), open],
+      connections: [{ ...connection, health: { status: 'degraded', errorCount: 1 } }],
+      baseCurrency: 'RUB',
+      now: NOW,
+    })
+    expect(degraded.items[0]!.trust).toBe('DEGRADED')
+    expect(degraded.totals.weightedTrust).toBe('DEGRADED')
+
+    const partial = run([
+      ...history(8, 2),
+      open,
+      deal({ stage: 'offer', state: 'qualified', amount: null }),
+    ])
+    expect(partial.totals.weightedTrust).toBe('DEGRADED')
+
+    const none = run([open])
+    expect(none.items[0]!.trust).toBe('UNAVAILABLE')
+    expect(none.totals).toMatchObject({ weightedMinor: null, weightedTrust: 'UNAVAILABLE' })
+  })
+})
+
+describe('linkedDuplicates', () => {
+  const policy = {
+    workspaceId: 'ws',
+    version: 1,
+    order: { outcome_state: ['erp', 'crm'] },
+    confirmed: true,
+  } as never
+  const graphOf = (...clusters: CanonicalRecord[][]) =>
+    ({
+      clusters: clusters.map((members, i) => ({ id: `oc_${i}`, members })),
+    }) as unknown as IdentityGraph
+
+  it('keeps the authoritative copy, so a stale open copy of a closed deal drops out', () => {
+    const open = deal({ stage: 'offer', state: 'qualified' })
+    const closed = { ...deal({ stage: 'contract', state: 'completed' }), connectionId: 'erp' }
+    const single = deal({ stage: 'offer', state: 'qualified' })
+    const dropped = linkedDuplicates(graphOf([open, closed], [single]), policy)
+    expect([...dropped]).toEqual([open.id])
+  })
+
+  it('counts a deal mirrored twice once', () => {
+    const crm = deal({ stage: 'offer', state: 'qualified' })
+    const erp = { ...deal({ stage: 'offer', state: 'qualified' }), connectionId: 'erp' }
+    expect([...linkedDuplicates(graphOf([crm, erp]), policy)]).toEqual([crm.id])
   })
 })

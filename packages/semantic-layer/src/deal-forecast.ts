@@ -1,9 +1,16 @@
 import {
   OPEN_OUTCOME_STATES,
+  isConnectionDegrading,
   isOutcomeBearing,
+  pickAuthoritative,
+  policyFromSuggestions,
+  suggestAuthority,
   type CanonicalRecord,
   type Connection,
+  type SourceAuthorityPolicy,
+  type TrustClass,
 } from '@aera/domain'
+import { buildIdentityGraph, type IdentityGraph } from '@aera/identity'
 import type { WorkspaceRepository } from '@aera/ingestion'
 
 /**
@@ -35,6 +42,9 @@ export type DealForecastFactor =
   | { code: 'channel'; multiplier: number; channel: string; rate: number; closed: number }
   | { code: 'moved_back'; multiplier: number }
 
+/** A forecast is an estimate; it degrades with its sources and is unavailable without history. */
+export type ForecastTrust = Extract<TrustClass, 'ESTIMATED' | 'DEGRADED' | 'UNAVAILABLE'>
+
 export type ScoredDeal = {
   recordId: string
   label: string | null
@@ -50,6 +60,7 @@ export type ScoredDeal = {
   amountMinor: number | null
   /** amount × probability in the base currency; null when either is unknown. */
   expectedMinor: number | null
+  trust: ForecastTrust
   ageDays: number
   factors: DealForecastFactor[]
 }
@@ -66,6 +77,8 @@ export type DealForecast = {
     openDeals: number
     /** Σ amount × probability over deals where both are known. */
     weightedMinor: number | null
+    /** DEGRADED when a source is unhealthy or some open deals could not be weighted. */
+    weightedTrust: ForecastTrust
     byCategory: Record<ForecastCategory, { deals: number; amountMinor: number | null }>
     /** Open deals left out of the weighted sum, and why. */
     withoutProbability: number
@@ -109,13 +122,37 @@ function percentile(values: number[], share: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))]!
 }
 
-function stagesReached(record: CanonicalRecord): Set<string> {
+/** Stages the deal reached in the pipeline it closed in; a move from another pipeline is not credited there. */
+function stagesReached(record: CanonicalRecord, pipelineId: string): Set<string> {
   const stages = new Set<string>()
   for (const item of record.attributes.stageHistory ?? [])
-    stages.add(key(item.pipelineId, item.stageId))
+    if (item.pipelineId === pipelineId) stages.add(key(item.pipelineId, item.stageId))
   const current = record.attributes.funnelStage
   if (current) stages.add(key(current.pipelineId, current.stageId))
   return stages
+}
+
+/**
+ * When the deal closed, from evidence only: the provider's own transition into its final stage,
+ * or a modification time later than creation. Connectors that report the creation time as the
+ * update time give no closure date, and then the deal has none.
+ */
+function closedAt(record: CanonicalRecord): number | null {
+  const stage = record.attributes.funnelStage
+  const last = record.attributes.stageHistory?.at(-1)
+  if (
+    stage &&
+    last &&
+    last.evidence === 'provider' &&
+    last.pipelineId === stage.pipelineId &&
+    last.stageId === stage.stageId
+  ) {
+    const at = Date.parse(last.observedAt)
+    if (Number.isFinite(at)) return at
+  }
+  const updated = Date.parse(record.updatedAt)
+  const created = Date.parse(record.occurredAt)
+  return Number.isFinite(updated) && Number.isFinite(created) && updated > created ? updated : null
 }
 
 function movedBack(record: CanonicalRecord): boolean {
@@ -152,10 +189,11 @@ export function forecastDeals(input: {
       isOutcomeBearing(record.canonicalType) &&
       record.attributes.funnelStage,
   )
+  // A closed deal without a closure date stays in the history: there is no evidence it is old.
   const closed = deals.filter((record) => {
     if (!WON.has(record.state) && !LOST.has(record.state)) return false
-    const at = Date.parse(record.updatedAt)
-    return Number.isFinite(at) && at <= now && at > now - DEAL_FORECAST_LIMITS.historyDays * DAY
+    const at = closedAt(record)
+    return at === null || (at <= now && at > now - DEAL_FORECAST_LIMITS.historyDays * DAY)
   })
   const open = deals.filter((record) => OPEN.has(record.state))
   const limitations = new Set<DealForecastLimitation>()
@@ -176,12 +214,13 @@ export function forecastDeals(input: {
     const stage = record.attributes.funnelStage!
     const pipeline = key(record.connectionId, stage.pipelineId)
     tally(byPipeline, pipeline, won)
-    for (const reached of stagesReached(record))
+    for (const reached of stagesReached(record, stage.pipelineId))
       tally(byStage, key(record.connectionId, reached), won)
     const channel = channelOf(record)
     if (channel) tally(byChannel, key(pipeline, channel), won)
-    if (won) {
-      const days = (Date.parse(record.updatedAt) - Date.parse(record.occurredAt)) / DAY
+    const closedTime = won ? closedAt(record) : null
+    if (closedTime !== null) {
+      const days = (closedTime - Date.parse(record.occurredAt)) / DAY
       if (Number.isFinite(days) && days >= 0)
         wonDays.set(pipeline, [...(wonDays.get(pipeline) ?? []), days])
     }
@@ -286,6 +325,15 @@ export function forecastDeals(input: {
     const value = record.attributes.expectedValue
     if (value && value.currency !== input.baseCurrency) limitations.add('CURRENCY_MISMATCH')
     const amountMinor = value && value.currency === input.baseCurrency ? value.amountMinor : null
+    const expectedMinor =
+      probability !== null && amountMinor !== null ? Math.round(amountMinor * probability) : null
+    const source = connections.get(record.connectionId)!
+    const trust: ForecastTrust =
+      expectedMinor === null
+        ? 'UNAVAILABLE'
+        : isConnectionDegrading(source.health.status)
+          ? 'DEGRADED'
+          : 'ESTIMATED'
     return {
       recordId: record.id,
       label: record.attributes.displayLabel ?? null,
@@ -297,8 +345,8 @@ export function forecastDeals(input: {
       category: info.category,
       probability,
       amountMinor,
-      expectedMinor:
-        probability !== null && amountMinor !== null ? Math.round(amountMinor * probability) : null,
+      expectedMinor,
+      trust,
       ageDays,
       factors,
     }
@@ -338,6 +386,11 @@ export function forecastDeals(input: {
       weightedMinor: weighted.length
         ? weighted.reduce((sum, item) => sum + item.expectedMinor!, 0)
         : null,
+      weightedTrust: !weighted.length
+        ? 'UNAVAILABLE'
+        : weighted.length < items.length || weighted.some((item) => item.trust === 'DEGRADED')
+          ? 'DEGRADED'
+          : 'ESTIMATED',
       byCategory,
       withoutProbability,
       withoutAmount,
@@ -366,15 +419,46 @@ export function forecastDeals(input: {
   }
 }
 
+/**
+ * One deal mirrored in several linked sources is forecast once: the copy whose source is
+ * authoritative for the outcome state decides, so a stale open copy of a closed deal drops out.
+ */
+export function linkedDuplicates(graph: IdentityGraph, policy: SourceAuthorityPolicy): Set<string> {
+  const dropped = new Set<string>()
+  for (const cluster of graph.clusters) {
+    if (cluster.members.length < 2) continue
+    const known = cluster.members.filter((member) => member.state && member.state !== 'unknown')
+    const authoritative =
+      pickAuthoritative(policy, 'outcome_state', known) ??
+      [...cluster.members].sort((a, b) => a.id.localeCompare(b.id))[0]!
+    // An open authoritative copy without funnel data hands the deal to an open copy that has it.
+    const kept =
+      OPEN.has(authoritative.state) && !authoritative.attributes.funnelStage
+        ? (cluster.members.find(
+            (member) => OPEN.has(member.state) && member.attributes.funnelStage,
+          ) ?? authoritative)
+        : authoritative
+    for (const member of cluster.members) if (member.id !== kept.id) dropped.add(member.id)
+  }
+  return dropped
+}
+
 export async function dealForecastWorkspace(
   repo: WorkspaceRepository,
   options: { now: Date },
 ): Promise<DealForecast> {
-  const [workspace, connections, records] = await Promise.all([
+  const [workspace, connections, allRecords, linkRules, decisions, stored] = await Promise.all([
     repo.getWorkspace(),
     repo.listConnections(),
     repo.listRecords(),
+    repo.listLinkRules(),
+    repo.listPaymentDecisions(),
+    repo.getAuthority(),
   ])
+  const policy = stored ?? policyFromSuggestions(repo.workspaceId, suggestAuthority(connections))
+  const graph = buildIdentityGraph(allRecords, linkRules, options.now.toISOString(), decisions)
+  const dropped = linkedDuplicates(graph, policy)
+  const records = allRecords.filter((record) => !dropped.has(record.id))
   return forecastDeals({
     records,
     connections: connections.filter(
