@@ -1,4 +1,3 @@
-import type { CacChannelPlan } from '@aera/domain'
 import type { CacBreakdown } from './cac'
 
 export const CAC_PLAN_VERSION = 1
@@ -29,20 +28,20 @@ export type CacPlanComparison = {
  */
 export function compareCacPlans(
   cac: CacBreakdown,
-  plans: readonly CacChannelPlan[],
+  plans: Readonly<Record<string, number>>,
   thresholdPercent: number,
 ): CacPlanComparison[] {
   const channels = new Map(
     cac.rows.filter((row) => row.dimension === 'channel').map((row) => [row.key, row]),
   )
-  return [...plans]
-    .sort((a, b) => a.channelKey.localeCompare(b.channelKey))
-    .map((plan) => {
-      const row = channels.get(plan.channelKey)
-      if (!Number.isSafeInteger(plan.targetMinor) || plan.targetMinor <= 0) {
+  return Object.entries(plans)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([channelKey, targetMinor]) => {
+      const row = channels.get(channelKey)
+      if (!Number.isSafeInteger(targetMinor) || targetMinor <= 0) {
         return {
-          channelKey: plan.channelKey,
-          targetMinor: plan.targetMinor,
+          channelKey,
+          targetMinor,
           actualMinor: row?.cac ?? null,
           excessPercent: null,
           thresholdPercent,
@@ -52,8 +51,8 @@ export function compareCacPlans(
       }
       if (!row) {
         return {
-          channelKey: plan.channelKey,
-          targetMinor: plan.targetMinor,
+          channelKey,
+          targetMinor,
           actualMinor: null,
           excessPercent: null,
           thresholdPercent,
@@ -63,8 +62,8 @@ export function compareCacPlans(
       }
       if (row.cac === null || row.availability === 'unavailable') {
         return {
-          channelKey: plan.channelKey,
-          targetMinor: plan.targetMinor,
+          channelKey,
+          targetMinor,
           actualMinor: row.cac,
           excessPercent: null,
           thresholdPercent,
@@ -74,8 +73,8 @@ export function compareCacPlans(
       }
       if (row.availability === 'degraded') {
         return {
-          channelKey: plan.channelKey,
-          targetMinor: plan.targetMinor,
+          channelKey,
+          targetMinor,
           actualMinor: row.cac,
           excessPercent: null,
           thresholdPercent,
@@ -83,10 +82,11 @@ export function compareCacPlans(
           unavailableReason: 'CAC_DEGRADED' as const,
         }
       }
-      const excessPercent = Math.round((((row.cac - plan.targetMinor) * 100) / plan.targetMinor) * 10) / 10
+      const excessPercent =
+        Math.round((((row.cac - targetMinor) * 100) / targetMinor) * 10) / 10
       return {
-        channelKey: plan.channelKey,
-        targetMinor: plan.targetMinor,
+        channelKey,
+        targetMinor,
         actualMinor: row.cac,
         excessPercent,
         thresholdPercent,
