@@ -236,19 +236,58 @@ export async function loadClientRisk(
     ...health.map((item) => item.subjectId),
   ]
   const subjectRefs = await lifecycleSubjectRefs(deps.crm, workspace.id, subjects, lifecycleIds)
+  const attachedFeedback = new Set<string>()
   const healthByClient = new Map<string, HealthFactor[]>()
   for (const [subjectId, ref] of subjectRefs) {
     const input = inputOf(ref)
-    ;(input.nps as ClientRiskInput['nps'][number][]).push(
-      ...feedback
-        .filter((item) => item.kind === 'nps' && item.subjectId === subjectId)
-        .map((item) => ({ id: item.id, score: item.score, respondedAt: item.respondedAt })),
+    const subjectNps = feedback.filter(
+      (item) => item.kind === 'nps' && item.subjectId === subjectId,
     )
+    ;(input.nps as ClientRiskInput['nps'][number][]).push(
+      ...subjectNps.map((item) => ({
+        id: item.id,
+        score: item.score,
+        respondedAt: item.respondedAt,
+      })),
+    )
+    for (const item of subjectNps) attachedFeedback.add(item.id)
     const key = refKey(ref)
     const factors = healthByClient.get(key) ?? []
     factors.push(...health.filter((factor) => factor.subjectId === subjectId))
     healthByClient.set(key, factors)
   }
+
+  // Feedback may legally be attached only to a help-desk ticket. Resolve those rows through the
+  // ticket's CRM relationship as a fallback; getTicket also covers solved/closed tickets that are
+  // intentionally absent from the breached-open-ticket scan above.
+  if (deps.desk) {
+    const ticketFeedback = feedback.filter(
+      (item) => item.kind === 'nps' && item.ticketId && !attachedFeedback.has(item.id),
+    )
+    const ticketIds = [...new Set(ticketFeedback.map((item) => item.ticketId!))]
+    const ticketById = new Map<
+      string,
+      NonNullable<Awaited<ReturnType<ServiceDeskStore['getTicket']>>>
+    >()
+    for (const ticketId of ticketIds) {
+      const ticket = await deps.desk.getTicket(workspace.id, ticketId)
+      if (ticket) ticketById.set(ticketId, ticket)
+    }
+    await resolver.learn([...ticketById.values()])
+    for (const item of ticketFeedback) {
+      const ticket = ticketById.get(item.ticketId!)
+      if (!ticket) continue
+      const ref = resolver.clientOf(ticket)
+      if (!ref) continue
+      ;(inputOf(ref).nps as ClientRiskInput['nps'][number][]).push({
+        id: item.id,
+        score: item.score,
+        respondedAt: item.respondedAt,
+      })
+      attachedFeedback.add(item.id)
+    }
+  }
+
   for (const [key, factors] of healthByClient) {
     const input = inputs.get(key)
     if (input) input.health = healthFromFactors(factors)
