@@ -178,14 +178,12 @@ export function assessClient(
   const active = input.subscriptions.filter((sub) => sub.status === 'active')
 
   const paid = paidWindows(input, now)
-  const declinePercent =
-    paid && paid.previousMinor > 0
-      ? Math.max(0, Math.round((1 - paid.recentMinor / paid.previousMinor) * 100))
-      : null
+  // The rule compares the exact decline; only the shown percentage is rounded.
+  const decline =
+    paid && paid.previousMinor > 0 ? Math.max(0, 1 - paid.recentMinor / paid.previousMinor) : null
+  const declinePercent = decline === null ? null : Math.round(decline * 100)
   const declining =
-    rules.declinePercent !== null &&
-    declinePercent !== null &&
-    declinePercent >= rules.declinePercent
+    rules.declinePercent !== null && decline !== null && decline * 100 >= rules.declinePercent
 
   const renewals = active
     .filter((sub) => sub.interval !== 'month' && sub.nextInvoiceDate)
@@ -212,7 +210,10 @@ export function assessClient(
       .filter((time) => Number.isFinite(time) && time <= now)
     const last = payments.length ? Math.max(...payments) : null
     for (const sub of active) {
-      const since = last ?? at(sub.startDate)
+      // Silence starts no earlier than the subscription: a purchase before it says nothing
+      // about the new one.
+      const start = at(sub.startDate)
+      const since = last === null ? start : Number.isFinite(start) ? Math.max(last, start) : last
       if (Number.isFinite(since) && days(since, now) >= rules.silenceDays) {
         reasons.push({
           code: 'no_payments',

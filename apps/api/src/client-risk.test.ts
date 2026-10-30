@@ -124,7 +124,11 @@ let owner: string
 let crm: MemoryCrmStore
 let companies = 0
 
-async function company(name: string, ownerUserId: string | null = null) {
+async function company(
+  name: string,
+  ownerUserId: string | null = null,
+  deletedAt: string | null = null,
+) {
   const at = NOW.toISOString()
   companies += 1
   const id = `co_test_${companies}`
@@ -145,7 +149,7 @@ async function company(name: string, ownerUserId: string | null = null) {
       updatedAt: at,
       createdBy: null,
       updatedBy: null,
-      deletedAt: null,
+      deletedAt,
     },
     [],
   )
@@ -194,6 +198,15 @@ describe('client risk', () => {
       'overdue_invoice',
       'breached_tickets',
     ])
+  })
+
+  it('keeps a deleted CRM company unnamed and unowned', async () => {
+    const gone = await company('Удалённая', 'user_manager', daysAgo(1))
+    const commerce = commerceOf({ invoice: [invoice({ id: 'inv_1', companyId: gone })] })
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const workspace = await repo.getWorkspace()
+    const { items } = await loadClientRisk({ commerce, crm }, repo, workspace, NOW)
+    expect(items[0]).toMatchObject({ ref: { id: gone }, name: null, ownerId: null })
   })
 
   it('counts a contact of a company as that company', async () => {
@@ -361,6 +374,24 @@ describe('client risk', () => {
     expect(text).toContain('Клиент — физлицо')
     expect(text).not.toContain('ct_person')
     expect(composeClientRiskAlert('A', [], 'en')).toContain('Clients at risk of churn')
+  })
+
+  it('keeps the Telegram alert within the message limit', async () => {
+    const many = Array.from({ length: 160 }, (_, i) => ({
+      code: 'overdue_invoice' as const,
+      invoiceId: `inv_${i}`,
+      days: 59,
+    }))
+    const clients = Array.from({ length: 10 }, (_, i) => ({
+      ref: { type: 'company' as const, id: `co_${i}` },
+      name: `Компания ${i} ${'длинное название '.repeat(10)}`,
+      reasons: many,
+    })) as never[]
+    for (const lang of ['ru', 'en'] as const) {
+      const text = composeClientRiskAlert('Ромашка', clients, lang)
+      expect(text.length).toBeLessThanOrEqual(4096)
+      expect(text).toMatch(lang === 'ru' ? /и ещё \d+/ : /and \d+ more/)
+    }
   })
 
   it('delivers extra signals to members whose role allows them, once', async () => {
