@@ -35,6 +35,7 @@ import {
 } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
 import { analyticsCsv } from './analytics-export'
+import { gateCacPlanComparisons } from './cac-plan-comparisons'
 import {
   breakdown,
   encodeCursor,
@@ -182,13 +183,17 @@ export function registerAnalyticsExplorerRoutes(
     )
     const thresholdPercent =
       analysis.workspace.reconciliationThresholdPercent ?? DEFAULT_RECONCILIATION_THRESHOLD_PERCENT
+    const comparisons = gateCacPlanComparisons(
+      compareCacPlans(analysis.current.cac, plans, thresholdPercent),
+      analysis.current.metrics.cac.availability,
+    )
     return {
       version: CAC_PLAN_VERSION,
       period: analysis.current.period,
       currency: analysis.workspace.baseCurrency,
       thresholdPercent,
       plans,
-      comparisons: compareCacPlans(analysis.current.cac, plans, thresholdPercent),
+      comparisons,
       ...(analysis.limitations.length > 0 ? { limitations: analysis.limitations } : {}),
     }
   }
