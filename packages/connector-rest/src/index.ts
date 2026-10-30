@@ -4,6 +4,7 @@ export * from './http'
 export * from './paths'
 export * from './money'
 export * from './extract'
+export * from './funnel'
 export {
   REST_CONNECTOR_VERSION,
   MAX_PAGES_PER_BATCH,
