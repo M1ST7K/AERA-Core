@@ -1,0 +1,93 @@
+import { describe, expect, it, vi } from 'vitest'
+import {
+  MangoOfficeError,
+  downloadMangoRecording,
+  mangoRecordingRef,
+  mangoSign,
+  parseMangoRecordAdded,
+  parseMangoRecordingRef,
+} from './mango-office'
+
+const credentials = { apiKey: 'api-key', apiSalt: 'api-salt' }
+
+describe('MANGO OFFICE call-analysis adapter', () => {
+  it('verifies the documented Realtime envelope and parses record/added', () => {
+    const json = JSON.stringify({
+      entry_id: 'NTAwOTQxMTAyMg==',
+      product_id: 300022532,
+      user_id: 300049012,
+      timestamp: 1578664187,
+      recording_id: 'MToxMDAwNjA4NTo1MDA5NDExMDIyOjE=',
+    })
+    const body = new URLSearchParams({
+      vpbx_api_key: credentials.apiKey,
+      sign: mangoSign(credentials.apiKey, json, credentials.apiSalt),
+      json,
+    }).toString()
+    expect(parseMangoRecordAdded(body, credentials)).toEqual({
+      entryId: 'NTAwOTQxMTAyMg==',
+      productId: 300022532,
+      userId: 300049012,
+      timestamp: 1578664187,
+      recordingId: 'MToxMDAwNjA4NTo1MDA5NDExMDIyOjE=',
+    })
+  })
+
+  it('rejects a forged event before parsing provider data', () => {
+    const body = new URLSearchParams({
+      vpbx_api_key: credentials.apiKey,
+      sign: '0'.repeat(64),
+      json: JSON.stringify({ entry_id: 'e', user_id: 1, recording_id: 'r' }),
+    }).toString()
+    expect(() => parseMangoRecordAdded(body, credentials)).toThrowError(
+      new MangoOfficeError('MANGO_WEBHOOK_SIGNATURE_INVALID'),
+    )
+  })
+
+  it('persists only an opaque recording reference, never credentials', () => {
+    const ref = mangoRecordingRef('conn_mango', 'recording:1')
+    expect(ref).not.toContain(credentials.apiKey)
+    expect(ref).not.toContain(credentials.apiSalt)
+    expect(parseMangoRecordingRef(ref)).toEqual({
+      connectionId: 'conn_mango',
+      recordingId: 'recording:1',
+    })
+  })
+
+  it('signs the POST download, accepts only the fixed MANGO file host and returns audio', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4])
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async (_input, init) => {
+        const form = new URLSearchParams(String(init?.body ?? ''))
+        const json = form.get('json') ?? ''
+        expect(form.get('vpbx_api_key')).toBe(credentials.apiKey)
+        expect(form.get('sign')).toBe(mangoSign(credentials.apiKey, json, credentials.apiSalt))
+        expect(JSON.parse(json)).toEqual({ recording_id: 'rec-1', action: 'download' })
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://files.mango-office.ru/one-time-file' },
+        })
+      })
+      .mockImplementationOnce(async () =>
+        new Response(bytes, {
+          status: 200,
+          headers: { 'content-type': 'audio/mpeg', 'content-length': String(bytes.length) },
+        }),
+      )
+    const result = await downloadMangoRecording(credentials, 'rec-1', fetcher)
+    expect(result.bytes).toEqual(bytes)
+    expect(result.contentType).toBe('audio/mpeg')
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('blocks a provider redirect to any non-MANGO file host', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(null, { status: 302, headers: { location: 'https://evil.example/recording' } }),
+    )
+    await expect(downloadMangoRecording(credentials, 'rec-1', fetcher)).rejects.toMatchObject({
+      code: 'MANGO_DOWNLOAD_REDIRECT_BLOCKED',
+    })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+})
