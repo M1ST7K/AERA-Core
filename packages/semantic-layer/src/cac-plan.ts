@@ -40,6 +40,7 @@ export function latestMatureCacPlan(input: AnalysisInput): MatureCacPlan | null 
     return {
       version: CAC_PLAN_VERSION,
       period,
+      timezone,
       matureAt,
       currency: input.workspace.baseCurrency,
       thresholdPercent,
