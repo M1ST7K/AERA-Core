@@ -161,10 +161,12 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 )
                 .map((connection) => `connection:${connection.id}:${connection.health.status}`),
             ]
-            // Business signals are keyed by type and local day: a persisting change is reported
-            // once a day. Data and integration problems are reported once until they change.
+            // Existing business alerts remain critical-only. CAC-plan breach is deliberately a
+            // warning, but the TZ requires it to use the same composeSignalAlert delivery path.
             const signals = analysis.insights.filter(
-              (insight) => insight.severity === 'critical' && BUSINESS_SIGNALS.has(insight.type),
+              (insight) =>
+                BUSINESS_SIGNALS.has(insight.type) &&
+                (insight.severity === 'critical' || insight.type === 'CAC_PLAN_EXCEEDED'),
             )
             const signalKey = (insight: (typeof signals)[number]) =>
               signalAlertKey(insight, local.date)
