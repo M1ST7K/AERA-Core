@@ -125,11 +125,11 @@ export function formatReport(
 }
 
 export const NOTICE_DELIVERY_MAX_ATTEMPTS = 3
-export const NOTICE_DELIVERY_STATUSES = ['sent', 'retrying', 'failed', 'unknown'] as const
+export const NOTICE_DELIVERY_STATUSES = ['sent', 'retrying', 'sending', 'failed', 'unknown'] as const
 export type NoticeDeliveryStatus = (typeof NOTICE_DELIVERY_STATUSES)[number]
 
 export type NoticeDeliveryOutcome = {
-  status: NoticeDeliveryStatus
+  status: Exclude<NoticeDeliveryStatus, 'sending'>
   code: string | null
   providerMessageId: string | null
   /** When to try again; set only while retrying. */
@@ -139,7 +139,8 @@ export type NoticeDeliveryOutcome = {
 /**
  * What a send proved, as a stored status. A retryable failure is tried again (1, then 5 minutes)
  * up to {@link NOTICE_DELIVERY_MAX_ATTEMPTS} attempts. An unknown outcome is never retried: the
- * message may have arrived, and a blind retry could send it twice.
+ * message may have arrived, and a blind retry could send it twice. `sending` is persisted by the
+ * queue immediately before a retry leaves the process and is never returned by this function.
  */
 export function noticeDeliveryOutcome(
   result: DeliveryResult,
