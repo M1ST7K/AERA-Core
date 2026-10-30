@@ -60,7 +60,8 @@ export function parseClientRiskRules(
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { field: 'rules' }
   const rules = { ...base }
   for (const [key, value] of Object.entries(input)) {
-    if (!(key in RULE_RANGES)) return { field: key }
+    // Own keys only: `constructor` or `__proto__` must be a bad field, not a crash.
+    if (!Object.prototype.hasOwnProperty.call(RULE_RANGES, key)) return { field: key }
     const name = key as keyof ClientRiskRules
     if (value === null && !REQUIRED_RULES.has(name)) {
       ;(rules as Record<string, number | null>)[name] = null
@@ -148,13 +149,18 @@ const days = (from: number, to: number) => Math.floor((to - from) / DAY)
 const at = (value: string | null) => (value ? Date.parse(value) : Number.NaN)
 
 function paidWindows(input: ClientRiskInput, now: number) {
-  const currencies = new Set(input.payments.map((payment) => payment.currency))
+  // Only payments inside the two compared windows decide whether the currencies are comparable.
+  const compared = input.payments.filter((payment) => {
+    const time = at(payment.receivedAt)
+    return Number.isFinite(time) && time <= now && time > now - 2 * WINDOW_DAYS * DAY
+  })
+  // With nothing paid in the windows, both totals are a known zero in the client's currency.
+  const currencies = new Set((compared.length ? compared : input.payments).map((p) => p.currency))
   if (currencies.size !== 1) return null
   let recentMinor = 0
   let previousMinor = 0
-  for (const payment of input.payments) {
+  for (const payment of compared) {
     const time = at(payment.receivedAt)
-    if (!Number.isFinite(time) || time > now) continue
     const signed = payment.kind === 'refund' ? -payment.amountMinor : payment.amountMinor
     if (time > now - WINDOW_DAYS * DAY) recentMinor += signed
     else if (time > now - 2 * WINDOW_DAYS * DAY) previousMinor += signed

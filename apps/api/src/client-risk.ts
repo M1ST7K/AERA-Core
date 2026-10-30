@@ -35,16 +35,42 @@ export type ClientRiskDeps = {
 
 export type ClientRiskResult = { rules: ClientRiskRules; items: ClientAssessment[] }
 
-/** Breached open tickets read per workspace; more are not needed to call a client at risk. */
-const MAX_TICKET_PAGES = 10
 const OPEN_TICKETS = ['new', 'open', 'pending', 'on_hold'] as const
 
 const refKey = (ref: ClientRef) => `${ref.type}:${ref.id}`
 
-function clientOf(links: { companyId: string | null; contactId: string | null }): ClientRef | null {
-  if (links.companyId) return { type: 'company', id: links.companyId }
-  if (links.contactId) return { type: 'contact', id: links.contactId }
-  return null
+type ClientLinks = { companyId: string | null; contactId: string | null }
+
+/**
+ * Resolves documents to one client: a contact that belongs to a CRM company counts as that
+ * company, so its invoices and tickets are not split from the company's own.
+ */
+function clientResolver(crm: CrmStore, workspaceId: string) {
+  const companyOf = new Map<string, string | null>()
+  return {
+    async learn(links: readonly ClientLinks[]) {
+      const ids = [
+        ...new Set(
+          links
+            .filter((item) => !item.companyId && item.contactId && !companyOf.has(item.contactId))
+            .map((item) => item.contactId!),
+        ),
+      ]
+      for (let i = 0; i < ids.length; i += 500) {
+        const chunk = ids.slice(i, i + 500)
+        const records = await crm.getRecords(workspaceId, 'contact', chunk)
+        for (const id of chunk) companyOf.set(id, null)
+        for (const record of records)
+          if (record.objectType === 'contact') companyOf.set(record.id, record.primaryCompanyId)
+      }
+    },
+    clientOf(links: ClientLinks): ClientRef | null {
+      if (links.companyId) return { type: 'company', id: links.companyId }
+      if (!links.contactId) return null
+      const company = companyOf.get(links.contactId)
+      return company ? { type: 'company', id: company } : { type: 'contact', id: links.contactId }
+    },
+  }
 }
 
 function nameOf(record: CrmRecord | undefined): string | null {
@@ -66,6 +92,10 @@ export async function loadClientRisk(
     deps.commerce.all(workspace.id, 'invoice'),
     deps.commerce.all(workspace.id, 'payment'),
   ])
+
+  const resolver = clientResolver(deps.crm, workspace.id)
+  await resolver.learn([...subscriptions, ...invoices])
+  const clientOf = (links: ClientLinks) => resolver.clientOf(links)
 
   const inputs = new Map<string, ClientRiskInput & { owners: string[] }>()
   const inputOf = (ref: ClientRef) => {
@@ -128,7 +158,8 @@ export async function loadClientRisk(
 
   if (deps.desk) {
     let cursor: string | undefined
-    for (let page = 0; page < MAX_TICKET_PAGES; page += 1) {
+    // Every page is read: stopping early would silently drop the clients on later pages.
+    for (;;) {
       const result = await deps.desk.listTickets(workspace.id, {
         statuses: OPEN_TICKETS,
         sla: 'breached',
@@ -137,7 +168,11 @@ export async function loadClientRisk(
         now: now.toISOString(),
         ...(cursor ? { cursor } : {}),
       })
+      await resolver.learn(result.items)
       for (const ticket of result.items) {
+        // `breached` also matches a missed first response; only a missed resolution counts here.
+        const due = ticket.resolutionDueAt ? Date.parse(ticket.resolutionDueAt) : Number.NaN
+        if (!Number.isFinite(due) || due >= now.getTime()) continue
         const ref = clientOf(ticket)
         const input = ref ? inputs.get(refKey(ref)) : undefined
         if (input) (input.breachedTicketIds as string[]).push(ticket.id)
@@ -238,6 +273,13 @@ const TASK_TEXT = {
   },
 } as const
 
+/** The work engine refuses task bodies over 4 000 characters; a long reason list is cut. */
+const TASK_BODY_MAX = 4000
+
+function boundedBody(text: string): string {
+  return text.length <= TASK_BODY_MAX ? text : `${text.slice(0, TASK_BODY_MAX - 1)}…`
+}
+
 export type ClientRiskSignal = {
   key: string
   title: string
@@ -278,7 +320,7 @@ export async function runClientRiskActions(
         body: engine.createTask(
           {
             title: t.title(name).slice(0, 200),
-            body: t.body(reasons),
+            body: boundedBody(t.body(reasons)),
             type: 'call',
             ownerId,
             origin: 'system',

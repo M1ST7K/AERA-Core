@@ -1095,18 +1095,17 @@ export function composeCallsWithoutDealAlert(
   hours: number,
   lang: Lang = 'ru',
 ): string {
-  const shown = items.slice(0, 10)
-  const more = items.length - shown.length
+  // Every fresh number is listed: each is remembered as delivered once this message goes out.
   if (lang === 'en') {
-    const lines = shown.map(
+    const lines = items.map(
       (item) =>
         `• ${item.masked}: ${item.calls} ${item.calls === 1 ? 'call' : 'calls'}${item.missed ? `, ${item.missed} missed` : ''}`,
     )
-    return `<b>📞 Calls without a deal · ${escapeHtml(workspaceName)}</b>\n\nThese numbers called, and no deal appeared within ${hours} h:\n${lines.join('\n')}${more > 0 ? `\n…and ${more} more` : ''}\n\nCheck whether anyone called them back.`
+    return `<b>📞 Calls without a deal · ${escapeHtml(workspaceName)}</b>\n\nThese numbers called, and no deal appeared within ${hours} h:\n${lines.join('\n')}\n\nCheck whether anyone called them back.`
   }
-  const lines = shown.map(
+  const lines = items.map(
     (item) =>
       `• ${item.masked}: звонков ${item.calls}${item.missed ? `, пропущено ${item.missed}` : ''}`,
   )
-  return `<b>📞 Звонок есть, сделки нет · ${escapeHtml(workspaceName)}</b>\n\nС этих номеров звонили, а сделка за ${hours} ч не появилась:\n${lines.join('\n')}${more > 0 ? `\n…и ещё ${more}` : ''}\n\nПроверьте, перезвонили ли им.`
+  return `<b>📞 Звонок есть, сделки нет · ${escapeHtml(workspaceName)}</b>\n\nС этих номеров звонили, а сделка за ${hours} ч не появилась:\n${lines.join('\n')}\n\nПроверьте, перезвонили ли им.`
 }
