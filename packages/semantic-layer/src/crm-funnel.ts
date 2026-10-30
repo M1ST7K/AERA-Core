@@ -1,7 +1,6 @@
 import {
   isOutcomeBearing,
   type CanonicalRecord,
-  type Connection,
   type FunnelStageEvidence,
   type FunnelStageTransition,
 } from '@aera/domain'
@@ -68,7 +67,9 @@ export type CrmFunnelSignal = {
 export type CrmFunnelProjection = {
   version: 1
   currency: string
-  historyMode: 'provider_or_observed'
+  /** Compatibility with #203. Detailed provenance is exposed by `historyEvidence`. */
+  historyMode: 'observed'
+  historyEvidence: 'provider_or_observed'
   period: Period
   comparison: Period
   pipelines: CrmFunnelPipeline[]
@@ -477,7 +478,8 @@ export async function crmFunnelWorkspace(
   return {
     version: 1,
     currency: workspace.baseCurrency,
-    historyMode: 'provider_or_observed',
+    historyMode: 'observed',
+    historyEvidence: 'provider_or_observed',
     period: selected.period,
     comparison: selected.comparison,
     pipelines,
