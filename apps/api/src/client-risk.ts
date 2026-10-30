@@ -185,8 +185,10 @@ export async function loadClientRisk(
   const invoiceClient = new Map<string, ClientRef>()
   for (const invoice of invoices) {
     const ref = resolver.clientOf(invoice)
-    if (!ref || invoice.status === 'draft' || invoice.status === 'void') continue
+    if (!ref) continue
+    // Payments/refunds remain historical facts even when the source invoice is later voided.
     invoiceClient.set(invoice.id, ref)
+    if (invoice.status === 'draft' || invoice.status === 'void') continue
     ;(inputOf(ref).invoices as ClientRiskInput['invoices'][number][]).push({
       id: invoice.id,
       status: invoice.status,
