@@ -121,12 +121,38 @@ export function isOAuthOnly(preset: Preset): boolean {
   return preset.method === 'api' && !!preset.oauth && !preset.fields.some((f) => f.secret)
 }
 
+/**
+ * Some built-in providers expose PII only as multifields. For call follow-up AERA needs equality,
+ * not the phone itself: map it into a semantic `phone_hash` xref. `extractRecord` normalizes and
+ * hashes that field before RawConnectorEvent is created, so neither raw nor canonical storage
+ * receives the source phone. Keep this here rather than in the public catalog description.
+ */
+function privacyAwareFieldMaps(
+  presetId: string,
+  maps: Record<string, EntityFieldMap>,
+): Record<string, EntityFieldMap> {
+  if (presetId !== 'bitrix24') return maps
+  const withPhoneHash = (map: EntityFieldMap | undefined): EntityFieldMap => ({
+    ...(map ?? {}),
+    crossReferences: [
+      ...(map?.crossReferences ?? []).filter((xref) => xref.field !== 'phone_hash'),
+      { field: 'phone_hash', path: 'PHONE[0].VALUE' },
+    ],
+  })
+  return {
+    ...maps,
+    leads: withPhoneHash(maps['leads']),
+    contacts: withPhoneHash(maps['contacts']),
+  }
+}
+
 /** Builds and validates the REST configuration, mapping and vault secrets of an API preset. */
 export function compilePreset(preset: Preset, raw: unknown): CompiledApiPreset {
   if (preset.method !== 'api') throw new PresetError({ preset: 'NOT_AN_API_PRESET' })
   const { values, secrets } = readPresetValues(preset, raw)
   const template = preset.build(values as FieldValues)
-  const { fieldMaps: rawMaps, statusMaps: rawStatus, ...connection } = template
+  const { fieldMaps: builtMaps, statusMaps: rawStatus, ...connection } = template
+  const rawMaps = privacyAwareFieldMaps(preset.id, builtMaps)
   const config = parseRestConfig({ ...connection, template: preset.id })
   if (!config.ok) throw new PresetError(prefixed('config', config.errors))
   const parsedSecrets = parseRestSecrets(config.value.auth, secrets)
