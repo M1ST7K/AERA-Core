@@ -245,12 +245,6 @@ export async function crmIdentityAccess(
   }
 }
 
-const withoutIdentity = (item: ClientAssessment): ClientAssessment => ({
-  ...item,
-  name: null,
-  ownerId: null,
-})
-
 function access(deps: { auth: AuthService; store: TenantStore }) {
   return async (c: Context<Env>) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
@@ -283,12 +277,13 @@ export function registerClientRiskRoutes(
     const { repo, workspace, userId, role } = await guard(c)
     const { rules, items } = await loadClientRisk(deps, repo, workspace, now())
     const visible = await crmIdentityAccess(deps.policies, workspace.id, userId, role)
+    const permitted = items.filter(visible)
     const counts = { onboarding: 0, active: 0, usage_drop: 0, renewal: 0, churn_risk: 0 }
-    for (const item of items) counts[item.state] += 1
+    for (const item of permitted) counts[item.state] += 1
     return c.json({
       rules,
       counts,
-      items: items.slice(0, 500).map((item) => (visible(item) ? item : withoutIdentity(item))),
+      items: permitted.slice(0, 500),
     })
   })
 }
@@ -389,11 +384,8 @@ export function clientRiskTelegramAlerts(deps: ClientRiskDeps, now: () => Date =
       input.role,
     )
     const keyed = items
-      .filter((item) => item.state === 'churn_risk')
-      .map((item) => ({
-        key: clientRiskEpisodeKey(item),
-        item: visible(item) ? item : withoutIdentity(item),
-      }))
+      .filter((item) => item.state === 'churn_risk' && visible(item))
+      .map((item) => ({ key: clientRiskEpisodeKey(item), item }))
     if (!keyed.length) return []
     return [
       {
