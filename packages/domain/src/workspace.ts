@@ -49,6 +49,31 @@ export type Workspace = {
   cacChannelPlans?: Readonly<Record<string, number>>
 }
 
+export const CAC_CHANNEL_PLAN_LIMITS = { maxChannels: 100, maxKeyLength: 120 } as const
+const FORBIDDEN_CAC_CHANNEL_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
+
+/**
+ * CAC plans are a bounded map of deterministic attribution channel keys to positive money
+ * amounts in the workspace base currency. Reject prototype keys and control characters because
+ * the map crosses JSON/API boundaries and is later materialized as ordinary JavaScript objects.
+ */
+export function isValidCacChannelPlans(value: unknown): value is Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const entries = Object.entries(value as Record<string, unknown>)
+  if (entries.length > CAC_CHANNEL_PLAN_LIMITS.maxChannels) return false
+  return entries.every(([channelKey, targetMinor]) => {
+    if (
+      channelKey.length === 0 ||
+      channelKey.length > CAC_CHANNEL_PLAN_LIMITS.maxKeyLength ||
+      channelKey !== channelKey.trim() ||
+      FORBIDDEN_CAC_CHANNEL_KEYS.has(channelKey) ||
+      /[\u0000-\u001f\u007f]/.test(channelKey)
+    )
+      return false
+    return Number.isSafeInteger(targetMinor) && (targetMinor as number) > 0
+  })
+}
+
 export const WORKSPACE_INDUSTRIES = [
   'it_software',
   'services',
