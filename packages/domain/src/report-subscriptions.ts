@@ -11,7 +11,7 @@ export const REPORT_FREQUENCIES = ['daily', 'weekly', 'monthly'] as const
 export type ReportFrequency = (typeof REPORT_FREQUENCIES)[number]
 
 /** Channels with a verified destination owned by the selected AERA workspace member. */
-export const REPORT_DELIVERY_CHANNELS = ['telegram', 'max'] as const
+export const REPORT_DELIVERY_CHANNELS = ['telegram', 'max', 'email'] as const
 export type ReportDeliveryChannel = (typeof REPORT_DELIVERY_CHANNELS)[number]
 
 export const REPORT_SUBSCRIPTION_STATUSES = ['active', 'invalid'] as const
