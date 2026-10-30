@@ -15,6 +15,7 @@ import type {
   ReportSubscriptionsDto,
 } from '@aera/contracts'
 import {
+  CALL_ANALYSIS_SLICE_ID,
   acceptedDelivery,
   latestDueSlot,
   NativeRecordFailure,
@@ -45,6 +46,7 @@ import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { METRIC_KEYS, type MetricKey } from '@aera/metrics'
 import { analyzeWorkspace, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
+import type { CallAnalysisStats } from './call-analysis'
 import { MailAddressError, SmtpReplyError, SmtpUnconfirmedDeliveryError } from './email'
 import { bearer, HttpError, type Env, type HttpStatus } from './http'
 import type { SalesMail } from './sales-routes'
@@ -113,6 +115,8 @@ export type ReportDeps = {
   store: ReportSubscriptionStore
   tenants: TenantStore
   nativeRecords?: NativeRecordsStore
+  /** Counts only; transcript text and quotes stay in AERA. */
+  callStats?: (workspaceId: string, from: Date, to: Date) => Promise<CallAnalysisStats>
   telegram?: TelegramReportChannel
   max?: MaxReportChannel
   /** Customer reports are wired only to the Russian SMTP transport in production. */
@@ -127,15 +131,32 @@ const SLICE_PERMISSION: Record<ReportSliceType, WorkspacePermission> = {
   analytics_view: 'analytics.read',
   saved_dataset: 'analytics.read',
   native_saved_view: 'records.read',
+  call_analysis: 'records.read',
 }
 
+const CALL_SLICE_NAME = { ru: 'Разбор звонков', en: 'Call analysis' } as const
+
 export async function resolveReportSlice(
-  deps: Pick<ReportDeps, 'nativeRecords' | 'now'>,
+  deps: Pick<ReportDeps, 'nativeRecords' | 'now' | 'callStats'>,
   repo: WorkspaceRepository,
   sliceType: ReportSliceType,
   sliceId: string,
   viewerUserId: string,
 ): Promise<ResolvedSlice> {
+  if (sliceType === 'call_analysis') {
+    if (!deps.callStats) return { ok: false, reason: 'SLICE_UNSUPPORTED' }
+    if (sliceId !== CALL_ANALYSIS_SLICE_ID) return { ok: false, reason: 'SLICE_DELETED' }
+    return {
+      ok: true,
+      type: sliceType,
+      id: CALL_ANALYSIS_SLICE_ID,
+      name: CALL_SLICE_NAME.ru,
+      periodDays: null,
+      metricKeys: [],
+      filters: null,
+      nativeObject: null,
+    }
+  }
   if (sliceType === 'analytics_view') {
     const view = await repo.getAnalyticsView(sliceId)
     if (!view) return { ok: false, reason: 'SLICE_DELETED' }
@@ -281,8 +302,34 @@ function truncate(text: string): string {
 
 export type RenderedReport = { text: string }
 
+function callReportLines(stats: CallAnalysisStats, lang: Lang): string[] {
+  const t = (ru: string, en: string) => escapeHtml(pick(lang, ru, en))
+  if (stats.received === 0 && stats.analyzed === 0 && stats.failed === 0)
+    return [
+      `<i>${t('За период звонков на разбор не было.', 'No calls were sent for analysis in the period.')}</i>`,
+    ]
+  const lines = [
+    `${t('Разобрано звонков', 'Calls analysed')}: <b>${stats.analyzed}</b>`,
+    `${t('Поступило на разбор', 'Received for analysis')}: ${stats.received}`,
+  ]
+  if (stats.queued) lines.push(`${t('Ещё в очереди', 'Still in the queue')}: ${stats.queued}`)
+  if (stats.failed) lines.push(`${t('Не удалось разобрать', 'Could not be analysed')}: ${stats.failed}`)
+  if (stats.analyzed) {
+    const lead = stats.leadClasses
+    lines.push(
+      '',
+      `<b>${t('Лиды', 'Leads')}</b>: ${t('горячие', 'hot')} ${lead.hot}, ${t('тёплые', 'warm')} ${lead.warm}, ${t('холодные', 'cold')} ${lead.cold}, ${t('не лиды', 'not leads')} ${lead.not_a_lead}, ${t('не ясно', 'unclear')} ${lead.unknown}`,
+      `<b>${t('Итог звонка', 'Call outcome')}</b>: ${t('договорились', 'won')} ${stats.outcomes.won}, ${t('отказ', 'lost')} ${stats.outcomes.lost}, ${t('нужен следующий шаг', 'follow-up')} ${stats.outcomes.follow_up}, ${t('не ясно', 'unclear')} ${stats.outcomes.unknown}`,
+      `${t('Со следующим шагом', 'With a next step')}: ${stats.withNextStep}`,
+      '',
+      `<i>${t('Резюме и возражения по каждому звонку в AERA.', 'Summaries and objections of each call are in AERA.')}</i>`,
+    )
+  }
+  return lines
+}
+
 export async function renderReport(
-  deps: Pick<ReportDeps, 'nativeRecords' | 'now'>,
+  deps: Pick<ReportDeps, 'nativeRecords' | 'now' | 'callStats'>,
   repo: WorkspaceRepository,
   subscription: ReportSubscription,
   slice: Extract<ResolvedSlice, { ok: true }>,
@@ -295,6 +342,27 @@ export async function renderReport(
     `<b>${escapeHtml(subscription.name)}</b>`,
     `<i>${escapeHtml(workspace.name)} · ${escapeHtml(slice.name)}</i>`,
   ]
+  if (slice.type === 'call_analysis') {
+    if (!deps.callStats) throw new Error('CALL_STATS_UNAVAILABLE')
+    const { period } = reportAnalysisWindow(
+      subscription,
+      new Date(slot),
+      null,
+      workspace.entitlements.historyDays,
+    )
+    const stats = await deps.callStats(repo.workspaceId, new Date(period.from), new Date(period.to))
+    return {
+      text: truncate(
+        [
+          `<b>${escapeHtml(subscription.name)}</b>`,
+          `<i>${escapeHtml(workspace.name)} · ${escapeHtml(CALL_SLICE_NAME[lang])}</i>`,
+          `${escapeHtml(pick(lang, 'Период', 'Period'))}: ${escapeHtml(formatDate(period.from, zone, lang))} – ${escapeHtml(formatDate(period.to, zone, lang))} (${escapeHtml(zone)})`,
+          '',
+          ...callReportLines(stats, lang),
+        ].join('\n'),
+      ),
+    }
+  }
   if (slice.type === 'native_saved_view') {
     const count = await countNativeView(deps, repo.workspaceId, slice, subscription.ownerUserId)
     const value =
@@ -538,8 +606,7 @@ async function reportDestination(
       } catch (error) {
         if (error instanceof SmtpUnconfirmedDeliveryError)
           return unknownDelivery('DELIVERY_OUTCOME_UNKNOWN')
-        if (error instanceof MailAddressError)
-          return rejectedDelivery('PROVIDER_REJECTED')
+        if (error instanceof MailAddressError) return rejectedDelivery('PROVIDER_REJECTED')
         if (error instanceof SmtpReplyError && error.permanent)
           return rejectedDelivery('PROVIDER_REJECTED')
         return retryableDelivery('PROVIDER_UNAVAILABLE')
@@ -985,6 +1052,15 @@ export function registerReportSubscriptionRoutes(
         name: dataset.name,
         supported: dataset.source.kind === 'metrics',
       })
+    if (deps.callStats) {
+      const workspace = await ctx.repo.getWorkspace()
+      items.push({
+        sliceType: 'call_analysis',
+        sliceId: CALL_ANALYSIS_SLICE_ID,
+        name: CALL_SLICE_NAME[workspace.locale?.toLowerCase().startsWith('en') ? 'en' : 'ru'],
+        supported: true,
+      })
+    }
     if (deps.nativeRecords) {
       const result = await deps.nativeRecords.run(
         ctx.workspaceId,
