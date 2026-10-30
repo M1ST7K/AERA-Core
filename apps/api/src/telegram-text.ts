@@ -1013,7 +1013,7 @@ export function workspaceFrozen(lang: Lang = 'ru'): string {
     [
       '<b>Your trial has ended</b>',
       '',
-      'Data and CRM sync are paused. Choose a plan in the AERA account: Account → Plan and payment — and everything continues where it stopped.',
+      'Data and CRM sync are paused. Choose a plan in your AERA account: Account → Plan and payment — and everything continues where it stopped.',
     ].join('\n'),
   )
 }
