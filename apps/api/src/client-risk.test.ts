@@ -74,13 +74,50 @@ function commerceOf(objects: {
   } as unknown as CommerceBookStore
 }
 
-const noDesk = (ids: { companyId: string; id: string }[] = []) =>
+const noDesk = (
+  ids: {
+    companyId: string | null
+    id: string
+    contactId?: string | null
+    resolutionDueAt?: string
+  }[] = [],
+) =>
   ({
     listTickets: async () => ({
-      items: ids.map((t) => ({ ...t, contactId: null })),
+      items: ids.map((t) => ({ contactId: null, resolutionDueAt: daysAgo(1), ...t })),
       nextCursor: null,
     }),
   }) as unknown as ServiceDeskStore
+
+async function contact(primaryCompanyId: string | null) {
+  const at = NOW.toISOString()
+  companies += 1
+  const id = `ct_test_${companies}`
+  await crm.insertRecord(
+    {
+      id,
+      workspaceId: DEMO_WORKSPACE_ID,
+      objectType: 'contact',
+      firstName: 'Анна',
+      lastName: null,
+      email: null,
+      phone: null,
+      jobTitle: null,
+      primaryCompanyId,
+      ownerUserId: null,
+      properties: {},
+      tagIds: [],
+      version: 1,
+      createdAt: at,
+      updatedAt: at,
+      createdBy: null,
+      updatedBy: null,
+      deletedAt: null,
+    } as never,
+    [],
+  )
+  return id
+}
 
 let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
 let owner: string
@@ -157,6 +194,82 @@ describe('client risk', () => {
       'overdue_invoice',
       'breached_tickets',
     ])
+  })
+
+  it('counts a contact of a company as that company', async () => {
+    const romashka = await company('Ромашка')
+    const anna = await contact(romashka)
+    const commerce = commerceOf({
+      invoice: [
+        invoice({ id: 'inv_1', companyId: romashka }),
+        invoice({ id: 'inv_2', contactId: anna }),
+      ],
+    })
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const workspace = await repo.getWorkspace()
+    const { items } = await loadClientRisk(
+      { commerce, crm, desk: noDesk([{ companyId: null, contactId: anna, id: 'tk_1' }]) },
+      repo,
+      workspace,
+      NOW,
+    )
+    expect(items.map((item) => item.ref)).toEqual([{ type: 'company', id: romashka }])
+    expect(items[0]!.reasons.map((reason) => reason.code)).toContain('breached_tickets')
+  })
+
+  it('reads every ticket page and counts only a missed resolution deadline', async () => {
+    const romashka = await company('Ромашка')
+    const commerce = commerceOf({ subscription: [subscription({ companyId: romashka })] })
+    const pages = 12
+    let read = 0
+    const desk = {
+      listTickets: async () => {
+        read += 1
+        const last = read === pages
+        return {
+          items: last
+            ? [
+                {
+                  id: 'tk_late',
+                  companyId: romashka,
+                  contactId: null,
+                  resolutionDueAt: daysAgo(1),
+                },
+                {
+                  id: 'tk_first',
+                  companyId: romashka,
+                  contactId: null,
+                  resolutionDueAt: daysAgo(-2),
+                },
+              ]
+            : [],
+          nextCursor: last ? null : `c${read}`,
+        }
+      },
+    } as unknown as ServiceDeskStore
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const workspace = await repo.getWorkspace()
+    const { items } = await loadClientRisk({ commerce, crm, desk }, repo, workspace, NOW)
+    expect(read).toBe(pages)
+    const reason = items[0]!.reasons.find((item) => item.code === 'breached_tickets')
+    expect(reason).toEqual({ code: 'breached_tickets', ticketIds: ['tk_late'] })
+  })
+
+  it('keeps a long task body within the work engine limit', async () => {
+    const romashka = await company('Ромашка')
+    const commerce = commerceOf({
+      invoice: Array.from({ length: 200 }, (_, i) =>
+        invoice({ id: `inv_${i}`, companyId: romashka, dueDate: day(daysAgo(59)) }),
+      ),
+    })
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const workspace = await repo.getWorkspace()
+    const deps = { commerce, crm, isActiveMember: async () => false }
+    const signals = await runClientRiskActions(deps, repo, workspace, 'ru', NOW)
+    expect(signals).toHaveLength(1)
+    const tasks = await repo.work().read((engine) => engine.snapshot().tasks)
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]!.body!.length).toBeLessThanOrEqual(4000)
   })
 
   it('creates one task per risk episode for the manager and returns cabinet signals', async () => {

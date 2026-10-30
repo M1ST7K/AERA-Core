@@ -107,6 +107,21 @@ describe('recordings from telephony', () => {
     })
   })
 
+  it('counts an analysis finished in the window even when the recording arrived before it', async () => {
+    await queue({})
+    await drain(audio)
+    await pg.db.execute(
+      sql`update call_analysis_jobs set created_at = ${new Date(NOW.getTime() - 3 * 86_400_000).toISOString()}`,
+    )
+    const stats = await store.stats(
+      'ws_calls',
+      new Date(NOW.getTime() - 86_400_000),
+      new Date(NOW.getTime() + 1),
+    )
+    expect(stats).toMatchObject({ received: 0, analyzed: 1, queued: 0, withNextStep: 1 })
+    expect(stats.leadClasses.hot).toBe(1)
+  })
+
   it('rejects unsafe or malformed input before it is stored', async () => {
     expect(await queue({ recordingUrl: 'javascript:alert(1)' })).toBe('invalid')
     expect(await queue({ recordingUrl: 'not a url' })).toBe('invalid')

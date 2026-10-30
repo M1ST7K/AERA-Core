@@ -139,7 +139,7 @@ describe('findCallsWithoutDeal', () => {
         { ...inbound('79123456789', 30), direction: 'outbound' },
         inbound(null, 30),
         inbound('79990001122', 30),
-        inbound('79001112233', CALL_FOLLOWUP_LIMITS.lookbackHours + 1),
+        inbound('79001112233', 24 + CALL_FOLLOWUP_LIMITS.lookbackHours + 1),
         { ...inbound('79005556677', 30), occurredAt: null },
       ],
       parties: [],
