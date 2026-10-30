@@ -179,4 +179,73 @@ describe('client risk loader', () => {
     expect(result.items[0]?.reasons).toContainEqual({ code: 'low_health', score: 20 })
     expect(result.items[0]?.reasons.map((reason) => reason.code)).not.toContain('nps_detractor')
   })
+
+  it('retains payment and refund history after the source invoice is voided', async () => {
+    const commerce = {
+      all: async (_workspaceId: string, kind: string) => {
+        if (kind === 'invoice')
+          return [
+            {
+              id: 'invoice-void',
+              companyId: 'company-payments',
+              contactId: null,
+              status: 'void',
+              dueDate: '2026-07-01',
+            },
+          ]
+        if (kind === 'payment')
+          return [
+            {
+              id: 'payment-old',
+              invoiceId: 'invoice-void',
+              kind: 'payment',
+              amountMinor: 10_000,
+              currency: 'RUB',
+              receivedAt: '2026-07-02T12:00:00.000Z',
+              voidedAt: null,
+            },
+            {
+              id: 'refund-new',
+              invoiceId: 'invoice-void',
+              kind: 'refund',
+              amountMinor: 10_000,
+              currency: 'RUB',
+              receivedAt: '2026-10-20T12:00:00.000Z',
+              voidedAt: null,
+            },
+          ]
+        return []
+      },
+    } as unknown as CommerceBookStore
+    const crm = {
+      getRecords: async (_workspaceId: string, type: string, ids: string[]) =>
+        type === 'company' && ids.includes('company-payments')
+          ? [
+              {
+                id: 'company-payments',
+                objectType: 'company',
+                name: 'Payment history',
+                ownerUserId: 'manager',
+                deletedAt: null,
+              },
+            ]
+          : [],
+    } as unknown as CrmStore
+    const repo = {
+      customerLifecycle: {
+        listSubjects: async () => [],
+        listFeedback: async () => [],
+        listHealth: async () => [],
+      },
+    } as unknown as Pick<WorkspaceRepository, 'customerLifecycle'>
+
+    const result = await loadClientRisk({ commerce, crm }, repo, workspace, NOW)
+    expect(result.items).toHaveLength(1)
+    expect(result.items[0]?.ref.id).toBe('company-payments')
+    expect(result.items[0]?.paid).toEqual({
+      currency: 'RUB',
+      previousMinor: 10_000,
+      recentMinor: -10_000,
+    })
+  })
 })
