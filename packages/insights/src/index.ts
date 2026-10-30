@@ -11,6 +11,7 @@ import {
 import {
   STALE_AFTER_SECONDS,
   type Analysis,
+  type CacPlanComparison,
   type MetricKey,
   type SourceReconciliation,
 } from '@aera/metrics'
@@ -33,6 +34,7 @@ export const INSIGHT_TYPES = [
   'FORECAST_GAP',
   'PIPELINE_DROP',
   'SOURCE_RECONCILIATION_GAP',
+  'CAC_PLAN_EXCEEDED',
 ] as const
 export type InsightType = (typeof INSIGHT_TYPES)[number]
 
@@ -73,6 +75,13 @@ export type InsightContext = {
   now: Date
   /** Latest mature business-period reconciliation; absent or null when there is none. */
   reconciliation?: SourceReconciliation | null
+  /** CAC-plan comparisons for that same mature business period; absent when no mature period exists. */
+  cacPlan?: {
+    currency: string
+    timezone: string
+    period: Period
+    comparisons: readonly CacPlanComparison[]
+  } | null
 }
 
 /** Blueprint §75. Rules operate on metrics only — never on provider raw data. */
@@ -216,8 +225,66 @@ export const reconciliationGapRule: InsightRule = {
   },
 }
 
+/**
+ * The owner set a CAC target for a deterministic channel key and the trustworthy CAC of the
+ * latest mature business period is above that target by more than the configured threshold.
+ * Like reconciliation, one worst breach is surfaced and the id is period-scoped for dedupe.
+ */
+export const cacPlanExceededRule: InsightRule = {
+  key: 'CAC_PLAN_EXCEEDED',
+  requiredMetrics: ['cac'],
+  evaluate({ cacPlan }) {
+    if (!cacPlan) return null
+    const exceeded = cacPlan.comparisons
+      .filter((item) => item.status === 'exceeded' && item.actualMinor !== null && item.excessPercent !== null)
+      .sort(
+        (a, b) =>
+          (b.excessPercent ?? 0) - (a.excessPercent ?? 0) || a.channelKey.localeCompare(b.channelKey),
+      )
+    const worst = exceeded[0]
+    if (!worst || worst.actualMinor === null || worst.excessPercent === null) return null
+    const lastDay = new Date(Date.parse(cacPlan.period.to) - 1)
+    const localDate = (at: Date) =>
+      new Intl.DateTimeFormat('en-CA', { timeZone: cacPlan.timezone }).format(at)
+    return {
+      id: `CAC_PLAN_EXCEEDED:${worst.channelKey}:${cacPlan.period.from}`,
+      type: 'CAC_PLAN_EXCEEDED',
+      severity: 'critical',
+      trust: 'DERIVED',
+      titleKey: 'insight.cacPlanExceeded',
+      params: {
+        channel: worst.channelKey,
+        actualMinor: worst.actualMinor,
+        targetMinor: worst.targetMinor,
+        percent: worst.excessPercent,
+        threshold: worst.thresholdPercent,
+        currency: cacPlan.currency,
+        periodFrom: localDate(new Date(cacPlan.period.from)),
+        periodTo: localDate(lastDay),
+        exceededCount: exceeded.length,
+      },
+      magnitude: worst.excessPercent / 100,
+      evidence: [
+        {
+          metricKey: 'cac',
+          current: worst.actualMinor,
+          comparison: worst.targetMinor,
+          unit: 'money',
+          note: worst.channelKey,
+        },
+      ],
+      period: cacPlan.period,
+      comparisonPeriod: cacPlan.period,
+      affected: [{ kind: 'channel', id: worst.channelKey }],
+      nextView: 'sources',
+      calculationVersion: RULES_VERSION,
+    }
+  },
+}
+
 export const INSIGHT_RULES: InsightRule[] = [
   reconciliationGapRule,
+  cacPlanExceededRule,
   comparisonRule('REVENUE_DROP', 'verified_paid_revenue', {
     direction: 'drop',
     threshold: RELATIVE_DROP,
