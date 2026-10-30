@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
+import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
+import { createPgliteDb } from './index'
 
 const migration = () =>
   readFile(new URL('../migrations/0063_cac_channel_plans.sql', import.meta.url), 'utf8')
@@ -10,8 +12,8 @@ describe('0063_cac_channel_plans migration', () => {
     const db = new PGlite()
     try {
       await db.exec('create table "workspaces" ("id" text primary key);')
-      const sql = (await migration()).replaceAll('--> statement-breakpoint', '')
-      await db.exec(sql)
+      const migrationSql = (await migration()).replaceAll('--> statement-breakpoint', '')
+      await db.exec(migrationSql)
       await db.exec(`insert into "workspaces" ("id") values ('ws_test');`)
 
       const initial = await db.query<{ cac_channel_plans: Record<string, number> }>(
@@ -29,7 +31,7 @@ describe('0063_cac_channel_plans migration', () => {
       ).rejects.toThrow()
 
       // A second deploy/migration pass must not erase the already stored plan map.
-      await db.exec(sql)
+      await db.exec(migrationSql)
       const repeated = await db.query<{ cac_channel_plans: Record<string, number> }>(
         `select "cac_channel_plans" from "workspaces" where "id" = 'ws_test'`,
       )
@@ -45,6 +47,18 @@ describe('0063_cac_channel_plans migration', () => {
       expect(columns.rows.map((row) => row.column_name)).not.toContain('cac_channel_plans')
     } finally {
       await db.close()
+    }
+  })
+
+  it('is included in the standard Drizzle migration journal', async () => {
+    const pg = await createPgliteDb()
+    try {
+      const result = await pg.db.execute(
+        sql`select column_name from information_schema.columns where table_name = 'workspaces' and column_name = 'cac_channel_plans'`,
+      )
+      expect(result.rows).toHaveLength(1)
+    } finally {
+      await pg.close()
     }
   })
 })
