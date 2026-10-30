@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import {
   parseClientRiskRules,
   resolveClientRiskRules,
   workspaceRoleHasPermission,
+  type ClientRiskRules,
   type WorkspacePermission,
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
@@ -45,7 +47,7 @@ export function registerClientRiskSettingsRoutes(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { rules: 'REQUIRED' })
 
     const input = body['rules']
-    let stored = null
+    let stored: ClientRiskRules | null = null
     if (input !== null) {
       const parsed = parseClientRiskRules(input, resolveClientRiskRules(workspace.clientRiskRules))
       if ('field' in parsed)
@@ -58,7 +60,7 @@ export function registerClientRiskSettingsRoutes(
     const updated = await repo.updateWorkspace({ clientRiskRules: stored })
     const rules = resolveClientRiskRules(updated.clientRiskRules)
     await repo.appendAudit({
-      id: crypto.randomUUID(),
+      id: randomUUID(),
       actorId: userId,
       action: 'workspace_changed',
       targetType: 'workspace',
