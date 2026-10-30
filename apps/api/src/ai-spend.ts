@@ -120,7 +120,11 @@ export function registerAiUsageRoutes(
       requests: quota,
       warning: quota ? aiQuotaWarning(quota) : null,
       spend: volumesOnly(
-        summarizeAiSpend(await deps.spend.totals(workspaceId, from, to), deps.prices),
+        summarizeAiSpend(
+          await deps.spend.totals(workspaceId, from, to),
+          deps.prices,
+          await deps.spend.callCohort(workspaceId, from, to),
+        ),
       ),
     })
   })
@@ -139,7 +143,11 @@ export function registerAiUsageRoutes(
       workspaces.push({
         workspaceId,
         name: workspace.name,
-        spend: summarizeAiSpend(totals, deps.prices),
+        spend: summarizeAiSpend(
+          totals,
+          deps.prices,
+          await deps.spend.callCohort(workspaceId, from, to),
+        ),
       })
     }
     workspaces.sort((a, b) => (b.spend.totalCostMinor ?? -1) - (a.spend.totalCostMinor ?? -1))

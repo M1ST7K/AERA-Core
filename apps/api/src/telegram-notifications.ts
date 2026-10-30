@@ -78,6 +78,28 @@ export function combineAlerts(...hooks: ExtraAlertsHook[]): ExtraAlertsHook {
 }
 
 /** Alert keys must not keep personal data (phone numbers) in the delivery state. */
+const WORKSPACE_TAG = '#'
+
+/**
+ * The delivered alert keys of one workspace, and the stored entries of the others. An entry
+ * without a workspace tag predates the tags and belongs to the account's current workspace.
+ */
+export function splitFingerprint(
+  fingerprint: string | null | undefined,
+  workspaceId: string,
+): { mine: Set<string>; others: string[] } {
+  const mine = new Set<string>()
+  const others: string[] = []
+  for (const entry of fingerprint?.split('|') ?? []) {
+    if (!entry) continue
+    const tag = entry.indexOf(WORKSPACE_TAG)
+    if (tag < 0) mine.add(entry)
+    else if (entry.slice(0, tag) === workspaceId) mine.add(entry.slice(tag + 1))
+    else others.push(entry)
+  }
+  return { mine, others }
+}
+
 export function alertKeyHash(prefix: string, value: string): string {
   return `${prefix}:${createHash('sha256').update(value).digest('hex').slice(0, 16)}`
 }
@@ -224,7 +246,10 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               })) ?? []
             const extraKeys = extras.flatMap((extra) => extra.keys)
             const current = [...dataKeys, ...signals.map(signalKey), ...extraKeys]
-            const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
+            // Keys are stored with their workspace, so switching to another workspace and back
+            // neither forgets nor repeats what was already sent for this one.
+            const stored = splitFingerprint(state.lastAlertFingerprint, workspace.id)
+            const known = stored.mine
             // Delivered keys are remembered after every successful send, so a failure of a
             // later message never makes an earlier one repeat.
             const delivered = new Set(current.filter((key) => known.has(key)))
@@ -233,7 +258,14 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 account.telegramUserId,
                 {
                   lastAlertFingerprint:
-                    [...new Set([...delivered, ...keys])].sort().join('|') || null,
+                    [
+                      ...stored.others,
+                      ...[...new Set([...delivered, ...keys])].map(
+                        (key) => `${workspace.id}${WORKSPACE_TAG}${key}`,
+                      ),
+                    ]
+                      .sort()
+                      .join('|') || null,
                 },
                 at.toISOString(),
               ).then(() => keys.forEach((key) => delivered.add(key)))

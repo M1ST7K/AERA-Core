@@ -5,7 +5,7 @@ import {
   type AiSpendLedger,
   type AiSpendTotals,
 } from '@aera/domain'
-import { and, eq, gte, lt, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm'
 import { aiSpendEvents } from './billing-schema'
 import type { AeraDatabase } from './store'
 
@@ -30,6 +30,46 @@ export class DrizzleAiSpendStore implements AiSpendLedger {
   }
 
   async totals(workspaceId: string, from: Date, to: Date): Promise<AiSpendTotals[]> {
+    return this.aggregate(
+      and(
+        eq(aiSpendEvents.workspaceId, workspaceId),
+        gte(aiSpendEvents.at, from.toISOString()),
+        lt(aiSpendEvents.at, to.toISOString()),
+      )!,
+    )
+  }
+
+  /**
+   * Every recognition and analysis event, whenever it happened, of the calls first recognised in
+   * the window: one cohort, so a call's cost is never split across windows.
+   */
+  async callCohort(workspaceId: string, from: Date, to: Date): Promise<AiSpendTotals[]> {
+    const firstRecognised = this.db
+      .select({ subjectId: aiSpendEvents.subjectId })
+      .from(aiSpendEvents)
+      .where(
+        and(
+          eq(aiSpendEvents.workspaceId, workspaceId),
+          eq(aiSpendEvents.kind, 'call_transcription'),
+        ),
+      )
+      .groupBy(aiSpendEvents.subjectId)
+      .having(
+        and(
+          gte(sql`min(${aiSpendEvents.at})`, from.toISOString()),
+          lt(sql`min(${aiSpendEvents.at})`, to.toISOString()),
+        ),
+      )
+    return this.aggregate(
+      and(
+        eq(aiSpendEvents.workspaceId, workspaceId),
+        inArray(aiSpendEvents.kind, ['call_transcription', 'call_analysis']),
+        inArray(aiSpendEvents.subjectId, firstRecognised),
+      )!,
+    )
+  }
+
+  private async aggregate(where: SQL): Promise<AiSpendTotals[]> {
     const rows = await this.db
       .select({
         kind: aiSpendEvents.kind,
@@ -42,13 +82,7 @@ export class DrizzleAiSpendStore implements AiSpendLedger {
         unmeasuredAudio: sql<number>`count(*) filter (where ${aiSpendEvents.audioMs} is null)::int`,
       })
       .from(aiSpendEvents)
-      .where(
-        and(
-          eq(aiSpendEvents.workspaceId, workspaceId),
-          gte(aiSpendEvents.at, from.toISOString()),
-          lt(aiSpendEvents.at, to.toISOString()),
-        ),
-      )
+      .where(where)
       .groupBy(aiSpendEvents.kind)
     return rows.flatMap((row) => {
       if (!AI_SPEND_KINDS.includes(row.kind as AiSpendKind)) return []
