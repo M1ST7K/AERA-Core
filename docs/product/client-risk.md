@@ -8,6 +8,8 @@
 
 Customer lifecycle subject имеет собственный `sub_*` ID и не считается CRM ID. NPS/health evidence участвует в churn risk только при явной однозначной связи subject с CRM через `attributes.crmCompanyId` либо `attributes.crmContactId`. Ссылка дополнительно проверяется по живой CRM-записи; contact link также проходит через `primaryCompanyId`. Health-факторы всех subjects, сведённых к одному CRM-клиенту, агрегируются до расчёта score.
 
+NPS может быть сохранён без `subjectId`, но с `ticketId`. В этом случае AERA использует CRM-связь самого help-desk ticket как fallback, включая solved/closed ticket: обратная связь клиента не теряется только потому, что обращение уже закрыто. Если у feedback есть корректная subject→CRM связь, она имеет приоритет и ticket fallback не дублирует ответ.
+
 ## Состояния и причины риска
 
 Приоритет состояний: `churn_risk` → `renewal` → `usage_drop` → `onboarding` → `active`.
