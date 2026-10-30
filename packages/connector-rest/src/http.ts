@@ -93,6 +93,7 @@ function once(
   input: SafeRequest,
   url: URL,
   deadline: number,
+  hardLimit = MAX_RESPONSE_BYTES,
 ): Promise<{
   status: number
   headers: IncomingHttpHeaders
@@ -100,7 +101,7 @@ function once(
 }> {
   assertUrlAllowed(url, input.policy)
   const allowlisted = isAllowlisted(url, input.policy)
-  const maxBytes = Math.min(input.maxBytes ?? MAX_RESPONSE_BYTES, MAX_RESPONSE_BYTES)
+  const maxBytes = Math.min(input.maxBytes ?? MAX_RESPONSE_BYTES, hardLimit)
   const remaining = deadline - Date.now()
   if (remaining <= 0) return Promise.reject(new RestHttpError('TIMEOUT'))
   const method = input.method ?? 'GET'
@@ -247,6 +248,48 @@ export async function safeGetJson(input: SafeRequest): Promise<JsonResponse> {
       body,
       bytes: response.raw.length,
       durationMs: Date.now() - started,
+    }
+  }
+}
+
+/** Binary downloads (call recordings) may be larger than API documents. */
+export const MAX_BINARY_BYTES = 25 * 1024 * 1024
+
+export type BinaryResponse = { status: number; contentType: string | null; bytes: Buffer }
+
+/**
+ * GET a self-contained file link (a signed recording URL). No credentials are sent, so redirects
+ * may cross origins, but every hop passes the same egress checks and at most three are followed.
+ */
+export async function safeGetBytes(
+  input: Omit<SafeRequest, 'method' | 'body' | 'contentType' | 'responseType' | 'headers'>,
+): Promise<BinaryResponse> {
+  const deadline = Date.now() + input.timeoutMs
+  const request: SafeRequest = {
+    ...input,
+    headers: {},
+    maxBytes: input.maxBytes ?? MAX_BINARY_BYTES,
+  }
+  let url = input.url
+  for (let hop = 0; ; hop += 1) {
+    let response: Awaited<ReturnType<typeof once>>
+    try {
+      response = await once(request, url, deadline, MAX_BINARY_BYTES)
+    } catch (error) {
+      if (error instanceof EgressError) throw new RestHttpError('EGRESS_BLOCKED', error.reason)
+      throw error
+    }
+    const location = response.headers.location
+    if (response.status >= 300 && response.status < 400 && location) {
+      if (hop >= MAX_REDIRECTS) throw new RestHttpError('REDIRECT_BLOCKED')
+      url = new URL(location, url)
+      continue
+    }
+    const type = response.headers['content-type']
+    return {
+      status: response.status,
+      contentType: typeof type === 'string' ? type.split(';')[0]!.trim().toLowerCase() : null,
+      bytes: response.raw,
     }
   }
 }

@@ -1678,7 +1678,7 @@ export const reportSubscriptions = pgTable(
       .where(sql`${t.enabled} = true and ${t.status} = 'active'`),
     check(
       'report_subscriptions_slice_type',
-      sql`${t.sliceType} in ('analytics_view', 'saved_dataset', 'native_saved_view')`,
+      sql`${t.sliceType} in ('analytics_view', 'saved_dataset', 'native_saved_view', 'call_analysis')`,
     ),
     check('report_subscriptions_frequency', sql`${t.frequency} in ('daily', 'weekly', 'monthly')`),
     check('report_subscriptions_status', sql`${t.status} in ('active', 'invalid')`),

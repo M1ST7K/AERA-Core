@@ -131,6 +131,7 @@ import { createSalesMail } from './sales-mail'
 import { registerPaymentReminderRoutes, type ReminderMail } from './payment-reminders'
 import { registerTelegramExperience } from './telegram-experience'
 import { registerTwoFactorRoutes, TwoFactorService } from './two-factor'
+import { CallAnalysisStore, callRecordingQueue } from './call-analysis'
 import { combineAlerts, startTelegramNotificationScheduler } from './telegram-notifications'
 import {
   createReportSweep,
@@ -598,12 +599,14 @@ export async function bootstrapProductionApi(
   const salesMail = config.email ? createSalesMail(config.email) : undefined
   const automationRepo = new DrizzleAutomationRepository(pg.db)
   const serviceDesk = new DrizzleServiceDeskStore(pg.db)
+  const callAnalysis = new CallAnalysisStore(pg.db)
   const app = createApp({
     runtime,
     auth,
     now,
     nativeRecords,
     serviceDesk,
+    callRecordings: callRecordingQueue(callAnalysis),
     ...(loginAlerts ? { onLogin: (event) => void loginAlerts.notify(event) } : {}),
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     trackingSites: new Map(),
@@ -800,6 +803,7 @@ export async function bootstrapProductionApi(
     store: new DrizzleReportSubscriptionStore(pg.db),
     tenants: runtime.store,
     nativeRecords,
+    callStats: (workspaceId, from, to) => callAnalysis.stats(workspaceId, from, to),
     now,
     isFrozen,
     isUserActive: async (userId) => {
@@ -858,6 +862,7 @@ export async function bootstrapProductionApi(
     runtime,
     auth,
     registry,
+    callAnalysis,
     close: async () => {
       stopTelegramNotifications?.()
       stopAutomationEmail?.()

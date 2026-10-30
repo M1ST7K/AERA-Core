@@ -12,12 +12,12 @@ import {
   type MaxStore,
 } from '@aera/db'
 import { resolveWorkspaceFreeze, type AiRequestMeter } from '@aera/domain'
+import { safeGetBytes } from '@aera/connector-rest'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { registerApiKeyRoutes } from './api-key-routes'
 import { WorkspaceApiKeyService } from './api-keys'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import {
-  CallAnalysisStore,
   CloudRuCallAi,
   registerCallAnalysisRoutes,
   startCallAnalysisScheduler,
@@ -93,7 +93,7 @@ if (config.mode === 'production') {
       now: () => new Date(),
     })
   }
-  const callStore = new CallAnalysisStore(machineDb.db)
+  const callStore = ctx.callAnalysis
   const cloudKey = process.env['CLOUDRU_API_KEY']?.trim()
   registerCallAnalysisRoutes(app, {
     auth,
@@ -104,6 +104,8 @@ if (config.mode === 'production') {
   const callScheduler = startCallAnalysisScheduler({
     store: callStore,
     ...(cloudKey ? { ai: new CloudRuCallAi(cloudKey) } : {}),
+    download: (url) =>
+      safeGetBytes({ url, policy: config.production.restEgress, timeoutMs: 120_000 }),
   })
   stopCallAnalysis = callScheduler.stop
   const email = config.production.email

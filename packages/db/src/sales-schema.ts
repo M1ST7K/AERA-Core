@@ -1,4 +1,14 @@
-import { bigint, boolean, integer, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
+import type { TelephonyRecordingAnalysis } from '@aera/domain'
+import {
+  bigint,
+  boolean,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+} from 'drizzle-orm/pg-core'
 import { workspaces } from './schema'
 
 /**
@@ -158,6 +168,7 @@ export const salesTelephonyConfigs = pgTable(
     displayName: text('display_name'),
     tokenHash: text('token_hash'),
     channel: text('channel'),
+    recordingAnalysis: jsonb('recording_analysis').$type<TelephonyRecordingAnalysis>(),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.id] })],
 )

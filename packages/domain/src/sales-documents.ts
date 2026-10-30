@@ -100,11 +100,23 @@ export type ChatMessageDocument = SalesMeta & {
   acceptedAt: string | null
 }
 
+export const CALL_RECORDING_LEGAL_BASES = ['consent', 'contract', 'legitimate_interest'] as const
+export type CallRecordingLegalBasis = (typeof CALL_RECORDING_LEGAL_BASES)[number]
+
+/** The owner's decision to analyse recordings that telephony sends; null = off. */
+export type TelephonyRecordingAnalysis = {
+  legalBasis: CallRecordingLegalBasis
+  retentionDays: number
+  /** When the owner confirmed that callers are told about recording and analysis. */
+  noticeConfirmedAt: string
+}
+
 export type TelephonyConfigDocument = SalesMeta & {
   kind: 'telephony_config'
   displayName: string | null
   tokenHash: string | null
   channel: string | null
+  recordingAnalysis: TelephonyRecordingAnalysis | null
 }
 
 export type CallDocument = SalesMeta & {

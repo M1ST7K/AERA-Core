@@ -100,6 +100,7 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import type { CallRecordingQueue } from './call-analysis'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
 import { registerCustomerLifecycleRoutes } from './customer-lifecycle'
 import type { NativeRecordsStore, ServiceDeskStore } from '@aera/db'
@@ -302,6 +303,8 @@ export type ApiOptions = {
    * reported as sent.
    */
   salesMail?: SalesMail
+  /** Recording links from telephony go to call analysis (production only). */
+  callRecordings?: CallRecordingQueue
   /**
    * Native CRM store. Imported contacts, companies and deals are projected here so tasks,
    * notes and search share one record with the records cabinet.
@@ -1308,6 +1311,7 @@ export function createApp(options: ApiOptions) {
     now,
     isFrozen: async (workspaceId) => Boolean((await frozen(workspaceId))?.frozen),
     ...(options.salesMail ? { mail: options.salesMail } : {}),
+    ...(options.callRecordings ? { recordings: options.callRecordings } : {}),
   })
   registerCustomerLifecycleRoutes(app, {
     store,

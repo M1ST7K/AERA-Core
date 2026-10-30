@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CloudRuCallAi } from './call-analysis'
+import { CloudRuCallAi, recordingType } from './call-analysis'
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -75,5 +75,34 @@ describe('CloudRuCallAi', () => {
       json(200, { choices: [{ message: { content: '{"summary":"x"}' } }] }),
     )
     await expect(ai.analyze('x', [])).rejects.toThrow('LLM_INVALID')
+  })
+})
+
+describe('lead class', () => {
+  const reply = (content: unknown) =>
+    new CloudRuCallAi('secret', undefined, async () =>
+      json(200, { choices: [{ message: { content: JSON.stringify(content) } }] }),
+    )
+  const base = { summary: 'x', outcome: 'follow_up', objections: [], nextStep: null, risks: [] }
+
+  it('keeps a valid class, defaults a missing one to unknown and rejects others', async () => {
+    await expect(reply({ ...base, leadClass: 'hot' }).analyze('x', [])).resolves.toMatchObject({
+      leadClass: 'hot',
+    })
+    await expect(reply(base).analyze('x', [])).resolves.toMatchObject({ leadClass: 'unknown' })
+    await expect(reply({ ...base, leadClass: 'lukewarm' }).analyze('x', [])).rejects.toThrow(
+      'LLM_INVALID',
+    )
+  })
+})
+
+describe('recordingType', () => {
+  it('trusts audio headers and falls back to the file name only for generic binaries', () => {
+    const url = (path: string) => new URL(`https://pbx.example${path}`)
+    expect(recordingType(url('/a'), 'audio/mpeg')).toBe('audio/mpeg')
+    expect(recordingType(url('/rec.mp3'), 'application/octet-stream')).toBe('audio/mpeg')
+    expect(recordingType(url('/rec.wav'), null)).toBe('audio/wav')
+    expect(recordingType(url('/rec.mp3'), 'text/html')).toBeNull()
+    expect(recordingType(url('/rec.exe'), null)).toBeNull()
   })
 })
