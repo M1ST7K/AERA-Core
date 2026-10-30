@@ -18,6 +18,18 @@ export type ClientRiskSchedulerOptions = ClientRiskDeps & {
   intervalMs?: number
 }
 
+const PUSH_BODY_MAX_BYTES = 1024
+
+export function boundedClientRiskPushBody(text: string): string {
+  const bytes = Buffer.from(text, 'utf8')
+  if (bytes.length <= PUSH_BODY_MAX_BYTES) return text
+  const suffix = Buffer.from('…', 'utf8')
+  const limit = PUSH_BODY_MAX_BYTES - suffix.length
+  let end = Math.min(text.length, limit)
+  while (end > 0 && Buffer.byteLength(text.slice(0, end), 'utf8') > limit) end -= 1
+  return `${text.slice(0, end)}…`
+}
+
 /** One deterministic pass: create manager tasks and surface cabinet/push risk signals. */
 export async function runClientRiskSweep(
   options: ClientRiskSchedulerOptions,
@@ -65,7 +77,7 @@ export async function runClientRiskSweep(
             workspaceId,
             kind: 'signal',
             title: signal.title,
-            body: signal.body,
+            body: boundedClientRiskPushBody(signal.body),
             link: signal.link,
             dedupKey: signal.key,
             urgent: true,
