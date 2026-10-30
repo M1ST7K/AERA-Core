@@ -42,6 +42,12 @@ import {
   type RevenueControlCheckoutSource,
 } from './revenue-control'
 
+/** Production server binding; explicit test/bootstrap dependency remains authoritative when supplied. */
+let configuredAiSpend: AiSpendLedger | undefined
+export function configureEffectiveEntitlementAiSpend(spend: AiSpendLedger | undefined): void {
+  configuredAiSpend = spend
+}
+
 export type EffectiveEntitlementRouteDeps = {
   auth: AuthService
   store: TenantStore
@@ -151,8 +157,9 @@ export function registerEffectiveEntitlementRoutes(
 
   /** A ledger failure is logged and never fails the customer's answer. */
   const recordAskSpend = (workspaceId: string, at: Date) => (usage: LlmUsage) => {
-    if (!deps.aiSpend) return
-    void deps.aiSpend
+    const spend = deps.aiSpend ?? configuredAiSpend
+    if (!spend) return
+    void spend
       .record({
         id: `ask:${randomUUID()}`,
         workspaceId,
