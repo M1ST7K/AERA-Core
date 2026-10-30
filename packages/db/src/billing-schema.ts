@@ -461,6 +461,37 @@ export const aiUsageEvents = pgTable(
   (table) => [index('ai_usage_events_workspace_time_idx').on(table.workspaceId, table.at)],
 )
 
+/**
+ * Model work done for a workspace, by volume only (tokens, audio length). No prompts, answers,
+ * recordings, model or provider names. Cost is computed at read time from the operator's prices.
+ */
+export const aiSpendEvents = pgTable(
+  'ai_spend_events',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    subjectId: text('subject_id'),
+    promptTokens: integer('prompt_tokens'),
+    completionTokens: integer('completion_tokens'),
+    audioMs: integer('audio_ms'),
+    at: tstz('at').notNull(),
+  },
+  (table) => [
+    index('ai_spend_events_workspace_time_idx').on(table.workspaceId, table.at),
+    check(
+      'ai_spend_events_kind_check',
+      sql`${table.kind} in ('ask', 'call_transcription', 'call_analysis')`,
+    ),
+    check(
+      'ai_spend_events_volume_check',
+      sql`coalesce(${table.promptTokens}, 0) >= 0 and coalesce(${table.completionTokens}, 0) >= 0 and coalesce(${table.audioMs}, 0) >= 0`,
+    ),
+  ],
+)
+
 export const BILLING_TABLES = [
   plans,
   planPrices,
@@ -474,4 +505,5 @@ export const BILLING_TABLES = [
   paymentWebhookEvents,
   aiRequestUsage,
   aiUsageEvents,
+  aiSpendEvents,
 ] as const
