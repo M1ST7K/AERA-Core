@@ -6,11 +6,24 @@ import {
   compareCacPlans,
   DEFAULT_RECONCILIATION_THRESHOLD_PERCENT,
   RECONCILIATION_GRACE_DAYS,
+  type Analysis,
   type AnalysisInput,
   type MatureCacPlan,
 } from '@aera/metrics'
 
 const DAY_MS = 86_400_000
+
+/**
+ * Channel CAC depends on deterministic session attribution as well as spend and paid customers.
+ * The aggregate CAC metric covers spend/payment health; the sessions metric is the canonical
+ * health/freshness gate for the tracking sources that supply channel attribution.
+ */
+export function matureCacTrustworthy(analysis: Pick<Analysis, 'metrics'>): boolean {
+  return (
+    analysis.metrics.cac.availability === 'available' &&
+    analysis.metrics.sessions.availability === 'available'
+  )
+}
 
 /**
  * Latest completed business period whose advertising grace window has elapsed. CAC depends on
@@ -44,7 +57,7 @@ export function latestMatureCacPlan(input: AnalysisInput): MatureCacPlan | null 
       matureAt,
       currency: input.workspace.baseCurrency,
       thresholdPercent,
-      trustworthy: analysis.metrics.cac.availability === 'available',
+      trustworthy: matureCacTrustworthy(analysis),
       comparisons: compareCacPlans(analysis.cac, plans, thresholdPercent),
     }
   }
