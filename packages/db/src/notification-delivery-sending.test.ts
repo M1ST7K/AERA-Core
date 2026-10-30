@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteDb } from './pglite'
+import { createPgliteDb } from './index'
 import { DrizzleNotificationStore } from './notification-store'
 
 describe('notification delivery sending state', () => {
