@@ -3,8 +3,10 @@ import type { AuthService, PasswordResetMailer } from '@aera/auth'
 import {
   createPostgresDb,
   DrizzleAiRequestMeter,
+  DrizzleAiSpendStore,
   DrizzleBillingReader,
   DrizzleMaxStore,
+  DrizzleNotificationStore,
   DrizzleOnboardingReader,
   MemoryMaxStore,
   MemoryWorkspaceApiKeyStore,
@@ -14,6 +16,13 @@ import {
 import { resolveWorkspaceFreeze, type AiRequestMeter } from '@aera/domain'
 import { safeGetBytes } from '@aera/connector-rest'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
+import {
+  aiQuotaTelegramAlerts,
+  aiUnitPricesFromEnv,
+  operatorUserIdsFromEnv,
+  registerAiUsageRoutes,
+  startAiQuotaNotificationScheduler,
+} from './ai-spend'
 import { registerApiKeyRoutes } from './api-key-routes'
 import { WorkspaceApiKeyService } from './api-keys'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
@@ -35,6 +44,7 @@ import {
 import { configureMaxWebhook, registerMaxRoutes } from './max'
 import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
+import { NotificationCenter } from './notifications'
 import {
   ConsolePasswordResetMailer,
   ResendPasswordResetMailer,
@@ -46,6 +56,7 @@ import { configureCallAnalysisReportStats } from './report-subscriptions'
 import { loadRevenueControlPaymentProviderConfig } from './revenue-control-payment-config'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
+import { configureTelegramExtraAlerts } from './telegram-notifications'
 import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
 
@@ -55,6 +66,7 @@ let close: (() => Promise<void>) | undefined
 let closeMachineDb: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
 let stopCallAnalysis: (() => Promise<void>) | undefined
+let stopAiQuotaNotifications: (() => void) | undefined
 let app
 let auth: AuthService
 let runtime: IntegrationRuntime
@@ -85,7 +97,9 @@ if (config.mode === 'production') {
   closeMachineDb = machineDb.close
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
   maxStore = new DrizzleMaxStore(machineDb.db)
-  machineAiRequests = new DrizzleAiRequestMeter(machineDb.db)
+  const aiRequests = new DrizzleAiRequestMeter(machineDb.db)
+  const aiSpend = new DrizzleAiSpendStore(machineDb.db)
+  machineAiRequests = aiRequests
   const machineBilling = new DrizzleBillingReader(machineDb.db)
   const machineOnboarding = new DrizzleOnboardingReader(machineDb.db)
   machineIsFrozen = async (workspaceId: string) =>
@@ -102,6 +116,25 @@ if (config.mode === 'production') {
       now: () => new Date(),
     })
   }
+
+  registerAiUsageRoutes(app, {
+    auth,
+    store: runtime.store,
+    aiRequests,
+    spend: aiSpend,
+    prices: aiUnitPricesFromEnv(process.env),
+    operators: operatorUserIdsFromEnv(process.env),
+  })
+  stopAiQuotaNotifications = startAiQuotaNotificationScheduler({
+    tenantStore: runtime.store,
+    center: new NotificationCenter(
+      new DrizzleNotificationStore(machineDb.db),
+      config.production.credentialsKeyBase64,
+    ),
+    meter: aiRequests,
+    isFrozen: machineIsFrozen,
+  })
+  if (config.telegram) configureTelegramExtraAlerts(aiQuotaTelegramAlerts(aiRequests))
 
   const callStore = new CallAnalysisStore(machineDb.db)
   configureCallAnalysisReportStats((workspaceId, from, to) => callStore.stats(workspaceId, from, to))
@@ -121,6 +154,8 @@ if (config.mode === 'production') {
   const callScheduler = startCallAnalysisScheduler({
     store: callStore,
     ...(cloudKey ? { ai: new CloudRuCallAi(cloudKey) } : {}),
+    quota: aiRequests,
+    spend: aiSpend,
     download: async (url) => {
       const mango = parseMangoRecordingRef(url.toString())
       if (!mango) {
@@ -286,6 +321,8 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
 })
 async function shutdown() {
   server.close()
+  configureTelegramExtraAlerts(undefined)
+  stopAiQuotaNotifications?.()
   if (stopPolling) await stopPolling()
   if (stopCallAnalysis) await stopCallAnalysis()
   if (close) await close()
