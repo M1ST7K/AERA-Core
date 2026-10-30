@@ -127,6 +127,22 @@ export type ReportDeps = {
   newId?: () => string
 }
 
+type CallStatsProvider = NonNullable<ReportDeps['callStats']>
+let configuredCallStats: CallStatsProvider | undefined
+
+/**
+ * Production call analysis is composed in server.ts after bootstrap has created the durable
+ * report scheduler. The scheduler resolves this provider at execution time, so we can add the
+ * call-analysis slice without duplicating or replacing any existing report scheduler.
+ */
+export function configureCallAnalysisReportStats(provider: CallStatsProvider | undefined): void {
+  configuredCallStats = provider
+}
+
+function callStatsProvider(deps: Pick<ReportDeps, 'callStats'>): CallStatsProvider | undefined {
+  return deps.callStats ?? configuredCallStats
+}
+
 const SLICE_PERMISSION: Record<ReportSliceType, WorkspacePermission> = {
   analytics_view: 'analytics.read',
   saved_dataset: 'analytics.read',
@@ -144,7 +160,7 @@ export async function resolveReportSlice(
   viewerUserId: string,
 ): Promise<ResolvedSlice> {
   if (sliceType === 'call_analysis') {
-    if (!deps.callStats) return { ok: false, reason: 'SLICE_UNSUPPORTED' }
+    if (!callStatsProvider(deps)) return { ok: false, reason: 'SLICE_UNSUPPORTED' }
     if (sliceId !== CALL_ANALYSIS_SLICE_ID) return { ok: false, reason: 'SLICE_DELETED' }
     return {
       ok: true,
@@ -343,14 +359,15 @@ export async function renderReport(
     `<i>${escapeHtml(workspace.name)} · ${escapeHtml(slice.name)}</i>`,
   ]
   if (slice.type === 'call_analysis') {
-    if (!deps.callStats) throw new Error('CALL_STATS_UNAVAILABLE')
+    const callStats = callStatsProvider(deps)
+    if (!callStats) throw new Error('CALL_STATS_UNAVAILABLE')
     const { period } = reportAnalysisWindow(
       subscription,
       new Date(slot),
       null,
       workspace.entitlements.historyDays,
     )
-    const stats = await deps.callStats(repo.workspaceId, new Date(period.from), new Date(period.to))
+    const stats = await callStats(repo.workspaceId, new Date(period.from), new Date(period.to))
     return {
       text: truncate(
         [
@@ -1052,7 +1069,7 @@ export function registerReportSubscriptionRoutes(
         name: dataset.name,
         supported: dataset.source.kind === 'metrics',
       })
-    if (deps.callStats) {
+    if (callStatsProvider(deps)) {
       const workspace = await ctx.repo.getWorkspace()
       items.push({
         sliceType: 'call_analysis',
