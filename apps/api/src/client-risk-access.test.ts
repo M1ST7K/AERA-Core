@@ -1,7 +1,7 @@
 import { MemoryAccessPolicyStore } from '@aera/db'
 import type { ClientAssessment, ObjectGrant, RecordPermissionSet } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
-import { composeClientRiskAlert, crmIdentityAccess } from './client-risk'
+import { clientRiskEpisodeKey, composeClientRiskAlert, crmIdentityAccess } from './client-risk'
 
 const grant = (read: ObjectGrant['read']): ObjectGrant => ({
   read,
@@ -70,5 +70,13 @@ describe('client risk record access and Telegram privacy', () => {
     expect(html).toContain('Клиент — физлицо')
     expect(html).not.toContain('Иван Петров')
     expect(html).toContain('ООО Север')
+  })
+
+  it('changes the persistent dedupe key between episodes and workspaces', () => {
+    const ref = assessment('owner').ref
+    const first = clientRiskEpisodeKey('ws-a', ref, 1)
+    expect(clientRiskEpisodeKey('ws-a', ref, 1)).toBe(first)
+    expect(clientRiskEpisodeKey('ws-a', ref, 2)).not.toBe(first)
+    expect(clientRiskEpisodeKey('ws-b', ref, 1)).not.toBe(first)
   })
 })
