@@ -45,7 +45,9 @@ import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { METRIC_KEYS, type MetricKey } from '@aera/metrics'
 import { analyzeWorkspace, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
+import { MailAddressError, SmtpReplyError, SmtpUnconfirmedDeliveryError } from './email'
 import { bearer, HttpError, type Env, type HttpStatus } from './http'
+import type { SalesMail } from './sales-routes'
 import { escapeHtml, metricLine, type Lang } from './telegram-text'
 
 export const REPORT_VIEW_METRICS = [
@@ -94,12 +96,27 @@ type MaxReportChannel = {
   send: ReportSender
 }
 
+type EmailReportChannel = {
+  users: {
+    getUser(
+      userId: string,
+    ): Promise<
+      | { email: string; emailVerifiedAt?: string | null; disabledAt?: string | null }
+      | undefined
+    >
+  }
+  mail: SalesMail
+  from: string
+}
+
 export type ReportDeps = {
   store: ReportSubscriptionStore
   tenants: TenantStore
   nativeRecords?: NativeRecordsStore
   telegram?: TelegramReportChannel
   max?: MaxReportChannel
+  /** Customer reports are wired only to the Russian SMTP transport in production. */
+  email?: EmailReportChannel
   isFrozen?: (workspaceId: string) => Promise<boolean>
   isUserActive?: (userId: string) => Promise<boolean>
   now?: () => Date
@@ -395,6 +412,16 @@ function limitationLines(analysis: Pick<WorkspaceAnalysis, 'limitations'>, lang:
   ]
 }
 
+function reportPlainText(text: string): string {
+  return text
+    .replace(/<\/?(?:b|i)>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+}
+
 export function telegramReportSender(botToken: string): TelegramReportSender {
   return async ({ chatId, text }) => {
     let response: Response
@@ -457,14 +484,18 @@ function memberHas(
 function configuredChannel(
   deps: ReportDeps,
   channel: ReportDeliveryChannel,
-): TelegramReportChannel | MaxReportChannel | undefined {
-  return channel === 'telegram' ? deps.telegram : deps.max
+): TelegramReportChannel | MaxReportChannel | EmailReportChannel | undefined {
+  if (channel === 'telegram') return deps.telegram
+  if (channel === 'max') return deps.max
+  return deps.email
 }
 
 async function reportDestination(
   deps: ReportDeps,
   channel: ReportDeliveryChannel,
   userId: string,
+  workspaceId: string,
+  reportName: string,
 ): Promise<{ chatId: string; language: Lang; send: ReportSender } | null> {
   if (channel === 'telegram') {
     const telegram = deps.telegram
@@ -482,10 +513,39 @@ async function reportDestination(
       },
     }
   }
-  const account = deps.max ? await deps.max.accounts.getAccountByUserId(userId) : null
-  return deps.max && account && !account.stoppedAt
-    ? { chatId: account.chatId, language: account.language, send: deps.max.send }
-    : null
+  if (channel === 'max') {
+    const account = deps.max ? await deps.max.accounts.getAccountByUserId(userId) : null
+    return deps.max && account && !account.stoppedAt
+      ? { chatId: account.chatId, language: account.language, send: deps.max.send }
+      : null
+  }
+  if (!deps.email) return null
+  const user = await deps.email.users.getUser(userId)
+  if (!user || !user.emailVerifiedAt || user.disabledAt) return null
+  return {
+    chatId: user.email,
+    language: 'ru',
+    send: async ({ text }) => {
+      try {
+        const { acceptanceId } = await deps.email!.mail({
+          workspaceId,
+          from: deps.email!.from,
+          to: user.email,
+          subject: `AERA — ${reportName}`,
+          text: reportPlainText(text),
+        })
+        return acceptedDelivery(acceptanceId)
+      } catch (error) {
+        if (error instanceof SmtpUnconfirmedDeliveryError)
+          return unknownDelivery('DELIVERY_OUTCOME_UNKNOWN')
+        if (error instanceof MailAddressError)
+          return rejectedDelivery('PROVIDER_REJECTED')
+        if (error instanceof SmtpReplyError && error.permanent)
+          return rejectedDelivery('PROVIDER_REJECTED')
+        return retryableDelivery('PROVIDER_UNAVAILABLE')
+      }
+    },
+  }
 }
 
 export function createReportSweep(
@@ -647,7 +707,13 @@ export function createReportSweep(
       })
       return 'skipped'
     }
-    const destination = await reportDestination(deps, sub.deliveryChannel, sub.recipientUserId)
+    const destination = await reportDestination(
+      deps,
+      sub.deliveryChannel,
+      sub.recipientUserId,
+      workspaceId,
+      sub.name,
+    )
     if (!destination) return fail('RECIPIENT_NOT_LINKED')
     const since = new Date(Date.parse(at) - DAY_MS).toISOString()
     if (
@@ -771,9 +837,16 @@ export function registerReportSubscriptionRoutes(
   const editable = (sub: ReportSubscription, userId: string, manager: boolean) =>
     manager || sub.ownerUserId === userId
 
-  const recipientReady = async (
-    sub: Pick<ReportSubscription, 'recipientUserId' | 'deliveryChannel'>,
-  ) => Boolean(await reportDestination(deps, sub.deliveryChannel, sub.recipientUserId))
+  const recipientReady = async (sub: ReportSubscription) =>
+    Boolean(
+      await reportDestination(
+        deps,
+        sub.deliveryChannel,
+        sub.recipientUserId,
+        sub.workspaceId,
+        sub.name,
+      ),
+    )
 
   const present = async (repo: WorkspaceRepository, sub: ReportSubscription) => {
     const slice =
@@ -838,7 +911,15 @@ export function registerReportSubscriptionRoutes(
       throw new HttpError(422, 'CHANNEL_UNAVAILABLE', 'errors.validation', {
         deliveryChannel: 'UNAVAILABLE',
       })
-    if (!(await reportDestination(deps, input.deliveryChannel, input.recipientUserId)))
+    if (
+      !(await reportDestination(
+        deps,
+        input.deliveryChannel,
+        input.recipientUserId,
+        ctx.workspaceId,
+        input.name,
+      ))
+    )
       throw new HttpError(422, 'RECIPIENT_NOT_LINKED', 'errors.validation', {
         recipientUserId: 'NOT_LINKED',
       })

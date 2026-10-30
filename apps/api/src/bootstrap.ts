@@ -767,6 +767,15 @@ export async function bootstrapProductionApi(
       const user = await authStore.getUser(userId)
       return Boolean(user && !user.disabledAt)
     },
+    ...(salesMail && config.email?.provider === 'smtp'
+      ? {
+          email: {
+            users: authStore,
+            mail: salesMail,
+            from: config.email.from,
+          },
+        }
+      : {}),
     ...(prodTelegramStore && options.telegram
       ? {
           telegram: {
