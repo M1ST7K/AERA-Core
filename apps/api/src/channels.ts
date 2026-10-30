@@ -25,16 +25,24 @@ export function maxNoticeChannel(deps: {
   accounts: {
     getAccountByUserId(
       userId: string,
-    ): Promise<{ chatId: string; language: 'ru' | 'en'; stoppedAt: string | null } | null>
+    ): Promise<
+      | {
+          workspaceId: string
+          chatId: string
+          language: 'ru' | 'en'
+          stoppedAt: string | null
+        }
+      | null
+    >
   }
   sendText(chatId: string, text: string): Promise<DeliveryResult>
   baseUrl: string
 }): NoticeChannelAdapter {
   return {
     channel: 'max',
-    send: async (userId, _workspaceId, notice) => {
+    send: async (userId, workspaceId, notice) => {
       const account = await deps.accounts.getAccountByUserId(userId)
-      if (!account || account.stoppedAt) return null
+      if (!account || account.workspaceId !== workspaceId || account.stoppedAt) return null
       const message = formatNotice('max', notice, {
         baseUrl: deps.baseUrl,
         lang: account.language,
