@@ -13,6 +13,7 @@ ALTER TABLE "user_notification_settings" ADD COLUMN IF NOT EXISTS "channel_email
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "notification_deliveries" (
 	"notification_id" text NOT NULL REFERENCES "public"."user_notifications"("id") ON DELETE cascade,
+	"workspace_id" text NOT NULL REFERENCES "public"."workspaces"("id") ON DELETE cascade,
 	"channel" text NOT NULL,
 	"status" text NOT NULL,
 	"attempts" integer DEFAULT 0 NOT NULL,
@@ -26,3 +27,5 @@ CREATE TABLE IF NOT EXISTS "notification_deliveries" (
 );
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "notification_deliveries_due_idx" ON "notification_deliveries" USING btree ("next_attempt_at") WHERE "status" = 'retrying';
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "notification_deliveries_workspace_idx" ON "notification_deliveries" USING btree ("workspace_id");

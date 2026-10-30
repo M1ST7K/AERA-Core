@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { NoticeCopyChannel, NoticeDeliveryStatus } from '@aera/domain'
-import { and, asc, count, desc, eq, inArray, isNull, lte } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import {
   notificationDeliveries,
   userNotificationSettings,
@@ -45,6 +45,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
 /** One copy of a notice to another channel and what its send proved. */
 export type NotificationDelivery = {
   notificationId: string
+  workspaceId: string
   channel: NoticeCopyChannel
   status: NoticeDeliveryStatus
   attempts: number
@@ -86,9 +87,13 @@ export interface NotificationStore {
   /** Stores the first key pair; a concurrent writer wins and its keys are returned. */
   initVapidKeys(keys: SealedVapidKeys, at: string): Promise<SealedVapidKeys>
   saveDelivery(delivery: NotificationDelivery): Promise<void>
-  /** Copies waiting for another attempt, with their notice, oldest first. */
-  dueDeliveries(
+  /**
+   * Claims copies whose retry is due, oldest first, with their notice. A claimed copy is not due
+   * again until `leaseUntil`, so overlapping sweeps and replicas never send it twice.
+   */
+  claimDeliveries(
     at: string,
+    leaseUntil: string,
     limit: number,
   ): Promise<Array<{ delivery: NotificationDelivery; notification: AppNotification }>>
   listDeliveries(
@@ -98,6 +103,10 @@ export interface NotificationStore {
 }
 
 const iso = (value: string) => new Date(value).toISOString()
+
+function rowsOf<T>(result: unknown): T[] {
+  return (Array.isArray(result) ? result : ((result as { rows?: T[] }).rows ?? [])) as T[]
+}
 
 function dto(row: typeof userNotifications.$inferSelect): AppNotification {
   return {
@@ -117,6 +126,7 @@ function dto(row: typeof userNotifications.$inferSelect): AppNotification {
 function deliveryDto(row: typeof notificationDeliveries.$inferSelect): NotificationDelivery {
   return {
     notificationId: row.notificationId,
+    workspaceId: row.workspaceId,
     channel: row.channel as NoticeCopyChannel,
     status: row.status as NoticeDeliveryStatus,
     attempts: row.attempts,
@@ -284,23 +294,46 @@ export class DrizzleNotificationStore implements NotificationStore {
           nextAttemptAt: row.nextAttemptAt,
           updatedAt: row.updatedAt,
         },
+        setWhere: eq(notificationDeliveries.workspaceId, row.workspaceId),
       })
   }
 
-  async dueDeliveries(at: string, limit: number) {
-    const rows = await this.db
+  async claimDeliveries(at: string, leaseUntil: string, limit: number) {
+    const claimed = rowsOf<{ notification_id: string; channel: string }>(
+      await this.db.execute(sql`
+        UPDATE notification_deliveries d SET next_attempt_at = ${leaseUntil}
+        WHERE (d.notification_id, d.channel) IN (
+          SELECT notification_id, channel FROM notification_deliveries
+          WHERE status = 'retrying' AND next_attempt_at <= ${at}
+          ORDER BY next_attempt_at
+          LIMIT ${limit}
+          FOR UPDATE SKIP LOCKED
+        )
+        RETURNING d.notification_id, d.channel`),
+    )
+    if (!claimed.length) return []
+    const found = await this.db
       .select({ delivery: notificationDeliveries, notification: userNotifications })
       .from(notificationDeliveries)
-      .innerJoin(userNotifications, eq(userNotifications.id, notificationDeliveries.notificationId))
-      .where(
+      .innerJoin(
+        userNotifications,
         and(
-          eq(notificationDeliveries.status, 'retrying'),
-          lte(notificationDeliveries.nextAttemptAt, at),
+          eq(userNotifications.id, notificationDeliveries.notificationId),
+          eq(userNotifications.workspaceId, notificationDeliveries.workspaceId),
         ),
       )
-      .orderBy(asc(notificationDeliveries.nextAttemptAt))
-      .limit(limit)
-    return rows.map((row) => ({
+      .where(
+        or(
+          ...claimed.map((item) =>
+            and(
+              eq(notificationDeliveries.notificationId, item.notification_id),
+              eq(notificationDeliveries.channel, item.channel),
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(notificationDeliveries.updatedAt))
+    return found.map((row) => ({
       delivery: deliveryDto(row.delivery),
       notification: dto(row.notification),
     }))
@@ -308,17 +341,23 @@ export class DrizzleNotificationStore implements NotificationStore {
 
   async listDeliveries(userId: string, notificationIds: readonly string[]) {
     if (!notificationIds.length) return []
-    const rows = await this.db
+    const found = await this.db
       .select({ delivery: notificationDeliveries })
       .from(notificationDeliveries)
-      .innerJoin(userNotifications, eq(userNotifications.id, notificationDeliveries.notificationId))
+      .innerJoin(
+        userNotifications,
+        and(
+          eq(userNotifications.id, notificationDeliveries.notificationId),
+          eq(userNotifications.workspaceId, notificationDeliveries.workspaceId),
+        ),
+      )
       .where(
         and(
           eq(userNotifications.userId, userId),
           inArray(notificationDeliveries.notificationId, [...notificationIds]),
         ),
       )
-    return rows.map((row) => deliveryDto(row.delivery))
+    return found.map((row) => deliveryDto(row.delivery))
   }
 }
 
@@ -397,16 +436,19 @@ export class MemoryNotificationStore implements NotificationStore {
     this.deliveries.set(`${delivery.notificationId}:${delivery.channel}`, { ...delivery })
   }
 
-  async dueDeliveries(at: string, limit: number) {
+  async claimDeliveries(at: string, leaseUntil: string, limit: number) {
     return [...this.deliveries.values()]
       .filter((item) => item.status === 'retrying' && (item.nextAttemptAt ?? '') <= at)
       .sort((a, b) => (a.nextAttemptAt ?? '').localeCompare(b.nextAttemptAt ?? ''))
       .slice(0, limit)
       .flatMap((delivery) => {
-        const notification = this.notifications.find((item) => item.id === delivery.notificationId)
-        return notification
-          ? [{ delivery: { ...delivery }, notification: { ...notification } }]
-          : []
+        const notification = this.notifications.find(
+          (item) =>
+            item.id === delivery.notificationId && item.workspaceId === delivery.workspaceId,
+        )
+        if (!notification) return []
+        delivery.nextAttemptAt = leaseUntil
+        return [{ delivery: { ...delivery }, notification: { ...notification } }]
       })
   }
 

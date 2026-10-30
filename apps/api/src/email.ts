@@ -264,6 +264,19 @@ function assertReply(reply: SmtpReply, expected: readonly number[], stage: strin
     throw new Error(`SMTP ${stage} failed with status ${reply.code}: ${reply.text}`)
 }
 
+/**
+ * The message was transmitted but its acceptance was never confirmed (timeout, dropped
+ * connection). It may have been delivered, so it must not be sent again.
+ */
+export class SmtpUnconfirmedDeliveryError extends Error {
+  constructor(cause: unknown) {
+    super(`SMTP delivery unconfirmed: ${cause instanceof Error ? cause.message : 'no reply'}`, {
+      cause,
+    })
+    this.name = 'SmtpUnconfirmedDeliveryError'
+  }
+}
+
 export async function sendSmtpDelivery(delivery: SmtpDelivery): Promise<void> {
   if (delivery.username.includes('\0') || delivery.password.includes('\0'))
     throw new Error('SMTP credentials contain an invalid null byte')
@@ -293,7 +306,11 @@ export async function sendSmtpDelivery(delivery: SmtpDelivery): Promise<void> {
     await command(`RCPT TO:<${delivery.recipient}>`, [250, 251], 'RCPT TO')
     await command('DATA', [354], 'DATA')
     socket.write(`${dotStuff(delivery.data)}\r\n.\r\n`)
-    assertReply(await read(), [250], 'message delivery')
+    // The message is out: without a reply the server may still have accepted it.
+    const reply = await read().catch((error: unknown) => {
+      throw new SmtpUnconfirmedDeliveryError(error)
+    })
+    assertReply(reply, [250], 'message delivery')
     socket.write('QUIT\r\n')
   } finally {
     lines.close()

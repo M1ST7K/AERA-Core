@@ -72,10 +72,14 @@ export type NotifyInput = {
  * sends it to the user's browsers and copies it to the user's other channels (MAX, email).
  * Each kind and each channel can be switched off per user.
  */
+/** How long a claimed retry is held before another sweep may pick it up again. */
+const DELIVERY_LEASE_MS = 5 * 60_000
+
 export class NotificationCenter {
   private readonly key: Buffer
   private vapid: Promise<VapidKeys> | null = null
   private channels: readonly NoticeChannelAdapter[] = []
+  private hasAccess: ((userId: string, workspaceId: string) => Promise<boolean>) | null = null
 
   constructor(
     readonly store: NotificationStore,
@@ -163,9 +167,16 @@ export class NotificationCenter {
     return true
   }
 
-  /** Channels new notices are copied to; set once the channel clients exist. */
-  useChannels(adapters: readonly NoticeChannelAdapter[]) {
+  /**
+   * Channels new notices are copied to; set once the channel clients exist. `hasAccess` tells
+   * whether the user is still an active member of the notice's workspace when a copy is retried.
+   */
+  useChannels(
+    adapters: readonly NoticeChannelAdapter[],
+    hasAccess?: (userId: string, workspaceId: string) => Promise<boolean>,
+  ) {
     this.channels = adapters
+    this.hasAccess = hasAccess ?? null
   }
 
   /** One send of a notice to a channel; its outcome is kept. A failing adapter never throws. */
@@ -189,11 +200,33 @@ export class NotificationCenter {
       // The message may have left; never send it twice.
       result = unknownDelivery('ADAPTER_ERROR')
     }
-    if (!result) return
+    if (!result) {
+      // No destination any more (chat unlinked, email unconfirmed). A first send records
+      // nothing; a pending retry is closed so it is not picked up forever.
+      if (attempts > 0)
+        await this.store.saveDelivery(
+          this.closed(
+            {
+              notificationId: notification.id,
+              workspaceId: notification.workspaceId,
+              channel: adapter.channel,
+              status: 'retrying',
+              attempts,
+              code: null,
+              providerMessageId: null,
+              nextAttemptAt: null,
+              updatedAt: this.now().toISOString(),
+            },
+            'DESTINATION_GONE',
+          ),
+        )
+      return
+    }
     const at = this.now()
     const outcome = noticeDeliveryOutcome(result, attempts + 1, at)
     await this.store.saveDelivery({
       notificationId: notification.id,
+      workspaceId: notification.workspaceId,
       channel: adapter.channel,
       attempts: attempts + 1,
       ...outcome,
@@ -201,10 +234,26 @@ export class NotificationCenter {
     })
   }
 
-  /** Sends copies whose retry is due; a channel the user has since switched off is dropped. */
+  /**
+   * Sends copies whose retry is due. Each is claimed first, so overlapping sweeps never send it
+   * twice. A channel the user has since switched off, or a workspace they no longer belong to,
+   * closes the copy instead.
+   */
   async retryDeliveries(limit = 50): Promise<number> {
-    const due = await this.store.dueDeliveries(this.now().toISOString(), limit)
+    const now = this.now()
+    const due = await this.store.claimDeliveries(
+      now.toISOString(),
+      new Date(now.getTime() + DELIVERY_LEASE_MS).toISOString(),
+      limit,
+    )
     for (const { delivery, notification } of due) {
+      if (
+        this.hasAccess &&
+        !(await this.hasAccess(notification.userId, notification.workspaceId))
+      ) {
+        await this.store.saveDelivery(this.closed(delivery, 'ACCESS_REVOKED'))
+        continue
+      }
       const adapter = this.channels.find((item) => item.channel === delivery.channel)
       const settings = await this.store.getSettings(notification.userId)
       if (!adapter || !settings[CHANNEL_SETTING[delivery.channel]]) {

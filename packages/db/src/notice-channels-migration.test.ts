@@ -56,16 +56,23 @@ describe.skipIf(!DATABASE_URL)('0062 notice channels (real PostgreSQL)', () => {
       sql`insert into user_notifications (id, user_id, workspace_id, kind, title, body, dedup_key, created_at) values (${notice}, ${user}, ${ws}, 'signal', 't', 'b', 'k', now())`,
     )
     await db.execute(
-      sql`insert into notification_deliveries (notification_id, channel, status, attempts, updated_at) values (${notice}, 'max', 'sent', 1, now())`,
+      sql`insert into notification_deliveries (notification_id, workspace_id, channel, status, attempts, updated_at) values (${notice}, ${ws}, 'max', 'sent', 1, now())`,
     )
     await expect(
       db.execute(
-        sql`insert into notification_deliveries (notification_id, channel, status, updated_at) values (${notice}, 'sms', 'sent', now())`,
+        sql`insert into notification_deliveries (notification_id, workspace_id, channel, status, updated_at) values (${notice}, ${ws}, 'sms', 'sent', now())`,
       ),
     ).rejects.toThrow()
     await expect(
       db.execute(
-        sql`insert into notification_deliveries (notification_id, channel, status, updated_at) values (${notice}, 'email', 'lost', now())`,
+        sql`insert into notification_deliveries (notification_id, workspace_id, channel, status, updated_at) values (${notice}, ${ws}, 'email', 'lost', now())`,
+      ),
+    ).rejects.toThrow()
+
+    // Every delivery record belongs to a workspace.
+    await expect(
+      db.execute(
+        sql`insert into notification_deliveries (notification_id, channel, status, updated_at) values (${notice}, 'email', 'sent', now())`,
       ),
     ).rejects.toThrow()
 

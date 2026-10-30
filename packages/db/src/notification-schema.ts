@@ -72,6 +72,10 @@ export const notificationDeliveries = pgTable(
     notificationId: text('notification_id')
       .notNull()
       .references(() => userNotifications.id, { onDelete: 'cascade' }),
+    /** The notice's workspace: delivery records are workspace data like the notice itself. */
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
     channel: text('channel').notNull(),
     status: text('status').notNull(),
     attempts: integer('attempts').notNull().default(0),
@@ -82,6 +86,7 @@ export const notificationDeliveries = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.notificationId, table.channel] }),
+    index('notification_deliveries_workspace_idx').on(table.workspaceId),
     index('notification_deliveries_due_idx')
       .on(table.nextAttemptAt)
       .where(sql`${table.status} = 'retrying'`),

@@ -3,10 +3,12 @@ import {
   rejectedDelivery,
   retryableDelivery,
   acceptedDelivery,
+  unknownDelivery,
   type ChannelNotice,
   type DeliveryResult,
   type NoticeCopyChannel,
 } from '@aera/domain'
+import { SmtpUnconfirmedDeliveryError } from './email'
 import type { SalesMail } from './sales-routes'
 
 /**
@@ -57,6 +59,8 @@ export function emailSend(mail: SalesMail, from: string): EmailSend {
       const { acceptanceId } = await mail({ ...input, from })
       return acceptedDelivery(acceptanceId)
     } catch (error) {
+      // Sent but never confirmed: it may have arrived, so it is not retried.
+      if (error instanceof SmtpUnconfirmedDeliveryError) return unknownDelivery('SMTP_UNCONFIRMED')
       // A malformed address never succeeds; anything else (provider down) may on a retry.
       const message = error instanceof Error ? error.message : ''
       return /recipient|mailbox|address/i.test(message)

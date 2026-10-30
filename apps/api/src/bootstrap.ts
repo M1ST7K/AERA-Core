@@ -828,20 +828,27 @@ export async function bootstrapProductionApi(
       ? emailSend(salesMail, config.email.from)
       : undefined
   const cabinetBaseUrl = new URL(config.email?.verifyUrl ?? 'https://aera-platform.ru/').origin
-  notifications.useChannels([
-    ...(prodMaxStore && maxClient
-      ? [
-          maxNoticeChannel({
-            accounts: prodMaxStore,
-            sendText: (chatId, text) => maxClient.sendText(chatId, text),
-            baseUrl: cabinetBaseUrl,
-          }),
-        ]
-      : []),
-    ...(channelEmail
-      ? [emailNoticeChannel({ users: authStore, send: channelEmail, baseUrl: cabinetBaseUrl })]
-      : []),
-  ])
+  notifications.useChannels(
+    [
+      ...(prodMaxStore && maxClient
+        ? [
+            maxNoticeChannel({
+              accounts: prodMaxStore,
+              sendText: (chatId, text) => maxClient.sendText(chatId, text),
+              baseUrl: cabinetBaseUrl,
+            }),
+          ]
+        : []),
+      ...(channelEmail
+        ? [emailNoticeChannel({ users: authStore, send: channelEmail, baseUrl: cabinetBaseUrl })]
+        : []),
+    ],
+    // A copy is retried only while its recipient is still an active member of the workspace.
+    async (userId, workspaceId) =>
+      (await runtime.store.listMemberships(userId)).some(
+        (item) => item.workspaceId === workspaceId && item.status === 'active',
+      ),
+  )
   const reportDeps: ReportDeps = {
     store: new DrizzleReportSubscriptionStore(pg.db),
     tenants: runtime.store,

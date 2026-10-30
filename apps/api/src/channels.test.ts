@@ -2,6 +2,7 @@ import { createPgliteDb, DrizzleNotificationStore, MemoryNotificationStore } fro
 import {
   acceptedDelivery,
   retryableDelivery,
+  unknownDelivery,
   type ChannelNotice,
   type DeliveryResult,
 } from '@aera/domain'
@@ -13,6 +14,7 @@ import {
   maxNoticeChannel,
   type NoticeChannelAdapter,
 } from './channels'
+import { SmtpUnconfirmedDeliveryError } from './email'
 import { NotificationCenter } from './notifications'
 
 const KEY = Buffer.alloc(32, 7).toString('base64')
@@ -144,6 +146,33 @@ describe('notice copies to other channels', () => {
     ])
   })
 
+  it('closes a pending retry once the destination or the access is gone', async () => {
+    clock = new Date('2026-10-30T12:00:00.000Z')
+    const c = center()
+    c.useChannels([fakeChannel('max', [retryableDelivery(), null])])
+    await c.notify(event)
+    clock = new Date('2026-10-30T12:05:00.000Z')
+    expect(await c.retryDeliveries()).toBe(1)
+    const id = await idOf(c, 'risk:1')
+    expect(await c.store.listDeliveries('user_1', [id])).toMatchObject([
+      { status: 'failed', code: 'DESTINATION_GONE', attempts: 1, nextAttemptAt: null },
+    ])
+
+    const members = new Set(['user_1'])
+    const max = fakeChannel('max', [retryableDelivery()])
+    c.useChannels([max], async (userId) => members.has(userId))
+    await c.notify({ ...event, dedupKey: 'risk:5' })
+    members.delete('user_1')
+    clock = new Date('2026-10-30T12:10:00.000Z')
+    await c.retryDeliveries()
+    const revoked = await idOf(c, 'risk:5')
+    expect(await c.store.listDeliveries('user_1', [revoked])).toMatchObject([
+      { status: 'failed', code: 'ACCESS_REVOKED' },
+    ])
+    // Only the first, failed attempt went out; nothing after the access was revoked.
+    expect(max.sent).toHaveLength(1)
+  })
+
   it('keeps settings and delivery status in PostgreSQL', async () => {
     clock = new Date('2026-10-30T12:00:00.000Z')
     const pg = await createPgliteDb()
@@ -163,12 +192,23 @@ describe('notice copies to other channels', () => {
       c.useChannels([fakeChannel('max', [retryableDelivery('RATE_LIMITED')])])
       await c.notify(event)
       clock = new Date('2026-10-30T12:01:00.000Z')
-      const due = await store.dueDeliveries(clock.toISOString(), 10)
-      expect(due).toMatchObject([
-        { delivery: { channel: 'max', status: 'retrying' }, notification: { title: event.title } },
+      const lease = new Date(clock.getTime() + 60_000).toISOString()
+      // Two overlapping sweeps: only the first gets the copy.
+      const [first, second] = await Promise.all([
+        store.claimDeliveries(clock.toISOString(), lease, 10),
+        store.claimDeliveries(clock.toISOString(), lease, 10),
       ])
+      expect([...first!, ...second!]).toMatchObject([
+        {
+          delivery: { channel: 'max', status: 'retrying', workspaceId: 'ws_1' },
+          notification: { title: event.title },
+        },
+      ])
+      expect(await store.claimDeliveries(clock.toISOString(), lease, 10)).toEqual([])
+      // The lease runs out and the sweep sends it.
+      clock = new Date(lease)
       await c.retryDeliveries()
-      expect(await store.dueDeliveries(clock.toISOString(), 10)).toEqual([])
+      expect(await store.claimDeliveries(clock.toISOString(), lease, 10)).toEqual([])
       expect(
         await store.updateSettings('user_1', { channelEmail: true }, clock.toISOString()),
       ).toMatchObject({ channelEmail: true, channelMax: true })
@@ -237,5 +277,12 @@ describe('channel adapters', () => {
       kind: 'rejected',
       code: 'INVALID_RECIPIENT',
     })
+    // Sent but never acknowledged: it may have arrived, so it is not retried.
+    const unconfirmed = emailSend(async () => {
+      throw new SmtpUnconfirmedDeliveryError(new Error('SMTP reply timed out'))
+    }, 'AERA <info@aera-platform.ru>')
+    expect(
+      await unconfirmed({ workspaceId: 'ws', to: 'a@aera.invalid', subject: 's', text: 't' }),
+    ).toEqual(unknownDelivery('SMTP_UNCONFIRMED'))
   })
 })
