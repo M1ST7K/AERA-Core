@@ -24,6 +24,7 @@ import {
   explainedRecord,
   analyzeWorkspace,
   crmFunnelWorkspace,
+  dealForecastWorkspace,
   type AnalyticsDimensionFilter,
   type WorkspaceAnalysis,
 } from '@aera/semantic-layer'
@@ -167,6 +168,11 @@ export function registerAnalyticsExplorerRoutes(
   app.get('/workspaces/:workspaceId/analytics/crm-funnel', async (c) => {
     const { repo } = await access(c, 'analytics.read')
     return c.json(await crmFunnelWorkspace(repo, { now: now() }))
+  })
+
+  app.get('/workspaces/:workspaceId/analytics/deal-forecast', async (c) => {
+    const { repo } = await access(c, 'analytics.read')
+    return c.json(await dealForecastWorkspace(repo, { now: now() }))
   })
 
   app.get('/workspaces/:workspaceId/analytics/views', async (c) => {

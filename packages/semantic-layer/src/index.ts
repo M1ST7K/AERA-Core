@@ -45,6 +45,17 @@ import { calculateRevenueTruth } from './revenue-truth'
 
 export { projectInsightEvidence, projectInsightEvidenceMap } from './evidence'
 export { calculateRevenueTruth } from './revenue-truth'
+export {
+  DEAL_FORECAST_LIMITS,
+  FORECAST_CATEGORIES,
+  dealForecastWorkspace,
+  forecastDeals,
+  type DealForecast,
+  type DealForecastFactor,
+  type DealForecastLimitation,
+  type ForecastCategory,
+  type ScoredDeal,
+} from './deal-forecast'
 export { explainedRecord, explainMetric, type MetricExplanation } from './explain'
 export {
   pinnedKpiKeys,
