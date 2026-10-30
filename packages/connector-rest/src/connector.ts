@@ -2,6 +2,7 @@ import {
   allowedOAuthTokenUrl,
   buildEnvelope,
   ConnectorError,
+  isConnectorError,
   defineConnector,
   OAUTH_FIELDS,
   readOAuthTokens,
@@ -679,28 +680,57 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
     for (let pages = 0; pages < MAX_PAGES_PER_BATCH; pages += 1) {
       const resource = config.resources[state.r]
       if (!resource) return result(JSON.stringify(fresh(state.hw)), false)
-      if (
-        state.page === null &&
-        !(await client.isAvailable(resource, ctx.credentials, ctx.now(), oauthContextOf(ctx)))
-      ) {
-        // Switched off in the account: nothing is read, and its last watermark is kept.
-        warnings.add('RESOURCE_UNAVAILABLE')
-        unavailable.push({ providerEntityType: resource.key, canonicalType: resource.entityType })
+      const skip = (reason: 'switched_off' | 'access_denied') => {
+        // Nothing is read, and the resource's last watermark is kept.
+        warnings.add(reason === 'access_denied' ? 'RESOURCE_ACCESS_DENIED' : 'RESOURCE_UNAVAILABLE')
+        unavailable.push({
+          providerEntityType: resource.key,
+          canonicalType: resource.entityType,
+          ...(reason === 'access_denied' ? { reason } : {}),
+        })
         delete state.pending[resource.key]
         state.r += 1
         state.seen = 0
+      }
+      const firstPage = state.page === null
+      // Only a refusal for missing read rights on a resource declared skippable is softened.
+      const deniedSkips = (error: unknown) =>
+        firstPage &&
+        resource.availability?.onDenied === 'skip' &&
+        isConnectorError(error) &&
+        error.code === 'AUTH_SCOPE_MISSING'
+      let available: boolean
+      try {
+        available =
+          !firstPage ||
+          (await client.isAvailable(resource, ctx.credentials, ctx.now(), oauthContextOf(ctx)))
+      } catch (error) {
+        if (!deniedSkips(error)) throw error
+        skip('access_denied')
+        continue
+      }
+      if (!available) {
+        skip('switched_off')
         continue
       }
       const watermark = useWatermarks ? state.hw[resource.key] : undefined
       const since = watermark?.at ?? ctx.historyFrom
-      const { records, next } = await client.fetchPage(
-        resource,
-        ctx.credentials,
-        state.page,
-        since,
-        ctx.now(),
-        oauthContextOf(ctx),
-      )
+      let fetched: Awaited<ReturnType<typeof client.fetchPage>>
+      try {
+        fetched = await client.fetchPage(
+          resource,
+          ctx.credentials,
+          state.page,
+          since,
+          ctx.now(),
+          oauthContextOf(ctx),
+        )
+      } catch (error) {
+        if (!deniedSkips(error)) throw error
+        skip('access_denied')
+        continue
+      }
+      const { records, next } = fetched
       const fieldMap = fieldMapFor(ctx.mapping, resource.key)
       const pending = state.pending[resource.key] ?? { at: '', ids: [] }
       for (const record of records) {

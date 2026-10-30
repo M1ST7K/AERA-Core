@@ -74,10 +74,15 @@ export type SyncBatch = {
   /** Machine-readable warning codes (e.g. records skipped for a missing id); recorded on the job. */
   warnings?: string[]
   /**
-   * Resources the account has switched off (confirmed by the provider, not inferred from an
-   * error): their data is unknown, not empty.
+   * Resources the sync could not read: switched off in the account (confirmed by the provider,
+   * not inferred from an error) or, for resources declared skippable, refused for missing read
+   * rights (`access_denied`). Their data is unknown, not empty.
    */
-  unavailable?: Array<{ providerEntityType: string; canonicalType: CanonicalType }>
+  unavailable?: Array<{
+    providerEntityType: string
+    canonicalType: CanonicalType
+    reason?: 'switched_off' | 'access_denied'
+  }>
 }
 
 export type WebhookRegistration = { id: string; url: string; events: string[] }

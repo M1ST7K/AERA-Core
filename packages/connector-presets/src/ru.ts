@@ -109,7 +109,9 @@ const bitrix24: ApiPreset = {
         { ...list('deals', 'opportunity', '/crm.deal.list.json'), statusFormat: 'pipeline_prefix' },
         // Leads have no funnels: STATUS_ID is used as is. In the simple CRM mode (without
         // leads) crm.settings.mode.get returns 2, classic mode 1; no error code of crm.lead.list
-        // is documented for that mode, so errors are never read as "leads switched off".
+        // is documented for that mode, so errors are never read as "leads switched off". A user
+        // without read rights on leads ("Access denied.", 403) still gets deals and contacts:
+        // leads are skipped as unknown with their own warning instead of failing the sync.
         {
           ...list('leads', 'lead', '/crm.lead.list.json'),
           availability: {
@@ -117,6 +119,7 @@ const bitrix24: ApiPreset = {
             valuePath: 'result',
             available: ['1'],
             unavailable: ['2'],
+            onDenied: 'skip',
           },
         },
         list('contacts', 'customer', '/crm.contact.list.json'),
@@ -138,7 +141,8 @@ const bitrix24: ApiPreset = {
         contacts: { label: { path: 'NAME' } },
       },
       statusMaps: {
-        opportunity: { NEW: 'created', WON: 'completed', LOSE: 'lost' },
+        // APOLOGY is the second built-in failure stage of every funnel («Анализ причины провала»).
+        opportunity: { NEW: 'created', WON: 'completed', LOSE: 'lost', APOLOGY: 'lost' },
         lead: { NEW: 'created', CONVERTED: 'completed', JUNK: 'lost' },
       },
     }
