@@ -23,6 +23,8 @@ import {
   ingestEvents,
   processWebhook,
   runSync,
+  type SuccessfulSyncExtension,
+  type SuccessfulSyncExtensionInput,
   type SyncPolicy,
   type TenantStore,
   type WorkspaceRepository,
@@ -30,16 +32,8 @@ import {
 import { CredentialVault } from './vault'
 
 export type ConnectorResolver = (connection: Connection) => ConnectorDefinition | undefined
-
-export type SuccessfulSyncHookInput = {
-  repo: WorkspaceRepository
-  connection: Connection
-  credentials: Readonly<Record<string, string>>
-  kind: 'initial' | 'incremental' | 'reconciliation'
-  job: SyncJob
-}
-
-export type SuccessfulSyncHook = (input: SuccessfulSyncHookInput) => Promise<void>
+export type SuccessfulSyncHookInput = SuccessfulSyncExtensionInput
+export type SuccessfulSyncHook = SuccessfulSyncExtension
 
 export const noopLogger: ConnectorLogger = { info() {}, warn() {}, error() {} }
 
@@ -64,7 +58,7 @@ export class IntegrationRuntime {
     now?: () => Date
     logger?: ConnectorLogger
     syncPolicy?: Partial<SyncPolicy>
-    /** Optional non-critical enrichment after a source sync reached succeeded/partial. */
+    /** Optional non-critical enrichment executed before a successful sync releases its lease. */
     afterSuccessfulSync?: SuccessfulSyncHook
   }) {
     this.store = options.store
@@ -263,11 +257,14 @@ export class IntegrationRuntime {
   private async depsFor(repo: WorkspaceRepository, connectionId: string) {
     const connection = await repo.getConnection(connectionId)
     if (!connection) throw new Error('Connection not found in workspace')
+    const ref = { workspaceId: repo.workspaceId, connectionId }
     return {
       repo,
       connector: this.connectorFor(connection),
-      credentials: await this.vault.get(repo, { workspaceId: repo.workspaceId, connectionId }),
+      credentials: await this.vault.get(repo, ref),
       credentialStore: this.credentialStore(repo, connection),
+      reloadCredentials: () => this.vault.get(repo, ref),
+      ...(this.afterSuccessfulSync ? { afterSuccessfulSync: this.afterSuccessfulSync } : {}),
       now: this.now,
       newId: randomUUID,
       logger: this.logger,
@@ -297,32 +294,7 @@ export class IntegrationRuntime {
     kind: 'initial' | 'incremental' | 'reconciliation' = 'incremental',
     queuedJob?: SyncJob,
   ) {
-    const deps = await this.depsFor(repo, connectionId)
-    const outcome = await runSync(deps, connectionId, kind, queuedJob)
-    if (
-      this.afterSuccessfulSync &&
-      (outcome.job.state === 'succeeded' || outcome.job.state === 'partial')
-    ) {
-      const connection = await repo.getConnection(connectionId)
-      if (connection) {
-        try {
-          await this.afterSuccessfulSync({
-            repo,
-            connection,
-            credentials: deps.credentials,
-            kind,
-            job: outcome.job,
-          })
-        } catch (error) {
-          this.logger.warn('post-sync enrichment failed', {
-            connectionId,
-            jobId: outcome.job.id,
-            error: error instanceof Error ? error.name : 'unknown',
-          })
-        }
-      }
-    }
-    return outcome
+    return runSync(await this.depsFor(repo, connectionId), connectionId, kind, queuedJob)
   }
 
   async webhook(repo: WorkspaceRepository, connectionId: string, request: WebhookRequest) {
