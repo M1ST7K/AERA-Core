@@ -344,18 +344,13 @@ export function clientRiskEpisodeKey(workspaceId: string, ref: ClientRef, episod
 const TASK_TEXT = {
   ru: {
     signal: 'Клиент в риске оттока',
-    body: (reasons: string[]) =>
-      `Почему: ${reasons.join('; ')}.\n\nСвяжитесь с клиентом и отметьте в задаче, что договорились.`,
+    body: 'Свяжитесь с клиентом из сигнала AERA и зафиксируйте результат в задаче.',
   },
   en: {
     signal: 'Client at risk of churn',
-    body: (reasons: string[]) =>
-      `Why: ${reasons.join('; ')}.\n\nContact the client and note in the task what you agreed.`,
+    body: 'Contact the client from the AERA risk signal and record the outcome in the task.',
   },
 } as const
-const TASK_BODY_MAX = 4000
-const boundedBody = (text: string) =>
-  text.length <= TASK_BODY_MAX ? text : `${text.slice(0, TASK_BODY_MAX - 1)}…`
 
 export type ClientRiskSignal = {
   key: string
@@ -366,7 +361,11 @@ export type ClientRiskSignal = {
   item: ClientAssessment
 }
 
-/** Typical automation action: one manager call-task per persistent risk episode. */
+/**
+ * Typical automation action: one manager call-task per persistent risk episode.
+ * CRM identity, record id and risk reasons deliberately stay out of the workspace-wide task API;
+ * the assigned manager gets that context only through the record-scoped AERA signal.
+ */
 export async function runClientRiskActions(
   deps: ClientRiskDeps & {
     episodes: ClientRiskEpisodeStore
@@ -396,18 +395,17 @@ export async function runClientRiskActions(
       if (!transition.active) continue
       const key = clientRiskEpisodeKey(workspace.id, item.ref, transition.episode)
       const reasons = item.reasons.map((reason) => clientRiskReasonText(reason, lang))
-      if (!known.has(key)) {
-        const ownerId = item.ownerId && (await deps.isActiveMember(item.ownerId)) ? item.ownerId : null
+      const ownerId = item.ownerId && (await deps.isActiveMember(item.ownerId)) ? item.ownerId : null
+      if (ownerId && !known.has(key)) {
         await repo.work().commit({ key, hash: key }, (engine) => ({
           status: 201,
           body: engine.createTask(
             {
               title: t.signal,
-              body: boundedBody(t.body(reasons)),
+              body: t.body,
               type: 'call',
               ownerId,
               origin: 'system',
-              associations: [{ entityType: item.ref.type, entityId: item.ref.id }],
             },
             'system',
           ),
