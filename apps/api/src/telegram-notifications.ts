@@ -1,6 +1,6 @@
 import type { TelegramStore } from '@aera/db'
 import type { TenantStore } from '@aera/ingestion'
-import { analyzeWorkspace, resolveUserKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
+import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
 import {
   BUSINESS_SIGNALS,
@@ -9,15 +9,12 @@ import {
   composeDigest,
   composeSignalAlert,
   comparisonLabel,
-  escapeHtml,
   windowFor,
   type Lang,
 } from './telegram-text'
 
 /** Daily digest and alert window: the last 7 days against the 7 days before. */
 const WINDOW_DAYS = 7
-
-type Insight = WorkspaceAnalysis['insights'][number]
 
 export type TelegramDeliveryState = {
   lastAlertFingerprint: string | null
@@ -58,50 +55,6 @@ function localDateHour(date: Date, timeZone: string) {
 }
 
 const VIEW_BUTTON: Record<Lang, string> = { ru: 'Посмотреть в AERA', en: 'View in AERA' }
-
-/** CAC plan alerts are scoped to a mature business period, not to the scheduler's local day. */
-function cacPlanAlertKey(insight: Insight): string {
-  return `signal:${insight.id}`
-}
-
-function cacPlanAlertText(workspaceName: string, insight: Insight, lang: Lang): string {
-  const p = insight.params
-  const locale = lang === 'en' ? 'en-GB' : 'ru-RU'
-  const currency = String(p['currency'] ?? 'RUB')
-  const money = (minor: number) =>
-    new Intl.NumberFormat(locale, { style: 'currency', currency, maximumFractionDigits: 0 }).format(
-      minor / 100,
-    )
-  const percent = Number(p['percent'] ?? 0).toLocaleString(locale, { maximumFractionDigits: 1 })
-  const threshold = Number(p['threshold'] ?? 0).toLocaleString(locale, {
-    maximumFractionDigits: 1,
-  })
-  const channel = escapeHtml(String(p['channel'] ?? ''))
-  const actual = escapeHtml(money(Number(p['actualMinor'] ?? 0)))
-  const target = escapeHtml(money(Number(p['targetMinor'] ?? 0)))
-  const from = escapeHtml(String(p['periodFrom'] ?? ''))
-  const to = escapeHtml(String(p['periodTo'] ?? ''))
-  const extra = Math.max(0, Number(p['exceededCount'] ?? 1) - 1)
-
-  if (lang === 'en')
-    return [
-      `<b>🔴 CAC is above plan · ${escapeHtml(workspaceName)}</b>`,
-      '',
-      `Channel <b>${channel}</b>: <b>${actual}</b> vs plan ${target} (+${escapeHtml(percent)}%, threshold ${escapeHtml(threshold)}%).`,
-      `Period: ${from}–${to}.${extra ? ` ${extra} more channel${extra === 1 ? '' : 's'} above plan.` : ''}`,
-      '',
-      '<i>Calculated from a completed mature business period and sent once for that period. Details in AERA.</i>',
-    ].join('\n')
-
-  return [
-    `<b>🔴 CAC выше плана · ${escapeHtml(workspaceName)}</b>`,
-    '',
-    `Канал <b>${channel}</b>: <b>${actual}</b> при плане ${target} (+${escapeHtml(percent)}%, порог ${escapeHtml(threshold)}%).`,
-    `Период: ${from}–${to}.${extra ? ` Ещё каналов выше плана: ${extra}.` : ''}`,
-    '',
-    '<i>Расчёт по завершённому зрелому бизнес-периоду; сигнал отправляется один раз за этот период. Подробности в AERA.</i>',
-  ].join('\n')
-}
 
 async function send(
   config: TelegramRuntimeConfig,
@@ -208,20 +161,25 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 )
                 .map((connection) => `connection:${connection.id}:${connection.health.status}`),
             ]
+            // Rolling-window signals are keyed by local day; mature-period reconciliation and
+            // CAC-plan signals use stable period-scoped ids through signalAlertKey().
             const signals = analysis.insights.filter(
               (insight) => insight.severity === 'critical' && BUSINESS_SIGNALS.has(insight.type),
             )
-            const cacSignals = analysis.insights.filter(
-              (insight) => insight.severity === 'critical' && insight.type === 'CAC_PLAN_EXCEEDED',
-            )
             const signalKey = (insight: (typeof signals)[number]) =>
               signalAlertKey(insight, local.date)
+            const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
+            // Keep a delivered CAC key while the same mature business period remains current,
+            // even if a late correction temporarily removes the breach. If it returns in that
+            // period, "once per period" still means once. A newer mature period prunes the key.
+            const activeCacPeriodKey = analysis.cacPlan
+              ? `signal:CAC_PLAN_EXCEEDED:${analysis.cacPlan.period.from}`
+              : null
             const current = [
               ...dataKeys,
               ...signals.map(signalKey),
-              ...cacSignals.map(cacPlanAlertKey),
+              ...(activeCacPeriodKey ? [activeCacPeriodKey] : []),
             ]
-            const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
             // Delivered keys are remembered after every successful send, so a failure of a
             // later message never makes an earlier one repeat.
             const delivered = new Set(current.filter((key) => known.has(key)))
@@ -245,16 +203,6 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               )
               await remember(fresh.map(signalKey))
             }
-            const freshCac = cacSignals.filter((signal) => !known.has(cacPlanAlertKey(signal)))
-            for (const signal of freshCac) {
-              await send(
-                options.config,
-                account.telegramUserId,
-                cacPlanAlertText(workspace.name, signal, lang),
-                lang,
-              )
-              await remember([cacPlanAlertKey(signal)])
-            }
             const newData = dataKeys.filter((key) => !known.has(key))
             if (newData.length > 0) {
               const issueCount = dataKeys.filter((key) => key.startsWith('issue:')).length
@@ -267,10 +215,10 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               )
               await remember(newData)
             }
-            // Resolved problems are forgotten, so a recurrence is reported again.
+            // Resolved problems are forgotten, so a recurrence is reported again. The active
+            // mature CAC-period key above is deliberately retained until a newer period takes over.
             const stale = [...known].some((key) => !current.includes(key))
-            if (stale && fresh.length === 0 && freshCac.length === 0 && newData.length === 0)
-              await remember([])
+            if (stale && fresh.length === 0 && newData.length === 0) await remember([])
           }
 
           if (digestDue) {
