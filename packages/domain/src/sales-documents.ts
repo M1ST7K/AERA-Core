@@ -114,6 +114,8 @@ export type CallDocument = SalesMeta & {
   durationSeconds: number | null
   source: string | null
   occurredAt: string | null
+  /** The other party's number as a comparable key (`normalizePhone`); null when unknown. */
+  phoneKey: string | null
 }
 
 export type SequenceDocument = SalesMeta & {

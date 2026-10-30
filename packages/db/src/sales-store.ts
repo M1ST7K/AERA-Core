@@ -320,6 +320,7 @@ async function loadAll(db: AeraDatabase, workspaceId: string): Promise<SalesDocu
       durationSeconds: row.durationSeconds,
       source: row.source,
       occurredAt: row.occurredAt,
+      phoneKey: row.phoneKey,
     })
   }
   for (const row of sequences) {
@@ -726,6 +727,7 @@ async function insertParent(db: AeraDatabase, workspaceId: string, record: Sales
         durationSeconds: record.durationSeconds,
         source: record.source,
         occurredAt: record.occurredAt,
+        phoneKey: record.phoneKey,
       })
       return
     case 'sequence':
@@ -999,6 +1001,7 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
             durationSeconds: record.durationSeconds,
             source: record.source,
             occurredAt: record.occurredAt,
+            phoneKey: record.phoneKey,
           })
           .where(and(eq(salesCalls.workspaceId, workspaceId), eq(salesCalls.id, record.id)))
           .returning({ id: salesCalls.id }),
