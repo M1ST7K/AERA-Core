@@ -309,6 +309,7 @@ async function loadAll(db: AeraDatabase, workspaceId: string): Promise<SalesDocu
       displayName: row.displayName,
       tokenHash: row.tokenHash,
       channel: row.channel,
+      recordingAnalysis: row.recordingAnalysis ?? null,
     })
   }
   for (const row of calls) {
@@ -717,6 +718,7 @@ async function insertParent(db: AeraDatabase, workspaceId: string, record: Sales
         displayName: record.displayName,
         tokenHash: record.tokenHash,
         channel: record.channel,
+        recordingAnalysis: record.recordingAnalysis,
       })
       return
     case 'call':
@@ -980,6 +982,7 @@ async function replaceParent(db: AeraDatabase, workspaceId: string, record: Sale
             displayName: record.displayName,
             tokenHash: record.tokenHash,
             channel: record.channel,
+            recordingAnalysis: record.recordingAnalysis,
           })
           .where(
             and(
