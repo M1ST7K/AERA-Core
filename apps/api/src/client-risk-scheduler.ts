@@ -7,12 +7,12 @@ import type { Lang } from './telegram-text'
 
 type TeamRepository = WorkspaceRepository & {
   listTeamMemberships?: () => Promise<WorkspaceMembership[]>
+  clientRiskEpisodes?: ClientRiskEpisodeStore
 }
 
 export type ClientRiskSchedulerOptions = ClientRiskDeps & {
   tenantStore: TenantStore
   center: NotificationCenter
-  episodes: ClientRiskEpisodeStore
   isFrozen?: (workspaceId: string) => Promise<boolean>
   now?: () => Date
   intervalMs?: number
@@ -29,6 +29,7 @@ export async function runClientRiskSweep(
       const repo = (await options.tenantStore.forWorkspace(workspaceId)) as TeamRepository
       const workspace = await repo.getWorkspace()
       if ((workspace.status ?? 'active') !== 'active' || !repo.listTeamMemberships) continue
+      if (!repo.clientRiskEpisodes) throw new Error('Client risk episode store is unavailable')
       const members = (await repo.listTeamMemberships()).filter((item) => item.status === 'active')
       if (!members.length) continue
       const lang: Lang = workspace.locale?.toLowerCase().startsWith('en') ? 'en' : 'ru'
@@ -40,7 +41,7 @@ export async function runClientRiskSweep(
           crm: options.crm,
           ...(options.desk ? { desk: options.desk } : {}),
           ...(options.policies ? { policies: options.policies } : {}),
-          episodes: options.episodes,
+          episodes: repo.clientRiskEpisodes,
           isActiveMember: async (userId) => activeUsers.has(userId),
         },
         repo,
