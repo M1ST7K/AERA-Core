@@ -81,6 +81,7 @@ export const notificationDeliveries = pgTable(
     attempts: integer('attempts').notNull().default(0),
     code: text('code'),
     providerMessageId: text('provider_message_id'),
+    /** Retry due time while retrying; lease expiry while sending. */
     nextAttemptAt: tstz('next_attempt_at'),
     updatedAt: tstz('updated_at').notNull(),
   },
@@ -89,11 +90,11 @@ export const notificationDeliveries = pgTable(
     index('notification_deliveries_workspace_idx').on(table.workspaceId),
     index('notification_deliveries_due_idx')
       .on(table.nextAttemptAt)
-      .where(sql`${table.status} = 'retrying'`),
+      .where(sql`${table.status} in ('retrying', 'sending')`),
     check('notification_deliveries_channel_check', sql`${table.channel} in ('max', 'email')`),
     check(
       'notification_deliveries_status_check',
-      sql`${table.status} in ('sent', 'retrying', 'failed', 'unknown')`,
+      sql`${table.status} in ('sent', 'retrying', 'sending', 'failed', 'unknown')`,
     ),
   ],
 )
