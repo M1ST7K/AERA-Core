@@ -234,7 +234,12 @@ export function registerMangoCallAnalysisRoutes(
     const workspaceId = c.req.param('workspaceId') ?? ''
     const connectionId = c.req.param('connectionId') ?? ''
     if (!workspaceId || !connectionId) return c.json({ accepted: false }, 404)
-    const repo = await deps.runtime.store.forWorkspace(workspaceId)
+    let repo
+    try {
+      repo = await deps.runtime.store.forWorkspace(workspaceId)
+    } catch {
+      return c.json({ accepted: false }, 404)
+    }
     const connection = await repo.getConnection(connectionId)
     if (
       !connection ||
