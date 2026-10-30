@@ -23,9 +23,9 @@ CREATE TABLE IF NOT EXISTS "notification_deliveries" (
 	"updated_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "notification_deliveries_notification_id_channel_pk" PRIMARY KEY("notification_id","channel"),
 	CONSTRAINT "notification_deliveries_channel_check" CHECK ("channel" in ('max', 'email')),
-	CONSTRAINT "notification_deliveries_status_check" CHECK ("status" in ('sent', 'retrying', 'failed', 'unknown'))
+	CONSTRAINT "notification_deliveries_status_check" CHECK ("status" in ('sent', 'retrying', 'sending', 'failed', 'unknown'))
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS "notification_deliveries_due_idx" ON "notification_deliveries" USING btree ("next_attempt_at") WHERE "status" = 'retrying';
+CREATE INDEX IF NOT EXISTS "notification_deliveries_due_idx" ON "notification_deliveries" USING btree ("next_attempt_at") WHERE "status" in ('retrying', 'sending');
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "notification_deliveries_workspace_idx" ON "notification_deliveries" USING btree ("workspace_id");
