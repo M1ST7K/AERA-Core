@@ -47,6 +47,17 @@ export type Workspace = {
   reconciliationThresholdPercent?: number
 }
 
+/**
+ * Target acquisition cost for one deterministic attribution channel. Money is stored in the
+ * workspace base currency in minor units, exactly like the calculated CAC rows.
+ */
+export type CacChannelPlan = {
+  workspaceId: string
+  channelKey: string
+  targetMinor: number
+  updatedAt: string
+}
+
 export const WORKSPACE_INDUSTRIES = [
   'it_software',
   'services',
