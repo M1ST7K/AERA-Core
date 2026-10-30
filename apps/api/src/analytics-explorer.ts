@@ -186,6 +186,7 @@ export function registerAnalyticsExplorerRoutes(
     const comparisons = gateCacPlanComparisons(
       compareCacPlans(analysis.current.cac, plans, thresholdPercent),
       analysis.current.metrics.cac.availability,
+      analysis.current.metrics.sessions.availability,
     )
     return {
       version: CAC_PLAN_VERSION,
