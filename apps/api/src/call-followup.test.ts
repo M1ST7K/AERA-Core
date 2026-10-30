@@ -1,9 +1,12 @@
+import { presetById } from '@aera/connector-presets'
 import type { AuthSessionDto } from '@aera/contracts'
-import { MemoryCrmStore } from '@aera/db'
-import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import { MemoryCrmStore, MemoryMaxStore } from '@aera/db'
+import { acceptedDelivery, type CanonicalRecord } from '@aera/domain'
+import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 import { callFollowupTelegramAlerts } from './call-followup'
+import { runMaxCallFollowupSweep } from './max-call-followup'
 import { composeCallsWithoutDealAlert } from './telegram-text'
 
 let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
@@ -44,6 +47,29 @@ const logCall = (phone: string, hoursAgo: number, outcome = 'answered') =>
     phone,
     occurredAt: new Date(clock.getTime() - hoursAgo * 3_600_000).toISOString(),
   })
+
+function syncedRecord(
+  input: Pick<CanonicalRecord, 'id' | 'canonicalType' | 'source' | 'occurredAt'> &
+    Partial<Pick<CanonicalRecord, 'relations' | 'crossReferences'>>,
+): CanonicalRecord {
+  return {
+    id: input.id,
+    workspaceId: DEMO_WORKSPACE_ID,
+    connectionId: 'conn_bitrix24',
+    canonicalType: input.canonicalType,
+    source: input.source,
+    mappingVersion: 1,
+    attributes: {},
+    relations: input.relations ?? {},
+    identifiers: [],
+    crossReferences: input.crossReferences ?? [],
+    presentFields: [],
+    occurredAt: input.occurredAt,
+    updatedAt: input.occurredAt,
+    deleted: false,
+    provenance: { provider: 'bitrix24', connectorVersion: 'test' },
+  }
+}
 
 beforeEach(async () => {
   clock = new Date('2026-10-30T12:00:00.000Z')
@@ -89,6 +115,57 @@ describe('calls without a deal', () => {
     expect((await call('GET', '/calls-without-deal')).body.items).toEqual([])
   })
 
+  it('matches synced CRM contacts/deals and leads by provider-local phone evidence', async () => {
+    await logCall('+7 912 345 67 89', 30)
+    await logCall('+7 900 111 22 33', 30)
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    await repo.saveRecord(
+      syncedRecord({
+        id: 'bx_contact_1',
+        canonicalType: 'customer',
+        source: { providerEntityType: 'contacts', providerEntityId: '1' },
+        occurredAt: new Date(clock.getTime() - 40 * 3_600_000).toISOString(),
+        crossReferences: [{ field: 'contact_phone', value: '+7 (912) 345-67-89' }],
+      }),
+    )
+    await repo.saveRecord(
+      syncedRecord({
+        id: 'bx_deal_1',
+        canonicalType: 'opportunity',
+        source: { providerEntityType: 'deals', providerEntityId: '10' },
+        occurredAt: new Date(clock.getTime() - 20 * 3_600_000).toISOString(),
+        relations: { customer: { providerEntityType: 'contacts', providerEntityId: '1' } },
+      }),
+    )
+    await repo.saveRecord(
+      syncedRecord({
+        id: 'bx_lead_2',
+        canonicalType: 'lead',
+        source: { providerEntityType: 'leads', providerEntityId: '2' },
+        occurredAt: new Date(clock.getTime() - 18 * 3_600_000).toISOString(),
+        crossReferences: [{ field: 'contact_phone', value: '8 900 111-22-33' }],
+      }),
+    )
+    expect((await call('GET', '/calls-without-deal')).body.items).toEqual([])
+  })
+
+  it('Bitrix24 preset requests PHONE and maps it only to local cross references', () => {
+    const preset = presetById('bitrix24')
+    expect(preset?.method).toBe('api')
+    if (!preset || preset.method !== 'api') throw new Error('Bitrix24 API preset missing')
+    const config = preset.build({ portal: 'example.bitrix24.ru', webhook: '1/test' })
+    const contacts = config.resources.find((resource) => resource['key'] === 'contacts')
+    expect(contacts?.['query']).toMatchObject({ 'select[2]': 'PHONE' })
+    expect(config.fieldMaps['contacts']?.crossReferences).toContainEqual({
+      field: 'contact_phone',
+      path: 'PHONE.0.VALUE',
+    })
+    expect(config.fieldMaps['leads']?.crossReferences).toContainEqual({
+      field: 'contact_phone',
+      path: 'PHONE.0.VALUE',
+    })
+  })
+
   it('follows the workspace hours and excluded numbers', async () => {
     await logCall('+7 912 345 67 89', 8)
     expect((await call('GET', '/calls-without-deal')).body.items).toEqual([])
@@ -116,7 +193,6 @@ describe('calls without a deal', () => {
     await logCall('+7 912 345 67 89', 30)
     const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
     const workspace = await repo.getWorkspace()
-    // No CRM contacts: the number is reported without a party.
     const alerts = callFollowupTelegramAlerts(new MemoryCrmStore(), () => clock)
     const [alert] = await alerts({ repo, workspace, role: 'owner', lang: 'ru' })
     expect(alert!.keys).toHaveLength(1)
@@ -125,6 +201,50 @@ describe('calls without a deal', () => {
     const text = alert!.compose(new Set(alert!.keys))
     expect(text).toContain('+7 912 ***-**-89')
     expect(text).not.toContain('3456789')
+  })
+
+  it('sends the same critical signal through MAX, masked and deduplicated', async () => {
+    await logCall('+7 912 345 67 89', 30)
+    const store = new MemoryMaxStore()
+    await store.linkAccount({
+      maxUserId: '10001',
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: DEMO_USER_ID,
+      chatId: '20001',
+      username: null,
+      firstName: 'Owner',
+      lastName: null,
+      language: 'ru',
+      notificationsEnabled: true,
+      digestEnabled: true,
+      criticalAlertsEnabled: true,
+      lastAlertFingerprint: null,
+      lastDigestDate: null,
+      linkedAt: clock.toISOString(),
+      lastSeenAt: clock.toISOString(),
+      stoppedAt: null,
+    })
+    const sent: string[] = []
+    const options = {
+      tenantStore: ctx.runtime.store,
+      maxStore: store,
+      crm: new MemoryCrmStore(),
+      client: {
+        sendText: async (_chatId: string, text: string) => {
+          sent.push(text)
+          return acceptedDelivery(`max_${sent.length}`)
+        },
+      },
+      now: () => clock,
+    }
+    await runMaxCallFollowupSweep(options)
+    await runMaxCallFollowupSweep(options)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain('+7 912 ***-**-89')
+    expect(sent[0]).not.toContain('3456789')
+    expect((await store.getAccount('10001'))?.lastAlertFingerprint).toMatch(
+      /^call:[0-9a-f]{16}$/,
+    )
   })
 })
 
