@@ -399,13 +399,11 @@ export class CloudRuCallAi {
             : [],
         )
       : []
-    // Billed audio length: the reported duration, else the last segment's end, else unknown.
+    // Billed audio length only as reported: the last segment can end before trailing silence.
     const seconds =
       typeof b.duration === 'number' && Number.isFinite(b.duration) && b.duration >= 0
         ? b.duration
-        : segments.length
-          ? Math.max(...segments.map((item) => item.end))
-          : null
+        : null
     const durationMs = seconds === null ? null : Math.round(seconds * 1000)
     onUsage?.(durationMs)
     if (typeof b.text !== 'string' || !b.text.trim()) throw new Error('STT_EMPTY')
