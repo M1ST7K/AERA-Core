@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest'
 import { createPgliteDb } from './index'
 
 const migration = () =>
-  readFile(new URL('../migrations/0063_cac_channel_plans.sql', import.meta.url), 'utf8')
+  readFile(new URL('../migrations/0058_cac_channel_plans.sql', import.meta.url), 'utf8')
 
-describe('0063_cac_channel_plans migration', () => {
+describe('0058_cac_channel_plans migration', () => {
   it('adds an object-only plan map, is idempotent and can be rolled back', async () => {
     const db = new PGlite()
     try {
