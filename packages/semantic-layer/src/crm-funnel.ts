@@ -185,11 +185,12 @@ function cohort(
   for (const record of records) {
     if (record.connectionId !== connectionId) continue
     const points = transitionPoints(record)
+    // Cohort membership is defined by the first ever visit to the source stage. Filtering by
+    // period first would count a reopened/backward-moving deal in both baseline and current.
     const fromIndex = points.findIndex(
-      (point) =>
-        point.pipelineId === pipelineId && point.stageId === fromStageId && within(point.observedAt, period),
+      (point) => point.pipelineId === pipelineId && point.stageId === fromStageId,
     )
-    if (fromIndex < 0) continue
+    if (fromIndex < 0 || !within(points[fromIndex]!.observedAt, period)) continue
     from += 1
     const reachedTo = points
       .slice(fromIndex + 1)
