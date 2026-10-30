@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
-import type { CommerceBookStore, CrmStore, ServiceDeskStore } from '@aera/db'
+import type { AccessPolicyStore, CommerceBookStore, CrmStore, ServiceDeskStore } from '@aera/db'
 import {
   assessClient,
   clientRiskReasonText,
   healthFromFactors,
+  recordListFilter,
   resolveClientRiskRules,
   sortClientAssessments,
   workspaceRoleHasPermission,
@@ -14,10 +15,12 @@ import {
   type ClientRiskRules,
   type CrmRecord,
   type Workspace,
+  type WorkspaceRole,
 } from '@aera/domain'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { bearer, HttpError, type Env } from './http'
+import { loadAccessActor } from './record-access'
 import type { ExtraAlert } from './telegram-notifications'
 import { escapeHtml, type Lang } from './telegram-text'
 
@@ -31,6 +34,8 @@ export type ClientRiskDeps = {
   commerce: CommerceBookStore
   crm: CrmStore
   desk?: ServiceDeskStore
+  /** Record access: a CRM name or owner is shown only to members who may read that record. */
+  policies?: AccessPolicyStore
 }
 
 export type ClientRiskResult = { rules: ClientRiskRules; items: ClientAssessment[] }
@@ -97,7 +102,7 @@ export async function loadClientRisk(
   await resolver.learn([...subscriptions, ...invoices])
   const clientOf = (links: ClientLinks) => resolver.clientOf(links)
 
-  const inputs = new Map<string, ClientRiskInput & { owners: string[] }>()
+  const inputs = new Map<string, ClientRiskInput>()
   const inputOf = (ref: ClientRef) => {
     const key = refKey(ref)
     let input = inputs.get(key)
@@ -106,7 +111,6 @@ export async function loadClientRisk(
         ref,
         name: null,
         ownerId: null,
-        owners: [],
         subscriptions: [],
         invoices: [],
         payments: [],
@@ -131,7 +135,6 @@ export async function loadClientRisk(
       nextInvoiceDate: sub.nextInvoiceDate,
       cancelledAt: sub.cancelledAt,
     })
-    input.owners.push(sub.ownerId)
   }
   const invoiceClient = new Map<string, ClientRef>()
   for (const invoice of invoices) {
@@ -207,11 +210,39 @@ export async function loadClientRisk(
     }
   }
 
-  const items = [...inputs.values()].map(({ owners, ...input }) =>
-    assessClient({ ...input, ownerId: input.ownerId ?? owners.at(-1) ?? null }, rules, now),
-  )
+  // The owner is the CRM owner only: whoever created the subscription is not the manager.
+  const items = [...inputs.values()].map((input) => assessClient(input, rules, now))
   return { rules, items: sortClientAssessments(items) }
 }
+
+/**
+ * Whether a member may read a client's CRM record (its name and owner). The commerce history
+ * stays visible with `commerce.read`; only the CRM identity follows record access.
+ */
+export async function crmIdentityAccess(
+  policies: AccessPolicyStore | undefined,
+  workspaceId: string,
+  userId: string,
+  role: WorkspaceRole,
+): Promise<(item: ClientAssessment) => boolean> {
+  if (!policies) return () => true
+  const loaded = await loadAccessActor(policies.forWorkspace(workspaceId), userId, role)
+  const filters = {
+    contact: recordListFilter(loaded.actor, 'contact', loaded.teams, 'read'),
+    company: recordListFilter(loaded.actor, 'company', loaded.teams, 'read'),
+  }
+  return (item) => {
+    const filter = filters[item.ref.type]
+    if (filter.kind !== 'owned_by') return filter.kind === 'all'
+    return item.ownerId !== null && filter.ownerIds.includes(item.ownerId)
+  }
+}
+
+const withoutIdentity = (item: ClientAssessment): ClientAssessment => ({
+  ...item,
+  name: null,
+  ownerId: null,
+})
 
 function access(deps: { auth: AuthService; store: TenantStore }) {
   return async (c: Context<Env>) => {
@@ -231,7 +262,7 @@ function access(deps: { auth: AuthService; store: TenantStore }) {
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    return { repo, workspace }
+    return { repo, workspace, userId, role: membership.role }
   }
 }
 
@@ -242,11 +273,16 @@ export function registerClientRiskRoutes(
   const now = deps.now ?? (() => new Date())
   const guard = access(deps)
   app.get('/workspaces/:workspaceId/client-risk', async (c) => {
-    const { repo, workspace } = await guard(c)
+    const { repo, workspace, userId, role } = await guard(c)
     const { rules, items } = await loadClientRisk(deps, repo, workspace, now())
+    const visible = await crmIdentityAccess(deps.policies, workspace.id, userId, role)
     const counts = { onboarding: 0, active: 0, declining: 0, renewal: 0, at_risk: 0 }
     for (const item of items) counts[item.state] += 1
-    return c.json({ rules, counts, items: items.slice(0, 500) })
+    return c.json({
+      rules,
+      counts,
+      items: items.slice(0, 500).map((item) => (visible(item) ? item : withoutIdentity(item))),
+    })
   })
 }
 
@@ -262,12 +298,14 @@ export function clientRiskEpisodeKey(item: ClientAssessment): string {
 const TASK_TEXT = {
   ru: {
     title: (name: string) => `Клиент в риске оттока: ${name}`,
+    signal: 'Клиент в риске оттока',
     unnamed: 'клиент без имени',
     body: (reasons: string[]) =>
       `Почему: ${reasons.join('; ')}.\n\nСвяжитесь с клиентом и отметьте в задаче, что договорились.`,
   },
   en: {
     title: (name: string) => `Client at risk of churn: ${name}`,
+    signal: 'Client at risk of churn',
     unnamed: 'unnamed client',
     body: (reasons: string[]) =>
       `Why: ${reasons.join('; ')}.\n\nContact the client and note in the task what you agreed.`,
@@ -311,11 +349,12 @@ export async function runClientRiskActions(
   const signals: ClientRiskSignal[] = []
   for (const item of risky) {
     const key = clientRiskEpisodeKey(item)
-    const name = item.name ?? t.unnamed
     const reasons = item.reasons.map((reason) => clientRiskReasonText(reason, lang))
     if (!known.has(key)) {
       const ownerId =
         item.ownerId && (await deps.isActiveMember(item.ownerId)) ? item.ownerId : null
+      // The CRM owner may read the record; an unassigned task is seen by others, so it is unnamed.
+      const name = (ownerId ? item.name : null) ?? t.unnamed
       await repo.work().commit({ key, hash: key }, (engine) => ({
         status: 201,
         body: engine.createTask(
@@ -331,9 +370,11 @@ export async function runClientRiskActions(
         ),
       }))
     }
+    // The cabinet notice goes to every member with `commerce.read`, whatever records they may
+    // read, so it carries no CRM name; the link opens the record under its own access rules.
     signals.push({
       key,
-      title: t.title(name),
+      title: t.signal,
       body: reasons.join('; '),
       link: `/records/${item.ref.type === 'company' ? 'organizations' : 'people'}/${item.ref.id}`,
       permission: 'commerce.read',
@@ -350,14 +391,24 @@ export function clientRiskTelegramAlerts(deps: ClientRiskDeps, now: () => Date =
   return async (input: {
     repo: WorkspaceRepository
     workspace: Workspace
-    role: Parameters<typeof workspaceRoleHasPermission>[0]
+    userId: string
+    role: WorkspaceRole
     lang: Lang
   }): Promise<ExtraAlert[]> => {
     if (!workspaceRoleHasPermission(input.role, 'commerce.read')) return []
     const { items } = await loadClientRisk(deps, input.repo, input.workspace, now())
+    const visible = await crmIdentityAccess(
+      deps.policies,
+      input.workspace.id,
+      input.userId,
+      input.role,
+    )
     const keyed = items
       .filter((item) => item.state === 'at_risk')
-      .map((item) => ({ key: clientRiskEpisodeKey(item), item }))
+      .map((item) => ({
+        key: clientRiskEpisodeKey(item),
+        item: visible(item) ? item : withoutIdentity(item),
+      }))
     if (!keyed.length) return []
     return [
       {
@@ -383,6 +434,7 @@ export function composeClientRiskAlert(
   lang: Lang = 'ru',
 ): string {
   const privateName = lang === 'en' ? 'Private client' : 'Клиент — физлицо'
+  const hiddenName = lang === 'en' ? 'Client' : 'Клиент'
   const head =
     lang === 'en'
       ? `<b>⚠️ Clients at risk of churn · ${escapeHtml(workspaceName)}</b>\n\n`
@@ -397,7 +449,7 @@ export function composeClientRiskAlert(
   // client's reasons are cut short, and clients that no longer fit are counted instead.
   const lines: string[] = []
   for (const item of items.slice(0, 10)) {
-    const name = item.ref.type === 'company' ? (item.name ?? '—') : privateName
+    const name = item.ref.type === 'company' ? (item.name ?? hiddenName) : privateName
     const reasons = item.reasons.map((reason) => clientRiskReasonText(reason, lang)).join('; ')
     const why = reasons.length > REASONS_MAX ? `${reasons.slice(0, REASONS_MAX - 1)}…` : reasons
     const line = `• <b>${escapeHtml(name)}</b>: ${escapeHtml(why)}`
