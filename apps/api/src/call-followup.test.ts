@@ -128,8 +128,56 @@ describe('calls without a deal', () => {
   })
 })
 
+describe('calls without a deal and record access', () => {
+  it('names a CRM contact only to members who may read it', async () => {
+    const at = clock.toISOString()
+    await ctx.auth.store.ensureUser({
+      id: 'user_own',
+      email: 'user_own@aera.invalid',
+      displayName: 'user_own',
+      createdAt: at,
+      emailVerifiedAt: at,
+    })
+    await ctx.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'user_own',
+      role: 'member',
+    })
+    const memberToken = (await ctx.auth.issueSession('user_own', 'test')).accessToken
+    await logCall('+7 912 345 67 89', 30)
+    const contact = (
+      await call('POST', '/crm/contacts', { firstName: 'Анна', phone: '89123456789' })
+    ).body.record
+    const own = { read: 'own', create: 'own', update: 'own', delete: 'none', export: 'none' }
+    const set = await call('POST', '/access/permission-sets', {
+      name: 'Только свои',
+      grants: { contact: own, '*': own },
+    })
+    expect(set.status).toBe(201)
+    const assigned = await call('PUT', '/access/assignments/user_own', {
+      permissionSetId: set.body.permissionSet.permissionSetId,
+    })
+    expect(assigned.status).toBe(200)
+
+    const ownerView = (await call('GET', '/calls-without-deal')).body.items
+    expect(ownerView[0].party).toEqual({ type: 'contact', id: contact.id })
+    const memberView = await call('GET', '/calls-without-deal', undefined, memberToken)
+    expect(memberView.status).toBe(200)
+    expect(memberView.body.items).toEqual([
+      expect.objectContaining({ phoneKey: '79123456789', party: null }),
+    ])
+  })
+
+  it('keeps reporting a number after the longest deadline has passed', async () => {
+    expect((await call('PATCH', '', { callFollowupHours: 168 })).status).toBe(200)
+    await logCall('+7 912 345 67 89', 170)
+    const items = (await call('GET', '/calls-without-deal')).body.items
+    expect(items.map((item: Json) => item.phoneKey)).toEqual(['79123456789'])
+  })
+})
+
 describe('composeCallsWithoutDealAlert', () => {
-  it('lists at most ten numbers', () => {
+  it('lists every fresh number, since each is remembered as delivered', () => {
     const items = Array.from({ length: 12 }, (_, i) => ({
       masked: `+7 900 ***-**-${String(i).padStart(2, '0')}`,
       calls: 1,
@@ -137,8 +185,7 @@ describe('composeCallsWithoutDealAlert', () => {
     }))
     const text = composeCallsWithoutDealAlert('<Ромашка>', items, 24)
     expect(text).toContain('&lt;Ромашка&gt;')
-    expect(text).toContain('…и ещё 2')
-    expect(text.match(/•/g)).toHaveLength(10)
+    expect(text.match(/•/g)).toHaveLength(12)
     expect(composeCallsWithoutDealAlert('A', items.slice(0, 1), 24, 'en')).toContain('within 24 h')
   })
 })

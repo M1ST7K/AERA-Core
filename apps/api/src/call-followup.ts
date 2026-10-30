@@ -1,11 +1,12 @@
 import type { AuthService } from '@aera/auth'
-import type { CrmStore } from '@aera/db'
+import type { AccessPolicyStore, CrmStore } from '@aera/db'
 import {
   CALL_FOLLOWUP_LIMITS,
   clampHours,
   findCallsWithoutDeal,
   listAll,
   normalizePhone,
+  recordListFilter,
   workspaceRoleHasPermission,
   type CallDocument,
   type CallWithoutDeal,
@@ -18,6 +19,7 @@ import {
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Hono } from 'hono'
 import { bearer, HttpError, type Env } from './http'
+import { loadAccessActor } from './record-access'
 import { alertKeyHash, type ExtraAlert } from './telegram-notifications'
 import { composeCallsWithoutDealAlert, type Lang } from './telegram-text'
 
@@ -35,6 +37,8 @@ const MAX_PAGES = 50
 export type CallFollowupResult = {
   hours: number
   items: CallWithoutDeal[]
+  /** Owner of each matched CRM party, keyed `type:id`, for record-level access checks. */
+  owners: ReadonlyMap<string, string | null>
 }
 
 async function* crmRecords(crm: CrmStore, workspaceId: string, type: CrmObjectType) {
@@ -66,7 +70,10 @@ export async function loadCallsWithoutDeal(
   now: Date,
 ): Promise<CallFollowupResult> {
   const hours = clampHours(workspace.callFollowupHours)
-  const from = new Date(now.getTime() - CALL_FOLLOWUP_LIMITS.lookbackHours * HOUR).toISOString()
+  // Calls stay visible for the lookback window after their deadline, whatever the hours.
+  const from = new Date(
+    now.getTime() - (hours + CALL_FOLLOWUP_LIMITS.lookbackHours) * HOUR,
+  ).toISOString()
   const documents = await repo.runSales((writer) =>
     listAll(writer, {
       kind: 'call',
@@ -93,14 +100,17 @@ export async function loadCallsWithoutDeal(
   const wanted = new Set(
     calls.filter((call) => call.direction === 'inbound' && call.phoneKey).map((c) => c.phoneKey!),
   )
-  if (wanted.size === 0) return { hours, items: [] }
+  if (wanted.size === 0) return { hours, items: [], owners: new Map() }
 
   // Only the CRM records with a number that called are kept, and only their deals are read.
   const parties: FollowupParty[] = []
+  const owners = new Map<string, string | null>()
   for (const type of ['contact', 'company'] as const)
     for await (const record of crmRecords(crm, workspace.id, type)) {
       const phoneKey = phoneOf(record)
-      if (phoneKey && wanted.has(phoneKey)) parties.push({ type, id: record.id, phoneKey })
+      if (!phoneKey || !wanted.has(phoneKey)) continue
+      parties.push({ type, id: record.id, phoneKey })
+      owners.set(`${type}:${record.id}`, record.ownerUserId)
     }
   const deals = new Map<string, FollowupDeal>()
   for (const party of parties) {
@@ -122,6 +132,7 @@ export async function loadCallsWithoutDeal(
 
   return {
     hours,
+    owners,
     items: findCallsWithoutDeal({
       calls,
       parties,
@@ -135,7 +146,13 @@ export async function loadCallsWithoutDeal(
 
 export function registerCallFollowupRoutes(
   app: Hono<Env>,
-  deps: { auth: AuthService; store: TenantStore; crm: CrmStore; now?: () => Date },
+  deps: {
+    auth: AuthService
+    store: TenantStore
+    crm: CrmStore
+    policies?: AccessPolicyStore
+    now?: () => Date
+  },
 ) {
   const now = deps.now ?? (() => new Date())
   app.get('/workspaces/:workspaceId/calls-without-deal', async (c) => {
@@ -154,10 +171,33 @@ export function registerCallFollowupRoutes(
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     const result = await loadCallsWithoutDeal(repo, deps.crm, workspace, now())
+    // The matched contact or company is named only to members who may read that record.
+    let visible = (_party: NonNullable<CallWithoutDeal['party']>) => true
+    if (deps.policies) {
+      const loaded = await loadAccessActor(
+        deps.policies.forWorkspace(workspaceId),
+        userId,
+        membership.role,
+      )
+      const filters = {
+        contact: recordListFilter(loaded.actor, 'contact', loaded.teams, 'read'),
+        company: recordListFilter(loaded.actor, 'company', loaded.teams, 'read'),
+      }
+      visible = (party) => {
+        const filter = filters[party.type]
+        if (filter.kind !== 'owned_by') return filter.kind === 'all'
+        const owner = result.owners.get(`${party.type}:${party.id}`) ?? null
+        return owner !== null && filter.ownerIds.includes(owner)
+      }
+    }
     // The cabinet shows the full number to members who may read sales; messengers get it masked.
     return c.json({
       hours: result.hours,
-      items: result.items.map((item) => ({ ...item, phone: `+${item.phoneKey}` })),
+      items: result.items.map((item) => ({
+        ...item,
+        party: item.party && visible(item.party) ? item.party : null,
+        phone: `+${item.phoneKey}`,
+      })),
     })
   })
 }
