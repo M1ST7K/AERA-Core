@@ -65,6 +65,7 @@ export * from './service-schema'
 export * from './service-store'
 export * from './client-risk-schema'
 export * from './client-risk-settings-store'
+export * from './client-risk-episode-store'
 export const schema = {
   ...coreSchema,
   ...salesSchema,
