@@ -248,7 +248,7 @@ export const cacPlanExceededRule: InsightRule = {
     return {
       id: `CAC_PLAN_EXCEEDED:${cacPlan.period.from}`,
       type: 'CAC_PLAN_EXCEEDED',
-      severity: 'warning',
+      severity: 'critical',
       trust: 'DERIVED',
       titleKey: 'insight.cacPlanExceeded',
       params: {
