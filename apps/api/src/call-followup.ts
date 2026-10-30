@@ -10,10 +10,12 @@ import {
   workspaceRoleHasPermission,
   type CallDocument,
   type CallWithoutDeal,
+  type CanonicalRecord,
   type CrmObjectType,
   type CrmRecord,
   type FollowupDeal,
   type FollowupParty,
+  type ProviderRef,
   type Workspace,
 } from '@aera/domain'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
@@ -24,20 +26,21 @@ import { alertKeyHash, type ExtraAlert } from './telegram-notifications'
 import { composeCallsWithoutDealAlert, type Lang } from './telegram-text'
 
 /**
- * «Звонок есть, сделки нет» (ТЗ 6): inbound calls logged by telephony whose number has no deal in
- * the CRM within the workspace's hours. Matching uses the CRM contacts and companies with that
- * number and the deals associated with them. Synced provider records carry no phone numbers,
- * so they are not matched (documented in docs/product/calls-without-deal.md).
+ * «Звонок есть, сделки нет» (ТЗ 6): incoming telephony calls whose number did not become either
+ * a CRM lead or a deal within the workspace's configured window. Native AERA contacts/companies
+ * and synced provider records use the same pure matcher. Provider-local phone evidence remains in
+ * canonical crossReferences; the API never exposes an external provider reference as a record id.
  */
 
 const HOUR = 3_600_000
-/** Pages of 100 CRM records read per type; a larger CRM is matched on its first 5 000. */
+/** Pages of 100 native CRM records read per type; a larger CRM is matched on its first 5 000. */
 const MAX_PAGES = 50
+const PHONE_XREF = 'contact_phone'
 
 export type CallFollowupResult = {
   hours: number
   items: CallWithoutDeal[]
-  /** Owner of each matched CRM party, keyed `type:id`, for record-level access checks. */
+  /** Owner of each matched native CRM party, keyed `type:id`, for record-level access checks. */
   owners: ReadonlyMap<string, string | null>
 }
 
@@ -63,8 +66,68 @@ function phoneOf(record: CrmRecord): string | null {
     : null
 }
 
+function providerPartyId(connectionId: string, ref: ProviderRef): string {
+  return `${connectionId}:${ref.providerEntityType}:${ref.providerEntityId}`
+}
+
+function providerRecordPartyId(record: CanonicalRecord): string {
+  return providerPartyId(record.connectionId, record.source)
+}
+
+function phoneEvidence(record: CanonicalRecord): string | null {
+  const xref = record.crossReferences.find((item) => item.field === PHONE_XREF)
+  return normalizePhone(xref?.value)
+}
+
+function addCanonicalFollowup(
+  records: readonly CanonicalRecord[],
+  wanted: ReadonlySet<string>,
+  parties: FollowupParty[],
+  deals: Map<string, FollowupDeal>,
+) {
+  const knownPartyIds = new Set<string>()
+  for (const record of records) {
+    if (record.deleted || (record.canonicalType !== 'customer' && record.canonicalType !== 'lead'))
+      continue
+    const phoneKey = phoneEvidence(record)
+    if (!phoneKey || !wanted.has(phoneKey)) continue
+    const id = providerRecordPartyId(record)
+    parties.push({ type: 'external', id, phoneKey })
+    knownPartyIds.add(id)
+    // A provider lead itself satisfies “deal/lead created after the call”. Treat it as an outcome
+    // attached to its own phone-bearing party so the pure matcher can apply the same time rules.
+    if (record.canonicalType === 'lead')
+      deals.set(`lead:${record.id}`, {
+        id: `lead:${record.id}`,
+        createdAt: record.occurredAt,
+        parties: [{ type: 'external', id }],
+      })
+  }
+
+  for (const record of records) {
+    if (
+      record.deleted ||
+      !['opportunity', 'booking', 'order'].includes(record.canonicalType)
+    )
+      continue
+    const refs = [record.relations.customer, record.relations.lead].filter(
+      (ref): ref is ProviderRef => Boolean(ref),
+    )
+    const matched = refs
+      .map((ref) => providerPartyId(record.connectionId, ref))
+      .filter((id) => knownPartyIds.has(id))
+      .map((id) => ({ type: 'external' as const, id }))
+    if (matched.length === 0) continue
+    deals.set(`synced:${record.id}`, {
+      id: `synced:${record.id}`,
+      createdAt: record.occurredAt,
+      parties: matched,
+    })
+  }
+}
+
 export async function loadCallsWithoutDeal(
-  repo: Pick<WorkspaceRepository, 'runSales'>,
+  repo: Pick<WorkspaceRepository, 'runSales' | 'listRecords'>,
   crm: CrmStore,
   workspace: Workspace,
   now: Date,
@@ -102,7 +165,7 @@ export async function loadCallsWithoutDeal(
   )
   if (wanted.size === 0) return { hours, items: [], owners: new Map() }
 
-  // Only the CRM records with a number that called are kept, and only their deals are read.
+  // Native CRM: retain only parties whose number actually called, then read their deals.
   const parties: FollowupParty[] = []
   const owners = new Map<string, string | null>()
   for (const type of ['contact', 'company'] as const)
@@ -114,6 +177,7 @@ export async function loadCallsWithoutDeal(
     }
   const deals = new Map<string, FollowupDeal>()
   for (const party of parties) {
+    if (party.type === 'external') continue
     const page = await crm.listRecords(workspace.id, 'deal', {
       associatedWith: { type: party.type, id: party.id },
       sort: 'createdAt',
@@ -129,6 +193,9 @@ export async function loadCallsWithoutDeal(
       })
     }
   }
+
+  // Synced CRM: phone evidence is provider-local and never promoted into the identity graph.
+  addCanonicalFollowup(await repo.listRecords(), wanted, parties, deals)
 
   return {
     hours,
@@ -171,8 +238,8 @@ export function registerCallFollowupRoutes(
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     const result = await loadCallsWithoutDeal(repo, deps.crm, workspace, now())
-    // The matched contact or company is named only to members who may read that record.
-    let visible = (_party: NonNullable<CallWithoutDeal['party']>) => true
+    // The matched native contact/company is named only to members who may read that record.
+    let visible = (_party: { type: 'contact' | 'company'; id: string }) => true
     if (deps.policies) {
       const loaded = await loadAccessActor(
         deps.policies.forWorkspace(workspaceId),
@@ -190,20 +257,27 @@ export function registerCallFollowupRoutes(
         return owner !== null && filter.ownerIds.includes(owner)
       }
     }
-    // The cabinet shows the full number to members who may read sales; messengers get it masked.
+    // External provider refs stay server-side. Cabinet users with sales.read see the phone itself;
+    // messengers get only the masked representation from the text composer.
     return c.json({
       hours: result.hours,
-      items: result.items.map((item) => ({
-        ...item,
-        party: item.party && visible(item.party) ? item.party : null,
-        phone: `+${item.phoneKey}`,
-      })),
+      items: result.items.map((item) => {
+        const party = item.party
+        return {
+          ...item,
+          party:
+            party && party.type !== 'external' && visible(party)
+              ? party
+              : null,
+          phone: `+${item.phoneKey}`,
+        }
+      }),
     })
   })
 }
 
 /**
- * The Telegram alert for «звонок есть, сделки нет». Each number is reported once while it stays
+ * Telegram extra alert for «звонок есть, сделки нет». Each number is reported once while it stays
  * without a deal; only members who may read sales get it, and only with masked numbers.
  */
 export function callFollowupTelegramAlerts(crm: CrmStore, now: () => Date = () => new Date()) {
