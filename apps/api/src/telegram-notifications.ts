@@ -1,5 +1,6 @@
 import type { TelegramStore } from '@aera/db'
-import type { TenantStore } from '@aera/ingestion'
+import type { Workspace, WorkspaceRole } from '@aera/domain'
+import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
 import {
@@ -26,6 +27,12 @@ export type TelegramDeliveryStore = {
   update(telegramUserId: string, patch: Partial<TelegramDeliveryState>, at: string): Promise<void>
 }
 
+/** Extra critical signals share the same durable fingerprint as built-in Telegram alerts. */
+export type ExtraAlert = {
+  keys: readonly string[]
+  compose: (freshKeys: ReadonlySet<string>) => string
+}
+
 type SchedulerOptions = {
   /** True for a workspace frozen after its trial: it receives no digests or alerts. */
   isFrozen?: (workspaceId: string) => Promise<boolean>
@@ -35,6 +42,13 @@ type SchedulerOptions = {
   config: TelegramRuntimeConfig
   now?: () => Date
   intervalMs?: number
+  extraAlerts?: (input: {
+    repo: WorkspaceRepository
+    workspace: Workspace
+    role: WorkspaceRole
+    lang: Lang
+    at: Date
+  }) => Promise<ReadonlyArray<ExtraAlert>>
 }
 
 function localDateHour(date: Date, timeZone: string) {
@@ -168,6 +182,15 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             )
             const signalKey = (insight: (typeof signals)[number]) =>
               signalAlertKey(insight, local.date)
+            const extras =
+              (await options.extraAlerts?.({
+                repo,
+                workspace,
+                role: membership.role,
+                lang,
+                at,
+              })) ?? []
+            const extraKeys = extras.flatMap((extra) => extra.keys)
             const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
             // Keep a delivered CAC key while the same mature business period remains current,
             // even if a late correction temporarily removes the breach. If it returns in that
@@ -178,6 +201,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             const current = [
               ...dataKeys,
               ...signals.map(signalKey),
+              ...extraKeys,
               ...(activeCacPeriodKey ? [activeCacPeriodKey] : []),
             ]
             // Delivered keys are remembered after every successful send, so a failure of a
@@ -215,10 +239,19 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               )
               await remember(newData)
             }
+            let sentExtra = false
+            for (const extra of extras) {
+              const freshKeys = new Set(extra.keys.filter((key) => !known.has(key)))
+              if (freshKeys.size === 0) continue
+              await send(options.config, account.telegramUserId, extra.compose(freshKeys), lang)
+              await remember([...freshKeys])
+              sentExtra = true
+            }
             // Resolved problems are forgotten, so a recurrence is reported again. The active
             // mature CAC-period key above is deliberately retained until a newer period takes over.
             const stale = [...known].some((key) => !current.includes(key))
-            if (stale && fresh.length === 0 && newData.length === 0) await remember([])
+            if (stale && fresh.length === 0 && newData.length === 0 && !sentExtra)
+              await remember([])
           }
 
           if (digestDue) {
