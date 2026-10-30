@@ -270,6 +270,16 @@ export function forecastDeals(input: {
         wonDays.set(pipeline, [...(wonDays.get(pipeline) ?? []), days])
     }
   }
+  const wonAgeByPipeline = new Map(
+    [...wonDays.entries()].map(([pipeline, cycles]) => [
+      pipeline,
+      {
+        samples: cycles.length,
+        medianWonDays: Math.round(percentile(cycles, 0.5)),
+        p90WonDays: Math.round(percentile(cycles, 0.9)),
+      },
+    ]),
+  )
   if (!closed.some((record) => (record.attributes.stageHistory?.length ?? 0) > 1))
     limitations.add('STAGE_HISTORY_UNAVAILABLE')
 
@@ -325,10 +335,13 @@ export function forecastDeals(input: {
     }
 
     const ageDays = Math.max(0, Math.floor((now - Date.parse(record.occurredAt)) / DAY))
-    const cycles = wonDays.get(pipeline) ?? []
-    if (probability !== null && cycles.length >= DEAL_FORECAST_LIMITS.minWonForAge) {
-      const medianWonDays = Math.round(percentile(cycles, 0.5))
-      const p90WonDays = Math.round(percentile(cycles, 0.9))
+    const ageBasis = wonAgeByPipeline.get(pipeline)
+    if (
+      probability !== null &&
+      ageBasis &&
+      ageBasis.samples >= DEAL_FORECAST_LIMITS.minWonForAge
+    ) {
+      const { medianWonDays, p90WonDays } = ageBasis
       const multiplier = ageDays > p90WonDays ? 0.5 : ageDays > 2 * medianWonDays ? 0.75 : 1
       if (multiplier !== 1) {
         factors.push({ code: 'age', multiplier, ageDays, medianWonDays, p90WonDays })
@@ -501,20 +514,25 @@ export async function dealForecastWorkspace(
     repo.getAuthority(),
   ])
   const policy = stored ?? policyFromSuggestions(repo.workspaceId, suggestAuthority(connections))
-  const active = connections.filter(
-    (connection) =>
-      connection.health.status !== 'disconnected' &&
-      (connection.capabilities.opportunities ||
-        connection.category === 'crm' ||
-        connection.category === 'sales'),
+  const identityConnections = connections.filter(
+    (connection) => connection.health.status !== 'disconnected',
   )
-  // A disconnected source neither forecasts nor decides which linked copy does.
-  const activeIds = new Set(active.map((connection) => connection.id))
-  const records = allRecords.filter((record) => activeIds.has(record.connectionId))
-  const graph = buildIdentityGraph(records, linkRules, options.now.toISOString(), decisions)
+  // Outcome-bearing sources such as ERP/orders must still resolve identity and authority even when
+  // they do not expose CRM opportunities themselves. Only CRM/sales/opportunity sources are scored.
+  const identityIds = new Set(identityConnections.map((connection) => connection.id))
+  const identityRecords = allRecords.filter((record) => identityIds.has(record.connectionId))
+  const forecastConnections = identityConnections.filter(
+    (connection) =>
+      connection.capabilities.opportunities ||
+      connection.category === 'crm' ||
+      connection.category === 'sales',
+  )
+  const forecastIds = new Set(forecastConnections.map((connection) => connection.id))
+  const records = identityRecords.filter((record) => forecastIds.has(record.connectionId))
+  const graph = buildIdentityGraph(identityRecords, linkRules, options.now.toISOString(), decisions)
   return forecastDeals({
     records,
-    connections: active,
+    connections: forecastConnections,
     baseCurrency: workspace.baseCurrency,
     now: options.now,
     duplicates: linkedDuplicates(graph, policy),
