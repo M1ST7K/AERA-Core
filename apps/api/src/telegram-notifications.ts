@@ -16,6 +16,7 @@ import {
 
 /** Daily digest and alert window: the last 7 days against the 7 days before. */
 const WINDOW_DAYS = 7
+const WORKSPACE_TAG = '#'
 
 export type TelegramDeliveryState = {
   lastAlertFingerprint: string | null
@@ -105,6 +106,26 @@ async function send(
     throw new Error(`Telegram notification failed: ${body?.description ?? response.status}`)
 }
 
+/**
+ * Separate delivered keys by workspace. Legacy untagged keys belong to the current workspace so
+ * an upgrade never immediately repeats everything. Keys for other workspaces are preserved.
+ */
+export function splitFingerprint(
+  fingerprint: string | null | undefined,
+  workspaceId: string,
+): { mine: Set<string>; others: string[] } {
+  const mine = new Set<string>()
+  const others: string[] = []
+  for (const entry of fingerprint?.split('|') ?? []) {
+    if (!entry) continue
+    const tag = entry.indexOf(WORKSPACE_TAG)
+    if (tag < 0) mine.add(entry)
+    else if (entry.slice(0, tag) === workspaceId) mine.add(entry.slice(tag + 1))
+    else others.push(entry)
+  }
+  return { mine, others }
+}
+
 export function startTelegramNotificationScheduler(options: SchedulerOptions): () => void {
   const now = options.now ?? (() => new Date())
   const intervalMs = options.intervalMs ?? 5 * 60_000
@@ -191,7 +212,8 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 at,
               })) ?? []
             const extraKeys = extras.flatMap((extra) => extra.keys)
-            const known = new Set(state.lastAlertFingerprint?.split('|') ?? [])
+            const stored = splitFingerprint(state.lastAlertFingerprint, workspace.id)
+            const known = stored.mine
             // Keep a delivered CAC key while the same mature business period remains current,
             // even if a late correction temporarily removes the breach. If it returns in that
             // period, "once per period" still means once. A newer mature period prunes the key.
@@ -212,7 +234,14 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 account.telegramUserId,
                 {
                   lastAlertFingerprint:
-                    [...new Set([...delivered, ...keys])].sort().join('|') || null,
+                    [
+                      ...stored.others,
+                      ...[...new Set([...delivered, ...keys])].map(
+                        (key) => `${workspace.id}${WORKSPACE_TAG}${key}`,
+                      ),
+                    ]
+                      .sort()
+                      .join('|') || null,
                 },
                 at.toISOString(),
               ).then(() => keys.forEach((key) => delivered.add(key)))
