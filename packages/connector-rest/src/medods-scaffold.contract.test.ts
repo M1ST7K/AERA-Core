@@ -47,6 +47,7 @@ describe('MEDODS scaffold boundary', () => {
         'clinics',
         'users',
         'attraction_sources',
+        'schedule',
       ]),
     )
     expect(MEDODS_V2_RESOURCES).not.toEqual(
@@ -103,6 +104,7 @@ describeConnectorContract('MEDODS scaffold', async () => {
       medods.add('entries', { clientId: client.id, userId: user.id, entryTypeId: service.id })
       medods.add('orders', { clientId: client.id })
       medods.add('attraction_sources', { label: 'Search' })
+      medods.add('schedule', { userId: user.id, clinicId: clinic.id })
     },
     async mutate() {
       const row =

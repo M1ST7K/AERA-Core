@@ -32,6 +32,7 @@ export const MEDODS_V2_RESOURCES = [
   'entries',
   'orders',
   'attraction_sources',
+  'schedule',
 ] as const
 export type MedodsResource = (typeof MEDODS_V2_RESOURCES)[number]
 
@@ -130,6 +131,7 @@ export const MEDODS_SCAFFOLD_CAPABILITIES = defineCapabilities({
   appointments: true,
   encounters: true,
   invoices: true,
+  schedules: true,
   services: true,
   payments: true,
   outcomes: true,
@@ -200,6 +202,7 @@ function toEvent(
   const updatedAt = iso(record.updatedAt)
   const createdAt = iso(record.createdAt)
   const occurredAt = createdAt ?? updatedAt ?? ctx.historyFrom
+  const currency = normalizeCurrency(record.currency)
   const payload: Record<string, unknown> = {
     id,
     ...(updatedAt ? { updated_at: updatedAt } : {}),
@@ -210,7 +213,7 @@ function toEvent(
     ...(record.clinicId ? { clinic_id: record.clinicId } : {}),
     ...(record.entryTypeId ? { entry_type_id: record.entryTypeId } : {}),
     ...(Number.isSafeInteger(record.amountMinor) ? { amount_minor: record.amountMinor } : {}),
-    ...(normalizeCurrency(record.currency) ? { currency: normalizeCurrency(record.currency) } : {}),
+    ...(currency ? { currency } : {}),
     // Until provider payment semantics are confirmed, the scaffold never marks revenue verified.
     ...(resource === 'payments' ? { confirmed: false } : {}),
   }
@@ -293,7 +296,8 @@ export function createMedodsScaffoldConnector(options: MedodsScaffoldOptions): C
         }
       }
 
-      if (state.pending[resource]) state.hw[resource] = state.pending[resource]
+      const pending = state.pending[resource]
+      if (pending) state.hw[resource] = pending
       delete state.pending[resource]
       state.r += 1
       state.offset = 0
@@ -445,6 +449,7 @@ export function createMedodsScaffoldConnector(options: MedodsScaffoldOptions): C
         case 'entries':
         case 'orders':
         case 'attraction_sources':
+        case 'schedule':
           // Kept as minimized provider evidence until the official wire semantics prove a safe
           // canonical interpretation. No clinical content is needed for the healthcare v1 metrics.
           return []

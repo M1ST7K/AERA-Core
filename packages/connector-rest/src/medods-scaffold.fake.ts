@@ -22,6 +22,7 @@ export class FakeMedodsTransport implements MedodsTransport {
     ['entries', []],
     ['orders', []],
     ['attraction_sources', []],
+    ['schedule', []],
   ])
   private clock = START
   private sequence = 0
@@ -88,7 +89,10 @@ export class FakeMedodsTransport implements MedodsTransport {
 
     const since = request.updatedAfter ? Date.parse(request.updatedAfter) : Number.NEGATIVE_INFINITY
     const all = [...this.rows.get(request.resource)!]
-      .filter((row) => !request.updatedAfter || Date.parse(row.updatedAt ?? row.createdAt ?? '') >= since)
+      .filter(
+        (row) =>
+          !request.updatedAfter || Date.parse(row.updatedAt ?? row.createdAt ?? '') >= since,
+      )
       .sort((a, b) => {
         const aa = a.updatedAt ?? a.createdAt ?? ''
         const bb = b.updatedAt ?? b.createdAt ?? ''
