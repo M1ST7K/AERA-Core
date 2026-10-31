@@ -17,6 +17,7 @@ export * from './klientiks-scaffold'
 export * from './clinic-online-scaffold'
 export * from './ident-scaffold'
 export * from './infodent-scaffold'
+export * from './istom-scaffold'
 export {
   REST_CONNECTOR_VERSION,
   MAX_PAGES_PER_BATCH,
