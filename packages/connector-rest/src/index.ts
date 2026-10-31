@@ -22,6 +22,7 @@ export * from './istom-scaffold'
 export * from './stomx-scaffold'
 export * from './dental4web'
 export * from './opendental'
+export * from './semble'
 export {
   REST_CONNECTOR_VERSION,
   MAX_PAGES_PER_BATCH,

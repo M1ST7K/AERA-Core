@@ -17,16 +17,19 @@ import {
   createFhirR4ConnectorFromConfig,
   createOpenDentalConnectorFromConfig,
   createRestConnector,
+  createSembleConnectorFromConfig,
   DEFAULT_EGRESS_POLICY,
   DENTAL4WEB_CONNECTOR_KEY,
   FHIR_R4_CONNECTOR_KEY,
   OPENDENTAL_CONNECTOR_KEY,
   parseRestConfig,
   REST_CONNECTOR_KEY,
+  SEMBLE_CONNECTOR_KEY,
   type Dental4WebTransport,
   type EgressPolicy,
   type OpenDentalTransport,
   type RestTransport,
+  type SembleTransport,
 } from '@aera/connector-rest'
 import {
   ConnectorError,
@@ -94,6 +97,8 @@ export type BuiltinRegistryOptions = {
   dental4webTransport?: Dental4WebTransport
   /** Test seam for the fixed-host Open Dental Remote API. */
   openDentalTransport?: OpenDentalTransport
+  /** Test seam for the fixed-host Semble GraphQL API. */
+  sembleTransport?: SembleTransport
   /** OAuth applications from server configuration ({@link oauthClientsFromEnv}). */
   oauthClients?: OAuthClients
 }
@@ -139,6 +144,13 @@ export function createBuiltinConnectorRegistry(
     createOpenDentalConnectorFromConfig(
       connection.config ?? {},
       options.openDentalTransport,
+      options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    ),
+  )
+  registry.register(SEMBLE_CONNECTOR_KEY, (connection) =>
+    createSembleConnectorFromConfig(
+      connection.config ?? {},
+      options.sembleTransport,
       options.restEgress ?? DEFAULT_EGRESS_POLICY,
     ),
   )
