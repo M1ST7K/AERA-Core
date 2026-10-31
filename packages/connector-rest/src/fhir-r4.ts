@@ -48,7 +48,6 @@ export type FhirR4Options = {
   config: FhirR4Config
   policy?: EgressPolicy
   transport?: RestTransport
-  /** Contract-test seam; production keeps work bounded at ten FHIR pages per batch. */
   maxPagesPerBatch?: number
 }
 
@@ -97,14 +96,14 @@ const freshState = (mode: ScanState['mode'], hw: Record<string, Watermark> = {})
   pending: {},
 })
 
-function decodeCursor(cursor: string | null, mode: ScanState['mode']): ScanState {
+function decodeCursor(cursor: string | null, mode: ScanState['mode'], resourceCount: number): ScanState {
   if (!cursor) return freshState(mode)
   try {
     const parsed = JSON.parse(cursor) as ScanState
     if (parsed?.v !== 1 || typeof parsed.r !== 'number' || !parsed.hw || !parsed.pending)
       throw new Error('invalid')
     if (parsed.r >= 0 && parsed.mode === mode) {
-      if (parsed.r >= FHIR_R4_RESOURCE_TYPES.length)
+      if (parsed.r >= resourceCount)
         return freshState(mode, mode === 'incremental' ? parsed.hw : {})
       return parsed
     }
@@ -114,9 +113,8 @@ function decodeCursor(cursor: string | null, mode: ScanState['mode']): ScanState
   throw new ConnectorError('SYNC_CURSOR_INVALID', 'FHIR sync cursor could not be decoded')
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 function validIso(value: unknown): string | undefined {
   if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) return undefined
@@ -125,8 +123,7 @@ function validIso(value: unknown): string | undefined {
 
 function referenceId(value: unknown, expected: string): string | undefined {
   if (typeof value !== 'string') return undefined
-  const match = new RegExp(`^${expected}/([^/?#]+)$`).exec(value)
-  return match?.[1]
+  return new RegExp(`^${expected}/([^/?#]+)$`).exec(value)?.[1]
 }
 
 function participantReference(
@@ -156,91 +153,68 @@ function minimizedEvent(
   resource: Record<string, unknown>,
   ctx: ConnectorContext,
 ): RawConnectorEvent | null {
-  const id = typeof resource['id'] === 'string' && resource['id'].length > 0 ? resource['id'] : undefined
+  const id = typeof resource['id'] === 'string' && resource['id'] ? resource['id'] : undefined
   if (!id) return null
   const meta = metadata(resource)
   const base: Record<string, unknown> = {
     id,
     ...(meta.lastUpdated ? { updated_at: meta.lastUpdated } : {}),
   }
-
   let payload: Record<string, unknown> = base
   let occurredAt = meta.lastUpdated ?? ctx.historyFrom
 
-  switch (resourceType) {
-    case 'Patient':
-    case 'Practitioner':
-      break
-    case 'Location': {
-      const label = typeof resource['name'] === 'string' ? resource['name'].slice(0, 160) : undefined
-      payload = { ...base, ...(label ? { label } : {}) }
-      break
+  if (resourceType === 'Location' || resourceType === 'HealthcareService') {
+    const label = typeof resource['name'] === 'string' ? resource['name'].slice(0, 160) : undefined
+    payload = { ...base, ...(label ? { label } : {}) }
+  } else if (resourceType === 'Appointment') {
+    const status = typeof resource['status'] === 'string' ? resource['status'] : undefined
+    const patientId = participantReference(resource, 'Patient')
+    const practitionerId = participantReference(resource, 'Practitioner')
+    const locationId = participantReference(resource, 'Location')
+    payload = {
+      ...base,
+      ...(status ? { status } : {}),
+      ...(patientId ? { patient_id: patientId } : {}),
+      ...(practitionerId ? { practitioner_id: practitionerId } : {}),
+      ...(locationId ? { location_id: locationId } : {}),
     }
-    case 'HealthcareService': {
-      const label = typeof resource['name'] === 'string' ? resource['name'].slice(0, 160) : undefined
-      payload = { ...base, ...(label ? { label } : {}) }
-      break
+    occurredAt = validIso(resource['start']) ?? occurredAt
+  } else if (resourceType === 'Encounter') {
+    const status = typeof resource['status'] === 'string' ? resource['status'] : undefined
+    const appointment = isRecord(resource['appointment']) ? resource['appointment'] : undefined
+    const appointmentId = referenceId(appointment?.['reference'], 'Appointment')
+    payload = {
+      ...base,
+      ...(status ? { status } : {}),
+      ...(appointmentId ? { appointment_id: appointmentId } : {}),
     }
-    case 'Appointment': {
-      const status = typeof resource['status'] === 'string' ? resource['status'] : undefined
-      const start = validIso(resource['start'])
-      const patientId = participantReference(resource, 'Patient')
-      const practitionerId = participantReference(resource, 'Practitioner')
-      const locationId = participantReference(resource, 'Location')
-      payload = {
-        ...base,
-        ...(status ? { status } : {}),
-        ...(patientId ? { patient_id: patientId } : {}),
-        ...(practitionerId ? { practitioner_id: practitionerId } : {}),
-        ...(locationId ? { location_id: locationId } : {}),
-      }
-      occurredAt = start ?? occurredAt
-      break
+  } else if (resourceType === 'Invoice') {
+    const status = typeof resource['status'] === 'string' ? resource['status'] : undefined
+    const total = isRecord(resource['totalGross']) ? resource['totalGross'] : undefined
+    const currency = normalizeCurrency(total?.['currency'])
+    const totalMinor = currency ? toMinorUnits(total?.['value'], 'major', currency) : undefined
+    payload = {
+      ...base,
+      ...(status ? { status } : {}),
+      ...(totalMinor !== undefined && currency ? { total_minor: totalMinor, currency } : {}),
     }
-    case 'Encounter': {
-      const status = typeof resource['status'] === 'string' ? resource['status'] : undefined
-      const appointment = isRecord(resource['appointment']) ? resource['appointment'] : undefined
-      const appointmentId = referenceId(appointment?.['reference'], 'Appointment')
-      payload = {
-        ...base,
-        ...(status ? { status } : {}),
-        ...(appointmentId ? { appointment_id: appointmentId } : {}),
-      }
-      break
+  } else if (resourceType === 'PaymentNotice') {
+    const status = typeof resource['status'] === 'string' ? resource['status'] : undefined
+    const amount = isRecord(resource['amount']) ? resource['amount'] : undefined
+    const currency = normalizeCurrency(amount?.['currency'])
+    const amountMinor = currency ? toMinorUnits(amount?.['value'], 'major', currency) : undefined
+    payload = {
+      ...base,
+      ...(status ? { status } : {}),
+      ...(amountMinor !== undefined && currency ? { amount_minor: amountMinor, currency } : {}),
+      confirmed: false,
     }
-    case 'Invoice': {
-      const status = typeof resource['status'] === 'string' ? resource['status'] : undefined
-      const total = isRecord(resource['totalGross']) ? resource['totalGross'] : undefined
-      const currency = normalizeCurrency(total?.['currency'])
-      const amountMinor = currency ? toMinorUnits(total?.['value'], 'major', currency) : undefined
-      payload = {
-        ...base,
-        ...(status ? { status } : {}),
-        ...(amountMinor !== undefined && currency ? { total_minor: amountMinor, currency } : {}),
-      }
-      break
+    occurredAt = validIso(resource['paymentDate']) ?? occurredAt
+  } else if (resourceType === 'Schedule') {
+    payload = {
+      ...base,
+      ...(typeof resource['active'] === 'boolean' ? { active: resource['active'] } : {}),
     }
-    case 'PaymentNotice': {
-      const status = typeof resource['status'] === 'string' ? resource['status'] : undefined
-      const amount = isRecord(resource['amount']) ? resource['amount'] : undefined
-      const currency = normalizeCurrency(amount?.['currency'])
-      const amountMinor = currency ? toMinorUnits(amount?.['value'], 'major', currency) : undefined
-      const paymentDate = validIso(resource['paymentDate'])
-      payload = {
-        ...base,
-        ...(status ? { status } : {}),
-        ...(amountMinor !== undefined && currency ? { amount_minor: amountMinor, currency } : {}),
-        confirmed: false,
-      }
-      occurredAt = paymentDate ?? occurredAt
-      break
-    }
-    case 'Schedule':
-      payload = {
-        ...base,
-        ...(typeof resource['active'] === 'boolean' ? { active: resource['active'] } : {}),
-      }
-      break
   }
 
   return {
@@ -266,9 +240,9 @@ function bundleResources(body: unknown, expected: FhirR4ResourceType): Record<st
 
 function nextBundleUrl(body: unknown, base: URL): string | null {
   if (!isRecord(body) || !Array.isArray(body['link'])) return null
-  for (const raw of body['link']) {
-    if (!isRecord(raw) || raw['relation'] !== 'next' || typeof raw['url'] !== 'string') continue
-    const next = new URL(raw['url'], base)
+  for (const item of body['link']) {
+    if (!isRecord(item) || item['relation'] !== 'next' || typeof item['url'] !== 'string') continue
+    const next = new URL(item['url'], base)
     if (next.origin !== base.origin)
       throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'FHIR next page changed origin')
     return next.toString()
@@ -297,9 +271,9 @@ function selectedCapabilities(resources: readonly FhirR4ResourceType[]) {
   })
 }
 
-export function parseFhirR4Config(input: Readonly<Record<string, unknown>>):
-  | { ok: true; value: FhirR4Config }
-  | { ok: false; errors: Record<string, string> } {
+export function parseFhirR4Config(
+  input: Readonly<Record<string, unknown>>,
+): { ok: true; value: FhirR4Config } | { ok: false; errors: Record<string, string> } {
   const errors: Record<string, string> = {}
   let baseUrl = ''
   if (typeof input['baseUrl'] !== 'string') errors['baseUrl'] = 'REQUIRED'
@@ -316,17 +290,18 @@ export function parseFhirR4Config(input: Readonly<Record<string, unknown>>):
       errors['baseUrl'] = 'INVALID'
     }
   }
-
   const auth = input['auth'] === 'none' || input['auth'] === 'bearer' ? input['auth'] : undefined
   if (!auth) errors['auth'] = 'INVALID'
-
   const rawResources = Array.isArray(input['resources']) ? input['resources'] : FHIR_R4_RESOURCE_TYPES
   const resources = rawResources.filter(
     (value): value is FhirR4ResourceType => typeof value === 'string' && RESOURCE_SET.has(value),
   )
-  if (resources.length === 0 || resources.length !== rawResources.length || new Set(resources).size !== resources.length)
+  if (
+    resources.length === 0 ||
+    resources.length !== rawResources.length ||
+    new Set(resources).size !== resources.length
+  )
     errors['resources'] = 'INVALID'
-
   const rawPageSize = input['pageSize'] ?? PAGE_SIZE.default
   const pageSize =
     typeof rawPageSize === 'number' &&
@@ -336,7 +311,6 @@ export function parseFhirR4Config(input: Readonly<Record<string, unknown>>):
       ? rawPageSize
       : undefined
   if (!pageSize) errors['pageSize'] = 'INVALID'
-
   return Object.keys(errors).length
     ? { ok: false, errors }
     : { ok: true, value: { baseUrl, auth: auth!, resources, pageSize: pageSize! } }
@@ -345,9 +319,8 @@ export function parseFhirR4Config(input: Readonly<Record<string, unknown>>):
 function capabilityResourceTypes(body: unknown): Set<string> {
   if (!isRecord(body) || body['resourceType'] !== 'CapabilityStatement')
     throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'FHIR metadata is not a CapabilityStatement')
-  const rest = Array.isArray(body['rest']) ? body['rest'] : []
   const types = new Set<string>()
-  for (const section of rest) {
+  for (const section of Array.isArray(body['rest']) ? body['rest'] : []) {
     if (!isRecord(section) || !Array.isArray(section['resource'])) continue
     for (const resource of section['resource'])
       if (isRecord(resource) && typeof resource['type'] === 'string') types.add(resource['type'])
@@ -373,12 +346,7 @@ export function createFhirR4Connector(options: FhirR4Options): ConnectorDefiniti
   }
 
   const request = async (ctx: ConnectorContext, url: URL): Promise<JsonResponse> => {
-    const input: SafeRequest = {
-      url,
-      headers: headers(ctx),
-      policy,
-      timeoutMs: 20_000,
-    }
+    const input: SafeRequest = { url, headers: headers(ctx), policy, timeoutMs: 20_000 }
     try {
       const response = transport ? await transport(input) : await safeGetJson(input)
       if (response.status < 200 || response.status >= 300) throw httpStatusError(response)
@@ -396,11 +364,14 @@ export function createFhirR4Connector(options: FhirR4Options): ConnectorDefiniti
     return url
   }
 
-  async function scan(ctx: ConnectorContext, cursor: string | null, mode: ScanState['mode']): Promise<SyncBatch> {
-    const state = decodeCursor(cursor, mode)
+  async function scan(
+    ctx: ConnectorContext,
+    cursor: string | null,
+    mode: ScanState['mode'],
+  ): Promise<SyncBatch> {
+    const state = decodeCursor(cursor, mode, config.resources.length)
     const events: RawConnectorEvent[] = []
     const warnings: string[] = []
-
     for (let pages = 0; pages < maxPages && state.r < config.resources.length; pages += 1) {
       const resourceType = config.resources[state.r]!
       const watermark = mode === 'incremental' ? state.hw[resourceType] : undefined
@@ -409,9 +380,7 @@ export function createFhirR4Connector(options: FhirR4Options): ConnectorDefiniti
       if (url.origin !== base.origin)
         throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'FHIR cursor changed origin')
       const response = await request(ctx, url)
-      const rows = bundleResources(response.body, resourceType)
-
-      for (const row of rows) {
+      for (const row of bundleResources(response.body, resourceType)) {
         const event = minimizedEvent(resourceType, row, ctx)
         if (!event) {
           warnings.push(`fhir_missing_id:${resourceType}`)
@@ -434,7 +403,6 @@ export function createFhirR4Connector(options: FhirR4Options): ConnectorDefiniti
             }
         }
       }
-
       const next = nextBundleUrl(response.body, base)
       if (next) {
         state.nextUrl = next
@@ -445,7 +413,6 @@ export function createFhirR4Connector(options: FhirR4Options): ConnectorDefiniti
           ...(warnings.length ? { warnings } : {}),
         }
       }
-
       if (state.pending[resourceType]) state.hw[resourceType] = state.pending[resourceType]!
       delete state.pending[resourceType]
       state.r += 1
@@ -458,7 +425,6 @@ export function createFhirR4Connector(options: FhirR4Options): ConnectorDefiniti
           ...(warnings.length ? { warnings } : {}),
         }
     }
-
     return {
       events,
       nextCursor: JSON.stringify(state),
@@ -477,53 +443,74 @@ export function createFhirR4Connector(options: FhirR4Options): ConnectorDefiniti
     categories: ['healthcare'],
     emits,
     authStrategy:
-      config.auth === 'bearer' ? { kind: 'static_token', fields: ['accessToken'] } : { kind: 'none' },
+      config.auth === 'bearer'
+        ? { kind: 'static_token', fields: ['accessToken'] }
+        : { kind: 'none' },
     capabilities,
-
     async testConnection(ctx) {
       try {
         const url = new URL('metadata', base)
         url.searchParams.set('_format', 'json')
         const response = await request(ctx, url)
-        const body = response.body
-        const supported = capabilityResourceTypes(body)
-        const version = isRecord(body) && typeof body['fhirVersion'] === 'string' ? body['fhirVersion'] : ''
+        const supported = capabilityResourceTypes(response.body)
+        const version =
+          isRecord(response.body) && typeof response.body['fhirVersion'] === 'string'
+            ? response.body['fhirVersion']
+            : ''
         if (!/^4\./.test(version))
-          return { ok: false, code: 'VALIDATION_FAILED', message: `FHIR server version ${version || 'unknown'} is not R4-compatible` }
+          return {
+            ok: false,
+            code: 'VALIDATION_FAILED',
+            message: `FHIR server version ${version || 'unknown'} is not R4-compatible`,
+          }
         const missing = config.resources.filter((resource) => !supported.has(resource))
         if (missing.length)
-          return { ok: false, code: 'VALIDATION_FAILED', message: `FHIR server does not advertise: ${missing.join(', ')}` }
+          return {
+            ok: false,
+            code: 'VALIDATION_FAILED',
+            message: `FHIR server does not advertise: ${missing.join(', ')}`,
+          }
         return { ok: true, accountDescriptor: base.host, capabilities }
       } catch (error) {
         const e = error instanceof ConnectorError ? error : connectorErrorFromHttp(error)
         return { ok: false, code: e.code, message: e.message }
       }
     },
-
     async startInitialSync(ctx) {
       return { cursor: null, historyFrom: ctx.historyFrom, resources: [...config.resources] }
     },
-
     runIncrementalSync(ctx, cursor) {
       return scan(ctx, cursor, 'incremental')
     },
-
     reconcile(ctx, cursor) {
       return scan(ctx, cursor, 'full')
     },
-
     async getSchemaMetadata() {
       return {
         entities: config.resources.map((resource) => ({
           providerEntityType: resource,
-          fields: FHIR_ELEMENTS[resource].split(',').map((name) => ({ name, type: 'FHIR R4' })),
+          fields: FHIR_ELEMENTS[resource]
+            .split(',')
+            .map((name) => ({ name, type: 'FHIR R4' })),
           ...(resource === 'Appointment'
-            ? { statuses: ['proposed', 'pending', 'booked', 'arrived', 'fulfilled', 'cancelled', 'noshow', 'entered-in-error', 'checked-in', 'waitlist'] }
+            ? {
+                statuses: [
+                  'proposed',
+                  'pending',
+                  'booked',
+                  'arrived',
+                  'fulfilled',
+                  'cancelled',
+                  'noshow',
+                  'entered-in-error',
+                  'checked-in',
+                  'waitlist',
+                ],
+              }
             : {}),
         })),
       }
     },
-
     async normalize({ envelope, payload }): Promise<NormalizedEnvelope[]> {
       const presentFields = presentFieldsOf(payload)
       const resource = envelope.providerEntityType as FhirR4ResourceType
@@ -548,7 +535,10 @@ export function createFhirR4Connector(options: FhirR4Options): ConnectorDefiniti
           return [
             buildEnvelope(envelope, {
               canonicalType: 'location',
-              attributes: { displayLabel: readString(payload, 'label') ?? `FHIR Location #${envelope.providerEntityId}` },
+              attributes: {
+                displayLabel:
+                  readString(payload, 'label') ?? `FHIR Location #${envelope.providerEntityId}`,
+              },
               presentFields,
             }),
           ]
@@ -556,7 +546,10 @@ export function createFhirR4Connector(options: FhirR4Options): ConnectorDefiniti
           return [
             buildEnvelope(envelope, {
               canonicalType: 'product_or_service',
-              attributes: { displayLabel: readString(payload, 'label') ?? `FHIR Service #${envelope.providerEntityId}` },
+              attributes: {
+                displayLabel:
+                  readString(payload, 'label') ?? `FHIR Service #${envelope.providerEntityId}`,
+              },
               presentFields,
             }),
           ]
@@ -599,8 +592,6 @@ export function createFhirR4Connector(options: FhirR4Options): ConnectorDefiniti
         case 'Encounter':
         case 'Invoice':
         case 'Schedule':
-          // Deliberately retained only as minimized raw operational evidence in v1. There is no
-          // semantically safe existing canonical type for these resources (ADR-019).
           return []
       }
     },
