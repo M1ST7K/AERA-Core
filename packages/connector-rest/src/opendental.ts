@@ -553,7 +553,7 @@ export function createOpenDentalConnector(options: OpenDentalConnectorOptions): 
   }
 
   const ref = (providerEntityType: string, value: string | undefined): EntityRef | undefined =>
-    value ? { providerEntityType, providerEntityId: value } : undefined
+    value && value !== '0' ? { providerEntityType, providerEntityId: value } : undefined
 
   return defineConnector({
     key: OPENDENTAL_CONNECTOR_KEY,
