@@ -2,7 +2,8 @@ import { ConnectorError, type ConnectorCredentials, type OAuthClients } from '@a
 import type { FunnelStageTransition, OutcomeState } from '@aera/domain'
 import type { RestConfig, RestResource } from './config'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy } from './egress'
-import { parseTimestamp, readPath, scalarString } from './extract'
+import { parseTimestamp } from './extract'
+import { readPath, scalarString } from './paths'
 import { createRestClient, type RestOAuthContext, type RestTransport } from './connector'
 
 export type RestCrmPipelineCatalog = Array<{
