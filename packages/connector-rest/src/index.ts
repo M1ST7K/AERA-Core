@@ -24,6 +24,7 @@ export * from './dental4web'
 export * from './opendental'
 export * from './semble'
 export * from './healthie'
+export * from './drchrono'
 export {
   REST_CONNECTOR_VERSION,
   MAX_PAGES_PER_BATCH,

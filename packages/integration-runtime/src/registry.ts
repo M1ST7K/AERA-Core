@@ -14,6 +14,7 @@ import {
   CLINIKO_CONNECTOR_KEY,
   createClinikoConnectorFromConfig,
   createDental4WebConnectorFromConfig,
+  createDrChronoConnectorFromConfig,
   createFhirR4ConnectorFromConfig,
   createHealthieConnectorFromConfig,
   createOpenDentalConnectorFromConfig,
@@ -21,6 +22,7 @@ import {
   createSembleConnectorFromConfig,
   DEFAULT_EGRESS_POLICY,
   DENTAL4WEB_CONNECTOR_KEY,
+  DRCHRONO_CONNECTOR_KEY,
   FHIR_R4_CONNECTOR_KEY,
   HEALTHIE_CONNECTOR_KEY,
   OPENDENTAL_CONNECTOR_KEY,
@@ -28,6 +30,7 @@ import {
   REST_CONNECTOR_KEY,
   SEMBLE_CONNECTOR_KEY,
   type Dental4WebTransport,
+  type DrChronoTransport,
   type EgressPolicy,
   type HealthieTransport,
   type OpenDentalTransport,
@@ -104,6 +107,8 @@ export type BuiltinRegistryOptions = {
   sembleTransport?: SembleTransport
   /** Test seam for the fixed-host Healthie GraphQL API. */
   healthieTransport?: HealthieTransport
+  /** Test seam for the fixed-host DrChrono REST API. */
+  drchronoTransport?: DrChronoTransport
   /** OAuth applications from server configuration ({@link oauthClientsFromEnv}). */
   oauthClients?: OAuthClients
 }
@@ -164,6 +169,14 @@ export function createBuiltinConnectorRegistry(
       connection.config ?? {},
       options.healthieTransport,
       options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    ),
+  )
+  registry.register(DRCHRONO_CONNECTOR_KEY, (connection) =>
+    createDrChronoConnectorFromConfig(
+      connection.config ?? {},
+      options.drchronoTransport,
+      options.restEgress ?? DEFAULT_EGRESS_POLICY,
+      options.oauthClients?.drchrono,
     ),
   )
   registry.register(AMOCRM_CONNECTOR_KEY, (connection) =>
@@ -230,6 +243,16 @@ const OAUTH_PROVIDERS = {
     tokenUrl: 'https://oauth.bitrix24.tech/oauth/token/',
     tokenRequest: 'query',
     needsPortal: true,
+  },
+  // DrChrono OAuth2. Current support docs use form-encoded client_id/client_secret for refresh.
+  drchrono: {
+    prefix: 'DRCHRONO',
+    authorizeUrl: 'https://app.drchrono.com/o/authorize/',
+    tokenUrl: 'https://app.drchrono.com/o/token/',
+    tokenRequest: 'form',
+    clientAuth: 'body',
+    scope: 'user:read calendar:read clinical:read settings:read',
+    needsPortal: false,
   },
   // Yandex ID (yandex.ru/dev/id/doc/ru/codes/code-url): form POST to /token; refresh_token grant.
   'yandex-direct': {
