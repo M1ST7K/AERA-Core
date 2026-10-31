@@ -15,6 +15,7 @@ export * from './infoclinica-scaffold'
 export * from './medialog-scaffold'
 export * from './klientiks-scaffold'
 export * from './clinic-online-scaffold'
+export * from './ident-scaffold'
 export {
   REST_CONNECTOR_VERSION,
   MAX_PAGES_PER_BATCH,
