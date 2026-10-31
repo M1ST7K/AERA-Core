@@ -11,6 +11,8 @@ import {
   createGenericWebhookConnector,
 } from '@aera/connector-generic-webhook'
 import {
+  CLINIKO_CONNECTOR_KEY,
+  createClinikoConnectorFromConfig,
   createDental4WebConnectorFromConfig,
   createFhirR4ConnectorFromConfig,
   createRestConnector,
@@ -81,6 +83,8 @@ export type BuiltinRegistryOptions = {
   amoTransport?: AmoTransport
   /** Test seam for REST providers; production uses the hardened HTTP client. */
   restTransport?: RestTransport
+  /** Test seam for Cliniko; production uses the hardened HTTP client and fixed shard host. */
+  clinikoTransport?: RestTransport
   /** Test seam for generic FHIR R4 servers; production uses the hardened HTTP client. */
   fhirTransport?: RestTransport
   /** Test seam for the fixed-host Dental4Web API. */
@@ -105,6 +109,13 @@ export function createBuiltinConnectorRegistry(
       ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
     })
   })
+  registry.register(CLINIKO_CONNECTOR_KEY, (connection) =>
+    createClinikoConnectorFromConfig(
+      connection.config ?? {},
+      options.clinikoTransport,
+      options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    ),
+  )
   registry.register(FHIR_R4_CONNECTOR_KEY, (connection) =>
     createFhirR4ConnectorFromConfig(
       connection.config ?? {},
