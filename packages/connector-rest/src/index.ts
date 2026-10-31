@@ -7,6 +7,7 @@ export * from './extract'
 export * from './funnel'
 export * from './fhir-r4'
 export * from './medods-scaffold'
+export * from './zabota-scaffold'
 export {
   REST_CONNECTOR_VERSION,
   MAX_PAGES_PER_BATCH,
