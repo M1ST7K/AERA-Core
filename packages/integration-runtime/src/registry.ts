@@ -11,8 +11,10 @@ import {
   createGenericWebhookConnector,
 } from '@aera/connector-generic-webhook'
 import {
+  createFhirR4ConnectorFromConfig,
   createRestConnector,
   DEFAULT_EGRESS_POLICY,
+  FHIR_R4_CONNECTOR_KEY,
   parseRestConfig,
   REST_CONNECTOR_KEY,
   type EgressPolicy,
@@ -76,6 +78,8 @@ export type BuiltinRegistryOptions = {
   amoTransport?: AmoTransport
   /** Test seam for REST providers; production uses the hardened HTTP client. */
   restTransport?: RestTransport
+  /** Test seam for generic FHIR R4 servers; production uses the hardened HTTP client. */
+  fhirTransport?: RestTransport
   /** OAuth applications from server configuration ({@link oauthClientsFromEnv}). */
   oauthClients?: OAuthClients
 }
@@ -96,6 +100,13 @@ export function createBuiltinConnectorRegistry(
       ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
     })
   })
+  registry.register(FHIR_R4_CONNECTOR_KEY, (connection) =>
+    createFhirR4ConnectorFromConfig(
+      connection.config ?? {},
+      options.fhirTransport,
+      options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    ),
+  )
   registry.register(AMOCRM_CONNECTOR_KEY, (connection) =>
     createAmoConnectorFromConfig(
       connection.config ?? {},
