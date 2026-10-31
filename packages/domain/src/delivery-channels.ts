@@ -20,13 +20,14 @@ export type NoticeCopyChannel = (typeof NOTICE_COPY_CHANNELS)[number]
 export type ChannelNotice = { title: string; body: string; link: string | null }
 
 export type FormattedMessage = {
-  /** Email subject; null for chat channels. */
+  /** Email subject; null for chat channels and Web Push. */
   subject: string | null
   text: string
   format: 'html' | 'plain'
 }
 
 export const MAX_CHAT_TEXT = 4000
+export const WEB_PUSH_REPORT_TEXT = 320
 const MAX_SUBJECT = 150
 
 /** AERA rich text as plain text: tags dropped, entities decoded, blank runs collapsed. */
@@ -112,15 +113,17 @@ export function formatNotice(
   }
 }
 
-/** One report, rendered once as AERA rich text, for one channel. */
+/** One report, rendered once as AERA rich text, for one delivery surface. */
 export function formatReport(
-  channel: 'telegram' | 'max' | 'email',
+  channel: 'telegram' | 'max' | 'email' | 'web_push',
   richText: string,
   subject: string,
 ): FormattedMessage {
   if (channel === 'telegram') return { subject: null, text: richText, format: 'html' }
   const text = richTextToPlain(richText)
   if (channel === 'max') return { subject: null, text: cut(text, MAX_CHAT_TEXT), format: 'plain' }
+  if (channel === 'web_push')
+    return { subject: null, text: cut(text, WEB_PUSH_REPORT_TEXT), format: 'plain' }
   return { subject: subjectLine(subject), text, format: 'plain' }
 }
 

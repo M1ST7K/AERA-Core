@@ -1,0 +1,322 @@
+import { randomUUID } from 'node:crypto'
+import type { AuthService } from '@aera/auth'
+import type {
+  AeraDatabase,
+  AppNotification,
+  NotificationKind,
+  NotificationStore,
+} from '@aera/db'
+import {
+  formatReport,
+  noticeDeliveryOutcome,
+  unknownDelivery,
+  type NoticeCopyChannel,
+} from '@aera/domain'
+import type { TenantStore } from '@aera/ingestion'
+import { sql } from 'drizzle-orm'
+import type { Context, Hono } from 'hono'
+import type { NoticeChannelAdapter } from './channels'
+import { bearer, HttpError, jsonObject, type Env } from './http'
+import { NotificationCenter } from './notifications'
+
+const KIND_SETTING: Record<NotificationKind, 'digest' | 'signals' | 'dataProblems' | 'trial'> = {
+  digest: 'digest',
+  signal: 'signals',
+  data_problem: 'dataProblems',
+  trial: 'trial',
+}
+const CHANNEL_SETTING: Record<NoticeCopyChannel, 'channelMax' | 'channelEmail'> = {
+  max: 'channelMax',
+  email: 'channelEmail',
+}
+const LEASE_MS = 5 * 60_000
+const OVERLAP_MS = 5 * 60_000
+
+function rowsOf<T>(result: unknown): T[] {
+  return (Array.isArray(result) ? result : ((result as { rows?: T[] }).rows ?? [])) as T[]
+}
+
+type NoticeRow = {
+  id: string
+  user_id: string
+  workspace_id: string
+  kind: NotificationKind
+  title: string
+  body: string
+  link: string | null
+  dedup_key: string
+  created_at: string
+  read_at: string | null
+}
+
+type SentReportRow = {
+  id: string
+  workspace_id: string
+  slot: string
+  sent_at: string
+  name: string
+  recipient_user_id: string
+}
+
+function notice(row: NoticeRow): AppNotification {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    workspaceId: row.workspace_id,
+    kind: row.kind,
+    title: row.title,
+    body: row.body,
+    link: row.link,
+    dedupKey: row.dedup_key,
+    createdAt: new Date(row.created_at).toISOString(),
+    readAt: row.read_at ? new Date(row.read_at).toISOString() : null,
+  }
+}
+
+async function activeMember(tenants: TenantStore, userId: string, workspaceId: string) {
+  return (await tenants.listMemberships(userId)).some(
+    (item) => item.workspaceId === workspaceId && item.status === 'active',
+  )
+}
+
+/**
+ * Completes the shared delivery fan-out without replacing the existing Telegram or Web Push
+ * schedulers. New cabinet notices are copied to MAX/email once; durable retry state lives in
+ * notification_deliveries. Report Web Push is a short, deduplicated preview with an internal link.
+ */
+export function startNoticeChannelRuntime(options: {
+  db: AeraDatabase
+  store: NotificationStore
+  tenants: TenantStore
+  adapters: readonly NoticeChannelAdapter[]
+  webPush?: NotificationCenter
+  now?: () => Date
+  intervalMs?: number
+}): { stop: () => Promise<void> } {
+  const now = options.now ?? (() => new Date())
+  const startedAt = now()
+  let running: Promise<void> | null = null
+  let stopped = false
+
+  const send = async (
+    adapter: NoticeChannelAdapter,
+    item: AppNotification,
+    attempts: number,
+  ) => {
+    let result
+    try {
+      result = await adapter.send(item.userId, item.workspaceId, {
+        title: item.title,
+        body: item.body,
+        link: item.link,
+      })
+    } catch {
+      result = unknownDelivery('ADAPTER_ERROR')
+    }
+    if (!result) {
+      await options.store.saveDelivery({
+        notificationId: item.id,
+        workspaceId: item.workspaceId,
+        channel: adapter.channel,
+        status: 'failed',
+        attempts,
+        code: 'DESTINATION_GONE',
+        providerMessageId: null,
+        nextAttemptAt: null,
+        updatedAt: now().toISOString(),
+      })
+      return
+    }
+    const at = now()
+    const outcome = noticeDeliveryOutcome(result, attempts + 1, at)
+    await options.store.saveDelivery({
+      notificationId: item.id,
+      workspaceId: item.workspaceId,
+      channel: adapter.channel,
+      attempts: attempts + 1,
+      ...outcome,
+      updatedAt: at.toISOString(),
+    })
+  }
+
+  const seedCopies = async () => {
+    const since = new Date(startedAt.getTime() - OVERLAP_MS).toISOString()
+    const rows = rowsOf<NoticeRow>(
+      await options.db.execute(sql`
+        SELECT id, user_id, workspace_id, kind, title, body, link, dedup_key, created_at, read_at
+        FROM user_notifications
+        WHERE created_at >= ${since}
+          AND dedup_key NOT LIKE 'report:web-push:%'
+        ORDER BY created_at ASC
+        LIMIT 250`),
+    )
+    for (const row of rows) {
+      const item = notice(row)
+      const settings = await options.store.getSettings(item.userId)
+      if (!settings[KIND_SETTING[item.kind]]) continue
+      if (!(await activeMember(options.tenants, item.userId, item.workspaceId))) continue
+      for (const adapter of options.adapters) {
+        if (!settings[CHANNEL_SETTING[adapter.channel]]) continue
+        const at = now()
+        const leaseUntil = new Date(at.getTime() + LEASE_MS).toISOString()
+        const claimed = rowsOf<{ notification_id: string }>(
+          await options.db.execute(sql`
+            INSERT INTO notification_deliveries
+              (notification_id, workspace_id, channel, status, attempts, code,
+               provider_message_id, next_attempt_at, updated_at)
+            VALUES
+              (${item.id}, ${item.workspaceId}, ${adapter.channel}, 'sending', 0, NULL,
+               NULL, ${leaseUntil}, ${at.toISOString()})
+            ON CONFLICT (notification_id, channel) DO NOTHING
+            RETURNING notification_id`),
+        )
+        if (claimed.length) await send(adapter, item, 0)
+      }
+    }
+  }
+
+  const retryCopies = async () => {
+    const at = now()
+    await options.store.abandonUnknownDeliveries(at.toISOString())
+    const due = await options.store.claimDeliveries(
+      at.toISOString(),
+      new Date(at.getTime() + LEASE_MS).toISOString(),
+      50,
+    )
+    for (const { delivery, notification } of due) {
+      const adapter = options.adapters.find((item) => item.channel === delivery.channel)
+      const settings = await options.store.getSettings(notification.userId)
+      if (
+        !adapter ||
+        !settings[CHANNEL_SETTING[delivery.channel]] ||
+        !settings[KIND_SETTING[notification.kind]] ||
+        !(await activeMember(options.tenants, notification.userId, notification.workspaceId))
+      ) {
+        await options.store.saveDelivery({
+          ...delivery,
+          status: 'failed',
+          code: adapter ? 'CHANNEL_OFF_OR_ACCESS_REVOKED' : 'CHANNEL_UNAVAILABLE',
+          nextAttemptAt: null,
+          updatedAt: now().toISOString(),
+        })
+        continue
+      }
+      if (
+        !(await options.store.markDeliverySending(
+          delivery.notificationId,
+          delivery.workspaceId,
+          delivery.channel,
+          now().toISOString(),
+        ))
+      )
+        continue
+      await send(adapter, notification, delivery.attempts)
+    }
+  }
+
+  const pushReportPreviews = async () => {
+    if (!options.webPush) return
+    const since = new Date(startedAt.getTime() - OVERLAP_MS).toISOString()
+    const reports = rowsOf<SentReportRow>(
+      await options.db.execute(sql`
+        SELECT d.id, d.workspace_id, d.slot, d.sent_at, s.name, s.recipient_user_id
+        FROM report_deliveries d
+        INNER JOIN report_subscriptions s ON s.id = d.subscription_id
+        WHERE d.status = 'sent' AND d.sent_at >= ${since}
+        ORDER BY d.sent_at ASC
+        LIMIT 100`),
+    )
+    for (const report of reports) {
+      if (!(await activeMember(options.tenants, report.recipient_user_id, report.workspace_id))) continue
+      if (!(await options.store.listSubscriptions(report.recipient_user_id)).length) continue
+      const formatted = formatReport(
+        'web_push',
+        `${report.name}\nОтчёт за ${new Date(report.slot).toLocaleString('ru-RU', { timeZone: 'UTC' })} готов. Откройте AERA, чтобы посмотреть данные и источники.`,
+        report.name,
+      )
+      const marker: AppNotification = {
+        id: `ntf_${randomUUID()}`,
+        userId: report.recipient_user_id,
+        workspaceId: report.workspace_id,
+        kind: 'digest',
+        title: `AERA — ${report.name}`,
+        body: formatted.text,
+        link: '/reports',
+        dedupKey: `report:web-push:${report.id}`,
+        createdAt: now().toISOString(),
+        readAt: null,
+      }
+      if (!(await options.store.insertNotification(marker))) continue
+      await options.webPush.pushToUser(report.recipient_user_id, {
+        title: marker.title,
+        body: marker.body,
+        url: marker.link!,
+        tag: marker.dedupKey,
+      })
+    }
+  }
+
+  const sweep = async () => {
+    await seedCopies()
+    await retryCopies()
+    await pushReportPreviews()
+  }
+  const tick = () => {
+    if (stopped || running) return
+    running = sweep()
+      .catch((error: unknown) =>
+        console.error(
+          '[delivery-channels] sweep failed:',
+          error instanceof Error ? error.message : 'unknown',
+        ),
+      )
+      .finally(() => {
+        running = null
+      })
+  }
+  const first = setTimeout(tick, 5_000)
+  first.unref()
+  const timer = setInterval(tick, options.intervalMs ?? 60_000)
+  timer.unref()
+  return {
+    stop: async () => {
+      stopped = true
+      clearTimeout(first)
+      clearInterval(timer)
+      if (running) await running
+    },
+  }
+}
+
+/** Explicit per-user channel consent. Email is off by default; linked MAX is on by default. */
+export function registerNoticeChannelRoutes(
+  app: Hono<Env>,
+  options: { auth: AuthService; store: NotificationStore; now?: () => Date },
+): void {
+  const now = options.now ?? (() => new Date())
+  const user = async (c: Context<Env>) =>
+    (await options.auth.resolveAccess(bearer(c.req.header('authorization')))).userId
+
+  app.get('/me/notification-channels', async (c) => {
+    const settings = await options.store.getSettings(await user(c))
+    return c.json({ max: settings.channelMax, email: settings.channelEmail, webPush: true })
+  })
+
+  app.patch('/me/notification-channels', async (c) => {
+    const userId = await user(c)
+    const body = await jsonObject(c)
+    const patch: { channelMax?: boolean; channelEmail?: boolean } = {}
+    if (body['max'] !== undefined) {
+      if (typeof body['max'] !== 'boolean')
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { max: 'INVALID' })
+      patch.channelMax = body['max']
+    }
+    if (body['email'] !== undefined) {
+      if (typeof body['email'] !== 'boolean')
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { email: 'INVALID' })
+      patch.channelEmail = body['email']
+    }
+    const settings = await options.store.updateSettings(userId, patch, now().toISOString())
+    return c.json({ max: settings.channelMax, email: settings.channelEmail, webPush: true })
+  })
+}
