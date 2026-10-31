@@ -1,4 +1,5 @@
 import {
+  ConnectorError,
   createRawEnvelope,
   type ConnectorContext,
   type RawConnectorEvent,
@@ -82,7 +83,7 @@ describe('Забота 2.0 fail-closed scaffold', () => {
       messageBody: 'private body',
       diagnosis: 'private diagnosis',
       clinicalNote: 'private note',
-    } as never)
+    })
 
     expect(event.payload).toEqual({
       source_event_id: 'delivery-1',
@@ -96,13 +97,20 @@ describe('Забота 2.0 fail-closed scaffold', () => {
 
   it('rejects event types outside the approved projection vocabulary', () => {
     expect(ZABOTA_PROJECTED_EVENT_TYPES).not.toContain('diagnosis')
-    expect(() =>
-      toZabotaRawEvent({
-        type: 'diagnosis',
-        id: 'clinical-1',
-        updatedAt: '2026-10-31T10:00:00Z',
-      } as never),
-    ).toThrowError(expect.objectContaining({ code: 'MAPPING_INVALID' }))
+    const invalid = {
+      type: 'diagnosis',
+      id: 'clinical-1',
+      updatedAt: '2026-10-31T10:00:00Z',
+    } as unknown as Parameters<typeof toZabotaRawEvent>[0]
+
+    let thrown: unknown
+    try {
+      toZabotaRawEvent(invalid)
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(ConnectorError)
+    expect(thrown).toMatchObject({ code: 'MAPPING_INVALID' })
   })
 
   it('normalizes appointment confirmation evidence into booking status without guessing state', async () => {
@@ -121,6 +129,17 @@ describe('Забота 2.0 fail-closed scaffold', () => {
       canonicalExternalKey: 'appointment:appointment-42',
       nativeStatus: 'provider-specific-confirmed',
     })
+  })
+
+  it('does not collapse distinct appointment events sharing the same timestamp', () => {
+    const base = {
+      type: 'appointment_status' as const,
+      appointmentId: 'appointment-42',
+      updatedAt: '2026-10-31T10:00:00Z',
+    }
+    const first = toZabotaRawEvent({ ...base, id: 'evt-1', status: 'confirmed' })
+    const second = toZabotaRawEvent({ ...base, id: 'evt-2', status: 'cancelled' })
+    expect(first.providerVersion).not.toBe(second.providerVersion)
   })
 
   it('keeps RFM/NPS/reputation/loyalty data as raw evidence until a canonical contract exists', async () => {

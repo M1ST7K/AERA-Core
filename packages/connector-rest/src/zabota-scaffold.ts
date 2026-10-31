@@ -105,34 +105,38 @@ export function toZabotaRawEvent(
   input: ZabotaProjectedEvent & Record<string, unknown>,
 ): RawConnectorEvent {
   const type = enumValue(input.type, ZABOTA_PROJECTED_EVENT_TYPES)
+  const id = typeof input.id === 'string' ? input.id.trim() : ''
   const updatedAt = iso(input.updatedAt)
-  if (!type || !input.id?.trim() || !updatedAt)
+  if (!type || !id || !updatedAt)
     throw new ConnectorError(
       'MAPPING_INVALID',
       'Zabota projected event requires an allowed type, id and updatedAt',
     )
 
   if (type === 'appointment_status') {
-    if (!input.appointmentId?.trim() || !input.status?.trim())
+    const appointmentId =
+      typeof input.appointmentId === 'string' ? input.appointmentId.trim() : ''
+    const status = typeof input.status === 'string' ? input.status.trim() : ''
+    if (!appointmentId || !status)
       throw new ConnectorError(
         'MAPPING_INVALID',
         'Zabota appointment status projection requires appointmentId and status',
       )
     const payload = {
-      status: input.status.slice(0, 120),
-      source_event_id: input.id,
+      status: status.slice(0, 120),
+      source_event_id: id,
     }
     return {
       providerEntityType: 'appointment',
-      providerEntityId: input.appointmentId,
+      providerEntityId: appointmentId,
       eventType: 'updated',
       occurredAt: updatedAt,
-      providerVersion: updatedAt,
+      providerVersion: `sha256:${sha256(stableStringify(payload))}:${updatedAt}`,
       payload,
     }
   }
 
-  const payload: Record<string, unknown> = { source_event_id: input.id }
+  const payload: Record<string, unknown> = { source_event_id: id }
   const segment = enumValue(input.rfmSegment, ZABOTA_RFM_SEGMENTS)
   const channel = enumValue(input.channel, ZABOTA_CHANNELS)
   if (segment) payload['rfm_segment'] = segment
@@ -157,7 +161,7 @@ export function toZabotaRawEvent(
 
   return {
     providerEntityType: type,
-    providerEntityId: input.id,
+    providerEntityId: id,
     eventType: 'updated',
     occurredAt: updatedAt,
     providerVersion: `sha256:${sha256(stableStringify(payload))}:${updatedAt}`,
@@ -202,8 +206,8 @@ export function createZabotaScaffoldConnector(): ConnectorDefinition {
 
     async getSchemaMetadata() {
       return {
-        entities: ZABOTA_PROJECTED_EVENT_TYPES.map((type) => ({
-          providerEntityType: type,
+        entities: ZABOTA_PROJECTED_EVENT_TYPES.map((eventType) => ({
+          providerEntityType: eventType,
           fields: [{ name: 'source_event_id', type: 'string' }],
         })),
       }
