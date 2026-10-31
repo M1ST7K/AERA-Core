@@ -1,5 +1,15 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core'
 import { users, workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -45,8 +55,49 @@ export const userNotificationSettings = pgTable('user_notification_settings', {
   signals: boolean('signals').notNull().default(true),
   dataProblems: boolean('data_problems').notNull().default(true),
   trial: boolean('trial').notNull().default(true),
+  /** Copy notices to the linked MAX chat. Linking MAX is itself the opt-in. */
+  channelMax: boolean('channel_max').notNull().default(true),
+  /** Copy notices to the account email. Off until the user turns it on. */
+  channelEmail: boolean('channel_email').notNull().default(false),
   updatedAt: tstz('updated_at').notNull(),
 })
+
+/**
+ * One copy of a cabinet notice to another channel (MAX, email) and what its send proved. Only
+ * the status lives here; the text stays in the notice itself.
+ */
+export const notificationDeliveries = pgTable(
+  'notification_deliveries',
+  {
+    notificationId: text('notification_id')
+      .notNull()
+      .references(() => userNotifications.id, { onDelete: 'cascade' }),
+    /** The notice's workspace: delivery records are workspace data like the notice itself. */
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    channel: text('channel').notNull(),
+    status: text('status').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    code: text('code'),
+    providerMessageId: text('provider_message_id'),
+    /** Retry due time while retrying; lease expiry while sending. */
+    nextAttemptAt: tstz('next_attempt_at'),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.notificationId, table.channel] }),
+    index('notification_deliveries_workspace_idx').on(table.workspaceId),
+    index('notification_deliveries_due_idx')
+      .on(table.nextAttemptAt)
+      .where(sql`${table.status} in ('retrying', 'sending')`),
+    check('notification_deliveries_channel_check', sql`${table.channel} in ('max', 'email')`),
+    check(
+      'notification_deliveries_status_check',
+      sql`${table.status} in ('sent', 'retrying', 'sending', 'failed', 'unknown')`,
+    ),
+  ],
+)
 
 /** Browser Web Push subscriptions (one per device/browser). */
 export const webPushSubscriptions = pgTable(

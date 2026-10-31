@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { and, count, desc, eq, inArray, isNull } from 'drizzle-orm'
+import type { NoticeCopyChannel, NoticeDeliveryStatus } from '@aera/domain'
+import { and, asc, count, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm'
 import {
+  notificationDeliveries,
   userNotificationSettings,
   userNotifications,
   webPushKeys,
@@ -26,12 +28,32 @@ export type NotificationSettings = {
   signals: boolean
   dataProblems: boolean
   trial: boolean
+  /** Copy notices to the linked MAX chat. */
+  channelMax: boolean
+  /** Copy notices to the account email. */
+  channelEmail: boolean
 }
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   digest: true,
   signals: true,
   dataProblems: true,
   trial: true,
+  channelMax: true,
+  channelEmail: false,
+}
+
+/** One copy of a notice to another channel and what its send proved. */
+export type NotificationDelivery = {
+  notificationId: string
+  workspaceId: string
+  channel: NoticeCopyChannel
+  status: NoticeDeliveryStatus
+  attempts: number
+  code: string | null
+  providerMessageId: string | null
+  /** Retry due time while retrying; lease expiry while sending. */
+  nextAttemptAt: string | null
+  updatedAt: string
 }
 export type StoredPushSubscription = {
   endpoint: string
@@ -65,9 +87,36 @@ export interface NotificationStore {
   getVapidKeys(): Promise<SealedVapidKeys | undefined>
   /** Stores the first key pair; a concurrent writer wins and its keys are returned. */
   initVapidKeys(keys: SealedVapidKeys, at: string): Promise<SealedVapidKeys>
+  saveDelivery(delivery: NotificationDelivery): Promise<void>
+  /**
+   * Claims copies whose retry is due, oldest first, with their notice. A claimed copy is not due
+   * again until `leaseUntil`, so overlapping sweeps and replicas never send it twice.
+   */
+  claimDeliveries(
+    at: string,
+    leaseUntil: string,
+    limit: number,
+  ): Promise<Array<{ delivery: NotificationDelivery; notification: AppNotification }>>
+  /** Persist the irreversible boundary immediately before the adapter can send the retry. */
+  markDeliverySending(
+    notificationId: string,
+    workspaceId: string,
+    channel: NoticeCopyChannel,
+    at: string,
+  ): Promise<boolean>
+  /** Sending leases that expired have an unknown outcome and must never be retried blindly. */
+  abandonUnknownDeliveries(at: string): Promise<number>
+  listDeliveries(
+    userId: string,
+    notificationIds: readonly string[],
+  ): Promise<NotificationDelivery[]>
 }
 
 const iso = (value: string) => new Date(value).toISOString()
+
+function rowsOf<T>(result: unknown): T[] {
+  return (Array.isArray(result) ? result : ((result as { rows?: T[] }).rows ?? [])) as T[]
+}
 
 function dto(row: typeof userNotifications.$inferSelect): AppNotification {
   return {
@@ -81,6 +130,20 @@ function dto(row: typeof userNotifications.$inferSelect): AppNotification {
     dedupKey: row.dedupKey,
     createdAt: iso(row.createdAt),
     readAt: row.readAt ? iso(row.readAt) : null,
+  }
+}
+
+function deliveryDto(row: typeof notificationDeliveries.$inferSelect): NotificationDelivery {
+  return {
+    notificationId: row.notificationId,
+    workspaceId: row.workspaceId,
+    channel: row.channel as NoticeCopyChannel,
+    status: row.status as NoticeDeliveryStatus,
+    attempts: row.attempts,
+    code: row.code,
+    providerMessageId: row.providerMessageId,
+    nextAttemptAt: row.nextAttemptAt ? iso(row.nextAttemptAt) : null,
+    updatedAt: iso(row.updatedAt),
   }
 }
 
@@ -130,6 +193,8 @@ export class DrizzleNotificationStore implements NotificationStore {
           signals: row.signals,
           dataProblems: row.dataProblems,
           trial: row.trial,
+          channelMax: row.channelMax,
+          channelEmail: row.channelEmail,
         }
       : { ...DEFAULT_NOTIFICATION_SETTINGS }
   }
@@ -223,6 +288,128 @@ export class DrizzleNotificationStore implements NotificationStore {
       .onConflictDoNothing({ target: webPushKeys.id })
     return (await this.getVapidKeys())!
   }
+
+  async saveDelivery(delivery: NotificationDelivery) {
+    const row = { ...delivery }
+    await this.db
+      .insert(notificationDeliveries)
+      .values(row)
+      .onConflictDoUpdate({
+        target: [notificationDeliveries.notificationId, notificationDeliveries.channel],
+        set: {
+          status: row.status,
+          attempts: row.attempts,
+          code: row.code,
+          providerMessageId: row.providerMessageId,
+          nextAttemptAt: row.nextAttemptAt,
+          updatedAt: row.updatedAt,
+        },
+        setWhere: eq(notificationDeliveries.workspaceId, row.workspaceId),
+      })
+  }
+
+  async claimDeliveries(at: string, leaseUntil: string, limit: number) {
+    const claimed = rowsOf<{ notification_id: string; channel: string }>(
+      await this.db.execute(sql`
+        UPDATE notification_deliveries d SET next_attempt_at = ${leaseUntil}
+        WHERE (d.notification_id, d.channel) IN (
+          SELECT notification_id, channel FROM notification_deliveries
+          WHERE status = 'retrying' AND next_attempt_at <= ${at}
+          ORDER BY next_attempt_at
+          LIMIT ${limit}
+          FOR UPDATE SKIP LOCKED
+        )
+        RETURNING d.notification_id, d.channel`),
+    )
+    if (!claimed.length) return []
+    const found = await this.db
+      .select({ delivery: notificationDeliveries, notification: userNotifications })
+      .from(notificationDeliveries)
+      .innerJoin(
+        userNotifications,
+        and(
+          eq(userNotifications.id, notificationDeliveries.notificationId),
+          eq(userNotifications.workspaceId, notificationDeliveries.workspaceId),
+        ),
+      )
+      .where(
+        or(
+          ...claimed.map((item) =>
+            and(
+              eq(notificationDeliveries.notificationId, item.notification_id),
+              eq(notificationDeliveries.channel, item.channel),
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(notificationDeliveries.updatedAt))
+    return found.map((row) => ({
+      delivery: deliveryDto(row.delivery),
+      notification: dto(row.notification),
+    }))
+  }
+
+  async markDeliverySending(
+    notificationId: string,
+    workspaceId: string,
+    channel: NoticeCopyChannel,
+    at: string,
+  ) {
+    const rows = await this.db
+      .update(notificationDeliveries)
+      .set({ status: 'sending', updatedAt: at })
+      .where(
+        and(
+          eq(notificationDeliveries.notificationId, notificationId),
+          eq(notificationDeliveries.workspaceId, workspaceId),
+          eq(notificationDeliveries.channel, channel),
+          eq(notificationDeliveries.status, 'retrying'),
+        ),
+      )
+      .returning({ notificationId: notificationDeliveries.notificationId })
+    return rows.length > 0
+  }
+
+  async abandonUnknownDeliveries(at: string) {
+    const rows = await this.db
+      .update(notificationDeliveries)
+      .set({
+        status: 'unknown',
+        code: 'DELIVERY_OUTCOME_UNKNOWN',
+        providerMessageId: null,
+        nextAttemptAt: null,
+        updatedAt: at,
+      })
+      .where(
+        and(
+          eq(notificationDeliveries.status, 'sending'),
+          lte(notificationDeliveries.nextAttemptAt, at),
+        ),
+      )
+      .returning({ notificationId: notificationDeliveries.notificationId })
+    return rows.length
+  }
+
+  async listDeliveries(userId: string, notificationIds: readonly string[]) {
+    if (!notificationIds.length) return []
+    const found = await this.db
+      .select({ delivery: notificationDeliveries })
+      .from(notificationDeliveries)
+      .innerJoin(
+        userNotifications,
+        and(
+          eq(userNotifications.id, notificationDeliveries.notificationId),
+          eq(userNotifications.workspaceId, notificationDeliveries.workspaceId),
+        ),
+      )
+      .where(
+        and(
+          eq(userNotifications.userId, userId),
+          inArray(notificationDeliveries.notificationId, [...notificationIds]),
+        ),
+      )
+    return found.map((row) => deliveryDto(row.delivery))
+  }
 }
 
 /** In-memory notification state for the local demo and tests. */
@@ -231,6 +418,7 @@ export class MemoryNotificationStore implements NotificationStore {
   private readonly settings = new Map<string, NotificationSettings>()
   private readonly subscriptions = new Map<string, StoredPushSubscription & { userId: string }>()
   private vapid: SealedVapidKeys | undefined
+  private readonly deliveries = new Map<string, NotificationDelivery>()
 
   async insertNotification(notification: AppNotification) {
     if (
@@ -293,5 +481,68 @@ export class MemoryNotificationStore implements NotificationStore {
   async initVapidKeys(keys: SealedVapidKeys) {
     this.vapid ??= keys
     return this.vapid
+  }
+
+  async saveDelivery(delivery: NotificationDelivery) {
+    this.deliveries.set(`${delivery.notificationId}:${delivery.channel}`, { ...delivery })
+  }
+
+  async claimDeliveries(at: string, leaseUntil: string, limit: number) {
+    return [...this.deliveries.values()]
+      .filter((item) => item.status === 'retrying' && (item.nextAttemptAt ?? '') <= at)
+      .sort((a, b) => (a.nextAttemptAt ?? '').localeCompare(b.nextAttemptAt ?? ''))
+      .slice(0, limit)
+      .flatMap((delivery) => {
+        const notification = this.notifications.find(
+          (item) =>
+            item.id === delivery.notificationId && item.workspaceId === delivery.workspaceId,
+        )
+        if (!notification) return []
+        delivery.nextAttemptAt = leaseUntil
+        return [{ delivery: { ...delivery }, notification: { ...notification } }]
+      })
+  }
+
+  async markDeliverySending(
+    notificationId: string,
+    workspaceId: string,
+    channel: NoticeCopyChannel,
+    at: string,
+  ) {
+    const delivery = this.deliveries.get(`${notificationId}:${channel}`)
+    if (!delivery || delivery.workspaceId !== workspaceId || delivery.status !== 'retrying')
+      return false
+    delivery.status = 'sending'
+    delivery.updatedAt = at
+    return true
+  }
+
+  async abandonUnknownDeliveries(at: string) {
+    let changed = 0
+    for (const delivery of this.deliveries.values()) {
+      if (
+        delivery.status !== 'sending' ||
+        delivery.nextAttemptAt === null ||
+        delivery.nextAttemptAt > at
+      )
+        continue
+      delivery.status = 'unknown'
+      delivery.code = 'DELIVERY_OUTCOME_UNKNOWN'
+      delivery.providerMessageId = null
+      delivery.nextAttemptAt = null
+      delivery.updatedAt = at
+      changed += 1
+    }
+    return changed
+  }
+
+  async listDeliveries(userId: string, notificationIds: readonly string[]) {
+    return [...this.deliveries.values()]
+      .filter(
+        (item) =>
+          notificationIds.includes(item.notificationId) &&
+          this.notifications.some((n) => n.id === item.notificationId && n.userId === userId),
+      )
+      .map((item) => ({ ...item }))
   }
 }
