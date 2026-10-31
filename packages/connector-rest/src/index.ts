@@ -10,6 +10,7 @@ export * from './medods-scaffold'
 export * from './zabota-scaffold'
 export * from './renovatio-scaffold'
 export * from './sqns-scaffold'
+export * from './medesk-scaffold'
 export {
   REST_CONNECTOR_VERSION,
   MAX_PAGES_PER_BATCH,
