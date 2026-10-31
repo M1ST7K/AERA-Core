@@ -1,0 +1,180 @@
+# AERA remote MCP: ChatGPT and Claude
+
+Status: production contract. Verified against the public client documentation on 2026-10-31.
+
+AERA exposes a **read-only remote MCP server** backed by the same workspace authorities as the product. It does not expose SQL, connector credentials, raw provider payloads or mutation tools.
+
+## Endpoint and protocol
+
+Production endpoint:
+
+```text
+https://api.aera-platform.ru/v1/mcp
+```
+
+Protocol:
+
+```text
+MCP-Protocol-Version: 2026-07-28
+```
+
+AERA follows the stateless MCP 2026-07-28 transport. That revision removed the `initialize` / `initialized` session handshake and `Mcp-Session-Id`. Each request carries its protocol version and routing headers. A client may call `server/discover`, then `tools/list` and `tools/call`; discovery is optional in the protocol.
+
+The server requires:
+
+```http
+Authorization: Bearer aera_live_...
+MCP-Protocol-Version: 2026-07-28
+Mcp-Method: <json-rpc method>
+Mcp-Name: <tool name>   # tools/call only
+Content-Type: application/json
+```
+
+The API key workspace is authoritative. A path or model request cannot switch a key into another workspace.
+
+## Create a workspace key
+
+Create/list/revoke operations use an authenticated AERA user session and require the existing workspace audit/admin permission.
+
+Create:
+
+```http
+POST /v1/workspaces/<workspaceId>/api-keys
+Authorization: Bearer <AERA user session token>
+Content-Type: application/json
+
+{
+  "name": "Claude / finance read-only",
+  "scopes": ["metrics.read", "funnel.read", "signals.read", "ask.read"]
+}
+```
+
+The create response returns the `aera_live_...` secret **once**. AERA stores only its SHA-256 digest. Put the secret in the client credential store immediately; do not paste it into prompts, source files, issue bodies or logs.
+
+Use the minimum scopes needed:
+
+| Scope | MCP tool | Reads |
+| --- | --- | --- |
+| `metrics.read` | `get_metrics` | Canonical metrics for 7/14/30/90 days with trust/provenance/comparison |
+| `funnel.read` | `get_funnel` | Provider-native CRM funnel, stages, conversion evidence and limitations |
+| `signals.read` | `get_signals` | Explainable AERA insights and CRM stage-drop signals |
+| `ask.read` | `ask_aera` | Ask AERA over bounded canonical facts; AI quota/product access still apply |
+
+Revoke a key immediately if it is exposed. Revocation is checked on every machine request.
+
+## Connect Claude
+
+Claude's current remote custom connectors can send fixed request headers, so an AERA workspace key can be used directly.
+
+1. In Claude, open **Customize → Connectors**. On Team/Enterprise, an owner/admin may need to add the connector under the organization connector settings first.
+2. Choose **Add custom connector** / **Custom → Web**.
+3. Name it `AERA` and use:
+
+   ```text
+   https://api.aera-platform.ru/v1/mcp
+   ```
+
+4. In authentication/request headers, configure a fixed header:
+
+   ```text
+   Authorization: Bearer aera_live_<one-time-secret>
+   ```
+
+5. Finish the connector setup, enable AERA for the conversation, and review the discovered tools. The server exposes only the tools allowed by that key's scopes.
+
+Claude reaches remote connectors from Anthropic's cloud, not from the local machine. The production MCP endpoint therefore has to remain publicly reachable over HTTPS (or the deployment firewall must follow Anthropic's documented network requirements).
+
+Official Claude instructions (current as of the verification date):
+
+- https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp
+- https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities
+
+## Connect ChatGPT
+
+### Private/internal plugin: fixed bearer key
+
+AERA currently authenticates MCP with a fixed workspace bearer key, not OAuth. OpenAI's current portable plugin manifest supports this as MCP `api_key` authentication with `headerScheme: "bearer"`.
+
+A private/internal plugin can declare the AERA server like this (`mcp.json`):
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "aera": {
+      "type": "streamable-http",
+      "url": "https://api.aera-platform.ru/v1/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "api_key",
+            "headerScheme": "bearer"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+The manifest describes **how** the credential is sent; it must not contain the `aera_live_...` value. Supply the key only through the client's credential/setup flow.
+
+OpenAI's current plugin documentation explicitly notes that API-key declarations are **not supported by the public submission portal's connection form**. Do not work around that by committing a key or making AERA anonymous.
+
+For internal testing, follow the current ChatGPT plugin flow and use a private plugin/package that declares the bearer-key scheme. The remote URL remains:
+
+```text
+https://api.aera-platform.ru/v1/mcp
+```
+
+Official OpenAI documentation (current as of the verification date):
+
+- https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
+- https://developers.openai.com/plugins/build/plugins
+- https://developers.openai.com/plugins/build/auth
+
+### Public ChatGPT publication
+
+For a publicly submitted authenticated ChatGPT plugin, OpenAI currently expects the MCP authorization flow to use OAuth 2.1 (with the MCP protected-resource metadata / authorization contract). AERA does **not** expose that OAuth resource-server flow today.
+
+Therefore:
+
+- private/internal ChatGPT integration: use the fixed bearer workspace key through the supported plugin manifest path above;
+- public ChatGPT directory publication: **blocked until AERA adds OAuth 2.1 for MCP**; this is intentionally not faked in this TZ.
+
+The existing workspace key remains useful for Claude, private/internal OpenAI plugins, API integrations and direct MCP clients that support fixed bearer headers.
+
+## Direct protocol smoke test
+
+`server/discover`:
+
+```bash
+curl -sS https://api.aera-platform.ru/v1/mcp \
+  -H 'Authorization: Bearer aera_live_REDACTED' \
+  -H 'Content-Type: application/json' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"server/discover"}'
+```
+
+Scoped tool list:
+
+```bash
+curl -sS https://api.aera-platform.ru/v1/mcp \
+  -H 'Authorization: Bearer aera_live_REDACTED' \
+  -H 'Content-Type: application/json' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/list' \
+  --data '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+```
+
+The returned tools must be a subset of the key's scopes. No write/mutation tool is valid for AERA MCP.
+
+## Security / 152-ФЗ rules
+
+- Give each integration its own key and minimum scopes.
+- Never reuse a human session token as the MCP machine key.
+- Never put the one-time raw workspace key in source control, screenshots, prompts or tickets.
+- Rotate by creating a replacement key, switching the client, then revoking the old key.
+- Treat all MCP output as workspace business data. Tool output intentionally excludes connector secrets and raw client PII by default, but the client/provider receiving the result is still an external data-processing boundary that the workspace owner must approve under the applicable policy and agreements.
+- Audit records contain key/tool/scope/outcome metadata; they do not copy prompts or returned business payloads.
