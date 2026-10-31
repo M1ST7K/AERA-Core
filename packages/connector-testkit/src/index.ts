@@ -18,9 +18,13 @@ export type ContractHarness = {
     expired: ConnectorContext
     revoked: ConnectorContext
   }
+  /** Seed the provider with more records than one page holds. */
   seed(): Promise<void>
+  /** Create or update exactly one record (webhook delivered). Returns its provider id. */
   mutate(): Promise<string>
+  /** Update one record without delivering a webhook (a "missed" webhook). */
   mutateSilently(): Promise<string>
+  /** Delete one record. */
   deleteOne(): Promise<string>
   injectRateLimit(): void
   injectTransientFailure(): void
@@ -88,6 +92,10 @@ async function expectConnectorError(
   if (retryable !== undefined) expect((error as ConnectorError).retryable).toBe(retryable)
 }
 
+/**
+ * Blueprint §84: the mandatory contract suite. Every official connector must pass it.
+ * Capability-gated sections are skipped only when the connector does not declare them.
+ */
 export function describeConnectorContract(
   name: string,
   makeHarness: () => Promise<ContractHarness>,
