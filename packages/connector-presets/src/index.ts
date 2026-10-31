@@ -3,6 +3,7 @@ import { GLOBAL_PRESETS } from './global'
 import { GLOBAL_INTEGRATOR_PRESETS, RU_INTEGRATOR_PRESETS } from './integrators'
 import { withGoogleAnalyticsInsights } from './google-analytics-insights'
 import { GOOGLE_ANALYTICS_SETUP_NOTES } from './google-analytics'
+import { withReleaseCompatibility } from './release-compat'
 import { DEPLOYABLE_REQUIRED_PRESETS } from './required-runtime'
 import { RU_PRESETS } from './ru'
 import type { Preset } from './types'
@@ -15,6 +16,7 @@ export * from './google-analytics-insights'
 export * from './required-integrations'
 export * from './required-runtime'
 
+const ruPresets = RU_PRESETS.map(withReleaseCompatibility)
 const globalPresets = GLOBAL_PRESETS.map((preset) =>
   preset.id === 'google-analytics'
     ? withGoogleAnalyticsInsights({ ...preset, notes: GOOGLE_ANALYTICS_SETUP_NOTES })
@@ -23,7 +25,7 @@ const globalPresets = GLOBAL_PRESETS.map((preset) =>
 
 /** The full catalog, in display order. */
 export const PRESETS: readonly Preset[] = [
-  ...RU_PRESETS,
+  ...ruPresets,
   ...DEPLOYABLE_REQUIRED_PRESETS,
   ...RU_INTEGRATOR_PRESETS,
   ...globalPresets,
