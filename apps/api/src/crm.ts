@@ -21,6 +21,7 @@ import {
 } from '@aera/domain'
 import type { Context, Hono } from 'hono'
 import { CrmService } from './crm-service'
+import { dealForecastV2Workspace } from './deal-forecast-native'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import { loadAccessActor } from './record-access'
 import type { ProfileDirectory, TeamTenantStore } from './team'
@@ -288,6 +289,35 @@ export function registerCrmRoutes(app: Hono<Env>, deps: CrmRouteDeps): CrmServic
     requireRecordAccess(role, 'update')
     await service.dissociate(workspaceId, c.req.param('associationId'), actor)
     return c.body(null, 204)
+  })
+
+  // --- Forecast --------------------------------------------------------------------------------
+
+  app.get(`${base}/deal-forecast`, async (c) => {
+    const { workspaceId, role, actor } = await access(c, 'analytics.read')
+    if (!workspaceRoleHasPermission(role, 'crm.read'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', { required: 'crm.read' })
+    requireRecordAccess(role, 'read')
+
+    let nativeOwnerUserIds: readonly string[] | undefined
+    if (deps.policies && actor.userId) {
+      const loaded = await loadAccessActor(
+        deps.policies.forWorkspace(workspaceId),
+        actor.userId,
+        role,
+      )
+      const filter = recordListFilter(loaded.actor, 'deal', loaded.teams, 'read')
+      if (filter.kind === 'none') nativeOwnerUserIds = []
+      else if (filter.kind === 'owned_by') nativeOwnerUserIds = filter.ownerIds
+    }
+
+    const repo = await deps.store.forWorkspace(workspaceId)
+    return c.json(
+      await dealForecastV2Workspace(repo, deps.crm, {
+        now: deps.now?.() ?? new Date(),
+        ...(nativeOwnerUserIds ? { nativeOwnerUserIds } : {}),
+      }),
+    )
   })
 
   // --- Records --------------------------------------------------------------------------------
