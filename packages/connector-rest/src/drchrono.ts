@@ -425,8 +425,11 @@ function recordAppointmentWatermark(state: ScanState, at: string, id: string): v
 function finishResource(state: ScanState, resource: DrChronoResource, today: string): void {
   if (resource === 'appointments') {
     if (state.mode !== 'reconcile') {
+      // An empty scan must not advance the watermark to local wall time. DrChrono does not
+      // document an index-consistency bound, so a record can become visible later with an older
+      // updated_at. Keeping the previous watermark (or none on first sync) makes the next scan
+      // safely re-read the same inclusive history window instead of creating a silent gap.
       if (state.appointmentPending) state.appointmentHw = state.appointmentPending
-      else if (!state.appointmentHw) state.appointmentHw = { at: state.upper, ids: [] }
       delete state.appointmentPending
     }
   } else state.refDay = today
