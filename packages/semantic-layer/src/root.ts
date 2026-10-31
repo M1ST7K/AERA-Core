@@ -19,5 +19,6 @@ export {
   type DealForecastFactor,
   type DealForecastLimitation,
   type ForecastCategory,
+  type ForecastTrust,
   type ScoredDeal,
 } from './deal-forecast'
