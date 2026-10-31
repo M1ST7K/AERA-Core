@@ -1,5 +1,6 @@
 export * from './capabilities'
 export * from './entities'
+export * from './healthcare'
 export * from './workspace'
 export * from './authorization'
 export * from './onboarding'
