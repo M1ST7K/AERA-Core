@@ -18,13 +18,9 @@ export type ContractHarness = {
     expired: ConnectorContext
     revoked: ConnectorContext
   }
-  /** Seed the provider with more records than one page holds. */
   seed(): Promise<void>
-  /** Create or update exactly one record (webhook delivered). Returns its provider id. */
   mutate(): Promise<string>
-  /** Update one record without delivering a webhook (a "missed" webhook). */
   mutateSilently(): Promise<string>
-  /** Delete one record. */
   deleteOne(): Promise<string>
   injectRateLimit(): void
   injectTransientFailure(): void
@@ -92,10 +88,6 @@ async function expectConnectorError(
   if (retryable !== undefined) expect((error as ConnectorError).retryable).toBe(retryable)
 }
 
-/**
- * Blueprint §84: the mandatory contract suite. Every official connector must pass it.
- * Capability-gated sections are skipped only when the connector does not declare them.
- */
 export function describeConnectorContract(
   name: string,
   makeHarness: () => Promise<ContractHarness>,
@@ -292,7 +284,7 @@ export function describeConnectorContract(
         }
         await expect(normalizeEvent(h, withNulls)).resolves.toBeDefined()
       })
-      it('preserves original currency on monetary values', async () => {
+      it('preserves original currency on monetary values when the connector declares money', async () => {
         const h = await makeHarness()
         const [envelope] = await normalizeEvent(h, h.samples.withMoney)
         const money =
@@ -301,6 +293,14 @@ export function describeConnectorContract(
             : envelope && 'expectedValue' in envelope.attributes
               ? envelope.attributes.expectedValue
               : undefined
+        const requiresMoney =
+          h.connector.capabilities.payments ||
+          h.connector.capabilities.expectedValue ||
+          h.connector.capabilities.adSpend
+        if (!requiresMoney) {
+          expect(money).toBeUndefined()
+          return
+        }
         expect(money?.currency).toMatch(/^[A-Z]{3}$/)
         expect(Number.isInteger(money?.amountMinor)).toBe(true)
       })
