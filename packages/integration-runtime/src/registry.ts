@@ -15,14 +15,17 @@ import {
   createClinikoConnectorFromConfig,
   createDental4WebConnectorFromConfig,
   createFhirR4ConnectorFromConfig,
+  createOpenDentalConnectorFromConfig,
   createRestConnector,
   DEFAULT_EGRESS_POLICY,
   DENTAL4WEB_CONNECTOR_KEY,
   FHIR_R4_CONNECTOR_KEY,
+  OPENDENTAL_CONNECTOR_KEY,
   parseRestConfig,
   REST_CONNECTOR_KEY,
   type Dental4WebTransport,
   type EgressPolicy,
+  type OpenDentalTransport,
   type RestTransport,
 } from '@aera/connector-rest'
 import {
@@ -89,6 +92,8 @@ export type BuiltinRegistryOptions = {
   fhirTransport?: RestTransport
   /** Test seam for the fixed-host Dental4Web API. */
   dental4webTransport?: Dental4WebTransport
+  /** Test seam for the fixed-host Open Dental Remote API. */
+  openDentalTransport?: OpenDentalTransport
   /** OAuth applications from server configuration ({@link oauthClientsFromEnv}). */
   oauthClients?: OAuthClients
 }
@@ -127,6 +132,13 @@ export function createBuiltinConnectorRegistry(
     createDental4WebConnectorFromConfig(
       connection.config ?? {},
       options.dental4webTransport,
+      options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    ),
+  )
+  registry.register(OPENDENTAL_CONNECTOR_KEY, (connection) =>
+    createOpenDentalConnectorFromConfig(
+      connection.config ?? {},
+      options.openDentalTransport,
       options.restEgress ?? DEFAULT_EGRESS_POLICY,
     ),
   )
