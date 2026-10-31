@@ -4,6 +4,7 @@ import {
   createPostgresDb,
   DrizzleAiRequestMeter,
   DrizzleAiSpendStore,
+  DrizzleAuthStore,
   DrizzleBillingReader,
   DrizzleMaxStore,
   DrizzleNotificationStore,
@@ -12,6 +13,7 @@ import {
   MemoryWorkspaceApiKeyStore,
   PostgresWorkspaceApiKeyStore,
   type MaxStore,
+  type NotificationStore,
 } from '@aera/db'
 import { resolveWorkspaceFreeze, type AiRequestMeter } from '@aera/domain'
 import { safeGetBytes } from '@aera/connector-rest'
@@ -32,6 +34,7 @@ import {
   registerCallAnalysisRoutes,
   startCallAnalysisScheduler,
 } from './call-analysis'
+import { emailNoticeChannel, emailSend, maxNoticeChannel } from './channels'
 import { loadApiConfig } from './config'
 import { configureEffectiveEntitlementAiSpend } from './effective-entitlements'
 import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
@@ -42,9 +45,13 @@ import {
   mangoCredentials,
   parseMangoRecordingRef,
 } from './mango-office'
-import { configureMaxWebhook, registerMaxRoutes } from './max'
+import { configureMaxWebhook, MaxClient, registerMaxRoutes } from './max'
 import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
+import {
+  registerNoticeChannelRoutes,
+  startNoticeChannelRuntime,
+} from './notice-channel-runtime'
 import { NotificationCenter } from './notifications'
 import {
   ConsolePasswordResetMailer,
@@ -55,6 +62,7 @@ import { registerPasswordResetRoutes } from './password-reset'
 import { requireProductAccess } from './product-access'
 import { configureCallAnalysisReportStats } from './report-subscriptions'
 import { loadRevenueControlPaymentProviderConfig } from './revenue-control-payment-config'
+import { createSalesMail } from './sales-mail'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
 import { configureTelegramExtraAlerts } from './telegram-notifications'
@@ -68,6 +76,7 @@ let closeMachineDb: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
 let stopCallAnalysis: (() => Promise<void>) | undefined
 let stopAiQuotaNotifications: (() => void) | undefined
+let stopNoticeChannels: (() => Promise<void>) | undefined
 let app
 let auth: AuthService
 let runtime: IntegrationRuntime
@@ -77,6 +86,7 @@ let machineAiRequests: AiRequestMeter | undefined
 let machineIsFrozen: ((workspaceId: string) => Promise<boolean>) | undefined
 let machineRequireWriteAccess: ((workspaceId: string) => Promise<void>) | undefined
 let maxStore: MaxStore
+let noticeStore: NotificationStore | undefined
 
 if (config.mode === 'production') {
   const yookassa = loadYooKassaConfig(process.env)
@@ -98,6 +108,12 @@ if (config.mode === 'production') {
   closeMachineDb = machineDb.close
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
   maxStore = new DrizzleMaxStore(machineDb.db)
+  const machineNotifications = new DrizzleNotificationStore(machineDb.db)
+  const machineNotificationCenter = new NotificationCenter(
+    machineNotifications,
+    config.production.credentialsKeyBase64,
+  )
+  noticeStore = machineNotifications
   const aiRequests = new DrizzleAiRequestMeter(machineDb.db)
   const aiSpend = new DrizzleAiSpendStore(machineDb.db)
   machineAiRequests = aiRequests
@@ -129,14 +145,44 @@ if (config.mode === 'production') {
   })
   stopAiQuotaNotifications = startAiQuotaNotificationScheduler({
     tenantStore: runtime.store,
-    center: new NotificationCenter(
-      new DrizzleNotificationStore(machineDb.db),
-      config.production.credentialsKeyBase64,
-    ),
+    center: machineNotificationCenter,
     meter: aiRequests,
     isFrozen: machineIsFrozen,
   })
   if (config.telegram) configureTelegramExtraAlerts(aiQuotaTelegramAlerts(aiRequests))
+
+  const channelBaseUrl = new URL(
+    config.production.email?.verifyUrl ?? 'https://aera-platform.ru/',
+  ).origin
+  const noticeAdapters = []
+  if (maxConfig) {
+    const maxClient = new MaxClient(maxConfig)
+    noticeAdapters.push(
+      maxNoticeChannel({
+        accounts: maxStore,
+        sendText: (chatId, text) => maxClient.sendText(chatId, text),
+        baseUrl: channelBaseUrl,
+      }),
+    )
+  }
+  if (config.production.email?.provider === 'smtp') {
+    const users = new DrizzleAuthStore(machineDb.db)
+    const mail = createSalesMail(config.production.email)
+    noticeAdapters.push(
+      emailNoticeChannel({
+        users,
+        send: emailSend(mail, config.production.email.from),
+        baseUrl: channelBaseUrl,
+      }),
+    )
+  }
+  stopNoticeChannels = startNoticeChannelRuntime({
+    db: machineDb.db,
+    store: machineNotifications,
+    tenants: runtime.store,
+    adapters: noticeAdapters,
+    webPush: machineNotificationCenter,
+  }).stop
 
   const callStore = new CallAnalysisStore(machineDb.db)
   configureCallAnalysisReportStats((workspaceId, from, to) => callStore.stats(workspaceId, from, to))
@@ -239,6 +285,7 @@ registerMaxRoutes(app, {
   ...(maxConfig ? { config: maxConfig } : {}),
   ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
 })
+if (noticeStore) registerNoticeChannelRoutes(app, { auth, store: noticeStore })
 registerPasswordResetRoutes(app, {
   auth,
   ...(passwordResetMailer ? { mailer: passwordResetMailer } : {}),
@@ -328,6 +375,7 @@ async function shutdown() {
   stopAiQuotaNotifications?.()
   if (stopPolling) await stopPolling()
   if (stopCallAnalysis) await stopCallAnalysis()
+  if (stopNoticeChannels) await stopNoticeChannels()
   if (close) await close()
   if (closeMachineDb) await closeMachineDb()
 }
