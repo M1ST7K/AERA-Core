@@ -18,7 +18,7 @@
 - [ADR-016: Integration presets on the universal connectors](ADR-016-integration-presets.md)
 - [ADR-017: OAuth consent connect for amoCRM and Bitrix24](ADR-017-oauth-connect.md)
 - [ADR-018: Ad spend as auxiliary data and a general OAuth provider registry](ADR-018-ad-spend-and-oauth-providers.md)
+- [ADR-019: Healthcare integration capability foundation](ADR-019-healthcare-capability-foundation.md)
+- [ADR-020: Durable OAuth state consumption and server-side S256 PKCE](ADR-020-durable-oauth-state-pkce.md)
 
 Every major deviation from the blueprint requires a new ADR.
-
-- [ADR-020: Durable OAuth state consumption and server-side S256 PKCE](ADR-020-durable-oauth-state-pkce.md)

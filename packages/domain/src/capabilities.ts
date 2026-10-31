@@ -24,6 +24,36 @@ export type ConnectorCapabilities = {
    */
   adSpend: boolean
 
+  /**
+   * Healthcare identity references. This means a provider can expose a patient reference suitable
+   * for analytics; it does not imply that AERA ingests diagnoses, notes or a medical record.
+   */
+  patients: boolean
+  /** Healthcare practitioners/providers. Normalized as staff when the provider exposes them. */
+  practitioners: boolean
+  /** Appointment/scheduling records suitable for the canonical booking lifecycle. */
+  appointments: boolean
+  /** Completed/in-progress care encounters. No direct canonical type is implied by this flag. */
+  encounters: boolean
+  /** Invoice/billing documents. This is distinct from verified money movement (`payments`). */
+  invoices: boolean
+  /** Referral/source records beyond ordinary marketing attribution identifiers. */
+  referrals: boolean
+  /** Provider schedules/availability. No write-back is implied. */
+  schedules: boolean
+  /** CRM/retention campaigns or automated patient reactivation scenarios. */
+  campaigns: boolean
+  /** Communication delivery/status events (SMS, messaging, email, voice, etc.). */
+  communications: boolean
+  /** NPS/feedback aggregates or events. */
+  nps: boolean
+  /** Reputation/review aggregates or events. */
+  reputation: boolean
+  /** Loyalty state/benefit data. */
+  loyalty: boolean
+  /** Provider exposes a usable FHIR surface. Resource availability is still capability-gated. */
+  fhir: boolean
+
   expectedValue: boolean
   verifiedRevenue: boolean
 
@@ -42,6 +72,24 @@ export type ConnectorCapabilities = {
   }
 }
 
+export const HEALTHCARE_CAPABILITY_KEYS = [
+  'patients',
+  'practitioners',
+  'appointments',
+  'encounters',
+  'invoices',
+  'referrals',
+  'schedules',
+  'campaigns',
+  'communications',
+  'nps',
+  'reputation',
+  'loyalty',
+  'fhir',
+] as const satisfies readonly (keyof Omit<ConnectorCapabilities, 'writeBack'>)[]
+
+export type HealthcareCapabilityKey = (typeof HEALTHCARE_CAPABILITY_KEYS)[number]
+
 export const NO_CAPABILITIES: ConnectorCapabilities = {
   customers: false,
   leads: false,
@@ -57,6 +105,19 @@ export const NO_CAPABILITIES: ConnectorCapabilities = {
   webSessions: false,
   marketingPerformance: false,
   adSpend: false,
+  patients: false,
+  practitioners: false,
+  appointments: false,
+  encounters: false,
+  invoices: false,
+  referrals: false,
+  schedules: false,
+  campaigns: false,
+  communications: false,
+  nps: false,
+  reputation: false,
+  loyalty: false,
+  fhir: false,
   expectedValue: false,
   verifiedRevenue: false,
   webhooks: false,
@@ -73,11 +134,21 @@ export function defineCapabilities(
     writeBack?: Partial<ConnectorCapabilities['writeBack']>
   },
 ): ConnectorCapabilities {
-  return {
+  const capabilities: ConnectorCapabilities = {
     ...NO_CAPABILITIES,
     ...overrides,
     writeBack: { ...NO_CAPABILITIES.writeBack, ...overrides.writeBack },
   }
+
+  // Safe canonical aliases keep existing metrics/testkit behaviour provider-agnostic. They do not
+  // create extra data: they only state that a healthcare resource can satisfy an existing canonical
+  // concept when a connector actually normalizes that resource.
+  if (capabilities.patients) capabilities.customers = true
+  if (capabilities.practitioners) capabilities.staff = true
+  if (capabilities.appointments) capabilities.bookings = true
+  if (capabilities.services) capabilities.products = true
+
+  return capabilities
 }
 
 /** Discovery categories shown in the provider catalog. Metadata only. */
@@ -90,6 +161,13 @@ export const CONNECTION_CATEGORIES = [
   'inventory',
   'payments',
   'advertising',
+  'healthcare',
+  'medical_crm',
+  'laboratory',
+  'imaging',
+  'insurance',
+  'telemedicine',
+  'government_health',
   'other',
   'custom_api',
   'file_import',
