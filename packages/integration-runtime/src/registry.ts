@@ -171,14 +171,19 @@ export type OAuthProviderSpec = {
 }
 
 const OAUTH_PROVIDERS = {
+  // Token endpoint is per account host; the connector derives it from the account address.
   amocrm: { prefix: 'AMOCRM', needsPortal: false },
+  // Kommo accounts (kommo.com) use the same flow with Kommo's own integration and consent page.
   kommo: { prefix: 'KOMMO', needsPortal: false },
+  // Bitrix24 issues and refreshes every portal's tokens on one authorization server
+  // (apidocs.bitrix24.ru/settings/oauth: GET with the parameters in the query string).
   bitrix24: {
     prefix: 'BITRIX24',
     tokenUrl: 'https://oauth.bitrix24.tech/oauth/token/',
     tokenRequest: 'query',
     needsPortal: true,
   },
+  // Yandex ID (yandex.ru/dev/id/doc/ru/codes/code-url): form POST to /token; refresh_token grant.
   'yandex-direct': {
     prefix: 'YANDEX_DIRECT',
     authorizeUrl: 'https://oauth.yandex.ru/authorize',
@@ -186,6 +191,7 @@ const OAUTH_PROVIDERS = {
     tokenRequest: 'form',
     needsPortal: false,
   },
+  // VK Ads Authorization Code Grant (ads.vk.ru/en/doc/api/info/Authorization), scope read_ads.
   'vk-ads': {
     prefix: 'VK_ADS',
     authorizeUrl: 'https://ads.vk.com/hq/settings/access?action=oauth2',
@@ -194,6 +200,8 @@ const OAUTH_PROVIDERS = {
     scope: 'read_ads',
     needsPortal: false,
   },
+  // Google OAuth 2.0 for web servers (developers.google.com/identity/protocols/oauth2/web-server);
+  // offline access returns a refresh token, which Google does not rotate on refresh.
   'google-ads': {
     prefix: 'GOOGLE_ADS',
     pkce: true,
@@ -203,6 +211,7 @@ const OAUTH_PROVIDERS = {
     scope: 'https://www.googleapis.com/auth/adwords',
     authorizeParams: { access_type: 'offline', prompt: 'consent' },
     needsPortal: false,
+    // Every Google Ads API call carries the developer token (developers.google.com/google-ads/api/rest/auth).
     headers: { DEVELOPER_TOKEN: 'developer-token' },
   },
   'google-analytics': {
@@ -215,6 +224,8 @@ const OAUTH_PROVIDERS = {
     authorizeParams: { access_type: 'offline', prompt: 'consent' },
     needsPortal: false,
   },
+  // Yandex ID, same as Direct; Metrica reads statistics with metrika:read and expects
+  // `Authorization: OAuth <token>` (yandex.ru/dev/metrika/ru/intro/authorization).
   yandex_metrica: {
     prefix: 'YANDEX_METRICA',
     authorizeUrl: 'https://oauth.yandex.ru/authorize',
@@ -223,6 +234,7 @@ const OAUTH_PROVIDERS = {
     scope: 'metrika:read',
     needsPortal: false,
   },
+  // HubSpot public app (developers.hubspot.com/docs/guides/apps/authentication/working-with-oauth).
   hubspot: {
     prefix: 'HUBSPOT',
     authorizeUrl: 'https://app.hubspot.com/oauth/authorize',
@@ -231,6 +243,8 @@ const OAUTH_PROVIDERS = {
     scope: 'crm.objects.deals.read crm.objects.contacts.read',
     needsPortal: false,
   },
+  // Pipedrive Marketplace app (pipedrive.readme.io/docs/marketplace-oauth-authorization): scopes
+  // are set on the app; the token endpoint prefers HTTP Basic client authentication.
   pipedrive: {
     prefix: 'PIPEDRIVE',
     authorizeUrl: 'https://oauth.pipedrive.com/oauth/authorize',
@@ -239,6 +253,8 @@ const OAUTH_PROVIDERS = {
     clientAuth: 'basic',
     needsPortal: false,
   },
+  // Zendesk Sell (developer.zendesk.com/api-reference/sales-crm/authentication): read scope,
+  // HTTP Basic client authentication at the token endpoint.
   zendesk_sell: {
     prefix: 'ZENDESK_SELL',
     authorizeUrl: 'https://api.getbase.com/oauth2/authorize',
@@ -248,6 +264,7 @@ const OAUTH_PROVIDERS = {
     scope: 'read',
     needsPortal: false,
   },
+  // Keap (developer.infusionsoft.com/getting-started-oauth-keys): scope `full`, rotating refresh.
   keap: {
     prefix: 'KEAP',
     authorizeUrl: 'https://accounts.infusionsoft.com/app/oauth/authorize',
@@ -256,6 +273,8 @@ const OAUTH_PROVIDERS = {
     scope: 'full',
     needsPortal: false,
   },
+  // Ecwid app (docs.ecwid.com, "Native and external apps"): form POST to
+  // /api/oauth/token/{store_id} (the preset appends the store); the token does not expire.
   ecwid: {
     prefix: 'ECWID',
     authorizeUrl: 'https://my.ecwid.com/api/oauth/authorize',
@@ -264,6 +283,8 @@ const OAUTH_PROVIDERS = {
     scope: 'read_store_profile read_orders read_customers',
     needsPortal: false,
   },
+  // Meta (Facebook Login, manual flow): GET code exchange at the Graph API; the preset then
+  // trades the short-lived token for a ~60-day one (fb_exchange_token). No refresh token.
   'meta-ads': {
     prefix: 'META_ADS',
     authorizeUrl: 'https://www.facebook.com/v25.0/dialog/oauth',
