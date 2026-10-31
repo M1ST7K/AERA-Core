@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
+const isWindows = process.platform === 'win32'
 const expectedSha = execFileSync('git', ['rev-parse', 'HEAD'], {
   cwd: root,
   encoding: 'utf8',
@@ -53,11 +53,15 @@ function smokeEnv(extra) {
 }
 
 function start(name, filter, env) {
-  const child = spawn(pnpm, ['--filter', filter, 'start'], {
+  const command = isWindows ? process.env.ComSpec || 'cmd.exe' : 'pnpm'
+  const args = isWindows
+    ? ['/d', '/s', '/c', 'pnpm.cmd', '--filter', filter, 'start']
+    : ['--filter', filter, 'start']
+  const child = spawn(command, args, {
     cwd: root,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
-    detached: process.platform !== 'win32',
+    detached: !isWindows,
   })
   let output = ''
   const append = (chunk) => {
@@ -73,7 +77,7 @@ async function stop(runtime) {
   const { child } = runtime
   if (child.exitCode !== null) return
   try {
-    if (process.platform === 'win32') child.kill('SIGTERM')
+    if (isWindows) child.kill('SIGTERM')
     else process.kill(-child.pid, 'SIGTERM')
   } catch {
     return
@@ -82,7 +86,7 @@ async function stop(runtime) {
   while (child.exitCode === null && Date.now() < deadline) await sleep(50)
   if (child.exitCode === null) {
     try {
-      if (process.platform === 'win32') child.kill('SIGKILL')
+      if (isWindows) child.kill('SIGKILL')
       else process.kill(-child.pid, 'SIGKILL')
     } catch {
       // Already exited between the check and the signal.
