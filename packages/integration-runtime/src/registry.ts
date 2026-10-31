@@ -11,12 +11,15 @@ import {
   createGenericWebhookConnector,
 } from '@aera/connector-generic-webhook'
 import {
+  createDental4WebConnectorFromConfig,
   createFhirR4ConnectorFromConfig,
   createRestConnector,
   DEFAULT_EGRESS_POLICY,
+  DENTAL4WEB_CONNECTOR_KEY,
   FHIR_R4_CONNECTOR_KEY,
   parseRestConfig,
   REST_CONNECTOR_KEY,
+  type Dental4WebTransport,
   type EgressPolicy,
   type RestTransport,
 } from '@aera/connector-rest'
@@ -80,6 +83,8 @@ export type BuiltinRegistryOptions = {
   restTransport?: RestTransport
   /** Test seam for generic FHIR R4 servers; production uses the hardened HTTP client. */
   fhirTransport?: RestTransport
+  /** Test seam for the fixed-host Dental4Web API. */
+  dental4webTransport?: Dental4WebTransport
   /** OAuth applications from server configuration ({@link oauthClientsFromEnv}). */
   oauthClients?: OAuthClients
 }
@@ -104,6 +109,13 @@ export function createBuiltinConnectorRegistry(
     createFhirR4ConnectorFromConfig(
       connection.config ?? {},
       options.fhirTransport,
+      options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    ),
+  )
+  registry.register(DENTAL4WEB_CONNECTOR_KEY, (connection) =>
+    createDental4WebConnectorFromConfig(
+      connection.config ?? {},
+      options.dental4webTransport,
       options.restEgress ?? DEFAULT_EGRESS_POLICY,
     ),
   )
