@@ -15,18 +15,21 @@ import {
   createClinikoConnectorFromConfig,
   createDental4WebConnectorFromConfig,
   createFhirR4ConnectorFromConfig,
+  createHealthieConnectorFromConfig,
   createOpenDentalConnectorFromConfig,
   createRestConnector,
   createSembleConnectorFromConfig,
   DEFAULT_EGRESS_POLICY,
   DENTAL4WEB_CONNECTOR_KEY,
   FHIR_R4_CONNECTOR_KEY,
+  HEALTHIE_CONNECTOR_KEY,
   OPENDENTAL_CONNECTOR_KEY,
   parseRestConfig,
   REST_CONNECTOR_KEY,
   SEMBLE_CONNECTOR_KEY,
   type Dental4WebTransport,
   type EgressPolicy,
+  type HealthieTransport,
   type OpenDentalTransport,
   type RestTransport,
   type SembleTransport,
@@ -99,6 +102,8 @@ export type BuiltinRegistryOptions = {
   openDentalTransport?: OpenDentalTransport
   /** Test seam for the fixed-host Semble GraphQL API. */
   sembleTransport?: SembleTransport
+  /** Test seam for the fixed-host Healthie GraphQL API. */
+  healthieTransport?: HealthieTransport
   /** OAuth applications from server configuration ({@link oauthClientsFromEnv}). */
   oauthClients?: OAuthClients
 }
@@ -151,6 +156,13 @@ export function createBuiltinConnectorRegistry(
     createSembleConnectorFromConfig(
       connection.config ?? {},
       options.sembleTransport,
+      options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    ),
+  )
+  registry.register(HEALTHIE_CONNECTOR_KEY, (connection) =>
+    createHealthieConnectorFromConfig(
+      connection.config ?? {},
+      options.healthieTransport,
       options.restEgress ?? DEFAULT_EGRESS_POLICY,
     ),
   )
