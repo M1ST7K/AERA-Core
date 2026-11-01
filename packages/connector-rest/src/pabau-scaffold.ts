@@ -24,7 +24,8 @@ export const PABAU_PROJECTED_EVENT_TYPES = [
   'service',
   'appointment',
 ] as const
-export type PabauProjectedEventType = (typeof PABAU_PROJECTED_EVENT_TYPES)[number]
+export type PabauProjectedEventType =
+  (typeof PABAU_PROJECTED_EVENT_TYPES)[number]
 
 export type PabauProjectedEvent = {
   type: PabauProjectedEventType
@@ -53,7 +54,8 @@ export const PABAU_SCAFFOLD_CAPABILITIES = defineCapabilities({
 })
 
 function iso(value: unknown): string | undefined {
-  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) return undefined
+  if (typeof value !== 'string' || Number.isNaN(Date.parse(value)))
+    return undefined
   return new Date(value).toISOString()
 }
 
@@ -85,12 +87,16 @@ export function toPabauRawEvent(
     typeof input.label === 'string' && input.label.trim()
       ? input.label.trim().slice(0, 160)
       : undefined
-  const patientId = typeof input.patientId === 'string' ? input.patientId.trim() : ''
+  const patientId =
+    typeof input.patientId === 'string' ? input.patientId.trim() : ''
   const practitionerId =
     typeof input.practitionerId === 'string' ? input.practitionerId.trim() : ''
-  const locationId = typeof input.locationId === 'string' ? input.locationId.trim() : ''
-  const serviceId = typeof input.serviceId === 'string' ? input.serviceId.trim() : ''
-  const status = typeof input.status === 'string' ? input.status.trim().slice(0, 120) : ''
+  const locationId =
+    typeof input.locationId === 'string' ? input.locationId.trim() : ''
+  const serviceId =
+    typeof input.serviceId === 'string' ? input.serviceId.trim() : ''
+  const status =
+    typeof input.status === 'string' ? input.status.trim().slice(0, 120) : ''
 
   const payload: Record<string, unknown> = { source_event_id: id }
   if (label) payload['label'] = label
@@ -120,7 +126,10 @@ function disabled(): ConnectorError {
 
 export function createPabauScaffoldConnector(): ConnectorDefinition {
   const capabilities = PABAU_SCAFFOLD_CAPABILITIES
-  const ref = (type: string, value: string | undefined): EntityRef | undefined =>
+  const ref = (
+    type: string,
+    value: string | undefined,
+  ): EntityRef | undefined =>
     value ? { providerEntityType: type, providerEntityId: value } : undefined
 
   return defineConnector({
@@ -128,7 +137,13 @@ export function createPabauScaffoldConnector(): ConnectorDefinition {
     displayName: 'Pabau',
     version: PABAU_CONNECTOR_VERSION,
     categories: ['healthcare'],
-    emits: ['customer', 'staff_member', 'location', 'product_or_service', 'booking'],
+    emits: [
+      'customer',
+      'staff_member',
+      'location',
+      'product_or_service',
+      'booking',
+    ],
     // Pabau officially exposes API keys through Developer Hub / Private Apps, but the exact
     // production wire placement is deliberately undefined until the current contract is verified.
     authStrategy: { kind: 'static_token', fields: ['apiKey'] },
@@ -163,7 +178,9 @@ export function createPabauScaffoldConnector(): ConnectorDefinition {
           return [
             buildEnvelope(envelope, {
               canonicalType: 'customer',
-              attributes: { displayLabel: `Pabau Patient #${envelope.providerEntityId}` },
+              attributes: {
+                displayLabel: `Pabau Patient #${envelope.providerEntityId}`,
+              },
               presentFields,
             }),
           ]
@@ -173,7 +190,8 @@ export function createPabauScaffoldConnector(): ConnectorDefinition {
               canonicalType: 'staff_member',
               attributes: {
                 displayLabel:
-                  readString(payload, 'label') ?? `Pabau Practitioner #${envelope.providerEntityId}`,
+                  readString(payload, 'label') ??
+                  `Pabau Practitioner #${envelope.providerEntityId}`,
               },
               presentFields,
             }),
@@ -184,7 +202,8 @@ export function createPabauScaffoldConnector(): ConnectorDefinition {
               canonicalType: 'location',
               attributes: {
                 displayLabel:
-                  readString(payload, 'label') ?? `Pabau Location #${envelope.providerEntityId}`,
+                  readString(payload, 'label') ??
+                  `Pabau Location #${envelope.providerEntityId}`,
               },
               presentFields,
             }),
@@ -195,15 +214,22 @@ export function createPabauScaffoldConnector(): ConnectorDefinition {
               canonicalType: 'product_or_service',
               attributes: {
                 displayLabel:
-                  readString(payload, 'label') ?? `Pabau Service #${envelope.providerEntityId}`,
+                  readString(payload, 'label') ??
+                  `Pabau Service #${envelope.providerEntityId}`,
               },
               presentFields,
             }),
           ]
         case 'appointment': {
           const customer = ref('patient', readString(payload, 'patient_id'))
-          const staff = ref('practitioner', readString(payload, 'practitioner_id'))
-          const location = ref('location', readString(payload, 'location_id'))
+          const staff = ref(
+            'practitioner',
+            readString(payload, 'practitioner_id'),
+          )
+          const location = ref(
+            'location',
+            readString(payload, 'location_id'),
+          )
           const product = ref('service', readString(payload, 'service_id'))
           return [
             buildEnvelope(envelope, {
