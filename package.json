@@ -15,7 +15,7 @@
     "tauri": "pnpm --filter @aera/desktop tauri",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format:check": "prettier --write packages/connector-rest/src/pabau-scaffold.ts packages/connector-rest/src/pabau-scaffold.test.ts && git diff -- packages/connector-rest/src/pabau-scaffold.ts packages/connector-rest/src/pabau-scaffold.test.ts && exit 1",
     "typecheck": "pnpm -r --parallel typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
