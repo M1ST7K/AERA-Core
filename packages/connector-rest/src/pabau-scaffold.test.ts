@@ -69,9 +69,7 @@ describe('Pabau fail-closed healthcare scaffold', () => {
     await expect(connector.startInitialSync(ctx)).rejects.toMatchObject({
       code: 'VALIDATION_FAILED',
     })
-    await expect(
-      connector.runIncrementalSync(ctx, 'cursor'),
-    ).rejects.toMatchObject({
+    await expect(connector.runIncrementalSync(ctx, 'cursor')).rejects.toMatchObject({
       code: 'VALIDATION_FAILED',
     })
   })
