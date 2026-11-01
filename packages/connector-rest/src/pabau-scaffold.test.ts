@@ -1,4 +1,8 @@
-import { createRawEnvelope, type ConnectorContext, type RawConnectorEvent } from '@aera/connector-sdk'
+import {
+  createRawEnvelope,
+  type ConnectorContext,
+  type RawConnectorEvent,
+} from '@aera/connector-sdk'
 import { describe, expect, it } from 'vitest'
 import {
   PABAU_SCAFFOLD_CAPABILITIES,
@@ -44,13 +48,20 @@ describe('Pabau fail-closed healthcare scaffold', () => {
       historicalSync: false,
       incrementalSync: false,
       webhooks: false,
-      writeBack: { createTask: false, updateEntity: false, createSegment: false },
+      writeBack: {
+        createTask: false,
+        updateEntity: false,
+        createSegment: false,
+      },
     })
   })
 
   it('reserves a server-side API key but fails closed without the current production wire contract', async () => {
     const connector = createPabauScaffoldConnector()
-    expect(connector.authStrategy).toEqual({ kind: 'static_token', fields: ['apiKey'] })
+    expect(connector.authStrategy).toEqual({
+      kind: 'static_token',
+      fields: ['apiKey'],
+    })
     await expect(connector.testConnection(ctx)).resolves.toMatchObject({
       ok: false,
       code: 'VALIDATION_FAILED',
@@ -58,7 +69,9 @@ describe('Pabau fail-closed healthcare scaffold', () => {
     await expect(connector.startInitialSync(ctx)).rejects.toMatchObject({
       code: 'VALIDATION_FAILED',
     })
-    await expect(connector.runIncrementalSync(ctx, 'cursor')).rejects.toMatchObject({
+    await expect(
+      connector.runIncrementalSync(ctx, 'cursor'),
+    ).rejects.toMatchObject({
       code: 'VALIDATION_FAILED',
     })
   })
@@ -85,7 +98,7 @@ describe('Pabau fail-closed healthcare scaffold', () => {
       prescription: 'private rx',
       labResult: 'private lab',
       document: 'private document',
-    } as never)
+    })
 
     expect(event.payload).toEqual({
       source_event_id: 'appointment-1',
@@ -107,7 +120,10 @@ describe('Pabau fail-closed healthcare scaffold', () => {
       id: 'patient-1',
       updatedAt: '2026-10-31T08:00:00Z',
     })
-    const [customer] = await connector.normalize({ envelope: envelope(patient), payload: patient.payload })
+    const [customer] = await connector.normalize({
+      envelope: envelope(patient),
+      payload: patient.payload,
+    })
     expect(customer).toMatchObject({
       canonicalType: 'customer',
       attributes: { displayLabel: 'Pabau Patient #patient-1' },
@@ -131,10 +147,22 @@ describe('Pabau fail-closed healthcare scaffold', () => {
       canonicalType: 'booking',
       nativeStatus: 'provider-native-status',
       relations: {
-        customer: { providerEntityType: 'patient', providerEntityId: 'patient-1' },
-        staff: { providerEntityType: 'practitioner', providerEntityId: 'practitioner-1' },
-        location: { providerEntityType: 'location', providerEntityId: 'location-1' },
-        product: { providerEntityType: 'service', providerEntityId: 'service-1' },
+        customer: {
+          providerEntityType: 'patient',
+          providerEntityId: 'patient-1',
+        },
+        staff: {
+          providerEntityType: 'practitioner',
+          providerEntityId: 'practitioner-1',
+        },
+        location: {
+          providerEntityType: 'location',
+          providerEntityId: 'location-1',
+        },
+        product: {
+          providerEntityType: 'service',
+          providerEntityId: 'service-1',
+        },
       },
     })
   })
