@@ -94,6 +94,7 @@ const SECURITY_ADMIN_AUDIT_ACTIONS: ReadonlySet<AuditAction> = new Set([
   'authority_changed',
   'role_changed',
   'workspace_changed',
+  'platform_permission_set_changed',
   'platform_sso_changed',
   'platform_assertion_verified',
   'access_team_changed',
@@ -554,7 +555,9 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       repo.listLinkRules(),
       repo.listDataQualityIssues(),
     ])
-    const recent = [...jobs].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 10)
+    const recent = [...jobs]
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
+      .slice(0, 10)
     return c.json<ConnectionOperationsDetailDto>({
       connection: connectionDto(connection, records, now(), latestJobs(jobs).get(connection.id)),
       source: sourceDescription(connection),
@@ -590,8 +593,8 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const { repo } = await access(c, 'integrations.read')
     const connection = await restConnection(repo, c.req.param('connectionId'))
     const { limit, offset } = parsePageWindow(c.req.query('limit'), c.req.query('offset'))
-    const jobs = [...(await repo.listSyncJobs(connection.id))].sort((a, b) =>
-      b.startedAt.localeCompare(a.startedAt),
+    const jobs = [...(await repo.listSyncJobs(connection.id))].sort(
+      (a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id),
     )
     return c.json({
       items: jobs.slice(offset, offset + limit).map(syncJobDto),
