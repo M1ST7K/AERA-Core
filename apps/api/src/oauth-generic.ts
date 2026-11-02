@@ -74,6 +74,31 @@ export function oauthAuthorizeScope(
   return rendered
 }
 
+/**
+ * Effective granted OAuth scopes. RFC 6749 allows the token response to omit `scope` when it is
+ * identical to the request; when it is present, the provider response is authoritative.
+ */
+export function oauthGrantedScopes(body: unknown, requestedScope?: string): string[] {
+  const record =
+    body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Readonly<Record<string, unknown>>)
+      : {}
+  const provided = record['scope']
+  if (provided !== undefined && typeof provided !== 'string')
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth token response scope is invalid')
+  const raw = provided ?? requestedScope
+  if (raw === undefined) return []
+  if (!raw.trim() || raw.length > MAX_SCOPE || UNSAFE_CONTEXT.test(raw))
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth token response scope is invalid')
+  const scopes = raw.trim().split(/\s+/)
+  if (
+    scopes.length > 100 ||
+    scopes.some((scope) => scope.length > 512 || UNSAFE_CONTEXT.test(scope))
+  )
+    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth token response scope is invalid')
+  return [...new Set(scopes)]
+}
+
 /** Callback field carrying the authorization code (`code` for ordinary OAuth providers). */
 export function oauthCallbackCodeParam(oauth: OAuthPresetConfig | undefined): string {
   return oauth?.callback?.codeParam ?? 'code'
