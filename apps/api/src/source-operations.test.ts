@@ -11,7 +11,7 @@ const connection = {
   id: 'conn_1',
   workspaceId: 'ws_1',
   health: { status: 'connected' },
-} as Connection
+} as unknown as Connection
 
 function job(id: string, startedAt: string, state: SyncJob['state'] = 'succeeded'): SyncJob {
   return {
