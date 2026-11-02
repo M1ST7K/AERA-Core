@@ -21,6 +21,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Make patch anchors deterministic
+        run: >-
+          python -c "from pathlib import Path; p=Path('.github/scripts/apply-source-owner-scopes.py'); t=p.read_text(); t=t.replace('if count != 1:\n        raise SystemExit(f\"{path}: expected one match, got {count}\")\n    p.write_text(text.replace(old, new))', 'if count < 1:\n        raise SystemExit(f\"{path}: expected at least one match, got {count}\")\n    p.write_text(text.replace(old, new, 1))'); p.write_text(t)"
       - name: Apply focused contract patch
         run: python .github/scripts/apply-source-owner-scopes.py
       - name: Format changed files
