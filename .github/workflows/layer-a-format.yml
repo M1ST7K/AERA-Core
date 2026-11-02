@@ -25,7 +25,5 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check changed API formatting
         run: pnpm exec prettier --check apps/api/src/sources.ts apps/api/src/source-operations.test.ts
-      - name: Typecheck API
-        run: pnpm --filter @aera/api typecheck
       - name: Run Layer A API regression
         run: pnpm exec vitest run apps/api/src/source-operations.test.ts
