@@ -5,11 +5,7 @@ import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import type { Env } from './http'
-import {
-  isSecurityAdminAuditAction,
-  parsePageWindow,
-  registerSourceRoutes,
-} from './sources'
+import { isSecurityAdminAuditAction, parsePageWindow, registerSourceRoutes } from './sources'
 
 const connection = {
   id: 'conn_1',
