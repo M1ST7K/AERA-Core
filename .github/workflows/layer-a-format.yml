@@ -1,18 +1,19 @@
-name: Layer A branch formatter
+name: Layer A targeted API validation
 
 on:
   push:
     branches:
       - feat/layer-a-ops-audit-20261102
     paths:
+      - apps/api/src/sources.ts
       - apps/api/src/source-operations.test.ts
       - .github/workflows/layer-a-format.yml
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  format-layer-a-test:
+  validate-layer-a-api:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -22,14 +23,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec prettier --write apps/api/src/source-operations.test.ts
-      - name: Commit formatter output
-        run: |
-          if git diff --quiet -- apps/api/src/source-operations.test.ts; then
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add apps/api/src/source-operations.test.ts
-          git commit -m "style(api): apply repository prettier to Layer A test"
-          git push
+      - name: Check changed API formatting
+        run: pnpm exec prettier --check apps/api/src/sources.ts apps/api/src/source-operations.test.ts
+      - name: Typecheck API
+        run: pnpm --filter @aera/api typecheck
+      - name: Run Layer A API regression
+        run: pnpm exec vitest run apps/api/src/source-operations.test.ts
