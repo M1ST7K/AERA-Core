@@ -64,6 +64,7 @@ import { HttpError, jsonObject, type Env } from './http'
 import {
   buildAuthorizationCodeRequest,
   oauthAuthorizeScope,
+  oauthGrantedScopes,
   oauthCallbackCodeParam,
   oauthCallbackValues,
   oauthTokenEndpoint,
@@ -152,6 +153,8 @@ export type OAuthState = {
   vals?: Record<string, string>
   /** Existing connection this consent reconnects instead of creating a source. */
   c?: string
+  /** Exact non-secret consent scope requested on the provider authorization page. */
+  scope?: string
   n: string
   /** Expiry, unix milliseconds. */
   exp: number
@@ -198,6 +201,11 @@ export function verifyOAuthState(token: string, secret: string, now: Date): OAut
     !Number.isSafeInteger(state.exp) ||
     (state.pkce !== undefined && state.pkce !== true) ||
     (state.c !== undefined && typeof state.c !== 'string') ||
+    (state.scope !== undefined &&
+      (typeof state.scope !== 'string' ||
+        !state.scope.trim() ||
+        state.scope.length > 2_048 ||
+        /[\u0000-\u001f\u007f]/.test(state.scope))) ||
     (state.vals !== undefined &&
       (typeof state.vals !== 'object' ||
         state.vals === null ||
@@ -235,6 +243,7 @@ type PendingGoogleAnalyticsSelection = {
   reconnectId?: string
   values: Record<string, string>
   credentials: Record<string, string>
+  grantedScopes: string[]
   properties: GoogleAnalyticsPropertyDto[]
   expiresAt: number
   reservedBy?: string
@@ -579,6 +588,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         ...(portal ? { portal } : {}),
         ...(vals && Object.keys(vals).length ? { vals } : {}),
         ...(reconnectId !== undefined ? { c: reconnectId } : {}),
+        ...(authorizeScope ? { scope: authorizeScope } : {}),
         n: nonce,
         exp: deps.now().getTime() + OAUTH_STATE_TTL_MS,
         ...(spec.pkce ? { pkce: true as const } : {}),
@@ -634,6 +644,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             code,
             preset.oauth,
             {},
+            state.scope,
             state.pkce ? oauthPkceVerifier(stateToken, deps.oauth!.stateSecret) : undefined,
           )
           await consumeState(stateRepo, state, deps.now())
@@ -683,6 +694,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             ...(state.c !== undefined ? { reconnectId: state.c } : {}),
             values: { ...(state.vals ?? {}), ...exchange.values },
             credentials: oauthCredentials(exchange.tokens),
+            grantedScopes: exchange.grantedScopes,
             properties,
           },
           deps.now(),
@@ -726,6 +738,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             grant.credentials,
             { ...grant.values, propertyId },
             userId,
+            {},
+            grant.grantedScopes,
           )
         : await activateGenericPreset(
             repo,
@@ -738,6 +752,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             {
               displayName: googleAnalyticsDisplayName(property),
               connectionId: `conn_ga4_${selectionId}`,
+              grantedScopes: grant.grantedScopes,
             },
           )
       if (!googleSelections.commit(selectionId, userId)) throw invalidSelection()
@@ -868,8 +883,14 @@ async function exchangeGenericTokens(
   code: string,
   oauth?: OAuthPresetConfig,
   context: Readonly<Record<string, string>> = {},
+  requestedScope?: string,
   pkceVerifier?: string,
-): Promise<{ tokens: OAuthTokens; values: Record<string, string>; tokenUrl: string }> {
+): Promise<{
+  tokens: OAuthTokens
+  values: Record<string, string>
+  tokenUrl: string
+  grantedScopes: string[]
+}> {
   let tokenUrl: string
   try {
     tokenUrl = oauthTokenEndpoint(client, oauth, context)
@@ -899,6 +920,7 @@ async function exchangeGenericTokens(
       timeoutMs: 15_000,
     })
     if (response.status !== 200) throw exchangeFailed()
+    const grantedScopes = oauthGrantedScopes(response.body, requestedScope)
     let tokens = oauthTokensFromPresetResponse(oauth, response.body, deps.now())
     const upgrade = oauth?.tokenUpgrade
     if (upgrade) {
@@ -921,6 +943,7 @@ async function exchangeGenericTokens(
       tokens,
       values: oauthTokenResponseValues(oauth, response.body),
       tokenUrl,
+      grantedScopes,
     }
   } catch (error) {
     if (error instanceof HttpError || error instanceof RestHttpError || isConnectorError(error))
@@ -932,6 +955,7 @@ async function exchangeGenericTokens(
 type GenericActivationOptions = {
   displayName?: string
   connectionId?: string
+  grantedScopes?: readonly string[]
 }
 
 async function activateGenericPreset(
@@ -953,6 +977,7 @@ async function activateGenericPreset(
     links: [],
     actorId,
     category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
+    ...(options.grantedScopes ? { grantedScopes: options.grantedScopes } : {}),
     ...(options.connectionId ? { connectionId: options.connectionId } : {}),
   })
 }
@@ -970,6 +995,7 @@ async function reconnectGenericPreset(
   values: Record<string, string>,
   actorId: string,
   context: Record<string, string> = {},
+  grantedScopes?: readonly string[],
 ): Promise<ActivatedSourceDto> {
   const { connection, config } = await reconnectTarget(repo, connectionId)
   const { draft } = await probeGenericPreset(deps, provider, credentials, values, context)
@@ -981,6 +1007,7 @@ async function reconnectGenericPreset(
     config,
     credentials,
     actorId,
+    grantedScopes,
   )
   return { connection: result.connection, jobId: result.jobId, jobState: result.jobState }
 }
@@ -1059,6 +1086,7 @@ async function completeGeneric(
     code,
     preset.oauth,
     callbackValues,
+    state.scope,
     pkceVerifier,
   )
   const credentials = {
@@ -1076,8 +1104,11 @@ async function completeGeneric(
         state.vals ?? {},
         actorId,
         context,
+        exchange.grantedScopes,
       )
-    : activateGenericPreset(repo, deps, provider, credentials, state.vals ?? {}, actorId, context)
+    : activateGenericPreset(repo, deps, provider, credentials, state.vals ?? {}, actorId, context, {
+        grantedScopes: exchange.grantedScopes,
+      })
 }
 
 function bitrixAuthorizeUrl(portal: string, clientId: string, state: string): string {
@@ -1142,6 +1173,7 @@ async function completeBitrix(
   url.searchParams.set('client_secret', client.clientSecret)
   url.searchParams.set('code', code)
   let tokens: OAuthTokens
+  let grantedScopes: string[] = []
   try {
     const response = await (deps.restTransport ?? safeGetJson)({
       url,
@@ -1152,6 +1184,7 @@ async function completeBitrix(
     const reported = (response.body as { domain?: unknown } | null)?.domain
     if (response.status !== 200 || (typeof reported === 'string' && reported !== portal))
       throw exchangeFailed()
+    grantedScopes = oauthGrantedScopes(response.body)
     tokens = tokensFromResponse(response.body, deps.now())
   } catch (error) {
     if (error instanceof HttpError || error instanceof RestHttpError || isConnectorError(error))
@@ -1191,5 +1224,6 @@ async function completeBitrix(
     links: [],
     actorId,
     category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
+    grantedScopes,
   })
 }

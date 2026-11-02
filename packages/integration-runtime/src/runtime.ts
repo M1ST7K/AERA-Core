@@ -96,6 +96,8 @@ export class IntegrationRuntime {
       actorId: string
       id?: string
       config?: Record<string, unknown>
+      /** Safe non-secret metadata persisted with the immutable creation audit event. */
+      auditDetails?: Record<string, string | number | boolean | null>
       /** Mapping version 1, committed atomically with the connection. */
       mapping?: Pick<MappingProfile, 'statusMaps' | 'requiredFields'> &
         Partial<Pick<MappingProfile, 'fieldMaps'>>
@@ -145,6 +147,7 @@ export class IntegrationRuntime {
         targetId: connection.id,
         at,
         details: {
+          ...(input.auditDetails ?? {}),
           providerKey: connection.providerKey,
           kind,
           mappingVersion: input.mapping ? 1 : null,

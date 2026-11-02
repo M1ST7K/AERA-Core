@@ -80,6 +80,8 @@ export type SourceRouteDeps = {
 type PageWindow = { limit: number; offset: number }
 
 type ConnectionOperationsDetailDto = ConnectionDetailDto & {
+  owner: { id: string } | null
+  grantedScopes: string[]
   freshnessTargetSeconds: number
   jobsTotal: number
 }
@@ -121,6 +123,15 @@ export function parsePageWindow(limitRaw?: string, offsetRaw?: string): PageWind
 
 export function isSecurityAdminAuditAction(action: AuditAction): boolean {
   return SECURITY_ADMIN_AUDIT_ACTIONS.has(action)
+}
+
+function grantedScopeAuditDetails(scopes: readonly string[] | undefined) {
+  return scopes === undefined ? {} : { grantedScopes: scopes.join(' ') }
+}
+
+function grantedScopesFromAudit(value: unknown): string[] {
+  if (typeof value !== 'string' || value.length > 2_048) return []
+  return [...new Set(value.trim().split(/\s+/).filter(Boolean))].slice(0, 100)
 }
 
 function draftError(error: unknown): never {
@@ -215,6 +226,7 @@ export async function replaceSourceCredentials(
   config: RestConfig,
   credentials: Record<string, string>,
   actorId: string,
+  grantedScopes?: readonly string[],
 ): Promise<ActivatedSourceDto> {
   // A running job already holds the old grant: it would fail after this reports success, and an
   // OAuth refresh from it could write the old tokens back over the new ones.
@@ -248,7 +260,7 @@ export async function replaceSourceCredentials(
     targetType: 'connection',
     targetId: connection.id,
     at,
-    details: {},
+    details: grantedScopeAuditDetails(grantedScopes),
   })
   const recovery = await enqueueRecovery(repo, connection, deps)
   return {
@@ -389,6 +401,8 @@ export async function activateRestSource(
     category?: ConnectionCategory
     /** Vault payload written by a server flow (OAuth consent) instead of `secrets`. */
     credentials?: Record<string, string>
+    /** Effective OAuth consent scopes, already normalized server-side; never token material. */
+    grantedScopes?: readonly string[]
     /** Stable server-only identity used by retryable activation flows to resume after persistence. */
     connectionId?: string
   },
@@ -432,6 +446,7 @@ export async function activateRestSource(
         category,
         credentials: input.credentials ?? secretsForVault(input.secrets),
         actorId: input.actorId,
+        auditDetails: grantedScopeAuditDetails(input.grantedScopes),
         ...(input.connectionId ? { id: input.connectionId } : {}),
         config: draft.config as unknown as Record<string, unknown>,
         mapping: {
@@ -547,19 +562,35 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.read')
     const connection = await restConnection(repo, c.req.param('connectionId'))
-    const [records, jobs, mapping, versions, rules, issues] = await Promise.all([
+    const [records, jobs, mapping, versions, rules, issues, audit] = await Promise.all([
       repo.listRecords(),
       repo.listSyncJobs(connection.id),
       repo.getMapping(connection.id),
       repo.listMappingVersions(connection.id),
       repo.listLinkRules(),
       repo.listDataQualityIssues(),
+      repo.listAudit(),
     ])
+    const connectionAudit = audit.filter(
+      (entry) => entry.targetType === 'connection' && entry.targetId === connection.id,
+    )
+    const created = connectionAudit
+      .filter((entry) => entry.action === 'connection_created')
+      .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))[0]
+    const scopeEntry = connectionAudit
+      .filter(
+        (entry) =>
+          (entry.action === 'connection_created' || entry.action === 'credential_changed') &&
+          typeof entry.details['grantedScopes'] === 'string',
+      )
+      .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))[0]
     const recent = [...jobs]
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
       .slice(0, 10)
     return c.json<ConnectionOperationsDetailDto>({
       connection: connectionDto(connection, records, now(), latestJobs(jobs).get(connection.id)),
+      owner: created ? { id: created.actorId } : null,
+      grantedScopes: grantedScopesFromAudit(scopeEntry?.details['grantedScopes']),
       source: sourceDescription(connection),
       mapping: mapping
         ? {
