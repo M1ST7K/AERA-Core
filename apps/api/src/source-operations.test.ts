@@ -109,7 +109,12 @@ describe('Layer A operational read routes', () => {
       limit: number
       offset: number
     }
-    expect(body).toEqual({ items: [expect.objectContaining({ id: 'job_mid' })], total: 3, limit: 1, offset: 1 })
+    expect(body).toEqual({
+      items: [expect.objectContaining({ id: 'job_mid' })],
+      total: 3,
+      limit: 1,
+      offset: 1,
+    })
     expect(permissions).toEqual(['integrations.read'])
   })
 
