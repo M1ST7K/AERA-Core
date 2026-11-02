@@ -21,25 +21,124 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Make patch anchors deterministic
-        run: >-
-          python -c "from pathlib import Path; p=Path('.github/scripts/apply-source-owner-scopes.py'); t=p.read_text(); t=t.replace('if count != 1:\n        raise SystemExit(f\"{path}: expected one match, got {count}\")\n    p.write_text(text.replace(old, new))', 'if count < 1:\n        raise SystemExit(f\"{path}: expected at least one match, got {count}\")\n    p.write_text(text.replace(old, new, 1))'); p.write_text(t)"
-      - name: Apply focused contract patch
-        run: python .github/scripts/apply-source-owner-scopes.py
+      - name: Apply non-OAuth visibility fix and regression
+        shell: python
+        run: |
+          from pathlib import Path
+
+          def replace_once(path: str, old: str, new: str):
+              p = Path(path)
+              text = p.read_text()
+              if old not in text:
+                  raise SystemExit(f'{path}: anchor missing')
+              p.write_text(text.replace(old, new, 1))
+
+          replace_once(
+              'apps/api/src/sources.ts',
+              """    const scopeEntry = connectionAudit
+      .filter(
+        (entry) =>
+          (entry.action === 'connection_created' || entry.action === 'credential_changed') &&
+          typeof entry.details['grantedScopes'] === 'string',
+      )
+      .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))[0]
+    const recent = [...jobs]
+""",
+              """    const scopeEntry = connectionAudit
+      .filter(
+        (entry) =>
+          (entry.action === 'connection_created' || entry.action === 'credential_changed') &&
+          typeof entry.details['grantedScopes'] === 'string',
+      )
+      .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))[0]
+    const source = sourceDescription(connection)
+    const recent = [...jobs]
+""",
+          )
+          replace_once(
+              'apps/api/src/sources.ts',
+              """      owner: created ? { id: created.actorId } : null,
+      grantedScopes: grantedScopesFromAudit(scopeEntry?.details['grantedScopes']),
+      source: sourceDescription(connection),
+""",
+              """      owner: created ? { id: created.actorId } : null,
+      grantedScopes:
+        source?.authKind === 'oauth2'
+          ? grantedScopesFromAudit(scopeEntry?.details['grantedScopes'])
+          : [],
+      source,
+""",
+          )
+
+          replace_once(
+              'apps/api/src/source-owner-scopes.test.ts',
+              """  health: { status: 'healthy', errorCount: 0 },
+  createdAt: '2026-11-01T09:00:00.000Z',
+}
+""",
+              """  health: { status: 'healthy', errorCount: 0 },
+  createdAt: '2026-11-01T09:00:00.000Z',
+  config: {
+    baseUrl: 'https://api.example.com',
+    auth: { kind: 'oauth2' },
+    resources: [],
+  },
+}
+""",
+          )
+          replace_once(
+              'apps/api/src/source-owner-scopes.test.ts',
+              """function detailApp(entries: AuditEntry[]) {
+  const permissions: WorkspacePermission[] = []
+  const repo = {
+    getConnection: async () => connection,
+""",
+              """function detailApp(entries: AuditEntry[], currentConnection: Connection = connection) {
+  const permissions: WorkspacePermission[] = []
+  const repo = {
+    getConnection: async () => currentConnection,
+""",
+          )
+          marker = """    expect(permissions).toEqual(['integrations.read'])
+  })
+})
+"""
+          addition = """    expect(permissions).toEqual(['integrations.read'])
+  })
+
+  it('does not surface historical OAuth scopes when the current source auth is non-OAuth', async () => {
+    const nonOAuth: Connection = {
+      ...connection,
+      config: {
+        baseUrl: 'https://api.example.com',
+        auth: { kind: 'bearer' },
+        resources: [],
+      },
+    }
+    const { app } = detailApp(
+      [
+        audit('created', 'user_creator', 'connection_created', '2026-11-01T09:00:00.000Z', {
+          grantedScopes: 'crm.read crm.write',
+        }),
+      ],
+      nonOAuth,
+    )
+    const response = await app.request('/workspaces/ws_1/connections/conn_1')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { grantedScopes: string[] }
+    expect(body.grantedScopes).toEqual([])
+  })
+})
+"""
+          replace_once('apps/api/src/source-owner-scopes.test.ts', marker, addition)
       - name: Format changed files
-        run: >-
-          pnpm exec prettier --write
-          packages/integration-runtime/src/runtime.ts
-          apps/api/src/oauth-generic.ts
-          apps/api/src/oauth.ts
-          apps/api/src/sources.ts
-          apps/api/src/source-owner-scopes.test.ts
+        run: pnpm exec prettier --write apps/api/src/sources.ts apps/api/src/source-owner-scopes.test.ts
       - name: Focused regression
         run: pnpm exec vitest run apps/api/src/source-owner-scopes.test.ts apps/api/src/oauth-generic.test.ts
-      - name: Commit product patch
+      - name: Commit product fix
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add packages/integration-runtime/src/runtime.ts apps/api/src/oauth-generic.ts apps/api/src/oauth.ts apps/api/src/sources.ts apps/api/src/source-owner-scopes.test.ts
-          git commit -m "feat(api): expose source owner and granted OAuth scopes"
+          git add apps/api/src/sources.ts apps/api/src/source-owner-scopes.test.ts
+          git commit -m "fix(api): hide stale scopes from non-oauth sources"
           git push
