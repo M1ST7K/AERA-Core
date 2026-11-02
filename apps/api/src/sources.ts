@@ -584,14 +584,18 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
           typeof entry.details['grantedScopes'] === 'string',
       )
       .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))[0]
+    const source = sourceDescription(connection)
     const recent = [...jobs]
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
       .slice(0, 10)
     return c.json<ConnectionOperationsDetailDto>({
       connection: connectionDto(connection, records, now(), latestJobs(jobs).get(connection.id)),
       owner: created ? { id: created.actorId } : null,
-      grantedScopes: grantedScopesFromAudit(scopeEntry?.details['grantedScopes']),
-      source: sourceDescription(connection),
+      grantedScopes:
+        source?.authKind === 'oauth2'
+          ? grantedScopesFromAudit(scopeEntry?.details['grantedScopes'])
+          : [],
+      source,
       mapping: mapping
         ? {
             version: mapping.version,

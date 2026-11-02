@@ -26,6 +26,11 @@ const connection: Connection = {
   capabilities: NO_CAPABILITIES,
   health: { status: 'healthy', errorCount: 0 },
   createdAt: '2026-11-01T09:00:00.000Z',
+  config: {
+    baseUrl: 'https://api.example.com',
+    auth: { kind: 'oauth2' },
+    resources: [],
+  },
 }
 
 const audit = (
@@ -46,10 +51,10 @@ const audit = (
   details,
 })
 
-function detailApp(entries: AuditEntry[]) {
+function detailApp(entries: AuditEntry[], currentConnection: Connection = connection) {
   const permissions: WorkspacePermission[] = []
   const repo = {
-    getConnection: async () => connection,
+    getConnection: async () => currentConnection,
     listRecords: async () => [],
     listSyncJobs: async () => [],
     getMapping: async () => null,
@@ -108,5 +113,28 @@ describe('source owner and OAuth granted scopes', () => {
     expect(body['grantedScopes']).toEqual(['crm.read'])
     expect(JSON.stringify(body)).not.toContain('must-not-leak')
     expect(permissions).toEqual(['integrations.read'])
+  })
+
+  it('does not surface historical OAuth scopes when the current source auth is non-OAuth', async () => {
+    const nonOAuth: Connection = {
+      ...connection,
+      config: {
+        baseUrl: 'https://api.example.com',
+        auth: { kind: 'bearer' },
+        resources: [],
+      },
+    }
+    const { app } = detailApp(
+      [
+        audit('created', 'user_creator', 'connection_created', '2026-11-01T09:00:00.000Z', {
+          grantedScopes: 'crm.read crm.write',
+        }),
+      ],
+      nonOAuth,
+    )
+    const response = await app.request('/workspaces/ws_1/connections/conn_1')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { grantedScopes: string[] }
+    expect(body.grantedScopes).toEqual([])
   })
 })
