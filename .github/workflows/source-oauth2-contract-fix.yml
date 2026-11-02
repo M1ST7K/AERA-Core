@@ -1,0 +1,58 @@
+name: Validate oauth2 source auth contract fix
+
+on:
+  push:
+    branches:
+      - fix/source-oauth2-auth-kind-contract-20261102
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Apply focused contract fix
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          contracts = Path('packages/contracts/src/index.ts')
+          text = contracts.read_text()
+          old = "  | 'token_exchange'\n"
+          new = "  | 'token_exchange'\n  | 'oauth2'\n"
+          if text.count(old) != 1:
+              raise SystemExit(f'contracts anchor count={text.count(old)}')
+          contracts.write_text(text.replace(old, new, 1))
+
+          test = Path('apps/api/src/source-owner-scopes.test.ts')
+          text = test.read_text()
+          old = "    expect(body['grantedScopes']).toEqual(['crm.read'])\n"
+          new = "    expect(body['grantedScopes']).toEqual(['crm.read'])\n    expect((body['source'] as { authKind?: string } | undefined)?.authKind).toBe('oauth2')\n"
+          if text.count(old) != 1:
+              raise SystemExit(f'test anchor count={text.count(old)}')
+          test.write_text(text.replace(old, new, 1))
+          PY
+      - name: Format changed files
+        run: pnpm exec prettier --write packages/contracts/src/index.ts apps/api/src/source-owner-scopes.test.ts
+      - name: Contracts typecheck
+        run: pnpm --filter @aera/contracts typecheck
+      - name: Focused API regression
+        run: pnpm exec vitest run apps/api/src/source-owner-scopes.test.ts
+      - name: Commit product fix
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packages/contracts/src/index.ts apps/api/src/source-owner-scopes.test.ts
+          git commit -m "fix(contracts): include oauth2 source auth kind"
+          git push
