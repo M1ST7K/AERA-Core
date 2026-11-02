@@ -111,6 +111,7 @@ describe('source owner and OAuth granted scopes', () => {
     const body = (await response.json()) as Record<string, unknown>
     expect(body['owner']).toEqual({ id: 'user_creator' })
     expect(body['grantedScopes']).toEqual(['crm.read'])
+    expect((body['source'] as { authKind?: string } | undefined)?.authKind).toBe('oauth2')
     expect(JSON.stringify(body)).not.toContain('must-not-leak')
     expect(permissions).toEqual(['integrations.read'])
   })

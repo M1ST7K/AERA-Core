@@ -282,6 +282,7 @@ export type RestAuthKindDto =
   | 'path_secret'
   | 'body_template'
   | 'token_exchange'
+  | 'oauth2'
 
 /** Sent to the API only; never returned and never stored on the desktop. */
 export type RestSecretsDto = {
