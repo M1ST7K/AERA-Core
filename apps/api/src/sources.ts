@@ -46,6 +46,7 @@ import {
   connectionKindFor,
   EntitlementError,
   isOutcomeBearing,
+  type AuditAction,
   type CanonicalRecord,
   type Connection,
   type ConnectionCategory,
@@ -55,6 +56,7 @@ import {
 } from '@aera/domain'
 import { enqueueSyncJob, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
+import { STALE_AFTER_SECONDS } from '@aera/metrics'
 import type { Context, Hono } from 'hono'
 import { HttpError, jsonObject, type Env } from './http'
 import { connectionDto, issueDto, latestJobs, sourceDescription, syncJobDto } from './present'
@@ -73,6 +75,51 @@ export type SourceRouteDeps = {
   restTransport?: RestTransport
   /** Server-configured OAuth applications that `oauth2` sources refresh through. */
   oauthClients?: OAuthClients
+}
+
+type PageWindow = { limit: number; offset: number }
+
+type ConnectionOperationsDetailDto = ConnectionDetailDto & {
+  freshnessTargetSeconds: number
+  jobsTotal: number
+}
+
+const SECURITY_ADMIN_AUDIT_ACTIONS: ReadonlySet<AuditAction> = new Set([
+  'login',
+  'logout',
+  'connection_created',
+  'connection_config_changed',
+  'connection_removed',
+  'credential_changed',
+  'authority_changed',
+  'role_changed',
+  'workspace_changed',
+  'platform_sso_changed',
+  'platform_assertion_verified',
+  'access_team_changed',
+  'permission_set_changed',
+  'access_assignment_changed',
+  'api_key.created',
+  'api_key.revoked',
+  'api_key.mcp_call',
+])
+
+export function parsePageWindow(limitRaw?: string, offsetRaw?: string): PageWindow {
+  const limit = limitRaw === undefined ? 50 : Number(limitRaw)
+  const offset = offsetRaw === undefined ? 0 : Number(offsetRaw)
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+      limit: 'OUT_OF_RANGE',
+    })
+  if (!Number.isInteger(offset) || offset < 0)
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+      offset: 'OUT_OF_RANGE',
+    })
+  return { limit, offset }
+}
+
+export function isSecurityAdminAuditAction(action: AuditAction): boolean {
+  return SECURITY_ADMIN_AUDIT_ACTIONS.has(action)
 }
 
 function draftError(error: unknown): never {
@@ -508,7 +555,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       repo.listDataQualityIssues(),
     ])
     const recent = [...jobs].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 10)
-    return c.json<ConnectionDetailDto>({
+    return c.json<ConnectionOperationsDetailDto>({
       connection: connectionDto(connection, records, now(), latestJobs(jobs).get(connection.id)),
       source: sourceDescription(connection),
       mapping: mapping
@@ -526,6 +573,8 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         createdBy: v.createdBy,
       })),
       jobs: recent.map(syncJobDto),
+      jobsTotal: jobs.length,
+      freshnessTargetSeconds: STALE_AFTER_SECONDS,
       linkRules: rules
         .filter((r) => r.fromConnectionId === connection.id)
         .map((r) => ({
@@ -534,6 +583,42 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
           toProviderEntityType: r.toProviderEntityType,
         })),
       issues: issues.filter((i) => i.connectionId === connection.id).map(issueDto),
+    })
+  })
+
+  app.get('/workspaces/:workspaceId/connections/:connectionId/jobs', async (c) => {
+    const { repo } = await access(c, 'integrations.read')
+    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const { limit, offset } = parsePageWindow(c.req.query('limit'), c.req.query('offset'))
+    const jobs = [...(await repo.listSyncJobs(connection.id))].sort((a, b) =>
+      b.startedAt.localeCompare(a.startedAt),
+    )
+    return c.json({
+      items: jobs.slice(offset, offset + limit).map(syncJobDto),
+      total: jobs.length,
+      limit,
+      offset,
+    })
+  })
+
+  app.get('/workspaces/:workspaceId/audit', async (c) => {
+    const { repo } = await access(c, 'workspace.update')
+    const { limit, offset } = parsePageWindow(c.req.query('limit'), c.req.query('offset'))
+    const entries = (await repo.listAudit())
+      .filter((entry) => isSecurityAdminAuditAction(entry.action))
+      .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+    return c.json({
+      items: entries.slice(offset, offset + limit).map((entry) => ({
+        id: entry.id,
+        actorId: entry.actorId,
+        action: entry.action,
+        targetType: entry.targetType,
+        targetId: entry.targetId,
+        at: entry.at,
+      })),
+      total: entries.length,
+      limit,
+      offset,
     })
   })
 
