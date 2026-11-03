@@ -74,6 +74,36 @@ describe('registration trial grant', () => {
     expect(new Date(frozen!.trialEndsAt).toISOString()).toBe(grant.endsAt)
   })
 
+  it('keeps original immutable trial evidence when subscription switches to paid', async () => {
+    await db.insert(users).values({
+      id: 'usr_trial_paid',
+      email: 'trial-paid@example.com',
+      displayName: 'Converted Trial Owner',
+      createdAt: startedAt,
+    })
+    await insertRegistrationTrialGrant(db as unknown as AeraDatabase, {
+      userId: 'usr_trial_paid',
+      displayName: 'Converted Trial Owner',
+      startedAt,
+      workspaceId: 'ws_trial_paid',
+    })
+    await db
+      .update(subscriptions)
+      .set({
+        status: 'ACTIVE',
+        currentPeriodStart: '2026-11-10T12:00:00.000Z',
+        currentPeriodEnd: '2026-12-10T12:00:00.000Z',
+      })
+      .where(eq(subscriptions.workspaceId, 'ws_trial_paid'))
+    const [row] = await db
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.workspaceId, 'ws_trial_paid'))
+    expect(row?.status).toBe('ACTIVE')
+    expect(new Date(row!.trialStart!).toISOString()).toBe(startedAt)
+    expect(new Date(row!.trialEnd!).toISOString()).toBe('2026-11-10T12:00:00.000Z')
+  })
+
   it('does not grant a second trial to the same user', async () => {
     const auth = new DrizzleAuthStore(db as unknown as AeraDatabase)
     await auth.createPasswordUser(
