@@ -935,3 +935,38 @@ export type ServiceTopicCatalogDto = {
 }
 export type UpdateServiceTopicCatalogDto = { topics: ServiceTopicDto[] | null }
 export type TicketTagsOriginDto = 'ai' | 'user'
+
+export type AiUsageKindDto = {
+  kind: 'ask' | 'call_transcription' | 'call_analysis' | 'ticket_classify'
+  count: number
+  subjects: number
+  promptTokens: number | null
+  completionTokens: number | null
+  audioMs: number | null
+  unmeasured: number
+  costMinor: number | null
+}
+
+export type AiUsageSpendDto = {
+  currency: 'RUB'
+  pricesConfigured: boolean
+  totalCostMinor: number | null
+  kinds: AiUsageKindDto[]
+  callAnalysis: { calls: number; averageCostMinor: number | null }
+}
+
+export type AiUsageDto = {
+  workspaceId: string
+  from: string
+  to: string
+  requests: {
+    used: number
+    limit: number
+    remaining: number
+    periodStart: string
+    periodEnd: string
+  } | null
+  warning: 'near' | 'reached' | null
+  spend: AiUsageSpendDto
+  cost: { currency: 'RUB'; pricesConfigured: boolean; day: AiUsageSpendDto; month: AiUsageSpendDto }
+}

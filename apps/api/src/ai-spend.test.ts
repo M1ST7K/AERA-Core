@@ -362,10 +362,16 @@ describe('GET /ai-usage', () => {
     expect(body).toMatchObject({
       requests: { used: 450, limit: 500, remaining: 50 },
       warning: 'near',
-      spend: { callAnalysis: { calls: 1 } },
+      spend: {
+        totalCostMinor: 370,
+        callAnalysis: { calls: 1, averageCostMinor: 370 },
+      },
+      cost: {
+        currency: 'RUB',
+        day: { totalCostMinor: 370, callAnalysis: { averageCostMinor: 370 } },
+        month: { totalCostMinor: 370 },
+      },
     })
-    // The platform's purchase price is not the customer's business.
-    expect(JSON.stringify(body)).not.toMatch(/cost|price/i)
     expect(JSON.stringify(body)).not.toMatch(/gigachat|whisper|cloud\.ru/i)
 
     expect((await app('owner').request('/operator/ai-spend')).status).toBe(404)
@@ -405,6 +411,43 @@ describe('GET /ai-usage', () => {
     const [row] = ((await operator.json()) as { workspaces: Array<{ spend: unknown }> }).workspaces
     // Each call costs 120 + 250 = 370; the window holds one recognised call, B.
     expect(row!.spend).toMatchObject({ callAnalysis: { calls: 1, averageCostMinor: 370 } })
+  })
+
+  it('shows a missing price as unknown, not zero, on the customer route', async () => {
+    const hono = new Hono<Env>()
+    hono.onError((error, c) =>
+      error instanceof HttpError
+        ? c.json({ code: error.code, fields: error.fields ?? null }, error.status)
+        : c.json({ code: 'INTERNAL' }, 500),
+    )
+    registerAiUsageRoutes(hono, {
+      auth: { resolveAccess: async () => ({ userId: 'user_ai' }) } as never,
+      store: {
+        listMemberships: async () => [{ workspaceId: 'ws_ai', role: 'owner', status: 'active' }],
+        listWorkspaceIds: async () => ['ws_ai'],
+        forWorkspace: async () => ({
+          getWorkspace: async () => ({ id: 'ws_ai', name: 'Ромашка', status: 'active' }),
+        }),
+      } as never,
+      spend,
+      prices: aiUnitPricesFromEnv({}),
+      now: () => NOW,
+    })
+    await spend.record({
+      id: 'ask:unknown-price',
+      workspaceId: 'ws_ai',
+      kind: 'ask',
+      subjectId: null,
+      promptTokens: 1000,
+      completionTokens: 100,
+      audioMs: null,
+      at: earlier,
+    })
+    const body = (await (await hono.request('/workspaces/ws_ai/ai-usage?days=7')).json()) as {
+      spend: { totalCostMinor: number | null; pricesConfigured: boolean }
+    }
+    expect(body.spend.pricesConfigured).toBe(false)
+    expect(body.spend.totalCostMinor).toBeNull()
   })
 
   it('is closed to members without the plan permission and checks the window', async () => {

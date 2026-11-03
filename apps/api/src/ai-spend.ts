@@ -60,11 +60,14 @@ export function operatorUserIdsFromEnv(env: Record<string, string | undefined>):
   )
 }
 
-/** The spend summary with every cost removed, for customers. */
-function volumesOnly(summary: AiSpendSummary) {
+/** Plan managers see volumes and the platform's model cost in kopecks (₽), never provider names. */
+function customerSpend(summary: AiSpendSummary) {
   return {
-    kinds: summary.kinds.map(({ costMinor: _cost, ...item }) => item),
-    callAnalysis: { calls: summary.callAnalysis.calls },
+    currency: summary.currency,
+    pricesConfigured: summary.pricesConfigured,
+    totalCostMinor: summary.totalCostMinor,
+    kinds: summary.kinds,
+    callAnalysis: summary.callAnalysis,
   }
 }
 
@@ -76,8 +79,8 @@ function windowOf(raw: string | undefined, to: Date) {
 }
 
 /**
- * GET /workspaces/:id/ai-usage?days=30 for whoever manages the plan: the period's AI requests and
- * warning, plus the model work behind them by kind (volumes only).
+ * GET /workspaces/:id/ai-usage?days=30 for whoever manages the plan: the period's AI requests,
+ * warning, volumes and model cost in kopecks, plus rolling day and 30-day cost windows.
  *
  * GET /operator/ai-spend?days=30 for AERA operators: every workspace's model work and what it
  * cost the platform, including the average cost of one analysed call.
@@ -112,21 +115,34 @@ export function registerAiUsageRoutes(
     const workspace = await (await deps.store.forWorkspace(workspaceId)).getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    const { from, to } = windowOf(c.req.query('days'), now())
+    const to = now()
+    const { from } = windowOf(c.req.query('days'), to)
+    const dayFrom = new Date(to.getTime() - DAY_MS)
+    const monthFrom = new Date(to.getTime() - 30 * DAY_MS)
+    const of = async (start: Date, end: Date) =>
+      customerSpend(
+        summarizeAiSpend(
+          await deps.spend.totals(workspaceId, start, end),
+          deps.prices,
+          await deps.spend.callCohort(workspaceId, start, end),
+        ),
+      )
     const quota = deps.aiRequests ? await deps.aiRequests.getUsage(workspaceId, to) : null
+    const spend = await of(from, to)
+    const [day, month] = await Promise.all([of(dayFrom, to), of(monthFrom, to)])
     return c.json({
       workspaceId,
       from: from.toISOString(),
       to: to.toISOString(),
       requests: quota,
       warning: quota ? aiQuotaWarning(quota) : null,
-      spend: volumesOnly(
-        summarizeAiSpend(
-          await deps.spend.totals(workspaceId, from, to),
-          deps.prices,
-          await deps.spend.callCohort(workspaceId, from, to),
-        ),
-      ),
+      spend,
+      cost: {
+        currency: spend.currency,
+        pricesConfigured: spend.pricesConfigured,
+        day,
+        month,
+      },
     })
   })
 
@@ -219,7 +235,11 @@ export type AiQuotaSignal = {
 
 /** Pure warning projection used by both the cabinet scheduler and tests. */
 export function aiQuotaSignals(meter: AiRequestMeter) {
-  return async (input: { workspace: Workspace; lang: Lang; at: Date }): Promise<AiQuotaSignal[]> => {
+  return async (input: {
+    workspace: Workspace
+    lang: Lang
+    at: Date
+  }): Promise<AiQuotaSignal[]> => {
     const usage = await meter.getUsage(input.workspace.id, input.at)
     const warning = aiQuotaWarning(usage)
     if (!warning) return []
