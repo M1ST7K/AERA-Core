@@ -179,7 +179,9 @@ if (config.mode === 'production') {
       }),
     )
   }
-  if (config.production.email?.provider === 'smtp') {
+  // Verified account email notices work with BOTH configured AERA providers: SMTP and Resend.
+  // The user-controlled channelEmail preference remains disabled by default.
+  if (config.production.email) {
     const users = new DrizzleAuthStore(machineDb.db)
     const mail = createSalesMail(config.production.email)
     noticeAdapters.push(
