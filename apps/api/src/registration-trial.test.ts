@@ -175,6 +175,19 @@ describe('registration 7×24h trial', () => {
       refreshToken = session.body.refreshToken
     }
 
+    clock = new Date('2026-11-08T12:00:00.000Z')
+    await refresh()
+    await runNotificationSweep(
+      { tenantStore: api.runtime.store, center, billing, onboarding },
+      clock,
+    )
+    await runNotificationSweep(
+      { tenantStore: api.runtime.store, center, billing, onboarding },
+      clock,
+    )
+    const twoDaysLeft = await center.store.listNotifications(userId, 20)
+    expect(twoDaysLeft.items.filter((item) => item.dedupKey.includes('TRIAL_ENDING:48h'))).toHaveLength(1)
+
     clock = new Date('2026-11-09T12:00:00.000Z')
     await refresh()
     await runNotificationSweep(
