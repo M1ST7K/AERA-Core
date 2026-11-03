@@ -93,6 +93,8 @@ export function startNoticeChannelRuntime(options: {
   webPush?: NotificationCenter
   now?: () => Date
   intervalMs?: number
+  /** Override startup delay for deterministic tests without affecting production defaults. */
+  initialDelayMs?: number
 }): { stop: () => Promise<void>; runOnce: () => Promise<void> } {
   const now = options.now ?? (() => new Date())
   const startedAt = now()
@@ -293,7 +295,7 @@ export function startNoticeChannelRuntime(options: {
         running = null
       })
   }
-  const first = setTimeout(tick, 5_000)
+  const first = setTimeout(tick, options.initialDelayMs ?? 5_000)
   first.unref()
   const timer = setInterval(tick, options.intervalMs ?? 60_000)
   timer.unref()

@@ -82,6 +82,7 @@ async function testHarness(adapters: NoticeChannelAdapter[]) {
     } as never,
     adapters,
     now: () => clock,
+    initialDelayMs: 60 * 60_000,
   })
   return {
     store,
