@@ -60,12 +60,17 @@ export function maxNoticeChannel(deps: {
  */
 export function telegramTrialNoticeChannel(deps: {
   accounts: {
-    getAccountByUserId(userId: string): Promise<{
-      workspaceId: string
-      telegramUserId: string
-      language: 'ru' | 'en'
-      notificationsEnabled: boolean
-    } | undefined>
+    getAccountByUserId(
+      userId: string,
+    ): Promise<
+      | {
+          workspaceId: string
+          telegramUserId: string
+          language: 'ru' | 'en'
+          notificationsEnabled: boolean
+        }
+      | undefined
+    >
   }
   send: TelegramReportSender
   baseUrl: string

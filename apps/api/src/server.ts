@@ -38,7 +38,12 @@ import {
   registerCallAnalysisRoutes,
   startCallAnalysisScheduler,
 } from './call-analysis'
-import { emailNoticeChannel, emailSend, maxNoticeChannel, telegramTrialNoticeChannel } from './channels'
+import {
+  emailNoticeChannel,
+  emailSend,
+  maxNoticeChannel,
+  telegramTrialNoticeChannel,
+} from './channels'
 import { loadApiConfig } from './config'
 import { configureEffectiveEntitlementAiSpend } from './effective-entitlements'
 import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'

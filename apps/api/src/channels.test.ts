@@ -64,19 +64,35 @@ function center(store: DrizzleNotificationStore) {
 
 async function testHarness(adapters: NoticeChannelAdapter[]) {
   const pg = await createPgliteDb()
-  await pg.db.execute(sql`insert into workspaces (id, name, base_currency, timezone, locale) values ('ws_1', 'W', 'RUB', 'UTC', 'ru-RU')`)
-  await pg.db.execute(sql`insert into users (id, email, display_name, created_at) values ('user_1', 'u@aera.invalid', 'U', ${clock.toISOString()})`)
+  await pg.db.execute(
+    sql`insert into workspaces (id, name, base_currency, timezone, locale) values ('ws_1', 'W', 'RUB', 'UTC', 'ru-RU')`,
+  )
+  await pg.db.execute(
+    sql`insert into users (id, email, display_name, created_at) values ('user_1', 'u@aera.invalid', 'U', ${clock.toISOString()})`,
+  )
   const store = new DrizzleNotificationStore(pg.db as never)
   const c = center(store)
   const members = new Set(['user_1'])
   const runtime = startNoticeChannelRuntime({
     db: pg.db as never,
     store,
-    tenants: { listMemberships: async (userId: string) => members.has(userId) ? [{ workspaceId: 'ws_1', status: 'active' }] : [] } as never,
+    tenants: {
+      listMemberships: async (userId: string) =>
+        members.has(userId) ? [{ workspaceId: 'ws_1', status: 'active' }] : [],
+    } as never,
     adapters,
     now: () => clock,
   })
-  return { store, c, members, runtime, close: async () => { await runtime.stop(); await pg.close() } }
+  return {
+    store,
+    c,
+    members,
+    runtime,
+    close: async () => {
+      await runtime.stop()
+      await pg.close()
+    },
+  }
 }
 
 describe('durable notice fan-out regression', () => {
@@ -93,7 +109,12 @@ describe('durable notice fan-out regression', () => {
       expect(email.sent).toHaveLength(0)
       expect(telegram.sent).toHaveLength(0)
       await h.store.updateSettings('user_1', { channelEmail: true, channelMax: false }, clock.toISOString())
-      await h.c.notify({ ...event, kind: 'trial', title: '7-дневный период истекает', dedupKey: 'trial:notice-1' })
+      await h.c.notify({
+        ...event,
+        kind: 'trial',
+        title: '7-дневный период истекает',
+        dedupKey: 'trial:notice-1',
+      })
       await h.runtime.runOnce()
       await h.runtime.runOnce()
       expect(max.sent).toHaveLength(1)
@@ -105,12 +126,18 @@ describe('durable notice fan-out regression', () => {
         { channel: 'telegram', status: 'sent', providerMessageId: 'tg-1' },
       ])
       expect(await h.store.listDeliveries('unauthorized', [id])).toEqual([])
-    } finally { await h.close() }
+    } finally {
+      await h.close()
+    }
   })
 
   it('retries transient Telegram failure but never blindly resends an unknown outcome', async () => {
     clock = new Date('2026-11-04T12:00:00.000Z')
-    const telegram = fakeChannel('telegram', [retryableDelivery('RATE_LIMITED'), acceptedDelivery('tg-retry'), unknownDelivery('AMBIGUOUS')])
+    const telegram = fakeChannel('telegram', [
+      retryableDelivery('RATE_LIMITED'),
+      acceptedDelivery('tg-retry'),
+      unknownDelivery('AMBIGUOUS'),
+    ])
     const h = await testHarness([telegram])
     try {
       const trial = { ...event, kind: 'trial' as const, dedupKey: 'trial:retry' }
@@ -128,7 +155,9 @@ describe('durable notice fan-out regression', () => {
       clock = new Date('2026-11-04T12:30:00.000Z')
       await h.runtime.runOnce()
       expect(telegram.sent).toHaveLength(3)
-    } finally { await h.close() }
+    } finally {
+      await h.close()
+    }
   })
 
   it('revokes pending retries on trial notice opt-out or workspace removal', async () => {
@@ -150,7 +179,9 @@ describe('durable notice fan-out regression', () => {
       await h.runtime.runOnce()
       expect(await h.store.listDeliveries('user_1', [await idOf(h.c, 'trial:revoked')])).toMatchObject([{ status: 'failed' }])
       expect(telegram.sent).toHaveLength(2)
-    } finally { await h.close() }
+    } finally {
+      await h.close()
+    }
   })
 })
 
@@ -191,7 +222,7 @@ describe('channel adapters', () => {
       notificationsEnabled: true,
     }
     const adapter = telegramTrialNoticeChannel({
-      accounts: { getAccountByUserId: async (id) => id === 'linked' ? account : undefined },
+      accounts: { getAccountByUserId: async (id) => (id === 'linked' ? account : undefined) },
       send: async (input) => {
         sent.push(input)
         return { ok: true as const, messageId: 'msg-42' }
@@ -204,12 +235,22 @@ describe('channel adapters', () => {
     expect(await adapter.send('linked', 'ws', notice)).toBeNull()
     account.notificationsEnabled = true
     expect(await adapter.send('linked', 'ws', notice)).toEqual(acceptedDelivery('msg-42'))
-    expect(sent).toEqual([{ chatId: '123456', text: '<b>Сигнал</b>\\n\\nТекст\\n\\n<a href="https://aera-platform.ru/sales">Открыть в AERA</a>' }])
+    expect(sent).toEqual([{
+      chatId: '123456',
+      text: '<b>Сигнал</b>\\n\\nТекст\\n\\n<a href="https://aera-platform.ru/sales">Открыть в AERA</a>',
+    }])
   })
 
   it('retains retryable/unknown/rejected results for a trial Telegram notice', async () => {
     const base = {
-      accounts: { getAccountByUserId: async () => ({ workspaceId: 'ws', telegramUserId: '11', language: 'en' as const, notificationsEnabled: true }) },
+      accounts: {
+        getAccountByUserId: async () => ({
+          workspaceId: 'ws',
+          telegramUserId: '11',
+          language: 'en' as const,
+          notificationsEnabled: true,
+        }),
+      },
       baseUrl: BASE,
     }
     for (const [status, expected] of [
@@ -217,7 +258,10 @@ describe('channel adapters', () => {
       ['rejected', rejectedDelivery('TELEGRAM_REJECTED')],
       ['unknown', unknownDelivery('TELEGRAM_UNCONFIRMED')],
     ] as const) {
-      const adapter = telegramTrialNoticeChannel({ ...base, send: async () => ({ ok: false, kind: status }) })
+      const adapter = telegramTrialNoticeChannel({
+        ...base,
+        send: async () => ({ ok: false, kind: status }),
+      })
       expect(await adapter.send('linked', 'ws', notice)).toEqual(expected)
     }
   })
