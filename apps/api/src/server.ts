@@ -1,4 +1,3 @@
-import { telegramReportSender } from './report-subscriptions'
 import { serve } from '@hono/node-server'
 import type { AuthService, PasswordResetMailer } from '@aera/auth'
 import {
@@ -8,6 +7,7 @@ import {
   DrizzleAuthStore,
   DrizzleBillingReader,
   DrizzleMaxStore,
+  DrizzleTelegramStore,
   DrizzleNotificationStore,
   DrizzleOnboardingReader,
   MemoryMaxStore,
@@ -54,6 +54,7 @@ import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
 import { registerMcpPiiRoutes } from './mcp-pii-routes'
 import { registerNoticeChannelRoutes, startNoticeChannelRuntime } from './notice-channel-runtime'
+import { telegramReportSender } from './report-subscriptions'
 import { NotificationCenter } from './notifications'
 import {
   ConsolePasswordResetMailer,

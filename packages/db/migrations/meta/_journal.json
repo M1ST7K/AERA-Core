@@ -2,488 +2,74 @@
   "version": "7",
   "dialect": "postgresql",
   "entries": [
-    {
-      "idx": 0,
-      "version": "7",
-      "when": 1790235032953,
-      "tag": "0000_previous_sphinx",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1790236829010,
-      "tag": "0001_membership_idp_users",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1790236829892,
-      "tag": "0002_audit_log_append_only",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1790242540235,
-      "tag": "0003_regular_wild_child",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1790242978176,
-      "tag": "0004_sync_job_fencing_active_unique",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1790257707567,
-      "tag": "0005_real_product_auth_rest_config",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "7",
-      "when": 1790273920169,
-      "tag": "0006_smart_enchantress",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "7",
-      "when": 1790335703221,
-      "tag": "0007_dark_ares",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "7",
-      "when": 1791460800000,
-      "tag": "0008_telegram_client_admin",
-      "breakpoints": true
-    },
-    {
-      "idx": 9,
-      "version": "7",
-      "when": 1791480000000,
-      "tag": "0009_email_verification",
-      "breakpoints": true
-    },
-    {
-      "idx": 10,
-      "version": "7",
-      "when": 1791500000000,
-      "tag": "0010_telegram_language",
-      "breakpoints": true
-    },
-    {
-      "idx": 11,
-      "version": "7",
-      "when": 1791648000000,
-      "tag": "0011_registration_legal_consents",
-      "breakpoints": true
-    },
-    {
-      "idx": 12,
-      "version": "7",
-      "when": 1791670500000,
-      "tag": "0012_password_reset_state",
-      "breakpoints": true
-    },
-    {
-      "idx": 13,
-      "version": "7",
-      "when": 1791676800000,
-      "tag": "0013_auth_session_metadata",
-      "breakpoints": true
-    },
-    {
-      "idx": 14,
-      "version": "7",
-      "when": 1791709500000,
-      "tag": "0014_workspace_authority_lifecycle",
-      "breakpoints": true
-    },
-    {
-      "idx": 15,
-      "version": "7",
-      "when": 1791740000000,
-      "tag": "0015_onboarding_trial_grant",
-      "breakpoints": true
-    },
-    {
-      "idx": 16,
-      "version": "7",
-      "when": 1791745200000,
-      "tag": "0016_billing_authority_foundation",
-      "breakpoints": true
-    },
-    {
-      "idx": 17,
-      "version": "7",
-      "when": 1791820800000,
-      "tag": "0017_plan_terms_ai_request_packs",
-      "breakpoints": true
-    },
-    {
-      "idx": 18,
-      "version": "7",
-      "when": 1791907200000,
-      "tag": "0018_yearly_billing_period",
-      "breakpoints": true
-    },
-    {
-      "idx": 19,
-      "version": "7",
-      "when": 1791993600000,
-      "tag": "0019_user_security_settings",
-      "breakpoints": true
-    },
-    {
-      "idx": 20,
-      "version": "7",
-      "when": 1792080000000,
-      "tag": "0020_user_two_factor",
-      "breakpoints": true
-    },
-    {
-      "idx": 21,
-      "version": "7",
-      "when": 1792166400000,
-      "tag": "0021_notifications_web_push",
-      "breakpoints": true
-    },
-    {
-      "idx": 22,
-      "version": "7",
-      "when": 1792444800000,
-      "tag": "0022_revenue_control_billing_catalog",
-      "breakpoints": true
-    },
-    {
-      "idx": 23,
-      "version": "7",
-      "when": 1792531200000,
-      "tag": "0023_free_access_ai_ledger",
-      "breakpoints": true
-    },
-    {
-      "idx": 24,
-      "version": "7",
-      "when": 1792617600000,
-      "tag": "0024_p1_insight_forecast",
-      "breakpoints": true
-    },
-    {
-      "idx": 25,
-      "version": "7",
-      "when": 1792704000000,
-      "tag": "0025_ask_aera_messages",
-      "breakpoints": true
-    },
-    {
-      "idx": 26,
-      "version": "7",
-      "when": 1792790400000,
-      "tag": "0026_ai_request_pack_1000",
-      "breakpoints": true
-    },
-    {
-      "idx": 27,
-      "version": "7",
-      "when": 1792794000000,
-      "tag": "0027_addon_checkout",
-      "breakpoints": true
-    },
-    {
-      "idx": 28,
-      "version": "7",
-      "when": 1792797600000,
-      "tag": "0028_workspace_company_settings",
-      "breakpoints": true
-    },
-    {
-      "idx": 29,
-      "version": "7",
-      "when": 1792801200000,
-      "tag": "0029_workspace_invites",
-      "breakpoints": true
-    },
-    {
-      "idx": 30,
-      "version": "7",
-      "when": 1792801200001,
-      "tag": "0030_oauth_state_consumptions",
-      "breakpoints": true
-    },
-    {
-      "idx": 31,
-      "version": "7",
-      "when": 1792808400000,
-      "tag": "0031_analytics_explorer",
-      "breakpoints": true
-    },
-    {
-      "idx": 32,
-      "version": "7",
-      "when": 1792812000000,
-      "tag": "0032_native_records",
-      "breakpoints": true
-    },
-    {
-      "idx": 33,
-      "version": "7",
-      "when": 1792815600000,
-      "tag": "0033_automation",
-      "breakpoints": true
-    },
-    {
-      "idx": 34,
-      "version": "7",
-      "when": 1792819200000,
-      "tag": "0034_relational_sales",
-      "breakpoints": true
-    },
-    {
-      "idx": 35,
-      "version": "7",
-      "when": 1792822800000,
-      "tag": "0035_customer_lifecycle",
-      "breakpoints": true
-    },
-    {
-      "idx": 36,
-      "version": "7",
-      "when": 1792826400000,
-      "tag": "0036_platform_phase5",
-      "breakpoints": true
-    },
-    {
-      "idx": 37,
-      "version": "7",
-      "when": 1792830000000,
-      "tag": "0037_customer_commerce",
-      "breakpoints": true
-    },
-    {
-      "idx": 38,
-      "version": "7",
-      "when": 1792833600000,
-      "tag": "0038_work_records",
-      "breakpoints": true
-    },
-    {
-      "idx": 39,
-      "version": "7",
-      "when": 1792837200000,
-      "tag": "0039_crm_foundation",
-      "breakpoints": true
-    },
-    {
-      "idx": 40,
-      "version": "7",
-      "when": 1792840800000,
-      "tag": "0040_record_access",
-      "breakpoints": true
-    },
-    {
-      "idx": 41,
-      "version": "7",
-      "when": 1792844400000,
-      "tag": "0041_service_desk",
-      "breakpoints": true
-    },
-    {
-      "idx": 42,
-      "version": "7",
-      "when": 1792848000000,
-      "tag": "0042_crm_cabinet_state",
-      "breakpoints": true
-    },
-    {
-      "idx": 43,
-      "version": "7",
-      "when": 1792851600000,
-      "tag": "0043_commerce_objects",
-      "breakpoints": true
-    },
-    {
-      "idx": 44,
-      "version": "7",
-      "when": 1792855200000,
-      "tag": "0044_automation_tasks_work",
-      "breakpoints": true
-    },
-    {
-      "idx": 45,
-      "version": "7",
-      "when": 1792858800000,
-      "tag": "0045_automation_resume_scheduler",
-      "breakpoints": true
-    },
-    {
-      "idx": 46,
-      "version": "7",
-      "when": 1792862400000,
-      "tag": "0046_automation_runtime_indexes",
-      "breakpoints": true
-    },
-    {
-      "idx": 47,
-      "version": "7",
-      "when": 1792866000000,
-      "tag": "0047_automation_message_unavailable",
-      "breakpoints": true
-    },
-    {
-      "idx": 48,
-      "version": "7",
-      "when": 1792869600000,
-      "tag": "0048_bitrix24_stage_rules",
-      "breakpoints": true
-    },
-    {
-      "idx": 49,
-      "version": "7",
-      "when": 1792873200000,
-      "tag": "0049_report_subscriptions",
-      "breakpoints": true
-    },
-    {
-      "idx": 50,
-      "version": "7",
-      "when": 1792876800000,
-      "tag": "0050_reconciliation_threshold",
-      "breakpoints": true
-    },
-    {
-      "idx": 51,
-      "version": "7",
-      "when": 1793118000000,
-      "tag": "0051_workspace_api_keys",
-      "breakpoints": true
-    },
-    {
-      "idx": 52,
-      "version": "7",
-      "when": 1793121600000,
-      "tag": "0052_max_delivery",
-      "breakpoints": true
-    },
-    {
-      "idx": 53,
-      "version": "7",
-      "when": 1793125200000,
-      "tag": "0053_call_analysis",
-      "breakpoints": true
-    },
-    {
-      "idx": 54,
-      "version": "7",
-      "when": 1793128800000,
-      "tag": "0054_automation_run_lifecycle",
-      "breakpoints": true
-    },
-    {
-      "idx": 55,
-      "version": "7",
-      "when": 1793215200000,
-      "tag": "0055_lifecycle_tickets_into_help_desk",
-      "breakpoints": true
-    },
-    {
-      "idx": 56,
-      "version": "7",
-      "when": 1793301600000,
-      "tag": "0056_payment_decisions",
-      "breakpoints": true
-    },
-    {
-      "idx": 57,
-      "version": "7",
-      "when": 1793388000000,
-      "tag": "0057_bitrix24_leads_access_denied",
-      "breakpoints": true
-    },
-    {
-      "idx": 58,
-      "version": "7",
-      "when": 1793409600000,
-      "tag": "0058_cac_channel_plans",
-      "breakpoints": true
-    },
-    {
-      "idx": 59,
-      "version": "7",
-      "when": 1793413200000,
-      "tag": "0059_call_followup",
-      "breakpoints": true
-    },
-    {
-      "idx": 60,
-      "version": "7",
-      "when": 1793416800000,
-      "tag": "0060_client_risk_rules",
-      "breakpoints": true
-    },
-    {
-      "idx": 61,
-      "version": "7",
-      "when": 1793420400000,
-      "tag": "0061_call_analysis_telephony",
-      "breakpoints": true
-    },
-    {
-      "idx": 62,
-      "version": "7",
-      "when": 1793424000000,
-      "tag": "0062_ai_spend_events",
-      "breakpoints": true
-    },
-    {
-      "idx": 63,
-      "version": "7",
-      "when": 1793443200000,
-      "tag": "0063_notice_channels",
-      "breakpoints": true
-    },
-    {
-      "idx": 64,
-      "version": "7",
-      "when": 1793529600000,
-      "tag": "0064_service_topic_catalog",
-      "breakpoints": true
-    },
-    {
-      "idx": 65,
-      "version": "7",
-      "when": 1793616000000,
-      "tag": "0065_mcp_pii_settings",
-      "breakpoints": true
-    },
-    {
-      "idx": 66,
-      "version": "7",
-      "when": 1793702400000,
-      "tag": "0066_empty_call_jobs",
-      "breakpoints": true
-    },
-    {
-      "idx": 67,
-      "version": "7",
-      "when": 1793788800000,
-      "tag": "0067_registration_trial",
-      "breakpoints": true
-    },
-    {
-      "idx": 68,
-      "version": "7",
-      "when": 1793750400000,
-      "tag": "0068_trial_telegram_delivery",
-      "breakpoints": true
-    }
+    {"idx":0,"version":"7","when":1790235032953,"tag":"0000_previous_sphinx","breakpoints":true},
+    {"idx":1,"version":"7","when":1790236829010,"tag":"0001_membership_idp_users","breakpoints":true},
+    {"idx":2,"version":"7","when":1790236829892,"tag":"0002_audit_log_append_only","breakpoints":true},
+    {"idx":3,"version":"7","when":1790242540235,"tag":"0003_regular_wild_child","breakpoints":true},
+    {"idx":4,"version":"7","when":1790242978176,"tag":"0004_sync_job_fencing_active_unique","breakpoints":true},
+    {"idx":5,"version":"7","when":1790257707567,"tag":"0005_real_product_auth_rest_config","breakpoints":true},
+    {"idx":6,"version":"7","when":1790273920169,"tag":"0006_smart_enchantress","breakpoints":true},
+    {"idx":7,"version":"7","when":1790335703221,"tag":"0007_dark_ares","breakpoints":true},
+    {"idx":8,"version":"7","when":1791460800000,"tag":"0008_telegram_client_admin","breakpoints":true},
+    {"idx":9,"version":"7","when":1791480000000,"tag":"0009_email_verification","breakpoints":true},
+    {"idx":10,"version":"7","when":1791500000000,"tag":"0010_telegram_language","breakpoints":true},
+    {"idx":11,"version":"7","when":1791648000000,"tag":"0011_registration_legal_consents","breakpoints":true},
+    {"idx":12,"version":"7","when":1791670500000,"tag":"0012_password_reset_state","breakpoints":true},
+    {"idx":13,"version":"7","when":1791676800000,"tag":"0013_auth_session_metadata","breakpoints":true},
+    {"idx":14,"version":"7","when":1791709500000,"tag":"0014_workspace_authority_lifecycle","breakpoints":true},
+    {"idx":15,"version":"7","when":1791740000000,"tag":"0015_onboarding_trial_grant","breakpoints":true},
+    {"idx":16,"version":"7","when":1791745200000,"tag":"0016_billing_authority_foundation","breakpoints":true},
+    {"idx":17,"version":"7","when":1791820800000,"tag":"0017_plan_terms_ai_request_packs","breakpoints":true},
+    {"idx":18,"version":"7","when":1791907200000,"tag":"0018_yearly_billing_period","breakpoints":true},
+    {"idx":19,"version":"7","when":1791993600000,"tag":"0019_user_security_settings","breakpoints":true},
+    {"idx":20,"version":"7","when":1792080000000,"tag":"0020_user_two_factor","breakpoints":true},
+    {"idx":21,"version":"7","when":1792166400000,"tag":"0021_notifications_web_push","breakpoints":true},
+    {"idx":22,"version":"7","when":1792444800000,"tag":"0022_revenue_control_billing_catalog","breakpoints":true},
+    {"idx":23,"version":"7","when":1792531200000,"tag":"0023_free_access_ai_ledger","breakpoints":true},
+    {"idx":24,"version":"7","when":1792617600000,"tag":"0024_p1_insight_forecast","breakpoints":true},
+    {"idx":25,"version":"7","when":1792704000000,"tag":"0025_ask_aera_messages","breakpoints":true},
+    {"idx":26,"version":"7","when":1792790400000,"tag":"0026_ai_request_pack_1000","breakpoints":true},
+    {"idx":27,"version":"7","when":1792794000000,"tag":"0027_addon_checkout","breakpoints":true},
+    {"idx":28,"version":"7","when":1792797600000,"tag":"0028_workspace_company_settings","breakpoints":true},
+    {"idx":29,"version":"7","when":1792801200000,"tag":"0029_workspace_invites","breakpoints":true},
+    {"idx":30,"version":"7","when":1792801200001,"tag":"0030_oauth_state_consumptions","breakpoints":true},
+    {"idx":31,"version":"7","when":1792808400000,"tag":"0031_analytics_explorer","breakpoints":true},
+    {"idx":32,"version":"7","when":1792812000000,"tag":"0032_native_records","breakpoints":true},
+    {"idx":33,"version":"7","when":1792815600000,"tag":"0033_automation","breakpoints":true},
+    {"idx":34,"version":"7","when":1792819200000,"tag":"0034_relational_sales","breakpoints":true},
+    {"idx":35,"version":"7","when":1792822800000,"tag":"0035_customer_lifecycle","breakpoints":true},
+    {"idx":36,"version":"7","when":1792826400000,"tag":"0036_platform_phase5","breakpoints":true},
+    {"idx":37,"version":"7","when":1792830000000,"tag":"0037_customer_commerce","breakpoints":true},
+    {"idx":38,"version":"7","when":1792833600000,"tag":"0038_work_records","breakpoints":true},
+    {"idx":39,"version":"7","when":1792837200000,"tag":"0039_crm_foundation","breakpoints":true},
+    {"idx":40,"version":"7","when":1792840800000,"tag":"0040_record_access","breakpoints":true},
+    {"idx":41,"version":"7","when":1792844400000,"tag":"0041_service_desk","breakpoints":true},
+    {"idx":42,"version":"7","when":1792848000000,"tag":"0042_crm_cabinet_state","breakpoints":true},
+    {"idx":43,"version":"7","when":1792851600000,"tag":"0043_commerce_objects","breakpoints":true},
+    {"idx":44,"version":"7","when":1792855200000,"tag":"0044_automation_tasks_work","breakpoints":true},
+    {"idx":45,"version":"7","when":1792858800000,"tag":"0045_automation_resume_scheduler","breakpoints":true},
+    {"idx":46,"version":"7","when":1792862400000,"tag":"0046_automation_runtime_indexes","breakpoints":true},
+    {"idx":47,"version":"7","when":1792866000000,"tag":"0047_automation_message_unavailable","breakpoints":true},
+    {"idx":48,"version":"7","when":1792869600000,"tag":"0048_bitrix24_stage_rules","breakpoints":true},
+    {"idx":49,"version":"7","when":1792873200000,"tag":"0049_report_subscriptions","breakpoints":true},
+    {"idx":50,"version":"7","when":1792876800000,"tag":"0050_reconciliation_threshold","breakpoints":true},
+    {"idx":51,"version":"7","when":1793118000000,"tag":"0051_workspace_api_keys","breakpoints":true},
+    {"idx":52,"version":"7","when":1793121600000,"tag":"0052_max_delivery","breakpoints":true},
+    {"idx":53,"version":"7","when":1793125200000,"tag":"0053_call_analysis","breakpoints":true},
+    {"idx":54,"version":"7","when":1793128800000,"tag":"0054_automation_run_lifecycle","breakpoints":true},
+    {"idx":55,"version":"7","when":1793215200000,"tag":"0055_lifecycle_tickets_into_help_desk","breakpoints":true},
+    {"idx":56,"version":"7","when":1793301600000,"tag":"0056_payment_decisions","breakpoints":true},
+    {"idx":57,"version":"7","when":1793388000000,"tag":"0057_bitrix24_leads_access_denied","breakpoints":true},
+    {"idx":58,"version":"7","when":1793409600000,"tag":"0058_cac_channel_plans","breakpoints":true},
+    {"idx":59,"version":"7","when":1793413200000,"tag":"0059_call_followup","breakpoints":true},
+    {"idx":60,"version":"7","when":1793416800000,"tag":"0060_client_risk_rules","breakpoints":true},
+    {"idx":61,"version":"7","when":1793420400000,"tag":"0061_call_analysis_telephony","breakpoints":true},
+    {"idx":62,"version":"7","when":1793424000000,"tag":"0062_ai_spend_events","breakpoints":true},
+    {"idx":63,"version":"7","when":1793443200000,"tag":"0063_notice_channels","breakpoints":true},
+    {"idx":64,"version":"7","when":1793529600000,"tag":"0064_service_topic_catalog","breakpoints":true},
+    {"idx":65,"version":"7","when":1793616000000,"tag":"0065_mcp_pii_settings","breakpoints":true},
+    {"idx":66,"version":"7","when":1793702400000,"tag":"0066_empty_call_jobs","breakpoints":true},
+    {"idx":67,"version":"7","when":1793788800000,"tag":"0067_registration_trial","breakpoints":true},
+    {"idx":68,"version":"7","when":1793792400000,"tag":"0068_trial_telegram_delivery","breakpoints":true}
   ]
 }
