@@ -93,11 +93,16 @@ export function startNoticeChannelRuntime(options: {
   webPush?: NotificationCenter
   now?: () => Date
   intervalMs?: number
+  /** Override startup delay for deterministic tests without affecting production defaults. */
+  initialDelayMs?: number
 }): { stop: () => Promise<void>; runOnce: () => Promise<void> } {
   const now = options.now ?? (() => new Date())
   const startedAt = now()
   let running: Promise<void> | null = null
   let stopped = false
+  // Keep cursor across sweeps: a fixed LIMIT 250 would permanently starve later
+  // registration-trial notices when the backlog contains 250 older events.
+  let nextCopyCursor: { createdAt: string; id: string } | null = null
 
   const send = async (
     adapter: NoticeChannelAdapter,
@@ -142,13 +147,17 @@ export function startNoticeChannelRuntime(options: {
 
   const seedCopies = async () => {
     const since = new Date(startedAt.getTime() - OVERLAP_MS).toISOString()
+    const after = nextCopyCursor
     const rows = rowsOf<NoticeRow>(
       await options.db.execute(sql`
         SELECT id, user_id, workspace_id, kind, title, body, link, dedup_key, created_at, read_at
         FROM user_notifications
         WHERE created_at >= ${since}
           AND dedup_key NOT LIKE 'report:web-push:%'
-        ORDER BY created_at ASC
+          ${after
+            ? sql`AND (created_at, id) > (${after.createdAt}::timestamptz, ${after.id})`
+            : sql``}
+        ORDER BY created_at ASC, id ASC
         LIMIT 250`),
     )
     for (const row of rows) {
@@ -176,6 +185,14 @@ export function startNoticeChannelRuntime(options: {
         if (claimed.length) await send(adapter, item, 0)
       }
     }
+    // A full page means more notices may remain. Continue from this exact
+    // (timestamp, id) on the next sweep, including events sharing timestamps.
+    // Reset when exhausted to handle changes in channel consent.
+    const last = rows[rows.length - 1]
+    nextCopyCursor =
+      rows.length === 250 && last
+        ? { createdAt: new Date(last.created_at).toISOString(), id: last.id }
+        : null
   }
 
   const retryCopies = async () => {
@@ -278,7 +295,7 @@ export function startNoticeChannelRuntime(options: {
         running = null
       })
   }
-  const first = setTimeout(tick, 5_000)
+  const first = setTimeout(tick, options.initialDelayMs ?? 5_000)
   first.unref()
   const timer = setInterval(tick, options.intervalMs ?? 60_000)
   timer.unref()

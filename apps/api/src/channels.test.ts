@@ -82,6 +82,7 @@ async function testHarness(adapters: NoticeChannelAdapter[]) {
     } as never,
     adapters,
     now: () => clock,
+    initialDelayMs: 60 * 60_000,
   })
   return {
     store,
@@ -127,6 +128,35 @@ describe('durable notice fan-out regression', () => {
         ['telegram', 'sent', 'tg-1'],
       ])
       expect(await h.store.listDeliveries('unauthorized', [id])).toEqual([])
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('drains more than 250 notifications with identical timestamps without starving trial notices', async () => {
+    clock = new Date('2026-11-04T12:00:00.000Z')
+    const max = fakeChannel('max', [])
+    const telegram = fakeChannel('telegram', [])
+    const h = await testHarness([max, telegram])
+    try {
+      // Fixed-time events deliberately share the same created_at. A timestamp-only
+      // cursor could miss the final item; the id tie-breaker prevents this.
+      for (let index = 0; index < 250; index++) {
+        await h.c.notify({ ...event, dedupKey: `bulk:${index}` })
+      }
+      await h.c.notify({ ...event, kind: 'trial', dedupKey: 'trial:backlog-last' })
+      await h.runtime.runOnce()
+      expect(max.sent).toHaveLength(250)
+      await h.runtime.runOnce()
+      expect(max.sent).toHaveLength(251)
+      expect(telegram.sent).toHaveLength(1)
+      const lastId = await idOf(h.c, 'trial:backlog-last')
+      expect(await h.store.listDeliveries('user_1', [lastId])).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ channel: 'max', status: 'sent' }),
+          expect.objectContaining({ channel: 'telegram', status: 'sent' }),
+        ]),
+      )
     } finally {
       await h.close()
     }
