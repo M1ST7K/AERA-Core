@@ -37,11 +37,13 @@ mapping, поэтому конкретный MANGO webhook не выдумыва
 
 К событию `type: "call"` относятся поля:
 
-| Поле             | Обязательно     | Что это                                                        |
-| ---------------- | --------------- | -------------------------------------------------------------- |
-| `recordingUrl`   | да, для разбора | HTTPS-ссылка на файл записи, без credentials в URL             |
-| `externalCallId` | желательно      | ID звонка; повтор события не создаёт второй разбор              |
-| `dealId`         | нет             | Реальный ID CRM-сделки, если вызывающая интеграция его знает    |
+| Поле              | Обязательно     | Что это                                                               |
+| ----------------- | --------------- | --------------------------------------------------------------------- |
+| `recordingUrl`    | да, для разбора | HTTPS-ссылка на файл записи, без credentials в URL                    |
+| `externalCallId`  | желательно      | ID звонка; повтор события не создаёт второй разбор                    |
+| `dealId`          | нет             | Реальный ID CRM-сделки, если вызывающая интеграция его знает          |
+| `outcome`         | нет             | `answered` / `missed` / `voicemail` / `failed` / `busy` / `no_answer` |
+| `durationSeconds` | нет             | Длительность звонка; короче 8 с — `empty` (`too_short`)               |
 
 Запись разбирается только если владелец включил анализ в настройках телефонии. Иначе звонок
 остаётся обычным событием, а AI-анализ не создаётся.
@@ -89,7 +91,12 @@ MANGO webhook берёт legal basis, retention и подтверждение у
 - После успешного скачивания исходная ссылка/reference больше не нужна. После STT бинарная запись
   удаляется из job; остаются transcript, структурированный анализ и контрольная сумма.
 - Job проходит состояния `recording_pending → recording_available → transcribing → analyzing →
-  succeeded`; постоянная или исчерпанная ошибка переводит его в `failed`.
+succeeded`; постоянная или исчерпанная ошибка переводит его в `failed`.
+- Пустые звонки (автоответчик, гудки, сорванные, короче 8 секунд) помечаются `empty` **до** STT
+  и LLM: нет transcript, нет выдуманного анализа, квота тарифа и Cloud.ru не вызываются. Если
+  телефония уже передала `outcome` / длительность — запись даже не скачивается. WAV короче 8 с
+  отсеивается после скачивания по заголовку; MP3 без длительности в событии идёт на STT как
+  раньше.
 
 ## Что сохраняет AI-анализ
 
@@ -104,8 +111,9 @@ MANGO webhook берёт legal basis, retention и подтверждение у
 - риски;
 - модель STT/LLM и служебные timestamps.
 
-API не придумывает выводы при неуспешном анализе: failed/pending job остаётся с фактическим
-статусом без искусственного summary.
+API не придумывает выводы при неуспешном анализе: failed/pending/`empty` job остаётся с
+фактическим статусом без искусственного summary. У `empty` в DTO есть `emptyReason`:
+`too_short` | `voicemail` | `rings` | `dropped`.
 
 ## Где видно
 
@@ -113,7 +121,8 @@ API не придумывает выводы при неуспешном ана�
 - Карточка сделки: `GET /v1/workspaces/:id/call-analysis?dealId=…` возвращает только разборы,
   где реальный `dealId` уже известен AERA.
 - Статистика: `GET /v1/workspaces/:id/call-analysis/stats?days=7` — числа по received/analyzed/
-  queued/failed, outcomes, lead classes и наличию next step.
+  queued/failed/`empty`, `emptyShare` (доля отсеянных до STT; `null` если `received = 0`, не 0),
+  outcomes, lead classes и наличию next step. В отчёте slice `call_analysis` та же доля.
 - Scheduled report: slice `call_analysis`, `sliceId: calls`. Он использует тот же durable scheduler,
   что остальные сохранённые отчёты: daily/weekly/monthly, локальное время и timezone, dedup/retry,
   Telegram/MAX/email. Для вечернего отчёта создаётся daily subscription на нужное локальное время.

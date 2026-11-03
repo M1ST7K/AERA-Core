@@ -83,7 +83,7 @@ import { startAutomationResumeScheduler } from './automation-scheduler'
 import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
-import { CallAnalysisStore } from './call-analysis'
+import { CallAnalysisStore, callRecordingQueue } from './call-analysis'
 import {
   callFollowupTelegramAlerts,
   registerCallFollowupRoutes,
@@ -625,6 +625,7 @@ export async function bootstrapProductionApi(
     billing: billingReader,
     ...(salesMail ? { salesMail } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
+    callRecordings: callRecordingQueue(callAnalysis),
   })
   const inviteTransport = options.inviteTransport ?? loginAlertTransport
   const profiles = new DrizzleProfileDirectory(pg.db)

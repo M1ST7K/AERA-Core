@@ -2,6 +2,7 @@ import type { AuthSessionDto } from '@aera/contracts'
 import { createPgliteDb, type PgliteDb } from '@aera/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { bootstrapProductionApi, type ProductionApiConfig } from './bootstrap'
+import { CallAnalysisStore } from './call-analysis'
 import { renderReport, resolveReportSlice } from './report-subscriptions'
 
 const CONFIG: ProductionApiConfig = {
@@ -44,6 +45,7 @@ const event = async (secret: string, body: Record<string, unknown>) => {
   })
   return { status: response.status, body: (await response.json()) as Json }
 }
+const callJobs = () => new CallAnalysisStore(pg.db).list(WS)
 const call = (externalCallId: string) => ({
   type: 'call',
   direction: 'inbound',
@@ -104,7 +106,7 @@ describe('telephony recordings', () => {
     const before = await event(secret, call('pbx-1'))
     expect(before.status).toBe(200)
     expect(before.body['recording']).toBe('off')
-    expect(await api.callAnalysis.list(WS)).toEqual([])
+    expect(await callJobs()).toEqual([])
 
     expect(
       (
@@ -123,14 +125,21 @@ describe('telephony recordings', () => {
     const after = await event(secret, call('pbx-2'))
     expect(after.body['recording']).toBe('queued')
     expect((await event(secret, call('pbx-2'))).body['recording']).toBe('duplicate')
-    const [job] = await api.callAnalysis.list(WS)
-    expect(job).toMatchObject({
-      external_call_id: 'pbx-2',
+    const jobs = await callJobs()
+    expect(jobs.find((row) => row.external_call_id === 'pbx-2')).toMatchObject({
       deal_id: 'deal_7',
       state: 'recording_pending',
       legal_basis: 'consent',
       retention_days: 14,
       recording_url: 'https://pbx.example/records/pbx-2.mp3',
+    })
+    const voicemail = await event(secret, { ...call('pbx-vm'), outcome: 'voicemail' })
+    expect(voicemail.body['recording']).toBe('queued')
+    expect((await callJobs()).find((row) => row.external_call_id === 'pbx-vm')).toMatchObject({
+      state: 'empty',
+      empty_reason: 'voicemail',
+      analysis: null,
+      transcript: null,
     })
     // The token still works: switching analysis on did not rotate it.
     expect((await event(secret, call('pbx-3'))).status).toBe(200)
@@ -153,6 +162,8 @@ describe('telephony recordings', () => {
         outcomes: { won: 1, lost: 1, follow_up: 2, unknown: 0 },
         leadClasses: { hot: 2, warm: 1, cold: 1, not_a_lead: 0, unknown: 0 },
         withNextStep: 3,
+        empty: 1,
+        emptyShare: 0.2,
       }),
       now: () => NOW,
     }
@@ -185,6 +196,7 @@ describe('telephony recordings', () => {
     expect(text).toContain('горячие 2')
     expect(text).toContain('Со следующим шагом: 3')
     expect(text).toContain('Не удалось разобрать: 1')
+    expect(text).toContain('Доля пустых до распознавания: 20% (1)')
 
     // A period where every finished analysis failed is not an empty period.
     const failedOnly = {

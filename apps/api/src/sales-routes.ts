@@ -157,6 +157,18 @@ async function queueRecording(
   if (!deps.recordings || !telephony?.recordingAnalysis || !telephony.ownerId) return 'off'
   const external = body['externalCallId']
   const deal = body['dealId']
+  const durationSeconds = body['durationSeconds']
+  const durationMsRaw = body['durationMs']
+  let durationMs: number | null = null
+  if (typeof durationMsRaw === 'number' && Number.isFinite(durationMsRaw) && durationMsRaw >= 0)
+    durationMs = Math.round(durationMsRaw)
+  else if (
+    typeof durationSeconds === 'number' &&
+    Number.isFinite(durationSeconds) &&
+    durationSeconds >= 0
+  )
+    durationMs = Math.round(durationSeconds * 1000)
+  const outcome = typeof body['outcome'] === 'string' ? body['outcome'] : null
   return deps.recordings.queue({
     workspaceId,
     ownerUserId: telephony.ownerId,
@@ -168,6 +180,8 @@ async function queueRecording(
     dealId: typeof deal === 'string' && deal.trim() ? deal.trim() : null,
     analysis: telephony.recordingAnalysis,
     now: deps.now(),
+    durationMs,
+    outcome,
   })
 }
 

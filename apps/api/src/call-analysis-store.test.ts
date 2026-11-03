@@ -1,6 +1,6 @@
 import { createPgliteDb, type PgliteDb } from '@aera/db'
 import { sql } from 'drizzle-orm'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CallAnalysisStore,
   callRecordingQueue,
@@ -101,6 +101,8 @@ describe('recordings from telephony', () => {
       analyzed: 1,
       failed: 0,
       queued: 0,
+      empty: 0,
+      emptyShare: 0,
       withNextStep: 1,
       leadClasses: { hot: 1, warm: 0, cold: 0, not_a_lead: 0, unknown: 0 },
       outcomes: { follow_up: 1, won: 0, lost: 0, unknown: 0 },
@@ -179,5 +181,125 @@ describe('recordings from telephony', () => {
       error_code: 'DOWNLOAD_RETRYABLE',
       attempts: 1,
     })
+  })
+
+  it('labels voicemail, rings and short calls empty before STT and never invents analysis', async () => {
+    const transcribe = vi.fn()
+    const silent = {
+      transcribe,
+      analyze: ai.analyze,
+    } as unknown as CloudRuCallAi
+    const run = async () => {
+      const worker = startCallAnalysisScheduler({
+        store,
+        ai: silent,
+        download: audio,
+        now: () => NOW,
+        intervalMs: 1e9,
+      })
+      await worker.stop()
+      for (let i = 0; i < 3; i += 1) await worker.sweep()
+    }
+
+    expect(await queue({ externalCallId: 'vm', outcome: 'voicemail', durationMs: 45_000 })).toBe(
+      'queued',
+    )
+    expect(await queue({ externalCallId: 'miss', outcome: 'missed', durationMs: null })).toBe(
+      'queued',
+    )
+    expect(await queue({ externalCallId: 'short', outcome: 'answered', durationMs: 3_000 })).toBe(
+      'queued',
+    )
+    await run()
+    expect(transcribe).not.toHaveBeenCalled()
+    const jobs = await store.list('ws_calls')
+    expect(jobs).toHaveLength(3)
+    expect(jobs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          external_call_id: 'vm',
+          state: 'empty',
+          empty_reason: 'voicemail',
+          analysis: null,
+        }),
+        expect.objectContaining({
+          external_call_id: 'miss',
+          state: 'empty',
+          empty_reason: 'rings',
+          analysis: null,
+        }),
+        expect.objectContaining({
+          external_call_id: 'short',
+          state: 'empty',
+          empty_reason: 'too_short',
+          analysis: null,
+        }),
+      ]),
+    )
+
+    const stats = await store.stats(
+      'ws_calls',
+      new Date(NOW.getTime() - 86_400_000),
+      new Date(NOW.getTime() + 1),
+    )
+    expect(stats).toMatchObject({ received: 3, analyzed: 0, empty: 3, emptyShare: 1, queued: 0 })
+  })
+
+  it('skips STT for a too-short WAV after download, not for a tiny answered MP3', async () => {
+    const transcribe = vi.fn(async () => ({
+      text: 'Хотим купить',
+      language: 'ru',
+      segments: [],
+    }))
+    const talking = { transcribe, analyze: ai.analyze } as unknown as CloudRuCallAi
+    const wav = new Uint8Array(44)
+    const view = new DataView(wav.buffer)
+    wav.set([82, 73, 70, 70], 0)
+    wav.set([87, 65, 86, 69], 8)
+    wav.set([102, 109, 116, 32], 12)
+    view.setUint32(16, 16, true)
+    view.setUint32(28, 8000, true)
+    wav.set([100, 97, 116, 97], 36)
+    view.setUint32(40, 16_000, true)
+    await queue({
+      externalCallId: 'wav-short',
+      recordingUrl: 'https://pbx.example/rec/short.wav',
+      outcome: 'answered',
+      durationMs: null,
+    })
+    const worker = startCallAnalysisScheduler({
+      store,
+      ai: talking,
+      download: async () => ({ status: 200, contentType: 'audio/wav', bytes: wav }),
+      now: () => NOW,
+      intervalMs: 1e9,
+    })
+    await worker.stop()
+    await worker.sweep()
+    expect(transcribe).not.toHaveBeenCalled()
+    expect((await store.list('ws_calls'))[0]).toMatchObject({
+      state: 'empty',
+      empty_reason: 'too_short',
+      analysis: null,
+      transcript: null,
+    })
+
+    await pg.db.execute(sql`delete from call_analysis_jobs`)
+    await queue({
+      externalCallId: 'mp3-talk',
+      outcome: 'answered',
+      durationMs: 60_000,
+    })
+    const mp3 = startCallAnalysisScheduler({
+      store,
+      ai: talking,
+      download: audio,
+      now: () => NOW,
+      intervalMs: 1e9,
+    })
+    await mp3.stop()
+    for (let i = 0; i < 3; i += 1) await mp3.sweep()
+    expect(transcribe).toHaveBeenCalled()
+    expect((await store.list('ws_calls'))[0]).toMatchObject({ state: 'succeeded' })
   })
 })
