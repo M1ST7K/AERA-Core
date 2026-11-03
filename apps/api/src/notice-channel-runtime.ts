@@ -93,7 +93,7 @@ export function startNoticeChannelRuntime(options: {
   webPush?: NotificationCenter
   now?: () => Date
   intervalMs?: number
-}): { stop: () => Promise<void> } {
+}): { stop: () => Promise<void>; runOnce: () => Promise<void> } {
   const now = options.now ?? (() => new Date())
   const startedAt = now()
   let running: Promise<void> | null = null
@@ -283,6 +283,12 @@ export function startNoticeChannelRuntime(options: {
   const timer = setInterval(tick, options.intervalMs ?? 60_000)
   timer.unref()
   return {
+    /** Deterministic one-off sweep for acceptance tests; normal scheduler is unchanged. */
+    runOnce: async () => {
+      if (stopped) return
+      if (running) return running
+      await sweep()
+    },
     stop: async () => {
       stopped = true
       clearTimeout(first)
