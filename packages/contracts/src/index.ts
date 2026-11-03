@@ -955,6 +955,21 @@ export type AiUsageSpendDto = {
   callAnalysis: { calls: number; averageCostMinor: number | null }
 }
 
+export type McpPiiLevelDto = 'hidden' | 'mask' | 'open'
+export type McpPiiFieldsDto = {
+  email: McpPiiLevelDto
+  phone: McpPiiLevelDto
+  name: McpPiiLevelDto
+  notes: McpPiiLevelDto
+  contactId: McpPiiLevelDto
+}
+export type McpPiiSettingsDto = {
+  workspaceId: string
+  source: 'default' | 'workspace'
+  fields: McpPiiFieldsDto
+}
+export type UpdateMcpPiiSettingsDto = { fields: Partial<McpPiiFieldsDto> }
+
 export type AiUsageDto = {
   workspaceId: string
   from: string

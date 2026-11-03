@@ -136,7 +136,13 @@ describe('read-only MCP', () => {
     expect(audits).toHaveLength(1)
     expect(audits[0]).toMatchObject({
       action: 'api_key.mcp_call',
-      details: { tool: 'get_funnel', scope: 'funnel.read', outcome: 'error' },
+      details: {
+        tool: 'get_funnel',
+        scope: 'funnel.read',
+        outcome: 'error',
+        piiEmail: 'hidden',
+        piiPhone: 'hidden',
+      },
     })
   })
 

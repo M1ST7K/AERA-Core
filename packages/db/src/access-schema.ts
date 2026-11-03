@@ -9,7 +9,7 @@ import {
   unique,
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
-import type { AccessGrants } from '@aera/domain'
+import type { AccessGrants, McpPiiPolicy } from '@aera/domain'
 import { workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -122,3 +122,16 @@ export const workspaceApiKeys = pgTable(
     index('workspace_api_keys_prefix_idx').on(t.prefix),
   ],
 )
+
+/**
+ * Per-field MCP personal-data policy. No row means every field is hidden (152-FZ default).
+ * MCP tools stay read-only; this table only changes how existing facts are projected.
+ */
+export const workspaceMcpPiiSettings = pgTable('workspace_mcp_pii_settings', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  fields: jsonb('fields').$type<McpPiiPolicy>().notNull(),
+  updatedBy: text('updated_by').notNull(),
+  updatedAt: tstz('updated_at').notNull(),
+})
