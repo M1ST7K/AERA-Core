@@ -3,6 +3,9 @@ import type { AskAeraHistoryDto, AskAeraLocale, AskAeraResponseDto } from '@aera
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 import type { WorkspaceSubscriptionDto } from '@aera/contracts/subscription'
 import {
+  isRegistrationTrialClock,
+  isWorkspaceFrozen,
+  projectRegistrationTrial,
   resolveEffectiveAccess,
   resolveProductAccess,
   workspaceRoleHasPermission,
@@ -222,16 +225,29 @@ export function registerEffectiveEntitlementRoutes(
           at,
         })
       : null
+    const trialSource = {
+      startedAt: subscription?.trialStartedAt,
+      endsAt: subscription?.trialEndsAt,
+    }
+    const trialClock = isRegistrationTrialClock(trialSource)
+      ? projectRegistrationTrial(trialSource, at)
+      : undefined
+    const frozen = isWorkspaceFrozen({
+      access: effectiveAccess,
+      onboardingStage: onboarding?.stage ?? null,
+      trialGranted: effectiveAccess.source === 'TRIAL_GRANT',
+    })
     return c.json<WorkspaceEntitlementsDto>({
       workspaceId,
       effectiveAccess,
-      frozen: false,
+      frozen,
       productAccess: resolveProductAccess({
         ...(workspace.status ? { workspaceStatus: workspace.status } : {}),
         onboardingStage: onboarding?.stage ?? null,
         access: effectiveAccess,
         ...(persisted ? { freeAccessStatus: persisted.status } : {}),
       }),
+      ...(trialClock ? { trial: trialClock } : {}),
     })
   })
 

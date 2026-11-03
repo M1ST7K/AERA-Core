@@ -7,6 +7,7 @@ import type {
 import {
   BillingStoreError,
   payments,
+  registrationTrialEndsAtForWorkspace,
   type AeraDatabase,
   type DrizzleBillingLifecycleStore,
   type DrizzleBillingStore,
@@ -64,6 +65,13 @@ export class RevenueControlCheckoutUnavailableError extends Error {
   }
 }
 
+export class TrialChargeForbiddenError extends Error {
+  constructor() {
+    super('Capture is forbidden while the registration trial is active')
+    this.name = 'TrialChargeForbiddenError'
+  }
+}
+
 export class RevenueControlWebhookError extends Error {
   constructor(message: string) {
     super(message)
@@ -103,6 +111,11 @@ export class RevenueControlPaymentService {
     this.now = options.now ?? (() => new Date())
   }
 
+  private async registrationTrialEndsAt(workspaceId: string): Promise<string | null> {
+    if (typeof this.options.db.select !== 'function') return null
+    return registrationTrialEndsAtForWorkspace(this.options.db, workspaceId)
+  }
+
   checkoutAuthority(baseCurrency: string): RevenueControlCheckoutDto {
     if (baseCurrency === 'RUB')
       return this.options.tbank
@@ -137,6 +150,11 @@ export class RevenueControlPaymentService {
     const authority = this.checkoutAuthority(input.baseCurrency)
     if (!authority.ready || authority.provider === 'NONE' || authority.provider === 'YOOKASSA')
       throw new RevenueControlCheckoutUnavailableError(input.baseCurrency)
+    if (authority.provider === 'TBANK' || authority.provider === 'CLOUDPAYMENTS') {
+      const trialEndsAt = await this.registrationTrialEndsAt(input.workspaceId)
+      if (trialEndsAt && Date.parse(trialEndsAt) > this.now().getTime())
+        throw new TrialChargeForbiddenError()
+    }
 
     const at = this.now()
     const selection = {
@@ -676,6 +694,8 @@ export type RevenueControlPaymentRouteDeps = {
 }
 
 function paymentError(error: unknown): never {
+  if (error instanceof TrialChargeForbiddenError)
+    throw new HttpError(409, 'TRIAL_CHARGE_FORBIDDEN', 'errors.billing.trialChargeForbidden')
   if (error instanceof RevenueControlCheckoutUnavailableError)
     throw new HttpError(503, 'BILLING_PROVIDER_UNAVAILABLE', 'errors.billing.unavailable')
   if (error instanceof RevenueControlWebhookError)

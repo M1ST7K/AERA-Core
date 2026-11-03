@@ -22,6 +22,7 @@ import {
   userSecuritySettings,
   userTwoFactor,
 } from './auth-schema'
+import { insertRegistrationTrialGrant } from './grant-registration-trial'
 import type { AeraDatabase } from './store'
 import * as s from './schema'
 
@@ -89,6 +90,11 @@ export class DrizzleAuthStore implements AuthStore {
           verifiedAt: user.emailVerifiedAt ?? null,
         })
         if (legalConsent) await tx.insert(registrationLegalConsents).values(legalConsent)
+        await insertRegistrationTrialGrant(tx as unknown as AeraDatabase, {
+          userId: user.id,
+          displayName: user.displayName,
+          startedAt: user.createdAt,
+        })
       })
     } catch (error) {
       if (isUniqueViolation(error)) throw new EmailTakenError()

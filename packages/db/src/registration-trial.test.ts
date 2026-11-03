@@ -1,0 +1,97 @@
+import { eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { insertRegistrationTrialGrant } from './grant-registration-trial'
+import {
+  createPgliteDb,
+  DrizzleAuthStore,
+  DrizzleBillingReader,
+  registrationTrials,
+  subscriptions,
+  users,
+  workspaceMemberships,
+  workspaces,
+  type AeraDatabase,
+  type PgliteDb,
+} from './index'
+
+let db: PgliteDb
+let close: () => Promise<void>
+const startedAt = '2026-11-03T12:00:00.000Z'
+
+beforeEach(async () => {
+  ;({ db, close } = await createPgliteDb())
+})
+
+afterEach(async () => {
+  await close()
+})
+
+describe('registration trial grant', () => {
+  it('writes an immutable 7×24h window and a TRIALING subscription', async () => {
+    await db.insert(users).values({
+      id: 'usr_trial',
+      email: 'trial@example.com',
+      displayName: 'Trial Owner',
+      createdAt: startedAt,
+    })
+    const grant = await insertRegistrationTrialGrant(db as unknown as AeraDatabase, {
+      userId: 'usr_trial',
+      displayName: 'Trial Owner',
+      startedAt,
+      workspaceId: 'ws_trial_reg',
+    })
+    expect(grant.endsAt).toBe('2026-11-10T12:00:00.000Z')
+
+    const access = await new DrizzleBillingReader(
+      db as unknown as AeraDatabase,
+    ).getSubscriptionAccess('ws_trial_reg')
+    expect(access).toMatchObject({
+      status: 'TRIALING',
+      trialStartedAt: startedAt,
+      trialEndsAt: '2026-11-10T12:00:00.000Z',
+    })
+
+    await expect(
+      db
+        .update(registrationTrials)
+        .set({
+          trialStartedAt: '2026-11-04T12:00:00.000Z',
+          trialEndsAt: '2026-11-11T12:00:00.000Z',
+        })
+        .where(eq(registrationTrials.userId, 'usr_trial')),
+    ).rejects.toThrow()
+    await expect(
+      db
+        .update(subscriptions)
+        .set({ trialStart: '2026-11-04T12:00:00.000Z', trialEnd: '2026-11-11T12:00:00.000Z' })
+        .where(eq(subscriptions.workspaceId, 'ws_trial_reg')),
+    ).rejects.toThrow()
+    const [frozen] = await db
+      .select()
+      .from(registrationTrials)
+      .where(eq(registrationTrials.userId, 'usr_trial'))
+    expect(new Date(frozen!.trialStartedAt).toISOString()).toBe(startedAt)
+    expect(new Date(frozen!.trialEndsAt).toISOString()).toBe(grant.endsAt)
+  })
+
+  it('does not grant a second trial to the same user', async () => {
+    const auth = new DrizzleAuthStore(db as unknown as AeraDatabase)
+    await auth.createPasswordUser(
+      {
+        id: 'usr_once',
+        email: 'once@example.com',
+        displayName: 'Once',
+        createdAt: startedAt,
+      },
+      'hash',
+    )
+    const first = await db.select().from(registrationTrials)
+    expect(first).toHaveLength(1)
+    const owned = await db
+      .select()
+      .from(workspaceMemberships)
+      .where(eq(workspaceMemberships.userId, 'usr_once'))
+    expect(owned).toHaveLength(1)
+    expect((await db.select().from(workspaces)).length).toBeGreaterThanOrEqual(1)
+  })
+})

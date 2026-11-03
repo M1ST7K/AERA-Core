@@ -64,8 +64,16 @@ describe('DrizzleBillingReader', () => {
       workspaceId,
       status: 'ACTIVE',
       currentPeriodEnd: periodEnd,
+      trialStartedAt: null,
+      trialEndsAt: null,
     })
-    expect(Object.keys(result ?? {}).sort()).toEqual(['currentPeriodEnd', 'status', 'workspaceId'])
+    expect(Object.keys(result ?? {}).sort()).toEqual([
+      'currentPeriodEnd',
+      'status',
+      'trialEndsAt',
+      'trialStartedAt',
+      'workspaceId',
+    ])
     expect(JSON.stringify(result)).not.toContain('provider_customer_private')
     expect(JSON.stringify(result)).not.toContain('provider_subscription_private')
   })
@@ -86,6 +94,8 @@ describe('DrizzleBillingReader', () => {
       workspaceId,
       status: 'EXPIRED',
       currentPeriodEnd: null,
+      trialStartedAt: null,
+      trialEndsAt: null,
     })
   })
 })

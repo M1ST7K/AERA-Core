@@ -1,6 +1,7 @@
 import type { SubscriptionStatus } from './billing'
 import type { FreeAccessStatus } from './free-access'
 import type { OnboardingReader, OnboardingStage, TrialGrant } from './onboarding'
+import { isRegistrationTrialClock, type RegistrationTrialClock } from './trial'
 
 export const EFFECTIVE_ACCESS_MODES = ['FULL', 'READ_ONLY', 'BLOCKED'] as const
 export type EffectiveAccessMode = (typeof EFFECTIVE_ACCESS_MODES)[number]
@@ -35,6 +36,9 @@ export type SubscriptionAccessState = {
   workspaceId: string
   status: SubscriptionStatus
   currentPeriodEnd: string | null
+  /** Registration trial instants. Absent on demo/legacy workspaces without a calendar grant. */
+  trialStartedAt?: string | null
+  trialEndsAt?: string | null
 }
 
 /** Read-only billing authority. It intentionally exposes no provider/payment identifiers or writes. */
@@ -77,12 +81,21 @@ function freeAccess(subscriptionStatus: SubscriptionStatus | null): EffectiveAcc
   }
 }
 
+function registrationClock(
+  subscription: SubscriptionAccessState | undefined,
+): RegistrationTrialClock | null {
+  if (!subscription) return null
+  const clock = { startedAt: subscription.trialStartedAt, endsAt: subscription.trialEndsAt }
+  return isRegistrationTrialClock(clock) ? clock : null
+}
+
 /**
  * Deterministic Revenue Control access resolver.
  *
  * A paid ACTIVE subscription is authoritative only while its currentPeriodEnd is a valid future
  * instant. Failed-payment recovery (PAST_DUE / GRACE_PERIOD) is READ_ONLY, not a freeze and not
- * a return to the free Ask allowance. Historical TrialGrant rows are ignored.
+ * a return to the free Ask allowance. Historical TrialGrant rows are ignored. A registration
+ * calendar trial (7×24h UTC) grants FULL until endsAt, then a paywall with no debt.
  */
 export function resolveEffectiveAccess(input: EffectiveAccessInput): EffectiveAccessSnapshot {
   const subscription = input.subscription
@@ -112,22 +125,42 @@ export function resolveEffectiveAccess(input: EffectiveAccessInput): EffectiveAc
     }
   }
 
+  const trial = registrationClock(subscription)
+  if (trial) {
+    const endsMs = parsedInstant(trial.endsAt)!
+    if (endsMs > nowMs) {
+      return {
+        mode: 'FULL',
+        reason: 'TRIAL_ACTIVE',
+        source: 'TRIAL_GRANT',
+        effectiveUntil: new Date(endsMs).toISOString(),
+        subscriptionStatus: 'TRIALING',
+      }
+    }
+    return {
+      mode: 'BLOCKED',
+      reason: 'TRIAL_EXPIRED',
+      source: 'TRIAL_GRANT',
+      effectiveUntil: new Date(endsMs).toISOString(),
+      subscriptionStatus: 'EXPIRED',
+    }
+  }
+
   return freeAccess(status)
 }
 
 /**
- * Revenue Control does not commercially freeze an active workspace after a trial/payment clock.
- * Suspension/deletion is workspace authority; plan capabilities and quotas are enforced separately.
- * Legacy parameters remain in the signature to avoid breaking historical callers while trial state
- * is removed from the access decision.
+ * Expired unpaid registration trial closes product data (FrozenGate). Failed-payment recovery
+ * stays READ_ONLY. Historical TrialGrant rows never freeze a workspace.
  */
 export function isWorkspaceFrozen(input: {
   access: EffectiveAccessSnapshot
   onboardingStage: OnboardingStage | null
   trialGranted: boolean
 }): boolean {
-  void input
-  return false
+  void input.onboardingStage
+  void input.trialGranted
+  return input.access.reason === 'TRIAL_EXPIRED' && input.access.mode === 'BLOCKED'
 }
 
 /**
@@ -143,7 +176,14 @@ export async function resolveWorkspaceFreeze(
     ...(subscription ? { subscription } : {}),
     now: authority.now,
   })
-  return { frozen: false, access }
+  return {
+    frozen: isWorkspaceFrozen({
+      access,
+      onboardingStage: null,
+      trialGranted: access.source === 'TRIAL_GRANT',
+    }),
+    access,
+  }
 }
 
 /**
@@ -158,11 +198,13 @@ export function resolveProductAccess(input: {
 }): ProductAccessState {
   if (input.workspaceStatus === 'suspended' || input.workspaceStatus === 'deleted') return 'BLOCKED'
   if (input.access.source === 'PAID_SUBSCRIPTION' && input.access.mode === 'FULL') return 'PAID'
+  if (input.access.reason === 'TRIAL_EXPIRED') return 'BLOCKED'
   if (
     input.access.subscriptionStatus === 'PAST_DUE' ||
     input.access.subscriptionStatus === 'GRACE_PERIOD'
   )
     return 'READ_ONLY'
+  if (input.access.reason === 'TRIAL_ACTIVE') return 'FREE'
   if (input.onboardingStage !== 'activated' && !input.freeAccessStatus) return 'SETUP'
   return 'FREE'
 }

@@ -28,6 +28,7 @@ import {
   subscriptionItems,
   subscriptions,
 } from './billing-schema'
+import { registrationTrials, workspaceOnboarding } from './onboarding-schema'
 import { workspaces } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -64,21 +65,31 @@ export class DrizzleBillingReader implements BillingReader {
   async getSubscriptionAccess(workspaceId: string): Promise<SubscriptionAccessState | undefined> {
     const [row] = await this.db
       .select({
-        workspaceId: subscriptions.workspaceId,
+        workspaceId: workspaces.id,
         status: subscriptions.status,
         currentPeriodEnd: subscriptions.currentPeriodEnd,
+        trialStartedAt: registrationTrials.trialStartedAt,
+        trialEndsAt: registrationTrials.trialEndsAt,
       })
-      .from(subscriptions)
-      .where(eq(subscriptions.workspaceId, workspaceId))
+      .from(workspaces)
+      .leftJoin(subscriptions, eq(subscriptions.workspaceId, workspaces.id))
+      .leftJoin(workspaceOnboarding, eq(workspaceOnboarding.workspaceId, workspaces.id))
+      .leftJoin(
+        registrationTrials,
+        eq(registrationTrials.userId, workspaceOnboarding.granteeUserId),
+      )
+      .where(eq(workspaces.id, workspaceId))
       .limit(1)
 
-    return row
-      ? {
-          workspaceId: row.workspaceId,
-          status: row.status,
-          currentPeriodEnd: isoOrNull(row.currentPeriodEnd),
-        }
-      : undefined
+    if (!row) return undefined
+    if (row.status === null && row.trialStartedAt === null) return undefined
+    return {
+      workspaceId: row.workspaceId,
+      status: row.status ?? 'NONE',
+      currentPeriodEnd: isoOrNull(row.currentPeriodEnd),
+      trialStartedAt: isoOrNull(row.trialStartedAt),
+      trialEndsAt: isoOrNull(row.trialEndsAt),
+    }
   }
 
   async getSubscriptionOverview(workspaceId: string): Promise<SubscriptionOverviewState | null> {
