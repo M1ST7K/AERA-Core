@@ -54,6 +54,7 @@ import {
   DrizzleAccessPolicyStore,
   MemoryServiceDeskStore,
   DrizzleServiceDeskStore,
+  DrizzleAiSpendStore,
   type AeraDatabase,
   type WebhookTransport,
 } from '@aera/db'
@@ -94,7 +95,9 @@ import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
 import { registerRecordAccessRoutes } from './record-access'
-import { registerServiceDeskRoutes } from './service-desk'
+import { registerServiceDeskRoutes, type ServiceDeskRouteDeps } from './service-desk'
+import { cloudRuFoundationModelsConfigFromEnv } from './gigachat'
+import { cloudRuTicketClassifier } from './service-desk-classify'
 import { applyAcceptedQuoteToDeal } from './quote-deal'
 import { CloudPaymentsClient, type CloudPaymentsConfig } from './cloudpayments'
 import {
@@ -185,6 +188,7 @@ export type BootstrapOptions = {
   commerceStore?: CommerceBookStore
   /** Demo/test transport for «Напоминания об оплате»; without it sending answers 503. */
   reminderMail?: ReminderMail
+  classifyTopic?: ServiceDeskRouteDeps['classifyTopic']
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
@@ -308,7 +312,14 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
-  registerServiceDeskRoutes(app, { auth, store, profiles, desk: serviceDesk, now })
+  registerServiceDeskRoutes(app, {
+    auth,
+    store,
+    profiles,
+    desk: serviceDesk,
+    now,
+    ...(options.classifyTopic ? { classifyTopic: options.classifyTopic } : {}),
+  })
   registerPlatformRoutes(app, { auth, store, profiles, now })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
@@ -499,6 +510,7 @@ export async function bootstrapProductionApi(
     billingReader?: BillingReader
     database?: { db: AeraDatabase; close: () => Promise<void> }
     webhookTransport?: WebhookTransport
+    classifyTopic?: ServiceDeskRouteDeps['classifyTopic']
   } = {},
 ) {
   if (
@@ -636,7 +648,24 @@ export async function bootstrapProductionApi(
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
-  registerServiceDeskRoutes(app, { auth, store, profiles, desk: serviceDesk, now })
+  const cloudRu = cloudRuFoundationModelsConfigFromEnv(process.env)
+  const classifyTopic =
+    options.classifyTopic ??
+    (cloudRu
+      ? cloudRuTicketClassifier({
+          config: cloudRu,
+          spend: new DrizzleAiSpendStore(pg.db),
+          now,
+        })
+      : undefined)
+  registerServiceDeskRoutes(app, {
+    auth,
+    store,
+    profiles,
+    desk: serviceDesk,
+    now,
+    ...(classifyTopic ? { classifyTopic } : {}),
+  })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })

@@ -927,3 +927,11 @@ export type ReportSliceOptionDto = {
   supported: boolean
 }
 export type ReportSlicesDto = { items: ReportSliceOptionDto[] }
+
+export type ServiceTopicDto = { id: string; label: string }
+export type ServiceTopicCatalogDto = {
+  source: 'default' | 'workspace'
+  items: ServiceTopicDto[]
+}
+export type UpdateServiceTopicCatalogDto = { topics: ServiceTopicDto[] | null }
+export type TicketTagsOriginDto = 'ai' | 'user'

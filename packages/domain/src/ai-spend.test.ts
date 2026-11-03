@@ -64,7 +64,7 @@ describe('AI spend cost', () => {
       calls,
     )
     expect(summary.pricesConfigured).toBe(true)
-    expect(summary.kinds.map((item) => item.costMinor)).toEqual([200, 240, 300])
+    expect(summary.kinds.map((item) => item.costMinor)).toEqual([200, 240, 300, 0])
     expect(summary.totalCostMinor).toBe(740)
     expect(summary.callAnalysis).toEqual({ calls: 2, averageCostMinor: 270 })
   })
@@ -76,6 +76,7 @@ describe('AI spend cost', () => {
       'ask',
       'call_transcription',
       'call_analysis',
+      'ticket_classify',
     ])
     expect(summary.totalCostMinor).toBeNull()
     expect(summary.pricesConfigured).toBe(false)

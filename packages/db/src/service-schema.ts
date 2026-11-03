@@ -11,7 +11,7 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
-import type { SlaTargets } from '@aera/domain'
+import type { ServiceTopic, SlaTargets, TicketTagsOrigin } from '@aera/domain'
 import { users, workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -58,6 +58,9 @@ export const serviceTickets = pgTable(
     companyId: text('company_id'),
     sourceFormId: text('source_form_id'),
     tags: jsonb('tags').$type<string[]>().notNull(),
+    /** Who last set the tags: the model (`ai`) or a person (`user`). Null = none. */
+    tagsOrigin: text('tags_origin').$type<TicketTagsOrigin>(),
+    topicId: text('topic_id'),
     slaPolicyId: text('sla_policy_id').references(() => serviceSlaPolicies.id, {
       onDelete: 'set null',
     }),
@@ -85,8 +88,21 @@ export const serviceTickets = pgTable(
       'service_tickets_priority_check',
       sql`${t.priority} in ('low', 'normal', 'high', 'urgent')`,
     ),
+    check(
+      'service_tickets_tags_origin_check',
+      sql`${t.tagsOrigin} is null or ${t.tagsOrigin} in ('ai', 'user')`,
+    ),
   ],
 )
+
+/** Workspace topic catalog. Absence of a row means the built-in default list. */
+export const serviceTopicCatalogs = pgTable('service_topic_catalogs', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  topics: jsonb('topics').$type<ServiceTopic[]>().notNull(),
+  updatedAt: tstz('updated_at').notNull(),
+})
 
 /** Append-only ticket history: comments, logged replies and every field change. */
 export const serviceTicketEvents = pgTable(

@@ -38,6 +38,8 @@ function ticket(id: string, minutes: number, extra: Partial<StoredTicket> = {}) 
     companyId: null,
     sourceFormId: null,
     tags: [],
+    tagsOrigin: null,
+    topicId: null,
     slaPolicyId: null,
     firstResponseDueAt: at(minutes + 60),
     resolutionDueAt: at(minutes + 600),

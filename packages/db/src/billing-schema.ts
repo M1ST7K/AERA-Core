@@ -483,7 +483,7 @@ export const aiSpendEvents = pgTable(
     index('ai_spend_events_workspace_time_idx').on(table.workspaceId, table.at),
     check(
       'ai_spend_events_kind_check',
-      sql`${table.kind} in ('ask', 'call_transcription', 'call_analysis')`,
+      sql`${table.kind} in ('ask', 'call_transcription', 'call_analysis', 'ticket_classify')`,
     ),
     check(
       'ai_spend_events_volume_check',
