@@ -10,10 +10,11 @@ export const DELIVERY_CHANNELS = ['cabinet', 'web_push', 'telegram', 'max', 'ema
 export type DeliveryChannel = (typeof DELIVERY_CHANNELS)[number]
 
 /**
- * Channels a cabinet notice is copied to, besides the feed and browser push. Telegram keeps its
- * own scheduler (digest, alerts) and is not copied to, so nothing arrives there twice.
+ * Channels a cabinet notice is copied to, besides the feed and browser push. Telegram retains
+ * its separate business digest scheduler: ONLY trial notices are copied here, so revenue
+ * digests and critical signals are never duplicated.
  */
-export const NOTICE_COPY_CHANNELS = ['max', 'email'] as const
+export const NOTICE_COPY_CHANNELS = ['max', 'email', 'telegram'] as const
 export type NoticeCopyChannel = (typeof NOTICE_COPY_CHANNELS)[number]
 
 /** A cabinet notice: plain title and body, and an optional path inside the cabinet. */

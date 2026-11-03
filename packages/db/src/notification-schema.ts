@@ -63,7 +63,7 @@ export const userNotificationSettings = pgTable('user_notification_settings', {
 })
 
 /**
- * One copy of a cabinet notice to another channel (MAX, email) and what its send proved. Only
+ * One copy of a cabinet notice to another channel (MAX, email, trial-only Telegram) and what its send proved. Only
  * the status lives here; the text stays in the notice itself.
  */
 export const notificationDeliveries = pgTable(
@@ -91,7 +91,7 @@ export const notificationDeliveries = pgTable(
     index('notification_deliveries_due_idx')
       .on(table.nextAttemptAt)
       .where(sql`${table.status} in ('retrying', 'sending')`),
-    check('notification_deliveries_channel_check', sql`${table.channel} in ('max', 'email')`),
+    check('notification_deliveries_channel_check', sql`${table.channel} in ('max', 'email', 'telegram')`),
     check(
       'notification_deliveries_status_check',
       sql`${table.status} in ('sent', 'retrying', 'sending', 'failed', 'unknown')`,

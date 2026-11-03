@@ -1,3 +1,4 @@
+import { telegramReportSender } from './report-subscriptions'
 import { serve } from '@hono/node-server'
 import type { AuthService, PasswordResetMailer } from '@aera/auth'
 import {
@@ -37,7 +38,7 @@ import {
   registerCallAnalysisRoutes,
   startCallAnalysisScheduler,
 } from './call-analysis'
-import { emailNoticeChannel, emailSend, maxNoticeChannel } from './channels'
+import { emailNoticeChannel, emailSend, maxNoticeChannel, telegramTrialNoticeChannel } from './channels'
 import { loadApiConfig } from './config'
 import { configureEffectiveEntitlementAiSpend } from './effective-entitlements'
 import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
@@ -163,6 +164,16 @@ if (config.mode === 'production') {
       maxNoticeChannel({
         accounts: maxStore,
         sendText: (chatId, text) => maxClient.sendText(chatId, text),
+        baseUrl: channelBaseUrl,
+      }),
+    )
+  }
+  if (config.telegram && machineDb.db) {
+    const telegramAccounts = new DrizzleTelegramStore(machineDb.db)
+    noticeAdapters.push(
+      telegramTrialNoticeChannel({
+        accounts: telegramAccounts,
+        send: telegramReportSender(config.telegram.botToken),
         baseUrl: channelBaseUrl,
       }),
     )

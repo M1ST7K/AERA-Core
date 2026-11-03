@@ -13,6 +13,7 @@ import {
   emailNoticeChannel,
   emailSend,
   maxNoticeChannel,
+  telegramTrialNoticeChannel,
   type NoticeChannelAdapter,
 } from './channels'
 import { MailAddressError, SmtpReplyError, SmtpUnconfirmedDeliveryError } from './email'
@@ -261,6 +262,46 @@ describe('channel adapters', () => {
     ])
     account.stoppedAt = '2026-10-30T00:00:00.000Z'
     expect(await max.send('linked', 'ws', notice)).toBeNull()
+  })
+
+  it('sends linked Telegram trial notices as HTML and rejects disabled or foreign workspace accounts', async () => {
+    const sent: Array<{ chatId: string; text: string }> = []
+    const account = {
+      workspaceId: 'ws',
+      telegramUserId: '123456',
+      language: 'ru' as const,
+      notificationsEnabled: true,
+    }
+    const adapter = telegramTrialNoticeChannel({
+      accounts: { getAccountByUserId: async (id) => id === 'linked' ? account : undefined },
+      send: async (input) => {
+        sent.push(input)
+        return { ok: true as const, messageId: 'msg-42' }
+      },
+      baseUrl: BASE,
+    })
+    expect(await adapter.send('unknown', 'ws', notice)).toBeNull()
+    expect(await adapter.send('linked', 'foreign', notice)).toBeNull()
+    account.notificationsEnabled = false
+    expect(await adapter.send('linked', 'ws', notice)).toBeNull()
+    account.notificationsEnabled = true
+    expect(await adapter.send('linked', 'ws', notice)).toEqual(acceptedDelivery('msg-42'))
+    expect(sent).toEqual([{ chatId: '123456', text: '<b>Сигнал</b>\\n\\nТекст\\n\\n<a href="https://aera-platform.ru/sales">Открыть в AERA</a>' }])
+  })
+
+  it('retains retryable/unknown/rejected results for a trial Telegram notice', async () => {
+    const base = {
+      accounts: { getAccountByUserId: async () => ({ workspaceId: 'ws', telegramUserId: '11', language: 'en' as const, notificationsEnabled: true }) },
+      baseUrl: BASE,
+    }
+    for (const [status, expected] of [
+      ['retryable', retryableDelivery('TELEGRAM_UNAVAILABLE')],
+      ['rejected', rejectedDelivery('TELEGRAM_REJECTED')],
+      ['unknown', unknownDelivery('TELEGRAM_UNCONFIRMED')],
+    ] as const) {
+      const adapter = telegramTrialNoticeChannel({ ...base, send: async () => ({ ok: false, kind: status }) })
+      expect(await adapter.send('linked', 'ws', notice)).toEqual(expected)
+    }
   })
 
   it('emails only a confirmed address and maps transport errors', async () => {
