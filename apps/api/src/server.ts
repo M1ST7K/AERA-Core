@@ -10,8 +10,11 @@ import {
   DrizzleNotificationStore,
   DrizzleOnboardingReader,
   MemoryMaxStore,
+  MemoryMcpPiiSettingsStore,
   MemoryWorkspaceApiKeyStore,
+  DrizzleMcpPiiSettingsStore,
   PostgresWorkspaceApiKeyStore,
+  type McpPiiSettingsStore,
   type MaxStore,
   type NotificationStore,
 } from '@aera/db'
@@ -48,10 +51,8 @@ import {
 import { configureMaxWebhook, MaxClient, registerMaxRoutes } from './max'
 import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
-import {
-  registerNoticeChannelRoutes,
-  startNoticeChannelRuntime,
-} from './notice-channel-runtime'
+import { registerMcpPiiRoutes } from './mcp-pii-routes'
+import { registerNoticeChannelRoutes, startNoticeChannelRuntime } from './notice-channel-runtime'
 import { NotificationCenter } from './notifications'
 import {
   ConsolePasswordResetMailer,
@@ -82,6 +83,7 @@ let auth: AuthService
 let runtime: IntegrationRuntime
 let passwordResetMailer: PasswordResetMailer | undefined
 let machineKeys: WorkspaceApiKeyService
+let mcpPii: McpPiiSettingsStore
 let machineAiRequests: AiRequestMeter | undefined
 let machineIsFrozen: ((workspaceId: string) => Promise<boolean>) | undefined
 let machineRequireWriteAccess: ((workspaceId: string) => Promise<void>) | undefined
@@ -107,6 +109,7 @@ if (config.mode === 'production') {
   const machineDb = createPostgresDb(config.production.databaseUrl)
   closeMachineDb = machineDb.close
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
+  mcpPii = new DrizzleMcpPiiSettingsStore(machineDb.db)
   maxStore = new DrizzleMaxStore(machineDb.db)
   const machineNotifications = new DrizzleNotificationStore(machineDb.db)
   const machineNotificationCenter = new NotificationCenter(
@@ -151,9 +154,8 @@ if (config.mode === 'production') {
   })
   if (config.telegram) configureTelegramExtraAlerts(aiQuotaTelegramAlerts(aiRequests))
 
-  const channelBaseUrl = new URL(
-    config.production.email?.verifyUrl ?? 'https://aera-platform.ru/',
-  ).origin
+  const channelBaseUrl = new URL(config.production.email?.verifyUrl ?? 'https://aera-platform.ru/')
+    .origin
   const noticeAdapters = []
   if (maxConfig) {
     const maxClient = new MaxClient(maxConfig)
@@ -185,7 +187,9 @@ if (config.mode === 'production') {
   }).stop
 
   const callStore = new CallAnalysisStore(machineDb.db)
-  configureCallAnalysisReportStats((workspaceId, from, to) => callStore.stats(workspaceId, from, to))
+  configureCallAnalysisReportStats((workspaceId, from, to) =>
+    callStore.stats(workspaceId, from, to),
+  )
   const cloudKey = process.env['CLOUDRU_API_KEY']?.trim()
   registerCallAnalysisRoutes(app, {
     auth,
@@ -266,14 +270,17 @@ if (config.mode === 'production') {
   auth = ctx.auth
   runtime = ctx.runtime
   machineKeys = new WorkspaceApiKeyService(new MemoryWorkspaceApiKeyStore())
+  mcpPii = new MemoryMcpPiiSettingsStore()
   maxStore = new MemoryMaxStore()
   passwordResetMailer = new ConsolePasswordResetMailer('http://localhost:3000')
 }
 
 registerApiKeyRoutes(app, { auth, store: runtime.store, keys: machineKeys })
+registerMcpPiiRoutes(app, { auth, store: runtime.store, pii: mcpPii })
 registerMcpRoutes(app, {
   store: runtime.store,
   keys: machineKeys,
+  pii: mcpPii,
   ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}),
   ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
   ...(machineRequireWriteAccess ? { requireWriteAccess: machineRequireWriteAccess } : {}),

@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import type { AiRequestMeter } from '@aera/domain'
+import type { McpPiiSettingsStore } from '@aera/db'
+import {
+  applyMcpPii,
+  DEFAULT_MCP_PII_POLICY,
+  mcpPiiAuditDetails,
+  type AiRequestMeter,
+  type McpPiiPolicy,
+} from '@aera/domain'
 import type { WorkspaceApiKey, WorkspaceApiKeyScope } from '@aera/db'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, crmFunnelWorkspace } from '@aera/semantic-layer'
@@ -36,6 +43,7 @@ export type McpDeps = {
   /** Ask AERA consumes quota, so it follows the product write-access authority. */
   requireWriteAccess?: (workspaceId: string) => Promise<void>
   now?: () => Date
+  pii?: McpPiiSettingsStore
 }
 
 const toolDefinitions = [
@@ -176,12 +184,16 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
   const now = deps.now ?? (() => new Date())
   const limiter = new RateLimiter(now, 60, 60_000)
 
+  const policyOf = async (workspaceId: string): Promise<McpPiiPolicy> =>
+    (await deps.pii?.get(workspaceId)) ?? DEFAULT_MCP_PII_POLICY
+
   const audit = async (
     repo: WorkspaceRepository,
     key: WorkspaceApiKey,
     tool: string,
     scope: WorkspaceApiKeyScope,
     outcome: 'ok' | 'error',
+    policy: McpPiiPolicy,
   ) => {
     await repo.appendAudit({
       id: `audit_${randomUUID()}`,
@@ -190,7 +202,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       targetType: 'api_key',
       targetId: key.id,
       at: now().toISOString(),
-      details: { tool, scope, outcome, prefix: key.prefix },
+      details: { tool, scope, outcome, prefix: key.prefix, ...mcpPiiAuditDetails(policy) },
     })
   }
 
@@ -252,6 +264,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     if (request.method !== 'tools/call')
       return c.json(rpcError(id, -32601, 'Method not found'), 404)
 
+    const policy = await policyOf(key.workspaceId)
     const params = asObject(request.params)
     const name = typeof params['name'] === 'string' ? params['name'] : ''
     const tool = toolFor(name)
@@ -260,7 +273,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     if (c.req.header('mcp-name') !== name)
       return c.json(rpcError(id, -32600, 'Mcp-Name header mismatch'), 400)
     if (!key.scopes.includes(scope)) {
-      await audit(repo, key, name, scope, 'error')
+      await audit(repo, key, name, scope, 'error', policy)
       return c.json(rpcError(id, -32004, 'Insufficient scope'), 403)
     }
 
@@ -268,7 +281,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     try {
       args = assertToolArgs(name, params['arguments'])
     } catch (error) {
-      await audit(repo, key, name, scope, 'error')
+      await audit(repo, key, name, scope, 'error', policy)
       return c.json(
         rpcError(id, -32602, error instanceof Error ? error.message : 'Invalid arguments'),
         400,
@@ -277,8 +290,8 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
 
     try {
       if (name === 'get_funnel') {
-        const result = await crmFunnelWorkspace(repo, { now: now() })
-        await audit(repo, key, name, scope, 'ok')
+        const result = applyMcpPii(await crmFunnelWorkspace(repo, { now: now() }), policy)
+        await audit(repo, key, name, scope, 'ok', policy)
         return c.json(textResult(id, result))
       }
 
@@ -300,18 +313,24 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           const requested = Array.isArray(args['metricKeys'])
             ? (args['metricKeys'] as string[])
             : Object.keys(analysis.current.metrics)
-          const result = { workspaceId: key.workspaceId, metrics: metricsDto(analysis, requested) }
-          await audit(repo, key, name, scope, 'ok')
+          const result = applyMcpPii(
+            { workspaceId: key.workspaceId, metrics: metricsDto(analysis, requested) },
+            policy,
+          )
+          await audit(repo, key, name, scope, 'ok', policy)
           return c.json(textResult(id, result))
         }
         const crm = await crmFunnelWorkspace(repo, { now: now() })
-        const result = {
-          workspaceId: key.workspaceId,
-          insights: insightDtos(analysis),
-          crmSignals: crm.signals,
-          limitations: [...analysis.limitations, ...crm.limitations],
-        }
-        await audit(repo, key, name, scope, 'ok')
+        const result = applyMcpPii(
+          {
+            workspaceId: key.workspaceId,
+            insights: insightDtos(analysis),
+            crmSignals: crm.signals,
+            limitations: [...analysis.limitations, ...crm.limitations],
+          },
+          policy,
+        )
+        await audit(repo, key, name, scope, 'ok', policy)
         return c.json(textResult(id, result))
       }
 
@@ -320,7 +339,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
         try {
           await deps.requireWriteAccess(key.workspaceId)
         } catch (error) {
-          await audit(repo, key, name, scope, 'error')
+          await audit(repo, key, name, scope, 'error', policy)
           if (error instanceof HttpError) {
             return c.json(textResult(id, { state: 'access-denied', code: error.code }, true))
           }
@@ -335,13 +354,13 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           actorId: `api-key:${key.id}`,
         })
         const answered = result.state === 'answered'
-        await audit(repo, key, name, scope, answered ? 'ok' : 'error')
-        return c.json(textResult(id, result, !answered))
+        await audit(repo, key, name, scope, answered ? 'ok' : 'error', policy)
+        return c.json(textResult(id, applyMcpPii(result, policy), !answered))
       }
 
       return c.json(rpcError(id, -32601, 'Method not found'), 404)
     } catch (error) {
-      await audit(repo, key, name, scope, 'error')
+      await audit(repo, key, name, scope, 'error', policy)
       return c.json(
         rpcError(id, -32603, error instanceof Error ? error.message : 'Internal error'),
         500,

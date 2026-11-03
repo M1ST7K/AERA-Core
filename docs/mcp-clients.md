@@ -53,12 +53,12 @@ The create response returns the `aera_live_...` secret **once**. AERA stores onl
 
 Use the minimum scopes needed:
 
-| Scope | MCP tool | Reads |
-| --- | --- | --- |
-| `metrics.read` | `get_metrics` | Canonical metrics for 7/14/30/90 days with trust/provenance/comparison |
-| `funnel.read` | `get_funnel` | Provider-native CRM funnel, stages, conversion evidence and limitations |
-| `signals.read` | `get_signals` | Explainable AERA insights and CRM stage-drop signals |
-| `ask.read` | `ask_aera` | Ask AERA over bounded canonical facts; AI quota/product access still apply |
+| Scope          | MCP tool      | Reads                                                                      |
+| -------------- | ------------- | -------------------------------------------------------------------------- |
+| `metrics.read` | `get_metrics` | Canonical metrics for 7/14/30/90 days with trust/provenance/comparison     |
+| `funnel.read`  | `get_funnel`  | Provider-native CRM funnel, stages, conversion evidence and limitations    |
+| `signals.read` | `get_signals` | Explainable AERA insights and CRM stage-drop signals                       |
+| `ask.read`     | `ask_aera`    | Ask AERA over bounded canonical facts; AI quota/product access still apply |
 
 Revoke a key immediately if it is exposed. Revocation is checked on every machine request.
 
@@ -176,5 +176,11 @@ The returned tools must be a subset of the key's scopes. No write/mutation tool 
 - Never reuse a human session token as the MCP machine key.
 - Never put the one-time raw workspace key in source control, screenshots, prompts or tickets.
 - Rotate by creating a replacement key, switching the client, then revoking the old key.
-- Treat all MCP output as workspace business data. Tool output intentionally excludes connector secrets and raw client PII by default, but the client/provider receiving the result is still an external data-processing boundary that the workspace owner must approve under the applicable policy and agreements.
-- Audit records contain key/tool/scope/outcome metadata; they do not copy prompts or returned business payloads.
+- Personal data in MCP is hidden by default (`email`, `phone`, `name`, `notes`, `contactId`). The owner
+  sets per-field `hidden` | `mask` | `open` via `GET/PUT /v1/workspaces/:id/mcp/pii`. Tools stay
+  read-only. Every `tools/call` is audited with the levels in force (`piiEmail`, `piiPhone`, …).
+- Treat all MCP output as workspace business data. The client/provider receiving the result is still
+  an external data-processing boundary that the workspace owner must approve under the applicable
+  policy and agreements.
+- Audit records contain key/tool/scope/outcome and PII-level metadata; they do not copy prompts,
+  secrets or returned business payloads.
