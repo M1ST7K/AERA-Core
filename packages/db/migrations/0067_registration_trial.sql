@@ -11,7 +11,7 @@ CREATE TABLE "registration_trials" (
   "trial_started_at" timestamp with time zone NOT NULL,
   "trial_ends_at" timestamp with time zone NOT NULL,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
-  CONSTRAINT "registration_trials_window_check" CHECK ("trial_ends_at" = "trial_started_at" + interval '7 days')
+  CONSTRAINT "registration_trials_window_check" CHECK ("trial_ends_at" = "trial_started_at" + interval '168 hours')
 );
 --> statement-breakpoint
 ALTER TABLE "registration_trials" ADD CONSTRAINT "registration_trials_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;

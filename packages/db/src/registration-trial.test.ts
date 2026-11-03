@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { insertRegistrationTrialGrant } from './grant-registration-trial'
 import {
@@ -94,4 +94,32 @@ describe('registration trial grant', () => {
     expect(owned).toHaveLength(1)
     expect((await db.select().from(workspaces)).length).toBeGreaterThanOrEqual(1)
   })
+  it.each([
+    ['spring DST', '2026-03-25T12:00:00.000Z'],
+    ['autumn DST', '2026-10-22T12:00:00.000Z'],
+  ])('keeps exactly 168 absolute hours across %s in a non-UTC database session', async (_season, start) => {
+    // A calendar interval of '7 days' shifts UTC instants at DST boundaries; 168 hours must not.
+    await db.execute(sql`SET TIME ZONE 'Europe/Amsterdam'`)
+    await db.insert(users).values({
+      id: 'usr_trial_dst',
+      email: 'dst-trial@example.com',
+      displayName: 'DST Trial Owner',
+      createdAt: start,
+    })
+    const grant = await insertRegistrationTrialGrant(db as unknown as AeraDatabase, {
+      userId: 'usr_trial_dst',
+      displayName: 'DST Trial Owner',
+      startedAt: start,
+      workspaceId: 'ws_trial_dst',
+    })
+    const expected = new Date(Date.parse(start) + 604_800_000).toISOString()
+    expect(grant.endsAt).toBe(expected)
+    const [stored] = await db
+      .select()
+      .from(registrationTrials)
+      .where(eq(registrationTrials.userId, 'usr_trial_dst'))
+    expect(new Date(stored!.trialStartedAt).toISOString()).toBe(start)
+    expect(new Date(stored!.trialEndsAt).toISOString()).toBe(expected)
+  })
+
 })

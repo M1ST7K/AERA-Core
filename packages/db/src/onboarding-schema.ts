@@ -101,7 +101,7 @@ export const registrationTrials = pgTable(
     index('registration_trials_ends_idx').on(table.trialEndsAt),
     check(
       'registration_trials_window_check',
-      sql`${table.trialEndsAt} = ${table.trialStartedAt} + interval '7 days'`,
+      sql`${table.trialEndsAt} = ${table.trialStartedAt} + interval '168 hours'`,
     ),
   ],
 )
