@@ -103,8 +103,7 @@ type EmailReportChannel = {
     getUser(
       userId: string,
     ): Promise<
-      | { email: string; emailVerifiedAt?: string | null; disabledAt?: string | null }
-      | undefined
+      { email: string; emailVerifiedAt?: string | null; disabledAt?: string | null } | undefined
     >
   }
   mail: SalesMail
@@ -320,7 +319,7 @@ export type RenderedReport = { text: string }
 
 function callReportLines(stats: CallAnalysisStats, lang: Lang): string[] {
   const t = (ru: string, en: string) => escapeHtml(pick(lang, ru, en))
-  if (stats.received === 0 && stats.analyzed === 0 && stats.failed === 0)
+  if (stats.received === 0 && stats.analyzed === 0 && stats.failed === 0 && stats.empty === 0)
     return [
       `<i>${t('За период звонков на разбор не было.', 'No calls were sent for analysis in the period.')}</i>`,
     ]
@@ -329,7 +328,14 @@ function callReportLines(stats: CallAnalysisStats, lang: Lang): string[] {
     `${t('Поступило на разбор', 'Received for analysis')}: ${stats.received}`,
   ]
   if (stats.queued) lines.push(`${t('Ещё в очереди', 'Still in the queue')}: ${stats.queued}`)
-  if (stats.failed) lines.push(`${t('Не удалось разобрать', 'Could not be analysed')}: ${stats.failed}`)
+  if (stats.failed)
+    lines.push(`${t('Не удалось разобрать', 'Could not be analysed')}: ${stats.failed}`)
+  if (stats.emptyShare === null)
+    lines.push(`${t('Доля пустых до распознавания', 'Empty share before recognition')}: —`)
+  else
+    lines.push(
+      `${t('Доля пустых до распознавания', 'Empty share before recognition')}: ${Math.round(stats.emptyShare * 100)}% (${stats.empty})`,
+    )
   if (stats.analyzed) {
     const lead = stats.leadClasses
     lines.push(

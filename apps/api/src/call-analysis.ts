@@ -2,9 +2,13 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import type { AeraDatabase } from '@aera/db'
 import {
+  classifyEmptyCall,
+  emptyShare,
+  wavDurationMs,
   workspaceRoleHasPermission,
   type AiRequestMeter,
   type AiSpendLedger,
+  type EmptyCallReason,
   type TelephonyRecordingAnalysis,
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
@@ -35,6 +39,7 @@ type State =
   | 'analyzing'
   | 'succeeded'
   | 'failed'
+  | 'empty'
 const LEAD_CLASSES = ['hot', 'warm', 'cold', 'not_a_lead', 'unknown'] as const
 type LeadClass = (typeof LEAD_CLASSES)[number]
 const OUTCOMES = ['won', 'lost', 'follow_up', 'unknown'] as const
@@ -81,6 +86,9 @@ type Row = {
   created_at: Date
   updated_at: Date
   completed_at: Date | null
+  empty_reason: EmptyCallReason | null
+  reported_duration_ms: number | null
+  telephony_outcome: string | null
 }
 const rows = <T>(r: unknown): T[] =>
   Array.isArray(r)
@@ -106,6 +114,7 @@ const dto = (r: Row, d: boolean | 'analysis' = false) => ({
       ? { analysis: r.analysis }
       : {}),
   errorCode: r.error_code,
+  emptyReason: r.empty_reason,
   legalBasis: r.legal_basis,
   retentionDays: r.retention_days,
   deleteAfter: iso(r.delete_after),
@@ -120,6 +129,10 @@ export type CallAnalysisStats = {
   analyzed: number
   failed: number
   queued: number
+  /** Jobs labelled empty before STT/LLM in the completion window. */
+  empty: number
+  /** empty / received; null when nothing arrived (unknown ≠ 0). */
+  emptyShare: number | null
   outcomes: Record<(typeof OUTCOMES)[number], number>
   leadClasses: Record<LeadClass, number>
   withNextStep: number
@@ -207,12 +220,25 @@ export class CallAnalysisStore {
     noticeConfirmedAt: string
     retentionDays: number
     now: Date
+    durationMs?: number | null
+    telephonyOutcome?: string | null
   }) {
     const del = new Date(i.now.getTime() + i.retentionDays * 86400000)
+    const durationMs = i.durationMs ?? null
+    const telephonyOutcome = i.telephonyOutcome ?? null
+    const emptyReason = classifyEmptyCall({ durationMs, outcome: telephonyOutcome })
+    if (emptyReason)
+      return (
+        rows<Row>(
+          await this.db.execute(
+            sql`INSERT INTO call_analysis_jobs (id,workspace_id,owner_user_id,external_call_id,connection_id,deal_id,recording_url,file_name,mime_type,state,next_attempt_at,legal_basis,notice_confirmed_at,retention_days,delete_after,created_at,updated_at,completed_at,empty_reason,reported_duration_ms,telephony_outcome) VALUES (${i.id},${i.workspaceId},${i.ownerUserId},${i.externalCallId},${null},${i.dealId},${null},'recording','application/octet-stream','empty',${iso(i.now)!},${i.legalBasis},${i.noticeConfirmedAt},${i.retentionDays},${iso(del)!},${iso(i.now)!},${iso(i.now)!},${iso(i.now)!},${emptyReason},${durationMs},${telephonyOutcome}) ON CONFLICT (workspace_id,external_call_id) DO NOTHING RETURNING *`,
+          ),
+        )[0] ?? null
+      )
     return (
       rows<Row>(
         await this.db.execute(
-          sql`INSERT INTO call_analysis_jobs (id,workspace_id,owner_user_id,external_call_id,connection_id,deal_id,recording_url,file_name,mime_type,state,next_attempt_at,legal_basis,notice_confirmed_at,retention_days,delete_after,created_at,updated_at) VALUES (${i.id},${i.workspaceId},${i.ownerUserId},${i.externalCallId},${null},${i.dealId},${i.recordingUrl},'recording','application/octet-stream','recording_pending',${iso(i.now)!},${i.legalBasis},${i.noticeConfirmedAt},${i.retentionDays},${iso(del)!},${iso(i.now)!},${iso(i.now)!}) ON CONFLICT (workspace_id,external_call_id) DO NOTHING RETURNING *`,
+          sql`INSERT INTO call_analysis_jobs (id,workspace_id,owner_user_id,external_call_id,connection_id,deal_id,recording_url,file_name,mime_type,state,next_attempt_at,legal_basis,notice_confirmed_at,retention_days,delete_after,created_at,updated_at,reported_duration_ms,telephony_outcome) VALUES (${i.id},${i.workspaceId},${i.ownerUserId},${i.externalCallId},${null},${i.dealId},${i.recordingUrl},'recording','application/octet-stream','recording_pending',${iso(i.now)!},${i.legalBasis},${i.noticeConfirmedAt},${i.retentionDays},${iso(del)!},${iso(i.now)!},${iso(i.now)!},${durationMs},${telephonyOutcome}) ON CONFLICT (workspace_id,external_call_id) DO NOTHING RETURNING *`,
         ),
       )[0] ?? null
     )
@@ -233,11 +259,12 @@ export class CallAnalysisStore {
       succeeded: string | number
       failed: string | number
       queued: string | number
+      empty: string | number
     }>(
       await this.db.execute(
-        // Received and queued count by arrival; analyzed and failed count by completion, the
+        // Received and queued count by arrival; analyzed, failed and empty count by completion, the
         // same population as the breakdown below, so its counts never exceed `analyzed`.
-        sql`SELECT count(*) FILTER (WHERE created_at>=${iso(from)!} AND created_at<${iso(to)!}) AS created, count(*) FILTER (WHERE state='succeeded' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!}) AS succeeded, count(*) FILTER (WHERE state='failed' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!}) AS failed, count(*) FILTER (WHERE created_at>=${iso(from)!} AND created_at<${iso(to)!} AND state IN ('recording_pending','recording_available','transcribing','analyzing')) AS queued FROM call_analysis_jobs WHERE workspace_id=${w} AND (created_at>=${iso(from)!} AND created_at<${iso(to)!} OR completed_at>=${iso(from)!} AND completed_at<${iso(to)!})`,
+        sql`SELECT count(*) FILTER (WHERE created_at>=${iso(from)!} AND created_at<${iso(to)!}) AS created, count(*) FILTER (WHERE state='succeeded' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!}) AS succeeded, count(*) FILTER (WHERE state='failed' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!}) AS failed, count(*) FILTER (WHERE created_at>=${iso(from)!} AND created_at<${iso(to)!} AND state IN ('recording_pending','recording_available','transcribing','analyzing')) AS queued, count(*) FILTER (WHERE state='empty' AND completed_at>=${iso(from)!} AND completed_at<${iso(to)!}) AS empty FROM call_analysis_jobs WHERE workspace_id=${w} AND (created_at>=${iso(from)!} AND created_at<${iso(to)!} OR completed_at>=${iso(from)!} AND completed_at<${iso(to)!})`,
       ),
     )
     const groups = rows<{
@@ -267,13 +294,17 @@ export class CallAnalysisStore {
       leadClasses[lead] += n
       if (g.next_step) withNextStep += n
     }
+    const received = Number(counts?.created ?? 0)
+    const empty = Number(counts?.empty ?? 0)
     return {
       from: iso(from)!,
       to: iso(to)!,
-      received: Number(counts?.created ?? 0),
+      received,
       analyzed: Number(counts?.succeeded ?? 0),
       failed: Number(counts?.failed ?? 0),
       queued: Number(counts?.queued ?? 0),
+      empty,
+      emptyShare: emptyShare(received, empty),
       outcomes,
       leadClasses,
       withNextStep,
@@ -356,6 +387,12 @@ export class CallAnalysisStore {
   async fail(id: string, o: string, n: Date, code: string) {
     await this.db.execute(
       sql`UPDATE call_analysis_jobs SET state='failed',error_code=${code},recording_bytes=NULL,recording_url=NULL,lease_owner=NULL,lease_expires_at=NULL,updated_at=${iso(n)!},completed_at=${iso(n)!} WHERE id=${id} AND lease_owner=${o}`,
+    )
+  }
+  /** Voicemail, rings, dropped or too-short: no transcript and no invented analysis. */
+  async markEmpty(id: string, o: string, n: Date, reason: EmptyCallReason) {
+    await this.db.execute(
+      sql`UPDATE call_analysis_jobs SET state='empty',empty_reason=${reason},transcript=NULL,transcript_segments=NULL,analysis=NULL,recording_bytes=NULL,recording_url=NULL,error_code=NULL,completed_at=${iso(n)!},lease_owner=NULL,lease_expires_at=NULL,updated_at=${iso(n)!} WHERE id=${id} AND lease_owner=${o}`,
     )
   }
 }
@@ -502,6 +539,11 @@ export function startCallAnalysisScheduler(i: {
         if (!type) throw new Error('DOWNLOAD_NOT_AUDIO')
         if (got.bytes.byteLength < 1 || got.bytes.byteLength > MAX_BYTES)
           throw new Error('DOWNLOAD_SIZE')
+        const emptyReason = classifyEmptyCall({
+          durationMs: wavDurationMs(got.bytes) ?? r.reported_duration_ms,
+          outcome: r.telephony_outcome,
+        })
+        if (emptyReason) return i.store.markEmpty(r.id, o, now(), emptyReason)
         await i.store.recordingDownloaded(r.id, o, now(), {
           bytes: got.bytes,
           mimeType: type,
@@ -510,6 +552,14 @@ export function startCallAnalysisScheduler(i: {
         return
       }
       if (r.state === 'recording_available' || r.state === 'transcribing') {
+        if (r.state === 'recording_available') {
+          const wavMs = r.recording_bytes ? wavDurationMs(r.recording_bytes) : null
+          const emptyReason = classifyEmptyCall({
+            durationMs: wavMs ?? r.reported_duration_ms,
+            outcome: r.telephony_outcome,
+          })
+          if (emptyReason) return i.store.markEmpty(r.id, o, now(), emptyReason)
+        }
         // Keyed by the job: a retry after a crash between here and `startTranscribing` does not
         // take a second request for the same call.
         if (r.state === 'recording_available' && i.quota) {
@@ -734,6 +784,8 @@ export type CallRecordingQueue = {
     dealId: string | null
     analysis: TelephonyRecordingAnalysis
     now: Date
+    durationMs?: number | null
+    outcome?: string | null
   }): Promise<QueueRecordingResult>
 }
 
@@ -765,6 +817,8 @@ export function callRecordingQueue(store: CallAnalysisStore): CallRecordingQueue
         noticeConfirmedAt: i.analysis.noticeConfirmedAt,
         retentionDays: i.analysis.retentionDays,
         now: i.now,
+        durationMs: i.durationMs ?? null,
+        telephonyOutcome: i.outcome ?? null,
       })
       return row ? 'queued' : 'duplicate'
     },

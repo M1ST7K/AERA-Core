@@ -58,6 +58,8 @@ describe('call-analysis report production composition', () => {
       leadClasses: { hot: 1, warm: 2, cold: 1, not_a_lead: 0, unknown: 0 },
       outcomes: { won: 1, lost: 1, follow_up: 2, unknown: 0 },
       withNextStep: 3,
+      empty: 0,
+      emptyShare: 0,
     }))
 
     const before = await resolveReportSlice(
@@ -101,6 +103,7 @@ describe('call-analysis report production composition', () => {
     expect(rendered.text).toContain('Ещё в очереди: 1')
     expect(rendered.text).toContain('горячие 1')
     expect(rendered.text).toContain('Со следующим шагом: 3')
+    expect(rendered.text).toContain('Доля пустых до распознавания: 0% (0)')
     expect(rendered.text).not.toContain('transcript')
   })
 })
