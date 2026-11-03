@@ -298,7 +298,7 @@ export async function runNotificationSweep(options: SweepOptions, at: Date): Pro
           title: t.trialSoon(hours),
           body: t.trialSoonBody,
           link: '/account/billing',
-          dedupKey: `trial:TRIAL_ENDING:${hours}h:${access.effectiveUntil}`,
+          dedupKey: `trial:${workspaceId}:TRIAL_ENDING:${hours}h:${access.effectiveUntil}`,
           urgent: hours === 24,
         })
       }
@@ -309,7 +309,7 @@ export async function runNotificationSweep(options: SweepOptions, at: Date): Pro
         title: t.trialEnded,
         body: t.trialEndedBody,
         link: '/account/billing',
-        dedupKey: `trial:TRIAL_EXPIRED:${access.effectiveUntil ?? 'none'}`,
+        dedupKey: `trial:${workspaceId}:TRIAL_EXPIRED:${access.effectiveUntil ?? 'none'}`,
         urgent: true,
       })
       return
