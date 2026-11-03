@@ -121,9 +121,10 @@ describe('durable notice fan-out regression', () => {
       expect(email.sent).toHaveLength(1)
       expect(telegram.sent).toHaveLength(1)
       const id = await idOf(h.c, 'trial:notice-1')
-      expect(await h.store.listDeliveries('user_1', [id])).toMatchObject([
-        { channel: 'email', status: 'sent', providerMessageId: 'em-1' },
-        { channel: 'telegram', status: 'sent', providerMessageId: 'tg-1' },
+      const deliveries = await h.store.listDeliveries('user_1', [id])
+      expect(deliveries.map((item) => [item.channel, item.status, item.providerMessageId]).sort()).toEqual([
+        ['email', 'sent', 'em-1'],
+        ['telegram', 'sent', 'tg-1'],
       ])
       expect(await h.store.listDeliveries('unauthorized', [id])).toEqual([])
     } finally {
