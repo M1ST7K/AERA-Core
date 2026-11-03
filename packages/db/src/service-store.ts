@@ -1,11 +1,13 @@
 import type {
   ChangeOrigin,
+  ServiceTopic,
   SlaPolicy,
   SlaTargets,
   TicketChannel,
   TicketEventKind,
   TicketPriority,
   TicketStatus,
+  TicketTagsOrigin,
 } from '@aera/domain'
 import {
   and,
@@ -21,7 +23,12 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm'
-import { serviceSlaPolicies, serviceTicketEvents, serviceTickets } from './service-schema'
+import {
+  serviceSlaPolicies,
+  serviceTicketEvents,
+  serviceTickets,
+  serviceTopicCatalogs,
+} from './service-schema'
 import type { AeraDatabase } from './store'
 
 export type StoredTicket = {
@@ -38,6 +45,8 @@ export type StoredTicket = {
   companyId: string | null
   sourceFormId: string | null
   tags: string[]
+  tagsOrigin: TicketTagsOrigin | null
+  topicId: string | null
   slaPolicyId: string | null
   firstResponseDueAt: string | null
   resolutionDueAt: string | null
@@ -89,6 +98,8 @@ export type TicketPatch = Partial<
     | 'contactId'
     | 'companyId'
     | 'tags'
+    | 'tagsOrigin'
+    | 'topicId'
     | 'firstResponseDueAt'
     | 'resolutionDueAt'
     | 'firstRespondedAt'
@@ -143,6 +154,13 @@ export interface ServiceDeskStore {
     patch: { name?: string; targets?: SlaTargets; isDefault?: boolean },
     at: string,
   ): Promise<PolicyUpdateResult>
+  getTopicCatalog(workspaceId: string): Promise<ServiceTopic[] | undefined>
+  /** null restores the built-in catalog. */
+  setTopicCatalog(
+    workspaceId: string,
+    topics: readonly ServiceTopic[] | null,
+    at: string,
+  ): Promise<void>
 }
 
 const OPEN_STATUSES: readonly TicketStatus[] = ['new', 'open', 'pending', 'on_hold']
@@ -229,6 +247,7 @@ export class MemoryServiceDeskStore implements ServiceDeskStore {
   private readonly events: StoredTicketEvent[] = []
   private readonly policies = new Map<string, SlaPolicy>()
   private readonly idempotency = new Map<string, string>()
+  private readonly catalogs = new Map<string, ServiceTopic[]>()
 
   async createTicket(
     ticket: Omit<StoredTicket, 'number' | 'version'>,
@@ -244,6 +263,8 @@ export class MemoryServiceDeskStore implements ServiceDeskStore {
     const stored: StoredTicket = {
       ...ticket,
       tags: [...ticket.tags],
+      tagsOrigin: ticket.tagsOrigin ?? null,
+      topicId: ticket.topicId ?? null,
       number: Math.max(1000, ...numbers) + 1,
       version: 1,
     }
@@ -401,6 +422,16 @@ export class MemoryServiceDeskStore implements ServiceDeskStore {
     return { kind: 'ok', policy: structuredClone(next) }
   }
 
+  async getTopicCatalog(workspaceId: string) {
+    const topics = this.catalogs.get(workspaceId)
+    return topics ? structuredClone(topics) : undefined
+  }
+
+  async setTopicCatalog(workspaceId: string, topics: readonly ServiceTopic[] | null, _at: string) {
+    if (topics === null) this.catalogs.delete(workspaceId)
+    else this.catalogs.set(workspaceId, structuredClone([...topics]))
+  }
+
   private clearDefault(workspaceId: string) {
     for (const item of this.policies.values())
       if (item.workspaceId === workspaceId) item.isDefault = false
@@ -434,6 +465,8 @@ function toTicket(row: TicketRow): StoredTicket {
     companyId: row.companyId,
     sourceFormId: row.sourceFormId,
     tags: [...row.tags],
+    tagsOrigin: row.tagsOrigin ?? null,
+    topicId: row.topicId ?? null,
     slaPolicyId: row.slaPolicyId,
     firstResponseDueAt: isoOrNull(row.firstResponseDueAt),
     resolutionDueAt: isoOrNull(row.resolutionDueAt),
@@ -757,6 +790,32 @@ export class DrizzleServiceDeskStore implements ServiceDeskStore {
       if (!row) return { kind: 'conflict', policy: toPolicy(current) } as const
       return { kind: 'ok', policy: toPolicy(row) } as const
     })
+  }
+
+  async getTopicCatalog(workspaceId: string) {
+    const [row] = await this.db
+      .select()
+      .from(serviceTopicCatalogs)
+      .where(eq(serviceTopicCatalogs.workspaceId, workspaceId))
+      .limit(1)
+    return row ? structuredClone(row.topics) : undefined
+  }
+
+  async setTopicCatalog(workspaceId: string, topics: readonly ServiceTopic[] | null, at: string) {
+    if (topics === null) {
+      await this.db
+        .delete(serviceTopicCatalogs)
+        .where(eq(serviceTopicCatalogs.workspaceId, workspaceId))
+      return
+    }
+    const payload = structuredClone([...topics])
+    await this.db
+      .insert(serviceTopicCatalogs)
+      .values({ workspaceId, topics: payload, updatedAt: at })
+      .onConflictDoUpdate({
+        target: serviceTopicCatalogs.workspaceId,
+        set: { topics: payload, updatedAt: at },
+      })
   }
 
   private async clearDefault(db: AeraDatabase, workspaceId: string) {

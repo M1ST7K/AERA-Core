@@ -5,7 +5,12 @@ import { OPERATOR_UNLIMITED, type AiRequestUsage } from './billing'
  * audio length), never prompts, answers or recordings. Model and provider names are not kept
  * either: the customer sees what the work was, not what ran it.
  */
-export const AI_SPEND_KINDS = ['ask', 'call_transcription', 'call_analysis'] as const
+export const AI_SPEND_KINDS = [
+  'ask',
+  'call_transcription',
+  'call_analysis',
+  'ticket_classify',
+] as const
 export type AiSpendKind = (typeof AI_SPEND_KINDS)[number]
 
 export type AiSpendEvent = {

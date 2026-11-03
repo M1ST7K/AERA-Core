@@ -156,6 +156,43 @@ export async function improveWithCloudRu(input: {
   return guardOrigin(answer)
 }
 
+/**
+ * JSON completion for closed-set tasks (help-desk topic). The caller parses and must reject
+ * any id that is not in its own catalog.
+ */
+export async function completeJsonWithCloudRu(input: {
+  system: string
+  user: string
+  config: CloudRuFoundationModelsConfig
+  onUsage?: (usage: LlmUsage) => void
+}): Promise<string> {
+  const response = await fetch(`${API_BASE}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${input.config.apiKey}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      model: input.config.qualityModel,
+      max_tokens: 80,
+      temperature: 0,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: input.system },
+        { role: 'user', content: input.user },
+      ],
+    }),
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (!response.ok) throw new Error(`Cloud.ru completion failed with HTTP ${response.status}`)
+  const body = (await response.json()) as ChatResponse
+  input.onUsage?.(llmUsageOf(body))
+  const answer = body.choices?.[0]?.message?.content?.trim()
+  if (!answer) throw new Error('Cloud.ru completion response is empty')
+  return answer
+}
+
 export type AskAeraHistoryTurn = { role: 'user' | 'assistant'; text: string }
 
 /**

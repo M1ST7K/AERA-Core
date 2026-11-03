@@ -8,15 +8,20 @@ import type {
   TicketSort,
 } from '@aera/db'
 import {
+  DEFAULT_SERVICE_TOPICS,
   DEFAULT_SLA_TARGETS,
   medianMinutes,
+  parseServiceTopics,
   SLA_MAX_MINUTES,
   slaClock,
   slaDueAt,
   TICKET_CHANNELS,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
+  topicFromCatalog,
+  topicMatchingTags,
   workspaceRoleHasPermission,
+  type ServiceTopic,
   type SlaPolicy,
   type SlaTargets,
   type TicketChannel,
@@ -36,6 +41,17 @@ export type ServiceDeskRouteDeps = {
   profiles: Pick<ProfileDirectory, 'getUser'>
   desk: ServiceDeskStore
   now?: () => Date
+  /**
+   * Optional Cloud.ru classifier. Missing means auto-tags stay empty (no invented topic).
+   * Failures must not fail ticket creation.
+   */
+  classifyTopic?: (input: {
+    workspaceId: string
+    ticketId: string
+    subject: string
+    description: string
+    catalog: readonly ServiceTopic[]
+  }) => Promise<ServiceTopic | null>
 }
 
 type Access = { workspaceId: string; actorId: string; role: WorkspaceRole }
@@ -163,6 +179,17 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
 
   const canManage = (actor: Access) => workspaceRoleHasPermission(actor.role, 'service.manage')
 
+  const catalogOf = async (workspaceId: string): Promise<ServiceTopic[]> =>
+    (await deps.desk.getTopicCatalog(workspaceId)) ?? [...DEFAULT_SERVICE_TOPICS]
+
+  const topicsDto = async (workspaceId: string) => {
+    const stored = await deps.desk.getTopicCatalog(workspaceId)
+    return {
+      source: stored ? ('workspace' as const) : ('default' as const),
+      items: stored ?? [...DEFAULT_SERVICE_TOPICS],
+    }
+  }
+
   /** Without service.manage a person works only on their own or unassigned tickets. */
   const assertCanWork = (actor: Access, ticket: StoredTicket) => {
     if (canManage(actor)) return
@@ -240,6 +267,8 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
       companyId: ticket.companyId,
       sourceFormId: ticket.sourceFormId,
       tags: ticket.tags,
+      tagsOrigin: ticket.tagsOrigin,
+      topicId: ticket.topicId,
       sla,
       firstRespondedAt: ticket.firstRespondedAt,
       solvedAt: ticket.solvedAt,
@@ -268,13 +297,14 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
     at: string,
     data: StoredTicketEvent['data'] = {},
     body: string | null = null,
+    origin: StoredTicketEvent['origin'] = 'user',
   ): StoredTicketEvent => ({
     id: `tke_${randomUUID()}`,
     workspaceId: actor.workspaceId,
     ticketId,
     kind,
-    actorId: actor.actorId,
-    origin: 'user',
+    actorId: origin === 'ai' ? null : actor.actorId,
+    origin,
     correlationId: null,
     body,
     data,
@@ -290,6 +320,24 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
       version: String(dto.version),
     })
   }
+
+  app.get(`${base}/topics`, async (c) => {
+    const actor = await access(c, 'service.read')
+    return c.json(await topicsDto(actor.workspaceId))
+  })
+
+  app.put(`${base}/topics`, async (c) => {
+    const actor = await access(c, 'service.manage')
+    const body = await jsonObject(c)
+    if (body['topics'] === null) {
+      await deps.desk.setTopicCatalog(actor.workspaceId, null, now().toISOString())
+      return c.json(await topicsDto(actor.workspaceId))
+    }
+    const parsed = parseServiceTopics(body['topics'])
+    if (!('topics' in parsed)) return invalid(parsed.field, parsed.code)
+    await deps.desk.setTopicCatalog(actor.workspaceId, parsed.topics, now().toISOString())
+    return c.json(await topicsDto(actor.workspaceId))
+  })
 
   // Tickets
 
@@ -366,6 +414,12 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
     const tags = body['tags'] === undefined ? [] : tagsField(body['tags'])
     const at = now().toISOString()
     const policy = await defaultPolicy(actor.workspaceId)
+    const catalog = await catalogOf(actor.workspaceId)
+    const matched = topicMatchingTags(catalog, tags)
+    const atCreate = {
+      tagsOrigin: tags.length ? ('user' as const) : null,
+      topicId: matched?.id ?? null,
+    }
     const target = policy?.targets[priority]
     const id = `tkt_${randomUUID()}`
     const { ticket, created } = await deps.desk.createTicket(
@@ -382,6 +436,7 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
         companyId: null,
         sourceFormId: null,
         tags,
+        ...atCreate,
         slaPolicyId: policy?.id ?? null,
         firstResponseDueAt: target ? slaDueAt(at, target.firstResponseMinutes) : null,
         resolutionDueAt: target ? slaDueAt(at, target.resolutionMinutes) : null,
@@ -395,8 +450,52 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
       event(actor, id, 'created', at, { priority, channel, assigneeUserId }),
       idempotencyKey,
     )
+    let tagged = ticket
+    if (created && tags.length === 0 && deps.classifyTopic) {
+      try {
+        const topic = topicFromCatalog(
+          catalog,
+          (
+            await deps.classifyTopic({
+              workspaceId: actor.workspaceId,
+              ticketId: ticket.id,
+              subject,
+              description,
+              catalog,
+            })
+          )?.id,
+        )
+        if (topic) {
+          const taggedAt = now().toISOString()
+          const result = await deps.desk.updateTicket(
+            actor.workspaceId,
+            ticket.id,
+            ticket.version,
+            { tags: [topic.label], tagsOrigin: 'ai', topicId: topic.id },
+            [
+              event(
+                actor,
+                ticket.id,
+                'updated',
+                taggedAt,
+                { field: 'tags', before: '', after: topic.label },
+                null,
+                'ai',
+              ),
+            ],
+            taggedAt,
+          )
+          if (result.kind === 'ok') tagged = result.ticket
+        }
+      } catch (error) {
+        console.error(
+          '[service-desk] topic classify failed:',
+          error instanceof Error ? error.message : 'unknown',
+        )
+      }
+    }
     return c.json(
-      { ticket: await ticketDto(ticket, people(), new Map(), now()) },
+      { ticket: await ticketDto(tagged, people(), new Map(), now()) },
       created ? 201 : 200,
     )
   })
@@ -500,7 +599,11 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
     if (body['tags'] !== undefined) {
       const tags = tagsField(body['tags'])
       if (tags.join('\n') !== ticket.tags.join('\n')) {
+        const catalog = await catalogOf(actor.workspaceId)
+        const matched = topicMatchingTags(catalog, tags)
         patch.tags = tags
+        patch.tagsOrigin = tags.length ? 'user' : null
+        patch.topicId = matched?.id ?? null
         events.push(
           event(actor, ticket.id, 'updated', at, {
             field: 'tags',

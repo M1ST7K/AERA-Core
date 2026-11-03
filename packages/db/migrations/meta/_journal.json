@@ -65,6 +65,7 @@
     {"idx":60,"version":"7","when":1793416800000,"tag":"0060_client_risk_rules","breakpoints":true},
     {"idx":61,"version":"7","when":1793420400000,"tag":"0061_call_analysis_telephony","breakpoints":true},
     {"idx":62,"version":"7","when":1793424000000,"tag":"0062_ai_spend_events","breakpoints":true},
-    {"idx":63,"version":"7","when":1793443200000,"tag":"0063_notice_channels","breakpoints":true}
+    {"idx":63,"version":"7","when":1793443200000,"tag":"0063_notice_channels","breakpoints":true},
+    {"idx":64,"version":"7","when":1793529600000,"tag":"0064_service_topic_catalog","breakpoints":true}
   ]
 }
