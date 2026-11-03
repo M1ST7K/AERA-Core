@@ -7,6 +7,7 @@ import {
   DrizzleAuthStore,
   DrizzleBillingReader,
   DrizzleMaxStore,
+  DrizzleTelegramStore,
   DrizzleNotificationStore,
   DrizzleOnboardingReader,
   MemoryMaxStore,
@@ -37,7 +38,12 @@ import {
   registerCallAnalysisRoutes,
   startCallAnalysisScheduler,
 } from './call-analysis'
-import { emailNoticeChannel, emailSend, maxNoticeChannel } from './channels'
+import {
+  emailNoticeChannel,
+  emailSend,
+  maxNoticeChannel,
+  telegramTrialNoticeChannel,
+} from './channels'
 import { loadApiConfig } from './config'
 import { configureEffectiveEntitlementAiSpend } from './effective-entitlements'
 import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
@@ -53,6 +59,7 @@ import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
 import { registerMcpPiiRoutes } from './mcp-pii-routes'
 import { registerNoticeChannelRoutes, startNoticeChannelRuntime } from './notice-channel-runtime'
+import { telegramReportSender } from './report-subscriptions'
 import { NotificationCenter } from './notifications'
 import {
   ConsolePasswordResetMailer,
@@ -167,7 +174,19 @@ if (config.mode === 'production') {
       }),
     )
   }
-  if (config.production.email?.provider === 'smtp') {
+  if (config.telegram && machineDb.db) {
+    const telegramAccounts = new DrizzleTelegramStore(machineDb.db)
+    noticeAdapters.push(
+      telegramTrialNoticeChannel({
+        accounts: telegramAccounts,
+        send: telegramReportSender(config.telegram.botToken),
+        baseUrl: channelBaseUrl,
+      }),
+    )
+  }
+  // Verified account email notices work with BOTH configured AERA providers: SMTP and Resend.
+  // The user-controlled channelEmail preference remains disabled by default.
+  if (config.production.email) {
     const users = new DrizzleAuthStore(machineDb.db)
     const mail = createSalesMail(config.production.email)
     noticeAdapters.push(

@@ -6,6 +6,7 @@ import {
   RevenueControlCheckoutUnavailableError,
   RevenueControlPaymentService,
   RevenueControlWebhookError,
+  TrialChargeForbiddenError,
   type RevenueControlPaymentStore,
 } from './revenue-control-payments'
 
@@ -123,6 +124,59 @@ function paymentStore(
 const noDb = {} as AeraDatabase
 
 describe('RevenueControlPaymentService', () => {
+  it('does not list Stripe as a Revenue Control acquirer', () => {
+    const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
+    const service = new RevenueControlPaymentService({
+      store: paymentStore(context),
+      db: noDb,
+      tbank: { initPayment: vi.fn() } as never,
+      cloudPayments: { createOrder: vi.fn() } as never,
+      now: () => NOW,
+    })
+    expect(JSON.stringify(service.checkoutAuthority('RUB'))).not.toMatch(/STRIPE/i)
+    expect(JSON.stringify(service.checkoutAuthority('USD'))).not.toMatch(/STRIPE/i)
+  })
+
+  it.each([
+    { provider: 'TBANK' as const, currency: 'RUB' as const },
+    { provider: 'CLOUDPAYMENTS' as const, currency: 'USD' as const },
+  ])('forbids a premature $provider capture without initiating either gateway or a checkout record', async ({ provider, currency }) => {
+    const context = checkoutContext({ provider, currency })
+    const initPayment = vi.fn()
+    const createOrder = vi.fn()
+    const store = paymentStore(context)
+    const service = new RevenueControlPaymentService({
+      store,
+      db: {
+        select: () => ({
+          from: () => ({
+            innerJoin: () => ({
+              where: () => ({
+                limit: async () => [{ trialEndsAt: '2026-11-10T12:00:00.000Z' }],
+              }),
+            }),
+          }),
+        }),
+      } as never,
+      tbank: { initPayment, getPayment: vi.fn(), verifyNotification: vi.fn() } as never,
+      cloudPayments: { createOrder, findPayment: vi.fn(), verifyNotification: vi.fn() } as never,
+      now: () => new Date('2026-11-03T12:00:00.000Z'),
+    })
+    await expect(
+      service.createCheckout({
+        workspaceId: 'ws_1',
+        baseCurrency: currency,
+        planCode: 'START',
+        integrationSlotQuantity: 0,
+        billingPeriod: 'MONTH',
+        idempotencyKey: `idem-trial-${provider}`,
+      }),
+    ).rejects.toBeInstanceOf(TrialChargeForbiddenError)
+    expect(initPayment).not.toHaveBeenCalled()
+    expect(createOrder).not.toHaveBeenCalled()
+    expect(store.createOrReuseCheckout).not.toHaveBeenCalled()
+  })
+
   it('projects provider readiness from workspace market and configured providers only', () => {
     const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
     const service = new RevenueControlPaymentService({

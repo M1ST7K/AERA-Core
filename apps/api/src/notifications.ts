@@ -221,15 +221,15 @@ const text = {
       ]
         .filter(Boolean)
         .join(' '),
-    trialSoon: (days: number) =>
-      days <= 1
-        ? 'Пробный период заканчивается сегодня'
-        : `Пробный период закончится через ${days} ${days < 5 ? 'дня' : 'дней'}`,
+    trialSoon: (hours: number) =>
+      hours <= 24
+        ? 'Пробный период заканчивается в течение суток'
+        : 'Пробный период заканчивается через 2 дня',
     trialSoonBody:
-      'Выберите тариф, чтобы данные и синхронизация с CRM не остановились. При оплате за год — скидка 10%.',
+      'Бесплатный доступ на 7 суток заканчивается. Выберите тариф, чтобы данные и синхронизация с CRM не остановились. Списания без вашего согласия нет.',
     trialEnded: 'Пробный период закончился',
     trialEndedBody:
-      'Данные и синхронизация с CRM приостановлены. Выберите тариф — всё продолжит работать с того же места.',
+      'Бесплатный доступ на 7 суток закончился. Данные закрыты до оплаты. Счёта и долга нет — оплата только по вашему согласию.',
   },
   en: {
     digest: (name: string) => `Summary · ${name}`,
@@ -244,13 +244,13 @@ const text = {
       ]
         .filter(Boolean)
         .join(' '),
-    trialSoon: (days: number) =>
-      days <= 1 ? 'Your trial ends today' : `Your trial ends in ${days} days`,
+    trialSoon: (hours: number) =>
+      hours <= 24 ? 'Your trial ends within 24 hours' : 'Your trial ends in 2 days',
     trialSoonBody:
-      'Choose a plan so your data and CRM sync keep running. Paying for a year takes 10% off.',
+      'The 7-day free access is ending. Choose a plan so data and CRM sync keep running. Nothing is charged without your consent.',
     trialEnded: 'Your trial has ended',
     trialEndedBody:
-      'Data and CRM sync are paused. Choose a plan and everything continues where it stopped.',
+      'The 7-day free access has ended. Data is closed until you pay. There is no invoice or debt — charge only with your consent.',
   },
 } as const
 
@@ -289,18 +289,31 @@ export async function runNotificationSweep(options: SweepOptions, at: Date): Pro
       onboarding: options.onboarding,
       now: at,
     })
+    if (access.reason === 'TRIAL_ACTIVE' && access.effectiveUntil) {
+      const remainingMs = Date.parse(access.effectiveUntil) - at.getTime()
+      if (Number.isFinite(remainingMs) && remainingMs > 0 && remainingMs <= 48 * 3_600_000) {
+        const hours = remainingMs <= 24 * 3_600_000 ? 24 : 48
+        await notifyAll({
+          kind: 'trial',
+          title: t.trialSoon(hours),
+          body: t.trialSoonBody,
+          link: '/account/billing',
+          dedupKey: `trial:${workspaceId}:TRIAL_ENDING:${hours}h:${access.effectiveUntil}`,
+          urgent: hours === 24,
+        })
+      }
+    }
     if (frozen) {
       await notifyAll({
         kind: 'trial',
         title: t.trialEnded,
         body: t.trialEndedBody,
         link: '/account/billing',
-        dedupKey: `trial:ended:${access.effectiveUntil ?? 'none'}`,
+        dedupKey: `trial:${workspaceId}:TRIAL_EXPIRED:${access.effectiveUntil ?? 'none'}`,
         urgent: true,
       })
       return
     }
-    // Calendar TrialGrant is historical only: resolveEffectiveAccess never emits TRIAL_GRANT.
 
     const local = localDateHour(at, workspace.timezone)
     const window = windowFor(at, 7, workspace.entitlements.historyDays)

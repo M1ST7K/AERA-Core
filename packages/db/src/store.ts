@@ -38,6 +38,7 @@ import {
 } from '@aera/ingestion'
 import { and, asc, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
+import { inheritRegistrationTrial } from './grant-registration-trial'
 import { drizzleLifecycle, findLifecyclePortal } from './customer-lifecycle-store'
 import { findPublishedContentSql, platformSqlMethods } from './platform-sql'
 import * as s from './schema'
@@ -308,6 +309,7 @@ export class DrizzleTenantStore implements TenantStore {
 
   async createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void> {
     await this.db.transaction(async (tx) => {
+      const joinedAt = new Date().toISOString()
       await tx.insert(s.workspaces).values(workspaceRow(workspace))
       await tx.insert(s.workspaceMemberships).values({
         id: `mem_${randomUUID()}`,
@@ -316,7 +318,12 @@ export class DrizzleTenantStore implements TenantStore {
         role: 'owner',
         status: 'active',
         invitedAt: null,
-        joinedAt: new Date().toISOString(),
+        joinedAt,
+      })
+      await inheritRegistrationTrial(tx as unknown as AeraDatabase, {
+        workspaceId: workspace.id,
+        ownerUserId,
+        at: joinedAt,
       })
     })
   }

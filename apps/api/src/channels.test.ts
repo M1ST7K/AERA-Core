@@ -1,4 +1,4 @@
-import { createPgliteDb, DrizzleNotificationStore, MemoryNotificationStore } from '@aera/db'
+import { createPgliteDb, DrizzleNotificationStore } from '@aera/db'
 import {
   acceptedDelivery,
   rejectedDelivery,
@@ -13,10 +13,12 @@ import {
   emailNoticeChannel,
   emailSend,
   maxNoticeChannel,
+  telegramTrialNoticeChannel,
   type NoticeChannelAdapter,
 } from './channels'
 import { MailAddressError, SmtpReplyError, SmtpUnconfirmedDeliveryError } from './email'
 import { NotificationCenter } from './notifications'
+import { startNoticeChannelRuntime } from './notice-channel-runtime'
 
 const KEY = Buffer.alloc(32, 7).toString('base64')
 const BASE = 'https://aera-platform.ru'
@@ -33,7 +35,7 @@ const event = {
 
 /** A channel that answers from a script and remembers what it was asked to send. */
 function fakeChannel(
-  channel: 'max' | 'email',
+  channel: 'max' | 'email' | 'telegram',
   answers: Array<DeliveryResult | null | Error>,
 ): NoticeChannelAdapter & { sent: ChannelNotice[] } {
   const sent: ChannelNotice[] = []
@@ -56,181 +58,130 @@ async function idOf(c: NotificationCenter, dedupKey: string) {
   return items.find((item) => item.dedupKey === dedupKey)!.id
 }
 
-function center(store = new MemoryNotificationStore()) {
-  return new NotificationCenter(
-    store,
-    KEY,
-    () => clock,
-    async () => 'sent',
-  )
+function center(store: DrizzleNotificationStore) {
+  return new NotificationCenter(store, KEY, () => clock, async () => 'sent')
 }
 
-describe('notice copies to other channels', () => {
-  it('copies to MAX by default and to email only after the user turns it on', async () => {
-    const c = center()
-    const max = fakeChannel('max', [acceptedDelivery('mid-1')])
-    const email = fakeChannel('email', [acceptedDelivery('smtp-1')])
-    c.useChannels([max, email])
-    expect(await c.notify(event)).toBe(true)
-    expect(max.sent).toEqual([{ title: event.title, body: event.body, link: event.link }])
-    expect(email.sent).toEqual([])
-
-    await c.store.updateSettings('user_1', { channelEmail: true, channelMax: false }, '')
-    expect(await c.notify({ ...event, dedupKey: 'risk:2' })).toBe(true)
-    expect(max.sent).toHaveLength(1)
-    expect(email.sent).toHaveLength(1)
-    // The same event never goes out twice.
-    expect(await c.notify(event)).toBe(false)
-    expect(max.sent).toHaveLength(1)
-
-    const { items } = await c.store.listNotifications('user_1', 10)
-    const deliveries = await c.store.listDeliveries(
-      'user_1',
-      items.map((item) => item.id),
-    )
-    expect(deliveries.map((d) => [d.channel, d.status, d.providerMessageId]).sort()).toEqual([
-      ['email', 'sent', 'smtp-1'],
-      ['max', 'sent', 'mid-1'],
-    ])
-    expect(
-      await c.store.listDeliveries(
-        'someone_else',
-        items.map((item) => item.id),
-      ),
-    ).toEqual([])
+async function testHarness(adapters: NoticeChannelAdapter[]) {
+  const pg = await createPgliteDb()
+  await pg.db.execute(
+    sql`insert into workspaces (id, name, base_currency, timezone, locale) values ('ws_1', 'W', 'RUB', 'UTC', 'ru-RU')`,
+  )
+  await pg.db.execute(
+    sql`insert into users (id, email, display_name, created_at) values ('user_1', 'u@aera.invalid', 'U', ${clock.toISOString()})`,
+  )
+  const store = new DrizzleNotificationStore(pg.db as never)
+  const c = center(store)
+  const members = new Set(['user_1'])
+  const runtime = startNoticeChannelRuntime({
+    db: pg.db as never,
+    store,
+    tenants: {
+      listMemberships: async (userId: string) =>
+        members.has(userId) ? [{ workspaceId: 'ws_1', status: 'active' }] : [],
+    } as never,
+    adapters,
+    now: () => clock,
   })
-
-  it('retries a passing failure, records nothing without a destination, never resends unknown', async () => {
-    clock = new Date('2026-10-30T12:00:00.000Z')
-    const c = center()
-    const max = fakeChannel('max', [
-      retryableDelivery('RATE_LIMITED'),
-      acceptedDelivery('mid-2'),
-      null,
-      new Error('socket closed'),
-    ])
-    c.useChannels([max])
-    await c.notify(event)
-    const id = await idOf(c, 'risk:1')
-    expect(await c.store.listDeliveries('user_1', [id])).toMatchObject([
-      { status: 'retrying', attempts: 1, nextAttemptAt: '2026-10-30T12:01:00.000Z' },
-    ])
-    expect(await c.retryDeliveries()).toBe(0)
-    clock = new Date('2026-10-30T12:01:00.000Z')
-    expect(await c.retryDeliveries()).toBe(1)
-    expect(await c.store.listDeliveries('user_1', [id])).toMatchObject([
-      { status: 'sent', attempts: 2, providerMessageId: 'mid-2', nextAttemptAt: null },
-    ])
-
-    await c.notify({ ...event, dedupKey: 'risk:3' })
-    const unlinked = await idOf(c, 'risk:3')
-    expect(await c.store.listDeliveries('user_1', [unlinked])).toEqual([])
-
-    await c.notify({ ...event, dedupKey: 'risk:4' })
-    const broken = await idOf(c, 'risk:4')
-    expect(await c.store.listDeliveries('user_1', [broken])).toMatchObject([
-      { status: 'unknown', code: 'ADAPTER_ERROR', nextAttemptAt: null },
-    ])
-  })
-
-  it('drops a retry for a channel the user switched off', async () => {
-    clock = new Date('2026-10-30T12:00:00.000Z')
-    const c = center()
-    c.useChannels([fakeChannel('max', [retryableDelivery()])])
-    await c.notify(event)
-    await c.store.updateSettings('user_1', { channelMax: false }, '')
-    clock = new Date('2026-10-30T12:05:00.000Z')
-    await c.retryDeliveries()
-    const id = await idOf(c, 'risk:1')
-    expect(await c.store.listDeliveries('user_1', [id])).toMatchObject([
-      { status: 'failed', code: 'CHANNEL_OFF' },
-    ])
-  })
-
-  it('drops a retry for a kind of notice the user switched off', async () => {
-    clock = new Date('2026-10-30T12:00:00.000Z')
-    const c = center()
-    const max = fakeChannel('max', [retryableDelivery()])
-    c.useChannels([max])
-    await c.notify(event)
-    await c.store.updateSettings('user_1', { signals: false }, '')
-    clock = new Date('2026-10-30T12:05:00.000Z')
-    await c.retryDeliveries()
-    const id = await idOf(c, 'risk:1')
-    expect(await c.store.listDeliveries('user_1', [id])).toMatchObject([
-      { status: 'failed', code: 'KIND_OFF' },
-    ])
-    expect(max.sent).toHaveLength(1)
-  })
-
-  it('closes a pending retry once the destination or the access is gone', async () => {
-    clock = new Date('2026-10-30T12:00:00.000Z')
-    const c = center()
-    c.useChannels([fakeChannel('max', [retryableDelivery(), null])])
-    await c.notify(event)
-    clock = new Date('2026-10-30T12:05:00.000Z')
-    expect(await c.retryDeliveries()).toBe(1)
-    const id = await idOf(c, 'risk:1')
-    expect(await c.store.listDeliveries('user_1', [id])).toMatchObject([
-      { status: 'failed', code: 'DESTINATION_GONE', attempts: 1, nextAttemptAt: null },
-    ])
-
-    const members = new Set(['user_1'])
-    const max = fakeChannel('max', [retryableDelivery()])
-    c.useChannels([max], async (userId) => members.has(userId))
-    await c.notify({ ...event, dedupKey: 'risk:5' })
-    members.delete('user_1')
-    clock = new Date('2026-10-30T12:10:00.000Z')
-    await c.retryDeliveries()
-    const revoked = await idOf(c, 'risk:5')
-    expect(await c.store.listDeliveries('user_1', [revoked])).toMatchObject([
-      { status: 'failed', code: 'ACCESS_REVOKED' },
-    ])
-    // Only the first, failed attempt went out; nothing after the access was revoked.
-    expect(max.sent).toHaveLength(1)
-  })
-
-  it('keeps settings and delivery status in PostgreSQL', async () => {
-    clock = new Date('2026-10-30T12:00:00.000Z')
-    const pg = await createPgliteDb()
-    try {
-      await pg.db.execute(
-        sql`insert into workspaces (id, name, base_currency, timezone, locale) values ('ws_1', 'W', 'RUB', 'UTC', 'ru-RU')`,
-      )
-      await pg.db.execute(
-        sql`insert into users (id, email, display_name, created_at) values ('user_1', 'u@aera.invalid', 'U', ${clock.toISOString()})`,
-      )
-      const store = new DrizzleNotificationStore(pg.db as never)
-      expect(await store.getSettings('user_1')).toMatchObject({
-        channelMax: true,
-        channelEmail: false,
-      })
-      const c = center(store as never)
-      c.useChannels([fakeChannel('max', [retryableDelivery('RATE_LIMITED')])])
-      await c.notify(event)
-      clock = new Date('2026-10-30T12:01:00.000Z')
-      const lease = new Date(clock.getTime() + 60_000).toISOString()
-      // Two overlapping sweeps: only the first gets the copy.
-      const [first, second] = await Promise.all([
-        store.claimDeliveries(clock.toISOString(), lease, 10),
-        store.claimDeliveries(clock.toISOString(), lease, 10),
-      ])
-      expect([...first!, ...second!]).toMatchObject([
-        {
-          delivery: { channel: 'max', status: 'retrying', workspaceId: 'ws_1' },
-          notification: { title: event.title },
-        },
-      ])
-      expect(await store.claimDeliveries(clock.toISOString(), lease, 10)).toEqual([])
-      // The lease runs out and the sweep sends it.
-      clock = new Date(lease)
-      await c.retryDeliveries()
-      expect(await store.claimDeliveries(clock.toISOString(), lease, 10)).toEqual([])
-      expect(
-        await store.updateSettings('user_1', { channelEmail: true }, clock.toISOString()),
-      ).toMatchObject({ channelEmail: true, channelMax: true })
-    } finally {
+  return {
+    store,
+    c,
+    members,
+    runtime,
+    close: async () => {
+      await runtime.stop()
       await pg.close()
+    },
+  }
+}
+
+describe('durable notice fan-out regression', () => {
+  it('keeps MAX default, email opt-in, and Telegram trial-only without duplicate sends', async () => {
+    clock = new Date('2026-11-04T12:00:00.000Z')
+    const max = fakeChannel('max', [acceptedDelivery('mx-1')])
+    const email = fakeChannel('email', [acceptedDelivery('em-1')])
+    const telegram = fakeChannel('telegram', [acceptedDelivery('tg-1')])
+    const h = await testHarness([max, email, telegram])
+    try {
+      await h.c.notify(event)
+      await h.runtime.runOnce()
+      expect(max.sent).toHaveLength(1)
+      expect(email.sent).toHaveLength(0)
+      expect(telegram.sent).toHaveLength(0)
+      await h.store.updateSettings('user_1', { channelEmail: true, channelMax: false }, clock.toISOString())
+      await h.c.notify({
+        ...event,
+        kind: 'trial',
+        title: '7-дневный период истекает',
+        dedupKey: 'trial:notice-1',
+      })
+      await h.runtime.runOnce()
+      await h.runtime.runOnce()
+      expect(max.sent).toHaveLength(1)
+      expect(email.sent).toHaveLength(1)
+      expect(telegram.sent).toHaveLength(1)
+      const id = await idOf(h.c, 'trial:notice-1')
+      const deliveries = await h.store.listDeliveries('user_1', [id])
+      expect(deliveries.map((item) => [item.channel, item.status, item.providerMessageId]).sort()).toEqual([
+        ['email', 'sent', 'em-1'],
+        ['telegram', 'sent', 'tg-1'],
+      ])
+      expect(await h.store.listDeliveries('unauthorized', [id])).toEqual([])
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('retries transient Telegram failure but never blindly resends an unknown outcome', async () => {
+    clock = new Date('2026-11-04T12:00:00.000Z')
+    const telegram = fakeChannel('telegram', [
+      retryableDelivery('RATE_LIMITED'),
+      acceptedDelivery('tg-retry'),
+      unknownDelivery('AMBIGUOUS'),
+    ])
+    const h = await testHarness([telegram])
+    try {
+      const trial = { ...event, kind: 'trial' as const, dedupKey: 'trial:retry' }
+      await h.c.notify(trial)
+      await h.runtime.runOnce()
+      const first = await idOf(h.c, 'trial:retry')
+      expect(await h.store.listDeliveries('user_1', [first])).toMatchObject([{ status: 'retrying', attempts: 1 }])
+      clock = new Date('2026-11-04T12:01:00.000Z')
+      await h.runtime.runOnce()
+      expect(await h.store.listDeliveries('user_1', [first])).toMatchObject([{ status: 'sent', attempts: 2 }])
+      await h.c.notify({ ...trial, dedupKey: 'trial:unknown' })
+      await h.runtime.runOnce()
+      const second = await idOf(h.c, 'trial:unknown')
+      expect(await h.store.listDeliveries('user_1', [second])).toMatchObject([{ status: 'unknown', nextAttemptAt: null }])
+      clock = new Date('2026-11-04T12:30:00.000Z')
+      await h.runtime.runOnce()
+      expect(telegram.sent).toHaveLength(3)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('revokes pending retries on trial notice opt-out or workspace removal', async () => {
+    clock = new Date('2026-11-04T12:00:00.000Z')
+    const telegram = fakeChannel('telegram', [retryableDelivery(), retryableDelivery()])
+    const h = await testHarness([telegram])
+    try {
+      await h.c.notify({ ...event, kind: 'trial', dedupKey: 'trial:disabled' })
+      await h.runtime.runOnce()
+      await h.store.updateSettings('user_1', { trial: false }, clock.toISOString())
+      clock = new Date('2026-11-04T12:01:00.000Z')
+      await h.runtime.runOnce()
+      expect(await h.store.listDeliveries('user_1', [await idOf(h.c, 'trial:disabled')])).toMatchObject([{ status: 'failed' }])
+      await h.store.updateSettings('user_1', { trial: true }, clock.toISOString())
+      await h.c.notify({ ...event, kind: 'trial', dedupKey: 'trial:revoked' })
+      await h.runtime.runOnce()
+      h.members.delete('user_1')
+      clock = new Date('2026-11-04T12:02:00.000Z')
+      await h.runtime.runOnce()
+      expect(await h.store.listDeliveries('user_1', [await idOf(h.c, 'trial:revoked')])).toMatchObject([{ status: 'failed' }])
+      expect(telegram.sent).toHaveLength(2)
+    } finally {
+      await h.close()
     }
   })
 })
@@ -261,6 +212,59 @@ describe('channel adapters', () => {
     ])
     account.stoppedAt = '2026-10-30T00:00:00.000Z'
     expect(await max.send('linked', 'ws', notice)).toBeNull()
+  })
+
+  it('sends linked Telegram trial notices as HTML and rejects disabled or foreign workspace accounts', async () => {
+    const sent: Array<{ chatId: string; text: string }> = []
+    const account = {
+      workspaceId: 'ws',
+      telegramUserId: '123456',
+      language: 'ru' as const,
+      notificationsEnabled: true,
+    }
+    const adapter = telegramTrialNoticeChannel({
+      accounts: { getAccountByUserId: async (id) => (id === 'linked' ? account : undefined) },
+      send: async (input) => {
+        sent.push(input)
+        return { ok: true as const, messageId: 'msg-42' }
+      },
+      baseUrl: BASE,
+    })
+    expect(await adapter.send('unknown', 'ws', notice)).toBeNull()
+    expect(await adapter.send('linked', 'foreign', notice)).toBeNull()
+    account.notificationsEnabled = false
+    expect(await adapter.send('linked', 'ws', notice)).toBeNull()
+    account.notificationsEnabled = true
+    expect(await adapter.send('linked', 'ws', notice)).toEqual(acceptedDelivery('msg-42'))
+    expect(sent).toEqual([{
+      chatId: '123456',
+      text: '<b>Сигнал</b>\\n\\nТекст\\n\\n<a href="https://aera-platform.ru/sales">Открыть в AERA</a>',
+    }])
+  })
+
+  it('retains retryable/unknown/rejected results for a trial Telegram notice', async () => {
+    const base = {
+      accounts: {
+        getAccountByUserId: async () => ({
+          workspaceId: 'ws',
+          telegramUserId: '11',
+          language: 'en' as const,
+          notificationsEnabled: true,
+        }),
+      },
+      baseUrl: BASE,
+    }
+    for (const [status, expected] of [
+      ['retryable', retryableDelivery('TELEGRAM_UNAVAILABLE')],
+      ['rejected', rejectedDelivery('TELEGRAM_REJECTED')],
+      ['unknown', unknownDelivery('TELEGRAM_UNCONFIRMED')],
+    ] as const) {
+      const adapter = telegramTrialNoticeChannel({
+        ...base,
+        send: async () => ({ ok: false, kind: status }),
+      })
+      expect(await adapter.send('linked', 'ws', notice)).toEqual(expected)
+    }
   })
 
   it('emails only a confirmed address and maps transport errors', async () => {

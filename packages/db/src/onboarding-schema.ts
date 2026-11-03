@@ -10,7 +10,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
-import { connections, syncJobs, workspaces } from './schema'
+import { connections, syncJobs, users, workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
 
@@ -77,6 +77,32 @@ export const trialGrants = pgTable(
     index('trial_grants_expires_idx').on(table.expiresAt),
     check('trial_grants_trigger_check', sql`${table.trigger} = 'FIRST_INTEGRATION_ACTIVATED'`),
     check('trial_grants_expiry_check', sql`${table.expiresAt} > ${table.grantedAt}`),
+  ],
+)
+
+/**
+ * Immutable 7×24h UTC trial granted at successful registration. One row per user; workspace_id is
+ * the owner workspace created in the same register transaction. Logout, CRM reconnect and extra
+ * workspaces must not insert or rewrite this row.
+ */
+export const registrationTrials = pgTable(
+  'registration_trials',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    workspaceId: text('workspace_id').notNull(),
+    trialStartedAt: tstz('trial_started_at').notNull(),
+    trialEndsAt: tstz('trial_ends_at').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('registration_trials_workspace_uq').on(table.workspaceId),
+    index('registration_trials_ends_idx').on(table.trialEndsAt),
+    check(
+      'registration_trials_window_check',
+      sql`${table.trialEndsAt} = ${table.trialStartedAt} + interval '168 hours'`,
+    ),
   ],
 )
 

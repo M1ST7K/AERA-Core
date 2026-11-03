@@ -390,10 +390,12 @@ export function createApp(options: ApiOptions) {
   const auth = options.auth
   const store: TenantStore = options.runtime.store
   const loginLimiter = new RateLimiter(now, 10, 15 * 60_000)
-  // Registration performs memory-hard password hashing. Bound both repeated-email abuse and
-  // random-email CPU exhaustion; the global ceiling cannot be bypassed with spoofed headers.
+  // Registration performs memory-hard password hashing. Bound repeated-email abuse without
+  // rejecting unrelated genuine sign-ups after only 30 global attempts in five minutes.
+  // A deliberately coarse high-volume ceiling still bounds random-email CPU exhaustion; it
+  // cannot be bypassed via spoofed headers. Distributed identity-abuse prevention is separate.
   const registrationEmailLimiter = new RateLimiter(now, 5, 15 * 60_000)
-  const registrationGlobalLimiter = new RateLimiter(now, 30, 5 * 60_000, 1)
+  const registrationGlobalLimiter = new RateLimiter(now, 240, 5 * 60_000, 1)
   const trackingLimiter = new RateLimiter(now, 600, 60_000)
   const trackingSiteLimiter = new RateLimiter(now, 6_000, 60_000)
   const startedAt = now().getTime()

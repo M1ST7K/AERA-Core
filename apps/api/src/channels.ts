@@ -10,6 +10,7 @@ import {
 } from '@aera/domain'
 import { MailAddressError, SmtpReplyError, SmtpUnconfirmedDeliveryError } from './email'
 import type { SalesMail } from './sales-routes'
+import type { TelegramReportSender } from './report-subscriptions'
 
 /**
  * A channel a cabinet notice is copied to. The adapter finds the user's destination, formats the
@@ -48,6 +49,46 @@ export function maxNoticeChannel(deps: {
         lang: account.language,
       })
       return deps.sendText(account.chatId, message.text)
+    },
+  }
+}
+
+/**
+ * Trial notices only. Other Telegram messages remain owned by the existing digest/alerts
+ * scheduler; the notice runtime filters non-trial events before calling this adapter.
+ * The account must still be linked to the same workspace and notifications must be enabled.
+ */
+export function telegramTrialNoticeChannel(deps: {
+  accounts: {
+    getAccountByUserId(
+      userId: string,
+    ): Promise<
+      | {
+          workspaceId: string
+          telegramUserId: string
+          language: 'ru' | 'en'
+          notificationsEnabled: boolean
+        }
+      | undefined
+    >
+  }
+  send: TelegramReportSender
+  baseUrl: string
+}): NoticeChannelAdapter {
+  return {
+    channel: 'telegram',
+    send: async (userId, workspaceId, notice) => {
+      const account = await deps.accounts.getAccountByUserId(userId)
+      if (!account || account.workspaceId !== workspaceId || !account.notificationsEnabled) return null
+      const message = formatNotice('telegram', notice, {
+        baseUrl: deps.baseUrl,
+        lang: account.language,
+      })
+      const result = await deps.send({ chatId: account.telegramUserId, text: message.text })
+      if (result.ok) return acceptedDelivery(result.messageId)
+      if (result.kind === 'retryable') return retryableDelivery('TELEGRAM_UNAVAILABLE')
+      if (result.kind === 'rejected') return rejectedDelivery('TELEGRAM_REJECTED')
+      return unknownDelivery('TELEGRAM_UNCONFIRMED')
     },
   }
 }

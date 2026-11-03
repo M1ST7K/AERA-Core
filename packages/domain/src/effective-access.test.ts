@@ -126,10 +126,39 @@ describe('Revenue Control effective access', () => {
       subscriptionStatus: null,
     })
   })
+
+  it('grants FULL from a registration 7×24h clock and paywalls after it with no debt', () => {
+    const trialing: SubscriptionAccessState = {
+      workspaceId,
+      status: 'TRIALING',
+      currentPeriodEnd: null,
+      trialStartedAt: '2026-10-19T12:00:00.000Z',
+      trialEndsAt: '2026-10-26T12:00:00.000Z',
+    }
+    expect(resolveEffectiveAccess({ subscription: trialing, now })).toEqual({
+      mode: 'FULL',
+      reason: 'TRIAL_ACTIVE',
+      source: 'TRIAL_GRANT',
+      effectiveUntil: '2026-10-26T12:00:00.000Z',
+      subscriptionStatus: 'TRIALING',
+    })
+    expect(
+      resolveEffectiveAccess({
+        subscription: trialing,
+        now: new Date('2026-10-26T12:00:00.000Z'),
+      }),
+    ).toEqual({
+      mode: 'BLOCKED',
+      reason: 'TRIAL_EXPIRED',
+      source: 'TRIAL_GRANT',
+      effectiveUntil: '2026-10-26T12:00:00.000Z',
+      subscriptionStatus: 'EXPIRED',
+    })
+  })
 })
 
 describe('Revenue Control commercial freeze', () => {
-  it('never freezes an active workspace because a trial/payment period ended', () => {
+  it('never freezes an active workspace because a historical TrialGrant row exists', () => {
     const free = resolveEffectiveAccess({
       subscription: subscription('EXPIRED', null),
       trialGrant: historicalTrial,
@@ -139,5 +168,21 @@ describe('Revenue Control commercial freeze', () => {
     expect(
       isWorkspaceFrozen({ access: free, onboardingStage: 'activated', trialGranted: true }),
     ).toBe(false)
+  })
+
+  it('freezes product data after an unpaid registration trial ends', () => {
+    const expired = resolveEffectiveAccess({
+      subscription: {
+        workspaceId,
+        status: 'TRIALING',
+        currentPeriodEnd: null,
+        trialStartedAt: '2026-10-01T12:00:00.000Z',
+        trialEndsAt: '2026-10-08T12:00:00.000Z',
+      },
+      now,
+    })
+    expect(
+      isWorkspaceFrozen({ access: expired, onboardingStage: 'activated', trialGranted: true }),
+    ).toBe(true)
   })
 })

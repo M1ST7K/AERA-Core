@@ -241,16 +241,19 @@ describe('auth over HTTP (PostgreSQL)', () => {
     })
     expect(restored.status).toBe(200)
     const me = await call<MeDto>(restarted.app, 'GET', '/me', { token: restored.body.accessToken })
-    expect(me.body.workspaces).toEqual([
-      expect.objectContaining({
-        id: workspace.body.id,
-        name: 'Моя компания',
-        role: 'owner',
-        isDemo: false,
-        expectedBusinessSources: 2,
-        maxBusinessSources: 3,
-      }),
-    ])
+    expect(me.body.workspaces).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: workspace.body.id,
+          name: 'Моя компания',
+          role: 'owner',
+          isDemo: false,
+          expectedBusinessSources: 2,
+          maxBusinessSources: 3,
+        }),
+      ]),
+    )
+    expect(me.body.workspaces.length).toBeGreaterThanOrEqual(2)
   })
 })
 

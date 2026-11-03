@@ -25,9 +25,10 @@ const KIND_SETTING: Record<NotificationKind, 'digest' | 'signals' | 'dataProblem
   data_problem: 'dataProblems',
   trial: 'trial',
 }
-const CHANNEL_SETTING: Record<NoticeCopyChannel, 'channelMax' | 'channelEmail'> = {
+const CHANNEL_SETTING: Record<NoticeCopyChannel, 'channelMax' | 'channelEmail' | 'trial'> = {
   max: 'channelMax',
   email: 'channelEmail',
+  telegram: 'trial',
 }
 const LEASE_MS = 5 * 60_000
 const OVERLAP_MS = 5 * 60_000
@@ -81,7 +82,7 @@ async function activeMember(tenants: TenantStore, userId: string, workspaceId: s
 
 /**
  * Completes the shared delivery fan-out without replacing the existing Telegram or Web Push
- * schedulers. New cabinet notices are copied to MAX/email once; durable retry state lives in
+ * schedulers. New cabinet notices are copied to MAX/email and trial-only Telegram; retry state lives in
  * notification_deliveries. Report Web Push is a short, deduplicated preview with an internal link.
  */
 export function startNoticeChannelRuntime(options: {
@@ -92,7 +93,7 @@ export function startNoticeChannelRuntime(options: {
   webPush?: NotificationCenter
   now?: () => Date
   intervalMs?: number
-}): { stop: () => Promise<void> } {
+}): { stop: () => Promise<void>; runOnce: () => Promise<void> } {
   const now = options.now ?? (() => new Date())
   const startedAt = now()
   let running: Promise<void> | null = null
@@ -156,6 +157,8 @@ export function startNoticeChannelRuntime(options: {
       if (!settings[KIND_SETTING[item.kind]]) continue
       if (!(await activeMember(options.tenants, item.userId, item.workspaceId))) continue
       for (const adapter of options.adapters) {
+        // Telegram digest/signal delivery has its own scheduler. Only trial messages belong here.
+        if (adapter.channel === 'telegram' && item.kind !== 'trial') continue
         if (!settings[CHANNEL_SETTING[adapter.channel]]) continue
         const at = now()
         const leaseUntil = new Date(at.getTime() + LEASE_MS).toISOString()
@@ -188,6 +191,7 @@ export function startNoticeChannelRuntime(options: {
       const settings = await options.store.getSettings(notification.userId)
       if (
         !adapter ||
+        (delivery.channel === 'telegram' && notification.kind !== 'trial') ||
         !settings[CHANNEL_SETTING[delivery.channel]] ||
         !settings[KIND_SETTING[notification.kind]] ||
         !(await activeMember(options.tenants, notification.userId, notification.workspaceId))
@@ -279,6 +283,12 @@ export function startNoticeChannelRuntime(options: {
   const timer = setInterval(tick, options.intervalMs ?? 60_000)
   timer.unref()
   return {
+    /** Deterministic one-off sweep for acceptance tests; normal scheduler is unchanged. */
+    runOnce: async () => {
+      if (stopped) return
+      if (running) return running
+      await sweep()
+    },
     stop: async () => {
       stopped = true
       clearTimeout(first)
