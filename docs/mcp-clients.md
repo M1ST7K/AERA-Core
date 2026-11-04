@@ -93,7 +93,7 @@ Official Claude instructions (current as of the verification date):
 
 ### Private/internal plugin: fixed bearer key
 
-AERA currently authenticates MCP with a fixed workspace bearer key, not OAuth. OpenAI's current portable plugin manifest supports this as MCP `api_key` authentication with `headerScheme: "bearer"`.
+A private plugin can authenticate MCP with a fixed workspace bearer key. OpenAI's current portable plugin manifest supports this as MCP `api_key` authentication with `headerScheme: "bearer"`.
 
 A private/internal plugin can declare the AERA server like this (`mcp.json`):
 
@@ -135,14 +135,37 @@ Official OpenAI documentation (current as of the verification date):
 
 ### Public ChatGPT publication
 
-For a publicly submitted authenticated ChatGPT plugin, OpenAI currently expects the MCP authorization flow to use OAuth 2.1 (with the MCP protected-resource metadata / authorization contract). AERA does **not** expose that OAuth resource-server flow today.
+Public ChatGPT plugins use the MCP OAuth 2.1 flow. AERA supports it (see **Sign in through AERA**
+below): declare the server without an `api_key` auth block and ChatGPT discovers the authorization
+server from `WWW-Authenticate` / `/.well-known/oauth-protected-resource/v1/mcp`.
 
-Therefore:
+The existing workspace key remains useful for private/internal plugins, API integrations and direct
+MCP clients that support fixed bearer headers.
 
-- private/internal ChatGPT integration: use the fixed bearer workspace key through the supported plugin manifest path above;
-- public ChatGPT directory publication: **blocked until AERA adds OAuth 2.1 for MCP**; this is intentionally not faked in this TZ.
+## Sign in through AERA (OAuth 2.1, no pasted key)
 
-The existing workspace key remains useful for Claude, private/internal OpenAI plugins, API integrations and direct MCP clients that support fixed bearer headers.
+When `AERA_MCP_OAUTH_ISSUER` and `AERA_MCP_OAUTH_CONSENT_URL` are set (see ADR-021), ChatGPT and
+Claude can connect by adding only the URL `https://api.aera-platform.ru/v1/mcp` with authentication
+**OAuth** (Claude: leave the client id/secret empty; ChatGPT: "OAuth", dynamic registration).
+
+1. The client registers itself (`POST /v1/oauth/mcp/register`) and opens
+   `/v1/oauth/mcp/authorize` with PKCE S256.
+2. AERA sends the browser to the website consent page. The user signs in, chooses the workspace and
+   the scopes. Only an owner/admin can approve. The page shows where the data will go.
+3. The client exchanges the code at `/v1/oauth/mcp/token`, gets a 1-hour access token and a 30-day
+   rotating refresh token.
+4. Owners/admins see and disconnect connected apps in the cabinet
+   (`GET/DELETE /v1/workspaces/:id/ai-connections`).
+
+Production env (API runtime):
+
+```text
+AERA_MCP_OAUTH_ISSUER=https://api.aera-platform.ru
+AERA_MCP_OAUTH_CONSENT_URL=https://aera-platform.ru/connect-ai
+```
+
+No nginx change is needed: the API host already proxies every path (including `/.well-known/…`) to
+Core.
 
 ## Direct protocol smoke test
 

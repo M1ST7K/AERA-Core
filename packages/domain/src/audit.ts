@@ -108,6 +108,9 @@ export const AUDIT_ACTIONS = [
   'api_key.revoked',
   'api_key.mcp_call',
   'mcp.pii_settings_changed',
+  'mcp_oauth.approved',
+  'mcp_oauth.revoked',
+  'mcp_oauth.mcp_call',
   'call_analysis_created',
   'call_analysis_deleted',
 ] as const

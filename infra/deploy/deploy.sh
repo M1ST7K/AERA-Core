@@ -38,8 +38,9 @@ prepare_runtime_env() {
   local payment_keys=(AERA_TBANK_CHECKOUT_ENABLED AERA_TBANK_TERMINAL_KEY AERA_TBANK_PASSWORD AERA_TBANK_NOTIFICATION_URL AERA_TBANK_SUCCESS_URL AERA_TBANK_FAIL_URL AERA_TBANK_RECEIPTS_ENABLED AERA_TBANK_RECEIPT_TAXATION AERA_TBANK_RECEIPT_VAT AERA_CLOUDPAYMENTS_CHECKOUT_ENABLED AERA_CLOUDPAYMENTS_PUBLIC_ID AERA_CLOUDPAYMENTS_API_SECRET AERA_CLOUDPAYMENTS_SUCCESS_URL AERA_CLOUDPAYMENTS_FAIL_URL)
   local oauth_prefixes=(AMOCRM KOMMO BITRIX24 YANDEX_DIRECT YANDEX_METRICA VK_ADS GOOGLE_ADS HUBSPOT PIPEDRIVE ZENDESK_SELL KEAP ECWID META_ADS)
   local woocommerce_keys=(WOOCOMMERCE_CALLBACK_URL WOOCOMMERCE_RETURN_URL)
+  local mcp_oauth_keys=(AERA_MCP_OAUTH_ISSUER AERA_MCP_OAUTH_CONSENT_URL)
   local ai_spend_keys=(AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_STT_PER_MINUTE_KOPECKS AERA_OPERATOR_USER_IDS)
-  local oauth_keys=() oauth_names=() prefix suffix present woocommerce_count=0
+  local oauth_keys=() oauth_names=() prefix suffix present woocommerce_count=0 mcp_oauth_count=0
   local key count cloudru_count model_count payment_count=0 max_count=0 ai_spend_count=0
 
   for key in "${shared_keys[@]}"; do count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" == "1" ]] || fail "runtime env must contain exactly one $key"; done
@@ -64,6 +65,8 @@ prepare_runtime_env() {
   if [[ " ${oauth_names[*]} " == *" GOOGLE_ADS "* ]]; then [[ "$count" == "1" ]] || fail "runtime env must contain exactly one GOOGLE_ADS_DEVELOPER_TOKEN"; oauth_keys+=(GOOGLE_ADS_DEVELOPER_TOKEN); else [[ "$count" == "0" ]] || fail "GOOGLE_ADS_DEVELOPER_TOKEN requires the GOOGLE_ADS OAuth client"; fi
   for key in "${woocommerce_keys[@]}"; do count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"; count="$(grep -c "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" || true)"; woocommerce_count="$(( woocommerce_count + count ))"; done
   [[ "$woocommerce_count" == "0" || "$woocommerce_count" == "2" ]] || fail "runtime env must set WOOCOMMERCE_CALLBACK_URL and WOOCOMMERCE_RETURN_URL together"
+  for key in "${mcp_oauth_keys[@]}"; do count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"; count="$(grep -c "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" || true)"; mcp_oauth_count="$(( mcp_oauth_count + count ))"; done
+  [[ "$mcp_oauth_count" == "0" || "$mcp_oauth_count" == "2" ]] || fail "runtime env must set AERA_MCP_OAUTH_ISSUER and AERA_MCP_OAUTH_CONSENT_URL together"
   for key in "${ai_spend_keys[@]}"; do count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"; count="$(grep -c "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" || true)"; ai_spend_count="$(( ai_spend_count + count ))"; done
   cloudru_count="$(grep -c '^CLOUDRU_API_KEY=' "$RUNTIME_ENV_FILE" || true)"
   model_count="$(( $(grep -c '^AERA_LLM_FAST_MODEL=' "$RUNTIME_ENV_FILE" || true) + $(grep -c '^AERA_LLM_QUALITY_MODEL=' "$RUNTIME_ENV_FILE" || true) ))"
@@ -71,18 +74,21 @@ prepare_runtime_env() {
 
   RUNTIME_SHARED_ENV_FILE="$(mktemp /tmp/aera-runtime-shared.XXXXXX.env)"; chmod 600 "$RUNTIME_SHARED_ENV_FILE"
   for key in "${shared_keys[@]}" "${oauth_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_SHARED_ENV_FILE"; done
-  if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 ]]; then
+  if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$mcp_oauth_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 ]]; then
     RUNTIME_API_ENV_FILE="$(mktemp /tmp/aera-runtime-api.XXXXXX.env)"; chmod 600 "$RUNTIME_API_ENV_FILE"
     if [[ "$cloudru_count" == "1" ]]; then for key in "${api_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done; fi
     if [[ "$max_count" == "4" ]]; then for key in "${max_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
     for key in "${payment_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done
     if [[ "$woocommerce_count" == "2" ]]; then for key in "${woocommerce_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
+    # Sign-in through AERA for MCP clients (ADR-021): API only.
+    if [[ "$mcp_oauth_count" == "2" ]]; then for key in "${mcp_oauth_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
     # AI unit prices and operator ids: only set values reach the API, the worker never needs them.
     for key in "${ai_spend_keys[@]}"; do grep "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done
   fi
 
   RUNTIME_COMPOSE_FILE="$(mktemp /tmp/aera-runtime.XXXXXX.yml)"; chmod 600 "$RUNTIME_COMPOSE_FILE"
   { printf 'services:\n'; printf '  api:\n'; printf '    env_file:\n'; printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"; [[ -z "$RUNTIME_API_ENV_FILE" ]] || printf '      - %s\n' "$RUNTIME_API_ENV_FILE"; printf '  worker:\n'; printf '    env_file:\n'; printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"; } > "$RUNTIME_COMPOSE_FILE"
+  printf 'deploy: MCP sign-in through AERA: %s\n' "$([[ "$mcp_oauth_count" == "2" ]] && printf enabled || printf disabled)"
   printf 'deploy: AI spend settings: %s\n' "$([[ "$ai_spend_count" -gt 0 ]] && printf "$ai_spend_count" || printf none)"
   printf 'deploy: runtime env enabled from %s (Cloud.ru API secret: %s, MAX: %s, payment keys: %s, OAuth clients: GOOGLE_ANALYTICS%s, WooCommerce keys: %s)\n' "$RUNTIME_ENV_FILE" "$([[ "$cloudru_count" == "1" ]] && printf enabled || printf disabled)" "$([[ "$max_count" == "4" ]] && printf enabled || printf disabled)" "$([[ "$payment_count" -gt 0 ]] && printf "$payment_count" || printf none)" "${oauth_names[*]:+ ${oauth_names[*]}}" "$([[ "$woocommerce_count" == "2" ]] && printf enabled || printf disabled)"
 }

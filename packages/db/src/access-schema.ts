@@ -135,3 +135,88 @@ export const workspaceMcpPiiSettings = pgTable('workspace_mcp_pii_settings', {
   updatedBy: text('updated_by').notNull(),
   updatedAt: tstz('updated_at').notNull(),
 })
+
+/**
+ * OAuth 2.1 for the read-only MCP endpoint (sign-in through AERA for ChatGPT, Claude and other
+ * MCP clients). Clients register themselves (RFC 7591) and are always public (PKCE, no secret).
+ * Every secret (code, access, refresh) is stored only as a SHA-256 digest.
+ */
+export const mcpOauthClients = pgTable('mcp_oauth_clients', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  redirectUris: jsonb('redirect_uris').$type<string[]>().notNull(),
+  createdAt: tstz('created_at').notNull(),
+})
+
+/** One authorization request: pending (10 min) → decided by a workspace owner/admin → code. */
+export const mcpOauthAuthorizations = pgTable(
+  'mcp_oauth_authorizations',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => mcpOauthClients.id, { onDelete: 'cascade' }),
+    redirectUri: text('redirect_uri').notNull(),
+    state: text('state'),
+    codeChallenge: text('code_challenge').notNull(),
+    requestedScopes: jsonb('requested_scopes').$type<WorkspaceApiKeyScope[]>().notNull(),
+    resource: text('resource'),
+    createdAt: tstz('created_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    decision: text('decision').$type<'approved' | 'denied'>(),
+    decidedAt: tstz('decided_at'),
+    userId: text('user_id'),
+    workspaceId: text('workspace_id').references(() => workspaces.id, { onDelete: 'cascade' }),
+    scopes: jsonb('scopes').$type<WorkspaceApiKeyScope[]>(),
+    codeDigest: text('code_digest'),
+    codeExpiresAt: tstz('code_expires_at'),
+    codeUsedAt: tstz('code_used_at'),
+    grantId: text('grant_id'),
+  },
+  (t) => [uniqueIndex('mcp_oauth_authorizations_code_unique').on(t.codeDigest)],
+)
+
+/** A live connection of one MCP client to one workspace, approved by one owner/admin. */
+export const mcpOauthGrants = pgTable(
+  'mcp_oauth_grants',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => mcpOauthClients.id, { onDelete: 'cascade' }),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull(),
+    scopes: jsonb('scopes').$type<WorkspaceApiKeyScope[]>().notNull(),
+    resource: text('resource'),
+    accessDigest: text('access_digest').notNull(),
+    accessExpiresAt: tstz('access_expires_at').notNull(),
+    refreshDigest: text('refresh_digest').notNull(),
+    refreshExpiresAt: tstz('refresh_expires_at').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    lastUsedAt: tstz('last_used_at'),
+    revokedAt: tstz('revoked_at'),
+  },
+  (t) => [
+    uniqueIndex('mcp_oauth_grants_access_unique').on(t.accessDigest),
+    uniqueIndex('mcp_oauth_grants_refresh_unique').on(t.refreshDigest),
+    index('mcp_oauth_grants_workspace_idx').on(t.workspaceId, t.revokedAt),
+  ],
+)
+
+/**
+ * Every refresh token a grant has rotated out, for the grant's lifetime. Any of them coming back
+ * means a copy leaked, so the whole connection is revoked (not only the latest predecessor).
+ */
+export const mcpOauthRefreshHistory = pgTable(
+  'mcp_oauth_refresh_history',
+  {
+    digest: text('digest').primaryKey(),
+    grantId: text('grant_id')
+      .notNull()
+      .references(() => mcpOauthGrants.id, { onDelete: 'cascade' }),
+    rotatedAt: tstz('rotated_at').notNull(),
+  },
+  (t) => [index('mcp_oauth_refresh_history_grant_idx').on(t.grantId)],
+)

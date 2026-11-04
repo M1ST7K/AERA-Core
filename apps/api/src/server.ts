@@ -12,6 +12,9 @@ import {
   DrizzleOnboardingReader,
   MemoryMaxStore,
   MemoryMcpPiiSettingsStore,
+  MemoryMcpOAuthStore,
+  DrizzleMcpOAuthStore,
+  type McpOAuthStore,
   MemoryWorkspaceApiKeyStore,
   DrizzleMcpPiiSettingsStore,
   PostgresWorkspaceApiKeyStore,
@@ -57,6 +60,12 @@ import {
 import { configureMaxWebhook, MaxClient, registerMaxRoutes } from './max'
 import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
+import {
+  loadMcpOAuthConfig,
+  mcpOAuthWellKnown,
+  mcpResourceMetadataUrl,
+  registerMcpOAuthRoutes,
+} from './mcp-oauth'
 import { registerMcpPiiRoutes } from './mcp-pii-routes'
 import { registerNoticeChannelRoutes, startNoticeChannelRuntime } from './notice-channel-runtime'
 import { telegramReportSender } from './report-subscriptions'
@@ -79,6 +88,7 @@ import { loadYooKassaConfig } from './yookassa-config'
 
 const config = loadApiConfig(process.env)
 const maxConfig = loadMaxRuntimeConfig(process.env, config.mode === 'production')
+const mcpOAuthConfig = loadMcpOAuthConfig(process.env, config.mode === 'production')
 let close: (() => Promise<void>) | undefined
 let closeMachineDb: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
@@ -91,6 +101,7 @@ let runtime: IntegrationRuntime
 let passwordResetMailer: PasswordResetMailer | undefined
 let machineKeys: WorkspaceApiKeyService
 let mcpPii: McpPiiSettingsStore
+let mcpOAuthStore: McpOAuthStore
 let machineAiRequests: AiRequestMeter | undefined
 let machineIsFrozen: ((workspaceId: string) => Promise<boolean>) | undefined
 let machineRequireWriteAccess: ((workspaceId: string) => Promise<void>) | undefined
@@ -117,6 +128,7 @@ if (config.mode === 'production') {
   closeMachineDb = machineDb.close
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
   mcpPii = new DrizzleMcpPiiSettingsStore(machineDb.db)
+  mcpOAuthStore = new DrizzleMcpOAuthStore(machineDb.db)
   maxStore = new DrizzleMaxStore(machineDb.db)
   const machineNotifications = new DrizzleNotificationStore(machineDb.db)
   const machineNotificationCenter = new NotificationCenter(
@@ -290,16 +302,33 @@ if (config.mode === 'production') {
   runtime = ctx.runtime
   machineKeys = new WorkspaceApiKeyService(new MemoryWorkspaceApiKeyStore())
   mcpPii = new MemoryMcpPiiSettingsStore()
+  mcpOAuthStore = new MemoryMcpOAuthStore()
   maxStore = new MemoryMaxStore()
   passwordResetMailer = new ConsolePasswordResetMailer('http://localhost:3000')
 }
 
 registerApiKeyRoutes(app, { auth, store: runtime.store, keys: machineKeys })
 registerMcpPiiRoutes(app, { auth, store: runtime.store, pii: mcpPii })
+const mcpOAuth = mcpOAuthConfig
+  ? registerMcpOAuthRoutes(app, {
+      auth,
+      tenants: runtime.store,
+      store: mcpOAuthStore,
+      config: mcpOAuthConfig,
+    })
+  : undefined
 registerMcpRoutes(app, {
   store: runtime.store,
   keys: machineKeys,
   pii: mcpPii,
+  ...(mcpOAuth && mcpOAuthConfig
+    ? {
+        oauth: {
+          authenticate: (token: string) => mcpOAuth.authenticate(token),
+          resourceMetadataUrl: mcpResourceMetadataUrl(mcpOAuthConfig),
+        },
+      }
+    : {}),
   ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}),
   ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
   ...(machineRequireWriteAccess ? { requireWriteAccess: machineRequireWriteAccess } : {}),
@@ -343,7 +372,10 @@ async function retrySetup(
   }
   throw lastError
 }
-const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
+const wellKnown = mcpOAuthConfig ? mcpOAuthWellKnown(mcpOAuthConfig) : undefined
+const versionedApp = app
+const fetchHandler = (request: Request) => wellKnown?.(request) ?? versionedApp.fetch(request)
+const server = serve({ fetch: fetchHandler, port: config.port, hostname: config.host }, (info) => {
   console.warn(
     `[api] AERA API listening on http://${info.address}:${info.port}/v1 (${config.mode === 'production' ? 'production, no demo session' : 'local demo workspace'})`,
   )

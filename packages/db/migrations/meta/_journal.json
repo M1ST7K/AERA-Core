@@ -70,6 +70,7 @@
     {"idx":65,"version":"7","when":1793616000000,"tag":"0065_mcp_pii_settings","breakpoints":true},
     {"idx":66,"version":"7","when":1793702400000,"tag":"0066_empty_call_jobs","breakpoints":true},
     {"idx":67,"version":"7","when":1793788800000,"tag":"0067_registration_trial","breakpoints":true},
-    {"idx":68,"version":"7","when":1793792400000,"tag":"0068_trial_telegram_delivery","breakpoints":true}
+    {"idx":68,"version":"7","when":1793792400000,"tag":"0068_trial_telegram_delivery","breakpoints":true},
+    {"idx":69,"version":"7","when":1793878800000,"tag":"0069_mcp_oauth","breakpoints":true}
   ]
 }
