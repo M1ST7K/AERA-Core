@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { MemoryMcpOAuthStore, MemoryWorkspaceApiKeyStore } from '@aera/db'
 import type { TenantStore } from '@aera/ingestion'
 import { Hono } from 'hono'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { WorkspaceApiKeyService } from './api-keys'
 import { ConfigError } from './config'
 import { HttpError, type Env } from './http'
@@ -171,6 +171,7 @@ function harness() {
   }
 
   return {
+    store,
     fetch,
     register,
     authorize,
@@ -345,6 +346,52 @@ describe('sign-in through AERA for MCP clients', () => {
     })
     expect(((await reused.json()) as Json).error).toBe('invalid_grant')
     expect((await h.mcp(refreshed.access_token)).status).toBe(401)
+  })
+
+  it('revokes the connection when any earlier refresh token comes back, not only the last one', async () => {
+    const h = harness()
+    const { client, tokens } = await h.connect()
+    const refresh = async (token: string) =>
+      (await (
+        await h.token({
+          grant_type: 'refresh_token',
+          refresh_token: token,
+          client_id: client.client_id,
+        })
+      ).json()) as Json
+    const second = await refresh(tokens.refresh_token)
+    const third = await refresh(second.refresh_token)
+    expect((await h.mcp(third.access_token)).status).toBe(200)
+
+    expect((await refresh(tokens.refresh_token)).error).toBe('invalid_grant')
+    expect((await h.mcp(third.access_token)).status).toBe(401)
+    expect((await refresh(third.refresh_token)).error).toBe('invalid_grant')
+  })
+
+  it('revokes the connection when a concurrent use of the same refresh token loses the race', async () => {
+    const h = harness()
+    const { client, tokens } = await h.connect()
+    // The other request rotated first: this one saw the token as current but lost the swap.
+    vi.spyOn(h.store, 'rotateGrant').mockResolvedValueOnce(false)
+    const lost = await h.token({
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refresh_token,
+      client_id: client.client_id,
+    })
+    expect(((await lost.json()) as Json).error).toBe('invalid_grant')
+    expect((await h.mcp(tokens.access_token)).status).toBe(401)
+  })
+
+  it('limits how many authorization requests one caller can open', async () => {
+    const h = harness()
+    const client = (await (await h.register()).json()) as Json
+    for (let i = 0; i < 30; i++) expect((await h.authorize(client.client_id)).status).toBe(302)
+    const limited = await h.authorize(client.client_id)
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get('location')).toBeNull()
+    expect(limited.headers.get('retry-after')).toBe('600')
+    h.advance(10 * 60_000)
+    expect((await h.authorize(client.client_id)).status).toBe(302)
   })
 
   it('stops working when the approving owner loses admin rights', async () => {

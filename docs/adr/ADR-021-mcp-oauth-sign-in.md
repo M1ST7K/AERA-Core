@@ -22,13 +22,15 @@ general identity provider and does not issue tokens for any other API.
 none`). Redirect URIs must be https, or http on loopback only; no fragment/userinfo. Rate-limited.
 - Authorization: authorization code + mandatory PKCE S256, RFC 8707 `resource` must be the MCP URL
   when present, RFC 9207 `iss` on every redirect. An unknown client or unregistered redirect never
-  redirects (HTML error page instead).
+  redirects (HTML error page instead). Opening requests is rate-limited per IP and per client (429).
 - Consent: the request is stored for 10 minutes and the browser is sent to the website consent page
   (`AERA_MCP_OAUTH_CONSENT_URL?request=…`). The signed-in user picks a workspace and may narrow the
   scopes. Only an **active owner/admin of an active workspace** can approve; the page shows the
   redirect host so the user sees where data goes. A decision is recorded once (atomic).
 - Tokens: opaque random tokens, stored only as SHA-256 digests. Access `aera_oat_…` 1 h, refresh
-  `aera_ort_…` 30 days with rotation; reuse of an old refresh token revokes the whole grant. Code
+  `aera_ort_…` 30 days with rotation; every rotated-out refresh token is kept (as a digest) in
+  `mcp_oauth_refresh_history` for the grant's life, so reuse of any earlier one, or losing a
+  concurrent rotation race, revokes the whole grant. Code
   `aera_oac_…` 5 min, single use; a replayed code revokes the grant issued from it. Refresh may only
   narrow scopes.
 - Every MCP call and refresh re-checks that the approving user is still owner/admin of the workspace;

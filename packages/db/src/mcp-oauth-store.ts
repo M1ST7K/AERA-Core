@@ -1,9 +1,10 @@
-import { and, desc, eq, gt, isNull, or } from 'drizzle-orm'
+import { and, desc, eq, gt, isNull } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import {
   mcpOauthAuthorizations,
   mcpOauthClients,
   mcpOauthGrants,
+  mcpOauthRefreshHistory,
   type WorkspaceApiKeyScope,
 } from './access-schema'
 
@@ -58,7 +59,6 @@ export type McpOAuthGrant = {
   accessExpiresAt: string
   refreshDigest: string
   refreshExpiresAt: string
-  previousRefreshDigest: string | null
   createdAt: string
   lastUsedAt: string | null
   revokedAt: string | null
@@ -99,7 +99,13 @@ export interface McpOAuthStore {
   findGrantByRefresh(
     refreshDigest: string,
   ): Promise<{ grant: McpOAuthGrant; current: boolean } | null>
-  rotateGrant(id: string, expectedRefreshDigest: string, next: McpOAuthRotation): Promise<boolean>
+  /** Atomic: swaps tokens only if `expectedRefreshDigest` is still current, and keeps it in history. */
+  rotateGrant(
+    id: string,
+    expectedRefreshDigest: string,
+    next: McpOAuthRotation,
+    rotatedAt: string,
+  ): Promise<boolean>
   touchGrant(id: string, usedAt: string): Promise<void>
   revokeGrant(id: string, revokedAt: string): Promise<boolean>
   revokeWorkspaceGrant(workspaceId: string, id: string, revokedAt: string): Promise<boolean>
@@ -142,6 +148,8 @@ export class MemoryMcpOAuthStore implements McpOAuthStore {
   private readonly clients = new Map<string, McpOAuthClient>()
   private readonly requests = new Map<string, McpOAuthAuthorization>()
   private readonly grants = new Map<string, McpOAuthGrant>()
+  /** rotated-out refresh digest → grant id */
+  private readonly refreshHistory = new Map<string, string>()
 
   async insertClient(client: McpOAuthClient): Promise<void> {
     this.clients.set(client.id, clone(client))
@@ -198,21 +206,22 @@ export class MemoryMcpOAuthStore implements McpOAuthStore {
   ): Promise<{ grant: McpOAuthGrant; current: boolean } | null> {
     for (const grant of this.grants.values()) {
       if (grant.refreshDigest === refreshDigest) return { grant: clone(grant), current: true }
-      if (grant.previousRefreshDigest === refreshDigest)
-        return { grant: clone(grant), current: false }
     }
-    return null
+    const grant = this.grants.get(this.refreshHistory.get(refreshDigest) ?? '')
+    return grant ? { grant: clone(grant), current: false } : null
   }
 
   async rotateGrant(
     id: string,
     expectedRefreshDigest: string,
     next: McpOAuthRotation,
+    _rotatedAt: string,
   ): Promise<boolean> {
     const grant = this.grants.get(id)
     if (!grant || grant.revokedAt !== null || grant.refreshDigest !== expectedRefreshDigest)
       return false
-    this.grants.set(id, { ...grant, ...clone(next), previousRefreshDigest: expectedRefreshDigest })
+    this.grants.set(id, { ...grant, ...clone(next) })
+    this.refreshHistory.set(expectedRefreshDigest, id)
     return true
   }
 
@@ -338,35 +347,42 @@ export class DrizzleMcpOAuthStore implements McpOAuthStore {
     const [row] = await this.db
       .select()
       .from(mcpOauthGrants)
-      .where(
-        or(
-          eq(mcpOauthGrants.refreshDigest, refreshDigest),
-          eq(mcpOauthGrants.previousRefreshDigest, refreshDigest),
-        ),
-      )
+      .where(eq(mcpOauthGrants.refreshDigest, refreshDigest))
       .limit(1)
-    if (!row) return null
-    const grant = grantRow(row as McpOAuthGrant)
-    return { grant, current: grant.refreshDigest === refreshDigest }
+    if (row) return { grant: grantRow(row as McpOAuthGrant), current: true }
+    const [old] = await this.db
+      .select({ grant: mcpOauthGrants })
+      .from(mcpOauthRefreshHistory)
+      .innerJoin(mcpOauthGrants, eq(mcpOauthGrants.id, mcpOauthRefreshHistory.grantId))
+      .where(eq(mcpOauthRefreshHistory.digest, refreshDigest))
+      .limit(1)
+    return old ? { grant: grantRow(old.grant as McpOAuthGrant), current: false } : null
   }
 
   async rotateGrant(
     id: string,
     expectedRefreshDigest: string,
     next: McpOAuthRotation,
+    rotatedAt: string,
   ): Promise<boolean> {
-    const rows = await this.db
-      .update(mcpOauthGrants)
-      .set({ ...next, previousRefreshDigest: expectedRefreshDigest })
-      .where(
-        and(
-          eq(mcpOauthGrants.id, id),
-          eq(mcpOauthGrants.refreshDigest, expectedRefreshDigest),
-          isNull(mcpOauthGrants.revokedAt),
-        ),
-      )
-      .returning({ id: mcpOauthGrants.id })
-    return rows.length === 1
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .update(mcpOauthGrants)
+        .set(next)
+        .where(
+          and(
+            eq(mcpOauthGrants.id, id),
+            eq(mcpOauthGrants.refreshDigest, expectedRefreshDigest),
+            isNull(mcpOauthGrants.revokedAt),
+          ),
+        )
+        .returning({ id: mcpOauthGrants.id })
+      if (rows.length !== 1) return false
+      await tx
+        .insert(mcpOauthRefreshHistory)
+        .values({ digest: expectedRefreshDigest, grantId: id, rotatedAt })
+      return true
+    })
   }
 
   async touchGrant(id: string, usedAt: string): Promise<void> {

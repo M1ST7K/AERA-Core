@@ -1,6 +1,7 @@
 -- OAuth 2.1 for the read-only MCP endpoint: sign-in through AERA for ChatGPT / Claude.
 -- Secrets are stored only as SHA-256 digests. No existing table changes.
 -- Rollback:
+--   DROP TABLE IF EXISTS "mcp_oauth_refresh_history";
 --   DROP TABLE IF EXISTS "mcp_oauth_grants";
 --   DROP TABLE IF EXISTS "mcp_oauth_authorizations";
 --   DROP TABLE IF EXISTS "mcp_oauth_clients";
@@ -46,7 +47,6 @@ CREATE TABLE IF NOT EXISTS "mcp_oauth_grants" (
   "access_expires_at" timestamptz NOT NULL,
   "refresh_digest" text NOT NULL,
   "refresh_expires_at" timestamptz NOT NULL,
-  "previous_refresh_digest" text,
   "created_at" timestamptz NOT NULL,
   "last_used_at" timestamptz,
   "revoked_at" timestamptz
@@ -58,8 +58,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS "mcp_oauth_grants_access_unique"
 CREATE UNIQUE INDEX IF NOT EXISTS "mcp_oauth_grants_refresh_unique"
   ON "mcp_oauth_grants" ("refresh_digest");
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS "mcp_oauth_grants_previous_refresh_idx"
-  ON "mcp_oauth_grants" ("previous_refresh_digest");
---> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "mcp_oauth_grants_workspace_idx"
   ON "mcp_oauth_grants" ("workspace_id", "revoked_at");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "mcp_oauth_refresh_history" (
+  "digest" text PRIMARY KEY NOT NULL,
+  "grant_id" text NOT NULL REFERENCES "mcp_oauth_grants"("id") ON DELETE CASCADE,
+  "rotated_at" timestamptz NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "mcp_oauth_refresh_history_grant_idx"
+  ON "mcp_oauth_refresh_history" ("grant_id");

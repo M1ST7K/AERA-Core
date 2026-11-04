@@ -194,7 +194,6 @@ export const mcpOauthGrants = pgTable(
     accessExpiresAt: tstz('access_expires_at').notNull(),
     refreshDigest: text('refresh_digest').notNull(),
     refreshExpiresAt: tstz('refresh_expires_at').notNull(),
-    previousRefreshDigest: text('previous_refresh_digest'),
     createdAt: tstz('created_at').notNull(),
     lastUsedAt: tstz('last_used_at'),
     revokedAt: tstz('revoked_at'),
@@ -202,7 +201,22 @@ export const mcpOauthGrants = pgTable(
   (t) => [
     uniqueIndex('mcp_oauth_grants_access_unique').on(t.accessDigest),
     uniqueIndex('mcp_oauth_grants_refresh_unique').on(t.refreshDigest),
-    index('mcp_oauth_grants_previous_refresh_idx').on(t.previousRefreshDigest),
     index('mcp_oauth_grants_workspace_idx').on(t.workspaceId, t.revokedAt),
   ],
+)
+
+/**
+ * Every refresh token a grant has rotated out, for the grant's lifetime. Any of them coming back
+ * means a copy leaked, so the whole connection is revoked (not only the latest predecessor).
+ */
+export const mcpOauthRefreshHistory = pgTable(
+  'mcp_oauth_refresh_history',
+  {
+    digest: text('digest').primaryKey(),
+    grantId: text('grant_id')
+      .notNull()
+      .references(() => mcpOauthGrants.id, { onDelete: 'cascade' }),
+    rotatedAt: tstz('rotated_at').notNull(),
+  },
+  (t) => [index('mcp_oauth_refresh_history_grant_idx').on(t.grantId)],
 )

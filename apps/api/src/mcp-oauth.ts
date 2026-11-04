@@ -451,7 +451,6 @@ export class McpOAuthService {
       accessExpiresAt: later(at, ACCESS_TTL_SECONDS * 1000),
       refreshDigest: digestApiKeySecret(refresh),
       refreshExpiresAt: later(at, REFRESH_TTL_MS),
-      previousRefreshDigest: null,
       createdAt: at.toISOString(),
       lastUsedAt: null,
       revokedAt: null,
@@ -498,14 +497,23 @@ export class McpOAuthService {
     }
     const access = secret(ACCESS_PREFIX)
     const refresh = secret(REFRESH_PREFIX)
-    const rotated = await this.store.rotateGrant(grant.id, digest, {
-      accessDigest: digestApiKeySecret(access),
-      accessExpiresAt: later(at, ACCESS_TTL_SECONDS * 1000),
-      refreshDigest: digestApiKeySecret(refresh),
-      refreshExpiresAt: later(at, REFRESH_TTL_MS),
-      scopes,
-    })
-    if (!rotated) throw new OAuthError('invalid_grant', 'refresh token already used')
+    const rotated = await this.store.rotateGrant(
+      grant.id,
+      digest,
+      {
+        accessDigest: digestApiKeySecret(access),
+        accessExpiresAt: later(at, ACCESS_TTL_SECONDS * 1000),
+        refreshDigest: digestApiKeySecret(refresh),
+        refreshExpiresAt: later(at, REFRESH_TTL_MS),
+        scopes,
+      },
+      at.toISOString(),
+    )
+    if (!rotated) {
+      // Lost a race with another use of the same refresh token: that is reuse too.
+      await this.store.revokeGrant(grant.id, at.toISOString())
+      throw new OAuthError('invalid_grant', 'refresh token already used; connection revoked')
+    }
     return { response: this.tokenResponse({ scopes }, access, refresh), grant }
   }
 
@@ -557,7 +565,9 @@ function errorPage(code: string): string {
   const text =
     code === 'unknown_client'
       ? 'Это приложение не зарегистрировано в AERA. Подключите AERA заново из ChatGPT или Claude.'
-      : 'Адрес возврата не совпадает с адресом, который приложение указало при регистрации.'
+      : code === 'slow_down'
+        ? 'Слишком много попыток подключения. Подождите несколько минут и попробуйте снова.'
+        : 'Адрес возврата не совпадает с адресом, который приложение указало при регистрации.'
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERA</title></head><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;line-height:1.5"><h1 style="font-size:1.25rem">Не получилось подключить приложение</h1><p>${text}</p></body></html>`
 }
 
@@ -566,6 +576,10 @@ export function registerMcpOAuthRoutes(app: Hono<Env>, deps: McpOAuthDeps): McpO
   const service = new McpOAuthService(deps.store, deps.config, deps.tenants, now)
   const registrations = new RateLimiter(now, 20, 60 * 60_000)
   const tokens = new RateLimiter(now, 120, 60_000)
+  // Each authorize call stores a pending request, so unauthenticated callers are limited per IP
+  // and per client before anything is written.
+  const authorizeByIp = new RateLimiter(now, 30, 10 * 60_000)
+  const authorizeByClient = new RateLimiter(now, 120, 10 * 60_000)
 
   app.post('/oauth/mcp/register', async (c) => {
     if (!registrations.allow(callerIp(c)))
@@ -584,6 +598,13 @@ export function registerMcpOAuthRoutes(app: Hono<Env>, deps: McpOAuthDeps): McpO
   })
 
   app.get('/oauth/mcp/authorize', async (c) => {
+    const clientKey = String(c.req.query('client_id') ?? '').slice(0, 64)
+    if (!authorizeByIp.allow(callerIp(c)) || !authorizeByClient.allow(`client:${clientKey}`))
+      return c.html(errorPage('slow_down'), 429, {
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+        'retry-after': '600',
+      })
     const result = await service.authorize(c.req.query())
     if ('error' in result)
       return c.html(errorPage(result.error), 400, {

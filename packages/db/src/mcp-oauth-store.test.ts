@@ -46,7 +46,6 @@ const grant: McpOAuthGrant = {
   accessExpiresAt: '2026-11-04T11:00:00.000Z',
   refreshDigest: 'r1',
   refreshExpiresAt: '2026-12-04T10:00:00.000Z',
-  previousRefreshDigest: null,
   createdAt: '2026-11-04T10:00:00.000Z',
   lastUsedAt: null,
   revokedAt: null,
@@ -84,7 +83,7 @@ describe('0069_mcp_oauth migration', () => {
       await db.exec(migrationSql)
       await db.exec(migrationSql)
       await db.exec(
-        'drop table if exists "mcp_oauth_grants"; drop table if exists "mcp_oauth_authorizations"; drop table if exists "mcp_oauth_clients";',
+        'drop table if exists "mcp_oauth_refresh_history"; drop table if exists "mcp_oauth_grants"; drop table if exists "mcp_oauth_authorizations"; drop table if exists "mcp_oauth_clients";',
       )
       const left = await db.query(
         `select table_name from information_schema.tables where table_name like 'mcp_oauth_%'`,
@@ -144,27 +143,57 @@ describe('MCP OAuth store parity', () => {
       )
       expect(await store.findActiveGrantByAccess('a1', '2026-11-04T11:00:00.000Z'), name).toBeNull()
       expect(
-        await store.rotateGrant(grant.id, 'r1', {
-          accessDigest: 'a2',
-          accessExpiresAt: '2026-11-04T12:00:00.000Z',
-          refreshDigest: 'r2',
-          refreshExpiresAt: '2026-12-04T11:00:00.000Z',
-          scopes: ['metrics.read'],
-        }),
+        await store.rotateGrant(
+          grant.id,
+          'r1',
+          {
+            accessDigest: 'a2',
+            accessExpiresAt: '2026-11-04T12:00:00.000Z',
+            refreshDigest: 'r2',
+            refreshExpiresAt: '2026-12-04T11:00:00.000Z',
+            scopes: ['metrics.read'],
+          },
+          '2026-11-04T11:00:00.000Z',
+        ),
         name,
       ).toBe(true)
       expect((await store.findGrantByRefresh('r1'))?.current, name).toBe(false)
       expect((await store.findGrantByRefresh('r2'))?.current, name).toBe(true)
       expect(
-        await store.rotateGrant(grant.id, 'r1', {
-          accessDigest: 'a3',
-          accessExpiresAt: '2026-11-04T12:00:00.000Z',
-          refreshDigest: 'r3',
-          refreshExpiresAt: '2026-12-04T11:00:00.000Z',
-          scopes: ['metrics.read'],
-        }),
+        await store.rotateGrant(
+          grant.id,
+          'r1',
+          {
+            accessDigest: 'a3',
+            accessExpiresAt: '2026-11-04T12:00:00.000Z',
+            refreshDigest: 'r3',
+            refreshExpiresAt: '2026-12-04T11:00:00.000Z',
+            scopes: ['metrics.read'],
+          },
+          '2026-11-04T11:00:01.000Z',
+        ),
         name,
       ).toBe(false)
+      // A second rotation keeps both earlier tokens recognisable as reuse.
+      expect(
+        await store.rotateGrant(
+          grant.id,
+          'r2',
+          {
+            accessDigest: 'a3',
+            accessExpiresAt: '2026-11-04T13:00:00.000Z',
+            refreshDigest: 'r3',
+            refreshExpiresAt: '2026-12-04T12:00:00.000Z',
+            scopes: ['metrics.read'],
+          },
+          '2026-11-04T12:00:00.000Z',
+        ),
+        name,
+      ).toBe(true)
+      expect(await store.findGrantByRefresh('r1'), name).toMatchObject({ current: false })
+      expect(await store.findGrantByRefresh('r2'), name).toMatchObject({ current: false })
+      expect((await store.findGrantByRefresh('r3'))?.current, name).toBe(true)
+      expect(await store.findGrantByRefresh('nope'), name).toBeNull()
 
       await store.touchGrant(grant.id, '2026-11-04T10:40:00.000Z')
       expect(await store.listActiveGrants('ws_a'), name).toEqual([
