@@ -399,6 +399,12 @@ export class AuthService {
     }
   }
 
+  /** True while the account exists and is not disabled (used by long-lived delegated grants). */
+  async isUserActive(userId: string): Promise<boolean> {
+    const user = await this.store.getUser(userId)
+    return Boolean(user && !user.disabledAt)
+  }
+
   async resolveAccess(accessToken: string | undefined): Promise<ResolvedAccess> {
     if (!accessToken) throw new AuthError('UNAUTHENTICATED')
     const session = await this.store.findSessionByAccessHash(hashToken(accessToken))

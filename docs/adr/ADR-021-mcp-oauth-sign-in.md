@@ -31,9 +31,11 @@ none`). Redirect URIs must be https, or http on loopback only; no fragment/useri
   `aera_ort_…` 30 days with rotation; every rotated-out refresh token is kept (as a digest) in
   `mcp_oauth_refresh_history` for the grant's life, so reuse of any earlier one, or losing a
   concurrent rotation race, revokes the whole grant. Code
-  `aera_oac_…` 5 min, single use; a replayed code revokes the grant issued from it. Refresh may only
+  `aera_oac_…` 5 min, single use; consuming it and creating the grant is one transaction, and a
+  replayed (or concurrently raced) code revokes the grant issued from it. Refresh may only
   narrow scopes.
-- Every MCP call and refresh re-checks that the approving user is still owner/admin of the workspace;
+- Every MCP call and refresh re-checks that the approving user still has an enabled account and is
+  owner/admin of the workspace;
   otherwise the token is rejected (and on refresh the grant is revoked).
 - Owners/admins see connected apps (`GET /v1/workspaces/:id/ai-connections`) and disconnect them
   (`DELETE …/:grantId`). Clients can revoke via RFC 7009 `/v1/oauth/mcp/revoke`.

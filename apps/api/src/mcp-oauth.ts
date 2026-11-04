@@ -135,13 +135,18 @@ export class McpOAuthService {
     private readonly store: McpOAuthStore,
     private readonly config: McpOAuthConfig,
     private readonly tenants: TenantStore,
+    private readonly users: Pick<AuthService, 'isUserActive'>,
     now?: () => Date,
   ) {
     this.now = now ?? (() => new Date())
   }
 
-  /** Only an active owner/admin of an active workspace may connect (or keep connected) a client. */
+  /**
+   * Only an enabled account that is an active owner/admin of an active workspace may connect (or
+   * keep connected) a client. A deleted/disabled account loses every connection it approved.
+   */
   async canConnect(userId: string, workspaceId: string): Promise<boolean> {
+    if (!(await this.users.isUserActive(userId))) return false
     const membership = (await this.tenants.listMemberships(userId)).find(
       (candidate) => candidate.workspaceId === workspaceId,
     )
@@ -435,8 +440,6 @@ export class McpOAuthService {
       )
 
     const grantId = randomUUID()
-    if (!(await this.store.consumeCode(request.id, at.toISOString(), grantId)))
-      throw new OAuthError('invalid_grant', 'authorization code already used')
     const access = secret(ACCESS_PREFIX)
     const refresh = secret(REFRESH_PREFIX)
     const grant: McpOAuthGrant = {
@@ -455,7 +458,13 @@ export class McpOAuthService {
       lastUsedAt: null,
       revokedAt: null,
     }
-    await this.store.insertGrant(grant)
+    // Consuming the code and creating the grant is one atomic step, so a concurrent replay always
+    // finds the grant it has to revoke.
+    if (!(await this.store.consumeCodeIssuingGrant(request.id, at.toISOString(), grant))) {
+      const winner = await this.store.findAuthorizationByCode(request.codeDigest ?? '')
+      if (winner?.grantId) await this.store.revokeGrant(winner.grantId, at.toISOString())
+      throw new OAuthError('invalid_grant', 'authorization code already used')
+    }
     return { response: this.tokenResponse(grant, access, refresh), grant }
   }
 
@@ -573,7 +582,7 @@ function errorPage(code: string): string {
 
 export function registerMcpOAuthRoutes(app: Hono<Env>, deps: McpOAuthDeps): McpOAuthService {
   const now = deps.now ?? (() => new Date())
-  const service = new McpOAuthService(deps.store, deps.config, deps.tenants, now)
+  const service = new McpOAuthService(deps.store, deps.config, deps.tenants, deps.auth, now)
   const registrations = new RateLimiter(now, 20, 60 * 60_000)
   const tokens = new RateLimiter(now, 120, 60_000)
   // Each authorize call stores a pending request, so unauthenticated callers are limited per IP

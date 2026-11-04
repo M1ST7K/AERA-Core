@@ -91,9 +91,11 @@ export interface McpOAuthStore {
   /** Records the decision once, only while the request is still pending and unexpired. */
   decideAuthorization(id: string, decision: McpOAuthDecision): Promise<boolean>
   findAuthorizationByCode(codeDigest: string): Promise<McpOAuthAuthorization | null>
-  /** Marks a code used exactly once; a second caller gets `false`. */
-  consumeCode(id: string, usedAt: string, grantId: string): Promise<boolean>
-  insertGrant(grant: McpOAuthGrant): Promise<void>
+  /**
+   * Atomic: marks the code used exactly once and creates the grant issued from it. A second caller
+   * gets `false` and creates nothing.
+   */
+  consumeCodeIssuingGrant(id: string, usedAt: string, grant: McpOAuthGrant): Promise<boolean>
   findActiveGrantByAccess(accessDigest: string, at: string): Promise<McpOAuthGrant | null>
   /** Finds the grant by its current or its just-rotated refresh token (for reuse detection). */
   findGrantByRefresh(
@@ -182,15 +184,16 @@ export class MemoryMcpOAuthStore implements McpOAuthStore {
     return request ? clone(request) : null
   }
 
-  async consumeCode(id: string, usedAt: string, grantId: string): Promise<boolean> {
+  async consumeCodeIssuingGrant(
+    id: string,
+    usedAt: string,
+    grant: McpOAuthGrant,
+  ): Promise<boolean> {
     const request = this.requests.get(id)
     if (!request || request.codeUsedAt !== null) return false
-    this.requests.set(id, { ...request, codeUsedAt: usedAt, grantId })
-    return true
-  }
-
-  async insertGrant(grant: McpOAuthGrant): Promise<void> {
+    this.requests.set(id, { ...request, codeUsedAt: usedAt, grantId: grant.id })
     this.grants.set(grant.id, clone(grant))
+    return true
   }
 
   async findActiveGrantByAccess(accessDigest: string, at: string): Promise<McpOAuthGrant | null> {
@@ -313,17 +316,21 @@ export class DrizzleMcpOAuthStore implements McpOAuthStore {
     return row ? authorizationRow(row as McpOAuthAuthorization) : null
   }
 
-  async consumeCode(id: string, usedAt: string, grantId: string): Promise<boolean> {
-    const rows = await this.db
-      .update(mcpOauthAuthorizations)
-      .set({ codeUsedAt: usedAt, grantId })
-      .where(and(eq(mcpOauthAuthorizations.id, id), isNull(mcpOauthAuthorizations.codeUsedAt)))
-      .returning({ id: mcpOauthAuthorizations.id })
-    return rows.length === 1
-  }
-
-  async insertGrant(grant: McpOAuthGrant): Promise<void> {
-    await this.db.insert(mcpOauthGrants).values(grant)
+  async consumeCodeIssuingGrant(
+    id: string,
+    usedAt: string,
+    grant: McpOAuthGrant,
+  ): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .update(mcpOauthAuthorizations)
+        .set({ codeUsedAt: usedAt, grantId: grant.id })
+        .where(and(eq(mcpOauthAuthorizations.id, id), isNull(mcpOauthAuthorizations.codeUsedAt)))
+        .returning({ id: mcpOauthAuthorizations.id })
+      if (rows.length !== 1) return false
+      await tx.insert(mcpOauthGrants).values(grant)
+      return true
+    })
   }
 
   async findActiveGrantByAccess(accessDigest: string, at: string): Promise<McpOAuthGrant | null> {

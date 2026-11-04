@@ -33,6 +33,7 @@ function harness() {
     member: 'member',
   }
   const audits: Json[] = []
+  const disabledUsers = new Set<string>()
   const workspace = {
     id: 'w1',
     name: 'Пекарня',
@@ -69,6 +70,7 @@ function harness() {
       if (!token) throw new HttpError(401, 'UNAUTHENTICATED', 'errors.auth')
       return { userId: token }
     },
+    isUserActive: async (userId: string) => !disabledUsers.has(userId),
   }
   const app = new Hono<Env>().basePath('/v1')
   app.onError((error, c) =>
@@ -148,25 +150,30 @@ function harness() {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method }),
     })
 
-  /** Registers, asks, approves as owner and exchanges the code. */
-  const connect = async (scopes = ['metrics.read']) => {
+  /** Registers, asks and approves as owner; returns the not yet exchanged code. */
+  const approve = async (scopes = ['metrics.read']) => {
     const client = (await (await register()).json()) as Json
     const consent = new URL((await authorize(client.client_id)).headers.get('location')!)
     const requestId = consent.searchParams.get('request')!
     const approved = (await (
       await decide(requestId, 'owner', { decision: 'approve', workspaceId: 'w1', scopes })
     ).json()) as Json
-    const code = new URL(approved.redirectTo).searchParams.get('code')!
-    const tokens = (await (
-      await token({
-        grant_type: 'authorization_code',
-        code,
-        client_id: client.client_id,
-        redirect_uri: REDIRECT,
-        code_verifier: VERIFIER,
-        resource: 'https://api.aera.test/v1/mcp',
-      })
-    ).json()) as Json
+    return { client, code: new URL(approved.redirectTo).searchParams.get('code')! }
+  }
+  const exchange = (client: Json, code: string) =>
+    token({
+      grant_type: 'authorization_code',
+      code,
+      client_id: client.client_id,
+      redirect_uri: REDIRECT,
+      code_verifier: VERIFIER,
+      resource: 'https://api.aera.test/v1/mcp',
+    })
+
+  /** Registers, asks, approves as owner and exchanges the code. */
+  const connect = async (scopes = ['metrics.read']) => {
+    const { client, code } = await approve(scopes)
+    const tokens = (await (await exchange(client, code)).json()) as Json
     return { client, code, tokens }
   }
 
@@ -178,7 +185,10 @@ function harness() {
     decide,
     token,
     mcp,
+    approve,
+    exchange,
     connect,
+    disabledUsers,
     audits,
     roles,
     advance: (ms: number) => {
@@ -392,6 +402,33 @@ describe('sign-in through AERA for MCP clients', () => {
     expect(limited.headers.get('retry-after')).toBe('600')
     h.advance(10 * 60_000)
     expect((await h.authorize(client.client_id)).status).toBe(302)
+  })
+
+  it('revokes the winner when the same code is exchanged twice at the same time', async () => {
+    const h = harness()
+    const { client, code } = await h.approve()
+    const answers = await Promise.all([h.exchange(client, code), h.exchange(client, code)])
+    const bodies = (await Promise.all(answers.map((answer) => answer.json()))) as Json[]
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 400])
+    const winner = bodies.find((body) => body.access_token)!
+    expect(bodies.find((body) => !body.access_token)!.error).toBe('invalid_grant')
+    expect((await h.mcp(winner.access_token)).status).toBe(401)
+  })
+
+  it('cuts the connection when the approving owner deletes their account', async () => {
+    const h = harness()
+    const { client, tokens } = await h.connect()
+    expect((await h.mcp(tokens.access_token)).status).toBe(200)
+    h.disabledUsers.add('owner')
+    expect((await h.mcp(tokens.access_token)).status).toBe(401)
+    const refreshed = await h.token({
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refresh_token,
+      client_id: client.client_id,
+    })
+    expect(((await refreshed.json()) as Json).error).toBe('invalid_grant')
+    h.disabledUsers.delete('owner')
+    expect((await h.mcp(tokens.access_token)).status).toBe(401)
   })
 
   it('stops working when the approving owner loses admin rights', async () => {

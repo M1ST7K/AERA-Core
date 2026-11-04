@@ -130,14 +130,20 @@ describe('MCP OAuth store parity', () => {
       expect(await store.decideAuthorization(request.id, approved), name).toBe(true)
       expect(await store.decideAuthorization(request.id, approved), name).toBe(false)
       expect((await store.findAuthorizationByCode('code1'))?.workspaceId, name).toBe('ws_a')
-      expect(await store.consumeCode(request.id, '2026-11-04T10:02:00.000Z', grant.id), name).toBe(
-        true,
-      )
-      expect(await store.consumeCode(request.id, '2026-11-04T10:02:01.000Z', grant.id), name).toBe(
-        false,
-      )
-
-      await store.insertGrant(grant)
+      expect(
+        await store.consumeCodeIssuingGrant(request.id, '2026-11-04T10:02:00.000Z', grant),
+        name,
+      ).toBe(true)
+      expect(
+        await store.consumeCodeIssuingGrant(request.id, '2026-11-04T10:02:01.000Z', {
+          ...grant,
+          id: 'other-grant',
+          accessDigest: 'ax',
+          refreshDigest: 'rx',
+        }),
+        name,
+      ).toBe(false)
+      expect((await store.findAuthorizationByCode('code1'))?.grantId, name).toBe(grant.id)
       expect((await store.findActiveGrantByAccess('a1', '2026-11-04T10:30:00.000Z'))?.id).toBe(
         grant.id,
       )
