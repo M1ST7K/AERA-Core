@@ -7,12 +7,13 @@ import {
   type AiRequestMeter,
   type McpPiiPolicy,
 } from '@aera/domain'
-import type { WorkspaceApiKey, WorkspaceApiKeyScope } from '@aera/db'
+import type { WorkspaceApiKeyScope } from '@aera/db'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, crmFunnelWorkspace } from '@aera/semantic-layer'
 import type { Hono } from 'hono'
 import { answerWorkspaceQuestion } from './ask-aera'
 import type { WorkspaceApiKeyService } from './api-keys'
+import type { McpOAuthPrincipal } from './mcp-oauth'
 import { HttpError, type Env } from './http'
 import { parsePeriods, PeriodError } from './period'
 import { insightDtos, metricsDto } from './present'
@@ -35,6 +36,17 @@ type McpRequest = {
   params?: unknown
 }
 
+/** Who calls MCP: a pasted workspace key or a connection approved through AERA sign-in. */
+type McpCaller =
+  | {
+      kind: 'api_key'
+      id: string
+      workspaceId: string
+      scopes: WorkspaceApiKeyScope[]
+      prefix: string
+    }
+  | McpOAuthPrincipal
+
 export type McpDeps = {
   store: TenantStore
   keys: WorkspaceApiKeyService
@@ -44,6 +56,11 @@ export type McpDeps = {
   requireWriteAccess?: (workspaceId: string) => Promise<void>
   now?: () => Date
   pii?: McpPiiSettingsStore
+  /** OAuth sign-in through AERA; when absent only workspace keys authenticate. */
+  oauth?: {
+    authenticate(token: string): Promise<McpOAuthPrincipal | null>
+    resourceMetadataUrl: string
+  }
 }
 
 const toolDefinitions = [
@@ -176,7 +193,11 @@ function assertToolArgs(name: string, raw: unknown): Record<string, unknown> {
   return args
 }
 
-function toolsFor(key: WorkspaceApiKey) {
+function actorOf(caller: McpCaller): string {
+  return caller.kind === 'oauth' ? `mcp-oauth:${caller.id}` : `api-key:${caller.id}`
+}
+
+function toolsFor(key: McpCaller) {
   return toolDefinitions.filter((tool) => key.scopes.includes(TOOL_SCOPE[tool.name]!))
 }
 
@@ -189,7 +210,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
 
   const audit = async (
     repo: WorkspaceRepository,
-    key: WorkspaceApiKey,
+    key: McpCaller,
     tool: string,
     scope: WorkspaceApiKeyScope,
     outcome: 'ok' | 'error',
@@ -197,21 +218,45 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
   ) => {
     await repo.appendAudit({
       id: `audit_${randomUUID()}`,
-      actorId: `api-key:${key.id}`,
-      action: 'api_key.mcp_call',
-      targetType: 'api_key',
+      actorId: actorOf(key),
+      action: key.kind === 'oauth' ? 'mcp_oauth.mcp_call' : 'api_key.mcp_call',
+      targetType: key.kind === 'oauth' ? 'mcp_oauth_grant' : 'api_key',
       targetId: key.id,
       at: now().toISOString(),
-      details: { tool, scope, outcome, prefix: key.prefix, ...mcpPiiAuditDetails(policy) },
+      details: {
+        tool,
+        scope,
+        outcome,
+        ...(key.kind === 'oauth' ? { clientId: key.clientId } : { prefix: key.prefix }),
+        ...mcpPiiAuditDetails(policy),
+      },
     })
   }
 
   app.post('/mcp', async (c) => {
     const version = c.req.header('mcp-protocol-version')
     const secret = bearerSecret(c.req.header('authorization'))
-    if (!secret) return c.json(rpcError(null, -32001, 'Unauthorized'), 401)
-    const key = await deps.keys.authenticate(secret)
-    if (!key) return c.json(rpcError(null, -32001, 'Unauthorized'), 401)
+    // RFC 9728: tell an OAuth-capable client (ChatGPT, Claude) where to sign in.
+    const challenge = (invalidToken: boolean) =>
+      deps.oauth
+        ? {
+            'www-authenticate': `Bearer resource_metadata="${deps.oauth.resourceMetadataUrl}"${
+              invalidToken ? ', error="invalid_token"' : ''
+            }`,
+          }
+        : undefined
+    if (!secret) return c.json(rpcError(null, -32001, 'Unauthorized'), 401, challenge(false))
+    const apiKey = await deps.keys.authenticate(secret)
+    const key: McpCaller | null = apiKey
+      ? {
+          kind: 'api_key',
+          id: apiKey.id,
+          workspaceId: apiKey.workspaceId,
+          scopes: apiKey.scopes,
+          prefix: apiKey.prefix,
+        }
+      : ((await deps.oauth?.authenticate(secret)) ?? null)
+    if (!key) return c.json(rpcError(null, -32001, 'Unauthorized'), 401, challenge(true))
     if (!limiter.allow(key.id)) return c.json(rpcError(null, -32002, 'Rate limit exceeded'), 429)
 
     let request: McpRequest
@@ -351,7 +396,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           locale: args['locale'] === 'en' ? 'en' : 'ru',
           at: now(),
           aiRequests: deps.aiRequests,
-          actorId: `api-key:${key.id}`,
+          actorId: actorOf(key),
         })
         const answered = result.state === 'answered'
         await audit(repo, key, name, scope, answered ? 'ok' : 'error', policy)

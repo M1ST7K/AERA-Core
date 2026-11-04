@@ -105,6 +105,9 @@ const SECURITY_ADMIN_AUDIT_ACTIONS: ReadonlySet<AuditAction> = new Set([
   'api_key.created',
   'api_key.revoked',
   'api_key.mcp_call',
+  'mcp_oauth.approved',
+  'mcp_oauth.revoked',
+  'mcp_oauth.mcp_call',
 ])
 
 export function parsePageWindow(limitRaw?: string, offsetRaw?: string): PageWindow {
