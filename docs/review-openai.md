@@ -1,0 +1,13 @@
+# AERA — OpenAI review handoff (draft, not submitted)
+
+**Package:** `distribution/chatgpt/` is the ZIP root. MCP URL: `https://api.aera-platform.ru/v1/mcp`. OAuth: authorization server discovery + dynamic client registration (PKCE S256), no pasted API keys, server credentials or anonymous shortcut. Listing: AERA, category Productivity, 4 read-only tools, no commerce. Package version: 0.1.0. Publisher name/email and draft icon require owner verification.
+
+**Review form:** Five positive and three negative cases are in `plugin.json`. They are currently **test plans**, not passed results. In the portal enter dedicated synthetic account credentials *securely*, a tenant accessible without MFA/magic links, and a recording URL after real playback tests. Upload ZIP only as an authorized draft; **do not click Submit or Publish** until owner explicitly approves that action.
+
+**Sign-in:** ChatGPT discovers `/.well-known/oauth-protected-resource/v1/mcp`, `/.well-known/oauth-authorization-server`, registers through `/v1/oauth/mcp/register`, runs `/v1/oauth/mcp/authorize` with PKCE, and receives tokens through `/v1/oauth/mcp/token`. User selects the workspace and permitted scopes via `https://aera-platform.ru/connect-ai`. Reader scopes: `metrics.read`, `funnel.read`, `signals.read`, `ask.read`. Workspace admin can revoke in account settings. HTTP 401 challenge and malformed, denied and revoked tokens must be inspected during staging/live acceptance.
+
+**Data boundary:** Results are business data from the authorized tenant, subject to masking and redaction. Data can reach the external AI host on explicit consent. No raw customer PII by default; no data mutation. Ask AERA quota applies.
+
+**Blocking questions:** OpenAI OAuth domain restrictions may need supported `openid`/`email` scopes and a UserInfo endpoint returning a **genuinely verified** email; this source is not implemented. Confirm against portal and complete in separate Core TZ. Browser and OIDC integration tests, domain token, authentic test account, run reports, secure reviewer credentials, recording, legal sign-off and production auth enablement absent from repository evidence. Do not manufacture them.
+
+References: https://developers.openai.com/plugins/deploy/submission and https://developers.openai.com/plugins/build/auth .

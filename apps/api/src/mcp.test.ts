@@ -93,6 +93,35 @@ async function createHarness(
 }
 
 describe('read-only MCP', () => {
+  it('accepts matching protocol metadata and rejects a different body protocol version', async () => {
+    const { request } = await createHarness(['metrics.read'])
+    const params = { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } }
+    const matched = await request('tools/list', { params })
+    expect(matched.status).toBe(200)
+    const mismatch = await request('tools/list', {
+      params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2025-03-26' } },
+    })
+    expect(mismatch.status).toBe(400)
+    expect(((await mismatch.json()) as Json).error.code).toBe(-32020)
+  })
+
+  it('enforces advertised tool argument schemas before calling workspace data', async () => {
+    const { request } = await createHarness(['metrics.read', 'funnel.read'])
+    const cases = [
+      ['get_metrics', { days: '30' }],
+      ['get_metrics', { days: 7, unexpected: true }],
+      ['get_metrics', []],
+      ['get_funnel', { workspaceId: 'another-workspace' }],
+    ] as const
+    for (const [name, argumentsValue] of cases) {
+      const response = await request('tools/call', {
+        params: { name, arguments: argumentsValue },
+      }, { 'mcp-name': name })
+      expect(response.status).toBe(400)
+      expect(((await response.json()) as Json).error.code).toBe(-32602)
+    }
+  })
+
   it('discovers the supported protocol without a session handshake', async () => {
     const { request } = await createHarness(['metrics.read'])
     const response = await request('server/discover', {})

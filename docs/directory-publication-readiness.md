@@ -1,0 +1,44 @@
+# AERA — ChatGPT / Claude directory release gate (2026-11-05)
+
+**Status: NOT READY TO SUBMIT / NO PUBLIC SUBMISSION AUTHORIZED.**
+
+Scope: shared AERA-Core backend remote MCP + OAuth; public AERA-Website separately owns legal pages, consent UI, customer-facing connector guide and challenge-domain routing. Website, Mobile and Desktop do not share implementation PRs. Production Core is known to differ from GitHub `main`; no main-to-production rollout is approved by this dossier.
+
+## Code audit (Core main at 0c943d538110add525dde51bbd63c2614a2e364c)
+
+| Area | Source status | Gate |
+| --- | --- | --- |
+| Read-only MCP | Four scoped tools, annotations, PII policy and audit in `apps/api/src/mcp.ts` | Exact deployed-SHA remote transport, ChatGPT and Claude tool scan |
+| MCP protocol | Stateless MCP 2026-07-28, per-request version/method routing; malformed tool arguments and optional body-version mismatch now rejected | Test under production client, content-type/HTTP/CORS/streamability edge acceptance |
+| OAuth 2.x | DCR, metadata, PKCE S256, issuer, hashed credentials, refresh replay revocation, owner/admin consent and workspace binding in `mcp-oauth.ts` | ENV enablement, migrations, live authorize/token/revoke, tenant isolation, redirect URI audit |
+| OpenAI workspace domain restrictions | OAuth registration and scoped MCP implemented, but `openid`/`email` scopes and verified email UserInfo are **not implemented/proven** | Separate Core design and implementation with actual identity source, privacy and tests; do not invent `email_verified` |
+| Consent | Website `/connect-ai` exists | Signed-in production end-to-end acceptance, denied and revoked flows |
+| Privacy and legal | Website privacy/terms/contact/security pages exist | Owner/legal confirmation for cross-border AI assistant data transfer and reviewer data handling |
+| Availability | Live public MCP reachability not verified during repository audit | TLS, public route, well-known discovery, OAuth, tool list, rate limit and denial probes |
+| Business state | AI quota, workspace read authority and PII policy enforced in source | Synthetic reviewer tenant, data freshness/limitations fixture, no real customer data |
+| CI/release | Core CI formatting baseline red; production release branch diverged from `main` | Separate Core rollout reconciliation/migration/rollback/clean host acceptance |
+
+## Mandatory external release checklist (all remain OPEN)
+
+- [ ] Owner confirms AERA publisher identity, use of logo and listing claims; legal acceptance for transfer of business data to OpenAI/Anthropic.
+- [ ] Fix/verify any OpenAI OIDC `openid`/`email`/UserInfo requirement against current portal; implement real verified email claim using the user identity source.
+- [ ] Reconcile Core diverged production, prepare authorized Core release TZ; stage with migrations, rollback; deploy only after TZ closed.
+- [ ] Enable and independently verify OAuth discovery and PKCE/DCR against public HTTPS MCP endpoint with real ChatGPT/Claude clients.
+- [ ] Complete live tenant-boundary, PII masking, revoke/refresh race and header/body protocol checks, error handling, token budget.
+- [ ] Publish Website connector guide and validate consent/privacy/terms/support URLs, localized routes and external processor disclosures.
+- [ ] Obtain portal-issued domain verification token and serve **only that exact token** at portal-provided `/.well-known/openai-apps-challenge` endpoint; never invent/publish one.
+- [ ] Prepare **synthetic** non-MFA reviewer account with a dedicated workspace and deterministic data; enter credentials only via secure portal form.
+- [ ] Execute and record all 5 positive + 3 negative OpenAI cases and Anthropic tool discovery/revocation/denial scenarios; attach screenshots only if required for an MCP App.
+- [ ] Record review video at an accessible URL; upload ZIP draft only with owner approval. Public submission separately requires explicit owner confirmation.
+- [ ] After approval, obtain explicit owner decision for directory publication; approval is not automatic publication.
+
+## Sources checked 2026-11-05
+
+- OpenAI packaging: https://developers.openai.com/plugins/build/plugins
+- OpenAI submission: https://developers.openai.com/plugins/deploy/submission
+- OpenAI review: https://developers.openai.com/plugins/deploy/app-review
+- OpenAI OAuth: https://developers.openai.com/plugins/build/auth
+- Anthropic 2026 directory portal: https://claude.com/resources/articles/build-plugins-for-claude
+- Anthropic policy: https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy
+
+**Evidence rule:** repository code, package readiness, production validation, portal draft creation, reviewer acceptance and public publication are different milestones; never conflate them.

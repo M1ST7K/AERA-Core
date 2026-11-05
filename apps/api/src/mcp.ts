@@ -168,10 +168,18 @@ function toolFor(name: string) {
 }
 
 function assertToolArgs(name: string, raw: unknown): Record<string, unknown> {
+  if (raw !== undefined && (raw === null || typeof raw !== 'object' || Array.isArray(raw)))
+    throw new Error('INVALID_ARGUMENTS')
   const args = asObject(raw)
+  const allowed =
+    name === 'get_metrics' ? ['days', 'metricKeys'] :
+    name === 'get_signals' ? ['days'] :
+    name === 'ask_aera' ? ['message', 'locale'] : []
+  if (Object.keys(args).some((key) => !allowed.includes(key)))
+    throw new Error('INVALID_ARGUMENTS')
   if (name === 'get_metrics' || name === 'get_signals') {
     const days = args['days']
-    if (days !== undefined && ![7, 14, 30, 90].includes(Number(days)))
+    if (days !== undefined && (typeof days !== 'number' || ![7, 14, 30, 90].includes(days)))
       throw new Error('INVALID_DAYS')
   }
   if (name === 'get_metrics' && args['metricKeys'] !== undefined) {
@@ -269,6 +277,14 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     if (request.jsonrpc !== '2.0' || typeof request.method !== 'string')
       return c.json(rpcError(id, -32600, 'Invalid Request'), 400)
     if (version !== MCP_VERSION)
+      return c.json(
+        rpcError(id, -32020, 'Unsupported protocol version', { supportedVersions: [MCP_VERSION] }),
+        400,
+      )
+    const bodyVersion = asObject(asObject(request.params)['_meta'])[
+      'io.modelcontextprotocol/protocolVersion'
+    ]
+    if (bodyVersion !== undefined && bodyVersion !== MCP_VERSION)
       return c.json(
         rpcError(id, -32020, 'Unsupported protocol version', { supportedVersions: [MCP_VERSION] }),
         400,
