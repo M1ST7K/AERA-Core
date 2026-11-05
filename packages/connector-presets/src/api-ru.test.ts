@@ -1378,5 +1378,5 @@ it('SQNS app3 host produces only privacy-minimized, unverified read projections'
   expect(compiled.fieldMaps['clients']).not.toHaveProperty('label')
   expect(compiled.fieldMaps['visits']).not.toHaveProperty('label')
   expect(compiled.fieldMaps['payments']).not.toHaveProperty('confirmed')
-  expect(publicPreset(preset, 'ru').notes).toContain('support@sqns.ru')
+  expect(publicPreset(preset, 'ru').notes).toContain('несовместимость API AERA')
 })
