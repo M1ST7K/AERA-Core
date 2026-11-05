@@ -339,6 +339,7 @@ registerMaxRoutes(app, {
   store: maxStore,
   ...(maxConfig ? { config: maxConfig } : {}),
   ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
+  ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}),
 })
 if (noticeStore) registerNoticeChannelRoutes(app, { auth, store: noticeStore })
 registerPasswordResetRoutes(app, {
