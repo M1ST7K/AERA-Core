@@ -7,11 +7,13 @@ import {
   retryableDelivery,
   unknownDelivery,
   type DeliveryResult,
+  type AiRequestMeter,
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { ApiApp } from './app'
 import { bearer, HttpError } from './http'
 import type { MaxRuntimeConfig } from './max-config'
+import { answerWorkspaceQuestion } from './ask-aera'
 
 const MAX_API = 'https://platform-api2.max.ru'
 const LINK_TTL_MS = 15 * 60_000
@@ -87,7 +89,7 @@ export class MaxClient {
       },
       body: JSON.stringify({
         url: `${this.config.publicBaseUrl}/v1/max/webhook`,
-        update_types: ['bot_started', 'bot_stopped', 'dialog_removed'],
+        update_types: ['bot_started', 'bot_stopped', 'dialog_removed', 'message_created'],
         secret: this.config.webhookSecret,
       }),
       signal: AbortSignal.timeout(10_000),
@@ -103,6 +105,7 @@ export class MaxClient {
 
 type MaxUser = {
   user_id?: unknown
+  is_bot?: unknown
   first_name?: unknown
   last_name?: unknown
   username?: unknown
@@ -110,6 +113,11 @@ type MaxUser = {
 
 type MaxUpdate = {
   update_type?: unknown
+  message?: {
+    sender?: MaxUser
+    recipient?: { chat_id?: unknown; chat_type?: unknown }
+    body?: { mid?: unknown; text?: unknown }
+  }
   timestamp?: unknown
   chat_id?: unknown
   user?: MaxUser
@@ -124,6 +132,8 @@ export type MaxRouteDeps = {
   config?: MaxRuntimeConfig
   now?: () => Date
   isFrozen?: (workspaceId: string) => Promise<boolean>
+  aiRequests?: AiRequestMeter
+  sendText?: (chatId: string, text: string) => Promise<DeliveryResult>
 }
 
 async function activeAccess(
@@ -144,6 +154,89 @@ async function activeAccess(
 
 export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
   const now = deps.now ?? (() => new Date())
+  const client = deps.config ? new MaxClient(deps.config) : undefined
+  const sendText = deps.sendText ?? (client ? (chatId: string, text: string) => client.sendText(chatId, text) : undefined)
+  // MAX retries webhook events. Prevent duplicate replies within a process lifetime.
+  // Multi-instance/restart exactly-once delivery requires a persistent inbox ledger.
+  const replied = new Map<string, number>()
+
+  const reply = async (chatId: string, text: string): Promise<void> => {
+    if (!sendText) return
+    // Reply size is bounded by the MAX API's 4,000 character limit.
+    await sendText(chatId, text.slice(0, 3900)).catch(() => undefined)
+  }
+
+  const handleMessage = async (update: MaxUpdate): Promise<void> => {
+    const message = update.message
+    if (!message || message.recipient?.chat_type !== 'dialog' || message.sender?.is_bot === true) return
+    const maxUserId = safeStringId(message.sender?.user_id)
+    const chatId = safeStringId(message.recipient?.chat_id)
+    const text = typeof message.body?.text === 'string' ? message.body.text.trim() : ''
+    if (!maxUserId || !chatId || !text) return
+
+    const mid = typeof message.body?.mid === 'string' ? message.body.mid : ''
+    const key = mid ? `${chatId}:${mid}` : ''
+    if (key && replied.has(key)) return
+    if (key) {
+      if (replied.size >= 5000) replied.clear()
+      replied.set(key, now().getTime())
+    }
+
+    const locale = language(update.user_locale)
+    const help = locale === 'en'
+      ? 'AERA: /status, /sources, /summary, /changes. You can also ask about revenue, deals, customers or connected systems.'
+      : 'AERA: /status, /sources, /summary, /changes. Можно спросить о выручке, сделках, клиентах и подключениях.'
+    const account = await deps.store.getAccount(maxUserId)
+    const activeAccount = account && !account.stoppedAt && account.chatId === chatId ? account : null
+    if (!activeAccount) {
+      await reply(chatId, locale === 'en'
+        ? 'To use AERA, sign in to your AERA workspace and link MAX under notifications. No password is needed in chat.'
+        : 'Для работы с AERA войдите в кабинет и привяжите MAX в настройках уведомлений. Пароль в чате не нужен.')
+      return
+    }
+
+    const memberships = await deps.tenants.listMemberships(activeAccount.userId)
+    if (!memberships.some((item) => item.workspaceId === activeAccount.workspaceId && item.status === 'active')) {
+      await reply(chatId, locale === 'en' ? 'Workspace access is unavailable.' : 'Доступ к рабочему пространству недоступен.')
+      return
+    }
+    const repo = await deps.tenants.forWorkspace(activeAccount.workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active') {
+      await reply(chatId, locale === 'en' ? 'Workspace is unavailable.' : 'Рабочее пространство недоступно.')
+      return
+    }
+    if (text === '/start' || text === '/help') {
+      await reply(chatId, help)
+      return
+    }
+    if (text === '/status') {
+      await reply(chatId, locale === 'en' ? 'MAX is linked to your AERA account.' : 'MAX привязан к вашему аккаунту AERA.')
+      return
+    }
+    const query = text === '/sources' ? (locale === 'en' ? 'sources' : 'источники')
+      : text === '/changes' || text === '/summary' ? (locale === 'en' ? 'what changed this week' : 'что изменилось за неделю')
+      : text.startsWith('/') ? '' : text.slice(0, 500)
+    if (!query) {
+      await reply(chatId, help)
+      return
+    }
+    const outcome = await answerWorkspaceQuestion({
+      repo, message: query, locale: activeAccount.language, at: now(),
+      ...(deps.aiRequests ? { aiRequests: deps.aiRequests } : {}),
+      ...(deps.isFrozen ? { frozen: await deps.isFrozen(activeAccount.workspaceId) } : {}),
+      actorId: activeAccount.userId,
+    })
+    if (outcome.state === 'answered') {
+      await reply(chatId, outcome.response.answer)
+    } else if (outcome.state === 'limit' || outcome.state === 'frozen') {
+      await reply(chatId, outcome.telegramHtml.replace(/<[^>]*>/g, ''))
+    } else {
+      await reply(chatId, locale === 'en'
+        ? 'The requested data is not available right now. Open AERA to check your workspace.'
+        : 'Сейчас данные недоступны. Проверьте рабочее пространство в кабинете AERA.')
+    }
+  }
 
   app.get('/workspaces/:workspaceId/max', async (c) => {
     const workspaceId = c.req.param('workspaceId')
@@ -211,6 +304,10 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
     const update = (await c.req.json().catch(() => null)) as MaxUpdate | null
     if (!update || typeof update.update_type !== 'string')
       return c.json({ error: 'VALIDATION_FAILED' }, 400)
+    if (update.update_type === 'message_created') {
+      await handleMessage(update)
+      return c.json({ ok: true })
+    }
     const maxUserId = safeStringId(update.user?.user_id)
     const chatId = safeStringId(update.chat_id)
     if (!maxUserId || !chatId) return c.json({ error: 'VALIDATION_FAILED' }, 400)
