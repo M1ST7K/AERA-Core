@@ -247,7 +247,9 @@ export async function logMangoCall(
       updatedAt: now,
       requestHash: key,
       responseStatus: 202,
-      responseBody: { logged: true },
+      // Evidence for «звонок без сделки»: which MANGO call (entry_id) and connection this log
+      // entry came from. Identifiers only; no number, recording or signature.
+      responseBody: { logged: true, connectionId, entryId: call.entryId.slice(0, 200) },
     })
     return 'logged'
   })

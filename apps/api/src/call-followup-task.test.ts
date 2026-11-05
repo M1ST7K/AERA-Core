@@ -1,13 +1,21 @@
 import { MemoryCrmStore } from '@aera/db'
-import { MVP_ENTITLEMENTS, salesMeta, type Workspace } from '@aera/domain'
+import {
+  MVP_ENTITLEMENTS,
+  salesMeta,
+  type Connection,
+  type CrmContact,
+  type Workspace,
+} from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
 import { describe, expect, it } from 'vitest'
 import {
+  callEvidence,
   callItemKey,
   callTaskReply,
   createCallFollowupTask,
   loadCallLoss,
   loadCallsWithoutDeal,
+  scanCallsWithoutDeal,
 } from './call-followup'
 import { logMangoCall } from './mango-call-analysis'
 
@@ -187,5 +195,115 @@ describe('MANGO call → call without CRM → task', () => {
     expect(await createCallFollowupTask({ ...base, key: '0000000000000000' })).toEqual({
       status: 'not_found',
     })
+  })
+})
+
+describe('call without CRM: evidence and lookup footprint (#353)', () => {
+  const crmConnection = (id: string, status: Connection['health']['status']) =>
+    ({
+      id,
+      workspaceId: WS,
+      kind: 'business_source',
+      position: 1,
+      providerKey: 'crm-x',
+      providerVersion: '1',
+      displayName: `CRM ${id}`,
+      accountDescriptor: '',
+      category: 'crm',
+      capabilities: {},
+      health: { status, errorCount: 0 },
+      createdAt: ago(1000),
+    }) as unknown as Connection
+
+  it('names the MANGO call, the sources checked and why a source could not be used', async () => {
+    const { repo, crm } = await setup()
+    await logMangoCall(
+      repo,
+      'conn_mango',
+      {
+        entryId: 'MTox-entry-9',
+        direction: 'inbound',
+        outcome: 'missed',
+        externalNumber: PHONE,
+        occurredAt: ago(30),
+        durationSeconds: null,
+      },
+      NOW,
+    )
+    // The caller is a known contact in AERA's CRM, but nobody opened a deal.
+    await crm.insertRecord(
+      {
+        id: 'ct_1',
+        workspaceId: WS,
+        objectType: 'contact',
+        ownerUserId: 'user_manager',
+        properties: {},
+        tagIds: [],
+        version: 1,
+        createdAt: ago(500),
+        updatedAt: ago(500),
+        createdBy: 'user_manager',
+        updatedBy: null,
+        deletedAt: null,
+        firstName: 'Иван',
+        lastName: null,
+        email: null,
+        phone: '8 912 345-67-89',
+        jobTitle: null,
+        primaryCompanyId: null,
+      } as CrmContact,
+      [],
+    )
+    // Connection creation goes through the entitlement-checked bundle; the lookup only lists them.
+    const view = Object.create(repo) as typeof repo
+    view.listConnections = async () => [
+      crmConnection('conn_ok', 'healthy'),
+      crmConnection('conn_auth', 'action_required'),
+      crmConnection('conn_off', 'disconnected'),
+    ]
+
+    const scan = await scanCallsWithoutDeal(view, crm, NOW)
+    expect(scan.items).toHaveLength(1)
+    expect(scan.items[0]?.match).toBe('party_without_deal')
+    expect(scan.lookup.aeraCrm).toEqual({ contacts: 1, companies: 0, complete: true })
+    expect(
+      scan.lookup.sources.map((source) => [source.connectionId, source.checked, source.issue]),
+    ).toEqual([
+      ['conn_auth', true, 'needs_permission'],
+      ['conn_off', false, 'disconnected'],
+      ['conn_ok', true, 'no_phone_data'],
+    ])
+
+    const evidence = await callEvidence(
+      repo,
+      scan.items[0]!.callIds.flatMap((id) => scan.calls.get(id) ?? []),
+    )
+    expect(evidence).toHaveLength(1)
+    expect(evidence[0]).toMatchObject({
+      outcome: 'missed',
+      provider: { connectionId: 'conn_mango', providerCallId: 'MTox-entry-9' },
+    })
+    // The number never leaves as evidence; only ids.
+    expect(JSON.stringify(evidence)).not.toContain('912')
+  })
+
+  it('says no_party when nobody in the CRM has the number', async () => {
+    const { repo, crm } = await setup()
+    await logMangoCall(
+      repo,
+      'conn_mango',
+      {
+        entryId: 'entry-x',
+        direction: 'inbound',
+        outcome: 'answered',
+        externalNumber: PHONE,
+        occurredAt: ago(30),
+        durationSeconds: 60,
+      },
+      NOW,
+    )
+    const scan = await scanCallsWithoutDeal(repo, crm, NOW)
+    expect(scan.items[0]?.match).toBe('no_party')
+    expect(scan.lookup.sources).toEqual([])
   })
 })
