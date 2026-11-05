@@ -1,4 +1,5 @@
 import { and, eq, gt, isNull, lt } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import { maxAccounts, maxInboundReceipts, maxLinkGrants } from './max-schema'
 
@@ -149,7 +150,8 @@ export class DrizzleMaxStore implements MaxStore {
       .onConflictDoUpdate({
         target: [maxInboundReceipts.chatId, maxInboundReceipts.messageId],
         set: { state: 'processing', leaseUntil },
-        setWhere: and(eq(maxInboundReceipts.state, 'processing'), lt(maxInboundReceipts.leaseUntil, at)),
+        // and() of two defined conditions is never undefined; setWhere needs SQL (exactOptionalPropertyTypes).
+        setWhere: and(eq(maxInboundReceipts.state, 'processing'), lt(maxInboundReceipts.leaseUntil, at)) as SQL,
       })
       .returning({ chatId: maxInboundReceipts.chatId })
     return rows.length === 1
