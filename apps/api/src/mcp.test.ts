@@ -114,6 +114,15 @@ describe('read-only MCP', () => {
     ])
   })
 
+  it('rejects unexpected tool arguments instead of silently accepting extra fields', async () => {
+    const { request } = await createHarness(['metrics.read'])
+    const bad = await request('tools/call', {
+      params: { name: 'get_metrics', arguments: { days: 30, unexpected: 'private' } },
+    }, { 'mcp-name': 'get_metrics' })
+    expect(bad.status).toBe(400)
+    expect(((await bad.json()) as Json).error.message).toBe('UNKNOWN_ARGUMENT')
+  })
+
   it('fails closed on protocol or method-header mismatch', async () => {
     const { request } = await createHarness(['metrics.read'])
     const mismatch = await request('tools/list', {}, { 'mcp-method': 'server/discover' })

@@ -66,6 +66,8 @@ Revoke a key immediately if it is exposed. Revocation is checked on every machin
 
 Claude's current remote custom connectors can send fixed request headers, so an AERA workspace key can be used directly.
 
+For **directory-review OAuth** (rather than the private fixed-key route), use **Register automatically** for the OAuth client in Claude, not `Use Claude's published identity`. The AERA authorization server currently implements Dynamic Client Registration + PKCE, **not** Client Identifier Metadata Documents (CIMD); Claude's published-identity option requires its own acceptance work. Never claim CIMD works without implementing and testing it.
+
 1. In Claude, open **Customize → Connectors**. On Team/Enterprise, an owner/admin may need to add the connector under the organization connector settings first.
 2. Choose **Add custom connector** / **Custom → Web**.
 3. Name it `AERA` and use:

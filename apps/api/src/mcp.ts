@@ -174,7 +174,15 @@ function toolFor(name: string) {
 }
 
 function assertToolArgs(name: string, raw: unknown): Record<string, unknown> {
+  if (raw !== undefined && (!raw || typeof raw !== 'object' || Array.isArray(raw)))
+    throw new Error('INVALID_ARGUMENTS')
   const args = asObject(raw)
+  const allowed =
+    name === 'get_metrics' ? ['days', 'metricKeys']
+    : name === 'get_signals' ? ['days']
+    : name === 'ask_aera' ? ['message', 'locale'] : []
+  if (Object.keys(args).some((key) => !allowed.includes(key)))
+    throw new Error('UNKNOWN_ARGUMENT')
   if (name === 'get_metrics' || name === 'get_signals') {
     const days = args['days']
     if (days !== undefined && ![7, 14, 30, 90].includes(Number(days)))
@@ -433,7 +441,9 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     } catch (error) {
       await audit(repo, key, name, scope, 'error', policy)
       return c.json(
-        rpcError(id, -32603, error instanceof Error ? error.message : 'Internal error'),
+        rpcError(id, -32603, error instanceof Error && error.message === 'PERIOD_OUTSIDE_ENTITLEMENT'
+          ? 'Requested period exceeds workspace history'
+          : 'Internal error'),
         500,
       )
     }
