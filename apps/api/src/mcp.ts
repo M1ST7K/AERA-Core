@@ -423,7 +423,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     } catch (error) {
       await audit(repo, key, name, scope, 'error', policy)
       return c.json(
-        rpcError(id, -32603, error instanceof Error ? error.message : 'Internal error'),
+        rpcError(id, -32603, 'Internal error'),
         500,
       )
     }

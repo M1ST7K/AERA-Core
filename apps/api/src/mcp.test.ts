@@ -93,6 +93,23 @@ async function createHarness(
 }
 
 describe('read-only MCP', () => {
+  it('does not expose internal service failure details to an MCP client', async () => {
+    const sensitive = 'SECRET_DATABASE_CONNECTION_STRING'
+    const { request } = await createHarness(['ask.read'], {
+      aiRequests: { consume: async () => undefined },
+      requireWriteAccess: async () => { throw new Error(sensitive) },
+    })
+    const response = await request(
+      'tools/call',
+      { params: { name: 'ask_aera', arguments: { message: 'What changed?' } } },
+      { 'mcp-name': 'ask_aera' },
+    )
+    expect(response.status).toBe(500)
+    const body = (await response.json()) as Json
+    expect(body.error.message).toBe('Internal error')
+    expect(JSON.stringify(body)).not.toContain(sensitive)
+  })
+
   it('accepts matching protocol metadata and rejects a different body protocol version', async () => {
     const { request } = await createHarness(['metrics.read'])
     const params = { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } }
