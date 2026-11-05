@@ -81,6 +81,7 @@ import {
   withPinnedKpis,
 } from './dashboard-layout'
 import { registerAnalyticsExplorerRoutes, parseDimensionFilter } from './analytics-explorer'
+import { registerSavedChartRoutes } from './saved-charts'
 import type { LoginEvent } from './login-alerts'
 import { parsePeriods, PeriodError } from './period'
 import { assertProductAccess, productAccessRequirementForMethod } from './product-access'
@@ -1241,6 +1242,7 @@ export function createApp(options: ApiOptions) {
   })
 
   registerAnalyticsExplorerRoutes(app, { access, now, analysisFor })
+  registerSavedChartRoutes(app, { access, now })
 
   // Provider webhooks: authenticated by signature, never by session.
   app.post('/webhooks/:workspaceId/:connectionId', async (c) => {

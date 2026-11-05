@@ -114,7 +114,14 @@ describe('potential loss from calls without a CRM record', () => {
     value,
     trust: 'DERIVED',
     availability: value === null ? 'unavailable' : 'available',
-    provenance: [{ connectionId: 'conn_crm', capability: 'leads', sourceEntity: 'lead' }],
+    provenance: [
+      {
+        connectionId: 'conn_crm',
+        capability: 'leads',
+        sourceEntity: 'lead',
+        role: 'authoritative',
+      },
+    ],
     calculatedAt: NOW.toISOString(),
     dataFreshnessSeconds: 60,
     calculationVersion: 1,
@@ -144,7 +151,12 @@ describe('potential loss from calls without a CRM record', () => {
       currency: 'RUB',
     })
     expect(loss.sources).toEqual([
-      { connectionId: 'conn_crm', capability: 'leads', sourceEntity: 'lead' },
+      {
+        connectionId: 'conn_crm',
+        capability: 'leads',
+        sourceEntity: 'lead',
+        role: 'authoritative',
+      },
     ])
   })
 

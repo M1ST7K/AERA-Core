@@ -25,6 +25,8 @@ export const AUDIT_ACTIONS = [
   'analytics_view_created',
   'analytics_view_updated',
   'analytics_view_deleted',
+  'saved_chart_created',
+  'saved_chart_deleted',
   'analytics_annotation_created',
   'analytics_annotation_deleted',
   'analytics_exported',

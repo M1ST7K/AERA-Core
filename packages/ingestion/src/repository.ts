@@ -19,6 +19,7 @@ import {
   type CrossConnectionLinkRule,
   type PaymentDecision,
   type AnalyticsAnnotation,
+  type SavedChart,
   type AnalyticsView,
   type DashboardLayout,
   type DataQualityIssue,
@@ -307,6 +308,12 @@ export interface WorkspaceRepository extends PlatformRepository {
   insertAnalyticsAnnotation(annotation: AnalyticsAnnotation): Promise<void>
   deleteAnalyticsAnnotation(id: string): Promise<boolean>
 
+  /** Saved chart specs («Сохранить в дашборд»). Immutable: no update, only insert and delete. */
+  listSavedCharts(): Promise<SavedChart[]>
+  getSavedChart(id: string): Promise<SavedChart | undefined>
+  insertSavedChart(chart: SavedChart): Promise<void>
+  deleteSavedChart(id: string): Promise<boolean>
+
   appendAudit(entry: Omit<AuditEntry, 'workspaceId'>): Promise<void>
   listAudit(): Promise<AuditEntry[]>
 
@@ -388,6 +395,7 @@ type WorkspaceData = {
   oauthStateConsumptions: Map<string, OAuthStateConsumption>
   analyticsViews: Map<string, AnalyticsView>
   analyticsAnnotations: Map<string, AnalyticsAnnotation>
+  savedCharts: Map<string, SavedChart>
   lifecycle: LifecycleMemory
   platform: PlatformState
   work: WorkState
@@ -448,6 +456,7 @@ export class MemoryTenantStore implements TenantStore {
       oauthStateConsumptions: new Map(),
       analyticsViews: new Map(),
       analyticsAnnotations: new Map(),
+      savedCharts: new Map(),
       lifecycle: emptyLifecycleMemory(),
       platform: emptyPlatformState(),
       work: emptyWorkState(),
@@ -765,6 +774,20 @@ export class MemoryTenantStore implements TenantStore {
         d.analyticsAnnotations.set(annotation.id, clone(annotation))
       },
       deleteAnalyticsAnnotation: async (id) => d.analyticsAnnotations.delete(id),
+      listSavedCharts: async () =>
+        [...d.savedCharts.values()]
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+          .map(clone),
+      getSavedChart: async (id) => {
+        const chart = d.savedCharts.get(id)
+        return chart ? clone(chart) : undefined
+      },
+      insertSavedChart: async (chart) => {
+        if (chart.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        if (d.savedCharts.has(chart.id)) throw new Error('Saved chart already exists')
+        d.savedCharts.set(chart.id, clone(chart))
+      },
+      deleteSavedChart: async (id) => d.savedCharts.delete(id),
 
       appendAudit: async (entry) => {
         d.audit.push(Object.freeze({ ...clone(entry), workspaceId }))
