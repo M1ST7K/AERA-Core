@@ -79,7 +79,7 @@ describe('telegram: questions', () => {
       kind: 'changes',
       days: 7,
     })
-    expect(interpretQuestion('почему упали продажи')).toMatchObject({ kind: 'changes' })
+    expect(interpretQuestion('почему упали продажи')).toMatchObject({ kind: 'investigation' })
     expect(interpretQuestion('amoCRM синхронизируется?')).toEqual({ kind: 'sources' })
   })
 
@@ -374,7 +374,7 @@ describe('telegram: English questions', () => {
       kind: 'changes',
       days: 30,
     })
-    expect(interpretQuestion('why did sales drop')).toMatchObject({ kind: 'changes' })
+    expect(interpretQuestion('why did sales drop')).toMatchObject({ kind: 'investigation' })
     expect(interpretQuestion('is the integration working?')).toEqual({ kind: 'sources' })
     expect(interpretQuestion('are my sources syncing')).toEqual({ kind: 'sources' })
     expect(interpretQuestion('tell me a joke')).toBeNull()

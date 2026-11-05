@@ -404,7 +404,11 @@ function cacPlanExceededText(insight: Insight, lang: Lang): string {
   const exceededCount = Number(p['exceededCount'] ?? 1)
   const countNote =
     exceededCount > 1
-      ? pick(lang, ` Каналов выше плана: ${exceededCount}.`, ` Channels over plan: ${exceededCount}.`)
+      ? pick(
+          lang,
+          ` Каналов выше плана: ${exceededCount}.`,
+          ` Channels over plan: ${exceededCount}.`,
+        )
       : ''
   return (
     pick(
@@ -839,6 +843,7 @@ export function composeDataProblemAlert(
 export type QuestionIntent =
   | { kind: 'metric'; metric: MetricKey | 'revenue'; days: number }
   | { kind: 'changes'; days: number }
+  | { kind: 'investigation'; days: number }
   | { kind: 'sources' }
 
 const DAY_MS = 86_400_000
@@ -977,12 +982,17 @@ function periodOf(text: string): number {
   return 7
 }
 
+const WHY = at('почему|отчего|из-за\\s+чего|в\\s+чем\\s+причин|why(?![a-z])|what\\s+caused')
+const REVENUE_WORDS = at('выручк|оборот|продаж|оплат|revenue|sales?(?![a-z])|income|turnover')
+
 export function interpretQuestion(input: string): QuestionIntent | null {
   const text = input.toLowerCase().replaceAll('ё', 'е').replaceAll('’', "'")
   const topic = TOPICS.find(([pattern]) => pattern.test(text))?.[1]
   if (!topic) return null
   if (topic === 'sources') return { kind: 'sources' }
   const days = Math.min(365, Math.max(1, periodOf(text)))
+  // «Почему упала выручка?»: a why-question about revenue gets the drilldown, not the digest.
+  if (WHY.test(text) && REVENUE_WORDS.test(text)) return { kind: 'investigation', days }
   if (topic === 'changes') return { kind: 'changes', days }
   return { kind: 'metric', metric: topic, days }
 }

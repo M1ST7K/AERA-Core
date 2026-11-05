@@ -4,6 +4,7 @@ import type {
   AskAeraLocale,
   AskAeraResponseDto,
   AskAeraSourceDto,
+  RevenueInvestigationDto,
 } from '@aera/contracts/ask-aera'
 import type { AiRequestMeter, AiRequestUsage } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
@@ -24,6 +25,7 @@ import {
   windowFor,
   workspaceFrozen,
 } from './telegram-text'
+import { investigateRevenue, investigationText } from './revenue-investigation'
 import { recordValueEvent } from './value-events'
 
 export const FIRST_REVENUE_BRIEF_ID = 'first'
@@ -235,7 +237,12 @@ export async function answerWorkspaceQuestion(input: {
 
   let kind: AskAeraResponseDto['kind'] = intent?.kind === 'changes' ? 'changes' : 'metric'
   let telegramHtml: string
-  if (insight) {
+  let investigation: RevenueInvestigationDto | undefined
+  if (intent?.kind === 'investigation' && !structured) {
+    kind = 'changes'
+    investigation = investigateRevenue(analysis, { sources: sourceDtos(analysis.connections) })
+    telegramHtml = investigationText(investigation, days, input.locale)
+  } else if (insight) {
     kind = 'insight'
     telegramHtml = answerBoundInsight(analysis, insight, input.locale)
   } else if (bind.briefId === FIRST_REVENUE_BRIEF_ID) {
@@ -246,7 +253,7 @@ export async function answerWorkspaceQuestion(input: {
     telegramHtml = answerBoundMetrics(analysis, requestedKeys, days, input.locale)
   } else if (intent?.kind === 'changes') {
     telegramHtml = answerChanges(analysis, days, input.locale)
-  } else if (intent && intent.kind !== 'sources') {
+  } else if (intent?.kind === 'metric') {
     telegramHtml = answerMetric(analysis, intent, days, input.locale)
   } else {
     telegramHtml = questionHelp(input.locale)
@@ -281,6 +288,7 @@ export async function answerWorkspaceQuestion(input: {
       sources: sourceDtos(analysis.connections),
       aiRequests: quota.usage,
       context,
+      ...(investigation ? { investigation } : {}),
     },
   }
 }
