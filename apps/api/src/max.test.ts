@@ -99,3 +99,23 @@ describe('MAX webhook subscription', () => {
     expect(body['secret']).toBe(config.webhookSecret)
   })
 })
+
+
+describe('MAX command menu', () => {
+  it('publishes supported commands using the official PATCH endpoint', async () => {
+    let uri = ''
+    let method = ''
+    let body: { commands?: Array<{ name: string }> } = {}
+    const client = new MaxClient(config, async (input, init) => {
+      uri = String(input)
+      method = init?.method ?? ''
+      body = JSON.parse(String(init?.body)) as typeof body
+      return response(200, { commands: body.commands })
+    })
+    await expect(client.configureCommands()).resolves.toBeUndefined()
+    expect(uri).toBe('https://platform-api2.max.ru/me/commands')
+    expect(method).toBe('PATCH')
+    expect(body.commands?.map((item) => item.name)).toContain('summary')
+    expect(body.commands?.map((item) => item.name)).toContain('sources')
+  })
+})

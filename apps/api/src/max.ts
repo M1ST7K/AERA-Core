@@ -103,6 +103,26 @@ export class MaxClient {
     if (!response.ok || body?.success !== true)
       throw new Error(`MAX webhook setup failed: ${body?.message ?? response.status}`)
   }
+
+  /** Surface the supported commands in the MAX client's / menu. */
+  async configureCommands(): Promise<void> {
+    const response = await this.doFetch(`${MAX_API}/me/commands`, {
+      method: 'PATCH',
+      headers: { Authorization: this.config.botToken, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        commands: [
+          { name: 'start', description: 'Начать работу с AERA' },
+          { name: 'help', description: 'Помощь и примеры запросов' },
+          { name: 'status', description: 'Статус привязки к AERA' },
+          { name: 'sources', description: 'Подключённые системы' },
+          { name: 'summary', description: 'Сводка за неделю' },
+          { name: 'changes', description: 'Что изменилось за неделю' },
+        ],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) throw new Error(`MAX command registration: HTTP_${response.status}`)
+  }
 }
 
 type MaxUser = {
@@ -409,4 +429,8 @@ export async function configureMaxWebhook(
   doFetch?: typeof fetch,
 ): Promise<void> {
   await new MaxClient(config, doFetch).configureWebhook()
+}
+
+export async function configureMaxCommands(config: MaxRuntimeConfig, doFetch?: typeof fetch): Promise<void> {
+  await new MaxClient(config, doFetch).configureCommands()
 }
