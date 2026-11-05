@@ -37,7 +37,8 @@
     "clean:local:dry": "powershell -NoProfile -ExecutionPolicy Bypass -File tooling/windows/clean-local.ps1 -DryRun",
     "test:isolation": "node --test tooling/ci/isolation.test.mjs",
     "test:repo": "node --test tooling/ci/repository.test.mjs",
-    "repo:health": "pnpm test:repo"
+    "repo:health": "pnpm test:repo",
+    "test:mcp-directory-smoke": "node tooling/ci/mcp-directory-smoke.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
