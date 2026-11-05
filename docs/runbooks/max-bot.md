@@ -1,0 +1,30 @@
+# MAX bot — production activation and release gate (05.11.2026)
+
+Scope: **AERA-Core only**. Shared API at `/v1/max/webhook`. Website/Desktop/Mobile repositories are NOT changed. This runbook is a deployment plan, not proof that a bot is live.
+
+## Implemented in the scoped branch
+
+- Official MAX API: `https://platform-api2.max.ru`; token only in `Authorization` header, never URL.
+- Russian Trusted Root CA from official `gu-st.ru` URL, fingerprint SHA-256 `D26D2D0231B7C39F92CC738512BA54103519E4405D68B5BD703E9788CA8ECF31`, checked with OpenSSL on the authorized AERA VPS. Node trusts this extra root only in the API process; **TLS validation stays enabled**.
+- Webhook verifies `X-Max-Bot-Api-Secret`, handles bot_started/bot_stopped/dialog_removed/message_created. Only 1:1 `dialog` messages from people are processed; workspace membership, workspace status, revoked linking and frozen product access are checked before data replies.
+- Linked users: `/start`, `/help`, `/status`, `/sources`, `/summary` (7-day metrics), `/changes`, natural-language Ask AERA queries through existing metered semantic layer; delivery of scheduled notices/reports retains existing implementation. Unsupported or non-text inputs are ignored. No admin control commands or actions writing to a connected system.
+- Duplicate `message_created` within the same running API process is suppressed by message ID; this is **not** persistent exactly-once across restarts or multiple API replicas. A durable inbox/outbox is a later reliability gate.
+
+## Secrets and identity
+
+Production file: `/home/aera-deploy/.config/aera/runtime.env`, mode 0600, never Git/Obsidian. Provide **all four**:
+`AERA_MAX_BOT_TOKEN` (from the owner), `AERA_MAX_BOT_USERNAME` (verified via authenticated GET /me), `AERA_MAX_WEBHOOK_SECRET` (new random 32+ character alphanumeric/url-safe), and `AERA_MAX_PUBLIC_BASE_URL=https://aera-api.5-23-54-14.sslip.io`. Limit token to API service, not worker, frontend, migration or logs. Treat any token pasted in chat as exposed; rotate it in the MAX portal before final publication if practical, and never reproduce it in a task or PR.
+
+## Release gate (NOT satisfied until checked)
+
+1. Confirm current GitHub/main and production exact SHA, clean trees and backup/rollback. The live check on 05.11 showed **both** at `0c943d538110add525dde51bbd63c2614a2e364c` with healthy API; earlier Obsidian divergence note was stale for this point in time.
+2. PR review + executable targeted TypeScript, MAX config/client/webhook/Ask AERA tests and production Docker build. CI red/absent is not green. Maintain no unrelated backend feature changes.
+3. On the AERA-only VPS, validate official TLS trust with `curl --cacert`, authenticate `GET /me` without printing token, confirm bot username. Confirm public HTTPS webhook accessibility and `401` for unsigned probes.
+4. Deploy **only after approved scoped TZ is closed** via `bash infra/deploy/deploy.sh` in clean `/srv/aera`. Full guarded deployment checks API/worker/DB health and exact SHA; preserve rollback and do not use raw compose or auto-rollback migrations.
+5. Verify MAX subscription `GET /subscriptions` includes `message_created`, bot_started and stopped, expected HTTPS URL, and secret is enabled without printing it.
+6. Real MAX user acceptance: authorize linking from an actual AERA workspace, open opaque /start deep link before TTL; send /status, /sources, /summary, /changes, a free-text question; verify replies and source data, group isolation, unlink and stop. Confirm scheduled notification/report with a real linked destination and check delivery outcomes. Do not invent these results.
+7. Post-deploy: prune only staging/build artifacts known to belong to this deployment, verify rollback image, clean Core main and Obsidian, record exact GitHub/runtime outcomes.
+
+## Current blockers
+
+Production MAX was **NOT CONFIGURED** when checked; `/v1/max/webhook` replied 404 `MAX_NOT_CONFIGURED`. The first token verification failed on the VPS before authorization due to an untrusted MINCIFRY TLS chain; a verified public root certificate is now in the PR branch, but the credential's validity and bot name were not established. Deployment and real MAX acceptance remain open unless separately confirmed. Do not call source-level implementation a live release.
