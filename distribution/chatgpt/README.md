@@ -5,6 +5,10 @@ The `distribution/chatgpt/` directory is the ZIP root, **not the whole Core repo
 ## Status
 Code-only review candidate. **Not submitted, approved, deployed, or publicly listed.** The icon is a simple draft mark and needs AERA brand sign-off. The five positive and three negative examples in `plugin.json` are review scenarios, **not executed acceptance evidence**. The OAuth settings require actual production OAuth enablement and end-to-end client tests. The additional OpenAI Enterprise workspace domain restriction feature requires OIDC/UserInfo and is not yet supported; do not claim that Enterprise protection. Domain challenge handling is off until an authentic portal-issued token is provided through `AERA_OPENAI_DOMAIN_CHALLENGE_TOKEN` in the Core API environment.
 
+## Prebuilt reviewer archive
+
+`aera-analytics-openai-review-draft-0.1.0.zip` is a ZIP with `plugin.json`, `mcp.json`, `assets/` and `skills/` at the archive root, assembled only from this PR's source files. It is a **draft** and not ready to upload until the release gates above are met. Regenerate the binary if any packaged source file changes. This artifact contains no credentials or portal verification token.
+
 ## Packaging (from an authorized local checkout of this Core branch)
 ```sh
 cd distribution/chatgpt
