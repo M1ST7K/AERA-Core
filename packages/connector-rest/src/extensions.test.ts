@@ -875,3 +875,83 @@ describe('ad spend reports (ADR-018)', () => {
     expect(page.headers['authorization']).toBe('OAuth m2')
   })
 })
+
+describe('form bodies and errors reported inside a 200 answer', () => {
+  const formResource = (extra: Record<string, unknown> = {}) =>
+    resource({
+      path: '/getAppointments',
+      method: 'POST',
+      bodyEncoding: 'form',
+      body: { api_key: '{{secret:apiKey}}', date_from: '{{now}}', clinic_id: '4' },
+      dateFormat: 'dmy_dot',
+      responseRoot: 'data',
+      pagination: { kind: 'none' },
+      errorEnvelope: { path: 'error', values: ['1'], statusPath: 'data.code' },
+      ...extra,
+    })
+
+  it('sends the body form-encoded with the secret and a dd.mm.yyyy date', async () => {
+    const cfg = config({
+      auth: { kind: 'body_template', fields: ['apiKey'] },
+      resources: [formResource()],
+    })
+    const sent: SafeRequest[] = []
+    const transport: RestTransport = async (request) => {
+      sent.push(request)
+      return { status: 200, headers: {}, body: { error: 0, data: [] }, bytes: 0, durationMs: 1 }
+    }
+    await createRestClient({ config: cfg, transport, now: () => NOW }).fetchPage(
+      cfg.resources[0]!,
+      { apiKey: 'rn key&1' },
+      null,
+    )
+    expect(sent[0]!.contentType).toBe('form')
+    expect(Object.fromEntries(new URLSearchParams(sent[0]!.body!))).toEqual({
+      api_key: 'rn key&1',
+      date_from: '01.10.2026',
+      clinic_id: '4',
+    })
+    expect(formatInstant('2026-10-01T22:00:00Z', 'dmy_dot', '+03:00')).toBe('02.10.2026')
+  })
+
+  it('reads the provider error flag as the HTTP status it names', async () => {
+    const cfg = config({
+      auth: { kind: 'body_template', fields: ['apiKey'] },
+      resources: [formResource()],
+    })
+    const answer = (code: number | string) =>
+      createRestClient({
+        config: cfg,
+        transport: async () => ({
+          status: 200,
+          headers: {},
+          body: { error: 1, data: { code, desc: 'x' } },
+          bytes: 0,
+          durationMs: 1,
+        }),
+      }).fetchPage(cfg.resources[0]!, { apiKey: 'k' }, null)
+    await expect(answer(401)).rejects.toMatchObject({ code: 'AUTH_INVALID' })
+    await expect(answer('403')).rejects.toMatchObject({ code: 'AUTH_SCOPE_MISSING' })
+    await expect(answer(500)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
+  })
+
+  it('rejects form encoding for GET or nested bodies, and malformed error envelopes', () => {
+    const errors = (extra: Record<string, unknown>) => {
+      const parsed = parseRestConfig({
+        baseUrl: 'https://api.example.com',
+        auth: { kind: 'body_template', fields: ['apiKey'] },
+        resources: [formResource(extra)],
+      })
+      return parsed.ok ? {} : parsed.errors
+    }
+    expect(errors({})).toEqual({})
+    expect(errors({ body: { api_key: '{{secret:apiKey}}', ids: [1, 2] } })).toHaveProperty(
+      'resources.0.bodyEncoding',
+      'INVALID',
+    )
+    expect(errors({ bodyEncoding: 'xml' })).toHaveProperty('resources.0.bodyEncoding')
+    expect(
+      errors({ errorEnvelope: { path: 'error', values: [], statusPath: 'x' } }),
+    ).toHaveProperty('resources.0.errorEnvelope', 'INVALID')
+  })
+})

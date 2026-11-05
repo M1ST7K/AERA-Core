@@ -425,6 +425,120 @@ const RU_FIXTURES: Record<string, Fixture> = {
     ],
     auth: (r) => expect(r.headers['x-access-token']).toBe('exchanged-token'),
   },
+  sqns: {
+    values: {
+      server: 'crm3.sqns.ru',
+      email: 'owner@clinic.example',
+      password: 'sq-pass',
+      currency: 'RUB',
+    },
+    envelope: { meta: { page: 1, lastPage: 1, maxPerPage: 100, total: 2 } },
+    records: {
+      clients: [{ id: 55, name: 'Смирнова Анна Петровна', phone: '+79990000000', visitsCount: 3 }],
+      visits: [
+        {
+          id: 123,
+          clientId: 55,
+          clientData: { id: 55, name: 'Смирнова Анна Петровна' },
+          totalCost: '3500',
+          totalPrice: '4000',
+          attendance: 1,
+          deleted: false,
+          create_date: '2026-09-01 10:00:00',
+          update_date: '2026-09-02 12:00:00',
+        },
+        {
+          id: 124,
+          clientId: 55,
+          totalCost: '1200',
+          attendance: -1,
+          deleted: true,
+          create_date: '2026-09-03 10:00:00',
+          update_date: '2026-09-03 10:00:00',
+        },
+      ],
+      payments: [
+        {
+          date: 1788955200,
+          paymentMethod: 'card',
+          paymentTypeId: '7',
+          paymentTypeHandle: 'service-sell',
+          clientId: '55',
+          visitId: '123',
+          amount: '3500',
+        },
+      ],
+    },
+    expected: [
+      { resource: 'clients', id: '55', type: 'customer' },
+      {
+        resource: 'visits',
+        id: '123',
+        type: 'booking',
+        amountMinor: 350_000,
+        currency: 'RUB',
+        status: '1',
+        customer: '55',
+      },
+      {
+        resource: 'payments',
+        id: '1788955200:7:card:3500',
+        type: 'payment',
+        amountMinor: 350_000,
+        confirmed: true,
+        direction: 'incoming',
+        customer: '55',
+      },
+    ],
+    auth: (r) => {
+      expect(r.url.origin).toBe('https://crm3.sqns.ru')
+      expect(r.headers['Authorization']).toBe('Bearer exchanged-token')
+    },
+  },
+  renovatio: {
+    values: {
+      apiKey: 'rn-key',
+      baseUrl: 'https://app.rnova.org',
+      clinicId: '4',
+      currency: 'RUB',
+      timezone: '+03:00',
+    },
+    envelope: { error: 0 },
+    records: {
+      appointments: [
+        {
+          __day: '10.09.2026',
+          id: 47338,
+          time_start: '10.09.2026 12:45',
+          clinic_id: 4,
+          doctor_id: 30,
+          patient_id: 42011,
+          patient_name: 'Исмаилова Хадижа Билаловна',
+          date_created: '09.09.2026 12:53',
+          date_updated: '10.09.2026 10:57',
+          status: 'upcoming',
+          sum_value: 2220,
+        },
+      ],
+    },
+    expected: [
+      {
+        resource: 'appointments',
+        id: '47338',
+        type: 'booking',
+        amountMinor: 222_000,
+        currency: 'RUB',
+        status: 'upcoming',
+        occurredAt: '2026-09-09T09:53:00.000Z',
+      },
+    ],
+    auth: (r) => {
+      expect(r.url.toString()).toBe('https://app.rnova.org/api/public/getAppointments')
+      expect(r.method).toBe('POST')
+      expect(r.body).toMatchObject({ api_key: 'rn-key', clinic_id: '4' })
+      expect(r.headers['authorization']).toBeUndefined()
+    },
+  },
   planfix: {
     values: { account: 'acme', token: 'pf' },
     envelope: { result: 'success' },

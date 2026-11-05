@@ -129,6 +129,8 @@ export const DATE_FORMATS = [
   'ymd_hms_ms',
   'dmy',
   'dmy_hms',
+  /** `dd.mm.yyyy`, as Russian systems such as Renovatio expect. */
+  'dmy_dot',
 ] as const
 export type DateFormat = (typeof DATE_FORMATS)[number]
 
@@ -167,5 +169,7 @@ export function formatInstant(iso: string, format: DateFormat, offset?: string):
       return `${d}/${mo}/${y}`
     case 'dmy_hms':
       return `${d}/${mo}/${y} ${hms}`
+    case 'dmy_dot':
+      return `${d}.${mo}.${y}`
   }
 }
