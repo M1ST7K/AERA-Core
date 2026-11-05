@@ -1,4 +1,5 @@
 import { MemoryMaxStore } from '@aera/db'
+import { acceptedDelivery, type DeliveryResult } from '@aera/domain'
 import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
@@ -12,11 +13,11 @@ const config: MaxRuntimeConfig = {
   publicBaseUrl: 'https://aera.example',
 }
 
-async function setup() {
+async function setup(sendText?: (chatId: string, text: string) => Promise<DeliveryResult>) {
   const now = () => new Date('2026-10-27T18:00:00.000Z')
   const ctx = await bootstrapDemoApi({ now })
   const store = new MemoryMaxStore()
-  registerMaxRoutes(ctx.app, { auth: ctx.auth, tenants: ctx.runtime.store, store, config, now })
+  registerMaxRoutes(ctx.app, { auth: ctx.auth, tenants: ctx.runtime.store, store, config, now, ...(sendText ? { sendText } : {}) })
   const token = (await ctx.auth.issueSession(DEMO_USER_ID, 'test')).accessToken
   return { ...ctx, store, token }
 }
@@ -63,6 +64,82 @@ describe('MAX verified binding', () => {
       userId: DEMO_USER_ID,
       stoppedAt: null,
     })
+  })
+
+  it('replies to private, linked chats, deduplicates webhook retries and rejects group/bot messages', async () => {
+    const sent: Array<{ chatId: string; text: string }> = []
+    const ctx = await setup(async (chatId, text) => {
+      sent.push({ chatId, text })
+      return acceptedDelivery('response-1')
+    })
+    const link = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/max/link`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ctx.token}` },
+    })
+    const payload = new URL(((await link.json()) as { deepLink: string }).deepLink).searchParams.get('start')
+    const makeWebhook = (body: object, secret = config.webhookSecret) =>
+      ctx.app.request('/v1/max/webhook', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-max-bot-api-secret': secret },
+        body: JSON.stringify(body),
+      })
+    expect((await makeWebhook({
+      update_type: 'bot_started', chat_id: 7001, user: { user_id: 9001 }, payload,
+    })).status).toBe(200)
+    const event = {
+      update_type: 'message_created',
+      user_locale: 'ru',
+      message: {
+        sender: { user_id: 9001, is_bot: false },
+        recipient: { chat_id: 7001, chat_type: 'dialog' },
+        body: { mid: 'incoming-1', text: '/status' },
+      },
+    }
+    expect((await makeWebhook(event, 'wrong')).status).toBe(401)
+    expect(sent).toHaveLength(0)
+    expect((await makeWebhook(event)).status).toBe(200)
+    expect(sent).toEqual([{ chatId: '7001', text: 'MAX привязан к вашему аккаунту AERA.' }])
+    expect((await makeWebhook(event)).status).toBe(200)
+    expect(sent).toHaveLength(1)
+    expect((await makeWebhook({ ...event, message: {
+      ...event.message, recipient: { chat_id: 7001, chat_type: 'chat' },
+      body: { mid: 'incoming-2', text: '/status' },
+    } })).status).toBe(200)
+    expect((await makeWebhook({ ...event, message: {
+      ...event.message, sender: { user_id: 9001, is_bot: true },
+      body: { mid: 'incoming-3', text: '/status' },
+    } })).status).toBe(200)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('does not expose workspace facts after the MAX binding is revoked', async () => {
+    const sent: string[] = []
+    const ctx = await setup(async (_chatId, text) => {
+      sent.push(text)
+      return acceptedDelivery('response-2')
+    })
+    const link = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/max/link`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ctx.token}` },
+    })
+    const payload = new URL(((await link.json()) as { deepLink: string }).deepLink).searchParams.get('start')
+    const makeWebhook = (event: object) => ctx.app.request('/v1/max/webhook', {
+      method: 'POST',
+      headers: { 'x-max-bot-api-secret': config.webhookSecret, 'content-type': 'application/json' },
+      body: JSON.stringify(event),
+    })
+    await makeWebhook({ update_type: 'bot_started', chat_id: 7001, user: { user_id: 9001 }, payload })
+    const unlink = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/max`, {
+      method: 'DELETE', headers: { authorization: `Bearer ${ctx.token}` },
+    })
+    expect(unlink.status).toBe(204)
+    expect((await makeWebhook({
+      update_type: 'message_created', user_locale: 'ru',
+      message: { sender: { user_id: 9001 }, recipient: { chat_type: 'dialog', chat_id: 7001 },
+        body: { mid: 'after-revoke-1', text: 'выручка за неделю' } },
+    })).status).toBe(200)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatch(/привяжите MAX/)
   })
 
   it('fails closed when MAX is not configured', async () => {
