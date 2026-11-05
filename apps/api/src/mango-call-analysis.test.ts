@@ -130,7 +130,10 @@ describe('MANGO OFFICE call-analysis route boundary', () => {
       expect.objectContaining({
         actorId: 'integration:mango-office',
         action: 'call_analysis_created',
-        details: expect.objectContaining({ providerKey: 'mango-office', connectionId: 'conn_mango' }),
+        details: expect.objectContaining({
+          providerKey: 'mango-office',
+          connectionId: 'conn_mango',
+        }),
       }),
     )
   })
@@ -149,5 +152,70 @@ describe('MANGO OFFICE call-analysis route boundary', () => {
     })
     expect(response.status).toBe(401)
     expect(insertPending).not.toHaveBeenCalled()
+  })
+})
+
+describe('MANGO OFFICE summary route', () => {
+  it('accepts /events/summary and logs the call once per entry', async () => {
+    const rows = new Map<string, Record<string, unknown>>()
+    const runSales = vi.fn(async (fn: (writer: unknown, audit: unknown) => Promise<unknown>) =>
+      fn(
+        {
+          get: async (id: string) => rows.get(id) ?? null,
+          insert: async (row: Record<string, unknown>) => void rows.set(row['id'] as string, row),
+          replace: async (row: Record<string, unknown>) => void rows.set(row['id'] as string, row),
+          query: async () => ({ items: [], nextCursor: null }),
+        },
+        async () => undefined,
+      ),
+    )
+    const { app, insertPending } = register({
+      repo: {
+        getConnection: vi.fn(async () => ({
+          id: 'conn_mango',
+          providerKey: 'mango-office',
+          health: { status: 'healthy' },
+        })),
+        appendAudit: vi.fn(async () => undefined),
+        runSales,
+      },
+    })
+    const json = JSON.stringify({
+      entry_id: 'entry-summary',
+      call_direction: 1,
+      from: { number: '+7 912 345-67-89' },
+      to: { extension: '101' },
+      create_time: 1793872800,
+      talk_time: 0,
+      end_time: 1793872830,
+      entry_result: 0,
+    })
+    const body = new URLSearchParams({
+      vpbx_api_key: credentials.apiKey,
+      sign: mangoSign(credentials.apiKey, json, credentials.apiSalt),
+      json,
+    }).toString()
+    const post = () =>
+      app.request('/webhooks/mango/ws_1/conn_mango/events/summary', {
+        method: 'POST',
+        body,
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      })
+
+    const first = await post()
+    expect(first.status).toBe(202)
+    expect(await first.json()).toEqual({ accepted: true, logged: true, duplicate: false })
+    const again = await post()
+    expect(await again.json()).toEqual({ accepted: true, logged: false, duplicate: true })
+    expect(insertPending).not.toHaveBeenCalled()
+
+    const calls = [...rows.values()].filter((row) => row['kind'] === 'call')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({
+      direction: 'inbound',
+      outcome: 'missed',
+      phoneKey: '79123456789',
+      subjectType: 'telephony_call',
+    })
   })
 })

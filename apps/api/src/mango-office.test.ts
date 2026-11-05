@@ -5,6 +5,7 @@ import {
   downloadMangoRecording,
   mangoRecordingRef,
   mangoSign,
+  parseMangoNotification,
   parseMangoRecordAdded,
   parseMangoRecordingRef,
   probeMangoCredentials,
@@ -94,11 +95,12 @@ describe('MANGO OFFICE call-analysis adapter', () => {
           headers: { location: 'https://files.mango-office.ru/one-time-file' },
         })
       })
-      .mockImplementationOnce(async () =>
-        new Response(bytes, {
-          status: 200,
-          headers: { 'content-type': 'audio/mpeg', 'content-length': String(bytes.length) },
-        }),
+      .mockImplementationOnce(
+        async () =>
+          new Response(bytes, {
+            status: 200,
+            headers: { 'content-type': 'audio/mpeg', 'content-length': String(bytes.length) },
+          }),
       )
     const result = await downloadMangoRecording(credentials, 'rec-1', fetcher)
     expect(result.bytes).toEqual(bytes)
@@ -108,11 +110,83 @@ describe('MANGO OFFICE call-analysis adapter', () => {
 
   it('blocks a provider redirect to any non-MANGO file host', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(null, { status: 302, headers: { location: 'https://evil.example/recording' } }),
+      new Response(null, {
+        status: 302,
+        headers: { location: 'https://evil.example/recording' },
+      }),
     )
     await expect(downloadMangoRecording(credentials, 'rec-1', fetcher)).rejects.toMatchObject({
       code: 'MANGO_DOWNLOAD_REDIRECT_BLOCKED',
     })
     expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+})
+
+function signed(event: Record<string, unknown>) {
+  const json = JSON.stringify(event)
+  return new URLSearchParams({
+    vpbx_api_key: credentials.apiKey,
+    sign: mangoSign(credentials.apiKey, json, credentials.apiSalt),
+    json,
+  }).toString()
+}
+
+describe('MANGO OFFICE summary (call finished)', () => {
+  const summary = {
+    entry_id: 'MjYzNjk0Mjg0Nw==',
+    call_direction: 1,
+    from: { number: '79123456789' },
+    to: { extension: '101', number: 'sip:manager@vpbx.mangosip.ru', line_number: '74951234567' },
+    create_time: 1793872800,
+    forward_time: 1793872801,
+    talk_time: 1793872810,
+    end_time: 1793872900,
+    entry_result: 1,
+    disconnect_reason: 1110,
+  }
+
+  it('turns an inbound answered call into a call-log entry with the caller number', () => {
+    expect(parseMangoNotification(signed(summary), credentials, '/events/summary')).toEqual({
+      kind: 'summary',
+      event: {
+        entryId: 'MjYzNjk0Mjg0Nw==',
+        direction: 'inbound',
+        outcome: 'answered',
+        externalNumber: '79123456789',
+        occurredAt: new Date(1793872800 * 1000).toISOString(),
+        durationSeconds: 90,
+      },
+    })
+  })
+
+  it('marks an unanswered inbound call as missed and uses the callee for outbound calls', () => {
+    const missed = { ...summary, talk_time: 0, entry_result: 0 }
+    expect(parseMangoNotification(signed(missed), credentials, 'events/summary')).toMatchObject({
+      kind: 'summary',
+      event: { outcome: 'missed', durationSeconds: null },
+    })
+    const outbound = { ...summary, call_direction: 2, to: { number: '79990001122' } }
+    expect(parseMangoNotification(signed(outbound), credentials, '')).toMatchObject({
+      kind: 'summary',
+      event: { direction: 'outbound', externalNumber: '79990001122' },
+    })
+  })
+
+  it('ignores internal calls and unsupported notification types, and still checks the sign', () => {
+    expect(
+      parseMangoNotification(
+        signed({ ...summary, call_direction: 0 }),
+        credentials,
+        '/events/summary',
+      ),
+    ).toEqual({ kind: 'ignored', reason: 'internal_or_unknown_direction' })
+    expect(parseMangoNotification(signed({ entry_id: 'x' }), credentials, '/events/call')).toEqual({
+      kind: 'ignored',
+      reason: 'unsupported:events/call',
+    })
+    const forged = signed(summary).replace(/sign=[a-f0-9]+/, `sign=${'0'.repeat(64)}`)
+    expect(() => parseMangoNotification(forged, credentials, '/events/summary')).toThrow(
+      MangoOfficeError,
+    )
   })
 })
