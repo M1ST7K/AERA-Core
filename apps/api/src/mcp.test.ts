@@ -103,7 +103,7 @@ async function createHarness(
         },
       }),
     })
-  return { request, audits }
+  return { request, audits, app, secret: created.secret }
 }
 
 describe('read-only MCP', () => {
@@ -193,7 +193,7 @@ describe('read-only MCP', () => {
     expect(response.status).toBe(200)
     const body = (await response.json()) as Json
     expect(body.result.resultType).toBe('complete')
-    expect(body.result.supportedVersions).toEqual(['2026-07-28'])
+    expect(body.result.supportedVersions).toEqual(['2026-07-28', '2025-11-25', '2025-06-18'])
     expect(body.result.capabilities).toEqual({ tools: {} })
   })
 
@@ -307,5 +307,61 @@ describe('read-only MCP', () => {
     expect(audits.at(-1)).toMatchObject({
       details: { tool: 'ask_aera', scope: 'ask.read', outcome: 'error' },
     })
+  })
+})
+
+describe('Legacy MCP client compatibility (same authenticated endpoint)', () => {
+  it('accepts 2025 initialize and returns standard legacy tool results', async () => {
+    const { app, secret } = await createHarness(['metrics.read'])
+    const post = (method: string, params: Record<string, unknown> = {}, version?: string) =>
+      app.request('/v1/mcp', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${secret}`,
+          'content-type': 'application/json',
+          ...(version ? { 'mcp-protocol-version': version } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      })
+    const initialized = await post('initialize', {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'Claude test client', version: '1.0' },
+    })
+    expect(initialized.status).toBe(200)
+    expect(((await initialized.json()) as Json).result).toMatchObject({
+      protocolVersion: '2025-11-25',
+      capabilities: { tools: { listChanged: false } },
+    })
+    const listed = await post('tools/list', {}, '2025-11-25')
+    expect(listed.status).toBe(200)
+    const body = (await listed.json()) as Json
+    expect(body.result.resultType).toBeUndefined()
+    expect(body.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['get_metrics'])
+    const blocked = await post('tools/call', { name: 'get_funnel', arguments: {} }, '2025-11-25')
+    expect(blocked.status).toBe(403)
+    const ping = await post('ping', {}, '2025-06-18')
+    expect((await ping.json() as Json).result).toEqual({})
+    const unsupported = await post('initialize', { protocolVersion: '2023-01-01' })
+    expect(unsupported.status).toBe(400)
+    const downgraded = await post('tools/list', {
+      _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' },
+    })
+    expect(downgraded.status).toBe(400)
+  })
+
+  it('does not permit a legacy handshake without authentication', async () => {
+    const { app } = await createHarness(['metrics.read'])
+    const response = await app.request('/v1/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25' },
+      }),
+    })
+    expect(response.status).toBe(401)
   })
 })

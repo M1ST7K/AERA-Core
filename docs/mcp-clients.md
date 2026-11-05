@@ -219,3 +219,7 @@ MCP 2026-07-28 errors follow the spec: an unsupported version is `-32022` with `
 ## OAuth resource audience invariant
 
 The remote MCP authorization flow **requires** the canonical protected resource URI `https://api.aera-platform.ru/v1/mcp` in both the authorization request and the authorization-code token exchange, as expected by the current MCP OAuth contract. Missing or foreign resource identifiers fail with `invalid_target`. The issued grant is always bound to the exact MCP resource; refresh tokens retain that grant audience. An already-approved external client that omits `resource` must update its OAuth handshake before rolling out this Core release.
+
+## Legacy Claude/ChatGPT MCP clients
+
+Clients using MCP 2025-11-25 or 2025-06-18 can initialize with `initialize` on the same authenticated `/v1/mcp` endpoint (no modern method routing headers). On these versions tool result envelopes are standard legacy JSON-RPC rather than the MCP 2026 `resultType: complete` envelope. Tool authorization, workspace selection, audit, rate limits and the read-only/no-PII defaults remain unchanged. If neither protocol-version header nor body protocol metadata is present, the server accepts only legacy requests; explicitly modern metadata without a version header is rejected to avoid downgrade. Public OAuth authorization and token exchange still require the exact MCP resource URL.
