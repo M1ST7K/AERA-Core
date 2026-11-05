@@ -89,6 +89,12 @@ Official Claude instructions (current as of the verification date):
 - https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp
 - https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities
 
+### Current Claude OAuth UI selection (directory verification)
+
+Claude's custom connector setup now offers **Use Claude’s published identity (Recommended)**, **Register automatically**, and **Use your own OAuth client**. The AERA server in this review branch advertises DCR but **does not implement Client ID Metadata Documents (CIMD)**. Select **Register automatically** for OAuth and inspect the generated client ID and callback through the authorized test flow. Do not select the Claude published-identity mode until AERA implements and verifies CIMD. This instruction applies to an end-user custom connector and the Anthropic remote-connector review handoff; no provider credentials belong in GitHub.
+
+This client-choice note supersedes the older generic instruction to leave client ID/secret empty. The private fixed-bearer alternative is a different, non-public authentication mode.
+
 ## Connect ChatGPT
 
 ### Private/internal plugin: fixed bearer key

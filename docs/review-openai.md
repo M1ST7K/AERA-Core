@@ -15,3 +15,9 @@ References: https://developers.openai.com/plugins/deploy/submission and https://
 **Domain proof handler:** AERA Core serves `/.well-known/openai-apps-challenge` only when `AERA_OPENAI_DOMAIN_CHALLENGE_TOKEN` is set on the API server; the body is the exact portal-issued ASCII token, plain text without JSON. Do not commit it or activate without a real challenge.
 
 **Brand asset:** proposed 512×512 listing logo is the exact existing AERA Website `public/icon.png`, not an invented mark; confirm approval for directory use. Package includes the image at `assets/aera-icon.png`.
+
+## Publisher and portal prerequisites verified against current OpenAI documentation
+
+The OpenAI plugin dashboard requires a verified individual/business publisher identity and account permissions `api.apps.write` to create or submit drafts and `api.apps.read` to inspect status. Projects configured for EU data residency cannot currently submit plugins with remote MCP servers; an eligible **global data residency** project is required. These are owner/account-level checks, not code implementation, and have not been verified on AERA's OpenAI Platform account.
+
+The directory scan imports live tool annotations, input schema and `securitySchemes` from the **deployed** endpoint. Core PR #332 now declares per-tool OAuth schemes and 2026-07-28 request metadata; results must be rescanned only after a separately authorized Core deployment. The portal domain-ownership challenge must be the exact issued token, delivered only via server environment; no placeholder verifies domain. Do not enter reviewer credentials or secrets in the ZIP, GitHub, Obsidian or chat.

@@ -16,3 +16,9 @@ References:
 - https://claude.com/resources/articles/build-plugins-for-claude
 - https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy
 - https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp
+
+## 2026 review follow-up: Claude registration mode and remaining portal gates
+
+Claude's September 2026 directory announcement confirms support for the 2026-07-28 stateless MCP protocol. The current custom connector OAuth wizard may default to **Use Claude's published identity (CIMD)**; AERA currently implements **RFC 7591 DCR only**. Select **Register automatically** (not CIMD) for the live authenticated test unless AERA has separately implemented CIMD. Validate the exact URL, issuer, callback, PKCE, resource audience, and per-request MCP metadata in the actual Claude product.
+
+The directory requires an eligible paid Claude account and portal-specific fields/account access. No authorized session to that portal or actual Claude consent round-trip was available for this code review. **No Anthropic submission is authorized.** Reviewer walkthrough, confirmed legal recipients, performance evidence, and vendor feedback remain open.
