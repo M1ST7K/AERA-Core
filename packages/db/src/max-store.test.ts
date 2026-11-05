@@ -66,3 +66,19 @@ describe('MAX store', () => {
     await contract(new MemoryMaxStore())
   })
 })
+
+
+describe('MAX durable receipt contract', () => {
+  it('prevents duplicate processing and allows retry after a crash lease or a safe release', async () => {
+    const store = new MemoryMaxStore()
+    const at = '2026-11-05T11:00:00.000Z'
+    expect(await store.claimInboundMessage('7001', 'mid-1', at)).toBe(true)
+    expect(await store.claimInboundMessage('7001', 'mid-1', at)).toBe(false)
+    expect(await store.claimInboundMessage('7001', 'mid-1', '2026-11-05T11:01:31.000Z')).toBe(true)
+    await store.completeInboundMessage('7001', 'mid-1', '2026-11-05T11:01:32.000Z')
+    expect(await store.claimInboundMessage('7001', 'mid-1', '2026-11-06T11:00:00.000Z')).toBe(false)
+    expect(await store.claimInboundMessage('7001', 'mid-2', at)).toBe(true)
+    await store.releaseInboundMessage('7001', 'mid-2')
+    expect(await store.claimInboundMessage('7001', 'mid-2', at)).toBe(true)
+  })
+})

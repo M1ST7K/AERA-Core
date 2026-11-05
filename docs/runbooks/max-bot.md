@@ -28,3 +28,9 @@ Production file: `/home/aera-deploy/.config/aera/runtime.env`, mode 0600, never 
 ## Current blockers
 
 Production MAX was **NOT CONFIGURED** when checked; `/v1/max/webhook` replied 404 `MAX_NOT_CONFIGURED`. The first token verification failed on the VPS before authorization due to an untrusted MINCIFRY TLS chain; a verified public root certificate is now in the PR branch, but the credential's validity and bot name were not established. Deployment and real MAX acceptance remain open unless separately confirmed. Do not call source-level implementation a live release.
+
+## Durable inbound webhook receipts (0070 migration)
+
+- PR #336 includes `max_inbound_receipts` with unique (chat_id, message_id), an atomic 90-second claim lease and `done` state across Core API restarts/replicas. On an exception before confirmed completion, the handler releases the claim and MAX can retry. Existing legitimate linked accounts are unchanged.
+- This is **not** an exactly-once guarantee for outbound messages: a process crash after a successful MAX send but before the `done` update can repeat a reply (and may consume an additional AI request). Provider idempotency/outbox acceptance remains a separate gate.
+- Migration 0070 must be tested against production-compatible PostgreSQL before Core release; rollback `DROP TABLE max_inbound_receipts` is data-destructive and must not be automated.

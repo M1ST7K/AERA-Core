@@ -178,9 +178,8 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
   const now = deps.now ?? (() => new Date())
   const client = deps.config ? new MaxClient(deps.config) : undefined
   const sendText = deps.sendText ?? (client ? (chatId: string, text: string) => client.sendText(chatId, text) : undefined)
-  // MAX retries webhook events. Prevent duplicate replies within a process lifetime.
-  // Multi-instance/restart exactly-once delivery requires a persistent inbox ledger.
-  const replied = new Map<string, number>()
+  // Durable DB receipt handles webhook retries across API restarts and replicas.
+  // Exactly-once outbound delivery still requires provider-supported idempotency.
 
   const reply = async (chatId: string, text: string): Promise<void> => {
     if (!sendText) return
@@ -197,13 +196,12 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
     if (!maxUserId || !chatId || !text) return
 
     const mid = typeof message.body?.mid === 'string' ? message.body.mid : ''
-    const key = mid ? `${chatId}:${mid}` : ''
-    if (key && replied.has(key)) return
-    if (key) {
-      if (replied.size >= 5000) replied.clear()
-      replied.set(key, now().getTime())
-    }
+    if (!mid || mid.length > 256) return // Message body.mid is required by the MAX contract.
+    const at = now().toISOString()
+    if (!(await deps.store.claimInboundMessage(chatId, mid, at))) return
 
+    try {
+      await (async () => {
     const locale = language(update.user_locale)
     const help = locale === 'en'
       ? 'AERA: /status, /sources, /summary, /changes. You can also ask about revenue, deals, customers or connected systems.'
@@ -278,6 +276,12 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
         ? 'The requested data is not available right now. Open AERA to check your workspace.'
         : 'Сейчас данные недоступны. Проверьте рабочее пространство в кабинете AERA.')
     }
+      })()
+      await deps.store.completeInboundMessage(chatId, mid, now().toISOString())
+    } catch (error) {
+      await deps.store.releaseInboundMessage(chatId, mid)
+      throw error
+    }
   }
 
   app.get('/workspaces/:workspaceId/max', async (c) => {
@@ -347,7 +351,11 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
     if (!update || typeof update.update_type !== 'string')
       return c.json({ error: 'VALIDATION_FAILED' }, 400)
     if (update.update_type === 'message_created') {
-      await handleMessage(update)
+      try {
+        await handleMessage(update)
+      } catch {
+        return c.json({ error: 'MAX_MESSAGE_RETRY' }, 503)
+      }
       return c.json({ ok: true })
     }
     const maxUserId = safeStringId(update.user?.user_id)
