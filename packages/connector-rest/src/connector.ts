@@ -313,18 +313,17 @@ export function createRestClient(options: RestConnectorOptions) {
     })
     if (response.status < 200 || response.status >= 300) {
       const error = httpStatusError(response)
-      // A login endpoint answering 400/404 means the secrets were not accepted.
-      throw error.code === 'VALIDATION_FAILED'
-        ? new ConnectorError(
-            'AUTH_INVALID',
-            `Token endpoint rejected the credentials (HTTP ${response.status})`,
-          )
-        : error
+      // 400/422 can indicate a request-shape error; 404/405 indicate a wrong
+      // endpoint or method. None of these proves the user's password is wrong.
+      // Only an explicit authentication refusal (401) is credential evidence.
+      if (response.status === 404 || response.status === 405)
+        throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token endpoint path or method is unsupported')
+      return Promise.reject(error)
     }
     const token = scalarString(readPath(response.body, auth.tokenPath))
     // eslint-disable-next-line no-control-regex
     if (!token || /[\u0000-\u001f\u007f]/.test(token))
-      throw new ConnectorError('AUTH_INVALID', 'Token endpoint returned no access token')
+      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token endpoint response has no usable access token')
     exchanged = { token, key, expiresAt: Date.now() + auth.ttlSeconds * 1000 }
     return token
   }

@@ -192,9 +192,9 @@ describe('api: connector presets', () => {
     expect(rejected.text).not.toContain('wrong-token')
   })
 
-  it('rejects unverified SQNS password flow before forwarding any credentials', async () => {
+  it('checks SQNS login via the REST provider rather than blocking the form', async () => {
     const before = requests.length
-    const secret = 'not-a-provider-api-key-2093'
+    const secret = 'sqns-test-only-fixture'
     const response = await call<ApiErrorDto>(
       'POST',
       `/workspaces/${workspaceId}/sources/presets/sqns`,
@@ -207,10 +207,14 @@ describe('api: connector presets', () => {
         },
       },
     )
-    expect(response.status).toBe(503)
-    expect(response.body.error.code).toBe('SOURCE_PROVIDER_UNAVAILABLE')
+    // The test transport has no SQNS auth response: it rejects the request without
+    // inventing a working connection. The source error is not a local field error.
+    expect(response.status).toBe(502)
+    expect(response.body.error.code).toBe('SOURCE_AUTH_INVALID')
     expect(response.text).not.toContain(secret)
-    expect(requests).toHaveLength(before)
+    expect(requests.length).toBeGreaterThan(before)
+    expect(requests.at(-1)?.url.origin).toBe('https://app3.sqns.ru')
+    expect(requests.at(-1)?.url.pathname).toBe('/api/v2/auth')
   })
 
   it('creates a REST connection from an api preset, probes it and syncs canonical records', async () => {

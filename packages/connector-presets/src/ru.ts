@@ -548,8 +548,8 @@ const sqns: ApiPreset = {
     'SQNS visits and appointments: API access requires separate confirmation from SQNS.',
   ),
   notes: L(
-    'Подключение SQNS через AERA пока заблокировано: официальный контракт авторизации и API не подтверждён. Обычный пароль от кабинета не заменяет CRM API-доступ. Для подключения запросите доступ и документацию для внешнего сервиса у support@sqns.ru. Не вводите пароль повторно.',
-    'AERA SQNS connection is blocked until the official authentication/API contract is verified. Your regular login password is not proof of CRM API access. Request external integration access and documentation from support@sqns.ru; do not re-enter your password.',
+    'Авторизация SQNS проверяется через сервер SQNS. Ответы о неверном API-маршруте или формате токена не должны означать неверный пароль. Если подключение не проходит, это может быть несовместимость API AERA — обычный вход в SQNS сам по себе не является проверкой интеграции.',
+    'SQNS authentication is checked with the SQNS server. A mismatched API endpoint or token response is not a bad password. If connection fails, the AERA API integration itself may need updating; a successful SQNS sign-in does not prove the API connection.',
   ),
   fields: [
     text(
@@ -575,8 +575,8 @@ const sqns: ApiPreset = {
       'password',
       L('Пароль', 'Password'),
       L(
-        'Не вводите пароль от SQNS до подтверждения официального API-способа авторизации. Эта форма временно недоступна для подключения.',
-        'Do not provide your SQNS account password until the official API authentication method is verified. This form is not currently enabled for connection.',
+        'Пароль сотрудника SQNS для серверной проверки авторизации AERA. При несовместимости API AERA покажет ошибку интеграции, а не объявит пароль неверным.',
+        'SQNS staff password for AERA server-side authentication. If the API contract differs, AERA reports an integration issue instead of falsely rejecting your password.',
       ),
     ),
     currencyField(),
