@@ -182,9 +182,11 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
   // Exactly-once outbound delivery still requires provider-supported idempotency.
 
   const reply = async (chatId: string, text: string): Promise<void> => {
-    if (!sendText) return
-    // Reply size is bounded by the MAX API's 4,000 character limit.
-    await sendText(chatId, text.slice(0, 3900)).catch(() => undefined)
+    if (!sendText) throw new Error('MAX_SENDER_UNAVAILABLE')
+    // MAX rate limits are retryable, but ambiguous network/5xx outcomes must not be blindly retried.
+    const outcome = await sendText(chatId, text.slice(0, 3900))
+    if (outcome.kind === 'retryable') throw new Error('MAX_REPLY_RATE_LIMITED')
+    if (outcome.kind !== 'accepted') console.warn('[max] reply delivery:', outcome.kind)
   }
 
   const handleMessage = async (update: MaxUpdate): Promise<void> => {
@@ -202,80 +204,80 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
 
     try {
       await (async () => {
-    const locale = language(update.user_locale)
-    const help = locale === 'en'
-      ? 'AERA: /status, /sources, /summary, /changes. You can also ask about revenue, deals, customers or connected systems.'
-      : 'AERA: /status, /sources, /summary, /changes. Можно спросить о выручке, сделках, клиентах и подключениях.'
-    const account = await deps.store.getAccount(maxUserId)
-    const activeAccount = account && !account.stoppedAt && account.chatId === chatId ? account : null
-    if (!activeAccount) {
-      await reply(chatId, locale === 'en'
-        ? 'To use AERA, sign in to your AERA workspace and link MAX under notifications. No password is needed in chat.'
-        : 'Для работы с AERA войдите в кабинет и привяжите MAX в настройках уведомлений. Пароль в чате не нужен.')
-      return
-    }
-
-    const memberships = await deps.tenants.listMemberships(activeAccount.userId)
-    if (!memberships.some((item) => item.workspaceId === activeAccount.workspaceId && item.status === 'active')) {
-      await reply(chatId, locale === 'en' ? 'Workspace access is unavailable.' : 'Доступ к рабочему пространству недоступен.')
-      return
-    }
-    const repo = await deps.tenants.forWorkspace(activeAccount.workspaceId)
-    const workspace = await repo.getWorkspace()
-    if ((workspace.status ?? 'active') !== 'active') {
-      await reply(chatId, locale === 'en' ? 'Workspace is unavailable.' : 'Рабочее пространство недоступно.')
-      return
-    }
-    if (text === '/start' || text === '/help') {
-      await reply(chatId, help)
-      return
-    }
-    if (text === '/status') {
-      await reply(chatId, locale === 'en' ? 'MAX is linked to your AERA account.' : 'MAX привязан к вашему аккаунту AERA.')
-      return
-    }
-    if (text === '/summary') {
-      if (deps.isFrozen && (await deps.isFrozen(activeAccount.workspaceId))) {
-        await reply(chatId, locale === 'en' ? 'Open AERA to renew access.' : 'Откройте AERA, чтобы восстановить доступ.')
+      const locale = language(update.user_locale)
+      const help = locale === 'en'
+        ? 'AERA: /status, /sources, /summary, /changes. You can also ask about revenue, deals, customers or connected systems.'
+        : 'AERA: /status, /sources, /summary, /changes. Можно спросить о выручке, сделках, клиентах и подключениях.'
+      const account = await deps.store.getAccount(maxUserId)
+      const activeAccount = account && !account.stoppedAt && account.chatId === chatId ? account : null
+      if (!activeAccount) {
+        await reply(chatId, locale === 'en'
+          ? 'To use AERA, sign in to your AERA workspace and link MAX under notifications. No password is needed in chat.'
+          : 'Для работы с AERA войдите в кабинет и привяжите MAX в настройках уведомлений. Пароль в чате не нужен.')
         return
       }
-      const at = now()
-      const window = windowFor(at, 7, workspace.entitlements.historyDays)
-      const analysis = await analyzeWorkspace(repo, {
-        period: window.period,
-        comparison: window.comparison,
-        now: at,
+
+      const memberships = await deps.tenants.listMemberships(activeAccount.userId)
+      if (!memberships.some((item) => item.workspaceId === activeAccount.workspaceId && item.status === 'active')) {
+        await reply(chatId, locale === 'en' ? 'Workspace access is unavailable.' : 'Доступ к рабочему пространству недоступен.')
+        return
+      }
+      const repo = await deps.tenants.forWorkspace(activeAccount.workspaceId)
+      const workspace = await repo.getWorkspace()
+      if ((workspace.status ?? 'active') !== 'active') {
+        await reply(chatId, locale === 'en' ? 'Workspace is unavailable.' : 'Рабочее пространство недоступно.')
+        return
+      }
+      if (text === '/start' || text === '/help') {
+        await reply(chatId, help)
+        return
+      }
+      if (text === '/status') {
+        await reply(chatId, locale === 'en' ? 'MAX is linked to your AERA account.' : 'MAX привязан к вашему аккаунту AERA.')
+        return
+      }
+      if (text === '/summary') {
+        if (deps.isFrozen && (await deps.isFrozen(activeAccount.workspaceId))) {
+          await reply(chatId, locale === 'en' ? 'Open AERA to renew access.' : 'Откройте AERA, чтобы восстановить доступ.')
+          return
+        }
+        const at = now()
+        const window = windowFor(at, 7, workspace.entitlements.historyDays)
+        const analysis = await analyzeWorkspace(repo, {
+          period: window.period,
+          comparison: window.comparison,
+          now: at,
+        })
+        const kpis = await resolveUserKpis(repo, activeAccount.userId, analysis)
+        await reply(chatId, composeSummary(analysis, window.days, activeAccount.language, kpis.keys)
+          .replace(/<[^>]*>/g, '')
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&amp;', '&'))
+        return
+      }
+      const query = text === '/sources' ? (locale === 'en' ? 'sources' : 'источники')
+        : text === '/changes' ? (locale === 'en' ? 'what changed this week' : 'что изменилось за неделю')
+        : text.startsWith('/') ? '' : text.slice(0, 500)
+      if (!query) {
+        await reply(chatId, help)
+        return
+      }
+      const outcome = await answerWorkspaceQuestion({
+        repo, message: query, locale: activeAccount.language, at: now(),
+        ...(deps.aiRequests ? { aiRequests: deps.aiRequests } : {}),
+        ...(deps.isFrozen ? { frozen: await deps.isFrozen(activeAccount.workspaceId) } : {}),
+        actorId: activeAccount.userId,
       })
-      const kpis = await resolveUserKpis(repo, activeAccount.userId, analysis)
-      await reply(chatId, composeSummary(analysis, window.days, activeAccount.language, kpis.keys)
-        .replace(/<[^>]*>/g, '')
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&amp;', '&'))
-      return
-    }
-    const query = text === '/sources' ? (locale === 'en' ? 'sources' : 'источники')
-      : text === '/changes' ? (locale === 'en' ? 'what changed this week' : 'что изменилось за неделю')
-      : text.startsWith('/') ? '' : text.slice(0, 500)
-    if (!query) {
-      await reply(chatId, help)
-      return
-    }
-    const outcome = await answerWorkspaceQuestion({
-      repo, message: query, locale: activeAccount.language, at: now(),
-      ...(deps.aiRequests ? { aiRequests: deps.aiRequests } : {}),
-      ...(deps.isFrozen ? { frozen: await deps.isFrozen(activeAccount.workspaceId) } : {}),
-      actorId: activeAccount.userId,
-    })
-    if (outcome.state === 'answered') {
-      await reply(chatId, outcome.response.answer)
-    } else if (outcome.state === 'limit' || outcome.state === 'frozen') {
-      await reply(chatId, outcome.telegramHtml.replace(/<[^>]*>/g, ''))
-    } else {
-      await reply(chatId, locale === 'en'
-        ? 'The requested data is not available right now. Open AERA to check your workspace.'
-        : 'Сейчас данные недоступны. Проверьте рабочее пространство в кабинете AERA.')
-    }
+      if (outcome.state === 'answered') {
+        await reply(chatId, outcome.response.answer)
+      } else if (outcome.state === 'limit' || outcome.state === 'frozen') {
+        await reply(chatId, outcome.telegramHtml.replace(/<[^>]*>/g, ''))
+      } else {
+        await reply(chatId, locale === 'en'
+          ? 'The requested data is not available right now. Open AERA to check your workspace.'
+          : 'Сейчас данные недоступны. Проверьте рабочее пространство в кабинете AERA.')
+      }
       })()
       await deps.store.completeInboundMessage(chatId, mid, now().toISOString())
     } catch (error) {

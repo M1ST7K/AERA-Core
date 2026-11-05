@@ -68,7 +68,7 @@ export const maxInboundReceipts = pgTable(
     createdAt: tstz('created_at').notNull(),
   },
   (t) => [
-    primaryKey({ columns: [t.chatId, t.messageId] }),
+    primaryKey({ name: 'max_inbound_receipts_pk', columns: [t.chatId, t.messageId] }),
     index('max_inbound_receipts_created_idx').on(t.createdAt),
   ],
 )

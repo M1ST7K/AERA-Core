@@ -27,10 +27,12 @@ Production file: `/home/aera-deploy/.config/aera/runtime.env`, mode 0600, never 
 
 ## Current blockers
 
-Production MAX was **NOT CONFIGURED** when checked; `/v1/max/webhook` replied 404 `MAX_NOT_CONFIGURED`. The first token verification failed on the VPS before authorization due to an untrusted MINCIFRY TLS chain; a verified public root certificate is now in the PR branch, but the credential's validity and bot name were not established. Deployment and real MAX acceptance remain open unless separately confirmed. Do not call source-level implementation a live release.
+Production MAX was **NOT CONFIGURED** when checked; `/v1/max/webhook` replied 404 `MAX_NOT_CONFIGURED`. The first token verification failed on the VPS before authorization due to an untrusted MINCIFRY TLS chain; a verified public root certificate is now in the PR branch, but authenticated GET /me has since returned HTTP 200, is_bot=true, username id691606134262_bot, bot_id 539888680; the token value remains private and was not persisted. Deployment and real MAX acceptance remain open unless separately confirmed. Do not call source-level implementation a live release.
 
 ## Durable inbound webhook receipts (0070 migration)
 
 - PR #336 includes `max_inbound_receipts` with unique (chat_id, message_id), an atomic 90-second claim lease and `done` state across Core API restarts/replicas. On an exception before confirmed completion, the handler releases the claim and MAX can retry. Existing legitimate linked accounts are unchanged.
 - This is **not** an exactly-once guarantee for outbound messages: a process crash after a successful MAX send but before the `done` update can repeat a reply (and may consume an additional AI request). Provider idempotency/outbox acceptance remains a separate gate.
 - Migration 0070 must be tested against production-compatible PostgreSQL before Core release; rollback `DROP TABLE max_inbound_receipts` is data-destructive and must not be automated.
+
+- Retry semantics: MAX explicit 429 is retryable (HTTP 503 to trigger provider retry); ambiguous network/5xx reply outcomes are logged as unknown and not blindly re-sent. For provider HTTP 4xx, the conversation is marked processed without claiming delivery success. This does not eliminate the crash interval between reply and receipt completion.
