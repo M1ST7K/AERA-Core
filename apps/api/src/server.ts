@@ -57,7 +57,7 @@ import {
   mangoCredentials,
   parseMangoRecordingRef,
 } from './mango-office'
-import { configureMaxWebhook, MaxClient, registerMaxRoutes } from './max'
+import { configureMaxCommands, configureMaxWebhook, MaxClient, registerMaxRoutes } from './max'
 import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
 import {
@@ -337,7 +337,13 @@ registerMaxRoutes(app, {
   auth,
   tenants: runtime.store,
   store: maxStore,
-  ...(maxConfig ? { config: maxConfig } : {}),
+  ...(maxConfig
+    ? {
+        config: maxConfig,
+        sendText: (chatId: string, text: string) => new MaxClient(maxConfig).sendText(chatId, text),
+      }
+    : {}),
+  ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}),
   ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
 })
 if (noticeStore) registerNoticeChannelRoutes(app, { auth, store: noticeStore })
@@ -380,13 +386,11 @@ const server = serve({ fetch: fetchHandler, port: config.port, hostname: config.
     `[api] AERA API listening on http://${info.address}:${info.port}/v1 (${config.mode === 'production' ? 'production, no demo session' : 'local demo workspace'})`,
   )
   if (maxConfig)
-    void retrySetup('max', 'webhook', () => configureMaxWebhook(maxConfig)).catch(
-      (error: unknown) =>
-        console.error(
-          '[max] webhook configuration failed after retries:',
-          error instanceof Error ? error.message : error,
-        ),
-    )
+    void retrySetup('max', 'webhook', () => configureMaxWebhook(maxConfig))
+      .then(() => retrySetup('max', 'commands', () => configureMaxCommands(maxConfig)))
+      .catch((error: unknown) =>
+        console.error('[max] provider setup failed after retries:', error instanceof Error ? error.message : 'UNKNOWN'),
+      )
   if (config.telegram) {
     const telegram = config.telegram
     void (async () => {

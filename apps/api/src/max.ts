@@ -10,6 +10,7 @@ import {
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { ApiApp } from './app'
+import { handleMaxIncomingMessage } from './max-conversation'
 import { bearer, HttpError } from './http'
 import type { MaxRuntimeConfig } from './max-config'
 
@@ -87,7 +88,7 @@ export class MaxClient {
       },
       body: JSON.stringify({
         url: `${this.config.publicBaseUrl}/v1/max/webhook`,
-        update_types: ['bot_started', 'bot_stopped', 'dialog_removed'],
+        update_types: ['bot_started', 'bot_stopped', 'dialog_removed', 'message_created'],
         secret: this.config.webhookSecret,
       }),
       signal: AbortSignal.timeout(10_000),
@@ -98,6 +99,22 @@ export class MaxClient {
     } | null
     if (!response.ok || body?.success !== true)
       throw new Error(`MAX webhook setup failed: ${body?.message ?? response.status}`)
+  }
+
+  async configureCommands(): Promise<void> {
+    const response = await this.doFetch(`${MAX_API}/me/commands`, {
+      method: 'PATCH',
+      headers: { Authorization: this.config.botToken, 'content-type': 'application/json' },
+      body: JSON.stringify({ commands: [
+        { name: 'start', description: 'Начать работу с AERA' },
+        { name: 'help', description: 'Что умеет бот' },
+        { name: 'status', description: 'Статус подключения' },
+        { name: 'sources', description: 'Подключённые источники' },
+        { name: 'summary', description: 'Изменения за неделю' },
+      ] }),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) throw new Error(`MAX commands setup failed: HTTP_${response.status}`)
   }
 }
 
@@ -115,6 +132,11 @@ type MaxUpdate = {
   user?: MaxUser
   payload?: unknown
   user_locale?: unknown
+  message?: {
+    sender?: { user_id?: unknown; is_bot?: unknown }
+    recipient?: { chat_id?: unknown; chat_type?: unknown }
+    body?: { mid?: unknown; text?: unknown } | null
+  } | null
 }
 
 export type MaxRouteDeps = {
@@ -124,6 +146,8 @@ export type MaxRouteDeps = {
   config?: MaxRuntimeConfig
   now?: () => Date
   isFrozen?: (workspaceId: string) => Promise<boolean>
+  aiRequests?: import('@aera/domain').AiRequestMeter
+  sendText?: (chatId: string, text: string) => Promise<DeliveryResult>
 }
 
 async function activeAccess(
@@ -144,6 +168,8 @@ async function activeAccess(
 
 export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
   const now = deps.now ?? (() => new Date())
+  // Suppress immediate provider retries in-process. Persistent event receipts remain a release gate.
+  const recentMessages = new Map<string, number>()
 
   app.get('/workspaces/:workspaceId/max', async (c) => {
     const workspaceId = c.req.param('workspaceId')
@@ -211,6 +237,28 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
     const update = (await c.req.json().catch(() => null)) as MaxUpdate | null
     if (!update || typeof update.update_type !== 'string')
       return c.json({ error: 'VALIDATION_FAILED' }, 400)
+    if (update.update_type === 'message_created') {
+      const senderId = safeStringId(update.message?.sender?.user_id)
+      const mid = update.message?.body?.mid
+      const key = senderId && typeof mid === 'string' && mid ? `${senderId}:${mid}` : null
+      const nowMs = now().getTime()
+      if (key && recentMessages.has(key) && nowMs - (recentMessages.get(key) ?? 0) < 15 * 60_000)
+        return c.json({ ok: true })
+      const outcome = await handleMaxIncomingMessage(update.message, {
+        store: deps.store,
+        tenants: deps.tenants,
+        now,
+        ...(deps.aiRequests ? { aiRequests: deps.aiRequests } : {}),
+        ...(deps.isFrozen ? { isFrozen: deps.isFrozen } : {}),
+        ...(deps.sendText ? { sendText: deps.sendText } : {}),
+      })
+      if (outcome === 'retryable') return c.json({ error: 'MAX_DELIVERY_RETRY' }, 503)
+      if (key && outcome === 'handled') {
+        if (recentMessages.size >= 2000) recentMessages.clear()
+        recentMessages.set(key, nowMs)
+      }
+      return c.json({ ok: true })
+    }
     const maxUserId = safeStringId(update.user?.user_id)
     const chatId = safeStringId(update.chat_id)
     if (!maxUserId || !chatId) return c.json({ error: 'VALIDATION_FAILED' }, 400)
@@ -290,4 +338,11 @@ export async function configureMaxWebhook(
   doFetch?: typeof fetch,
 ): Promise<void> {
   await new MaxClient(config, doFetch).configureWebhook()
+}
+
+export async function configureMaxCommands(
+  config: MaxRuntimeConfig,
+  doFetch?: typeof fetch,
+): Promise<void> {
+  await new MaxClient(config, doFetch).configureCommands()
 }

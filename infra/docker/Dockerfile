@@ -14,6 +14,8 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages ./packages
 COPY apps/api ./apps/api
 COPY apps/worker ./apps/worker
+# Pinned public root CA; enabled for API only, not the whole system or worker.
+COPY infra/certs/russian_trusted_root_ca.pem /app/infra/certs/russian_trusted_root_ca.pem
 
 RUN pnpm install --prod --frozen-lockfile --filter @aera/api... --filter @aera/worker...
 

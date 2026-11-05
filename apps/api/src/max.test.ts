@@ -85,3 +85,24 @@ describe('MAX delivery outcome', () => {
     })
   })
 })
+
+describe('MAX provider setup', () => {
+  it('subscribes to messages and publishes chat commands', async () => {
+    const calls: { path: string; method: string; body: unknown }[] = []
+    const client = new MaxClient(config, async (input, init) => {
+      calls.push({
+        path: String(input),
+        method: init?.method ?? 'GET',
+        body: JSON.parse(String(init?.body)),
+      })
+      return response(200, { success: true })
+    })
+    await client.configureWebhook()
+    await client.configureCommands()
+    expect(calls[0]?.body).toMatchObject({
+      update_types: expect.arrayContaining(['message_created', 'bot_started']),
+    })
+    expect(calls[1]?.path).toContain('/me/commands')
+    expect(calls[1]?.method).toBe('PATCH')
+  })
+})
