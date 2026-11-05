@@ -166,6 +166,7 @@ export function createGenericWebhookConnector(options: {
       const identifiers = aeraLeadId ? [{ method: 'aera_lead_id' as const, value: aeraLeadId }] : []
       const customer = ref('customer', readString(payload, 'customer_id'))
       const status = readString(payload, 'status') ?? ''
+      const label = readString(payload, 'label')?.trim().slice(0, 160) || undefined
 
       switch (type) {
         case 'customer':
@@ -196,7 +197,11 @@ export function createGenericWebhookConnector(options: {
           return [
             buildEnvelope(envelope, {
               canonicalType: type,
-              attributes: money ? { expectedValue: money } : {},
+              // The deal or order name as the source shows it (ADR-022); none means none.
+              attributes: {
+                ...(label ? { displayLabel: label } : {}),
+                ...(money ? { expectedValue: money } : {}),
+              },
               nativeStatus: status,
               relations: { ...(customer ? { customer } : {}), ...(lead ? { lead } : {}) },
               identifiers,

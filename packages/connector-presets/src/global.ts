@@ -70,6 +70,7 @@ const hubspot: ApiPreset = {
       ],
       fieldMaps: {
         deals: {
+          label: { path: 'properties.dealname' },
           amount: { path: 'properties.amount', unit: 'major' },
           currency: { fixed: v['currency']! },
           status: { path: 'properties.dealstage' },
@@ -141,6 +142,7 @@ const pipedrive: ApiPreset = {
       resources: [list('deals', 'opportunity', '/deals'), list('persons', 'customer', '/persons')],
       fieldMaps: {
         deals: {
+          label: { path: 'title' },
           amount: { path: 'value', unit: 'major' },
           currency: { path: 'currency' },
           status: { path: 'status' },
@@ -431,6 +433,7 @@ const copper: ApiPreset = {
       ],
       fieldMaps: {
         opportunities: {
+          label: { path: 'name' },
           amount: { path: 'monetary_value', unit: 'major' },
           currency: { fixed: v['currency']! },
           status: { path: 'status' },
@@ -501,6 +504,7 @@ const keap: ApiPreset = {
       ],
       fieldMaps: {
         orders: {
+          label: { path: 'title' },
           amount: { path: 'total', unit: 'major' },
           currency: { fixed: v['currency']! },
           status: { path: 'status' },
@@ -513,6 +517,7 @@ const keap: ApiPreset = {
           relations: { outcome: { path: 'id', target: 'orders' } },
         },
         opportunities: {
+          label: { path: 'opportunity_title' },
           status: { path: 'stage.name' },
           relations: { customer: { path: 'contact.id', target: 'contacts' } },
         },
@@ -567,6 +572,7 @@ const zendeskSell: ApiPreset = {
       ],
       fieldMaps: {
         deals: {
+          label: { path: 'data.name' },
           amount: { path: 'data.value', unit: 'major' },
           currency: { path: 'data.currency' },
           status: { path: 'data.stage_id' },
@@ -701,6 +707,7 @@ const odoo: ApiPreset = {
       ],
       fieldMaps: {
         sale_orders: {
+          label: { path: 'name' },
           amount: { path: 'amount_total', unit: 'major' },
           currency: { path: 'currency_id[1]' },
           status: { path: 'state' },
@@ -876,6 +883,7 @@ const shopify: ApiPreset = {
       ],
       fieldMaps: {
         orders: {
+          label: { path: 'name' },
           ...money,
           status: { path: 'displayFulfillmentStatus' },
           relations: { customer: { path: 'customer.id', target: 'customers' } },
@@ -973,6 +981,7 @@ const woocommerce: ApiPreset = {
       ],
       fieldMaps: {
         orders: {
+          label: { path: 'number' },
           ...money,
           status: { path: 'status' },
           relations: { customer: { path: 'customer_id', target: 'customers' } },
@@ -1298,6 +1307,7 @@ const activecampaign: ApiPreset = {
       ],
       fieldMaps: {
         deals: {
+          label: { path: 'title' },
           amount: { path: 'value', unit: 'minor' },
           currency: { path: 'currency' },
           status: { path: 'status' },

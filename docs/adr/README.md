@@ -21,5 +21,6 @@
 - [ADR-019: Healthcare integration capability foundation](ADR-019-healthcare-capability-foundation.md)
 - [ADR-020: Durable OAuth state consumption and server-side S256 PKCE](ADR-020-durable-oauth-state-pkce.md)
 - [ADR-021: Sign-in through AERA for remote MCP clients (OAuth 2.1)](ADR-021-mcp-oauth-sign-in.md)
+- [ADR-022: Real client, company and deal names from sources](ADR-022-counterparty-names.md)
 
 Every major deviation from the blueprint requires a new ADR.

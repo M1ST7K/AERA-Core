@@ -31,7 +31,12 @@ describe('synced records', () => {
       expect(item.object).toBe('deal')
       expect(item.connection.name).toBeTruthy()
       expect(Object.keys(item)).not.toContain('amount')
+      expect(item).toHaveProperty('counterparty')
     }
+    // Deals that the source links to a client carry that client's own name and number.
+    const all = (await (await get('?object=deal&limit=100')).json()) as SyncedRecordsDto
+    const linked = all.items.find((item) => item.counterparty)
+    expect(linked?.counterparty?.sourceRecordId).toBeTruthy()
     if (body.total > 5) {
       expect(body.page.nextCursor).toBe('5')
       const next = (await (await get(`?object=deal&limit=5&cursor=5`)).json()) as SyncedRecordsDto

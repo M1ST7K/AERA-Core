@@ -96,6 +96,7 @@ const GLOBAL_FIXTURES: Record<string, Fixture> = {
         resource: 'deals',
         id: '1',
         type: 'opportunity',
+        label: 'Deal',
         amountMinor: 500_000,
         currency: 'EUR',
         status: 'won',

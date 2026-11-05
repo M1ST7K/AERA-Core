@@ -18,13 +18,13 @@ The token is sent only to the server, sealed in the credential vault and never r
 
 ## What is read
 
-| amoCRM          | AERA           | Fields kept                                                                                                             |
-| --------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Users           | `staff_member` | id, name (needed to break signals down by manager)                                                                      |
-| Contacts        | `customer`     | id, created/updated time, responsible user — no name, phone or e-mail                                                   |
-| Deals (`leads`) | `opportunity`  | id, `pipeline:status`, price + account currency, main contact, responsible, created/updated/closed time, loss reason id |
+| amoCRM          | AERA           | Fields kept                                                                                                           |
+| --------------- | -------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Users           | `staff_member` | id, name (needed to break signals down by manager)                                                                    |
+| Contacts        | `customer`     | id, name, created/updated time, responsible user, phone hash — no phone or e-mail (ADR-022)                           |
+| Deals (`leads`) | `opportunity`  | id, name, `pipeline:status`, price + currency, main contact, responsible, created/updated/closed time, loss reason id |
 
-Deal names, notes, tags and custom field values are not stored.
+Notes, tags and custom field values are not stored. A contact or deal without a name gets no label; the cabinet shows its amoCRM number (ADR-022).
 
 ## Errors
 

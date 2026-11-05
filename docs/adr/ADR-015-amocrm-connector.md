@@ -23,7 +23,7 @@ work that must not be faked; this ADR makes the first one real.
 - **Egress:** the host is `https://{subdomain}.{amocrm.ru|amocrm.com|kommo.com}` (`amocrm.com` added by ADR-017). The subdomain is validated
   and the zone is a fixed list, so the user never supplies a URL. Redirects are refused, responses
   are size- and time-bounded.
-- **Data:** users → `staff_member`, contacts → `customer` (pseudonymous label, no names, phones
+- **Data:** users → `staff_member`, contacts → `customer` (names kept since ADR-022; no phones
   or e-mails), deals ("leads" in amoCRM) → `opportunity` with `expectedValue` in the account
   currency and relations to the main contact and the responsible manager. Payloads are minimized
   before they reach the platform.

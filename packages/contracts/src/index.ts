@@ -510,6 +510,11 @@ export type SyncedRecordDto = {
   stage: string | null
   state: string | null
   expectedValue: { amountMinor: number; currency: string } | null
+  /**
+   * Deals only: the client or company the source links the deal to. `label` is the name exactly as
+   * the source gave it, or null when the source has none (never a made-up name).
+   */
+  counterparty: { id: string; sourceRecordId: string; label: string | null } | null
   connection: { id: string; name: string }
   occurredAt: string
   updatedAt: string

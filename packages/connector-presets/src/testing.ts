@@ -48,6 +48,8 @@ export type Expected = {
   customer?: string
   /** Ad spend rows: the platform campaign id. */
   campaign?: string
+  /** The name the source gave the record, kept as is (ADR-022). */
+  label?: string
 }
 
 export type Fixture = {
@@ -315,6 +317,8 @@ export function assertExpected(normalized: NormalizedEnvelope[], expected: Expec
     if (want.status !== undefined) expect(got.nativeStatus).toBe(want.status)
     if (want.occurredAt) expect(got.occurredAt).toBe(want.occurredAt)
     if (want.customer) expect(got.relations.customer?.providerEntityId).toBe(want.customer)
+    if (want.label !== undefined)
+      expect((got.attributes as { displayLabel?: string }).displayLabel).toBe(want.label)
     if (want.campaign && got.canonicalType === 'marketing_performance')
       expect(got.attributes.campaignId).toBe(want.campaign)
     if (got.canonicalType === 'payment') {

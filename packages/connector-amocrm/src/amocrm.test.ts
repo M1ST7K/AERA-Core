@@ -133,15 +133,19 @@ describe('amoCRM sync', () => {
     expect(next.events.map((e) => e.providerEntityId)).toEqual(['99999'])
   })
 
-  it('emits minimized payloads without client names', async () => {
+  it('keeps client and deal names but no phones or e-mails', async () => {
     const { amo, connector, ctx } = setup()
-    amo.addLead({ name: 'ООО Ромашка — Иван Петров', price: 12_000 })
+    amo.addLead({ name: 'ООО Ромашка — поставка', price: 12_000 })
     const { events } = await drain((c) => connector.runIncrementalSync(ctx, c), null)
     const deal = events.find((e) => e.providerEntityType === 'lead') as unknown as {
       payload: Record<string, unknown>
     }
-    expect(JSON.stringify(deal.payload)).not.toContain('Ромашка')
-    expect(deal.payload).toMatchObject({ status: '1:11', price: 12_000, currency: 'RUB' })
+    expect(deal.payload).toMatchObject({
+      label: 'ООО Ромашка — поставка',
+      status: '1:11',
+      price: 12_000,
+      currency: 'RUB',
+    })
   })
 
   it('maps deals, contacts and managers to canonical records', async () => {
@@ -200,12 +204,21 @@ describe('amoCRM sync', () => {
       providerEntityId: '2001',
       eventType: 'created',
       occurredAt: '2026-09-01T00:00:00.000Z',
-      payload: { id: '2001' },
+      payload: { id: '2001', label: 'Иван Петров' },
     })
     expect(contact).toMatchObject({
       canonicalType: 'customer',
-      attributes: { displayLabel: 'amoCRM #2001' },
+      attributes: { displayLabel: 'Иван Петров' },
     })
+    // A contact without a name keeps its bare number, never a made-up name.
+    const [nameless] = await normalize({
+      providerEntityType: 'contact',
+      providerEntityId: '2002',
+      eventType: 'created',
+      occurredAt: '2026-09-01T00:00:00.000Z',
+      payload: { id: '2002' },
+    })
+    expect(nameless?.attributes).toEqual({ displayLabel: '2002' })
   })
 })
 

@@ -52,10 +52,17 @@ function parseCursor(raw: string | undefined): number {
   return offset
 }
 
+/** A label that only repeats the source number is not a name; the cabinet shows the number itself. */
+function nameOf(record: CanonicalRecord): string | null {
+  const label = record.attributes.displayLabel?.trim()
+  return label && label !== record.source.providerEntityId ? label : null
+}
+
 export function syncedRecordDto(
   record: CanonicalRecord,
   object: SyncedRecordObject,
   connection: Connection | undefined,
+  counterparty: CanonicalRecord | undefined = undefined,
 ): SyncedRecordDto {
   const stage = record.attributes.funnelStage
   const value = record.attributes.expectedValue
@@ -63,12 +70,19 @@ export function syncedRecordDto(
     id: record.id,
     object,
     sourceRecordId: record.source.providerEntityId,
-    label: record.attributes.displayLabel ?? null,
+    label: nameOf(record),
     pipeline: stage?.pipelineName ?? null,
     // Raw native status codes are not user-facing; only a named funnel stage is shown.
     stage: stage?.stageName ?? null,
     state: record.state ?? null,
     expectedValue: value ? { amountMinor: value.amountMinor, currency: value.currency } : null,
+    counterparty: counterparty
+      ? {
+          id: counterparty.id,
+          sourceRecordId: counterparty.source.providerEntityId,
+          label: nameOf(counterparty),
+        }
+      : null,
     connection: { id: record.connectionId, name: connection?.displayName ?? record.connectionId },
     occurredAt: record.occurredAt,
     updatedAt: record.updatedAt,
@@ -108,10 +122,36 @@ export function registerSyncedRecordRoutes(app: Hono<Env>, deps: SyncedRecordRou
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
     const page = rows.slice(offset, offset + limit)
     const next = offset + page.length
+    // A deal names its client by the source's own reference, inside the same connection.
+    const key = (connectionId: string, type: string, id: string) =>
+      `${connectionId}\u0000${type}\u0000${id}`
+    const people = new Map<string, CanonicalRecord>()
+    if (object === 'deal')
+      for (const record of records)
+        if (
+          !record.deleted &&
+          (record.canonicalType === 'customer' || record.canonicalType === 'lead')
+        )
+          people.set(
+            key(
+              record.connectionId,
+              record.source.providerEntityType,
+              record.source.providerEntityId,
+            ),
+            record,
+          )
+    const counterpartyOf = (record: CanonicalRecord) => {
+      const ref = record.relations.customer
+      return ref
+        ? people.get(key(record.connectionId, ref.providerEntityType, ref.providerEntityId))
+        : undefined
+    }
     return c.json<SyncedRecordsDto>({
       object,
       total: rows.length,
-      items: page.map((record) => syncedRecordDto(record, object, byId.get(record.connectionId))),
+      items: page.map((record) =>
+        syncedRecordDto(record, object, byId.get(record.connectionId), counterpartyOf(record)),
+      ),
       page: { limit, nextCursor: next < rows.length ? String(next) : null },
     })
   })
