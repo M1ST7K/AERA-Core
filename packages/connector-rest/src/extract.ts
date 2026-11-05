@@ -131,6 +131,11 @@ export function extractRecord(
     // mapping layer understands that prefix for semantic state while funnel analytics needs the
     // original value to retain stable pipeline identity.
     if (status !== undefined) payload['status'] = status
+    const statusClass = map.status.classPath
+      ? scalarString(readPath(record, map.status.classPath))
+      : undefined
+    if (status !== undefined && statusClass !== undefined)
+      payload['status_class'] = statusClass.slice(0, 64)
   }
   if (map.label) {
     const label = scalarString(readPath(record, map.label.path))

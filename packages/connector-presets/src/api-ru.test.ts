@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest'
+import { extractRecord } from '@aera/connector-rest'
+import { mappedState } from '@aera/domain'
 import { compileOAuthPreset, compilePreset } from './compile'
 import { RU_PRESETS } from './ru'
 import { describePresetFixtures, HISTORY_FROM, NOW, type Fixture } from './testing'
@@ -234,6 +236,26 @@ const RU_FIXTURES: Record<string, Fixture> = {
           state: { name: 'Новый' },
           agent: { id: 'cp-1' },
         },
+        {
+          id: 'o-3',
+          name: '00003',
+          created: '2026-09-04 10:00:00.000',
+          updated: '2026-09-04 10:00:00.000',
+          sum: 205000,
+          state: { name: 'Собран ОПЛАЧЕН', stateType: 'Regular' },
+          agent: { id: 'cp-1' },
+        },
+      ],
+      retail: [
+        {
+          id: 'rd-1',
+          name: '00310',
+          created: '2026-09-04 19:53:20.880',
+          updated: '2026-09-04 19:53:20.709',
+          sum: 205000,
+          applicable: true,
+          agent: { id: 'cp-1' },
+        },
       ],
       payments: [
         {
@@ -241,6 +263,18 @@ const RU_FIXTURES: Record<string, Fixture> = {
           created: '2026-09-02 11:00:00.000',
           updated: '2026-09-02 11:00:00.000',
           sum: 150000,
+          applicable: true,
+          agent: { id: 'cp-1' },
+        },
+      ],
+      retail_returns: [
+        {
+          meta: { type: 'retailsalesreturn' },
+          id: 'rr-1',
+          name: '00004',
+          created: '2026-09-05 12:00:00.000',
+          updated: '2026-09-05 12:00:00.000',
+          sum: 50000,
           applicable: true,
           agent: { id: 'cp-1' },
         },
@@ -266,6 +300,29 @@ const RU_FIXTURES: Record<string, Fixture> = {
         occurredAt: '2026-09-01T07:00:00.000Z',
       },
       { resource: 'orders', id: 'o-2', type: 'order', amountMinor: 0, status: 'Новый' },
+      {
+        resource: 'orders',
+        id: 'o-3',
+        type: 'order',
+        amountMinor: 205_000,
+        status: 'Собран ОПЛАЧЕН',
+      },
+      {
+        resource: 'retail',
+        id: 'rd-1',
+        type: 'payment',
+        amountMinor: 205_000,
+        confirmed: true,
+        customer: 'cp-1',
+      },
+      {
+        resource: 'retail_returns',
+        id: 'rr-1',
+        type: 'payment',
+        amountMinor: 50_000,
+        direction: 'refund',
+        confirmed: true,
+      },
       { resource: 'payments', id: 'pi-1', type: 'payment', amountMinor: 150_000, confirmed: true },
       { resource: 'counterparties', id: 'cp-1', type: 'customer' },
     ],
@@ -1291,4 +1348,21 @@ it('Yandex Metrica by consent: oauth2 with the `OAuth` scheme Metrica expects, n
     scheme: 'OAuth',
   })
   expect(compiled.secrets).toEqual({})
+})
+
+it('MoySklad: a custom order state resolves through its stateType', async () => {
+  const preset = RU_PRESETS.find((p) => p.id === 'moysklad')!
+  const compiled = compilePreset(preset, { token: 't', currency: 'RUB' })
+  const map = compiled.statusMaps.order
+  expect(mappedState(map, 'Собран ОПЛАЧЕН', 'Regular')).toBe('committed')
+  expect(mappedState(map, 'Возврат покупателя', 'Unsuccessful')).toBe('cancelled')
+  expect(mappedState(map, 'Выдан', 'Successful')).toBe('completed')
+  // An exact name still wins over its class; no class and no name stays unmapped.
+  expect(mappedState(map, 'Новый', 'Regular')).toBe('created')
+  expect(mappedState(map, 'Собран ОПЛАЧЕН')).toBeUndefined()
+  const order = { id: 'o', state: { name: 'Собран ОПЛАЧЕН', stateType: 'Regular' } }
+  const resource = compiled.config.resources.find((r) => r.key === 'orders')!
+  const item = extractRecord(order, resource, compiled.fieldMaps['orders']!, '+03:00')
+  expect(item.payload['status']).toBe('Собран ОПЛАЧЕН')
+  expect(item.payload['status_class']).toBe('Regular')
 })

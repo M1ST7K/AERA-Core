@@ -897,6 +897,8 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
       const currency = typeof payload['currency'] === 'string' ? payload['currency'] : undefined
       const money = amount !== undefined && currency ? { amountMinor: amount, currency } : undefined
       const status = typeof payload['status'] === 'string' ? payload['status'] : undefined
+      const statusClass =
+        typeof payload['status_class'] === 'string' ? { statusClass: payload['status_class'] } : {}
       const label = typeof payload['label'] === 'string' ? payload['label'] : undefined
       const customer = ref(payload['customer_type'], payload['customer_id'])
       const lead = ref(payload['lead_type'], payload['lead_id'])
@@ -936,6 +938,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
               attributes: {
                 ...(label ? { displayLabel: label } : {}),
                 ...(money ? { expectedValue: money } : {}),
+                ...statusClass,
               },
               nativeStatus: status ?? '',
               relations: { ...(customer ? { customer } : {}), ...(lead ? { lead } : {}) },

@@ -39,6 +39,8 @@ export type CanonicalRecord = {
   mappingVersion: number | null
   attributes: {
     displayLabel?: string
+    /** The provider's coarse class of `nativeStatus` (EntityFieldMap.status.classPath). */
+    statusClass?: string
     expectedValue?: Money
     direction?: PaymentDirection
     amount?: Money

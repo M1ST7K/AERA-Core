@@ -68,7 +68,7 @@ type AttributesFor<T extends CanonicalType> = T extends 'customer'
   : T extends 'lead'
     ? Record<string, never>
     : T extends 'opportunity' | 'booking' | 'order'
-      ? { expectedValue?: Money }
+      ? { expectedValue?: Money; displayLabel?: string; statusClass?: string }
       : T extends 'payment'
         ? { direction: PaymentDirection; amount: Money; confirmed: boolean }
         : T extends 'web_session'
