@@ -260,6 +260,11 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     })
   }
 
+  // Streamable HTTP: AERA opens no server-initiated SSE stream and keeps no session, so GET and
+  // DELETE answer 405 as the transport spec requires (a 404 makes some agents give up).
+  for (const method of ['GET', 'DELETE'] as const)
+    app.on(method, '/mcp', (c) => c.body(null, 405, { allow: 'POST' }))
+
   app.post('/mcp', async (c) => {
     const version = c.req.header('mcp-protocol-version')
     const secret = bearerSecret(c.req.header('authorization'))
@@ -306,7 +311,8 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
         }),
         400,
       )
-    const legacy = version === undefined || LEGACY_VERSIONS.some((candidate) => candidate === version)
+    const legacy =
+      version === undefined || LEGACY_VERSIONS.some((candidate) => candidate === version)
     if (!legacy && version !== MCP_VERSION) return unsupported(version ?? '')
     const params = asObject(request.params)
     const meta = asObject(params['_meta'])
@@ -329,7 +335,10 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
         return c.json(rpcError(id, -32600, 'Missing MCP client capabilities'), 400)
     }
     const methodHeader = c.req.header('mcp-method')
-    if ((!legacy && methodHeader !== request.method) || (legacy && methodHeader && methodHeader !== request.method))
+    if (
+      (!legacy && methodHeader !== request.method) ||
+      (legacy && methodHeader && methodHeader !== request.method)
+    )
       return c.json(rpcError(id, -32600, 'Mcp-Method header mismatch'), 400)
 
     const repo = await deps.store.forWorkspace(key.workspaceId)
@@ -377,11 +386,13 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       return c.json(
         rpcResult(
           id,
-          legacy ? { tools: toolsFor(key) } : {
-            tools: toolsFor(key),
-            ttlMs: 300_000,
-            cacheScope: 'private',
-          },
+          legacy
+            ? { tools: toolsFor(key) }
+            : {
+                tools: toolsFor(key),
+                ttlMs: 300_000,
+                cacheScope: 'private',
+              },
           legacy,
         ),
       )
@@ -467,7 +478,9 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
         } catch (error) {
           await audit(repo, key, name, scope, 'error', policy)
           if (error instanceof HttpError) {
-            return c.json(textResult(id, { state: 'access-denied', code: error.code }, true, legacy))
+            return c.json(
+              textResult(id, { state: 'access-denied', code: error.code }, true, legacy),
+            )
           }
           throw error
         }
@@ -487,10 +500,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       return c.json(rpcError(id, -32601, 'Method not found'), 404)
     } catch {
       await audit(repo, key, name, scope, 'error', policy)
-      return c.json(
-        rpcError(id, -32603, 'Internal error'),
-        500,
-      )
+      return c.json(rpcError(id, -32603, 'Internal error'), 500)
     }
   })
 }

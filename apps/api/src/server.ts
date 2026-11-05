@@ -32,6 +32,7 @@ import {
   registerAiUsageRoutes,
   startAiQuotaNotificationScheduler,
 } from './ai-spend'
+import { registerAmmaAgentRoutes } from './amma-agent-routes'
 import { registerApiKeyRoutes } from './api-key-routes'
 import { WorkspaceApiKeyService } from './api-keys'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
@@ -62,6 +63,7 @@ import { loadMaxRuntimeConfig } from './max-config'
 import { registerMcpRoutes } from './mcp'
 import {
   loadMcpOAuthConfig,
+  MCP_RESOURCE_PATH,
   mcpOAuthWellKnown,
   mcpResourceMetadataUrl,
   registerMcpOAuthRoutes,
@@ -308,6 +310,14 @@ if (config.mode === 'production') {
 }
 
 registerApiKeyRoutes(app, { auth, store: runtime.store, keys: machineKeys })
+// The Amma agent needs the public MCP address, which only the OAuth issuer config provides.
+if (mcpOAuthConfig)
+  registerAmmaAgentRoutes(app, {
+    auth,
+    store: runtime.store,
+    keys: machineKeys,
+    mcpUrl: `${mcpOAuthConfig.issuer}${MCP_RESOURCE_PATH}`,
+  })
 registerMcpPiiRoutes(app, { auth, store: runtime.store, pii: mcpPii })
 const mcpOAuth = mcpOAuthConfig
   ? registerMcpOAuthRoutes(app, {
@@ -384,7 +394,10 @@ const server = serve({ fetch: fetchHandler, port: config.port, hostname: config.
     void retrySetup('max', 'webhook', () => configureMaxWebhook(maxConfig))
       .then(() => retrySetup('max', 'commands', () => configureMaxCommands(maxConfig)))
       .catch((error: unknown) =>
-        console.error('[max] setup failed after retries:', error instanceof Error ? error.message : 'UNKNOWN'),
+        console.error(
+          '[max] setup failed after retries:',
+          error instanceof Error ? error.message : 'UNKNOWN',
+        ),
       )
   if (config.telegram) {
     const telegram = config.telegram
