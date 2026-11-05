@@ -15,6 +15,7 @@ import type { ApiApp } from './app'
 import { answerWorkspaceQuestion } from './ask-aera'
 import { bearer, HttpError } from './http'
 import type { MaxRuntimeConfig } from './max-config'
+import { registerMaxMiniAppRoutes } from './max-miniapp'
 import { composeSummary, windowFor } from './telegram-text'
 
 const MAX_API = 'https://platform-api2.max.ru'
@@ -207,7 +208,8 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
         ? 'AERA: /status, /sources, /summary, /changes. Ask about revenue, deals, customers or sources.'
         : 'AERA: /status, /sources, /summary, /changes. Спросите о выручке, сделках, клиентах или подключениях.'
     const account = await deps.store.getAccount(maxUserId)
-    const activeAccount = account && !account.stoppedAt && account.chatId === chatId ? account : null
+    const activeAccount =
+      account && !account.stoppedAt && account.chatId === chatId ? account : null
     if (!activeAccount) {
       await reply(
         chatId,
@@ -494,6 +496,8 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
 
     return c.json({ ok: true })
   })
+
+  registerMaxMiniAppRoutes(app, deps)
 }
 
 export async function configureMaxWebhook(
