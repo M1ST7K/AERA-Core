@@ -318,7 +318,7 @@ export function createRestClient(options: RestConnectorOptions) {
       // Only an explicit authentication refusal (401) is credential evidence.
       if (response.status === 404 || response.status === 405)
         throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token endpoint path or method is unsupported')
-      return Promise.reject(error)
+      throw error
     }
     const token = scalarString(readPath(response.body, auth.tokenPath))
     // eslint-disable-next-line no-control-regex
