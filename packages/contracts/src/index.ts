@@ -24,6 +24,8 @@ import type {
   WorkspaceReportingPeriod,
   AnalyticsAnnotation,
   AnalyticsView,
+  SavedChart,
+  SavedChartSpec,
   ExplainedRecord,
   ReportDelivery,
   ReportDeliveryChannel,
@@ -859,6 +861,28 @@ export type AnalyticsRecordsBucketDto = {
   /** Same bucket in the comparison period; null for time buckets (they do not align by key). */
   comparisonValue: number | null
   rows: number
+}
+
+/** A saved chart («Сохранить в дашборд»). The spec is immutable; numbers come from `/data`. */
+export type SavedChartDto = SavedChart
+export type SavedChartsDto = { charts: SavedChartDto[] }
+/** POST result: `created: false` means this owner already saved the same spec. */
+export type SavedChartSaveDto = { chart: SavedChartDto; created: boolean }
+
+/**
+ * GET /workspaces/:id/analytics/charts/:chartId/data — the chart recomputed now from canonical
+ * facts. Values are the metric's unit (money in base-currency minor units); unknown is never 0.
+ */
+export type SavedChartDataDto = {
+  chartId: string
+  spec: SavedChartSpec
+  metric: MetricDto
+  period: { from: string; to: string }
+  comparisonPeriod: { from: string; to: string }
+  computedAt: string
+  buckets: AnalyticsRecordsBucketDto[]
+  unknownAmountRows: number
+  limitations: DimensionLimitationDto[]
 }
 
 /**

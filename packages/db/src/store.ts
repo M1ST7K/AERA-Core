@@ -6,6 +6,7 @@ import {
   nextBusinessConnectionPosition,
   type AuditEntry,
   type AnalyticsAnnotation,
+  type SavedChart,
   type AnalyticsView,
   type CanonicalRecord,
   type Connection,
@@ -22,6 +23,7 @@ import {
   isWorkspaceIndustry,
   isWorkspaceReportingPeriod,
   parseAnalyticsViewState,
+  parseSavedChartSpec,
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
@@ -74,6 +76,22 @@ function toAnalyticsView(row: typeof s.analyticsViews.$inferSelect): AnalyticsVi
     state,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
+  }
+}
+
+function toSavedChart(row: typeof s.savedCharts.$inferSelect): SavedChart {
+  const parsed = parseSavedChartSpec(row.spec, () => true)
+  if ('error' in parsed) throw new Error(`Saved chart ${row.id} has an invalid spec`)
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    ownerUserId: row.ownerUserId,
+    title: row.title,
+    visibility: row.visibility,
+    origin: row.origin as SavedChart['origin'],
+    spec: parsed.spec,
+    specHash: row.specHash,
+    createdAt: iso(row.createdAt),
   }
 }
 
@@ -1054,6 +1072,33 @@ export class DrizzleTenantStore implements TenantStore {
           .delete(s.analyticsAnnotations)
           .where(and(W(s.analyticsAnnotations), eq(s.analyticsAnnotations.id, id)))
           .returning({ id: s.analyticsAnnotations.id })
+        return deleted.length > 0
+      },
+      async listSavedCharts() {
+        const rows = await db
+          .select()
+          .from(s.savedCharts)
+          .where(W(s.savedCharts))
+          .orderBy(asc(s.savedCharts.createdAt), asc(s.savedCharts.id))
+        return rows.map(toSavedChart)
+      },
+      async getSavedChart(id) {
+        const [row] = await db
+          .select()
+          .from(s.savedCharts)
+          .where(and(W(s.savedCharts), eq(s.savedCharts.id, id)))
+          .limit(1)
+        return row ? toSavedChart(row) : undefined
+      },
+      async insertSavedChart(chart) {
+        rejectCrossWorkspace(workspaceId, chart.workspaceId)
+        await db.insert(s.savedCharts).values(chart)
+      },
+      async deleteSavedChart(id) {
+        const deleted = await db
+          .delete(s.savedCharts)
+          .where(and(W(s.savedCharts), eq(s.savedCharts.id, id)))
+          .returning({ id: s.savedCharts.id })
         return deleted.length > 0
       },
 

@@ -149,7 +149,10 @@ export const workspaces = pgTable(
       'workspaces_reconciliation_threshold_range',
       sql`${t.reconciliationThresholdPercent} is null or (${t.reconciliationThresholdPercent} >= 1 and ${t.reconciliationThresholdPercent} <= 100)`,
     ),
-    check('workspaces_cac_channel_plans_object', sql`jsonb_typeof(${t.cacChannelPlans}) = 'object'`),
+    check(
+      'workspaces_cac_channel_plans_object',
+      sql`jsonb_typeof(${t.cacChannelPlans}) = 'object'`,
+    ),
   ],
 )
 
@@ -227,6 +230,33 @@ export const analyticsViews = pgTable(
     uniqueIndex('analytics_views_shared_default_idx')
       .on(t.workspaceId)
       .where(sql`${t.isDefault} = true and ${t.visibility} = 'shared'`),
+  ],
+)
+
+/** Saved chart specs («Сохранить в дашборд»): immutable live queries, no PII. */
+export const savedCharts = pgTable(
+  'saved_charts',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    ownerUserId: text('owner_user_id').notNull(),
+    title: text('title').notNull(),
+    visibility: analyticsViewVisibility('visibility').notNull(),
+    origin: text('origin').notNull(),
+    spec: jsonb('spec').notNull(),
+    specHash: text('spec_hash').notNull(),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [
+    index('saved_charts_workspace_idx').on(t.workspaceId, t.createdAt),
+    uniqueIndex('saved_charts_owner_spec_idx').on(
+      t.workspaceId,
+      t.ownerUserId,
+      t.visibility,
+      t.specHash,
+    ),
   ],
 )
 
@@ -1728,6 +1758,7 @@ export const TENANT_TABLES = [
   dashboardLayouts,
   analyticsViews,
   analyticsAnnotations,
+  savedCharts,
   connections,
   connectorCredentials,
   mappingProfiles,

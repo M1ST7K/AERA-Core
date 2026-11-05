@@ -11,6 +11,7 @@ import type { ApiApp } from './app'
 import { bearer } from './http'
 import { isChangesButton, isSummaryButton, persistentMenu } from './telegram-experience'
 import { telegramMiniAppHtml, telegramWebAppSdk } from './telegram-miniapp'
+import { investigateRevenue, investigationText } from './revenue-investigation'
 import {
   answerChanges,
   answerMetric,
@@ -1038,7 +1039,9 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
             reply =
               intent.kind === 'changes'
                 ? answerChanges(analysis, days, lang)
-                : answerMetric(analysis, intent, days, lang)
+                : intent.kind === 'investigation'
+                  ? investigationText(investigateRevenue(analysis, { sources: [] }), days, lang)
+                  : answerMetric(analysis, intent, days, lang)
           }
         }
         await bot.sendMessage(message.chat.id, reply, mainKeyboard(options.config, lang))
