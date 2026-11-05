@@ -66,6 +66,7 @@ export type McpDeps = {
 const toolDefinitions = [
   {
     name: 'get_metrics',
+    securitySchemes: [{ type: 'oauth2', scopes: ['metrics.read'] }],
     title: 'AERA metrics',
     description:
       'Read canonical AERA metrics with trust, freshness, provenance and comparison values.',
@@ -85,6 +86,7 @@ const toolDefinitions = [
   },
   {
     name: 'get_funnel',
+    securitySchemes: [{ type: 'oauth2', scopes: ['funnel.read'] }],
     title: 'AERA CRM funnel',
     description: 'Read the observed provider-native CRM stage funnel with explicit limitations.',
     inputSchema: { type: 'object', additionalProperties: false, properties: {} },
@@ -92,6 +94,7 @@ const toolDefinitions = [
   },
   {
     name: 'get_signals',
+    securitySchemes: [{ type: 'oauth2', scopes: ['signals.read'] }],
     title: 'AERA signals',
     description:
       'Read explainable Core insights plus CRM stage-drop signals; no raw customer records.',
@@ -104,6 +107,7 @@ const toolDefinitions = [
   },
   {
     name: 'ask_aera',
+    securitySchemes: [{ type: 'oauth2', scopes: ['ask.read'] }],
     title: 'Ask AERA',
     description:
       'Ask a bounded read-only question over canonical AERA facts. It cannot mutate business data.',
@@ -275,22 +279,35 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     } catch {
       return c.json(rpcError(null, -32700, 'Parse error'), 400)
     }
+    if (!request || typeof request !== 'object' || Array.isArray(request))
+      return c.json(rpcError(null, -32600, 'Invalid Request'), 400)
     const id = idOf(request)
     if (request.jsonrpc !== '2.0' || typeof request.method !== 'string')
       return c.json(rpcError(id, -32600, 'Invalid Request'), 400)
-    if (version !== MCP_VERSION)
-      return c.json(
-        rpcError(id, -32020, 'Unsupported protocol version', { supportedVersions: [MCP_VERSION] }),
+    const unsupported = (requested: string) =>
+      c.json(
+        rpcError(id, -32022, 'Unsupported protocol version', {
+          supported: [MCP_VERSION],
+          requested,
+        }),
         400,
       )
-    const bodyVersion = asObject(asObject(request.params)['_meta'])[
-      'io.modelcontextprotocol/protocolVersion'
-    ]
-    if (bodyVersion !== undefined && bodyVersion !== MCP_VERSION)
-      return c.json(
-        rpcError(id, -32020, 'Unsupported protocol version', { supportedVersions: [MCP_VERSION] }),
-        400,
-      )
+    if (version !== MCP_VERSION) return unsupported(version ?? '')
+    const params = asObject(request.params)
+    const meta = asObject(params['_meta'])
+    const bodyVersion = meta['io.modelcontextprotocol/protocolVersion']
+    const clientCapabilities = meta['io.modelcontextprotocol/clientCapabilities']
+    if (typeof bodyVersion !== 'string')
+      return c.json(rpcError(id, -32600, 'Missing MCP protocol metadata'), 400)
+    if (bodyVersion !== MCP_VERSION) return unsupported(bodyVersion)
+    if (bodyVersion !== version)
+      return c.json(rpcError(id, -32600, 'MCP protocol header/body mismatch'), 400)
+    if (
+      !clientCapabilities ||
+      typeof clientCapabilities !== 'object' ||
+      Array.isArray(clientCapabilities)
+    )
+      return c.json(rpcError(id, -32600, 'Missing MCP client capabilities'), 400)
     if (c.req.header('mcp-method') !== request.method)
       return c.json(rpcError(id, -32600, 'Mcp-Method header mismatch'), 400)
 
@@ -328,7 +345,6 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       return c.json(rpcError(id, -32601, 'Method not found'), 404)
 
     const policy = await policyOf(key.workspaceId)
-    const params = asObject(request.params)
     const name = typeof params['name'] === 'string' ? params['name'] : ''
     const tool = toolFor(name)
     const scope = TOOL_SCOPE[name]

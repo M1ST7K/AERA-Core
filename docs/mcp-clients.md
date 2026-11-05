@@ -18,7 +18,7 @@ Protocol:
 MCP-Protocol-Version: 2026-07-28
 ```
 
-AERA follows the stateless MCP 2026-07-28 transport. That revision removed the `initialize` / `initialized` session handshake and `Mcp-Session-Id`. Each request carries its protocol version and routing headers. A client may call `server/discover`, then `tools/list` and `tools/call`; discovery is optional in the protocol.
+AERA follows the stateless MCP 2026-07-28 transport. That revision removed the `initialize` / `initialized` session handshake and `Mcp-Session-Id`. Each request carries the version in the header and in `params._meta` alongside required client capabilities, plus routing headers. A client may call `server/discover`, then `tools/list` and `tools/call`; discovery is optional in the protocol.
 
 The server requires:
 
@@ -177,7 +177,7 @@ curl -sS https://api.aera-platform.ru/v1/mcp \
   -H 'Content-Type: application/json' \
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: server/discover' \
-  --data '{"jsonrpc":"2.0","id":1,"method":"server/discover"}'
+  --data '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
 Scoped tool list:
@@ -188,7 +188,7 @@ curl -sS https://api.aera-platform.ru/v1/mcp \
   -H 'Content-Type: application/json' \
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: tools/list' \
-  --data '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+  --data '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
 The returned tools must be a subset of the key's scopes. No write/mutation tool is valid for AERA MCP.
@@ -207,3 +207,5 @@ The returned tools must be a subset of the key's scopes. No write/mutation tool 
   policy and agreements.
 - Audit records contain key/tool/scope/outcome and PII-level metadata; they do not copy prompts,
   secrets or returned business payloads.
+
+MCP 2026-07-28 errors follow the spec: an unsupported version is `-32022` with `data.supported` and `data.requested`. The Core rejects missing version/capabilities or unsupported revisions rather than silently accepting a legacy-header-only request. Existing private clients need to include `params._meta` before this version is deployed. Published OAuth tools advertise per-tool `securitySchemes` with the exact read scope.

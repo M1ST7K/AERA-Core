@@ -147,7 +147,17 @@ function harness() {
         'mcp-protocol-version': '2026-07-28',
         'mcp-method': method,
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params: {
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      }),
     })
 
   /** Registers, asks and approves as owner; returns the not yet exchanged code. */

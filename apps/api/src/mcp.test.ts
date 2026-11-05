@@ -87,12 +87,50 @@ async function createHarness(
         'mcp-method': method,
         ...extra,
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...body }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        ...body,
+        params: {
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+          ...(body.params && typeof body.params === 'object' && !Array.isArray(body.params)
+            ? body.params
+            : {}),
+        },
+      }),
     })
   return { request, audits }
 }
 
 describe('read-only MCP', () => {
+  it('requires modern request metadata and rejects absent capabilities', async () => {
+    const { request } = await createHarness(['metrics.read'])
+    const noMeta = await request('tools/list', { params: { _meta: {} } })
+    expect(noMeta.status).toBe(400)
+    expect(((await noMeta.json()) as Json).error.code).toBe(-32600)
+
+    const noCapabilities = await request('tools/list', {
+      params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } },
+    })
+    expect(noCapabilities.status).toBe(400)
+    expect(((await noCapabilities.json()) as Json).error.code).toBe(-32600)
+  })
+
+  it('advertises per-tool OAuth read scopes in the discovery schema', async () => {
+    const { request } = await createHarness(['metrics.read', 'funnel.read'])
+    const response = await request('tools/list', {})
+    expect(response.status).toBe(200)
+    const result = (await response.json()) as Json
+    expect(result.result.tools.map((tool: Json) => [tool.name, tool.securitySchemes])).toEqual([
+      ['get_metrics', [{ type: 'oauth2', scopes: ['metrics.read'] }]],
+      ['get_funnel', [{ type: 'oauth2', scopes: ['funnel.read'] }]],
+    ])
+  })
+
   it('does not expose internal service failure details to an MCP client', async () => {
     const sensitive = 'SECRET_DATABASE_CONNECTION_STRING'
     const { request } = await createHarness(['ask.read'], {
@@ -112,14 +150,24 @@ describe('read-only MCP', () => {
 
   it('accepts matching protocol metadata and rejects a different body protocol version', async () => {
     const { request } = await createHarness(['metrics.read'])
-    const params = { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } }
+    const params = {
+      _meta: {
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/clientCapabilities': {},
+      },
+    }
     const matched = await request('tools/list', { params })
     expect(matched.status).toBe(200)
     const mismatch = await request('tools/list', {
-      params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2025-03-26' } },
+      params: {
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2025-03-26',
+          'io.modelcontextprotocol/clientCapabilities': {},
+        },
+      },
     })
     expect(mismatch.status).toBe(400)
-    expect(((await mismatch.json()) as Json).error.code).toBe(-32020)
+    expect(((await mismatch.json()) as Json).error.code).toBe(-32022)
   })
 
   it('enforces advertised tool argument schemas before calling workspace data', async () => {
