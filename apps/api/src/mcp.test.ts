@@ -129,6 +129,11 @@ describe('read-only MCP', () => {
       ['get_metrics', [{ type: 'oauth2', scopes: ['metrics.read'] }]],
       ['get_funnel', [{ type: 'oauth2', scopes: ['funnel.read'] }]],
     ])
+    // OpenAI SDK examples consume the per-tool OAuth policy from _meta.
+    expect(result.result.tools.map((tool: Json) => tool._meta.securitySchemes)).toEqual([
+      [{ type: 'oauth2', scopes: ['metrics.read'] }],
+      [{ type: 'oauth2', scopes: ['funnel.read'] }],
+    ])
   })
 
   it('does not expose internal service failure details to an MCP client', async () => {
