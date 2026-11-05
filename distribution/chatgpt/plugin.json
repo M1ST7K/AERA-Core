@@ -39,9 +39,9 @@
           "How does my CRM sales funnel look?",
           "What changed in my AERA business signals?"
         ],
-        "brandColor": "#B44A2D",
-        "logo": "./assets/aera-mark.svg",
-        "composerIcon": "./assets/aera-mark.svg"
+        "brandColor": "#FF805C",
+        "logo": "./assets/aera-icon.png",
+        "composerIcon": "./assets/aera-icon.png"
       },
       "onboardingSkill": "./skills/get-started/SKILL.md",
       "review": {

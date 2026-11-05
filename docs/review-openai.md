@@ -13,3 +13,5 @@
 References: https://developers.openai.com/plugins/deploy/submission and https://developers.openai.com/plugins/build/auth .
 
 **Domain proof handler:** AERA Core serves `/.well-known/openai-apps-challenge` only when `AERA_OPENAI_DOMAIN_CHALLENGE_TOKEN` is set on the API server; the body is the exact portal-issued ASCII token, plain text without JSON. Do not commit it or activate without a real challenge.
+
+**Brand asset:** proposed 512×512 listing logo is the exact existing AERA Website `public/icon.png`, not an invented mark; confirm approval for directory use. Package includes the image at `assets/aera-icon.png`.
