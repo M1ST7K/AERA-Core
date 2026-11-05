@@ -86,6 +86,7 @@ import { registerBillingRoutes, type BillingLifecycleStore } from './billing-rou
 import { CallAnalysisStore, callRecordingQueue } from './call-analysis'
 import {
   callFollowupTelegramAlerts,
+  telegramCallTask,
   registerCallFollowupRoutes,
   startMaxCallFollowupScheduler,
 } from './call-followup'
@@ -887,6 +888,7 @@ export async function bootstrapProductionApi(
       now,
       aiRequests,
       isFrozen,
+      callTask: telegramCallTask(runtime.store, crm, now),
     })
     stopTelegramNotifications = startTelegramNotificationScheduler({
       tenantStore: runtime.store,

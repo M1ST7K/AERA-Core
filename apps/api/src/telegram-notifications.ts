@@ -32,7 +32,11 @@ export type TelegramDeliveryStore = {
 export type ExtraAlert = {
   keys: readonly string[]
   compose: (freshKeys: ReadonlySet<string>) => string
+  /** Optional one-tap actions for the fresh items, shown above «Посмотреть в AERA». */
+  actions?: (freshKeys: ReadonlySet<string>) => ReadonlyArray<AlertAction>
 }
+
+export type AlertAction = { text: string; callback_data: string }
 
 type ExtraAlertInput = {
   repo: WorkspaceRepository
@@ -88,6 +92,7 @@ async function send(
   chatId: string,
   text: string,
   lang: Lang,
+  actions: ReadonlyArray<AlertAction> = [],
 ): Promise<void> {
   const response = await fetch(`https://api.telegram.org/bot${config.botToken}/sendMessage`, {
     method: 'POST',
@@ -99,6 +104,7 @@ async function send(
       disable_web_page_preview: true,
       reply_markup: {
         inline_keyboard: [
+          ...actions.map((action) => [{ text: action.text, callback_data: action.callback_data }]),
           [
             {
               text: VIEW_BUTTON[lang],
@@ -287,7 +293,13 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             for (const extra of extras) {
               const freshKeys = new Set(extra.keys.filter((key) => !known.has(key)))
               if (freshKeys.size === 0) continue
-              await send(options.config, account.telegramUserId, extra.compose(freshKeys), lang)
+              await send(
+                options.config,
+                account.telegramUserId,
+                extra.compose(freshKeys),
+                lang,
+                extra.actions?.(freshKeys) ?? [],
+              )
               await remember([...freshKeys])
               sentExtra = true
             }

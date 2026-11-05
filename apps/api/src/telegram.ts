@@ -5,6 +5,7 @@ import { workspaceRoleHasPermission, type AiRequestMeter, type WorkspaceRole } f
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
+import { CALL_TASK_CALLBACK } from './call-followup'
 import { connectionDto, latestJobs } from './present'
 import type { ApiApp } from './app'
 import { bearer } from './http'
@@ -327,6 +328,14 @@ type TelegramRouteOptions = {
   aiRequests?: AiRequestMeter
   /** True for a workspace frozen after its trial: the bot shows no business data. */
   isFrozen?: (workspaceId: string) => Promise<boolean>
+  /** «Задача» under a call-without-CRM alert: creates the AERA call-back task (call-followup). */
+  callTask?: (input: {
+    repo: WorkspaceRepository
+    actorId: string
+    role: WorkspaceRole
+    key: string
+    lang: Lang
+  }) => Promise<string>
 }
 
 export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOptions) {
@@ -826,6 +835,23 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           return c.json({ ok: true })
         }
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
+        const taskKey = query.data?.startsWith(CALL_TASK_CALLBACK)
+          ? query.data.slice(CALL_TASK_CALLBACK.length)
+          : null
+        if (taskKey !== null) {
+          if (!options.callTask || !/^[a-f0-9]{16}$/.test(taskKey)) return c.json({ ok: true })
+          const text = (await isFrozen(repo.workspaceId))
+            ? workspaceFrozen(lang)
+            : await options.callTask({
+                repo,
+                actorId: resolved.account.userId,
+                role: resolved.membership.role,
+                key: taskKey,
+                lang,
+              })
+          await bot.sendMessage(query.message.chat.id, text, mainKeyboard(options.config, lang))
+          return c.json({ ok: true })
+        }
         let reply: string | null = null
         if (
           ['summary', 'insights', 'sources'].includes(query.data ?? '') &&

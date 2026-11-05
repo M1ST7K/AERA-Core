@@ -3,6 +3,8 @@
  * и факты CRM, а этот модуль решает, какие входящие звонки уже просрочили окно обработки.
  */
 
+import type { MetricProvenance, MetricResult, TrustClass } from './metrics'
+
 export const CALL_FOLLOWUP_LIMITS = {
   defaultHours: 24,
   minHours: 1,
@@ -42,6 +44,8 @@ export type FollowupCall = {
   direction: string | null
   outcome: string | null
   occurredAt: string | null
+  /** Talk time; null when the telephony did not report it. */
+  durationSeconds?: number | null
 }
 
 /**
@@ -63,6 +67,12 @@ export type CallWithoutDeal = {
   missed: number
   firstAt: string
   lastAt: string
+  /**
+   * A qualified enquiry: at least one call was missed, or answered and long enough to be a real
+   * conversation (or its length is unknown). Short answered calls (wrong numbers, robocalls)
+   * stay in the list but never feed the potential-loss estimate.
+   */
+  qualified: boolean
 }
 
 export type CallFollowupInput = {
@@ -86,15 +96,24 @@ export function findCallsWithoutDeal(input: CallFollowupInput): CallWithoutDeal[
   const hours = clampFollowupHours(input.hours)
   const now = input.now.getTime()
   const from = now - (hours + CALL_FOLLOWUP_LIMITS.lookbackHours) * HOUR
-  const groups = new Map<string, { at: number[]; missed: number }>()
+  const groups = new Map<string, { at: number[]; missed: number; qualified: boolean }>()
 
   for (const call of input.calls) {
     if (call.direction !== 'inbound' || !call.phoneKey) continue
     const at = call.occurredAt ? Date.parse(call.occurredAt) : Number.NaN
     if (!Number.isFinite(at) || at < from || at > now) continue
-    const group = groups.get(call.phoneKey) ?? { at: [], missed: 0 }
+    const group = groups.get(call.phoneKey) ?? { at: [], missed: 0, qualified: false }
     group.at.push(at)
-    if (call.outcome === 'missed' || call.outcome === 'voicemail') group.missed += 1
+    const missed = call.outcome === 'missed' || call.outcome === 'voicemail'
+    if (missed) group.missed += 1
+    const duration = call.durationSeconds
+    if (
+      missed ||
+      duration === undefined ||
+      duration === null ||
+      duration >= CALL_LOSS_LIMITS.minConversationSeconds
+    )
+      group.qualified = true
     groups.set(call.phoneKey, group)
   }
 
@@ -118,10 +137,132 @@ export function findCallsWithoutDeal(input: CallFollowupInput): CallWithoutDeal[
       missed: group.missed,
       firstAt: new Date(firstAt).toISOString(),
       lastAt: new Date(lastAt).toISOString(),
+      qualified: group.qualified,
     })
   }
 
   return result
     .sort((a, b) => b.lastAt.localeCompare(a.lastAt) || a.phoneKey.localeCompare(b.phoneKey))
     .slice(0, CALL_FOLLOWUP_LIMITS.maxItems)
+}
+
+/** Potential loss from calls without a CRM record: an estimate, never a fact. */
+export const CALL_LOSS_LIMITS = {
+  /** History used for the observed conversion and average paid check. */
+  lookbackDays: 90,
+  /** Below this sample the conversion is noise, so no amount is shown. */
+  minIntents: 20,
+  minCompleted: 3,
+  /** Answered calls shorter than this are not counted as enquiries. */
+  minConversationSeconds: 15,
+} as const
+
+export const CALL_LOSS_FORMULA =
+  'qualified_enquiries × lead_to_completed_rate × avg_verified_revenue_per_completed' as const
+
+export type CallLossUnavailableReason =
+  | 'NO_QUALIFIED_ENQUIRIES'
+  | 'CONVERSION_UNAVAILABLE'
+  | 'AVERAGE_CHECK_UNAVAILABLE'
+  | 'INSUFFICIENT_HISTORY'
+
+export type PotentialCallLoss = {
+  /** Minor units of `currency`; null when the estimate cannot be made honestly. */
+  valueMinor: number | null
+  currency: string
+  availability: 'available' | 'unavailable'
+  unavailableReason: CallLossUnavailableReason | null
+  /** DERIVED when every input is clean, DEGRADED when an input is degraded. */
+  trust: TrustClass
+  formula: typeof CALL_LOSS_FORMULA
+  qualifiedEnquiries: number
+  conversion: { rate: number | null; completed: number | null; intents: number | null }
+  averagePaidCheckMinor: number | null
+  basis: { from: string; to: string; days: number }
+  /** Connections and entities the conversion and the check were computed from. */
+  sources: MetricProvenance[]
+}
+
+function unique(provenance: readonly MetricProvenance[]): MetricProvenance[] {
+  const seen = new Map<string, MetricProvenance>()
+  for (const item of provenance)
+    seen.set(`${item.connectionId}|${item.capability}|${item.sourceEntity}`, item)
+  return [...seen.values()].sort(
+    (a, b) =>
+      a.connectionId.localeCompare(b.connectionId) ||
+      a.capability.localeCompare(b.capability) ||
+      a.sourceEntity.localeCompare(b.sourceEntity),
+  )
+}
+
+/**
+ * «Потенциальная потеря» = qualified distinct callers without a lead/deal × the workspace's own
+ * observed lead→completed conversion × its own average verified paid revenue per completed
+ * outcome, over the same look-back window. Each caller is counted once (the list is already
+ * grouped by number), so repeat calls never double the amount. Any missing or too-thin input
+ * makes the whole estimate unavailable (shown as «—»), never 0.
+ */
+export function estimateCallLoss(input: {
+  items: readonly Pick<CallWithoutDeal, 'qualified'>[]
+  conversion: MetricResult
+  averagePaidCheck: MetricResult
+  intents: number | null
+  completed: number | null
+  currency: string
+  basis: { from: string; to: string; days: number }
+}): PotentialCallLoss {
+  const qualifiedEnquiries = input.items.filter((item) => item.qualified).length
+  const sources = unique([...input.conversion.provenance, ...input.averagePaidCheck.provenance])
+  const base = {
+    currency: input.currency,
+    formula: CALL_LOSS_FORMULA,
+    qualifiedEnquiries,
+    conversion: {
+      rate: input.conversion.value,
+      completed: input.completed,
+      intents: input.intents,
+    },
+    averagePaidCheckMinor: input.averagePaidCheck.value,
+    basis: input.basis,
+    sources,
+  }
+  const unavailable = (reason: CallLossUnavailableReason): PotentialCallLoss => ({
+    ...base,
+    valueMinor: null,
+    availability: 'unavailable',
+    unavailableReason: reason,
+    trust: 'UNAVAILABLE',
+  })
+  const usable = (metric: MetricResult) =>
+    metric.value !== null &&
+    Number.isFinite(metric.value) &&
+    metric.availability !== 'unavailable' &&
+    metric.trust !== 'UNAVAILABLE'
+
+  if (qualifiedEnquiries === 0) return unavailable('NO_QUALIFIED_ENQUIRIES')
+  if (!usable(input.conversion)) return unavailable('CONVERSION_UNAVAILABLE')
+  if (!usable(input.averagePaidCheck) || (input.averagePaidCheck.value ?? 0) <= 0)
+    return unavailable('AVERAGE_CHECK_UNAVAILABLE')
+  if (
+    input.intents === null ||
+    input.completed === null ||
+    input.intents < CALL_LOSS_LIMITS.minIntents ||
+    input.completed < CALL_LOSS_LIMITS.minCompleted
+  )
+    return unavailable('INSUFFICIENT_HISTORY')
+
+  const rate = Math.min(1, Math.max(0, input.conversion.value as number))
+  const degraded =
+    input.conversion.availability === 'degraded' ||
+    input.averagePaidCheck.availability === 'degraded' ||
+    input.conversion.trust === 'DEGRADED' ||
+    input.averagePaidCheck.trust === 'DEGRADED'
+  return {
+    ...base,
+    conversion: { ...base.conversion, rate },
+    valueMinor: Math.round(qualifiedEnquiries * rate * (input.averagePaidCheck.value as number)),
+    availability: 'available',
+    unavailableReason: null,
+    trust: degraded ? 'DEGRADED' : 'DERIVED',
+  }
 }

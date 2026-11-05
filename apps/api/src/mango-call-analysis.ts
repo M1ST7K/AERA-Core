@@ -3,7 +3,9 @@ import type { AuthService } from '@aera/auth'
 import type { AeraDatabase } from '@aera/db'
 import {
   CALL_RECORDING_LEGAL_BASES,
+  applyProviderEvent,
   defineCapabilities,
+  workspacePermissionsForRole,
   workspaceRoleHasPermission,
   type Connection,
   type TelephonyRecordingAnalysis,
@@ -11,15 +13,18 @@ import {
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
-import { CallAnalysisStore } from './call-analysis'
+import type { WorkspaceRepository } from '@aera/ingestion'
+import type { CallAnalysisStore } from './call-analysis'
 import { bearer, HttpError, type Env } from './http'
 import {
   MANGO_OFFICE_PROVIDER_KEY,
   MangoOfficeError,
   mangoCredentials,
   mangoRecordingRef,
-  parseMangoRecordAdded,
+  parseMangoNotification,
   probeMangoCredentials,
+  type MangoCallSummary,
+  type MangoNotification,
 } from './mango-office'
 
 const MAX_SECRET_LENGTH = 512
@@ -42,6 +47,7 @@ const rows = <T>(result: unknown): T[] =>
 function secret(value: unknown): string {
   if (typeof value !== 'string') throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
   const trimmed = value.trim()
+  // eslint-disable-next-line no-control-regex -- rejecting control characters is the point
   if (!trimmed || trimmed.length > MAX_SECRET_LENGTH || /[\u0000-\u001f\u007f]/.test(trimmed)) {
     throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
   }
@@ -108,7 +114,8 @@ async function upsertMangoConnection(input: {
 }): Promise<Connection> {
   const repo = await input.runtime.store.forWorkspace(input.workspaceId)
   const existing = (await repo.listConnections()).find(
-    (item) => item.providerKey === MANGO_OFFICE_PROVIDER_KEY && item.health.status !== 'disconnected',
+    (item) =>
+      item.providerKey === MANGO_OFFICE_PROVIDER_KEY && item.health.status !== 'disconnected',
   )
   const at = input.now.toISOString()
   const credentials = { apiKey: input.apiKey, apiSalt: input.apiSalt }
@@ -182,6 +189,70 @@ async function upsertMangoConnection(input: {
   })
 }
 
+/**
+ * Writes one finished MANGO call into the sales call log, once per MANGO `entry_id`. The call
+ * log is what «звонок без лида/сделки» reads; MANGO resends notifications, so a stored
+ * idempotency marker makes a repeat a no-op.
+ */
+export async function logMangoCall(
+  repo: Pick<WorkspaceRepository, 'runSales'>,
+  connectionId: string,
+  call: MangoCallSummary,
+  at: Date,
+): Promise<'logged' | 'duplicate'> {
+  const key = `mango_call_${createHash('sha256').update(`${connectionId}|${call.entryId}`).digest('hex').slice(0, 40)}`
+  const now = at.toISOString()
+  return repo.runSales(async (writer, audit) => {
+    if (await writer.get(`idem_${key}`)) return 'duplicate'
+    // The call belongs to whoever owns telephony in AERA; MANGO extensions are not AERA users.
+    const telephony = await writer.get('telephony')
+    const owner =
+      telephony?.kind === 'telephony_config' && telephony.ownerId
+        ? telephony.ownerId
+        : 'integration:mango-office'
+    await applyProviderEvent(
+      {
+        writer,
+        audit,
+        actorId: 'integration:mango-office',
+        now,
+        origin: 'integration',
+        permissions: workspacePermissionsForRole('owner'),
+      },
+      {
+        type: 'call',
+        subjectType: 'telephony_call',
+        subjectId: `mango:${key.slice('mango_call_'.length)}`,
+        ownerUserId: owner,
+        direction: call.direction,
+        outcome: call.outcome,
+        occurredAt: call.occurredAt,
+        ...(call.durationSeconds !== null ? { durationSeconds: call.durationSeconds } : {}),
+        ...(call.externalNumber ? { phone: call.externalNumber } : {}),
+      },
+    )
+    await writer.insert({
+      id: `idem_${key}`,
+      kind: 'idempotency',
+      status: 'stored',
+      ownerId: null,
+      subjectType: null,
+      subjectId: null,
+      currency: null,
+      amountMinor: null,
+      periodStart: null,
+      periodEnd: null,
+      searchText: '',
+      createdAt: now,
+      updatedAt: now,
+      requestHash: key,
+      responseStatus: 202,
+      responseBody: { logged: true },
+    })
+    return 'logged'
+  })
+}
+
 export function registerMangoCallAnalysisRoutes(
   app: Hono<Env>,
   deps: {
@@ -230,7 +301,7 @@ export function registerMangoCallAnalysisRoutes(
     })
   })
 
-  app.post('/webhooks/mango/:workspaceId/:connectionId', async (c) => {
+  const webhook = async (c: Context<Env>) => {
     const workspaceId = c.req.param('workspaceId') ?? ''
     const connectionId = c.req.param('connectionId') ?? ''
     if (!workspaceId || !connectionId) return c.json({ accepted: false }, 404)
@@ -252,16 +323,32 @@ export function registerMangoCallAnalysisRoutes(
     if (Buffer.byteLength(body, 'utf8') > MAX_WEBHOOK_BODY) {
       return c.json({ accepted: false }, 413)
     }
-    let event
+    const base = `/webhooks/mango/${encodeURIComponent(workspaceId)}/${encodeURIComponent(connectionId)}`
+    const path = new URL(c.req.url).pathname
+    const at = path.indexOf(base)
+    const pathHint = at < 0 ? '' : path.slice(at + base.length)
+    let notification: MangoNotification
     try {
       const credentials = mangoCredentials(
         await deps.runtime.vault.get(repo, { workspaceId, connectionId }),
       )
-      event = parseMangoRecordAdded(body, credentials)
+      notification = parseMangoNotification(body, credentials, pathHint)
     } catch (error) {
       const code = error instanceof MangoOfficeError ? error.code : 'MANGO_WEBHOOK_INVALID'
       return c.json({ accepted: false, code }, 401)
     }
+
+    if (notification.kind === 'ignored') {
+      return c.json({ accepted: true, logged: false, reason: notification.reason }, 202)
+    }
+    if (notification.kind === 'summary') {
+      const result = await logMangoCall(repo, connectionId, notification.event, now())
+      return c.json(
+        { accepted: true, logged: result === 'logged', duplicate: result === 'duplicate' },
+        202,
+      )
+    }
+    const event = notification.event
 
     const [telephony] = rows<TelephonyPolicyRow>(
       await deps.db.execute(
@@ -302,5 +389,9 @@ export function registerMangoCallAnalysisRoutes(
       })
     }
     return c.json({ accepted: true, queued: Boolean(queued), duplicate: !queued }, 202)
-  })
+  }
+
+  // MANGO appends `/events/<type>` to the configured address; the bare path stays for old setups.
+  app.post('/webhooks/mango/:workspaceId/:connectionId', webhook)
+  app.post('/webhooks/mango/:workspaceId/:connectionId/*', webhook)
 }
