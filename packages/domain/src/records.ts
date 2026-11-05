@@ -73,6 +73,11 @@ export type CanonicalRecord = {
     spend?: Money
     conversions?: number
     conversionValue?: Money
+    /** Communication records: channel and direction. Content is never stored. */
+    channel?: 'email'
+    messageDirection?: 'incoming' | 'outgoing'
+    /** An incoming message the manager closed in the source without writing back. */
+    closedWithoutReply?: boolean
     /** Current provider funnel position, only when the connector exposes a stable native stage. */
     funnelStage?: FunnelStageEvidence
     /** Bounded native/observed transitions. Missing entries are unknown history, never implied. */

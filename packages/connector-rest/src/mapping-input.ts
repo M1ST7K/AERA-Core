@@ -28,6 +28,8 @@ const FIELD_KEYS = new Set([
   'relations',
   'confirmed',
   'refund',
+  'messageDirection',
+  'messageClosed',
   'crossReferences',
   'eventType',
   'eventCount',
@@ -138,8 +140,18 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
         }
         const path = isRecord(rule) ? text(rule['path']) : undefined
         const target = isRecord(rule) ? text(rule['target'], 40) : undefined
+        const rawWhen = isRecord(rule) ? rule['when'] : undefined
+        const whenPath = isRecord(rawWhen) ? text(rawWhen['path']) : undefined
+        const whenValues = isRecord(rawWhen) ? values(rawWhen['values']) : undefined
+        if (rawWhen !== undefined && (!whenPath || !whenValues))
+          errors[`${prefix}.relations.${role}.when`] = 'INVALID'
         if (!path || !target) errors[`${prefix}.relations.${role}`] = 'INVALID'
-        else relations[role] = { path, target }
+        else
+          relations[role] = {
+            path,
+            target,
+            ...(whenPath && whenValues ? { when: { path: whenPath, values: whenValues } } : {}),
+          }
       }
       map.relations = relations
     }
@@ -160,6 +172,21 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
     const list = isRecord(r) ? values(r['values']) : undefined
     if (!list) errors[`${prefix}.refund.values`] = 'REQUIRED'
     else if (path) map.refund = { path, values: list }
+  }
+  if (raw['messageDirection'] !== undefined) {
+    const d = raw['messageDirection']
+    const path = pathOf(d, 'messageDirection')
+    const incoming = isRecord(d) ? values(d['incoming']) : undefined
+    const outgoing = isRecord(d) ? values(d['outgoing']) : undefined
+    if (!incoming || !outgoing) errors[`${prefix}.messageDirection.values`] = 'REQUIRED'
+    else if (path) map.messageDirection = { path, incoming, outgoing }
+  }
+  if (raw['messageClosed'] !== undefined) {
+    const c = raw['messageClosed']
+    const path = pathOf(c, 'messageClosed')
+    const list = isRecord(c) ? values(c['values']) : undefined
+    if (!list) errors[`${prefix}.messageClosed.values`] = 'REQUIRED'
+    else if (path) map.messageClosed = { path, values: list }
   }
   if (raw['campaignId'] !== undefined) {
     const value = pathOrFixed(raw['campaignId'])

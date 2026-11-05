@@ -12,6 +12,8 @@ export const CANONICAL_TYPES = [
   'location',
   'web_session',
   'marketing_performance',
+  /** Email/messages with a client: metadata only (direction, time, linked deal), never content. */
+  'communication',
 ] as const
 export type CanonicalType = (typeof CANONICAL_TYPES)[number]
 
@@ -39,6 +41,7 @@ export const CAPABILITY_FOR_TYPE: Record<
   location: 'locations',
   web_session: 'webSessions',
   marketing_performance: 'marketingPerformance',
+  communication: 'communications',
 }
 
 export const OUTCOME_STATES = [

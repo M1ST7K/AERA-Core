@@ -1,4 +1,5 @@
 import { staleDealTelegramAlerts } from './stale-deal-alerts'
+import { registerMailSlaRoutes } from './mail-sla'
 import { registerStaleDealRoutes } from './stale-deals'
 import { randomUUID } from 'node:crypto'
 import {
@@ -315,6 +316,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
+  registerMailSlaRoutes(app, { auth, store, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
   registerServiceDeskRoutes(app, {
     auth,
@@ -653,6 +655,7 @@ export async function bootstrapProductionApi(
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
+  registerMailSlaRoutes(app, { auth, store, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
   const cloudRu = cloudRuFoundationModelsConfigFromEnv(process.env)
   const classifyTopic =
