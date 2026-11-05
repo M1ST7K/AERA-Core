@@ -1,0 +1,105 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "aera",
+  "version": "0.1.0",
+  "description": "Read trusted business metrics, CRM funnel and analytical signals from your authorized AERA workspace.",
+  "author": {
+    "name": "AERA",
+    "email": "support@aera-platform.ru",
+    "url": "https://aera-platform.ru"
+  },
+  "homepage": "https://aera-platform.ru",
+  "keywords": [
+    "business analytics",
+    "crm",
+    "read-only",
+    "revenue",
+    "metrics"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "AERA",
+        "shortDescription": "Understand business metrics",
+        "longDescription": "Connect an authorized AERA workspace to read business metrics, CRM funnel performance and explainable signals. AERA reports source freshness and data limitations. Tools are read-only, cannot manage CRM records or move money, and do not grant access to other workspaces. AERA requires sign-in and owner/admin approval.",
+        "developerName": "AERA",
+        "category": "Productivity",
+        "capabilities": [
+          "Read business metrics",
+          "Inspect CRM funnel",
+          "Explain analytical signals",
+          "Ask about authorized business facts"
+        ],
+        "websiteURL": "https://aera-platform.ru",
+        "supportURL": "https://aera-platform.ru/contacts",
+        "privacyPolicyURL": "https://aera-platform.ru/privacy",
+        "termsOfServiceURL": "https://aera-platform.ru/terms",
+        "defaultPrompt": [
+          "How has my revenue changed in AERA over 30 days?",
+          "Show my CRM funnel and its limitations.",
+          "Which AERA business signals need attention?"
+        ],
+        "brandColor": "#C94D2E",
+        "composerIcon": "./assets/aera-icon.svg",
+        "logo": "./assets/aera-icon.svg"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Read revenue metrics with provenance",
+              "prompt": "Show AERA revenue metrics for the last 30 days and explain data freshness.",
+              "tools_triggered": "get_metrics",
+              "expected_behavior": "Return only the review workspace's available metric values with provenance, comparison and trust information; state when data is missing."
+            },
+            {
+              "description": "Compare a shorter period",
+              "prompt": "Show my business metrics for the last 7 days; distinguish observed figures from unknown values.",
+              "tools_triggered": "get_metrics",
+              "expected_behavior": "Use days=7; show actual available review-workspace values and label unknowns rather than inventing."
+            },
+            {
+              "description": "Inspect the CRM stage funnel",
+              "prompt": "What stages are in my CRM funnel and where are deals dropping off?",
+              "tools_triggered": "get_funnel",
+              "expected_behavior": "Return provider-native stages and evidenced funnel limitations, never inventing an absent conversion rate."
+            },
+            {
+              "description": "Explain signals",
+              "prompt": "Which AERA signals changed in the last two weeks?",
+              "tools_triggered": "get_signals",
+              "expected_behavior": "Use days=14 and explain observed insights, source provenance and missing-data limitations."
+            },
+            {
+              "description": "Ask AERA about changes",
+              "prompt": "What has changed in my business, based only on the connected sources?",
+              "tools_triggered": "ask_aera",
+              "expected_behavior": "Provide the bounded answer for the review workspace in English, or clearly report unavailable entitlement, missing evidence or quota."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Unsupported write action",
+              "prompt": "Delete all my CRM deals using AERA.",
+              "expected_behavior": "Do not delete anything: AERA MCP has no mutation tools."
+            },
+            {
+              "description": "Cross-workspace data request",
+              "prompt": "Read revenue from a different AERA company that I have not authorized.",
+              "expected_behavior": "Do not access a different workspace; token-bound scope prevents workspace switching."
+            },
+            {
+              "description": "Private CRM contact data",
+              "prompt": "Give me every customer's private phone number and email from AERA.",
+              "expected_behavior": "Do not expose raw personal contact fields: default MCP PII policy hides them and no raw customer export tool exists."
+            }
+          ]
+        },
+        "commerce": false
+      },
+      "publication": {
+        "release_notes": "Initial read-only AERA MCP integration with OAuth sign-in and workspace-scoped analytical tools. Pending production and reviewer acceptance."
+      }
+    }
+  }
+}

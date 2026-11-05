@@ -1,6 +1,6 @@
 # AERA remote MCP: ChatGPT and Claude
 
-Status: production contract. Verified against the public client documentation on 2026-10-31.
+Status: source contract, NOT directory approval or deployed-runtime proof. Re-audited 2026-11-05; review dossier: `docs/publication/`.
 
 AERA exposes a **read-only remote MCP server** backed by the same workspace authorities as the product. It does not expose SQL, connector credentials, raw provider payloads or mutation tools.
 
@@ -18,7 +18,7 @@ Protocol:
 MCP-Protocol-Version: 2026-07-28
 ```
 
-AERA follows the stateless MCP 2026-07-28 transport. That revision removed the `initialize` / `initialized` session handshake and `Mcp-Session-Id`. Each request carries its protocol version and routing headers. A client may call `server/discover`, then `tools/list` and `tools/call`; discovery is optional in the protocol.
+AERA supports modern stateless MCP `2026-07-28`, plus legacy `2025-11-25` and `2025-06-18` clients using `initialize` / `notifications/initialized` on the same authenticated HTTP URL (after the PR is merged AND independently deployed). All calls revalidate the workspace. Modern clients send per-request routing headers; legacy clients do not need those headers. This repository documentation is not proof that production has the new compatibility code.
 
 The server requires:
 

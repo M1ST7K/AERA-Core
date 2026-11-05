@@ -20,6 +20,8 @@ import { insightDtos, metricsDto } from './present'
 import { RateLimiter } from './rate-limit'
 
 const MCP_VERSION = '2026-07-28'
+// A growing share of clients use the stateless revision; older hosted clients still initialize.
+const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18'] as const
 const TOOL_SCOPE: Readonly<Record<string, WorkspaceApiKeyScope>> = {
   get_metrics: 'metrics.read',
   get_funnel: 'funnel.read',
@@ -136,13 +138,17 @@ function complete(id: JsonRpcId, result: Record<string, unknown>) {
   }
 }
 
-function textResult(id: JsonRpcId, value: unknown, isError = false) {
+function rpcResult(id: JsonRpcId, result: Record<string, unknown>, legacy = false) {
+  return legacy ? { jsonrpc: '2.0' as const, id, result } : complete(id, result)
+}
+
+function textResult(id: JsonRpcId, value: unknown, isError = false, legacy = false) {
   const structuredContent = value === undefined ? null : value
-  return complete(id, {
+  return rpcResult(id, {
     content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
     structuredContent,
     isError,
-  })
+  }, legacy)
 }
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -268,12 +274,18 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     const id = idOf(request)
     if (request.jsonrpc !== '2.0' || typeof request.method !== 'string')
       return c.json(rpcError(id, -32600, 'Invalid Request'), 400)
-    if (version !== MCP_VERSION)
+    // 2025 clients perform initialize on the same HTTP endpoint, without modern routing headers.
+    // No server-side session is needed: workspace + OAuth are verified on every request.
+    const legacy = !version || LEGACY_VERSIONS.some((candidate) => candidate === version)
+    if (!legacy && version !== MCP_VERSION)
       return c.json(
-        rpcError(id, -32020, 'Unsupported protocol version', { supportedVersions: [MCP_VERSION] }),
+        rpcError(id, -32020, 'Unsupported protocol version', {
+          supportedVersions: [MCP_VERSION, ...LEGACY_VERSIONS],
+        }),
         400,
       )
-    if (c.req.header('mcp-method') !== request.method)
+    const methodHeader = c.req.header('mcp-method')
+    if ((!legacy && methodHeader !== request.method) || (legacy && methodHeader && methodHeader !== request.method))
       return c.json(rpcError(id, -32600, 'Mcp-Method header mismatch'), 400)
 
     const repo = await deps.store.forWorkspace(key.workspaceId)
@@ -283,10 +295,23 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     if (deps.isFrozen && (await deps.isFrozen(key.workspaceId)))
       return c.json(rpcError(id, -32003, 'Workspace is read-only or frozen'), 403)
 
-    if (request.method === 'server/discover') {
+    if (legacy && request.method === 'initialize') {
+      const offered = asObject(request.params)['protocolVersion']
+      const chosen = LEGACY_VERSIONS.find((candidate) => candidate === offered) ?? LEGACY_VERSIONS[0]
+      return c.json(rpcResult(id, {
+        protocolVersion: chosen,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'aera-core', version: '0.1.0' },
+        instructions: 'Read-only AERA business facts. Only use data authorized for this workspace.',
+      }, true))
+    }
+    if (legacy && request.method === 'notifications/initialized') return c.body(null, 202)
+    if (request.method === 'ping') return c.json(rpcResult(id, {}, legacy))
+
+    if (!legacy && request.method === 'server/discover') {
       return c.json(
         complete(id, {
-          supportedVersions: [MCP_VERSION],
+          supportedVersions: [MCP_VERSION, ...LEGACY_VERSIONS],
           capabilities: { tools: {} },
           instructions:
             'Read-only AERA business facts. Unknown values remain unknown; no mutation tools exist.',
@@ -298,11 +323,11 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
 
     if (request.method === 'tools/list') {
       return c.json(
-        complete(id, {
+        rpcResult(id, legacy ? { tools: toolsFor(key) } : {
           tools: toolsFor(key),
           ttlMs: 300_000,
           cacheScope: 'private',
-        }),
+        }, legacy),
       )
     }
 
@@ -315,7 +340,8 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
     const tool = toolFor(name)
     const scope = TOOL_SCOPE[name]
     if (!tool || !scope) return c.json(rpcError(id, -32602, 'Unknown tool'), 400)
-    if (c.req.header('mcp-name') !== name)
+    const nameHeader = c.req.header('mcp-name')
+    if ((!legacy && nameHeader !== name) || (legacy && nameHeader && nameHeader !== name))
       return c.json(rpcError(id, -32600, 'Mcp-Name header mismatch'), 400)
     if (!key.scopes.includes(scope)) {
       await audit(repo, key, name, scope, 'error', policy)
@@ -337,7 +363,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       if (name === 'get_funnel') {
         const result = applyMcpPii(await crmFunnelWorkspace(repo, { now: now() }), policy)
         await audit(repo, key, name, scope, 'ok', policy)
-        return c.json(textResult(id, result))
+        return c.json(textResult(id, result, false, legacy))
       }
 
       if (name === 'get_metrics' || name === 'get_signals') {
@@ -363,7 +389,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
             policy,
           )
           await audit(repo, key, name, scope, 'ok', policy)
-          return c.json(textResult(id, result))
+          return c.json(textResult(id, result, false, legacy))
         }
         const crm = await crmFunnelWorkspace(repo, { now: now() })
         const result = applyMcpPii(
@@ -376,7 +402,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           policy,
         )
         await audit(repo, key, name, scope, 'ok', policy)
-        return c.json(textResult(id, result))
+        return c.json(textResult(id, result, false, legacy))
       }
 
       if (name === 'ask_aera') {
@@ -386,7 +412,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
         } catch (error) {
           await audit(repo, key, name, scope, 'error', policy)
           if (error instanceof HttpError) {
-            return c.json(textResult(id, { state: 'access-denied', code: error.code }, true))
+            return c.json(textResult(id, { state: 'access-denied', code: error.code }, true, legacy))
           }
           throw error
         }
@@ -400,7 +426,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
         })
         const answered = result.state === 'answered'
         await audit(repo, key, name, scope, answered ? 'ok' : 'error', policy)
-        return c.json(textResult(id, applyMcpPii(result, policy), !answered))
+        return c.json(textResult(id, applyMcpPii(result, policy), !answered, legacy))
       }
 
       return c.json(rpcError(id, -32601, 'Method not found'), 404)

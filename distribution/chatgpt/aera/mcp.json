@@ -1,0 +1,28 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "aera": {
+      "type": "streamable-http",
+      "url": "https://api.aera-platform.ru/v1/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "client": {
+              "mode": "dcr"
+            },
+            "resource": "https://api.aera-platform.ru/v1/mcp",
+            "authorizationServerBase": "https://api.aera-platform.ru",
+            "registrationUrl": "https://api.aera-platform.ru/v1/oauth/mcp/register",
+            "baseScopes": [
+              "metrics.read",
+              "funnel.read",
+              "signals.read",
+              "ask.read"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

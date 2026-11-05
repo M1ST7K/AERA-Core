@@ -89,7 +89,7 @@ async function createHarness(
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...body }),
     })
-  return { request, audits }
+  return { request, audits, app, secret: created.secret }
 }
 
 describe('read-only MCP', () => {
@@ -213,5 +213,53 @@ describe('read-only MCP', () => {
     expect(audits.at(-1)).toMatchObject({
       details: { tool: 'ask_aera', scope: 'ask.read', outcome: 'error' },
     })
+  })
+})
+
+describe('2025 MCP clients (same authenticated endpoint)', () => {
+  it('initializes over JSON/HTTP without the new routing headers, then lists scoped tools', async () => {
+    const { app, secret } = await createHarness(['metrics.read'])
+    const post = (method: string, params: Record<string, unknown> = {}, version?: string) =>
+      app.request('/v1/mcp', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${secret}`,
+          'content-type': 'application/json',
+          ...(version ? { 'mcp-protocol-version': version } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      })
+    const initialized = await post('initialize', {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'Claude test client', version: '1.0' },
+    })
+    expect(initialized.status).toBe(200)
+    expect((await initialized.json() as Json).result).toMatchObject({
+      protocolVersion: '2025-11-25',
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: { name: 'aera-core' },
+    })
+    const list = await post('tools/list', {}, '2025-11-25')
+    expect(list.status).toBe(200)
+    const result = (await list.json() as Json).result
+    expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual(['get_metrics'])
+    expect(result.resultType).toBeUndefined()
+    const denied = await post('tools/call', { name: 'get_funnel', arguments: {} }, '2025-11-25')
+    expect(denied.status).toBe(403)
+    expect((await denied.json() as Json).error.code).toBe(-32004)
+    const ping = await post('ping', {}, '2025-06-18')
+    expect(ping.status).toBe(200)
+    expect((await ping.json() as Json).result).toEqual({})
+  })
+
+  it('does not allow an unauthenticated legacy handshake', async () => {
+    const { app } = await createHarness(['metrics.read'])
+    const response = await app.request('/v1/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } }),
+    })
+    expect(response.status).toBe(401)
   })
 })

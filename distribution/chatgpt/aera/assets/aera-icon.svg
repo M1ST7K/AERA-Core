@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="AERA logo">
+  <rect width="256" height="256" rx="56" fill="#0B0C10"/>
+  <path d="M48 185 115 62h26l67 123h-37l-15-30H99l-15 30zm66-58h28l-14-29z" fill="#FF805C"/>
+  <path d="M49 201h158" stroke="#FF805C" stroke-width="8" stroke-linecap="round"/>
+</svg>
