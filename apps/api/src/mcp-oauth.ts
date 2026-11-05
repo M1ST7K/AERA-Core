@@ -263,7 +263,7 @@ export class McpOAuthService {
       return fail('unsupported_response_type', 'response_type must be code')
     if (query['code_challenge_method'] !== 'S256' || !CHALLENGE.test(query['code_challenge'] ?? ''))
       return fail('invalid_request', 'PKCE with code_challenge_method=S256 is required')
-    if (query['resource'] !== undefined && !sameResource(this.config, query['resource']))
+    if (!sameResource(this.config, query['resource']))
       return fail('invalid_target', `resource must be ${mcpResourceUrl(this.config)}`)
     let requestedScopes: WorkspaceApiKeyScope[]
     try {
@@ -279,7 +279,7 @@ export class McpOAuthService {
       state,
       codeChallenge: query['code_challenge']!,
       requestedScopes,
-      resource: query['resource'] !== undefined ? mcpResourceUrl(this.config) : null,
+      resource: mcpResourceUrl(this.config),
       createdAt: at.toISOString(),
       expiresAt: later(at, REQUEST_TTL_MS),
       decision: null,
@@ -433,7 +433,7 @@ export class McpOAuthService {
       throw new OAuthError('invalid_grant', 'redirect_uri does not match')
     if (!verifierMatches(request.codeChallenge, form['code_verifier']))
       throw new OAuthError('invalid_grant', 'PKCE verification failed')
-    if (form['resource'] !== undefined && !sameResource(this.config, form['resource']))
+    if (!sameResource(this.config, form['resource']))
       throw new OAuthError('invalid_target', `resource must be ${mcpResourceUrl(this.config)}`)
     if (!(await this.canConnect(request.userId, request.workspaceId)))
       throw new OAuthError(
@@ -450,8 +450,7 @@ export class McpOAuthService {
       workspaceId: request.workspaceId,
       userId: request.userId,
       scopes: request.scopes,
-      resource:
-        request.resource ?? (form['resource'] !== undefined ? mcpResourceUrl(this.config) : null),
+      resource: mcpResourceUrl(this.config),
       accessDigest: digestApiKeySecret(access),
       accessExpiresAt: later(at, ACCESS_TTL_SECONDS * 1000),
       refreshDigest: digestApiKeySecret(refresh),

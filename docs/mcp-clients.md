@@ -209,3 +209,7 @@ The returned tools must be a subset of the key's scopes. No write/mutation tool 
   secrets or returned business payloads.
 
 MCP 2026-07-28 errors follow the spec: an unsupported version is `-32022` with `data.supported` and `data.requested`. The Core rejects missing version/capabilities or unsupported revisions rather than silently accepting a legacy-header-only request. Existing private clients need to include `params._meta` before this version is deployed. Published OAuth tools advertise per-tool `securitySchemes` with the exact read scope.
+
+## OAuth resource audience invariant
+
+The remote MCP authorization flow **requires** the canonical protected resource URI `https://api.aera-platform.ru/v1/mcp` in both the authorization request and the authorization-code token exchange, as expected by the current MCP OAuth contract. Missing or foreign resource identifiers fail with `invalid_target`. The issued grant is always bound to the exact MCP resource; refresh tokens retain that grant audience. An already-approved external client that omits `resource` must update its OAuth handshake before rolling out this Core release.

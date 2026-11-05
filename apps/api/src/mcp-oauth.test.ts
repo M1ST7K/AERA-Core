@@ -176,6 +176,7 @@ function harness() {
       code,
       client_id: client.client_id,
       redirect_uri: REDIRECT,
+      resource: 'https://api.aera.test/v1/mcp',
       code_verifier: VERIFIER,
       resource: 'https://api.aera.test/v1/mcp',
     })
@@ -311,6 +312,7 @@ describe('sign-in through AERA for MCP clients', () => {
       code,
       client_id: client.client_id,
       redirect_uri: REDIRECT,
+      resource: 'https://api.aera.test/v1/mcp',
       code_verifier: 'x'.repeat(50),
     })
     expect(wrongVerifier.status).toBe(400)
@@ -321,6 +323,7 @@ describe('sign-in through AERA for MCP clients', () => {
       code,
       client_id: client.client_id,
       redirect_uri: REDIRECT,
+      resource: 'https://api.aera.test/v1/mcp',
       code_verifier: VERIFIER,
     })
     expect(issued.status).toBe(200)
@@ -339,10 +342,30 @@ describe('sign-in through AERA for MCP clients', () => {
       code,
       client_id: client.client_id,
       redirect_uri: REDIRECT,
+      resource: 'https://api.aera.test/v1/mcp',
       code_verifier: VERIFIER,
     })
     expect(((await replay.json()) as Json).error).toBe('invalid_grant')
     expect((await h.mcp(tokens.access_token)).status).toBe(401)
+  })
+
+  it('requires the protected resource identifier during authorization and code exchange', async () => {
+    const h = harness()
+    const registered = (await (await h.register()).json()) as Json
+    const rejected = await h.authorize(registered.client_id, { resource: '' })
+    expect(new URL(rejected.headers.get('location')!).searchParams.get('error')).toBe('invalid_target')
+
+    const { client, code } = await h.approve()
+    const missingResource = await h.token({
+      grant_type: 'authorization_code',
+      code,
+      client_id: client.client_id,
+      redirect_uri: REDIRECT,
+      code_verifier: VERIFIER,
+    })
+    expect(((await missingResource.json()) as Json).error).toBe('invalid_target')
+    const valid = await h.exchange(client, code)
+    expect(valid.status).toBe(200)
   })
 
   it('rotates refresh tokens and cuts the connection when an old one comes back', async () => {
