@@ -37,7 +37,12 @@ export type MoneyUnit = 'major' | 'minor' | 'micro'
 export type EntityFieldMap = {
   amount?: { path: FieldPath; unit: MoneyUnit }
   currency?: { path: FieldPath } | { fixed: string }
-  status?: { path: FieldPath }
+  /**
+   * `classPath` reads the provider's own coarse status class (e.g. MoySklad `stateType`). A status
+   * the map does not name is then resolved by the `@<class>` key, so statuses a customer invents
+   * later still get a meaning; an exact name always wins.
+   */
+  status?: { path: FieldPath; classPath?: FieldPath }
   label?: { path: FieldPath }
   relations?: Partial<Record<'customer' | 'lead' | 'outcome', { path: FieldPath; target: string }>>
   confirmed?: { always: true } | { path: FieldPath; values: string[] }
@@ -86,11 +91,19 @@ const BITRIX_PIPELINE_STATUS = /^C[1-9]\d{0,9}:([A-Za-z0-9_]{1,64})$/
 export function mappedState(
   map: Partial<Record<string, OutcomeState>> | undefined,
   nativeStatus: string,
+  statusClass?: string,
 ): OutcomeState | undefined {
   const exact = map?.[nativeStatus]
   const suffix = BITRIX_PIPELINE_STATUS.exec(nativeStatus)?.[1]
-  return exact ?? (suffix ? map?.[suffix] : undefined)
+  return (
+    exact ??
+    (suffix ? map?.[suffix] : undefined) ??
+    (nativeStatus && statusClass ? map?.[`${STATUS_CLASS_PREFIX}${statusClass}`] : undefined)
+  )
 }
+
+/** Status map keys that name a provider status class rather than one status. */
+export const STATUS_CLASS_PREFIX = '@'
 
 /**
  * The exact provider status is always preferred. Bitrix24 is the one explicit compatibility
@@ -102,8 +115,9 @@ export function resolveStatus(
   profile: MappingProfile | undefined,
   type: CanonicalType,
   nativeStatus: string,
+  statusClass?: string,
 ): StatusResolution {
-  const state = mappedState(profile?.statusMaps[type], nativeStatus)
+  const state = mappedState(profile?.statusMaps[type], nativeStatus, statusClass)
   if (profile && state) return { kind: 'mapped', state, mappingVersion: profile.version }
   return {
     kind: 'unmapped',

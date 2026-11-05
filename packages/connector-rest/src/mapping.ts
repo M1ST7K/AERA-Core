@@ -106,6 +106,8 @@ export function validateMapping(
   const issues: MappingIssue[] = []
   const preview: PreviewRow[] = []
   const statuses: Partial<Record<CanonicalType, Set<string>>> = {}
+  /** Seen statuses neither the map nor their status class gives a state. */
+  const unmapped: Partial<Record<CanonicalType, Set<string>>> = {}
   const add = (
     resource: string,
     field: string,
@@ -154,6 +156,8 @@ export function validateMapping(
       (entry): entry is [string, string] => typeof entry[1] === 'string',
     )
     for (const [field, path] of presentPaths) if (!isValidPath(path)) add(k, field, 'INVALID_PATH')
+    if (map.status?.classPath !== undefined && !isValidPath(map.status.classPath))
+      add(k, 'status.classPath', 'INVALID_PATH')
     const seenPaths = new Map<string, string>()
     for (const [field, path] of presentPaths) {
       const critical = ['idPath', 'amount', 'currency', 'status'].includes(field)
@@ -242,8 +246,13 @@ export function validateMapping(
         problems.push('AMOUNT_MISSING')
       const nativeStatus =
         typeof item.payload['status'] === 'string' ? item.payload['status'] : null
-      if (nativeStatus !== null && STATUS_TYPES.includes(type))
-        (statuses[type] ??= new Set()).add(nativeStatus)
+      const statusClass =
+        typeof item.payload['status_class'] === 'string' ? item.payload['status_class'] : undefined
+      if (nativeStatus !== null && STATUS_TYPES.includes(type)) {
+        ;(statuses[type] ??= new Set()).add(nativeStatus)
+        if (!mappedState(statusMaps[type], nativeStatus, statusClass))
+          (unmapped[type] ??= new Set()).add(nativeStatus)
+      }
       for (const p of problems) problemCounts.set(p, (problemCounts.get(p) ?? 0) + 1)
       if (preview.filter((row) => row.resource === k).length < 5)
         preview.push({
@@ -256,7 +265,7 @@ export function validateMapping(
           nativeStatus,
           state:
             nativeStatus !== null
-              ? (mappedState(statusMaps[type], nativeStatus) ?? 'unknown')
+              ? (mappedState(statusMaps[type], nativeStatus, statusClass) ?? 'unknown')
               : null,
           occurredAt: item.createdAt ?? item.updatedAt ?? null,
           confirmed:
@@ -290,10 +299,8 @@ export function validateMapping(
       if (!allowed?.includes(state))
         add(type, `statusMaps.${native}`, 'UNSUPPORTED_STATUS_TRANSITION')
   }
-  for (const [type, seen] of Object.entries(statuses) as Array<[CanonicalType, Set<string>]>)
-    for (const native of seen)
-      if (!statusMaps[type]?.[native])
-        add(type, `statusMaps.${native}`, 'STATUS_UNMAPPED', 'warning')
+  for (const [type, seen] of Object.entries(unmapped) as Array<[CanonicalType, Set<string>]>)
+    for (const native of seen) add(type, `statusMaps.${native}`, 'STATUS_UNMAPPED', 'warning')
 
   return {
     valid: !issues.some((i) => i.severity === 'error'),

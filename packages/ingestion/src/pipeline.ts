@@ -228,7 +228,12 @@ async function applyEnvelope(
   let mappingVersion: number | null = mapping?.version ?? null
   let unmapped = false
   if (envelope.canonicalType === 'lead' || isOutcomeBearing(envelope.canonicalType)) {
-    const resolution = resolveStatus(mapping, envelope.canonicalType, envelope.nativeStatus ?? '')
+    const resolution = resolveStatus(
+      mapping,
+      envelope.canonicalType,
+      envelope.nativeStatus ?? '',
+      (envelope.attributes as CanonicalRecord['attributes']).statusClass,
+    )
     state = resolution.state
     mappingVersion = resolution.mappingVersion
     unmapped = resolution.kind === 'unmapped'

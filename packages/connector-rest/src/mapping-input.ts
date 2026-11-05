@@ -122,6 +122,11 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
       const path = pathOf(raw[field], field)
       if (path) map[field] = { path }
     }
+  if (map.status && isRecord(raw['status']) && raw['status']['classPath'] !== undefined) {
+    const classPath = text(raw['status']['classPath'])
+    if (!classPath) errors[`${prefix}.status.classPath`] = 'INVALID'
+    else map.status = { ...map.status, classPath }
+  }
   if (raw['relations'] !== undefined) {
     if (!isRecord(raw['relations'])) errors[`${prefix}.relations`] = 'INVALID'
     else {

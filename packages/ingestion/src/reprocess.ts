@@ -17,7 +17,12 @@ export async function reprocessMapping(
   for (const record of await repo.listRecords()) {
     if (record.connectionId !== connectionId) continue
     if (record.canonicalType !== 'lead' && !isOutcomeBearing(record.canonicalType)) continue
-    const resolution = resolveStatus(mapping, record.canonicalType, record.nativeStatus ?? '')
+    const resolution = resolveStatus(
+      mapping,
+      record.canonicalType,
+      record.nativeStatus ?? '',
+      record.attributes.statusClass,
+    )
     if (resolution.state !== record.state || resolution.mappingVersion !== record.mappingVersion) {
       changed += 1
       await repo.saveRecord({

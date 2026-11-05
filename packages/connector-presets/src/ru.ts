@@ -356,8 +356,8 @@ const moysklad: ApiPreset = {
   method: 'api',
   docsUrl: 'https://dev.moysklad.ru/doc/api/remap/1.2/',
   reads: L(
-    'Заказы покупателей (сумма, статус), входящие платежи (проведённые) и контрагентов.',
-    'Customer orders (total, status), incoming payments (posted) and counterparties.',
+    'Заказы покупателей (сумма, статус), входящие платежи, розничные продажи и возвраты (проведённые), контрагентов.',
+    'Customer orders (total, status), incoming payments, retail sales and returns (posted), counterparties.',
   ),
   fields: [
     secret(
@@ -381,6 +381,8 @@ const moysklad: ApiPreset = {
       pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
       // expand works with at most 100 rows per request.
       pageSize: 100,
+      // A page of 100 expanded documents takes MoySklad 10+ seconds.
+      timeoutMs: 30_000,
       idPath: 'id',
       createdAtPath: 'created',
       updatedAtPath: 'updated',
@@ -395,6 +397,11 @@ const moysklad: ApiPreset = {
       resources: [
         list('orders', 'order', '/entity/customerorder', 'state,agent'),
         list('payments', 'payment', '/entity/paymentin', 'agent'),
+        // Point-of-sale receipts are paid on the spot; cash-desk orders (cashin) only collect the
+        // same shift takings again, so they are not read.
+        // Expanding the linked order makes MoySklad answer in ~30 s, so the order link is not read.
+        list('retail', 'payment', '/entity/retaildemand', 'agent'),
+        list('retail_returns', 'payment', '/entity/retailsalesreturn', 'agent'),
         list('counterparties', 'customer', '/entity/counterparty', 'owner'),
       ],
       fieldMaps: {
@@ -402,13 +409,29 @@ const moysklad: ApiPreset = {
           label: { path: 'name' },
           amount: { path: 'sum', unit: 'minor' },
           currency: { fixed: v['currency']! },
-          status: { path: 'state.name' },
+          // Custom states (e.g. «Собран ОПЛАЧЕН») resolve through their MoySklad stateType.
+          status: { path: 'state.name', classPath: 'state.stateType' },
           relations: { customer: { path: 'agent.id', target: 'counterparties' } },
         },
         payments: {
           amount: { path: 'sum', unit: 'minor' },
           currency: { fixed: v['currency']! },
           confirmed: { path: 'applicable', values: ['true'] },
+          relations: { customer: { path: 'agent.id', target: 'counterparties' } },
+        },
+        retail: {
+          label: { path: 'name' },
+          amount: { path: 'sum', unit: 'minor' },
+          currency: { fixed: v['currency']! },
+          confirmed: { path: 'applicable', values: ['true'] },
+          relations: { customer: { path: 'agent.id', target: 'counterparties' } },
+        },
+        retail_returns: {
+          label: { path: 'name' },
+          amount: { path: 'sum', unit: 'minor' },
+          currency: { fixed: v['currency']! },
+          confirmed: { path: 'applicable', values: ['true'] },
+          refund: { path: 'meta.type', values: ['retailsalesreturn'] },
           relations: { customer: { path: 'agent.id', target: 'counterparties' } },
         },
         counterparties: { label: { path: 'name' } },
@@ -423,6 +446,10 @@ const moysklad: ApiPreset = {
           Завершен: 'completed',
           Возврат: 'refunded',
           Отменен: 'cancelled',
+          // Any other state by its type: final success, final failure, or still in progress.
+          '@Successful': 'completed',
+          '@Unsuccessful': 'cancelled',
+          '@Regular': 'committed',
         },
       },
     }
