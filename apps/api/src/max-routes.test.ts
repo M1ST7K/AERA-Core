@@ -1,5 +1,10 @@
 import { MemoryMaxStore } from '@aera/db'
-import { acceptedDelivery, type DeliveryResult } from '@aera/domain'
+import {
+  acceptedDelivery,
+  retryableDelivery,
+  unknownDelivery,
+  type DeliveryResult,
+} from '@aera/domain'
 import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
@@ -140,6 +145,51 @@ describe('MAX verified binding', () => {
     })).status).toBe(200)
     expect(sent).toHaveLength(1)
     expect(sent[0]).toMatch(/привяжите MAX/)
+  })
+
+  it('retries rate-limited replies but never duplicates an ambiguous send', async () => {
+    const outcomes = [
+      retryableDelivery('RATE_LIMITED'),
+      acceptedDelivery('accepted-mid'),
+      unknownDelivery('NETWORK_OUTCOME_UNKNOWN'),
+    ]
+    let calls = 0
+    const ctx = await setup(async () => outcomes[calls++] ?? acceptedDelivery('extra'))
+    const link = await ctx.app.request('/v1/workspaces/' + DEMO_WORKSPACE_ID + '/max/link', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + ctx.token },
+    })
+    const payload = new URL(((await link.json()) as { deepLink: string }).deepLink).searchParams.get(
+      'start',
+    )
+    const webhook = (body: object) =>
+      ctx.app.request('/v1/max/webhook', {
+        method: 'POST',
+        headers: { 'x-max-bot-api-secret': config.webhookSecret, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    await webhook({
+      update_type: 'bot_started',
+      chat_id: 7001,
+      user: { user_id: 9001 },
+      payload,
+    })
+    const makeMessage = (mid: string) => ({
+      update_type: 'message_created',
+      message: {
+        sender: { user_id: 9001 },
+        recipient: { chat_id: 7001, chat_type: 'dialog' },
+        body: { mid, text: '/status' },
+      },
+    })
+    const first = makeMessage('retry-1')
+    expect((await webhook(first)).status).toBe(503)
+    expect((await webhook(first)).status).toBe(200)
+    expect((await webhook(first)).status).toBe(200)
+    const unknown = makeMessage('unknown-1')
+    expect((await webhook(unknown)).status).toBe(200)
+    expect((await webhook(unknown)).status).toBe(200)
+    expect(calls).toBe(3)
   })
 
   it('fails closed when MAX is not configured', async () => {
