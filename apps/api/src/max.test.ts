@@ -85,3 +85,17 @@ describe('MAX delivery outcome', () => {
     })
   })
 })
+
+describe('MAX webhook subscription', () => {
+  it('registers private-message events with a secret on the HTTPS callback', async () => {
+    let body: Record<string, unknown> = {}
+    const client = new MaxClient(config, async (_input, init) => {
+      body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return response(200, { success: true })
+    })
+    await expect(client.configureWebhook()).resolves.toBeUndefined()
+    expect(body['url']).toBe('https://aera.example/v1/max/webhook')
+    expect(body['update_types']).toContain('message_created')
+    expect(body['secret']).toBe(config.webhookSecret)
+  })
+})
