@@ -176,7 +176,6 @@ function harness() {
       code,
       client_id: client.client_id,
       redirect_uri: REDIRECT,
-      resource: 'https://api.aera.test/v1/mcp',
       code_verifier: VERIFIER,
       resource: 'https://api.aera.test/v1/mcp',
     })
