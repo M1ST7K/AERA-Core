@@ -131,6 +131,17 @@ export type RestResource = {
   /** GET by default. POST is for list/search endpoints that take a JSON body; never for writes. */
   method?: 'GET' | 'POST'
   body?: JsonTemplate
+  /**
+   * `form`: the POST body is sent as `application/x-www-form-urlencoded` instead of JSON. The
+   * body template must then be flat (scalar values only).
+   */
+  bodyEncoding?: 'form'
+  /**
+   * Providers that answer failures with HTTP 200 and an error flag in the body: when the value at
+   * `path` is one of `values`, the number at `statusPath` is treated as the HTTP status (401 →
+   * credentials rejected, 403 → missing rights, 429 → rate limit, other → failed request).
+   */
+  errorEnvelope?: { path: string; values: string[]; statusPath: string }
   /** How `{{since}}`, `{{now}}` and `updatedSinceParam` are rendered (default ISO-8601 UTC). */
   dateFormat?: DateFormat
   /** Providers that cap the request window: the sync window never starts earlier than this. */
@@ -694,6 +705,33 @@ export function parseResource(
         ...(typeof header === 'string' ? { header: header.toLowerCase() } : {}),
       }
   }
+  const bodyEncoding = raw['bodyEncoding']
+  if (bodyEncoding !== undefined) {
+    const flat =
+      isRecord(body) &&
+      Object.values(body).every((v) => ['string', 'number', 'boolean'].includes(typeof v))
+    if (bodyEncoding !== 'form') errors[`${prefix}.bodyEncoding`] = 'UNSUPPORTED'
+    else if (method !== 'POST' || !flat) errors[`${prefix}.bodyEncoding`] = 'INVALID'
+  }
+  let errorEnvelope: RestResource['errorEnvelope']
+  if (raw['errorEnvelope'] !== undefined) {
+    const e = raw['errorEnvelope']
+    const flagPath = isRecord(e) ? str(e['path'], 256) : undefined
+    const statusPath = isRecord(e) ? str(e['statusPath'], 256) : undefined
+    const flagValues = isRecord(e) ? e['values'] : undefined
+    if (
+      !flagPath ||
+      !isValidPath(flagPath) ||
+      !statusPath ||
+      !isValidPath(statusPath) ||
+      !Array.isArray(flagValues) ||
+      flagValues.length === 0 ||
+      flagValues.length > 5 ||
+      !flagValues.every((v) => typeof v === 'string' && v.length > 0 && v.length <= 32)
+    )
+      errors[`${prefix}.errorEnvelope`] = 'INVALID'
+    else errorEnvelope = { path: flagPath, values: flagValues as string[], statusPath }
+  }
   const statusFormat = raw['statusFormat']
   if (statusFormat !== undefined && statusFormat !== 'pipeline_prefix')
     errors[`${prefix}.statusFormat`] = 'UNSUPPORTED'
@@ -756,6 +794,8 @@ export function parseResource(
     ...(since ? { updatedSinceParam: since } : {}),
     ...(method === 'POST' ? { method: 'POST' as const } : {}),
     ...(isRecord(body) ? { body: body as JsonTemplate } : {}),
+    ...(bodyEncoding === 'form' ? { bodyEncoding: 'form' as const } : {}),
+    ...(errorEnvelope ? { errorEnvelope } : {}),
     ...(dateFormat ? { dateFormat: dateFormat as DateFormat } : {}),
     ...(typeof lookback === 'number' ? { maxLookbackDays: lookback } : {}),
     ...(recordFilter ? { recordFilter } : {}),

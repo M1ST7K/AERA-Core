@@ -498,6 +498,224 @@ const yclients: ApiPreset = {
   }),
 }
 
+/** SQNS runs each account on one of its own hosts (crm2, crm3…); nothing outside sqns.ru. */
+const SQNS_HOST = /^(?:https?:\/\/)?[a-z0-9-]{1,63}(?:\.sqns\.ru)?\/?$/i
+
+const sqns: ApiPreset = {
+  id: 'sqns',
+  name: 'SQNS',
+  category: 'booking',
+  region: 'ru',
+  method: 'api',
+  account: ['server'],
+  docsUrl: 'https://crm3.sqns.ru/docs/swagger/',
+  reads: L(
+    'Клиенты (ФИО), визиты (сумма, статус посещения, клиент) и оплаты из кассы.',
+    'Clients (full name), visits (amount, attendance status, client) and cash-desk payments.',
+  ),
+  notes: L(
+    'API SQNS отдаёт оплаты не больше чем за 90 дней, поэтому история оплат начинается с этой даты.',
+    'The SQNS API returns at most 90 days of payments, so payment history starts there.',
+  ),
+  fields: [
+    text(
+      'server',
+      L('Сервер SQNS', 'SQNS server'),
+      L(
+        'Адрес, на котором вы входите в SQNS: crm3.sqns.ru или crm2.sqns.ru.',
+        'The address you sign in to SQNS at: crm3.sqns.ru or crm2.sqns.ru.',
+      ),
+      { default: 'crm3.sqns.ru', pattern: SQNS_HOST, placeholder: 'crm3.sqns.ru' },
+    ),
+    secret(
+      'email',
+      'username',
+      L('Email сотрудника', 'Staff e-mail'),
+      L(
+        'Email, с которым сотрудник с доступом к журналу и кассе входит в SQNS.',
+        'The e-mail a staff member with schedule and cash-desk access signs in to SQNS with.',
+      ),
+    ),
+    secret(
+      'password',
+      'password',
+      L('Пароль', 'Password'),
+      L(
+        'Пароль этого сотрудника. AERA сама получает по нему временный токен API и не хранит его в открытом виде.',
+        'That staff member’s password. AERA exchanges it for a short-lived API token and stores it encrypted.',
+      ),
+    ),
+    currencyField(),
+  ],
+  build: (v) => {
+    return {
+      baseUrl: `https://${hostOf(v['server'], 'sqns.ru')}/api/v2`,
+      auth: {
+        kind: 'token_exchange',
+        path: '/auth',
+        body: { email: '{{secret:username}}', password: '{{secret:password}}' },
+        fields: ['username', 'password'],
+        tokenPath: 'token',
+        headerName: 'Authorization',
+        template: 'Bearer {{access_token}}',
+        ttlSeconds: 3_000,
+      },
+      resources: [
+        {
+          key: 'clients',
+          entityType: 'customer',
+          path: '/client',
+          responseRoot: 'data',
+          pagination: { kind: 'page', pageParam: 'page', sizeParam: 'perPage', firstPage: 1 },
+          pageSize: 100,
+          idPath: 'id',
+        },
+        {
+          key: 'visits',
+          entityType: 'booking',
+          path: '/visit',
+          query: { dateFrom: '{{since}}', dateTill: '{{now}}' },
+          dateFormat: 'date',
+          responseRoot: 'data',
+          pagination: { kind: 'page', pageParam: 'page', sizeParam: 'perPage', firstPage: 1 },
+          pageSize: 100,
+          idPath: 'id',
+          createdAtPath: 'create_date',
+          updatedAtPath: 'update_date',
+          recordFilter: { path: 'deleted', values: ['false'] },
+        },
+        {
+          key: 'payments',
+          entityType: 'payment',
+          path: '/payments',
+          query: { dateFrom: '{{since}}', dateTo: '{{now}}' },
+          dateFormat: 'date',
+          maxLookbackDays: 90,
+          responseRoot: 'data',
+          pagination: { kind: 'page', pageParam: 'page', sizeParam: 'pageSize', firstPage: 1 },
+          pageSize: 100,
+          // Payments carry no id of their own: time, cash-desk item, method and amount identify one.
+          idPath: 'date',
+          idSuffixPaths: ['paymentTypeId', 'paymentMethod', 'amount'],
+          createdAtPath: 'date',
+        },
+      ],
+      fieldMaps: {
+        clients: { label: { path: 'name' } },
+        visits: {
+          amount: { path: 'totalCost', unit: 'major' },
+          currency: { fixed: v['currency']! },
+          status: { path: 'attendance' },
+          label: { path: 'clientData.name' },
+          relations: { customer: { path: 'clientId', target: 'clients' } },
+        },
+        payments: {
+          amount: { path: 'amount', unit: 'major' },
+          currency: { fixed: v['currency']! },
+          confirmed: { always: true },
+          relations: { customer: { path: 'clientId', target: 'clients' } },
+        },
+      },
+      statusMaps: {
+        // attendance: -1 cancelled, 0 not confirmed, 1 the client came, 2 confirmed.
+        booking: { '0': 'created', '2': 'committed', '1': 'completed', '-1': 'cancelled' },
+      },
+    }
+  },
+}
+
+const RENOVATIO_CLOUD = 'https://app.rnova.org'
+
+const renovatio: ApiPreset = {
+  id: 'renovatio',
+  name: 'Renovatio',
+  category: 'booking',
+  region: 'ru',
+  method: 'api',
+  docsUrl: 'https://rnova.ru/',
+  reads: L(
+    'Записи пациентов: ФИО, дата, врач, статус и стоимость визита.',
+    'Patient appointments: full name, time, doctor, status and visit value.',
+  ),
+  notes: L(
+    'Стоимость визита — сумма услуг по записи, а не оплата. Статусы, кроме «upcoming», сопоставьте с исходами в настройках маппинга.',
+    'The visit value is the sum of its services, not a payment. Map statuses other than "upcoming" to outcomes in the mapping settings.',
+  ),
+  fields: [
+    secret(
+      'apiKey',
+      'apiKey',
+      L('API-ключ', 'API key'),
+      L(
+        'МИС Renovatio → Настройки → Интеграции → API: ключ, которому открыт метод getAppointments.',
+        'Renovatio → Settings → Integrations → API: a key that may call getAppointments.',
+      ),
+    ),
+    text(
+      'baseUrl',
+      L('Адрес МИС', 'MIS address'),
+      L(
+        'Оставьте app.rnova.org для облачной версии; для своей установки — её адрес.',
+        'Keep app.rnova.org for the cloud version; for a self-hosted install, its address.',
+      ),
+      { default: RENOVATIO_CLOUD, pattern: BASE_URL, placeholder: RENOVATIO_CLOUD },
+    ),
+    text(
+      'clinicId',
+      L('ID филиала', 'Clinic ID'),
+      L(
+        'Необязательно: только записи одного филиала. Пусто — все филиалы.',
+        'Optional: only one clinic’s appointments. Empty reads every clinic.',
+      ),
+      { optional: true, pattern: DIGITS },
+    ),
+    currencyField(),
+    timezoneField(),
+  ],
+  build: (v) => ({
+    baseUrl: `${trimUrl(v['baseUrl'] || RENOVATIO_CLOUD).replace(/\/api\/public$/, '')}/api/public`,
+    auth: { kind: 'body_template', fields: ['apiKey'] },
+    timezone: v['timezone']!,
+    resources: [
+      {
+        key: 'appointments',
+        entityType: 'booking',
+        path: '/getAppointments',
+        method: 'POST',
+        bodyEncoding: 'form',
+        body: {
+          api_key: '{{secret:apiKey}}',
+          date_updated_from: '{{since}}',
+          date_updated_to: '{{now}}',
+          ...(v['clinicId'] ? { clinic_id: v['clinicId'] } : {}),
+        },
+        // The API has no paging: one day of changes per request keeps every answer small.
+        window: 'daily',
+        maxLookbackDays: 365,
+        dateFormat: 'dmy_dot',
+        fixedPageSize: 5_000,
+        errorEnvelope: { path: 'error', values: ['1'], statusPath: 'data.code' },
+        responseRoot: 'data',
+        pagination: { kind: 'none' },
+        pageSize: 200,
+        idPath: 'id',
+        createdAtPath: 'date_created',
+        updatedAtPath: 'date_updated',
+        timestampFormat: 'dmy',
+      },
+    ],
+    fieldMaps: {
+      appointments: {
+        amount: { path: 'sum_value', unit: 'major' },
+        currency: { fixed: v['currency']! },
+        status: { path: 'status' },
+        label: { path: 'patient_name' },
+      },
+    },
+    statusMaps: { booking: { upcoming: 'committed' } },
+  }),
+}
+
 const salesap: ApiPreset = {
   id: 'salesap',
   name: 'SalesapCRM (S2)',
@@ -1874,6 +2092,8 @@ export const RU_PRESETS: Preset[] = [
   onec,
   moysklad,
   yclients,
+  sqns,
+  renovatio,
   salesap,
   moyklass,
   planfix,

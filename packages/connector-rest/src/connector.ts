@@ -460,17 +460,27 @@ export function createRestClient(options: RestConnectorOptions) {
     }
     if (auth.kind === 'query_param')
       url.searchParams.set(auth.paramName, credentials['apiKey'] ?? '')
-    const body =
+    const renderedBody =
       resource.method === 'POST'
-        ? JSON.stringify(
-            renderTemplate(resource.body ?? {}, {
-              ...paging,
-              ...(window.since ? { since: rendered.since } : {}),
-              now: rendered.now,
-              ...(auth.kind === 'body_template' ? secretValues(credentials) : {}),
-            }),
-          )
+        ? renderTemplate(resource.body ?? {}, {
+            ...paging,
+            ...(window.since ? { since: rendered.since } : {}),
+            now: rendered.now,
+            ...(auth.kind === 'body_template' ? secretValues(credentials) : {}),
+          })
         : undefined
+    const form = resource.bodyEncoding === 'form'
+    const body =
+      renderedBody === undefined
+        ? undefined
+        : form
+          ? new URLSearchParams(
+              Object.entries(renderedBody as Record<string, unknown>).map(([k, v]) => [
+                k,
+                v === null || v === undefined ? '' : String(v),
+              ]),
+            ).toString()
+          : JSON.stringify(renderedBody)
     let oauthToken: string | undefined
     const attempt = async (refresh: boolean) => {
       let target = url
@@ -493,7 +503,13 @@ export function createRestClient(options: RestConnectorOptions) {
         auth.kind === 'oauth2' ? (options.oauthClients?.[auth.client]?.headers ?? {}) : {}
       return call({
         url: target,
-        ...(resource.method === 'POST' ? { method: 'POST' as const, body: body ?? '{}' } : {}),
+        ...(resource.method === 'POST'
+          ? {
+              method: 'POST' as const,
+              body: body ?? (form ? '' : '{}'),
+              ...(form ? { contentType: 'form' as const } : {}),
+            }
+          : {}),
         ...(resource.responseFormat === 'tsv' ? { responseType: 'text' as const } : {}),
         headers: { ...headersFor(credentials, token), ...clientHeaders },
         timeoutMs: resource.timeoutMs,
@@ -507,6 +523,17 @@ export function createRestClient(options: RestConnectorOptions) {
     )
       response = await attempt(true)
     if (response.status < 200 || response.status >= 300) throw httpStatusError(response)
+    const envelope = resource.errorEnvelope
+    if (envelope) {
+      const flag = scalarString(readPath(response.body, envelope.path))
+      if (flag !== undefined && envelope.values.includes(flag)) {
+        const status = Number(scalarString(readPath(response.body, envelope.statusPath)))
+        throw httpStatusError({
+          ...response,
+          status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 400,
+        })
+      }
+    }
     if (resource.retryOn?.statuses.includes(response.status)) {
       // The provider is still building the report: not data, ask again after the hinted delay.
       const hint = Number(response.headers[resource.retryOn.header ?? 'retry-after'])

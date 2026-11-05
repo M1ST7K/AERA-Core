@@ -107,7 +107,11 @@ function emulator(config: RestConfig, fixture: Fixture) {
   const seen: Seen[] = []
   const base = new URL(config.baseUrl).pathname.replace(/\/$/, '')
   const transport = async (request: SafeRequest): Promise<JsonResponse> => {
-    const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : undefined
+    const body = request.body
+      ? request.contentType === 'form'
+        ? Object.fromEntries(new URLSearchParams(request.body))
+        : (JSON.parse(request.body) as Record<string, unknown>)
+      : undefined
     const req: Seen = {
       method: request.method ?? 'GET',
       url: request.url,
@@ -158,7 +162,7 @@ function emulator(config: RestConfig, fixture: Fixture) {
       // Per-day totals APIs: the fixture marks each record with the day it belongs to.
       const day = resource.updatedSinceParam
         ? req.url.searchParams.get(resource.updatedSinceParam)
-        : null
+        : (placeholderValue(resource.body, req.body, 'since') as string | undefined)
       records = records
         .filter((r) => (r as { __day?: string }).__day === day)
         .map((r) => {
