@@ -1,3 +1,4 @@
+import { registerStaleDealRoutes } from './stale-deals'
 import { randomUUID } from 'node:crypto'
 import {
   AuthService,
@@ -312,6 +313,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
+  registerStaleDealRoutes(app, { auth, store, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
   registerServiceDeskRoutes(app, {
     auth,
@@ -649,6 +651,7 @@ export async function bootstrapProductionApi(
   registerPlatformRoutes(app, { auth, store, profiles, now })
   registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
+  registerStaleDealRoutes(app, { auth, store, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
   const cloudRu = cloudRuFoundationModelsConfigFromEnv(process.env)
   const classifyTopic =

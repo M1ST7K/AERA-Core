@@ -234,6 +234,16 @@ export const analyticsViews = pgTable(
 )
 
 /** Saved chart specs («Сохранить в дашборд»): immutable live queries, no PII. */
+/** AI Revenue R04: one stale-deal policy per workspace (thresholds and key fields, no PII). */
+export const staleDealPolicies = pgTable('stale_deal_policies', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  policy: jsonb('policy').notNull(),
+  updatedBy: text('updated_by').notNull(),
+  updatedAt: tstz('updated_at').notNull(),
+})
+
 export const savedCharts = pgTable(
   'saved_charts',
   {
@@ -1759,6 +1769,7 @@ export const TENANT_TABLES = [
   analyticsViews,
   analyticsAnnotations,
   savedCharts,
+  staleDealPolicies,
   connections,
   connectorCredentials,
   mappingProfiles,

@@ -505,6 +505,13 @@
       "when": 1793886000000,
       "tag": "0071_saved_charts",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1793890000000,
+      "tag": "0072_stale_deal_policies",
+      "breakpoints": true
     }
   ]
 }
