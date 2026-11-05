@@ -544,12 +544,12 @@ const sqns: ApiPreset = {
   account: ['server'],
   docsUrl: 'https://crm3.sqns.ru/docs/swagger/',
   reads: L(
-    'Клиенты (ФИО), визиты (сумма, статус посещения, клиент) и оплаты из кассы.',
-    'Clients (full name), visits (amount, attendance status, client) and cash-desk payments.',
+    'Визиты и записи SQNS: доступ к API требует отдельного подтверждения со стороны SQNS.',
+    'SQNS visits and appointments: API access requires separate confirmation from SQNS.',
   ),
   notes: L(
-    'API SQNS отдаёт оплаты не больше чем за 90 дней, поэтому история оплат начинается с этой даты.',
-    'The SQNS API returns at most 90 days of payments, so payment history starts there.',
+    'Подключение SQNS через AERA пока заблокировано: официальный контракт авторизации и API не подтверждён. Обычный пароль от кабинета не заменяет CRM API-доступ. Для подключения запросите доступ и документацию для внешнего сервиса у support@sqns.ru. Не вводите пароль повторно.',
+    'AERA SQNS connection is blocked until the official authentication/API contract is verified. Your regular login password is not proof of CRM API access. Request external integration access and documentation from support@sqns.ru; do not re-enter your password.',
   ),
   fields: [
     text(
@@ -575,8 +575,8 @@ const sqns: ApiPreset = {
       'password',
       L('Пароль', 'Password'),
       L(
-        'Пароль этого сотрудника. AERA сама получает по нему временный токен API и не хранит его в открытом виде.',
-        'That staff member’s password. AERA exchanges it for a short-lived API token and stores it encrypted.',
+        'Не вводите пароль от SQNS до подтверждения официального API-способа авторизации. Эта форма временно недоступна для подключения.',
+        'Do not provide your SQNS account password until the official API authentication method is verified. This form is not currently enabled for connection.',
       ),
     ),
     currencyField(),
@@ -635,18 +635,16 @@ const sqns: ApiPreset = {
         },
       ],
       fieldMaps: {
-        clients: { label: { path: 'name' } },
+        clients: {},
         visits: {
           amount: { path: 'totalCost', unit: 'major' },
           currency: { fixed: v['currency']! },
           status: { path: 'attendance' },
-          label: { path: 'clientData.name' },
           relations: { customer: { path: 'clientId', target: 'clients' } },
         },
         payments: {
           amount: { path: 'amount', unit: 'major' },
           currency: { fixed: v['currency']! },
-          confirmed: { always: true },
           relations: { customer: { path: 'clientId', target: 'clients' } },
         },
       },

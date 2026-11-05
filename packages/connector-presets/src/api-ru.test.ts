@@ -4,7 +4,7 @@ import { mappedState } from '@aera/domain'
 import { compileOAuthPreset, compilePreset } from './compile'
 import { RU_PRESETS } from './ru'
 import { describePresetFixtures, HISTORY_FROM, NOW, type Fixture } from './testing'
-import { presetById } from './index'
+import { presetById, publicPreset } from './index'
 
 const d = (s: string) => `2026-09-${s}`
 
@@ -544,7 +544,6 @@ const RU_FIXTURES: Record<string, Fixture> = {
         id: '1788955200:7:card:3500',
         type: 'payment',
         amountMinor: 350_000,
-        confirmed: true,
         direction: 'incoming',
         customer: '55',
       },
@@ -1365,4 +1364,19 @@ it('MoySklad: a custom order state resolves through its stateType', async () => 
   const item = extractRecord(order, resource, compiled.fieldMaps['orders']!, '+03:00')
   expect(item.payload['status']).toBe('Собран ОПЛАЧЕН')
   expect(item.payload['status_class']).toBe('Regular')
+})
+
+it('SQNS app3 host produces only privacy-minimized, unverified read projections', () => {
+  const preset = presetById('sqns')!
+  const compiled = compilePreset(preset, {
+    server: 'app3.sqns.ru',
+    email: 'operator@example.test',
+    password: 'fixture-only',
+    currency: 'RUB',
+  })
+  expect(compiled.config.baseUrl).toBe('https://app3.sqns.ru/api/v2')
+  expect(compiled.fieldMaps['clients']).not.toHaveProperty('label')
+  expect(compiled.fieldMaps['visits']).not.toHaveProperty('label')
+  expect(compiled.fieldMaps['payments']).not.toHaveProperty('confirmed')
+  expect(publicPreset(preset, 'ru').notes).toContain('support@sqns.ru')
 })

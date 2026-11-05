@@ -192,6 +192,20 @@ describe('api: connector presets', () => {
     expect(rejected.text).not.toContain('wrong-token')
   })
 
+  it('rejects unverified SQNS password flow before forwarding any credentials', async () => {
+    const before = requests.length
+    const secret = 'not-a-provider-api-key-2093'
+    const response = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/sqns`,
+      { values: { server: 'app3.sqns.ru', email: 'operator@example.test', password: secret, currency: 'RUB' } },
+    )
+    expect(response.status).toBe(503)
+    expect(response.body.error.code).toBe('SOURCE_PROVIDER_UNAVAILABLE')
+    expect(response.text).not.toContain(secret)
+    expect(requests).toHaveLength(before)
+  })
+
   it('creates a REST connection from an api preset, probes it and syncs canonical records', async () => {
     const res = await call<ActivatedPresetSourceDto>(
       'POST',

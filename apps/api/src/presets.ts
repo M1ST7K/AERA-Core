@@ -243,6 +243,11 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const preset = presetById(c.req.param('presetId'))
     if (!preset) throw new HttpError(404, 'PRESET_NOT_FOUND', 'errors.presetNotFound')
+    // The SQNS password-token flow lacks a verified vendor authentication contract.
+    // Do not ask users to retry valid credentials or forward them to an assumed endpoint.
+    // An authorized CRM API contract must be verified before re-enabling this preset.
+    if (preset.id === 'sqns')
+      throw new HttpError(503, 'SOURCE_PROVIDER_UNAVAILABLE', 'errors.source.PROVIDER_UNAVAILABLE')
     const body = await jsonObject(c)
     const displayName = displayNameOf(body, preset)
     const actorId = c.get('userId')
