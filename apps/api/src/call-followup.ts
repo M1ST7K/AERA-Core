@@ -24,6 +24,12 @@ import type { Hono } from 'hono'
 import { bearer, HttpError, type Env } from './http'
 import type { ExtraAlert } from './telegram-notifications'
 import { escapeHtml, windowFor, type Lang } from './telegram-text'
+import {
+  recordStaleDealReceipt,
+  staleDealAlertKey,
+  staleDealAlertText,
+  staleDealDelivery,
+} from './stale-deal-alerts'
 
 const HOUR = 3_600_000
 const MAX_NATIVE_PAGES = 50
@@ -616,6 +622,7 @@ export function startMaxCallFollowupScheduler(
           const known = new Set(account.lastAlertFingerprint?.split('|').filter(Boolean) ?? [])
           const freshKeys = new Set(current.filter((key) => !known.has(key)))
           const freshItems = items.filter((item) => freshKeys.has(callAlertKey(item.phoneKey)))
+          let callsDelivered = true
           if (freshItems.length > 0) {
             const loss = await loadCallLoss(repo, items, at).catch(() => null)
             const result = await options.send(
@@ -629,14 +636,45 @@ export function startMaxCallFollowupScheduler(
                 loss ? { ...loss, ...lossFor(loss, freshItems) } : null,
               ),
             )
-            if (result.kind !== 'accepted') continue
+            callsDelivered = result.kind === 'accepted'
           }
-          const otherKeys = [...known].filter((key) => !key.startsWith('call:'))
+          // Stale deals (R04) share this sweep so both write one fingerprint without racing.
+          const stale = await staleDealDelivery({
+            repo,
+            workspace,
+            userId: account.userId,
+            role: membership.role,
+            at,
+          })
+          const knownStale = [...known].filter((key) => key.startsWith('stale:'))
+          const freshStale = stale.deals.filter((deal) => !known.has(staleDealAlertKey(deal)))
+          let staleKeys = stale.keys.filter((key) => known.has(key))
+          if (freshStale.length > 0 && !stale.hold) {
+            const result = await options.send(
+              account.chatId,
+              staleDealAlertText(workspace.name, freshStale, account.language, false),
+            )
+            if (result.kind === 'accepted') {
+              staleKeys = stale.keys
+              await recordStaleDealReceipt(repo, {
+                userId: account.userId,
+                channel: 'max',
+                count: freshStale.length,
+                at,
+              }).catch(() => undefined)
+            } else staleKeys = knownStale
+          }
+          const otherKeys = [...known].filter(
+            (key) => !key.startsWith('call:') && !key.startsWith('stale:'),
+          )
+          const callKeys = callsDelivered
+            ? current
+            : [...known].filter((key) => key.startsWith('call:'))
           await options.maxStore.updateDeliveryState(
             account.maxUserId,
             {
               lastAlertFingerprint:
-                [...new Set([...otherKeys, ...current])].sort().join('|') || null,
+                [...new Set([...otherKeys, ...callKeys, ...staleKeys])].sort().join('|') || null,
             },
             at.toISOString(),
           )
