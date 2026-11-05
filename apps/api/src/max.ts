@@ -14,6 +14,8 @@ import type { ApiApp } from './app'
 import { bearer, HttpError } from './http'
 import type { MaxRuntimeConfig } from './max-config'
 import { answerWorkspaceQuestion } from './ask-aera'
+import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
+import { composeSummary, windowFor } from './telegram-text'
 
 const MAX_API = 'https://platform-api2.max.ru'
 const LINK_TTL_MS = 15 * 60_000
@@ -214,8 +216,28 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
       await reply(chatId, locale === 'en' ? 'MAX is linked to your AERA account.' : 'MAX привязан к вашему аккаунту AERA.')
       return
     }
+    if (text === '/summary') {
+      if (deps.isFrozen && (await deps.isFrozen(activeAccount.workspaceId))) {
+        await reply(chatId, locale === 'en' ? 'Open AERA to renew access.' : 'Откройте AERA, чтобы восстановить доступ.')
+        return
+      }
+      const at = now()
+      const window = windowFor(at, 7, workspace.entitlements.historyDays)
+      const analysis = await analyzeWorkspace(repo, {
+        period: window.period,
+        comparison: window.comparison,
+        now: at,
+      })
+      const kpis = await resolveUserKpis(repo, activeAccount.userId, analysis)
+      await reply(chatId, composeSummary(analysis, window.days, activeAccount.language, kpis.keys)
+        .replace(/<[^>]*>/g, '')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&'))
+      return
+    }
     const query = text === '/sources' ? (locale === 'en' ? 'sources' : 'источники')
-      : text === '/changes' || text === '/summary' ? (locale === 'en' ? 'what changed this week' : 'что изменилось за неделю')
+      : text === '/changes' ? (locale === 'en' ? 'what changed this week' : 'что изменилось за неделю')
       : text.startsWith('/') ? '' : text.slice(0, 500)
     if (!query) {
       await reply(chatId, help)
