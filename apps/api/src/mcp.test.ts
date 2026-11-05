@@ -99,7 +99,7 @@ describe('read-only MCP', () => {
     expect(response.status).toBe(200)
     const body = (await response.json()) as Json
     expect(body.result.resultType).toBe('complete')
-    expect(body.result.supportedVersions).toEqual(['2026-07-28'])
+    expect(body.result.supportedVersions).toEqual(['2026-07-28', '2025-11-25', '2025-06-18'])
     expect(body.result.capabilities).toEqual({ tools: {} })
   })
 
