@@ -18,7 +18,7 @@ Protocol:
 MCP-Protocol-Version: 2026-07-28
 ```
 
-AERA follows the stateless MCP 2026-07-28 transport. That revision removed the `initialize` / `initialized` session handshake and `Mcp-Session-Id`. Each request carries its protocol version and routing headers. A client may call `server/discover`, then `tools/list` and `tools/call`; discovery is optional in the protocol.
+AERA follows the stateless MCP 2026-07-28 transport. That revision removed the `initialize` / `initialized` session handshake and `Mcp-Session-Id`. Each request carries the version in the header and in `params._meta` alongside required client capabilities, plus routing headers. A client may call `server/discover`, then `tools/list` and `tools/call`; discovery is optional in the protocol.
 
 The server requires:
 
@@ -88,6 +88,12 @@ Official Claude instructions (current as of the verification date):
 
 - https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp
 - https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities
+
+### Current Claude OAuth UI selection (directory verification)
+
+Claude's custom connector setup now offers **Use Claude’s published identity (Recommended)**, **Register automatically**, and **Use your own OAuth client**. The AERA server in this review branch advertises DCR but **does not implement Client ID Metadata Documents (CIMD)**. Select **Register automatically** for OAuth and inspect the generated client ID and callback through the authorized test flow. Do not select the Claude published-identity mode until AERA implements and verifies CIMD. This instruction applies to an end-user custom connector and the Anthropic remote-connector review handoff; no provider credentials belong in GitHub.
+
+This client-choice note supersedes the older generic instruction to leave client ID/secret empty. The private fixed-bearer alternative is a different, non-public authentication mode.
 
 ## Connect ChatGPT
 
@@ -177,7 +183,7 @@ curl -sS https://api.aera-platform.ru/v1/mcp \
   -H 'Content-Type: application/json' \
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: server/discover' \
-  --data '{"jsonrpc":"2.0","id":1,"method":"server/discover"}'
+  --data '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
 Scoped tool list:
@@ -188,7 +194,7 @@ curl -sS https://api.aera-platform.ru/v1/mcp \
   -H 'Content-Type: application/json' \
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: tools/list' \
-  --data '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+  --data '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
 The returned tools must be a subset of the key's scopes. No write/mutation tool is valid for AERA MCP.
@@ -207,3 +213,13 @@ The returned tools must be a subset of the key's scopes. No write/mutation tool 
   policy and agreements.
 - Audit records contain key/tool/scope/outcome and PII-level metadata; they do not copy prompts,
   secrets or returned business payloads.
+
+MCP 2026-07-28 errors follow the spec: an unsupported version is `-32022` with `data.supported` and `data.requested`. The Core rejects missing version/capabilities or unsupported revisions rather than silently accepting a legacy-header-only request. Existing private clients need to include `params._meta` before this version is deployed. Published OAuth tools advertise per-tool `securitySchemes` with the exact read scope.
+
+## OAuth resource audience invariant
+
+The remote MCP authorization flow **requires** the canonical protected resource URI `https://api.aera-platform.ru/v1/mcp` in both the authorization request and the authorization-code token exchange, as expected by the current MCP OAuth contract. Missing or foreign resource identifiers fail with `invalid_target`. The issued grant is always bound to the exact MCP resource; refresh tokens retain that grant audience. An already-approved external client that omits `resource` must update its OAuth handshake before rolling out this Core release.
+
+## Legacy Claude/ChatGPT MCP clients
+
+Clients using MCP 2025-11-25 or 2025-06-18 can initialize with `initialize` on the same authenticated `/v1/mcp` endpoint (no modern method routing headers). On these versions tool result envelopes are standard legacy JSON-RPC rather than the MCP 2026 `resultType: complete` envelope. Tool authorization, workspace selection, audit, rate limits and the read-only/no-PII defaults remain unchanged. If neither protocol-version header nor body protocol metadata is present, the server accepts only legacy requests; explicitly modern metadata without a version header is rejected to avoid downgrade. Public OAuth authorization and token exchange still require the exact MCP resource URL.

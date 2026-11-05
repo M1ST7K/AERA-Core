@@ -30,6 +30,8 @@ export type McpOAuthConfig = {
   issuer: string
   /** Website page that shows the consent screen, e.g. https://aera-platform.ru/connect-ai. */
   consentUrl: string
+  /** Optional exact OpenAI portal domain-ownership token, only from deployment environment. */
+  openAiChallengeToken?: string
 }
 
 export const MCP_RESOURCE_PATH = '/v1/mcp'
@@ -261,7 +263,7 @@ export class McpOAuthService {
       return fail('unsupported_response_type', 'response_type must be code')
     if (query['code_challenge_method'] !== 'S256' || !CHALLENGE.test(query['code_challenge'] ?? ''))
       return fail('invalid_request', 'PKCE with code_challenge_method=S256 is required')
-    if (query['resource'] !== undefined && !sameResource(this.config, query['resource']))
+    if (!sameResource(this.config, query['resource']))
       return fail('invalid_target', `resource must be ${mcpResourceUrl(this.config)}`)
     let requestedScopes: WorkspaceApiKeyScope[]
     try {
@@ -277,7 +279,7 @@ export class McpOAuthService {
       state,
       codeChallenge: query['code_challenge']!,
       requestedScopes,
-      resource: query['resource'] !== undefined ? mcpResourceUrl(this.config) : null,
+      resource: mcpResourceUrl(this.config),
       createdAt: at.toISOString(),
       expiresAt: later(at, REQUEST_TTL_MS),
       decision: null,
@@ -431,7 +433,7 @@ export class McpOAuthService {
       throw new OAuthError('invalid_grant', 'redirect_uri does not match')
     if (!verifierMatches(request.codeChallenge, form['code_verifier']))
       throw new OAuthError('invalid_grant', 'PKCE verification failed')
-    if (form['resource'] !== undefined && !sameResource(this.config, form['resource']))
+    if (!sameResource(this.config, form['resource']))
       throw new OAuthError('invalid_target', `resource must be ${mcpResourceUrl(this.config)}`)
     if (!(await this.canConnect(request.userId, request.workspaceId)))
       throw new OAuthError(
@@ -448,8 +450,7 @@ export class McpOAuthService {
       workspaceId: request.workspaceId,
       userId: request.userId,
       scopes: request.scopes,
-      resource:
-        request.resource ?? (form['resource'] !== undefined ? mcpResourceUrl(this.config) : null),
+      resource: mcpResourceUrl(this.config),
       accessDigest: digestApiKeySecret(access),
       accessExpiresAt: later(at, ACCESS_TTL_SECONDS * 1000),
       refreshDigest: digestApiKeySecret(refresh),
@@ -765,6 +766,16 @@ export function mcpOAuthWellKnown(config: McpOAuthConfig): (request: Request) =>
   return (request) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return null
     const path = new URL(request.url).pathname
+    // Domain ownership is verified with a portal-issued token, never a committed placeholder.
+    if (path === '/.well-known/openai-apps-challenge' && config.openAiChallengeToken)
+      return new Response(request.method === 'HEAD' ? null : config.openAiChallengeToken, {
+        status: 200,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        },
+      })
     if (
       path === '/.well-known/oauth-protected-resource' ||
       path === `/.well-known/oauth-protected-resource${MCP_RESOURCE_PATH}`
@@ -811,5 +822,21 @@ export function loadMcpOAuthConfig(
   const consent = parse('AERA_MCP_OAUTH_CONSENT_URL', consentRaw)
   if (consent.search || consent.hash)
     throw new ConfigError('AERA_MCP_OAUTH_CONSENT_URL must not carry a query or fragment')
-  return { issuer: issuer.origin, consentUrl: consent.toString() }
+  const challengeToken = env['AERA_OPENAI_DOMAIN_CHALLENGE_TOKEN'] || undefined
+  if (
+    challengeToken &&
+    (challengeToken.length > 1024 ||
+      [...challengeToken].some((character) => {
+        const code = character.charCodeAt(0)
+        return code < 33 || code > 126
+      }))
+  )
+    throw new ConfigError(
+      'AERA_OPENAI_DOMAIN_CHALLENGE_TOKEN must be printable ASCII with no spaces or line breaks',
+    )
+  return {
+    issuer: issuer.origin,
+    consentUrl: consent.toString(),
+    ...(challengeToken ? { openAiChallengeToken: challengeToken } : {}),
+  }
 }

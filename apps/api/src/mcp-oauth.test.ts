@@ -147,7 +147,17 @@ function harness() {
         'mcp-protocol-version': '2026-07-28',
         'mcp-method': method,
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params: {
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      }),
     })
 
   /** Registers, asks and approves as owner; returns the not yet exchanged code. */
@@ -198,6 +208,18 @@ function harness() {
 }
 
 describe('sign-in through AERA for MCP clients', () => {
+  it('serves only a configured exact OpenAI portal domain token as plain text', async () => {
+    const url = 'https://api.aera.test/.well-known/openai-apps-challenge'
+    expect(mcpOAuthWellKnown(config)(new Request(url))).toBeNull()
+    const wellKnown = mcpOAuthWellKnown({ ...config, openAiChallengeToken: 'portal-issued_exact-token' })
+    const response = wellKnown(new Request(url))
+    expect(response?.status).toBe(200)
+    expect(response?.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+    expect(response?.headers.get('cache-control')).toBe('no-store')
+    expect(await response?.text()).toBe('portal-issued_exact-token')
+    expect(await wellKnown(new Request(url, { method: 'HEAD' }))?.text()).toBe('')
+  })
+
   it('publishes protected-resource and authorization-server metadata at the origin root', async () => {
     const h = harness()
     const resource = (await (
@@ -289,6 +311,7 @@ describe('sign-in through AERA for MCP clients', () => {
       code,
       client_id: client.client_id,
       redirect_uri: REDIRECT,
+      resource: 'https://api.aera.test/v1/mcp',
       code_verifier: 'x'.repeat(50),
     })
     expect(wrongVerifier.status).toBe(400)
@@ -299,6 +322,7 @@ describe('sign-in through AERA for MCP clients', () => {
       code,
       client_id: client.client_id,
       redirect_uri: REDIRECT,
+      resource: 'https://api.aera.test/v1/mcp',
       code_verifier: VERIFIER,
     })
     expect(issued.status).toBe(200)
@@ -317,10 +341,30 @@ describe('sign-in through AERA for MCP clients', () => {
       code,
       client_id: client.client_id,
       redirect_uri: REDIRECT,
+      resource: 'https://api.aera.test/v1/mcp',
       code_verifier: VERIFIER,
     })
     expect(((await replay.json()) as Json).error).toBe('invalid_grant')
     expect((await h.mcp(tokens.access_token)).status).toBe(401)
+  })
+
+  it('requires the protected resource identifier during authorization and code exchange', async () => {
+    const h = harness()
+    const registered = (await (await h.register()).json()) as Json
+    const rejected = await h.authorize(registered.client_id, { resource: '' })
+    expect(new URL(rejected.headers.get('location')!).searchParams.get('error')).toBe('invalid_target')
+
+    const { client, code } = await h.approve()
+    const missingResource = await h.token({
+      grant_type: 'authorization_code',
+      code,
+      client_id: client.client_id,
+      redirect_uri: REDIRECT,
+      code_verifier: VERIFIER,
+    })
+    expect(((await missingResource.json()) as Json).error).toBe('invalid_target')
+    const valid = await h.exchange(client, code)
+    expect(valid.status).toBe(200)
   })
 
   it('rotates refresh tokens and cuts the connection when an old one comes back', async () => {
