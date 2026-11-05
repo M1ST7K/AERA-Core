@@ -52,10 +52,21 @@ function presetErrorFields(error: unknown): never {
     throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', error.errors)
   if (isConnectorError(error))
     throw new HttpError(502, `SOURCE_${error.code}`, `errors.source.${error.code}`)
-  if (error instanceof DraftError)
+  if (error instanceof DraftError) {
+    // The live probe failed: the system refused a resource (bad key, missing rights, outage).
+    // That is about the key, not about a form field, so it is reported as a source error.
+    const probe = Object.entries(error.errors).find(([key]) => PROBE_FAILURE.test(key))
+    if (probe && Object.keys(error.errors).length === 1)
+      throw new HttpError(502, `SOURCE_${probe[1]}`, `errors.source.${probe[1]}`, {
+        resource: probe[0].slice('resources.'.length),
+      })
     throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', error.errors)
+  }
   throw error
 }
+
+/** `resources.<key>` (no index): the probe of that resource failed with a connector error code. */
+const PROBE_FAILURE = /^resources\.[a-z][a-z0-9_]*$/
 
 function displayNameOf(body: Record<string, unknown>, preset: Preset): string {
   const requested = typeof body['displayName'] === 'string' ? body['displayName'].trim() : ''
