@@ -68,6 +68,7 @@ const toolDefinitions = [
   {
     name: 'get_metrics',
     securitySchemes: [{ type: 'oauth2', scopes: ['metrics.read'] }],
+    _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['metrics.read'] }] },
     title: 'AERA metrics',
     description:
       'Read canonical AERA metrics with trust, freshness, provenance and comparison values.',
@@ -88,6 +89,7 @@ const toolDefinitions = [
   {
     name: 'get_funnel',
     securitySchemes: [{ type: 'oauth2', scopes: ['funnel.read'] }],
+    _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['funnel.read'] }] },
     title: 'AERA CRM funnel',
     description: 'Read the observed provider-native CRM stage funnel with explicit limitations.',
     inputSchema: { type: 'object', additionalProperties: false, properties: {} },
@@ -96,6 +98,7 @@ const toolDefinitions = [
   {
     name: 'get_signals',
     securitySchemes: [{ type: 'oauth2', scopes: ['signals.read'] }],
+    _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['signals.read'] }] },
     title: 'AERA signals',
     description:
       'Read explainable Core insights plus CRM stage-drop signals; no raw customer records.',
@@ -109,6 +112,7 @@ const toolDefinitions = [
   {
     name: 'ask_aera',
     securitySchemes: [{ type: 'oauth2', scopes: ['ask.read'] }],
+    _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['ask.read'] }] },
     title: 'Ask AERA',
     description:
       'Ask a bounded read-only question over canonical AERA facts. It cannot mutate business data.',
