@@ -16,10 +16,9 @@ export type ApiKeyRouteDeps = {
   now?: () => Date
 }
 
-export function registerApiKeyRoutes(app: Hono<Env>, deps: ApiKeyRouteDeps): void {
-  const now = deps.now ?? (() => new Date())
-
-  const manage = async (c: Context<Env>) => {
+/** Owner or admin of an active workspace: who may hand out machine credentials. */
+export function workspaceManager(deps: Pick<ApiKeyRouteDeps, 'auth' | 'store'>) {
+  return async (c: Context<Env>) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
     const workspaceId = c.req.param('workspaceId')
     const membership = (await deps.store.listMemberships(userId)).find(
@@ -35,6 +34,11 @@ export function registerApiKeyRoutes(app: Hono<Env>, deps: ApiKeyRouteDeps): voi
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     return { workspaceId, actorId: userId, repo }
   }
+}
+
+export function registerApiKeyRoutes(app: Hono<Env>, deps: ApiKeyRouteDeps): void {
+  const now = deps.now ?? (() => new Date())
+  const manage = workspaceManager(deps)
 
   app.get('/workspaces/:workspaceId/api-keys', async (c) => {
     const { workspaceId } = await manage(c)

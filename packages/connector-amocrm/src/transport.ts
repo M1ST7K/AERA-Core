@@ -15,8 +15,11 @@ export const REQUEST_TIMEOUT_MS = 20_000
 export type AmoRequest = {
   url: string
   headers: Readonly<Record<string, string>>
-  /** GET by default; POST (JSON body) is used only for the OAuth token endpoint. */
-  method?: 'POST'
+  /**
+   * GET by default. POST (JSON body) is used for the OAuth token endpoint and, on an explicit
+   * user action, the Amma agents API; DELETE only for removing an agent AERA created.
+   */
+  method?: 'POST' | 'DELETE'
   body?: string
 }
 export type AmoResponse = {
@@ -33,9 +36,10 @@ export const fetchTransport: AmoTransport = async (request) => {
   try {
     response = await fetch(request.url, {
       method: request.method ?? 'GET',
-      headers: request.method
-        ? { ...request.headers, 'Content-Type': 'application/json' }
-        : request.headers,
+      headers:
+        request.body !== undefined
+          ? { ...request.headers, 'Content-Type': 'application/json' }
+          : request.headers,
       ...(request.body !== undefined ? { body: request.body } : {}),
       redirect: 'error',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

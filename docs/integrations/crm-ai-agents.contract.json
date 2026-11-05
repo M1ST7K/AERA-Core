@@ -1,0 +1,113 @@
+{
+  "contract": "aera.crm-ai-agents",
+  "version": 1,
+  "status": "synthetic-tests-only",
+  "mcp": {
+    "url": "https://api.aera-platform.ru/v1/mcp",
+    "transport": "streamable-http",
+    "methods": { "POST": "json-rpc", "GET": 405, "DELETE": 405 },
+    "protocolVersions": ["2026-07-28", "2025-11-25", "2025-06-18"],
+    "auth": [
+      "Bearer aera_live_<workspace key>",
+      "OAuth 2.1 (RFC 7591 DCR, PKCE) -> aera_oat_<token>"
+    ],
+    "tools": {
+      "get_metrics": "metrics.read",
+      "get_funnel": "funnel.read",
+      "get_signals": "signals.read",
+      "ask_aera": "ask.read"
+    },
+    "writeTools": [],
+    "identity": "workspace of the key or grant; request headers never select a workspace",
+    "ignoredHeaders": ["X-Account-Id", "X-User-Id", "X-Context"],
+    "rateLimit": { "requests": 60, "windowSeconds": 60, "per": "key or grant" }
+  },
+  "amma": {
+    "provider": {
+      "create": "POST https://<subdomain>.<zone>/api/v4/amma/agents",
+      "delete": "DELETE https://<subdomain>.<zone>/api/v4/amma/agents/<uuid>",
+      "requires": ["integration scope «Амма»", "Amma enabled on the account"],
+      "limits": { "perIntegration": 2, "perAccount": 10 },
+      "reservedHeaders": ["X-Account-Id", "X-User-Id", "X-Context"]
+    },
+    "agentBody": [
+      {
+        "name": "AERA",
+        "description": "Выручка, воронка и сигналы компании из AERA",
+        "system_prompt": "Ты отвечаешь на вопросы о выручке, воронке и сигналах компании по данным AERA. Неизвестное — «нет данных», не ноль.",
+        "mcp": {
+          "url": "https://api.aera-platform.ru/v1/mcp",
+          "transport": "streamable-http",
+          "headers": { "Authorization": "Bearer aera_live_••••••••" }
+        },
+        "is_active": true
+      }
+    ],
+    "aera": {
+      "connect": {
+        "request": "POST /v1/workspaces/<workspaceId>/integrations/amocrm/amma-agent",
+        "body": { "address": "company.amocrm.ru", "accessToken": "••••••••" },
+        "role": ["owner", "admin"],
+        "keyScopes": ["metrics.read", "funnel.read", "signals.read"],
+        "stores": ["dedicated workspace key digest", "audit: account, agentId, key prefix"],
+        "neverStores": ["amoCRM access token", "key secret"],
+        "response201": {
+          "agent": {
+            "id": "<uuid>",
+            "name": "AERA",
+            "isActive": true,
+            "mcp": { "url": "https://api.aera-platform.ru/v1/mcp", "transport": "streamable-http" }
+          },
+          "apiKey": {
+            "id": "<uuid>",
+            "name": "amoCRM Amma · company.amocrm.ru",
+            "prefix": "aera_live_xxxxxxxx",
+            "scopes": ["metrics.read", "funnel.read", "signals.read"]
+          }
+        }
+      },
+      "disconnect": {
+        "request": "DELETE /v1/workspaces/<workspaceId>/integrations/amocrm/amma-agent/<agentId>",
+        "body": {
+          "address": "company.amocrm.ru",
+          "accessToken": "••••••••",
+          "keyId": "<apiKey.id>"
+        },
+        "order": ["revoke AERA key", "delete agent in amoCRM"],
+        "response200": { "keyRevoked": true, "agentRemoved": true }
+      },
+      "errors": {
+        "AMMA_SCOPE_MISSING": { "provider": 403, "status": 409 },
+        "AMMA_UNAVAILABLE": { "provider": 402, "status": 409 },
+        "AMMA_AUTH_FAILED": { "provider": 401, "status": 422 },
+        "AMMA_REJECTED": {
+          "provider": 400,
+          "status": 422,
+          "fields": "amoCRM validation codes by path only"
+        },
+        "AMMA_PROVIDER_UNAVAILABLE": { "provider": "429/5xx/network", "status": 502 },
+        "AMMA_SCHEMA_CHANGED": { "provider": "other", "status": 502 }
+      },
+      "failClosed": "on any error the new key is revoked before the response"
+    }
+  },
+  "bitrix24": {
+    "oneClick": false,
+    "mcpClient": {
+      "path": "Настройки → Расширения → (+) MCP → Удалённый (URL)",
+      "url": "https://api.aera-platform.ru/v1/mcp",
+      "auth": [
+        "Сервер с OAuth-авторизацией (AERA OAuth)",
+        "Authorization: Bearer aera_live_••••••••"
+      ],
+      "requires": "подписка «BitrixGPT + Маркетплейс»; администратор может отключить в «Настройки → MCP»",
+      "catalogueListing": false
+    },
+    "dataSource": {
+      "connector": "bitrix24",
+      "auth": ["inbound webhook (one portal)", "OAuth app (when registered)"],
+      "doc": "bitrix24.md"
+    },
+    "binding": "AERA workspace + AERA user who created the key or approved the grant"
+  }
+}

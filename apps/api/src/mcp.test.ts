@@ -140,7 +140,9 @@ describe('read-only MCP', () => {
     const sensitive = 'SECRET_DATABASE_CONNECTION_STRING'
     const { request } = await createHarness(['ask.read'], {
       aiRequests: { consume: async () => undefined },
-      requireWriteAccess: async () => { throw new Error(sensitive) },
+      requireWriteAccess: async () => {
+        throw new Error(sensitive)
+      },
     })
     const response = await request(
       'tools/call',
@@ -184,9 +186,13 @@ describe('read-only MCP', () => {
       ['get_funnel', { workspaceId: 'another-workspace' }],
     ] as const
     for (const [name, argumentsValue] of cases) {
-      const response = await request('tools/call', {
-        params: { name, arguments: argumentsValue },
-      }, { 'mcp-name': name })
+      const response = await request(
+        'tools/call',
+        {
+          params: { name, arguments: argumentsValue },
+        },
+        { 'mcp-name': name },
+      )
       expect(response.status).toBe(400)
       expect(((await response.json()) as Json).error.code).toBe(-32602)
     }
@@ -346,7 +352,7 @@ describe('Legacy MCP client compatibility (same authenticated endpoint)', () => 
     const blocked = await post('tools/call', { name: 'get_funnel', arguments: {} }, '2025-11-25')
     expect(blocked.status).toBe(403)
     const ping = await post('ping', {}, '2025-06-18')
-    expect((await ping.json() as Json).result).toEqual({})
+    expect(((await ping.json()) as Json).result).toEqual({})
     const unsupported = await post('initialize', { protocolVersion: '2023-01-01' })
     expect(unsupported.status).toBe(400)
     const downgraded = await post('tools/list', {
@@ -368,5 +374,68 @@ describe('Legacy MCP client compatibility (same authenticated endpoint)', () => 
       }),
     })
     expect(response.status).toBe(401)
+  })
+})
+
+describe('MCP for CRM agents (amoCRM Amma, Bitrix24)', () => {
+  it('answers GET and DELETE with 405, as streamable HTTP requires', async () => {
+    const { app, secret } = await createHarness(['metrics.read'])
+    for (const method of ['GET', 'DELETE']) {
+      const response = await app.request('/v1/mcp', {
+        method,
+        headers: { authorization: `Bearer ${secret}` },
+      })
+      expect(response.status).toBe(405)
+      expect(response.headers.get('allow')).toBe('POST')
+    }
+  })
+
+  it('runs the legacy initialize handshake an agent platform sends', async () => {
+    const { app, secret } = await createHarness(['metrics.read'])
+    const response = await app.request('/v1/mcp', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${secret}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'amma', version: '1' },
+        },
+      }),
+    })
+    expect(response.status).toBe(200)
+    expect(((await response.json()) as Json).result.protocolVersion).toBe('2025-06-18')
+  })
+
+  it('takes the workspace from the key only; amoCRM context headers never change it or reach the audit', async () => {
+    const audits: unknown[] = []
+    const { request } = await createHarness(['metrics.read'], { audits })
+    const context = 'client Иван Петров +79990001122'
+    const response = await request(
+      'tools/list',
+      {},
+      {
+        'x-account-id': '999',
+        'x-user-id': '42',
+        'x-context': encodeURIComponent(context),
+        'x-workspace-id': 'w2',
+      },
+    )
+    expect(response.status).toBe(200)
+    const unauthenticated = await request(
+      'tools/list',
+      {},
+      { authorization: 'Bearer ', 'x-account-id': '999' },
+    )
+    expect(unauthenticated.status).toBe(401)
+    expect(JSON.stringify(audits)).not.toContain('Петров')
+    expect(JSON.stringify(audits)).not.toContain('999')
   })
 })

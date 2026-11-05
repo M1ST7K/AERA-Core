@@ -113,6 +113,9 @@ export const AUDIT_ACTIONS = [
   'mcp_oauth.approved',
   'mcp_oauth.revoked',
   'mcp_oauth.mcp_call',
+  'crm_agent.created',
+  'crm_agent.failed',
+  'crm_agent.deleted',
   'call_analysis_created',
   'call_analysis_deleted',
 ] as const
