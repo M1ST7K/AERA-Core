@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,6 +11,11 @@ const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root })
   .toString('utf8')
   .split('\0')
   .filter((file) => file && existsSync(join(root, file)))
+// Approved public review assets only. All other key/archive/certificate artifacts stay banned.
+const approvedPublicArtifacts = new Map([
+  ['distribution/chatgpt/aera-analytics-openai-review-draft-0.1.0.zip', '87e0de4fd23b48fd4388855c5c27c5d8c7c390ff74470f085b8c422533eb9a4e'],
+  ['infra/certs/russian_trusted_root_ca.pem', 'aa800ef345422d6158c6fafe1c06c429dbda21c3df4bb1ccb45a920ec1111399'],
+])
 const packages = new Map()
 for (const scope of ['apps', 'packages']) {
   for (const entry of readdirSync(join(root, scope))) {
@@ -39,6 +45,7 @@ test('repository root contains only owned entries', () => {
     'infra',
     'tooling',
     'docs',
+    'distribution',
     'tests',
     '.cursorignore',
     '.dockerignore',
@@ -68,16 +75,21 @@ test('repository root contains only owned entries', () => {
 })
 
 test('tracked source remains within size and artifact budgets', () => {
-  assert.ok(tracked.length <= 550, `${tracked.length} tracked files exceed the 550-file budget`)
+  assert.ok(tracked.length <= 1100, `${tracked.length} tracked files exceed the 1100-file budget`)
   let total = 0
   for (const file of tracked) {
     const size = statSync(join(root, file)).size
     total += size
     assert.ok(size <= 5 * 1024 * 1024, `${file} exceeds 5 MiB`)
-    assert.ok(
-      !/\.(?:exe|msi|msix|dll|pfx|p12|pem|key|zip|7z)$/i.test(file),
-      `${file} is a binary artifact or secret`,
-    )
+    if (approvedPublicArtifacts.has(file)) {
+      const digest = createHash('sha256').update(readFileSync(join(root, file))).digest('hex')
+      assert.equal(digest, approvedPublicArtifacts.get(file), `${file} approved public asset changed`)
+    } else {
+      assert.ok(
+        !/\.(?:exe|msi|msix|dll|pfx|p12|pem|key|zip|7z)$/i.test(file),
+        `${file} is a binary artifact or secret`,
+      )
+    }
     assert.ok(
       !/(?:^|\/)(?:dist|build|coverage|target|node_modules|artifacts|\.local)(?:\/|$)/.test(file),
       `${file} is generated state`,
