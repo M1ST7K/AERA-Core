@@ -532,7 +532,7 @@ const yclients: ApiPreset = {
   }),
 }
 
-/** SQNS runs each account on one of its own hosts (crm2, crm3…); nothing outside sqns.ru. */
+/** SQNS migrated the legacy Denta login app.1denta.ru to app3.sqns.ru; still restrict network hosts to sqns.ru. */
 const SQNS_HOST = /^(?:https?:\/\/)?[a-z0-9-]{1,63}(?:\.sqns\.ru)?\/?$/i
 
 const sqns: ApiPreset = {
@@ -556,8 +556,8 @@ const sqns: ApiPreset = {
       'server',
       L('Сервер SQNS', 'SQNS server'),
       L(
-        'Адрес, на котором вы входите в SQNS: crm3.sqns.ru или crm2.sqns.ru.',
-        'The address you sign in to SQNS at: crm3.sqns.ru or crm2.sqns.ru.',
+        'Для старого app.1denta.ru используйте app3.sqns.ru (официальный перенос SQNS). Для других аккаунтов укажите свой подтверждённый сервер, например crm3.sqns.ru или crm2.sqns.ru, без /auth.',
+        'For the old app.1denta.ru login, use app3.sqns.ru (official SQNS migration). For other accounts, use your confirmed server, such as crm3.sqns.ru or crm2.sqns.ru, without /auth.',
       ),
       { default: 'crm3.sqns.ru', pattern: SQNS_HOST, placeholder: 'crm3.sqns.ru' },
     ),
