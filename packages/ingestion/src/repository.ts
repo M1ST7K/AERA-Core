@@ -20,6 +20,7 @@ import {
   type PaymentDecision,
   type AnalyticsAnnotation,
   type SavedChart,
+  type StaleDealPolicy,
   type AnalyticsView,
   type DashboardLayout,
   type DataQualityIssue,
@@ -52,6 +53,13 @@ import {
 } from './platform-repository'
 
 /** Job states that still represent outstanding work for a connection. */
+
+export type StoredStaleDealPolicy = {
+  policy: StaleDealPolicy
+  updatedBy: string
+  updatedAt: string
+}
+
 export const PENDING_SYNC_STATES = ['queued', 'running', 'rate_limited'] as const
 
 export const isPendingSyncState = (state: SyncJobState): boolean =>
@@ -314,6 +322,10 @@ export interface WorkspaceRepository extends PlatformRepository {
   insertSavedChart(chart: SavedChart): Promise<void>
   deleteSavedChart(id: string): Promise<boolean>
 
+  /** Stale-deal thresholds (R04); undefined until the owner saves one, then the default applies. */
+  getStaleDealPolicy(): Promise<StoredStaleDealPolicy | undefined>
+  setStaleDealPolicy(policy: StoredStaleDealPolicy): Promise<void>
+
   appendAudit(entry: Omit<AuditEntry, 'workspaceId'>): Promise<void>
   listAudit(): Promise<AuditEntry[]>
 
@@ -396,6 +408,7 @@ type WorkspaceData = {
   analyticsViews: Map<string, AnalyticsView>
   analyticsAnnotations: Map<string, AnalyticsAnnotation>
   savedCharts: Map<string, SavedChart>
+  staleDealPolicy?: StoredStaleDealPolicy
   lifecycle: LifecycleMemory
   platform: PlatformState
   work: WorkState
@@ -788,6 +801,10 @@ export class MemoryTenantStore implements TenantStore {
         d.savedCharts.set(chart.id, clone(chart))
       },
       deleteSavedChart: async (id) => d.savedCharts.delete(id),
+      getStaleDealPolicy: async () => (d.staleDealPolicy ? clone(d.staleDealPolicy) : undefined),
+      setStaleDealPolicy: async (policy) => {
+        d.staleDealPolicy = clone(policy)
+      },
 
       appendAudit: async (entry) => {
         d.audit.push(Object.freeze({ ...clone(entry), workspaceId }))

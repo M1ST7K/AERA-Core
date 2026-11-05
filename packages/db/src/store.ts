@@ -24,6 +24,7 @@ import {
   isWorkspaceReportingPeriod,
   parseAnalyticsViewState,
   parseSavedChartSpec,
+  parseStaleDealPolicy,
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
@@ -1100,6 +1101,37 @@ export class DrizzleTenantStore implements TenantStore {
           .where(and(W(s.savedCharts), eq(s.savedCharts.id, id)))
           .returning({ id: s.savedCharts.id })
         return deleted.length > 0
+      },
+      async getStaleDealPolicy() {
+        const [row] = await db
+          .select()
+          .from(s.staleDealPolicies)
+          .where(W(s.staleDealPolicies))
+          .limit(1)
+        if (!row) return undefined
+        const parsed = parseStaleDealPolicy(row.policy)
+        // A stored policy that no longer parses is ignored, so the default applies.
+        if ('error' in parsed) return undefined
+        return { policy: parsed.policy, updatedBy: row.updatedBy, updatedAt: iso(row.updatedAt) }
+      },
+      async setStaleDealPolicy(stored) {
+        const values = {
+          workspaceId,
+          policy: stored.policy,
+          updatedBy: stored.updatedBy,
+          updatedAt: stored.updatedAt,
+        }
+        await db
+          .insert(s.staleDealPolicies)
+          .values(values)
+          .onConflictDoUpdate({
+            target: s.staleDealPolicies.workspaceId,
+            set: {
+              policy: values.policy,
+              updatedBy: values.updatedBy,
+              updatedAt: values.updatedAt,
+            },
+          })
       },
 
       async appendAudit(entry: Omit<AuditEntry, 'workspaceId'>) {
