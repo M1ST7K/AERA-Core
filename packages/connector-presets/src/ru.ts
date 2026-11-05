@@ -532,7 +532,7 @@ const yclients: ApiPreset = {
   }),
 }
 
-/** SQNS runs each account on one of its own hosts (crm2, crm3…); nothing outside sqns.ru. */
+/** SQNS migrated the legacy Denta login app.1denta.ru to app3.sqns.ru; still restrict network hosts to sqns.ru. */
 const SQNS_HOST = /^(?:https?:\/\/)?[a-z0-9-]{1,63}(?:\.sqns\.ru)?\/?$/i
 
 const sqns: ApiPreset = {
@@ -544,20 +544,20 @@ const sqns: ApiPreset = {
   account: ['server'],
   docsUrl: 'https://crm3.sqns.ru/docs/swagger/',
   reads: L(
-    'Клиенты (ФИО), визиты (сумма, статус посещения, клиент) и оплаты из кассы.',
-    'Clients (full name), visits (amount, attendance status, client) and cash-desk payments.',
+    'Визиты и записи SQNS: доступ к API требует отдельного подтверждения со стороны SQNS.',
+    'SQNS visits and appointments: API access requires separate confirmation from SQNS.',
   ),
   notes: L(
-    'API SQNS отдаёт оплаты не больше чем за 90 дней, поэтому история оплат начинается с этой даты.',
-    'The SQNS API returns at most 90 days of payments, so payment history starts there.',
+    'Авторизация SQNS проверяется через сервер SQNS. Ответы о неверном API-маршруте или формате токена не должны означать неверный пароль. Если подключение не проходит, это может быть несовместимость API AERA — обычный вход в SQNS сам по себе не является проверкой интеграции.',
+    'SQNS authentication is checked with the SQNS server. A mismatched API endpoint or token response is not a bad password. If connection fails, the AERA API integration itself may need updating; a successful SQNS sign-in does not prove the API connection.',
   ),
   fields: [
     text(
       'server',
       L('Сервер SQNS', 'SQNS server'),
       L(
-        'Адрес, на котором вы входите в SQNS: crm3.sqns.ru или crm2.sqns.ru.',
-        'The address you sign in to SQNS at: crm3.sqns.ru or crm2.sqns.ru.',
+        'Для старого app.1denta.ru используйте app3.sqns.ru (официальный перенос SQNS). Для других аккаунтов укажите свой подтверждённый сервер, например crm3.sqns.ru или crm2.sqns.ru, без /auth.',
+        'For the old app.1denta.ru login, use app3.sqns.ru (official SQNS migration). For other accounts, use your confirmed server, such as crm3.sqns.ru or crm2.sqns.ru, without /auth.',
       ),
       { default: 'crm3.sqns.ru', pattern: SQNS_HOST, placeholder: 'crm3.sqns.ru' },
     ),
@@ -575,8 +575,8 @@ const sqns: ApiPreset = {
       'password',
       L('Пароль', 'Password'),
       L(
-        'Пароль этого сотрудника. AERA сама получает по нему временный токен API и не хранит его в открытом виде.',
-        'That staff member’s password. AERA exchanges it for a short-lived API token and stores it encrypted.',
+        'Пароль сотрудника SQNS для серверной проверки авторизации AERA. При несовместимости API AERA покажет ошибку интеграции, а не объявит пароль неверным.',
+        'SQNS staff password for AERA server-side authentication. If the API contract differs, AERA reports an integration issue instead of falsely rejecting your password.',
       ),
     ),
     currencyField(),
@@ -635,18 +635,16 @@ const sqns: ApiPreset = {
         },
       ],
       fieldMaps: {
-        clients: { label: { path: 'name' } },
+        clients: {},
         visits: {
           amount: { path: 'totalCost', unit: 'major' },
           currency: { fixed: v['currency']! },
           status: { path: 'attendance' },
-          label: { path: 'clientData.name' },
           relations: { customer: { path: 'clientId', target: 'clients' } },
         },
         payments: {
           amount: { path: 'amount', unit: 'major' },
           currency: { fixed: v['currency']! },
-          confirmed: { always: true },
           relations: { customer: { path: 'clientId', target: 'clients' } },
         },
       },

@@ -192,6 +192,31 @@ describe('api: connector presets', () => {
     expect(rejected.text).not.toContain('wrong-token')
   })
 
+  it('checks SQNS login via the REST provider rather than blocking the form', async () => {
+    const before = requests.length
+    const secret = 'sqns-test-only-fixture'
+    const response = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/sqns`,
+      {
+        values: {
+          server: 'app3.sqns.ru',
+          email: 'operator@example.test',
+          password: secret,
+          currency: 'RUB',
+        },
+      },
+    )
+    // The test transport has no SQNS auth response: it rejects the request without
+    // inventing a working connection. The source error is not a local field error.
+    expect(response.status).toBe(502)
+    expect(response.body.error.code).toBe('SOURCE_AUTH_INVALID')
+    expect(response.text).not.toContain(secret)
+    expect(requests.length).toBeGreaterThan(before)
+    expect(requests.at(-1)?.url.origin).toBe('https://app3.sqns.ru')
+    expect(requests.at(-1)?.url.pathname).toBe('/api/v2/auth')
+  })
+
   it('creates a REST connection from an api preset, probes it and syncs canonical records', async () => {
     const res = await call<ActivatedPresetSourceDto>(
       'POST',

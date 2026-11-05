@@ -1,7 +1,8 @@
 import { startRestFixture, type RestFixture } from '@aera/connector-testkit/rest-fixture'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { parseRestConfig, parseRestSecrets, resourceUrl } from './config'
-import { createRestConnector, restCapabilities } from './connector'
+import type { RestTransport } from './connector'
+import { createRestClient, createRestConnector, restCapabilities } from './connector'
 import { diffMappings, requiredFieldsFor, validateMapping } from './mapping'
 import { parseFieldMaps, parseStatusMaps } from './mapping-input'
 import { currencyExponent, toMinorUnits } from './money'
@@ -545,5 +546,71 @@ describe('wizard probes and sync against a real HTTP API', () => {
     expect(ids).toEqual(['1000', '1001', '1002', '1003', '1004', '1005', '1006'])
     const events = (await connector.runIncrementalSync(ctx, null)).events
     expect(events[0]?.payload).toEqual({ created_at: expect.any(String) })
+  })
+})
+
+describe('token exchange: distinguish invalid credentials from broken provider API', () => {
+  const login = (authStatus: number, tokenBody: unknown = null) => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://app3.sqns.ru/api/v2',
+      auth: {
+        kind: 'token_exchange',
+        path: '/auth',
+        body: { email: '{{secret:username}}', password: '{{secret:password}}' },
+        fields: ['username', 'password'],
+        tokenPath: 'token',
+        headerName: 'Authorization',
+        template: 'Bearer {{access_token}}',
+        ttlSeconds: 3000,
+      },
+      resources: [{ key: 'visits', entityType: 'booking', path: '/visit', idPath: 'id', responseRoot: 'data' }],
+    })
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) throw new Error('Fixture REST config invalid')
+    const calls: Array<{ pathname: string; method?: string; body?: string }> = []
+    const transport: RestTransport = async (request) => {
+      calls.push({ pathname: request.url.pathname, method: request.method, body: request.body })
+      return {
+        status: request.url.pathname === '/api/v2/auth' ? authStatus : 200,
+        headers: {},
+        body: request.url.pathname === '/api/v2/auth' ? tokenBody : { data: [] },
+        bytes: 0,
+        durationMs: 1,
+      }
+    }
+    const client = createRestClient({ config: parsed.value, transport })
+    const fetch = () => client.fetchPage(
+      parsed.value.resources[0]!,
+      { username: 'operator@example.test', password: 'fixture-secret' },
+      null,
+    )
+    return { fetch, calls }
+  }
+
+  it.each([
+    [400, 'VALIDATION_FAILED'],
+    [401, 'AUTH_INVALID'],
+    [403, 'AUTH_SCOPE_MISSING'],
+    [404, 'PROVIDER_SCHEMA_CHANGED'],
+    [405, 'PROVIDER_SCHEMA_CHANGED'],
+    [422, 'VALIDATION_FAILED'],
+  ] as const)('maps login HTTP %i to %s instead of blaming every response on credentials', async (status, code) => {
+    const { fetch, calls } = login(status)
+    await expect(fetch()).rejects.toMatchObject({ code })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ pathname: '/api/v2/auth', method: 'POST' })
+    expect(JSON.stringify(calls[0])).toContain('operator@example.test')
+  })
+
+  it('distinguishes a mismatched token response from a bad password', async () => {
+    const { fetch, calls } = login(200, { data: { access_token: 'token-in-another-path' } })
+    await expect(fetch()).rejects.toMatchObject({ code: 'PROVIDER_SCHEMA_CHANGED' })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('uses the configured token path and calls a read-only endpoint after successful login', async () => {
+    const { fetch, calls } = login(200, { token: 'test-token' })
+    await expect(fetch()).resolves.toBeDefined()
+    expect(calls.map(({ pathname }) => pathname)).toEqual(['/api/v2/auth', '/api/v2/visit'])
   })
 })
