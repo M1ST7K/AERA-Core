@@ -37,7 +37,7 @@ export class FakeAmo {
     const at = this.tick()
     const row: Row = {
       id: 10_000 + this.leads.length + 1,
-      name: 'Сделка (имя не передаётся в AERA)',
+      name: 'Поставка для ООО «Север»',
       price: 15_000,
       pipeline_id: 1,
       status_id: 11,

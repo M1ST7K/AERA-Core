@@ -24,7 +24,11 @@ export const AMOCRM_CONNECTOR_VERSION = '1.0.0'
  * amoCRM `updated_at` did not move. The revision is part of providerVersion, so the next full
  * reconcile bypasses the old raw-envelope dedupe exactly once and backfills `phone_hash`.
  */
-export const AMO_CONTACT_NORMALIZATION_REVISION = 'phone-hash-v1'
+export const AMO_CONTACT_NORMALIZATION_REVISION = 'names-v1'
+/** Bumped when deal payloads gain a field, so the next scan refreshes rows it already has. */
+export const AMO_DEAL_NORMALIZATION_REVISION = 'names-v1'
+/** Longest client or deal name kept; amoCRM allows 255, the cabinet shows far less. */
+const NAME_LIMIT = 160
 
 /** amoCRM API maximum page size. */
 export const AMO_MAX_PAGE_SIZE = 250
@@ -124,7 +128,20 @@ function phoneHashOf(record: Record<string, unknown>): string | undefined {
   return undefined
 }
 
-/** Minimized payloads: no names, phones, e-mails, notes or custom field values of clients. */
+/** The name the owner typed in amoCRM, trimmed; empty names stay unknown and are never made up. */
+function nameOf(record: Record<string, unknown>): string | undefined {
+  const raw = record['name']
+  if (typeof raw === 'string' && raw.trim()) return raw.trim().slice(0, NAME_LIMIT)
+  const parts = [record['first_name'], record['last_name']].filter(
+    (part): part is string => typeof part === 'string' && part.trim() !== '',
+  )
+  return parts.length ? parts.join(' ').trim().slice(0, NAME_LIMIT) : undefined
+}
+
+/**
+ * Payloads keep client and deal names (owner decision 2026-11-05, ADR-022) but still no phones,
+ * e-mails, notes or custom field values: phones travel only as a hash for call matching.
+ */
 function toEvent(
   resource: AmoResource,
   record: Record<string, unknown>,
@@ -153,16 +170,18 @@ function toEvent(
   const responsible = idOf(record['responsible_user_id'])
   if (resource === 'contacts') {
     const phoneHash = phoneHashOf(record)
+    const label = nameOf(record)
     return {
       providerEntityType: AMO_ENTITY.contact,
       providerEntityId: id,
       eventType,
       occurredAt: isoOf(createdAt),
-      // Legacy contacts were keyed only by updated_at. Including this stable revision forces one
-      // full-reconcile backfill after adding phone_hash, then dedupes normally on later scans.
-      providerVersion: `${AMO_CONTACT_NORMALIZATION_REVISION}:${updatedAt}:${phoneHash ?? '-'}`,
+      // The stable revision forces one full-reconcile backfill whenever the payload gains a field
+      // (phone_hash, then names), then dedupes normally on later scans.
+      providerVersion: `${AMO_CONTACT_NORMALIZATION_REVISION}:${updatedAt}:${phoneHash ?? '-'}:${sha256(label ?? '')}`,
       payload: {
         id,
+        ...(label ? { label } : {}),
         created_at: createdAt,
         updated_at: updatedAt,
         ...(responsible ? { responsible_user_id: responsible } : {}),
@@ -181,14 +200,16 @@ function toEvent(
   const price = typeof record['price'] === 'number' ? record['price'] : undefined
   const closedAt = unix(record['closed_at'])
   const lossReason = idOf(record['loss_reason_id'])
+  const dealName = nameOf(record)
   return {
     providerEntityType: AMO_ENTITY.deal,
     providerEntityId: id,
     eventType,
     occurredAt: isoOf(createdAt),
-    providerVersion: String(updatedAt),
+    providerVersion: `${AMO_DEAL_NORMALIZATION_REVISION}:${updatedAt}:${sha256(dealName ?? '')}`,
     payload: {
       id,
+      ...(dealName ? { label: dealName } : {}),
       ...(pipeline && status ? { status: `${pipeline}:${status}` } : {}),
       ...(pipeline ? { pipeline_id: pipeline } : {}),
       ...(price !== undefined ? { price, currency } : {}),
@@ -415,6 +436,7 @@ export function createAmoConnector(options: AmoConnectorOptions): ConnectorDefin
           {
             providerEntityType: AMO_ENTITY.deal,
             fields: [
+              { name: 'label', type: 'string' },
               { name: 'status', type: 'string' },
               { name: 'price', type: 'number' },
               { name: 'responsible_user_id', type: 'string' },
@@ -422,7 +444,13 @@ export function createAmoConnector(options: AmoConnectorOptions): ConnectorDefin
             ],
             statuses: pipelines.flatMap((p) => p.statuses.map((s) => `${p.id}:${s.id}`)),
           },
-          { providerEntityType: AMO_ENTITY.contact, fields: [{ name: 'phone_hash', type: 'string' }] },
+          {
+            providerEntityType: AMO_ENTITY.contact,
+            fields: [
+              { name: 'label', type: 'string' },
+              { name: 'phone_hash', type: 'string' },
+            ],
+          },
           { providerEntityType: AMO_ENTITY.user, fields: [{ name: 'label', type: 'string' }] },
         ],
       }
@@ -448,10 +476,12 @@ export function createAmoConnector(options: AmoConnectorOptions): ConnectorDefin
         case AMO_ENTITY.contact: {
           const staff = ref(AMO_ENTITY.user, 'responsible_user_id')
           const phoneHash = readString(payload, 'phone_hash')
+          const contactName = readString(payload, 'label')
           return [
             buildEnvelope(envelope, {
               canonicalType: 'customer',
-              attributes: { displayLabel: `amoCRM #${envelope.providerEntityId}` },
+              // No name in amoCRM leaves the bare number, which the cabinet shows as a number, not a name.
+              attributes: { displayLabel: contactName ?? envelope.providerEntityId },
               relations: staff ? { staff } : {},
               crossReferences: phoneHash ? [{ field: 'phone_hash', value: phoneHash }] : [],
               presentFields,
@@ -463,14 +493,17 @@ export function createAmoConnector(options: AmoConnectorOptions): ConnectorDefin
           const currency = readString(payload, 'currency')
           const customer = ref(AMO_ENTITY.contact, 'contact_id')
           const staff = ref(AMO_ENTITY.user, 'responsible_user_id')
+          const dealName = readString(payload, 'label')
           return [
             buildEnvelope(envelope, {
               canonicalType: 'opportunity',
               nativeStatus: readString(payload, 'status') ?? '',
-              attributes:
-                price !== undefined && currency
+              attributes: {
+                ...(dealName ? { displayLabel: dealName } : {}),
+                ...(price !== undefined && currency
                   ? { expectedValue: { amountMinor: Math.round(price * 100), currency } }
-                  : {},
+                  : {}),
+              },
               relations: { ...(customer ? { customer } : {}), ...(staff ? { staff } : {}) },
               presentFields,
             }),

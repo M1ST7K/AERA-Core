@@ -126,6 +126,7 @@ const bitrix24: ApiPreset = {
       ],
       fieldMaps: {
         deals: {
+          label: { path: 'TITLE' },
           amount: { path: 'OPPORTUNITY', unit: 'major' },
           currency: { path: 'CURRENCY_ID' },
           status: { path: 'STAGE_ID' },
@@ -135,6 +136,7 @@ const bitrix24: ApiPreset = {
           },
         },
         leads: {
+          label: { path: 'TITLE' },
           status: { path: 'STATUS_ID' },
           relations: { customer: { path: 'CONTACT_ID', target: 'contacts' } },
         },
@@ -320,6 +322,7 @@ const onec: ApiPreset = {
       ],
       fieldMaps: {
         orders: {
+          label: { path: 'Number' },
           amount: { path: 'СуммаДокумента', unit: 'major' },
           currency: { fixed: v['currency']! },
           status: { path: 'Статус' },
@@ -394,6 +397,7 @@ const moysklad: ApiPreset = {
       ],
       fieldMaps: {
         orders: {
+          label: { path: 'name' },
           amount: { path: 'sum', unit: 'minor' },
           currency: { fixed: v['currency']! },
           status: { path: 'state.name' },
@@ -767,6 +771,7 @@ const salesap: ApiPreset = {
       ],
       fieldMaps: {
         deals: {
+          label: { path: 'attributes.name' },
           amount: { path: 'attributes.amount', unit: 'major' },
           currency: { fixed: v['currency']! },
           status: { path: 'relationships.stage.data.id' },
@@ -935,6 +940,7 @@ const planfix: ApiPreset = {
       ],
       fieldMaps: {
         tasks: {
+          label: { path: 'name' },
           status: { path: 'status.name' },
           relations: { customer: { path: 'counterparty.id', target: 'contacts' } },
         },
@@ -1026,6 +1032,7 @@ const insales: ApiPreset = {
       ],
       fieldMaps: {
         orders: {
+          label: { path: 'number' },
           amount: { path: 'total_price', unit: 'major' },
           currency: { fixed: v['currency']! },
           status: { path: 'fulfillment_status' },

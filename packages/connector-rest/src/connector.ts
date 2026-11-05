@@ -932,7 +932,11 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
           return [
             buildEnvelope(envelope, {
               canonicalType: type,
-              attributes: money ? { expectedValue: money } : {},
+              // The deal or order name as the source shows it (ADR-022); none means none.
+              attributes: {
+                ...(label ? { displayLabel: label } : {}),
+                ...(money ? { expectedValue: money } : {}),
+              },
               nativeStatus: status ?? '',
               relations: { ...(customer ? { customer } : {}), ...(lead ? { lead } : {}) },
               crossReferences,
@@ -947,6 +951,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
             buildEnvelope(envelope, {
               canonicalType: 'payment',
               attributes: {
+                ...(label ? { displayLabel: label } : {}),
                 direction: refund ? 'refund' : 'incoming',
                 amount: { amountMinor: Math.abs(money.amountMinor), currency: money.currency },
                 confirmed: payload['confirmed'] === true,
