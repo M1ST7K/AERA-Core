@@ -20,7 +20,7 @@
     "com.openai": {
       "interface": {
         "displayName": "AERA",
-        "shortDescription": "Understand your business metrics",
+        "shortDescription": "Business metrics from AERA",
         "longDescription": "Connect your AERA workspace to read verified metrics, CRM funnel observations and explainable business signals in ChatGPT. Access is scoped to a workspace selected by its owner or admin and can be revoked. AERA cannot change CRM records, access other workspaces, or guarantee data completeness. Customer personal data is hidden by default.",
         "developerName": "AERA",
         "category": "Productivity",

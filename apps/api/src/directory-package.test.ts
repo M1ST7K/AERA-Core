@@ -10,6 +10,7 @@ describe('OpenAI directory package (pre-submission)', () => {
     const server = JSON.parse(readFileSync(file('mcp.json'), 'utf8'))
     expect(manifest.$schema).toContain('plugin.schema.json')
     expect(manifest.name).toBe('aera-analytics')
+    expect(manifest.extensions['com.openai'].interface.shortDescription.length).toBeLessThanOrEqual(30)
     expect(server.mcpServers.aera.url).toBe('https://api.aera-platform.ru/v1/mcp')
     expect(server.mcpServers.aera.extensions['com.openai'].auth.client.mode).toBe('dcr')
     expect(Object.keys(server.mcpServers)).toEqual(['aera'])

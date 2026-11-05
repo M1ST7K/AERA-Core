@@ -8,6 +8,8 @@
 
 **Data boundary:** Results are business data from the authorized tenant, subject to masking and redaction. Data can reach the external AI host on explicit consent. No raw customer PII by default; no data mutation. Ask AERA quota applies.
 
-**Blocking questions:** OpenAI OAuth domain restrictions may need supported `openid`/`email` scopes and a UserInfo endpoint returning a **genuinely verified** email; this source is not implemented. Confirm against portal and complete in separate Core TZ. Browser and OIDC integration tests, domain token, authentic test account, run reports, secure reviewer credentials, recording, legal sign-off and production auth enablement absent from repository evidence. Do not manufacture them.
+**Enterprise domain restrictions:** OpenAI documents verified UserInfo with `openid`/`email` as a feature for ChatGPT Enterprise workspace domain restrictions, not as a universal prerequisite for every public MCP plugin. AERA does not implement it yet; confirm target review scope and implement separately before advertising Enterprise domain restrictions, using only genuinely verified email. Browser and OIDC integration tests, domain token, authentic test account, run reports, secure reviewer credentials, recording, legal sign-off and production auth enablement absent from repository evidence. Do not manufacture them.
 
 References: https://developers.openai.com/plugins/deploy/submission and https://developers.openai.com/plugins/build/auth .
+
+**Domain proof handler:** AERA Core serves `/.well-known/openai-apps-challenge` only when `AERA_OPENAI_DOMAIN_CHALLENGE_TOKEN` is set on the API server; the body is the exact portal-issued ASCII token, plain text without JSON. Do not commit it or activate without a real challenge.

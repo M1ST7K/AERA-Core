@@ -30,6 +30,8 @@ export type McpOAuthConfig = {
   issuer: string
   /** Website page that shows the consent screen, e.g. https://aera-platform.ru/connect-ai. */
   consentUrl: string
+  /** Optional exact OpenAI portal domain-ownership token, only from deployment environment. */
+  openAiChallengeToken?: string
 }
 
 export const MCP_RESOURCE_PATH = '/v1/mcp'
@@ -765,6 +767,16 @@ export function mcpOAuthWellKnown(config: McpOAuthConfig): (request: Request) =>
   return (request) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return null
     const path = new URL(request.url).pathname
+    // Domain ownership is verified with a portal-issued token, never a committed placeholder.
+    if (path === '/.well-known/openai-apps-challenge' && config.openAiChallengeToken)
+      return new Response(request.method === 'HEAD' ? null : config.openAiChallengeToken, {
+        status: 200,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        },
+      })
     if (
       path === '/.well-known/oauth-protected-resource' ||
       path === `/.well-known/oauth-protected-resource${MCP_RESOURCE_PATH}`
@@ -811,5 +823,19 @@ export function loadMcpOAuthConfig(
   const consent = parse('AERA_MCP_OAUTH_CONSENT_URL', consentRaw)
   if (consent.search || consent.hash)
     throw new ConfigError('AERA_MCP_OAUTH_CONSENT_URL must not carry a query or fragment')
-  return { issuer: issuer.origin, consentUrl: consent.toString() }
+  const challengeToken = env['AERA_OPENAI_DOMAIN_CHALLENGE_TOKEN'] || undefined
+  if (
+    challengeToken &&
+    (challengeToken.length > 1024 ||
+      [...challengeToken].some((character) => {
+        const code = character.charCodeAt(0)
+        return code < 33 || code > 126
+      }))
+  )
+    throw new ConfigError('AERA_OPENAI_DOMAIN_CHALLENGE_TOKEN must be printable ASCII with no spaces or line breaks')
+  return {
+    issuer: issuer.origin,
+    consentUrl: consent.toString(),
+    ...(challengeToken ? { openAiChallengeToken: challengeToken } : {}),
+  }
 }

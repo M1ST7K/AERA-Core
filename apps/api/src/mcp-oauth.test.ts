@@ -198,6 +198,18 @@ function harness() {
 }
 
 describe('sign-in through AERA for MCP clients', () => {
+  it('serves only a configured exact OpenAI portal domain token as plain text', async () => {
+    const url = 'https://api.aera.test/.well-known/openai-apps-challenge'
+    expect(mcpOAuthWellKnown(config)(new Request(url))).toBeNull()
+    const wellKnown = mcpOAuthWellKnown({ ...config, openAiChallengeToken: 'portal-issued_exact-token' })
+    const response = wellKnown(new Request(url))
+    expect(response?.status).toBe(200)
+    expect(response?.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+    expect(response?.headers.get('cache-control')).toBe('no-store')
+    expect(await response?.text()).toBe('portal-issued_exact-token')
+    expect(await wellKnown(new Request(url, { method: 'HEAD' }))?.text()).toBe('')
+  })
+
   it('publishes protected-resource and authorization-server metadata at the origin root', async () => {
     const h = harness()
     const resource = (await (
