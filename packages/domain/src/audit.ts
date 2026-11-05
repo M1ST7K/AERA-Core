@@ -117,6 +117,7 @@ export const AUDIT_ACTIONS = [
   'crm_agent.failed',
   'crm_agent.deleted',
   'stale_deal_policy_changed',
+  'stale_deal_alert_delivered',
   'call_analysis_created',
   'call_analysis_deleted',
 ] as const

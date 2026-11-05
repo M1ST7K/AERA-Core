@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { CanonicalRecord } from './records'
 import {
   DEFAULT_STALE_DEAL_POLICY,
+  inQuietHours,
   findStaleDeals,
   parseStaleDealPolicy,
   staleDealThreshold,
@@ -140,6 +141,8 @@ describe('stale deal policy', () => {
         defaultDays: 10,
         rules: [{ pipelineId: 'p1', stageId: 's1', days: null }],
         keyFields: ['price'],
+        recipients: [],
+        quietHours: { startHour: 21, endHour: 9 },
       },
     })
     expect(parseStaleDealPolicy({ defaultDays: 0 })).toEqual({ error: 'defaultDays' })
@@ -153,5 +156,30 @@ describe('stale deal policy', () => {
       }),
     ).toEqual({ error: 'rules' })
     expect(parseStaleDealPolicy({ keyFields: ['bad field'] })).toEqual({ error: 'keyFields' })
+  })
+})
+
+describe('stale deal delivery settings', () => {
+  it('recipients are opt-in and quiet hours may cross midnight', () => {
+    expect(DEFAULT_STALE_DEAL_POLICY.recipients).toEqual([])
+    const parsed = parseStaleDealPolicy({ recipients: ['user_rop', 'user_rop'], quietHours: null })
+    expect(parsed).toMatchObject({ policy: { recipients: ['user_rop'], quietHours: null } })
+    expect(parseStaleDealPolicy({ quietHours: { startHour: 9, endHour: 9 } })).toEqual({
+      error: 'quietHours',
+    })
+    expect(parseStaleDealPolicy({ recipients: ['bad id'] })).toEqual({ error: 'recipients' })
+    const night = { startHour: 21, endHour: 9 }
+    expect([20, 21, 3, 8, 9].map((hour) => inQuietHours(night, hour))).toEqual([
+      false,
+      true,
+      true,
+      true,
+      false,
+    ])
+    expect([12, 13, 14].map((hour) => inQuietHours({ startHour: 13, endHour: 14 }, hour))).toEqual([
+      false,
+      true,
+      false,
+    ])
   })
 })

@@ -116,6 +116,16 @@ export function registerStaleDealRoutes(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
         [parsed.error]: 'INVALID',
       })
+    // Recipients must be active members who may see deals: the alert carries deal names.
+    for (const recipient of parsed.policy.recipients) {
+      const membership = (await deps.store.listMemberships(recipient)).find(
+        (item) => item.workspaceId === repo.workspaceId && item.status === 'active',
+      )
+      if (!membership || !workspaceRoleHasPermission(membership.role, 'sales.read'))
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          recipients: 'INVALID',
+        })
+    }
     const at = now().toISOString()
     await repo.setStaleDealPolicy({ policy: parsed.policy, updatedBy: userId, updatedAt: at })
     await repo.appendAudit({
@@ -129,6 +139,10 @@ export function registerStaleDealRoutes(
         defaultDays: String(parsed.policy.defaultDays),
         rules: String(parsed.policy.rules.length),
         keyFields: String(parsed.policy.keyFields.length),
+        recipients: String(parsed.policy.recipients.length),
+        quietHours: parsed.policy.quietHours
+          ? `${parsed.policy.quietHours.startHour}-${parsed.policy.quietHours.endHour}`
+          : 'off',
       },
     })
     return c.json({ policy: parsed.policy, isDefaultPolicy: false, updatedAt: at })

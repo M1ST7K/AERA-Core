@@ -1,3 +1,4 @@
+import { staleDealTelegramAlerts } from './stale-deal-alerts'
 import { registerStaleDealRoutes } from './stale-deals'
 import { randomUUID } from 'node:crypto'
 import {
@@ -882,6 +883,7 @@ export async function bootstrapProductionApi(
     const telegramStore = prodTelegramStore
     const callAlerts = callFollowupTelegramAlerts(crm, now)
     const churnRiskAlerts = clientRiskTelegramAlerts(clientRiskDeps, now)
+    const staleDealAlerts = staleDealTelegramAlerts(now)
     registerTelegramExperience(app, options.telegram, telegramStore)
     registerTelegramRoutes(app, {
       runtime,
@@ -903,6 +905,7 @@ export async function bootstrapProductionApi(
       extraAlerts: async (input) => [
         ...(await callAlerts(input)),
         ...(await churnRiskAlerts(input)),
+        ...(await staleDealAlerts(input)),
       ],
     })
   }

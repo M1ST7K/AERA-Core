@@ -18,6 +18,8 @@ const policy = (defaultDays: number): StaleDealPolicy => ({
   defaultDays,
   rules: [{ pipelineId: '7', stageId: '142', days: null }],
   keyFields: ['price'],
+  recipients: ['user_rop'],
+  quietHours: { startHour: 21, endHour: 9 },
 })
 
 describe('stale deal policy store parity (migration 0072)', () => {
