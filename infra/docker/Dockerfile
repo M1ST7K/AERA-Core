@@ -14,6 +14,9 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages ./packages
 COPY apps/api ./apps/api
 COPY apps/worker ./apps/worker
+# Public Russian Trusted root CA, verified against the official government certificate.
+# Only the API service enables this additional Node.js trust anchor for MAX.
+COPY infra/certs/russian_trusted_root_ca.pem /opt/aera/certs/russian_trusted_root_ca.pem
 
 RUN pnpm install --prod --frozen-lockfile --filter @aera/api... --filter @aera/worker...
 
