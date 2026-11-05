@@ -254,6 +254,7 @@ export class IntegrationRuntime {
           credentials,
           this.now().toISOString(),
         ),
+      exclusive: (fn) => repo.withCredentialLock(connection.id, fn),
     }
   }
 

@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest'
+import {
+  PRESETS,
+  REGISTRATION_PHASES,
+  planConnection,
+  presetById,
+  providerManifest,
+  type ProviderManifest,
+} from './index'
+
+const manifest = (id: string): ProviderManifest => providerManifest(presetById(id)!)
+
+describe('Smart Connect provider manifest', () => {
+  it('describes every catalog system with at least one honest method', () => {
+    for (const preset of PRESETS) {
+      const m = providerManifest(preset)
+      expect(m.supportedAuth.length, preset.id).toBeGreaterThan(0)
+      expect(REGISTRATION_PHASES).toContain(m.registration)
+    }
+  })
+
+  it('offers one-click amoCRM only when the server client is configured', () => {
+    expect(planConnection(manifest('amocrm'), { delegatedConfigured: true })).toMatchObject({
+      action: 'connect',
+      method: 'oauth',
+      writeAccess: true,
+    })
+    const fallback = planConnection(manifest('amocrm'), { delegatedConfigured: false })
+    expect(fallback).toMatchObject({
+      action: 'api_key',
+      delegatedUnavailable: 'APP_NOT_CONFIGURED',
+    })
+  })
+
+  it('sends Bitrix24 to the webhook key until the Market app is approved, even if configured', () => {
+    const plan = planConnection(manifest('bitrix24'), { delegatedConfigured: true })
+    expect(plan.action).toBe('api_key')
+    expect(plan.delegatedUnavailable).toBe('APP_NOT_APPROVED')
+    expect(plan.writeAccess).toBe(true)
+  })
+
+  it('uses the store approval screen for WooCommerce', () => {
+    expect(planConnection(manifest('woocommerce'), { delegatedConfigured: true })).toMatchObject({
+      action: 'install',
+      method: 'provider_install',
+      alternatives: [{ action: 'api_key', method: 'api_key' }],
+    })
+  })
+
+  it('marks medical systems as health data', () => {
+    expect(manifest('sqns').dataClass).toBe('health')
+    expect(manifest('yclients').dataClass).toBe('business')
+  })
+
+  it('routes integrator-only systems through the integration platform', () => {
+    const integrator = PRESETS.find((p) => p.method === 'integrator')!
+    const plan = planConnection(providerManifest(integrator), { delegatedConfigured: false })
+    expect(plan.action).toBe('integrator')
+  })
+
+  it('is deterministic', () => {
+    const a = planConnection(manifest('hubspot'), { delegatedConfigured: true })
+    const b = planConnection(manifest('hubspot'), { delegatedConfigured: true })
+    expect(a).toEqual(b)
+  })
+})

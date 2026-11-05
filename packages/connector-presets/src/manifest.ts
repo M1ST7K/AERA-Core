@@ -1,0 +1,265 @@
+import type { Localized, Preset } from './types'
+
+/**
+ * AERA Smart Connect provider manifest (Smart Connect ТЗ v1.0, sections 05 and 08).
+ *
+ * One server-trusted record per catalog system: which official access methods exist, how far
+ * the AERA provider app has come through the provider's registration, and what the requested
+ * access allows. The connect planner below picks the simplest official method that is ready
+ * now, deterministically from these records — never by guessing from a name or a page.
+ *
+ * A client id in runtime configuration is not an approved app (ТЗ 1.5, 15.2): the one-click
+ * path needs both a configured client and a registration phase that allows production use.
+ */
+
+export const MANIFEST_VERSION = '2026-11-06.1'
+
+/** Official access methods (ТЗ 05.1). Only those AERA implements today are listed. */
+export const AUTH_METHODS = [
+  'oauth',
+  'provider_install',
+  'api_key',
+  'webhook',
+  'integrator',
+  'unsupported',
+] as const
+export type AuthMethod = (typeof AUTH_METHODS)[number]
+
+/** Provider app registration lifecycle (ТЗ 08.1), not the state of a customer connection. */
+export const REGISTRATION_PHASES = [
+  'NOT_INVENTORIED',
+  'AUTH_METHOD_RESEARCHED',
+  'OFFICIAL_CONTRACT_VERIFIED',
+  'APP_REGISTRATION_REQUIRED',
+  'APP_DRAFT_CREATED',
+  'APP_SUBMITTED',
+  'REVIEW_PENDING',
+  'APP_APPROVED',
+  'SECRET_HANDOFF_READY',
+  'STAGING_READY',
+  'STAGING_ACCEPTED',
+  'PRODUCTION_READY',
+  'PRODUCTION_ACCEPTED',
+  'SUSPENDED_BY_PROVIDER',
+  'DEPRECATED',
+  'BLOCKED_LEGAL_OR_SECURITY',
+  'UNSUPPORTED',
+] as const
+export type RegistrationPhase = (typeof REGISTRATION_PHASES)[number]
+
+/** Phases in which a configured OAuth client may be offered to every customer. */
+const LIVE_PHASES: ReadonlySet<RegistrationPhase> = new Set([
+  'PRODUCTION_READY',
+  'PRODUCTION_ACCEPTED',
+])
+
+export type DataClass = 'business' | 'personal' | 'financial' | 'health'
+
+/**
+ * Reviewed registration status of AERA's own provider apps. Source: Obsidian «2026-11-05 —
+ * OAuth registration execution registry» (checked 06.11.2026). Change only with evidence;
+ * providers absent here are `APP_REGISTRATION_REQUIRED` when they have an OAuth path.
+ */
+export const PROVIDER_REGISTRATION: Readonly<
+  Record<string, { phase: RegistrationPhase; checkedAt: string; blocker?: string }>
+> = {
+  // Client configured on production Core 7923b4d; live customer consent not yet accepted.
+  amocrm: { phase: 'PRODUCTION_READY', checkedAt: '2026-11-05' },
+  // Configured on production; earlier live success, fresh acceptance pending.
+  'google-analytics': {
+    phase: 'PRODUCTION_READY',
+    checkedAt: '2026-11-05',
+    blocker: 'Google Cloud console unavailable for re-check',
+  },
+  // The store's own approval screen issues the key; no central app.
+  woocommerce: { phase: 'PRODUCTION_READY', checkedAt: '2026-11-05' },
+  ecwid: { phase: 'REVIEW_PENDING', checkedAt: '2026-11-05' },
+  bitrix24: {
+    phase: 'APP_REGISTRATION_REQUIRED',
+    checkedAt: '2026-11-06',
+    blocker: 'Bitrix24 Market (multi-portal) app not registered',
+  },
+  yandex_metrica: {
+    phase: 'APP_DRAFT_CREATED',
+    checkedAt: '2026-11-05',
+    blocker: 'Yandex OAuth web form requires an icon; not saved',
+  },
+  'yandex-direct': { phase: 'APP_REGISTRATION_REQUIRED', checkedAt: '2026-11-05' },
+  'google-ads': {
+    phase: 'APP_REGISTRATION_REQUIRED',
+    checkedAt: '2026-11-05',
+    blocker: 'Google Cloud console unavailable; developer token review not started',
+  },
+  hubspot: {
+    phase: 'APP_REGISTRATION_REQUIRED',
+    checkedAt: '2026-11-05',
+    blocker: 'HubSpot requires a Projects-based app',
+  },
+  pipedrive: {
+    phase: 'APP_REGISTRATION_REQUIRED',
+    checkedAt: '2026-11-05',
+    blocker: 'Pipedrive developer sign-in fails (bad_request)',
+  },
+  yandex_market: { phase: 'UNSUPPORTED', checkedAt: '2026-11-05' },
+}
+
+/**
+ * Providers whose requested OAuth access also allows writing to the customer's system. The owner
+ * chose (05.11.2026) to request write access in the connect consent where the provider offers
+ * it; the consent summary must say so, and AERA's own write actions stay behind their review.
+ */
+const WRITE_CAPABLE_GRANTS: ReadonlySet<string> = new Set(['amocrm', 'kommo', 'bitrix24', 'keap'])
+
+/** Systems handled through the store's own install/approval screen instead of a central app. */
+const PROVIDER_INSTALL: ReadonlySet<string> = new Set(['woocommerce'])
+
+/** Systems with a native OAuth flow that lives outside the REST preset (`oauth` field). */
+const NATIVE_OAUTH: ReadonlySet<string> = new Set(['amocrm', 'kommo'])
+
+export type ProviderManifest = {
+  providerId: string
+  displayName: string
+  category: Preset['category']
+  region: Preset['region']
+  manifestVersion: string
+  /** Methods in order of preference: simplest for the customer first. */
+  supportedAuth: readonly AuthMethod[]
+  registration: RegistrationPhase
+  registrationBlocker?: string
+  registrationCheckedAt?: string
+  /** Whether the access the customer grants lets AERA write to the system, not just read. */
+  writeAccess: boolean
+  dataClass: DataClass
+  docsUrl: string
+  /** Official page where the customer issues a key, if the provider documents one. */
+  keyUrl?: string
+  keySteps?: Localized
+  reads: Localized
+  notes?: Localized
+}
+
+function hasSecretField(preset: Preset): boolean {
+  return preset.fields.some((field) => field.secret !== undefined)
+}
+
+/** Medical systems: patient data needs a separate privacy basis (ТЗ 20.3). */
+const HEALTH_PROVIDERS: ReadonlySet<string> = new Set(['sqns', 'renovatio'])
+
+function dataClassOf(preset: Preset): DataClass {
+  if (HEALTH_PROVIDERS.has(preset.id)) return 'health'
+  if (preset.category === 'payments' || preset.category === 'accounting') return 'financial'
+  return 'business'
+}
+
+function supportedAuthOf(preset: Preset): AuthMethod[] {
+  const methods: AuthMethod[] = []
+  const delegated =
+    NATIVE_OAUTH.has(preset.id) || (preset.method === 'api' && preset.oauth !== undefined)
+  if (PROVIDER_INSTALL.has(preset.id)) methods.push('provider_install')
+  else if (delegated) methods.push('oauth')
+  if (preset.method === 'integrator') methods.push('integrator')
+  else if (preset.method === 'native' && !hasSecretField(preset) && !delegated)
+    methods.push('webhook')
+  else if (hasSecretField(preset)) methods.push('api_key')
+  if (methods.length === 0) methods.push('unsupported')
+  return methods
+}
+
+function registrationOf(preset: Preset, methods: readonly AuthMethod[]): RegistrationPhase {
+  const known = PROVIDER_REGISTRATION[preset.id]
+  if (known) return known.phase
+  if (methods.includes('oauth')) return 'APP_REGISTRATION_REQUIRED'
+  // A preset is written against the provider's cited official documentation.
+  return 'OFFICIAL_CONTRACT_VERIFIED'
+}
+
+export function providerManifest(preset: Preset): ProviderManifest {
+  const supportedAuth = supportedAuthOf(preset)
+  const known = PROVIDER_REGISTRATION[preset.id]
+  return {
+    providerId: preset.id,
+    displayName: preset.name,
+    category: preset.category,
+    region: preset.region,
+    manifestVersion: MANIFEST_VERSION,
+    supportedAuth,
+    registration: registrationOf(preset, supportedAuth),
+    ...(known?.blocker ? { registrationBlocker: known.blocker } : {}),
+    ...(known ? { registrationCheckedAt: known.checkedAt } : {}),
+    writeAccess: WRITE_CAPABLE_GRANTS.has(preset.id),
+    dataClass: dataClassOf(preset),
+    docsUrl: preset.docsUrl,
+    ...(preset.keyUrl ? { keyUrl: preset.keyUrl } : {}),
+    ...(preset.keySteps ? { keySteps: preset.keySteps } : {}),
+    reads: preset.reads,
+    ...(preset.notes ? { notes: preset.notes } : {}),
+  }
+}
+
+/** Runtime facts the planner needs that only the server knows. */
+export type PlannerRuntime = {
+  /** A server-side OAuth client (or store-approval flow) is configured for this provider. */
+  delegatedConfigured: boolean
+}
+
+export type ConnectAction = 'connect' | 'install' | 'api_key' | 'webhook' | 'integrator' | 'request'
+
+export type ConnectPlan = {
+  providerId: string
+  /** What the main button does. */
+  action: ConnectAction
+  method: AuthMethod
+  /** Other ways that work today, simplest first. */
+  alternatives: Array<{ action: ConnectAction; method: AuthMethod }>
+  /** Why the one-click path is not offered, when the provider has one. */
+  delegatedUnavailable?:
+    'APP_NOT_CONFIGURED' | 'APP_NOT_APPROVED' | 'UNSUPPORTED_PROVIDER' | 'SECURITY_BLOCKED'
+  writeAccess: boolean
+  manifestVersion: string
+}
+
+const ACTION: Record<AuthMethod, ConnectAction> = {
+  oauth: 'connect',
+  provider_install: 'install',
+  api_key: 'api_key',
+  webhook: 'webhook',
+  integrator: 'integrator',
+  unsupported: 'request',
+}
+
+/**
+ * Deterministic choice of the simplest official way to connect (ТЗ 05.2). One-click consent wins
+ * when the AERA app is live; otherwise the customer is sent straight to the provider's own key
+ * page, a webhook or an integration platform — never to a button that cannot work.
+ */
+export function planConnection(manifest: ProviderManifest, runtime: PlannerRuntime): ConnectPlan {
+  const blocked =
+    manifest.registration === 'BLOCKED_LEGAL_OR_SECURITY' ||
+    manifest.registration === 'SUSPENDED_BY_PROVIDER'
+  const unsupported =
+    manifest.registration === 'UNSUPPORTED' || manifest.registration === 'DEPRECATED'
+  let delegatedUnavailable: ConnectPlan['delegatedUnavailable']
+  const usable: AuthMethod[] = []
+  for (const method of manifest.supportedAuth) {
+    if (method === 'oauth' || method === 'provider_install') {
+      if (blocked) delegatedUnavailable = 'SECURITY_BLOCKED'
+      else if (unsupported) delegatedUnavailable = 'UNSUPPORTED_PROVIDER'
+      else if (!LIVE_PHASES.has(manifest.registration)) delegatedUnavailable = 'APP_NOT_APPROVED'
+      else if (!runtime.delegatedConfigured) delegatedUnavailable = 'APP_NOT_CONFIGURED'
+      else usable.push(method)
+      continue
+    }
+    if (method !== 'unsupported' && !blocked) usable.push(method)
+  }
+  const [first, ...rest] = usable
+  const method = first ?? 'unsupported'
+  return {
+    providerId: manifest.providerId,
+    action: ACTION[method],
+    method,
+    alternatives: rest.map((m) => ({ action: ACTION[m], method: m })),
+    ...(delegatedUnavailable ? { delegatedUnavailable } : {}),
+    writeAccess: manifest.writeAccess,
+    manifestVersion: manifest.manifestVersion,
+  }
+}

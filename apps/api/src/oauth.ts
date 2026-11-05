@@ -13,8 +13,11 @@ import {
   compileOAuthPreset,
   compileOAuthPresetWithContext,
   CONNECTION_CATEGORY,
+  planConnection,
   PresetError,
+  PRESETS,
   presetById,
+  providerManifest,
   type ApiPreset,
   type OAuthPresetConfig,
 } from '@aera/connector-presets'
@@ -35,6 +38,7 @@ import {
 } from '@aera/connector-sdk'
 import type {
   ActivatedSourceDto,
+  IntegrationProvidersDto,
   OAuthCompletedDto,
   OAuthProvidersDto,
   OAuthStartDto,
@@ -490,6 +494,44 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           fields: ['siteUrl'],
         },
       ],
+    })
+  })
+
+  // Smart Connect catalog: every system with the simplest official way to connect it today.
+  // Readiness comes from the reviewed manifest; a configured client alone is not enough.
+  app.get('/integration-providers', async (c) => {
+    await deps.requireUser(c)
+    const delegatedConfigured = (preset: (typeof PRESETS)[number]): boolean => {
+      if (preset.id === WOOCOMMERCE_PROVIDER)
+        return Boolean(deps.oauth?.stateSecret && deps.oauth.woocommerce)
+      const client = preset.method === 'api' && preset.oauth ? preset.oauth.client : preset.id
+      return isProvider(client) && clientFor(client) !== undefined
+    }
+    return c.json<IntegrationProvidersDto>({
+      providers: PRESETS.map((preset) => {
+        const manifest = providerManifest(preset)
+        const plan = planConnection(manifest, { delegatedConfigured: delegatedConfigured(preset) })
+        return {
+          id: manifest.providerId,
+          name: manifest.displayName,
+          category: manifest.category,
+          region: manifest.region,
+          manifestVersion: manifest.manifestVersion,
+          supportedAuth: [...manifest.supportedAuth],
+          registration: manifest.registration,
+          action: plan.action,
+          method: plan.method,
+          alternatives: plan.alternatives,
+          ...(plan.delegatedUnavailable ? { delegatedUnavailable: plan.delegatedUnavailable } : {}),
+          writeAccess: plan.writeAccess,
+          dataClass: manifest.dataClass,
+          docsUrl: manifest.docsUrl,
+          // Templated key pages need the customer's own account address; the site renders those.
+          ...(manifest.keyUrl && !manifest.keyUrl.includes('{{')
+            ? { keyUrl: manifest.keyUrl }
+            : {}),
+        }
+      }),
     })
   })
 

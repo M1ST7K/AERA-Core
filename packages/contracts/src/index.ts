@@ -806,6 +806,30 @@ export type OAuthProvidersDto = {
     fields: string[]
   }>
 }
+/** Smart Connect catalog entry: safe, public metadata and the planned way to connect. */
+export type IntegrationProviderDto = {
+  id: string
+  name: string
+  category: string
+  region: 'ru' | 'global'
+  manifestVersion: string
+  /** Official methods, simplest first: oauth, provider_install, api_key, webhook, integrator. */
+  supportedAuth: string[]
+  /** Registration phase of AERA's provider app (Smart Connect ТЗ 08.1). */
+  registration: string
+  /** The planned main action: connect, install, api_key, webhook, integrator or request. */
+  action: string
+  method: string
+  alternatives: Array<{ action: string; method: string }>
+  /** Why one-click consent is not offered: APP_NOT_CONFIGURED, APP_NOT_APPROVED, … */
+  delegatedUnavailable?: string
+  /** The granted access also allows writing to the system; shown before consent. */
+  writeAccess: boolean
+  dataClass: 'business' | 'personal' | 'financial' | 'health'
+  docsUrl: string
+  keyUrl?: string
+}
+export type IntegrationProvidersDto = { providers: IntegrationProviderDto[] }
 export type OAuthStartRequestDto = { portal?: string; values?: Record<string, string> }
 export type OAuthStartDto = { authorizeUrl: string; nonce: string }
 export type OAuthCompleteRequestDto = {
