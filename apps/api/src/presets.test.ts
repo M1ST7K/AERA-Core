@@ -198,7 +198,14 @@ describe('api: connector presets', () => {
     const response = await call<ApiErrorDto>(
       'POST',
       `/workspaces/${workspaceId}/sources/presets/sqns`,
-      { values: { server: 'app3.sqns.ru', email: 'operator@example.test', password: secret, currency: 'RUB' } },
+      {
+        values: {
+          server: 'app3.sqns.ru',
+          email: 'operator@example.test',
+          password: secret,
+          currency: 'RUB',
+        },
+      },
     )
     expect(response.status).toBe(503)
     expect(response.body.error.code).toBe('SOURCE_PROVIDER_UNAVAILABLE')
