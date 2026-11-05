@@ -8,7 +8,7 @@ Scope: **AERA-Core only**. Shared API at `/v1/max/webhook`. Website/Desktop/Mobi
 - Russian Trusted Root CA from official `gu-st.ru` URL, fingerprint SHA-256 `D26D2D0231B7C39F92CC738512BA54103519E4405D68B5BD703E9788CA8ECF31`, checked with OpenSSL on the authorized AERA VPS. Node trusts this extra root only in the API process; **TLS validation stays enabled**.
 - Webhook verifies `X-Max-Bot-Api-Secret`, handles bot_started/bot_stopped/dialog_removed/message_created. Only 1:1 `dialog` messages from people are processed; workspace membership, workspace status, revoked linking and frozen product access are checked before data replies.
 - Linked users: `/start`, `/help`, `/status`, `/sources`, `/summary` (7-day metrics), `/changes`, natural-language Ask AERA queries through existing metered semantic layer; delivery of scheduled notices/reports retains existing implementation. Unsupported or non-text inputs are ignored. No admin control commands or actions writing to a connected system.
-- Duplicate `message_created` within the same running API process is suppressed by message ID; this is **not** persistent exactly-once across restarts or multiple API replicas. A durable inbox/outbox is a later reliability gate.
+- Duplicate `message_created` events are deduplicated by a **persistent PostgreSQL inbound receipt** (migration 0070), across API restarts/replicas. A 90-second lease enables recovery from abandoned work. Outbound delivery still has no provider-confirmed exactly-once guarantee.
 
 ## Secrets and identity
 
@@ -27,7 +27,7 @@ Production file: `/home/aera-deploy/.config/aera/runtime.env`, mode 0600, never 
 
 ## Current blockers
 
-Production MAX was **NOT CONFIGURED** when checked; `/v1/max/webhook` replied 404 `MAX_NOT_CONFIGURED`. The first token verification failed on the VPS before authorization due to an untrusted MINCIFRY TLS chain; a verified public root certificate is now in the PR branch, but authenticated GET /me has since returned HTTP 200, is_bot=true, username id691606134262_bot, bot_id 539888680; the token value remains private and was not persisted. Deployment and real MAX acceptance remain open unless separately confirmed. Do not call source-level implementation a live release.
+Production MAX was **NOT CONFIGURED** on the last verified 0/4-key read; `/v1/max/webhook` replied 404 `MAX_NOT_CONFIGURED`. The first token verification failed on the VPS before authorization due to an untrusted MINCIFRY TLS chain; a verified public root certificate is now in the PR branch, but authenticated GET /me has since returned HTTP 200, is_bot=true, username id691606134262_bot, bot_id 539888680; the token value remains private and was not persisted. The separately approved remote operation returned no retrievable result, and a subsequent SSH inspection found **0/4 MAX keys** in `runtime.env`. CI runs on the MAX branch have been marked `failure` with no executable steps returned by the hosted runner: targeted testing is **not proved**. Deployment and real MAX acceptance remain open. Do not call source-level implementation a live release.
 
 ## Durable inbound webhook receipts (0070 migration)
 
@@ -36,3 +36,9 @@ Production MAX was **NOT CONFIGURED** when checked; `/v1/max/webhook` replied 40
 - Migration 0070 must be tested against production-compatible PostgreSQL before Core release; rollback `DROP TABLE max_inbound_receipts` is data-destructive and must not be automated.
 
 - Retry semantics: MAX explicit 429 is retryable (HTTP 503 to trigger provider retry); ambiguous network/5xx reply outcomes are logged as unknown and not blindly re-sent. For provider HTTP 4xx, the conversation is marked processed without claiming delivery success. This does not eliminate the crash interval between reply and receipt completion.
+
+## Inbound and outbound delivery policy
+
+- On explicit MAX 429/rate-limit (`retryable`) the API releases the inbound claim and responds 503 for the MAX-delivered event to be retried.
+- An unknown network/provider result **must not be blindly retried**, because MAX may already have delivered the response. This avoids the common duplicate-reply failure but may result in a missing reply; durable outbound acknowledgement/outbox is still an unresolved production improvement.
+- No production credentials, SMS/telephone details, customer datasets or review tokens are committed to this repository.
