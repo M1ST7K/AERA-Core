@@ -190,6 +190,8 @@ services:
     restart: unless-stopped
     env_file: /etc/aera/aera.env
     environment:
+      # MAX uses the Russian Trusted TLS root; retain Node's normal trust set.
+      NODE_EXTRA_CA_CERTS: /opt/aera/certs/russian_trusted_root_ca.pem
       POSTGRES_PASSWORD:
       AERA_WORKER_PORT:
       AERA_SYNC_INTERVAL_MS:

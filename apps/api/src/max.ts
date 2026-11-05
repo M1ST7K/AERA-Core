@@ -6,12 +6,16 @@ import {
   rejectedDelivery,
   retryableDelivery,
   unknownDelivery,
+  type AiRequestMeter,
   type DeliveryResult,
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
+import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { ApiApp } from './app'
+import { answerWorkspaceQuestion } from './ask-aera'
 import { bearer, HttpError } from './http'
 import type { MaxRuntimeConfig } from './max-config'
+import { composeSummary, windowFor } from './telegram-text'
 
 const MAX_API = 'https://platform-api2.max.ru'
 const LINK_TTL_MS = 15 * 60_000
@@ -87,7 +91,7 @@ export class MaxClient {
       },
       body: JSON.stringify({
         url: `${this.config.publicBaseUrl}/v1/max/webhook`,
-        update_types: ['bot_started', 'bot_stopped', 'dialog_removed'],
+        update_types: ['bot_started', 'bot_stopped', 'dialog_removed', 'message_created'],
         secret: this.config.webhookSecret,
       }),
       signal: AbortSignal.timeout(10_000),
@@ -99,10 +103,31 @@ export class MaxClient {
     if (!response.ok || body?.success !== true)
       throw new Error(`MAX webhook setup failed: ${body?.message ?? response.status}`)
   }
+
+  /** Surface the supported commands in the MAX client's / menu. */
+  async configureCommands(): Promise<void> {
+    const response = await this.doFetch(`${MAX_API}/me/commands`, {
+      method: 'PATCH',
+      headers: { Authorization: this.config.botToken, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        commands: [
+          { name: 'start', description: 'Начать работу с AERA' },
+          { name: 'help', description: 'Помощь и примеры запросов' },
+          { name: 'status', description: 'Статус привязки к AERA' },
+          { name: 'sources', description: 'Подключённые системы' },
+          { name: 'summary', description: 'Сводка за неделю' },
+          { name: 'changes', description: 'Что изменилось за неделю' },
+        ],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) throw new Error(`MAX command registration: HTTP_${response.status}`)
+  }
 }
 
 type MaxUser = {
   user_id?: unknown
+  is_bot?: unknown
   first_name?: unknown
   last_name?: unknown
   username?: unknown
@@ -110,6 +135,11 @@ type MaxUser = {
 
 type MaxUpdate = {
   update_type?: unknown
+  message?: {
+    sender?: MaxUser
+    recipient?: { chat_id?: unknown; chat_type?: unknown }
+    body?: { mid?: unknown; text?: unknown }
+  }
   timestamp?: unknown
   chat_id?: unknown
   user?: MaxUser
@@ -124,6 +154,8 @@ export type MaxRouteDeps = {
   config?: MaxRuntimeConfig
   now?: () => Date
   isFrozen?: (workspaceId: string) => Promise<boolean>
+  aiRequests?: AiRequestMeter
+  sendText?: (chatId: string, text: string) => Promise<DeliveryResult>
 }
 
 async function activeAccess(
@@ -144,6 +176,177 @@ async function activeAccess(
 
 export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
   const now = deps.now ?? (() => new Date())
+  const client = deps.config ? new MaxClient(deps.config) : undefined
+  const sendText =
+    deps.sendText ??
+    (client ? (chatId: string, text: string) => client.sendText(chatId, text) : undefined)
+
+  // The durable receipt deduplicates incoming events across restarts and API replicas.
+  // An ambiguous outbound result is NOT retried: the message may already have reached MAX.
+  const reply = async (chatId: string, text: string): Promise<void> => {
+    if (!sendText) throw new Error('MAX_SENDER_NOT_CONFIGURED')
+    let delivery: DeliveryResult
+    try {
+      delivery = await sendText(chatId, text.slice(0, 3900))
+    } catch {
+      // A thrown transport error has an ambiguous delivery outcome.
+      return
+    }
+    if (delivery.kind === 'retryable') throw new Error('MAX_RATE_LIMITED')
+  }
+
+  const processMessage = async (
+    update: MaxUpdate,
+    maxUserId: string,
+    chatId: string,
+    text: string,
+  ): Promise<void> => {
+    const locale = language(update.user_locale)
+    const help =
+      locale === 'en'
+        ? 'AERA: /status, /sources, /summary, /changes. Ask about revenue, deals, customers or sources.'
+        : 'AERA: /status, /sources, /summary, /changes. Спросите о выручке, сделках, клиентах или подключениях.'
+    const account = await deps.store.getAccount(maxUserId)
+    const activeAccount = account && !account.stoppedAt && account.chatId === chatId ? account : null
+    if (!activeAccount) {
+      await reply(
+        chatId,
+        locale === 'en'
+          ? 'Sign in to AERA and link MAX in notification settings. Never send passwords here.'
+          : 'Войдите в кабинет AERA и привяжите MAX в настройках уведомлений. Не отправляйте сюда пароли.',
+      )
+      return
+    }
+
+    const memberships = await deps.tenants.listMemberships(activeAccount.userId)
+    if (
+      !memberships.some(
+        (item) => item.workspaceId === activeAccount.workspaceId && item.status === 'active',
+      )
+    ) {
+      await reply(
+        chatId,
+        locale === 'en'
+          ? 'Workspace access is unavailable.'
+          : 'Доступ к рабочему пространству недоступен.',
+      )
+      return
+    }
+
+    const repo = await deps.tenants.forWorkspace(activeAccount.workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active') {
+      await reply(
+        chatId,
+        locale === 'en' ? 'Workspace is unavailable.' : 'Рабочее пространство недоступно.',
+      )
+      return
+    }
+
+    const command = text.toLowerCase()
+    if (command === '/start' || command === '/help') {
+      await reply(chatId, help)
+      return
+    }
+    if (command === '/status') {
+      await reply(
+        chatId,
+        locale === 'en'
+          ? 'MAX is linked to your AERA account.'
+          : 'MAX привязан к вашему аккаунту AERA.',
+      )
+      return
+    }
+
+    if (command === '/summary') {
+      if (deps.isFrozen && (await deps.isFrozen(activeAccount.workspaceId))) {
+        await reply(
+          chatId,
+          locale === 'en'
+            ? 'Open AERA to renew access.'
+            : 'Откройте AERA, чтобы восстановить доступ.',
+        )
+        return
+      }
+      const at = now()
+      const window = windowFor(at, 7, workspace.entitlements.historyDays)
+      const analysis = await analyzeWorkspace(repo, {
+        period: window.period,
+        comparison: window.comparison,
+        now: at,
+      })
+      const kpis = await resolveUserKpis(repo, activeAccount.userId, analysis)
+      const summary = composeSummary(analysis, window.days, activeAccount.language, kpis.keys)
+        .replace(/<[^>]*>/g, '')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&')
+      await reply(chatId, summary)
+      return
+    }
+
+    const query =
+      command === '/sources'
+        ? locale === 'en'
+          ? 'sources'
+          : 'источники'
+        : command === '/changes'
+          ? locale === 'en'
+            ? 'what changed this week'
+            : 'что изменилось за неделю'
+          : command.startsWith('/')
+            ? ''
+            : text.slice(0, 500)
+    if (!query) {
+      await reply(chatId, help)
+      return
+    }
+
+    const outcome = await answerWorkspaceQuestion({
+      repo,
+      message: query,
+      locale: activeAccount.language,
+      at: now(),
+      ...(deps.aiRequests ? { aiRequests: deps.aiRequests } : {}),
+      ...(deps.isFrozen ? { frozen: await deps.isFrozen(activeAccount.workspaceId) } : {}),
+      actorId: activeAccount.userId,
+    })
+    if (outcome.state === 'answered') {
+      await reply(chatId, outcome.response.answer)
+    } else if (outcome.state === 'limit' || outcome.state === 'frozen') {
+      await reply(chatId, outcome.telegramHtml.replace(/<[^>]*>/g, ''))
+    } else {
+      await reply(
+        chatId,
+        locale === 'en'
+          ? 'Requested data is unavailable. Check your AERA workspace.'
+          : 'Сейчас данные недоступны. Проверьте рабочее пространство в кабинете AERA.',
+      )
+    }
+  }
+
+  const handleMessage = async (update: MaxUpdate): Promise<void> => {
+    const message = update.message
+    if (!message || message.recipient?.chat_type !== 'dialog' || message.sender?.is_bot === true)
+      return
+    const maxUserId = safeStringId(message.sender?.user_id)
+    const chatId = safeStringId(message.recipient?.chat_id)
+    const text = typeof message.body?.text === 'string' ? message.body.text.trim() : ''
+    if (!maxUserId || !chatId || !text) return
+
+    const mid = typeof message.body?.mid === 'string' ? message.body.mid : ''
+    if (!mid || mid.length > 256) return
+    const at = now().toISOString()
+    if (!(await deps.store.claimInboundMessage(chatId, mid, at))) return
+
+    try {
+      await processMessage(update, maxUserId, chatId, text)
+      await deps.store.completeInboundMessage(chatId, mid, now().toISOString())
+    } catch (error) {
+      await deps.store.releaseInboundMessage(chatId, mid)
+      throw error
+    }
+  }
 
   app.get('/workspaces/:workspaceId/max', async (c) => {
     const workspaceId = c.req.param('workspaceId')
@@ -211,6 +414,14 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
     const update = (await c.req.json().catch(() => null)) as MaxUpdate | null
     if (!update || typeof update.update_type !== 'string')
       return c.json({ error: 'VALIDATION_FAILED' }, 400)
+    if (update.update_type === 'message_created') {
+      try {
+        await handleMessage(update)
+      } catch {
+        return c.json({ error: 'MAX_MESSAGE_RETRY' }, 503)
+      }
+      return c.json({ ok: true })
+    }
     const maxUserId = safeStringId(update.user?.user_id)
     const chatId = safeStringId(update.chat_id)
     if (!maxUserId || !chatId) return c.json({ error: 'VALIDATION_FAILED' }, 400)
@@ -290,4 +501,11 @@ export async function configureMaxWebhook(
   doFetch?: typeof fetch,
 ): Promise<void> {
   await new MaxClient(config, doFetch).configureWebhook()
+}
+
+export async function configureMaxCommands(
+  config: MaxRuntimeConfig,
+  doFetch?: typeof fetch,
+): Promise<void> {
+  await new MaxClient(config, doFetch).configureCommands()
 }

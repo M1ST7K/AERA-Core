@@ -1,4 +1,4 @@
-import { boolean, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { boolean, index, pgTable, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { users, workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -54,5 +54,21 @@ export const maxLinkGrants = pgTable(
   (t) => [
     index('max_link_grants_user_idx').on(t.workspaceId, t.userId, t.expiresAt),
     index('max_link_grants_expiry_idx').on(t.expiresAt),
+  ],
+)
+
+/** Durable MAX inbound webhook receipt for deduplication across API restarts/replicas. */
+export const maxInboundReceipts = pgTable(
+  'max_inbound_receipts',
+  {
+    chatId: text('chat_id').notNull(),
+    messageId: text('message_id').notNull(),
+    state: text('state', { enum: ['processing', 'done'] }).notNull().default('processing'),
+    leaseUntil: tstz('lease_until').notNull(),
+    createdAt: tstz('created_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'max_inbound_receipts_pk', columns: [t.chatId, t.messageId] }),
+    index('max_inbound_receipts_created_idx').on(t.createdAt),
   ],
 )

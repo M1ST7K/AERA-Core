@@ -1,6 +1,6 @@
-import { and, eq, gt, isNull } from 'drizzle-orm'
+import { and, eq, gt, isNull, lt } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
-import { maxAccounts, maxLinkGrants } from './max-schema'
+import { maxAccounts, maxInboundReceipts, maxLinkGrants } from './max-schema'
 
 export type MaxLanguage = 'ru' | 'en'
 
@@ -35,6 +35,9 @@ export type MaxLinkGrant = {
 export type MaxLinkResult = 'linked' | 'max_already_linked'
 
 export interface MaxStore {
+  claimInboundMessage(chatId: string, messageId: string, at: string): Promise<boolean>
+  completeInboundMessage(chatId: string, messageId: string, at: string): Promise<void>
+  releaseInboundMessage(chatId: string, messageId: string): Promise<void>
   insertGrant(grant: MaxLinkGrant): Promise<void>
   consumeGrant(tokenDigest: string, consumedAt: string): Promise<MaxLinkGrant | null>
   getAccount(maxUserId: string): Promise<MaxAccount | null>
@@ -53,6 +56,25 @@ export interface MaxStore {
 export class MemoryMaxStore implements MaxStore {
   private readonly grants = new Map<string, MaxLinkGrant>()
   private readonly accounts = new Map<string, MaxAccount>()
+  private readonly inbound = new Map<string, { state: 'processing' | 'done'; leaseUntil: string }>()
+
+  async claimInboundMessage(chatId: string, messageId: string, at: string): Promise<boolean> {
+    const key = `${chatId}:${messageId}`
+    const existing = this.inbound.get(key)
+    if (existing && (existing.state === 'done' || existing.leaseUntil >= at)) return false
+    this.inbound.set(key, { state: 'processing', leaseUntil: new Date(new Date(at).getTime() + 90_000).toISOString() })
+    return true
+  }
+
+  async completeInboundMessage(chatId: string, messageId: string, at: string): Promise<void> {
+    const key = `${chatId}:${messageId}`
+    if (this.inbound.has(key)) this.inbound.set(key, { state: 'done', leaseUntil: at })
+  }
+
+  async releaseInboundMessage(chatId: string, messageId: string): Promise<void> {
+    const key = `${chatId}:${messageId}`
+    if (this.inbound.get(key)?.state === 'processing') this.inbound.delete(key)
+  }
 
   async insertGrant(grant: MaxLinkGrant): Promise<void> {
     if (this.grants.has(grant.tokenDigest)) throw new Error('MAX_LINK_GRANT_EXISTS')
@@ -118,6 +140,31 @@ export class MemoryMaxStore implements MaxStore {
 
 export class DrizzleMaxStore implements MaxStore {
   constructor(private readonly db: AeraDatabase) {}
+
+  async claimInboundMessage(chatId: string, messageId: string, at: string): Promise<boolean> {
+    const leaseUntil = new Date(new Date(at).getTime() + 90_000).toISOString()
+    const rows = await this.db
+      .insert(maxInboundReceipts)
+      .values({ chatId, messageId, createdAt: at, leaseUntil, state: 'processing' })
+      .onConflictDoUpdate({
+        target: [maxInboundReceipts.chatId, maxInboundReceipts.messageId],
+        set: { state: 'processing', leaseUntil },
+        setWhere: and(eq(maxInboundReceipts.state, 'processing'), lt(maxInboundReceipts.leaseUntil, at)),
+      })
+      .returning({ chatId: maxInboundReceipts.chatId })
+    return rows.length === 1
+  }
+
+  async completeInboundMessage(chatId: string, messageId: string, at: string): Promise<void> {
+    await this.db.update(maxInboundReceipts)
+      .set({ state: 'done', leaseUntil: at })
+      .where(and(eq(maxInboundReceipts.chatId, chatId), eq(maxInboundReceipts.messageId, messageId)))
+  }
+
+  async releaseInboundMessage(chatId: string, messageId: string): Promise<void> {
+    await this.db.delete(maxInboundReceipts)
+      .where(and(eq(maxInboundReceipts.chatId, chatId), eq(maxInboundReceipts.messageId, messageId), eq(maxInboundReceipts.state, 'processing')))
+  }
 
   async insertGrant(grant: MaxLinkGrant): Promise<void> {
     await this.db.insert(maxLinkGrants).values(grant)

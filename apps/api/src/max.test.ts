@@ -85,3 +85,37 @@ describe('MAX delivery outcome', () => {
     })
   })
 })
+
+describe('MAX webhook subscription', () => {
+  it('registers private-message events with a secret on the HTTPS callback', async () => {
+    let body: Record<string, unknown> = {}
+    const client = new MaxClient(config, async (_input, init) => {
+      body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return response(200, { success: true })
+    })
+    await expect(client.configureWebhook()).resolves.toBeUndefined()
+    expect(body['url']).toBe('https://aera.example/v1/max/webhook')
+    expect(body['update_types']).toContain('message_created')
+    expect(body['secret']).toBe(config.webhookSecret)
+  })
+})
+
+
+describe('MAX command menu', () => {
+  it('publishes supported commands using the official PATCH endpoint', async () => {
+    let uri = ''
+    let method = ''
+    let body: { commands?: Array<{ name: string }> } = {}
+    const client = new MaxClient(config, async (input, init) => {
+      uri = String(input)
+      method = init?.method ?? ''
+      body = JSON.parse(String(init?.body)) as typeof body
+      return response(200, { commands: body.commands })
+    })
+    await expect(client.configureCommands()).resolves.toBeUndefined()
+    expect(uri).toBe('https://platform-api2.max.ru/me/commands')
+    expect(method).toBe('PATCH')
+    expect(body.commands?.map((item) => item.name)).toContain('summary')
+    expect(body.commands?.map((item) => item.name)).toContain('sources')
+  })
+})
