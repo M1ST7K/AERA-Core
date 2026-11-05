@@ -388,6 +388,8 @@ const moysklad: ApiPreset = {
     return {
       baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
       auth: { kind: 'bearer' },
+      // JSON API 1.2 answers 400 (error 1062) to any other Accept value.
+      staticHeaders: { Accept: 'application/json;charset=utf-8' },
       // The JSON API writes all dates in Moscow time without an offset.
       timezone: '+03:00',
       resources: [
@@ -418,6 +420,7 @@ const moysklad: ApiPreset = {
           Собран: 'committed',
           Отгружен: 'committed',
           Доставлен: 'completed',
+          Завершен: 'completed',
           Возврат: 'refunded',
           Отменен: 'cancelled',
         },

@@ -135,7 +135,7 @@ describe('api: connector presets', () => {
     expect((await call('GET', '/connector-presets', undefined, false)).status).toBe(401)
     const ru = await call<ConnectorPresetsDto>('GET', '/connector-presets')
     expect(ru.status).toBe(200)
-    expect(ru.body.presets).toHaveLength(77)
+    expect(ru.body.presets).toHaveLength(79)
     expect(ru.body.presets.find((p) => p.id === 'vk-ads')).toMatchObject({
       category: 'advertising',
       oauth: true,
@@ -184,7 +184,11 @@ describe('api: connector presets', () => {
         values: { token: 'wrong-token' },
       },
     )
-    expect(rejected.status).toBe(422)
+    // A refused key is a source error naming the resource, never a form-field error that the
+    // cabinet cannot attach to any field.
+    expect(rejected.status).toBe(502)
+    expect(rejected.body.error.code).toBe('SOURCE_AUTH_INVALID')
+    expect(rejected.body.error.fields).toEqual({ resource: 'deals' })
     expect(rejected.text).not.toContain('wrong-token')
   })
 

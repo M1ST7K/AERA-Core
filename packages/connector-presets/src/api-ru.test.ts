@@ -271,6 +271,8 @@ const RU_FIXTURES: Record<string, Fixture> = {
     ],
     auth: (r) => {
       expect(r.headers['authorization']).toBe('Bearer ms-token')
+      // MoySklad rejects a bare application/json Accept with HTTP 400 (error 1062).
+      expect(r.headers['Accept']).toBe('application/json;charset=utf-8')
       expect(r.url.searchParams.get('expand')).toBe('state,agent')
     },
   },
