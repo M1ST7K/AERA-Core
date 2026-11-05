@@ -1,4 +1,5 @@
 import { MemoryMaxStore } from '@aera/db'
+import { acceptedDelivery } from '@aera/domain'
 import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
@@ -16,9 +17,20 @@ async function setup() {
   const now = () => new Date('2026-10-27T18:00:00.000Z')
   const ctx = await bootstrapDemoApi({ now })
   const store = new MemoryMaxStore()
-  registerMaxRoutes(ctx.app, { auth: ctx.auth, tenants: ctx.runtime.store, store, config, now })
+  const messages: Array<{ chatId: string; text: string }> = []
+  registerMaxRoutes(ctx.app, {
+    auth: ctx.auth,
+    tenants: ctx.runtime.store,
+    store,
+    config,
+    now,
+    sendText: async (chatId, text) => {
+      messages.push({ chatId, text })
+      return acceptedDelivery('test-mid')
+    },
+  })
   const token = (await ctx.auth.issueSession(DEMO_USER_ID, 'test')).accessToken
-  return { ...ctx, store, token }
+  return { ...ctx, store, token, messages }
 }
 
 describe('MAX verified binding', () => {
@@ -75,5 +87,77 @@ describe('MAX verified binding', () => {
       headers: { authorization: `Bearer ${token}` },
     })
     expect(res.status).toBe(422)
+  })
+})
+
+describe('MAX private dialog commands', () => {
+  const incoming = (senderId: number, chatId: number, text: string, chatType = 'dialog') =>
+    JSON.stringify({
+      update_type: 'message_created',
+      message: {
+        sender: { user_id: senderId, is_bot: false },
+        recipient: { chat_id: chatId, chat_type: chatType },
+        body: { text, mid: 'user-msg-1' },
+      },
+    })
+
+  it('never exposes workspace facts in group chats and channels', async () => {
+    const ctx = await setup()
+    const res = await ctx.app.request('/v1/max/webhook', {
+      method: 'POST',
+      headers: { 'x-max-bot-api-secret': config.webhookSecret, 'content-type': 'application/json' },
+      body: incoming(9001, 7001, '/status', 'chat'),
+    })
+    expect(res.status).toBe(200)
+    expect(ctx.messages).toEqual([])
+  })
+
+  it('guides an unlinked user without granting access', async () => {
+    const ctx = await setup()
+    const res = await ctx.app.request('/v1/max/webhook', {
+      method: 'POST',
+      headers: { 'x-max-bot-api-secret': config.webhookSecret, 'content-type': 'application/json' },
+      body: incoming(9001, 7001, '/status'),
+    })
+    expect(res.status).toBe(200)
+    expect(ctx.messages).toHaveLength(1)
+    expect(ctx.messages[0]?.text).toContain('подключите MAX')
+  })
+
+  it('answers status and help only in a verified linked dialog', async () => {
+    const ctx = await setup()
+    const link = await ctx.app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/max/link`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ctx.token}` },
+    })
+    const { deepLink } = (await link.json()) as { deepLink: string }
+    const payload = new URL(deepLink).searchParams.get('start')
+    const started = await ctx.app.request('/v1/max/webhook', {
+      method: 'POST',
+      headers: { 'x-max-bot-api-secret': config.webhookSecret, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        update_type: 'bot_started',
+        chat_id: 7001,
+        user: { user_id: 9001 },
+        payload,
+      }),
+    })
+    expect(started.status).toBe(200)
+    for (const text of ['/status', '/help']) {
+      const res = await ctx.app.request('/v1/max/webhook', {
+        method: 'POST',
+        headers: {
+          'x-max-bot-api-secret': config.webhookSecret,
+          'content-type': 'application/json',
+        },
+        body: incoming(9001, 7001, text),
+      })
+      expect(res.status).toBe(200)
+    }
+    expect(ctx.messages).toHaveLength(2)
+    expect(ctx.messages[0]?.text).toContain('AERA подключена')
+    expect(ctx.messages[1]?.text).toContain('метриках')
+    expect(JSON.stringify(ctx.messages)).not.toContain(DEMO_USER_ID)
+    expect(JSON.stringify(ctx.messages)).not.toContain(DEMO_WORKSPACE_ID)
   })
 })

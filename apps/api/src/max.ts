@@ -7,9 +7,11 @@ import {
   retryableDelivery,
   unknownDelivery,
   type DeliveryResult,
+  type AiRequestMeter,
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { ApiApp } from './app'
+import { answerWorkspaceQuestion } from './ask-aera'
 import { bearer, HttpError } from './http'
 import type { MaxRuntimeConfig } from './max-config'
 
@@ -87,7 +89,7 @@ export class MaxClient {
       },
       body: JSON.stringify({
         url: `${this.config.publicBaseUrl}/v1/max/webhook`,
-        update_types: ['bot_started', 'bot_stopped', 'dialog_removed'],
+        update_types: ['bot_started', 'bot_stopped', 'dialog_removed', 'message_created'],
         secret: this.config.webhookSecret,
       }),
       signal: AbortSignal.timeout(10_000),
@@ -102,6 +104,7 @@ export class MaxClient {
 }
 
 type MaxUser = {
+  is_bot?: unknown
   user_id?: unknown
   first_name?: unknown
   last_name?: unknown
@@ -109,6 +112,11 @@ type MaxUser = {
 }
 
 type MaxUpdate = {
+  message?: {
+    sender?: MaxUser
+    recipient?: { chat_id?: unknown; chat_type?: unknown }
+    body?: { text?: unknown; mid?: unknown } | null
+  }
   update_type?: unknown
   timestamp?: unknown
   chat_id?: unknown
@@ -121,6 +129,8 @@ export type MaxRouteDeps = {
   auth: AuthService
   tenants: TenantStore
   store: MaxStore
+  sendText?: (chatId: string, text: string) => Promise<DeliveryResult>
+  aiRequests?: AiRequestMeter
   config?: MaxRuntimeConfig
   now?: () => Date
   isFrozen?: (workspaceId: string) => Promise<boolean>
@@ -144,6 +154,19 @@ async function activeAccess(
 
 export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
   const now = deps.now ?? (() => new Date())
+
+  // MAX retries failed webhook deliveries. An ambiguous outbound send must not
+  // escalate to HTTP 500 and cause duplicate replies from a repeated webhook.
+  async function reply(chatId: string, text: string): Promise<void> {
+    if (!deps.sendText) return
+    try {
+      const outcome = await deps.sendText(chatId, text.slice(0, 3900))
+      if (outcome.kind !== 'accepted')
+        console.warn('[max] reply delivery not confirmed:', outcome.kind)
+    } catch {
+      console.warn('[max] reply delivery outcome unknown')
+    }
+  }
 
   app.get('/workspaces/:workspaceId/max', async (c) => {
     const workspaceId = c.req.param('workspaceId')
@@ -211,6 +234,93 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
     const update = (await c.req.json().catch(() => null)) as MaxUpdate | null
     if (!update || typeof update.update_type !== 'string')
       return c.json({ error: 'VALIDATION_FAILED' }, 400)
+    if (update.update_type === 'message_created') {
+      const message = update.message
+      // Never disclose workspace data to a group chat or channel.
+      if (!message || message.recipient?.chat_type !== 'dialog' || message.sender?.is_bot === true)
+        return c.json({ ok: true })
+      const senderId = safeStringId(message.sender?.user_id)
+      const dialogId = safeStringId(message.recipient.chat_id)
+      const messageText = typeof message.body?.text === 'string' ? message.body.text.trim() : ''
+      if (!senderId || !dialogId || !messageText) return c.json({ ok: true })
+      const account = await deps.store.getAccount(senderId)
+      if (!account || account.stoppedAt || account.chatId !== dialogId) {
+        await reply(
+          dialogId,
+          'Здравствуйте! Чтобы получать сводки AERA и задавать вопросы, откройте кабинет https://aera-platform.ru и подключите MAX в настройках уведомлений.',
+        )
+        return c.json({ ok: true })
+      }
+      const membership = (await deps.tenants.listMemberships(account.userId)).find(
+        (item) => item.workspaceId === account.workspaceId && item.status === 'active',
+      )
+      if (!membership) {
+        await reply(dialogId, 'Доступ к рабочему пространству AERA больше не активен.')
+        return c.json({ ok: true })
+      }
+      const repo = await deps.tenants.forWorkspace(account.workspaceId)
+      const workspace = await repo.getWorkspace()
+      if ((workspace.status ?? 'active') !== 'active') {
+        await reply(dialogId, 'Рабочее пространство AERA сейчас недоступно.')
+        return c.json({ ok: true })
+      }
+      const command = messageText.toLowerCase().split(/\s+/)[0]
+      if (command === '/start' || command === '/help') {
+        await reply(
+          dialogId,
+          account.language === 'en'
+            ? 'AERA is connected. Ask about revenue, metrics, changes or sources. Commands: /status, /help. Data stays in your private dialog.'
+            : 'AERA подключена. Спросите о выручке, метриках, изменениях или источниках. Команды: /status, /help. Данные доступны только в личном диалоге.',
+        )
+        return c.json({ ok: true })
+      }
+      if (command === '/status') {
+        await reply(
+          dialogId,
+          account.language === 'en'
+            ? `AERA connected. Workspace: ${workspace.name}.`
+            : `AERA подключена. Рабочее пространство: ${workspace.name}.`,
+        )
+        return c.json({ ok: true })
+      }
+      if (command?.startsWith('/')) {
+        await reply(
+          dialogId,
+          account.language === 'en'
+            ? 'Unknown command. Use /help.'
+            : 'Неизвестная команда. Используйте /help.',
+        )
+        return c.json({ ok: true })
+      }
+      const result = await answerWorkspaceQuestion({
+        repo,
+        message: messageText.slice(0, 500),
+        locale: account.language,
+        at: now(),
+        actorId: account.userId,
+        ...(deps.aiRequests ? { aiRequests: deps.aiRequests } : {}),
+        ...(deps.isFrozen ? { frozen: await deps.isFrozen(account.workspaceId) } : {}),
+      })
+      const output =
+        result.state === 'answered'
+          ? result.response.answer
+          : result.state === 'meter-unavailable'
+            ? account.language === 'en'
+              ? 'AERA analytics are temporarily unavailable.'
+              : 'Аналитика AERA временно недоступна.'
+            : result.state === 'not-found'
+              ? account.language === 'en'
+                ? 'Requested information was not found.'
+                : 'Запрошенная информация не найдена.'
+              : result.telegramHtml
+                  .replace(/<[^>]*>/g, '')
+                  .replaceAll('&lt;', '<')
+                  .replaceAll('&gt;', '>')
+                  .replaceAll('&amp;', '&')
+      await reply(dialogId, output)
+      return c.json({ ok: true })
+    }
+
     const maxUserId = safeStringId(update.user?.user_id)
     const chatId = safeStringId(update.chat_id)
     if (!maxUserId || !chatId) return c.json({ error: 'VALIDATION_FAILED' }, 400)

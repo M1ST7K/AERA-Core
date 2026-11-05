@@ -85,3 +85,16 @@ describe('MAX delivery outcome', () => {
     })
   })
 })
+
+describe('MAX webhook subscription', () => {
+  it('subscribes to messages alongside lifecycle events', async () => {
+    let subscription: Record<string, unknown> = {}
+    const client = new MaxClient(config, async (_input, init) => {
+      subscription = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return response(200, { success: true })
+    })
+    await expect(client.configureWebhook()).resolves.toBeUndefined()
+    expect(subscription['update_types']).toContain('message_created')
+    expect(subscription['secret']).toBe(config.webhookSecret)
+  })
+})

@@ -337,7 +337,13 @@ registerMaxRoutes(app, {
   auth,
   tenants: runtime.store,
   store: maxStore,
-  ...(maxConfig ? { config: maxConfig } : {}),
+  ...(maxConfig
+    ? {
+        config: maxConfig,
+        sendText: (chatId: string, text: string) => new MaxClient(maxConfig).sendText(chatId, text),
+      }
+    : {}),
+  ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}),
   ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
 })
 if (noticeStore) registerNoticeChannelRoutes(app, { auth, store: noticeStore })
