@@ -334,14 +334,14 @@ describe('catalog', () => {
     expect(bitrix?.method === 'api' ? bitrix.account : undefined).toBeUndefined()
   })
 
-  it('has 77 systems with unique ids and every method represented', () => {
-    expect(PRESETS).toHaveLength(77)
+  it('has 79 systems with unique ids and every method represented', () => {
+    expect(PRESETS).toHaveLength(79)
     expect(new Set(PRESETS.map((p) => p.id)).size).toBe(PRESETS.length)
     const count = (m: string) => PRESETS.filter((p) => p.method === m).length
     expect({ native: count('native'), api: count('api'), integrator: count('integrator') }).toEqual(
       {
         native: 2,
-        api: 47,
+        api: 49,
         integrator: 28,
       },
     )
