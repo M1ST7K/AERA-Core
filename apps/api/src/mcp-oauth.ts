@@ -832,7 +832,9 @@ export function loadMcpOAuthConfig(
         return code < 33 || code > 126
       }))
   )
-    throw new ConfigError('AERA_OPENAI_DOMAIN_CHALLENGE_TOKEN must be printable ASCII with no spaces or line breaks')
+    throw new ConfigError(
+      'AERA_OPENAI_DOMAIN_CHALLENGE_TOKEN must be printable ASCII with no spaces or line breaks',
+    )
   return {
     issuer: issuer.origin,
     consentUrl: consent.toString(),

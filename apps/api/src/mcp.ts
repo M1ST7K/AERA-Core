@@ -171,11 +171,13 @@ function assertToolArgs(name: string, raw: unknown): Record<string, unknown> {
   if (raw !== undefined && (raw === null || typeof raw !== 'object' || Array.isArray(raw)))
     throw new Error('INVALID_ARGUMENTS')
   const args = asObject(raw)
-  const allowed =
-    name === 'get_metrics' ? ['days', 'metricKeys'] :
-    name === 'get_signals' ? ['days'] :
-    name === 'ask_aera' ? ['message', 'locale'] : []
-  if (Object.keys(args).some((key) => !allowed.includes(key)))
+  const allowed: Record<string, readonly string[]> = {
+    get_metrics: ['days', 'metricKeys'],
+    get_signals: ['days'],
+    ask_aera: ['message', 'locale'],
+    get_funnel: [],
+  }
+  if (Object.keys(args).some((key) => !(allowed[name] ?? []).includes(key)))
     throw new Error('INVALID_ARGUMENTS')
   if (name === 'get_metrics' || name === 'get_signals') {
     const days = args['days']
@@ -420,7 +422,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
       }
 
       return c.json(rpcError(id, -32601, 'Method not found'), 404)
-    } catch (error) {
+    } catch {
       await audit(repo, key, name, scope, 'error', policy)
       return c.json(
         rpcError(id, -32603, 'Internal error'),
