@@ -547,6 +547,13 @@
       "when": 1794012000000,
       "tag": "0077_moysklad_encrypted_read_store",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1794013000000,
+      "tag": "0078_data_quality_not_duplicate_decisions",
+      "breakpoints": true
     }
   ]
 }

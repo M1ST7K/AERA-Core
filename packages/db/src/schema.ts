@@ -1932,6 +1932,160 @@ export const externalWriteProposals = pgTable(
   ],
 )
 
+/** First-party Data Quality decision: suppress an exact pair only while unchanged. */
+export const dataQualityNotDuplicateDecisions = pgTable(
+  'data_quality_not_duplicate_decisions',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    pairHash: text('pair_hash').notNull(),
+    materialHash: text('material_hash').notNull(),
+    actorId: text('actor_id').notNull(),
+    reason: text('reason').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    invalidatedAt: tstz('invalidated_at'),
+    undoneAt: tstz('undone_at'),
+    undoneBy: text('undone_by'),
+  },
+  (t) => [
+    uniqueIndex('not_duplicate_one_active_per_pair_idx')
+      .on(t.workspaceId, t.pairHash)
+      .where(sql`${t.undoneAt} IS NULL AND ${t.invalidatedAt} IS NULL`),
+    index('not_duplicate_pair_history_idx').on(t.workspaceId, t.pairHash, t.createdAt),
+    check('not_duplicate_pair_hash_format', sql`${t.pairHash} ~ '^[a-f0-9]{64}
+export const moyskladReadConsents = pgTable(
+  'moysklad_read_consents',
+  {
+    workspaceId: text('workspace_id').notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id').notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
+    approvedBy: text('approved_by').notNull(),
+    approvedAt: tstz('approved_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    collections: jsonb('collections').$type<string[]>().notNull(),
+    enabled: boolean('enabled').notNull().default(false),
+    revokedAt: tstz('revoked_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.connectionId] }),
+    index('moysklad_read_consents_expiry_idx').on(t.expiresAt),
+  ],
+)
+
+export const moyskladReadObjects = pgTable(
+  'moysklad_read_objects',
+  {
+    workspaceId: text('workspace_id').notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id').notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    providerId: text('provider_id').notNull(),
+    iv: text('iv').notNull(),
+    authTag: text('auth_tag').notNull(),
+    ciphertext: text('ciphertext').notNull(),
+    payloadHash: text('payload_hash').notNull(),
+    seenAt: tstz('seen_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.connectionId, t.collection, t.providerId] }),
+    index('moysklad_read_objects_connection_idx').on(t.workspaceId, t.connectionId, t.collection),
+  ],
+)
+
+export const moyskladReadProgress = pgTable(
+  'moysklad_read_progress',
+  {
+    workspaceId: text('workspace_id').notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id').notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    nextOffset: integer('next_offset').notNull().default(0),
+    fetchedCount: integer('fetched_count').notNull().default(0),
+    reportedTotal: integer('reported_total'),
+    state: text('state').notNull().default('not_started'),
+    checkedAt: tstz('checked_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.connectionId, t.collection] }),
+    check('moysklad_read_progress_offset', sql`${t.nextOffset} >= 0`),
+    check('moysklad_read_progress_state',
+      sql`${t.state} in ('not_started', 'partial', 'page_exhausted_unverified', 'provider_total_changed')`),
+  ],
+)
+`),
+    check('not_duplicate_material_hash_format', sql`${t.materialHash} ~ '^[a-f0-9]{64}
+export const moyskladReadConsents = pgTable(
+  'moysklad_read_consents',
+  {
+    workspaceId: text('workspace_id').notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id').notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
+    approvedBy: text('approved_by').notNull(),
+    approvedAt: tstz('approved_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    collections: jsonb('collections').$type<string[]>().notNull(),
+    enabled: boolean('enabled').notNull().default(false),
+    revokedAt: tstz('revoked_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.connectionId] }),
+    index('moysklad_read_consents_expiry_idx').on(t.expiresAt),
+  ],
+)
+
+export const moyskladReadObjects = pgTable(
+  'moysklad_read_objects',
+  {
+    workspaceId: text('workspace_id').notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id').notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    providerId: text('provider_id').notNull(),
+    iv: text('iv').notNull(),
+    authTag: text('auth_tag').notNull(),
+    ciphertext: text('ciphertext').notNull(),
+    payloadHash: text('payload_hash').notNull(),
+    seenAt: tstz('seen_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.connectionId, t.collection, t.providerId] }),
+    index('moysklad_read_objects_connection_idx').on(t.workspaceId, t.connectionId, t.collection),
+  ],
+)
+
+export const moyskladReadProgress = pgTable(
+  'moysklad_read_progress',
+  {
+    workspaceId: text('workspace_id').notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id').notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    nextOffset: integer('next_offset').notNull().default(0),
+    fetchedCount: integer('fetched_count').notNull().default(0),
+    reportedTotal: integer('reported_total'),
+    state: text('state').notNull().default('not_started'),
+    checkedAt: tstz('checked_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.connectionId, t.collection] }),
+    check('moysklad_read_progress_offset', sql`${t.nextOffset} >= 0`),
+    check('moysklad_read_progress_state',
+      sql`${t.state} in ('not_started', 'partial', 'page_exhausted_unverified', 'provider_total_changed')`),
+  ],
+)
+`),
+    check('not_duplicate_reason',
+      sql`${t.reason} IN ('different_entities','same_name_only','related_but_distinct','manual_review')`),
+  ],
+)
+
 /** Owner-approved, bounded full-fidelity MoySklad inventory store; no canonical revenue joins. */
 export const moyskladReadConsents = pgTable(
   'moysklad_read_consents',
