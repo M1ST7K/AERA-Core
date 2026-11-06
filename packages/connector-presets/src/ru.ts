@@ -455,7 +455,17 @@ const moysklad: ApiPreset = {
           amount: { path: 'sum', unit: 'minor' },
           currency: { fixed: v['currency']! },
           confirmed: { path: 'applicable', values: ['true'] },
-          relations: { customer: { path: 'agent.id', target: 'counterparties' } },
+          relations: {
+            customer: { path: 'agent.id', target: 'counterparties' },
+            // The order the payment pays, as MoySklad links it («Связанные документы»). It comes as
+            // a link without expand, so it costs no extra request (06.11: 319 payments had no deal).
+            outcome: {
+              path: 'operations[0].meta.href',
+              target: 'orders',
+              idFromHref: true,
+              when: { path: 'operations[0].meta.type', values: ['customerorder'] },
+            },
+          },
         },
         retail: {
           label: { path: 'name' },

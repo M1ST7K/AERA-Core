@@ -149,7 +149,8 @@ export function extractRecord(
     const rule = map.relations?.[role]
     if (!rule) continue
     if (rule.when && !matches(readPath(record, rule.when.path), rule.when.values)) continue
-    const target = scalarString(readPath(record, rule.path))
+    const raw = scalarString(readPath(record, rule.path))
+    const target = raw !== undefined && rule.idFromHref ? hrefId(raw) : raw
     if (target !== undefined) {
       payload[`${role}_id`] = target
       payload[`${role}_type`] = rule.target
@@ -279,4 +280,19 @@ export function parseTsv(text: string, maxRows: number): Array<Record<string, st
       throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'A report row does not match the header')
     return Object.fromEntries(header.map((name, i) => [name, cells[i]!]))
   })
+}
+
+/** The last path segment of a link: `…/entity/customerorder/7c1d…?x=1` gives `7c1d…`. */
+export function hrefId(href: string): string | undefined {
+  const path = href.split(/[?#]/, 1)[0]!
+  const segments = path.split('/').filter(Boolean)
+  // A bare origin («https://host») has no id.
+  if (segments.length < 3 && /^https?:$/i.test(segments[0] ?? '')) return undefined
+  const last = segments.at(-1)
+  if (!last) return undefined
+  try {
+    return decodeURIComponent(last)
+  } catch {
+    return last
+  }
 }

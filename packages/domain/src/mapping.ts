@@ -52,6 +52,8 @@ export type EntityFieldMap = {
         target: string
         /** Only when another field holds one of these values (e.g. the owner type is «deal»). */
         when?: { path: FieldPath; values: string[] }
+        /** The field holds a link (e.g. MoySklad `meta.href`); the id is its last path segment. */
+        idFromHref?: true
       }
     >
   >

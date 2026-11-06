@@ -151,6 +151,7 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
             path,
             target,
             ...(whenPath && whenValues ? { when: { path: whenPath, values: whenValues } } : {}),
+            ...(isRecord(rule) && rule['idFromHref'] === true ? { idFromHref: true as const } : {}),
           }
       }
       map.relations = relations
