@@ -4,6 +4,8 @@ export const AUDIT_ACTIONS = [
   'connection_created',
   'connection_config_changed',
   'connection_removed',
+  'connection_paused',
+  'connection_resumed',
   'credential_changed',
   'mapping_changed',
   'authority_changed',

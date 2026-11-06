@@ -519,6 +519,13 @@
       "when": 1793900000000,
       "tag": "0073_mail_sla_policies",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1794000000000,
+      "tag": "0074_smart_connect",
+      "breakpoints": true
     }
   ]
 }

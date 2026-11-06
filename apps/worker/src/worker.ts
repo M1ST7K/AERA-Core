@@ -52,7 +52,10 @@ export async function scheduleSyncs(
   let enqueued = 0
   for (const workspaceId of workspaceIds) {
     const repo = await store.forWorkspace(workspaceId)
-    for (const connection of (await repo.listConnections()).filter(syncable)) {
+    const paused = new Set((await repo.listConnectionPauses()).map((p) => p.connectionId))
+    for (const connection of (await repo.listConnections()).filter(
+      (c) => syncable(c) && !paused.has(c.id),
+    )) {
       const before = queue.list().length
       queue.enqueue<SyncPayload>({
         type: JOB_TYPES.incrementalSync,
@@ -109,7 +112,10 @@ export async function scheduleDurableSyncs(
   const at = new Date(now).toISOString()
   for (const workspaceId of workspaceIds) {
     const repo = await store.forWorkspace(workspaceId)
-    for (const connection of (await repo.listConnections()).filter(syncable)) {
+    const paused = new Set((await repo.listConnectionPauses()).map((p) => p.connectionId))
+    for (const connection of (await repo.listConnections()).filter(
+      (c) => syncable(c) && !paused.has(c.id),
+    )) {
       const { created } = await enqueueSyncJob(repo, {
         id: `scheduled:${connection.id}:${bucket}`,
         connectionId: connection.id,

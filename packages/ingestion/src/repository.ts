@@ -22,6 +22,9 @@ import {
   type SavedChart,
   type MailSlaPolicy,
   type StaleDealPolicy,
+  type ConnectAttempt,
+  type ConnectAttemptState,
+  canTransitionAttempt,
   type AnalyticsView,
   type DashboardLayout,
   type DataQualityIssue,
@@ -82,6 +85,16 @@ export type SyncJobClaim = {
 }
 
 /** Thrown when a write would create a second active job for one connection and kind. */
+export type ConnectionPause = { connectionId: string; pausedBy: string; pausedAt: string }
+
+export class ConnectionPausedError extends Error {
+  readonly code = 'CONNECTION_PAUSED'
+  constructor(readonly connectionId: string) {
+    super('The connection is paused')
+    this.name = 'ConnectionPausedError'
+  }
+}
+
 export class ActiveSyncJobExistsError extends Error {
   constructor(readonly existingJobId: string) {
     super('An active sync job already exists for this connection and kind')
@@ -334,6 +347,33 @@ export interface WorkspaceRepository extends PlatformRepository {
   insertSavedChart(chart: SavedChart): Promise<void>
   deleteSavedChart(id: string): Promise<boolean>
 
+  /**
+   * Smart Connect attempt (ТЗ §10.1). Creation is idempotent per actor and key: a repeated create
+   * returns the existing attempt with `created: false` and never a second one.
+   */
+  createConnectAttempt(
+    attempt: ConnectAttempt,
+  ): Promise<{ attempt: ConnectAttempt; created: boolean }>
+  getConnectAttempt(id: string): Promise<ConnectAttempt | undefined>
+  /**
+   * Moves a non-terminal attempt to `state` when the transition is allowed; returns the updated
+   * attempt, or undefined when it was already terminal or the move is not allowed.
+   */
+  transitionConnectAttempt(
+    id: string,
+    change: {
+      state: ConnectAttemptState
+      at: string
+      failureCode?: string | null
+      connectionId?: string | null
+    },
+  ): Promise<ConnectAttempt | undefined>
+  /** Paused connections get no new sync jobs; their data stays readable (ТЗ FR-010). */
+  getConnectionPause(connectionId: string): Promise<ConnectionPause | undefined>
+  setConnectionPause(pause: ConnectionPause): Promise<void>
+  clearConnectionPause(connectionId: string): Promise<boolean>
+  listConnectionPauses(): Promise<ConnectionPause[]>
+
   /** Stale-deal thresholds (R04); undefined until the owner saves one, then the default applies. */
   getStaleDealPolicy(): Promise<StoredStaleDealPolicy | undefined>
   setStaleDealPolicy(policy: StoredStaleDealPolicy): Promise<void>
@@ -425,6 +465,8 @@ type WorkspaceData = {
   savedCharts: Map<string, SavedChart>
   staleDealPolicy?: StoredStaleDealPolicy
   mailSlaPolicy?: StoredMailSlaPolicy
+  connectAttempts: Map<string, ConnectAttempt>
+  connectionPauses: Map<string, ConnectionPause>
   lifecycle: LifecycleMemory
   platform: PlatformState
   work: WorkState
@@ -501,6 +543,8 @@ export class MemoryTenantStore implements TenantStore {
       analyticsViews: new Map(),
       analyticsAnnotations: new Map(),
       savedCharts: new Map(),
+      connectAttempts: new Map(),
+      connectionPauses: new Map(),
       lifecycle: emptyLifecycleMemory(),
       platform: emptyPlatformState(),
       work: emptyWorkState(),
@@ -686,6 +730,7 @@ export class MemoryTenantStore implements TenantStore {
       removeConnection: async (id) => {
         d.connections.delete(id)
         d.credentials.delete(id)
+        d.connectionPauses.delete(id)
       },
 
       getCredential: async (connectionId) =>
@@ -834,6 +879,39 @@ export class MemoryTenantStore implements TenantStore {
         d.savedCharts.set(chart.id, clone(chart))
       },
       deleteSavedChart: async (id) => d.savedCharts.delete(id),
+      createConnectAttempt: async (attempt) => {
+        if (attempt.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        const existing = [...d.connectAttempts.values()].find(
+          (a) => a.actorId === attempt.actorId && a.idempotencyKey === attempt.idempotencyKey,
+        )
+        if (existing) return { attempt: clone(existing), created: false }
+        d.connectAttempts.set(attempt.id, clone(attempt))
+        return { attempt: clone(attempt), created: true }
+      },
+      getConnectAttempt: async (id) =>
+        d.connectAttempts.has(id) ? clone(d.connectAttempts.get(id)!) : undefined,
+      transitionConnectAttempt: async (id, change) => {
+        const current = d.connectAttempts.get(id)
+        if (!current || !canTransitionAttempt(current.state, change.state)) return undefined
+        const next: ConnectAttempt = {
+          ...current,
+          state: change.state,
+          updatedAt: change.at,
+          ...(change.failureCode !== undefined ? { failureCode: change.failureCode } : {}),
+          ...(change.connectionId !== undefined ? { connectionId: change.connectionId } : {}),
+        }
+        d.connectAttempts.set(id, next)
+        return clone(next)
+      },
+      getConnectionPause: async (connectionId) =>
+        d.connectionPauses.has(connectionId)
+          ? clone(d.connectionPauses.get(connectionId)!)
+          : undefined,
+      setConnectionPause: async (pause) => {
+        d.connectionPauses.set(pause.connectionId, clone(pause))
+      },
+      clearConnectionPause: async (connectionId) => d.connectionPauses.delete(connectionId),
+      listConnectionPauses: async () => [...d.connectionPauses.values()].map(clone),
       getStaleDealPolicy: async () => (d.staleDealPolicy ? clone(d.staleDealPolicy) : undefined),
       setStaleDealPolicy: async (policy) => {
         d.staleDealPolicy = clone(policy)

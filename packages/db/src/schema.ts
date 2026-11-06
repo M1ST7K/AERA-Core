@@ -244,6 +244,44 @@ export const staleDealPolicies = pgTable('stale_deal_policies', {
   updatedAt: tstz('updated_at').notNull(),
 })
 
+/** Smart Connect (ТЗ §10.1): server-side connect attempts; ids, states and safe codes only. */
+export const connectAttempts = pgTable(
+  'connect_attempts',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    actorId: text('actor_id').notNull(),
+    providerId: text('provider_id').notNull(),
+    method: text('method').notNull(),
+    targetConnectionId: text('target_connection_id'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    state: text('state').notNull(),
+    failureCode: text('failure_code'),
+    connectionId: text('connection_id'),
+    manifestVersion: text('manifest_version').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('connect_attempts_idempotency_idx').on(t.workspaceId, t.actorId, t.idempotencyKey),
+  ],
+)
+
+/** Smart Connect (ТЗ FR-010): a paused connection gets no new sync jobs. */
+export const connectionPauses = pgTable('connection_pauses', {
+  connectionId: text('connection_id')
+    .primaryKey()
+    .references(() => connections.id, { onDelete: 'cascade' }),
+  workspaceId: text('workspace_id')
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  pausedBy: text('paused_by').notNull(),
+  pausedAt: tstz('paused_at').notNull(),
+})
+
 /** AI Revenue R05: the e-mail reply SLA target and business hours per workspace (no PII). */
 export const mailSlaPolicies = pgTable('mail_sla_policies', {
   workspaceId: text('workspace_id')
@@ -1781,6 +1819,8 @@ export const TENANT_TABLES = [
   savedCharts,
   staleDealPolicies,
   mailSlaPolicies,
+  connectAttempts,
+  connectionPauses,
   connections,
   connectorCredentials,
   mappingProfiles,
