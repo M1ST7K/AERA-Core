@@ -42,6 +42,9 @@ function setup(options: {
   commitAccepted?: boolean
   preexistingState?: string
   providerRows?: unknown[]
+  storedCount?: number
+  fetchedCount?: number
+  reportedTotal?: number | null
 } = {}) {
   const permissions: WorkspacePermission[] = []
   const requests: Array<{ method: string | undefined; url: string; authorization: string | undefined }> = []
@@ -51,8 +54,10 @@ function setup(options: {
   const isAuthorized = vi.fn(async () => options.collectionAuthorized ?? false)
   const coverage = vi.fn(async () => ({
     workspaceId: 'ws_a', connectionId: 'conn_a', collection: 'product',
-    state: options.preexistingState ?? 'not_started', fetchedCount: 0,
-    nextOffset: 0, storedCount: 0, reportedTotal: null,
+    state: options.preexistingState ?? 'not_started',
+    fetchedCount: options.fetchedCount ?? 0,
+    nextOffset: 0, storedCount: options.storedCount ?? 0,
+    reportedTotal: options.reportedTotal ?? null,
     coveragePercent: null, complete: false as const,
   }))
   const commitPage = vi.fn(async () => options.commitAccepted ?? true)
@@ -217,6 +222,47 @@ describe('MoySklad encrypted archive: default-off owner-only manual page boundar
         id: sku, value: expect.objectContaining({ id: sku, stock: 8 }),
       })],
     }))
+  })
+
+  it('compares source metadata with archived counts without returning PII or claiming completeness', async () => {
+    const { app, get, requests } = setup({
+      collectionAuthorized: true, preexistingState: 'page_exhausted_unverified',
+      fetchedCount: 1, storedCount: 1, reportedTotal: 1,
+    })
+    const response = await app.request(root + '/reconcile/customerorder')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    const dto = await response.json() as Record<string, unknown>
+    expect(dto).toMatchObject({
+      state: 'count_match_unverified', sourceTotal: 1,
+      storedCount: 1, archivedReportedTotal: 1, countDifference: 0,
+      sourceSnapshotGuaranteed: false, complete: false,
+      importedIntoCanonicalAnalytics: false,
+    })
+    expect(JSON.stringify(dto)).not.toMatch(/Sensitive Customer Name|vault-secret|rows/)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.method).toBe('GET')
+    expect(requests[0]?.url).toContain('limit=1')
+    expect(get).toHaveBeenCalledOnce()
+  })
+
+  it('never uses denied source categories or source errors as a zero/complete count', async () => {
+    const unconsented = setup()
+    expect((await unconsented.app.request(root + '/reconcile/product')).status).toBe(403)
+    expect(unconsented.get).not.toHaveBeenCalled()
+    for (const status of [403, 429, 503]) {
+      const s = setup({ collectionAuthorized: true, providerStatus: status })
+      const response = await s.app.request(root + '/reconcile/product')
+      expect(response.status).toBe(status === 403 ? 200 : status === 429 ? 429 : 502)
+      if (status === 403)
+        expect(await response.json()).toMatchObject({
+          state: 'permission_denied', sourceTotal: null,
+          countDifference: null, complete: false,
+        })
+    }
+    const partial = setup({ collectionAuthorized: true, storedCount: 0 })
+    expect(await (await partial.app.request(root + '/reconcile/customerorder')).json())
+      .toMatchObject({ state: 'archive_incomplete', sourceTotal: 1, countDifference: 1 })
   })
 
   it('reads specific document positions with parent consent and a UUID-bound archive key', async () => {

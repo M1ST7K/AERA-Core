@@ -112,3 +112,18 @@ canonical revenue; no unsupported `order` filter is sent. Stock levels change
 over time, so total/count equality is not a consistent snapshot guarantee.
 Provider right checks, historical reconciliation and full live acceptance
 remain open under Core #368.
+
+## Live source-count reconciliation (metadata-only, feature gated OFF)
+
+`GET /v1/workspaces/:workspaceId/connections/:connectionId/moysklad/archive/reconcile/:collection`
+is owner-authenticated, requires **already active per-category archive consent** and
+does only one provider GET with `limit=1`. It compares live provider
+`meta.size` with durable encrypted `storedCount`, `fetchedCount` and
+`archivedReportedTotal`. It returns counts, delta and `state` only; source
+record bodies and vault secrets never leave Core. On provider 403 the state is
+`permission_denied` and count is **null**, not zero; 429 and provider errors
+remain visible. A matching count is `count_match_unverified`: `complete:false`
+and `sourceSnapshotGuaranteed:false` are mandatory because concurrent
+creations/deletions and same-count edits are invisible to this metadata probe.
+This endpoint is **not** a claim of "all data"; verified complete snapshots,
+legal retention and live token/scope acceptance remain required for #368.
