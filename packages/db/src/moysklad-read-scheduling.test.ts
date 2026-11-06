@@ -120,8 +120,11 @@ describe('MoySklad fair encrypted-archive scheduling (0077)', () => {
       // The stock report remains pending and may keep returning 403, but must
       // not cause the already-discovered document's positions to be skipped.
       for (const rotation of [0, 1, 4, 9]) {
-        expect((await store.pendingPageWindow(at, 4, undefined, rotation)).pages)
-          .toMatchObject([{ ...scope, collection: nested, nextOffset: 0 }])
+        const selection = await store.pendingPageWindow(at, 4, undefined, rotation)
+        expect(selection.pages[0]).toMatchObject({
+          ...scope, collection: nested, nextOffset: 0,
+        })
+        expect(selection.pages.some((page) => page.collection === 'stock')).toBe(true)
       }
       const itemId = '51c380cf-97ef-469f-b650-b441ea7c4186'
       expect(await store.commitPage({
@@ -134,6 +137,50 @@ describe('MoySklad fair encrypted-archive scheduling (0077)', () => {
       expect((await store.coverage({ ...scope, collection: nested })).complete)
         .toBe(false)
     } finally { await pg.close() }
+  })
+
+  it('uses the four-page budget on a single consent without starving primary documents', async () => {
+    const pg = await createPgliteDb()
+    try {
+      const store = new DrizzleMoyskladReadStore(
+        pg.db, new MoyskladReadCipher(Buffer.alloc(32, 45).toString('base64')),
+      )
+      const scope = { workspaceId: 'bulk_w', connectionId: 'bulk_c' }
+      await pg.db.insert(schema.workspaces).values({
+        id: scope.workspaceId, name: 'Fixture', baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow', locale: 'ru',
+      })
+      await pg.db.insert(schema.connections).values({
+        id: scope.connectionId, workspaceId: scope.workspaceId, kind: 'business',
+        position: 0, providerKey: 'rest-api', providerVersion: '1.0.0',
+        displayName: 'Fixture', accountDescriptor: 'fixture',
+        category: 'accounting', capabilities: {}, status: 'healthy',
+        config: { template: 'moysklad' },
+      })
+      await store.grant({
+        ...scope, approvedBy: 'owner', approvedAt: at, expiresAt: until,
+        collections: ['customerorder', 'product', 'retaildemand', 'retailsalesreturn'],
+      })
+      const documents = Array.from({ length: 6 }, (_, i) =>
+        'b18b7b90-4493-4e53-a721-' + String(i + 1).padStart(12, '0'))
+      expect(await store.commitPage({
+        ...scope, collection: 'customerorder', expectedOffset: 0,
+        nextOffset: null, reportedTotal: documents.length, checkedAt: at,
+        rows: documents.map((id) => ({ id, value: { id } })),
+      })).toBe(true)
+      const batch = await store.pendingPageWindow(at, 4)
+      expect(batch.pages).toHaveLength(4)
+      expect(batch.nextAfter).toBeNull()
+      expect(new Set(batch.pages.map((page) => page.collection)).size).toBe(4)
+      expect(batch.pages.filter((page) =>
+        page.collection.startsWith('positions:customerorder:'))).toHaveLength(3)
+      expect(batch.pages.some((page) => page.collection === 'product')).toBe(true)
+      expect(batch.pages.every((page) =>
+        page.workspaceId === scope.workspaceId &&
+        page.connectionId === scope.connectionId)).toBe(true)
+    } finally {
+      await pg.close()
+    }
   })
 
   it('covers grants beyond the first 16 without duplicate or skipped workspace cursors', async () => {
