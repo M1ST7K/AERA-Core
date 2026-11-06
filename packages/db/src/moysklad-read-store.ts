@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
-import { and, count, eq, lt } from 'drizzle-orm'
+import { and, count, eq, lte } from 'drizzle-orm'
 import { connections, moyskladReadConsents, moyskladReadObjects, moyskladReadProgress } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -110,14 +110,40 @@ export class DrizzleMoyskladReadStore {
         (connection.config as Record<string, unknown>)['template'] !== 'moysklad' ||
         connection.status === 'disconnected')
       throw new Error('MoySklad connection mismatch')
-    await this.db.insert(moyskladReadConsents).values({
-      ...input, enabled: true, revokedAt: null,
-    }).onConflictDoUpdate({
-      target: [moyskladReadConsents.workspaceId, moyskladReadConsents.connectionId],
-      set: { approvedBy: input.approvedBy, approvedAt: input.approvedAt,
-        expiresAt: input.expiresAt, collections: input.collections,
-        enabled: true, revokedAt: null },
+    // Re-consent creates a new read scope. Purge all old raw data and cursors within the
+    // same transaction: narrowing permissions must never preserve records from a prior grant.
+    await this.db.transaction(async (tx) => {
+      await tx.insert(moyskladReadConsents).values({
+        ...input, enabled: true, revokedAt: null,
+      }).onConflictDoUpdate({
+        target: [moyskladReadConsents.workspaceId, moyskladReadConsents.connectionId],
+        set: { approvedBy: input.approvedBy, approvedAt: input.approvedAt,
+          expiresAt: input.expiresAt, collections: input.collections,
+          enabled: true, revokedAt: null },
+      })
+      await tx.delete(moyskladReadObjects).where(and(
+        eq(moyskladReadObjects.workspaceId, input.workspaceId),
+        eq(moyskladReadObjects.connectionId, input.connectionId),
+      ))
+      await tx.delete(moyskladReadProgress).where(and(
+        eq(moyskladReadProgress.workspaceId, input.workspaceId),
+        eq(moyskladReadProgress.connectionId, input.connectionId),
+      ))
     })
+  }
+
+  /** Check consent BEFORE reading a vault secret or sending a provider request. */
+  async isAuthorized(input: MoyskladReadIdentity & { collection: string; at: string }): Promise<boolean> {
+    if (!Number.isFinite(Date.parse(input.at))) return false
+    const [consent] = await this.db.select().from(moyskladReadConsents).where(and(
+      eq(moyskladReadConsents.workspaceId, input.workspaceId),
+      eq(moyskladReadConsents.connectionId, input.connectionId),
+    )).limit(1)
+    return Boolean(
+      consent?.enabled && consent.revokedAt === null &&
+      Date.parse(consent.expiresAt) > Date.parse(input.at) &&
+      consent.collections.includes(input.collection),
+    )
   }
 
   async commitPage(page: MoyskladReadPage): Promise<boolean> {
@@ -233,7 +259,10 @@ export class DrizzleMoyskladReadStore {
     const expired = await this.db.select({
       workspaceId: moyskladReadConsents.workspaceId,
       connectionId: moyskladReadConsents.connectionId,
-    }).from(moyskladReadConsents).where(lt(moyskladReadConsents.expiresAt, at))
+    }).from(moyskladReadConsents).where(and(
+      eq(moyskladReadConsents.enabled, true),
+      lte(moyskladReadConsents.expiresAt, at),
+    ))
     for (const item of expired) await this.revoke({ ...item, at })
     return expired.length
   }
