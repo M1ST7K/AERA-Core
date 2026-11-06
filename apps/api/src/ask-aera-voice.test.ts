@@ -7,7 +7,7 @@ import type { TenantStore } from '@aera/ingestion'
 
 const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d, 0x80])
 
-function mock() {
+function mock(enabled = true) {
   const auth = { resolveAccess: vi.fn(async () => ({ userId: 'user_a' })) }
   const repo = {
     getWorkspace: vi.fn(async () => ({ status: 'active' })),
@@ -28,7 +28,7 @@ function mock() {
   registerAskAeraVoiceRoutes(app, {
     auth: auth as unknown as AuthService,
     tenants: tenants as unknown as TenantStore,
-    enabled: true,
+    enabled,
     apiKey: 'private-in-test',
     fetcher: fetcher as typeof fetch,
   })
@@ -142,6 +142,67 @@ describe('ASK voice audio guard', () => {
     })
     expect(response.status).toBe(404)
     expect(t.fetcher).not.toHaveBeenCalled()
+  })
+
+
+  it('rejects an expired or revoked session before audio is forwarded', async () => {
+    const t = mock()
+    t.auth.resolveAccess.mockRejectedValueOnce(new HttpError(401, 'SESSION_REVOKED', 'errors.auth.SESSION_REVOKED'))
+    const response = await t.post()
+    expect(response.status).toBe(401)
+    expect(t.fetcher).not.toHaveBeenCalled()
+    expect(t.repo.appendAudit).not.toHaveBeenCalled()
+  })
+
+  it('rejects a frozen or inactive workspace before provider disclosure', async () => {
+    const t = mock()
+    t.repo.getWorkspace.mockResolvedValueOnce({ status: 'frozen' })
+    const response = await t.post()
+    expect(response.status).toBe(404)
+    expect(t.fetcher).not.toHaveBeenCalled()
+  })
+
+  it('rejects mismatched MIME and does not send an invalid recording to STT', async () => {
+    const t = mock()
+    const response = await t.post({ 'content-type': 'audio/mp4' })
+    expect(response.status).toBe(400)
+    expect(t.fetcher).not.toHaveBeenCalled()
+    expect(t.repo.appendAudit).not.toHaveBeenCalled()
+  })
+
+  it('returns a disabled capability without ever allowing upload when feature is off', async () => {
+    const t = mock(false)
+    const response = await t.app.request(
+      'http://localhost/v1/workspaces/ws_a/ask-aera/voice/capabilities',
+      { headers: { authorization: 'Bearer valid' } },
+    )
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ enabled: false })
+    const uploaded = await t.post()
+    expect(uploaded.status).toBe(503)
+    expect(t.fetcher).not.toHaveBeenCalled()
+  })
+
+  it('does not leak provider errors or return a transcript on upstream failure', async () => {
+    const t = mock()
+    t.fetcher.mockResolvedValueOnce(new Response('private provider details', { status: 503 }))
+    const response = await t.post()
+    expect(response.status).toBe(503)
+    const payload = await response.text()
+    expect(payload).not.toContain('private provider details')
+    expect(payload).not.toContain('Какая выручка')
+    expect(t.repo.appendAudit).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects transcription if the authenticated user changes during provider processing', async () => {
+    const t = mock()
+    t.auth.resolveAccess
+      .mockResolvedValueOnce({ userId: 'user_a' })
+      .mockResolvedValueOnce({ userId: 'user_b' })
+    const response = await t.post()
+    expect(response.status).toBe(403)
+    expect(t.fetcher).toHaveBeenCalledTimes(1)
+    expect(t.repo.appendAudit).toHaveBeenCalledTimes(1)
   })
 
   it('rate-limits repeated recordings per member independently of chat usage', async () => {
