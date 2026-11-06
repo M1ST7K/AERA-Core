@@ -88,6 +88,54 @@ describe('MoySklad fair encrypted-archive scheduling (0077)', () => {
     } finally { await pg.close() }
   })
 
+  it('drains consented document positions even while a second primary collection is blocked', async () => {
+    const pg = await createPgliteDb()
+    try {
+      const store = new DrizzleMoyskladReadStore(
+        pg.db, new MoyskladReadCipher(Buffer.alloc(32, 44).toString('base64')),
+      )
+      const scope = { workspaceId: 'blocked_w', connectionId: 'blocked_c' }
+      await pg.db.insert(schema.workspaces).values({
+        id: scope.workspaceId, name: 'Fixture', baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow', locale: 'ru',
+      })
+      await pg.db.insert(schema.connections).values({
+        id: scope.connectionId, workspaceId: scope.workspaceId,
+        kind: 'business', position: 0, providerKey: 'rest-api',
+        providerVersion: '1.0.0', displayName: 'Fixture',
+        accountDescriptor: 'fixture', category: 'accounting',
+        capabilities: {}, config: { template: 'moysklad' }, status: 'healthy',
+      })
+      await store.grant({
+        ...scope, approvedBy: 'owner', approvedAt: at, expiresAt: until,
+        collections: ['customerorder', 'stock'],
+      })
+      const documentId = 'b18b7b90-4493-4e53-a721-c0e44b0b9e05'
+      expect(await store.commitPage({
+        ...scope, collection: 'customerorder', expectedOffset: 0,
+        nextOffset: null, reportedTotal: 1, checkedAt: at,
+        rows: [{ id: documentId, value: { id: documentId } }],
+      })).toBe(true)
+      const nested = 'positions:customerorder:' + documentId
+      // The stock report remains pending and may keep returning 403, but must
+      // not cause the already-discovered document's positions to be skipped.
+      for (const rotation of [0, 1, 4, 9]) {
+        expect((await store.pendingPageWindow(at, 4, undefined, rotation)).pages)
+          .toMatchObject([{ ...scope, collection: nested, nextOffset: 0 }])
+      }
+      const itemId = '51c380cf-97ef-469f-b650-b441ea7c4186'
+      expect(await store.commitPage({
+        ...scope, collection: nested, expectedOffset: 0,
+        nextOffset: null, reportedTotal: 1, checkedAt: at,
+        rows: [{ id: itemId, value: { id: itemId, quantity: 2 } }],
+      })).toBe(true)
+      expect((await store.pendingPageWindow(at, 4)).pages)
+        .toMatchObject([{ ...scope, collection: 'stock', nextOffset: 0 }])
+      expect((await store.coverage({ ...scope, collection: nested })).complete)
+        .toBe(false)
+    } finally { await pg.close() }
+  })
+
   it('covers grants beyond the first 16 without duplicate or skipped workspace cursors', async () => {
     const pg = await createPgliteDb()
     const store = new DrizzleMoyskladReadStore(
