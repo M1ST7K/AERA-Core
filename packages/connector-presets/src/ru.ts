@@ -656,6 +656,8 @@ const sqns: ApiPreset = {
         template: 'Bearer {{access_token}}',
         ttlSeconds: 3_000,
       },
+      // No cash-desk payments: SQNS has not confirmed which ones are real money (#352), and a payment
+      // without a confirmation rule is rejected by the mapping. Restore them with a confirmed rule.
       resources: [
         {
           key: 'clients',
@@ -680,21 +682,6 @@ const sqns: ApiPreset = {
           updatedAtPath: 'update_date',
           recordFilter: { path: 'deleted', values: ['false'] },
         },
-        {
-          key: 'payments',
-          entityType: 'payment',
-          path: '/payments',
-          query: { dateFrom: '{{since}}', dateTo: '{{now}}' },
-          dateFormat: 'date',
-          maxLookbackDays: 90,
-          responseRoot: 'data',
-          pagination: { kind: 'page', pageParam: 'page', sizeParam: 'pageSize', firstPage: 1 },
-          pageSize: 100,
-          // Payments carry no id of their own: time, cash-desk item, method and amount identify one.
-          idPath: 'date',
-          idSuffixPaths: ['paymentTypeId', 'paymentMethod', 'amount'],
-          createdAtPath: 'date',
-        },
       ],
       fieldMaps: {
         clients: {},
@@ -702,11 +689,6 @@ const sqns: ApiPreset = {
           amount: { path: 'totalCost', unit: 'major' },
           currency: { fixed: v['currency']! },
           status: { path: 'attendance' },
-          relations: { customer: { path: 'clientId', target: 'clients' } },
-        },
-        payments: {
-          amount: { path: 'amount', unit: 'major' },
-          currency: { fixed: v['currency']! },
           relations: { customer: { path: 'clientId', target: 'clients' } },
         },
       },

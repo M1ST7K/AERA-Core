@@ -106,7 +106,9 @@ class FakeFhir {
     const count = Number(request.url.searchParams.get('_count') ?? '2')
     const page = Number(request.url.searchParams.get('page') ?? '1')
     const sinceRaw = request.url.searchParams.get('_lastUpdated') ?? ''
-    const since = sinceRaw.startsWith('ge') ? Date.parse(sinceRaw.slice(2)) : Number.NEGATIVE_INFINITY
+    const since = sinceRaw.startsWith('ge')
+      ? Date.parse(sinceRaw.slice(2))
+      : Number.NEGATIVE_INFINITY
     const all = [...this.rows.get(resourceType)!]
       .filter((row) => Date.parse(row.meta.lastUpdated) >= since)
       .sort((a, b) =>
@@ -162,7 +164,6 @@ describeConnectorContract('FHIR R4', async () => {
   const connector = createFhirR4Connector({
     config: { baseUrl: BASE, auth: 'bearer', resources: RESOURCES, pageSize: 2 },
     transport: fhir.transport,
-    maxPagesPerBatch: 1,
   })
 
   return {

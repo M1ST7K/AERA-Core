@@ -487,6 +487,7 @@ describe('api: oauth connect without configuration', () => {
       ['amocrm', false, false],
       ['kommo', false, false],
       ['bitrix24', false, true],
+      ['drchrono', false, false],
       ['yandex-direct', false, false],
       ['vk-ads', false, false],
       ['google-ads', false, false],
@@ -519,6 +520,7 @@ describe('api: oauth connect', () => {
       true,
       true,
       true,
+      false, // drchrono: no client in this fixture
       true,
       false,
       true,
@@ -999,6 +1001,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
       { id: 'amocrm', configured: true, needsPortal: false, fields: [] },
       { id: 'kommo', configured: true, needsPortal: false, fields: [] },
       { id: 'bitrix24', configured: true, needsPortal: true, fields: [] },
+      { id: 'drchrono', configured: false, needsPortal: false, fields: [] },
       {
         id: 'yandex-direct',
         configured: true,

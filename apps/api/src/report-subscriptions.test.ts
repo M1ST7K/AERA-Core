@@ -151,6 +151,7 @@ describe('report subscriptions: API', () => {
     expect(list.channels).toEqual([
       { channel: 'telegram', available: true },
       { channel: 'max', available: false },
+      { channel: 'email', available: false },
     ])
     expect(list.limits.perWorkspace).toBe(20)
     const slices = (await (

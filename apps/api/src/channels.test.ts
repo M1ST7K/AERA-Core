@@ -59,7 +59,12 @@ async function idOf(c: NotificationCenter, dedupKey: string) {
 }
 
 function center(store: DrizzleNotificationStore) {
-  return new NotificationCenter(store, KEY, () => clock, async () => 'sent')
+  return new NotificationCenter(
+    store,
+    KEY,
+    () => clock,
+    async () => 'sent',
+  )
 }
 
 async function testHarness(adapters: NoticeChannelAdapter[]) {
@@ -109,7 +114,11 @@ describe('durable notice fan-out regression', () => {
       expect(max.sent).toHaveLength(1)
       expect(email.sent).toHaveLength(0)
       expect(telegram.sent).toHaveLength(0)
-      await h.store.updateSettings('user_1', { channelEmail: true, channelMax: false }, clock.toISOString())
+      await h.store.updateSettings(
+        'user_1',
+        { channelEmail: true, channelMax: false },
+        clock.toISOString(),
+      )
       await h.c.notify({
         ...event,
         kind: 'trial',
@@ -123,7 +132,9 @@ describe('durable notice fan-out regression', () => {
       expect(telegram.sent).toHaveLength(1)
       const id = await idOf(h.c, 'trial:notice-1')
       const deliveries = await h.store.listDeliveries('user_1', [id])
-      expect(deliveries.map((item) => [item.channel, item.status, item.providerMessageId]).sort()).toEqual([
+      expect(
+        deliveries.map((item) => [item.channel, item.status, item.providerMessageId]).sort(),
+      ).toEqual([
         ['email', 'sent', 'em-1'],
         ['telegram', 'sent', 'tg-1'],
       ])
@@ -175,14 +186,20 @@ describe('durable notice fan-out regression', () => {
       await h.c.notify(trial)
       await h.runtime.runOnce()
       const first = await idOf(h.c, 'trial:retry')
-      expect(await h.store.listDeliveries('user_1', [first])).toMatchObject([{ status: 'retrying', attempts: 1 }])
+      expect(await h.store.listDeliveries('user_1', [first])).toMatchObject([
+        { status: 'retrying', attempts: 1 },
+      ])
       clock = new Date('2026-11-04T12:01:00.000Z')
       await h.runtime.runOnce()
-      expect(await h.store.listDeliveries('user_1', [first])).toMatchObject([{ status: 'sent', attempts: 2 }])
+      expect(await h.store.listDeliveries('user_1', [first])).toMatchObject([
+        { status: 'sent', attempts: 2 },
+      ])
       await h.c.notify({ ...trial, dedupKey: 'trial:unknown' })
       await h.runtime.runOnce()
       const second = await idOf(h.c, 'trial:unknown')
-      expect(await h.store.listDeliveries('user_1', [second])).toMatchObject([{ status: 'unknown', nextAttemptAt: null }])
+      expect(await h.store.listDeliveries('user_1', [second])).toMatchObject([
+        { status: 'unknown', nextAttemptAt: null },
+      ])
       clock = new Date('2026-11-04T12:30:00.000Z')
       await h.runtime.runOnce()
       expect(telegram.sent).toHaveLength(3)
@@ -201,14 +218,18 @@ describe('durable notice fan-out regression', () => {
       await h.store.updateSettings('user_1', { trial: false }, clock.toISOString())
       clock = new Date('2026-11-04T12:01:00.000Z')
       await h.runtime.runOnce()
-      expect(await h.store.listDeliveries('user_1', [await idOf(h.c, 'trial:disabled')])).toMatchObject([{ status: 'failed' }])
+      expect(
+        await h.store.listDeliveries('user_1', [await idOf(h.c, 'trial:disabled')]),
+      ).toMatchObject([{ status: 'failed' }])
       await h.store.updateSettings('user_1', { trial: true }, clock.toISOString())
       await h.c.notify({ ...event, kind: 'trial', dedupKey: 'trial:revoked' })
       await h.runtime.runOnce()
       h.members.delete('user_1')
       clock = new Date('2026-11-04T12:02:00.000Z')
       await h.runtime.runOnce()
-      expect(await h.store.listDeliveries('user_1', [await idOf(h.c, 'trial:revoked')])).toMatchObject([{ status: 'failed' }])
+      expect(
+        await h.store.listDeliveries('user_1', [await idOf(h.c, 'trial:revoked')]),
+      ).toMatchObject([{ status: 'failed' }])
       expect(telegram.sent).toHaveLength(2)
     } finally {
       await h.close()
@@ -266,10 +287,12 @@ describe('channel adapters', () => {
     expect(await adapter.send('linked', 'ws', notice)).toBeNull()
     account.notificationsEnabled = true
     expect(await adapter.send('linked', 'ws', notice)).toEqual(acceptedDelivery('msg-42'))
-    expect(sent).toEqual([{
-      chatId: '123456',
-      text: '<b>Сигнал</b>\\n\\nТекст\\n\\n<a href="https://aera-platform.ru/sales">Открыть в AERA</a>',
-    }])
+    expect(sent).toEqual([
+      {
+        chatId: '123456',
+        text: '<b>Сигнал</b>\n\nТекст\n\n<a href="https://aera-platform.ru/sales">Открыть в AERA</a>',
+      },
+    ])
   })
 
   it('retains retryable/unknown/rejected results for a trial Telegram notice', async () => {
