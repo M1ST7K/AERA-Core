@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, gt, isNull, lt } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, lt } from 'drizzle-orm'
 import { externalWriteProposals } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -174,8 +174,8 @@ export class DrizzleExternalWriteApprovalStore {
         eq(externalWriteProposals.workspaceId, input.workspaceId),
         eq(externalWriteProposals.actorId, input.actorId),
         isNull(externalWriteProposals.consumedAt),
-        // A pending approval can always be revoked; claimed and settled states cannot.
-        // SQL IN is expressed as two guarded CAS transitions instead of a free-form status.
+        // Only an unconsumed pending/approved proposal is revocable.
+        inArray(externalWriteProposals.status, ['prepared', 'approved']),
       ))
       .returning({ id: externalWriteProposals.id })
     return rows.length === 1
