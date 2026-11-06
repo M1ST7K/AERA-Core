@@ -29,7 +29,7 @@ function harness() {
   const audits: unknown[] = []
   const memberships = [{
     userId: 'owner', workspaceId: workspace.id, role: 'owner' as const,
-    status: 'active' as const, joinedAt: '2026-11-01T00:00:00Z',
+    status: 'active' as 'active' | 'inactive', joinedAt: '2026-11-01T00:00:00Z',
   }]
   const repo = {
     workspaceId: workspace.id, getWorkspace: async () => workspace,
@@ -107,7 +107,7 @@ describe('ASK MCP source visibility follows live actor membership', () => {
 
   it('drops source disclosure when OAuth membership becomes inactive or disappears', async () => {
     const { call, memberships } = harness()
-    memberships[0]!.status = 'inactive' as never
+    memberships[0]!.status = 'inactive'
     const response = await call('test-oauth-token')
     expect(response.status).toBe(200)
     expect(response.result?.answer).not.toContain('МойСклад уже подключён')
