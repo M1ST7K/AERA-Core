@@ -1,6 +1,6 @@
 import type { MoyskladReadIdentity, MoyskladReadPage } from '@aera/db'
 import { createRestClient, parseRestConfig, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
-import { moyskladCollection, moyskladPositionsPath } from '@aera/connector-presets'
+import { moyskladCollection, moyskladPositionsPath, normalizeMoyskladArchiveRow } from '@aera/connector-presets'
 import { isConnectorError } from '@aera/connector-sdk'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 
@@ -28,7 +28,7 @@ export function providerArchivePage(
     const parent = nested ? nested[1]! : job.collection
     const resource = moyskladCollection(parent)
     const positionPath = nested ? moyskladPositionsPath(parent, nested[2]!) : null
-    if (!resource || resource.group === 'report' || (nested && !positionPath))
+    if (!resource || (nested && !positionPath))
       throw new Error('Unsupported auto-archive collection or document positions')
     const repo = await runtime.store.forWorkspace(job.workspaceId)
     const connection = await repo.getConnection(job.connectionId)
@@ -51,7 +51,7 @@ export function providerArchivePage(
       resources: [{
         key: 'archive', entityType: 'product_or_service',
         path: positionPath ?? resource.path,
-        query: { order: 'id,asc' },
+        ...(resource.group === 'report' ? {} : { query: { order: 'id,asc' } }),
         responseRoot: 'rows', idPath: 'id',
         pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
         pageSize: 100, timeoutMs: 30_000,
@@ -76,13 +76,9 @@ export function providerArchivePage(
     const reportedTotal = typeof size === 'number' && Number.isInteger(size) && size >= 0
       ? size : null
     const records = page.records.map((entry) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry))
-        throw new Error('MoySklad archive page has a malformed object')
-      const value = entry as Record<string, unknown>
-      const id = value['id']
-      if (typeof id !== 'string' || !id || id.length > 256)
-        throw new Error('MoySklad archive page has an invalid id')
-      return { id, value }
+      const row = normalizeMoyskladArchiveRow(job.collection, entry)
+      if (!row) throw new Error('MoySklad archive page has an invalid record identity')
+      return row
     })
     return {
       workspaceId: job.workspaceId, connectionId: job.connectionId,

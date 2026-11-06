@@ -4,5 +4,6 @@ export {
   MOYSKLAD_READER_LIMIT,
   moyskladCollection,
   moyskladPositionsPath,
+  normalizeMoyskladArchiveRow,
 } from '@aera/connector-presets'
 export type { MoySkladReadCollection } from '@aera/connector-presets'

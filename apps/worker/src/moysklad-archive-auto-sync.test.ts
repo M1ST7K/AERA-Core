@@ -127,6 +127,47 @@ describe('MoySklad opt-in auto-sync boundary', () => {
     void invalid
   })
 
+  it('normalizes stock/all report rows for encrypted import with no arbitrary sort', async () => {
+    const sku = '94975104-3cad-11e8-1e44-bd4d00000084'
+    const config = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad', auth: { kind: 'bearer' },
+      resources: [{ key: 'stock', entityType: 'product_or_service',
+        path: '/report/stock/all', idPath: 'id' }],
+    })
+    if (!config.ok) throw new Error('Fixture config rejected')
+    const runtime = {
+      store: { forWorkspace: async () => ({
+        getConnection: async () => ({
+          providerKey: 'rest-api', health: { status: 'healthy' }, config: config.value,
+        }),
+        listConnectionPauses: async () => [],
+      }) },
+      vault: { get: async () => ({ token: 'private-stock-token' }) },
+    } as unknown as IntegrationRuntime
+    const paths: string[] = []
+    const transport: RestTransport = async (request) => {
+      paths.push(request.url.toString())
+      return {
+        status: 200, headers: {},
+        body: { meta: { size: 1 }, rows: [{
+          assortmentId: sku, stock: 7, reserve: 0,
+        }] },
+        bytes: 128, durationMs: 1,
+      }
+    }
+    const read = providerArchivePage(runtime, {
+      allowlist: ['api.moysklad.ru'],
+    } as EgressPolicy, transport)
+    const result = await read({ ...pending, collection: 'stock' }, at)
+    expect(result.rows).toMatchObject([{
+      id: sku, value: { assortmentId: sku, id: sku, stock: 7 },
+    }])
+    expect(paths).toHaveLength(1)
+    expect(paths[0]).toContain('/report/stock/all')
+    expect(paths[0]).not.toContain('order=')
+  })
+
   it('backs off on provider 429 without immediately requesting the same credentials twice', async () => {
     const s = setup()
     s.readPage.mockRejectedValueOnce(new ConnectorError('RATE_LIMITED', 'rate', {

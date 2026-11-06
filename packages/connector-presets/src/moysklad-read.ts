@@ -79,3 +79,39 @@ export function moyskladPositionsPath(collection: string, documentId: string): s
 }
 
 export const MOYSKLAD_READER_LIMIT = 100
+
+/**
+ * The paginated /report/stock/all rows may have no top-level id. They identify
+ * assortment through a UUID or through the related entity meta.href. Only
+ * trusted MoySklad assortment UUIDs are valid durable keys. Never use arbitrary
+ * hrefs, row text, display names or monetary totals as identifiers.
+ */
+const STOCK_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const STOCK_HREF = /^\/api\/remap\/1\.2\/entity\/(?:product|service|variant|bundle)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+
+export function normalizeMoyskladArchiveRow(
+  collection: string, input: unknown,
+): { id: string; value: Record<string, unknown> } | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const raw = input as Record<string, unknown>
+  if (collection !== 'stock') {
+    const id = raw['id']
+    return typeof id === 'string' && id.length > 0 && id.length <= 256
+      ? { id, value: raw } : null
+  }
+  let id = raw['assortmentId']
+  if (typeof id !== 'string' || !STOCK_UUID.test(id)) {
+    const meta = raw['meta']
+    const href = meta && typeof meta === 'object' && !Array.isArray(meta)
+      ? (meta as Record<string, unknown>)['href'] : null
+    if (typeof href !== 'string' || href.length > 512) return null
+    try {
+      const link = new URL(href)
+      if (link.origin !== 'https://api.moysklad.ru' ||
+          link.username || link.password || link.hash) return null
+      id = STOCK_HREF.exec(link.pathname)?.[1] ?? null
+    } catch { return null }
+  }
+  if (typeof id !== 'string' || !STOCK_UUID.test(id)) return null
+  return { id: id.toLowerCase(), value: { ...raw, id: id.toLowerCase() } }
+}

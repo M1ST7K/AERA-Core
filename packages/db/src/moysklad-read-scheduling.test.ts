@@ -7,7 +7,7 @@ const at = '2026-11-06T11:00:00.000Z'
 const until = '2026-11-13T11:00:00.000Z'
 
 describe('MoySklad fair encrypted-archive scheduling (0077)', () => {
-  it('does not claim stock-report imports without a stable report-row adapter', async () => {
+  it('schedules stock-report backfill only under explicit owner consent and never claims completion', async () => {
     const pg = await createPgliteDb()
     try {
       const store = new DrizzleMoyskladReadStore(
@@ -29,8 +29,13 @@ describe('MoySklad fair encrypted-archive scheduling (0077)', () => {
         approvedBy: 'owner', approvedAt: at, expiresAt: until,
         collections: ['stock'],
       })
-      expect((await store.pendingPageWindow(at, 4)).pages).toEqual([])
-      expect(await store.listPendingPages(at, 4)).toEqual([])
+      expect((await store.pendingPageWindow(at, 4)).pages).toMatchObject([{
+        workspaceId: 'stock_w', connectionId: 'stock_c',
+        collection: 'stock', nextOffset: 0,
+      }])
+      expect(await store.listPendingPages(at, 4)).toMatchObject([{
+        collection: 'stock', nextOffset: 0,
+      }])
       expect(await store.coverage({
         workspaceId: 'stock_w', connectionId: 'stock_c', collection: 'stock',
       })).toMatchObject({
