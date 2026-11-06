@@ -76,7 +76,7 @@ export async function transcribeAskVoice(
   ) throw new HttpError(422, 'VOICE_TOO_LONG', 'errors.validation')
   if (typeof result.text !== 'string')
     throw new HttpError(422, 'VOICE_STT_EMPTY', 'errors.validation')
-  const text = result.text.normalize('NFC').replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
+  const text = result.text.normalize('NFC').replace(/[\p{Cc}]/gu, ' ').trim()
   if (!text) throw new HttpError(422, 'VOICE_STT_EMPTY', 'errors.validation')
   if ([...text].length > 500) throw new HttpError(422, 'VOICE_TRANSCRIPT_TOO_LONG', 'errors.validation')
   return { text, language: typeof result.language === 'string' ? result.language.slice(0, 16) : null }
