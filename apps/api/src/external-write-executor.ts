@@ -142,10 +142,11 @@ export async function executeApprovedExternalWriteOnce(input: {
       proposal.exactPayloadHash !== digest ||
       !proposal.confirmedAt) return { status: 'blocked' }
 
-  const at = input.now().toISOString()
+  const previewCheckAt = input.now().toISOString()
   if (!(Date.parse(proposal.presentedAt) < Date.parse(proposal.confirmedAt) &&
-      Date.parse(proposal.confirmedAt) < Date.parse(at) &&
-      Date.parse(at) < Date.parse(proposal.expiresAt))) return { status: 'blocked' }
+      Date.parse(proposal.confirmedAt) < Date.parse(previewCheckAt) &&
+      Date.parse(previewCheckAt) < Date.parse(proposal.expiresAt)))
+    return { status: 'blocked' }
 
   let authority: FreshWriteAuthority
   try { authority = await adapter.verifyFresh(write) }
@@ -154,13 +155,20 @@ export async function executeApprovedExternalWriteOnce(input: {
       !authority.canWriteWorkspace || !authority.providerHasWritePermission ||
       !authority.providerVersionMatches) return { status: 'blocked' }
 
+  // Fresh authority may involve slow provider reads. Re-evaluate wall-clock
+  // expiry IMMEDIATELY before CAS, not at the beginning of those reads.
+  const claimAt = input.now().toISOString()
+  if (!(Date.parse(proposal.confirmedAt) < Date.parse(claimAt) &&
+      Date.parse(claimAt) < Date.parse(proposal.expiresAt)))
+    return { status: 'blocked' }
+
   // CAS is the only boundary after which any external request can be sent.
   const claimed = await store.claim({
     proposalId, workspaceId: write.workspaceId, actorId: write.actorId,
     connectionId: write.connectionId, providerKey: write.providerKey,
     operation: write.operation, targetId: write.targetId,
     exactPayloadHash: digest, expectedVersion: write.expectedVersion,
-    now: at, ...authority,
+    now: claimAt, ...authority,
   })
   if (!claimed) return { status: 'blocked' }
 
