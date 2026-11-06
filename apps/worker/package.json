@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@aera/connector-rest": "workspace:*",
+    "@aera/connector-presets": "workspace:*",
     "@aera/connector-sdk": "workspace:*",
     "@aera/db": "workspace:*",
     "@aera/domain": "workspace:*",
