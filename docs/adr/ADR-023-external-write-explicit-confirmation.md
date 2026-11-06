@@ -60,7 +60,7 @@ non-finite numbers and oversized requests are rejected before authority checks.
 
 The executor loads an already separately approved proposal, rechecks expiry,
 fresh session/workspace/RBAC/write-scope/provider-version via **trusted**
-server authority, atomically consumes the proposal using the Postgres CAS
+server authority, rechecks TTL **after the possibly slow provider read and immediately before CAS**, atomically consumes the proposal using the Postgres CAS
 ledger, and ONLY THEN permits a single provider mutation call with a stable
 proposal-based idempotency key. A timeout or failed ledger outcome write returns
 `unknown` and must be manually reconciled; never blindly retry. Provider
