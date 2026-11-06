@@ -16,7 +16,12 @@ export type ArchivePageAuthority = {
   pendingPageWindow(at: string, max: number, after?: MoyskladReadIdentity, rotation?: number): Promise<{ pages: PendingArchivePage[]; nextAfter: MoyskladReadIdentity | null }>
   isAuthorized(arg: PendingArchivePage & { at: string }): Promise<boolean>
   commitPage(page: MoyskladReadPage): Promise<boolean>
+  /** Starts the next full pass of finished collections, so changes and deletions are seen. */
+  startRescans?(at: string, minAgeMs: number, max?: number): Promise<number>
 }
+
+/** A finished collection is re-read once a day; MoySklad offers no change feed to rely on. */
+export const MOYSKLAD_ARCHIVE_RESCAN_MS = 24 * 60 * 60_000
 export type ReadArchivePage = (job: PendingArchivePage, at: Date) => Promise<MoyskladReadPage>
 
 /** GET-only, strict origin and provider connection; no arbitrary paths or query expressions. */
@@ -109,6 +114,7 @@ export class MoyskladArchiveAutoSync {
     private readonly readPage: ReadArchivePage,
     private readonly isWorkspaceAllowed: (workspaceId: string) => Promise<boolean>,
     private readonly now: () => Date = () => new Date(),
+    private readonly rescanMs: number = MOYSKLAD_ARCHIVE_RESCAN_MS,
   ) {}
 
   async tick(): Promise<{ committed: number; rejected: number; deferred: number }> {
@@ -117,6 +123,7 @@ export class MoyskladArchiveAutoSync {
     try {
       let committed = 0, rejected = 0, deferred = 0
       const current = this.now()
+      if (this.store.startRescans) await this.store.startRescans(current.toISOString(), this.rescanMs)
       const selection = await this.store.pendingPageWindow(current.toISOString(), 4, this.after, this.rotation++)
       this.after = selection.nextAfter ?? undefined
       for (const job of selection.pages) {

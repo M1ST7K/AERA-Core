@@ -1995,6 +1995,10 @@ export const moyskladReadObjects = pgTable(
     ciphertext: text('ciphertext').notNull(),
     payloadHash: text('payload_hash').notNull(),
     seenAt: tstz('seen_at').notNull(),
+    /** Full pass that last saw this row (0079). */
+    lastSeenPass: integer('last_seen_pass').notNull().default(1),
+    /** Set when a stable full pass no longer sees the row; cleared if it comes back. */
+    deletedAt: tstz('deleted_at'),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.connectionId, t.collection, t.providerId] }),
@@ -2015,6 +2019,13 @@ export const moyskladReadProgress = pgTable(
     reportedTotal: integer('reported_total'),
     state: text('state').notNull().default('not_started'),
     checkedAt: tstz('checked_at').notNull(),
+    /** Current full pass; a re-scan starts the next one (0079). */
+    pass: integer('pass').notNull().default(1),
+    /** False once the provider total moved during this pass; such a pass deletes nothing. */
+    passStable: boolean('pass_stable').notNull().default(true),
+    lastCompletedAt: tstz('last_completed_at'),
+    lastCompletedCount: integer('last_completed_count'),
+    lastTombstoned: integer('last_tombstoned'),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.connectionId, t.collection] }),
