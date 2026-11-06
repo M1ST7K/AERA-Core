@@ -728,7 +728,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
       // Only a refusal for missing read rights on a resource declared skippable is softened.
       const deniedSkips = (error: unknown) =>
         firstPage &&
-        resource.availability?.onDenied === 'skip' &&
+        (resource.onDenied === 'skip' || resource.availability?.onDenied === 'skip') &&
         isConnectorError(error) &&
         error.code === 'AUTH_SCOPE_MISSING'
       let available: boolean
