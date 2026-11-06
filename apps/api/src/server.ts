@@ -315,7 +315,8 @@ registerAskAeraVoiceRoutes(app, {
   auth,
   tenants: runtime.store,
   enabled: config.mode === 'production' && process.env['AERA_ASK_VOICE_STT_ENABLED'] === 'true',
-  apiKey: process.env['CLOUDRU_API_KEY']?.trim(),
+  ...(process.env['CLOUDRU_API_KEY']?.trim()
+    ? { apiKey: process.env['CLOUDRU_API_KEY']!.trim() } : {}),
 })
 // The Amma agent needs the public MCP address, which only the OAuth issuer config provides.
 if (mcpOAuthConfig)
