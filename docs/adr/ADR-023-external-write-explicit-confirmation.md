@@ -38,3 +38,9 @@ AERA replies with an explicit confirmation request as soon as a customer asks fo
 The existing AERA MCP and Ask AERA are read-only and contain no provider mutation tools. The policy/Ask AERA clarification and tests are under review in a Core-only branch; **the durable proposal DB, authenticated confirm UI, atomic claim, provider write adapter and live acceptance are NOT implemented**. This ADR sets a mandatory contract and MUST NOT be described as a shipped CRM-write feature.
 
 Related work: Core #348 (write-actions), #368 (full MoySklad reads); Website #338 (confirmation UX).
+
+## Durable store increment (Core-only branch, not in production)
+
+The \`DrizzleExternalWriteApprovalStore\` (migration 0076, \`@aera/db\`) creates encrypted immutable provider requests/previews, author-scoped presentation and later approval, atomic one-use claim, irreversible success/failure/unknown and append-only redacted transition events. The encryption key is server-held, bound to workspace/connection/proposal/purpose through AES-256-GCM AAD. A 5-minute absolute TTL and provider revision are part of the exact request digest. No client can choose the approval status.
+
+**Critical remaining boundaries:** This class alone does NOT expose public prepare/confirm routes, perform a read-before-write adapter check, establish live OAuth write scopes, send a CRM mutation, or provide a Website approval UI. It is not safe to mark Core #348 complete or claim CRM write actions shipped. The store can only be used by future trusted Core adapters; exact-SHA executable migration/negative tests, security review, provider read-back, workspace freeze and token-revocation validation are release blockers. An unknown provider outcome must be reconciled by an independent read-only process, never automatically retried.
