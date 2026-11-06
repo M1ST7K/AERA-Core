@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest'
+import { createPgliteDb } from './index'
+import * as s from './schema'
+import {
+  DrizzleMoyskladReadStore, MoyskladReadCipher,
+} from './moysklad-read-store'
+
+const at = '2026-11-06T10:00:00.000Z'
+const identity = { workspaceId: 'ws_a', connectionId: 'conn_a' }
+
+async function initialized() {
+  const pg = await createPgliteDb()
+  await pg.db.insert(s.workspaces).values({
+    id: 'ws_a', name: 'Test', baseCurrency: 'RUB',
+    timezone: 'Europe/Moscow', locale: 'ru',
+  })
+  await pg.db.insert(s.connections).values({
+    id: 'conn_a', workspaceId: 'ws_a', kind: 'business', position: 0,
+    providerKey: 'rest-api', providerVersion: '1', displayName: 'Test MoySklad',
+    accountDescriptor: 'test', category: 'accounting', capabilities: {}, status: 'healthy',
+    config: { template: 'moysklad' },
+  })
+  const cipher = new MoyskladReadCipher(Buffer.alloc(32, 42).toString('base64'))
+  return { pg, store: new DrizzleMoyskladReadStore(pg.db as never, cipher), cipher }
+}
+
+describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
+  it('persists pages + cursor atomically only after scoped consent; keeps plaintext out of DB', async () => {
+    const { pg, store, cipher } = await initialized()
+    try {
+      const first = {
+        ...identity, collection: 'product', expectedOffset: 0,
+        nextOffset: 1, reportedTotal: 2, checkedAt: at,
+        rows: [{ id: 'product-1', value: { id: 'product-1', name: 'Secret customer purchase' } }],
+      }
+      expect(await store.commitPage(first)).toBe(false)
+      await pg.db.insert(s.workspaces).values({
+        id: 'ws_b', name: 'Other', baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow', locale: 'ru',
+      })
+      await expect(store.grant({ ...identity, workspaceId: 'ws_b',
+        approvedBy: 'owner_b', approvedAt: at,
+        expiresAt: '2026-12-01T10:00:00.000Z', collections: ['product'] },
+      )).rejects.toThrow('MoySklad connection mismatch')
+      await store.grant({ ...identity, approvedBy: 'owner_1', approvedAt: at,
+        expiresAt: '2026-12-01T10:00:00.000Z', collections: ['product', 'customerorder'] })
+      expect(await store.commitPage(first)).toBe(true)
+      expect(await store.commitPage(first)).toBe(false)
+      const [encrypted] = await pg.db.select().from(s.moyskladReadObjects)
+      expect(encrypted?.ciphertext).not.toContain('Secret customer purchase')
+      expect(encrypted).toBeDefined()
+      if (!encrypted) throw new Error('encrypted record missing')
+      expect(cipher.open({ ...identity, collection: 'product', providerId: 'product-1' },
+        encrypted)).toMatchObject({ name: 'Secret customer purchase' })
+      expect(() => cipher.open({ ...identity, collection: 'customerorder',
+        providerId: 'product-1' }, encrypted)).toThrow()
+      expect(await store.commitPage({ ...first,
+        expectedOffset: 1, nextOffset: null,
+        rows: [{ id: 'product-2', value: { id: 'product-2', name: 'Other' } }],
+      })).toBe(true)
+      expect(await store.coverage({ ...identity, collection: 'product' })).toMatchObject({
+        state: 'page_exhausted_unverified', storedCount: 2,
+        fetchedCount: 2, reportedTotal: 2, complete: false, coveragePercent: null,
+      })
+    } finally { await pg.close() }
+  })
+
+  it('rejects unauthorized collections, changed source totals and revoked permission', async () => {
+    const { pg, store } = await initialized()
+    try {
+      await store.grant({ ...identity, approvedBy: 'owner_1', approvedAt: at,
+        expiresAt: '2026-12-01T10:00:00.000Z', collections: ['product'] })
+      const page = {
+        ...identity, collection: 'product', expectedOffset: 0, nextOffset: 1,
+        reportedTotal: 10, checkedAt: at,
+        rows: [{ id: 'x', value: { id: 'x', name: 'X' } }],
+      }
+      expect(await store.commitPage({ ...page, collection: 'counterparty' })).toBe(false)
+      expect(await store.commitPage(page)).toBe(true)
+      expect(await store.commitPage({ ...page, expectedOffset: 1,
+        nextOffset: 2, reportedTotal: 12,
+        rows: [{ id: 'y', value: { id: 'y', name: 'Y' } }],
+      })).toBe(true)
+      expect((await store.coverage({ ...identity, collection: 'product' })).state)
+        .toBe('provider_total_changed')
+      await store.revoke({ ...identity, at: '2026-11-06T11:00:00.000Z' })
+      expect((await store.coverage({ ...identity, collection: 'product' })).storedCount).toBe(0)
+      expect(await store.commitPage(page)).toBe(false)
+    } finally { await pg.close() }
+  })
+})

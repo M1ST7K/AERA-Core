@@ -1,0 +1,240 @@
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
+import { and, count, eq, lt } from 'drizzle-orm'
+import { connections, moyskladReadConsents, moyskladReadObjects, moyskladReadProgress } from './schema'
+import type { AeraDatabase } from './store'
+
+export type MoyskladReadIdentity = { workspaceId: string; connectionId: string }
+export type MoyskladEncryptedIdentity = MoyskladReadIdentity & {
+  collection: string
+  providerId: string
+}
+
+/** Independent AES-256-GCM domain key; AAD prevents record swaps within one tenant. */
+export class MoyskladReadCipher {
+  private readonly key: Buffer
+  constructor(credentialsKeyBase64: string) {
+    const root = Buffer.from(credentialsKeyBase64, 'base64')
+    if (root.length !== 32) throw new Error('MoySklad read store needs a stable 32-byte KMS key')
+    this.key = createHmac('sha256', root).update('aera:moysklad:read-store:v1').digest()
+  }
+  seal(id: MoyskladEncryptedIdentity, value: Record<string, unknown>) {
+    const iv = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', this.key, iv)
+    cipher.setAAD(Buffer.from(JSON.stringify([id.workspaceId, id.connectionId, id.collection, id.providerId])))
+    const plaintext = Buffer.from(JSON.stringify(value))
+    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()])
+    return {
+      iv: iv.toString('base64'),
+      authTag: cipher.getAuthTag().toString('base64'),
+      ciphertext: ciphertext.toString('base64'),
+      payloadHash: createHash('sha256').update(plaintext).digest('hex'),
+    }
+  }
+  open(id: MoyskladEncryptedIdentity, sealed: {
+    iv: string
+    authTag: string
+    ciphertext: string
+    payloadHash: string
+  }): Record<string, unknown> {
+    const decipher = createDecipheriv('aes-256-gcm', this.key, Buffer.from(sealed.iv, 'base64'))
+    decipher.setAAD(Buffer.from(JSON.stringify([id.workspaceId, id.connectionId, id.collection, id.providerId])))
+    decipher.setAuthTag(Buffer.from(sealed.authTag, 'base64'))
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(sealed.ciphertext, 'base64')), decipher.final(),
+    ])
+    if (createHash('sha256').update(decrypted).digest('hex') !== sealed.payloadHash)
+      throw new Error('MoySklad encrypted record integrity check failed')
+    const value: unknown = JSON.parse(decrypted.toString('utf8'))
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      throw new Error('MoySklad encrypted payload shape changed')
+    return value as Record<string, unknown>
+  }
+}
+
+export type MoyskladReadPage = MoyskladReadIdentity & {
+  collection: string
+  expectedOffset: number
+  nextOffset: number | null
+  reportedTotal: number | null
+  checkedAt: string
+  rows: Array<{ id: string; value: Record<string, unknown> }>
+}
+
+function validPage(page: MoyskladReadPage): boolean {
+  return Boolean(
+    page.workspaceId && page.connectionId && page.collection &&
+    page.rows.length <= 100 &&
+    Number.isInteger(page.expectedOffset) && page.expectedOffset >= 0 &&
+    (page.nextOffset === null ||
+      (Number.isInteger(page.nextOffset) && page.nextOffset > page.expectedOffset)) &&
+    (page.reportedTotal === null ||
+      (Number.isInteger(page.reportedTotal) && page.reportedTotal >= 0)) &&
+    Number.isFinite(Date.parse(page.checkedAt)) &&
+    page.rows.every((row) => row.id.length > 0 && row.id.length <= 256 &&
+      row.value && typeof row.value === 'object' && !Array.isArray(row.value) &&
+      row.value['id'] === row.id) &&
+    new Set(page.rows.map((row) => row.id)).size === page.rows.length,
+  )
+}
+
+/**
+ * This store is infrastructure only: a worker/provider reader must verify source
+ * shape, read-only rights, explicit owner's consent and retention/scope policy first.
+ * No automatic ingestion, no data exposure to LLM/MCP, no provider writes.
+ */
+export class DrizzleMoyskladReadStore {
+  constructor(private readonly db: AeraDatabase, private readonly cipher: MoyskladReadCipher) {}
+
+  /** Only the server should call this after separate, authenticated owner consent. */
+  async grant(input: MoyskladReadIdentity & {
+    approvedBy: string
+    approvedAt: string
+    expiresAt: string
+    collections: string[]
+  }): Promise<void> {
+    if (!input.approvedBy || input.collections.length === 0 ||
+        new Set(input.collections).size !== input.collections.length ||
+        input.collections.length > 100 ||
+        input.collections.some((s) => !/^[a-z][a-z0-9]{1,39}$/.test(s)) ||
+        !Number.isFinite(Date.parse(input.approvedAt)) ||
+        !Number.isFinite(Date.parse(input.expiresAt)) ||
+        Date.parse(input.expiresAt) <= Date.parse(input.approvedAt) ||
+        Date.parse(input.expiresAt) - Date.parse(input.approvedAt) > 30 * 24 * 60 * 60_000)
+      throw new Error('MoySklad read consent must be explicit, scoped and time-limited')
+    // A connection id is never authority over another workspace or another provider.
+    const [connection] = await this.db.select().from(connections).where(and(
+      eq(connections.id, input.connectionId),
+      eq(connections.workspaceId, input.workspaceId),
+    )).limit(1)
+    if (!connection || connection.providerKey !== 'rest-api' ||
+        (connection.config as Record<string, unknown>)['template'] !== 'moysklad' ||
+        connection.status === 'disconnected')
+      throw new Error('MoySklad connection mismatch')
+    await this.db.insert(moyskladReadConsents).values({
+      ...input, enabled: true, revokedAt: null,
+    }).onConflictDoUpdate({
+      target: [moyskladReadConsents.workspaceId, moyskladReadConsents.connectionId],
+      set: { approvedBy: input.approvedBy, approvedAt: input.approvedAt,
+        expiresAt: input.expiresAt, collections: input.collections,
+        enabled: true, revokedAt: null },
+    })
+  }
+
+  async commitPage(page: MoyskladReadPage): Promise<boolean> {
+    if (!validPage(page)) throw new Error('Invalid MoySklad provider page')
+    return this.db.transaction(async (tx) => {
+      const [consent] = await tx.select().from(moyskladReadConsents)
+        .where(and(
+          eq(moyskladReadConsents.workspaceId, page.workspaceId),
+          eq(moyskladReadConsents.connectionId, page.connectionId),
+        )).for('update').limit(1)
+      if (!consent || !consent.enabled || consent.revokedAt !== null ||
+          new Date(consent.expiresAt).getTime() <= Date.parse(page.checkedAt) ||
+          !consent.collections.includes(page.collection)) return false
+      const [connection] = await tx.select().from(connections).where(and(
+        eq(connections.id, page.connectionId),
+        eq(connections.workspaceId, page.workspaceId),
+      )).limit(1)
+      if (!connection || connection.status === 'disconnected' ||
+          connection.providerKey !== 'rest-api' ||
+          (connection.config as Record<string, unknown>)['template'] !== 'moysklad')
+        return false
+
+      await tx.insert(moyskladReadProgress).values({
+        workspaceId: page.workspaceId, connectionId: page.connectionId,
+        collection: page.collection, nextOffset: 0, fetchedCount: 0,
+        reportedTotal: null, state: 'not_started', checkedAt: page.checkedAt,
+      }).onConflictDoNothing()
+      const [progress] = await tx.select().from(moyskladReadProgress)
+        .where(and(
+          eq(moyskladReadProgress.workspaceId, page.workspaceId),
+          eq(moyskladReadProgress.connectionId, page.connectionId),
+          eq(moyskladReadProgress.collection, page.collection),
+        )).for('update').limit(1)
+      if (!progress || progress.nextOffset !== page.expectedOffset ||
+          progress.state === 'page_exhausted_unverified' ||
+          progress.state === 'provider_total_changed') return false
+      const unstable = progress.reportedTotal !== null && page.reportedTotal !== null &&
+        progress.reportedTotal !== page.reportedTotal
+      for (const record of page.rows) {
+        const id = { workspaceId: page.workspaceId, connectionId: page.connectionId,
+          collection: page.collection, providerId: record.id }
+        const sealed = this.cipher.seal(id, record.value)
+        await tx.insert(moyskladReadObjects).values({
+          ...id, ...sealed, seenAt: page.checkedAt,
+        }).onConflictDoUpdate({
+          target: [moyskladReadObjects.workspaceId, moyskladReadObjects.connectionId,
+            moyskladReadObjects.collection, moyskladReadObjects.providerId],
+          set: { ...sealed, seenAt: page.checkedAt },
+        })
+      }
+      await tx.update(moyskladReadProgress).set({
+        nextOffset: page.nextOffset ?? page.expectedOffset + page.rows.length,
+        fetchedCount: progress.fetchedCount + page.rows.length,
+        reportedTotal: page.reportedTotal ?? progress.reportedTotal,
+        state: unstable ? 'provider_total_changed'
+          : page.nextOffset === null ? 'page_exhausted_unverified' : 'partial',
+        checkedAt: page.checkedAt,
+      }).where(and(
+        eq(moyskladReadProgress.workspaceId, page.workspaceId),
+        eq(moyskladReadProgress.connectionId, page.connectionId),
+        eq(moyskladReadProgress.collection, page.collection),
+      ))
+      return true
+    })
+  }
+
+  /** Operational status always discloses missing 100%-coverage evidence. */
+  async coverage(identity: MoyskladReadIdentity & { collection: string }) {
+    const match = and(
+      eq(moyskladReadProgress.workspaceId, identity.workspaceId),
+      eq(moyskladReadProgress.connectionId, identity.connectionId),
+      eq(moyskladReadProgress.collection, identity.collection),
+    )
+    const [p] = await this.db.select().from(moyskladReadProgress).where(match).limit(1)
+    const [stored] = await this.db.select({ value: count() }).from(moyskladReadObjects)
+      .where(and(
+        eq(moyskladReadObjects.workspaceId, identity.workspaceId),
+        eq(moyskladReadObjects.connectionId, identity.connectionId),
+        eq(moyskladReadObjects.collection, identity.collection),
+      ))
+    return {
+      ...identity,
+      state: p?.state ?? 'not_started',
+      fetchedCount: p?.fetchedCount ?? 0,
+      storedCount: stored?.value ?? 0,
+      reportedTotal: p?.reportedTotal ?? null,
+      nextOffset: p?.nextOffset ?? 0,
+      complete: false as const,
+      coveragePercent: null,
+    }
+  }
+
+  /** Revocation purges raw PII immediately; expiry also requires scheduled cleanup. */
+  async revoke(identity: MoyskladReadIdentity & { at: string }): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx.update(moyskladReadConsents).set({ enabled: false, revokedAt: identity.at })
+        .where(and(
+          eq(moyskladReadConsents.workspaceId, identity.workspaceId),
+          eq(moyskladReadConsents.connectionId, identity.connectionId),
+        ))
+      await tx.delete(moyskladReadObjects).where(and(
+        eq(moyskladReadObjects.workspaceId, identity.workspaceId),
+        eq(moyskladReadObjects.connectionId, identity.connectionId),
+      ))
+      await tx.delete(moyskladReadProgress).where(and(
+        eq(moyskladReadProgress.workspaceId, identity.workspaceId),
+        eq(moyskladReadProgress.connectionId, identity.connectionId),
+      ))
+    })
+  }
+
+  async purgeExpired(at: string): Promise<number> {
+    const expired = await this.db.select({
+      workspaceId: moyskladReadConsents.workspaceId,
+      connectionId: moyskladReadConsents.connectionId,
+    }).from(moyskladReadConsents).where(lt(moyskladReadConsents.expiresAt, at))
+    for (const item of expired) await this.revoke({ ...item, at })
+    return expired.length
+  }
+}
