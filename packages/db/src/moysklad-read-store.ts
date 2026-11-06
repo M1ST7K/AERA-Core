@@ -378,14 +378,16 @@ export class DrizzleMoyskladReadStore {
       }
       if (pages.length === max) break
     }
-    const last = consents.at(-1)
-    // Cursor always advances past the scanned window, not only successful pages.
-    // On a short window the scan reached its end, so next tick starts from the first grant.
+    // If page capacity was reached midway through the consent window, continue
+    // after the LAST PROCESSED grant. Advancing to the 16th grant here would
+    // repeatedly skip the same later grants on every sweep of large tenants.
+    const windowComplete = pages.length < max && consents.length < LIMIT
+    const last = pages.length === max ? pages.at(-1) : consents.at(-1)
     return {
       pages,
-      nextAfter: consents.length === LIMIT && last
-        ? { workspaceId: last.workspaceId, connectionId: last.connectionId }
-        : null,
+      nextAfter: windowComplete || !last
+        ? null
+        : { workspaceId: last.workspaceId, connectionId: last.connectionId },
     }
   }
 
