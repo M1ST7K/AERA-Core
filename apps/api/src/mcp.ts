@@ -484,6 +484,14 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           }
           throw error
         }
+        // OAuth is bound to an actual AERA user. Recheck their live workspace
+        // membership for every ASK invocation; never infer actor permissions from
+        // a bearer API key or its workspace-level ask.read scope.
+        const membership = key.kind === 'oauth'
+          ? (await deps.store.listMemberships(key.userId)).find(
+              (item) => item.workspaceId === key.workspaceId && item.status === 'active',
+            )
+          : undefined
         const result = await answerWorkspaceQuestion({
           repo,
           message: String(args['message']).trim(),
@@ -491,6 +499,7 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           at: now(),
           aiRequests: deps.aiRequests,
           actorId: actorOf(key),
+          ...(membership ? { actorRole: membership.role } : {}),
         })
         const answered = result.state === 'answered'
         await audit(repo, key, name, scope, answered ? 'ok' : 'error', policy)
