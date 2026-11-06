@@ -132,6 +132,9 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
     // Crucial: refuse to even decrypt the user's provider token before explicit consent.
     if (!(await deps.store.isAuthorized({ ...identity, at })))
       throw new HttpError(403, 'READ_ARCHIVE_CONSENT_REQUIRED', 'errors.forbidden')
+    const consentApprovedAt = await deps.store.consentVersion({ ...identity, at })
+    if (!consentApprovedAt)
+      throw new HttpError(403, 'READ_ARCHIVE_CONSENT_REQUIRED', 'errors.forbidden')
     const before = await deps.store.coverage(identity)
     if (before.state === 'page_exhausted_unverified' ||
         before.state === 'provider_total_changed')
@@ -185,7 +188,8 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
       const committed = await deps.store.commitPage({
         ...identity, expectedOffset: before.nextOffset,
         nextOffset: typeof page.next?.offset === 'number' ? page.next.offset : null,
-        reportedTotal, checkedAt: at, committedAt: deps.now().toISOString(), rows,
+        reportedTotal, checkedAt: at, committedAt: deps.now().toISOString(),
+        consentApprovedAt, rows,
       })
       if (!committed)
         throw new HttpError(409, 'READ_ARCHIVE_CURSOR_CHANGED', 'errors.validation')

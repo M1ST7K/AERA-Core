@@ -179,6 +179,27 @@ export class DrizzleMoyskladReadStore {
     )
   }
 
+  /**
+   * Return current owner grant version for a single selected read collection.
+   * The caller must send it back to commitPage after GET to reject consent renewal races.
+   * No actor details, collection list or encrypted records are returned.
+   */
+  async consentVersion(input: MoyskladReadIdentity & {
+    collection: string; at: string
+  }): Promise<string | null> {
+    if (!Number.isFinite(Date.parse(input.at))) return null
+    const [c] = await this.db.select().from(moyskladReadConsents).where(and(
+      eq(moyskladReadConsents.workspaceId, input.workspaceId),
+      eq(moyskladReadConsents.connectionId, input.connectionId),
+      eq(moyskladReadConsents.enabled, true),
+      gt(moyskladReadConsents.expiresAt, input.at),
+    )).limit(1)
+    return c && c.revokedAt === null &&
+      c.collections.includes(moyskladArchiveConsentCollection(input.collection) ?? '')
+        ? new Date(c.approvedAt).toISOString()
+        : null
+  }
+
   async commitPage(page: MoyskladReadPage): Promise<boolean> {
     if (!validPage(page)) throw new Error('Invalid MoySklad provider page')
     return this.db.transaction(async (tx) => {
