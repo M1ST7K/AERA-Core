@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto'
 import type { AmoTransport } from '@aera/connector-amocrm'
 import type { EgressPolicy, RestTransport } from '@aera/connector-rest'
 import type { OAuthClients } from '@aera/connector-sdk'
-import type { CrmActionJournalDto, CrmActionPreviewDto, CrmActionResultDto } from '@aera/contracts'
+import type {
+  CrmActionJournalDto,
+  CrmActionPreviewDto,
+  CrmActionResultDto,
+  CrmUsersDto,
+} from '@aera/contracts'
 import type { DrizzleExternalWriteApprovalStore } from '@aera/db'
 import type { AuditAction, Connection } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
@@ -258,6 +263,16 @@ export function registerCrmActionRoutes(app: Hono<Env>, deps: CrmActionDeps): vo
       kinds: supported ? [...CRM_ACTION_KINDS] : [],
       requiresConfirmation: true,
     })
+  })
+
+  /** Active CRM users for the responsible-person picker; read live, nothing is stored. */
+  app.get(`${base}/users`, async (c) => {
+    enabled()
+    const { repo } = await deps.access(c, 'crm.write')
+    const { gateway } = await sourceOf(repo, c.req.query('connectionId'))
+    const users = await gateway.users()
+    c.header('Cache-Control', 'no-store, private')
+    return c.json<CrmUsersDto>({ available: users !== null, items: users ?? [] })
   })
 
   app.post(`${base}/preview`, async (c: Context<Env>) => {

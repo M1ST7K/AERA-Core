@@ -1120,6 +1120,8 @@ export type CrmActionResultDto = {
   errorCode: string | null
   needsReconciliation: boolean
 }
+/** available false: the connected access cannot list users; the id must be entered by hand. */
+export type CrmUsersDto = { available: boolean; items: Array<{ id: string; name: string | null }> }
 export type CrmActionJournalDto = {
   items: Array<{
     id: string

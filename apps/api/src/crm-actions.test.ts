@@ -122,6 +122,12 @@ async function setup(
           ? ok(bitrix.deal)
           : { status: 400, headers: {}, body: { error: 'NOT_FOUND' }, bytes: 10, durationMs: 1 }
       case '/user.get.json': {
+        if (url.searchParams.get('ACTIVE') === 'true')
+          return ok(
+            Object.entries(bitrix.users ?? {})
+              .filter(([, a]) => a === 'Y')
+              .map(([ID]) => ({ ID, ACTIVE: true, NAME: `Менеджер`, LAST_NAME: ID })),
+          )
         const id = url.searchParams.get('ID') ?? ''
         const active = bitrix.users?.[id]
         return ok(active ? [{ ID: id, ACTIVE: active === 'Y' }] : [])
@@ -610,5 +616,26 @@ describe('Core #348 reviewed CRM actions', { timeout: 60_000 }, () => {
       (await off.call('GET', '/workspaces/ws_a/crm-actions/capabilities?connectionId=conn_b24'))
         .body,
     ).toMatchObject({ enabled: false })
+  })
+
+  it('lists active CRM users for the picker without writing or storing anything', async () => {
+    const t = await setup()
+    const users = await t.call('GET', '/workspaces/ws_a/crm-actions/users?connectionId=conn_b24')
+    expect(users.status).toBe(200)
+    expect(users.body).toEqual({
+      available: true,
+      items: [
+        { id: '7', name: 'Менеджер 7' },
+        { id: '9', name: 'Менеджер 9' },
+      ],
+    })
+    expect(writes(t.bitrixCalls)).toHaveLength(0)
+    expect(
+      (await t.call('GET', '/workspaces/ws_a/crm-actions/users?connectionId=nope')).status,
+    ).toBe(404)
+    const off = await setup({ enabled: false })
+    expect(
+      (await off.call('GET', '/workspaces/ws_a/crm-actions/users?connectionId=conn_b24')).status,
+    ).toBe(503)
   })
 })

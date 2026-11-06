@@ -43,6 +43,18 @@ export type CrmActionIntent =
 
 export type DealSnapshot = { id: string; responsibleUserId: string | null; version: string }
 export type UserCheck = 'active' | 'inactive' | 'not_found' | 'unverifiable'
+/** A CRM employee as the provider names them; shown to the person choosing, never stored. */
+export type CrmUser = { id: string; name: string | null }
+/** One provider page is enough to choose a manager; larger teams type a name to narrow it. */
+const MAX_USERS = 250
+const userName = (...parts: unknown[]) => {
+  const name = parts
+    .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+    .map((part) => part.trim())
+    .join(' ')
+    .slice(0, 120)
+  return name || null
+}
 
 /** What the provider answered, with safe codes only; never a body, token or customer text. */
 export type ProviderAck = {
@@ -57,6 +69,8 @@ export type CrmGateway = {
   providerKey: string
   deal(id: string): Promise<DealSnapshot | null>
   user(id: string): Promise<UserCheck>
+  /** Active CRM users to choose a responsible person from; null when the access cannot read them. */
+  users(): Promise<CrmUser[] | null>
   /** The granted access allows CRM writes, as far as the provider lets AERA check it. */
   canWrite(): Promise<boolean>
   request(intent: CrmActionIntent): TrustedExternalWrite['request']
@@ -221,6 +235,20 @@ function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | 
         return 'unverifiable'
       }
     },
+    async users() {
+      try {
+        const list = result((await call('/user.get.json', { ACTIVE: 'true' })).body)
+        if (!Array.isArray(list)) return null
+        return list.slice(0, MAX_USERS).flatMap((raw) => {
+          const user = record(raw)
+          const id = safeId(user?.['ID'])
+          if (!user || !id || user['ACTIVE'] === false || user['ACTIVE'] === 'N') return []
+          return [{ id, name: userName(user['NAME'], user['LAST_NAME']) }]
+        })
+      } catch {
+        return null
+      }
+    },
     async canWrite() {
       try {
         const scopes = result((await call('/scope.json', {})).body)
@@ -355,6 +383,22 @@ function amoGateway(connection: Connection, deps: GatewayDeps): CrmGateway | nul
       } catch (error) {
         if (isConnectorError(error) && error.code === 'VALIDATION_FAILED') return 'not_found'
         return 'unverifiable'
+      }
+    },
+    async users() {
+      try {
+        const list = record(
+          record((await (await amo()).get(`users?limit=${MAX_USERS}`)).body)?.['_embedded'],
+        )?.['users']
+        if (!Array.isArray(list)) return null
+        return list.slice(0, MAX_USERS).flatMap((raw) => {
+          const user = record(raw)
+          const id = safeId(user?.['id'])
+          if (!user || !id || record(user['rights'])?.['is_active'] === false) return []
+          return [{ id, name: userName(user['name']) }]
+        })
+      } catch {
+        return null
       }
     },
     // amoCRM grants an integration the account's whole API; there is no scope to read back.
