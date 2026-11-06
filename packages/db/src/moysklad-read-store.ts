@@ -350,7 +350,9 @@ export class DrizzleMoyskladReadStore {
     const pages: Array<MoyskladReadIdentity & {
       collection: string; nextOffset: number; approvedAt: string
     }> = []
-    for (const grant of consents) {
+    const shift = consents.length ? rotation % consents.length : 0
+    const selectedGrants = consents.slice(shift).concat(consents.slice(0, shift))
+    for (const grant of selectedGrants) {
       const progress = await this.db.select({
         collection: moyskladReadProgress.collection,
         nextOffset: moyskladReadProgress.nextOffset,
@@ -372,7 +374,7 @@ export class DrizzleMoyskladReadStore {
           collection, nextOffset: checkpoint?.nextOffset ?? 0,
           approvedAt: new Date(grant.approvedAt).toISOString(),
         })
-        if (pages.length === max) break
+        break // one pending collection per consent in this scheduler window
       }
       if (pages.length === max) break
     }
