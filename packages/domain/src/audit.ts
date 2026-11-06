@@ -124,6 +124,8 @@ export const AUDIT_ACTIONS = [
   'stale_deal_alert_delivered',
   'call_analysis_created',
   'call_analysis_deleted',
+  'ask_aera_voice_stt_requested',
+  'ask_aera_voice_stt_completed',
   // Core #348: reviewed CRM actions (preview, rejection, one confirmed provider write).
   'crm_action_previewed',
   'crm_action_rejected',
