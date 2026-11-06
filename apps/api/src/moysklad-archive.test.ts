@@ -185,6 +185,42 @@ describe('MoySklad encrypted archive: default-off owner-only manual page boundar
     expect(permissions).toEqual(['integrations.manage'])
   })
 
+  it('reads specific document positions with parent consent and a UUID-bound archive key', async () => {
+    const { app, get, requests, commitPage } = setup({ collectionAuthorized: true })
+    const documentId = '12345678-1234-1234-1234-123456789abc'
+    const response = await post(app, root + '/step/customerorder/' + documentId + '/positions')
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      collection: 'customerorder', documentId, resourceKind: 'positions',
+      complete: false, importedIntoCanonicalAnalytics: false,
+    })
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.url).toContain('/entity/customerorder/' + documentId + '/positions')
+    expect(requests[0]?.method).toBe('GET')
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(commitPage).toHaveBeenCalledWith(expect.objectContaining({
+      collection: 'positions:customerorder:' + documentId,
+      expectedOffset: 0,
+    }))
+  })
+
+  it('rejects invalid positions, unsupported parent and off-scope consent before vault access', async () => {
+    for (const target of [
+      root + '/step/customerorder/%2E%2E%2Funsafe/positions',
+      root + '/step/paymentin/12345678-1234-1234-1234-123456789abc/positions',
+    ]) {
+      const { app, get, commitPage } = setup({ collectionAuthorized: true })
+      expect((await post(app, target)).status).toBe(404)
+      expect(get).not.toHaveBeenCalled()
+      expect(commitPage).not.toHaveBeenCalled()
+    }
+    const denied = setup()
+    expect((await post(denied.app,
+      root + '/step/customerorder/12345678-1234-1234-1234-123456789abc/positions',
+    )).status).toBe(403)
+    expect(denied.get).not.toHaveBeenCalled()
+  })
+
   it('rejects stale archive cursors and never fetches again after unverified exhaustion', async () => {
     for (const state of ['provider_total_changed', 'page_exhausted_unverified']) {
       const { app, get, requests } = setup({ collectionAuthorized: true, preexistingState: state })

@@ -47,3 +47,12 @@ Configuration: `AERA_MOYSKLAD_ARCHIVE_ENABLED` **defaults OFF**. Do NOT enable b
 - `GET /v1/workspaces/:workspaceId/connections/:connectionId/moysklad/archive/coverage/:collection` returns archive counters and honest `complete:false`. `DELETE .../archive/consent` revokes permission and purges the workspace/connection archive immediately.
 
 **Unfinished:** automatic worker scheduling, consent UI, true count/source reconciliation and snapshot consistency under concurrent edits, full line-position paging per document, special report shapes without `id`, TTL scheduler, live provider auth/403/429 tests, PII minimization/retention legal signoff, exact-SHA typecheck/migration/rollback/production acceptance. The API is a manual *single-page* operation, not a full import or a feature that should be advertised as "all MoySklad data". Before activating, confirm product owner permissions and any active workspace freeze; never enable on trial or unrelated workspaces by default.
+
+### Document-position pages (explicitly scoped)
+`POST /v1/workspaces/:workspaceId/connections/:connectionId/moysklad/archive/step/:collection/:documentId/positions`
+fetches one page of up to 100 supported document positions after owner auth + active
+consent to **the parent document collection**. Only allowlisted position-capable types
+and UUID document IDs are accepted; source rows are AES-GCM encrypted under a distinct
+`positions:collection:UUID` storage key. Each document/position set has its own
+transactional cursor and reports `complete:false` until source reconciliation.
+No external write actions or automatic position discovery are added by this endpoint.

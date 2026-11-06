@@ -1,4 +1,4 @@
-import type { DrizzleMoyskladReadStore } from '@aera/db'
+import { moyskladArchivePositionsKey, type DrizzleMoyskladReadStore } from '@aera/db'
 import {
   createRestClient, parseRestConfig, REST_CONNECTOR_KEY,
   type EgressPolicy, type RestTransport,
@@ -9,7 +9,7 @@ import type { WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import type { Context, Hono } from 'hono'
 import { HttpError, jsonObject, type Env } from './http'
-import { moyskladCollection } from './moysklad-read'
+import { moyskladCollection, moyskladPositionsPath } from './moysklad-read'
 import { RateLimiter } from './rate-limit'
 
 export type MoyskladArchiveRouteDeps = {
@@ -113,11 +113,20 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
     return c.json({ ...coverage, authorized, importedIntoCanonicalAnalytics: false })
   })
 
-  app.post(path + '/step/:collection', async (c) => {
+  const archiveStep = async (c: Context<Env>, positions = false) => {
     const { repo, connection, config } = await owner(c)
     const item = collection(c)
+    const documentId = c.req.param('documentId')
+    const positionPath = positions ? moyskladPositionsPath(item.key, documentId) : null
+    if (positions && !positionPath)
+      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    const storageCollection = positions
+      ? moyskladArchivePositionsKey(item.key, documentId)
+      : item.key
+    if (!storageCollection)
+      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     const identity = {
-      workspaceId: repo.workspaceId, connectionId: connection.id, collection: item.key,
+      workspaceId: repo.workspaceId, connectionId: connection.id, collection: storageCollection,
     }
     const at = deps.now().toISOString()
     // Crucial: refuse to even decrypt the user's provider token before explicit consent.
@@ -135,8 +144,8 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
       timezone: '+03:00',
       resources: [{
         key: 'moysklad_archive', entityType: 'product_or_service',
-        path: item.path,
-        // Stable identifier ordering is preferable to provider-default order.
+        path: positionPath ?? item.path,
+        // UUID ordering is supported by this provider where order is available.
         ...(item.group === 'report' ? {} : { query: { order: 'id,asc' } }),
         responseRoot: 'rows', idPath: 'id',
         pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
@@ -176,14 +185,16 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
       const committed = await deps.store.commitPage({
         ...identity, expectedOffset: before.nextOffset,
         nextOffset: typeof page.next?.offset === 'number' ? page.next.offset : null,
-        reportedTotal, checkedAt: at, rows,
+        reportedTotal, checkedAt: deps.now().toISOString(), rows,
       })
       if (!committed)
         throw new HttpError(409, 'READ_ARCHIVE_CURSOR_CHANGED', 'errors.validation')
       const coverage = await deps.store.coverage(identity)
       c.header('Cache-Control', 'no-store, private')
       return c.json({
-        collection: item.key, state: coverage.state,
+        collection: item.key,
+        ...(positions ? { documentId, resourceKind: 'positions' } : { resourceKind: 'collection' }),
+        state: coverage.state,
         fetchedInStep: rows.length, nextOffset: coverage.nextOffset,
         reportedTotal: coverage.reportedTotal, storedCount: coverage.storedCount,
         complete: false,
@@ -200,5 +211,9 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
       // No raw provider payload, token or exception string in the response.
       throw new HttpError(502, 'PROVIDER_UNAVAILABLE', 'errors.providerUnavailable')
     }
-  })
+  }
+
+  // Position pages require the exact parent document's consent and a validated UUID.
+  app.post(path + '/step/:collection/:documentId/positions', (c) => archiveStep(c, true))
+  app.post(path + '/step/:collection', (c) => archiveStep(c, false))
 }
