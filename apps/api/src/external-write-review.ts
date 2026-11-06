@@ -108,14 +108,27 @@ export async function prepareReviewedExternalWrite(input: {
       !selector.workspaceId || !selector.actorId || !selector.connectionId ||
       !selector.providerKey || !selector.targetId) return null
 
-  let preview: TrustedExternalWritePreview
+  let write: TrustedExternalWrite
+  let changes: ExternalWriteChange[]
+  let consequence: string
   let exactPayloadHash: string
   try {
-    preview = await adapter.resolve(Object.freeze({ ...selector }))
+    const preview = await adapter.resolve(Object.freeze({ ...selector }))
     if (!sameSelector(selector, preview.write) ||
         !validChanges(preview)) return null
-    exactPayloadHash = exactExternalWriteHash(preview.write)
-    if (!hasFreshWriteAuthority(await adapter.verifyFresh(preview.write)))
+    // Own the immutable request and visible diff BEFORE any awaited permission
+    // checks. Neither the adapter nor concurrent tasks may swap bytes after hash.
+    write = structuredClone(preview.write) as TrustedExternalWrite
+    changes = preview.changes.map((change) => Object.freeze({ ...change }))
+    consequence = preview.consequence
+    exactPayloadHash = exactExternalWriteHash(write)
+    const freeze = (value: unknown): void => {
+      if (!value || typeof value !== 'object') return
+      Object.freeze(value)
+      for (const child of Object.values(value)) freeze(child)
+    }
+    freeze(write)
+    if (!hasFreshWriteAuthority(await adapter.verifyFresh(write)))
       return null
   } catch { return null }
 
@@ -123,7 +136,7 @@ export async function prepareReviewedExternalWrite(input: {
   const expiresAt = new Date(Date.parse(presentedAt) + 5 * 60_000).toISOString()
   let proposal: PreparedExternalWrite
   try {
-    const { request: _request, ...action } = preview.write
+    const { request: _request, ...action } = write
     void _request
     proposal = newExternalWriteProposal({
       ...action, exactPayloadHash, presentedAt, expiresAt,
@@ -143,8 +156,8 @@ export async function prepareReviewedExternalWrite(input: {
     expectedVersion: proposal.expectedVersion,
     presentedAt,
     expiresAt,
-    changes: preview.changes.map((change) => Object.freeze({ ...change })),
-    consequence: preview.consequence,
+    changes,
+    consequence,
     executed: false,
   }
 }
