@@ -1,0 +1,137 @@
+import { describe, expect, it, vi } from 'vitest'
+import { Hono } from 'hono'
+import { checkedVoiceAudio, registerAskAeraVoiceRoutes, transcribeAskVoice, ASK_VOICE_MAX_BYTES } from './ask-aera-voice'
+import { HttpError, type Env } from './http'
+import type { AuthService } from '@aera/auth'
+import type { TenantStore } from '@aera/ingestion'
+
+const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d, 0x80])
+
+function mock() {
+  const auth = { resolveAccess: vi.fn(async () => ({ userId: 'user_a' })) }
+  const repo = {
+    getWorkspace: vi.fn(async () => ({ status: 'active' })),
+    appendAudit: vi.fn(async () => {}),
+  }
+  const tenants = {
+    listMemberships: vi.fn(async () => [{ workspaceId: 'ws_a', status: 'active', role: 'owner' }]),
+    forWorkspace: vi.fn(async () => repo),
+  }
+  const fetcher = vi.fn(async () => new Response(
+    JSON.stringify({ text: 'Какая выручка?', language: 'ru', duration: 1.2 }),
+    { status: 200 },
+  ))
+  const app = new Hono<Env>().basePath('/v1')
+  app.onError((error, c) => error instanceof HttpError
+    ? c.json({ error: { code: error.code } }, error.status)
+    : c.json({ error: { code: 'INTERNAL' } }, 500))
+  registerAskAeraVoiceRoutes(app, {
+    auth: auth as unknown as AuthService,
+    tenants: tenants as unknown as TenantStore,
+    enabled: true,
+    apiKey: 'private-in-test',
+    fetcher: fetcher as typeof fetch,
+  })
+  const url = 'http://localhost/v1/workspaces/ws_a/ask-aera/voice/transcribe'
+  const post = (headers: Record<string, string> = {}, bytes: Uint8Array = webm) =>
+    app.request(url, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer valid',
+        'content-type': 'audio/webm',
+        'x-aera-voice-consent': 'true',
+        ...headers,
+      },
+      body: Uint8Array.from(bytes),
+    })
+  return { auth, repo, tenants, fetcher, app, post, url }
+}
+
+describe('ASK voice audio guard', () => {
+  it('accepts valid small browser WebM only with a matching media signature', () => {
+    expect(checkedVoiceAudio(webm, 'audio/webm;codecs=opus').mime).toBe('audio/webm')
+    expect(() => checkedVoiceAudio(webm, 'audio/mp4')).toThrow('VOICE_AUDIO_INVALID')
+    expect(() => checkedVoiceAudio(webm, 'text/plain')).toThrow('VOICE_MIME_UNSUPPORTED')
+    expect(() => checkedVoiceAudio(new Uint8Array(ASK_VOICE_MAX_BYTES + 1), 'audio/webm'))
+      .toThrow('VOICE_SIZE_INVALID')
+  })
+
+  it('never trusts empty, overlength, or malformed STT as a transcript', async () => {
+    const audio = checkedVoiceAudio(webm, 'audio/webm')
+    for (const result of [
+      { text: '   ', duration: 1 },
+      { text: 'test', duration: 35 },
+      { text: 'x'.repeat(501), duration: 1 },
+    ]) {
+      await expect(transcribeAskVoice(audio, {
+        apiKey: 'test',
+        fetcher: vi.fn(async () => new Response(JSON.stringify(result), { status: 200 })) as typeof fetch,
+      })).rejects.toBeInstanceOf(HttpError)
+    }
+    await expect(transcribeAskVoice(audio, {
+      apiKey: 'test',
+      fetcher: vi.fn(async () => new Response('not available', { status: 502 })) as typeof fetch,
+    })).rejects.toThrow('VOICE_STT_UNAVAILABLE')
+  })
+
+  it('advertises feature capability for an authenticated workspace member', async () => {
+    const { app } = mock()
+    const response = await app.request('http://localhost/v1/workspaces/ws_a/ask-aera/voice/capabilities', {
+      headers: { authorization: 'Bearer valid' },
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      enabled: true, audioRetention: 'none', transcriptRequiresReview: true,
+    })
+  })
+
+  it('requires explicit per-request audio consent before provider disclosure', async () => {
+    const t = mock()
+    const response = await t.post({ 'x-aera-voice-consent': 'false' })
+    expect(response.status).toBe(403)
+    expect(t.fetcher).not.toHaveBeenCalled()
+    expect(t.repo.appendAudit).not.toHaveBeenCalled()
+  })
+
+  it('transcribes once, audits only metadata, and never auto-sends to Ask', async () => {
+    const t = mock()
+    const response = await t.post()
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      workspaceId: 'ws_a', transcript: 'Какая выручка?', reviewed: false, sentToAsk: false,
+    })
+    expect(t.fetcher).toHaveBeenCalledTimes(1)
+    expect(t.repo.appendAudit).toHaveBeenCalledTimes(2)
+    const audits = t.repo.appendAudit.mock.calls.map((call) => call[0])
+    expect(JSON.stringify(audits)).not.toContain('Какая выручка')
+    expect(JSON.stringify(audits)).not.toContain('private-in-test')
+  })
+
+  it('discards transcript if actor loses permission while STT is running', async () => {
+    const t = mock()
+    t.tenants.listMemberships
+      .mockResolvedValueOnce([{ workspaceId: 'ws_a', status: 'active', role: 'owner' }])
+      .mockResolvedValueOnce([])
+    const response = await t.post()
+    expect(response.status).toBe(404)
+    expect(t.repo.appendAudit).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects cross-workspace callers and does not reach STT', async () => {
+    const t = mock()
+    const response = await t.app.request(t.url.replace('ws_a', 'ws_other'), {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid', 'content-type': 'audio/webm', 'x-aera-voice-consent': 'true' },
+      body: webm,
+    })
+    expect(response.status).toBe(404)
+    expect(t.fetcher).not.toHaveBeenCalled()
+  })
+
+  it('rate-limits repeated recordings per member independently of chat usage', async () => {
+    const t = mock()
+    const responses = await Promise.all(Array.from({ length: 6 }, () => t.post()))
+    expect(responses.filter((r) => r.status === 200)).toHaveLength(5)
+    expect(responses.filter((r) => r.status === 429)).toHaveLength(1)
+  })
+})
