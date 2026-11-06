@@ -124,6 +124,10 @@ export const AUDIT_ACTIONS = [
   'stale_deal_alert_delivered',
   'call_analysis_created',
   'call_analysis_deleted',
+  // Core #348: reviewed CRM actions (preview, rejection, one confirmed provider write).
+  'crm_action_previewed',
+  'crm_action_rejected',
+  'crm_action_executed',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 

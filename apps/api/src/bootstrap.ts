@@ -25,6 +25,7 @@ import {
   DrizzleFreeAccessStore,
   DrizzleInsightStateStore,
   DrizzleAskAeraHistoryStore,
+  DrizzleExternalWriteApprovalStore,
   DrizzleMoyskladReadStore,
   MoyskladReadCipher,
   DrizzleCommerceBookStore,
@@ -633,6 +634,10 @@ export async function bootstrapProductionApi(
       ? { moyskladArchive: new DrizzleMoyskladReadStore(
           pg.db, new MoyskladReadCipher(config.credentialsKeyBase64),
         ) }
+      : {}),
+    // Core #348 reviewed CRM writes: off until security and legal review (runtime.env flag).
+    ...(process.env['AERA_CRM_WRITES_ENABLED'] === 'true'
+      ? { crmActions: new DrizzleExternalWriteApprovalStore(pg.db) }
       : {}),
     ...(loginAlerts ? { onLogin: (event) => void loginAlerts.notify(event) } : {}),
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
