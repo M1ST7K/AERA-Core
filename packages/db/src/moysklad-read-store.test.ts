@@ -96,6 +96,32 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
     } finally { await pg.close() }
   })
 
+  it('lists only active scoped unfinished pages for the automatic read-only worker', async () => {
+    const { pg, store } = await initialized()
+    try {
+      expect(await store.listPendingPages(at, 4)).toEqual([])
+      await store.grant({
+        ...identity, approvedBy: 'owner_1', approvedAt: at,
+        expiresAt: '2026-11-07T10:00:00.000Z',
+        collections: ['product', 'customerorder'],
+      })
+      expect(await store.listPendingPages(at, 4)).toMatchObject([
+        { ...identity, collection: 'product', nextOffset: 0 },
+        { ...identity, collection: 'customerorder', nextOffset: 0 },
+      ])
+      expect(await store.commitPage({
+        ...identity, collection: 'product', expectedOffset: 0,
+        nextOffset: null, reportedTotal: 1, checkedAt: at,
+        rows: [{ id: 'p1', value: { id: 'p1', name: 'Private' } }],
+      })).toBe(true)
+      expect(await store.listPendingPages(at, 4)).toEqual([
+        { ...identity, collection: 'customerorder', nextOffset: 0 },
+      ])
+      expect(await store.listPendingPages('2026-11-07T10:00:00.000Z', 4)).toEqual([])
+      expect(() => store.listPendingPages('bad-time', 4)).toThrow()
+    } finally { await pg.close() }
+  })
+
   it('purges old raw snapshots immediately upon new, narrower consent and denies expired reads', async () => {
     const { pg, store } = await initialized()
     try {
