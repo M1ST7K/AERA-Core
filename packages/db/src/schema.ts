@@ -1894,3 +1894,40 @@ export const TENANT_TABLES = [
   commerceProviderEvents,
   commerceIdempotency,
 ] as const
+
+/**
+ * Immutable external-write authorization boundary. No provider payload or credentials
+ * are stored here; it is an authority ledger, NOT an outbound write executor.
+ */
+export const externalWriteProposals = pgTable(
+  'external_write_proposals',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    actorId: text('actor_id').notNull(),
+    connectionId: text('connection_id').notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
+    providerKey: text('provider_key').notNull(),
+    operation: text('operation').notNull(),
+    targetId: text('target_id').notNull(),
+    exactPayloadHash: text('exact_payload_hash').notNull(),
+    expectedVersion: text('expected_version'),
+    presentedAt: tstz('presented_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    confirmedAt: tstz('confirmed_at'),
+    consumedAt: tstz('consumed_at'),
+    status: text('status').notNull().default('prepared'),
+    outcomeAt: tstz('outcome_at'),
+  },
+  (t) => [
+    index('external_write_proposals_workspace_actor_idx')
+      .on(t.workspaceId, t.actorId, t.status),
+    check('external_write_proposals_expiry', sql`${t.expiresAt} > ${t.presentedAt}`),
+    check('external_write_proposals_hash', sql`${t.exactPayloadHash} ~ '^[a-f0-9]{64}$'`),
+    check('external_write_proposals_operation',
+      sql`${t.operation} in ('create', 'update', 'delete', 'send', 'transition')`),
+    check('external_write_proposals_status',
+      sql`${t.status} in ('prepared', 'approved', 'claimed', 'rejected', 'unknown', 'succeeded', 'failed')`),
+  ],
+)
