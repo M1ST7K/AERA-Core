@@ -526,6 +526,13 @@
       "when": 1794000000000,
       "tag": "0074_smart_connect",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1794010000000,
+      "tag": "0075_deal_cycle_policies",
+      "breakpoints": true
     }
   ]
 }

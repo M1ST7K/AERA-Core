@@ -1,5 +1,6 @@
 import type { TelegramStore } from '@aera/db'
-import type { Workspace, WorkspaceRole } from '@aera/domain'
+import { workspaceRoleHasPermission, type Workspace, type WorkspaceRole } from '@aera/domain'
+import { dealCycleDigest } from './deal-cycle'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
@@ -327,6 +328,9 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 {
                   kpis: (await resolveUserKpis(repo, account.userId, analysis)).keys,
                   periodLabel: comparisonLabel(window.days, lang),
+                  extraLines: workspaceRoleHasPermission(membership.role, 'sales.read')
+                    ? [await dealCycleDigest(repo, at, lang)]
+                    : [],
                 },
                 lang,
               ),

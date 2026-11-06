@@ -20,6 +20,7 @@ import {
   type PaymentDecision,
   type AnalyticsAnnotation,
   type SavedChart,
+  type DealCyclePolicy,
   type MailSlaPolicy,
   type StaleDealPolicy,
   type ConnectAttempt,
@@ -57,6 +58,12 @@ import {
 } from './platform-repository'
 
 /** Job states that still represent outstanding work for a connection. */
+
+export type StoredDealCyclePolicy = {
+  policy: DealCyclePolicy
+  updatedBy: string
+  updatedAt: string
+}
 
 export type StoredMailSlaPolicy = {
   policy: MailSlaPolicy
@@ -379,6 +386,9 @@ export interface WorkspaceRepository extends PlatformRepository {
   setStaleDealPolicy(policy: StoredStaleDealPolicy): Promise<void>
   /** E-mail reply SLA (R05); undefined until the owner saves one, then the default applies. */
   getMailSlaPolicy(): Promise<StoredMailSlaPolicy | undefined>
+  /** «Цикл сделки» stage pairs (#364); undefined until saved, then creation → won applies. */
+  getDealCyclePolicy(): Promise<StoredDealCyclePolicy | undefined>
+  setDealCyclePolicy(policy: StoredDealCyclePolicy): Promise<void>
   setMailSlaPolicy(policy: StoredMailSlaPolicy): Promise<void>
 
   appendAudit(entry: Omit<AuditEntry, 'workspaceId'>): Promise<void>
@@ -465,6 +475,7 @@ type WorkspaceData = {
   savedCharts: Map<string, SavedChart>
   staleDealPolicy?: StoredStaleDealPolicy
   mailSlaPolicy?: StoredMailSlaPolicy
+  dealCyclePolicy?: StoredDealCyclePolicy
   connectAttempts: Map<string, ConnectAttempt>
   connectionPauses: Map<string, ConnectionPause>
   lifecycle: LifecycleMemory
@@ -915,6 +926,10 @@ export class MemoryTenantStore implements TenantStore {
       getStaleDealPolicy: async () => (d.staleDealPolicy ? clone(d.staleDealPolicy) : undefined),
       setStaleDealPolicy: async (policy) => {
         d.staleDealPolicy = clone(policy)
+      },
+      getDealCyclePolicy: async () => (d.dealCyclePolicy ? clone(d.dealCyclePolicy) : undefined),
+      setDealCyclePolicy: async (policy) => {
+        d.dealCyclePolicy = clone(policy)
       },
       getMailSlaPolicy: async () => (d.mailSlaPolicy ? clone(d.mailSlaPolicy) : undefined),
       setMailSlaPolicy: async (policy) => {

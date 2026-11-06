@@ -24,6 +24,7 @@ import {
   isWorkspaceReportingPeriod,
   parseAnalyticsViewState,
   parseSavedChartSpec,
+  parseDealCyclePolicy,
   parseMailSlaPolicy,
   parseStaleDealPolicy,
   canTransitionAttempt,
@@ -1243,6 +1244,36 @@ export class DrizzleTenantStore implements TenantStore {
         // A stored policy that no longer parses is ignored, so the default applies.
         if ('error' in parsed) return undefined
         return { policy: parsed.policy, updatedBy: row.updatedBy, updatedAt: iso(row.updatedAt) }
+      },
+      async getDealCyclePolicy() {
+        const [row] = await db
+          .select()
+          .from(s.dealCyclePolicies)
+          .where(W(s.dealCyclePolicies))
+          .limit(1)
+        if (!row) return undefined
+        const policy = parseDealCyclePolicy(row.policy)
+        if (!policy) return undefined
+        return { policy, updatedBy: row.updatedBy, updatedAt: iso(row.updatedAt) }
+      },
+      async setDealCyclePolicy(stored) {
+        const values = {
+          workspaceId,
+          policy: stored.policy,
+          updatedBy: stored.updatedBy,
+          updatedAt: stored.updatedAt,
+        }
+        await db
+          .insert(s.dealCyclePolicies)
+          .values(values)
+          .onConflictDoUpdate({
+            target: s.dealCyclePolicies.workspaceId,
+            set: {
+              policy: values.policy,
+              updatedBy: values.updatedBy,
+              updatedAt: values.updatedAt,
+            },
+          })
       },
       async getMailSlaPolicy() {
         const [row] = await db.select().from(s.mailSlaPolicies).where(W(s.mailSlaPolicies)).limit(1)

@@ -282,6 +282,16 @@ export const connectionPauses = pgTable('connection_pauses', {
   pausedAt: tstz('paused_at').notNull(),
 })
 
+/** «Цикл сделки» (#364): which stages bound the cycle, per pipeline (ids only, no PII). */
+export const dealCyclePolicies = pgTable('deal_cycle_policies', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  policy: jsonb('policy').notNull(),
+  updatedBy: text('updated_by').notNull(),
+  updatedAt: tstz('updated_at').notNull(),
+})
+
 /** AI Revenue R05: the e-mail reply SLA target and business hours per workspace (no PII). */
 export const mailSlaPolicies = pgTable('mail_sla_policies', {
   workspaceId: text('workspace_id')
@@ -1819,6 +1829,7 @@ export const TENANT_TABLES = [
   savedCharts,
   staleDealPolicies,
   mailSlaPolicies,
+  dealCyclePolicies,
   connectAttempts,
   connectionPauses,
   connections,
