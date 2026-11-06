@@ -3,6 +3,7 @@ import { parseRestConfig, type EgressPolicy, type RestTransport } from '@aera/co
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  MOYSKLAD_ARCHIVE_RESCAN_MS,
   MoyskladArchiveAutoSync,
   providerArchivePage,
   type ArchivePageAuthority,
@@ -184,6 +185,8 @@ describe('MoySklad opt-in auto-sync boundary', () => {
     s.readPage.mockImplementationOnce(() => new Promise((r) => { resolve = r }))
     const running = s.worker.tick()
     expect(await s.worker.tick()).toEqual({ committed: 0, rejected: 0, deferred: 0 })
+    // The first tick reaches the provider read only after its own awaited checks.
+    await vi.waitFor(() => expect(s.readPage).toHaveBeenCalledTimes(1))
     resolve(page)
     expect((await running).committed).toBe(1)
     expect(s.readPage).toHaveBeenCalledTimes(1)
@@ -194,5 +197,14 @@ describe('MoySklad opt-in auto-sync boundary', () => {
     expect(await s.worker.tick()).toEqual({ committed: 0, rejected: 0, deferred: 0 })
     expect(s.isAuthorized).not.toHaveBeenCalled()
     expect(s.readPage).not.toHaveBeenCalled()
+  })
+
+  it('asks the store to start the daily re-scan before reading pages', async () => {
+    const s = setup({ pageCount: 0 })
+    const startRescans = vi.fn(async () => 0)
+    const worker = new MoyskladArchiveAutoSync(
+      { pendingPageWindow: s.pendingPageWindow, isAuthorized: s.isAuthorized, commitPage: s.commitPage, startRescans }, s.readPage, async () => true, () => new Date('2026-11-06T10:00:00.000Z'))
+    await worker.tick()
+    expect(startRescans).toHaveBeenCalledWith('2026-11-06T10:00:00.000Z', MOYSKLAD_ARCHIVE_RESCAN_MS)
   })
 })

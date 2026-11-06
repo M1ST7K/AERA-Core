@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
-import { and, asc, count, eq, gt, inArray, isNull, like, lte, or } from 'drizzle-orm'
+import { and, asc, count, eq, gt, inArray, isNotNull, isNull, like, lt, lte, or } from 'drizzle-orm'
 import { connections, moyskladReadConsents, moyskladReadObjects, moyskladReadProgress } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -251,11 +251,12 @@ export class DrizzleMoyskladReadStore {
           collection: page.collection, providerId: record.id }
         const sealed = this.cipher.seal(id, record.value)
         await tx.insert(moyskladReadObjects).values({
-          ...id, ...sealed, seenAt: page.checkedAt,
+          ...id, ...sealed, seenAt: page.checkedAt, lastSeenPass: progress.pass, deletedAt: null,
         }).onConflictDoUpdate({
           target: [moyskladReadObjects.workspaceId, moyskladReadObjects.connectionId,
             moyskladReadObjects.collection, moyskladReadObjects.providerId],
-          set: { ...sealed, seenAt: page.checkedAt },
+          // A row seen again is current again, even if an earlier pass tombstoned it.
+          set: { ...sealed, seenAt: page.checkedAt, lastSeenPass: progress.pass, deletedAt: null },
         })
       }
       // Schedule positions in the SAME transaction as the parent-page checkpoint.
@@ -273,10 +274,40 @@ export class DrizzleMoyskladReadStore {
         if (nested.length)
           await tx.insert(moyskladReadProgress).values(nested).onConflictDoNothing()
       }
+      const fetchedCount = progress.fetchedCount + page.rows.length
+      const reportedTotal = page.reportedTotal ?? progress.reportedTotal
+      const passStable = progress.passStable && !unstable
+      // End of a full pass. Deletions are inferred ONLY from a pass in which the provider
+      // total never moved and every reported row was read: offset paging over a changing
+      // set can skip a row, and a skipped row must not be mistaken for a deleted one.
+      let completion: Partial<typeof moyskladReadProgress.$inferInsert> = {}
+      if (page.nextOffset === null) {
+        let tombstoned: number | null = null
+        if (passStable && reportedTotal !== null && fetchedCount >= reportedTotal) {
+          const gone = await tx.update(moyskladReadObjects)
+            .set({ deletedAt: page.checkedAt })
+            .where(and(
+              eq(moyskladReadObjects.workspaceId, page.workspaceId),
+              eq(moyskladReadObjects.connectionId, page.connectionId),
+              eq(moyskladReadObjects.collection, page.collection),
+              lt(moyskladReadObjects.lastSeenPass, progress.pass),
+              isNull(moyskladReadObjects.deletedAt),
+            ))
+            .returning({ providerId: moyskladReadObjects.providerId })
+          tombstoned = gone.length
+        }
+        completion = {
+          lastCompletedAt: page.checkedAt,
+          lastCompletedCount: fetchedCount,
+          lastTombstoned: tombstoned,
+        }
+      }
       await tx.update(moyskladReadProgress).set({
         nextOffset: page.nextOffset ?? page.expectedOffset + page.rows.length,
-        fetchedCount: progress.fetchedCount + page.rows.length,
-        reportedTotal: page.reportedTotal ?? progress.reportedTotal,
+        fetchedCount,
+        reportedTotal,
+        passStable,
+        ...completion,
         state: unstable ? 'provider_total_changed'
           : page.nextOffset === null ? 'page_exhausted_unverified' : 'partial',
         checkedAt: page.checkedAt,
@@ -449,6 +480,53 @@ export class DrizzleMoyskladReadStore {
     }
   }
 
+  /**
+   * Starts the next full pass for collections whose last pass ended (or stopped because the
+   * provider total moved) at least `minAgeMs` ago, for currently consented sources only.
+   * This is how changes, deletions and a stuck unstable pass are picked up: MoySklad has no
+   * change feed AERA can rely on, so the archive re-reads and compares.
+   */
+  async startRescans(at: string, minAgeMs: number, max = 16): Promise<number> {
+    if (!Number.isFinite(Date.parse(at)) || !Number.isInteger(minAgeMs) || minAgeMs < 60_000 ||
+        !Number.isInteger(max) || max < 1 || max > 64)
+      throw new Error('Invalid MoySklad archive rescan query')
+    const before = new Date(Date.parse(at) - minAgeMs).toISOString()
+    const due = await this.db.select({
+      workspaceId: moyskladReadProgress.workspaceId,
+      connectionId: moyskladReadProgress.connectionId,
+      collection: moyskladReadProgress.collection,
+      pass: moyskladReadProgress.pass,
+    }).from(moyskladReadProgress)
+      .innerJoin(moyskladReadConsents, and(
+        eq(moyskladReadConsents.workspaceId, moyskladReadProgress.workspaceId),
+        eq(moyskladReadConsents.connectionId, moyskladReadProgress.connectionId),
+      ))
+      .where(and(
+        eq(moyskladReadConsents.enabled, true),
+        gt(moyskladReadConsents.expiresAt, at),
+        inArray(moyskladReadProgress.state, ['page_exhausted_unverified', 'provider_total_changed']),
+        lte(moyskladReadProgress.checkedAt, before),
+      ))
+      .orderBy(asc(moyskladReadProgress.checkedAt))
+      .limit(max)
+    let started = 0
+    for (const row of due) {
+      // Compare-and-set on the pass number: two workers cannot both start the next pass.
+      const updated = await this.db.update(moyskladReadProgress).set({
+        nextOffset: 0, fetchedCount: 0, reportedTotal: null, state: 'not_started',
+        pass: row.pass + 1, passStable: true, checkedAt: at,
+      }).where(and(
+        eq(moyskladReadProgress.workspaceId, row.workspaceId),
+        eq(moyskladReadProgress.connectionId, row.connectionId),
+        eq(moyskladReadProgress.collection, row.collection),
+        eq(moyskladReadProgress.pass, row.pass),
+        inArray(moyskladReadProgress.state, ['page_exhausted_unverified', 'provider_total_changed']),
+      )).returning({ collection: moyskladReadProgress.collection })
+      started += updated.length
+    }
+    return started
+  }
+
   /** Operational status always discloses missing 100%-coverage evidence. */
   async coverage(identity: MoyskladReadIdentity & { collection: string }) {
     const match = and(
@@ -457,12 +535,15 @@ export class DrizzleMoyskladReadStore {
       eq(moyskladReadProgress.collection, identity.collection),
     )
     const [p] = await this.db.select().from(moyskladReadProgress).where(match).limit(1)
+    const rows = and(
+      eq(moyskladReadObjects.workspaceId, identity.workspaceId),
+      eq(moyskladReadObjects.connectionId, identity.connectionId),
+      eq(moyskladReadObjects.collection, identity.collection),
+    )
     const [stored] = await this.db.select({ value: count() }).from(moyskladReadObjects)
-      .where(and(
-        eq(moyskladReadObjects.workspaceId, identity.workspaceId),
-        eq(moyskladReadObjects.connectionId, identity.connectionId),
-        eq(moyskladReadObjects.collection, identity.collection),
-      ))
+      .where(and(rows, isNull(moyskladReadObjects.deletedAt)))
+    const [deleted] = await this.db.select({ value: count() }).from(moyskladReadObjects)
+      .where(and(rows, isNotNull(moyskladReadObjects.deletedAt)))
     return {
       ...identity,
       state: p?.state ?? 'not_started',
@@ -470,6 +551,13 @@ export class DrizzleMoyskladReadStore {
       storedCount: stored?.value ?? 0,
       reportedTotal: p?.reportedTotal ?? null,
       nextOffset: p?.nextOffset ?? 0,
+      /** Rows a stable full pass no longer saw; kept as tombstones, not counted as stored. */
+      deletedCount: deleted?.value ?? 0,
+      pass: p?.pass ?? 1,
+      lastCompletedAt: p?.lastCompletedAt ?? null,
+      lastCompletedCount: p?.lastCompletedCount ?? null,
+      /** null when the last pass was unstable, so nothing was inferred as deleted. */
+      lastTombstoned: p?.lastTombstoned ?? null,
       complete: false as const,
       coveragePercent: null,
     }

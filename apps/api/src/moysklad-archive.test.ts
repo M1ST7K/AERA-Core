@@ -241,7 +241,8 @@ describe('MoySklad encrypted archive: default-off owner-only manual page boundar
     })
     expect(JSON.stringify(dto)).not.toMatch(/Sensitive Customer Name|vault-secret|rows/)
     expect(requests).toHaveLength(1)
-    expect(requests[0]?.method).toBe('GET')
+    // SafeRequest leaves method unset for GET (http.ts); anything else would be a write.
+    expect(requests[0]?.method ?? 'GET').toBe('GET')
     expect(requests[0]?.url).toContain('limit=1')
     expect(get).toHaveBeenCalledOnce()
   })
@@ -276,7 +277,8 @@ describe('MoySklad encrypted archive: default-off owner-only manual page boundar
     })
     expect(requests).toHaveLength(1)
     expect(requests[0]?.url).toContain('/entity/customerorder/' + documentId + '/positions')
-    expect(requests[0]?.method).toBe('GET')
+    // SafeRequest leaves method unset for GET (http.ts); anything else would be a write.
+    expect(requests[0]?.method ?? 'GET').toBe('GET')
     expect(get).toHaveBeenCalledTimes(1)
     expect(commitPage).toHaveBeenCalledWith(expect.objectContaining({
       collection: 'positions:customerorder:' + documentId,
