@@ -275,7 +275,10 @@ export async function usableOAuthTokens(input: {
   }
   const store = input.store
   if (!store) throw new ConnectorError('AUTH_EXPIRED', 'The access token expired; reconnect')
-  const task = (async () => {
+  // The in-process map above shares one refresh between callers here; `exclusive` extends that
+  // to other processes, and the re-read inside it picks up a token another process rotated.
+  const serialised = <T>(fn: () => Promise<T>) => (store.exclusive ? store.exclusive(fn) : fn())
+  const task = serialised(async () => {
     const stored = await store.load()
     const latest = readOAuthTokens(stored) ?? input.current
     if (!stale(latest)) return latest
@@ -290,7 +293,7 @@ export async function usableOAuthTokens(input: {
     }
     await store.save({ ...stored, ...oauthCredentials(rotated) })
     return rotated
-  })()
+  })
   inflight.set(input.key, task)
   try {
     return await task

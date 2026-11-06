@@ -4,6 +4,7 @@ import type {
   ApiErrorDto,
   AuthSessionDto,
   OAuthCompletedDto,
+  IntegrationProvidersDto,
   OAuthProvidersDto,
   OAuthStartDto,
   WorkspaceSummaryDto,
@@ -528,6 +529,22 @@ describe('api: oauth connect', () => {
       false,
     ])
     expect((await api.app.request('/v1/oauth/providers')).status).toBe(401)
+  })
+
+  it('plans Smart Connect from the manifest, not from a configured client alone', async () => {
+    const { api, call, owner } = await setup(OAUTH)
+    const res = await call<IntegrationProvidersDto>(owner, 'GET', '/integration-providers')
+    const byId = new Map(res.body.providers.map((p) => [p.id, p]))
+    // amoCRM: client configured and the app is in production phase -> one click, write disclosed.
+    expect(byId.get('amocrm')).toMatchObject({ action: 'connect', writeAccess: true })
+    // Bitrix24: a client is configured but the Market app is not approved -> webhook key.
+    expect(byId.get('bitrix24')).toMatchObject({
+      action: 'api_key',
+      delegatedUnavailable: 'APP_NOT_APPROVED',
+    })
+    expect(res.body.providers.length).toBeGreaterThan(70)
+    expect(JSON.stringify(res.body)).not.toMatch(/secret|client_secret/i)
+    expect((await api.app.request('/v1/integration-providers')).status).toBe(401)
   })
 
   it('connects amoCRM in two steps, stores tokens only in the vault and is single-use', async () => {

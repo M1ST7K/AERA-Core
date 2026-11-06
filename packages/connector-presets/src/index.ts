@@ -15,6 +15,7 @@ export * from './google-analytics'
 export * from './google-analytics-insights'
 export * from './required-integrations'
 export * from './required-runtime'
+export * from './manifest'
 
 const ruPresets = RU_PRESETS.map(withReleaseCompatibility)
 const globalPresets = GLOBAL_PRESETS.map((preset) =>

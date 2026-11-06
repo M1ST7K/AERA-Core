@@ -39,6 +39,12 @@ export type ConnectorLogger = {
 export type CredentialStore = {
   load(): Promise<ConnectorCredentials>
   save(credentials: ConnectorCredentials): Promise<void>
+  /**
+   * Runs `fn` while no other process (API or worker) holds this connection's credentials.
+   * Rotating refresh tokens are single-use: two processes refreshing at once leave one of them
+   * with a revoked grant. Absent in stores that live in one process only.
+   */
+  exclusive?<T>(fn: () => Promise<T>): Promise<T>
 }
 
 export type ConnectorContext = {

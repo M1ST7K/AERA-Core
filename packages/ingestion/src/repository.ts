@@ -269,6 +269,11 @@ export interface WorkspaceRepository extends PlatformRepository {
   getCredential(connectionId: string): Promise<StoredConnectorCredential | undefined>
   saveCredential(credential: StoredConnectorCredential): Promise<void>
   deleteCredential(connectionId: string): Promise<void>
+  /**
+   * Runs `fn` holding this connection's credential lock, shared by every API and worker process,
+   * so a rotating OAuth refresh token is spent once. Not reentrant.
+   */
+  withCredentialLock<T>(connectionId: string, fn: () => Promise<T>): Promise<T>
   /** Atomic, durable one-time OAuth callback acceptance in this workspace. No token is stored. */
   consumeOAuthState(input: OAuthStateConsumption): Promise<boolean>
 
@@ -416,6 +421,21 @@ type WorkspaceData = {
 
 const clone = <T>(value: T): T => structuredClone(value)
 const workContext = () => ({ now: new Date().toISOString(), id: () => `wrk_${randomUUID()}` })
+
+const memoryCredentialLocks = new Map<string, Promise<unknown>>()
+
+/** One-process stand-in for the database advisory lock: callers for a key run one at a time. */
+async function memoryCredentialLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const previous = memoryCredentialLocks.get(key) ?? Promise.resolve()
+  const run = previous.then(fn, fn)
+  const tail = run.catch(() => undefined)
+  memoryCredentialLocks.set(key, tail)
+  try {
+    return await run
+  } finally {
+    if (memoryCredentialLocks.get(key) === tail) memoryCredentialLocks.delete(key)
+  }
+}
 
 function clearAnalyticsViewDefaults(data: WorkspaceData, view: AnalyticsView): void {
   if (!view.isDefault) return
@@ -667,6 +687,8 @@ export class MemoryTenantStore implements TenantStore {
       deleteCredential: async (connectionId) => {
         d.credentials.delete(connectionId)
       },
+      withCredentialLock: (connectionId, fn) =>
+        memoryCredentialLock(`${workspaceId}:${connectionId}`, fn),
       consumeOAuthState: async (input) => {
         if (!validOAuthStateConsumption(input)) return false
         for (const [key, value] of d.oauthStateConsumptions)

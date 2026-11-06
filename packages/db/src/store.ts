@@ -725,6 +725,17 @@ export class DrizzleTenantStore implements TenantStore {
           )
       },
 
+      async withCredentialLock(connectionId, fn) {
+        // The transaction only holds the advisory lock; `fn` reads and writes the vault through
+        // the pool, and the lock is released on commit or rollback, also when `fn` throws.
+        const lockKey = `connector_credentials:${workspaceId}:${connectionId}`
+        return db.transaction(async (tx) => {
+          await tx.execute(sql`set local lock_timeout = '30s'`)
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+          return fn()
+        })
+      },
+
       async consumeOAuthState(input) {
         if (!validOAuthStateConsumption(input)) return false
         return db.transaction(async (tx) => {
