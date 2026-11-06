@@ -60,3 +60,9 @@ No external write actions or automatic position discovery are added by this endp
 ## Production archive expiry scheduler (Core only; not deployed)
 
 The production `apps/worker` runs an immediate encrypted MoySklad archive retention sweep, repeating each minute **even when the archive intake feature flag is OFF**. A disabled feature must not retain existing PII past consent expiry. The cleanup has no external provider calls or vault token retrieval and uses transactionally revalidated consent row locks (Core #378) to avoid purging a concurrently renewed consent. This does not replace provider snapshot reconciliation, legal/PII signoff or an executable migration/CI acceptance. Do not deploy until Core #368 release gates close.
+
+## Live employee-context read-permission hints (Core-only, no production claim)
+
+The manager-authenticated `GET /v1/workspaces/:workspaceId/connections/:connectionId/moysklad/permissions` retrieves **only via GET** the linked token's MoySklad `/context/employee` permission summary. The response contains **only** the 46 allowlisted collection names and coarsened `all|restricted|denied|unknown` views, no employee email/name/phone/UID, and no write privileges. CamelCase provider permission keys normalize to lowercase resource names. Unknown means neither denied nor verified; `providerGetVerified:false` and `complete:false` always. Provider 403/429 fail visibly, never fake an empty/full import.
+
+Reference: official MoySklad JSON API 1.2 employee-context permissions docs: https://dev.moysklad.ru/doc/api/remap/1.2/ . This GET is **not** a substitute for actual live individual collection probes or archive source-vs-stored reconciliation. Release blocked until Core #368 passes legal/PII, migration, test and live-vault-token acceptance.

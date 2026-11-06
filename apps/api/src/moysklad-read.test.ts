@@ -48,10 +48,14 @@ function setup(
     return {
       status: 200,
       headers: {},
-      body: {
-        meta: { size: 1 },
-        rows: [{ id: 'doc-1', name: 'Approved test', amount: 100 }],
-      },
+      body: request.url.pathname.endsWith('/context/employee')
+        ? { email: 'not-in-response@example.com', phone: '+700000000000',
+            permissions: { customerOrder: { view: 'ALL', update: 'ALL' },
+              stock: { view: 'NONE' } } }
+        : {
+            meta: { size: 1 },
+            rows: [{ id: 'doc-1', name: 'Approved test', amount: 100 }],
+          },
       bytes: 100,
       durationMs: 1,
     }
@@ -115,6 +119,32 @@ describe('MoySklad on-demand read catalogue', () => {
     expect(vaultGet).toHaveBeenCalledTimes(1)
     expect(permissions).toEqual(['integrations.manage'])
     expect(JSON.stringify(body)).not.toContain(TOKEN)
+  })
+
+  it('projects provider /context/employee rights without leaking raw actor PII or writes', async () => {
+    const { app, permissions, vaultGet, requests } = setup()
+    const response = await app.request(
+      '/workspaces/ws_a/connections/conn_moy/moysklad/permissions',
+    )
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    const payload = await response.json() as Record<string, unknown>
+    expect(payload).toMatchObject({
+      source: 'provider_employee_context', mode: 'read_permission_hints',
+      importedIntoCanonicalAnalytics: false, complete: false,
+    })
+    const rows = payload.collections as Array<{collection:string,status:string,providerGetVerified:boolean}>
+    expect(rows.find((row) => row.collection === 'customerorder')).toMatchObject({
+      status: 'all', providerGetVerified: false,
+    })
+    expect(rows.find((row) => row.collection === 'stock')?.status).toBe('denied')
+    expect(JSON.stringify(payload)).not.toMatch(/not-in-response|700000000000|update|Bearer|token/)
+    expect(permissions).toEqual(['integrations.manage'])
+    expect(vaultGet).toHaveBeenCalledTimes(1)
+    expect(requests).toEqual([{
+      path: '/api/remap/1.2/context/employee',
+      authorization: 'Bearer ' + TOKEN,
+    }])
   })
 
   it('probes live source metadata without leaking customer rows or faking imported coverage', async () => {

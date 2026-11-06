@@ -66,6 +66,7 @@ import {
   moyskladCollection,
   moyskladPositionsPath,
 } from './moysklad-read'
+import { projectMoyskladReadPermissions } from './moysklad-permissions'
 
 export type SourceRouteDeps = {
   runtime: IntegrationRuntime
@@ -710,6 +711,58 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       throw new HttpError(502, 'PROVIDER_UNAVAILABLE', 'errors.providerUnavailable')
     }
   }
+
+  // Independent read-only token scope discovery. No employee/contact PII escapes this route.
+  app.get('/workspaces/:workspaceId/connections/:connectionId/moysklad/permissions', async (c) => {
+    const { repo } = await access(c, 'integrations.manage')
+    if (!probeLimiter.allow(c.get('userId')))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const stored = storedConfig(connection)
+    if (stored.template !== 'moysklad' ||
+        stored.baseUrl !== 'https://api.moysklad.ru/api/remap/1.2' ||
+        stored.auth.kind !== 'bearer')
+      throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    const parsed = parseRestConfig({
+      baseUrl: stored.baseUrl,
+      auth: { kind: 'bearer' },
+      staticHeaders: { Accept: 'application/json;charset=utf-8' },
+      resources: [{
+        key: 'moysklad_context', entityType: 'product_or_service',
+        path: '/context/employee', responseRoot: '', idPath: 'id',
+        pagination: { kind: 'none' }, pageSize: 1, timeoutMs: 30_000,
+      }],
+    })
+    if (!parsed.ok) throw new HttpError(500, 'VALIDATION_FAILED', 'errors.validation')
+    const credentials = await runtime.vault.get(repo, {
+      workspaceId: repo.workspaceId, connectionId: connection.id,
+    })
+    const client = createRestClient({
+      config: parsed.value, policy,
+      ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+    })
+    try {
+      const result = await client.request(parsed.value.resources[0]!, credentials, null)
+      const report = projectMoyskladReadPermissions(result.body)
+      c.header('Cache-Control', 'no-store, private')
+      return c.json({
+        source: 'provider_employee_context',
+        mode: 'read_permission_hints',
+        checkedAt: now().toISOString(),
+        connectionId: connection.id,
+        collections: report,
+        // A permission response is neither a per-endpoint GET nor full archive evidence.
+        importedIntoCanonicalAnalytics: false,
+        complete: false,
+      })
+    } catch (error) {
+      if (isConnectorError(error) && error.code === 'AUTH_SCOPE_MISSING')
+        throw new HttpError(403, 'SOURCE_AUTH_SCOPE_MISSING', 'errors.forbidden')
+      if (isConnectorError(error) && error.code === 'RATE_LIMITED')
+        throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+      throw new HttpError(502, 'PROVIDER_UNAVAILABLE', 'errors.providerUnavailable')
+    }
+  })
 
   app.get('/workspaces/:workspaceId/connections/:connectionId/moysklad/collections', async (c) => {
     const { repo } = await access(c, 'integrations.manage')
