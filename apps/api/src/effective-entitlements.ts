@@ -37,6 +37,7 @@ import {
   type LlmUsage,
 } from './gigachat'
 import { registerPaymentCheckRoutes } from './payment-check'
+import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 import { requireProductAccess } from './product-access'
 import {
@@ -198,7 +199,7 @@ export function registerEffectiveEntitlementRoutes(
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    return { repo, workspace, userId, sessionId }
+    return { repo, workspace, userId, sessionId, actorRole: membership.role }
   }
 
   app.get('/workspaces/:workspaceId/entitlements', async (c) => {
@@ -285,7 +286,7 @@ export function registerEffectiveEntitlementRoutes(
   })
 
   app.post('/workspaces/:workspaceId/ask-aera', async (c) => {
-    const { repo, workspace, userId, sessionId } = await requireWorkspaceRead(c)
+    const { repo, workspace, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
     await requireProductAccess(workspace.id, 'write', {
       ...(deps.billing ? { billing: deps.billing } : {}),
       now,
@@ -310,6 +311,7 @@ export function registerEffectiveEntitlementRoutes(
       at: now(),
       aiRequests: deps.aiRequests,
       actorId: userId,
+      actorRole,
       ...(Object.keys(askContext).length > 0 ? { context: askContext } : {}),
     })
     if (result.state === 'meter-unavailable')
@@ -368,6 +370,11 @@ export function registerEffectiveEntitlementRoutes(
     // Security response is server-authoritative. No LLM is allowed to rewrite,
     // weaken or imply execution of an unconfirmed external CRM operation.
     if (result.response.kind === 'confirmation_required')
+      return c.json<AskAeraResponseDto>(await remember(result.response))
+
+    // The coverage verdict must remain deterministic: asking a model to improvise
+    // a ranking from generic revenue/deal counts would reintroduce the iPhone bug.
+    if (isProductSalesRankingQuestion(message) && result.response.kind === 'open')
       return c.json<AskAeraResponseDto>(await remember(result.response))
 
     if (asksAboutAssistantOrigin(message))

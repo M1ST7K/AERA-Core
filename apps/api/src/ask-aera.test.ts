@@ -1,4 +1,5 @@
 import { AuthError, type AuthService } from '@aera/auth'
+import { parseRestConfig } from '@aera/connector-rest'
 import {
   MVP_ENTITLEMENTS,
   type AiRequestMeter,
@@ -7,6 +8,8 @@ import {
   type OnboardingReader,
   type SubscriptionAccessState,
   type Workspace,
+  type WorkspaceRole,
+  type Connection,
 } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
@@ -105,6 +108,7 @@ async function setup(
     cloudRu?: boolean
     session?: { id: string }
     askHistory?: MemoryAskAeraHistoryStore
+    role?: WorkspaceRole
   } = {},
 ) {
   const store = new MemoryTenantStore()
@@ -113,7 +117,7 @@ async function setup(
   await store.addMembership({
     workspaceId: id,
     userId: USER_ID,
-    role: 'member',
+    role: input.role ?? 'member',
     status: 'active',
     joinedAt: NOW.toISOString(),
   })
@@ -197,8 +201,8 @@ describe('Ask Aera HTTP route', () => {
       aiRequests: unknown
     }
     expect(proposed.kind).toBe('confirmation_required')
-    expect(proposed.answer).toContain('Подтверждаете')
-    expect(proposed.answer).toContain('данные не изменены')
+    expect(proposed.answer).toContain('пока не подготовлено')
+    expect(proposed.answer).toContain('Данные не изменены')
     expect(proposed.aiRequests).toBeNull()
     expect(meter.consumeCalls).toBe(0)
 
@@ -242,6 +246,62 @@ describe('Ask Aera HTTP route', () => {
     expect(sources.status).toBe(200)
     expect(sourcesBody).toMatchObject({ recognized: true, kind: 'sources', sources: [] })
     expect(meter.consumeCalls).toBe(0)
+  })
+
+  it('reproduces iPhone best-selling products and never invents a deal-count answer', async () => {
+    const { app, meter, workspaceId } = await setup({ cloudRu: true })
+    const model = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('model must not receive a product ranking question')
+    })
+    try {
+      const response = await ask(app, workspaceId, {
+        message: 'Какие товары продаются лучше всего?', locale: 'ru',
+      })
+      const body = (await response.json()) as { kind: string; answer: string; recognized: boolean }
+      expect(response.status).toBe(200)
+      expect(body).toMatchObject({ kind: 'open', recognized: true })
+      expect(body.answer).toContain('нет подтверждённых товарных позиций')
+      expect(body.answer).not.toMatch(/клиентов по выручке|сделок за 30 дней|ТОП-5 клиентов/)
+      expect(meter.consumeCalls).toBe(0)
+      expect(model).not.toHaveBeenCalled()
+    } finally { model.mockRestore() }
+  })
+
+  it('identifies connected MoySklad for an authorized owner without disclosing raw records', async () => {
+    const { app, meter, workspaceId, store } = await setup({ role: 'owner', cloudRu: true })
+    const config = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad', auth: { kind: 'bearer' },
+      resources: [{ key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' }],
+    })
+    if (!config.ok) throw new Error('fixture invalid')
+    const connection = {
+      id: 'conn_moysklad', workspaceId, providerKey: 'rest-api',
+      displayName: 'MoySklad',
+      health: { status: 'healthy' }, config: config.value,
+    } as unknown as Connection
+    const originalForWorkspace = store.forWorkspace.bind(store)
+    const repoSpy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const workspaceRepo = await originalForWorkspace(id)
+      vi.spyOn(workspaceRepo, 'listConnections').mockResolvedValue([connection])
+      return workspaceRepo
+    })
+    const model = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('no model call allowed')
+    })
+    try {
+      const response = await ask(app, workspaceId, {
+        message: 'Какие товары продаются лучше всего?', locale: 'ru',
+      })
+      const body = (await response.json()) as { kind: string; answer: string; sources: Array<{ id: string }> }
+      expect(response.status).toBe(200)
+      expect(body.kind).toBe('open')
+      expect(body.answer).toContain('МойСклад уже подключён')
+      expect(body.answer).toContain('Переподключать МойСклад не нужно')
+      expect(body.sources[0]?.id).toBe('conn_moysklad')
+      expect(meter.consumeCalls).toBe(0)
+      expect(model).not.toHaveBeenCalled()
+    } finally { repoSpy.mockRestore(); model.mockRestore() }
   })
 
   it('returns 429 with current usage when a recognized business question exhausts quota', async () => {
