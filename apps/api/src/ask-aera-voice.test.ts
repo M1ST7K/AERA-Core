@@ -97,7 +97,7 @@ describe('ASK voice audio guard', () => {
     })
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({
-      enabled: true, audioRetention: 'none', transcriptRequiresReview: true,
+      enabled: true, audioRetention: 'not_stored_by_aera', transcriptRequiresReview: true,
     })
   })
 
