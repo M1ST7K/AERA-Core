@@ -123,6 +123,25 @@ describe('Core server-only confirmed external-write executor', () => {
     } finally { await f.pg.close() }
   })
 
+  it('does not claim a proposal that expires during a slow fresh-provider check', async () => {
+    const f = await fixture()
+    try {
+      expect(await f.confirm()).toBe(true)
+      const clock = vi.fn()
+        .mockReturnValueOnce(new Date('2026-11-06T11:02:00.000Z'))
+        .mockReturnValueOnce(new Date('2026-11-06T11:06:00.000Z'))
+      expect(await executeApprovedExternalWriteOnce({
+        store: f.store, proposalId: f.proposal.id,
+        write, adapter: { verifyFresh: f.verifyFresh, send: f.send },
+        now: clock,
+      })).toEqual({ status: 'blocked' })
+      expect(f.verifyFresh).toHaveBeenCalledTimes(1)
+      expect(f.send).not.toHaveBeenCalled()
+      expect((await f.store.get(write.workspaceId, f.proposal.id, write.actorId))?.status)
+        .toBe('approved')
+    } finally { await f.pg.close() }
+  })
+
   it('hashes canonical sorted JSON, exact path, precondition and every changed field', () => {
     expect(exactExternalWriteHash(write)).toBe(exactExternalWriteHash({
       ...write, request: { ...write.request,
