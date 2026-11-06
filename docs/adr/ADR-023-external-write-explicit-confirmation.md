@@ -46,3 +46,31 @@ Related work: Core #348 (write-actions), #368 (full MoySklad reads); Website #33
 ### Pending preview wording
 
 Ask AERA's `confirmation_required` kind is **not** evidence that a server proposal is prepared. Until a trusted Core provider adapter can resolve exact before/after values, the message MUST state that nothing is prepared and cannot yet be approved. Never start a conversational response with "Do you confirm?" or "Подтверждаете?" for a nonexistent proposal. The eventual separate confirmation UX may appear only after an immutable, actor/tenant-bound server proposal has actually been prepared and presented. Read-only chatbot replies cannot claim any CRM changes.
+
+
+## 06.11 — Internal post-approval executor (Core-only, feature still OFF)
+
+`apps/api/src/external-write-executor.ts` introduces a **non-routed** server-only
+execution boundary. A trusted provider adapter must reconstruct the verified
+request and exact precondition from the immutable provider preview. The canonical
+SHA-256 covers actor, workspace, connection, provider, target, operation, relative
+provider path, query, complete JSON request and expected version; changed bytes
+invalidate the approval. Unsafe URLs, prototype-bearing/non-JSON payloads,
+non-finite numbers and oversized requests are rejected before authority checks.
+
+The executor loads an already separately approved proposal, rechecks expiry,
+fresh session/workspace/RBAC/write-scope/provider-version via **trusted**
+server authority, atomically consumes the proposal using the Postgres CAS
+ledger, and ONLY THEN permits a single provider mutation call with a stable
+proposal-based idempotency key. A timeout or failed ledger outcome write returns
+`unknown` and must be manually reconciled; never blindly retry. Provider
+adapters MUST implement host/route allowlists, ETag/If-Match where available,
+safe provider read-back and audit. The executor itself is not registered in
+API/Ask AERA/MCP and does **not** grant write access.
+
+**Still missing before functionality/release:** trusted provider-specific
+before/after preview and immutable request reconstruction, first-party
+authenticated prepare/present and separate confirm endpoints/UX, scoped provider
+mutation adapters (beginning with reviewed CRM task/assignee actions), audit/
+reconciliation persistence, runnable tests, sandbox security/legal review and
+closed Core #348. No Website/Desktop/Mobile changes in this Core-only PR.
