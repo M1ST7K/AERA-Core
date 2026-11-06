@@ -169,6 +169,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@aera/connector-presets':
+        specifier: workspace:*
+        version: link:../../packages/connector-presets
       '@aera/connector-rest':
         specifier: workspace:*
         version: link:../../packages/connector-rest
