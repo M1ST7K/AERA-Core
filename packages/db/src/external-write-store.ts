@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, gt, inArray, isNull, lt, ne } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, lt } from 'drizzle-orm'
 import { connections, externalWriteProposals } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -166,13 +166,21 @@ export class DrizzleExternalWriteApprovalStore {
     if (!input.canWriteWorkspace || !input.providerHasWritePermission ||
         !input.providerVersionMatches || !input.sessionActive || !input.workspaceActive ||
         !Number.isFinite(Date.parse(input.now))) return false
-    const [connection] = await this.db.select({ id: connections.id })
-      .from(connections).where(and(
-        eq(connections.id, input.connectionId),
-        eq(connections.workspaceId, input.workspaceId),
-        ne(connections.status, 'disconnected'),
-      )).limit(1)
-    if (!connection) return false
+    // A connection may have been reconfigured or suspended AFTER preview.
+    // Never let an old approval for provider A authorize a request via provider B.
+    // The executor must additionally re-verify the live account, scope and version.
+    const [connection] = await this.db.select({
+      id: connections.id, providerKey: connections.providerKey,
+      config: connections.config,
+    }).from(connections).where(and(
+      eq(connections.id, input.connectionId),
+      eq(connections.workspaceId, input.workspaceId),
+      eq(connections.status, 'healthy'),
+    )).limit(1)
+    const configuredProvider = connection?.providerKey === 'rest-api'
+      ? (connection.config as { template?: unknown }).template
+      : connection?.providerKey
+    if (!connection || configuredProvider !== input.providerKey) return false
     const rows = await this.db.update(externalWriteProposals)
       .set({ status: 'claimed', consumedAt: input.now })
       .where(and(
