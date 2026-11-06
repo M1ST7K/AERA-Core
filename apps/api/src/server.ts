@@ -34,6 +34,7 @@ import {
 } from './ai-spend'
 import { registerAmmaAgentRoutes } from './amma-agent-routes'
 import { registerApiKeyRoutes } from './api-key-routes'
+import { registerAskAeraVoiceRoutes } from './ask-aera-voice'
 import { WorkspaceApiKeyService } from './api-keys'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import {
@@ -310,6 +311,12 @@ if (config.mode === 'production') {
 }
 
 registerApiKeyRoutes(app, { auth, store: runtime.store, keys: machineKeys })
+registerAskAeraVoiceRoutes(app, {
+  auth,
+  tenants: runtime.store,
+  enabled: config.mode === 'production' && process.env['AERA_ASK_VOICE_STT_ENABLED'] === 'true',
+  apiKey: process.env['CLOUDRU_API_KEY']?.trim(),
+})
 // The Amma agent needs the public MCP address, which only the OAuth issuer config provides.
 if (mcpOAuthConfig)
   registerAmmaAgentRoutes(app, {
