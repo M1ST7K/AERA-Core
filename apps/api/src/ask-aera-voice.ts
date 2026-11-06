@@ -27,7 +27,7 @@ function knownSignature(bytes: Uint8Array, mime: VoiceMime): boolean {
   if (mime === 'audio/ogg') return first === 'OggS'
   if (mime === 'audio/wav' || mime === 'audio/x-wav')
     return first === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WAVE'
-  return first.startsWith('ID3') || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
+  return first.startsWith('ID3') || (bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0)
 }
 
 export function checkedVoiceAudio(raw: Uint8Array, contentType: string | undefined): { bytes: Uint8Array; mime: VoiceMime } {
