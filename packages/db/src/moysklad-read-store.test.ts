@@ -44,6 +44,12 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
       )).rejects.toThrow('MoySklad connection mismatch')
       await store.grant({ ...identity, approvedBy: 'owner_1', approvedAt: at,
         expiresAt: '2026-12-01T10:00:00.000Z', collections: ['product', 'customerorder'] })
+      expect(await store.commitPage({
+        ...first, committedAt: '2026-12-01T10:00:00.000Z',
+      })).toBe(false)
+      expect(await store.commitPage({
+        ...first, committedAt: '2026-11-06T09:59:59.000Z',
+      })).rejects.toThrow('Invalid MoySklad provider page')
       expect(await store.commitPage(first)).toBe(true)
       expect(await store.commitPage(first)).toBe(false)
       const [encrypted] = await pg.db.select().from(s.moyskladReadObjects)
