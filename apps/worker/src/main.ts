@@ -104,7 +104,9 @@ if (moyskladExpiryPurger) {
 }
 
 // Separate production opt-in. Merely connecting MoySklad NEVER starts an archive import.
-if (production && process.env['AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED'] === 'true' &&
+if (production &&
+    process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true' &&
+    process.env['AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED'] === 'true' &&
     moyskladReadStore) {
   const autoSync = new MoyskladArchiveAutoSync(
     moyskladReadStore, providerArchivePage(runtime, config.restEgress),
