@@ -201,8 +201,8 @@ describe('Ask Aera HTTP route', () => {
       aiRequests: unknown
     }
     expect(proposed.kind).toBe('confirmation_required')
-    expect(proposed.answer).toContain('Подтверждаете')
-    expect(proposed.answer).toContain('данные не изменены')
+    expect(proposed.answer).toContain('пока не подготовлено')
+    expect(proposed.answer).toContain('Данные не изменены')
     expect(proposed.aiRequests).toBeNull()
     expect(meter.consumeCalls).toBe(0)
 
