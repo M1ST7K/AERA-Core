@@ -96,6 +96,26 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
     } finally { await pg.close() }
   })
 
+  it('retains renewed grants when a previously expired timestamp is purged; repeated cleanup is idempotent', async () => {
+    const { pg, store } = await initialized()
+    try {
+      await store.grant({ ...identity, approvedBy: 'owner_1', approvedAt: at,
+        expiresAt: '2026-11-07T10:00:00.000Z', collections: ['product'] })
+      expect(await store.purgeExpired('2026-11-07T10:00:00.000Z')).toBe(1)
+      expect(await store.purgeExpired('2026-11-07T10:00:00.000Z')).toBe(0)
+
+      await store.grant({ ...identity, approvedBy: 'owner_1',
+        approvedAt: '2026-11-07T11:00:00.000Z',
+        expiresAt: '2026-11-20T10:00:00.000Z', collections: ['product'] })
+      expect(await store.purgeExpired('2026-11-08T10:00:00.000Z')).toBe(0)
+      expect(await store.isAuthorized({ ...identity, collection: 'product',
+        at: '2026-11-08T10:00:01.000Z' })).toBe(true)
+      expect(await store.purgeExpired('2026-11-20T10:00:00.000Z')).toBe(1)
+      expect(await store.isAuthorized({ ...identity, collection: 'product',
+        at: '2026-11-20T10:00:01.000Z' })).toBe(false)
+    } finally { await pg.close() }
+  })
+
   it('purges old raw snapshots immediately upon new, narrower consent and denies expired reads', async () => {
     const { pg, store } = await initialized()
     try {

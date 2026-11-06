@@ -284,15 +284,47 @@ export class DrizzleMoyskladReadStore {
     })
   }
 
+  /**
+   * Worklist discovery is NOT authority to purge: an owner may renew consent between the
+   * initial SELECT and processing. Lock and recheck each grant within its own transaction,
+   * then purge exactly that still-expired grant. Same lock serializes with renewal/upsert.
+   */
   async purgeExpired(at: string): Promise<number> {
-    const expired = await this.db.select({
+    if (!Number.isFinite(Date.parse(at))) throw new Error('Invalid MoySklad purge timestamp')
+    const candidates = await this.db.select({
       workspaceId: moyskladReadConsents.workspaceId,
       connectionId: moyskladReadConsents.connectionId,
     }).from(moyskladReadConsents).where(and(
       eq(moyskladReadConsents.enabled, true),
       lte(moyskladReadConsents.expiresAt, at),
     ))
-    for (const item of expired) await this.revoke({ ...item, at })
-    return expired.length
+    let purged = 0
+    for (const identity of candidates) {
+      const done = await this.db.transaction(async (tx) => {
+        const [consent] = await tx.select().from(moyskladReadConsents)
+          .where(and(
+            eq(moyskladReadConsents.workspaceId, identity.workspaceId),
+            eq(moyskladReadConsents.connectionId, identity.connectionId),
+          )).for('update').limit(1)
+        if (!consent || !consent.enabled || consent.revokedAt !== null ||
+            Date.parse(consent.expiresAt) > Date.parse(at)) return false
+        await tx.update(moyskladReadConsents).set({ enabled: false, revokedAt: at })
+          .where(and(
+            eq(moyskladReadConsents.workspaceId, identity.workspaceId),
+            eq(moyskladReadConsents.connectionId, identity.connectionId),
+          ))
+        await tx.delete(moyskladReadObjects).where(and(
+          eq(moyskladReadObjects.workspaceId, identity.workspaceId),
+          eq(moyskladReadObjects.connectionId, identity.connectionId),
+        ))
+        await tx.delete(moyskladReadProgress).where(and(
+          eq(moyskladReadProgress.workspaceId, identity.workspaceId),
+          eq(moyskladReadProgress.connectionId, identity.connectionId),
+        ))
+        return true
+      })
+      if (done) purged += 1
+    }
+    return purged
   }
 }
