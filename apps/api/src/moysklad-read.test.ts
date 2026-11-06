@@ -81,6 +81,11 @@ describe('MoySklad on-demand read catalogue', () => {
     expect(Object.keys(MOYSKLAD_READ_COLLECTIONS).length).toBeGreaterThan(30)
     expect(moyskladCollection('paymentout')?.group).toBe('finance')
     expect(moyskladCollection('stock')?.path).toBe('/report/stock/all')
+    expect(moyskladCollection('commissionreportout')?.group).toBe('document')
+    expect(moyskladCollection('prepaymentreturn')?.group).toBe('finance')
+    expect(moyskladCollection('retailstore')?.path).toBe('/entity/retailstore')
+    expect(moyskladPositionsPath('internalorder', ID)).toContain('/positions')
+    expect(moyskladPositionsPath('prepayment', ID)).toBeNull()
     expect(moyskladCollection('../admin')).toBeNull()
     expect(moyskladPositionsPath('customerorder', ID)).toBe(
       `/entity/customerorder/${ID}/positions`,
@@ -110,6 +115,45 @@ describe('MoySklad on-demand read catalogue', () => {
     expect(vaultGet).toHaveBeenCalledTimes(1)
     expect(permissions).toEqual(['integrations.manage'])
     expect(JSON.stringify(body)).not.toContain(TOKEN)
+  })
+
+  it('probes live source metadata without leaking customer rows or faking imported coverage', async () => {
+    const { app, requests, permissions } = setup()
+    const response = await app.request(
+      '/workspaces/ws_a/connections/conn_moy/moysklad/coverage/customerorder',
+    )
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    const body = await response.json() as Record<string, unknown>
+    expect(body).toMatchObject({
+      collection: 'customerorder',
+      state: 'available',
+      reportedTotal: 1,
+      storedCount: null,
+      coveragePercent: null,
+      complete: false,
+      source: 'live_provider_probe',
+      importedIntoCanonicalAnalytics: false,
+    })
+    expect(body).not.toHaveProperty('rows')
+    expect(JSON.stringify(body)).not.toContain('Approved test')
+    expect(requests).toHaveLength(1)
+    expect(permissions).toEqual(['integrations.manage'])
+  })
+
+  it('treats provider 403 as unknown coverage, not empty or complete', async () => {
+    const { app } = setup('denied')
+    const response = await app.request(
+      '/workspaces/ws_a/connections/conn_moy/moysklad/coverage/stock',
+    )
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      state: 'permission_denied',
+      reportedTotal: null,
+      storedCount: null,
+      coveragePercent: null,
+      complete: false,
+    })
   })
 
   it('offers the list without reading a secret and reports missing provider permissions', async () => {

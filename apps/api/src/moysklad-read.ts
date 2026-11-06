@@ -35,11 +35,22 @@ export const MOYSKLAD_READ_COLLECTIONS = {
   retaildemand: { path: '/entity/retaildemand', group: 'document' },
   retailsalesreturn: { path: '/entity/retailsalesreturn', group: 'document' },
   retailshift: { path: '/entity/retailshift', group: 'document' },
+  retailstore: { path: '/entity/retailstore', group: 'reference' },
+  retaildrawercashin: { path: '/entity/retaildrawercashin', group: 'finance' },
+  retaildrawercashout: { path: '/entity/retaildrawercashout', group: 'finance' },
   move: { path: '/entity/move', group: 'document' },
   enter: { path: '/entity/enter', group: 'document' },
   loss: { path: '/entity/loss', group: 'document' },
   inventory: { path: '/entity/inventory', group: 'document' },
   pricelist: { path: '/entity/pricelist', group: 'document' },
+  facturein: { path: '/entity/facturein', group: 'document' },
+  factureout: { path: '/entity/factureout', group: 'document' },
+  internalorder: { path: '/entity/internalorder', group: 'document' },
+  commissionreportin: { path: '/entity/commissionreportin', group: 'document' },
+  commissionreportout: { path: '/entity/commissionreportout', group: 'document' },
+  prepayment: { path: '/entity/prepayment', group: 'finance' },
+  prepaymentreturn: { path: '/entity/prepaymentreturn', group: 'finance' },
+  processingorder: { path: '/entity/processingorder', group: 'document' },
   stock: { path: '/report/stock/all', group: 'report' },
 } as const
 
@@ -49,6 +60,7 @@ const POSITION_DOCUMENTS = new Set<MoySkladReadCollection>([
   'customerorder', 'purchaseorder', 'demand', 'supply', 'invoiceout', 'invoicein',
   'salesreturn', 'purchasereturn', 'retaildemand', 'retailsalesreturn',
   'move', 'enter', 'loss', 'inventory', 'pricelist',
+  'internalorder', 'commissionreportin', 'commissionreportout', 'processingorder',
 ])
 
 const MOYSKLAD_DOCUMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
