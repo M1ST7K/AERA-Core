@@ -284,7 +284,13 @@ export class DrizzleMoyskladReadStore {
     })
   }
 
+  /**
+   * Revalidate expiry under row lock, not just in the initial scan. Consent can be
+   * re-granted while a slow worker is iterating; the old scan MUST NOT revoke a
+   * newer still-valid consent, even across different worker processes.
+   */
   async purgeExpired(at: string): Promise<number> {
+    if (!Number.isFinite(Date.parse(at))) throw new Error('Invalid retention sweep timestamp')
     const expired = await this.db.select({
       workspaceId: moyskladReadConsents.workspaceId,
       connectionId: moyskladReadConsents.connectionId,
@@ -292,7 +298,35 @@ export class DrizzleMoyskladReadStore {
       eq(moyskladReadConsents.enabled, true),
       lte(moyskladReadConsents.expiresAt, at),
     ))
-    for (const item of expired) await this.revoke({ ...item, at })
-    return expired.length
+    let purged = 0
+    for (const item of expired) {
+      const removed = await this.db.transaction(async (tx) => {
+        const [consent] = await tx.select().from(moyskladReadConsents)
+          .where(and(
+            eq(moyskladReadConsents.workspaceId, item.workspaceId),
+            eq(moyskladReadConsents.connectionId, item.connectionId),
+          )).for('update').limit(1)
+        if (!consent || !consent.enabled || consent.revokedAt !== null ||
+            Date.parse(consent.expiresAt) > Date.parse(at))
+          return false
+        await tx.update(moyskladReadConsents)
+          .set({ enabled: false, revokedAt: at })
+          .where(and(
+            eq(moyskladReadConsents.workspaceId, item.workspaceId),
+            eq(moyskladReadConsents.connectionId, item.connectionId),
+          ))
+        await tx.delete(moyskladReadObjects).where(and(
+          eq(moyskladReadObjects.workspaceId, item.workspaceId),
+          eq(moyskladReadObjects.connectionId, item.connectionId),
+        ))
+        await tx.delete(moyskladReadProgress).where(and(
+          eq(moyskladReadProgress.workspaceId, item.workspaceId),
+          eq(moyskladReadProgress.connectionId, item.connectionId),
+        ))
+        return true
+      })
+      if (removed) purged += 1
+    }
+    return purged
   }
 }
