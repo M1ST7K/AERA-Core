@@ -1,0 +1,40 @@
+# ADR-023 — External-system writes require a new, explicit confirmation for every action
+
+Status: **Accepted as a mandatory security contract; execution gate not yet production-accepted**
+Date: 2026-11-06
+Owner: AERA-Core (single authoritative backend). Cross-platform consumers: AERA-Website, Aera-Mobile, AERA-Desktop — **independent** client repositories and their own PRs. This document does not authorize changing client code.
+
+## Non-negotiable rule
+
+**AERA may read connected business systems according to workspace authorization; AERA MUST NOT create, update, delete, send, post, assign or otherwise mutate any record in a third-party CRM/ERP/connected system without a separate fresh, authenticated human confirmation of that exact action.** The instruction "create a task", a message that includes "yes", provider OAuth write scope, an enabled automation, a payment plan, or a previous confirmation **does not grant approval**.
+
+AERA replies with an explicit confirmation request as soon as a customer asks for an external change. No external side effects occur from that message. If AERA cannot produce a trusted prepared preview, it must say the action is not prepared and cannot execute it; it MUST NOT interpret an unbound "yes" as an approval.
+
+## Two-phase server-authoritative protocol
+
+1. **Prepare (read-only):** identify tenant/workspace, authenticated actor, provider connection, entity ID and operation; load current provider record and its ETag/version; validate write capability, RBAC, provider scopes and business rules. Display the provider name, target, exact field-level before/after (including recipients, prices, units, money, taxes), affected records, possible irreversible consequences and stale-data warnings. If entity/field is unresolved, ask a question rather than write.
+2. **Store immutable proposal:** server generates cryptographically unpredictable proposal ID, canonical digest of *exact provider request* and precondition version, actor, tenant, connection, target, risk classification, creation/expiry (short TTL), and presentation evidence. Store in a durable workspace-isolated database. Never let an LLM/client choose the digest, actor, approval state or expiry.
+3. **Explicit confirmation in a distinct authenticated interaction:** the same human actor confirms the *displayed proposal ID/digest* through a dedicated first-party confirmation UX/action (or a verified signed action on a supported messenger). No conversational string ("yes", "подтверждаю") by itself; no self-approval by the agent, automation, OAuth token or system bot. Any modified payload, target, permission or provider version voids the approval and requires a NEW preview and confirmation. High-risk/bulk/destructive actions can require elevated rights or stronger authentication; every target in a batch must be specifically listed and approved.
+4. **Atomic consume before write:** the authoritative Core executor reloads a fresh proposal and confirmation with workspace/actor/connection/target/digest/version match, trusted user role/provider authorization, non-expired time, and atomically claims it ONCE (compare-and-swap, transaction unique constraint). Only the executor, not the LLM, may access provider mutation credentials and call the provider. Replay, cross-tenant, reused, revoked or expired approval MUST fail closed.
+5. **Execute safely:** use provider-supported idempotency keys/preconditions. In network timeout/ambiguous outcome, mark `unknown`, reconcile by provider read before any retry; never blindly repeat a non-idempotent write. Record pre/post snapshots (redacted), user, provider IDs, authorization and audit event. Notify success only after provider acknowledgement and optional read-back; show explicit failure/unknown.
+6. **Revocation:** disconnect, permission change, token revocation, session loss, workspace freeze or proposal expiry invalidates outstanding approval. Confirmation is not reusable on another CRM, tenant, action, or target.
+
+## System boundaries
+
+- **Core:** single policy, durable proposals, atomic consume and outbound adapters. The initial code predicate `apps/api/src/external-write-policy.ts` denies missing/mismatched/stale approvals; it is NOT by itself the durable execution service. No adapter is allowed to call external mutation until that service exists and has tests.
+- **Ask AERA / Telegram / MAX / Website / MCP:** all read-only conversational surfaces must ask about the exact change and never dispatch from text. Public MCP currently registers only read tools; any future write tool must call the same Core executor and require an independent user-confirmed proposal. No confirmation handling in LLM prompt alone.
+- **Website:** display preview/confirmation and failure/unknown as a separate Website issue/PR; BFF proxies authoritative Core state but cannot fabricate confirmation flags.
+- **Mobile / Desktop:** separate repo implementation for native preview/confirmation; no borrowing Website state or writing through nested Desktop code. No client can bypass Core.
+- **MoySklad:** initial read integration is read-only. OAuth/API tokens with broad permissions do not change this invariant.
+
+## Required negative tests for every write adapter
+
+- Raw one-turn command, direct HTTP POST without proposal, unbound yes, forged model text, impersonated actor/tenant, mismatched connection/target/digest/precondition, edited payload, expired/revoked scope, session loss, workspace freeze, same confirmation replay, concurrent double consume, duplicate webhook, batch partial failure, network timeout after accepted provider action, deletion/irreversible operation, and audit integrity.
+- Recording an approval MUST NOT execute a mutation by itself; a separate authorized execution step must claim it.
+- Only an accepted, exact-SHA backend release with closed TZ and live sandbox/client acceptance can enable external write actions.
+
+## Current state (06.11.2026)
+
+The existing AERA MCP and Ask AERA are read-only and contain no provider mutation tools. The policy/Ask AERA clarification and tests are under review in a Core-only branch; **the durable proposal DB, authenticated confirm UI, atomic claim, provider write adapter and live acceptance are NOT implemented**. This ADR sets a mandatory contract and MUST NOT be described as a shipped CRM-write feature.
+
+Related work: Core #348 (write-actions), #368 (full MoySklad reads); Website #338 (confirmation UX).
