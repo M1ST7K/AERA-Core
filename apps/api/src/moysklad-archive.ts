@@ -185,7 +185,7 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
       const committed = await deps.store.commitPage({
         ...identity, expectedOffset: before.nextOffset,
         nextOffset: typeof page.next?.offset === 'number' ? page.next.offset : null,
-        reportedTotal, checkedAt: deps.now().toISOString(), rows,
+        reportedTotal, checkedAt: at, committedAt: deps.now().toISOString(), rows,
       })
       if (!committed)
         throw new HttpError(409, 'READ_ARCHIVE_CURSOR_CHANGED', 'errors.validation')

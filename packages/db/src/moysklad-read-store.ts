@@ -57,6 +57,8 @@ export type MoyskladReadPage = MoyskladReadIdentity & {
   nextOffset: number | null
   reportedTotal: number | null
   checkedAt: string
+  /** Timestamp AFTER provider GET; expiry must be evaluated at actual commit time. */
+  committedAt?: string
   rows: Array<{ id: string; value: Record<string, unknown> }>
 }
 
@@ -93,6 +95,10 @@ function validPage(page: MoyskladReadPage): boolean {
     (page.reportedTotal === null ||
       (Number.isInteger(page.reportedTotal) && page.reportedTotal >= 0)) &&
     Number.isFinite(Date.parse(page.checkedAt)) &&
+    (page.committedAt === undefined || (
+      Number.isFinite(Date.parse(page.committedAt)) &&
+      Date.parse(page.committedAt) >= Date.parse(page.checkedAt)
+    )) &&
     page.rows.every((row) => row.id.length > 0 && row.id.length <= 256 &&
       row.value && typeof row.value === 'object' && !Array.isArray(row.value) &&
       row.value['id'] === row.id) &&
@@ -178,7 +184,7 @@ export class DrizzleMoyskladReadStore {
           eq(moyskladReadConsents.connectionId, page.connectionId),
         )).for('update').limit(1)
       if (!consent || !consent.enabled || consent.revokedAt !== null ||
-          new Date(consent.expiresAt).getTime() <= Date.parse(page.checkedAt) ||
+          new Date(consent.expiresAt).getTime() <= Date.parse(page.committedAt ?? page.checkedAt) ||
           !consent.collections.includes(moyskladArchiveConsentCollection(page.collection) ?? '')) return false
       const [connection] = await tx.select().from(connections).where(and(
         eq(connections.id, page.connectionId),
