@@ -3,6 +3,7 @@ import { createPgliteDb } from './index'
 import * as s from './schema'
 import {
   DrizzleMoyskladReadStore, MoyskladReadCipher,
+  moyskladArchiveConsentCollection, moyskladArchivePositionsKey,
 } from './moysklad-read-store'
 
 const at = '2026-11-06T10:00:00.000Z'
@@ -116,4 +117,33 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
       })).toBe(false)
     } finally { await pg.close() }
   })
+  it('position page identity inherits parent document consent but cannot impersonate another collection', async () => {
+    const { pg, store } = await initialized()
+    try {
+      await store.grant({ ...identity, approvedBy: 'owner_1', approvedAt: at,
+        expiresAt: '2026-12-01T10:00:00.000Z', collections: ['customerorder'] })
+      const document = '12345678-1234-1234-1234-123456789abc'
+      const positions = moyskladArchivePositionsKey('customerorder', document)
+      expect(positions).toBe(`positions:customerorder:${document}`)
+      expect(moyskladArchivePositionsKey('customerorder', '../../unsafe')).toBeNull()
+      expect(moyskladArchiveConsentCollection('positions:customerorder:not-uuid')).toBeNull()
+      expect(await store.isAuthorized({ ...identity, collection: positions!, at })).toBe(true)
+      expect(await store.isAuthorized({ ...identity,
+        collection: `positions:purchaseorder:${document}`, at })).toBe(false)
+      const record = { id: 'pos-1', quantity: 3, assortment: { meta: { type: 'product' } } }
+      expect(await store.commitPage({
+        ...identity, collection: positions!, expectedOffset: 0, nextOffset: null,
+        reportedTotal: 1, checkedAt: at,
+        rows: [{ id: 'pos-1', value: record }],
+      })).toBe(true)
+      expect((await store.coverage({ ...identity, collection: positions! })).storedCount).toBe(1)
+      expect(await store.commitPage({
+        ...identity, collection: 'positions:purchaseorder:' + document,
+        expectedOffset: 0, nextOffset: null, reportedTotal: 0, checkedAt: at, rows: [],
+      })).toBe(false)
+      await store.revoke({ ...identity, at: '2026-11-06T11:00:00.000Z' })
+      expect((await store.coverage({ ...identity, collection: positions! })).storedCount).toBe(0)
+    } finally { await pg.close() }
+  })
+
 })

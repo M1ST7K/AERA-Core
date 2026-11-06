@@ -60,9 +60,32 @@ export type MoyskladReadPage = MoyskladReadIdentity & {
   rows: Array<{ id: string; value: Record<string, unknown> }>
 }
 
+/**
+ * Position pages inherit ONLY their specific parent document's consent.
+ * Compound archive keys are internally constructed from a validated UUID, never provider
+ * URLs or client-supplied arbitrary storage collections.
+ */
+const ARCHIVE_POSITION_SCOPE =
+  /^positions:([a-z][a-z0-9]{1,39}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+const SIMPLE_ARCHIVE_COLLECTION = /^[a-z][a-z0-9]{1,39}$/
+
+export function moyskladArchiveConsentCollection(key: string): string | null {
+  const positions = ARCHIVE_POSITION_SCOPE.exec(key)
+  if (positions) return positions[1]!
+  return SIMPLE_ARCHIVE_COLLECTION.test(key) ? key : null
+}
+
+export function moyskladArchivePositionsKey(collection: string, documentId: string): string | null {
+  if (!SIMPLE_ARCHIVE_COLLECTION.test(collection) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(documentId))
+    return null
+  return `positions:${collection}:${documentId.toLowerCase()}`
+}
+
 function validPage(page: MoyskladReadPage): boolean {
   return Boolean(
-    page.workspaceId && page.connectionId && page.collection &&
+    page.workspaceId && page.connectionId &&
+    moyskladArchiveConsentCollection(page.collection) !== null &&
     page.rows.length <= 100 &&
     Number.isInteger(page.expectedOffset) && page.expectedOffset >= 0 &&
     (page.nextOffset === null ||
@@ -142,7 +165,7 @@ export class DrizzleMoyskladReadStore {
     return Boolean(
       consent?.enabled && consent.revokedAt === null &&
       Date.parse(consent.expiresAt) > Date.parse(input.at) &&
-      consent.collections.includes(input.collection),
+      consent.collections.includes(moyskladArchiveConsentCollection(input.collection) ?? ''),
     )
   }
 
@@ -156,7 +179,7 @@ export class DrizzleMoyskladReadStore {
         )).for('update').limit(1)
       if (!consent || !consent.enabled || consent.revokedAt !== null ||
           new Date(consent.expiresAt).getTime() <= Date.parse(page.checkedAt) ||
-          !consent.collections.includes(page.collection)) return false
+          !consent.collections.includes(moyskladArchiveConsentCollection(page.collection) ?? '')) return false
       const [connection] = await tx.select().from(connections).where(and(
         eq(connections.id, page.connectionId),
         eq(connections.workspaceId, page.workspaceId),
