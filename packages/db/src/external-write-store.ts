@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import { stableStringify } from '@aera/connector-sdk'
-import { and, eq, gt, isNull, lt, lte } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull, lt, lte, ne } from 'drizzle-orm'
 import { connections } from './schema'
 import { externalWriteEvents, externalWriteProposals } from './external-write-schema'
 import type { AeraDatabase } from './store'
@@ -112,11 +112,18 @@ export class DrizzleExternalWriteApprovalStore {
     if (requestJson.length > 16_384 || previewJson.length > 16_384)
       throw new Error('EXTERNAL_WRITE_PREVIEW_TOO_LARGE')
 
-    const [connection] = await this.db.select({ id: connections.id })
-      .from(connections)
+    const [connection] = await this.db.select({
+      id: connections.id, providerKey: connections.providerKey,
+      config: connections.config, status: connections.status,
+    }).from(connections)
       .where(and(eq(connections.id, input.connectionId), eq(connections.workspaceId, input.workspaceId)))
       .limit(1)
-    if (!connection) throw new Error('EXTERNAL_WRITE_CONNECTION_MISMATCH')
+    const configuredProvider = connection?.providerKey === 'rest-api'
+      ? (connection.config as { template?: unknown }).template
+      : connection?.providerKey
+    if (!connection || connection.status === 'disconnected' ||
+        configuredProvider !== input.providerKey)
+      throw new Error('EXTERNAL_WRITE_CONNECTION_MISMATCH')
 
     const id = randomUUID()
     const expiresAt = new Date(Date.parse(input.now) + 5 * 60_000).toISOString()
@@ -224,6 +231,13 @@ export class DrizzleExternalWriteApprovalStore {
       !this.validTime(input.now)
     ) return null
     return this.db.transaction(async (tx) => {
+      const [connection] = await tx.select({ id: connections.id })
+        .from(connections).where(and(
+          eq(connections.id, input.connectionId),
+          eq(connections.workspaceId, input.workspaceId),
+          ne(connections.status, 'disconnected'),
+        )).limit(1)
+      if (!connection) return null
       const rows = await tx.update(externalWriteProposals)
         .set({ state: 'claimed', claimedAt: input.now })
         .where(and(
@@ -313,6 +327,6 @@ export class DrizzleExternalWriteApprovalStore {
     }).from(externalWriteEvents).where(and(
       eq(externalWriteEvents.workspaceId, workspaceId),
       eq(externalWriteEvents.proposalId, proposalId),
-    ))
+    )).orderBy(asc(externalWriteEvents.occurredAt), asc(externalWriteEvents.id))
   }
 }

@@ -29,13 +29,13 @@ async function seeded() {
       id: 'conn_a', workspaceId: 'ws_a', kind: 'business', position: 1,
       providerKey: 'rest-api', providerVersion: '1.0.0',
       displayName: 'Test connection', accountDescriptor: 'bitrix24.example',
-      category: 'crm', capabilities: {}, config: {}, status: 'healthy',
+      category: 'crm', capabilities: {}, config: { template: 'bitrix24' }, status: 'healthy',
     },
     {
       id: 'conn_b', workspaceId: 'ws_b', kind: 'business', position: 1,
       providerKey: 'rest-api', providerVersion: '1.0.0',
       displayName: 'Other tenant', accountDescriptor: 'other.example',
-      category: 'crm', capabilities: {}, config: {}, status: 'healthy',
+      category: 'crm', capabilities: {}, config: { template: 'bitrix24' }, status: 'healthy',
     },
   ])
   return { ...ctx, store: new DrizzleExternalWriteApprovalStore(ctx.db, key) }
@@ -144,6 +144,7 @@ describe('ADR-023 encrypted durable proposals', () => {
       for (const changes of [
         { canWriteWorkspace: false }, { providerHasWritePermission: false },
         { providerTargetResolved: false }, { connectionId: 'conn_b' },
+        { providerKey: 'salesforce' },
         { providerVersion: '' },
       ]) await expect(store.prepare({ ...draft, ...changes })).rejects.toThrow()
       const proposal = await store.prepare(draft)
