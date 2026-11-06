@@ -1366,6 +1366,46 @@ it('MoySklad: a custom order state resolves through its stateType', async () => 
   expect(item.payload['status_class']).toBe('Regular')
 })
 
+it('MoySklad: an incoming payment links to the order it pays', () => {
+  const preset = RU_PRESETS.find((p) => p.id === 'moysklad')!
+  const compiled = compilePreset(preset, { token: 't', currency: 'RUB' })
+  const resource = compiled.config.resources.find((r) => r.key === 'payments')!
+  const map = compiled.fieldMaps['payments']!
+  const order =
+    'https://api.moysklad.ru/api/remap/1.2/entity/customerorder/7c1d4b2e-0000-11ef-0a80-1234567890ab'
+  const linked = extractRecord(
+    {
+      id: 'p-1',
+      sum: 406000,
+      applicable: true,
+      agent: { id: 'cp-1' },
+      operations: [{ meta: { href: order, type: 'customerorder' }, linkedSum: 406000 }],
+    },
+    resource,
+    map,
+    '+03:00',
+  )
+  expect(linked.payload['outcome_id']).toBe('7c1d4b2e-0000-11ef-0a80-1234567890ab')
+  expect(linked.payload['outcome_type']).toBe('orders')
+  // A payment for an invoice or a shipment is not a customer order; no link is better than a wrong one.
+  const invoice = extractRecord(
+    {
+      id: 'p-2',
+      sum: 1000,
+      applicable: true,
+      operations: [
+        { meta: { href: order.replace('customerorder', 'invoiceout'), type: 'invoiceout' } },
+      ],
+    },
+    resource,
+    map,
+    '+03:00',
+  )
+  expect(invoice.payload['outcome_id']).toBeUndefined()
+  const bare = extractRecord({ id: 'p-3', sum: 1000, applicable: true }, resource, map, '+03:00')
+  expect(bare.payload['outcome_id']).toBeUndefined()
+})
+
 it('SQNS app3 host produces only privacy-minimized, unverified read projections', () => {
   const preset = presetById('sqns')!
   const compiled = compilePreset(preset, {

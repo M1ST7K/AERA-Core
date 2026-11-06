@@ -25,6 +25,7 @@ import {
   windowFor,
   workspaceFrozen,
 } from './telegram-text'
+import { businessDetails } from './ask-aera-details'
 import { investigateRevenue, investigationText } from './revenue-investigation'
 import { recordValueEvent } from './value-events'
 
@@ -319,6 +320,23 @@ export async function openQuestionFacts(input: {
   if (signals.length > 0) {
     lines.push('Signals:')
     for (const insight of signals) lines.push(`- ${describeInsight(insight, input.locale)}`)
+  }
+  try {
+    // Names and amounts behind the totals, so an answer can point at real customers and deals.
+    const [records, decisions] = await Promise.all([
+      input.repo.listRecords(),
+      input.repo.listPaymentDecisions(),
+    ])
+    const details = businessDetails({
+      records,
+      decisions,
+      at: input.at,
+      days,
+      locale: input.locale,
+    })
+    if (details.length) lines.push('Details:', ...details)
+  } catch (error) {
+    console.error('[ask-aera] details failed:', error instanceof Error ? error.message : error)
   }
   const sources = sourceDtos(analysis.connections)
   lines.push(

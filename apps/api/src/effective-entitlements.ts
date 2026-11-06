@@ -434,7 +434,14 @@ export function registerEffectiveEntitlementRoutes(
         result.response.kind === 'brief'
           ? 'quality'
           : 'fast'
-      const boundFacts = verifiedFactsForLlm(result.response.context)
+      // The template answer plus the same business details a free question gets, so a
+      // recognised question is explained with real customers and deals, not a fixed template.
+      const details = await openQuestionFacts({ repo, at: now(), locale })
+        .then((open) => open.facts)
+        .catch(() => '')
+      const boundFacts = [verifiedFactsForLlm(result.response.context), details]
+        .filter(Boolean)
+        .join('\n')
       const answer = await improveWithCloudRu({
         question: message,
         factualAnswer: result.response.answer,
