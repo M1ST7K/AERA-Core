@@ -113,6 +113,88 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
     return c.json({ ...coverage, authorized, importedIntoCanonicalAnalytics: false })
   })
 
+  /**
+   * Independent live source-vs-encrypted-store count check. The number can
+   * change mid-scan, so even equal totals NEVER imply a verified snapshot.
+   * No source row payload is returned or stored by this endpoint.
+   */
+  app.get(path + '/reconcile/:collection', async (c) => {
+    const { repo, connection, config } = await owner(c)
+    const item = collection(c)
+    const identity = {
+      workspaceId: repo.workspaceId, connectionId: connection.id,
+      collection: item.key,
+    }
+    if (!(await deps.store.isAuthorized({ ...identity, at: deps.now().toISOString() })))
+      throw new HttpError(403, 'READ_ARCHIVE_CONSENT_REQUIRED', 'errors.forbidden')
+    const current = await deps.store.coverage(identity)
+    const parsed = parseRestConfig({
+      baseUrl: config.baseUrl,
+      auth: { kind: 'bearer' },
+      staticHeaders: { Accept: 'application/json;charset=utf-8' },
+      resources: [{
+        key: 'moysklad_count_probe', entityType: 'product_or_service',
+        path: item.path, responseRoot: 'rows', idPath: 'id',
+        pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+        pageSize: 1, timeoutMs: 30_000,
+      }],
+    })
+    if (!parsed.ok) throw new HttpError(500, 'VALIDATION_FAILED', 'errors.validation')
+    const credentials = await deps.runtime.vault.get(repo, {
+      workspaceId: repo.workspaceId, connectionId: connection.id,
+    })
+    const client = createRestClient({
+      config: parsed.value, policy: deps.restEgress,
+      ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+    })
+    try {
+      const page = await client.fetchPage(
+        parsed.value.resources[0]!, credentials, { offset: 0 }, undefined, deps.now(),
+      )
+      const raw = page.response.body
+      const meta = raw && typeof raw === 'object' && !Array.isArray(raw) &&
+        'meta' in raw && raw.meta && typeof raw.meta === 'object'
+          ? raw.meta as Record<string, unknown> : null
+      const rawSize = meta?.['size']
+      const sourceTotal = typeof rawSize === 'number' &&
+        Number.isSafeInteger(rawSize) && rawSize >= 0 ? rawSize : null
+      const countDifference = sourceTotal === null ? null : sourceTotal - current.storedCount
+      const candidate = current.state === 'page_exhausted_unverified' &&
+        sourceTotal !== null && current.storedCount === sourceTotal &&
+        current.fetchedCount === sourceTotal && current.reportedTotal === sourceTotal
+      c.header('Cache-Control', 'no-store, private')
+      return c.json({
+        collection: item.key,
+        state: candidate ? 'count_match_unverified'
+          : sourceTotal === null ? 'source_total_unknown'
+          : current.state !== 'page_exhausted_unverified' ? 'archive_incomplete'
+          : countDifference === 0 ? 'source_total_changed' : 'count_mismatch',
+        checkedAt: deps.now().toISOString(),
+        sourceTotal, storedCount: current.storedCount,
+        fetchedCount: current.fetchedCount,
+        archivedReportedTotal: current.reportedTotal,
+        countDifference,
+        sourceSnapshotGuaranteed: false,
+        complete: false,
+        importedIntoCanonicalAnalytics: false,
+      })
+    } catch (error) {
+      if (isConnectorError(error) && error.code === 'AUTH_SCOPE_MISSING') {
+        c.header('Cache-Control', 'no-store, private')
+        return c.json({
+          collection: item.key, state: 'permission_denied',
+          checkedAt: deps.now().toISOString(),
+          sourceTotal: null, storedCount: current.storedCount,
+          countDifference: null, sourceSnapshotGuaranteed: false,
+          complete: false, importedIntoCanonicalAnalytics: false,
+        })
+      }
+      if (isConnectorError(error) && error.code === 'RATE_LIMITED')
+        throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+      throw new HttpError(502, 'PROVIDER_UNAVAILABLE', 'errors.providerUnavailable')
+    }
+  })
+
   const archiveStep = async (c: Context<Env>, positions = false) => {
     const { repo, connection, config } = await owner(c)
     const item = collection(c)
