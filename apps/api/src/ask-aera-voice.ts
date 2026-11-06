@@ -48,7 +48,11 @@ export async function transcribeAskVoice(
   const form = new FormData()
   form.set('model', MODEL)
   form.set('response_format', 'verbose_json')
-  form.set('file', new Blob([Uint8Array.from(audio.bytes)], { type: audio.mime }), 'ask-recording')
+  const binary = new Uint8Array(audio.bytes.byteLength)
+  binary.set(audio.bytes)
+  const extension = audio.mime === 'audio/webm' ? 'webm' : audio.mime === 'audio/ogg' ? 'ogg'
+    : audio.mime === 'audio/mp4' ? 'm4a' : audio.mime === 'audio/mpeg' ? 'mp3' : 'wav'
+  form.set('file', new Blob([binary.buffer], { type: audio.mime }), 'ask-recording.' + extension)
   let response: Response
   try {
     response = await (options.fetcher ?? fetch)(BASE, {
@@ -66,8 +70,9 @@ export async function transcribeAskVoice(
     throw new HttpError(502, 'VOICE_STT_INVALID', 'errors.internal')
   const result = data as Record<string, unknown>
   if (
-    typeof result.duration === 'number' &&
-    (!Number.isFinite(result.duration) || result.duration > (options.maxSeconds ?? ASK_VOICE_MAX_SECONDS))
+    typeof result.duration !== 'number' ||
+    !Number.isFinite(result.duration) || result.duration < 0 ||
+    result.duration > (options.maxSeconds ?? ASK_VOICE_MAX_SECONDS)
   ) throw new HttpError(422, 'VOICE_TOO_LONG', 'errors.validation')
   if (typeof result.text !== 'string')
     throw new HttpError(422, 'VOICE_STT_EMPTY', 'errors.validation')
