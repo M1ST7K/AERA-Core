@@ -18,6 +18,7 @@ import {
 } from '@aera/integration-runtime'
 import { loadWorkerConfig } from './config'
 import { MoyskladArchiveExpiryPurger } from './moysklad-archive-expiry'
+import { MoyskladArchiveAutoBackfill } from './moysklad-archive-backfill'
 import {
   DurableSyncWorker,
   scheduleDurableSyncs,
@@ -35,6 +36,7 @@ let store: TenantStore
 let closeDb: (() => Promise<void>) | undefined
 let allowed: SyncAllowed | undefined
 let moyskladExpiryPurger: MoyskladArchiveExpiryPurger | undefined
+let moyskladReadStore: DrizzleMoyskladReadStore | undefined
 
 if (production) {
   const pg = createPostgresDb(config.databaseUrl!)
@@ -42,9 +44,10 @@ if (production) {
   store = new DrizzleTenantStore(pg.db)
   // GDPR/data-retention cleanup MUST run even when read-only archive ingestion is
   // disabled by its feature gate: turning a feature OFF must not preserve old PII.
-  moyskladExpiryPurger = new MoyskladArchiveExpiryPurger(
-    new DrizzleMoyskladReadStore(pg.db, new MoyskladReadCipher(config.credentialsKeyBase64!)),
+  moyskladReadStore = new DrizzleMoyskladReadStore(
+    pg.db, new MoyskladReadCipher(config.credentialsKeyBase64!),
   )
+  moyskladExpiryPurger = new MoyskladArchiveExpiryPurger(moyskladReadStore)
   const billing = new DrizzleBillingReader(pg.db)
   const onboarding = new DrizzleOnboardingReader(pg.db)
   allowed = async (workspaceId) =>
@@ -75,6 +78,15 @@ if (!production) {
 }
 
 const worker = new DurableSyncWorker(runtime, 4, undefined, `${hostname()}:${process.pid}`, allowed)
+// Separate explicit opt-in. Both flags are required: API consent must exist and the worker
+// must be separately enabled. Default OFF for every production deployment.
+const moyskladBackfill = production && moyskladReadStore &&
+  process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true' &&
+  process.env['AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED'] === 'true'
+    ? new MoyskladArchiveAutoBackfill(moyskladReadStore, runtime, config.restEgress, {
+        maxPages: 4, workspaceAllowed: allowed,
+      })
+    : undefined
 const startedAt = Date.now()
 
 const logFailure = (what: string) => (error: unknown) =>
@@ -98,6 +110,15 @@ if (moyskladExpiryPurger) {
   setInterval(() => {
     void purger.tick().catch(logFailure('moysklad archive expiry purge'))
   }, 60_000)
+}
+
+// At most four consent-scoped provider GETs per 10 seconds across all workspaces.
+// Includes enforced restart-safe DB cursor and independent per-tick fair keyset scanning.
+if (moyskladBackfill) {
+  const backfill = moyskladBackfill
+  setInterval(() => {
+    void backfill.tick().catch(logFailure('MoySklad archive backfill'))
+  }, 10_000)
 }
 
 const server = createServer((req, res) => {

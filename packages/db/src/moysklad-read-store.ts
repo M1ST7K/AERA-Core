@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
-import { and, count, eq, lte } from 'drizzle-orm'
+import { and, asc, count, eq, gt, isNull, lte, or } from 'drizzle-orm'
 import { connections, moyskladReadConsents, moyskladReadObjects, moyskladReadProgress } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -237,6 +237,54 @@ export class DrizzleMoyskladReadStore {
       ))
       return true
     })
+  }
+
+  /**
+   * Bounded keyset iteration over owner-consented sources. No provider data or actor PII.
+   * The worker must independently recheck permissions/connection before retrieving a token,
+   * and commitPage() locks consent again after the provider request.
+   */
+  async activeConsentsPage(
+    at: string,
+    after?: MoyskladReadIdentity,
+    limit = 8,
+  ): Promise<Array<MoyskladReadIdentity & { collections: string[] }>> {
+    if (!Number.isFinite(Date.parse(at)) || !Number.isInteger(limit) || limit < 1 || limit > 32)
+      throw new Error('Invalid MoySklad archive scheduling request')
+    const later = after
+      ? or(
+          gt(moyskladReadConsents.workspaceId, after.workspaceId),
+          and(
+            eq(moyskladReadConsents.workspaceId, after.workspaceId),
+            gt(moyskladReadConsents.connectionId, after.connectionId),
+          ),
+        )
+      : undefined
+    return this.db.select({
+      workspaceId: moyskladReadConsents.workspaceId,
+      connectionId: moyskladReadConsents.connectionId,
+      collections: moyskladReadConsents.collections,
+    }).from(moyskladReadConsents).where(and(
+      eq(moyskladReadConsents.enabled, true),
+      isNull(moyskladReadConsents.revokedAt),
+      gt(moyskladReadConsents.expiresAt, at),
+      later,
+    )).orderBy(
+      asc(moyskladReadConsents.workspaceId),
+      asc(moyskladReadConsents.connectionId),
+    ).limit(limit)
+  }
+
+  /** Cursor states only: no plaintext provider records or consent identity exposed. */
+  async connectionProgress(identity: MoyskladReadIdentity) {
+    return this.db.select({
+      collection: moyskladReadProgress.collection,
+      state: moyskladReadProgress.state,
+      nextOffset: moyskladReadProgress.nextOffset,
+    }).from(moyskladReadProgress).where(and(
+      eq(moyskladReadProgress.workspaceId, identity.workspaceId),
+      eq(moyskladReadProgress.connectionId, identity.connectionId),
+    ))
   }
 
   /** Operational status always discloses missing 100%-coverage evidence. */
