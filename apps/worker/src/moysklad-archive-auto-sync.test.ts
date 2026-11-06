@@ -26,23 +26,25 @@ function setup(overrides: {
   commit?: boolean
   pageCount?: number
 } = {}) {
-  const listPendingPages = vi.fn(async () =>
-    (overrides.pageCount === 0 ? [] : [pending]))
+  const pendingPageWindow = vi.fn(async () => ({
+    pages: overrides.pageCount === 0 ? [] : [pending],
+    nextAfter: null,
+  }))
   const isAuthorized = vi.fn(async () => overrides.authorized ?? true)
   const commitPage = vi.fn(async () => overrides.commit ?? true)
   const readPage = vi.fn(async () => page)
   const isWorkspaceAllowed = vi.fn(async () => overrides.workspaceAllowed ?? true)
-  const store = { listPendingPages, isAuthorized, commitPage } as ArchivePageAuthority
+  const store = { pendingPageWindow, isAuthorized, commitPage } as ArchivePageAuthority
   const worker = new MoyskladArchiveAutoSync(store, readPage as ReadArchivePage,
     isWorkspaceAllowed, () => at)
-  return { worker, listPendingPages, isAuthorized, commitPage, readPage, isWorkspaceAllowed }
+  return { worker, pendingPageWindow, isAuthorized, commitPage, readPage, isWorkspaceAllowed }
 }
 
 describe('MoySklad opt-in auto-sync boundary', () => {
   it('fetches a bounded page only for independently consented, non-frozen tenant', async () => {
     const s = setup()
     expect(await s.worker.tick()).toEqual({ committed: 1, rejected: 0, deferred: 0 })
-    expect(s.listPendingPages).toHaveBeenCalledWith(at.toISOString(), 4)
+    expect(s.pendingPageWindow).toHaveBeenCalledWith(at.toISOString(), 4, undefined, 0)
     expect(s.isWorkspaceAllowed).toHaveBeenCalledWith('ws_a')
     expect(s.isAuthorized).toHaveBeenCalledWith({
       ...pending, at: at.toISOString(),
