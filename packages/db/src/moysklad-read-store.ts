@@ -323,9 +323,6 @@ export class DrizzleMoyskladReadStore {
       for (const collection of consent.collections) {
         // Never schedule nested positions as a base collection; their parent controls scope.
         if (!/^[a-z][a-z0-9]{1,39}$/.test(collection)) continue
-        // Stock report rows do not provide a universal UUID id; defer to a
-        // dedicated read-only report adapter rather than spin/retry forever.
-        if (collection === 'stock') continue
         const checkpoint = known.get(collection)
         if (checkpoint &&
           checkpoint.state !== 'partial' && checkpoint.state !== 'not_started') continue
@@ -394,9 +391,6 @@ export class DrizzleMoyskladReadStore {
       let scheduled = false
       for (const collection of ordered) {
         if (!/^[a-z][a-z0-9]{1,39}$/.test(collection)) continue
-        // Stock report rows do not provide a universal UUID id; defer to a
-        // dedicated read-only report adapter rather than spin/retry forever.
-        if (collection === 'stock') continue
         const checkpoint = byCollection.get(collection)
         if (checkpoint && checkpoint.state !== 'partial' &&
             checkpoint.state !== 'not_started') continue

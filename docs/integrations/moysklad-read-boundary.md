@@ -98,8 +98,17 @@ records and cursors together. Unknown/unsupported document IDs are never
 requested. Full coverage remains `complete:false` until independent source
 snapshot reconciliation and live token acceptance; no external CRM writes.
 
-Stock-report auto backfill is intentionally skipped until a dedicated, validated
-row-identity adapter exists: report rows are **not guaranteed** to have the
-entity UUID id needed for durable cursors. It remains `not_started`/`complete:false`
-and does not prevent supported business/document collections or their nested
-positions from progressing. This is a visible completeness gap in Core #368.
+
+## Owner-consented stock/all report identity adapter (Core-only)
+
+The fixed read-only `/report/stock/all` report is now supported by the bounded
+archive page reader for consented `stock` scope. Unlike entity collections,
+its rows may omit top-level `id`. A report row gets a durable, non-PII key
+**only** from its documented `assortmentId` UUID or from a validated same-origin
+`meta.href` to a fixed product/service/variant/bundle UUID; any arbitrary,
+off-origin, malformed or duplicate identity fails closed rather than silently
+dropping data. The original report values are encrypted and isolated from
+canonical revenue; no unsupported `order` filter is sent. Stock levels change
+over time, so total/count equality is not a consistent snapshot guarantee.
+Provider right checks, historical reconciliation and full live acceptance
+remain open under Core #368.

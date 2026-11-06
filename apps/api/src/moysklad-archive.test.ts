@@ -41,6 +41,7 @@ function setup(options: {
   collectionAuthorized?: boolean
   commitAccepted?: boolean
   preexistingState?: string
+  providerRows?: unknown[]
 } = {}) {
   const permissions: WorkspacePermission[] = []
   const requests: Array<{ method: string | undefined; url: string; authorization: string | undefined }> = []
@@ -63,7 +64,10 @@ function setup(options: {
       method: req.method, url: req.url.toString(),
       authorization: req.headers?.['authorization'],
     })
-    return providerResponse(options.providerStatus ?? 200)
+    const response = providerResponse(options.providerStatus ?? 200)
+    return options.providerRows && response.status === 200
+      ? { ...response, body: { meta: { size: options.providerRows.length }, rows: options.providerRows } }
+      : response
   }
   const repo = {
     workspaceId: 'ws_a', getConnection: async () => connectionFor(options.template),
@@ -185,6 +189,34 @@ describe('MoySklad encrypted archive: default-off owner-only manual page boundar
       rows: [{ id: 'p1', value: { id: 'p1', name: 'Sensitive Customer Name' } }],
     }))
     expect(permissions).toEqual(['integrations.manage'])
+  })
+
+  it('archives stock report rows by a safe assortment UUID without leaking payload', async () => {
+    const sku = '94975104-3cad-11e8-1e44-bd4d00000084'
+    const { app, commitPage, requests } = setup({
+      collectionAuthorized: true,
+      providerRows: [{
+        meta: {
+          href: 'https://api.moysklad.ru/api/remap/1.2/entity/product/' + sku + '?expand=supplier',
+        },
+        stock: 8, reserve: 2,
+        name: 'Private stock cost data',
+      }],
+    })
+    const response = await post(app, root + '/step/stock')
+    expect(response.status).toBe(200)
+    expect((await response.json()) as Record<string, unknown>).toMatchObject({
+      collection: 'stock', complete: false, resourceKind: 'collection',
+    })
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.url).toContain('/report/stock/all')
+    expect(requests[0]?.url).not.toContain('order=')
+    expect(commitPage).toHaveBeenCalledWith(expect.objectContaining({
+      collection: 'stock',
+      rows: [expect.objectContaining({
+        id: sku, value: expect.objectContaining({ id: sku, stock: 8 }),
+      })],
+    }))
   })
 
   it('reads specific document positions with parent consent and a UUID-bound archive key', async () => {

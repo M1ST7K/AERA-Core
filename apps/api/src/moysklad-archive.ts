@@ -9,7 +9,7 @@ import type { WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import type { Context, Hono } from 'hono'
 import { HttpError, jsonObject, type Env } from './http'
-import { moyskladCollection, moyskladPositionsPath } from './moysklad-read'
+import { moyskladCollection, moyskladPositionsPath, normalizeMoyskladArchiveRow } from './moysklad-read'
 import { RateLimiter } from './rate-limit'
 
 export type MoyskladArchiveRouteDeps = {
@@ -177,13 +177,10 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
         Number.isInteger(meta['size']) && meta['size'] >= 0
           ? meta['size'] : null
       const rows = page.records.map((value) => {
-        if (!value || typeof value !== 'object' || Array.isArray(value))
+        const row = normalizeMoyskladArchiveRow(positions ? storageCollection : item.key, value)
+        if (!row)
           throw new HttpError(502, 'PROVIDER_SCHEMA_CHANGED', 'errors.providerUnavailable')
-        const record = value as Record<string, unknown>
-        const id = record['id']
-        if (typeof id !== 'string' || id.length === 0 || id.length > 256)
-          throw new HttpError(502, 'PROVIDER_SCHEMA_CHANGED', 'errors.providerUnavailable')
-        return { id, value: record }
+        return row
       })
       const committed = await deps.store.commitPage({
         ...identity, expectedOffset: before.nextOffset,
