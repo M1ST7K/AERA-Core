@@ -89,10 +89,11 @@ never proof of a complete import, and never consent to external CRM writes.
 
 For supported document types and valid provider UUIDs, the encrypted archive's
 transactional `commitPage` creates `positions:<document-type>:<document-uuid>`
-pending checkpoints **atomically** with the parent document. Once a consent's
-primary collections reach unverified page exhaustion, the bounded worker
-automatically schedules and fetches the pending position pages through a
-fixed GET-only allowlist. The nested scope inherits the parent owner's current
+pending checkpoints **atomically** with the parent document. The bounded worker
+drains those already-discovered position checkpoints **ahead of other still-pending
+base collections** via a fixed GET-only allowlist. This prevents a different base
+resource with repeated 403/429 responses from starving valid document line items;
+once the finite nested backlog is drained, base paging resumes. The nested scope inherits the parent owner's current
 consent, TTL, post-GET recheck and encrypted storage. Revocation purges nested
 records and cursors together. Unknown/unsupported document IDs are never
 requested. Full coverage remains `complete:false` until independent source
