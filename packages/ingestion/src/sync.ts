@@ -19,7 +19,11 @@ import {
   type SyncJobState,
 } from '@aera/domain'
 import { emptyStats, ingestEvents, type IngestStats } from './pipeline'
-import { ActiveSyncJobExistsError, type WorkspaceRepository } from './repository'
+import {
+  ActiveSyncJobExistsError,
+  ConnectionPausedError,
+  type WorkspaceRepository,
+} from './repository'
 
 /** Metrics counted from a canonical type alone; they become unknown when its resource is off. */
 const UNAVAILABLE_METRICS: Partial<Record<CanonicalType, string[]>> = {
@@ -149,6 +153,8 @@ export async function enqueueSyncJob(
   const connection = await repo.getConnection(input.connectionId)
   if (!connection || connection.health.status === 'disconnected')
     throw new Error('Connection not found in workspace')
+  if (await repo.getConnectionPause(input.connectionId))
+    throw new ConnectionPausedError(input.connectionId)
   const cursorKind = input.kind === 'reconciliation' ? 'reconciliation' : 'incremental'
   const job: SyncJob = {
     id: input.id,
@@ -279,6 +285,23 @@ export async function runSync(
     throw new Error('Queued sync job does not match execution context')
   if (queuedJob && (queuedJob.state !== 'running' || !queuedJob.leaseOwner))
     throw new Error('Queued sync job must be claimed before it runs')
+  // A pause wins over work already queued: the claimed job ends cancelled without a provider call.
+  if (await repo.getConnectionPause(connectionId)) {
+    if (!queuedJob) throw new ConnectionPausedError(connectionId)
+    const at = now().toISOString()
+    const cancelled: SyncJob = {
+      ...queuedJob,
+      state: 'cancelled',
+      errorCode: 'CONNECTION_PAUSED',
+      finishedAt: at,
+      durationMs: 0,
+      leaseExpiresAt: null,
+      leaseOwner: null,
+    }
+    if (!(await repo.updateLeasedSyncJob(cancelled, queuedJob.leaseOwner!)))
+      throw new SyncLeaseLostError(queuedJob.id)
+    return { job: cancelled, stats: emptyStats() }
+  }
 
   const leaseOwner = queuedJob?.leaseOwner ?? deps.newId()
   const job: SyncJob = queuedJob

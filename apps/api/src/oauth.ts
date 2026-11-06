@@ -51,6 +51,7 @@ import type {
 import {
   assertCanAddBusinessConnection,
   connectionKindFor,
+  effectiveAttemptState,
   EntitlementError,
   workspaceRoleHasPermission,
   type ConnectionCategory,
@@ -78,6 +79,7 @@ import {
   oauthPkceVerifier,
 } from './oauth-generic'
 import { RateLimiter } from './rate-limit'
+import { registerSmartConnectRoutes } from './smart-connect'
 import {
   activateRestSource,
   assertDraftValid,
@@ -164,6 +166,8 @@ export type OAuthState = {
   exp: number
   /** Signed negotiation flag preserves in-flight non-PKCE consents during rollout. */
   pkce?: true
+  /** Smart Connect attempt this consent completes (ТЗ §10.1); server id, not customer input. */
+  a?: string
 }
 
 const mac = (payload: string, secret: string) =>
@@ -205,6 +209,7 @@ export function verifyOAuthState(token: string, secret: string, now: Date): OAut
     !Number.isSafeInteger(state.exp) ||
     (state.pkce !== undefined && state.pkce !== true) ||
     (state.c !== undefined && typeof state.c !== 'string') ||
+    (state.a !== undefined && (typeof state.a !== 'string' || state.a.length > 100)) ||
     (state.scope !== undefined &&
       (typeof state.scope !== 'string' ||
         !state.scope.trim() ||
@@ -497,16 +502,18 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     })
   })
 
+  const delegatedConfigured = (preset: (typeof PRESETS)[number]): boolean => {
+    if (preset.id === WOOCOMMERCE_PROVIDER)
+      return Boolean(deps.oauth?.stateSecret && deps.oauth.woocommerce)
+    const client = preset.method === 'api' && preset.oauth ? preset.oauth.client : preset.id
+    return isProvider(client) && clientFor(client) !== undefined
+  }
+  registerSmartConnectRoutes(app, { access: deps.access, now: deps.now, delegatedConfigured })
+
   // Smart Connect catalog: every system with the simplest official way to connect it today.
   // Readiness comes from the reviewed manifest; a configured client alone is not enough.
   app.get('/integration-providers', async (c) => {
     await deps.requireUser(c)
-    const delegatedConfigured = (preset: (typeof PRESETS)[number]): boolean => {
-      if (preset.id === WOOCOMMERCE_PROVIDER)
-        return Boolean(deps.oauth?.stateSecret && deps.oauth.woocommerce)
-      const client = preset.method === 'api' && preset.oauth ? preset.oauth.client : preset.id
-      return isProvider(client) && clientFor(client) !== undefined
-    }
     return c.json<IntegrationProvidersDto>({
       providers: PRESETS.map((preset) => {
         const manifest = providerManifest(preset)
@@ -548,6 +555,12 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const body = await jsonObject(c)
     const reconnectId =
       typeof body['connectionId'] === 'string' ? body['connectionId'].slice(0, 100) : undefined
+    const attemptId = await waitingAttemptFor(repo, body['attemptId'], {
+      provider,
+      userId: c.get('userId'),
+      reconnectId,
+      now: deps.now(),
+    })
     if (reconnectId !== undefined) {
       // Re-consent writes new tokens onto the same source; amoCRM, Kommo and Bitrix24 are not yet.
       const { config } = await reconnectTarget(repo, reconnectId)
@@ -634,6 +647,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         n: nonce,
         exp: deps.now().getTime() + OAUTH_STATE_TTL_MS,
         ...(spec.pkce ? { pkce: true as const } : {}),
+        ...(attemptId ? { a: attemptId } : {}),
       },
       deps.oauth.stateSecret,
     )
@@ -834,7 +848,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const repo = await authorizedWorkspace(deps, userId, state.w)
     await consumeState(repo, state, deps.now())
 
-    const activated =
+    const stateSecret = deps.oauth.stateSecret
+    const activate = async () =>
       provider === 'amocrm' || provider === 'kommo'
         ? await completeAmo(
             repo,
@@ -864,8 +879,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
               state,
               body,
               userId,
-              state.pkce ? oauthPkceVerifier(stateToken, deps.oauth.stateSecret) : undefined,
+              state.pkce ? oauthPkceVerifier(stateToken, stateSecret) : undefined,
             )
+    const activated = await settleConnectAttempt(repo, state.a, deps.now, activate)
     return c.json<OAuthCompletedDto>(
       {
         workspaceId: state.w,
@@ -874,6 +890,58 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       201,
     )
   })
+}
+
+/**
+ * The Smart Connect attempt a consent start belongs to, if the site sent one: it must be this
+ * user's, for this provider and reconnect target, and still waiting for the provider.
+ */
+async function waitingAttemptFor(
+  repo: WorkspaceRepository,
+  raw: unknown,
+  expected: { provider: string; userId: string; reconnectId: string | undefined; now: Date },
+): Promise<string | undefined> {
+  if (raw === undefined || raw === null) return undefined
+  const invalid = () =>
+    new HttpError(409, 'CONNECT_ATTEMPT_INVALID', 'errors.connectAttemptInvalid')
+  if (typeof raw !== 'string' || raw.length > 100) throw invalid()
+  const attempt = await repo.getConnectAttempt(raw)
+  if (
+    !attempt ||
+    attempt.actorId !== expected.userId ||
+    attempt.providerId !== expected.provider ||
+    (attempt.targetConnectionId ?? undefined) !== expected.reconnectId ||
+    effectiveAttemptState(attempt, expected.now) !== 'WAITING_PROVIDER_AUTH'
+  )
+    throw invalid()
+  return attempt.id
+}
+
+/** Records the consent outcome on its attempt; the live connection is never touched on failure. */
+async function settleConnectAttempt<T extends { connection: { id: string } }>(
+  repo: WorkspaceRepository,
+  attemptId: string | undefined,
+  now: () => Date,
+  activate: () => Promise<T>,
+): Promise<T> {
+  if (!attemptId) return activate()
+  let activated: T
+  try {
+    activated = await activate()
+  } catch (error) {
+    await repo.transitionConnectAttempt(attemptId, {
+      state: 'FAILED',
+      at: now().toISOString(),
+      failureCode: error instanceof HttpError ? error.code.slice(0, 64) : 'INTERNAL_ERROR',
+    })
+    throw error
+  }
+  await repo.transitionConnectAttempt(attemptId, {
+    state: 'COMPLETED_AUTHORIZED',
+    at: now().toISOString(),
+    connectionId: activated.connection.id,
+  })
+  return activated
 }
 
 /** `values` of /start: plain strings of the preset's non-secret inputs, nothing else. */

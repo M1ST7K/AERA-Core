@@ -4,7 +4,10 @@ import type {
   ApiErrorDto,
   AuthSessionDto,
   OAuthCompletedDto,
+  ConnectionHealthDto,
   IntegrationProvidersDto,
+  SmartConnectAttemptCreatedDto,
+  SmartConnectPlanDto,
   OAuthProvidersDto,
   OAuthStartDto,
   WorkspaceSummaryDto,
@@ -14,6 +17,7 @@ import type {
   GoogleAnalyticsSelectedDto,
 } from '@aera/contracts/google-analytics'
 import { describe, expect, it } from 'vitest'
+import { enqueueSyncJob } from '@aera/ingestion'
 import { bootstrapDemoApi } from './bootstrap'
 import { loadApiConfig } from './config'
 import {
@@ -545,6 +549,122 @@ describe('api: oauth connect', () => {
     expect(res.body.providers.length).toBeGreaterThan(70)
     expect(JSON.stringify(res.body)).not.toMatch(/secret|client_secret/i)
     expect((await api.app.request('/v1/integration-providers')).status).toBe(401)
+  })
+
+  it('tracks a Smart Connect attempt through amoCRM consent, health and pause', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const ws = `/workspaces/${workspaceId}`
+    const plan = await call<SmartConnectPlanDto>(owner, 'POST', `${ws}/smart-connect/plan`, {
+      providerId: 'amocrm',
+    })
+    expect(plan.body).toMatchObject({ action: 'connect', consent: { writeAccess: true } })
+    const create = (key: string) =>
+      call<SmartConnectAttemptCreatedDto>(owner, 'POST', `${ws}/smart-connect/attempts`, {
+        providerId: 'amocrm',
+        idempotencyKey: key,
+      })
+    const first = await create('click-1')
+    expect(first.status).toBe(201)
+    expect(first.body.attempt.state).toBe('WAITING_PROVIDER_AUTH')
+    // A double click or a retried request returns the same attempt, never a second one.
+    const again = await create('click-1')
+    expect(again.status).toBe(200)
+    expect(again.body.attempt.id).toBe(first.body.attempt.id)
+    const attemptId = first.body.attempt.id
+
+    const start = await call<OAuthStartDto>(owner, 'POST', `${ws}/sources/oauth/amocrm/start`, {
+      attemptId,
+    })
+    expect(start.status).toBe(200)
+    amo.codes.add('amo-attempt-code')
+    const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/amocrm/complete', {
+      code: 'amo-attempt-code',
+      state: stateOf(start.body.authorizeUrl),
+      nonce: start.body.nonce,
+      referer: 'demo.amocrm.ru',
+    })
+    expect(done.status).toBe(201)
+    const read = await call<{ attempt: { state: string; connectionId: string } }>(
+      owner,
+      'GET',
+      `${ws}/smart-connect/attempts/${attemptId}`,
+    )
+    expect(read.body.attempt).toMatchObject({
+      state: 'COMPLETED_AUTHORIZED',
+      connectionId: done.body.source.id,
+    })
+    // A finished attempt cannot start another consent or be cancelled.
+    const reuse = await call<ApiErrorDto>(owner, 'POST', `${ws}/sources/oauth/amocrm/start`, {
+      attemptId,
+    })
+    expect(reuse.body.error.code).toBe('CONNECT_ATTEMPT_INVALID')
+    const cancel = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `${ws}/smart-connect/attempts/${attemptId}/cancel`,
+      {},
+    )
+    expect(cancel.status).toBe(409)
+
+    await api.syncIdle()
+    const connectionId = done.body.source.id
+    const health = await call<ConnectionHealthDto>(
+      owner,
+      'GET',
+      `${ws}/connections/${connectionId}/health`,
+    )
+    expect(health.body.lifecycle).toBe('CONNECTED')
+    const paused = await call<ConnectionHealthDto>(
+      owner,
+      'POST',
+      `${ws}/connections/${connectionId}/pause`,
+      {},
+    )
+    expect(paused.body).toMatchObject({ lifecycle: 'PAUSED', paused: true })
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    await expect(
+      enqueueSyncJob(repo, {
+        id: 'paused-job',
+        connectionId,
+        kind: 'incremental',
+        at: now().toISOString(),
+      }),
+    ).rejects.toMatchObject({ code: 'CONNECTION_PAUSED' })
+    const resumed = await call<ConnectionHealthDto>(
+      owner,
+      'POST',
+      `${ws}/connections/${connectionId}/resume`,
+      {},
+    )
+    expect(resumed.body).toMatchObject({ lifecycle: 'CONNECTED', paused: false })
+    expect((await repo.listAudit()).map((e) => e.action)).toEqual(
+      expect.arrayContaining(['connection_paused', 'connection_resumed']),
+    )
+  })
+
+  it('keeps the live source when a reconnect attempt is cancelled', async () => {
+    const { call, owner, workspaceId } = await setup(OAUTH)
+    const ws = `/workspaces/${workspaceId}`
+    const created = await call<SmartConnectAttemptCreatedDto>(
+      owner,
+      'POST',
+      `${ws}/smart-connect/attempts`,
+      { providerId: 'bitrix24', idempotencyKey: 'b-1' },
+    )
+    // Bitrix24 has no approved Market app yet: the attempt waits for the webhook key.
+    expect(created.body.attempt.state).toBe('WAITING_API_KEY')
+    const cancelled = await call<{ attempt: { state: string } }>(
+      owner,
+      'POST',
+      `${ws}/smart-connect/attempts/${created.body.attempt.id}/cancel`,
+      {},
+    )
+    expect(cancelled.body.attempt.state).toBe('CANCELLED')
+    const missing = await call<ApiErrorDto>(owner, 'POST', `${ws}/smart-connect/attempts`, {
+      providerId: 'no-such-system',
+      idempotencyKey: 'x',
+    })
+    expect(missing.status).toBe(404)
   })
 
   it('connects amoCRM in two steps, stores tokens only in the vault and is single-use', async () => {

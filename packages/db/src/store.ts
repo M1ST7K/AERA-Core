@@ -26,6 +26,9 @@ import {
   parseSavedChartSpec,
   parseMailSlaPolicy,
   parseStaleDealPolicy,
+  canTransitionAttempt,
+  type ConnectAttempt,
+  type ConnectAttemptState,
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
@@ -54,6 +57,25 @@ export type AeraDatabase = PgDatabase<PgQueryResultHKT, typeof s>
 /** Postgres returns `YYYY-MM-DD HH:MM:SS+00`; the domain compares ISO-8601 strings. */
 const iso = (value: string): string => new Date(value).toISOString()
 const isoOrNull = (value: string | null): string | null => (value === null ? null : iso(value))
+function connectAttemptFromRow(row: typeof s.connectAttempts.$inferSelect): ConnectAttempt {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    actorId: row.actorId,
+    providerId: row.providerId,
+    method: row.method,
+    targetConnectionId: row.targetConnectionId,
+    idempotencyKey: row.idempotencyKey,
+    state: row.state as ConnectAttemptState,
+    failureCode: row.failureCode,
+    connectionId: row.connectionId,
+    manifestVersion: row.manifestVersion,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+    expiresAt: iso(row.expiresAt),
+  }
+}
+
 const optional = <K extends string, V>(
   key: K,
   value: V | null | undefined,
@@ -1113,6 +1135,102 @@ export class DrizzleTenantStore implements TenantStore {
           .where(and(W(s.savedCharts), eq(s.savedCharts.id, id)))
           .returning({ id: s.savedCharts.id })
         return deleted.length > 0
+      },
+      async createConnectAttempt(attempt) {
+        rejectCrossWorkspace(workspaceId, attempt.workspaceId)
+        const inserted = await db
+          .insert(s.connectAttempts)
+          .values({ ...attempt, workspaceId })
+          .onConflictDoNothing()
+          .returning()
+        if (inserted[0]) return { attempt: connectAttemptFromRow(inserted[0]), created: true }
+        const [existing] = await db
+          .select()
+          .from(s.connectAttempts)
+          .where(
+            and(
+              W(s.connectAttempts),
+              eq(s.connectAttempts.actorId, attempt.actorId),
+              eq(s.connectAttempts.idempotencyKey, attempt.idempotencyKey),
+            ),
+          )
+          .limit(1)
+        if (!existing) throw new Error('Connect attempt id collision')
+        return { attempt: connectAttemptFromRow(existing), created: false }
+      },
+      async getConnectAttempt(id) {
+        const [row] = await db
+          .select()
+          .from(s.connectAttempts)
+          .where(and(W(s.connectAttempts), eq(s.connectAttempts.id, id)))
+          .limit(1)
+        return row ? connectAttemptFromRow(row) : undefined
+      },
+      async transitionConnectAttempt(id, change) {
+        // Compare-and-set on the stored state, so two callbacks cannot both complete it.
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const [row] = await db
+            .select()
+            .from(s.connectAttempts)
+            .where(and(W(s.connectAttempts), eq(s.connectAttempts.id, id)))
+            .limit(1)
+          if (!row) return undefined
+          const current = connectAttemptFromRow(row)
+          if (!canTransitionAttempt(current.state, change.state)) return undefined
+          const updated = await db
+            .update(s.connectAttempts)
+            .set({
+              state: change.state,
+              updatedAt: change.at,
+              ...(change.failureCode !== undefined ? { failureCode: change.failureCode } : {}),
+              ...(change.connectionId !== undefined ? { connectionId: change.connectionId } : {}),
+            })
+            .where(
+              and(
+                W(s.connectAttempts),
+                eq(s.connectAttempts.id, id),
+                eq(s.connectAttempts.state, current.state),
+              ),
+            )
+            .returning()
+          if (updated[0]) return connectAttemptFromRow(updated[0])
+        }
+        return undefined
+      },
+      async getConnectionPause(connectionId) {
+        const [row] = await db
+          .select()
+          .from(s.connectionPauses)
+          .where(and(W(s.connectionPauses), eq(s.connectionPauses.connectionId, connectionId)))
+          .limit(1)
+        return row
+          ? { connectionId: row.connectionId, pausedBy: row.pausedBy, pausedAt: iso(row.pausedAt) }
+          : undefined
+      },
+      async setConnectionPause(pause) {
+        await db
+          .insert(s.connectionPauses)
+          .values({ ...pause, workspaceId })
+          .onConflictDoUpdate({
+            target: s.connectionPauses.connectionId,
+            set: { pausedBy: pause.pausedBy, pausedAt: pause.pausedAt },
+            setWhere: W(s.connectionPauses),
+          })
+      },
+      async clearConnectionPause(connectionId) {
+        const deleted = await db
+          .delete(s.connectionPauses)
+          .where(and(W(s.connectionPauses), eq(s.connectionPauses.connectionId, connectionId)))
+          .returning({ id: s.connectionPauses.connectionId })
+        return deleted.length > 0
+      },
+      async listConnectionPauses() {
+        const rows = await db.select().from(s.connectionPauses).where(W(s.connectionPauses))
+        return rows.map((row) => ({
+          connectionId: row.connectionId,
+          pausedBy: row.pausedBy,
+          pausedAt: iso(row.pausedAt),
+        }))
       },
       async getStaleDealPolicy() {
         const [row] = await db

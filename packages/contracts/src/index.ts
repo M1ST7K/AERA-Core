@@ -830,6 +830,60 @@ export type IntegrationProviderDto = {
   keyUrl?: string
 }
 export type IntegrationProvidersDto = { providers: IntegrationProviderDto[] }
+
+/** Smart Connect plan: the main action, alternatives and what the consent will cover. */
+export type SmartConnectPlanDto = {
+  providerId: string
+  name: string
+  action: string
+  method: string
+  alternatives: Array<{ action: string; method: string }>
+  delegatedUnavailable?: string
+  manifestVersion: string
+  consent: {
+    reads: { ru: string; en: string }
+    writeAccess: boolean
+    dataClass: 'business' | 'personal' | 'financial' | 'health'
+    docsUrl: string
+    notes?: { ru: string; en: string }
+  }
+}
+/** Server-side connect attempt (ТЗ §10.1); survives a closed tab. */
+export type ConnectAttemptDto = {
+  id: string
+  providerId: string
+  method: string
+  /** WAITING_PROVIDER_AUTH, WAITING_API_KEY, …, COMPLETED_AUTHORIZED, CANCELLED, FAILED, EXPIRED */
+  state: string
+  failureCode: string | null
+  connectionId: string | null
+  targetConnectionId: string | null
+  createdAt: string
+  expiresAt: string
+}
+export type SmartConnectAttemptCreatedDto = {
+  attempt: ConnectAttemptDto
+  plan: SmartConnectPlanDto
+  created: boolean
+}
+/** Lifecycle of one source: AUTHORIZED is not loaded data; CONNECTED needs a successful sync. */
+export type ConnectionHealthDto = {
+  connectionId: string
+  lifecycle: string
+  status: string
+  paused: boolean
+  pausedAt: string | null
+  lastSuccessAt: string | null
+  lastAttemptAt: string | null
+  lastJob: {
+    state: string
+    errorCode: string | null
+    startedAt: string
+    finishedAt: string | null
+  } | null
+  tokenExpiresAt: string | null
+  safeErrorCode: string | null
+}
 export type OAuthStartRequestDto = { portal?: string; values?: Record<string, string> }
 export type OAuthStartDto = { authorizeUrl: string; nonce: string }
 export type OAuthCompleteRequestDto = {
