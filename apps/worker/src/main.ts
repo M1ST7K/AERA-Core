@@ -5,6 +5,8 @@ import {
   DrizzleBillingReader,
   DrizzleOnboardingReader,
   DrizzleTenantStore,
+  DrizzleMoyskladReadStore,
+  MoyskladReadCipher,
 } from '@aera/db'
 import { resolveWorkspaceFreeze } from '@aera/domain'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
@@ -15,6 +17,7 @@ import {
   IntegrationRuntime,
 } from '@aera/integration-runtime'
 import { loadWorkerConfig } from './config'
+import { MoyskladArchiveExpiryPurger } from './moysklad-archive-expiry'
 import {
   DurableSyncWorker,
   scheduleDurableSyncs,
@@ -31,11 +34,17 @@ const production = config.mode === 'production'
 let store: TenantStore
 let closeDb: (() => Promise<void>) | undefined
 let allowed: SyncAllowed | undefined
+let moyskladExpiryPurger: MoyskladArchiveExpiryPurger | undefined
 
 if (production) {
   const pg = createPostgresDb(config.databaseUrl!)
   closeDb = pg.close
   store = new DrizzleTenantStore(pg.db)
+  // GDPR/data-retention cleanup MUST run even when read-only archive ingestion is
+  // disabled by its feature gate: turning a feature OFF must not preserve old PII.
+  moyskladExpiryPurger = new MoyskladArchiveExpiryPurger(
+    new DrizzleMoyskladReadStore(pg.db, new MoyskladReadCipher(config.credentialsKeyBase64!)),
+  )
   const billing = new DrizzleBillingReader(pg.db)
   const onboarding = new DrizzleOnboardingReader(pg.db)
   allowed = async (workspaceId) =>
@@ -79,6 +88,17 @@ setInterval(() => {
     .catch(logFailure('scheduling'))
 }, 30_000)
 setInterval(() => worker.tick().catch(logFailure('tick')), TICK_MS)
+
+// Scheduled expiry purge runs without decrypting vault credentials or reading provider data.
+// One initial sweep covers restarts; periodic sweeps cover new expirations. Even when the
+// API's archive feature flag is OFF, existing snapshots must not outlive owner consent.
+if (moyskladExpiryPurger) {
+  const purger = moyskladExpiryPurger
+  void purger.tick().catch(logFailure('moysklad archive expiry purge'))
+  setInterval(() => {
+    void purger.tick().catch(logFailure('moysklad archive expiry purge'))
+  }, 60_000)
+}
 
 const server = createServer((req, res) => {
   if (req.url !== '/health') {
