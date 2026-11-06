@@ -27,6 +27,11 @@ import {
 } from './telegram-text'
 import { investigateRevenue, investigationText } from './revenue-investigation'
 import { recordValueEvent } from './value-events'
+import {
+  externalWriteConfirmationMessage,
+  isExternalWriteRequest,
+  isUnboundConfirmation,
+} from './external-write-policy'
 
 export const FIRST_REVENUE_BRIEF_ID = 'first'
 
@@ -157,6 +162,27 @@ export async function answerWorkspaceQuestion(input: {
   context?: AskAeraQuestionContext
 }): Promise<WorkspaceQuestionResult> {
   const bind = input.context ?? {}
+  // The same fail-closed answer is used by Website/Telegram/MAX/MCP through this service.
+  // A natural-language instruction (or a later unbound "yes") can never authorize a write.
+  const isChange = isExternalWriteRequest(input.message)
+  const unboundConfirmation = isUnboundConfirmation(input.message)
+  if (isChange || unboundConfirmation) {
+    const message = externalWriteConfirmationMessage(input.locale, unboundConfirmation)
+    return {
+      state: 'answered',
+      telegramHtml: message,
+      response: {
+        workspaceId: input.repo.workspaceId,
+        recognized: true,
+        kind: 'confirmation_required',
+        answer: message,
+        periodDays: null,
+        sources: [],
+        aiRequests: null,
+        context: emptyContext(),
+      },
+    }
+  }
   const intent = interpretQuestion(input.message.slice(0, 500))
   const structured = hasStructuredBind(bind)
 
