@@ -1,4 +1,5 @@
 import { staleDealTelegramAlerts } from './stale-deal-alerts'
+import { registerChainAuditRoutes } from './chain-audit'
 import { registerDealCycleRoutes } from './deal-cycle'
 import { registerMailSlaRoutes } from './mail-sla'
 import { registerStaleDealRoutes } from './stale-deals'
@@ -319,6 +320,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })
   registerDealCycleRoutes(app, { auth, store, now })
+  registerChainAuditRoutes(app, { auth, store, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
   registerServiceDeskRoutes(app, {
     auth,
@@ -659,6 +661,7 @@ export async function bootstrapProductionApi(
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })
   registerDealCycleRoutes(app, { auth, store, now })
+  registerChainAuditRoutes(app, { auth, store, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
   const cloudRu = cloudRuFoundationModelsConfigFromEnv(process.env)
   const classifyTopic =

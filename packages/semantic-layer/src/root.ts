@@ -23,3 +23,12 @@ export {
   type ScoredDeal,
 } from './deal-forecast'
 export { dealCycleWorkspace } from './deal-cycle'
+export {
+  CHAIN_AUDIT_THRESHOLDS,
+  chainAudit,
+  chainAuditWorkspace,
+  type ChainAudit,
+  type ChainCheck,
+  type ChainCheckKey,
+  type ChainCheckStatus,
+} from './chain-audit'
