@@ -40,7 +40,7 @@ prepare_runtime_env() {
   local woocommerce_keys=(WOOCOMMERCE_CALLBACK_URL WOOCOMMERCE_RETURN_URL)
   local mcp_oauth_keys=(AERA_MCP_OAUTH_ISSUER AERA_MCP_OAUTH_CONSENT_URL)
   # Owner-approved feature flags (CRM actions #348, MoySklad archive #368). Off unless set to true.
-  local flag_keys=(AERA_CRM_WRITES_ENABLED AERA_MOYSKLAD_ARCHIVE_ENABLED AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED)
+  local flag_keys=(AERA_CRM_WRITES_ENABLED AERA_MOYSKLAD_ARCHIVE_ENABLED AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED AERA_ASK_VOICE_STT_ENABLED)
   local ai_spend_keys=(AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_STT_PER_MINUTE_KOPECKS AERA_OPERATOR_USER_IDS)
   local oauth_keys=() oauth_names=() prefix suffix present woocommerce_count=0 mcp_oauth_count=0
   local key count cloudru_count model_count payment_count=0 max_count=0 ai_spend_count=0
