@@ -47,7 +47,7 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
       expect(await store.commitPage({
         ...first, committedAt: '2026-12-01T10:00:00.000Z',
       })).toBe(false)
-      expect(await store.commitPage({
+      await expect(store.commitPage({
         ...first, committedAt: '2026-11-06T09:59:59.000Z',
       })).rejects.toThrow('Invalid MoySklad provider page')
       expect(await store.commitPage(first)).toBe(true)
