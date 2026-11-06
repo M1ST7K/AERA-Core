@@ -1,6 +1,6 @@
 import type { MoyskladReadIdentity, MoyskladReadPage } from '@aera/db'
-import { createRestClient, parseRestConfig, type EgressPolicy } from '@aera/connector-rest'
-import { moyskladCollection } from '@aera/connector-presets'
+import { createRestClient, parseRestConfig, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
+import { moyskladCollection, moyskladPositionsPath } from '@aera/connector-presets'
 import { isConnectorError } from '@aera/connector-sdk'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 
@@ -21,12 +21,15 @@ export type ReadArchivePage = (job: PendingArchivePage, at: Date) => Promise<Moy
 
 /** GET-only, strict origin and provider connection; no arbitrary paths or query expressions. */
 export function providerArchivePage(
-  runtime: IntegrationRuntime, policy: EgressPolicy,
+  runtime: IntegrationRuntime, policy: EgressPolicy, transport?: RestTransport,
 ): ReadArchivePage {
   return async (job, at) => {
-    const resource = moyskladCollection(job.collection)
-    if (!resource || resource.group === 'report')
-      throw new Error('Unsupported auto-archive collection; manual report adapter required')
+    const nested = /^positions:([a-z][a-z0-9]{1,39}):([0-9a-f-]{36})$/i.exec(job.collection)
+    const parent = nested ? nested[1]! : job.collection
+    const resource = moyskladCollection(parent)
+    const positionPath = nested ? moyskladPositionsPath(parent, nested[2]!) : null
+    if (!resource || resource.group === 'report' || (nested && !positionPath))
+      throw new Error('Unsupported auto-archive collection or document positions')
     const repo = await runtime.store.forWorkspace(job.workspaceId)
     const connection = await repo.getConnection(job.connectionId)
     if (!connection || connection.providerKey !== 'rest-api' ||
@@ -47,7 +50,7 @@ export function providerArchivePage(
       staticHeaders: { Accept: 'application/json;charset=utf-8' },
       resources: [{
         key: 'archive', entityType: 'product_or_service',
-        path: resource.path,
+        path: positionPath ?? resource.path,
         query: { order: 'id,asc' },
         responseRoot: 'rows', idPath: 'id',
         pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
@@ -58,7 +61,9 @@ export function providerArchivePage(
     const secrets = await runtime.vault.get(repo, {
       workspaceId: job.workspaceId, connectionId: job.connectionId,
     })
-    const reader = createRestClient({ config: parsed.value, policy })
+    const reader = createRestClient({ config: parsed.value, policy,
+      ...(transport ? { transport } : {}),
+    })
     const page = await reader.fetchPage(
       parsed.value.resources[0]!, secrets, { offset: job.nextOffset },
       undefined, at,

@@ -72,6 +72,36 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
     } finally { await pg.close() }
   })
 
+  it('atomically queues nested document positions and schedules them after consented parent pages', async () => {
+    const { pg, store } = await initialized()
+    const documentId = 'b18b7b90-4493-4e53-a721-c0e44b0b9e05'
+    const positionId = '51c380cf-97ef-469f-b650-b441ea7c4186'
+    try {
+      await store.grant({ ...identity, approvedBy: 'owner_1', approvedAt: at,
+        expiresAt: '2026-12-01T10:00:00.000Z', collections: ['customerorder'] })
+      expect(await store.commitPage({
+        ...identity, collection: 'customerorder', expectedOffset: 0, nextOffset: null,
+        reportedTotal: 1, checkedAt: at,
+        rows: [{ id: documentId, value: { id: documentId, name: 'Private order' } }],
+      })).toBe(true)
+      const nestedKey = 'positions:customerorder:' + documentId
+      const pending = await store.pendingPageWindow(at, 4)
+      expect(pending.pages).toMatchObject([{
+        ...identity, collection: nestedKey, nextOffset: 0,
+      }])
+      expect(await store.isAuthorized({ ...identity, collection: nestedKey, at })).toBe(true)
+      expect(await store.commitPage({
+        ...identity, collection: nestedKey, expectedOffset: 0, nextOffset: null,
+        reportedTotal: 1, checkedAt: at,
+        rows: [{ id: positionId, value: { id: positionId, quantity: 4, price: 1200 } }],
+      })).toBe(true)
+      expect((await store.coverage({ ...identity, collection: nestedKey })).storedCount).toBe(1)
+      expect((await store.pendingPageWindow(at, 4)).pages).toEqual([])
+      await store.revoke({ ...identity, at: '2026-11-06T11:00:00.000Z' })
+      expect((await store.coverage({ ...identity, collection: nestedKey })).storedCount).toBe(0)
+    } finally { await pg.close() }
+  })
+
   it('rejects unauthorized collections, changed source totals and revoked permission', async () => {
     const { pg, store } = await initialized()
     try {

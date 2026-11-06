@@ -84,3 +84,22 @@ an unexpected scope or conflicting direct/alias values is `unknown`, not a claim
 of access. Non-mapped resource types are also `unknown` until an actual GET.
 All these statuses remain **hints**, never permission to read PII outside owner scope,
 never proof of a complete import, and never consent to external CRM writes.
+
+## Automatic nested positions after owner-scoped document backfill (Core-only)
+
+For supported document types and valid provider UUIDs, the encrypted archive's
+transactional `commitPage` creates `positions:<document-type>:<document-uuid>`
+pending checkpoints **atomically** with the parent document. Once a consent's
+primary collections reach unverified page exhaustion, the bounded worker
+automatically schedules and fetches the pending position pages through a
+fixed GET-only allowlist. The nested scope inherits the parent owner's current
+consent, TTL, post-GET recheck and encrypted storage. Revocation purges nested
+records and cursors together. Unknown/unsupported document IDs are never
+requested. Full coverage remains `complete:false` until independent source
+snapshot reconciliation and live token acceptance; no external CRM writes.
+
+Stock-report auto backfill is intentionally skipped until a dedicated, validated
+row-identity adapter exists: report rows are **not guaranteed** to have the
+entity UUID id needed for durable cursors. It remains `not_started`/`complete:false`
+and does not prevent supported business/document collections or their nested
+positions from progressing. This is a visible completeness gap in Core #368.

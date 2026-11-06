@@ -7,6 +7,38 @@ const at = '2026-11-06T11:00:00.000Z'
 const until = '2026-11-13T11:00:00.000Z'
 
 describe('MoySklad fair encrypted-archive scheduling (0077)', () => {
+  it('does not claim stock-report imports without a stable report-row adapter', async () => {
+    const pg = await createPgliteDb()
+    try {
+      const store = new DrizzleMoyskladReadStore(
+        pg.db, new MoyskladReadCipher(Buffer.alloc(32, 42).toString('base64')),
+      )
+      await pg.db.insert(schema.workspaces).values({
+        id: 'stock_w', name: 'Fixture', baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow', locale: 'ru',
+      })
+      await pg.db.insert(schema.connections).values({
+        id: 'stock_c', workspaceId: 'stock_w', kind: 'business', position: 0,
+        providerKey: 'rest-api', providerVersion: '1.0.0',
+        displayName: 'Fixture', accountDescriptor: 'fixture',
+        category: 'accounting', capabilities: {}, status: 'healthy',
+        config: { template: 'moysklad' },
+      })
+      await store.grant({
+        workspaceId: 'stock_w', connectionId: 'stock_c',
+        approvedBy: 'owner', approvedAt: at, expiresAt: until,
+        collections: ['stock'],
+      })
+      expect((await store.pendingPageWindow(at, 4)).pages).toEqual([])
+      expect(await store.listPendingPages(at, 4)).toEqual([])
+      expect(await store.coverage({
+        workspaceId: 'stock_w', connectionId: 'stock_c', collection: 'stock',
+      })).toMatchObject({
+        state: 'not_started', storedCount: 0, complete: false,
+      })
+    } finally { await pg.close() }
+  })
+
   it('covers grants beyond the first 16 without duplicate or skipped workspace cursors', async () => {
     const pg = await createPgliteDb()
     const store = new DrizzleMoyskladReadStore(
