@@ -42,3 +42,7 @@ Related work: Core #348 (write-actions), #368 (full MoySklad reads); Website #33
 ## 06.11 — Durable one-time approval ledger implementation (Core #371)
 
 `packages/db` now contains migration 0076 and `DrizzleExternalWriteApprovalStore` with tenant+actor-scoped immutable prepare, later authenticated confirm, exact payload hash/provider version comparison, PostgreSQL CAS claim-once, revoke and terminal/unknown outcomes; synthetic Postgres tests included. The store has **no public prepare/confirm/execute endpoints** and **no outbound CRM executor**. Only trusted future API adapters may prepare proposals after a verified read-only provider preview. Never expose arbitrary prepare or consent by natural-language text. Approval alone never sends data to CRM. This is infrastructure, **not** fulfillment of Core #348 or Website #338. Migration and tests are not live accepted. Release remains blocked.
+
+### Pending preview wording
+
+Ask AERA's `confirmation_required` kind is **not** evidence that a server proposal is prepared. Until a trusted Core provider adapter can resolve exact before/after values, the message MUST state that nothing is prepared and cannot yet be approved. Never start a conversational response with "Do you confirm?" or "Подтверждаете?" for a nonexistent proposal. The eventual separate confirmation UX may appear only after an immutable, actor/tenant-bound server proposal has actually been prepared and presented. Read-only chatbot replies cannot claim any CRM changes.

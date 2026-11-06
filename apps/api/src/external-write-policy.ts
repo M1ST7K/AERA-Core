@@ -116,8 +116,8 @@ export function externalWriteConfirmationMessage(locale: 'ru' | 'en', unbound = 
   if (locale === 'en')
     return unbound
       ? 'There is no prepared external-system change to approve. Tell me which CRM, record and fields you want to change. No data was changed.'
-      : 'Do you confirm the proposed CRM change? Before any write, AERA must show the exact system, record, before/after values and impact, then request a separate authenticated confirmation for that specific action. Your request alone is not approval. Nothing was changed.'
+      : 'No external CRM change has been prepared, so there is nothing to approve yet. Please specify the CRM, record, action and fields to change. AERA must first verify rights and display the exact before/after preview, then request your separate authenticated approval for that one action. Your initial request or a later unbound yes is never authorization. Nothing was changed.'
   return unbound
     ? 'Нет подготовленного действия для подтверждения. Уточните CRM, запись и поля, которые нужно изменить. Данные не изменены.'
-    : 'Подтверждаете изменение во внешней CRM? Перед записью AERA должна показать конкретную систему, запись, значения до/после и последствия, затем запросить отдельное подтверждение именно этого действия. Сам запрос не является подтверждением. Сейчас данные не изменены.'
+    : 'Изменение во внешней CRM пока не подготовлено — подтверждать ещё нечего. Уточните систему, запись, действие и поля. Сначала AERA проверит права и покажет точные значения до/после и последствия, затем отдельно попросит вас подтвердить именно эту операцию. Первоначальный запрос или просто «да» не являются разрешением. Данные не изменены.'
 }
