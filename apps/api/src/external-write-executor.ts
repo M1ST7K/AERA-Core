@@ -49,7 +49,8 @@ export type TrustedExternalWriteAdapter = {
 
 const methodForOperation: Record<TrustedExternalWrite['operation'], string[]> = {
   create: ['POST'],
-  update: ['PATCH', 'PUT'],
+  // RPC-style CRM APIs (Bitrix24 `crm.deal.update`) update with POST; the method is hashed.
+  update: ['PATCH', 'PUT', 'POST'],
   delete: ['DELETE'],
   send: ['POST'],
   transition: ['PATCH', 'POST'],

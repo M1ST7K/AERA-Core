@@ -19,7 +19,7 @@ export type AmoRequest = {
    * GET by default. POST (JSON body) is used for the OAuth token endpoint and, on an explicit
    * user action, the Amma agents API; DELETE only for removing an agent AERA created.
    */
-  method?: 'POST' | 'DELETE'
+  method?: 'POST' | 'PATCH' | 'DELETE'
   body?: string
 }
 export type AmoResponse = {
@@ -73,6 +73,12 @@ export const fetchTransport: AmoTransport = async (request) => {
 
 export type AmoClient = {
   get(path: string, query?: Record<string, string>): Promise<AmoResponse>
+  /**
+   * One provider mutation (ADR-023): sent once, never retried after a provider answer, because a
+   * 5xx or timeout may already have applied it. Only a 401 is retried after a token refresh: amoCRM
+   * rejects an unauthenticated request before acting on it. Any status is returned to the caller.
+   */
+  write(method: 'POST' | 'PATCH', path: string, body: unknown): Promise<AmoResponse>
 }
 
 /** OAuth mode: the token set is refreshed through the vault when it expires or is rejected. */
@@ -138,6 +144,13 @@ export function createAmoClient(options: {
       url: `${base}/api/v4/${path}${search ? `?${search}` : ''}`,
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/hal+json' },
     })
+  const mutate = (method: 'POST' | 'PATCH', path: string, body: string, token: string) =>
+    options.transport({
+      url: `${base}/api/v4/${path}`,
+      method,
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/hal+json' },
+      body,
+    })
 
   return {
     async get(path, query = {}) {
@@ -159,6 +172,24 @@ export function createAmoClient(options: {
       const response = await send(path, search, options.token!)
       if (response.status === 200 || response.status === 204) return response
       throw statusError(response, state.kind)
+    },
+    async write(method, path, payload) {
+      if (!/^[a-z_]+(?:\/\d{1,20})?$/.test(path))
+        throw new ConnectorError('VALIDATION_FAILED', 'amoCRM write path is not allowlisted')
+      const body = JSON.stringify(payload)
+      if (tokens) {
+        const token = await oauthToken(tokens)
+        const response = await mutate(method, path, body, token)
+        if (response.status === 401 && oauth && tokens)
+          return mutate(method, path, body, await oauthToken(tokens, token))
+        return response
+      }
+      const state = inspectToken(options.token, options.now())
+      if (state.kind === 'missing')
+        throw new ConnectorError('AUTH_INVALID', 'amoCRM access token is missing')
+      if (state.kind === 'expired')
+        throw new ConnectorError('AUTH_EXPIRED', 'amoCRM access token has expired')
+      return mutate(method, path, body, options.token!)
     },
   }
 }
