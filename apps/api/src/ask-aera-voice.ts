@@ -143,7 +143,7 @@ export function registerAskAeraVoiceRoutes(
     await actor.repo.appendAudit({
       id: randomUUID(),
       actorId: actor.userId,
-      action: 'ask_aera_voice_stt_requested' as never,
+      action: 'ask_aera_voice_stt_requested',
       targetType: 'workspace',
       targetId: actor.workspaceId,
       at: now().toISOString(),
@@ -160,7 +160,7 @@ export function registerAskAeraVoiceRoutes(
     await actor.repo.appendAudit({
       id: randomUUID(),
       actorId: actor.userId,
-      action: 'ask_aera_voice_stt_completed' as never,
+      action: 'ask_aera_voice_stt_completed',
       targetType: 'workspace',
       targetId: actor.workspaceId,
       at: now().toISOString(),
