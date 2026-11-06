@@ -39,6 +39,8 @@ prepare_runtime_env() {
   local oauth_prefixes=(AMOCRM KOMMO BITRIX24 YANDEX_DIRECT YANDEX_METRICA VK_ADS GOOGLE_ADS HUBSPOT PIPEDRIVE ZENDESK_SELL KEAP ECWID META_ADS)
   local woocommerce_keys=(WOOCOMMERCE_CALLBACK_URL WOOCOMMERCE_RETURN_URL)
   local mcp_oauth_keys=(AERA_MCP_OAUTH_ISSUER AERA_MCP_OAUTH_CONSENT_URL)
+  # Owner-approved feature flags (CRM actions #348, MoySklad archive #368). Off unless set to true.
+  local flag_keys=(AERA_CRM_WRITES_ENABLED AERA_MOYSKLAD_ARCHIVE_ENABLED AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED)
   local ai_spend_keys=(AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_STT_PER_MINUTE_KOPECKS AERA_OPERATOR_USER_IDS)
   local oauth_keys=() oauth_names=() prefix suffix present woocommerce_count=0 mcp_oauth_count=0
   local key count cloudru_count model_count payment_count=0 max_count=0 ai_spend_count=0
@@ -74,6 +76,15 @@ prepare_runtime_env() {
 
   RUNTIME_SHARED_ENV_FILE="$(mktemp /tmp/aera-runtime-shared.XXXXXX.env)"; chmod 600 "$RUNTIME_SHARED_ENV_FILE"
   for key in "${shared_keys[@]}" "${oauth_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_SHARED_ENV_FILE"; done
+  local flags_on=()
+  for key in "${flag_keys[@]}"; do
+    count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"
+    [[ "$count" == "0" ]] && continue
+    grep -qE "^${key}=(true|false)$" "$RUNTIME_ENV_FILE" || fail "$key must be true or false"
+    grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_SHARED_ENV_FILE"
+    grep -q "^${key}=true$" "$RUNTIME_ENV_FILE" && flags_on+=("$key")
+  done
+  printf 'deploy: feature flags on: %s\n' "${flags_on[*]:-none}"
   if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$mcp_oauth_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 ]]; then
     RUNTIME_API_ENV_FILE="$(mktemp /tmp/aera-runtime-api.XXXXXX.env)"; chmod 600 "$RUNTIME_API_ENV_FILE"
     if [[ "$cloudru_count" == "1" ]]; then for key in "${api_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done; fi
