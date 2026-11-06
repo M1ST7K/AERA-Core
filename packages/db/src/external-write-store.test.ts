@@ -133,6 +133,20 @@ describe('0076 external CRM approval ledger (Postgres CAS)', () => {
         confirmedAt, exactPayloadHash: p.exactPayloadHash,
         sessionActive: true, workspaceActive: true, canWriteWorkspace: true,
       })).toBe(true)
+      // Confirmation binds to the original provider even if the source is
+      // reassigned to another template while the customer is considering it.
+      await pg.db.update(s.connections).set({ config: { template: 'moysklad' } })
+        .where(eq(s.connections.id, 'conn_a'))
+      const approvedClaim = {
+        ...p, proposalId: p.id, now: claimedAt,
+        canWriteWorkspace: true, providerHasWritePermission: true,
+        providerVersionMatches: true, sessionActive: true, workspaceActive: true,
+      }
+      expect(await store.claim(approvedClaim)).toBe(false)
+      await pg.db.update(s.connections).set({
+        config: { template: 'bitrix24' }, status: 'error',
+      }).where(eq(s.connections.id, 'conn_a'))
+      expect(await store.claim(approvedClaim)).toBe(false)
       await pg.db.update(s.connections).set({ status: 'disconnected' })
         .where(eq(s.connections.id, 'conn_a'))
       expect(await store.claim({
