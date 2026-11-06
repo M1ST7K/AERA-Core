@@ -165,10 +165,13 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
         Number.isInteger(meta['size']) && meta['size'] >= 0
           ? meta['size'] : null
       const rows = page.records.map((value) => {
-        if (!value || typeof value !== 'object' || Array.isArray(value) ||
-            typeof value['id'] !== 'string' || value['id'].length === 0)
+        if (!value || typeof value !== 'object' || Array.isArray(value))
           throw new HttpError(502, 'PROVIDER_SCHEMA_CHANGED', 'errors.providerUnavailable')
-        return { id: value['id'], value }
+        const record = value as Record<string, unknown>
+        const id = record['id']
+        if (typeof id !== 'string' || id.length === 0 || id.length > 256)
+          throw new HttpError(502, 'PROVIDER_SCHEMA_CHANGED', 'errors.providerUnavailable')
+        return { id, value: record }
       })
       const committed = await deps.store.commitPage({
         ...identity, expectedOffset: before.nextOffset,

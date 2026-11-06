@@ -259,7 +259,10 @@ export class DrizzleMoyskladReadStore {
     const expired = await this.db.select({
       workspaceId: moyskladReadConsents.workspaceId,
       connectionId: moyskladReadConsents.connectionId,
-    }).from(moyskladReadConsents).where(lte(moyskladReadConsents.expiresAt, at))
+    }).from(moyskladReadConsents).where(and(
+      eq(moyskladReadConsents.enabled, true),
+      lte(moyskladReadConsents.expiresAt, at),
+    ))
     for (const item of expired) await this.revoke({ ...item, at })
     return expired.length
   }
