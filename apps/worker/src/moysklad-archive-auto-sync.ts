@@ -9,6 +9,8 @@ export type PendingArchivePage = {
   connectionId: string
   collection: string
   nextOffset: number
+  /** Current owner consent's immutable issuance instant. */
+  approvedAt: string
 }
 export type ArchivePageAuthority = {
   listPendingPages(at: string, max: number): Promise<PendingArchivePage[]>
@@ -82,6 +84,7 @@ export function providerArchivePage(
       collection: job.collection, expectedOffset: job.nextOffset,
       nextOffset: typeof page.next?.offset === 'number' ? page.next.offset : null,
       reportedTotal,
+      consentApprovedAt: job.approvedAt,
       checkedAt: at.toISOString(),
       committedAt: new Date().toISOString(),
       rows: records,

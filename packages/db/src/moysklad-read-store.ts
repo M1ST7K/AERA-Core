@@ -59,6 +59,8 @@ export type MoyskladReadPage = MoyskladReadIdentity & {
   checkedAt: string
   /** Timestamp AFTER provider GET; expiry must be evaluated at actual commit time. */
   committedAt?: string
+  /** Pins the owner grant across a slow HTTP read and concurrent re-consent. */
+  consentApprovedAt?: string
   rows: Array<{ id: string; value: Record<string, unknown> }>
 }
 
@@ -99,6 +101,8 @@ function validPage(page: MoyskladReadPage): boolean {
       Number.isFinite(Date.parse(page.committedAt)) &&
       Date.parse(page.committedAt) >= Date.parse(page.checkedAt)
     )) &&
+    (page.consentApprovedAt === undefined ||
+      Number.isFinite(Date.parse(page.consentApprovedAt))) &&
     page.rows.every((row) => row.id.length > 0 && row.id.length <= 256 &&
       row.value && typeof row.value === 'object' && !Array.isArray(row.value) &&
       row.value['id'] === row.id) &&
@@ -184,6 +188,8 @@ export class DrizzleMoyskladReadStore {
           eq(moyskladReadConsents.connectionId, page.connectionId),
         )).for('update').limit(1)
       if (!consent || !consent.enabled || consent.revokedAt !== null ||
+          (page.consentApprovedAt !== undefined &&
+            Date.parse(consent.approvedAt) !== Date.parse(page.consentApprovedAt)) ||
           new Date(consent.expiresAt).getTime() <= Date.parse(page.committedAt ?? page.checkedAt) ||
           !consent.collections.includes(moyskladArchiveConsentCollection(page.collection) ?? '')) return false
       const [connection] = await tx.select().from(connections).where(and(
@@ -245,7 +251,7 @@ export class DrizzleMoyskladReadStore {
    * A worker must still recheck consent, workspace freeze and source before network access.
    */
   async listPendingPages(at: string, max = 4): Promise<Array<
-    MoyskladReadIdentity & { collection: string; nextOffset: number }
+    MoyskladReadIdentity & { collection: string; nextOffset: number; approvedAt: string }
   >> {
     if (!Number.isFinite(Date.parse(at)) || !Number.isInteger(max) || max < 1 || max > 8)
       throw new Error('Invalid MoySklad archive pending-page query')
@@ -256,7 +262,9 @@ export class DrizzleMoyskladReadStore {
       ))
       .orderBy(asc(moyskladReadConsents.approvedAt))
       .limit(128)
-    const pending: Array<MoyskladReadIdentity & { collection: string; nextOffset: number }> = []
+    const pending: Array<MoyskladReadIdentity & {
+      collection: string; nextOffset: number; approvedAt: string
+    }> = []
     for (const consent of allowed) {
       const progress = await this.db.select({
         collection: moyskladReadProgress.collection,
@@ -277,6 +285,7 @@ export class DrizzleMoyskladReadStore {
         pending.push({
           workspaceId: consent.workspaceId, connectionId: consent.connectionId,
           collection, nextOffset: checkpoint?.nextOffset ?? 0,
+          approvedAt: new Date(consent.approvedAt).toISOString(),
         })
       }
     }

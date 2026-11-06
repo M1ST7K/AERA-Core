@@ -11,10 +11,12 @@ const at = new Date('2026-11-06T10:00:00.000Z')
 const pending: PendingArchivePage = {
   workspaceId: 'ws_a', connectionId: 'conn_a',
   collection: 'product', nextOffset: 0,
+  approvedAt: '2026-11-06T09:00:00.000Z',
 }
 const page = {
   ...pending, expectedOffset: pending.nextOffset, nextOffset: null,
   reportedTotal: 1, checkedAt: at.toISOString(),
+  consentApprovedAt: pending.approvedAt,
   rows: [{ id: 'p1', value: { id: 'p1', name: 'private sample' } }],
 }
 
