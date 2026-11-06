@@ -5,7 +5,7 @@ import type { WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { Hono } from 'hono'
 import { describe, expect, it, vi } from 'vitest'
-import type { Env } from './http'
+import { HttpError, type Env } from './http'
 import { MOYSKLAD_READ_COLLECTIONS, moyskladCollection, moyskladPositionsPath } from './moysklad-read'
 import { registerSourceRoutes } from './sources'
 
@@ -58,6 +58,11 @@ function setup(
   }
   const repo = { workspaceId: 'ws_a', getConnection: async () => connection } as WorkspaceRepository
   const app = new Hono<Env>()
+  app.onError((error, context) =>
+    error instanceof HttpError
+      ? context.json({ error: error.code }, error.status)
+      : context.json({ error: 'INTERNAL' }, 500),
+  )
   registerSourceRoutes(app, {
     runtime: { vault: { get: vaultGet } } as unknown as IntegrationRuntime,
     restEgress: { allowlist: ['api.moysklad.ru'] } as EgressPolicy,
