@@ -61,7 +61,8 @@ function canonicalJson(value: unknown, depth = 0): string {
   if (typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value)
   if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value)
   if (Array.isArray(value)) {
-    if (value.length > 1_000) throw new Error('External write array exceeds limit')
+    if (value.length > 1_000 || Object.keys(value).length !== value.length)
+      throw new Error('External write array is sparse, extended or oversized')
     return '[' + value.map((v) => canonicalJson(v, depth + 1)).join(',') + ']'
   }
   if (typeof value === 'object' && value !== null &&
@@ -109,6 +110,33 @@ export function exactExternalWriteHash(write: TrustedExternalWrite): string {
   return createHash('sha256').update(json).digest('hex')
 }
 
+function sealTrustedWrite(write: TrustedExternalWrite): TrustedExternalWrite {
+  // Deep-copy into the closed request schema and freeze it. Trusted authorization
+  // hooks cannot change a separately confirmed provider wire after its hash check.
+  const sealed: TrustedExternalWrite = {
+    workspaceId: write.workspaceId, actorId: write.actorId,
+    connectionId: write.connectionId, providerKey: write.providerKey,
+    operation: write.operation, targetId: write.targetId,
+    expectedVersion: write.expectedVersion,
+    request: {
+      method: write.request.method, path: write.request.path,
+      ...(write.request.query === undefined ? {} : {
+        query: JSON.parse(canonicalJson(write.request.query)) as Record<string, string>,
+      }),
+      ...(write.request.body === undefined ? {} : {
+        body: JSON.parse(canonicalJson(write.request.body)) as unknown,
+      }),
+    },
+  }
+  const freeze = (value: unknown): void => {
+    if (!value || typeof value !== 'object') return
+    Object.freeze(value)
+    for (const child of Object.values(value)) freeze(child)
+  }
+  freeze(sealed)
+  return sealed
+}
+
 export type ExternalWriteOutcome =
   { status: 'blocked' | 'succeeded' | 'failed' | 'unknown' }
 
@@ -128,10 +156,13 @@ export async function executeApprovedExternalWriteOnce(input: {
   adapter: TrustedExternalWriteAdapter
   now: () => Date
 }): Promise<ExternalWriteOutcome> {
-  const { store, proposalId, write, adapter } = input
+  const { store, proposalId, adapter } = input
+  let write: TrustedExternalWrite
   let digest: string
-  try { digest = exactExternalWriteHash(write) }
-  catch { return { status: 'blocked' } }
+  try {
+    write = sealTrustedWrite(input.write)
+    digest = exactExternalWriteHash(write)
+  } catch { return { status: 'blocked' } }
   const proposal = await store.get(write.workspaceId, proposalId, write.actorId)
   if (!proposal || proposal.status !== 'approved' ||
       proposal.connectionId !== write.connectionId ||
