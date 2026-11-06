@@ -23,3 +23,10 @@ Status: Core-only implementation draft, 2026-11-06. Canonical scope: [Core TZ #3
 - Document line item paging, extra fields, VAT/discounts, cost/stock/reserve, relations, write-protected changes, rate-limit backoff and all unsupported API categories.
 - Reconcile financial metrics (no double count of `retaildemand` + `cashin` or other document duplicates) before enabling new categories in canonical analytics.
 - No production deployment without **closed Core TZ #368** and independent release/rollback acceptance. No Website/Desktop/Mobile changes in Core PR.
+
+## Live metadata-only coverage probe (Core-only; not deployed)
+
+- `GET /v1/workspaces/:workspaceId/connections/:connectionId/moysklad/coverage/:collection` performs a **single GET with limit=1** using the existing vault token, requiring `integrations.manage`. It never exposes the fetched customer record in its response.
+- `state=available|empty|available_unverified|permission_denied|unsupported_or_invalid` describes one read attempt, NOT historical completeness. `reportedTotal` is the provider-advertised count if supplied; `storedCount:null`, `coveragePercent:null` and `complete:false` are intentional until a durable per-resource store/reconciliation exists. 429 remains HTTP 429; network/5xx are errors, never zeros.
+- The allowlist now includes retail drawers/store, invoice-factures, commissions, internal orders, advance payments and processing orders. Payroll, employees, personal tasks and attachments are excluded until separate workspace privacy authorization.
+- This does **not** upgrade existing five-resource connections, import history or execute CRM writes; Core #368 and exact-SHA/livedata acceptance remain open.

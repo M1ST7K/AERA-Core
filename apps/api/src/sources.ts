@@ -570,7 +570,11 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   // Owner-only, on-demand provider evidence, separate from minimized canonical analytics.
   // Existing stored MoySklad connections can read these fixed collections with their vault
   // token; no existing source configuration, sync cursor or revenue mapping is mutated.
-  const moyskladRead = async (c: Context<Env>, positions = false) => {
+  const moyskladRead = async (
+    c: Context<Env>,
+    positions = false,
+    coverageOnly = false,
+  ) => {
     const { repo } = await access(c, 'integrations.manage')
     if (!probeLimiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
@@ -589,7 +593,10 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       ? moyskladPositionsPath(collection.key, c.req.param('documentId'))
       : collection.path
     if (!path) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
-    const { limit, offset } = parsePageWindow(c.req.query('limit'), c.req.query('offset'))
+    // One-row provider probe: no customer data returned and no implied import.
+    const { limit, offset } = coverageOnly
+      ? { limit: 1, offset: 0 }
+      : parsePageWindow(c.req.query('limit'), c.req.query('offset'))
     const parsed = parseRestConfig({
       baseUrl: stored.baseUrl,
       auth: { kind: 'bearer' },
@@ -631,6 +638,23 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         'size' in body.meta && typeof body.meta.size === 'number'
           ? body.meta.size
           : null
+      if (coverageOnly) {
+        c.header('Cache-Control', 'no-store, private')
+        return c.json({
+          collection: collection.key,
+          state: reportedSize === 0 && page.records.length === 0
+            ? 'empty'
+            : reportedSize === null ? 'available_unverified' : 'available',
+          checkedAt: now().toISOString(),
+          reportedTotal: reportedSize,
+          // Null is not zero; this endpoint does not measure the durable read store.
+          storedCount: null,
+          coveragePercent: null,
+          complete: false,
+          source: 'live_provider_probe',
+          importedIntoCanonicalAnalytics: false,
+        })
+      }
       c.header('Cache-Control', 'no-store, private')
       return c.json({
         state: 'read',
@@ -648,6 +672,16 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     } catch (error) {
       if (isConnectorError(error) && error.code === 'AUTH_SCOPE_MISSING') {
         c.header('Cache-Control', 'no-store, private')
+        if (coverageOnly)
+          return c.json({
+            collection: collection.key,
+            state: 'permission_denied',
+            checkedAt: now().toISOString(),
+            reportedTotal: null,
+            storedCount: null,
+            coveragePercent: null,
+            complete: false,
+          })
         return c.json({
           state: 'permission_denied',
           collection: collection.key,
@@ -661,6 +695,18 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       }
       if (isConnectorError(error) && error.code === 'RATE_LIMITED')
         throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+      if (coverageOnly && isConnectorError(error) && error.code === 'VALIDATION_FAILED') {
+        c.header('Cache-Control', 'no-store, private')
+        return c.json({
+          collection: collection.key,
+          state: 'unsupported_or_invalid',
+          checkedAt: now().toISOString(),
+          reportedTotal: null,
+          storedCount: null,
+          coveragePercent: null,
+          complete: false,
+        })
+      }
       throw new HttpError(502, 'PROVIDER_UNAVAILABLE', 'errors.providerUnavailable')
     }
   }
@@ -681,6 +727,11 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       importedIntoCanonicalAnalytics: false,
     })
   })
+
+  app.get(
+    '/workspaces/:workspaceId/connections/:connectionId/moysklad/coverage/:collection',
+    (c) => moyskladRead(c, false, true),
+  )
 
   app.get(
     '/workspaces/:workspaceId/connections/:connectionId/moysklad/read/:collection/:documentId/positions',
