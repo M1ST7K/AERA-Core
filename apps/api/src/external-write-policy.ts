@@ -99,7 +99,7 @@ const CHANGE_VERB =
 const WRITE_OBJECT =
   /(?:crm|битрикс|amo.?crm|мой.?склад|moysklad|hubspot|salesforce|zoho|pipedrive|сделк|задач|контакт|лид|контрагент|заказ|счет|счёт|платеж|платёж|карточк|ответственн|статус|запис|клиент|company|deal|lead|task|contact|order|invoice|record|customer)/iu
 const INFORMATIONAL_OPENING =
-  /^\s*(?:как|почему|зачем|что|какие|расскажи|объясни|how|why|what|explain)\b/iu
+  /^\s*(?:как|почему|зачем|что|какие|расскажи|объясни|how|why|what|explain)(?=$|[\s.,?!])/iu
 
 export function isExternalWriteRequest(message: string): boolean {
   if (message.length > 500 || INFORMATIONAL_OPENING.test(message)) return false
