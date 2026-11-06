@@ -412,22 +412,30 @@ export class DrizzleMoyskladReadStore {
       // line-item backlog without decrypting parent record payloads. The key is
       // created by commitPage from an actual, validated provider document UUID.
       if (!scheduled) {
-        const nested = await this.db.select({
-          collection: moyskladReadProgress.collection,
-          nextOffset: moyskladReadProgress.nextOffset,
-        }).from(moyskladReadProgress).where(and(
-          eq(moyskladReadProgress.workspaceId, grant.workspaceId),
-          eq(moyskladReadProgress.connectionId, grant.connectionId),
-          like(moyskladReadProgress.collection, 'positions:%'),
-          inArray(moyskladReadProgress.state, ['not_started', 'partial']),
-        )).orderBy(asc(moyskladReadProgress.collection)).limit(16)
-        const eligible = nested.find((p) =>
-          grant.collections.includes(moyskladArchiveConsentCollection(p.collection) ?? ''))
-        if (eligible) pages.push({
-          workspaceId: grant.workspaceId, connectionId: grant.connectionId,
-          collection: eligible.collection, nextOffset: eligible.nextOffset,
-          approvedAt: new Date(grant.approvedAt).toISOString(),
-        })
+        // Filter by CURRENT consent before LIMIT, otherwise more than 16 old
+        // or malformed checkpoints can hide legitimate nested work forever.
+        // Only fixed document-type names are interpolated into SQL LIKE.
+        const documentTypes = grant.collections.filter((name) =>
+          POSITION_DOCUMENT_COLLECTIONS.has(name))
+        if (documentTypes.length) {
+          const nested = await this.db.select({
+            collection: moyskladReadProgress.collection,
+            nextOffset: moyskladReadProgress.nextOffset,
+          }).from(moyskladReadProgress).where(and(
+            eq(moyskladReadProgress.workspaceId, grant.workspaceId),
+            eq(moyskladReadProgress.connectionId, grant.connectionId),
+            or(...documentTypes.map((name) =>
+              like(moyskladReadProgress.collection, `positions:${name}:%`))),
+            inArray(moyskladReadProgress.state, ['not_started', 'partial']),
+          )).orderBy(asc(moyskladReadProgress.collection)).limit(16)
+          const eligible = nested.find((p) =>
+            grant.collections.includes(moyskladArchiveConsentCollection(p.collection) ?? ''))
+          if (eligible) pages.push({
+            workspaceId: grant.workspaceId, connectionId: grant.connectionId,
+            collection: eligible.collection, nextOffset: eligible.nextOffset,
+            approvedAt: new Date(grant.approvedAt).toISOString(),
+          })
+        }
       }
       if (pages.length === max) break
     }
