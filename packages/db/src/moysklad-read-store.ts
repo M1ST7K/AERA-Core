@@ -350,9 +350,9 @@ export class DrizzleMoyskladReadStore {
     const pages: Array<MoyskladReadIdentity & {
       collection: string; nextOffset: number; approvedAt: string
     }> = []
-    const shift = consents.length ? rotation % consents.length : 0
-    const selectedGrants = consents.slice(shift).concat(consents.slice(0, shift))
-    for (const grant of selectedGrants) {
+    // Process tenant grants in keyset order. Rotate categories within each grant, not
+    // tenants: the resume cursor must be monotone and equal the last processed tenant.
+    for (const grant of consents) {
       const progress = await this.db.select({
         collection: moyskladReadProgress.collection,
         nextOffset: moyskladReadProgress.nextOffset,
