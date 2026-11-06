@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest'
+import { createPgliteDb } from './index'
+import * as schema from './schema'
+import { DrizzleMoyskladReadStore, MoyskladReadCipher } from './moysklad-read-store'
+
+const at = '2026-11-06T11:00:00.000Z'
+const until = '2026-11-13T11:00:00.000Z'
+
+describe('MoySklad fair encrypted-archive scheduling (0077)', () => {
+  it('covers grants beyond the first 16 without duplicate or skipped workspace cursors', async () => {
+    const pg = await createPgliteDb()
+    const store = new DrizzleMoyskladReadStore(
+      pg.db, new MoyskladReadCipher(Buffer.alloc(32, 41).toString('base64')),
+    )
+    try {
+      for (let i = 0; i < 20; i++) {
+        const workspaceId = 'ws_' + String(i).padStart(3, '0')
+        const connectionId = 'conn_' + String(i).padStart(3, '0')
+        await pg.db.insert(schema.workspaces).values({
+          id: workspaceId, name: 'Fixture', baseCurrency: 'RUB',
+          timezone: 'Europe/Moscow', locale: 'ru',
+        })
+        await pg.db.insert(schema.connections).values({
+          id: connectionId, workspaceId, kind: 'business', position: 0,
+          providerKey: 'rest-api', providerVersion: '1.0.0',
+          displayName: 'Fixture', accountDescriptor: 'fixture',
+          category: 'accounting', capabilities: {}, status: 'healthy',
+          config: { template: 'moysklad' },
+        })
+        await store.grant({
+          workspaceId, connectionId, approvedBy: 'owner-fixture',
+          approvedAt: at, expiresAt: until,
+          collections: ['product', 'customerorder'],
+        })
+      }
+      const observed: string[] = []
+      let cursor: { workspaceId: string; connectionId: string } | undefined
+      for (let turn = 0; turn < 8; turn++) {
+        const batch = await store.pendingPageWindow(at, 4, cursor, turn)
+        observed.push(...batch.pages.map((row) => row.workspaceId))
+        if (!batch.nextAfter) break
+        cursor = batch.nextAfter
+      }
+      expect(observed).toHaveLength(20)
+      expect(new Set(observed).size).toBe(20)
+      expect(observed[0]).toBe('ws_000')
+      expect(observed.at(-1)).toBe('ws_019')
+      const rotated = await store.pendingPageWindow(at, 1, undefined, 1)
+      expect(rotated.pages[0]).toMatchObject({
+        workspaceId: 'ws_000', collection: 'customerorder',
+      })
+      const expired = await store.pendingPageWindow(until, 4)
+      expect(expired.pages).toEqual([])
+      await expect(store.pendingPageWindow('invalid', 4)).rejects.toThrow()
+    } finally {
+      await pg.close()
+    }
+  })
+})

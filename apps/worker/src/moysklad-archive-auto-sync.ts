@@ -1,4 +1,4 @@
-import type { MoyskladReadPage } from '@aera/db'
+import type { MoyskladReadIdentity, MoyskladReadPage } from '@aera/db'
 import { createRestClient, parseRestConfig, type EgressPolicy } from '@aera/connector-rest'
 import { moyskladCollection } from '@aera/connector-presets'
 import { isConnectorError } from '@aera/connector-sdk'
@@ -13,7 +13,7 @@ export type PendingArchivePage = {
   approvedAt: string
 }
 export type ArchivePageAuthority = {
-  listPendingPages(at: string, max: number): Promise<PendingArchivePage[]>
+  pendingPageWindow(at: string, max: number, after?: MoyskladReadIdentity, rotation?: number): Promise<{ pages: PendingArchivePage[]; nextAfter: MoyskladReadIdentity | null }>
   isAuthorized(arg: PendingArchivePage & { at: string }): Promise<boolean>
   commitPage(page: MoyskladReadPage): Promise<boolean>
 }
@@ -100,6 +100,8 @@ export function providerArchivePage(
 export class MoyskladArchiveAutoSync {
   private running = false
   private readonly retryAfter = new Map<string, number>()
+  private after: MoyskladReadIdentity | undefined
+  private rotation = 0
 
   constructor(
     private readonly store: ArchivePageAuthority,
@@ -114,10 +116,13 @@ export class MoyskladArchiveAutoSync {
     try {
       let committed = 0, rejected = 0, deferred = 0
       const current = this.now()
-      const jobs = await this.store.listPendingPages(current.toISOString(), 4)
-      for (const job of jobs) {
+      const selection = await this.store.pendingPageWindow(current.toISOString(), 4, this.after, this.rotation++)
+      this.after = selection.nextAfter ?? undefined
+      for (const job of selection.pages) {
         const source = job.workspaceId + ':' + job.connectionId
-        if (this.now().getTime() < (this.retryAfter.get(source) ?? 0)) {
+        const resource = source + ':' + job.collection
+        if (this.now().getTime() < (this.retryAfter.get(source) ?? 0) ||
+            this.now().getTime() < (this.retryAfter.get(resource) ?? 0)) {
           deferred += 1; continue
         }
         try {
@@ -139,7 +144,10 @@ export class MoyskladArchiveAutoSync {
               : err.code === 'RATE_LIMITED' ? Math.max(60_000, (err.retryAfterSeconds ?? 60) * 1_000)
               : 5 * 60_000
             : 30 * 60_000
-          this.retryAfter.set(source, this.now().getTime() + pause)
+          this.retryAfter.set(
+            isConnectorError(err) && err.code === 'RATE_LIMITED' ? source : resource,
+            this.now().getTime() + pause,
+          )
           deferred += 1
         }
       }

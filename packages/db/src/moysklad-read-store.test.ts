@@ -232,4 +232,42 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
     } finally { await pg.close() }
   })
 
+  it('fair keyset windows visit all tenant connections without skipping the middle eight', async () => {
+    const { pg, store } = await initialized()
+    try {
+      for (let i = 1; i <= 12; i++) {
+        const connectionId = 'conn_' + String(i).padStart(2, '0')
+        await pg.db.insert(s.connections).values({
+          id: connectionId, workspaceId: 'ws_a', kind: 'business',
+          position: i, providerKey: 'rest-api', providerVersion: '1',
+          displayName: 'Archive ' + i, accountDescriptor: 'tenant',
+          category: 'accounting', capabilities: {},
+          status: 'healthy', config: { template: 'moysklad' },
+        })
+        await store.grant({
+          workspaceId: 'ws_a', connectionId,
+          approvedBy: 'owner_a', approvedAt: at,
+          expiresAt: '2026-12-01T10:00:00.000Z',
+          collections: ['product'],
+        })
+      }
+      let after: { workspaceId: string; connectionId: string } | undefined
+      const seen: string[] = []
+      for (let batch = 0; batch < 4; batch++) {
+        const result = await store.pendingPageWindow(at, 4, after)
+        const keys = result.pages.map((p) => p.connectionId)
+        seen.push(...keys)
+        if (batch < 3) {
+          expect(keys).toHaveLength(4)
+          expect(result.nextAfter?.connectionId).toBe(keys.at(-1))
+        }
+        after = result.nextAfter ?? undefined
+        if (batch === 3) expect(result.pages).toEqual([])
+      }
+      expect(seen).toEqual(Array.from({ length: 12 }, (_, i) =>
+        'conn_' + String(i + 1).padStart(2, '0')))
+      await expect(store.pendingPageWindow('invalid', 4)).rejects.toThrow()
+    } finally { await pg.close() }
+  })
+
 })
