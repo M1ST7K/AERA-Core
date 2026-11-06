@@ -88,4 +88,32 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
       expect(await store.commitPage(page)).toBe(false)
     } finally { await pg.close() }
   })
+
+  it('purges old raw snapshots immediately upon new, narrower consent and denies expired reads', async () => {
+    const { pg, store } = await initialized()
+    try {
+      await store.grant({ ...identity, approvedBy: 'owner', approvedAt: at,
+        expiresAt: '2026-11-07T10:00:00.000Z', collections: ['product', 'counterparty'] })
+      expect(await store.isAuthorized({ ...identity, collection: 'product', at })).toBe(true)
+      expect(await store.commitPage({
+        ...identity, collection: 'product', expectedOffset: 0, nextOffset: null,
+        reportedTotal: 1, checkedAt: at,
+        rows: [{ id: 'p1', value: { id: 'p1', name: 'Sensitive retained?' } }],
+      })).toBe(true)
+      expect((await store.coverage({ ...identity, collection: 'product' })).storedCount).toBe(1)
+      await store.grant({ ...identity, approvedBy: 'owner', approvedAt: '2026-11-06T11:00:00.000Z',
+        expiresAt: '2026-11-07T11:00:00.000Z', collections: ['counterparty'] })
+      expect(await store.isAuthorized({
+        ...identity, collection: 'product', at: '2026-11-06T11:01:00.000Z',
+      })).toBe(false)
+      expect((await store.coverage({ ...identity, collection: 'product' })).storedCount).toBe(0)
+      expect(await store.isAuthorized({
+        ...identity, collection: 'counterparty', at: '2026-11-07T11:00:00.000Z',
+      })).toBe(false)
+      expect(await store.purgeExpired('2026-11-07T11:00:00.000Z')).toBe(1)
+      expect(await store.isAuthorized({
+        ...identity, collection: 'counterparty', at: '2026-11-07T11:00:01.000Z',
+      })).toBe(false)
+    } finally { await pg.close() }
+  })
 })
