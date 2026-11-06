@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteDb } from './index'
 import * as s from './schema'
@@ -22,7 +23,7 @@ async function initialized() {
   await pg.db.insert(s.connections).values({
     id: 'conn_a', workspaceId: 'ws_a', kind: 'business', position: 0,
     providerKey: 'rest-api', providerVersion: '1', displayName: 'Test CRM',
-    accountDescriptor: 'test', category: 'crm', capabilities: {}, status: 'healthy',
+    accountDescriptor: 'test', category: 'crm', capabilities: {}, config: { template: 'bitrix24' }, status: 'healthy',
   })
   return { pg, store: new DrizzleExternalWriteApprovalStore(pg.db as never) }
 }
@@ -52,33 +53,45 @@ describe('0076 external CRM approval ledger (Postgres CAS)', () => {
         now: claimedAt,
         canWriteWorkspace: true,
         providerHasWritePermission: true,
+        providerVersionMatches: true, sessionActive: true, workspaceActive: true,
       }
       expect(await store.claim(claim)).toBe(false)
       expect(await store.confirm({
         workspaceId: p.workspaceId, proposalId: p.id, actorId: 'intruder',
         confirmedAt,
+        exactPayloadHash: p.exactPayloadHash,
+        sessionActive: true, workspaceActive: true, canWriteWorkspace: true,
       })).toBe(false)
       expect(await store.confirm({
         workspaceId: p.workspaceId, proposalId: p.id, actorId: p.actorId,
         confirmedAt: presentedAt,
+        exactPayloadHash: p.exactPayloadHash,
+        sessionActive: true, workspaceActive: true, canWriteWorkspace: true,
       })).toBe(false)
       expect(await store.confirm({
         workspaceId: p.workspaceId, proposalId: p.id, actorId: p.actorId,
         confirmedAt,
+        exactPayloadHash: p.exactPayloadHash,
+        sessionActive: true, workspaceActive: true, canWriteWorkspace: true,
       })).toBe(true)
       expect(await store.confirm({
         workspaceId: p.workspaceId, proposalId: p.id, actorId: p.actorId,
         confirmedAt,
+        exactPayloadHash: p.exactPayloadHash,
+        sessionActive: true, workspaceActive: true, canWriteWorkspace: true,
       })).toBe(false)
       expect(await store.claim({ ...claim, exactPayloadHash: 'b'.repeat(64) })).toBe(false)
       expect(await store.claim({ ...claim, actorId: 'intruder' })).toBe(false)
       expect(await store.claim({ ...claim, expectedVersion: 'etag:stale' })).toBe(false)
       expect(await store.claim({ ...claim, canWriteWorkspace: false })).toBe(false)
       expect(await store.claim({ ...claim, providerHasWritePermission: false })).toBe(false)
+      expect(await store.claim({ ...claim, providerVersionMatches: false })).toBe(false)
+      expect(await store.claim({ ...claim, sessionActive: false })).toBe(false)
+      expect(await store.claim({ ...claim, workspaceActive: false })).toBe(false)
       expect(await store.claim(claim)).toBe(true)
       expect(await store.claim(claim)).toBe(false)
-      expect((await store.get('ws_a', p.id))?.status).toBe('claimed')
-      expect(await store.get('ws_b', p.id)).toBeNull()
+      expect((await store.get('ws_a', p.id, p.actorId))?.status).toBe('claimed')
+      expect(await store.get('ws_b', p.id, p.actorId)).toBeNull()
       expect(await store.settle({
         workspaceId: 'ws_a', proposalId: p.id, status: 'unknown',
         at: '2026-11-06T12:03:00.000Z',
@@ -93,6 +106,43 @@ describe('0076 external CRM approval ledger (Postgres CAS)', () => {
     }
   })
 
+  it('rejects cross-tenant/provider prepare and missing live source at claim time', async () => {
+    const { pg, store } = await initialized()
+    try {
+      const p = action()
+      await expect(store.prepare({ ...p, providerKey: 'hubspot' })).rejects.toThrow(
+        'EXTERNAL_WRITE_CONNECTION_MISMATCH',
+      )
+      await expect(store.prepare({ ...p, connectionId: 'conn_other' })).rejects.toThrow(
+        'EXTERNAL_WRITE_CONNECTION_MISMATCH',
+      )
+      await store.prepare(p)
+      expect(await store.get('ws_a', p.id, 'other_actor')).toBeNull()
+      expect(await store.confirm({
+        workspaceId: p.workspaceId, proposalId: p.id, actorId: p.actorId,
+        confirmedAt, exactPayloadHash: 'b'.repeat(64),
+        sessionActive: true, workspaceActive: true, canWriteWorkspace: true,
+      })).toBe(false)
+      expect(await store.confirm({
+        workspaceId: p.workspaceId, proposalId: p.id, actorId: p.actorId,
+        confirmedAt, exactPayloadHash: p.exactPayloadHash,
+        sessionActive: false, workspaceActive: true, canWriteWorkspace: true,
+      })).toBe(false)
+      expect(await store.confirm({
+        workspaceId: p.workspaceId, proposalId: p.id, actorId: p.actorId,
+        confirmedAt, exactPayloadHash: p.exactPayloadHash,
+        sessionActive: true, workspaceActive: true, canWriteWorkspace: true,
+      })).toBe(true)
+      await pg.db.update(s.connections).set({ status: 'disconnected' })
+        .where(eq(s.connections.id, 'conn_a'))
+      expect(await store.claim({
+        ...p, proposalId: p.id, now: claimedAt,
+        canWriteWorkspace: true, providerHasWritePermission: true,
+        providerVersionMatches: true, sessionActive: true, workspaceActive: true,
+      })).toBe(false)
+    } finally { await pg.close() }
+  })
+
   it('rejects expired proposals and refuses re-approval after revocation', async () => {
     const { pg, store } = await initialized()
     try {
@@ -101,6 +151,8 @@ describe('0076 external CRM approval ledger (Postgres CAS)', () => {
       expect(await store.confirm({
         workspaceId: p.workspaceId, proposalId: p.id, actorId: p.actorId,
         confirmedAt: '2026-11-06T12:06:00.000Z',
+        exactPayloadHash: p.exactPayloadHash,
+        sessionActive: true, workspaceActive: true, canWriteWorkspace: true,
       })).toBe(false)
       expect(await store.reject({
         workspaceId: p.workspaceId, proposalId: p.id, actorId: p.actorId,
@@ -108,8 +160,10 @@ describe('0076 external CRM approval ledger (Postgres CAS)', () => {
       expect(await store.confirm({
         workspaceId: p.workspaceId, proposalId: p.id, actorId: p.actorId,
         confirmedAt,
+        exactPayloadHash: p.exactPayloadHash,
+        sessionActive: true, workspaceActive: true, canWriteWorkspace: true,
       })).toBe(false)
-      expect((await store.get('ws_a', p.id))?.status).toBe('rejected')
+      expect((await store.get('ws_a', p.id, p.actorId))?.status).toBe('rejected')
     } finally { await pg.close() }
   })
 
