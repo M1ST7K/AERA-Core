@@ -56,3 +56,7 @@ and UUID document IDs are accepted; source rows are AES-GCM encrypted under a di
 `positions:collection:UUID` storage key. Each document/position set has its own
 transactional cursor and reports `complete:false` until source reconciliation.
 No external write actions or automatic position discovery are added by this endpoint.
+
+## Production archive expiry scheduler (Core only; not deployed)
+
+The production `apps/worker` runs an immediate encrypted MoySklad archive retention sweep, repeating each minute **even when the archive intake feature flag is OFF**. A disabled feature must not retain existing PII past consent expiry. The cleanup has no external provider calls or vault token retrieval and uses transactionally revalidated consent row locks (Core #378) to avoid purging a concurrently renewed consent. This does not replace provider snapshot reconciliation, legal/PII signoff or an executable migration/CI acceptance. Do not deploy until Core #368 release gates close.
