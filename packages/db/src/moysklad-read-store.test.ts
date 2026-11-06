@@ -152,4 +152,37 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
     } finally { await pg.close() }
   })
 
+  it('expiry cleanup is one-time and preserves renewed owner consent', async () => {
+    const { pg, store } = await initialized()
+    try {
+      const start = '2026-11-06T10:00:00.000Z'
+      const firstExpiry = '2026-11-07T10:00:00.000Z'
+      await store.grant({ ...identity, approvedBy: 'owner_a', approvedAt: start,
+        expiresAt: firstExpiry, collections: ['product'] })
+      expect(await store.commitPage({
+        ...identity, collection: 'product', expectedOffset: 0, nextOffset: null,
+        checkedAt: start, reportedTotal: 1,
+        rows: [{ id: 'old', value: { id: 'old', secret: 'sensitive' } }],
+      })).toBe(true)
+      expect(await store.purgeExpired(firstExpiry)).toBe(1)
+      expect(await store.purgeExpired(firstExpiry)).toBe(0)
+      expect((await store.coverage({ ...identity, collection: 'product' })).storedCount).toBe(0)
+
+      await store.grant({ ...identity, approvedBy: 'owner_a',
+        approvedAt: '2026-11-07T10:01:00.000Z',
+        expiresAt: '2026-11-20T10:00:00.000Z', collections: ['product'] })
+      expect(await store.commitPage({
+        ...identity, collection: 'product', expectedOffset: 0, nextOffset: null,
+        checkedAt: '2026-11-07T10:02:00.000Z', reportedTotal: 1,
+        rows: [{ id: 'new', value: { id: 'new' } }],
+      })).toBe(true)
+      expect(await store.purgeExpired('2026-11-07T10:10:00.000Z')).toBe(0)
+      expect((await store.coverage({ ...identity, collection: 'product' })).storedCount).toBe(1)
+      expect(await store.isAuthorized({
+        ...identity, collection: 'product', at: '2026-11-07T10:10:00.000Z',
+      })).toBe(true)
+      await expect(store.purgeExpired('invalid')).rejects.toThrow()
+    } finally { await pg.close() }
+  })
+
 })
