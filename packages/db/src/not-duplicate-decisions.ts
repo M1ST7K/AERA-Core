@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { and, desc, eq, isNull, ne } from 'drizzle-orm'
+import { and, desc, eq, isNull, lt, ne, or } from 'drizzle-orm'
 import { dataQualityNotDuplicateDecisions as decisions } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -141,6 +141,70 @@ export class DrizzleNotDuplicateDecisionStore {
         eq(decisions.id, input.decisionId), ACTIVE,
       )).returning({ id: decisions.id })
     return rows.length === 1
+  }
+
+  /**
+   * Erase every historical decision for one exact, server-reconstructed entity
+   * pair (including currently-active suppression). Can only be invoked by a
+   * trusted tenant privacy service after independent authorization and audit.
+   * This is NOT a public DSAR API: a subject may occur in multiple pairs.
+   */
+  async erasePair(input: {
+    workspaceId: string
+    candidate: VerifiedDuplicateCandidate
+    canErase: boolean
+  }): Promise<number> {
+    if (!input.canErase || !input.workspaceId ||
+        input.candidate.workspaceId !== input.workspaceId) return 0
+    const pairHash = verifiedDuplicatePairHash(input.candidate)
+    const removed = await this.db.delete(decisions).where(and(
+      eq(decisions.workspaceId, input.workspaceId),
+      eq(decisions.pairHash, pairHash),
+    )).returning({ id: decisions.id })
+    return removed.length
+  }
+
+  /**
+   * A trusted tenant erasure operation can wipe ALL review metadata on
+   * account termination. Pair hashes are linkable pseudonyms, not anonymous.
+   * Caller must independently audit the deletion and arrange backups/logs.
+   */
+  async eraseWorkspace(input: {
+    workspaceId: string
+    canErase: boolean
+  }): Promise<number> {
+    if (!input.canErase || !input.workspaceId) return 0
+    const removed = await this.db.delete(decisions).where(
+      eq(decisions.workspaceId, input.workspaceId),
+    ).returning({ id: decisions.id })
+    return removed.length
+  }
+
+  /**
+   * Remove ONLY closed/invalidated historical records older than a policy
+   * supplied cutoff. Active "not a duplicate" decisions remain effective
+   * until material change or explicit review/erasure, so routine retention
+   * cleanup never silently re-opens a legitimately reviewed pair.
+   *
+   * This is a manual server-only retention primitive, NOT a scheduled policy.
+   * A qualified privacy review must establish the actual cutoff and backup
+   * handling before it is called in production.
+   */
+  async purgeInactiveBefore(input: {
+    workspaceId: string
+    cutoff: string
+    canManageRetention: boolean
+  }): Promise<number> {
+    if (!input.canManageRetention || !input.workspaceId) return 0
+    validateAt(input.cutoff)
+    const removed = await this.db.delete(decisions).where(and(
+      eq(decisions.workspaceId, input.workspaceId),
+      or(
+        lt(decisions.undoneAt, input.cutoff),
+        lt(decisions.invalidatedAt, input.cutoff),
+      ),
+    )).returning({ id: decisions.id })
+    return removed.length
   }
 
   async history(
