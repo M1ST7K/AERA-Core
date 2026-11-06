@@ -122,7 +122,7 @@ export function registerAskAeraVoiceRoutes(
       maxBytes: ASK_VOICE_MAX_BYTES,
       maxDurationSeconds: ASK_VOICE_MAX_SECONDS,
       transcriptRequiresReview: true,
-      audioRetention: 'none',
+      audioRetention: 'not_stored_by_aera',
     })
   })
 
