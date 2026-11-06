@@ -101,3 +101,34 @@ with readback/audit/reconciliation; authenticated HTTP/BFF/native UX with
 presented-proof and independent user confirmation; sandbox end-to-end
 tests, legal/privacy/security signoff, closed Core #348 and accepted
 single-repo release. Do not confuse synthetic fixtures with a live write.
+
+## 2026-11-06 addendum: first provider adapters and first-party routes
+
+`apps/api/src/crm-actions.ts` exposes the ledger to the signed-in website
+session only (`requireUser` resolves a session; API keys, the public MCP
+server and Ask AERA have no path to it):
+
+- `POST /v1/workspaces/:id/crm-actions/preview` with `crm.write`: the
+  gateway reads the deal and the responsible user from the CRM, builds the
+  exact allowlisted request and records an immutable proposal. Nothing is
+  sent to the CRM.
+- `POST …/:proposalId/confirm` with the shown digest and the same action:
+  the CRM is read again and must reproduce the same digest (a changed deal
+  version blocks), then the proposal is confirmed, claimed once and exactly
+  one provider request is sent. The CRM is read back afterwards. A 5xx,
+  timeout or unreadable answer is `unknown` and is never retried.
+- `POST …/:proposalId/reject`, `GET …/crm-actions` (journal from the audit
+  log: provider, action kind, outcome, read-back, HTTP status, safe error
+  code, created id; never task text, tokens or provider bodies) and
+  `GET …/crm-actions/capabilities`.
+
+Allowlisted actions: `create_task` (Bitrix24 `crm.activity.todo.add`,
+amoCRM `POST /api/v4/tasks`) and `change_assignee` (Bitrix24
+`crm.deal.update` ASSIGNED_BY_ID, amoCRM `PATCH /api/v4/leads/:id`). The
+executor accepts POST for `update` because Bitrix24 is an RPC API; the
+method stays part of the digest.
+
+The routes are mounted but answer `503 CRM_ACTIONS_DISABLED` unless the
+server runs with `AERA_CRM_WRITES_ENABLED=true`. Turning that on in
+production is a separate step after the security and legal review and a
+live sandbox test on a real Bitrix24/amoCRM account.

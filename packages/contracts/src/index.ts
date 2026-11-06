@@ -1092,3 +1092,41 @@ export type AiUsageDto = {
   spend: AiUsageSpendDto
   cost: { currency: 'RUB'; pricesConfigured: boolean; day: AiUsageSpendDto; month: AiUsageSpendDto }
 }
+
+/** Core #348: a reviewed CRM action, previewed but not executed. */
+export type CrmActionIntentDto =
+  | { kind: 'create_task'; dealId: string; text: string; dueAt: string; responsibleUserId: string }
+  | { kind: 'change_assignee'; dealId: string; responsibleUserId: string }
+export type CrmActionPreviewDto = {
+  proposalId: string
+  /** Sent back unchanged with the confirmation, together with the same action. */
+  exactPayloadHash: string
+  provider: string
+  connectionId: string
+  action: CrmActionIntentDto
+  changes: Array<{ field: string; before: string | number | boolean | null; after: string | number | boolean | null }>
+  /** Message key of the consequence text. */
+  consequence: string
+  presentedAt: string
+  expiresAt: string
+  executed: false
+}
+export type CrmActionResultDto = {
+  proposalId: string
+  /** blocked: nothing was sent. unknown: sent, the CRM did not confirm; check it before retrying. */
+  status: 'blocked' | 'succeeded' | 'failed' | 'unknown'
+  /** The CRM was re-read after the write: true when the change is there, null when unknown. */
+  verified: boolean | null
+  errorCode: string | null
+  needsReconciliation: boolean
+}
+export type CrmActionJournalDto = {
+  items: Array<{
+    id: string
+    proposalId: string
+    event: 'previewed' | 'rejected' | 'executed'
+    actorId: string
+    at: string
+    details: Record<string, string | number | boolean | null>
+  }>
+}

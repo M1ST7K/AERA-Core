@@ -101,6 +101,7 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import { registerCrmActionRoutes } from './crm-actions'
 import { registerMoyskladArchiveRoutes } from './moysklad-archive'
 import type { CallRecordingQueue } from './call-analysis'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
@@ -296,6 +297,11 @@ export type ApiOptions = {
   restTransport?: RestTransport
   /** Owner-approved encrypted MoySklad archive; absent means every archive route is disabled. */
   moyskladArchive?: import('@aera/db').DrizzleMoyskladReadStore
+  /**
+   * Core #348 reviewed CRM actions. Absent unless the server enables CRM writes
+   * (`AERA_CRM_WRITES_ENABLED`); the routes then answer 503 CRM_ACTIONS_DISABLED.
+   */
+  crmActions?: import('./crm-actions').CrmActionStore
   /** OAuth consent connect (ADR-017); absent when no OAuth application is configured. */
   oauth?: OAuthRuntimeConfig
   /** Help desk tickets and SLA; customer-lifecycle analytics reads ticket counts from it. */
@@ -1206,6 +1212,17 @@ export function createApp(options: ApiOptions) {
       ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     })
   }
+
+  registerCrmActionRoutes(app, {
+    runtime: options.runtime,
+    store: options.crmActions,
+    restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    now,
+    access,
+    ...(options.restTransport ? { restTransport: options.restTransport } : {}),
+    ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
+    ...(oauthClients ? { oauthClients } : {}),
+  })
 
   registerAmoRoutes(app, {
     runtime: options.runtime,
