@@ -61,6 +61,11 @@ import type { Context, Hono } from 'hono'
 import { HttpError, jsonObject, type Env } from './http'
 import { connectionDto, issueDto, latestJobs, sourceDescription, syncJobDto } from './present'
 import { RateLimiter } from './rate-limit'
+import {
+  MOYSKLAD_READ_COLLECTIONS,
+  moyskladCollection,
+  moyskladPositionsPath,
+} from './moysklad-read'
 
 export type SourceRouteDeps = {
   runtime: IntegrationRuntime
@@ -561,6 +566,130 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     })
     return c.json<ActivatedSourceDto>(activated, 201)
   })
+
+  // Owner-only, on-demand provider evidence, separate from minimized canonical analytics.
+  // Existing stored MoySklad connections can read these fixed collections with their vault
+  // token; no existing source configuration, sync cursor or revenue mapping is mutated.
+  const moyskladRead = async (c: Context<Env>, positions = false) => {
+    const { repo } = await access(c, 'integrations.manage')
+    if (!probeLimiter.allow(c.get('userId')))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const stored = storedConfig(connection)
+    if (
+      stored.template !== 'moysklad' ||
+      stored.baseUrl !== 'https://api.moysklad.ru/api/remap/1.2' ||
+      stored.auth.kind !== 'bearer'
+    )
+      throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    const collection = moyskladCollection(c.req.param('collection'))
+    if (!collection)
+      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    const path = positions
+      ? moyskladPositionsPath(collection.key, c.req.param('documentId'))
+      : collection.path
+    if (!path) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    const { limit, offset } = parsePageWindow(c.req.query('limit'), c.req.query('offset'))
+    const parsed = parseRestConfig({
+      baseUrl: stored.baseUrl,
+      auth: { kind: 'bearer' },
+      staticHeaders: { Accept: 'application/json;charset=utf-8' },
+      timezone: '+03:00',
+      resources: [{
+        key: 'moysklad_read',
+        entityType: 'product_or_service',
+        path,
+        responseRoot: 'rows',
+        idPath: 'id',
+        pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+        pageSize: limit,
+        timeoutMs: 30_000,
+      }],
+    })
+    if (!parsed.ok) throw new HttpError(500, 'VALIDATION_FAILED', 'errors.validation')
+    const credentials = await runtime.vault.get(repo, {
+      workspaceId: repo.workspaceId,
+      connectionId: connection.id,
+    })
+    const client = createRestClient({
+      config: parsed.value,
+      policy,
+      ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+    })
+    try {
+      const page = await client.fetchPage(
+        parsed.value.resources[0]!,
+        credentials,
+        { offset },
+        undefined,
+        now(),
+      )
+      const body = page.response.body
+      const reportedSize =
+        body && typeof body === 'object' && !Array.isArray(body) &&
+        'meta' in body && body.meta && typeof body.meta === 'object' &&
+        'size' in body.meta && typeof body.meta.size === 'number'
+          ? body.meta.size
+          : null
+      c.header('Cache-Control', 'no-store, private')
+      return c.json({
+        state: 'read',
+        connectionId: connection.id,
+        collection: collection.key,
+        ...(positions ? { documentId: c.req.param('documentId') } : {}),
+        rows: page.records,
+        offset,
+        limit,
+        reportedTotal: reportedSize,
+        nextOffset: page.next && 'offset' in page.next ? page.next.offset : null,
+        // A page of provider data is never evidence that the historic import is complete.
+        importedIntoCanonicalAnalytics: false,
+      })
+    } catch (error) {
+      if (isConnectorError(error) && error.code === 'AUTH_SCOPE_MISSING') {
+        c.header('Cache-Control', 'no-store, private')
+        return c.json({
+          state: 'permission_denied',
+          collection: collection.key,
+          rows: [],
+          offset,
+          limit,
+          reportedTotal: null,
+          nextOffset: null,
+          importedIntoCanonicalAnalytics: false,
+        })
+      }
+      if (isConnectorError(error) && error.code === 'RATE_LIMITED')
+        throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+      throw new HttpError(502, 'PROVIDER_UNAVAILABLE', 'errors.providerUnavailable')
+    }
+  }
+
+  app.get('/workspaces/:workspaceId/connections/:connectionId/moysklad/collections', async (c) => {
+    const { repo } = await access(c, 'integrations.manage')
+    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const config = storedConfig(connection)
+    if (config.template !== 'moysklad')
+      throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    c.header('Cache-Control', 'no-store, private')
+    return c.json({
+      connectionId: connection.id,
+      mode: 'on_demand_read_only',
+      collections: Object.entries(MOYSKLAD_READ_COLLECTIONS).map(([key, item]) => ({
+        key, group: item.group,
+      })),
+      importedIntoCanonicalAnalytics: false,
+    })
+  })
+
+  app.get(
+    '/workspaces/:workspaceId/connections/:connectionId/moysklad/read/:collection/:documentId/positions',
+    (c) => moyskladRead(c, true),
+  )
+  app.get(
+    '/workspaces/:workspaceId/connections/:connectionId/moysklad/read/:collection',
+    (c) => moyskladRead(c),
+  )
 
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.read')
