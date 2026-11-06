@@ -22,3 +22,4 @@ export {
   type ForecastTrust,
   type ScoredDeal,
 } from './deal-forecast'
+export { dealCycleWorkspace } from './deal-cycle'

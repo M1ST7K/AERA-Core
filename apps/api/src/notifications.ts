@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
+import { dealCycleDigest } from './deal-cycle'
 import type { AuthService } from '@aera/auth'
 import type {
   AppNotification,
@@ -368,6 +369,7 @@ export async function runNotificationSweep(options: SweepOptions, at: Date): Pro
           {
             kpis: selectHomeKpis(analysis.connections),
             periodLabel: comparisonLabel(window.days, lang),
+            extraLines: [await dealCycleDigest(repo, at, lang)],
           },
           lang,
         ),

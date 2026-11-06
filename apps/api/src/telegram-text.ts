@@ -717,7 +717,12 @@ export function adKpis(analysis: Pick<WorkspaceAnalysis, 'current'>): MetricKey[
   return analysis.current.metrics.ad_spend.value === null ? [] : ['ad_spend', 'cost_per_lead']
 }
 
-export type DigestOptions = { kpis: readonly MetricKey[]; periodLabel: string }
+export type DigestOptions = {
+  kpis: readonly MetricKey[]
+  periodLabel: string
+  /** Extra number lines (e.g. the deal cycle), already HTML-safe; empty ones are skipped. */
+  extraLines?: readonly (string | null)[]
+}
 
 /**
  * The daily digest: what changed first, then the key numbers with their change, then whether
@@ -740,7 +745,9 @@ export function composeDigest(
     '',
     pick(lang, '<b>Показатели</b>', '<b>Numbers</b>'),
     ...options.kpis.map((key) => metricLine(key, analysis, lang)),
-    ...[adSpendLine(analysis, lang)].filter((line): line is string => line !== null),
+    ...[adSpendLine(analysis, lang), ...(options.extraLines ?? [])].filter(
+      (line): line is string => line !== null,
+    ),
     '',
     dataStateLine(analysis.connections, analysis.insights, lang),
     '',

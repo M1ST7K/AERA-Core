@@ -120,6 +120,7 @@ export const AUDIT_ACTIONS = [
   'crm_agent.deleted',
   'stale_deal_policy_changed',
   'mail_sla_policy_changed',
+  'deal_cycle_policy_changed',
   'stale_deal_alert_delivered',
   'call_analysis_created',
   'call_analysis_deleted',
