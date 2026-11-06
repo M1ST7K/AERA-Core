@@ -25,6 +25,8 @@ import {
   DrizzleFreeAccessStore,
   DrizzleInsightStateStore,
   DrizzleAskAeraHistoryStore,
+  DrizzleMoyskladReadStore,
+  MoyskladReadCipher,
   DrizzleCommerceBookStore,
   DrizzleMaxStore,
   MemoryCommerceBookStore,
@@ -626,6 +628,12 @@ export async function bootstrapProductionApi(
     now,
     nativeRecords,
     serviceDesk,
+    // Disabled by default. Requires separate owner consent and exact-SHA acceptance.
+    ...(process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true'
+      ? { moyskladArchive: new DrizzleMoyskladReadStore(
+          pg.db, new MoyskladReadCipher(config.credentialsKeyBase64),
+        ) }
+      : {}),
     ...(loginAlerts ? { onLogin: (event) => void loginAlerts.notify(event) } : {}),
     ...(options.buildSha ? { buildSha: options.buildSha } : {}),
     trackingSites: new Map(),

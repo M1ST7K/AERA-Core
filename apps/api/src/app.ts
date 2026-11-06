@@ -101,6 +101,7 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import { registerMoyskladArchiveRoutes } from './moysklad-archive'
 import type { CallRecordingQueue } from './call-analysis'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
 import { registerCustomerLifecycleRoutes } from './customer-lifecycle'
@@ -293,6 +294,8 @@ export type ApiOptions = {
   amoTransport?: AmoTransport
   /** Test seam for catalog preset probes; production uses the hardened HTTP client. */
   restTransport?: RestTransport
+  /** Owner-approved encrypted MoySklad archive; absent means every archive route is disabled. */
+  moyskladArchive?: import('@aera/db').DrizzleMoyskladReadStore
   /** OAuth consent connect (ADR-017); absent when no OAuth application is configured. */
   oauth?: OAuthRuntimeConfig
   /** Help desk tickets and SLA; customer-lifecycle analytics reads ticket counts from it. */
@@ -1193,6 +1196,16 @@ export function createApp(options: ApiOptions) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...oauthDeps,
   })
+
+  if (options.moyskladArchive) {
+    registerMoyskladArchiveRoutes(app, {
+      store: options.moyskladArchive,
+      runtime: options.runtime,
+      restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
+      now, access,
+      ...(options.restTransport ? { restTransport: options.restTransport } : {}),
+    })
+  }
 
   registerAmoRoutes(app, {
     runtime: options.runtime,
