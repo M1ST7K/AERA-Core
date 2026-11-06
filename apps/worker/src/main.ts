@@ -7,6 +7,7 @@ import {
   DrizzleTenantStore,
   DrizzleMoyskladReadStore,
   MoyskladReadCipher,
+  type AeraDatabase,
 } from '@aera/db'
 import { resolveWorkspaceFreeze } from '@aera/domain'
 import { MemoryTenantStore, type TenantStore } from '@aera/ingestion'
@@ -18,6 +19,7 @@ import {
 } from '@aera/integration-runtime'
 import { loadWorkerConfig } from './config'
 import { MoyskladArchiveExpiryPurger } from './moysklad-archive-expiry'
+import { MoyskladOwnerConsentedBackfill } from './moysklad-archive-backfill'
 import {
   DurableSyncWorker,
   scheduleDurableSyncs,
@@ -35,6 +37,8 @@ let store: TenantStore
 let closeDb: (() => Promise<void>) | undefined
 let allowed: SyncAllowed | undefined
 let moyskladExpiryPurger: MoyskladArchiveExpiryPurger | undefined
+let moyskladArchiveStore: DrizzleMoyskladReadStore | undefined
+let archiveDb: AeraDatabase | undefined
 
 if (production) {
   const pg = createPostgresDb(config.databaseUrl!)
@@ -42,9 +46,11 @@ if (production) {
   store = new DrizzleTenantStore(pg.db)
   // GDPR/data-retention cleanup MUST run even when read-only archive ingestion is
   // disabled by its feature gate: turning a feature OFF must not preserve old PII.
-  moyskladExpiryPurger = new MoyskladArchiveExpiryPurger(
-    new DrizzleMoyskladReadStore(pg.db, new MoyskladReadCipher(config.credentialsKeyBase64!)),
+  archiveDb = pg.db
+  moyskladArchiveStore = new DrizzleMoyskladReadStore(
+    pg.db, new MoyskladReadCipher(config.credentialsKeyBase64!),
   )
+  moyskladExpiryPurger = new MoyskladArchiveExpiryPurger(moyskladArchiveStore)
   const billing = new DrizzleBillingReader(pg.db)
   const onboarding = new DrizzleOnboardingReader(pg.db)
   allowed = async (workspaceId) =>
@@ -76,6 +82,15 @@ if (!production) {
 
 const worker = new DurableSyncWorker(runtime, 4, undefined, `${hostname()}:${process.pid}`, allowed)
 const startedAt = Date.now()
+// Separate from canonical analytics sync. Never run without explicit owner consent,
+// an active workspace and AERA_MOYSKLAD_ARCHIVE_ENABLED=true.
+const archiveBackfill = production && config.moyskladArchiveEnabled &&
+  moyskladArchiveStore && archiveDb
+    ? new MoyskladOwnerConsentedBackfill({
+        db: archiveDb, archive: moyskladArchiveStore,
+        runtime, egress: config.restEgress, ...(allowed ? { allowed } : {}),
+      })
+    : undefined
 
 const logFailure = (what: string) => (error: unknown) =>
   console.error(`[worker] ${what} failed:`, error instanceof Error ? error.message : error)
@@ -97,6 +112,13 @@ if (moyskladExpiryPurger) {
   void purger.tick().catch(logFailure('moysklad archive expiry purge'))
   setInterval(() => {
     void purger.tick().catch(logFailure('moysklad archive expiry purge'))
+  }, 60_000)
+}
+
+if (archiveBackfill) {
+  const backfill = archiveBackfill
+  setInterval(() => {
+    void backfill.tick().catch(logFailure('moysklad encrypted archive read-only backfill'))
   }, 60_000)
 }
 

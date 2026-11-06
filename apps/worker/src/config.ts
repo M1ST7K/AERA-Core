@@ -13,6 +13,8 @@ export type WorkerConfig = {
   /** OAuth applications (same variables as the API) for refreshing OAuth-connected sources. */
   oauthClients: OAuthClients
   syncIntervalMs: number
+  /** Explicit opt-in to read-only user-consented MoySklad archive backfill. */
+  moyskladArchiveEnabled: boolean
   port: number
 }
 
@@ -43,6 +45,10 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
   const syncIntervalMs = Number(env['AERA_SYNC_INTERVAL_MS'] ?? 5 * 60_000)
   if (!Number.isInteger(syncIntervalMs) || syncIntervalMs < 30_000)
     throw new Error('AERA_SYNC_INTERVAL_MS must be an integer of at least 30000')
+  const archiveFlag = env['AERA_MOYSKLAD_ARCHIVE_ENABLED']
+  if (archiveFlag !== undefined && archiveFlag !== 'true' && archiveFlag !== 'false')
+    throw new Error('AERA_MOYSKLAD_ARCHIVE_ENABLED must be true or false')
+  const moyskladArchiveEnabled = archiveFlag === 'true'
   const port = Number(env['AERA_WORKER_PORT'] ?? 8788)
   const key = env['AERA_CREDENTIALS_KEY']
   if (environment !== 'production')
@@ -52,6 +58,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
       restEgress,
       oauthClients,
       syncIntervalMs,
+      moyskladArchiveEnabled,
       port,
       ...(key ? { credentialsKeyBase64: key } : {}),
     }
@@ -69,6 +76,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     restEgress,
     oauthClients,
     syncIntervalMs,
+    moyskladArchiveEnabled,
     port,
   }
 }

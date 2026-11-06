@@ -4,6 +4,15 @@ import { loadWorkerConfig } from './config'
 const KEY = Buffer.alloc(32, 1).toString('base64')
 
 describe('worker configuration', () => {
+  it('leaves auto archive OFF by default and rejects ambiguous feature gates', () => {
+    expect(loadWorkerConfig({}).moyskladArchiveEnabled).toBe(false)
+    expect(loadWorkerConfig({ AERA_MOYSKLAD_ARCHIVE_ENABLED: 'false' }).moyskladArchiveEnabled).toBe(false)
+    expect(loadWorkerConfig({ AERA_MOYSKLAD_ARCHIVE_ENABLED: 'true' }).moyskladArchiveEnabled).toBe(true)
+    expect(() => loadWorkerConfig({ AERA_MOYSKLAD_ARCHIVE_ENABLED: 'yes' })).toThrow(
+      'AERA_MOYSKLAD_ARCHIVE_ENABLED',
+    )
+  })
+
   it('fails closed in production without a database or a real key', () => {
     const complete = {
       AERA_ENV: 'production',
