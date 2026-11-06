@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
-import { and, count, eq, lte } from 'drizzle-orm'
+import { and, asc, count, eq, gt, lte } from 'drizzle-orm'
 import { connections, moyskladReadConsents, moyskladReadObjects, moyskladReadProgress } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -237,6 +237,51 @@ export class DrizzleMoyskladReadStore {
       ))
       return true
     })
+  }
+
+  /**
+   * Enumerate consented, unfinished collection pages. This yields only workspace/connection
+   * and allowlisted collection IDs; no raw values, credentials, names or employee records.
+   * A worker must still recheck consent, workspace freeze and source before network access.
+   */
+  async listPendingPages(at: string, max = 4): Promise<Array<
+    MoyskladReadIdentity & { collection: string; nextOffset: number }
+  >> {
+    if (!Number.isFinite(Date.parse(at)) || !Number.isInteger(max) || max < 1 || max > 8)
+      throw new Error('Invalid MoySklad archive pending-page query')
+    const allowed = await this.db.select().from(moyskladReadConsents)
+      .where(and(
+        eq(moyskladReadConsents.enabled, true),
+        gt(moyskladReadConsents.expiresAt, at),
+      ))
+      .orderBy(asc(moyskladReadConsents.approvedAt))
+      .limit(128)
+    const pending: Array<MoyskladReadIdentity & { collection: string; nextOffset: number }> = []
+    for (const consent of allowed) {
+      const progress = await this.db.select({
+        collection: moyskladReadProgress.collection,
+        nextOffset: moyskladReadProgress.nextOffset,
+        state: moyskladReadProgress.state,
+      }).from(moyskladReadProgress)
+        .where(and(
+          eq(moyskladReadProgress.workspaceId, consent.workspaceId),
+          eq(moyskladReadProgress.connectionId, consent.connectionId),
+        ))
+      const known = new Map(progress.map((row) => [row.collection, row]))
+      for (const collection of consent.collections) {
+        // Never schedule nested positions as a base collection; their parent controls scope.
+        if (!/^[a-z][a-z0-9]{1,39}$/.test(collection)) continue
+        const checkpoint = known.get(collection)
+        if (checkpoint &&
+          checkpoint.state !== 'partial' && checkpoint.state !== 'not_started') continue
+        pending.push({
+          workspaceId: consent.workspaceId, connectionId: consent.connectionId,
+          collection, nextOffset: checkpoint?.nextOffset ?? 0,
+        })
+      }
+    }
+    // Newer/older tenants both progress without exhausting one tenant's entire archive first.
+    return pending.slice(0, max)
   }
 
   /** Operational status always discloses missing 100%-coverage evidence. */

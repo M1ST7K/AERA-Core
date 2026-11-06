@@ -18,6 +18,7 @@ import {
 } from '@aera/integration-runtime'
 import { loadWorkerConfig } from './config'
 import { MoyskladArchiveExpiryPurger } from './moysklad-archive-expiry'
+import { MoyskladArchiveAutoSync, providerArchivePage } from './moysklad-archive-auto-sync'
 import {
   DurableSyncWorker,
   scheduleDurableSyncs,
@@ -35,6 +36,7 @@ let store: TenantStore
 let closeDb: (() => Promise<void>) | undefined
 let allowed: SyncAllowed | undefined
 let moyskladExpiryPurger: MoyskladArchiveExpiryPurger | undefined
+let moyskladReadStore: DrizzleMoyskladReadStore | undefined
 
 if (production) {
   const pg = createPostgresDb(config.databaseUrl!)
@@ -42,9 +44,10 @@ if (production) {
   store = new DrizzleTenantStore(pg.db)
   // GDPR/data-retention cleanup MUST run even when read-only archive ingestion is
   // disabled by its feature gate: turning a feature OFF must not preserve old PII.
-  moyskladExpiryPurger = new MoyskladArchiveExpiryPurger(
-    new DrizzleMoyskladReadStore(pg.db, new MoyskladReadCipher(config.credentialsKeyBase64!)),
+  moyskladReadStore = new DrizzleMoyskladReadStore(
+    pg.db, new MoyskladReadCipher(config.credentialsKeyBase64!),
   )
+  moyskladExpiryPurger = new MoyskladArchiveExpiryPurger(moyskladReadStore)
   const billing = new DrizzleBillingReader(pg.db)
   const onboarding = new DrizzleOnboardingReader(pg.db)
   allowed = async (workspaceId) =>
@@ -98,6 +101,18 @@ if (moyskladExpiryPurger) {
   setInterval(() => {
     void purger.tick().catch(logFailure('moysklad archive expiry purge'))
   }, 60_000)
+}
+
+// Separate production opt-in. Merely connecting MoySklad NEVER starts an archive import.
+if (production && process.env['AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED'] === 'true' &&
+    moyskladReadStore) {
+  const autoSync = new MoyskladArchiveAutoSync(
+    moyskladReadStore, providerArchivePage(runtime, config.restEgress),
+    allowed ?? (async () => false),
+  )
+  setInterval(() => {
+    void autoSync.tick().catch(logFailure('moysklad encrypted archive auto-sync'))
+  }, 30_000)
 }
 
 const server = createServer((req, res) => {
