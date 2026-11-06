@@ -1,0 +1,25 @@
+# МойСклад — evidence-first read coverage and API boundary
+
+Status: Core-only implementation draft, 2026-11-06. Canonical scope: [Core TZ #368](https://github.com/M1ST7K/AERA-Core/issues/368).
+
+## Two deliberately separate data planes
+
+1. **Existing normalized analytics sync** in `packages/connector-presets/src/ru.ts`. Previously five categories (customer orders, incoming payment, POS receipts/returns, counterparties). Proposed branch adds product/variant/service/bundle/store identities, with honest per-resource `access_denied`; it does **not** transform expense or stock movements into paid revenue. Existing customers have persisted five-resource configurations and **do not get an automatic scope or configuration replacement**.
+2. **Owner/manager-authorized read-on-demand** in `apps/api/src/sources.ts` using the same encrypted vault token. Fixed allowlist in `apps/api/src/moysklad-read.ts` covers catalog, counterparties, organizations, projects, procurement, invoices, outgoing payments, inventory movement and a stock report (34 named routes). Reads may be refused by the provider 403; that is reported as `permission_denied`, not an empty dataset. These records are **not yet persisted** to a full-fidelity read store or exposed to the general Ask AERA semantic layer. Returning a page is **not** full-import acceptance. Never log or export the token.
+
+## API (proposed, not deployed)
+
+- `GET /v1/workspaces/:workspaceId/connections/:connectionId/moysklad/collections` — fixed safe catalog keys, no provider call.
+- `GET /v1/workspaces/:workspaceId/connections/:connectionId/moysklad/read/:collection?limit=50&offset=0` — a single provider page with `state`, `rows`, `reportedTotal`, `nextOffset`, `importedIntoCanonicalAnalytics:false`.
+- `GET /v1/workspaces/:workspaceId/connections/:connectionId/moysklad/read/:collection/:documentId/positions?limit=50&offset=0` — fixed document types and strict UUIDs.
+- Endpoints require **authenticated `integrations.manage`** in the correct workspace and the existing MoySklad template + exact trusted base URL. Read requests are bounded (up to 100 items), uncached, read-only GET. No arbitrarily supplied path, query or expand; no UI write button.
+
+**Provider claims:** a 200 response on one category establishes accessibility only for that category at that time; 403 means missing read rights; 404/unsupported and schema errors must be audited. Raw response may include PII and commercial confidences: do not expose via LLM, public MCP, analytics or broad read permissions by default. Existing owner/manager ability to inspect credentials does not imply third-party publication consent. Legal/retention review required before persistent full-fidelity store.
+
+## Next acceptance gates (OPEN)
+
+- Fix and executable-test every provider shape and pagination against an authorized real token, **without printing token or customer records in CI**; metadata/report endpoints differ from entity pages.
+- Complete tenant-isolated full-fidelity store (schema, encryption/retention/data minimization) and restartable 100%-coverage incremental+historic sync with counts/lag/errors per category. Distinguish provider total count from persisted and normalized counts. Full history beyond 10k must not silently truncate.
+- Document line item paging, extra fields, VAT/discounts, cost/stock/reserve, relations, write-protected changes, rate-limit backoff and all unsupported API categories.
+- Reconcile financial metrics (no double count of `retaildemand` + `cashin` or other document duplicates) before enabling new categories in canonical analytics.
+- No production deployment without **closed Core TZ #368** and independent release/rollback acceptance. No Website/Desktop/Mobile changes in Core PR.
