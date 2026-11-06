@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
-import { and, asc, count, eq, gt, lte } from 'drizzle-orm'
+import { and, asc, count, eq, gt, isNull, lte, or } from 'drizzle-orm'
 import { connections, moyskladReadConsents, moyskladReadObjects, moyskladReadProgress } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -312,6 +312,79 @@ export class DrizzleMoyskladReadStore {
     }
     // Newer/older tenants both progress without exhausting one tenant's entire archive first.
     return pending.slice(0, max)
+  }
+
+  /**
+   * Fair bounded cursor window, unlike legacy listPendingPages which always picks the
+   * oldest 128 grants. Every call advances even if all grants in this window are finished,
+   * denied or paused. No source record data, credentials or employee PII leave this method.
+   */
+  async pendingPageWindow(
+    at: string,
+    max: number,
+    after?: MoyskladReadIdentity,
+    rotation = 0,
+  ): Promise<{
+    pages: Array<MoyskladReadIdentity & {
+      collection: string; nextOffset: number; approvedAt: string
+    }>
+    nextAfter: MoyskladReadIdentity | null
+  }> {
+    if (!Number.isFinite(Date.parse(at)) ||
+        !Number.isInteger(max) || max < 1 || max > 8 ||
+        !Number.isSafeInteger(rotation) || rotation < 0)
+      throw new Error('Invalid MoySklad archive scheduler window')
+    const LIMIT = 16
+    const beyond = after ? or(
+      gt(moyskladReadConsents.workspaceId, after.workspaceId),
+      and(eq(moyskladReadConsents.workspaceId, after.workspaceId),
+        gt(moyskladReadConsents.connectionId, after.connectionId)),
+    ) : undefined
+    const consents = await this.db.select().from(moyskladReadConsents).where(and(
+      eq(moyskladReadConsents.enabled, true),
+      isNull(moyskladReadConsents.revokedAt),
+      gt(moyskladReadConsents.expiresAt, at),
+      beyond,
+    )).orderBy(asc(moyskladReadConsents.workspaceId),
+      asc(moyskladReadConsents.connectionId)).limit(LIMIT)
+    const pages: Array<MoyskladReadIdentity & {
+      collection: string; nextOffset: number; approvedAt: string
+    }> = []
+    for (const grant of consents) {
+      const progress = await this.db.select({
+        collection: moyskladReadProgress.collection,
+        nextOffset: moyskladReadProgress.nextOffset,
+        state: moyskladReadProgress.state,
+      }).from(moyskladReadProgress).where(and(
+        eq(moyskladReadProgress.workspaceId, grant.workspaceId),
+        eq(moyskladReadProgress.connectionId, grant.connectionId),
+      ))
+      const byCollection = new Map(progress.map((p) => [p.collection, p]))
+      const turn = rotation % grant.collections.length
+      const ordered = grant.collections.slice(turn).concat(grant.collections.slice(0, turn))
+      for (const collection of ordered) {
+        if (!/^[a-z][a-z0-9]{1,39}$/.test(collection)) continue
+        const checkpoint = byCollection.get(collection)
+        if (checkpoint && checkpoint.state !== 'partial' &&
+            checkpoint.state !== 'not_started') continue
+        pages.push({
+          workspaceId: grant.workspaceId, connectionId: grant.connectionId,
+          collection, nextOffset: checkpoint?.nextOffset ?? 0,
+          approvedAt: new Date(grant.approvedAt).toISOString(),
+        })
+        if (pages.length === max) break
+      }
+      if (pages.length === max) break
+    }
+    const last = consents.at(-1)
+    // Cursor always advances past the scanned window, not only successful pages.
+    // On a short window the scan reached its end, so next tick starts from the first grant.
+    return {
+      pages,
+      nextAfter: consents.length === LIMIT && last
+        ? { workspaceId: last.workspaceId, connectionId: last.connectionId }
+        : null,
+    }
   }
 
   /** Operational status always discloses missing 100%-coverage evidence. */
