@@ -22,5 +22,7 @@
 - [ADR-020: Durable OAuth state consumption and server-side S256 PKCE](ADR-020-durable-oauth-state-pkce.md)
 - [ADR-021: Sign-in through AERA for remote MCP clients (OAuth 2.1)](ADR-021-mcp-oauth-sign-in.md)
 - [ADR-022: Real client, company and deal names from sources](ADR-022-counterparty-names.md)
+- [ADR-023: External writes need separate confirmation for each exact action](ADR-023-external-write-explicit-confirmation.md)
+- [ADR-024 (proposed): ASK AERA permissioned universal data and action runtime](ADR-024-ask-aera-permissioned-tool-runtime.md)
 
 Every major deviation from the blueprint requires a new ADR.
